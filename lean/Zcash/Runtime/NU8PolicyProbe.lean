@@ -215,6 +215,6 @@ end Zcash.Runtime.NU8PolicyProbe
 
 def main (args : List String) : IO Unit := do
   let [legacy,native,binary,lock] := args | throw (IO.userError "expected legacy bonsai binary-sha256 lock-sha256")
-  let providers ← Zcash.Runtime.NU8PolicyProviders.setup legacy native binary lock true
+  let providers ← Zcash.Runtime.NU8PolicyProviders.setup legacy native binary lock "../crates/bonsai-native/Cargo.lock" true
   try Zcash.Runtime.NU8PolicyProbe.run providers
   finally Zcash.Runtime.NU8PolicyProviders.stop providers

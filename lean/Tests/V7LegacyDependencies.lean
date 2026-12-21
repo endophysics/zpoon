@@ -91,6 +91,7 @@ import all Zcash.Encoding.Words.Proofs
 import all Zcash.Encoding.Words.Spec
 import all Zcash.Experimental.NU8
 import all Zcash.Experimental.NU8.Acceptance.Contract
+import all Zcash.Experimental.NU8.Acceptance.Spec
 import all Zcash.Experimental.NU8.Authorization.Legacy
 import all Zcash.Experimental.NU8.Authorization.LegacyExec
 import all Zcash.Experimental.NU8.Authorization.LegacyProofs
@@ -156,6 +157,7 @@ import all Zcash.Experimental.NU8.Coins.FrameSpec
 import all Zcash.Experimental.NU8.Coins.InventoryExec
 import all Zcash.Experimental.NU8.Coins.InventoryProofs
 import all Zcash.Experimental.NU8.Coins.InventorySpec
+import all Zcash.Experimental.NU8.Coins.Legacy
 import all Zcash.Experimental.NU8.Coins.LegacyProofs
 import all Zcash.Experimental.NU8.Coins.ResidualProofs
 import all Zcash.Experimental.NU8.Coins.Signing

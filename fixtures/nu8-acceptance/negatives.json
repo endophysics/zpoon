@@ -1,0 +1,37 @@
+{
+  "h600-invalid-equihash": {
+    "equihash": false,
+    "headerHash": "014aa289d4a3fc82210ab1640ddd5eb5738e4d4637be794ce2e23e49f5c41b8f",
+    "meetsTarget": true,
+    "receivedAt": 1795826167,
+    "sha256": "6064c5324756fff92dac19e49e9718c1d0d662859221256e10f26d8f5df154bc"
+  },
+  "h600-over-target": {
+    "equihash": false,
+    "headerHash": "ff31b838925e71063721d2378795cc5fa536722ce2af9f13f019ca6cd173ce6d",
+    "meetsTarget": false,
+    "receivedAt": 1795826167,
+    "sha256": "6e104418ecdd605251721745953cb64a1da982b514b8bf2e2d156227a9877afb"
+  },
+  "h600-premature-reset": {
+    "equihash": true,
+    "headerHash": "011201d0d9e2cca69cee029f723a4254eaeb9d3ff5293c3e9df32d424e73e247",
+    "meetsTarget": true,
+    "receivedAt": 1795826167,
+    "sha256": "d8c52300cf5b8bd003a98e2baca4f73ec262df6e7641e12bd3967b3da772291d"
+  },
+  "h600-stale-time": {
+    "equihash": false,
+    "headerHash": "e138e3f197b5ae77a35c6fbca01d75aafea309c1f88b234326ef0e720649f42e",
+    "meetsTarget": false,
+    "receivedAt": 0,
+    "sha256": "bcfa02ec95dee130fdf653fd818f4d4afebeb11e88ea68c1be9979884609d431"
+  },
+  "h603-bad-old-binding": {
+    "equihash": true,
+    "headerHash": "0147f6f29190260d10cc5f815050d8ff0b9fbd160c44ebe64763efa27bd3ffa7",
+    "meetsTarget": true,
+    "receivedAt": 1795826392,
+    "sha256": "5102e5378ced12c31eb94565d21b9170bbe6397b61f144e4c08ab3ba233a2778"
+  }
+}

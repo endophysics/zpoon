@@ -1,0 +1,57 @@
+module
+
+public import Zcash.Experimental.NU8.Acceptance.OldScript
+public import Zcash.Runtime.Historical.ScriptTrace
+meta import Zcash.Experimental.NU8.Acceptance.OldScript
+meta import Zcash.Runtime.Historical.ScriptTrace
+
+public section
+
+namespace Zcash.Runtime.NU8OldScript
+
+open Lean Zcash.Experimental.NU8
+open Zcash.Experimental.NU8.Acceptance.OldScript
+open Zcash.Runtime.Historical
+open Zcash.Pools.Transparent.Script
+
+/-- The limit concerns transcript transport, not consensus validity. -/
+def maxTranscriptBytes : Nat := 16 * 1024 * 1024
+
+private def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Nat)
+    (j : Job) (ordinal : Nat) (event : VM.Event) : IO VM.Event := do
+  let context := Json.mkObj [("source", identity), ("job", toJson job),
+    ("transaction", toJson j.occurrence),
+    ("version", toJson (Zcash.Validation.Historical.ScriptExecution.version j.tx)),
+    ("branch", toJson j.tx.branch), ("input", toJson j.input), ("ordinal", toJson ordinal)]
+  match event with
+  | .attempt _ => throw (IO.userError "old-script protocol: unexpected local attempt")
+  | .hash .. => backend.call context event
+  | .verify trial .. =>
+    match ← Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake
+        job j.occurrence j.tx j.previous j.input ordinal trial with
+    | .error e => throw (IO.userError s!"old-script digest: {reprStr e}")
+    | .ok digest => backend.call context (.verify trial digest.val false)
+
+/-- Collect real, dynamically reached VM calls. Digest requests are made for
+actual trials, using their original event ordinals and resolved outputs. The
+caller must pass this transcript to `OldScript.finish`; collection alone is
+not a validation result. Provider and budget errors remain IO failures. -/
+def collect (backend : ScriptBackend.Backend) (identity : Json) (p : Policy.Prepared) :
+    IO (Except Error Transcript) := do
+  let jobs ← match plan p with
+    | .error e => return .error e
+    | .ok jobs => pure jobs
+  let mut records : List Record := []
+  let mut bytes := 0
+  for j in jobs do
+    let (events, verdict) ← ScriptTrace.drive
+      (answer backend identity p.request.parameters.job j) (program j)
+    let encoded := Json.arr (events.toArray.map ScriptBackend.eventJson)
+    bytes := bytes + encoded.compress.utf8ByteSize
+    if bytes > maxTranscriptBytes then
+      throw (IO.userError "old-script resource: transcript limit")
+    records := ⟨j.occurrence, j.input, events⟩ :: records
+    if let .error _ := verdict then break
+  return .ok ⟨Authorization.Legacy.binding p.flight.context.profile p.request, records.reverse⟩
+
+end Zcash.Runtime.NU8OldScript

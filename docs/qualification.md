@@ -2424,6 +2424,235 @@ programs. The older Linux native cutoff summary does not contain individual
 intermediate acceptance replies. The projected worker sessions are separate;
 neither establishes NU8 block acceptance.
 
+### Experimental NU8 acceptance
+
+Use the explicit `Zcash.Experimental.NU8.Acceptance` import and the
+[downstream example](../examples/downstream/NU8Acceptance.lean). Neither
+`Zcash` nor `Zcash.Experimental.NU8` exports this checker. The historical
+cutoff below still applies to the older worker.
+
+**Deployment.** Use the [selected decision](../decisions/modern-conformance.json).
+The expired-stream lane fixes the exact `configured-regtest-nu7.json` base
+and sets NU8 before genesis. The [funded history](../fixtures/nu8-acceptance/configured-regtest-nu8-history.json)
+already sets NU8 at H600. Both bound candidate heights to 600–639,
+branch `0x42e13092`. The proposal's height,
+branch and receipt time do not select policy. The first header still commits
+to its NU7 parent history. Only the child MMR begins a new V3 epoch; the
+pools, note frontiers, anchors, nullifiers, old balances and NSM reserve do
+not restart. The parser cut retains its historical revision identifier.
+The economics schedule and comparison use the separate contemporary ZIP
+revision in the decision. There is no public activation, peer selection or
+greatest-work rule here. A later upgrade, unsupported public gross domain
+or exhausted representation budget is not evidence of an invalid signature.
+
+**State and trust.** `scope` takes one complete predecessor, generation,
+original buffer and received time. The old UTXO table is derived from the
+typed entries. `validate` and `validateM` issue private-constructor `Ready`
+values. `validate_sound` and `validateM_sound` establish `Source`: exact
+original occurrences, the header and work, spent vectors, old common and
+new per-site signing messages, scripts, PQ checks and charges, shielded
+proofs/signatures, recovery, funding, typed residual inventory, pool writes,
+ledger and history. `Recorded` is the pure catalog projection, not a second
+definition of acceptance. The staged theorem interprets the same monadic
+checker with `Id`; it is not a proof of the OS, compiler or JSONL transport.
+The SHA interpretation, successful Equihash verdict, reached VM/Bonsai and
+shielded operations, parameter/build correspondence, Action binding-key fold
+and point encoding, recovery primitives and note-tree compression meanings
+remain explicit. Local BLAKE and assembly do not use a whole-append oracle.
+`tree_progress` and `Header.check_progress` are scoped converses, not
+universal completeness or provider availability.
+
+`Retained.switchM` validates replacements privately. A rejected or unavailable
+later block preserves the entire published path, including any branch that
+was provisionally detached. Generation advances retire outstanding work;
+reissuance validates again. `accept_history` needs an executed, authorized
+historical path through H599 with the selected initial roots, not an
+arbitrary imported snapshot. `Chain.live`, `Chain.pq_creator`,
+`Chain.pool_lookup` and `Chain.money` describe the retained suffix and
+`Source.conservation` preserves the predecessor's signed gap. A stronger
+supply conclusion still needs the separate historical seed audit.
+
+**Worker.** Run from the repository root with the locked tools. The
+`nu8_acceptance` arguments, in order, are the base profile, historical
+initialize and advance files, SHA and BLAKE workers, historical native
+worker, production Bonsai executable, its SHA-256, its Cargo.lock SHA-256
+and the production shielded worker. The replay consumes the checked genesis
+and 599 original blocks with receipts, never a post-activation snapshot.
+Use the session and generation in the latest reply. Send sorted compact
+JSON, one line per command. `switch` takes `session`, `generation`, `detach`
+(newest-first prefix of `issued`) and `blocks` (oldest first, each with
+`sourceHex` and `receivedAt`). `prepare` and `resume` take one `block` in
+place of those arrays. `resume` rechecks the owner and source before
+collecting fresh evidence. Only `ok` on a completed switch/resumption
+publishes. Inspect `progress`, `attempts`, `phase` and `observed`; `stale`,
+`provider`, `operational`, `unsupported` and `rejected` are distinct.
+
+Header context, solution length, target and work precede dispatch. Both
+Equihash and mixed shielded exchanges bound the deadline (60 s), stdout
+(64 MiB) and stderr (1 MiB) and terminate failed process groups. Mixed
+requests are limited to 32 MiB. A limit, timeout or unavailable executable
+is operational; an unsupported representation is unsupported; malformed,
+foreign, contradictory or incomplete replies are provider failures. A
+well-associated negative verdict is rejection. If multiple faults coexist,
+cheap header failure now precedes provider failure; transparent rejection
+precedes any shielded/recovery dispatch. The final authorization join
+replays the pure transparent check, not the native work. Test-only callers
+reduce the bounds and inject local transport faults; these are not proof
+or signature experiments.
+
+**Qualification.** Use a fresh external `E` with `Prefix-complete`,
+`LivePrefix`, `LiveFixtures`, `MixedFixtures` and `ShieldedFixtures` from
+the review inputs. `REV` is the full clean commit and `BUILD` is a new
+external directory. Populate the pinned Zebra dependency and locked Cargo
+cache first. `build` exports the commit, builds from fresh directories and
+audits the private modules in that same build. Use the seven absolute
+program paths it prints in the next command, never
+the proof/signature factories. The detached reader needs Python 3.11+,
+the listed sources and evidence, not native executables.
+
+```sh
+python3 -B tools/nu8_acceptance_identity.py build --root . --evidence "$E" --workspace "$BUILD" --revision "$REV"
+python3 -B tools/nu8_acceptance_campaign.py run --evidence "$E" --revision "$REV" \
+  --worker "$WORKER" --controls "$CONTROLS" \
+  --sha "$SHA" --blake "$BLAKE" --native "$HISTORICAL_NATIVE" \
+  --pq "$BONSAI_NATIVE" --shielded "$SHIELDED_NATIVE"
+python3 -B tools/nu8_acceptance_campaign.py verify --evidence "$E"
+python3 -B tools/nu8_acceptance_identity.py controls --evidence "$E" --revision "$REV"
+python3 -B tools/nu8_acceptance_capsule.py verify --archive "$ARCHIVE" \
+  --descriptor "$ARCHIVE.json" --log "$LOG"
+```
+
+**Reader-only qualification.** For the existing `80c9f2c368037cd3999b52d635c22226acedaa89`
+campaign, use a separate writable copy of the original evidence, its original
+`.tar.xz` and the matching `historical-canopy-reference`. Instead of `build`
+and `run`, issue the following once from the clean reader revision. Then use
+the same detached `verify` and `controls` commands above. Reviewers of the
+new capsule need only the detached commands, not the original archive or binary.
+
+```sh
+python3 -B tools/nu8_acceptance_identity.py bind-reader --evidence "$E" --revision "$REV" \
+  --producer-archive "$ORIGINAL_ARCHIVE" --native "$HISTORICAL_NATIVE"
+```
+
+`Proofs/Producer` contains the original build-source inventory from the
+pinned archive. It must still pass the original build, audit, program and
+campaign checks. `Proofs/Reader.json` binds that producer and its exact
+receipts to the separate consumer revision, listing both sides of every
+allowed Python change. All other inventoried inputs must agree. Neither the
+old build nor any old worker observation is attributed to the reader.
+`Proofs/TreeSupplement.json` covers only missing compression inputs, queried
+on the hash-checked original provider. The collector uses requests, never
+the candidate replies. It does not rerun a block, proof or historical replay.
+The detached reader checks the schedule and consumes the recorded answers;
+it does not establish provider authenticity or cryptographic correctness.
+
+| Native observation | Required detached consumer | Remaining boundary |
+| --- | --- | --- |
+| Equihash header, job, parameters, verdict | Original header and `nu8_header_provider.verify`, exact stage and generation | Recorded worker, configured context |
+| V7 digest inputs, sites and results; resolved coins | `v7_digest_reference` over block spans and spent vectors replayed from the checked parent, including same-block outputs | Independent source and digest readers |
+| V5/V6 and V7 shielded scopes, bundles, proof bytes and instances, messages, keys, signatures, derived binding key, ordered verdicts | `nu8_acceptance_bundles.legacy_plan`, `v7_authorization_reference.inventory` and exact request/response joins | Native proof and signature truth, including prescribed false sites |
+| Old Script, legacy ECDSA and PQ script, commitment, sites, operands, events, results and charges | Empty unlock / `OP_TRUE` for the old input; `v7_legacy_reference` and `v7_pq_reference` interpreters for the selected V7 programs | Reference agreement on these inputs, not general Script conformance |
+| V6/V7 Ironwood request, action, twelve calls, SDK plaintext, recipient, value, index and version | `ironwood_recovery_reference.check_action` for every output, including zero; separate exact `invalid-note` response | DiversifyHash and Sinsemilla NoteCommit; native early refusal |
+| Sapling and shared Orchard/Ironwood rounds, echoes and results | `Trees.append` from checked parent frontiers and original commitments, then `verify_runtime_trace` through eager empties, unchanged parents, appends and final roots | Recorded Pedersen and Sinsemilla compression answers |
+| History root, counts and resulting retained state | Original-byte MMR and independent complete-state projection, including cold replay and rollback | Historical origin and primitive meanings above |
+
+The ordinary verifier challenges the checked observations in memory after
+integrity checks. Wrong operands, even in a valid prerequisite of a failing
+block, must fail at the named semantic join. A missing independent answer is
+missing evidence, not an invalid tree or an invitation to use the worker's
+reply. These challenges do not demonstrate production false acceptance.
+
+`nu8_prefix_replay.py` reconstructs the historical input from the pinned
+script authority (H1–483 with Sapling recovery supplement) and the configured
+original corpus plus historical native adapter (H484–599). The ten original
+suffix cases and targeted remint metadata are in
+[the frozen corpus](../fixtures/nu8-acceptance/suffix.json). H600 is V6-only;
+H601 includes V5/V6/V7, a same-block spend, a PQ creation, fees and voluntary
+removal. H602 spends that PQ output and recovers V7 Ironwood coinbase notes
+of 5 and 0 zats. [H603](../fixtures/nu8-acceptance/suffix-spends.json) spends
+genuine Sapling and Orchard test notes from H426 and H483. Its witness
+provenance and generation commands are recorded with the original. All
+fixture seeds are public deterministic test material, never wallet keys.
+Remining or regenerating proofs does not reproduce an original run identity.
+
+**Funded lineage.** `nu8_funded_prefix.py` fixes a distinct deployment
+before checking genesis. Streams 2 and 3 run from H296 through H635;
+the first 33 direct recipients remain unchanged, then the last P2PKH
+recipient repeats for seven periods. This is not the supplied profile's
+P2SH schedule. Before H600 the direct payment is a real coinbase output.
+Genesis and H1–107 reuse the original observations: identical original
+requests and active rules, with only the profile hash mapped in the job.
+`LivePrefix/applicability.jsonl` preserves both sides. H108–505 use the
+funding corpus (including H486 reissuance); `nu8_funded_prefix_mine.py`
+extends it with checked H506–599. `nu8_funded_prefix_verify.py` reprocesses
+the later native jobs and cold-replays the result. The detached reader
+checks the mapping, source continuity, job owners and observations; it
+does not rerun these providers.
+
+For `Origin`, the path witness is the historical execution from the
+configured genesis, not the final H599 observation. Its active 120-leaf
+NU7 MMR, predecessor window and configured cut are retained. The source
+and initial-root agreements still require the historical primitive and
+tree meanings. `accept_history` then consumes `Active` for the retained
+sequence of issued scopes, using each successful `Source` at the very
+same installed pool and ledger cut. `Chain.money` telescopes the actual
+balances, including both lockboxes, not the sum of reserve and issued
+money. Detaching activation restores the historical object. Neither
+replaying receipts nor equality of two observations proves those premises
+unconditionally.
+
+**Required cases.** The [funded originals](../fixtures/nu8-acceptance/live-suffix.json)
+add 12,500,002 deferred and 8,333,334 FDLDF zats per block, starting
+from 8,400,000,222 and zero respectively. Reserve starts at 23,670
+and reaches 23,607 at H603; a competing H600 includes fees and starts
+at 23,655 rather than 23,651. Both branches spend a real H426 coin.
+No second seed is credited.
+
+| Deployment and height | Distinct obligation | Nearby refusal |
+| --- | --- | --- |
+| Funded H600, H603 | V7 explicit deposit map and history | Expired-lane wrong deposit, reset, invalid Equihash |
+| Funded H601, competing H600 | V5 implicit claim, V7 legacy spend and PQ creation | H601 one-zat short claim |
+| Funded H602 | V6 implicit claim, Ironwood output proof, binding and recovery (0, 5); V7 PQ fee 13 and voluntary removal 2 | Bad V6 binding; independently signed invalid note |
+| Expired H601–602 | V7 Ironwood output and recovery (5, 0), same-block V7-to-V5 spend, later PQ spend | Old Script, anchor, nullifier, fee and deposit failures |
+| Expired H603 | V5 common-message and [V7 per-site](../fixtures/nu8-acceptance/alt-spends.json) Sapling and Orchard spends against the same parent | V5 binding; V7 Sapling and Orchard signature failures |
+
+The matrix is by adapter, not every possible product of fields.
+V5 has Sapling/Orchard, not the V6 Ironwood wire; V6 and V7 coinbase
+Ironwood recovery have distinct readers (`Economics.recoveryJob`). Only
+V7 carries the deposit map (`Fees.Entitled`); the old claim instead checks
+signed intermediates and both implicit credits (`Fees.LegacyTerms`).
+Present zero-value actions still require proofs, signatures, binding and
+ordered recovery. Empty bundles are not substitutes. See
+`nu8_acceptance_stages.py` for required milestones, original jobs and
+negative verdicts, and `nu8_acceptance_campaign.py` for retained operations,
+cold replay and omission controls.
+
+`nu8_acceptance_semantic.py` compiles an isolated change to both the
+shared-budget predicate and its checker. Their correspondence still holds;
+the fixed 350-vs-330 expectation distinguishes the result. Its history
+probe supplies an H601 tree to H600 **only** as a separating stage input.
+It changes the constructed leaf without a comparator and separately moves
+reset ahead of the parent commitment check. The controls worker also
+challenges actual PQ accounting, paired omission of a zero recovery, and
+omission of a V5 verification job with its evidence. These shortened
+consumers never issue tickets. Damaged replies, wrong optional comparisons,
+projection mutations and identity failures are separate integrity checks.
+
+The primary streams expired by H412. The separate `supplied-funded` control
+changes the predecessor profile, not the historical evidence. At H600 it
+checks credits of 12,500,002 deferred and 8,333,334 FDLDF zats, then restores
+that **supplied** predecessor. Do not attribute those credits to primary
+ancestry or confuse them with the independent funded lineage. Only the
+controls executable exposes that basis or damages primitive
+observations. Its late comparisons use alternative MMR roots recomputed with
+the wrong pool cut or a premature reset. Receipt-association failures are not
+cryptographic false results. The reader also compares each published state,
+including every map value and retained header, with independent projections.
+Note-tree calculations reconsume recorded compression and native whole-tree
+comparisons. Modern component observations against the earlier H600–602 run
+are corroboration, not modern-node admission, H603 conformance or a fresh
+execution of that earlier binary.
+
 ### Experimental NU8 economics
 
 `Zcash.Experimental.NU8.Economics.prepare` and `staged` take the parent,

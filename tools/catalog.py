@@ -494,7 +494,7 @@ BLOCK_OWNER = "Zcash.Experimental.NU8.Block"
 MIXED_EXPERIMENTAL = (ZIP219_OWNER, "Zcash.Experimental.NU8.Fees", "Zcash.Experimental.NU8.Coins",
                       "Zcash.Experimental.NU8.Policy", "Zcash.Experimental.NU8.ShieldedState",
                       "Zcash.Experimental.NU8.Authorization.Legacy", "Zcash.Experimental.NU8.Authorization.PQ",
-                      "Zcash.Experimental.NU8.Economics")
+                      "Zcash.Experimental.NU8.Economics", "Zcash.Experimental.NU8.Acceptance")
 
 
 def _experimental_owner(owner: Any) -> bool:

@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Coins.CompositionProofs
+public import Zcash.Experimental.NU8.Coins.Legacy
 public import Zcash.Chain.Historical.UtxoBytesProofs
 public import Zcash.Validation.Historical.PoolEffectsProofs
 
@@ -12,12 +13,6 @@ open Zcash.Types Zcash.Encoding.Fields Zcash.Network.Historical
 open Zcash.Validation.Historical
 open Zcash.Validation.Historical.UtxoProvenance
 open Zcash.Primitives
-
-/-- The retained historical output is embedded without changing any source field.
-`none` identifies a parent entry, not a fabricated candidate occurrence. -/
-def embedLegacy (u : Utxo) : Coin :=
-  ⟨u.point, .legacy ⟨u.output.value, u.output.scriptPubKey⟩,
-    u.originHeight, u.coinbase, u.originVersion, none⟩
 
 def legacyInput (i : TxInput) : Input := ⟨i.point, .legacy, i.sequence⟩
 
@@ -151,10 +146,6 @@ private theorem historical_version {co : Consensus} {height : Nat} {era : Era} {
         ((if p then x else y) = z) ↔ (p ∧ x = z) ∨ (¬p ∧ y = z) := by
       by_cases h : p <;> simp [h]
     cases params : co.nu7 <;> simp [sourceEraAt, active, params, choice] at selected
-
-/-- Preserve the actual keys and all the stored fields, in canonical map order. -/
-def legacyEntries (old : UtxoTable) : List (OutPoint × Coin) :=
-  old.toList.map fun (k,u) => (k,embedLegacy u)
 
 private theorem import_entries {co cut} {entries : List (OutPoint × Coin)}
     (distinct : (entries.map Prod.fst).Nodup)

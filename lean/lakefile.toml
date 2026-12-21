@@ -203,6 +203,22 @@ name = "nu8_policy_probe"
 root = "Zcash.Runtime.NU8PolicyProbe"
 
 [[lean_exe]]
+name = "nu8_acceptance"
+root = "Zcash.Runtime.NU8AcceptanceProbe"
+
+[[lean_exe]]
+name = "nu8_acceptance_controls"
+root = "Tests.NU8AcceptanceControls"
+
+[[lean_exe]]
+name = "nu8_transport"
+root = "Tests.NU8Transport"
+
+[[lean_exe]]
+name = "nu8_transport_worker"
+root = "Tests.NU8TransportWorker"
+
+[[lean_exe]]
 name = "v7_pq_vectors"
 root = "Tests.V7PQVectors"
 

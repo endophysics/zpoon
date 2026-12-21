@@ -18,6 +18,7 @@ open Zcash.Runtime.WireV7.Transport
 structure Backend where
   native : String
   build : Build
+  lockFile : String
   trace : Bool
 
 abbrev Driver := ExceptT String IO
@@ -58,11 +59,11 @@ can select a VM continuation. A missing provider is distinct from rejection.
 Only qualification requests the exact consumed request/reply on stderr. -/
 private def supervisor : String := r#"
 import hashlib,json,os,selectors,signal,subprocess,sys,time
-path,binary,lock=sys.argv[1:]
+path,binary,lock,lockfile=sys.argv[1:]
 def fingerprint(path):
     with open(path,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
 try:
-    if fingerprint(path)!=binary or fingerprint('../crates/bonsai-native/Cargo.lock')!=lock: sys.exit(10)
+    if fingerprint(path)!=binary or fingerprint(lockfile)!=lock: sys.exit(10)
     p=subprocess.Popen([path],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
 except OSError: sys.exit(11)
 data=memoryview(sys.stdin.buffer.read())
@@ -116,7 +117,7 @@ private def exchange (backend : Backend) (request : Json) (field : String) : Dri
   let data := request.compress ++ "\n"
   if data.utf8ByteSize > 32 * 1024 * 1024 then throw "limit"
   let process ← liftM (IO.Process.output {cmd := "python3", args := #["-I", "-S", "-c", supervisor,
-    backend.native, backend.build.binarySha256, backend.build.lockSha256]} (some data)).toBaseIO
+    backend.native, backend.build.binarySha256, backend.build.lockSha256, backend.lockFile]} (some data)).toBaseIO
   let .ok run := process | throw "capability"
   if run.exitCode != 0 then
     throw (match run.exitCode.toNat with

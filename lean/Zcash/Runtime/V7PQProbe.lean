@@ -62,4 +62,4 @@ def main (args : List String) : IO Unit := do
   let native :: binary :: lock :: options := args
     | throw (IO.userError "expected bonsai-native binary-sha256 lock-sha256 [--trace]")
   unless options.isEmpty || options == ["--trace"] do throw (IO.userError "invalid PQ options")
-  Zcash.Runtime.V7PQ.run ⟨native, ⟨binary, lock⟩, !options.isEmpty⟩
+  Zcash.Runtime.V7PQ.run ⟨native, ⟨binary, lock⟩, "../crates/bonsai-native/Cargo.lock", !options.isEmpty⟩

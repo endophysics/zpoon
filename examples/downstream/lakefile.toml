@@ -100,6 +100,9 @@ name = "V7Block"
 name = "NU8Policy"
 
 [[lean_lib]]
+name = "NU8Acceptance"
+
+[[lean_lib]]
 name = "V7State"
 
 [[lean_lib]]

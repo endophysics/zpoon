@@ -73,6 +73,7 @@ import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Chain.Historical.SigopsProofs
 import all Zcash.Chain.Historical.SigopsSpec
+import all Zcash.Chain.Retained
 import all Zcash.Chain.Seeded.Exec
 import all Zcash.Chain.Seeded.Spec
 import all Zcash.Exec

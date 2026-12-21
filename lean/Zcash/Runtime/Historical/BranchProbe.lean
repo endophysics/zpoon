@@ -1,156 +1,19 @@
 module
 
-import Zcash.Chain.Historical.BranchExec
-import Zcash.Chain.Historical.SeedExec
-import Zcash.Runtime.Historical.Protocol
-import Zcash.Runtime.Historical.History
-import Zcash.Runtime.Historical.ScriptTrace
-import Zcash.Runtime.Historical.SaplingTree
+public import Zcash.Runtime.Historical.BranchRuntime
 
 namespace Zcash.Runtime.Historical.BranchProbe
-
 open Lean Zcash.Types Zcash.Validation.Historical Zcash.Chain.Historical.Branch
 open Zcash.Primitives Zcash.Primitives.Historical
 open Zcash.Chain.Historical
 
-private structure Providers where
-  sha : String
-  blake : String
-  history : History.Backend
-  note : NoteTree.Backend
-  sapling : NoteTree.Backend
-  localHash : Bool
-  sequence : IO.Ref Nat
-
-private abbrev Transport := ExceptT Failure IO
-
-private def backend (p : Providers) : IO (Backend Transport) := do
-  let job ← p.sequence.modifyGet fun n => (n + 1, n + 1)
-  let trace ← IO.mkRef []
-  let sha := fun requests => ExceptT.mk do
-    match ← (LegacyIdentity.exchange p.sha trace requests).run with
-    | .error .transportLimit => return .error Failure.resource
-    | .error _ => return .error .provider
-    | .ok replies => return .ok replies
-  let blake := fun (requests : List Blake2b256.Batch.Request) => ExceptT.mk do
-    if p.localHash then
-      if requests.isEmpty then return .ok []
-      if requests.any (fun r => r.input.size > Blake2b256.Batch.maxInputBytes) then return .error Failure.resource
-      if let .error _ ← (SignatureDigest.envelope requests).run then return .error Failure.resource
-      return .ok (ConcreteBlake.exchange requests)
-    match ← (SignatureDigest.exchange p.blake trace requests).run with
-    | .error .transportLimit | .error .requestLimit => return .error .resource
-    | .error _ => return .error .provider
-    | .ok replies => return .ok replies
-  let authorize : MixedBlockValidation.Prepared → List Receipt → Transport (Exchanges Transport) := fun scope receipts => do
-    let .ok noteJob ← liftM p.note.allocateJob | throw Failure.resource
-    let .ok saplingJob ← liftM p.sapling.allocateJob | throw Failure.resource
-    unless noteJob == saplingJob do throw Failure.provider
-    let script ← liftM (ScriptTrace.capture p.note.path job scope.commitments.projection scope.prepared receipts p.localHash)
-    let rounds ← liftM (IO.mkRef (#[] : Array Json))
-    let history := if p.localHash then History.concreteExchange else p.history.exchange
-    let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
-      if ← liftM script.replayMismatch then throw Failure.provider
-      match result with
-      | .ok _ | .error (.scriptExecution (.script ..)) =>
-        unless ← liftM script.exhausted do throw Failure.provider
-      | .error (.historyTransport e) => liftM (p.history.retireRejectedStream e)
-      | _ => pure ()
-    return (⟨script.exchange blake, fun call req => liftM (history rounds call req),
-      fun req => liftM (p.note.exchange none req), fun req => liftM (SaplingTree.exchange p.sapling none req),
-      noteJob, script.receipts, inspect⟩ : Exchanges Transport)
-  return ⟨sha, blake, authorize, job⟩
-
-private def attempt (p : Providers) (limit : Nat) : Checker IO := fun c input => do
-  if c.generation ≥ limit then return .error .resource
-  try
-    match ← (validateM (← backend p) c input).run with
-    | .error e => return .error e
-    | .ok result => return result
-  catch _ =>
-    p.history.stop
-    p.note.retire
-    p.sapling.retire
-    return .error .provider
-
-/-- The legacy request tag identifies a captured input, not a branch owner.
-Advance/switch deliberately reuse observations: `validateM` freshly prepares
-the whole buffer and its checker matches the ordered full jobs, including
-previous outputs. Script and staged primitive exchanges run anew. -/
-private def candidate (frame : Json) : Except String Candidate := do
-  let request ← frame.getObjVal? "request"
-  let raw ← LegacyIdentity.decodeHex (← request.getObjVal? "sourceHex")
-  let receivedAt ← frame.getObjValAs? Nat "receivedAt"
-  unless (← frame.getObj?).size == 3 && (← request.getObj?).size == 6 &&
-      !(← request.getObjValAs? String "id").isEmpty && (← request.getObjValAs? Nat "job") < 2^64 &&
-      (← request.getObjValAs? Nat "start") == 0 && (← request.getObjValAs? Nat "limit") == raw.size &&
-      (← request.getObjVal? "parentHistoryRoot") == .null && receivedAt < 2^64 && raw.size ≤ 2100000 do
-    throw "expected exact original frame"
-  let .ok receipts := Protocol.decodeFinalizeFrame (← frame.getObjVal? "finalize").compress
-    | throw "invalid receipt envelope"
-  return ⟨⟨raw, receivedAt⟩, receipts⟩
-
-private def mapJson {α β} (rows : List (α × β)) (key : α → Json) (value : β → Json) : Json :=
-  .arr (rows.toArray.map fun (k, v) => .arr #[key k, value v])
-
 private def hash (h : Hash32) : Json := .str h.displayHex
-private def inventory (m : Zcash.Validation.Historical.HashSet) := mapJson m.toList hash hash
-
-/-- The legacy snapshot omits some map values and dormant pools. Include
-all ten key/value maps and both stored and logical NSM, without changing
-that worker's protocol. The profile's serialized consensus was decoded by
-that same worker and must equal this actual state's complete deployment. -/
-private def observe (initial : State) (consensus : Json) (s : State) : IO Json := do
-  unless decide (s.profile = initial.profile) do throw (IO.userError "deployment changed")
-  let mut cursor := Protocol.snapshotCursor s
-  let mut rows := #[]
-  while true do
-    let some (row, next) := Protocol.nextSnapshotFrame cursor | break
-    rows := rows.push row
-    cursor := next
-  let profile := Json.mkObj [("profileId", .str s.profile.profileId), ("profileSha256", .str s.profile.profileSha256),
-    ("zebraCompatible", toJson s.profile.zebraCompatible), ("consensus", consensus)]
-  let coins := mapJson s.utxos.toList (fun k => .arr #[hash k.hash, toJson k.index.toNat]) fun u =>
-    Json.mkObj [("hash", hash u.point.hash), ("index", toJson u.point.index.toNat), ("value", toJson u.output.value),
-      ("scriptPubKey", .str (Protocol.hexOfBytes u.output.scriptPubKey)), ("originHeight", toJson u.originHeight),
-      ("coinbase", toJson u.coinbase), ("originVersion", toJson u.originVersion)]
-  let trees := mapJson s.sprout.anchors.toList hash fun tree => Json.mkObj [("root", hash tree.root),
-    ("frontier", .str (Protocol.hexOfBytes tree.frontier)), ("leafCount", toJson tree.leafCount)]
-  let ancestry := mapJson s.prefix.toList toJson fun e => Json.mkObj [("height", toJson e.height),
-    ("blockHash", hash e.blockHash), ("rawSha256", hash e.rawSha256)]
-  let maps := Json.mkObj [("utxos", coins), ("prefix", ancestry), ("sproutAnchors", trees),
-    ("sproutNullifiers", inventory s.sprout.nullifiers), ("saplingAnchors", inventory s.sapling.anchors),
-    ("saplingNullifiers", inventory s.sapling.nullifiers), ("orchardAnchors", inventory s.orchard.anchors),
-    ("orchardNullifiers", inventory s.orchard.nullifiers), ("ironwoodAnchors", inventory s.ironwood.anchors),
-    ("ironwoodNullifiers", inventory s.ironwood.nullifiers)]
-  return Json.mkObj [("snapshot", .arr rows), ("modern", Protocol.modernSnapshot s), ("maps", maps),
-    ("profile", profile), ("headerWork", toJson (s.headers.map (·.work))),
-    ("nsmRaw", toJson s.nsmValueBalance), ("saplingActive", toJson s.sapling.active)]
-
-private def code : Failure → String
-  | .stale => "stale" | .record => "record" | .unavailable => "unavailable"
-  | .provider => "provider" | .resource => "resource"
-  | .prepare (.prepare (.unsupported .nu8)) => "capability"
-  | .prepare _ => "prepare"
-  | .finish (.completion .receipt) => "receipt"
-  | .finish (.scriptExecution (.script ..)) => "script"
-  | .finish (.saplingRecovery _) => "sapling-recovery-provider"
-  | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"
-  | .finish _ => "finish"
 
 /-- Qualification holds at most the last private preparation. It never
 promotes it to the live slot, even if the consensus state is identical. -/
 private structure Capture where
   issued : Array Nat := #[]
   plan : Option Pending := none
-
-private def prepare (p : Providers) (c : Controller) (source : Input) : IO (Except Failure Pending) := do
-  try
-    match ← (prepareM (← backend p) c source).run with
-    | .error e => return .error e
-    | .ok (.error e) => return .error (.prepare e)
-    | .ok (.ok scope) => return .ok (pending c source scope)
-  catch _ => return .error .provider
 
 /-- Bounded instrumentation of the actual checker. At the final call it
 persists a genuine preflight, then runs the full check with the supplied

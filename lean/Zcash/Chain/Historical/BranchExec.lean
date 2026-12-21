@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.BranchJournal
+public import Zcash.Chain.Retained
 public import Zcash.Validation.Historical.ConcreteBlakeExec
 
 @[expose] public section
@@ -44,11 +45,8 @@ def undo (generation : Nat) (path : Path) (key : Handle) : Except Failure Path :
     if applicable generation path.state edge key then .ok ⟨restore edge, earlier⟩
     else .error .record
 
-def rewind (generation : Nat) (path : Path) : List Handle → Except Failure Path
-  | [] => .ok path
-  | key :: keys => match undo generation path key with
-    | .error reason => .error reason
-    | .ok parent => rewind generation parent keys
+def rewind (generation : Nat) (path : Path) : List Handle → Except Failure Path :=
+  Zcash.Chain.Retained.rewind (undo generation) path
 
 /-- Only indices into this session's active stack are accepted on the wire.
 An index on another fork or in the wrong position cannot select a substitute. -/
@@ -155,37 +153,24 @@ def install {c : Controller} {candidate : Candidate} (accepted : Checked c candi
 abbrev Checker (m : Type → Type) :=
   (c : Controller) → (candidate : Candidate) → m (Except Failure (Checked c candidate))
 
-structure Stop where
-  reason : Failure
-  progress : Nat
-  /-- Last scope handed to the checker, including the failing check. -/
-  issued : Nat
+abbrev Stop := Zcash.Chain.Retained.Stop Failure
 
 /-- A failed attempt carries a stage and count, never a speculative path. -/
 def rebuildM [Monad m] (check : Checker m) (work : Controller) (progress : Nat) :
-    List Candidate → m (Except Stop Controller)
-  | [] => pure (.ok work)
-  | input :: rest => do
-    match ← check work input with
-    | .error e => return .error ⟨e, progress, work.generation⟩
-    | .ok accepted => rebuildM check (install accepted) (progress + 1) rest
+    List Candidate → m (Except Stop Controller) :=
+  Zcash.Chain.Retained.rebuildM Controller.generation check install work progress
 
-structure Outcome where
-  published : Controller
-  failure : Option Failure
-  progress : Nat
+abbrev Outcome := Zcash.Chain.Retained.Outcome Controller Failure
 
 def retire (c : Controller) : Controller := ⟨c.active, c.generation + 1⟩
 
-def settle (original : Controller) (count : Nat) : Except Stop Controller → Outcome
-  | .error stop => ⟨⟨original.active, stop.issued + 1⟩, some stop.reason, stop.progress⟩
-  | .ok work => ⟨if count = 0 then retire work else work, none, count⟩
+def settle (original : Controller) (count : Nat) : Except Stop Controller → Outcome :=
+  Zcash.Chain.Retained.settle (fun c generation => ⟨c.active, generation⟩) retire original count
 
 def switchM [Monad m] (check : Checker m) (c : Controller) (keys : List Handle)
-    (blocks : List Candidate) : m Outcome := do
-  match rewind c.generation c.active keys with
-  | .error reason => return ⟨retire c, some reason, 0⟩
-  | .ok base => return settle c blocks.length (← rebuildM check ⟨base, c.generation⟩ 0 blocks)
+    (blocks : List Candidate) : m Outcome :=
+  Zcash.Chain.Retained.switchM Controller.generation Controller.active Controller.mk
+    retire rewind (rebuildM check) settle c keys blocks
 
 def switchBranch (p : Interpreters) (c : Controller) (keys : List Handle) (blocks : List Candidate) : Outcome :=
   switchM (m := Id) (validate p) c keys blocks
