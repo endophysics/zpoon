@@ -1688,14 +1688,15 @@ def contexts(root: Path, output: Path, arguments: Any) -> ContextEvidence:
     received_early = _received_too_early(v6_context, output, IDS["received_early"])
     v5_inflow = _v5_orchard_inflow(by_id[IDS["nu63_mixed"]], output, IDS["v5_orchard_inflow"], job=83_710)
     v5_coinbase = _v5_orchard_coinbase(by_id[IDS["nu63_mixed"]], output, IDS["v5_orchard_coinbase"], job=83_711)
-    admission_controls = ((received_early, "header-time"),
-                          (v5_inflow, "orchard-restricted"), (v5_coinbase, "coinbase"))
-    for control, code in admission_controls:
+    admission_controls = ((received_early, "operational", "local-future"),
+                          (v5_inflow, "prepare", "orchard-restricted"),
+                          (v5_coinbase, "prepare", "coinbase"))
+    for control, kind, code in admission_controls:
         expected[control.identifier] = _record_expected(output, control)
         artifacts.extend((expected[control.identifier]["artifact"], identity(control.prefix)))
         response = _probe(root, output, control.identifier, arguments, control, commands, artifacts, finalize=None)
-        _assert_component_refusal(response, control, kind="prepare", code=code, label=control.identifier)
-        case = bound_case(control, response, kind="prepare", code=code)
+        _assert_component_refusal(response, control, kind=kind, code=code, label=control.identifier)
+        case = bound_case(control, response, kind=kind, code=code)
         if control.identifier in {IDS["v5_orchard_inflow"], IDS["v5_orchard_coinbase"]}:
             case["structuralAdmissionControl"] = "original-byte V5 Orchard admission"
         cases.append(case)

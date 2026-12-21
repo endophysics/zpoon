@@ -776,6 +776,25 @@ Public CI runs the pure checks and fast cases. The full bounded suite runs
 on a provisioned Linux host and includes all required profiles and the
 mandatory adversarial campaign. It does not include a long Mainnet replay.
 
+The [greatest-work gate](historical-validation.md#greatest-work-selection)
+uses the same `INPUTS/branch` Script authority as seed backing. For a portable
+review, verify the separately authenticated distribution with a trusted reader
+before reconsuming the contained observations. Upload **every** `part-*.tar.xz`
+and the exact external `index.json` together. Communicate the expected
+`INDEX_SHA256` separately, not by hashing the recipient's copy. Without the
+index or that expectation the delivery is incomplete. `EXTRACTED` must be fresh:
+
+```sh
+python3 -B tools/work_delivery.py verify --index "$DIST/index.json" \
+  --sha256 "$INDEX_SHA256" --dest "$EXTRACTED"
+python3 -B tools/work_qualification.py --portable-root "$EXTRACTED/source" \
+  --output "$EXTRACTED/work" --expected-contract-digest "$CONTRACT"
+```
+
+This does not run extracted code, rebuild Lean modules or validate the
+availability of excluded native binaries. Use a matching independently
+selected checkout for both reader commands.
+
 ## 4. Assemble the review handoff
 
 Supply an exact source archive or immutable checkout, including the selected

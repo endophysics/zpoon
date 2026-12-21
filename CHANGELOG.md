@@ -1,5 +1,15 @@
 # Changelog
 
+## Historical greatest-work selection
+
+- Compare checked descendants of one retained prefix by exact cumulative
+  work, preferring the first locally received leaf on ties. Anchor, retention
+  and rollback policy restrict the comparison without changing block validity.
+- Allow delayed checks and retries with fresh clock evidence without changing
+  first reception. Report local-future waits separately from consensus failures.
+- Add `historical-work` qualification for atomic publication, complete-state
+  replay, stale operations and separation from seed-backing audits.
+
 ## Integrity contract storage
 
 - Reduce the size of `requirements/current-contract.json` without changing

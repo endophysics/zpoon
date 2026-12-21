@@ -8,7 +8,8 @@ namespace Zcash.Chain.Historical.Branch
 
 open Zcash.Validation.Historical Zcash.Primitives Zcash.Primitives.Historical
 
-/-- The complete original buffer and its local receipt time, not an alleged block DTO. -/
+/-- Complete original buffer and local time evidence. On a certified edge
+`receivedAt` is the successful validation time, not the reception ordinal. -/
 structure Input where
   raw : ByteArray
   receivedAt : Nat

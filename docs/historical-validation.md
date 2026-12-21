@@ -10,8 +10,9 @@ original block buffers, receipt times and the checked mixed validator. `detach`
 publishes the selected ancestor. `switchBranch` instead keeps the old tip until
 the full replacement succeeds. The newest edge is undone first; handles must
 match the current generation, occurrence, deployment and full parent and child.
-Only locally retained records can be selected. There is no snapshot import,
-fork choice, persistent store or promise of native authorization truth.
+Only locally retained records can be selected. Direct switching is separate
+from [greatest-work selection](#greatest-work-selection). Neither route
+imports snapshots, persists state or establishes native authorization truth.
 
 Generations are unbounded, session-local naturals outside consensus state.
 A failed switch keeps the original tip **and record spine**, but retires past
@@ -81,6 +82,166 @@ The H109 Orchard siblings retain the same transaction bytes under the H108
 parent. Re-mining the header changes the occurrence, not the transaction's
 authorization context. The gate checks rollback, legal reuse and H110 on the
 replacement, as well as the separate transparent sibling at H478.
+
+## Greatest-work selection
+
+`historical_branch_probe` can take ownership of an already checked prefix and
+compare competing descendants. It does not import candidate states. The prefix
+is rank 0; the session makes no claim about arrivals before it opened.
+
+### Source and policy
+
+At `fe4349d6a619e05226c261a9b2517c86a5fe18bf`, `protocol.tex:4098–4102`
+requires the sum of **all** blocks' work and then the first received **leaf**.
+`workdef:15164–15167` gives `floor(2^256 / (target + 1))`. The prescribed
+genesis contributes once. Selection uses unbounded `Nat`, not the history
+MMR's modular field. A checked edge supplies a valid compact target before
+any storage default can be used. Height, header time, hash ordering, verification
+order and a peer's advertised score do not break ties. A positive contribution
+also means a permitted descendant always beats its own ancestor.
+
+`protocol.tex:14703–14707` makes the median-time restrictions consensus
+rules. Lines 14740–14743 instead apply the two-hour bound to the validator's
+**current** clock: a refusal can pass later. Freezing the clock at first
+reception would contradict this clause. Keep the ordinal, not a deadline.
+This decision is independent of the difficulty-window and anchor questions.
+
+`blockchain` requires the trusted settled activation for Mainnet funds or
+display. Choose a trusted height and activation hash externally: the upgrade
+named in the pinned narrative is not an authenticated current deployment.
+A missing required anchor permits nothing. Research mode is **not** that trust
+assumption. The protocol describes a 100-block implementation bound but makes
+a limit optional. At Zebra `534549fe6b4c851b4785515fd03380cbea9e1a23`,
+`zebra-chain/src/parameters/constants.rs:33` uses 1,000. Neither number is
+enforced as consensus invalidity. The floor is the earliest usable common
+ancestor and the inclusive horizon counts removed active edges only.
+
+Zebra's `zebra-state/src/service/non_finalized_state/chain.rs:2490–2566`
+compares partial sums above a common finalized base and uses local tip
+receipt stamps, with additional handling of missing/equal stamps. Here
+distinct ordinals never tie. No operator preference API is modeled.
+`work-zebra-observe` compares the pinned `CompactDifficulty::to_work`
+on its per-block `u128` domain and records invalid targets and overflow
+separately. There is no cumulative native-width equivalence claim.
+
+ZIP 200 (lines 143–155, 188–199) leaves parent-context validation and upgrade
+placement in force on every candidate, including across rollback. Unknown
+parents do not justify invalidation. The inherited PoW inventory and
+[partial-window decision](../decisions/historical-short-window.json) are
+unchanged. The configured Canopy height 106 and NU7 height 480 do not settle
+the 17+11 versus 30-header discrepancy or qualify earlier schedules. No
+network discovery, durable storage, pruning performance, finality, liveness
+or public-chain authentication follows.
+
+### Offline commands
+
+After initialization and any direct checked prefix, send `workOpen` with
+`profile`, `digest`, `genesis` (display hash) and `policy`. Every work command
+also needs the actor's current `generation`, `revision` (initially zero) and
+boolean `observe`. `policy` contains `anchor` (`{"height":h,"block":hash}`,
+`null` for missing, or `"research"`), `retainedFrom`, and `maxUndo` (natural
+or `null`). No outstanding live preparation may be adopted. After opening,
+direct writes and live replies cannot bypass the registry.
+
+- `workReceive` takes `parent` (ordinal), exact `sourceHex` and `receivedAt`
+  (first observation time). Receipt means a complete, exactly decoded block
+  at a registered parent, even if parent checking is pending. The controller
+  assigns a strictly increasing ordinal per new `(parent ordinal, complete
+  original bytes)` identity, **not** by sorting timestamps. Re-observation
+  with any representable time returns the same rank and unchanged book.
+  No slots are forgotten until session end. `workAnnounce` with `advertised`
+  creates no eligible entry.
+- `workCheck` takes `rank`, `block` and `budget` (at most 1,024). In this
+  frame `block.receivedAt` is the **validation attempt** time: an unsigned
+  64-bit local observation no earlier than first reception. Delayed checks
+  and retries need no new registration. The actor requires the same bytes,
+  resolves the parent from the notice and prepares the full receipt vector
+  against its checked state. It accepts neither a posted state nor a score.
+  A clock-only refusal is `timeDeferred` with `failure` stage `prepare` and
+  reason `local-future`. Retry at or after `nTime - localFutureSeconds`.
+  Range or median failures remain `rejected` / `prepare` / `header-time`.
+  Missing receipts, provider failure and exhausted budget are operational.
+  Every actual attempt advances generation and revision, even on failure:
+  obtain a fresh plan. Preflight refusals and duplicates do not. Successful
+  edges permanently retain the attempt's time for replay, cuts, tickets and
+  audit. A duplicate cannot change a certified entry. A suspended **live**
+  response still requires its exact original time and independent owner.
+  `workPolicy` replaces `policy` and advances the revision. With `observe:true`,
+  `checked` lists *all* successes, including excluded ones, their ranks,
+  work, cuts and policy statuses, alongside the full active state.
+- `workPlan` returns the winning rank; retain its `[generation,revision]` as
+  `owner` for `workPublish` with `budget`. The actor keeps the ticket itself.
+  Empty eligibility yields `empty`; a disallowed incumbent with otherwise
+  admissible candidates yields `activeExcluded`. Publication compares the
+  current nomination and exact ticket again. A stale selection issues no work.
+  Attempted scopes retire even on failure. No fallback is automatic.
+- `workRewind` with `rank` is separate offline undo, **not** selection.
+  It restores only a permitted checked ancestor from the current journal.
+  `seedAudit` remains read-only. It does not consume a ticket or filter a path.
+
+### Proof and execution boundary
+
+In `Zcash.Chain.Historical.Selection`, `Managed p root s` requires a
+`Registry` rooted at a certified prefix under one interpretation `p`, a
+certified active history and its matching checked representative. `managed_start`
+and the `Managed.after…` results cover receipt, checking, policy changes,
+rewind and publication. `complete_success` records each successful install;
+`complete_keeps` preserves earlier successes. `complete_attempt_binding`
+connects the original notice to the exact checker call and installed edge.
+`retry_after_deferral` proves readiness at a later representable time, not
+success. `localFuture_mono` concerns only the local inequality; neither
+the validator nor its providers are assumed monotone. A `Path` or `Book` alone is not
+a certificate. `incumbent` includes a permitted active representative.
+`greatest` relates `winner s = some t` to membership and permission, one
+`SourceTotal t.path W`, and for **every** permitted member with source total
+`w`, `w ≤ W` and `w = W → t.rank ≤ other.rank`. `reorder` holds for any
+permutation with the same ranks. `stored_total` derives the score rather
+than assuming it. `common_cut` and `cut_greatest` use full chronological
+original occurrences, not hashes or transaction effects.
+
+`publication` assumes `Managed`, `Branch.Refines p check` and an actual
+`published` result. It gives the exact live ticket, greatest path, authorized
+incumbent, successful rewind, old and fresh certified extensions of the
+same cut, chronological replacement sources, successful `switchM`, fresh
+generation and `Matches` (originals plus complete `ConsensusEq`).
+`replay` agrees with any direct pure replay from that base. `refused`
+retains the original active path, not just its hash. `provenance` lifts
+original creators, histories, nullifier and anchor inventories; tree
+conclusions require the corresponding initial-root agreements.
+
+The `Id` refinement covers pure validation and staged observations under
+fixed SHA-256, BLAKE2b, Sinsemilla and Pedersen interpretations. Staged
+success requires exact planning, count and resource bounds and truthful
+hash, history and tree exchanges. Runtime reachability and actual IO are
+audited and exercised separately. `authorized` additionally requires
+`FullSource` for the old history and `SourceResidual` (faithful projection
+and actual provider meanings for the precise jobs) on each fresh occurrence.
+Receipt association alone does not establish those premises. This source
+claim is about the published path, not native certification of every rival.
+`source_greatest` covers every eligible rival only with `FullSource` for the
+common root and the corresponding residuals for **each** permitted suffix.
+`audit_independent` preserves both selection and publication; `selected_supply`
+requires actual backing on the resulting path.
+
+Build `historical_branch_probe`, `+Tests.SelectionDependencies`,
+`+Tests.SelectionTiming` and `+Tests.Preference` with Lake, the branch providers above, and
+`cargo build --offline --locked --release -p zebra-oracle --bin work-zebra-observe`.
+Use the same pinned Script authority:
+
+```sh
+python3 -B tools/qualification.py --root "$PWD" --output "$OUT/work" historical-work \
+  --authority "$SCRIPT_ISSUED" --expected-contract-digest "$CONTRACT"
+```
+
+The gate compares genuine configured H279 and H478 sibling sessions to
+separate forward-only replays, including all map values, epoch and reserve,
+and H483 continuation. It checks H1–477 at 1,795,773,201, defers H478 at
+that clock, admits its sibling first, then admits the earlier leaf one
+second later at equality and verifies its original sources through replay.
+The future cutoff is a supplied refusal control only.
+Arbitrary compact vectors and sums above `2^256` are component inputs, not
+accepted chains. Faults in isolated Lean modules are challenged by unchanged
+proofs, literal expectations and short original-byte actor sessions.
 
 ## Seed backing on a retained branch
 

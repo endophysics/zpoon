@@ -2,6 +2,7 @@ module
 
 import Zcash.Chain.Historical.BranchExec
 import Zcash.Chain.Historical.SeedExec
+import Zcash.Runtime.Historical.SelectionProbe
 import Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.Historical.History
 import Zcash.Runtime.Historical.ScriptTrace
@@ -131,6 +132,8 @@ private def code : Failure → String
   | .stale => "stale" | .record => "record" | .unavailable => "unavailable"
   | .provider => "provider" | .resource => "resource"
   | .prepare (.prepare (.unsupported .nu8)) => "capability"
+  | .prepare (.prepare .localFuture) => "local-future"
+  | .prepare (.prepare (.rejected _ .headerTime)) => "header-time"
   | .prepare _ => "prepare"
   | .finish (.completion .receipt) => "receipt"
   | .finish (.scriptExecution (.script ..)) => "script"
@@ -274,6 +277,7 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
   let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
   let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
   let mut plan := none
+  let mut selection : Option SelectionProbe.Session := none
   let capture ← IO.mkRef ({} : Capture)
   reply initial consensus ⟨c, none, 0⟩ true none true
   let reader ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
@@ -293,6 +297,13 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
           continue
       out.putStrLn (Json.mkObj [("error", .str "invalid checkpoint")]).compress
       out.flush
+      continue
+    -- Once selection owns the controller, no direct switch or live reply
+    -- may bypass its observation registry. Opening never adopts a live job.
+    if selection.isSome || (op.any (·.startsWith "work") && plan.isNone) then
+      selection ← SelectionProbe.operate candidate (attempt p) (observe initial consensus)
+        c selection (json.toOption.getD .null)
+      if let some run := selection then c := run.book.current
       continue
     let trial := op == some "trial"
     if trial then capture.set {}

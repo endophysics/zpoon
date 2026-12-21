@@ -10,9 +10,26 @@
     {"id": "v6-prepared-signing", "depends_on": ["identities-digests-script", "original-v2-to-v6-bodies"], "rules": ["rule:transaction:nu63-v6-digest-boundary", "rule:validation:v6-original-fields"], "gap": "Selected V6 and all checked earlier occurrences bind the supplied prepared vector and six shielded use families. The supplied header, unselected suffix, parent historical fidelity and Script observations are not authenticated by this transaction adapter."},
     {"id": "trees-history-shielded", "depends_on": ["original-bytes"], "rules": ["rule:commitments:merkle-and-history", "rule:commitments:nu63-history-v3", "rule:history:nu7-reset-selection", "rule:commitments:mixed-block-commitments", "rule:commitments:orchard-protocol-note-trees", "rule:sapling:note-tree"], "gap": "Partial: mixed append and installation from supplied Sapling, Orchard and Ironwood states require parent representations. With one fixed Pedersen interpretation and initial-root agreement, prescribed initialization and prior accepted steps instead derive the Sapling tree, exact anchor and nullifier inventories, and eligible anchor cuts with current freshness. Original Spend and Output readback covers V4–V6; the selected verification-plan and accounting connections cover V5/V6. Pedersen and Sinsemilla truth, proof verification, cryptographic path binding, Sprout and imported or public-chain ancestry remain separate."},
     {"id": "transition-composition", "depends_on": ["identities-digests-script", "trees-history-shielded"], "rules": ["rule:validation:historical-composition", "rule:validation:offline-composition"], "gap": "Establish a deterministic composed state relation and a scoped converse using explicit primitive realizability. Keep supported deployment and genuine genesis separate from supplied parent modes."},
-    {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:accounting:seed-backing", "rule:header:compact-work", "rule:validation:retained-branch"], "gap": "Partial: the historical V1–V6 controller restores complete retained states and checks alternatives against the common cut. A separate observer checks future seed capacity on the actual prefix and transports it through accepted extensions, retained checkpoints or proved zero-loss suffixes. Failure keeps the old records and retires attempted generations. No unconditional public seed budget, authorization truth, global monetary cap, work/tie selection, durable storage, crash recovery or external ancestry authentication."}
+    {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:accounting:seed-backing", "rule:header:compact-work", "rule:validation:retained-branch", "rule:validation:historical-work-selection"], "gap": "Partial: retained checked histories use source-derived exact work and first-observed leaf order to select within the explicitly represented eligible set; checked publication preserves complete state and provenance under its stated premises. Seed backing is an independent observer. No network-wide discovery, liveness, public ancestry or checkpoint authentication, unconditional public seed budget, authorization truth, global monetary cap, durable storage, crash recovery or pruning performance claim."}
   ],
   "theorem_roles": [
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:genesis","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Selection.GenesisWork"],"executable_predicates":[]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:edge","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Selection.EdgeWork"],"executable_predicates":[]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:total","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Selection.SourceTotal"],"executable_predicates":[]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:greatest","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.Selection.Greatest"],"executable_predicates":["Zcash.Chain.Historical.Selection.winner"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:reorder","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Chain.Historical.Selection.winner"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:receipt","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Chain.Historical.Selection.register"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:ordinal","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Chain.Historical.Selection.register"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:attempt","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.Selection.AttemptFor"],"executable_predicates":["Zcash.Chain.Historical.Selection.checkedAt","Zcash.Chain.Historical.Selection.completeM"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:clock","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.Selection.RetryableHeader"],"executable_predicates":["Zcash.Chain.Historical.Selection.classify"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:retry","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Chain.Historical.Selection.checkedAt","Zcash.Chain.Historical.Selection.completeM"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:registry","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Selection.Registry"],"executable_predicates":["Zcash.Chain.Historical.Selection.completeM"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:stale","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Chain.Historical.Selection.publish"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:publication","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Chain.Historical.Selection.Greatest","Zcash.Chain.Historical.Branch.Extension"],"executable_predicates":["Zcash.Chain.Historical.Selection.publish"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:refused","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Chain.Historical.Selection.publish"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:provenance","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Selection.Managed"],"executable_predicates":["Zcash.Chain.Historical.Selection.publish"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:authorized","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Branch.FullSource","Zcash.Chain.Historical.Branch.SourceResidual"],"executable_predicates":["Zcash.Chain.Historical.Selection.publish"]},
+    {"operation":"operation:validation:historical-work-selection","claim":"claim:work:audit","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Chain.Historical.Selection.audit","Zcash.Chain.Historical.Selection.publish"]},
     {"operation":"operation:accounting:seed-backing","claim":"claim:seed:loss","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.SourcePreparedStep","Zcash.Chain.Historical.Seed.Entry.loss"],"executable_predicates":[]},
     {"operation":"operation:accounting:seed-backing","claim":"claim:seed:occurrence","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Seed.Trace","Zcash.Chain.Historical.SourcePreparedStep"],"executable_predicates":[]},
     {"operation":"operation:accounting:seed-backing","claim":"claim:seed:zero","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Seed.Trace","Zcash.Chain.Historical.Seed.losses"],"executable_predicates":[]},
@@ -1342,6 +1359,36 @@
   ],
   "rules": [
     {
+      "id":"rule:validation:historical-work-selection","owner":"Zcash.Chain.Historical.Selection","domain":"validation",
+      "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "source_refs":["source:protocol:blockchain","source:protocol:workdef","source:protocol:blockheader","source:zip:zip-0200-rst"],
+      "depends_on":[{"rule":"rule:header:compact-work","kind":"composition","status":"resolved"},{"rule":"rule:validation:retained-branch","kind":"composition","status":"resolved"}],
+      "spec":["Zcash.Chain.Historical.Selection.GenesisWork","Zcash.Chain.Historical.Selection.EdgeWork","Zcash.Chain.Historical.Selection.SourceTotal","Zcash.Chain.Historical.Selection.Permitted","Zcash.Chain.Historical.Selection.Greatest","Zcash.Chain.Historical.Selection.AttemptFor","Zcash.Chain.Historical.Selection.RetryableHeader"],
+      "exec":["Zcash.Chain.Historical.Selection.receive","Zcash.Chain.Historical.Selection.register","Zcash.Chain.Historical.Selection.checkedAt","Zcash.Chain.Historical.Selection.classify","Zcash.Chain.Historical.Selection.completeM","Zcash.Chain.Historical.Selection.winner","Zcash.Chain.Historical.Selection.plan","Zcash.Chain.Historical.Selection.publish"],
+      "claims":[
+        {"id":"claim:work:genesis","declaration":"Zcash.Chain.Historical.Selection.genesis_work","kind":"soundness","subject":"Accepted genesis determines source header work","scope":"Prescribed genesis origin and actual header."},
+        {"id":"claim:work:edge","declaration":"Zcash.Chain.Historical.Selection.edge_work","kind":"soundness","subject":"Each accepted edge determines its valid source-work contribution and exact stored recurrence","scope":"Actual source edge and accepted prepared header; positivity is established separately."},
+        {"id":"claim:work:total","declaration":"Zcash.Chain.Historical.Selection.stored_total","kind":"soundness","subject":"Stored chain work agrees with the chronological source total","scope":"Certified genesis-derived retained history under fixed interpretations; unbounded natural arithmetic."},
+        {"id":"claim:work:greatest","declaration":"Zcash.Chain.Historical.Selection.greatest","kind":"soundness","subject":"Winner maximizes exact source work and breaks ties by first leaf observation","scope":"Every represented checked path permitted by explicit anchor and retention policy; not all network histories."},
+        {"id":"claim:work:reorder","declaration":"Zcash.Chain.Historical.Selection.reorder","kind":"soundness","subject":"Selection is invariant under permutation of eligible tips","scope":"Registry with fixed unique reception ranks."},
+        {"id":"claim:work:receipt","declaration":"Zcash.Chain.Historical.Selection.complete_preserves_observation","kind":"soundness","subject":"Repeated observation after checking does not refresh reception rank","scope":"Same retained parent and exact original bytes, even with new timing evidence or a failed check."},
+        {"id":"claim:work:ordinal","declaration":"Zcash.Chain.Historical.Selection.register_fresh_rank","kind":"soundness","subject":"New reception follows every retained observation and checked tip","scope":"Fresh parent and original-byte identity in a certified registry; no claim about pre-session reception."},
+        {"id":"claim:work:attempt","declaration":"Zcash.Chain.Historical.Selection.complete_attempt_binding","kind":"soundness","subject":"Successful checking binds the installed occurrence to the attempt and its retained parent","scope":"Exact original bytes, representable attempt time no earlier than reception, current generation and full candidate passed to the checker. Receipt association does not establish authorization truth."},
+        {"id":"claim:work:clock","declaration":"Zcash.Chain.Historical.Selection.clock_status_iff","kind":"soundness","subject":"Only the local-clock preparation refusal defers a header","scope":"RuleError classification; timestamp range and median restrictions remain consensus guards."},
+        {"id":"claim:work:retry","declaration":"Zcash.Chain.Historical.Selection.retry_after_deferral","kind":"soundness","subject":"A deferred candidate can be checked again at a later representable time","scope":"Same pending observation and parent, fresh operation scope, unchanged bytes and supplied receipts; no promise that other prerequisites hold."},
+        {"id":"claim:work:registry","declaration":"Zcash.Chain.Historical.Selection.registry_complete","kind":"soundness","subject":"Checked completion preserves certified registry","scope":"Existing registry and checker refinement; observations alone do not authorize a tip."},
+        {"id":"claim:work:stale","declaration":"Zcash.Chain.Historical.Selection.stale_owner","kind":"soundness","subject":"Stale ownership or context cannot publish","scope":"Generation, collection revision, policy, profile and active original occurrences."},
+        {"id":"claim:work:publication","declaration":"Zcash.Chain.Historical.Selection.publication","kind":"soundness","subject":"Successful publication installs the selected checked path via the actual retained cut","scope":"Managed registry and refining checker; complete original suffix, consensus state and fresh generation."},
+        {"id":"claim:work:refused","declaration":"Zcash.Chain.Historical.Selection.refused","kind":"soundness","subject":"Refusal preserves the complete active consensus state","scope":"Live attempted scopes retire; stale requests issue no work."},
+        {"id":"claim:work:provenance","declaration":"Zcash.Chain.Historical.Selection.provenance","kind":"soundness","subject":"Selected path retains fork-local inventories, ledger and checked trees","scope":"Managed history and checker refinement; tree conclusions additionally require initial-root agreements."},
+        {"id":"claim:work:authorized","declaration":"Zcash.Chain.Historical.Selection.authorized","kind":"soundness","subject":"Source acceptance and monetary history follow for the published path","scope":"Prior FullSource and exact residual native meanings for fresh replacement, not receipt association alone."},
+        {"id":"claim:work:audit","declaration":"Zcash.Chain.Historical.Selection.audit_independent","kind":"soundness","subject":"Seed audit does not affect winner or publication","scope":"Observer result is independent of selection; backing remains separately conditional."}
+      ],
+      "native_premises":["Actual source acceptance and authorization require the previous FullSource and exact native residual meanings for replacement edges; checked tree conclusions additionally require initial-root agreement. The registry and finite-list maximality do not authenticate public ancestry or prove network completeness."],
+      "scenarios":["scenario:historical-work"],
+      "incomplete_reason":"Finite retained eligible histories only; observation starts at a checked prefix. Trusted anchors are assumptions; network discovery, liveness, durable storage, public authentication, and pruning performance remain outside scope."
+    },
+    {
       "id":"rule:accounting:seed-backing","owner":"Zcash.Chain.Historical.Seed","domain":"accounting",
       "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
       "source_refs":["source:zip:zip-0236-rst","source:zip:zip-0237-md","source:zip:zip-0259-md","source:protocol:transactions","source:protocol:txnconsensus","source:protocol:chainvaluepoolbalances","source:protocol:workdef"],
@@ -1374,7 +1421,7 @@
       ],
       "native_premises":["Original source acceptance includes faithful projection and exact native meanings. Deterministic branch accounting needs checked observations under fixed primitive interpretations, not blanket authorization."],
       "scenarios":["scenario:historical-seed-backing"],
-      "incomplete_reason":"Capacity is checked, not assumed for every branch. No public prefix, global cap, external checkpoint authentication, fork choice, durable storage or NU8 economics."
+      "incomplete_reason":"Capacity is checked, not assumed for every branch. This observer does not itself choose a fork; no public prefix, global cap, external checkpoint authentication, durable storage or NU8 economics."
     },
     {
       "id":"rule:validation:retained-branch","owner":"Zcash.Chain.Historical.Branch","domain":"validation",
@@ -4266,6 +4313,19 @@
   ],
   "obligations": [
     {
+      "id":"obligation:validation:historical-work-selection",
+      "subject":"Choose the valid chain with greatest total source work, preferring the first-received leaf on ties",
+      "scope":"Actual checked, represented retained histories in one deployment and explicit operational eligibility context. Work is the unbounded chronological sum of accepted header contributions. Leaf order is independent of the validator clock used on each attempt.",
+      "support":"partial",
+      "unknown_gaps":["The finite retained collection does not establish network-wide discovery, public ancestry, liveness or trusted-anchor authenticity."],
+      "provisions":[
+        {"container":"source:protocol:blockchain","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":4098,"line_end":4102,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:4098-4102","digest":"e3e653444107b23649c0f0680949ee07de0a7501a2f6d1c81d4d6aa68b322bdd"},
+        {"container":"source:protocol:blockheader","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14703,"line_end":14707,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14703-14707","digest":"849bc6a1d51d8dba78fe9d16be2a8fcf44101a439f4cb2e6b0671c2579d947e7"},
+        {"container":"source:protocol:blockheader","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14740,"line_end":14743,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14740-14743","digest":"03f37a3c334063a7c8b70e4cb7548aab7ec1f8ca4093462ee6b43e83bc9bf42d"},
+        {"container":"source:protocol:workdef","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":15164,"line_end":15167,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:15164-15167","digest":"1e5687117e0d63724757cbe0c773340057674d1b9dbaa0e24da5419a700bd133"}],
+      "rules":["rule:validation:historical-work-selection"]
+    },
+    {
       "id": "obligation:sapling-tree:compression",
       "subject": "Sapling MerkleCRH and hash extraction",
       "scope": "Zcash_PH; six little-endian bits of 31 minus the root-based layer and two ordered 255-bit child strings. Canonical field outputs, not the Spend witness path relation.",
@@ -6458,6 +6518,7 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:validation:historical-work-selection",
     "obligation:sapling-tree:compression",
     "obligation:sapling-tree:geometry",
     "obligation:sapling-tree:outputs",
@@ -6663,6 +6724,17 @@
     "obligation:orchard:action-installed-consumer"
   ],
   "operations": [
+    {
+      "id":"operation:validation:historical-work-selection","rule":"rule:validation:historical-work-selection","subject":"Checked retained greatest-work selection and atomic publication","revision":"historical-nu7",
+      "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "definition_scope":"Source total from actual genesis and accepted edges; finite represented checked candidates with explicit retention, trusted anchor and rollback policy, ranked by exact work and first leaf observation.",
+      "application_conditions":"One genesis-derived fixed-interpreter registry, checked construction and refining checker; native authorization requires the separate FullSource and residual premises.",
+      "definition":{"kind":"lean","declaration":"Zcash.Chain.Historical.Selection.Greatest"},
+      "executors":[{"kind":"lean","declaration":"Zcash.Chain.Historical.Selection.receive"},{"kind":"lean","declaration":"Zcash.Chain.Historical.Selection.checkedAt"},{"kind":"lean","declaration":"Zcash.Chain.Historical.Selection.classify"},{"kind":"lean","declaration":"Zcash.Chain.Historical.Selection.completeM"},{"kind":"lean","declaration":"Zcash.Chain.Historical.Selection.winner"},{"kind":"lean","declaration":"Zcash.Chain.Historical.Selection.plan"},{"kind":"lean","declaration":"Zcash.Chain.Historical.Selection.publish"}],
+      "claims":["claim:work:genesis","claim:work:edge","claim:work:total","claim:work:greatest","claim:work:reorder","claim:work:receipt","claim:work:ordinal","claim:work:attempt","claim:work:clock","claim:work:retry","claim:work:registry","claim:work:stale","claim:work:publication","claim:work:refused","claim:work:provenance","claim:work:authorized","claim:work:audit"],
+      "support":"partial","unknown_gaps":["Network completeness, trusted-anchor authenticity, liveness, durable retention and native cryptographic truth are not established."],
+      "provisions":[{"obligation":"obligation:validation:historical-work-selection","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:4098-4102"},{"obligation":"obligation:validation:historical-work-selection","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14703-14707"},{"obligation":"obligation:validation:historical-work-selection","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14740-14743"},{"obligation":"obligation:validation:historical-work-selection","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:15164-15167"}]
+    },
     {
       "id":"operation:accounting:seed-backing","rule":"rule:accounting:seed-backing","subject":"Non-consensus seed backing on original historical occurrences","revision":"historical-nu7",
       "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
@@ -10390,6 +10462,14 @@
     }
   ],
   "scenarios": [
+    {
+      "id":"scenario:historical-work","owner":"Zcash.Chain.Historical.Selection","mode":"control","gate":"historical-work",
+      "domains":["historical","validation","accounting","transparent","sapling","orchard","ironwood"],
+      "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "required_families":["work-arithmetic","work-selection","work-lifecycle","work-timing","work-eligibility","work-state","work-audit","work-mutations"],
+      "expected":"Exact source-derived work, first-reception ties across deferred and delayed validation, independent consensus timing refusals, checked eligibility, full-state atomic publication and refusal, seed-audit independence, and distinguishing mutations.",
+      "anchors":[{"path":"lean/Zcash/Chain/Historical/SelectionProofs.lean","anchor":"theorem publication "},{"path":"lean/Zcash/Chain/Historical/WorkProofs.lean","anchor":"theorem stored_total "},{"path":"lean/Zcash/Chain/Historical/RegistryProofs.lean","anchor":"theorem register_idempotent "},{"path":"tools/work_qualification.py","anchor":"def check_evidence("}]
+    },
     {
       "id":"scenario:historical-seed-backing","owner":"Zcash.Chain.Historical.Seed","mode":"control","gate":"historical-seed-backing",
       "domains":["historical","validation","accounting"],

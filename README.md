@@ -85,7 +85,8 @@ the command front end needs Python 3.11 or later.
 | `python3 tools/zpoon.py replay --help` | Separate supervised historical workload, never part of routine qualification |
 
 See [native check setup](docs/native-checks.md) for toolchains, inputs, and corpus generation.
-The historical validation guide covers [branch rollback and replacement](docs/historical-validation.md#historical-branch-controller)
+The historical validation guide covers [branch rollback and replacement](docs/historical-validation.md#historical-branch-controller),
+[greatest-work selection](docs/historical-validation.md#greatest-work-selection)
 and [adversarial checks](docs/historical-validation.md#historical-adversarial-checks).
 
 ## Scope
