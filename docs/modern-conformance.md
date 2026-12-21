@@ -27,9 +27,17 @@ Use the standard rustup installation and crates.io sparse cache. Qualification c
 - `difficulty`: the unmodified Zebra state calculation compiled directly to reach its crate-private API. Configured Testnet target-only histories, not genesis or service admission. At H102 the source selects `03040000`; the required production observation is `0303e946`. H103 agrees at `0303ebaa`. Late activation excludes the *short-window cause* only with a well-sized retained context.
 
 - `transparent`: typed ordered spent coins, actual Zebra verification and selected V7 signature-site messages from the production sighasher. Its legacy FFI does **not** export the interpreter's internal callback trace. Only ALL for legacy and the dedicated no-tag PQ mode; Bonsai is shared with the public-seed fixture producer.
-- `shielded`: V7 Sapling, Orchard and Ironwood public verification APIs with complete selected primitive arguments, real signatures and proofs, and changed-message negatives. Fixture generation shares SDK cryptography. No independent proof of a primitive or internal circuit synthesis.
+- `shielded`: V7 Sapling, Orchard and Ironwood verification APIs. Require real positive, failing and recovery calls by pool, proof/signature role and site. Python supplies the projections and messages. `source_context` is echoed metadata, not a verifier input, and reported public instances are not circuit traces. Fixture generation shares SDK cryptography. No source-to-message, primitive or full-transaction theorem.
 - `economics`: public component calls for subsidy, streams, fees and pool changes, including public schedules and an explicitly configured activation, reserve seed and reissuance. First-party arithmetic and inventory expectations. A selected branch does not authenticate public history.
 - `state`, `cut`, `history`: supplied parent and candidate transitions. Local typed associations and paging; Zebra transactions and value changes, SDK frontier append, and restored production history cache. The H599 inherited inventory and H601–602 Ironwood expectations come from the separate configured consumer, not this adapter. Post-block roots are supplied to history and bound to the tree observations. Inactive or unchanged projections are carried; not all trees are rebuilt from genesis.
+
+## Challenging the owned adapter
+
+```sh
+python3 -B tools/modern_mutations.py --run artifacts/modern-run --receipt-sha256 "$REVIEWED_RECEIPT_SHA256" --output artifacts/modern-mutations
+```
+
+This separate experiment compiles four local variants and replays the sealed requests without changing any dependency or expectation. It checks every response, including unchanged positives and echoed arguments. A kill requires precisely the predicted verification or coordinate differences. A changed transcript alone, build error, panic or unsupported result does not qualify.
 
 ## Joining supplied admission observations
 
