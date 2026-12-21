@@ -1,0 +1,45 @@
+{
+  "id": "decision:nu8-conformance-2026-12-21",
+  "observationDate": "2026-12-21",
+  "scope": "Independent conformance selection; not a retroactive change to atlas/source, historical execution, a promotion to main or a public-chain observation.",
+  "historical": {
+    "zips": "fe4349d6a619e05226c261a9b2517c86a5fe18bf",
+    "zebra": "534549fe6b4c851b4785515fd03380cbea9e1a23"
+  },
+  "zips": {
+    "repository": "https://github.com/zcash/zips",
+    "revision": "a2273ec795575a5d2e509fedec37b771c610b598",
+    "tree": "63844495f34d66fa64c1b2356e920752ea31646c",
+    "fileCount": 245,
+    "contentSha256": "71939f0ec5a43f422ff9ffee35e49372605bcbb9938ed492372a737013fd45b9",
+    "protocolSha256": "a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8"
+  },
+  "zebra": {
+    "repository": "https://github.com/ZcashFoundation/zebra",
+    "release": "v8.0.1",
+    "tagObject": "94396120db52fddb4a4f1f412d3ad131a389faae",
+    "revision": "ffb797028f9559fe330ee87f40d23068174cd834",
+    "tree": "9b792ab48c2773de0937538dbf72496ad09397f7",
+    "fileCount": 1836,
+    "contentSha256": "9bc7e0b8ba5d2992254116b8f2283266d5fd2caf78ca6d12acb9a5857750598d",
+    "cargoLockSha256": "46dc891b1f89aa3ca33cd5943191f8a1a2231dd97e61adaadb4e7b933212488a"
+  },
+  "deployment": {
+    "branchId": "42e13092",
+    "mainnet": {"activation": 3685000, "minimumPeerVersion": 170210, "fundingEndExclusive": 6132390},
+    "testnet": {"activation": 4726000, "minimumPeerVersion": 170200, "fundingEndExclusive": 4497948},
+    "configured": {
+      "base": "profiles/configured-regtest-nu7.json",
+      "sha256": "f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e",
+      "nu7": 480, "initialNsmValueBalance": 20001, "nsmReissuanceHeight": 600, "nu8Override": 600,
+      "scope": "Explicit comparison override only. Absent/null remains unscheduled. Existing streams end by 412; do not infer a ZCG extension or FDLDF credit. A funded variant requires a separate complete profile."
+    }
+  },
+  "rules": {
+    "activation": "ZIP 280:98-131. Select by network and candidate height, never encoded branch/height. V5/V6 continue at NU8, V7 starts there. No chain authentication inferred.",
+    "funding": "ZIP 1018:89-141, ZIP 237:289-323. Only when A < E redirect the 8% ZCG stream to separate FDLDF for [A,E); CCF/Deferred unchanged. Fund on total scheduled plus parent-reserve-derived additional subsidy. FDLDF counts in output and issued supply, no withdrawal. No second seed.",
+    "removal": "ZIP 1018:145-163 supersedes the fallback. ZIP 233:121-166 only: removal zero before V7, actual V7 amounts including coinbase once, not fees. No automatic 50000 ZEC transfer, address fallback or consensus deadline.",
+    "fees": "ZIP 2002:111-123, ZIP 235:131-142, ZIP 248:847-918. Across all formats sum implicit old and explicit V7 gross fees; round 60% down once. V7 coinbase fee collects gross, delta 1 subtracts lockbox deposits and contribution, exact nonzero deposit map by ID. NSM excluded from issued supply.",
+    "domain": "ZIP 248:911-918,1194-1208; ZIP 256:69-120. Exact zero sum does not imply arbitrary map-order prefix bounds. Preserve explicit operand, direction, installed-pool and issued-total checks and separately scoped historical signed prefixes. Pending derivation keep existing gross release/deposit capability restrictions distinct from consensus refusal."
+  }
+}
