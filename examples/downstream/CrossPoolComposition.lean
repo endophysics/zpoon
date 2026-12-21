@@ -27,7 +27,7 @@ def suppliedConsensus : Consensus :=
     some 7, some 8, some 9, some 10, none, none⟩,
    ⟨200, 9, 1, 17, 16, 32, 150, 75, true, none⟩,
    ⟨100, 100, 0, 100, 200, 100, false, #[], 1, #[], #[]⟩,
-   ⟨0, none, 0, false, none⟩, none, none⟩
+   ⟨0, none, 0, false, none⟩, none, none, none⟩
 
 /-- Supplied public fields only: no authorized bytes, proof, or validation
 premise is needed to read the separate transaction-pool flows. -/
