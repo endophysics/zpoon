@@ -74,6 +74,7 @@ import all Zcash.Experimental.NU8.Coins.Signing
 import all Zcash.Experimental.NU8.Coins.SigningExec
 import all Zcash.Experimental.NU8.Coins.SigningProofs
 import all Zcash.Experimental.NU8.Coins.Types
+import all Zcash.Experimental.NU8.Economics.Streams
 import all Zcash.Experimental.NU8.Fees.BatchExec
 import all Zcash.Experimental.NU8.Fees.BatchProofs
 import all Zcash.Experimental.NU8.Fees.BatchSpec

@@ -144,7 +144,7 @@ theorem TraceRuns.replay {p : Recovery.Primitives} {program : Recovery.Plan α}
   | request op next c cs a valid role input answer width tail ih =>
     have localCheck : (localAnswer op).all (fun expected => expected == c.output) = true := by
       cases h : localAnswer op with
-      | none => simp [h]
+      | none => simp
       | some b =>
         have same := Option.some.inj ((localAnswer_eval p op h).symm.trans answer)
         subst b

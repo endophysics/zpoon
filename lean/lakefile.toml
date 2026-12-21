@@ -175,6 +175,10 @@ name = "fees_nsm_probe"
 root = "Zcash.Runtime.FeesProbe"
 
 [[lean_exe]]
+name = "nu8_economics_probe"
+root = "Zcash.Runtime.NU8EconomicsProbe"
+
+[[lean_exe]]
 name = "historical_sapling_tree_component"
 root = "Tests.SaplingTreeComponent"
 
