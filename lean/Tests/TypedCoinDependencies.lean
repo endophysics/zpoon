@@ -166,10 +166,13 @@ import all Zcash.Experimental.NU8.Economics
 import all Zcash.Experimental.NU8.Economics.Exec
 import all Zcash.Experimental.NU8.Economics.History
 import all Zcash.Experimental.NU8.Economics.Payouts
+import all Zcash.Experimental.NU8.Economics.PreparationProofs
 import all Zcash.Experimental.NU8.Economics.Proofs
 import all Zcash.Experimental.NU8.Economics.Recovery
 import all Zcash.Experimental.NU8.Economics.RecoveryProofs
 import all Zcash.Experimental.NU8.Economics.Schedule
+import all Zcash.Experimental.NU8.Economics.ScheduleProofs
+import all Zcash.Experimental.NU8.Economics.Spec
 import all Zcash.Experimental.NU8.Economics.Streams
 import all Zcash.Experimental.NU8.Fees.BatchExec
 import all Zcash.Experimental.NU8.Fees.BatchProofs
