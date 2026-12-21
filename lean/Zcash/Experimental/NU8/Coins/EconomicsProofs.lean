@@ -160,11 +160,8 @@ theorem economicRows_head {co r rs x xs} (h : EconomicRows co (r :: rs) (x :: xs
 checking the net sum after cancellation. -/
 theorem poolSteps_total {co b rs last} (h : EconomicPoolSteps co b rs last) :
     last.total = b.total + ((rs.map fun r => r.flows.deltas.total).sum) := by
-  induction h with
-  | nil => simp
-  | next _ _ ih =>
-    simp only [List.map_cons, List.sum_cons, Deltas.add_total] at ih ⊢
-    omega
+  rw [Fees.Installed.sum h, Deltas.add_total, Deltas.sum_total, List.map_map]
+  rfl
 
 /-- An economic settlement changes issued supply by physical flow plus the
 explicit, independently supplied deferred credits. -/
@@ -178,21 +175,8 @@ theorem settlement_transfer {co b f rs out} (h : EconomicSettlement co b f rs ou
   omega
 
 theorem settlementRows_iff (co : Consensus) (b : Deltas) (rs : List EconomicRow) (out : Deltas) :
-    Fees.poolLoop co EconomicRow.physical b rs = some out ↔ EconomicPoolSteps co b rs out := by
-  induction rs generalizing b with
-  | nil => constructor <;> intro h <;> cases h <;> constructor
-  | cons r rs ih =>
-    simp only [Fees.poolLoop]
-    constructor
-    · split
-      · rename_i h; exact fun tail => .next ((Fees.pools_iff ..).mp h) ((ih _).mp tail)
-      · intro h; contradiction
-    · intro h
-      cases h with
-      | next range tail =>
-        have fits : Fees.poolsOk co (b.add r.physical) = true := (Fees.pools_iff ..).mpr range
-        rw [ite_eq_left fits]
-        exact (ih _).mpr tail
+    Fees.poolLoop co EconomicRow.physical b rs = some out ↔ EconomicPoolSteps co b rs out :=
+  Fees.poolLoop_iff co EconomicRow.physical b rs out
 
 theorem economicSettle_iff (co b f rs out) :
     Fees.settleBy co b f EconomicRow.physical rs = some out ↔ EconomicSettlement co b f rs out := by

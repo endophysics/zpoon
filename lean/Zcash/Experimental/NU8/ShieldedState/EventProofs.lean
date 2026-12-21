@@ -181,21 +181,16 @@ theorem economic_steps_balance {co rs es before after}
     (rows : Coins.EconomicRows co rs es)
     (steps : Coins.EconomicPoolSteps co before es after) (p : Pool) :
     poolDelta p after = poolDelta p before - ((rs.map events).map (fun e => e.balance p)).sum := by
-  induction rows generalizing before after with
-  | nil =>
-    cases steps
-    simp
-  | @cons r rs x xs same read _ _ tail ih =>
-    cases steps with
-    | next range rest =>
-      have one := economic_balance read p
-      have more := ih rest
-      simp only [List.map_cons, List.sum_cons]
-      have add : poolDelta p (before.add x.flows.deltas) =
-          poolDelta p before + poolDelta p x.flows.deltas := by
-        cases p <;> rfl
-      rw [add] at more
-      omega
+  have add (a b : Deltas) : poolDelta p (a.add b) = poolDelta p a + poolDelta p b := by
+    cases p <;> rfl
+  rw [steps.sum, add]
+  clear steps
+  induction rows with
+  | nil => cases p <;> simp [Deltas.sum, Deltas.zero, poolDelta]
+  | cons _ read _ _ _ ih =>
+    have one := economic_balance read p
+    simp only [List.map_cons, List.sum_cons, Deltas.sum, add]
+    omega
 
 /-- Consumer signature: the exact source range stages remain available along
 with the aggregate balance formula for all three pools. -/

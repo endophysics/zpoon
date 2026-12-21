@@ -87,13 +87,17 @@ def poolsOk (co : Consensus) (b : Deltas) :=
 def issuedOk (co : Consensus) (b : Balances) :=
   poolsOk co b.physical && moneyRange co b.deferred && moneyRange co b.fdldf && moneyRange co b.issued
 
-/-- Each component projects the checked physical effect of its own row.
-Settlement never needs to synthesize a legacy transaction or spent context. -/
-def poolLoop (co : Consensus) (change : α → Deltas) : Deltas → List α → Option Deltas
-  | b, [] => some b
-  | b, x :: xs =>
-    let next := b.add (change x)
-    if poolsOk co next then poolLoop co change next xs else none
+/-- Check each completed transaction, accumulating changes in chain signs. -/
+def blockDeltas (co : Consensus) (change : α → Deltas) : Deltas → List α → Option Deltas
+  | d, [] => some d
+  | d, x :: xs =>
+    let n := d.add (change x)
+    if signedPoolAmounts co n.transparent n.sprout n.sapling n.orchard n.ironwood then
+      blockDeltas co change n xs
+    else none
+
+def poolLoop (co : Consensus) (change : α → Deltas) (before : Deltas) (rs : List α) : Option Deltas :=
+  (blockDeltas co change Deltas.zero rs).map before.add
 
 def settleBy (co : Consensus) (b : Balances) (f : Funding) (change : α → Deltas)
     (rs : List α) : Option Balances := do

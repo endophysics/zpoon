@@ -155,10 +155,20 @@ def InRange (co : Consensus) (b : Deltas) : Prop :=
 def IssuedRange (co : Consensus) (b : Balances) : Prop :=
   InRange co b.physical ∧ SourceMoney co b.deferred ∧ SourceMoney co b.fdldf ∧ SourceMoney co b.issued
 
-inductive PoolSteps (co : Consensus) : Deltas → List Row → Deltas → Prop where
-  | nil (b) : PoolSteps co b [] b
-  | next {b : Deltas} {x : Row} {xs last} : InRange co (b.add x.detail.physical) →
-      PoolSteps co (b.add x.detail.physical) xs last → PoolSteps co b (x :: xs) last
+/-- Zebra v8.0.1 block.rs:322–346 sums signed transaction balances.
+These are the negatives of our accumulated physical changes, not installed pools. -/
+inductive SignedSteps (co : Consensus) : Deltas → List Deltas → Deltas → Prop where
+  | nil (b) : SignedSteps co b [] b
+  | next {b x : Deltas} {xs last} :
+      (let d := b.add x
+       SourceSignedPoolAmounts co (-d.transparent) (-d.sprout) (-d.sapling) (-d.orchard) (-d.ironwood)) →
+      SignedSteps co (b.add x) xs last → SignedSteps co b (x :: xs) last
+
+def Installed (co : Consensus) (before : Deltas) (changes : List Deltas) (after : Deltas) : Prop :=
+  ∃ d, SignedSteps co Deltas.zero changes d ∧ before.add d = after
+
+def PoolSteps (co : Consensus) (before : Deltas) (rs : List Row) (after : Deltas) : Prop :=
+  Installed co before (rs.map fun x => x.detail.physical) after
 
 structure Proposal where
   parent : Parent

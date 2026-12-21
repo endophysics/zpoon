@@ -88,7 +88,7 @@ a branch word nor the encoded coinbase height selects a schedule.
 | Ordinary fees, miner remainder | ZIP 248:829–862; ZIP 235:123–159; protocol:15295–15312 | Ordinary suffix only, gross amount in money range. Floor six tenths once over the batch, without bounding the intermediate product by `MAX_MONEY`. |
 | Coinbase | ZIP 248:862–912, 2098–2206; ZIP 236:111–125; ZIP 233:158–176 | Exact height, subsidy and every ordered positive assigned deposit, sum at most subsidy. Signed `S − D − C`, even when negative; gross collection `F`. Bound available amount `S + M`; voluntary consumption belongs on the output side. Legacy claim retains the checked deferred schedule and exact miner entitlement. |
 | Reserve | ZIP 237:162–228, 287–367; ZIP 235:114–159; ZIP 233:130–139 | Interpreted stored parent only, no second seed. Retain all checked signed stages and fee-only successor; add the nonnegative voluntary sum once and check final reserve. No independent cap on aggregate donations is inferred from a transaction rule. |
-| Issuance | Protocol:7841–7990; ZIP 248:2184–2206 | Separate physical pool prefixes, separate issued lockboxes and final issued total in money range. Reserve is not issued. No combined history bound without budget and seed provenance. |
+| Issuance | Protocol:7841–7990; ZIP 248:2184–2206 | Distinguish signed block changes from installed balances; see the modern decision below. Reserve is not issued. No combined history bound without budget and seed provenance. |
 
 Lockbox 1 is assigned, not scheduled. Supplied maps are expectations for a
 specific cut, not authenticated schedules. A separate lockbox never occupies
@@ -96,6 +96,41 @@ the existing deferred coordinate. ZIP 1018 does not automatically contribute
 50,000 ZEC. The no-other-mechanism slice cannot establish that its scope is
 exhaustive. The source deltas remain available for ZIP 2002:126–139 and ZIP
 233:178–186; no authorization, signature digest or V7 transaction ID follows.
+
+## Modern monetary stages (configured NU8 only)
+
+`decision:nu8-conformance-2026-12-21` selects ZIPs `a2273ec795575a5d2e509fedec37b771c610b598`
+and Zebra v8.0.1 `ffb797028f9559fe330ee87f40d23068174cd834`. Neither replaces the
+historical pin or the inherited framing cut. For V5, V6 and V7 in the configured
+NU8 interval, let M be MAX_MONEY. All arithmetic below is exact before checking.
+
+* Transaction: keep checked legacy inputs, outputs, fees and claim stages. Check
+  signed shielded balances in [−M,M], directions, nonnegative money operands,
+  exact V7 zero sum and appropriate fee/removal signs (ZIP 248:847–918,1194–1248).
+  No map-order prefix constraint. V7 gross release and deposit totals over M
+  remain unsupported, not a consensus verdict.
+* Block: for **operational** agreement, start each of the five physical deltas
+  at zero. Add each complete transaction's deposit minus release, coinbase first,
+  checking [−M,M] after every addition. This is the negation of Zebra's
+  transaction-balance fold (`zebra-chain/src/block.rs:297–374`,
+  `value_balance.rs:624–640`, `amount.rs:558–560`), not a new ZIP rule or
+  an extension of the historical deployment switch. Lockboxes are set separately.
+  Gross ordinary fees and ZIP 233 removals start at zero and are nonnegative:
+  bounding their sums bounds every prefix. For removals this follows from the
+  nonnegative post-fee reserve and the bounded final reserve.
+* Install once: require the parent and final physical and both lockbox balances
+  in [0,M], and each issued sum in [0,M], excluding NSM (ZIP 256:69–120,
+  ZIP 1018:116–141; Zebra `value_balance.rs:212–229,394–418`,
+  `zebra-state/src/service/non_finalized_state/chain.rs:2664–2674` and
+  `finalized_state/zebra_db/chain.rs:264–276`). No intermediate parent-plus-row
+  bound. Reserve starts at the retained parent in [0,M]; subtract its additional
+  subsidy, add the aggregate rounded contribution, then all voluntary removals,
+  retaining the checked signed arithmetic and nonnegative money bounds. No reseed.
+* Supplied discriminator: parent transparent M−104166683; block changes
+  +104166685, −3. Signed prefixes fit; temporary M+2 is **not** installed.
+  Final M−1 and reserve 19985 pass. In contrast a signed prefix M+1 or −M−1
+  fails the selected operational stage even after cancellation. Neither
+  arithmetic nor a backed local inventory demonstrates public reachability.
 
 ## Change impact
 

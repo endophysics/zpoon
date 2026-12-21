@@ -450,7 +450,15 @@ def bound_cases():
     changed_case('bound-final-issued-over', mix, lambda x:(
         x.update(balances=[str(MAX-100),'0','0','0','100','0','0']),
         x['transactions'][3].update(source=sources[1])), 'pools')
-    changed_case('bound-prefix-over', base, lambda x:x['balances'].__setitem__(4,str(MAX)), 'pools')
+    # The probe displays parent-plus-prefix for diagnostics. Only the signed
+    # changes and installed child are checked; the temporary M+9 is permitted.
+    high = deepcopy(success)
+    high['request']['balances'][4] = str(MAX)
+    for row, delta in zip(high['rows'], (9, 8, 7, -5), strict=True):
+        row['after'][4] = str(MAX + delta)
+    high['balances'][4] = str(MAX - 5)
+    rows.append({'id':'bound-prefix-over', 'family':'checked-stages',
+                 'request':high['request'], 'expected':high})
     changed_case('bound-aggregate-over', mix, lambda x:x['transactions'][1]['previous'][0].update(
         value=str(MAX)), 'reserve')
     changed_case('bound-subsidy-self-reference', base, lambda x:(

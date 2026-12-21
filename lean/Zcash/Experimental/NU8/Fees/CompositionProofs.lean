@@ -101,10 +101,8 @@ theorem coinbase_effect {co h x d f fees r parent u}
       simp only [Detail.voluntary, Detail.physical, Detail.flows]; omega
 
 theorem PoolSteps.sum {co b rs last} (steps : PoolSteps co b rs last) :
-    last = b.add (physicalSum rs) := by
-  induction steps with
-  | nil => exact (Deltas.add_zero _).symm
-  | next _ _ ih => rw [ih, Deltas.add_assoc]; rfl
+    last = b.add (physicalSum rs) :=
+  Installed.sum steps
 
 theorem ReserveSource.split_independent {co h p fees u₁ u₂ r₁ r₂}
     (a : ReserveSource co h p fees u₁ r₁) (b : ReserveSource co h p fees u₂ r₂) :
