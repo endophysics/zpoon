@@ -13,12 +13,19 @@ from pathlib import Path
 import platform
 import subprocess
 
+import nu8_acceptance_identity as qualification
 import nu8_acceptance_projection as projection
+from nu8_acceptance_stages import (A, B, C, D, ALT, FUNDED, SPENDS, L0, L1, L2, L3, X, Y,
+                                   FALSE, INVALID_EQ, RECOVERY, VERSIONS, operation_check)
+import nu8_acceptance_negatives as adjacent
 import nu8_header_provider as headers
+import nu8_funded_prefix_verify as funded_prefix
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = 'Prefix-complete/'
 PINS = {
+    'LivePrefix/report.json': '5b9c891ee11016b4272e64b9903c0c4eb2acfe31897b512f27d0baab81c11cef',
+    'LivePrefix/reprocessed.json': 'b23238176656fc246ef816104b2684971e253f7f82ac85596f9caf6626e16df5',
     PREFIX + 'initialize.jsonl': '1f5cbda8e0e0e43d425578c078ba265feb8056af09dfa33e4c578c3300b1ec76',
     PREFIX + 'advance.jsonl': 'f976bcaccde6d97deffa52a78332d7df5e831378db104052fa174f833f9de268',
     PREFIX + 'h599.json': 'e982fadeba7629b7b13a4d9025eef8d95adec9b29b27ea683e573b5ecd82fe7c',
@@ -29,6 +36,10 @@ PINS = {
     'ShieldedFixtures/h603-orchard.json': 'e30a3e209b805ec61d5751a9f5f0b103a18834808369779375f77532c9fb3905',
 }
 SOURCES = {
+    'fixtures/nu8-acceptance/live-suffix.json': 'a87134c6dfc4bbf54df8488e7536c9882534f9519d5c50fcc187cb0bcb75b2f7',
+    'fixtures/nu8-acceptance/alt-spends.json': 'd678efc2b122f6d6f996ce7d41811c925840a83085eab46a2e624e00004a73d8',
+    'fixtures/nu8-acceptance/negatives.json': 'f8a418fb88f7b71355b1852a778614ac21b7416160a325be64d098ddceedf770',
+    'fixtures/nu8-acceptance/configured-regtest-nu8-history.json': 'f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7',
     'fixtures/nu8-acceptance/suffix.json': '425f88d53b1a1d3a6603080d79aee11191fc5204d989b8bad5dd5913d5f43536',
     'fixtures/nu8-acceptance/suffix-spends.json': '877185576d5818bacda8da83c1e0e3e369a5a492c2c0caf64d80337b39e8a55f',
     'decisions/modern-conformance.json': '43811e7e1f1f7e15e06109b7dae1daf7ae3f24e5ee573a75b26ef5c8873310c7',
@@ -36,8 +47,11 @@ SOURCES = {
     'fixtures/nu8-economics/configured-regtest-nu8-funded.json': 'e2f9817806dd36f96be3f99a92aa5f1f93095b1febe6c8124a92af78d3453421',
 }
 COMPONENTS = ('worker', 'controls', 'sha', 'blake', 'native', 'pq', 'shielded')
-A, B, C, D = 'h600', 'h601', 'h602', 'h603'
-ALT, FUNDED = 'h600-competing', 'funded-h600'
+FIXTURES = ROOT / 'fixtures/nu8-acceptance'
+ADDITIONAL = {'h600-over-target': 'proof of work', 'h600-stale-time': 'header context',
+              'h600-premature-reset': 'commitments', 'h600-invalid-equihash': 'equihash',
+              'live-h601-wrong-claim': 'legacyClaim', RECOVERY: 'invalid-note',
+              **{name: 'shielded authorization' for name in FALSE}}
 ANCHOR = 'Zcash.Experimental.NU8.ShieldedState.Inventory.Error.'
 IRON = ' (Zcash.Experimental.NU8.ShieldedState.Pool.ironwood)'
 REJECT = {'h601-bad-legacy-auth': 'legacyScript', 'h601-foreign-anchor': ANCHOR + 'anchor' + IRON,
@@ -67,7 +81,7 @@ def wire(obj):
     return (json.dumps(obj, separators=(',', ':'), sort_keys=True) + '\n').encode()
 
 
-def inputs(root):
+def primary_inputs(root):
     for folder, pins in [(root, PINS), (ROOT, SOURCES)]:
         for name, value in pins.items():
             require(digest(folder / name) == value, 'pinned input: ' + name)
@@ -90,6 +104,43 @@ def inputs(root):
     for name, row in result.items():
         require(headers.verify(bytes.fromhex(row['sourceHex'])[:1487], 200, 9), name + ' Equihash')
     return result
+
+
+def inputs(root):
+    blocks = primary_inputs(root)
+    funded_prefix.check_saved(root, projection.LIVE_PROFILE)
+    alt = json.loads((FIXTURES / 'alt-spends.json').read_bytes())
+    logical = json.loads((FIXTURES / 'live-suffix.json').read_bytes())
+    negative = json.loads((FIXTURES / 'negatives.json').read_bytes())
+    for key, pin in logical['prefix'].items():
+        require(digest(root / 'LivePrefix' / key) == pin, 'funded historical input: ' + key)
+    require(set(logical['prefix']) == {'initialize.jsonl', 'advance.jsonl', 'h599.json'}, 'prefix inventory')
+    require(logical['profile'] == digest(projection.LIVE_PROFILE) and
+            logical['ironwood'] == digest(root / 'ShieldedFixtures/live-h602-ironwood.json') and
+            logical['v6Receipts'] == digest(root / 'LiveFixtures/V6/receipts.json'), 'funded witness identity')
+    for pool in ('sapling', 'orchard'):
+        name = f'h603-v7-{pool}.json'
+        require(digest(root / 'ShieldedFixtures' / name) == alt['externalEvidence'][name]['sha256'], name)
+    for family in (alt['cases'], logical['cases'], negative):
+        for name, row in family.items():
+            raw = (root / 'MixedFixtures' / (name + '.raw')).read_bytes()
+            require(name not in blocks and row['sha256'] == sha256(raw).hexdigest() and
+                    adjacent.fingerprint(raw[:1487]) == row['headerHash'], name + ' original')
+            if 'rawHex' in row:
+                require(row['rawHex'] == raw.hex(), name + ' frozen transaction')
+            validity = headers.verify(raw[:1487], 200, 9)
+            require(validity == row.get('equihash', True) == (name not in INVALID_EQ), name + ' Equihash prerequisite')
+            blocks[name] = {'sourceHex': raw.hex(), 'receivedAt': row['receivedAt']}
+    for name, candidate, remine in adjacent.variants(root):
+        raw = bytes.fromhex(blocks[name]['sourceHex'])
+        require((raw[:108], raw[1487:]) == (candidate[:108], candidate[1487:]) if remine else raw == candidate,
+                name + ' intended mutation')
+        passes = int(negative[name]['headerHash'], 16) <= adjacent.decode(int.from_bytes(raw[104:108], 'little'))
+        require(passes == negative[name]['meetsTarget'], name + ' target metadata')
+        if name != 'h600-stale-time':
+            require(passes == (name != 'h600-over-target'), name + ' intended target')
+    require(set(blocks) == set(VERSIONS) | set(REJECT) | set(ADDITIONAL), 'missing original family')
+    return blocks
 
 
 @dataclass(frozen=True)
@@ -136,7 +187,10 @@ def sessions():
         height = int(k[1:4])
         cold.extend([Step(k, (k,), 603 - height, 'rejected', reason),
                      Step('healthy-' + k, (B, C) if height == 601 else (C,), 603 - height)])
-    controls = [Step('challenge-' + k, (k,)) for k in (A, B, C)]
+    controls = [Step('challenge-' + k, (k,)) for k in (A, B)]
+    controls.extend([Step('challenge-' + C, (C,), fault='consumers'),
+                     Step('challenge-dispatch', ('h603-bad-old-binding',), status='rejected',
+                          reason='shielded authorization', fault='dispatch')])
     for k, reason in DAMAGE.items():
         old = k in ('old', 'parent', 'omitted')
         controls.extend([Step('damage-' + k, (B,) if old else (C,), 2 if old else 1,
@@ -152,7 +206,27 @@ def sessions():
     funded = [Step(FUNDED, (FUNDED,)), Step('funded-foreign-revision', (FUNDED,), 1,
                                              'provider', DAMAGE['revision'], fault='revision'),
               Step('funded-rollback', (), 1), Step('funded-reapply', (FUNDED,))]
-    return {'h599': real, 'cold-h599': cold, 'challenge-h599': controls, 'funded-h599': funded}
+    real.extend([Step(SPENDS, (SPENDS,), 1), Step('undo-alt-spends', (), 1),
+                 Step('reapply-alt-spends', (SPENDS,)), Step('restore-old-spends', (D,), 1)])
+    for name in ('h603-bad-old-binding', 'h603-bad-sapling', 'h603-bad-orchard'):
+        owner = D if name == 'h603-bad-old-binding' else SPENDS
+        cold.extend([Step(name, (name,), status='rejected', reason=ADDITIONAL[name]),
+                     Step('healthy-' + name, (owner,)), Step('detach-' + name, (), 1)])
+    cold.extend([Step('cold-alt-spends', (SPENDS,)), Step('cold-rollback', (), 4)])
+    for name in ('h600-premature-reset', 'h600-stale-time', 'h600-over-target', 'h600-invalid-equihash'):
+        cold.extend([Step(name, (name,), status='rejected', reason=ADDITIONAL[name]),
+                     Step('healthy-' + name, (A,)), Step('detach-' + name, (), 1)])
+    def refuse(name):
+        return Step(name, (name,), status='rejected', reason=ADDITIONAL[name])
+    live = [Step(L0, (L0,)), refuse('live-h601-wrong-claim'), Step(L1, (L1,)),
+            refuse('live-h602-bad-binding'), Step('live-retry-h602', (L2,)), Step('live-detach-h602', (), 1),
+            refuse(RECOVERY), Step(L2, (L2,)), Step(L3, (L3,)), Step('live-detach', (), 3),
+            Step('live-reapply', (L1, L2, L3)), Step('live-rollback', (), 4), Step(X, (X,)), Step(Y, (Y,)),
+            Step('live-restore', (L0, L1, L2, L3), 2)]
+    live_cold = [Step('live-cold-' + k, ('live-' + k,)) for k in (A, B, C, D)]
+    live_cold.extend([Step('live-cold-competitor', (X, Y), 4), Step('live-cold-primary', (L0, L1, L2, L3), 2)])
+    return {'h599': real, 'cold-h599': cold, 'challenge-h599': controls, 'funded-h599': funded,
+            'live-h599': live, 'live-cold-h599': live_cold}
 
 
 def plan(root, steps):
@@ -176,8 +250,10 @@ def execute(root, blocks, paths, name, steps):
     if controls:
         basis = 'supplied-funded' if name == 'funded-h599' else 'historical'
         cmd = [paths['controls'], basis, controls]
-    cmd += [ROOT / 'profiles/configured-regtest-nu7.json', root / PREFIX / 'initialize.jsonl',
-            root / PREFIX / 'advance.jsonl', paths['sha'], paths['blake'], paths['native'], paths['pq'],
+    profile = projection.LIVE_PROFILE if name.startswith('live-') else ROOT / 'profiles/configured-regtest-nu7.json'
+    prefix = root / projection.prefix(name)
+    cmd += [profile, prefix / 'initialize.jsonl', prefix / 'advance.jsonl',
+            paths['sha'], paths['blake'], paths['native'], paths['pq'],
             digest(paths['pq']), digest(ROOT / 'crates/bonsai-native/Cargo.lock'), paths['shielded']]
     with (directory / (name + '.stderr')).open('xb') as err, subprocess.Popen(
             cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
@@ -200,6 +276,8 @@ def execute(root, blocks, paths, name, steps):
 
 
 def run(root, paths, revision):
+    manifest = root / 'Proofs/Qualification.json'
+    qualification.seal_before(ROOT, root, paths, revision, manifest)
     blocks = inputs(root)
     directory = root / 'Campaign'
     directory.mkdir()
@@ -207,7 +285,7 @@ def run(root, paths, revision):
     def describe(path):
         return {'bytes': path.stat().st_size, 'sha256': digest(path), 'file': subprocess.check_output(
             ['file', '-b', path], text=True).strip(), 'name': path.name}
-    identity = {'basis': 'configured-regtest-nu7, overridden at genesis; funded is supplied only',
+    identity = {'basis': 'historical: override before genesis; funded: supplied only; live: funded from genesis',
                 'revision': revision, 'host': platform.system() + '-' + platform.machine(),
                 'lean': (ROOT / 'lean/lean-toolchain').read_text().strip(),
                 'programs': {k: describe(p) for k, p in paths.items()},
@@ -224,68 +302,8 @@ def run(root, paths, revision):
             future.result()
     inventory = {p.name: digest(p) for p in directory.iterdir()}
     (directory / 'files.json').write_bytes(wire(inventory))
+    qualification.seal_after(manifest, ROOT, root, paths)
     verify(root)
-
-
-def operation_check(name, a, original, session, generation, success):
-    raw = bytes.fromhex(original['sourceHex'])
-    fingerprint = sha256(raw).hexdigest()
-    header = sha256(sha256(raw[:1487]).digest()).digest()[::-1].hex()
-    require(a['generation'] == generation and a['parent'] == raw[4:36][::-1].hex(), name + ' ownership')
-    if 'equihash' in a:
-        require(a['equihash'] == {'request': {'job': generation, 'n': 200, 'k': 9, 'raw': raw[:1487].hex()},
-                                   'valid': True}, name + ' header exchange')
-    if 'scope' in a:
-        require(a['scope'] == {'block': header, 'fingerprint': fingerprint, 'generation': generation,
-                               'session': session}, name + ' input scope')
-    if not success:
-        require('charges' not in a, name + ' published charges on failure')
-        return
-    require(a['status'] == 'ok' and 'equihash' in a and 'scope' in a, name + ' missing stage')
-    require(a['revision'] == 'a2273ec795575a5d2e509fedec37b771c610b598', name + ' revision')
-    require(a['history']['leaves'] == a['height'] - 599 and a['history']['branch'] == projection.BRANCH,
-            name + ' epoch reset')
-    for pool in ('sapling', 'action'):
-        require(a[pool] and all(x['replies'] and x['request']['job'] == a['treeJob'] and
-                                x['request']['rawSha256'] == fingerprint for x in a[pool]), name + ' ' + pool)
-    rows = a['resolution']['rows']
-    versions = {A: [6], ALT: [6], B: [6, 7, 5, 7], C: [7, 7], D: [6, 5], FUNDED: [7]}
-    require([int(r['version']) for r in rows] == versions[name], name + ' complete formats')
-    require([int(r['ordinal']) for r in rows] == list(range(len(rows))), name + ' ordinals')
-    require([(r['transaction'], r['input']) for r in a['old']] == ([(2, 0)] if name == B else []), name + ' old')
-    require([(r['occurrence'], r['index'], r['outcome']) for r in a['transparent']['legacy']] ==
-            ([(1, 0, 'ok'), (3, 0, 'ok')] if name == B else []), name + ' legacy')
-    pq = a['transparent']['pq']
-    require([(r['dynamic'], r['sigops'], r['outcome']) for r in pq] == ([(1, 1, 'ok')] if name == C else []),
-            name + ' PQ input')
-    cost = int(name == C)
-    require(a['charges'] == {'total': cost, 'pq': cost, 'p2sh': 0, 'dynamic': cost, 'covered': cost * 7858},
-            name + ' PQ charge')
-    if name == B:
-        require(rows[2]['spent'][0]['creator'] == '1' and rows[2]['spent'][0]['hash'] == rows[1]['txid'],
-                'same-block V7→V5')
-        require([(r['fee'], r['voluntary']) for r in rows] == [('0', '0'), ('7', '0'), ('4', '0'), ('11', '3')],
-                'fee and removal')
-    if name == C:
-        require(rows[1]['spent'][0]['kind'] == 'pq' and (rows[1]['fee'], rows[1]['voluntary']) == ('13', '2'),
-                'subsequent PQ spend')
-    require(len(a['recovery']) == cost, name + ' recovery')
-    if cost:
-        result = a['recovery'][0]['response']
-        require(result['ok'] and [(x['outputIndex'], x['value']) for x in result['recoveredOutputs']] ==
-                [(0, 5), (1, 0)] and len(result['ironwoodRecovery']) == 2, 'recover both actions')
-    action = ['aggregateProof', 'actionSignature', 'actionSignature', 'binding']
-    sapling = ['spendProof', 'spendSignature', 'outputProof', 'outputProof', 'binding']
-    roles = {B: [action], C: [action], D: [sapling, action]}.get(name, [])
-    require(len(a['shielded']) == len(roles), name + ' shielded jobs')
-    messages = set()
-    for job, expected in zip(a['shielded'], roles):
-        calls = job['response']['calls']
-        require([c['role'] for c in calls] == expected and all(c['accepted'] for c in calls),
-                name + ' proof and signature inventory')
-        messages.update(c['args']['message'] for c in calls if 'message' in c['args'])
-    require(len(messages) == (1 if name == D else 3 if roles else 0), name + ' site messages')
-    require((a['deferred'], a['fdldf']) == ((12500002, 8333334) if name == FUNDED else (0, 0)), name + ' locks')
 
 
 def expected_files(workers):
@@ -304,6 +322,13 @@ def verify(root):
     inventory = json.loads((folder / 'files.json').read_bytes())
     names = expected_files(workers)
     require(set(inventory) == names and {p.name for p in folder.iterdir()} == names | {'files.json'}, 'case omission')
+    export = ROOT.parent / 'manifest.json'
+    if export.is_file() and root == ROOT.parent / 'evidence':
+        archive = json.loads(export.read_bytes())
+        qualification.verify(ROOT, root, root / 'Proofs/Qualification.json',
+                             archive['source_revision'], archive['excluded'])
+    else:
+        qualification.verify(ROOT, root, root / 'Proofs/Qualification.json')
     for path in names:
         require(inventory[path] == digest(folder / path), 'altered observation ' + path)
     def read(key):
@@ -321,13 +346,15 @@ def verify(root):
     for key, steps in workers.items():
         prev = read(key)
         session = prev['session']
-        basis = 'supplied-funded' if key == 'funded-h599' else 'historical'
+        basis = ('supplied-funded' if key == 'funded-h599' else
+                 'funded-history' if key.startswith('live-') else 'historical')
         require(session not in sessions_seen and prev['basis'] == basis and prev['status'] == 'initialized' and
                 prev['generation'] == 0 and not prev['issued'] and prev['height'] == 599 and not prev['attempts'] and
                 prev['phase'] == 'historical', key + ' genesis replay')
         sessions_seen.add(session)
-        projection.check_initial(root, prev['observed'])
-        origin = 'funded-h599' if basis == 'supplied-funded' else 'h599'
+        origin = {'supplied-funded': 'funded-h599', 'funded-history': 'live-h599', 'historical': 'h599'}[basis]
+        projection.check_initial(root, prev['observed'], origin)
+        profile = prev['observed']['historical']['profile']['profileSha256']
         require(prev['observed'] == known.setdefault(origin, prev['observed']), key + ' cold predecessor')
         chain, handles = [origin], []
         for step in steps:
@@ -347,7 +374,8 @@ def verify(root):
             require(now['progress'] == progress, name + ' progress')
             for i, block in enumerate(attempted):
                 a = now['attempts'][i]
-                operation_check(block, a, blocks[block], session, g + i, i < progress)
+                operation_check(block, a, blocks[block], session, g + i, i < progress,
+                                root=root, profile=profile, fault=step.fault if i == len(attempted) - 1 else '')
                 if i >= progress:
                     require((a['status'], a['reason']) == (step.status, step.reason), name + ' failure stage')
                 if step.fault in ('root', 'reset', 'late'):
@@ -377,6 +405,18 @@ def verify(root):
     require(txids(B) == txids('h601-bad-legacy-auth') and blocks[B] != blocks['h601-bad-legacy-auth'],
             'same TxID original-data change')
     require(known[ALT] != known[A] and known[FUNDED]['fdldf'] == 8333334, 'competing and funded branches')
+    require(set(known) == set(VERSIONS) | {'h599', 'live-h599', 'funded-h599'}, 'required positive omissions')
+    require([known[k]['historical']['nsmRaw'] for k in ('live-h599', L0, L1, L2, L3, X, Y)] ==
+            [23670, 23651, 23636, 23626, 23607, 23655, 23636], 'funded reserve recurrence')
+    for tip in (L0, L1, L2, L3, X, Y):
+        h = len(projection.lineage(tip))
+        require(known[tip]['fdldf'] == h * 8333334 and
+                known[tip]['historical']['snapshot'][0]['state']['deferredValueBalance'] == 8400000222 + h * 12500002,
+                'funded branch-local money ' + tip)
+    for negative, positive in [('h603-bad-old-binding', D), ('h603-bad-orchard', SPENDS),
+                               ('h603-bad-sapling', SPENDS), ('live-h602-bad-binding', L2)]:
+        require(txids(negative) == txids(positive) and blocks[negative] != blocks[positive],
+                negative + ' changed original authorization')
     # Mutate the semantic inventory *after* verifying file hashes. These are
     # challenges to this reader, not claims about cryptographic failures.
     for omission in ('pq-charge', 'recovery-row', 'shielded-signature', 'old-site', 'tree-job'):
@@ -394,13 +434,48 @@ def verify(root):
         else:
             a['action'][0]['request']['job'] += 1
         try:
-            operation_check(case, a, blocks[case], altered['session'], a['generation'], True)
+            operation_check(case, a, blocks[case], altered['session'], a['generation'], True,
+                            root=root, profile=known[case]['historical']['profile']['profileSha256'])
         except ValueError:
             continue
         raise AssertionError('surviving inventory omission: ' + omission)
+    negative_controls(root, blocks, read)
     print(json.dumps({'qualified': 'recorded-observations', 'cases': sum(map(len, workers.values())),
                       'attempts': jobs, 'boots': len(workers), 'projections': sorted(known),
                       'source': identity['revision'], 'native_reexecuted_by_verifier': False}, sort_keys=True))
+
+
+def negative_controls(root, blocks, read):
+    # Reconsume the same outcome/reason with a selectively damaged trace. The
+    # file hash was already checked; these must fail at the semantic join.
+    old = 'h601-bad-legacy-auth'
+    for label, record, name, fault, mutate in (
+            ('missing prerequisite', old, old, '', lambda a: a.pop('equihash')),
+            ('earlier failure', old, old, '', lambda a: a['stages'].pop()),
+            ('foreign source', 'h602-reused-input', 'h602-reused-input', '',
+             lambda a: a.update(earlySource='00' * 32)),
+            ('missing native verdict', 'h603-bad-orchard', 'h603-bad-orchard', '',
+             lambda a: a['shielded'][1]['response']['calls'].pop(1)),
+            ('substituted operation', 'h603-bad-sapling', 'h603-bad-sapling', '',
+             lambda a: a['shielded'][0]['response']['calls'][1].update(index=1)),
+            ('wrong control', 'damage-messages', C, 'messages', lambda a: a['stages'].__setitem__(3, 'injected:old')),
+            ('early provider', 'damage-reset', C, 'reset', lambda a: a.update(action=[])),
+            ('short recovery', 'damage-summary', C, 'summary',
+             lambda a: a['recovery'][0]['response']['ironwoodRecovery'][0]['calls'].pop()),
+            ('foreign generation', 'retired', C, 'retired', lambda a: a['stages'].__setitem__(3, 'retired:0')),
+            ('truncated installation', 'damage-root', C, 'root', lambda a: a['sapling'].pop()),
+            ('wrong native false', RECOVERY, RECOVERY, '',
+             lambda a: a['recovery'][0]['response'].update(actionIndex=1)),
+            ('unreached Equihash', 'h600-invalid-equihash', 'h600-invalid-equihash', '', lambda a: a.pop('equihash'))):
+        data = read(record)
+        a = data['attempts'][0]
+        mutate(a)
+        try:
+            operation_check(name, a, blocks[name], data['session'], a['generation'], False, root=root,
+                            profile=data['observed']['historical']['profile']['profileSha256'], fault=fault)
+        except ValueError:
+            continue
+        raise AssertionError('surviving negative trace change: ' + label)
 
 
 def main():

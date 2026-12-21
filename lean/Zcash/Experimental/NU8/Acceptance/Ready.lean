@@ -30,6 +30,8 @@ structure Backend (m : Type → Type) where
   sapling : SaplingExchange m
   action : ActionExchange m
   treeJob : Nat
+  /-- Observations flow out only; no authorization decision is read back. -/
+  milestone : String → m Unit
   compare : MMR → m (Except Failure (Option MMR))
 
 structure Ready (q : Scope) where private mk ::
@@ -58,11 +60,15 @@ structure Work where
   effects : ShieldedState.Prepared
   plan : MixedShielded.Plan
 
-def beginChecks (q : Scope) (c : Economics.Candidate) (reply : Header.Reply) : Except Failure Work := do
-  let h ← Header.check q c.prepared.block reply
+def beginWithHeader (q : Scope) (c : Economics.Candidate)
+    (header : Except Failure HeaderRecord) : Except Failure Work := do
+  let h ← header
   let p ← effects q.before c.prepared
   let plan ← (MixedShielded.prepare c.prepared).mapError (.unsupported ∘ ("shielded schedule: " ++ ·))
   return ⟨h,p,plan⟩
+
+def beginChecks (q : Scope) (c : Economics.Candidate) (reply : Header.Reply) : Except Failure Work :=
+  beginWithHeader q c (Header.check q c.prepared.block reply)
 
 structure Authorized where
   resources : Policy.PolicyChecked
@@ -116,26 +122,33 @@ private def comparison (mmr : MMR) : Except Failure (Option MMR) → Except Fail
 @[no_expose] def validateM [Monad m] (backend : Backend m) (q : Scope) :
     m (Except Failure (Ready q)) := do
   let .ok () := admit q | return .error (.unsupported "configured NU8 interval or retained context")
+  backend.milestone "admitted"
   match Economics.staged backend.send q with
   | .error e => return .error e
   | .ok c =>
-    let reply ← backend.header (Header.request q c.prepared.block)
-    match beginChecks q c reply with
+    backend.milestone "prepared"
+    let header ← Header.checkM backend.header q c.prepared.block
+    match beginWithHeader q c header with
     | .error e => return .error e
     | .ok w =>
+      backend.milestone "planned"
       match ← backend.collect c w.plan with
       | .error e => return .error e
       | .ok r =>
+        backend.milestone "collected"
         match authorize backend.build c w r with
         | .error e => return .error e
         | .ok a =>
+          backend.milestone "authorized"
           match ← Trees.run backend.sapling backend.action (saplingContext q backend.treeJob c)
               (actionContext q backend.treeJob c) w.effects.inputs with
           | .error e => return .error (constructionError e)
           | .ok trees =>
+            backend.milestone "built"
             match historyFor q c w trees with
             | .error e => return .error e
             | .ok mmr =>
+              backend.milestone "constructed"
               match comparison mmr (← backend.compare mmr) with
               | .error e => return .error e
               | .ok _ => return issue q c w a trees mmr

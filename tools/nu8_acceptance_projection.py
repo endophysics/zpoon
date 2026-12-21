@@ -22,6 +22,23 @@ from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySourc
 DECISION = 'decision:nu8-conformance-2026-12-21'
 BRANCH = 0x42e13092
 FUNDED_PROFILE = Path(__file__).resolve().parents[1] / 'fixtures/nu8-economics/configured-regtest-nu8-funded.json'
+LIVE_PROFILE = FUNDED_PROFILE.parents[1] / 'nu8-acceptance/configured-regtest-nu8-history.json'
+POOLS = ('sapling', 'orchard', 'ironwood')
+PRIMARY = ('h600', 'h601', 'h602', 'h603')
+LIVE = tuple('live-' + n for n in PRIMARY)
+BRANCHES = (PRIMARY, PRIMARY[:3] + ('h603-v7',), ('h600-competing',), ('funded-h600',),
+            LIVE, ('live-competing-h600', 'live-competing-h601'))
+
+
+def lineage(name):
+    for branch in BRANCHES:
+        if name in branch:
+            return branch[:branch.index(name) + 1]
+    raise ValueError('unsupported campaign block: ' + name)
+
+
+def prefix(name):
+    return 'LivePrefix' if name.startswith('live-') else 'Prefix-complete'
 
 
 def _eq(label, actual, expected):
@@ -50,12 +67,19 @@ def _table(entries):
     return table
 
 
-def check_initial(root: Path, observed: dict):
+def check_initial(root: Path, observed: dict, origin='h599'):
     """Check every H599 coordinate against the genuine historical observation."""
     root = Path(root)
-    expected = deepcopy(json.loads((root / 'Prefix-complete/h599.json').read_text())['state'])
-    expected['profile']['consensus']['activations']['nu8'] = 600
-    if observed['historical']['profile']['profileId'] == 'configured-regtest-nu8-funded':
+    expected = json.loads((root / prefix(origin) / 'h599.json').read_text())['state']
+    if origin == 'live-h599':
+        raw = LIVE_PROFILE.read_bytes()
+        profile = json.loads(raw)
+        _eq('funded genesis identity', expected['profile']['profileSha256'], sha256(raw).hexdigest())
+        _eq('funded genesis deployment', expected['profile']['consensus'], profile['consensus'])
+        _eq('funded genesis activation', expected['profile']['consensus']['activations']['nu8'], 600)
+    else:
+        expected['profile']['consensus']['activations']['nu8'] = 600
+    if origin == 'funded-h599':
         raw = FUNDED_PROFILE.read_bytes()
         profile = json.loads(raw)
         digest = sha256(raw).hexdigest()
@@ -129,6 +153,17 @@ def _legacy_events(detail, version):
     return result
 
 
+def _modern_event(p):
+    if p['status'] not in ('absent', 'projected'):
+        raise ValueError('opaque shielded bundle')
+    sapling = int(p['type']) == 2
+    inputs = p.get('spends' if sapling else 'actions', [])
+    outputs = p.get('outputs' if sapling else 'actions', [])
+    return {'anchor': p['anchor'][2] if inputs else None,
+            'nullifiers': [item[1][1][2] for item in inputs],
+            'leaves': [item[1][1 if sapling else 3][2] for item in outputs]}
+
+
 def _project_transactions(parent, parsed, height, anchor_sets=None):
     converted = [_coin(c) for c in parent]
     inventory = {(c['hash'], int(c['index'])): c for c in converted}
@@ -167,18 +202,7 @@ def _project_transactions(parent, parsed, height, anchor_sets=None):
             if 'error' in sh:
                 raise ValueError('shielded source parse')
             balances = [int(p.get('balance', '0')) for p in sh['pools']]
-            for i, p in enumerate(sh['pools']):
-                if p['status'] not in ('absent', 'projected'):
-                    raise ValueError('opaque shielded bundle')
-                if p['status'] == 'projected' and (p.get('actions') or p.get('spends') or p.get('outputs')):
-                    counts[i] += 1
-                if i < 2 and (p.get('actions') or p.get('spends') or p.get('outputs')):
-                    raise ValueError('campaign reference lacks this pool activity')
-                if i == 2 and p.get('actions'):
-                    if anchor_sets is not None and _display(p['anchor'][2]) not in anchor_sets['ironwood']:
-                        raise ValueError('unknown Ironwood parent anchor')
-                    effects['ironwood']['nullifiers'].extend(a[1][1][2] for a in p['actions'])
-                    effects['ironwood']['leaves'].extend(a[1][3][2] for a in p['actions'])
+            extracted = {pool: _modern_event(p) for pool, p in zip(POOLS, sh['pools'], strict=True)}
             fee, removal = declared['fee'], declared['removal']
             _eq('declared transparent delta', declared['deltas'].get(0, 0),
                 sum(int(c['value']) for c in spent) - sum(int(c['value']) for c in outputs))
@@ -194,16 +218,16 @@ def _project_transactions(parent, parsed, height, anchor_sets=None):
             balances.append(0 if version == 5 or detail['ironwood']['valueBalance'] is None
                             else int(detail['ironwood']['valueBalance']['value']))
             extracted = _legacy_events(detail, version)
-            for i, pool in enumerate(('sapling', 'orchard', 'ironwood')):
-                event = extracted[pool]
-                if event['anchor'] is not None and anchor_sets is not None and _display(event['anchor']) not in anchor_sets[pool]:
-                    raise ValueError('unknown ' + pool + ' parent anchor')
-                if event['leaves'] or event['nullifiers']:
-                    counts[i] += 1
-                effects[pool]['leaves'].extend(event['leaves'])
-                effects[pool]['nullifiers'].extend(event['nullifiers'])
             fee = 0 if cb else sum(int(c['value']) for c in spent) - sum(int(c['value']) for c in outputs) + sum(balances)
             removal = 0
+        for i, pool in enumerate(POOLS):
+            event = extracted[pool]
+            if event['anchor'] is not None and anchor_sets is not None and _display(event['anchor']) not in anchor_sets[pool]:
+                raise ValueError('unknown ' + pool + ' parent anchor')
+            if event['leaves'] or event['nullifiers']:
+                counts[i] += 1
+            effects[pool]['leaves'].extend(event['leaves'])
+            effects[pool]['nullifiers'].extend(event['nullifiers'])
         frames.append((cb, spent, outputs, balances, fee, removal))
     return [_entry(c) for c in inventory.values()], frames, effects, counts
 
@@ -211,10 +235,9 @@ def _project_transactions(parent, parsed, height, anchor_sets=None):
 def _tree(root, name, raw, before, leaves, nullifiers=None, pool='ironwood'):
     if not leaves:
         return dict(before)
-    if name == 'h603' and pool in ('sapling', 'orchard'):
-        witness = root / 'ShieldedFixtures' / f'h603-{pool}.json'
-    else:
-        witness = root / 'ShieldedFixtures' / 'h602-ironwood.json'
+    if pool == 'ironwood':
+        name = 'live-h602' if name.startswith('live-') else 'h602'
+    witness = root / 'ShieldedFixtures' / f'{name}-{pool}.json'
     evidence = json.loads(witness.read_text())
     matches = [row for row in evidence['blocks'] if row['sha256'] == sha256(raw).hexdigest()]
     if len(matches) != 1:
@@ -236,12 +259,8 @@ def _tree(root, name, raw, before, leaves, nullifiers=None, pool='ironwood'):
 
 def _history(root, name, *, challenge=None):
     """Rebuild the NU8 epoch MMR from original blocks, never a candidate MMR."""
-    names = ([name] if name in ('h600-competing', 'funded-h600')
-             else ['h600', 'h601', 'h602', 'h603'])
-    if name not in names:
-        raise ValueError('unsupported campaign block name')
-    names = names[:names.index(name) + 1]
-    initial = json.loads((root / 'Prefix-complete/h599.json').read_text())['state']['snapshot'][0]['state']
+    names = lineage(name)
+    initial = json.loads((root / prefix(name) / 'h599.json').read_text())['state']['snapshot'][0]['state']
     pools = {p: {'root': _display(initial[p + 'Root']), 'frontier': initial[p + 'Frontier'],
                  'count': initial[p + 'LeafCount']}
              for p in ('sapling', 'orchard', 'ironwood')}
@@ -272,12 +291,9 @@ def _history(root, name, *, challenge=None):
                 if 'error' in result:
                     raise ValueError('history shielded parsing')
                 for i, pool in enumerate(result['pools']):
-                    if pool['status'] == 'projected' and (pool.get('actions') or pool.get('spends') or pool.get('outputs')):
-                        counts[i] += 1
-                    if i < 2 and (pool.get('actions') or pool.get('spends') or pool.get('outputs')):
-                        raise ValueError('campaign reference lacks this V7 pool activity')
-                    if i == 2:
-                        leaves['ironwood'].extend(a[1][3][2] for a in pool.get('actions', []))
+                    event = _modern_event(pool)
+                    counts[i] += bool(event['leaves'] or event['nullifiers'])
+                    leaves[POOLS[i]].extend(event['leaves'])
             else:
                 raise ValueError('unsupported history transaction format')
         prior_ironwood = pools['ironwood']['root']
@@ -379,16 +395,27 @@ def _snapshot_consistency(historical, history):
     return headers
 
 
+def legacy_claim(consensus, height, minted, deferred, fdldf, subsidy, miner):
+    """ZIP 1018 pre-V7 claim: both implicit deposits count toward output value."""
+    schedule = consensus['activations']
+    maximum = consensus['subsidy']['maxMoney']
+    if not schedule['nu6'] <= height or height == schedule['nu6_1']:
+        raise ValueError('outside exact-claim, non-disbursement interval')
+    if not (0 <= deferred <= maximum and 0 <= fdldf <= maximum and deferred + fdldf <= subsidy):
+        raise ValueError('legacy funding range')
+    terms = (minted, minted + fdldf, minted + fdldf + deferred)
+    if any(not -maximum <= term <= maximum for term in terms) or not 0 <= subsidy + miner <= maximum:
+        raise ValueError('legacy claim range')
+    _eq('legacy implicit claim', terms[-1], subsidy + miner)
+
+
 def check(root: Path, previous: dict, after: dict, name: str):
     """Check one original block against its previously checked parent observation.
 
-    Supported names are h600–h603, h600-competing and funded-h600. Unexpected
-    activity outside this campaign is rejected rather than silently ignored.
+    Each lineage is rooted at its own checked H599, including alternate tips.
     """
     root = Path(root)
-    if name not in ('h600', 'h601', 'h602', 'h603', 'h600-competing', 'funded-h600'):
-        raise ValueError('unsupported campaign block')
-    height = 600 if name == 'funded-h600' else int(name[1:4])
+    height = 599 + len(lineage(name))
     for key, value in (('decision', DECISION), ('nu8Activation', 600), ('stop', 640)):
         _eq('before ' + key, previous[key], value)
         _eq('after ' + key, after[key], value)
@@ -429,7 +456,7 @@ def check(root: Path, previous: dict, after: dict, name: str):
         share = subsidy * stream['numerator'] // stream['denominator']
         if kinds == {'deferred'}:
             deferred += share
-        elif stream['denominator'] == 100:
+        elif stream['id'] == 2 and kinds == {'transparent'} and height >= 600:
             fdldf += share
         else:
             raise ValueError('unsupported direct funding stream')
@@ -446,16 +473,16 @@ def check(root: Path, previous: dict, after: dict, name: str):
         raise ValueError('missing coinbase')
     cb = frames[0]
     minted = sum(int(c['value']) for c in cb[2]) - sum(cb[3])
-    _eq('coinbase payout', minted, subsidy - deferred - fdldf + gross - 6 * gross // 10)
     first = bytes.fromhex(parsed['occurrences'][0]['rawHex'])
     if parsed['occurrences'][0]['format'] == 'v7':
+        _eq('coinbase payout', minted + cb[5], subsidy - deferred - fdldf + gross - 6 * gross // 10)
         coinbase = fees.declared(_source(first))
         fields = fees.coinbase(coinbase['effects'][1])
         deposits = [(kind, value) for kind, value in ((0, deferred), (1, fdldf)) if value]
         _eq('coinbase economic fields', (fields['height'], fields['subsidy'], fields['deposits'], coinbase['feeDelta']),
             (height, subsidy, deposits, gross))
-    elif deferred or fdldf:
-        raise ValueError('old-format coinbase cannot carry configured deposits')
+    else:
+        legacy_claim(old['profile']['consensus'], height, minted, deferred, fdldf, subsidy, gross - 6 * gross // 10)
     for pool, event in effects.items():
         parent_tree = {'root': _display(before[pool + 'Root']), 'frontier': before[pool + 'Frontier'],
                        'count': before[pool + 'LeafCount']}

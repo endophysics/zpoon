@@ -1,5 +1,6 @@
 module
 
+meta import Lean.Elab.Command
 public import Zcash.Runtime.Historical.BranchRuntime
 public import Zcash.Experimental.NU8.Acceptance.Contract
 import Zcash.Runtime.FeesProfile
@@ -24,11 +25,26 @@ structure Replay where
   consensus : Json
   controller : Controller
 
-/-- Replay only checked historical commands. The native receipt's profile identity
-remains the pinned base identity; the explicit NU8 activation is a research
-deployment override, installed before genesis validation. -/
+private def historyProfile : String :=
+  include_str "../../../fixtures/nu8-acceptance/configured-regtest-nu8-history.json"
+
+private def historySha := "f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7"
+
+run_cmd do
+  let digest ← IO.Process.output { cmd := "python3", args := #["-I", "-S", "-c",
+    "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"] } (some historyProfile)
+  unless digest.exitCode == 0 && digest.stdout == historySha ++ "\n" do
+    throwError "unreviewed NU8 funded history"
+
+/-- The extended funding group is selected before genesis. A caller cannot
+carry the expired-stream receipts across the profile boundary. -/
 def replay (input : Inputs) : IO Replay := do
-  let base ← FeesProfile.loadAt input.profile
+  let (base,profileId,fingerprint) ←
+    if (← IO.FS.readBinFile input.profile) == historyProfile.toUTF8 then
+      pure (historyProfile, "configured-regtest-nu8-history", historySha)
+    else do
+      let original ← FeesProfile.loadAt input.profile
+      pure (original, "configured-regtest-nu7", FeesProfile.baseSha256)
   let baseJson ← IO.ofExcept (Json.parse base)
   let baseConsensus ← IO.ofExcept (baseJson.getObjVal? "consensus" >>= Protocol.decodeConsensus)
   let line ← IO.FS.readFile input.initPath
@@ -36,8 +52,8 @@ def replay (input : Inputs) : IO Replay := do
   let original ← IO.ofExcept (init.getObjVal? "consensus")
   let supplied ← IO.ofExcept (Protocol.decodeConsensus original)
   unless decide (supplied = baseConsensus) &&
-      (init.getObjValAs? String "profileId").toOption == some "configured-regtest-nu7" &&
-      (init.getObjValAs? String "profileSha256").toOption == some FeesProfile.baseSha256 do
+      (init.getObjValAs? String "profileId").toOption == some profileId &&
+      (init.getObjValAs? String "profileSha256").toOption == some fingerprint do
     throw (IO.userError "foreign genesis deployment")
   let activations ← IO.ofExcept (original.getObjVal? "activations")
   let consensus := original.setObjVal! "activations" (activations.setObjVal! "nu8" (toJson (600 : Nat)))

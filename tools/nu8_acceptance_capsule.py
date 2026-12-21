@@ -8,6 +8,7 @@ test_secrets array of evidence paths. All selected files are explicit; directory
 selection, links, native binaries and private-key material are rejected.
 """
 import argparse
+from functools import cache
 import hashlib
 import io
 import json
@@ -24,8 +25,9 @@ import tempfile
 LIMIT = 200_000_000
 MAX_EXPANDED = 2_000_000_000
 REPO = Path(__file__).resolve().parent.parent
-REQUIRED = {"tools/nu8_acceptance_capsule.py", "tools/nu8_acceptance_campaign.py"}
-EVIDENCE_DIRS = {"Prefix-complete", "MixedFixtures", "ShieldedFixtures", "Campaign", "Proofs", "Audits"}
+REQUIRED = {"tools/nu8_acceptance_capsule.py", "tools/nu8_acceptance_campaign.py", "tools/nu8_acceptance_identity.py"}
+EVIDENCE_DIRS = {"Prefix-complete", "LivePrefix", "LiveFixtures", "MixedFixtures", "ShieldedFixtures",
+                 "Campaign", "Proofs", "Audits"}
 BAD_PARTS = {".git", "target", "__pycache__", ".lake", "node_modules"}
 PRIVATE = re.compile(rb"-----BEGIN (?:[A-Z ]*PRIVATE KEY|OPENSSH PRIVATE KEY)-----|\b(?:AKIA[0-9A-Z]{16})\b")
 SENSITIVE_NAMES = re.compile(r"(?i)(?:^|[._-])(wallet|credential|password|private[_-]?key|mnemonic|seedphrase|secret)(?:$|[._-])")
@@ -72,6 +74,17 @@ def regular(root, name):
     return p
 
 
+@cache
+def additional_blocks():
+    fixtures = REPO / "fixtures/nu8-acceptance"
+    pins = {}
+    for manifest in ("alt-spends", "live-suffix", "negatives"):
+        data = json.loads((fixtures / (manifest + ".json")).read_bytes())
+        for case, row in data.get("cases", data).items():
+            pins[case] = row["sha256"]
+    return pins
+
+
 def content_check(name, data, test_secrets):
     # Native artifacts are all excluded, including universal/fat Mach-O and archives.
     magics = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
@@ -89,7 +102,7 @@ def content_check(name, data, test_secrets):
         "funded-h600": "e371a2eec10dba64317c5b369a35b13dc63f1a4ad3e628336947c7afdbea85b0",
     }
     block = PurePosixPath(name).stem
-    raw = name == f"MixedFixtures/{block}.raw" and blocks.get(block) == digest(data)
+    raw = name == f"MixedFixtures/{block}.raw" and (blocks.get(block) or additional_blocks().get(block)) == digest(data)
     if data.startswith(magics) or (b"\0" in data and not raw):
         fail("binary content forbidden: " + name)
     if (PRIVATE.search(data) or SENSITIVE_NAMES.search(PurePosixPath(name).name)) and name not in test_secrets:
@@ -272,10 +285,17 @@ def verify(args):
                 fail("missing required verifier: " + name)
         say("INTEGRITY: archive hash, paths, inventory and native-binary exclusions verified; descriptor is not authenticated by this check.")
         say("TRUST: reconsumption executes the selected source's Python verifier; authenticate and review the descriptor and source before running this command.")
-        say("RECONSUMPTION: python3 tools/nu8_acceptance_campaign.py verify --evidence ../evidence")
-        cmd = [sys.executable, "tools/nu8_acceptance_campaign.py", "verify", "--evidence", str(root / "evidence")]
         env = os.environ.copy()
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        identity = subprocess.run([sys.executable, "tools/nu8_acceptance_identity.py", "controls",
+                                   "--revision", desc["source_revision"], "--evidence", str(root / "evidence")],
+                                  cwd=root / "source", env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        say(identity.stdout)
+        if identity.returncode:
+            Path(args.log).write_text("\n".join(report) + "\n")
+            fail("relocated build and campaign identity controls failed")
+        say("RECONSUMPTION: python3 tools/nu8_acceptance_campaign.py verify --evidence ../evidence")
+        cmd = [sys.executable, "tools/nu8_acceptance_campaign.py", "verify", "--evidence", str(root / "evidence")]
         result = subprocess.run(cmd, cwd=root / "source", env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         say("RECONSUMPTION EXIT: " + str(result.returncode))
         say(result.stdout)

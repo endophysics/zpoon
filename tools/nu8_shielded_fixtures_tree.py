@@ -47,8 +47,22 @@ def main():
                 fmt = occurrence['format']
                 if fmt == 'v6':
                     row = v6_reference.parse_v6(raw_tx, 0, len(raw_tx))
-                    if row['ironwood']['actionCount']['value']:
-                        raise ValueError('nonempty old Ironwood bundle not handled')
+                    iw = row['ironwood']
+                    if not iw['actions']:
+                        continue
+                    anchor = bytes.fromhex(iw['anchor']['wireHex'])[::-1].hex()
+                    if anchor not in anchors:
+                        raise ValueError('unknown old-format Ironwood anchor')
+                    for action in iw['actions']:
+                        nf = action['nullifier']['wireHex']
+                        displayed = bytes.fromhex(nf)[::-1].hex()
+                        if displayed in seen:
+                            raise ValueError('old-format Ironwood nullifier already used')
+                        seen.add(displayed)
+                        nullifiers.append(nf)
+                        leaves.append(action['cmx']['wireHex'])
+                    occurrences.append({'ordinal': occurrence['ordinal'], 'anchor': anchor,
+                                        'flags': iw['flags']['value'], 'actions': len(iw['actions'])})
                 elif fmt == 'v7':
                     budget = {k: '2000000' for k in ('perMap', 'entries', 'payload', 'totalPayload', 'items')}
                     result = shielded.observe({'bytes': raw_tx.hex(), 'start': '0',

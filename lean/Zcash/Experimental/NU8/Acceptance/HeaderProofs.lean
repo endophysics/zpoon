@@ -11,6 +11,10 @@ open Zcash.Validation.Historical
 open Zcash.Validation.Historical.BlockProjection
 open Zcash.Header.Compact
 
+theorem checkM_id (exchange : Request → Id Reply) (q : Scope) (block : Block.Result) :
+    checkM exchange q block = check q block (exchange (request q block)) := by
+  cases h : prepare q block <;> simp [check, checkM, h]
+
 theorem check_sound (equihash : Request → Prop) (q : Scope) (block : Block.Result)
     (reply : Reply) (record : HeaderRecord)
     (faithful : ∀ owner, reply = .result owner true → equihash owner)
@@ -20,7 +24,7 @@ theorem check_sound (equihash : Request → Prop) (q : Scope) (block : Block.Res
       q.before.profile.consensus.pow.equihashK = 5 ∧ block.view.header.solution.length = 36) ∨
       (q.before.profile.consensus.pow.equihashN = 200 ∧
       q.before.profile.consensus.pow.equihashK = 9 ∧ block.view.header.solution.length = 1344)
-  · simp only [check, params, not_true_eq_false, ↓reduceIte] at accepted
+  · simp only [check, checkM, prepare, params, not_true_eq_false, ↓reduceIte, bind, pure] at accepted
     cases ctx : headerChecks q.before.asState (projected block) q.receivedAt with
     | error e => simp [ctx] at accepted
     | ok valid =>
@@ -36,9 +40,9 @@ theorem check_sound (equihash : Request → Prop) (q : Scope) (block : Block.Res
           cases workEq : Zcash.Header.Compact.workFor block.view.header.nBits.toNat with
           | none => simp [workEq] at accepted
           | some work =>
-            simp only [workEq] at accepted
+            simp only [workEq, complete] at accepted
             cases reply with
-            | unavailable reason => simp at accepted
+            | unavailable reason | operational reason => simp at accepted
             | result owner valid =>
               by_cases ownerEq : owner = request q block
               · subst owner
@@ -54,8 +58,11 @@ theorem check_sound (equihash : Request → Prop) (q : Scope) (block : Block.Res
                   · exact faithful _ rfl
                   · exact (Zcash.Header.Compact.workFor_eq_some_iff _ _).mp workEq
               · simp [ownerEq] at accepted
-  · simp only [check, params, not_false_eq_true, ↓reduceIte] at accepted
-    split at accepted <;> contradiction
+  · simp only [check, checkM, prepare, params, not_false_eq_true, ↓reduceIte, bind, pure] at accepted
+    split at accepted
+    · contradiction
+    · rename_i h
+      split at h <;> contradiction
 
 /-- The caller must bring the original-block framing and digest certificate
 from block preparation; neither a supplied result nor an Equihash receipt
@@ -82,7 +89,8 @@ theorem check_progress (q : Scope) (block : Block.Result) (target work : Nat)
     (workEq : Zcash.Header.Compact.workFor block.view.header.nBits.toNat = some work) :
     check q block (.result (request q block) true) =
       .ok ⟨block.headerId, block.view.header.time.toNat, block.view.header.nBits.toNat, work⟩ := by
-  simp [check, params, context, decoded, Nat.not_lt_of_ge limit, Nat.not_lt_of_ge pow, workEq]
+  simp [check, checkM, prepare, complete, params, context, decoded, Nat.not_lt_of_ge limit,
+    Nat.not_lt_of_ge pow, workEq, bind, pure]
 
 theorem work_formula (bits work : Nat) (h : Zcash.Header.Compact.workFor bits = some work) :
     SourceCompactWork bits work :=

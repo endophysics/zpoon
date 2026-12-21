@@ -20,6 +20,9 @@ structure Providers where
   sapling : NoteTree.Backend
   action : NoteTree.Backend
   shielded : String
+  headerCommand : Array String
+  headerDeadline : IO.Ref Nat
+  shieldedLimits : IO.Ref NU8MixedShieldedWire.Limits
 
 private def failure : Failure → String × String
   | .rejected e => ("rejected",e)
@@ -31,13 +34,22 @@ private def failure : Failure → String × String
 private def headerWire (r : Header.Request) : Json := Json.mkObj [
   ("job",toJson r.job),("raw",.str (encodeHex r.raw)),("n",toJson r.n),("k",toJson r.k)]
 
-private def equihash (log : Log) (r : Header.Request) : IO Header.Reply := do
+private def equihash (command : Array String) (deadline : IO.Ref Nat) (log : Log) (r : Header.Request) : IO Header.Reply := do
   let row := headerWire r
-  let run ← IO.Process.output {cmd := "python3", args := #["-I","-S","-B","tools/nu8_header_provider.py"]}
-    (some (row.compress ++ "\n"))
+  let deadlineMs ← deadline.get
+  deadline.set 60000
+  let args := #["-I","-S","-B","tools/nu8_transport_exchange.py","--limits",
+    toString deadlineMs,"67108864","1048576"] ++ command
+  let result ← (IO.Process.output {cmd := "python3", args} (some (row.compress ++ "\n"))).toBaseIO
+  let .ok run := result | return .operational "Equihash capability"
+  if run.exitCode != 0 || !run.stderr.isEmpty then
+    return match run.exitCode.toNat with
+      | 11 => .operational "Equihash capability"
+      | 12 => .operational "Equihash timeout"
+      | 14 => .operational "Equihash limit"
+      | _ => .unavailable "Equihash process"
   let .ok j := Json.parse run.stdout | return .unavailable "Equihash response"
   log.modify (("equihash",j) :: ·)
-  if run.exitCode != 0 || !run.stderr.isEmpty then return .unavailable "Equihash process"
   let .ok echo := j.getObjVal? "request" | return .unavailable "Equihash owner"
   let .ok valid := j.getObjValAs? Bool "valid" | return .unavailable "Equihash capability"
   if echo != row || j.getObj?.toOption.map (·.size) != some 2 then return .unavailable "Equihash association"
@@ -66,13 +78,24 @@ private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.C
     | .ok t => pure t
   log.modify ([("transparent",NU8PolicyProviders.report t.observations),
     ("old",.arr (t.old.records.toArray.map oldRecord))] ++ ·)
-  let (shielded,rows) ← match ← NU8MixedShieldedWire.run p.shielded plan with
+  match (Transparent.check c.prepared p.scripts.pq.build t.answers t.old).mapError transparentError with
+  | .error e => return .error e
+  | .ok _ => pure ()
+  let shieldedTrace ← IO.mkRef []
+  let limits ← p.shieldedLimits.get
+  unless (MixedShielded.jobs plan).isEmpty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
+  let shieldedResult ← NU8MixedShieldedWire.runWithTrace limits p.shielded plan shieldedTrace
+  let rows ← shieldedTrace.get
+  unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
+  let (shielded,rows) ← match shieldedResult with
     | .error "limit" => return .error (.operational "shielded representation")
+    | .error "timeout" => return .error (.operational "shielded timeout")
+    | .error "capability" => return .error (.operational "shielded capability")
     | .error "unsupported" => return .error (.unsupported "shielded request")
     | .error "invalid" => return .error (.rejected "shielded input")
     | .error e => return .error (.provider ("shielded: " ++ e))
     | .ok pair => pure pair
-  log.modify (("shielded",toJson rows) :: ·)
+  if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
   let trace ← IO.mkRef []
   let recovery ← NU8Recovery.collect p.shielded c.job trace
   let exchanges ← trace.get
@@ -102,15 +125,22 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
   unless job == paired do return .error (.provider "tree sessions")
   let s ← IO.mkRef #[]
   let a ← IO.mkRef #[]
+  let stages ← IO.mkRef (#[] : Array String)
   let log ← IO.mkRef [("generation",toJson q.input.job),("treeJob",toJson job),
+    ("profile",.str q.before.profile.profileSha256),("receivedAt",toJson q.receivedAt),
     ("height",toJson (q.before.height + 1)),("parent",.str q.before.tip.displayHex)]
   let backend : Backend IO := {
-    send := Digest.send Digest.sha, header := equihash log, build := p.scripts.pq.build,
+    send := Digest.send Digest.sha, header := equihash p.headerCommand p.headerDeadline log, build := p.scripts.pq.build,
     collect := collect p session log, sapling := SaplingTree.exchange p.sapling (some s),
     action := p.action.exchange (some a), treeJob := job,
+    milestone := fun step => stages.modify (·.push step),
     compare := fun h => do log.modify (("history",mmrWire h) :: ·); return .ok none }
   let result ← try validateM (exchange backend) q catch _ => pure (.error (.provider "native exchange"))
-  let fields := [("sapling",.arr (← s.get)),("action",.arr (← a.get))] ++ (← log.get)
+  let logged ← log.get
+  let origin : Fields := if logged.any (fun field => field.1 == "scope") then [] else
+    [("earlySource", .str (encodeHex (Digest.sha q.input.cursor.bytes).val))]
+  let fields := [("sapling",.arr (← s.get)),("action",.arr (← a.get)),
+    ("stages",toJson (← stages.get))] ++ origin ++ logged
   let details ← match result with
     | .ok verified => pure [("status",.str "ok"),("charges",charges verified.charges)]
     | .error e => do
@@ -172,6 +202,7 @@ private def operate (check : Retained.Checker IO) (c : Retained.Controller) (pen
     match Economics.staged (Digest.send Digest.sha) q with
     | .error e => return (refuse e,pending,none)
     | .ok candidate =>
+      if let .error e := Header.prepare q candidate.prepared.block then return (refuse e,pending,none)
       let job := headerWire (Header.request q candidate.prepared.block)
       return (⟨c,none,0⟩,some (Retained.pending c x),some job)
   | .resume x =>
@@ -191,6 +222,8 @@ private def startup (r : NU8Prefix.Replay) (basis : Basis) :
   match basis with
   | .historical => return (r,before)
   | .suppliedFunded =>
+    unless before.profile.profileId == "configured-regtest-nu7" do
+      throw (IO.userError "supplied control requires the expired-stream predecessor")
     let fingerprint := encodeHex (Digest.sha fundedProfile.toUTF8).val
     unless fingerprint == "e2f9817806dd36f96be3f99a92aa5f1f93095b1febe6c8124a92af78d3453421" do
       throw (IO.userError "funded profile digest mismatch")
@@ -208,7 +241,10 @@ private def reply (r : NU8Prefix.Replay) (outcome : Retained.Outcome) (status : 
   let mode := match c.active.state with | .historical _ => "historical" | .modern _ => "modern"
   let state := c.active.state.view
   let (kind,detail) := outcome.failure.elim (status,"") failure
-  let basis := if state.profile.profileId == "configured-regtest-nu8-funded" then "supplied-funded" else "historical"
+  let basis := match state.profile.profileId with
+    | "configured-regtest-nu8-funded" => "supplied-funded"
+    | "configured-regtest-nu8-history" => "funded-history"
+    | _ => "historical"
   let response := Json.mkObj [("basis",.str basis),("status",.str kind),("reason",.str detail),("session",toJson c.session),
     ("generation",toJson c.generation),("phase",.str mode),("height",toJson state.height),
     ("issued",toJson (c.active.records.map (·.issued))),("progress",toJson outcome.progress),
@@ -217,15 +253,21 @@ private def reply (r : NU8Prefix.Replay) (outcome : Retained.Outcome) (status : 
   stdout.putStr (response.compress ++ "\n")
   stdout.flush
 
-def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis) : IO Unit := do
+/-- Test callers may supply a bounded header provider. The production entry
+point always uses the fixed Equihash provider below. -/
+def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basis)
+    (headerCommand : Array String) (headerDeadlineMs : Nat)
+    (shieldedLimits : NU8MixedShieldedWire.Limits) : IO Unit := do
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
   let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩) basis
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
   let mut c := Retained.Controller.start session before
   let mut pending : Option Retained.Pending := none
+  let limits ← IO.mkRef shieldedLimits
+  let deadline ← IO.mkRef headerDeadlineMs
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true,
-    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded⟩
+    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits⟩
   try
     reply replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin
@@ -238,6 +280,10 @@ def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis) : IO U
       pending := next
       reply replay outcome "ok" (← traces.get) job
   finally close p
+
+def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis) : IO Unit :=
+  runWithProviders args exchange basis #["python3","-I","-S","-B","tools/nu8_header_provider.py"]
+    60000 NU8MixedShieldedWire.productionLimits
 
 def run (args : List String) : IO Unit := runWith args id .historical
 

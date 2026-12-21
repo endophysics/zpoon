@@ -24,6 +24,7 @@ structure Request where
 inductive Reply where
   | result (request : Request) (valid : Bool)
   | unavailable (reason : String)
+  | operational (reason : String)
   deriving DecidableEq
 
 def request (q : Scope) (block : Block.Result) : Request :=
@@ -35,7 +36,9 @@ def projected (block : Block.Result) : Zcash.Primitives.Historical.Block :=
   fields ⟨fun _ => block.fingerprint, fun _ => block.headerId, fun _ => Zcash.Types.Hash32.zero⟩
     block.view []
 
-def check (q : Scope) (block : Block.Result) (reply : Reply) : Except Failure HeaderRecord :=
+/-- Derive the entire contextual record before dispatching the expensive primitive.
+This intermediate value alone is not a successful header check. -/
+def prepare (q : Scope) (block : Block.Result) : Except Failure HeaderRecord :=
   let p := q.before.profile.consensus.pow
   let h := block.view.header
   if ¬ ((p.equihashN = 48 ∧ p.equihashK = 5 ∧ h.solution.length = 36) ∨
@@ -54,13 +57,28 @@ def check (q : Scope) (block : Block.Result) (reply : Reply) : Except Failure He
         else
           match Zcash.Header.Compact.workFor h.nBits.toNat with
           | none => .error (.rejected "work")
-          | some work =>
-            match reply with
-            | .unavailable reason => .error (.provider reason)
-            | .result owner valid =>
-              if owner ≠ request q block then .error (.stale "equihash request")
-              else if valid = false then .error (.rejected "equihash")
-              else .ok ⟨block.headerId, h.time.toNat, h.nBits.toNat, work⟩
+          | some work => .ok ⟨block.headerId, h.time.toNat, h.nBits.toNat, work⟩
+
+def complete (expected : Request) (record : HeaderRecord) (reply : Reply) :
+    Except Failure HeaderRecord :=
+  match reply with
+  | .unavailable reason => .error (.provider reason)
+  | .operational reason => .error (.operational reason)
+  | .result owner valid =>
+    if owner ≠ expected then .error (.stale "equihash request")
+    else if valid = false then .error (.rejected "equihash")
+    else .ok record
+
+def checkM [Monad m] (exchange : Request → m Reply) (q : Scope) (block : Block.Result) :
+    m (Except Failure HeaderRecord) := do
+  match prepare q block with
+  | .error e => return .error e
+  | .ok record =>
+    let expected := request q block
+    return complete expected record (← exchange expected)
+
+def check (q : Scope) (block : Block.Result) (reply : Reply) : Except Failure HeaderRecord :=
+  checkM (m := Id) (fun _ => reply) q block
 
 /-- A primitive interpretation is only Equihash validity for the exact request.
 The header identity itself is justified separately by `Block.Commitments`. -/

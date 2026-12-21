@@ -25,6 +25,7 @@ FULL_MODULES = ['Zcash.Experimental.NU8.Acceptance',
 CORE_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_steps', 'validateM_steps',
                                     'Retained.switchM', 'embed_exact', 'exact_inventory')]
 FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'validateM_sound',
+                                    'Execution.sound', 'Header.check_sound', 'Header.checkM_id',
                                     'Retained.switchM', 'embed_exact', 'exact_inventory', 'accept_history',
                                     'Chain.money', 'Chain.pool_lookup', 'Chain.live', 'Chain.pq_creator',
                                     'Source.conservation', 'switch_active', 'failure_retains',
@@ -33,7 +34,9 @@ FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'v
 # not mere occurrences in the type of the corresponding declaration.
 CORE_PATHS = {
     PREFIX + 'validate': [PREFIX + 'beginChecks', PREFIX + 'authorize', PREFIX + 'historyFor'],
-    PREFIX + 'validateM': [PREFIX + 'beginChecks', PREFIX + 'authorize', PREFIX + 'historyFor'],
+    PREFIX + 'validateM': [PREFIX + 'Header.checkM', PREFIX + 'beginWithHeader',
+                           PREFIX + 'authorize', PREFIX + 'historyFor'],
+    PREFIX + 'Header.checkM': [PREFIX + 'Header.prepare', PREFIX + 'Header.complete'],
     PREFIX + 'authorize': [PREFIX + 'Transparent.check', PREFIX + 'MixedShielded.finish',
                            'Zcash.Experimental.NU8.Economics.finish'],
     PREFIX + 'Retained.switchM': [PREFIX + 'RetainedCore.switchM'],
@@ -74,9 +77,8 @@ def audit_source(modules, roots, full):
                      ', '.join(map(lean_name, deps)) + ']\n'
                      for root, deps in CORE_PATHS.items())
     checks += ''.join('  requireDirect env ' + lean_name(PREFIX + root) + ' [' +
-                      ', '.join(map(lean_name, [PREFIX + x for x in
-                          ('beginChecks', 'authorize', 'historyFor')])) + ']\n'
-                      for root in ('validate', 'validateM'))
+                      ', '.join(map(lean_name, CORE_PATHS[PREFIX + root])) + ']\n'
+                      for root in ('validate', 'validateM', 'Header.checkM'))
     if full:
         checks += ('  requireBody env `main [`Zcash.Runtime.NU8Acceptance.run, '
                    + lean_name(PREFIX + 'validateM') + ', '

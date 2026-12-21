@@ -1,6 +1,7 @@
 module
 
 import Zcash.Runtime.NU8Acceptance
+import Tests.NU8AcceptanceConsumers
 
 open Zcash.Experimental.NU8 Zcash.Experimental.NU8.Acceptance
 open Zcash.Runtime.NU8Acceptance Zcash.Types
@@ -49,9 +50,18 @@ private def inject (plan : List (Nat × String)) (mode : IO.Ref String)
       | .ok r =>
         let fault ← mode.get
         if fault == "late" then saved.set (some r.recovery)
+        if fault == "consumers" then
+          Tests.NU8AcceptanceConsumers.consumers b.build c r
+          b.milestone "separated:pq=1/0,recovered=2/1"
+        if fault == "dispatch" then
+          Tests.NU8AcceptanceConsumers.dispatch p r
+          b.milestone "separated:old=invalid/ok"
         if fault == "retired" then
           let some old ← saved.get | throw (IO.userError "missing retired receipt")
+          b.milestone s!"retired:{old.job.generation}"
           return .ok {r with recovery := old}
+        if ["old","parent","pq-cost","revision","messages","omitted","summary"].contains fault then
+          b.milestone ("injected:" ++ fault)
         return .ok (damage fault r)
     compare := fun h => do
       let result ← b.compare h
@@ -60,11 +70,14 @@ private def inject (plan : List (Nat × String)) (mode : IO.Ref String)
         let some n := value.toNat? | throw (IO.userError "expected alternate MMR root")
         unless n < 2 ^ 256 && n != h.root.toNat do throw (IO.userError "non-separating MMR control")
         let root := BitVec.ofNat 256 n
+        b.milestone s!"comparison:{tag}:{n}"
         match tag with
         | "root" => return .ok (some {h with root})
         | "reset" => return .ok (some {h with root, leafCount := 1, nodeCount := 1})
         | _ => throw (IO.userError "unknown comparison")
-      | ["late"] => return .error (.operational "late comparison unavailable")
+      | ["late"] =>
+        b.milestone "comparison:late"
+        return .error (.operational "late comparison unavailable")
       | _ => return result }
 
 public def main (args : List String) : IO Unit := do

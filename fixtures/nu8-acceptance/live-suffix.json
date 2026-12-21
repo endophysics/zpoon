@@ -1,0 +1,362 @@
+{
+  "cases": {
+    "live-competing-h600": {
+      "headerHash": "00500c71c8a975e4f0a0d64a86419ce8e9633ec22aedad097636bede78e323af",
+      "height": 600,
+      "historyRoot": "127488ee546aebcd835f733fd0556a340358987dc830efcfda7ad95e005dbccd",
+      "parent": "011c89546cf79c3adb695bffe9376b10abaa14b5017a6e4c04442555d8db7f4a",
+      "plan": {
+        "additional": 19,
+        "claim": 83333352,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 7,
+        "mandatoryFees": 4,
+        "minerFees": 3,
+        "reserve": 23655,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 0
+      },
+      "receivedAt": 1795853852,
+      "roots": {
+        "authorizationRoot": "8df4f698e3d9f443785c9209f53892428bccc886bdd8a540bfaa9dfc5c0dff74",
+        "combinedCommitment": "a081168389022181cdc17e4b40f44883ac97770fe9e36d1e00187de839a45d82",
+        "transactionRoot": "cccb8c024aa991a85a5567094a19d8000f1758ba0e25dc602352a0346cf4aabf"
+      },
+      "sha256": "f495bca51dc860ab281b21f481ee02f5c22f22e936a07821c019ce99bb400ab3",
+      "stage": "accept",
+      "transactions": [
+        "0f1548f98a034c8b308ef4f2bb71251a3f422e85a08b7de63f55bdd7b46f2407",
+        "18792da7e1b81c18f11cb1cc234309ecaadfabc42e3213310709467cb8764496"
+      ]
+    },
+    "live-competing-h601": {
+      "headerHash": "0131db2b1bec4e3d31db94ebb497121401e127efb7973bcd22aa459b5ceb604c",
+      "height": 601,
+      "historyRoot": "c048666803ef8a741afa6060adb07bfe83ec40c1a08b021036ea82e0f5720b7b",
+      "parent": "00500c71c8a975e4f0a0d64a86419ce8e9633ec22aedad097636bede78e323af",
+      "plan": {
+        "additional": 19,
+        "claim": 83333349,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 0,
+        "mandatoryFees": 0,
+        "minerFees": 0,
+        "reserve": 23636,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 0
+      },
+      "receivedAt": 1795853927,
+      "roots": {
+        "authorizationRoot": "91220e8ae1fb8984cb269ffed543d3997e8fa7fd321bce1a1d0a8e3e681b89a5",
+        "combinedCommitment": "1a9e1584c69d8e4a8d649732c6c25608cb229e6ea07685c22d179746c248559f",
+        "transactionRoot": "60371cfae2a4f2c018ff11425cf7fa13eb2f6597065f918201a8074de0cbbdbd"
+      },
+      "sha256": "c187d5a503b33d7d337dcb49c5acee7fbf76d033d9313597ef42913547144fef",
+      "stage": "accept",
+      "transactions": [
+        "b8cbce56228e6612d38e7c6c04f8d37bab927433af3249bbbf01a2df854844be"
+      ]
+    },
+    "live-h600": {
+      "headerHash": "002a38f91e1dd12346ec38d90c10803037bc764ee78c3209ed69c8185d1531fd",
+      "height": 600,
+      "historyRoot": "127488ee546aebcd835f733fd0556a340358987dc830efcfda7ad95e005dbccd",
+      "parent": "011c89546cf79c3adb695bffe9376b10abaa14b5017a6e4c04442555d8db7f4a",
+      "plan": {
+        "additional": 19,
+        "claim": 83333349,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 0,
+        "mandatoryFees": 0,
+        "minerFees": 0,
+        "reserve": 23651,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 0
+      },
+      "receivedAt": 1795853852,
+      "roots": {
+        "authorizationRoot": "91220e8ae1fb8984cb269ffed543d3997e8fa7fd321bce1a1d0a8e3e681b89a5",
+        "combinedCommitment": "c177c0c4263d898bfdf50cfbd71beb75422b0d4b92ba5d82dc7194c993ff9eea",
+        "transactionRoot": "b7756ccfa042b5eea623e0e74a68a3f3619834fecf45682afa264b1d906d4b26"
+      },
+      "sha256": "835168720958831471dc2954f1789cba5d17fd9f920fb7f7857d8c07d2fe6860",
+      "stage": "accept",
+      "transactions": [
+        "e1c734ca58a053d90871c23a8fe4b345e8a76adb0e9f4033210eabfc4908a490"
+      ]
+    },
+    "live-h601": {
+      "headerHash": "00f473e0b1feb0919e2f49925830a974dc6eafccc6858a9693d942d2bb7e9136",
+      "height": 601,
+      "historyRoot": "c0de713943cc3b3d67bf26d2ae50eb4437caf3ed97353f542307814b3bf7896e",
+      "parent": "002a38f91e1dd12346ec38d90c10803037bc764ee78c3209ed69c8185d1531fd",
+      "plan": {
+        "additional": 19,
+        "claim": 83333352,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 7,
+        "mandatoryFees": 4,
+        "minerFees": 3,
+        "reserve": 23636,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 0
+      },
+      "receivedAt": 1795853927,
+      "roots": {
+        "authorizationRoot": "25b4bde376a6b971815f94d7fd6ebb049a9ed5cf9b5792441f457bb3b391e189",
+        "combinedCommitment": "3422bdaa9c779f13a9e457a2ab4acf8783fa795fd317bebb429b215434eb9a58",
+        "transactionRoot": "837846242ca4d41d803f7a03f5b0bc50791312400cc75d59b64d70ff5412eb5a"
+      },
+      "sha256": "d1922e3789d639058f7e04981da6e4aad276c1082dea3b3b24e36c4ff0d911cd",
+      "stage": "accept",
+      "transactions": [
+        "472ef2c987417f6cf826e05a1bef2c7ba363d592e2e63ee9ab3ee2ac1bb5382c",
+        "18792da7e1b81c18f11cb1cc234309ecaadfabc42e3213310709467cb8764496"
+      ]
+    },
+    "live-h601-wrong-claim": {
+      "headerHash": "00b9ee6f0c53cc9aa632c04ad4fa8edd0f6fcc5ba61ae9bfbc060718367b1df3",
+      "height": 601,
+      "historyRoot": "c0de713943cc3b3d67bf26d2ae50eb4437caf3ed97353f542307814b3bf7896e",
+      "parent": "002a38f91e1dd12346ec38d90c10803037bc764ee78c3209ed69c8185d1531fd",
+      "plan": {
+        "additional": 19,
+        "claim": 83333352,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 7,
+        "mandatoryFees": 4,
+        "minerFees": 3,
+        "reserve": 23636,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 0
+      },
+      "receivedAt": 1795853927,
+      "roots": {
+        "authorizationRoot": "25b4bde376a6b971815f94d7fd6ebb049a9ed5cf9b5792441f457bb3b391e189",
+        "combinedCommitment": "3422bdaa9c779f13a9e457a2ab4acf8783fa795fd317bebb429b215434eb9a58",
+        "transactionRoot": "2c289155f333a53cc82bcc4f4be57015196181e4f3eaf35ba89b7ac56792dbe3"
+      },
+      "sha256": "f3deb7eb3481b571523bf3c4db3723d43ce89a3c3c24fe4e6f10d7aea8d37cae",
+      "stage": "legacyClaim",
+      "transactions": [
+        "8a60cde284b4820bfea047b7ed09ac2c0cb941943c6756a456d4f7e9927f4e01",
+        "18792da7e1b81c18f11cb1cc234309ecaadfabc42e3213310709467cb8764496"
+      ]
+    },
+    "live-h602": {
+      "headerHash": "00ef4772bd72d333eed8d6f85c05be39bc9028fd2bb12b3ffc01711a3fb037d6",
+      "height": 602,
+      "historyRoot": "9154b8065be511235dfd83a76736f8fcf75cae3c440d3db210c36a69b0d6dbb7",
+      "parent": "00f473e0b1feb0919e2f49925830a974dc6eafccc6858a9693d942d2bb7e9136",
+      "plan": {
+        "additional": 19,
+        "claim": 83333355,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 13,
+        "mandatoryFees": 7,
+        "minerFees": 6,
+        "reserve": 23626,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 2
+      },
+      "receivedAt": 1795854002,
+      "roots": {
+        "authorizationRoot": "ea520ff0174eec458db440bc68a794b1c401df4e565c7d418327a5b8f4ca1c46",
+        "combinedCommitment": "274d85acc8c221cb20e0036114394f8884764ca3308d3a6ac0025f7bb7e3af4d",
+        "transactionRoot": "e547ec73ed2ed0d42810e345b77f896e1fd1195f93d79c82ee94ebe265e3f1c6"
+      },
+      "sha256": "9fb1b23036aaef4c35a157d162125a2da9685bf1f1a299f3fb1470c911f58369",
+      "stage": "accept",
+      "transactions": [
+        "5458442a26e7c2931af561136dfb737c7adb0f3d5f90b429d4ee3a2ae2620b11",
+        "d92024b680fb5bd87d4a005a3db63d200a2031786f9716cdbfb893cf7d36c423"
+      ]
+    },
+    "live-h602-bad-binding": {
+      "headerHash": "01391567afaab336cc8e5ca52e30bb027a4169f70cebb14fc5ded2aaddeb96f5",
+      "height": 602,
+      "historyRoot": "9154b8065be511235dfd83a76736f8fcf75cae3c440d3db210c36a69b0d6dbb7",
+      "parent": "00f473e0b1feb0919e2f49925830a974dc6eafccc6858a9693d942d2bb7e9136",
+      "plan": {
+        "additional": 19,
+        "claim": 83333355,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 13,
+        "mandatoryFees": 7,
+        "minerFees": 6,
+        "reserve": 23626,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 2
+      },
+      "receivedAt": 1795854002,
+      "roots": {
+        "authorizationRoot": "b3a2fcbbb662bb6bff2888ac4fb9505356849125af8ae6d1ed80b2243968a3fb",
+        "combinedCommitment": "6da0229afda5eb872887668fe94e9ccf44854e8d183aec0daf61786ad0d51df1",
+        "transactionRoot": "e547ec73ed2ed0d42810e345b77f896e1fd1195f93d79c82ee94ebe265e3f1c6"
+      },
+      "sha256": "b1e8fcc15e6321b28e40f672df71083becb8d05eaaf2110f39b3a53f31b2c677",
+      "stage": "binding",
+      "transactions": [
+        "754826d7309d8c03dd817b6808f1b73e1156fbd3eed2245b05e735ea8351bc03",
+        "d92024b680fb5bd87d4a005a3db63d200a2031786f9716cdbfb893cf7d36c423"
+      ]
+    },
+    "live-h602-invalid-note": {
+      "headerHash": "00717ed8353657005c3f0991be3c6bbb0619cdaa136c0e2254b89e0216644697",
+      "height": 602,
+      "historyRoot": "9154b8065be511235dfd83a76736f8fcf75cae3c440d3db210c36a69b0d6dbb7",
+      "parent": "00f473e0b1feb0919e2f49925830a974dc6eafccc6858a9693d942d2bb7e9136",
+      "plan": {
+        "additional": 19,
+        "claim": 83333355,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 13,
+        "mandatoryFees": 7,
+        "minerFees": 6,
+        "reserve": 23626,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 2
+      },
+      "receivedAt": 1795854002,
+      "roots": {
+        "authorizationRoot": "446f00001a963dda6c4d3a7c3881b3f4975e2b0eb95cbf2f1e3ba68de35f1340",
+        "combinedCommitment": "39a04f51c4055d0305280388952223368706d44429cf5bf132c36c15a9374078",
+        "transactionRoot": "3a228b8a18ead36b1d1f9dae3778e498d41ba7ebdecbfd95ec0d0a2a73d6fb3f"
+      },
+      "sha256": "f2b9adc460082bde118b8094ac3134b125103d38b7b82f7c6060c5277e204acb",
+      "stage": "invalid-note",
+      "transactions": [
+        "c855ecf621f223696259961069c477afa7b3a91d8fad02d22279609687036f53",
+        "d92024b680fb5bd87d4a005a3db63d200a2031786f9716cdbfb893cf7d36c423"
+      ]
+    },
+    "live-h603": {
+      "headerHash": "00c0dd1c50e06c0a0527f0d57103d04684480cabdd1d73d59e4a7947a17c68fe",
+      "height": 603,
+      "historyRoot": "edd2d2d8002d87d20bc342b36ceb3827c5ba896e7743dd23911d50510c6e442b",
+      "parent": "00ef4772bd72d333eed8d6f85c05be39bc9028fd2bb12b3ffc01711a3fb037d6",
+      "plan": {
+        "additional": 19,
+        "claim": 83333349,
+        "deposits": [
+          [
+            0,
+            12500002
+          ],
+          [
+            1,
+            8333334
+          ]
+        ],
+        "grossFees": 0,
+        "mandatoryFees": 0,
+        "minerFees": 0,
+        "reserve": 23607,
+        "scheduled": 104166666,
+        "subsidy": 104166685,
+        "voluntary": 0
+      },
+      "receivedAt": 1795854077,
+      "roots": {
+        "authorizationRoot": "91220e8ae1fb8984cb269ffed543d3997e8fa7fd321bce1a1d0a8e3e681b89a5",
+        "combinedCommitment": "3d39113342697527e9dcbe052df9fd654a9ef770d1413856fcf98e17b9211f82",
+        "transactionRoot": "24119525070690fd1acaf79a6bc2647270e98bc41c81dcd656529b2042a33d28"
+      },
+      "sha256": "486789955de955610f9f3d6c516c6108e78bc8a955287fde5de7f1c9a1df5380",
+      "stage": "accept",
+      "transactions": [
+        "eef048ea37cb9c7c2627b2e15cabb35d7f898cfc4f1da983ef1e6f8e98555dfe"
+      ]
+    }
+  },
+  "donor": "a8dce05be96a65be909bafdaaab7f59a248bf0b1d8694273830b970fcbef9fe0",
+  "ironwood": "980f052b5f2828a9b8f599c21b57676600dc391eab5302217f38d498bdbfec5b",
+  "origin": "configured-funding-from-genesis",
+  "prefix": {
+    "advance.jsonl": "9825310a7b84fbe7a429a8f6f45af54efc9671d5a069389ab42b52879066c8c9",
+    "h599.json": "46e069b724152257fc178334a6126a26adc10af6a5e222ff9a8241da37b59ab1",
+    "initialize.jsonl": "593bee63dce9fc7066da480cdbaa105663ea7026dbed6e28a5ae3d3a8dd95bf1"
+  },
+  "profile": "f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7",
+  "v6Receipts": "784d2495abe00ed141ddde79c9cc7d82cdf1c972afabe969340707b2f25ba3e4"
+}

@@ -21,7 +21,7 @@ theorem coverage_of_checked {m : Meaning} {q p plan build r}
 private theorem begin_exact {q c reply w} (ok : beginChecks q c reply = .ok w) :
     Header.check q c.prepared.block reply = .ok w.header ∧
     effects q.before c.prepared = .ok w.effects ∧ MixedShielded.prepare c.prepared = .ok w.plan := by
-  simp only [beginChecks,bind_ok,map_ok,pure_ok] at ok
+  simp only [beginChecks,beginWithHeader,bind_ok,map_ok,pure_ok] at ok
   obtain ⟨h,hh,p,hp,plan,hplan,rfl⟩ := ok
   exact ⟨hh,hp,hplan⟩
 

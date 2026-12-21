@@ -75,7 +75,7 @@ theorem validateM_steps {sha pedersen sinsemilla q out} {b : Backend Id}
     ∃ c, ∃ w : Work, ∃ a trees mmr r, b.collect c w.plan = Except.ok r ∧
       Execution sha pedersen sinsemilla b.build q (b.header (Header.request q c.prepared.block))
         r out c w a trees mmr := by
-  simp only [validateM,bind,pure] at ok
+  simp only [validateM,bind,pure,Header.checkM_id] at ok
   split at ok <;> try contradiction
   rename_i domain
   split at ok <;> try contradiction

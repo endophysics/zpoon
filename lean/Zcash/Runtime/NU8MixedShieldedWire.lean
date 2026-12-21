@@ -9,6 +9,17 @@ namespace Zcash.Runtime.NU8MixedShieldedWire
 open Lean Zcash.Types Zcash.Experimental.NU8.Acceptance.MixedShielded
 open Zcash.Runtime.WireV7.Transport
 
+/-- Transport representation bounds, not consensus rules. Production callers
+use `productionLimits`; smaller values are useful to bounded test providers. -/
+structure Limits where
+  requestBytes : Nat := 32 * 1024 * 1024
+  outputBytes : Nat := 64 * 1024 * 1024
+  stderrBytes : Nat := 1024 * 1024
+  deadlineMs : Nat := 60000
+  itemBound : Nat := 65536
+
+def productionLimits : Limits := {}
+
 private def hex (b : ByteArray) : Json := .str (encodeHex b)
 private def word (x : Hash32) : Json := hex x.toWireBytes
 private def signed (message : ByteArray) (signature : ByteArray) : Json :=
@@ -28,11 +39,11 @@ def scope (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Json :=
     ("previous", toJson (r.previousOutputs.map fun o =>
       Json.mkObj [("value", toJson o.value), ("scriptPubKey", hex o.scriptPubKey)]))]
 
-private def sapling (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Except String Json := do
+private def sapling (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Except String Json := do
   let v := Zcash.Validation.Historical.SaplingAuthorization.componentOf r.view
   let some (balance, _) := v.balance | throw "balance"
   let some binding := v.bindingSig | throw "binding"
-  if v.spends.length ≥ 65536 ∨ v.outputs.length ≥ 65536 then throw "unsupported"
+  if v.spends.length ≥ limits.itemBound ∨ v.outputs.length ≥ limits.itemBound then throw "unsupported"
   if v.spends.length ≠ v.spendProofs.length ∨ v.spends.length ≠ v.spendAuthSigs.length ∨
       v.outputs.length ≠ v.outputProofs.length then throw "cardinality"
   let raw := r.view.bytes
@@ -49,12 +60,12 @@ private def sapling (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : 
   return Json.mkObj [("scope", scope p r), ("pool", .str "sapling"),
     ("revision", .str "Sapling"), ("bundle", body)]
 
-private def action (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) (ironwood : Bool) : Except String Json := do
+private def action (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) (ironwood : Bool) : Except String Json := do
   let pool := if ironwood then Zcash.Validation.Historical.ActionAuthorization.Pool.ironwood
     else Zcash.Validation.Historical.ActionAuthorization.Pool.orchard
   let some component := r.view.region pool | throw "pool"
   let some tail := component.tail | throw "tail"
-  if component.actions.length ≥ 65536 then throw "unsupported"
+  if component.actions.length ≥ limits.itemBound then throw "unsupported"
   if component.actions.length ≠ tail.actionSigs.length then throw "cardinality"
   let raw := r.view.bytes
   let actions := (component.actions.zip tail.actionSigs).map fun (a, signature) =>
@@ -70,72 +81,54 @@ private def action (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) (ir
 
 def requests (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Except String (List Json) :=
   r.pools.mapM fun pool => match pool with
-    | .sapling => sapling p r
-    | .orchard => action p r false
-    | .ironwood => action p r true
+    | .sapling => sapling productionLimits p r
+    | .orchard => action productionLimits p r false
+    | .ironwood => action productionLimits p r true
 
 /-- Bounded JSONL exchange. Echoes associate observations with exact requests;
 they do not by themselves establish the correctness of native verification. -/
-def collect (native : String) (jobs : List Json) : IO (Except String (List Json)) := do
+def collectWithTrace (limits : Limits) (native : String) (jobs : List Json) (trace : IO.Ref (List Json)) :
+    IO (Except String (List Json)) := do
   if jobs.isEmpty then return .ok []
-  let input := String.join (jobs.map fun j => j.compress ++ "\n")
-  if input.utf8ByteSize > 32 * 1024 * 1024 then return .error "limit"
-  let supervisor := String.intercalate "\n" [
-    "import os, selectors, signal, subprocess, sys, time",
-    "data = sys.stdin.buffer.read()",
-    "p = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)",
-    "sel = selectors.DefaultSelector(); out = bytearray(); err = 0; pos = 0",
-    "deadline = time.monotonic() + 60; ok = False",
-    "try:",
-    "    for pipe in (p.stdin, p.stdout, p.stderr): os.set_blocking(pipe.fileno(), False)",
-    "    sel.register(p.stdin, selectors.EVENT_WRITE)",
-    "    sel.register(p.stdout, selectors.EVENT_READ); sel.register(p.stderr, selectors.EVENT_READ)",
-    "    while sel.get_map():",
-    "        remaining = deadline - time.monotonic()",
-    "        if remaining <= 0: raise TimeoutError()",
-    "        for key, _ in sel.select(remaining):",
-    "            pipe = key.fileobj",
-    "            if pipe is p.stdin:",
-    "                if pos < len(data): pos += os.write(pipe.fileno(), memoryview(data)[pos:pos+65536])",
-    "                if pos == len(data): sel.unregister(pipe); pipe.close()",
-    "            else:",
-    "                chunk = os.read(pipe.fileno(), 65536)",
-    "                if not chunk: sel.unregister(pipe); pipe.close()",
-    "                elif pipe is p.stdout:",
-    "                    if len(out) + len(chunk) > 67108864: raise ValueError('stdout limit')",
-    "                    out.extend(chunk)",
-    "                else:",
-    "                    err += len(chunk)",
-    "                    if err > 1048576: raise ValueError('stderr limit')",
-    "    remaining = deadline - time.monotonic()",
-    "    if remaining <= 0 or p.wait(timeout=remaining) != 0 or err: raise ValueError('provider failure')",
-    "    ok = True",
-    "except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired): pass",
-    "finally:",
-    "    sel.close()",
-    "    if not ok:",
-    "        try: os.killpg(p.pid, signal.SIGKILL)",
-    "        except ProcessLookupError: pass",
-    "        p.wait()",
-    "if not ok: sys.exit(1)",
-    "sys.stdout.buffer.write(out)"]
-  let response ← IO.Process.output {cmd := "python3", args := #["-I", "-S", "-c", supervisor, native]} (some input)
-  if response.exitCode != 0 || !response.stderr.isEmpty then return .error "provider"
+  let mut encoded := []
+  let mut size := 0
+  for job in jobs do
+    let line := job.compress ++ "\n"
+    size := size + line.utf8ByteSize
+    if size > limits.requestBytes then return .error "limit"
+    encoded := line :: encoded
+  let input := String.join encoded.reverse
+  let args := #["-I", "-S", "-B", "tools/nu8_transport_exchange.py", "--limits",
+    toString limits.deadlineMs, toString limits.outputBytes, toString limits.stderrBytes, native]
+  let result ← (IO.Process.output {cmd := "python3", args} (some input)).toBaseIO
+  let .ok response := result | return .error "capability"
+  if response.exitCode != 0 || !response.stderr.isEmpty then
+    return .error (match response.exitCode.toNat with
+      | 11 => "capability" | 12 => "timeout" | 14 => "limit" | _ => "provider")
+  let lines := response.stdout.splitOn "\n"
+  let replies := (jobs.zip lines).map fun (job, line) => (job, line, (Json.parse line).toOption.getD (.str line))
+  trace.set (replies.map fun (request, _, reply) => Json.mkObj [("request",request),("response",reply)])
   return do
-    let lines := response.stdout.splitOn "\n"
     if lines.getLast? != some "" || lines.length != jobs.length + 1 then throw "cardinality"
-    let mut replies := []
-    for job in jobs, line in lines do
-      let reply ← Json.parse line
+    for (job,line,reply) in replies do
       if line != reply.compress || (← reply.getObjVal? "request") != job then throw "association"
-      replies := reply :: replies
-    return replies.reverse
+    return replies.map (·.2.2)
 
-private def requestJob (p : Zcash.Experimental.NU8.Policy.Prepared) : Job → Except String Json
-  | .old r .sapling => sapling p r
-  | .old r .orchard => action p r false
-  | .old r .ironwood => action p r true
-  | .modern j => .ok (Zcash.Runtime.WireV7.AuthorizationWire.request j)
+def collect (native : String) (jobs : List Json) : IO (Except String (List Json)) := do
+  let trace ← IO.mkRef []
+  collectWithTrace productionLimits native jobs trace
+
+private def requestJob (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) : Job → Except String Json
+  | .old r .sapling => sapling limits p r
+  | .old r .orchard => action limits p r false
+  | .old r .ironwood => action limits p r true
+  | .modern j => do
+    match j.bundle with
+    | .sapling s =>
+      if s.spends.length ≥ limits.itemBound ∨ s.outputs.length ≥ limits.itemBound then throw "unsupported"
+    | .protocol a =>
+      if a.actions.length ≥ limits.itemBound then throw "unsupported"
+    return Zcash.Runtime.WireV7.AuthorizationWire.request j
 
 private def readWord (j : Json) : Except String Hash32 := do
   let some w := Hash32.ofWireBytes (← decodeHex j) | throw "word"
@@ -185,16 +178,22 @@ def decodeEvidence (j : Json) : Except String Evidence := do
 
 /-- Collect all old and V7 jobs in source order. The caller must pass the
 decoded evidence to the mixed finisher; collection is not authorization. -/
-def run (native : String) (p : Plan) : IO (Except String (List Evidence × List Json)) := do
-  let requests ← match (jobs p).mapM (requestJob p.prepared) with
+def runWithTrace (limits : Limits) (native : String) (p : Plan) (trace : IO.Ref (List Json)) :
+    IO (Except String (List Evidence × List Json)) := do
+  let requests ← match (jobs p).mapM (requestJob limits p.prepared) with
     | .error e => return .error (if e == "unsupported" then "unsupported" else "provider")
     | .ok requests => pure requests
-  let .ok responses ← collect native requests | return .error "provider"
+  let responses ← match ← collectWithTrace limits native requests trace with
+    | .error e =>
+      return .error (if e == "limit" || e == "timeout" || e == "capability" then e else "provider")
+    | .ok responses => pure responses
   let es ← match responses.mapM decodeEvidence with
     | .error e => return .error (if e == "invalid" then "invalid" else "provider")
     | .ok es => pure es
-  let records := (requests.zip responses).map fun (request, response) =>
-    Json.mkObj [("request", request), ("response", response)]
-  return .ok (es, records)
+  return .ok (es, ← trace.get)
+
+def run (native : String) (p : Plan) : IO (Except String (List Evidence × List Json)) := do
+  let trace ← IO.mkRef []
+  runWithTrace productionLimits native p trace
 
 end Zcash.Runtime.NU8MixedShieldedWire

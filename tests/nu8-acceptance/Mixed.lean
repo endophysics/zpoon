@@ -57,7 +57,7 @@ public def main (args : List String) : IO Unit := do
   let [v6sapling, v6ironwood] := v6evidence | throw (IO.userError "v6 cardinality")
   require (checkOldSapling v6row v6sapling.derived v6sapling.receipts && v6sapling.receipts.all (·.accepted)) "v6 sapling"
   require (checkOldAction v6row true v6ironwood.derived v6ironwood.receipts && v6ironwood.receipts.all (·.accepted)) "v6 ironwood"
-  let raw ← Zcash.Runtime.FeesProfile.load
+  let raw ← Zcash.Runtime.FeesProfile.loadAt "profiles/configured-regtest-nu7.json"
   let config ← takeExcept (Json.parse raw)
   let consensus ← takeExcept (Zcash.Runtime.Historical.Protocol.decodeConsensus (← takeExcept (config.getObjVal? "consensus")))
   let request ← takeExcept (fixture.getObjVal? "request")
