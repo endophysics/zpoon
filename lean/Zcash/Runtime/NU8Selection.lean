@@ -1,0 +1,193 @@
+module
+
+import all Zcash.Runtime.NU8Acceptance
+public import Zcash.Runtime.NU8Acceptance
+public import Zcash.Experimental.NU8.Selection.Exec
+
+public section
+namespace Zcash.Runtime.NU8Selection
+open Lean Zcash.Chain.Historical Zcash.Runtime.Historical
+open Zcash.Experimental.NU8.Selection
+open Zcash.Chain.Historical.Selection (Anchor Limits Status Notice)
+
+structure Session where
+  book : Book
+  saved : Option Ticket := none
+
+private def label (e : Status) := ((reprStr e).splitOn ".").getLast!
+
+private def phase (i : Image) := if i.recent.isEmpty then "historical" else "modern"
+
+private def tip (i : Image) := match i.phase with
+  | .historical s => s.tip.displayHex
+  | .modern s => s.tip.displayHex
+
+private def describe (s : Book) (t : Tip) : Json := Json.mkObj [
+  ("rank",toJson t.rank),("height",toJson t.path.image.height),("tip",.str (tip t.path.image)),
+  ("phase",.str (phase t.path.image)),("work",.str (toString (score t))),
+  ("cut",toJson (ancestor s.current.active t.path)),
+  ("status",.str (label (assess s.journal.limits s.current.active t.path)))]
+
+private def policy (j : Json) : Except String Limits := do
+  let a ← j.getObjVal? "anchor"
+  let anchor ← if a == .null then pure Anchor.missing else if a == .str "research" then pure Anchor.research
+    else do
+      unless (← a.getObj?).size == 2 do throw "invalid anchor"
+      pure (Anchor.settled (← a.getObjValAs? Nat "height") (← a.getObjValAs? String "block"))
+  unless (← j.getObj?).size == 3 do throw "invalid limits"
+  return ⟨anchor,← j.getObjValAs? Nat "retainedFrom",← j.getObjValAs? (Option Nat) "maxUndo"⟩
+
+private def input (j : Json) : Except String Branch.Input := do
+  unless (← j.getObj?).size == 2 do throw "invalid block fields"
+  let bytes ← LegacyIdentity.decodeHex (← j.getObjVal? "sourceHex")
+  let time ← j.getObjValAs? Nat "receivedAt"
+  unless bytes.size ≤ 2100000 && time < 2^64 do throw "source representation"
+  return ⟨bytes,time⟩
+
+private def candidate (j : Json) : Except String Branch.Candidate := do
+  if (← j.getObj?).contains "request" then BranchProbe.candidate j else return ⟨← input j,[]⟩
+
+private def readOwner (j : Json) : Except String Owner := do
+  let [s,g,r] ← (fromJson? j : Except String (List Nat)) | throw "expected [session,generation,revision]"
+  return ⟨s,g,r⟩
+
+private def writeOwner (k : Owner) := toJson [k.session,k.generation,k.revision]
+
+private def describeTicket (t : Ticket) : Json := .mkObj [
+  ("owner",writeOwner t.owner),("rank",toJson t.rank),("cut",toJson t.height),
+  ("length",toJson t.common),("modern",toJson (!t.phases.2))]
+
+private def report (r : NU8Prefix.Replay) (s : Session) (status : Status) (rank : Option Nat)
+    (progress : Nat) (full : Bool) (attempts : Array Json) (extra : Json := .null) : IO Unit := do
+  let active := s.book.current.active
+  let observed ← if full then NU8Prefix.observe r active.image.phase.view else pure Json.null
+  let checked := if full then Json.arr (s.book.tips.toArray.map (describe s.book)) else .null
+  let issued := if full then toJson (active.frames.reverse.map fun f =>
+    [f.request.rank,f.session,f.generation,f.request.block.source.receivedAt]) else .null
+  let result := Json.mkObj [("status",.str (label status)),("rank",toJson rank),
+    ("owner",writeOwner (owner s.book)),("notices",toJson s.book.journal.notices.length),
+    ("height",toJson active.image.height),("phase",.str (phase active.image)),
+    ("tip",.str (tip active.image)),("work",.str (toString active.image.work)),
+    ("progress",toJson progress),("checked",checked),("issued",issued),("state",observed),
+    ("ticket",toJson (s.saved.map describeTicket)),("attempts",.arr attempts),("detail",extra)]
+  let out ← IO.getStdout
+  out.putStrLn result.compress
+  out.flush
+
+/-- The historical job tag is not an owner. Re-prepare and authorize from
+scratch, checking every retained observation against the new contextual jobs. -/
+private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
+    (traces : IO.Ref (Array Json)) (exchange : NU8Acceptance.ExchangeMap) (budget : Nat) : Validators IO :=
+  { historical := fun session c x => do
+      let outcome ← BranchProbe.attempt old budget c x
+      let code := match outcome with | .ok _ => "ok" | .error e => BranchProbe.code e
+      traces.modify (·.push (.mkObj [("session",toJson session),("generation",toJson c.generation),
+        ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
+        ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
+        ("raw",.str (LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha x.source.raw).val)),
+        ("status",.str code)]))
+      return outcome
+    modern := fun session q => do
+      if q.input.job ≥ budget then return .error (.operational "attempt budget")
+      NU8Acceptance.attempt modern session traces exchange q }
+
+private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
+    (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
+    (exchange : NU8Acceptance.ExchangeMap) : IO Session := do
+  let s := session.book
+  let traces ← IO.mkRef #[]
+  let immediate := fun (e : Status) => do
+    report r session e none 0 false #[]
+    pure session
+  if line.utf8ByteSize > 32*1024*1024 then return ← immediate .blocked
+  let .ok j := Json.parse line | return ← immediate .blocked
+  unless j.compress ++ "\n" == line do return ← immediate .blocked
+  let .ok obj := j.getObj? | return ← immediate .blocked
+  let .ok key := j.getObjVal? "owner" >>= readOwner | return ← immediate .blocked
+  let .ok op := j.getObjValAs? String "op" | return ← immediate .blocked
+  let .ok full := j.getObjValAs? Bool "observe" | return ← immediate .blocked
+  let reply := fun (next : Session) (status : Status) (rank : Option Nat) (progress : Nat) (extra : Json) => do
+    report r next status rank progress full (← traces.get) extra
+    pure next
+  let refuse := fun st => reply session st none 0 .null
+  unless key = owner s do return ← refuse .stale
+  if op == "announce" && obj.size == 4 && (j.getObjValAs? Nat "advertised").isOk then
+    return ← refuse .announced
+  if op == "policy" && obj.size == 4 then
+    let .ok l := j.getObjVal? "limits" >>= policy | return ← refuse .blocked
+    return ← reply {session with book := configure s l} .checked none 0 .null
+  if op == "receive" && obj.size == 5 then
+    let .ok parent := j.getObjValAs? Nat "parent" | return ← refuse .blocked
+    let .ok source := j.getObjVal? "notice" >>= input | return ← refuse .blocked
+    match receive s ⟨parent,source⟩ with
+    | .error e => return ← refuse e
+    | .ok (next,rank) =>
+      let st := if next.journal.revision == s.journal.revision then Status.duplicate else .pending
+      return ← reply {session with book := next} st (some rank) 0 .null
+  if op == "plan" && obj.size == 3 then
+    match plan s with
+    | .error e => return ← reply ⟨s,none⟩ e none 0 .null
+    | .ok t => return ← reply ⟨s,some t⟩ .checked (some t.rank) 0 .null
+  if op == "audit" && obj.size == 4 then
+    let .ok k := j.getObjValAs? Nat "checkpoint" | return ← refuse .blocked
+    let (book,a) := audit s k
+    let detail := Json.mkObj [("historicalHeight",toJson book.current.active.image.past.state.height),
+      ("checkpoint",toJson k),("backed",toJson a.backed),("lossTotal",toJson a.lossTotal),
+      ("stored",toJson a.stored),("logical",toJson a.logical),("issued",toJson a.issued)]
+    return ← reply {session with book} .checked none 0 detail
+  if op == "inspect" && obj.size == 4 then
+    let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
+    let some t := findTip s rank | return ← refuse .unknownParent
+    return ← reply session .checked (some rank) 0 (← NU8Prefix.observe r t.path.image.phase.view)
+  if op == "detach" && obj.size == 4 then
+    let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
+    match detach s rank with
+    | .error e => return ← refuse e
+    | .ok next => return ← reply {session with book := next} .checked (some rank) 0 .null
+  let .ok budget := j.getObjValAs? Nat "budget" | return ← refuse .blocked
+  if budget > 1024 then return ← refuse .blocked
+  let v := validators old modern traces exchange (s.current.generation + budget)
+  if op == "check" && obj.size == 6 then
+    let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
+    let .ok x := j.getObjVal? "block" >>= candidate | return ← refuse .blocked
+    let (next,result) ← completeM v s key ⟨rank,x⟩
+    return ← reply {session with book := next} result (some rank) 0 .null
+  if op == "publish" && obj.size == 5 then
+    let some saved := session.saved | return ← refuse .stale
+    let .ok claimed := j.getObjVal? "ticket" >>= readOwner | return ← refuse .blocked
+    unless claimed = saved.owner do return ← refuse .stale
+    let result ← publishM v s saved
+    return ← reply ⟨result.book,none⟩ result.status (some saved.rank) result.progress .null
+  refuse .blocked
+
+/-- Both production and the separate damaged-exchange control start with
+an actual replay, never a caller-provided inventory, score, or tip. -/
+def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap) : IO Unit := do
+  let (legacy,args) := match args with | "--legacy-h600" :: rest => (true,rest) | _ => (false,args)
+  let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded,root] := args
+    | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native root-height")
+  let some height := root.toNat? | throw (IO.userError "expected historical observation height")
+  let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩ legacy (some height)
+  let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
+  let mut state : Session := ⟨start replay.controller session ⟨.missing,0,none⟩,none⟩
+  let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
+    ← NoteTree.Backend.create native,← NoteTree.Backend.createSapling native,true,← IO.mkRef replay.controller.generation⟩
+  let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true,
+    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
+    #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,← IO.mkRef NU8MixedShieldedWire.productionLimits⟩
+  try
+    report replay state .checked (some 0) 0 true #[]
+    let stdin ← IO.getStdin
+    repeat
+      let line ← stdin.getLine
+      if line.isEmpty then break
+      state ← operate replay state line old p exchange
+  finally
+    try NU8Acceptance.close p finally
+      old.history.stop
+      old.note.stop
+      old.sapling.stop
+
+def run (args : List String) : IO Unit := runWith args id
+
+end Zcash.Runtime.NU8Selection

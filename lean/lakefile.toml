@@ -211,6 +211,14 @@ name = "nu8_acceptance_controls"
 root = "Tests.NU8AcceptanceControls"
 
 [[lean_exe]]
+name = "nu8_selection"
+root = "Zcash.Runtime.NU8SelectionMain"
+
+[[lean_exe]]
+name = "nu8_selection_controls"
+root = "Tests.NU8SelectionControls"
+
+[[lean_exe]]
 name = "nu8_transport"
 root = "Tests.NU8Transport"
 
