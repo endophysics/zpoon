@@ -1,0 +1,482 @@
+"""Trusted reader of retained duplex observations. Never launches a worker.
+
+The expected roster, source chain, total, rank, cut, permission, scope retirement
+and published state are not taken from the selector's reported winner.
+"""
+from __future__ import annotations
+
+from hashlib import sha256
+from pathlib import Path
+from statistics import median
+
+from nu8_acceptance_exact import exact
+import nu8_acceptance_projection as projection
+import nu8_acceptance_stages as stages
+import nu8_acceptance_trees as runtime_trees
+from nu8_funded_prefix_mine import decode, retarget
+import nu8_selection_campaign as producer
+from nu8_selection_capsule import load
+from nu8_selection_reference import compact_work, compare_ranking
+import nu8_selection_scenarios as cases
+from nu8_selection_scenarios import data, genesis, header_hash, historical, originals, raw, require, scenario, wire, word
+
+
+REPLY = {'status', 'rank', 'owner', 'notices', 'height', 'phase', 'tip', 'work', 'progress', 'checked',
+         'issued', 'state', 'ticket', 'attempts', 'detail'}
+POOLS = ('sapling', 'orchard', 'ironwood')
+
+
+def digest(obj):
+    return sha256(wire(obj)).hexdigest()
+
+
+def meta(state):
+    return state['historical']['snapshot'][0]['state']
+
+
+def entry(block, h):
+    return [h, {'height': h, 'blockHash': header_hash(block), 'rawSha256': sha256(block).hexdigest()}]
+
+
+def prefix(root, name):
+    profile_path, init_path, advances = genesis(root, name)
+    init = data(init_path)
+    profile = data(profile_path)
+    require(init['profileSha256'] == sha256(profile_path.read_bytes()).hexdigest() and
+            init['consensus'] == profile['consensus'], name + ' genesis profile')
+    g = init['block']
+    original = bytes.fromhex(profile['consensus']['genesis']['rawHex'])
+    first = entry(original, 0)
+    require((g['hash'], g['rawSha256'], g['nBits']) == (first[1]['blockHash'], first[1]['rawSha256'], word(original, 104)),
+            name + ' genesis header')
+    blocks = [first]
+    total = compact_work(g['nBits'])
+    height = cases.ROOTS[name]
+    for h, frame in historical(advances, 1, height).items():
+        block = raw(frame)
+        require(block[4:36][::-1].hex() == blocks[-1][1]['blockHash'], 'broken prefix H' + str(h))
+        blocks.append(entry(block, h))
+        total += compact_work(word(block, 104))
+    recorded = data(advances.parent / f'h{height}.json')['state']
+    if name in ('legacy', 'foreign', 'stop'):
+        profile['consensus']['activations']['nu8'] = 600
+        recorded['profile']['consensus'] = profile['consensus']
+        for item in (recorded['profile'], recorded['snapshot'][0]['state'], recorded['modern']):
+            item['profileSha256'] = init['profileSha256']
+    require(recorded['maps']['prefix'] == blocks, 'certified original prefix')
+    return recorded, total
+
+
+def historical_match(observed, expected, label):
+    exact(observed['historical'], expected, label + ' historical state')
+    exact(projection._table(observed['entries']),
+          projection._table([projection._typed_legacy(u) for _, u in expected['maps']['utxos']]), label + ' embedding')
+    exact(observed['fdldf'], 0, label + ' no historical second lockbox')
+
+
+def state_shape(state, path, blocks, base, total, label):
+    require(set(state) == {'historical', 'entries', 'fdldf', 'decision', 'nu8Activation', 'stop'}, label + ' fields')
+    old = state['historical']
+    summary = meta(state)
+    exact([state['decision'], state['nu8Activation'], state['stop'], old['profile']],
+          [projection.DECISION, 600, base['profile']['consensus'].get('nu8Stop'), base['profile']], label + ' deployment')
+    height = base['snapshot'][0]['state']['height']
+    prefix_rows = base['maps']['prefix'] + [entry(raw(blocks[n]), height+i) for i, n in enumerate(path, 1)]
+    exact(old['maps']['prefix'], prefix_rows, label + ' complete original prefix')
+    exact([summary['height'], summary['tip'], summary['chainWork'], summary['nsmValueBalance']],
+          [height + len(path), prefix_rows[-1][1]['blockHash'], str(total), old['nsmRaw']], label + ' ledger identity')
+    require(set(old['maps']) == set(base['maps']) and set(old) == set(base), label + ' map coverage')
+    exact(projection._mapping(old['maps']['utxos']), projection._mapping(projection._legacy_map(state['entries'])),
+          label + ' derived legacy projection')
+    peaks = projection._page_contents(old['snapshot']).get('historyPeaks', [])
+    window = projection._snapshot_consistency(old, {'peaks': peaks})
+    exact(old['headerWork'], [compact_work(r['nBits']) for r in window], label + ' header window')
+
+
+def modern(root, case, block, parent, observed, frontier, records):
+    """Independent original transaction, inventory, pool and MMR recurrence.
+
+    Native compression answers are observations, not proofs. The funded
+    round trip also checks the separately collected whole-tree witness.
+    """
+    prior, end = meta(parent), meta(observed)
+    height = prior['height'] + 1
+    old, new = parent['historical'], observed['historical']
+    parsed = projection._parsed(block)
+    anchors = {p: {k for k, _ in old['maps'][p+'Anchors']} for p in POOLS}
+    entries, rows, effects, counts = projection._project_transactions(parent['entries'], parsed, height, anchors)
+    exact(projection._table(observed['entries']), projection._table(entries), case + ' original typed creators')
+    for p in POOLS:
+        nulls = dict(old['maps'][p+'Nullifiers'])
+        for item in effects[p]['nullifiers']:
+            key = projection._display(item)
+            require(key not in nulls, case + ' duplicate nullifier')
+            nulls[key] = key
+        added = end[p+'Root']
+        for field, mapping in [('Anchors', {**dict(old['maps'][p+'Anchors']), added: added}), ('Nullifiers', nulls)]:
+            values = new['maps'][p+field]
+            require(len(values) == len(mapping) and dict(values) == mapping, case + ' ' + p + field)
+        tree = {'count': prior[p+'LeafCount'], 'root': projection._display(prior[p+'Root']),
+                'frontier': prior[p+'Frontier']}
+        with runtime_trees.trees.Trees(transcript=records) as oracle:
+            child = oracle.append(p, tree, effects[p]['leaves'])
+        exact([end[p+'LeafCount'], end[p+'Root'], end[p+'Frontier']],
+              [child['count'], projection._display(child['root']), child['frontier']], case + ' restored ' + p)
+        exact(end[p+'ValueBalance'], prior[p+'ValueBalance'] - sum(r[3][POOLS.index(p)] for r in rows),
+              case + ' ' + p + ' balance')
+    net = sum(int(c['value']) for row in rows for c in row[2]) - sum(int(c['value']) for row in rows for c in row[1])
+    exact(end['transparentValueBalance'], prior['transparentValueBalance'] + net, case + ' transparent balance')
+    for key in ('sproutRoot', 'sproutFrontier', 'sproutValueBalance', 'sproutLeafCount'):
+        exact(end[key], prior[key], case + ' ' + key)
+    exact(new['maps']['sproutNullifiers'], old['maps']['sproutNullifiers'], case + ' Sprout spends')
+    exact(new['maps']['sproutAnchors'], old['maps']['sproutAnchors'], case + ' Sprout anchors')
+    gross, voluntary = sum(r[4] for r in rows), sum(r[5] for r in rows)
+    reserve = prior['nsmValueBalance']
+    release = (reserve * (6_931_680_000 // 864) + 9_999_999_999) // 10_000_000_000
+    subsidy = (1_250_000_000 // 2 // 3) // 2 + release
+    deferred = future = 0
+    for stream in old['profile']['consensus']['subsidy']['fundingStreams']:
+        if stream['startHeight'] <= height < stream['endHeight']:
+            share = subsidy * stream['numerator'] // stream['denominator']
+            if all(r['kind'] == 'deferred' for r in stream['recipients']):
+                deferred += share
+            elif stream['id'] == 2:
+                future += share
+            else:
+                raise ValueError('unexpected direct stream in the activation fixture')
+    exact([end['nsmValueBalance'], end['deferredValueBalance'], observed['fdldf']],
+          [reserve - release + 6*gross//10 + voluntary, prior['deferredValueBalance'] + deferred, parent['fdldf'] + future],
+          case + ' reserve and lockboxes')
+    epoch = projection.HistoryEpoch(3, projection.BRANCH)
+    if height == 600:
+        frontier = projection.HistoryFrontier(epoch)
+    roots = tuple(bytes.fromhex(end[p+'Root'])[::-1] for p in POOLS)
+    item = projection.HistorySource(bytes.fromhex(header_hash(block))[::-1], block[100:108], tuple(counts), (0, 0))
+    frontier = frontier.append(item.leaf(height, roots, epoch))
+    calculated = frontier.cache()
+    exact(end['history'], {k: v for k, v in calculated.items() if k != 'peaks'}, case + ' epoch history')
+    exact(projection._page_contents(new['snapshot'])['historyPeaks'], calculated['peaks'], case + ' peaks')
+    if case in cases.LIVE_RAW or (case in (cases.A, cases.ALT) and observed['stop'] is None):
+        projection.check(root, parent, observed, case)
+    return frontier
+
+
+def attempt(trace, block, at, session, generation, height, deployment, status, reason, case, pq, parent, records):
+    exact([trace['generation'], trace['height'], trace['profile'], trace['receivedAt'], trace['parent']],
+          [generation, height, deployment, at, block[4:36][::-1].hex()], case + ' job owner or context')
+    fingerprint = sha256(block).hexdigest()
+    if height < 600:
+        exact([trace['session'], trace['raw'], trace['status']],
+              [session, fingerprint, reason or ('resource' if status == 'blocked' else 'ok')], case + ' historical check')
+        return
+    exact(trace['status'], 'ok' if status == 'checked' else status, case + ' modern attempt')
+    if reason:
+        exact(trace['reason'], reason, case + ' refusal stage')
+    if status == 'timeDeferred' or reason == 'header context':
+        exact([trace['earlySource'], trace['stages']], [fingerprint, ['admitted', 'prepared']], case + ' early refusal')
+        return
+    exact(trace['equihash'], {'request': {'job': generation, 'n': 200, 'k': 9, 'raw': block[:1487].hex()},
+                              'valid': True}, case + ' genuine proof request')
+    if status == 'stale':
+        exact(trace['earlySource'], fingerprint, 'foreign header scope')
+        return
+    exact(trace['scope'], {'block': header_hash(block), 'fingerprint': fingerprint,
+                           'generation': generation, 'session': session}, case + ' source and owner')
+    exact(trace['revision'], 'a2273ec795575a5d2e509fedec37b771c610b598', case + ' decision revision')
+    resolution = trace['resolution']
+    exact(resolution['id'], f'{session}:{generation}', case + ' fresh transaction scope')
+    rows = resolution['rows']
+    parsed = projection._parsed(block)
+    _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height)
+    parsed = parsed['occurrences']
+    q = {'id': resolution['id'], 'epoch': str(projection.BRANCH), 'job': str(generation), 'budget': '2000000'}
+    frames = []
+    for n, (r, occ, rw) in enumerate(zip(rows, parsed, resolved, strict=True)):
+        tx = stages.original_tx(occ, n)
+        frame = stages.coins._frame(q, tx)
+        frames.append(frame)
+        exact([r['ordinal'], r['txid'], r['version'], r['coinbase'], r['spent']],
+              [str(n), frame[1], str(frame[0]), frame[2], rw[1]], case + ' resolved occurrence')
+        signature = None
+        if frame[0] == 7:
+            request = stages.coins._digest_request(q, tx, 'all', rw[1])
+            request.update(source=block.hex(), start=int(occ['span'][0]), limit=int(occ['span'][1]))
+            signature = stages.signing.expected(request)
+            require(signature['status'] == 'ok', case + ' signing source')
+        exact(r['signing'], signature, case + ' original signing sites')
+    positive = stages.ORIGINALS.get(case, case)
+    stages.check_scripts(case, positive, trace, parsed, frames, rows)
+    if case == cases.BAD:
+        exact(trace['stages'], stages.MILESTONES[:3], 'real legacy script refusal')
+        return
+    locks = [12500002, 8333334] if case in cases.LIVE_RAW or case == 'heavy600' else [0, 0]
+    exact([trace['deferred'], trace['fdldf'], resolution['deposits']], [*locks, str(sum(locks))], case + ' deposits')
+    cut = {'profile': deployment, 'parentId': block[4:36].hex(), 'parent': str(height-1), 'height': str(height),
+           'activation': '600', 'maxSubsidy': '1250000000', 'revision': 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'}
+    exact(resolution['parent']['context'], cut, case + ' resolution context')
+    stages.check_jobs(case, positive, trace, block, parsed, q, rows, cut)
+    stages.check_recovery(case, positive, trace, block, parsed)
+    if positive in (cases.C, cases.L2):
+        pq.append([resolution['id'], str(generation)])
+    if status == 'checked':
+        exact(trace['stages'], stages.MILESTONES, case + ' full validation pipeline')
+        charged = int(positive in (cases.C, cases.L2))
+        exact(trace['charges'], {'total': charged, 'pq': charged, 'p2sh': 0, 'dynamic': charged, 'covered': charged*7858},
+              case + ' checked PQ cost')
+        require(trace['history']['leaves'] == height - 599, 'history write')
+        runtime_trees.check(trace, meta(parent), effects, header_hash(block), fingerprint, records)
+    else:
+        exact(trace['stages'], stages.MILESTONES[:4], 'real shielded authorization refusal')
+
+
+def common(a, b):
+    return next((j for j, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+
+
+class Observation:
+    def __init__(self, source, root, name, first, records):
+        self.records = records
+        self.name, self.root = name, root
+        self.blocks = originals(source, root, name)
+        self.script = scenario(self.blocks, name)
+        self.base, self.work = prefix(root, name)
+        self.h = cases.ROOTS[name]
+        self.profile = self.base['profile']['profileSha256']
+        self.session = first['owner'][0]
+        self.g, self.r, self.notices = self.h, 0, 0
+        self.paths, self.totals = {'root': []}, {'root': self.work}
+        self.times, self.issued = {}, []
+        self.active = 'root'
+        self.limits = {'anchor': None, 'retainedFrom': 0, 'maxUndo': None}
+        self.saved, self.tickets = None, {}
+        self.states, self.frontiers = {}, {}
+        self.plans, self.publications, self.pq = {}, {}, []
+        self.jobs, self.old_jobs = 0, 0
+        self.agreement = {}
+        self.windows = {'root': [(h['time'], h['nBits']) for h in
+                                 projection._page_contents(self.base['snapshot'])['headers']]}
+        self.limit = int(self.base['profile']['consensus']['pow']['powLimit'], 16)
+        self.capture('root', first['state'])
+        self.envelope(first, 'genesis-replay', True, 'checked', 0, 0)
+        exact([first['attempts'], first['detail']], [[], None], 'no forged initial attempts')
+
+    def owner(self):
+        return [self.session, self.g, self.r]
+
+    def tip(self, n):
+        return self.base['snapshot'][0]['state']['tip'] if n == 'root' else header_hash(raw(self.blocks[n]))
+
+    def permitted(self, n):
+        a, b = self.paths[self.active], self.paths[n]
+        cut = common(a, b)
+        anchor = self.limits['anchor']
+        if anchor is None:
+            return 'missingAnchor'
+        if isinstance(anchor, dict):
+            index = anchor['height'] - self.h - 1
+            if not (0 <= index < len(b) and self.tip(b[index]) == anchor['block']):
+                return 'outsideAnchor'
+        if self.h + cut < self.limits['retainedFrom']:
+            return 'pruned'
+        limit = self.limits['maxUndo']
+        return 'horizon' if limit is not None and len(a) - cut > limit else 'checked'
+
+    def describe(self, n):
+        path = self.paths[n]
+        h = self.h + len(path)
+        return {'rank': self.script.ranks[n], 'height': h, 'phase': 'modern' if h >= 600 else 'historical',
+                'tip': self.tip(n), 'work': str(self.totals[n]), 'cut': self.h + common(self.paths[self.active], path),
+                'status': self.permitted(n)}
+
+    def decide(self, label):
+        def path(n):
+            return [{'occurrence': self.script.ranks[b], 'phase': 'modern' if self.h + j >= 600 else 'historical',
+                     'bits': word(raw(self.blocks[b]), 104)} for j, b in enumerate(self.paths[n], 1)]
+        contenders = [{'id': n, 'rank': self.script.ranks[n], 'path': path(n), 'status': 'checked'} for n in self.paths]
+        allowed = {n for n in self.paths if self.permitted(n) not in ('missingAnchor', 'outsideAnchor')}
+        maximum = self.limits['maxUndo']
+        model = compare_ranking(contenders, path(self.active), base_height=self.h, base_work=self.work,
+                                activation=600, horizon=self.limits['retainedFrom'], allowed=allowed,
+                                max_undo=maximum if maximum is not None else len(self.paths[self.active]))
+        self.plans[label] = model['ranking']
+        if not model['ranking'] or self.permitted(self.active) != 'checked':
+            self.saved = None
+            return None
+        chosen = model['ranking'][0]
+        cut = model['common_height'][chosen]
+        self.saved = {'rank': self.script.ranks[chosen], 'owner': self.owner(), 'length': cut-self.h,
+                      'cut': cut, 'modern': self.h + len(self.paths[chosen]) >= 600}
+        self.tickets[label] = self.saved['owner']
+        return self.saved['rank']
+
+    def capture(self, n, state):
+        if n in self.states:
+            exact(state, self.states[n], n + ' published complete state')
+            return
+        state_shape(state, self.paths[n], self.blocks, self.base, self.totals[n], n)
+        if n == 'root':
+            historical_match(state, self.base, n)
+        elif n in ('heavy599', 'light599'):
+            prior = data(self.root / (cases.FORK if n == 'heavy599' else cases.FUNDED) / 'h599.json')['state']
+            historical_match(state, prior, n)
+        else:
+            previous = self.script.parents[n]
+            self.frontiers[n] = modern(self.root, n, raw(self.blocks[n]), self.states[previous], state,
+                                       self.frontiers.get(previous), self.records)
+            exact(self.agreement[n], meta(state)['history'], n + ' validator history binding')
+        self.states[n] = state
+
+    def envelope(self, reply, label, full, status, rank, progress):
+        require(set(reply) == REPLY, label + ' reply shape')
+        info = self.describe(self.active)
+        expected = [status, rank, self.owner(), self.notices, progress, self.saved]
+        exact([reply[k] for k in ('status', 'rank', 'owner', 'notices', 'progress', 'ticket')], expected,
+              label + ' outcome, ownership or ticket')
+        for k in ('height', 'tip', 'work', 'phase'):
+            exact(reply[k], info[k], label + ' ' + k)
+        if full:
+            self.capture(self.active, reply['state'])
+            exact(reply['issued'], self.issued, label + ' generation journal')
+            observed = sorted(reply['checked'], key=lambda t: t['rank'])
+            exact(observed, sorted((self.describe(n) for n in self.paths), key=lambda t: t['rank']),
+                  label + ' known contender inventory')
+        else:
+            exact([reply['issued'], reply['state'], reply['checked']], [None, None, None], label + ' compact')
+
+    def step(self, step, result):
+        n, req, status, label = step.name, step.request, step.status, step.label
+        op = req['op']
+        rank, attempts = None, []
+        if op == 'receive' and n:
+            rank = self.script.ranks[n]
+            if status != 'duplicate':
+                self.r += 1
+                self.notices += 1
+                require(rank == self.notices, 'immutable ordinal')
+        elif op == 'policy':
+            self.limits = req['limits']
+            self.r += 1
+        elif op == 'check':
+            rank = self.script.ranks[n]
+            if status not in ('stale', 'duplicate', 'pending'):
+                parent = self.script.parents[n]
+                self.times[n] = req['block']['receivedAt']
+                if status != 'unsupported' and req['budget']:
+                    attempts.append((n, self.g, status, step.reason))
+                block = raw(self.blocks[n])
+                require(block[4:36][::-1].hex() == self.tip(parent), n + ' exact parent')
+                win = self.windows[parent]
+                time, bits = word(block, 100), word(block, 104)
+                exact([time > median(t for t, _ in win[-11:]), bits == retarget(win, self.limit),
+                       time > self.times[n] + 7200], [n != 'median', n != 'target', status == 'timeDeferred'],
+                      n + ' context failure classification')
+                if status == 'checked':
+                    require(int(header_hash(block), 16) <= decode(bits), n + ' original target')
+                    self.windows[n] = win[-112:] + [(time, bits)]
+                    self.paths[n] = self.paths[parent] + [n]
+                    self.totals[n] = self.totals[parent] + compact_work(bits)
+                self.g += 1
+                self.r += 1
+        elif op == 'inspect':
+            rank = self.script.ranks[n]
+            self.capture(n, result['detail'])
+        elif op == 'plan':
+            rank = self.decide(label)
+        elif op == 'publish':
+            if self.saved is not None and req['ticket'] == 'saved':
+                rank = self.script.ranks[n]
+                require(rank == self.saved['rank'], label + ' selected occurrence')
+                if self.saved['owner'] == self.owner():
+                    cut = self.saved['length']
+                    suffix = self.paths[n][cut:]
+                    progress = step.progress
+                    attempted = min(req['budget'], len(suffix))
+                    require(progress + int(bool(step.reason)) == attempted, label + ' replay length')
+                    attempts = [(x, self.g+j, 'checked', '') for j, x in enumerate(suffix[:progress])]
+                    if step.reason:
+                        attempts.append((suffix[progress], self.g+progress, status, step.reason))
+                    elif progress < len(suffix) and self.h + cut + progress + 1 < 600:
+                        attempts.append((suffix[progress], self.g+progress, status, 'resource'))
+                    if status == 'published':
+                        self.active = n
+                        self.issued = self.issued[:cut] + [[self.script.ranks[x], self.session, self.g+j, self.times[x]]
+                                                          for j, x in enumerate(suffix)]
+                    self.g += max(1, progress + int(status != 'published'))
+                else:
+                    require(status == 'stale', label + ' stale revision')
+                self.saved = None
+            else:
+                require(status == 'stale' and self.tickets[req['ticket']] != self.owner(), 'retired ticket')
+            self.publications[label] = [self.active, status, step.progress, digest(result['state'])]
+        elif op == 'detach' and status == 'checked':
+            self.active, rank = n, self.script.ranks[n]
+            self.issued = self.issued[:len(self.paths[n])]
+            self.g += 1
+        elif op == 'audit':
+            d = result['detail']
+            require(d['historicalHeight'] == 599 and d['checkpoint'] == 479 and d['stored'] == d['logical'],
+                    'wrong audited prefix')
+        if op not in ('inspect', 'audit'):
+            exact(result['detail'], None, label + ' side data')
+        require(len(attempts) == len(result['attempts']), label + ' attempted edge count')
+        for (x, gen, outcome, reason), trace in zip(attempts, result['attempts'], strict=True):
+            height = self.h + len(self.paths[self.script.parents[x]]) + 1
+            attempt(trace, raw(self.blocks[x]), self.times[x], self.session, gen, height, self.profile,
+                    outcome, reason, x, self.pq, self.states.get(self.script.parents[x]), self.records)
+            if height < 600:
+                self.old_jobs += 1
+            else:
+                self.jobs += 1
+                exact(trace['treeJob'], self.jobs, label + ' fresh tree job')
+                if outcome == 'checked':
+                    h = trace['history']
+                    history = {'root': h['root'], 'branchId': h['branch'], 'leafCount': h['leaves'], 'nodeCount': h['nodes']}
+                    exact(history, self.agreement.setdefault(x, history), label + ' replayed MMR')
+                if outcome == 'stale':
+                    require('foreign-header:599:600' in trace['stages'], 'did not substitute the actual old job')
+        self.envelope(result, label, req['observe'], status, rank, step.progress)
+
+
+def association(row, label, request, reply):
+    require(reply.endswith(b'\n'), label + ' omitted observation')
+    exact(row, [label, sha256(request).hexdigest(), sha256(reply).hexdigest()], label + ' case binding')
+
+
+def check_receipt(record, name, args, identity):
+    require(set(record) == {'command', 'session', 'exit', 'producer', 'classification', 'rows'} and
+            record['command'] == args and record['session'] == name and type(record['exit']) is int and
+            record['exit'] == 0 and record['producer'] == digest(identity), name + ' execution receipt')
+    classification = 'fresh controlled header exchange' if name == 'foreign' else 'fresh combined worker'
+    exact(record['classification'], classification, name + ' execution class')
+
+
+def session(root: Path, source: Path, name: str, identity: dict, records):
+    folder = root / 'sessions' / name
+    inputs = root / 'originals'
+    producer.check_inputs(source, inputs, name)
+    record = load((folder / 'receipt.json').read_bytes())
+    lock = producer.info(source / producer.LOCK)['sha256']
+    args = producer.command(inputs, name, identity['programs'], lock)
+    check_receipt(record, name, args, identity)
+    with (folder / 'requests.jsonl').open('rb') as qs, (folder / 'replies.jsonl').open('rb') as rs:
+        def line(i, label, request=b''):
+            reply = rs.readline()
+            association(record['rows'][i], label, request, reply)
+            return load(reply)
+        observed = Observation(source, inputs, name, line(0, 'genesis-replay'), records)
+        require(len(record['rows']) == 1 + len(observed.script.steps), name + ' required observations')
+        for i, step in enumerate(observed.script.steps, 1):
+            q = qs.readline()
+            saved = (observed.saved or {}).get('owner')
+            require(q == producer.request(step, observed.owner(), saved, observed.tickets), step.label + ' input association')
+            observed.step(step, line(i, step.label, q))
+        require(not qs.read() and not rs.read(), 'extra commands or observations')
+    pq = []
+    for line in (folder / 'stderr.log').read_bytes().splitlines():
+        answer = load(line)
+        binding = answer['request']['binding']
+        exact([answer['accepted'], binding['kind'], binding['binarySha256'], binding['lockSha256']],
+              [True, 'pq', identity['programs']['pq']['sha256'], lock], 'PQ provider identity')
+        pq.append([binding['id'], binding['job']])
+    exact(pq, observed.pq, 'PQ execution owners')
+    return observed
