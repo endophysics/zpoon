@@ -269,6 +269,8 @@ def verify(root, expected):
 if __name__ == '__main__':
     archive, digest = sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp:
-        destination = Path(tmp)/'relocated'
+        # macOS returns /var/folders via the /var -> /private/var alias.
+        # Canonicalize only the trusted parent, never a package member.
+        destination = Path(tmp).resolve(strict=True)/'relocated'
         transport.unpack(Path(archive), destination, MANIFEST, digest)
         print(json.dumps(verify(destination, digest), indent=2))
