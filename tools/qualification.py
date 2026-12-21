@@ -338,7 +338,7 @@ MANDATORY_CASES = {
     },
     "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
     "modern_build_controls.py": {"test_discovery_sites", "test_isolated_environment", "test_compilation_origin"},
-    "modern_controls.py": {"test_frozen_component_boundary", "test_reached_demand_is_terminal"},
+    "modern_controls.py": {"test_frozen_component_boundary", "test_reached_demand_is_terminal", "test_modern_callback_contract"},
     "source_package_regressions.py": {
         "test_empty_export_publishes_only_the_verified_tree",
         "test_zip_source_deterministic_staging_and_failed_publish",

@@ -6,8 +6,8 @@
     "script-prohibited-message": {
       "classification": "normative clarification needed",
       "authority": "zips/zip-0244.rst:519-531; ZIP 229 V6 digest inheritance: prohibited demand is a consensus failure, not a defined message.",
-      "implementation": "zebra-script/src/lib.rs:425-456,490-515: V5/V6 callback error reporting differs from the historical interface (534549f:195-256); V7 has a distinct ALL-only flag.",
-      "condition": "Require terminal failure at demand, not on unreached instructions. No restriction to standard scripts. The supplied model regression does not establish public reachability or upstream resolution."
+      "implementation": "zebra-script/src/lib.rs:429-463,493-519 and zcash_script 0.7.0 interpreter.rs:596-609: for V5/V6 a reached undefined type or SINGLE without its output returns None, hence local signature false, not terminal input failure. Distinct from historical 534549f:195-256. V7 format selects SigHashAllOnly (opcode/mod.rs:618-631): nonempty non-ALL fails before the callback.",
+      "condition": "V5 from NU5, V6 from NU6.3, both continuing at NU8; V7 at NU8 only. On supplied V5/V6 demands the terminal source rule and local false are not equivalent. They agree at this boundary absent a prohibited demand and given identical primitive outcomes. Retain the terminal rule. Isolated instrumented events only; no public reachability, general interpreter equivalence or upstream resolution."
     },
     "nu8-funding-removal-selection": {
       "classification": "superseded source",
