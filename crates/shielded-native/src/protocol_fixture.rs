@@ -84,11 +84,16 @@ fn create(name: &str) -> Result<(Proven, SpendingKey)> {
                 37
             },
         ),
-        "coinbase" | "recoverable-coinbase" => (
+        "coinbase" | "recoverable-coinbase" | "nu8-v6-valid" | "nu8-v6-invalid-note" => (
             BundleVersion::ironwood_v3(),
             Flags::SPENDS_DISABLED,
             BundleType::Coinbase,
-            if name == "coinbase" { 33 } else { 38 },
+            match name {
+                "coinbase" => 33,
+                "recoverable-coinbase" => 38,
+                "nu8-v6-valid" => 91,
+                _ => 92,
+            },
         ),
         _ => return Err("unknown protocol fixture".into()),
     };
@@ -150,9 +155,9 @@ fn create(name: &str) -> Result<(Proven, SpendingKey)> {
             .add_output(None, recipient, NoteValue::from_raw(3), [0; 512])
             .map_err(|e| format!("fixture output: {e:?}"))?;
     }
-    if name == "coinbase" || name == "recoverable-coinbase" {
+    if matches!(name, "coinbase" | "recoverable-coinbase" | "nu8-v6-valid" | "nu8-v6-invalid-note") {
         for value in [5, 0] {
-            let ovk = (name == "recoverable-coinbase")
+            let ovk = matches!(name, "recoverable-coinbase" | "nu8-v6-valid")
                 .then(|| orchard::keys::OutgoingViewingKey::from([0; 32]));
             builder
                 .add_output(ovk, recipient, NoteValue::from_raw(value), [0; 512])
@@ -175,6 +180,8 @@ pub fn fixture(name: &str, messages: &[String]) -> Result<Value> {
         "ironwood" => "ironwood",
         "coinbase" => "coinbase",
         "recoverable-coinbase" => "recoverable-coinbase",
+        "nu8-v6-valid" => "nu8-v6-valid",
+        "nu8-v6-invalid-note" => "nu8-v6-invalid-note",
         "orchard-positive-balance" => "orchard-positive-balance",
         "orchard-negative-balance" => "orchard-negative-balance",
         "ironwood-positive-balance" => "ironwood-positive-balance",

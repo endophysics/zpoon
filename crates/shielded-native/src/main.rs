@@ -75,6 +75,8 @@ fn dispatch(line: &str) -> Result<Value> {
             | "ironwood"
             | "coinbase"
             | "recoverable-coinbase"
+            | "nu8-v6-valid"
+            | "nu8-v6-invalid-note"
             | "orchard-positive-balance"
             | "orchard-negative-balance"
             | "ironwood-positive-balance"
