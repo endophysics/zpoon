@@ -826,7 +826,6 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
     input_identity = identity(stdin) if stdin is not None else None
     expired = False
     exceeded = None
-    started = time.monotonic()
     rss_peak, process_peak = 0, 0
     monitor = (runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/measure_mainnet_stage.py"))
                if resource_limit is not None and sys.platform == "linux" else None)
@@ -878,7 +877,6 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
     if read_transcript:
         transcript = stdout.read_text(encoding="utf-8", errors="replace") + stderr.read_text(encoding="utf-8", errors="replace")
     cases.append({"label": label, "command": argv, "exitCode": status,
-                  "wallSeconds": time.monotonic() - started,
                   "stdout": identity(stdout), "stderr": identity(stderr)})
     if input_identity is not None:
         cases[-1]["stdin"] = input_identity
@@ -944,6 +942,8 @@ def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[s
         require(script.is_file(), f"{gate}: required control script is missing: {script}")
         script_id = identity(script)
         args = (script_args or {}).get(filename, ())
+        # Time the control, including discovery, outside the versioned native launch schema.
+        started = time.monotonic()
         discovered, discovery = discover_unittest(root, output, script, args)
         required = {script.stem + "." + case for case in MANDATORY_CASES.get(filename, set())}
         missing = required - set(discovered)
@@ -957,6 +957,7 @@ def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[s
         require(identity(script) == script_id, f"{script.stem}: control script changed during execution")
         passed = {name.rsplit(".", 1)[-1] for name in passed_ids}
         cases[-1].update(script=script_id, testsRun=total, skipped=skipped, executions=total,
+                         wallSeconds=time.monotonic() - started,
                          passedCases=sorted(passed), passedTestIds=passed_ids, discovery=discovery,
                          role="harness/evidence reliability (execution accounting; test semantics vary)",
                          prerequisite="selected Python interpreter and required test inputs",
@@ -977,6 +978,7 @@ def run_lean_integrity(root: Path, output: Path) -> tuple[dict[str, int], list[d
         discovery = None
         discovered = []
         argv = [sys.executable, "-B", str(script)]
+        started = time.monotonic()
         if filename == "upgrade_identity_lean_controls.py":
             discovered, discovery = discover_unittest(root, output, script, ())
             required = {script.stem + "." + case for case in MANDATORY_CASES[filename]}
@@ -999,6 +1001,7 @@ def run_lean_integrity(root: Path, output: Path) -> tuple[dict[str, int], list[d
         require(len(cases_seen) == len(set(cases_seen)) and not observed.intersection(cases_seen),
                 f"lean-integrity: duplicate mutation receipt in {filename}")
         cases[-1].update(script=script_id, mutations=sorted(cases_seen), executions=len(cases_seen),
+                         wallSeconds=time.monotonic() - started,
                          role="formal contract/integrity", prerequisite="working Lean toolchain and pristine build",
                          target=str(script), domain="registered elaborated mutation controls",
                          observation="named intended mutation rejections and required unchanged proof")
