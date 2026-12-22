@@ -8,6 +8,7 @@ No checkout source or shared build artifact is modified. Results distinguish
 baseline failures, mutant build failures, proof kills, and survivors.
 """
 import argparse
+import difflib
 from functools import lru_cache
 import hashlib
 import json
@@ -31,6 +32,14 @@ ASSEMBLY = PREFIX + 'Assembly'
 HEADER = PREFIX + 'Header'
 HISTORY = PREFIX + 'History'
 READY = PREFIX + 'Ready'
+DISCRIMINATORS = {
+    'reject-eligible-staged': ('EligibleReject.lean', None),
+    'nested-impossible': ('PremiseImpossible.lean', 'impossible'),
+    'nested-fixture-only': ('PremiseFixture.lean', 'fixture'),
+    'nested-narrow-budget': ('PremiseBudget.lean', 'budget'),
+    'nested-output-agreement': ('PremiseOutput.lean', 'outputAgreement'),
+    'nested-hidden-validation': ('PremiseHidden.lean', 'hidden'),
+}
 
 # (id, changed module, root module, old, new, witness or None, theorem or None)
 CASES = [
@@ -59,8 +68,8 @@ CASES = [
      'deferredValueBalance := x.balances.deferred, fdldf := x.balances.fdldf,',
      'deferredValueBalance := x.balances.deferred, fdldf := q.before.fdldf,', 'Writes', None),
     ('local-future-permanent', HEADER, PREFIX + 'HeaderProofs',
-     '| .error .localFuture => .error .timeDeferred',
-     '| .error .localFuture => .error (.rejected "header context")', None, 'Admissible.deferred'),
+     '            else .error .timeDeferred',
+     '            else .error (.rejected "header context")', None, 'Admissible.deferred'),
     ('premature-mmr-reset', HISTORY, PREFIX + 'HistoryProofs',
      'let base := if p.start = s.height + 1 then Frontier.empty else retained',
      'let base := Frontier.empty', None, 'construct_sound'),
@@ -70,6 +79,24 @@ CASES = [
     ('reject-all-staged', READY, PREFIX + 'Progress',
      'let .ok () := admit q | return .error (domainFailure q)\n  backend.milestone "admitted"',
      'let .ok () := (Except.error (domainFailure q) : Except Failure Unit) | return .error (domainFailure q)\n  backend.milestone "admitted"', None, 'PreparedSource.deferred'),
+    ('reject-eligible-staged', READY, PREFIX + 'Progress',
+     '| .ok w =>\n      backend.milestone "planned"',
+     '| .ok w =>\n      let .ok () := (Except.error (.rejected "eligible mutation") : Except Failure Unit) | return .error (.rejected "eligible mutation")\n      backend.milestone "planned"', None, 'issue_progress'),
+    ('nested-impossible', PREFIX + 'Progress', PREFIX + 'Progress',
+     '  obligations : Obligations m q x plan build r\n',
+     '  obligations : Obligations m q x plan build r\n  impossible : False\n', 'Premise', None),
+    ('nested-fixture-only', PREFIX + 'Progress', PREFIX + 'Progress',
+     '  obligations : Obligations m q x plan build r\n',
+     '  obligations : Obligations m q x plan build r\n  fixture : q.before.height = 600\n', 'Premise', None),
+    ('nested-narrow-budget', PREFIX + 'Progress', PREFIX + 'Progress',
+     '  obligations : Obligations m q x plan build r\n',
+     '  obligations : Obligations m q x plan build r\n  budget : q.input.job < 1\n', 'Premise', None),
+    ('nested-output-agreement', PREFIX + 'Progress', PREFIX + 'Progress',
+     '  obligations : Obligations m q x plan build r\n',
+     '  obligations : Obligations m q x plan build r\n  outputAgreement : ∀ trees : TreesAt, trees = x.trees\n', 'Premise', None),
+    ('nested-hidden-validation', PREFIX + 'Progress', PREFIX + 'Progress',
+     'structure Admitted (m : Meaning) (q : Scope) (x : Prescription) (plan : MixedShielded.Plan)\n    (build : Authorization.PQ.Build) (r : Answers) : Prop extends PreparedSource m q x where\n  construction : ConstructibleState m q x\n  obligations : Obligations m q x plan build r\n',
+     'def HiddenValidation (q : Scope) : Prop := ∃ b : Backend Id, ∃ t : Ready q, validateM b q = .ok t\n\nstructure Admitted (m : Meaning) (q : Scope) (x : Prescription) (plan : MixedShielded.Plan)\n    (build : Authorization.PQ.Build) (r : Answers) : Prop extends PreparedSource m q x where\n  construction : ConstructibleState m q x\n  obligations : Obligations m q x plan build r\n  hidden : HiddenValidation q\n', 'Premise', None),
 ]
 
 
@@ -96,6 +123,15 @@ def soundness_tactic_repair(text, name):
     A reject-all implementation makes its success premise impossible. Replace
     only that theorem's proof, never its statement, with the contradiction.
     """
+    if name == 'reject-eligible-staged':
+        start = text.index('theorem validateM_steps ')
+        body = text.index(':= by\n', start) + len(':= by\n')
+        finish = text.index('\nend Zcash.Experimental.NU8.Acceptance', body)
+        return (text[:body] +
+                '  simp only [validateM,bind,pure,Header.checkM_id] at ok\n'
+                '  split at ok <;> try contradiction\n'
+                '  split at ok <;> try contradiction\n'
+                '  split at ok <;> simp_all\n' + text[finish:])
     staged = name == 'reject-all-staged'
     theorem = 'validateM_steps' if staged else 'validate_steps'
     endpoint = '\nend Zcash.Experimental.NU8.Acceptance' if staged else '\ntheorem validateM_steps'
@@ -104,6 +140,13 @@ def soundness_tactic_repair(text, name):
     finish = text.index(endpoint, body)
     operation = 'validateM' if staged else 'validate'
     return text[:body] + '  simp [' + operation + ', bind, Except.bind] at ok\n' + text[finish:]
+
+
+def repair_record(module, original, altered):
+    return {'module': module, 'sha256': hashlib.sha256(altered.encode()).hexdigest(),
+            'diff': ''.join(difflib.unified_diff(
+                original.splitlines(keepends=True), altered.splitlines(keepends=True),
+                fromfile=module + '.original', tofile=module + '.mutant'))}
 
 
 def execute(command, cwd, env, timeout):
@@ -127,6 +170,27 @@ def proof_error(result, source, theorem):
                for line in range(start, end + 1))
 
 
+def witness_error(result, witness, path):
+    diagnostic = result['stdout'] + result['stderr']
+    errors = re.findall(r'(?m)^.*' + re.escape(witness + '.lean') +
+                        r':(\d+):\d+: error[^\n]*', diagnostic)
+    if witness == 'Premise':
+        lines = path.read_text().splitlines()
+        line = next(i for i, text in enumerate(lines, 1)
+                    if '⟨source, construction, obligations⟩' in text)
+        return errors == [str(line)]
+    return bool(errors)
+
+
+def discriminator_valid(name, baseline, mutant):
+    diagnostic = baseline['stdout'] + baseline['stderr']
+    filename, field = DISCRIMINATORS[name]
+    errors = re.findall(r'(?m)^.*' + re.escape(filename) + r':\d+:\d+: error[^\n]*', diagnostic)
+    expected = 'error: unsolved goals' if field is None else f'error(lean.invalidField): Invalid field `{field}`'
+    return (baseline['returncode'] not in (0, None) and len(errors) == 1
+            and expected in errors[0] and mutant['returncode'] == 0)
+
+
 def save(path, data):
     path.write_text(json.dumps(data, sort_keys=True, indent=2) + '\n')
 
@@ -145,11 +209,14 @@ def case_run(case, output, timeout):
         if original.count(old) != 1:
             raise ValueError('mutation anchor missing or ambiguous')
         altered = original.replace(old, new, 1)
-        repair_module = PREFIX + 'ReadyProofs' if name.startswith('reject-all-') else None
+        repair_module = PREFIX + 'ReadyProofs' if name.startswith('reject-all-') or name == 'reject-eligible-staged' else None
         repair_original = (ROOT / 'lean' / relative(repair_module)).read_text() if repair_module else None
         repair_altered = soundness_tactic_repair(repair_original, name) if repair_module else None
         witness_path = ROOT / 'tests/nu8-deployment' / (witness + '.lean') if witness else None
+        discriminator_name = DISCRIMINATORS[name][0] if name in DISCRIMINATORS else None
+        discriminator_path = ROOT / 'tests/nu8-deployment' / discriminator_name if discriminator_name else None
         env = {k: v for k, v in os.environ.items() if k not in ('LEAN_PATH', 'LEAN_SYSROOT', 'LEAN_SRC_PATH')}
+        env['LEAN_NUM_THREADS'] = '2'
         prefix = Path(subprocess.check_output(['lean', '--print-prefix'], cwd=ROOT / 'lean', env=env, text=True).strip())
         lean = prefix / 'bin/lean'
         version = subprocess.check_output([str(lean), '--version'], text=True).strip()
@@ -161,10 +228,10 @@ def case_run(case, output, timeout):
                        'sysrootSha256': compiler_identity(prefix), 'host': platform.platform(),
                        'sourceSha256': graph.sources, 'affected': affected,
                        'witnessSha256': digest(witness_path) if witness else None,
+                       'discriminatorSha256': digest(discriminator_path) if discriminator_path else None,
                        'mutation': {'before': old, 'after': new},
                        'mutatedSourceSha256': hashlib.sha256(altered.encode()).hexdigest(),
-                       'soundnessProofTacticRepair': ({'module': repair_module,
-                           'sha256': hashlib.sha256(repair_altered.encode()).hexdigest()}
+                       'soundnessProofTacticRepair': (repair_record(repair_module, repair_original, repair_altered)
                            if repair_module else None)})
         with tempfile.TemporaryDirectory(prefix='nu8-deployment-mutations-') as tmp:
             base = Path(tmp)
@@ -231,6 +298,10 @@ def case_run(case, output, timeout):
             if not pristine or pristine[-1]['result']['returncode'] != 0:
                 record['classification'] = 'baseline-failed'
             else:
+                if discriminator_path:
+                    discriminator = base / discriminator_path.name
+                    shutil.copyfile(discriminator_path, discriminator)
+                    record['discriminatorBaseline'] = execute([str(lean), str(discriminator)], artifact, env, timeout)
                 mutant = build(True)
                 record['mutant'] = mutant
                 last = mutant[-1]
@@ -239,13 +310,21 @@ def case_run(case, output, timeout):
                     record['classification'] = 'timeout'
                 elif result['returncode'] == 0:
                     record['classification'] = 'survived'
-                elif witness and last['module'] == '<witness>' and re.search(r'(?m)^.*' + re.escape(witness + '.lean') + r':\d+:\d+: error:', result['stdout'] + result['stderr']):
-                    record['classification'] = 'witness-proof-kill'
+                elif witness and last['module'] == '<witness>' and witness_error(result, witness, witness_path):
+                    record['classification'] = 'structural-premise-drift' if name.startswith('nested-') else 'witness-proof-kill'
                 elif theorem and last['module'] in affected and proof_error(result, artifact / relative(last['module']), theorem):
                     record['classification'] = 'targeted-proof-kill'
                 else:
                     record['classification'] = 'unrelated-build-failure'
+                if discriminator_path:
+                    record['discriminatorMutant'] = execute([str(lean), str(discriminator)], artifact, env, timeout)
+                    if not discriminator_valid(name, record['discriminatorBaseline'], record['discriminatorMutant']):
+                        record['classification'] = 'discriminator-failed'
             # Diagnostics must not depend on the machine-specific temporary root.
+            for key in ('discriminatorBaseline', 'discriminatorMutant'):
+                for stream in ('stdout', 'stderr'):
+                    if key in record:
+                        record[key][stream] = record[key][stream].replace(str(base), '<temporary>').replace(str(ROOT), '<checkout>')
             for run in ('baseline', 'mutant'):
                 for step in record.get(run, []):
                     for stream in ('stdout', 'stderr'):
@@ -281,14 +360,19 @@ def verify(output, selected):
                 or record['mutation'] != {'before': old, 'after': new} or source.count(old) != 1
                 or record['mutatedSourceSha256'] != hashlib.sha256(source.replace(old, new, 1).encode()).hexdigest()):
             raise ValueError('source, mutation or dependency mismatch: ' + name)
-        repair_module = PREFIX + 'ReadyProofs' if name.startswith('reject-all-') else None
-        expected_repair = ({'module': repair_module, 'sha256': hashlib.sha256(
-            soundness_tactic_repair((ROOT / 'lean' / relative(repair_module)).read_text(), name).encode()).hexdigest()}
-            if repair_module else None)
+        repair_module = PREFIX + 'ReadyProofs' if name.startswith('reject-all-') or name == 'reject-eligible-staged' else None
+        repair_original = (ROOT / 'lean' / relative(repair_module)).read_text() if repair_module else None
+        expected_repair = (repair_record(repair_module, repair_original,
+            soundness_tactic_repair(repair_original, name)) if repair_module else None)
         if record['soundnessProofTacticRepair'] != expected_repair:
             raise ValueError('soundness proof tactic repair mismatch: ' + name)
         if witness and record['witnessSha256'] != digest(ROOT / 'tests/nu8-deployment' / (witness + '.lean')):
             raise ValueError('witness changed: ' + name)
+        discriminator_name = DISCRIMINATORS[name][0] if name in DISCRIMINATORS else None
+        if discriminator_name:
+            if (record['discriminatorSha256'] != digest(ROOT / 'tests/nu8-deployment' / discriminator_name)
+                    or not discriminator_valid(name, record['discriminatorBaseline'], record['discriminatorMutant'])):
+                raise ValueError('semantic discriminator failed: ' + name)
         borrowed = record['borrowedCompanions']
         if set(borrowed) != set(graph.order) - set(affected):
             raise ValueError('incomplete borrowed companions: ' + name)
@@ -306,9 +390,8 @@ def verify(output, selected):
         failed = last['result']['returncode'] not in (0, None)
         if witness:
             targeted = (last['module'] == '<witness>' and failed and
-                re.search(r'(?m)^.*' + re.escape(witness + '.lean') + r':\d+:\d+: error:',
-                          last['result']['stdout'] + last['result']['stderr']))
-            expected = 'witness-proof-kill'
+                        witness_error(last['result'], witness, ROOT / 'tests/nu8-deployment' / (witness + '.lean')))
+            expected = 'structural-premise-drift' if name.startswith('nested-') else 'witness-proof-kill'
         else:
             targeted = (last['module'] in affected and failed and
                         proof_error(last['result'], ROOT / 'lean' / relative(last['module']), theorem))
@@ -337,7 +420,7 @@ def main():
     save(output / 'summary.json', {'cases': results, 'runnerSha256': digest(Path(__file__)),
                                   'interpretation': 'proof challenge only; borrowed companion hashes do not independently establish source-to-artifact correspondence; not a native execution or completeness audit'})
     print(json.dumps(results, indent=2))
-    if any(row['classification'] not in ('witness-proof-kill', 'targeted-proof-kill') for row in results):
+    if any(row['classification'] not in ('witness-proof-kill', 'targeted-proof-kill', 'structural-premise-drift') for row in results):
         raise SystemExit(1)
 
 

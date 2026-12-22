@@ -156,6 +156,45 @@ private def consensusJson (mtp minDifficulty : Option Nat)
       ("mtpFutureFirstHeight", toJson mtp), ("mtpFutureSeconds", toJson (0 : Nat)),
       ("zip209Enabled", .bool false), ("sproutBalanceCheckpoint", cp)])]
 
+/-- Use a separate typed edit for each DTO field. A syntactically valid
+height need not be a semantically valid activation in this ordering. -/
+private def optionalHeights : List (String × Nat × (Consensus → Option Nat → Consensus)) :=
+  [("overwinter", 1, fun c h => { c with activations := { c.activations with overwinter := h } }),
+    ("sapling", 2, fun c h => { c with activations := { c.activations with sapling := h } }),
+    ("blossom", 3, fun c h => { c with activations := { c.activations with blossom := h } }),
+    ("heartwood", 4, fun c h => { c with activations := { c.activations with heartwood := h } }),
+    ("canopy", 5, fun c h => { c with activations := { c.activations with canopy := h } }),
+    ("nu5", 6, fun c h => { c with activations := { c.activations with nu5 := h } }),
+    ("nu6", 7, fun c h => { c with activations := { c.activations with nu6 := h } }),
+    ("nu6_1", 8, fun c h => { c with activations := { c.activations with nu6_1 := h } }),
+    ("nu6_2", 9, fun c h => { c with activations := { c.activations with nu6_2 := h } }),
+    ("nu6_3", 10, fun c h => { c with activations := { c.activations with nu6_3 := h } }),
+    ("nu7", 480, fun c h => { c with activations := { c.activations with nu7 := h } }),
+    ("nu8", 500, fun c h => { c with activations := { c.activations with nu8 := h } }),
+    ("orchardRestrictionStart", 8, fun c h => { c with orchardRestrictionStart := h }),
+    ("nu8Stop", 501, fun c h => { c with nu8Stop := h })]
+
+#eval show IO Unit from do
+  let json := consensusJson none none none
+  let expected ← IO.ofExcept (decodeConsensus json)
+  for (key, normal, change) in optionalHeights do
+    let outer := key == "nu8Stop" || key == "orchardRestrictionStart"
+    let acts ← IO.ofExcept (json.getObjVal? "activations")
+    for value in [none, some normal, some (2^32-1), some (2^32)] do
+      let candidate := { profile with consensus := change profile.consensus value }
+      let fits := value != some (2^32)
+      unless decide (Deployment.WireRepresentable candidate.consensus) == fits do
+        throw (IO.userError s!"{key}: model width")
+      let edited := if outer then json.setObjVal! key (toJson value)
+        else json.setObjVal! "activations" (acts.setObjVal! key (toJson value))
+      let result := decodeConsensus edited
+      unless result.toOption == (if fits then some (change expected value) else none) do
+        throw (IO.userError s!"{key}: decoding changed presence or numeric value")
+      let accepts := (Deployment.select candidate 500).isOk
+      if (!fits && accepts) || (value == some normal && !accepts) ||
+          (value.isNone && accepts != outer) then
+        throw (IO.userError s!"{key}: selection disagrees with schedule")
+
 -- Exercise the maintained aggregate decoder, not a second model of it.
 #eval show IO Unit from do
   for value in [none, some 499, some 501, some (2^32-1), some (2^32)] do

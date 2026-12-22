@@ -20,8 +20,11 @@ from mutation_module_closure import Closure
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = 'Zcash.Experimental.NU8.Acceptance.'
 CORE_MODULES = [PREFIX + x for x in ('ReadyProofs', 'Retained', 'State', 'Assembly')]
-FULL_MODULES = ['Zcash.Experimental.NU8.Acceptance',
+FULL_MODULES = ['Zcash.Experimental.NU8.Acceptance', 'Zcash.Runtime.NU8WireProofs',
                 'Zcash.Runtime.NU8Acceptance', 'Zcash.Runtime.NU8AcceptanceProbe']
+WIRE_ROOTS = ['Zcash.Runtime.Historical.Protocol.' + x for x in (
+    'decodeWireU32_iff', 'decodeWireI64_iff', 'decodeConsensus_optionalHeight_bounds',
+    'Wire.decodeConsensus_iff', 'Wire.admissible_decode_iff')]
 CORE_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_steps', 'validateM_steps',
                                     'Retained.switchM', 'embed_exact', 'exact_inventory')]
 FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'validateM_sound',
@@ -35,7 +38,16 @@ FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'v
                                     'Header.Admissible.recheck', 'PreparedSource.complete', 'PreparedSource.deferred',
                                     'ConstructibleState.complete', 'Admitted.authorized', 'realizing_provider',
                                     'scoped_complete', 'ScopedProgress.unique', 'admitted_progress',
-                                    'Admitted.successor', 'activation_history')]
+                                    'Admitted.successor', 'activation_history',
+                                    'Deployment.selected_wireRepresentable',
+                                    'Header.prepare_deferred_cheap', 'Header.checkM_prepare_error',
+                                    'Header.checkM_deferred_no_dispatch', 'canonical_tree_source',
+                                    'History.CanonicalRequirements.admissible', 'Admitted.prescription_unique',
+                                    'SourceArguments.Layout.readback', 'ShieldedSource.realize',
+                                    'RecoverySource.realize', 'SourceReplies.Source.obligations',
+                                    'SourceReplies.Source.admitted', 'SourceReplies.Active.transcript',
+                                    'SourceHistory.Facts.construct', 'SourceHistory.Facts.admitted',
+                                    'SourceHistory.active_admitted', 'SourceHistory.activation_and_spend')]
 # Direct and transitive paths are distinguished. These are executable stages,
 # not mere occurrences in the type of the corresponding declaration.
 CORE_PATHS = {
@@ -78,7 +90,7 @@ def audit_source(modules, roots, full):
     closure = Closure(ROOT, modules, None)
     mutants, pairs = source_controls() if full else ('', '')
     imports = ''.join('import all ' + m + '\n' for m in closure.order)
-    audit_roots = ', '.join(map(lean_name, roots))
+    audit_roots = ', '.join(map(lean_name, roots + (WIRE_ROOTS if full else [])))
     checks = ''.join('  requireBody env ' + lean_name(root) + ' [' +
                      ', '.join(map(lean_name, deps)) + ']\n'
                      for root, deps in CORE_PATHS.items())
@@ -99,6 +111,15 @@ def audit_source(modules, roots, full):
                 'admitted_progress': ['scoped_complete', 'realizing_provider'],
                 'Admitted.successor': ['admitted_progress', 'validateM_sound'],
                 'activation_history': ['Origin.fidelity', 'Admitted.successor', 'Chain.fidelity'],
+                'Admitted.prescription_unique': ['PreparedSource.view_unique', 'PreparedSource.block_unique',
+                                                 'admitted_progress', 'ScopedProgress.source_unique'],
+                'SourceReplies.Source.obligations': ['SourceReplies.SourceFor.obligations',
+                                                      'ShieldedSource.realize', 'RecoverySource.realize'],
+                'SourceHistory.Facts.construct': ['canonical_tree_source', 'History.CanonicalRequirements.admissible'],
+                'SourceHistory.Facts.admitted': ['SourceHistory.Facts.construct', 'SourceReplies.Source.admitted'],
+                'SourceHistory.active_admitted': ['SourceHistory.Facts.admitted', 'SourceReplies.Active.transcript'],
+                'SourceHistory.activation_and_spend': ['SourceHistory.Facts.admitted', 'Origin.fidelity',
+                                                       'SourceHistory.active_admitted', 'activation_history'],
         }.items():
             checks += '  requireDirect env `' + PREFIX + root + ' [' + ', '.join(
                 lean_name(PREFIX + dep) for dep in deps) + ']\n'
@@ -192,7 +213,10 @@ private meta def auditPremises (env : Environment) : CommandElabM Unit := do
   -- Follow project definitions AND constructor field types (a structure
   -- does not expose its obligations in the type of the inductive itself).
   let mut seen : NameSet := {}
-  let mut todo := #[``Admitted, ``Fidelity, ``Realizes, ``Header.Eligible]
+  let mut todo := #[``Admitted, ``Fidelity, ``Realizes, ``Header.Eligible,
+    ``SourceHistory.Facts, ``SourceHistory.Canonical, ``SourceReplies.SourceFor,
+    ``SourceReplies.Base, ``SourceReplies.Active, ``ShieldedSource, ``RecoverySource,
+    ``SourceArguments.Layout]
   while !todo.isEmpty do
     let n := todo.back!
     todo := todo.pop
@@ -290,7 +314,7 @@ def main():
     modules = CORE_MODULES if args.core else FULL_MODULES
     try:
         with (output / 'Build.log').open('wb') as log:
-            targets = modules if args.core else [*modules, 'Zcash', 'Zcash.Experimental.NU8']
+            targets = modules if args.core else [*modules, 'Zcash', 'Zcash.Experimental.NU8', '+Tests.NU8WireDomain']
             built = subprocess.run(['lake', 'build', *targets], cwd=ROOT / 'lean', env=env,
                                    stdout=log, stderr=subprocess.STDOUT)
         if built.returncode:
@@ -304,6 +328,9 @@ def main():
         if not args.core:
             if invoke(facade_source('Zcash.Experimental.NU8.Acceptance', roots), output / 'Public.lean', env):
                 raise ValueError('opt-in public consumer failed; see Public.log')
+            witness = ROOT / 'tests/nu8-deployment/SourceWitness.lean'
+            if invoke(witness.read_text(), output / witness.name, env):
+                raise ValueError('source boundary witness failed; see SourceWitness.log')
             # Each independent file imports only the facade under examination.
             for i, facade in enumerate(('Zcash', 'Zcash.Experimental.NU8')):
                 path = output / f'Stable{i}.lean'

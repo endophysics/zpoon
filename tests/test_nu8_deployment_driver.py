@@ -1,5 +1,7 @@
 import copy
 import hashlib
+import json
+import os
 import pathlib
 import sys
 import unittest
@@ -72,6 +74,75 @@ class DriverControls(unittest.TestCase):
         profile, steps, before, records = fixture()
         with self.assertRaises(ValueError):
             driver.check(profile, steps[:1], before, records[:1])
+
+
+class ReviewedTranscriptControls(unittest.TestCase):
+    def test_complete_state_controls_for_each_accepted_step(self):
+        path = os.environ.get('NU8_REVIEWED_DEPLOYMENTS')
+        if not path:
+            self.skipTest('set NU8_REVIEWED_DEPLOYMENTS to the reviewed deployments directory')
+        root = pathlib.Path(path)
+        transcript = json.loads((root / 'a642/transcript.json').read_bytes())
+        steps = json.loads((root / 'a642-final-cases.json').read_bytes())['steps']
+        labels = driver.controls((root / 'a642-compatible.json').read_bytes(), steps,
+                                 transcript['initial'], transcript['records'])
+        accepted = [i for i, record in enumerate(transcript['records']) if record['response']['status'] == 'ok']
+        for i in accepted:
+            for label in ('empty-inventory', 'transparent-balance', 'sapling-balance', 'sapling-root',
+                          'mmr-root', 'missing-headers', 'child-profile', 'activation', 'missing-maps',
+                          'duplicate-inventory', 'reordered-inventory', 'wrong-type', 'redundant-reserve'):
+                self.assertIn(f'{i}:{label}', labels)
+
+    def test_reviewed_h643_faults_reach_semantic_comparisons(self):
+        path = os.environ.get('NU8_REVIEWED_DEPLOYMENTS')
+        if not path:
+            self.skipTest('set NU8_REVIEWED_DEPLOYMENTS to the reviewed deployments directory')
+        root = pathlib.Path(path)
+        transcript = json.loads((root / 'a642/transcript.json').read_bytes())
+        steps = json.loads((root / 'a642-final-cases.json').read_bytes())['steps']
+        profile = (root / 'a642-compatible.json').read_bytes()
+        original = transcript['records']
+        self.assertEqual(original[-1]['response']['height'], 643)
+        driver.check_trace(profile, steps, transcript['initial'], original)
+        for field, failure in (
+                ('entries', 'legacy inventory'),
+                ('transparentValueBalance', 'complete installed state'),
+                ('saplingValueBalance', 'complete installed state'),
+                ('saplingRoot', 'complete installed state'),
+                ('history', 'complete installed state'),
+                ('headers', 'invalid snapshot page size'),
+                ('profileId', 'immutable deployment context'),
+                ('nu8Activation', 'immutable deployment context'),
+                ('maps', 'historical map schema'),
+                ('nsmValueBalance', 'reserve differs from independent integer oracle')):
+            with self.subTest(field=field):
+                records = [*original[:-1], copy.deepcopy(original[-1])]
+                observed = records[-1]['response']['observed']
+                history = observed['historical']
+                snapshot = history['snapshot']
+                state = snapshot[0]['state']
+                if field == 'entries':
+                    observed['entries'] = []
+                elif field == 'headers':
+                    next(page for page in snapshot if page.get('component') == field)['entries'] = []
+                elif field == 'nu8Activation':
+                    observed[field] = 600
+                elif field == 'maps':
+                    history[field] = {}
+                elif field == 'profileId':
+                    state[field] = 'foreign-child'
+                elif field == 'history':
+                    state[field]['root'] = '00' * 32
+                elif field == 'saplingRoot':
+                    state[field] = '00' * 32
+                else:
+                    state[field] += 1
+                with self.assertRaisesRegex(ValueError, '^' + failure + '$'):
+                    driver.check_trace(profile, steps, transcript['initial'], records)
+
+    def test_reviewed_producer_identity_is_distinct_from_current_reader(self):
+        self.assertNotEqual(driver.REVIEWED_SOURCES['tools/nu8_deployment_driver.py'],
+                            driver.sha(pathlib.Path(driver.__file__).read_bytes()))
 
 
 if __name__ == '__main__':

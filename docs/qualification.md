@@ -2462,14 +2462,32 @@ Unknown upgrades cannot be enabled via this interface.
 | Formats | V5/V6/V7 under the same selected NU8 policy, including old-only blocks. No V1–V4, new PQ variants, unimplemented circuits, public gross-flow interpretation beyond the selected V7 subdomain, or automatic fallback to an older branch. |
 | Construction | Whole original buffer, u64 job and check time, count and digest budgets at most 2,000,000. Source framing, per-message limits, padded Merkle capacity, Script traces, exact charges, note-tree capacity and bounded history encoding are additional obligations. Sequence, expiry, timestamp and signed fee/range checks still apply independently of resource availability. |
 
+`Deployment.WireRepresentable` separates the import limits from scheduling
+and economic validity. All consensus integer fields use u32 or signed i64,
+except the display-hash PoW limit (256 bits). This includes both optional
+PoW/MTP thresholds and the Sprout checkpoint height and amount. Vectors are
+bounded at 2,000,000 items, byte strings at 268,435,456 bytes and raw genesis
+hex must be even-length lowercase. No out-of-range value becomes absent.
+`Wire.decodeConsensus_iff` relates the maintained decoder to field-by-field
+JSON values, including the order of every vector. `Wire.admissible_decode_iff`
+removes the integer side condition for a supported deployment. Shape, hashes,
+byte grammar, frame availability and profile-to-genesis binding still matter.
+
 `--economics PROFILE HEIGHT RESERVE` projects zero-fee issuance and both
 deposits for an explicit parent reserve. This is a parameter probe, not a
 block verdict, proof of seed backing or imported ancestry. The independent
 [integer reader](../tools/nu8_deployment_rewards.py) covers stream endpoints,
 reissuance and one/zero-zat halvings. The [deployment driver](../tools/nu8_deployment_driver.py)
-checks actual replays; the [mixed reader](../tools/nu8_deployment_regressions.py)
-reconstructs complete states, including unpublished attempts and cold replays.
-Keep these observations separate from the sealed original campaign below.
+checks every child against an independent reconstruction from the historical
+observation, deployment and original bytes. This reader covers no-fee
+transparent blocks only, including a V5 coinbase with a V7 legacy spend;
+it does not qualify changed shielded pools. `controls-reviewed` reconsumes
+immutable producer transcripts with a distinct reader. `controls` exercises
+current runs. Compare two independent A500–H502 sessions with
+`nu8_deployment_successors.py compare --root D` after both have passed.
+The [mixed reader](../tools/nu8_deployment_regressions.py) reconstructs the
+separate H600 states, including unpublished attempts and cold replays.
+Neither an observed historical cut nor a supplied-state control proves ancestry.
 
 **State and trust.** `scope` takes one complete predecessor, generation,
 original buffer and received time. The old UTXO table is derived from the
@@ -2496,6 +2514,23 @@ backend from the granular witnesses, not a process-availability guarantee.
 `activation_history` threads actual successes and fidelity over finite original
 suffixes with a fixed build and primitive meanings. It neither proves every
 source witness exists nor identifies acceptance with an arbitrary validator.
+
+`SourceHistory.Facts.admitted` starts with original bytes, framing, value and
+resolution facts, digest and effect bounds and a representable canonical
+history extension. `SourceReplies.Source` supplies ordered script traces,
+per-call shielded truth, binding-key and encoding facts and recovery steps.
+It does not supply a transport plan, answers, `Ready` or a successful check.
+These facts construct owned responses and the admitted plan. Canonical tree
+and MMR construction needs faithful prior representations, initial roots,
+capacity and encoding bounds. `Admitted.prescription_unique` gives equality
+of the complete child even across distinct plans, answers and provider builds
+under the same meanings, parent, scope, roots and eligibility.
+`SourceHistory.activation_and_spend` takes an `Origin` and two source
+derivations: a quiet activation and a successor spending an old OP_TRUE
+output. It derives the second parent’s fidelity, a nonempty truthful script
+transcript and a two-block validated suffix. This is conditional on those
+derivations, not a proof of a concrete mined fixture or of availability,
+scheduling, or publication in one retained process.
 
 `Retained.switchM` validates replacements privately. A rejected or unavailable
 later block preserves the entire published path, including any branch that
@@ -2525,23 +2560,53 @@ place of those arrays. `resume` rechecks the owner and source before
 collecting fresh evidence. Only `ok` on a completed switch/resumption
 publishes. Inspect `progress`, `attempts`, `phase` and `observed`; `stale`,
 `provider`, `operational`, `unsupported` and `rejected` are distinct.
-`timeDeferred` means only the local future-time rule failed. Recheck the
-same bytes on the same parent with a later checking time and fresh generation;
-this does not assign a new network reception rank. Median time and required
-difficulty are permanent checks.
+`timeDeferred` means the deterministic header checks passed, including
+median time, active MTP upper limit, canonical required difficulty, supported
+target, header hash and work. Only local eligibility failed at that cut;
+Equihash, authorization and child construction are **not** established.
+Recheck the same bytes on the same parent with a later checking time, fresh
+generation and fresh evidence, retaining the original network reception rank.
+`nu8_deployment_headers.py verify --root D` distinguishes permanent compound
+faults, genuine deferral and an isolated eligible-rejection worker.
 
 Header context, solution length, target and work precede dispatch. Both
 Equihash and mixed shielded exchanges bound the deadline (60 s), stdout
 (64 MiB) and stderr (1 MiB) and terminate failed process groups. Mixed
 requests are limited to 32 MiB. A limit, timeout or unavailable executable
 is operational; an unsupported representation is unsupported; malformed,
-foreign, contradictory or incomplete replies are provider failures. A
-well-associated negative verdict is rejection. If multiple faults coexist,
+contradictory or incomplete replies are provider failures. Foreign mixed
+shielded requests are stale. A well-associated false verification receipt is
+rejection at authorization, distinct from an early input refusal.
+If multiple faults coexist,
 cheap header failure now precedes provider failure; transparent rejection
 precedes any shielded/recovery dispatch. The final authorization join
 replays the pure transparent check, not the native work. Test-only callers
 reduce the bounds and inject local transport faults; these are not proof
 or signature experiments.
+
+The mixed shielded provider returns exactly `request,derived,calls` or
+`request,failure`. The latter contains `kind,code,site,index,detail`.
+The complete request must match; `detail` is diagnostic text only.
+`unsupported/capability`, `operational/unavailable` and `provider/malformed`
+have null site and index. Unknown, contradictory or legacy replies are not
+invalidity. For `invalid`, a bundle field has null index; a collection field
+has the exact zero-based occurrence. The following are the only early
+negative assertions trusted of the native adapter:
+
+| Code | Source assertion |
+| --- | --- |
+| `field-encoding` | Noncanonical anchor, Sapling `outputs.cmu`, or Action `actions.nf`/`actions.cmx`. |
+| `point-encoding` | Invalid Sapling `spends.cv`/`spends.rk` or `outputs.cv`/`outputs.epk`, or Action `actions.cv`/`actions.rk`/`actions.epk`. |
+| `small-order` | Small-order Sapling point at one of the four Sapling point sites above. |
+| `identity` | Identity Action `actions.rk` or `actions.epk`. |
+| `proof-encoding` | Undecodable 192-byte Sapling `spends.proof` or `outputs.proof`. |
+| `proof-length` / `flags` | Wrong Action bundle `proof` length for the count, or `flags` illegal for the selected version. |
+
+Association checks location and representation, not the truth of a native
+verdict. Injected failures exercise classification and retirement only;
+`native-invalid.json` is a separate real producer observation. Configuration,
+malformed transport and unavailable parameters cannot establish invalidity.
+Recovery keeps its own source-bound contract.
 
 **Qualification.** Use a fresh external `E` with `Prefix-complete`,
 `LivePrefix`, `LiveFixtures`, `MixedFixtures` and `ShieldedFixtures` from

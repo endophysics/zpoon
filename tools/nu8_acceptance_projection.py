@@ -42,7 +42,19 @@ def prefix(name):
 
 
 def _eq(label, actual, expected):
-    if actual != expected:
+    if type(actual) is not type(expected):
+        raise ValueError(f'{label}: observed type differs from independent projection')
+    if isinstance(expected, dict):
+        if actual.keys() != expected.keys():
+            raise ValueError(f'{label}: observed keys differ from independent projection')
+        for key in expected:
+            _eq(label, actual[key], expected[key])
+    elif isinstance(expected, (list, tuple)):
+        if len(actual) != len(expected):
+            raise ValueError(f'{label}: observed length differs from independent projection')
+        for a, b in zip(actual, expected):
+            _eq(label, a, b)
+    elif actual != expected:
         raise ValueError(f'{label}: observed value differs from independent projection')
 
 

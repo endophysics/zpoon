@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.Progress
+public import Zcash.Experimental.NU8.Acceptance.SourceHistory
 
 /-!
 Opt-in configured NU8 acceptance. `scope` derives the only original block
@@ -11,6 +11,10 @@ request from a complete parent, generation, raw block and receipt time.
 historical path, without turning a supplied snapshot into ancestry evidence.
 `scoped_complete` constructs the prescribed child on both routes from the
 independent `Admitted` relation, check-time eligibility and realizing providers.
-`activation_history` lifts finite original-byte suffixes from the actual
-configured predecessor. There is no public-network or fork-choice policy.
+`SourceHistory.Facts.admitted` constructs the plan, answers and canonical
+post-state from source obligations. `Admitted.prescription_unique` fixes the
+complete child across different realizing backends. `activation_history`
+lifts finite original-byte suffixes from the actual configured predecessor;
+`SourceHistory.activation_and_spend` constructs the two-step case. There is
+no public-network or fork-choice policy.
 -/
