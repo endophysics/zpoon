@@ -140,7 +140,7 @@ def check(row, frame, trace, consensus, *, stage, mode):
     if stage == 'vm':
         require((row['kind'], row['code']) == ('script', 'evaluation'), 'not a checked Script evaluation')
     require(isinstance(checkrow, dict) and set(checkrow) == {
-        'pure', 'staged', 'checked', 'captured', 'batches', 'consumed', 'challenge', 'local'},
+        'pure', 'staged', 'pureFinish', 'checked', 'captured', 'batches', 'consumed', 'challenge', 'local'},
         'missing checked Script consumer')
     if stage == 'vm':
         require(len(checkrow['checked']) == 3, 'missing composed transaction prefix')
@@ -186,6 +186,10 @@ def check(row, frame, trace, consensus, *, stage, mode):
             require(consumed > 0, 'missing challenged signing scope')
     equal([checkrow['pure'], checkrow['staged'], checkrow['consumed']],
           [outcome, outcome, consumed], 'Script outcome and consumption')
+    # The NU8 probe also replays the surrounding block finisher, including
+    # reached tree exchanges. It must agree on the failure or the entire commit.
+    finish = dict(receipts=True, state=True) if stage == 'accepted' else outcome
+    equal(checkrow['pureFinish'], finish, 'pure block finisher')
     return source
 
 
@@ -230,6 +234,8 @@ def controls(row, frame, trace, consensus, *, early, substitutes=None):
                     'not a checked Script evaluation'),
         'parser': (dict(row, kind='source', code='truncated', scriptCheck=None),
                    'not a checked Script evaluation'),
+        'foreign-finish': (dict(row, scriptCheck=dict(row['scriptCheck'], pureFinish='ok')),
+                           'pure block finisher'),
         'per-input': (substitute([dict(target, inputs=inputs[1:])]), 'missing composed transaction prefix'),
         'omitted-earlier-input': (substitute([*checked[:-1], dict(target, inputs=inputs[1:])]),
                                   'checked execution prefix'),
