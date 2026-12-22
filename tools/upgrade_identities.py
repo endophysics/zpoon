@@ -33,6 +33,19 @@ class UpgradeIdentityError(ValueError):
     """The checked-in identity projection is malformed or no longer current."""
 
 
+class UpgradeIdentityExecutionError(OSError):
+    """The compiler/exporter could not provide an identity observation."""
+
+    def __init__(self, stage: str, reason: str, detail: str):
+        self.stage = stage
+        self.reason = reason
+        super().__init__(f"upgrade identity {stage} {reason}: {detail}")
+
+
+class UpgradeIdentityOutputError(UpgradeIdentityError):
+    """The exporter returned no usable JSON observation."""
+
+
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
@@ -175,38 +188,30 @@ def _export_rows(root: Path, lake: str) -> list[dict[str, Any]]:
     exporter = root / EXPORTER_PATH
     if not exporter.is_file():
         raise OSError(f"Lean upgrade identity exporter is missing: {EXPORTER_PATH}")
-    build = [lake, "build", "Zcash.Network.Public"]
-    try:
-        compiled = subprocess.run(
-            build,
-            cwd=root / "lean",
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-    except OSError as error:
-        raise OSError(f"cannot build modeled Lean upgrade identity source: {error}") from error
-    if compiled.returncode != 0:
-        detail = compiled.stderr.strip() or compiled.stdout.strip() or f"exit status {compiled.returncode}"
-        raise OSError(f"cannot build modeled Lean upgrade identity source: {detail}")
-    command = [lake, "env", "lean", "--run", EXPORTER_PATH.relative_to("lean").as_posix()]
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=root / "lean",
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-    except OSError as error:
-        raise OSError(f"cannot execute Lean upgrade identity exporter: {error}") from error
-    if completed.returncode != 0:
-        detail = completed.stderr.strip() or completed.stdout.strip() or f"exit status {completed.returncode}"
-        raise OSError(f"Lean upgrade identity exporter failed: {detail}")
+    def run(stage: str, command: list[str]) -> subprocess.CompletedProcess[str]:
+        try:
+            result = subprocess.run(
+                command, cwd=root / "lean", check=False, capture_output=True,
+                text=True, timeout=120,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise UpgradeIdentityExecutionError(stage, "timeout", str(error)) from error
+        except OSError as error:
+            raise UpgradeIdentityExecutionError(stage, "unavailable", str(error)) from error
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
+            reason = "signal" if result.returncode < 0 else "nonzero"
+            raise UpgradeIdentityExecutionError(stage, reason, detail)
+        return result
+
+    run("build", [lake, "build", "Zcash.Network.Public"])
+    completed = run("export", [
+        lake, "env", "lean", "--run", EXPORTER_PATH.relative_to("lean").as_posix()
+    ])
     try:
         exported = json.loads(completed.stdout)
     except json.JSONDecodeError as error:
-        raise UpgradeIdentityError(f"Lean upgrade identity exporter emitted invalid JSON: {error}") from error
+        raise UpgradeIdentityOutputError(f"Lean upgrade identity exporter emitted invalid JSON: {error}") from error
     _require(isinstance(exported, dict), "Lean upgrade identity exporter must emit an object")
     if not isinstance(exported, dict):
         return []

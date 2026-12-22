@@ -20,7 +20,7 @@ import typed_coin_qualification
 import v7_digest_qualification
 import v7_legacy_qualification as legacy
 from nu8_capability_qualification import RAW_CASES, raw_cases
-from qualification import CATALOG_TESTS, MANDATORY_CASES, parse_unittest_count
+from qualification import CATALOG_TESTS, MANDATORY_CASES, parse_unittest_count, unittest_identities
 from v7_digest_json import load
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +89,6 @@ def checks(root, output, vendor, probe, native, contract):
 
 
 def catalog_check(root, output):
-    import re
     receipt = load(output / 'receipt.json')
     require(receipt['schemaVersion'] == 1 and receipt['gate'] == 'catalog-integrity' and
             receipt['status'] == 'passed' and receipt['failure'] is None, 'catalog receipt failed')
@@ -109,9 +108,11 @@ def catalog_check(root, output):
             require({k: row[stream][k] for k in ('bytes', 'sha256')} == content(path), 'catalog log changed')
         text = stdout.read_text() + stderr.read_text()
         total, skipped = parse_unittest_count(text, stem)
-        passed = sorted(set(re.findall(r'^(test_[a-zA-Z0-9_]+) \(.+\) \.\.\. ok$', text, re.MULTILINE)))
+        identities = unittest_identities(text, stem, total, stem)
+        passed = sorted({case.rsplit('.', 1)[-1] for case in identities})
         require(skipped == 0 and row['testsRun'] == row['executions'] == total and row['skipped'] == 0 and
-                row['passedCases'] == passed and MANDATORY_CASES.get(name, set()) <= set(passed),
+                row['passedCases'] == passed and
+                {stem + '.' + case for case in MANDATORY_CASES.get(name, set())} <= set(identities),
                 'catalog observations differ: ' + name)
         executions += total
     require(receipt['families'] == {'catalog-structural': executions} and receipt['executions'] == executions,

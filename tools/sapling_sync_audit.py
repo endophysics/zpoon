@@ -123,7 +123,9 @@ class Audit:
 
     def _record(self, cwd, prefix, work, stdout, result):
         built = re.findall(r'^\S+ \[\d+/\d+\] Built (\S+) ', stdout, re.M)
-        require(sorted(built) == self.modules and stdout.endswith(f'Build completed successfully ({len(built)+1} jobs).\n'),
+        # Lake's scheduler also counts setup tasks. Bind actual builds to
+        # the source closure and the non-synthetic traces, not a job offset.
+        require(sorted(built) == self.modules and result['moduleCount'] == len(built),
                 'incomplete fresh audit build')
         return dict(schema='zpoon.sync-audit-build.v1', **self.selected, inputsSha256=canonical_hash(self.inputs),
                     tools=self.tools, prefix=str(prefix), work=str(work), launch=self._launch(cwd, prefix, work),

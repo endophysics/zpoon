@@ -73,7 +73,8 @@ def _case_names(script, log, row):
     seen = re.findall(pattern, log, re.M)
     require(skipped == 0 and log.rstrip().endswith('\nOK') and
             len(re.findall(r'^test_\w+ ', log, re.M)) == len(set(seen)) == len(seen) == total and
-            set(seen) == MANDATORY_CASES[script] and sorted(seen) == row['passedCases'] and
+            {SUITES[script] + '.' + name for name in seen} == MANDATORY_CASES[script] and
+            sorted(seen) == row['passedCases'] and
             all(type(row[k]) is int and row[k] == count for k, count in
                 [('testsRun', total), ('skipped', 0), ('executions', total)]), 'missing reference work: ' + script)
     return seen

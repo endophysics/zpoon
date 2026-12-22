@@ -6,7 +6,7 @@ import tomllib
 
 import fees_qualification as fees
 from observations import identity, canonical_hash
-from qualification import MANDATORY_CASES, parse_unittest_count
+from qualification import MANDATORY_CASES, parse_unittest_count, unittest_identities
 from review_transport import load, relative, require
 import v7_handoff as handoff
 from v7_reference import compare
@@ -50,9 +50,11 @@ def control_summary(output, label):
     transcript = ''.join((output / f'{label}.{stream}.log').read_text() for stream in ('stdout', 'stderr'))
     total, skipped = parse_unittest_count(transcript, label)
     passed = re.findall(r'^(test_\w+) \(__main__\.\w+\.\1\) \.\.\. ok$', transcript, re.MULTILINE)
+    identities = unittest_identities(transcript, label, total, label)
     require(skipped == 0 and transcript.rstrip().endswith('\nOK') and
             len(re.findall(r'^Ran ', transcript, re.MULTILINE)) == 1 and
-            len(set(passed)) == len(passed) == total and MANDATORY_CASES[label + '.py'] <= set(passed),
+            len(set(passed)) == len(passed) == total and
+            {label + '.' + name for name in MANDATORY_CASES[label + '.py']} <= set(identities),
             f'{label}: inconsistent control transcript')
     return dict(passedCases=sorted(passed), testsRun=total, executions=total, skipped=skipped)
 

@@ -51,7 +51,7 @@ class ArtifactInventoryTests(unittest.TestCase):
             path = self.group[suffix]
             original = path.read_text()
             path.unlink()
-            with self.assertRaises(Exception):
+            with self.assertRaisesRegex(ValueError, 'missing or unsafe artifact'):
                 self.inventory()
             path.write_text('foreign ' + original)
             self.assertNotEqual(baseline, self.inventory())
@@ -66,14 +66,15 @@ class ArtifactInventoryTests(unittest.TestCase):
         export = {'schema': 'zpoon.concrete-blake.integrity.v1',
                   'buildSha256': canonical_hash(record), 'importsSha256': canonical_hash(artifacts)}
         build._prerequisite(record, export, deps, contract)
-        for changed in (dict(deps, sourceSha256='stale'), dict(deps, toolchains={'lean': 'foreign'})):
-            with self.assertRaises(Exception):
+        for changed, reason in ((dict(deps, sourceSha256='stale'), 'stale build source closure'),
+                                (dict(deps, toolchains={'lean': 'foreign'}), 'different build toolchain')):
+            with self.assertRaisesRegex(ValueError, reason):
                 build._prerequisite(record, export, changed, contract)
         for role in ('audit', 'interpreted', 'linked'):
             altered = {key: dict(value) for key, value in artifacts.items()}
             key = next(iter(altered[role]))
             altered[role][key] = 'foreign'
-            with self.assertRaises(Exception):
+            with self.assertRaisesRegex(ValueError, 'foreign audit imports'):
                 build._prerequisite(record, dict(export, importsSha256=canonical_hash(altered)), deps, contract)
 
     def test_legacy_or_synthetic_build_cannot_replace_a_fresh_module(self):
@@ -85,7 +86,7 @@ class ArtifactInventoryTests(unittest.TestCase):
 
     def test_foreign_module(self):
         (self.module.parent / 'Foreign.ir').write_text('foreign')
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(ValueError, 'foreign or missing module artifact'):
             self.inventory()
 
 

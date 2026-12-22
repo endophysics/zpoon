@@ -365,7 +365,13 @@ def audit():
     for name in ('production','factory','tests'):
         log = (BUILD/f'pinned-{name}.log').read_bytes().replace(str(ROOT).encode(),b'<checkout>')
         if name == 'tests':
-            require(b'2 passed; 0 failed' in log, 'missing SDK discriminators')
+            required = {
+                b'test recovery::tests::encrypted_negative_controls_reach_consistency_checks ... ok',
+                b'test tests::duplicate_fields_are_rejected_before_dispatch ... ok',
+                b'test tests::refusal_categories_are_closed_and_bound_to_the_request ... ok',
+            }
+            require(required <= set(log.splitlines()) and b'test result: ok.' in log,
+                    'missing SDK discriminators')
         (OUT/f'build-{name}.log').write_bytes(log)
     # Real bounded transport with a very short operational deadline, not a
     # behavioral kill. No fake verdict is sent back to an economic checker.
