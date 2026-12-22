@@ -159,11 +159,13 @@ def scheme_experiment(closure, directory, tools, overlay=None):
         baseline, mutant = saved['baseline'], saved['mutant']
     closure.verify_retained(dst / 'modules', modules[:-1], changes, tools['lean'], tools['sysroot'], SCHEME_CONSUMER)
     require((dst / 'Action.lean').read_text() == changed, 'different retained signature collapse')
-    control = f"'_private.{SCHEME_CONSUMER}.0.{SCHEME_CONSUMER}.spendControl' depends on axioms: [propext]"
-    require(equal(baseline, dict(exit=0, stdout=control + '\n', stderr='')),
+    # The 4.37 elaboration reaches Classical.choice as well as propext.
+    # Column wrapping is not part of this positive proof witness.
+    control = f"'_private.{SCHEME_CONSUMER}.0.{SCHEME_CONSUMER}.spendControl' depends on axioms: [propext, Classical.choice]"
+    require(baseline['exit'] == 0 and not baseline['stderr'] and ' '.join(baseline['stdout'].split()) == control,
             'pristine scheme consumer failed: ' + str(baseline)[:800])
     errors = [line.split('error: ', 1)[1] for line in mutant['stdout'].splitlines() if 'error: ' in line]
-    require(mutant['exit'] == 1 and not mutant['stderr'] and control in mutant['stdout'].splitlines() and
+    require(mutant['exit'] == 1 and not mutant['stderr'] and control in ' '.join(mutant['stdout'].split()) and
             errors == ['scheme-check: ' + label for label in SCHEME_FAILURES],
             'unexpected scheme diagnostic: ' + str(mutant)[:1500])
     diff = ''.join(difflib.unified_diff(text.splitlines(True), changed.splitlines(True),

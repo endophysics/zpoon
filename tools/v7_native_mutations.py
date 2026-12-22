@@ -169,9 +169,8 @@ def _mutate(ident, src, context=None):
         applies = 'ironwood' if pool == 'ironwood' else '!ironwood'
         name = 'protocol.rs'
         text = _replace_once(src[name],
-            '    let flags = Flags::from_byte(bundle.flags, version).ok_or("invalid protocol flags")?;',
-            f'    let mutant_flags = if {applies} {{ {expression} }} else {{ bundle.flags }};\n'
-            '    let flags = Flags::from_byte(mutant_flags, version).ok_or("invalid protocol flags")?;')
+            'Flags::from_byte(bundle.flags, version)',
+            f'Flags::from_byte(if {applies} {{ {expression} }} else {{ bundle.flags }}, version)')
     else:
         raise ValueError('unknown fault ' + ident)
     return name, text
@@ -439,6 +438,9 @@ def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]
     for key in keys:
         if baseline[key] != plans[key]:
             raise AssertionError(str(key) + ': production does not match independent expected inventory')
+    # Resolve the full selection before compiling any overlay. A missing
+    # location is a harness failure, not a verifier refusal.
+    edits = {ident: _edit(ident, source, by_id) for ident, _, _ in FAULTS}
     results = []
     with tempfile.TemporaryDirectory(prefix='v7-native-mutations-') as tmp:
         work = Path(tmp)
@@ -448,7 +450,7 @@ def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]
             witness_key = (witness, witness_job['request']['pool'])
             control_key = (preserved, control_job['request']['pool'])
             witness_aux, control_aux = _auxiliary(ident, by_id[witness]), _auxiliary(ident, by_id[preserved])
-            filename, mutant, diff = _edit(ident, source, by_id)
+            filename, mutant, diff = edits[ident]
             binary = _build(root, work, ident, filename, mutant)
             changed, = _exchange(binary, [witness_job['request']],
                                  witness_aux['balance'] if witness_aux else None)

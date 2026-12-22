@@ -17,11 +17,11 @@ OWNER = 'Zcash.Experimental.NU8.ShieldedState.'
 STATE = 'lean/Zcash/Experimental/NU8/ShieldedState'
 JOIN = 'tests/nu8-policy/Joined.lean'
 FIXTURES = ('r-coinbase','r-mixed-v5-v7-v6','r-signed-single','j-mixed-events','j-late-20001')
-# State preparation owner revision 9faba530; bind the reviewed sources rather
+# Integrated state owner revision 24a47cb5; bind the reviewed sources rather
 # than accepting any self-consistent set of supplied sources and companions.
 STATE_SOURCES = {
     'EventExec': '2c29459ef3a2a6b4b75fc88f33da485ff4682f7cd024deaa378e4ea257b664f0',
-    'EventProofs': '14d15ca719f466f70837c1dce10cf188c65d233b08b803388010b0becd7bedd3',
+    'EventProofs': '9db8edcbc9d95429a486d0777e0b5ffc704ac8f4bddc1907a453effad4244068',
     'EventSpec': '6cc9f7fa7753b86c90fc14acaf6da6479f6c1ab5098a76d21185489a657bc2ce',
     'Exec': '880562d7c2baafacd36c54cef9f7f59828d3a5696d8b0d1c0fb22287953f20dd',
     'InventoryExec': '838f3f4737c4b923dd30d06a28dd0f345307ef2a07892276f422ec4ae0c6fbed',
