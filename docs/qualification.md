@@ -2480,11 +2480,16 @@ block verdict, proof of seed backing or imported ancestry. The independent
 reissuance and one/zero-zat halvings. The [deployment driver](../tools/nu8_deployment_driver.py)
 checks every child against an independent reconstruction from the historical
 observation, deployment and original bytes. This reader covers no-fee
-transparent blocks only, including a V5 coinbase with a V7 legacy spend;
-it does not qualify changed shielded pools. `controls-reviewed` reconsumes
-immutable producer transcripts with a distinct reader. `controls` exercises
-current runs. Compare two independent A500–H502 sessions with
-`nu8_deployment_successors.py compare --root D` after both have passed.
+transparent blocks only, including a V5 coinbase with a V7 legacy spend.
+For successful attempts it also checks the header request and verdict,
+resolved coin occurrences, ordered Script events (including the H502 P2PKH
+signing message and result), empty demand, recovery, charges, history and
+empty-append tree schedules. Tree answers come from a pinned subset of two
+separate primitive inventories; this checks the transcript, not the native
+compression functions or changes to shielded pools. `controls-reviewed`
+reconsumes immutable producer transcripts with a distinct reader. `controls`
+exercises current runs. `nu8_deployment_successors.py compare --root D`
+qualifies both A500–H502 sessions independently before comparing them.
 The [mixed reader](../tools/nu8_deployment_regressions.py) reconstructs the
 separate H600 states, including unpublished attempts and cold replays.
 Neither an observed historical cut nor a supplied-state control proves ancestry.
@@ -2528,9 +2533,28 @@ under the same meanings, parent, scope, roots and eligibility.
 `SourceHistory.activation_and_spend` takes an `Origin` and two source
 derivations: a quiet activation and a successor spending an old OP_TRUE
 output. It derives the second parent’s fidelity, a nonempty truthful script
-transcript and a two-block validated suffix. This is conditional on those
-derivations, not a proof of a concrete mined fixture or of availability,
-scheduling, or publication in one retained process.
+transcript and a two-block validated suffix.
+
+The [supplied-state example](../lean/Tests/NU8Witness/Witness.lean) constructs
+both derivations for fixed original blocks: NU8 activation at H499 and a
+V5 OP_TRUE spend of seven zats at H500, generations zero and one. The
+represented H498 parent has a one-leaf NU7 cache and a retained noncoinbase
+output. The first accepted child, including its reset cache, is the second
+parent. `supplied` derives both admissions, pure and staged progress, the
+nonempty old-script transcript, validated suffix and final representation.
+It assumes eight SHA-256 equalities (two block fingerprints, two double
+header hashes and a double transaction-pair hash), two Equihash (200, 9)
+verdicts, Sapling and Action empty-root agreements, and `PQ.Refines` for
+the fixed build and meanings. No PQ verification is demanded. The audit
+checks the SHA and Equihash calls separately on the exported constants;
+those checks are not kernel proofs of primitive correctness.
+
+`fromOrigin` specializes the history theorem **if** an authorized historical
+path embeds as this predecessor. No path to the model cut is supplied or
+claimed. Neither example proves availability or publication in one process.
+[Source challenges](../tools/nu8_source_witness_mutations.py) strengthen the
+original time bound with `False` or generation zero, without changing
+constructor arity. These are separate from structural premise-drift controls.
 
 `Retained.switchM` validates replacements privately. A rejected or unavailable
 later block preserves the entire published path, including any branch that

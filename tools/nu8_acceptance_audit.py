@@ -16,12 +16,21 @@ import sys
 
 from lean_artifacts import module_files
 from mutation_module_closure import Closure
+from nu8_header_provider import verify as equihash
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = 'Zcash.Experimental.NU8.Acceptance.'
 CORE_MODULES = [PREFIX + x for x in ('ReadyProofs', 'Retained', 'State', 'Assembly')]
 FULL_MODULES = ['Zcash.Experimental.NU8.Acceptance', 'Zcash.Runtime.NU8WireProofs',
-                'Zcash.Runtime.NU8Acceptance', 'Zcash.Runtime.NU8AcceptanceProbe']
+                'Zcash.Runtime.NU8Acceptance', 'Zcash.Runtime.NU8AcceptanceProbe', 'Tests.NU8Witness.Witness']
+WITNESS = 'Tests.NU8Witness.'
+WITNESS_ROOTS = [WITNESS + name for name in (
+    'enabled', 'cbId_eq', 'spendId_eq', 'cbAuth_eq', 'spendAuth_eq', 'combine_eq', 'authPair',
+    'oldHash', 'firstHash', 'matchHeader', 'headerReady', 'eligible', 'framing', 'constructible',
+    'resolve', 'component', 'walked', 'assessed', 'rows', 'schedule', 'paid',
+    'effectsReady', 'extensionEmpty', 'initialMMR', 'initialFidelity',
+    'pairFits', 'pairChild', 'cacheReady', 'firstCache', 'facts', 'quiet', 'base', 'active',
+    'supplied', 'fromOrigin')]
 WIRE_ROOTS = ['Zcash.Runtime.Historical.Protocol.' + x for x in (
     'decodeWireU32_iff', 'decodeWireI64_iff', 'decodeConsensus_optionalHeight_bounds',
     'Wire.decodeConsensus_iff', 'Wire.admissible_decode_iff')]
@@ -90,7 +99,7 @@ def audit_source(modules, roots, full):
     closure = Closure(ROOT, modules, None)
     mutants, pairs = source_controls() if full else ('', '')
     imports = ''.join('import all ' + m + '\n' for m in closure.order)
-    audit_roots = ', '.join(map(lean_name, roots + (WIRE_ROOTS if full else [])))
+    audit_roots = ', '.join(map(lean_name, roots + (WIRE_ROOTS + WITNESS_ROOTS if full else [])))
     checks = ''.join('  requireBody env ' + lean_name(root) + ' [' +
                      ', '.join(map(lean_name, deps)) + ']\n'
                      for root, deps in CORE_PATHS.items())
@@ -123,6 +132,20 @@ def audit_source(modules, roots, full):
         }.items():
             checks += '  requireDirect env `' + PREFIX + root + ' [' + ', '.join(
                 lean_name(PREFIX + dep) for dep in deps) + ']\n'
+        for root, deps in {
+                'component': ['walked', 'assessed', 'schedule'],
+                'facts': ['framing', 'matchHeader', 'headerReady', 'constructible', 'resolve', 'component', 'paid',
+                          'effectsReady', 'extensionEmpty', 'cacheReady'],
+                'supplied': ['facts', 'initialFidelity', 'initialMMR', 'base', 'active', 'carry', 'reset'],
+                'fromOrigin': ['facts', 'base', 'active', 'reset'],
+        }.items():
+            checks += '  requireDirect env `' + WITNESS + root + ' [' + ', '.join(
+                lean_name(WITNESS + dep) for dep in deps) + ']\n'
+        checks += ('  requireDirect env `Tests.NU8Witness.supplied [``SourceHistory.Facts.admitted, '
+                   '``SourceHistory.active_admitted, ``Admitted.successor]\n'
+                   '  requireDirect env `Tests.NU8Witness.fromOrigin [``SourceHistory.activation_and_spend]\n'
+                   '  for n in [`Tests.NU8Witness.facts, `Tests.NU8Witness.base, `Tests.NU8Witness.active, '
+                   '`Tests.NU8Witness.supplied, `Tests.NU8Witness.fromOrigin] do auditWitness env n\n')
         checks += ('  auditPremises env\n'
                    '  requireBody env `' + PREFIX + 'ScopedProgress [`' + PREFIX + 'validate, `'
                    + PREFIX + 'validateM, `' + PREFIX + 'Prescription.after]\n')
@@ -209,14 +232,16 @@ example {m q x plan r} {b : Backend Id} (s : Admitted m q x plan b.build r)
     ScopedProgress m q x b r :=
   scoped_complete s prior initialS initialM eligible available
 
-private meta def auditPremises (env : Environment) : CommandElabM Unit := do
+private meta def projectDecl (env : Environment) (n : Name) : Bool := Id.run do
+  let some i := env.getModuleIdxFor? n | return false
+  let some mod := env.header.moduleNames[i]? | return false
+  return (`Zcash).isPrefixOf mod || (`Tests).isPrefixOf mod
+private meta def checkPremises (env : Environment) (seeds : Array Name) (witness : Bool) :
+    CommandElabM Nat := do
   -- Follow project definitions AND constructor field types (a structure
   -- does not expose its obligations in the type of the inductive itself).
   let mut seen : NameSet := {}
-  let mut todo := #[``Admitted, ``Fidelity, ``Realizes, ``Header.Eligible,
-    ``SourceHistory.Facts, ``SourceHistory.Canonical, ``SourceReplies.SourceFor,
-    ``SourceReplies.Base, ``SourceReplies.Active, ``ShieldedSource, ``RecoverySource,
-    ``SourceArguments.Layout]
+  let mut todo := seeds
   while !todo.isEmpty do
     let n := todo.back!
     todo := todo.pop
@@ -228,6 +253,14 @@ private meta def auditPremises (env : Environment) : CommandElabM Unit := do
         ``Zcash.Experimental.NU8.Policy.preflight, ``MixedShielded.prepare, ``MixedShielded.finish,
         ``Transparent.check, ``History.construct, ``Zcash.Experimental.NU8.Coins.assess].contains (visible n) then
       throwError "validator dependency in source premise: {n}"
+    if witness && [``Admitted, ``PreparedSource, ``ConstructibleState, ``Obligations,
+        ``SourceHistory.Facts, ``SourceHistory.Canonical, ``SourceReplies.Quiet,
+        ``SourceReplies.Base, ``SourceReplies.Active, ``SourceReplies.Source, ``SourceReplies.SourceFor,
+        ``Framing, ``Resolution, ``EffectsAdmission, ``Constructible, ``Fidelity, ``Realizes,
+        ``Zcash.Experimental.NU8.Policy.prepare, ``Zcash.Experimental.NU8.Block.preflight,
+        ``Zcash.Experimental.NU8.Coins.submit, ``Zcash.Experimental.NU8.Coins.analyze,
+        ``Header.prepare, ``Header.check].contains (visible n) then
+      throwError "aggregate premise in constructed witness: {n}"
     let some info := env.find? n | throwError "missing premise {n}"
     let mut deps := info.type.getUsedConstants
     match info with
@@ -236,8 +269,30 @@ private meta def auditPremises (env : Environment) : CommandElabM Unit := do
     | .opaqueInfo d => deps := deps ++ d.value.getUsedConstants
     | _ => pure ()
     for dep in deps do
-      if (`Zcash).isPrefixOf (visible dep) then todo := todo.push dep
-  IO.println s!"PREMISES {seen.toList.length} declarations; no validator, ticket or aggregate success"
+      if projectDecl env dep then
+        todo := todo.push dep
+  return seen.toList.length
+private meta def auditPremises (env : Environment) : CommandElabM Unit := do
+  let count ← checkPremises env #[``Admitted, ``Fidelity, ``Realizes, ``Header.Eligible,
+    ``SourceHistory.Facts, ``SourceHistory.Canonical, ``SourceReplies.SourceFor,
+    ``SourceReplies.Base, ``SourceReplies.Active, ``ShieldedSource, ``RecoverySource,
+    ``SourceArguments.Layout] false
+  IO.println s!"PREMISES {count} declarations; no validator, ticket or aggregate success"
+private meta def auditWitness (env : Environment) (root : Name) : CommandElabM Unit := do
+  let some info := env.find? root | throwError "missing witness {root}"
+  -- Take all elaborated binder domains (including implicit and instance binders),
+  -- not the conclusion, where the constructed predicates must occur.
+  let mut type := info.type
+  let mut seeds := #[]
+  let mut binders := 0
+  while type.isForall do
+    binders := binders + 1
+    for dep in type.bindingDomain!.getUsedConstants do
+      if projectDecl env dep then
+        seeds := seeds.push dep
+    type := type.bindingBody!
+  let count ← checkPremises env seeds true
+  IO.println s!"WITNESS {root}: {binders} binders; {count} declarations; no aggregate source or success premise"
 def substitutedCaller (q : Zcash.Experimental.NU8.Acceptance.Scope)
     (ticket : Zcash.Experimental.NU8.Acceptance.Ready q) :
     Except Zcash.Experimental.NU8.Acceptance.Failure
@@ -261,6 +316,7 @@ private meta def controls (env : Environment) : CommandElabM Unit := do
     throwError "substituted caller control survived"
   IO.println "CONTROL substituted accepted caller rejected by staged-validation dependency check"
 ''' if full else '') + '''
+set_option maxHeartbeats 1000000 in
 run_cmd do
   let env ← getEnv
   for root in [''' + audit_roots + '''] do
@@ -299,6 +355,23 @@ def facade_source(module, roots):
     return 'module\nimport ' + module + '\n' + ''.join('#check @' + n + '\n' for n in roots)
 
 
+def witness_calls(log):
+    """Check external calls on the constants exported by the Lean consumer."""
+    line, = [line for line in log.splitlines() if line.startswith('WITNESS_BYTES ')]
+    first, second, raw0, raw1, h0, id0, h1, id1, coin, spend, pair, root = map(
+        bytes, json.loads(line.removeprefix('WITNESS_BYTES ')))
+    for data, expected in ((first, raw0), (second, raw1), (first[:1487], h0), (h0, id0),
+                           (second[:1487], h1), (h1, id1), (coin + spend, pair), (pair, root)):
+        if sha256(data).digest() != expected:
+            raise ValueError('witness SHA-256 call mismatch')
+    if second[4:36] != id0 or second[36:68] != root:
+        raise ValueError('witness parent or transaction root mismatch')
+    for generation, block in enumerate((first, second)):
+        if not equihash(block[:1487], 200, 9):
+            raise ValueError(f'witness Equihash mismatch for generation {generation}')
+    return raw0.hex(), raw1.hex()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--core', action='store_true', help='audit available core, not the complete route')
@@ -314,7 +387,9 @@ def main():
     modules = CORE_MODULES if args.core else FULL_MODULES
     try:
         with (output / 'Build.log').open('wb') as log:
-            targets = modules if args.core else [*modules, 'Zcash', 'Zcash.Experimental.NU8', '+Tests.NU8WireDomain']
+            targets = ['+' + m if m.startswith('Tests.') else m for m in modules]
+            if not args.core:
+                targets += ['Zcash', 'Zcash.Experimental.NU8', '+Tests.NU8WireDomain']
             built = subprocess.run(['lake', 'build', *targets], cwd=ROOT / 'lean', env=env,
                                    stdout=log, stderr=subprocess.STDOUT)
         if built.returncode:
@@ -331,6 +406,8 @@ def main():
             witness = ROOT / 'tests/nu8-deployment/SourceWitness.lean'
             if invoke(witness.read_text(), output / witness.name, env):
                 raise ValueError('source boundary witness failed; see SourceWitness.log')
+            hashes = witness_calls((output / 'SourceWitness.log').read_text())
+            print('Witness: eight SHA-256 calls and two Equihash (200, 9) checks matched:', *hashes)
             # Each independent file imports only the facade under examination.
             for i, facade in enumerate(('Zcash', 'Zcash.Experimental.NU8')):
                 path = output / f'Stable{i}.lean'

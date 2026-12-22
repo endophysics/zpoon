@@ -18,7 +18,7 @@ import tempfile
 import tomllib
 
 from mutation_module_closure import Closure
-from nu8_acceptance_audit import FULL_MODULES, FULL_ROOTS, audit_source
+from nu8_acceptance_audit import FULL_MODULES, FULL_ROOTS, WIRE_ROOTS, WITNESS_ROOTS, audit_source, witness_calls
 from source_identity import vendor_content
 
 PROGRAMS = {'worker': 'lean/.lake/build/bin/nu8_acceptance',
@@ -27,7 +27,8 @@ PROGRAMS = {'worker': 'lean/.lake/build/bin/nu8_acceptance',
             'native': 'target-2/release/historical-canopy-reference', 'pq': 'target-3/release/bonsai-native',
             'shielded': 'target-4/debug/shielded-native'}
 AUDIT_FILES = ('inventory.json', 'Build.log', 'KernelAudit.lean', 'KernelAudit.log', 'Public.lean', 'Public.log',
-               'Stable0.lean', 'Stable0.log', 'Stable1.lean', 'Stable1.log')
+               'Stable0.lean', 'Stable0.log', 'Stable1.lean', 'Stable1.log', 'SourceWitness.lean', 'SourceWitness.log')
+AUDITED_ROOTS = FULL_ROOTS + WIRE_ROOTS + WITNESS_ROOTS
 FEATURES = {'worker': 'lean', 'controls': 'lean test controls', 'sha': 'zebra-oracle', 'blake': 'zebra-oracle',
             'native': 'offline-native --no-default-features', 'pq': 'bonsai-native --no-default-features',
             'shielded': 'shielded-native --no-default-features'}
@@ -72,7 +73,7 @@ def source_inventory(root):
     for directory, suffixes in [('lean', {'.lean'}), ('tools', {'.py'}), ('crates', {'.rs', '.toml', '.lock'}),
                                 ('xtask', {'.rs', '.toml'}), ('profiles', {'.json'}), ('decisions', {'.json'}),
                                 ('fixtures/nu8-acceptance', {'.json'}), ('fixtures/nu8-economics', {'.json'}),
-                                ('tests/nu8-acceptance', {'.py', '.lean'})]:
+                                ('tests/nu8-acceptance', {'.py', '.lean'}), ('tests/nu8-deployment', {'.lean'})]:
         for base, children, names in os.walk(root / directory):
             children[:] = [n for n in children if n not in ('.lake', 'target', '__pycache__')]
             for name in names:
@@ -107,7 +108,10 @@ def audit(root, evidence):
                 'audit artifact inventory: ' + module)
     require((folder / 'KernelAudit.lean').read_text() == audit_source(FULL_MODULES, FULL_ROOTS, True), 'foreign kernel audit')
     log = (folder / 'KernelAudit.log').read_text()
-    for name in FULL_ROOTS:
+    require((folder / 'SourceWitness.lean').read_bytes() ==
+            (root / 'tests/nu8-deployment/SourceWitness.lean').read_bytes(), 'foreign source witness')
+    witness_calls((folder / 'SourceWitness.log').read_text())
+    for name in AUDITED_ROOTS:
         require('AXIOMS ' + name + ' standard allowlist only' in log, 'audit proof root: ' + name)
     return {name: info(folder / name) for name in AUDIT_FILES}
 
@@ -207,7 +211,7 @@ def observe(root, evidence, programs, expected):
 def seal_before(root, evidence, programs, expected, output):
     before = observe(root, evidence, programs, expected)
     dump(output, {'format': 'nu8-qualification-v1', 'revision': expected, 'before': before,
-                  'proof_roots': FULL_ROOTS, 'features': FEATURES, 'audit': info(evidence / 'Audits/Full/inventory.json'),
+                  'proof_roots': AUDITED_ROOTS, 'features': FEATURES, 'audit': info(evidence / 'Audits/Full/inventory.json'),
                   'scope': 'Exact sources, vendor pin, toolchains, logs and outputs in the hash-bound Proofs/Build.json. No compiler, registry cache or executable is needed for detached checks.'})
 
 
@@ -231,7 +235,7 @@ def verify(root, evidence, manifest, archive_revision=None, excluded=None):
     require(obj.get('format') == 'nu8-qualification-v1', 'qualification format')
     if archive_revision is not None:
         require(obj['revision'] == archive_revision, 'archive revision mismatch')
-    require(obj['features'] == FEATURES and obj['proof_roots'] == FULL_ROOTS, 'qualification scope mismatch')
+    require(obj['features'] == FEATURES and obj['proof_roots'] == AUDITED_ROOTS, 'qualification scope mismatch')
     require(obj['after'] == obj['before'], 'campaign input drift')
     programs = obj['before']['programs']
     build_id = check_build(root, evidence, obj['revision'], source_inventory(root), programs)

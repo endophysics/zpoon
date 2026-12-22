@@ -1,35 +1,63 @@
 module
-import Zcash.Experimental.NU8.Acceptance
-import Tests.NU8WireDomain
+import Tests.NU8Witness.Witness
+meta import Tests.NU8Witness.Bytes
 
 open Zcash.Experimental.NU8 Zcash.Experimental.NU8.Acceptance
-open Zcash.Validation.Historical Zcash.Chain.Historical
-open SourceHistory
+open Zcash.Validation.Historical hiding State
+open Tests.NU8Witness
 
--- No input Admitted, progress, backend or supplied output equality. The
--- extra height assumption picks the independently inhabited schedule only;
--- it does not assert a concrete execution of the two source derivations.
-example {m pr path build i} (o : Origin m pr path) (first next : Branch.Input)
-    (cut : path.state.height = 499)
-    (base : Facts m (embed path.state) 0 first i)
-    (quiet : SourceReplies.Base m (scope (embed path.state) 0 first) (i.retained (embed path.state)) build)
-    (firstTime : Header.Eligible (scope (embed path.state) 0 first) i.block)
-    (successor : ∀ trees mmr, Canonical m (embed path.state) 0 first i trees mmr →
-      let s := (i.fill trees mmr).after (embed path.state)
-      ∃ j, Facts m s 1 next j ∧ SourceReplies.Active m (scope s 1 next) (j.retained s) build ∧
-        Header.Eligible (scope s 1 next) j.block) :
-    ∃ s x plan r, Admitted m (scope s 1 next) x plan build r ∧ r.old.records ≠ [] ∧
-      s.height ≠ 600 ∧ ¬ (scope s 1 next).input.job < 1 ∧ ¬ (∀ trees : TreesAt, trees = x.trees) := by
-  obtain ⟨s, tip, x, plan, r, admitted, activity, rfl, _, _, _, _, height⟩ :=
-    activation_and_spend o first next base quiet firstTime successor
-  change s.height + 1 = path.state.height + 2 at height
-  refine ⟨s, x, plan, r, admitted, activity, by omega, Nat.lt_irrefl 1, ?_⟩
-  intro collapse
-  let t : TreeState := ⟨0, ByteArray.empty, 0⟩
-  have bad : (⟨t,t,t⟩ : TreesAt) = ⟨{t with leafCount := 1},t,t⟩ :=
-    (collapse _).trans (collapse _).symm
-  have : (0 : Nat) = 1 := congrArg (fun ts => ts.sapling.leafCount) bad
-  contradiction
+-- No input source admission, checker result, answer, parent fidelity or
+-- successor hypothesis. Even the starting cache representation is derived.
+example {m : Meaning} {build : Authorization.PQ.Build} (calls : Calls m)
+    (sap : SaplingTreeValidation.InitialRootAgreement m.pedersen profile)
+    (modern : NoteTreeValidation.InitialRootAgreement m.sinsemilla)
+    (refines : Authorization.PQ.Refines m.transparent.pq build m.transparent.bonsai m.sha) :
+    ∃ x plan r, ∃ worker : Backend Id,
+      Admitted m (scope (state ∅ true) 1 (raw true)) x plan build r ∧ r.old.records ≠ [] ∧
+      worker.build = build ∧ ScopedProgress m (scope (state ∅ true) 1 (raw true)) x worker r ∧
+      ValidatedSuffix m build (prior ∅) [raw true,raw false] (x.after (state ∅ true)) ∧
+      (state ∅ true).height = 499 ∧ (job ∅ true).input.job = 1 ∧
+      (x.after (state ∅ true)).height = 500 := by
+  obtain ⟨_,_,_,x,p,r,b,_,_,_,_,a,nonempty,same,ran,_,suffix,_⟩ :=
+    supplied ∅ calls sap modern refines
+  exact ⟨x,p,r,b,a,nonempty,same,ran,suffix,rfl,rfl,rfl⟩
 
-#print axioms Tests.NU8WireDomain.equihashFamily_admissible
-#print axioms SourceHistory.activation_and_spend
+-- Preserve the separate historical consumer with precisely the same inputs.
+example {m pr path build} (o : Origin m pr path) (book : Book)
+    (cut : embed path.state = prior book) (calls : Calls m)
+    (refines : Authorization.PQ.Refines m.transparent.pq build m.transparent.bonsai m.sha) :
+    ∃ tip, ValidatedSuffix m build (embed path.state) [raw true,raw false] tip ∧
+      Fidelity m tip ∧ tip.height = path.state.height + 2 := by
+  obtain ⟨_,tip,_,_,_,_,_,_,_,ran,represented,_,height⟩ := fromOrigin o book cut calls refines
+  exact ⟨tip,ran,represented,height⟩
+
+set_option pp.all true
+-- Diagnostic cross-check only. These values never participate in a proof.
+#eval IO.println ("WITNESS_BYTES " ++ toString ([bytes499,bytes500,rawHash499.val,rawHash500.val,
+  firstHash499.val,secondHash499.val,firstHash500.val,secondHash500.val,
+  coinId500.val,spendId.val,pairHash.val,pairRoot.val].map (·.data.toList)))
+#check @Calls.mk
+#check @Authorization.PQ.Refines.mk
+#print SaplingTreeValidation.InitialRootAgreement
+#print NoteTreeValidation.InitialRootAgreement
+#check @Admitted.mk
+#check @SourceHistory.Facts.mk
+#check @SourceReplies.Quiet.mk
+#check @SourceReplies.Base.mk
+#check @SourceReplies.Active.mk
+#check @Tests.NU8Witness.facts
+#check @Tests.NU8Witness.base
+#check @Tests.NU8Witness.active
+#check @Tests.NU8Witness.supplied
+#check @Tests.NU8Witness.fromOrigin
+#check @SourceReplies.Source.admitted
+#check @SourceReplies.Active.transcript
+#check @SourceHistory.Facts.admitted
+#check @SourceHistory.active_admitted
+#check @Admitted.successor
+#check @Admitted.prescription_unique
+#check @scoped_complete
+#check @admitted_progress
+#check @SourceHistory.activation_and_spend
+#print axioms Tests.NU8Witness.supplied
+#print axioms Tests.NU8Witness.fromOrigin
