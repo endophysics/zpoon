@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -o pipefail
+
+if ! command -v betterleaks >/dev/null; then
+    echo 'Commit blocked: install Betterleaks v2 in PATH.' >&2
+    exit 1
+fi
+
+# Scan the index Git selected for this commit, not the working tree.
+git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ |
+    betterleaks stdin --git-diff --redact --no-banner --log-level warn \
+        --validate=false --analyze=false
