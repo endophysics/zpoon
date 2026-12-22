@@ -171,5 +171,9 @@ def run(root, output, arguments):
     files.extend(logs)
     files.extend(components.constructors(root, output))
     files.append(identity(seal))
+    # Both nested unittest runs own a discovery process as well as an execution.
+    for case in cases:
+        if case['id'] in (retained._TEST, context._CONTROLS):
+            files.extend(case['discovery'][side] for side in ('stdout', 'stderr'))
     replay.roles(files, output)
     return counts, cases, files

@@ -918,8 +918,15 @@ print('ZPOON_UNITTEST_INVENTORY=' + json.dumps(list(walk(suite))))
 def discover_unittest(root: Path, output: Path, script: Path, args: tuple[str, ...]) -> tuple[list[str], dict[str, Any]]:
     discovery: list[dict[str, Any]] = []
     transcript, _, _ = run_process(root, output, script.stem + ".discovery",
-                                    [sys.executable, "-B", "-c", _DISCOVER_UNITTEST, str(script), *args],
-                                    discovery)
+                                    discovery_command(sys.executable, script, args), discovery)
+    return discovery_identities(script, transcript), discovery[0]
+
+
+def discovery_command(python: str, script: Path, args: tuple[str, ...]) -> list[str]:
+    return [python, "-B", "-c", _DISCOVER_UNITTEST, str(script), *args]
+
+
+def discovery_identities(script: Path, transcript: str) -> list[str]:
     rows = re.findall(r"^ZPOON_UNITTEST_INVENTORY=(.+)$", transcript, re.MULTILINE)
     require(len(rows) == 1, f"{script.stem}: unittest discovery did not report one inventory")
     found = json.loads(rows[0])
@@ -928,7 +935,14 @@ def discover_unittest(root: Path, output: Path, script: Path, args: tuple[str, .
     prefix = "__qualification_discovery__."
     found = [script.stem + "." + item[len(prefix):] if item.startswith(prefix) else item for item in found]
     require(found and len(found) == len(set(found)), f"{script.stem}: empty or duplicate unittest discovery")
-    return sorted(found), discovery[0]
+    return sorted(found)
+
+
+def unittest_assessment(script: Path, family: str) -> dict[str, str]:
+    return dict(role="harness/evidence reliability (execution accounting; test semantics vary)",
+                prerequisite="selected Python interpreter and required test inputs",
+                target=str(script), domain=family,
+                observation="successful unittest identities; mandatory registered cases present")
 
 
 def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[str, ...], family: str,
@@ -959,10 +973,7 @@ def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[s
         cases[-1].update(script=script_id, testsRun=total, skipped=skipped, executions=total,
                          wallSeconds=time.monotonic() - started,
                          passedCases=sorted(passed), passedTestIds=passed_ids, discovery=discovery,
-                         role="harness/evidence reliability (execution accounting; test semantics vary)",
-                         prerequisite="selected Python interpreter and required test inputs",
-                         target=str(script), domain=family,
-                         observation="successful unittest identities; mandatory registered cases present")
+                         **unittest_assessment(script, family))
         executed += total - skipped
     require(executed > 0, f"{gate}: no control test executed")
     return {family: executed}, cases, artifacts
