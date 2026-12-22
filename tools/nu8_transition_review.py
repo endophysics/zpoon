@@ -160,8 +160,10 @@ def omitted(root):
 
 
 def report(root, source):
-    matrix = reader.matrix(root,source)
-    return {'matrix':matrix,'challenges':challenges.controls(root,matrix)}
+    transcript = reader.runtime.transcript(root)
+    domains = reader.queries.derive(root,transcript)
+    matrix = reader.matrix(root,source,transcript,domains)
+    return {'matrix':matrix,'challenges':challenges.controls(root,matrix,transcript,domains)}
 
 
 def reader_tree(files):
@@ -176,7 +178,7 @@ def release_reader(archive):
     for name,path in files.items():
         transport.regular(path)
         capsule.content_check(name,path.read_bytes(),set())
-    scope = dict(base=reader.regression.CANDIDATE,treeSha256=canonical_hash(members),members=members,
+    scope = dict(base='526eaf014d99cc525524e49fd332eac098ed553f',treeSha256=canonical_hash(members),members=members,
                  format='nu8-transition-reader-2',runtime='Python 3.11+ standard library')
     seal = transport.pack(archive,files,MANIFEST,capsule.json_bytes(scope))
     require(archive.stat().st_size <= capsule.LIMIT, 'reader distribution size')
@@ -212,7 +214,7 @@ def issue(workspace,old,generation,archive):
     require(archive.stat().st_size <= capsule.LIMIT, 'archive exceeds 200,000,000 bytes')
     obj = dict(identity.info(archive),archive=archive.name,manifestSha256=seal,members=len(files)+1,
                status=result['matrix']['status'],claim=result['matrix']['claim'],readerTree=details['readerTree'],
-               challenges=len(result['challenges']))
+               required=details['required'],challenges=len(result['challenges']))
     identity.dump(descriptor,obj)
     print(json.dumps(obj,sort_keys=True),flush=True)
 
@@ -230,6 +232,7 @@ def verify(archive,descriptor):
         exact(transport.archive_files(base),set(rows)|{MANIFEST},'archive membership')
         require(manifest['format'] == 'nu8-full-transition-2' and desc['members'] == 1+len(rows), 'descriptor scope')
         exact(manifest['required'],reader.required(),'scenario inventory')
+        exact(desc['required'],manifest['required'],'descriptor scenario inventory')
         root = base / 'evidence'
         files = {k:base / k for k in rows}
         exact(content(files,root),rows,'member bytes or digest')
@@ -255,6 +258,9 @@ def verify(archive,descriptor):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     commands = p.add_subparsers(dest='operation',required=True)
+    collect = commands.add_parser('query-inputs')
+    collect.add_argument('--evidence',required=True,type=Path)
+    collect.add_argument('--provider',required=True,type=Path)
     build = commands.add_parser('issue')
     build.add_argument('--workspace',required=True,type=Path)
     build.add_argument('--prior',required=True,type=Path)
@@ -266,7 +272,10 @@ def main():
     check.add_argument('archive',type=Path)
     check.add_argument('descriptor',type=Path)
     args = p.parse_args()
-    if args.operation == 'issue':
+    if args.operation == 'query-inputs':
+        root = args.evidence.resolve()
+        reader.queries.derive(root,reader.runtime.transcript(root),executable=args.provider.resolve())
+    elif args.operation == 'issue':
         issue(args.workspace.resolve(),args.prior.resolve(),args.generation.resolve(),args.archive.absolute())
     elif args.operation == 'reader':
         release_reader(args.archive.absolute())

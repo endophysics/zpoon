@@ -15,6 +15,7 @@ import nu8_transition as t
 from nu8_transition_build import test_command
 import nu8_transition_compare as compare
 import nu8_transition_operations as operations
+import nu8_transition_queries as queries
 import nu8_transition_regression as regression
 import nu8_transition_fixtures as extras
 import nu8_transition_selector as selector
@@ -36,7 +37,7 @@ def origin(lane, requested):
     require(requested == actual, 'incompatible history origin: '+actual+' cannot establish '+requested)
     result = dict(required=requested, observed=actual, compatible=True,
                   candidate={'historicalReplay':[0,lane.activation-1], 'receiptSource':lane.prefix+'/advance.jsonl',
-                             'provenance':'fresh replay of original commands with retained historical primitive receipts',
+                             'provenance':'recorded replay of original commands with retained historical primitive receipts',
                              'overlayBeforeGenesis':not lane.variable and not lane.funded})
     if paired:
         result.update(reference={'checkpoint':[0,105], 'semanticCommit':[106,lane.activation-1],
@@ -232,8 +233,10 @@ def prerequisites(root, case, row, prior):
         operations.check_site(row,key,spec,prior,groups[key])
 
 
-def run_lane(root, lane, builds, transcript, known, owners):
+def run_lane(root, lane, builds, transcript, known, owners, domains):
     paired = lane.name not in t.UNPAIRED
+    if paired:
+        plan = domains[lane.prefix]
     programs = builds['base']['programs']
     closure = builds['reference']
     left = session(root,lane,programs,closure,False)
@@ -265,12 +268,11 @@ def run_lane(root, lane, builds, transcript, known, owners):
                 packets.extend(pq_packets(attempt,frame,programs))
         if paired:
             other = next(right)
+            plan.check(other['observed'])
             row['reference'] = other['status']
             if case is None:
                 boot = t.configured(root,lane)
                 compare.prefix(boot,other)
-                state.validate_probes(other['observed'],boot['probes'])
-                footprint = state.domain(other['observed'])
                 row['route'] = {'checkpoint':[0,105],'fullCommit':[106,lane.activation-1],'trace':lane.trace}
             elif case in (t.DETACH,t.RESTORE):
                 expected = reference['observed']['tip'] if case == t.DETACH else compare.consensus(now['observed'])['tip']
@@ -293,11 +295,11 @@ def run_lane(root, lane, builds, transcript, known, owners):
                     row['projection'] = compare.transition(frame,previous['observed'],now,other,lane.trace,prior)
                 if case != extras.STRUCTURE:
                     prior.append({k:other[k] for k in ('requestId','status','identity','operations')})
-            exact(state.domain(other['observed']),footprint,key+' changed installed query domain')
             row['installedWork'] = other['observed']['installedWork']
             if 'events' in other:
                 row['referenceStages'] = other['events']
             row['coverage'] = state.compare(now['observed'],other['observed'])
+            row['coverage']['exactQueryDomainSha256'] = plan.summary['domainSha256']
             ref_id = canonical_hash(other['observed'])
             exact(ref_id,known.setdefault(('right',current),ref_id),key+' repeated reference state')
             row['referenceState'] = ref_id
@@ -573,14 +575,14 @@ def noninterference(records):
             'scope':'same instrumented executable; recording disabled, not an uninstrumented binary'}
 
 
-def matrix(root, source):
+def matrix(root, source, transcript, domains):
     qualified = builds(root,source)
-    transcript = runtime.transcript(root)
     known,owners,records = {},set(),[]
     for lane in t.ALL:
         key = lane.name
         paired = key not in t.UNPAIRED
-        rows = run_lane(root,lane,qualified,transcript,known,owners)
+        rows = run_lane(root,lane,qualified,transcript,known,owners,domains)
+        footprint = domains[lane.prefix].summary if paired else None
         candidate_file = t.folder(root,False) / (lane.name+'.run.json')
         reference_file = t.folder(root,True) / (lane.name+'.run.json')
         left = load(candidate_file)
@@ -594,7 +596,7 @@ def matrix(root, source):
         trust = origin(lane,CHECKPOINT if paired else SUPPLIED if key=='supplied' else 'operational_control')
         obligations = coverage(lane,rows)
         gaps = [o['id'] for o in obligations if o['required'] and o['status']!='reached']
-        record = observations.seal_row(key,contract=canonical_hash([contract,trust,obligations]),source=source_key,
+        record = observations.seal_row(key,contract=canonical_hash([contract,trust,obligations,footprint]),source=source_key,
             toolchains={'candidate':qualified['base']['tool_versions'],'reference':closure['tools'] if paired else None},
             inputs=[{'profile':lane.profile,'sha256':profile_pin}],
             executables=[x['binary'] for x in (left,right) if x],command=left['argv'],
@@ -614,8 +616,9 @@ def matrix(root, source):
                       activation=lane.activation,origin=lane.origin,checkTime='receivedAt per request',
                       historicalVerification='ZPOON receipt replay; Zebra checkpoint through H105, then full Commit' if paired else None,
                       deployment=identity.info(root/'Proofs/Build.json'),historyContract=trust,obligations=obligations,
-                      freshness={'candidate':'fresh','reference':'fresh' if paired else 'not paired',
-                                 'originals':'retained and newly derived; see input and generation receipts',
+                      queries=footprint,
+                      freshness={'candidate':'recorded','reference':'recorded' if paired else 'not paired',
+                                 'originals':'retained; see input and generation receipts',
                                  'selector':'reconsumed external session only' if lane.name=='fork' else None},
                       referenceBuild=identity.info(root/'Proofs/Reference/closure.json') if paired else None,
                       referenceCommand=right['argv'] if paired else None,referencePath=right['path'] if paired else None,
@@ -629,10 +632,13 @@ def matrix(root, source):
     report['claim'] = CHECKPOINT
     report['applicability'] = {
         'current':t.BASE,'sourceTree':BASE_SOURCES,
-        'candidate':'fresh build, module and kernel audit, providers and full selected sessions',
-        'reference':'fresh isolated build and router sessions on selected sources with read-only overlay and clock input',
-        'historical':'retained pre-activation primitive receipts; fresh configured replay, no public ancestry claim',
-        'generation':'retained original cases, previous cold roots and fixture binaries; new isolating headers',
+        'candidate':'recorded maintained build, module and kernel audit, providers and selected sessions',
+        'reference':'recorded isolated build and router sessions with read-only overlay and clock input',
+        'historical':'retained pre-activation primitive receipts; recorded configured replay, no public ancestry claim',
+        'generation':'retained original cases, previous cold roots, fixture binary identities and isolating headers',
+        'reconsumption':{'reviewedArchive':'b530b2d8e9dced3ff38e12e67666cb87c6e40a401f0ee717091c24a38c8df014',
+                         'scope':'reader replay; additional missing tree primitives only, not new validation sessions',
+                         'querySupplement':identity.info(root/queries.SUPPLEMENT)},
         'constructionInputs':{'archive':regression.ARCHIVE,'receipts':t.isolates.RECEIPTS,
                               'parentRootByChildHeight':{str(h):v for h,v in t.isolates.HISTORY.items()},
                               'join':'H604 appended cases bound through per-case parent root and retained H603 cold receipt'},

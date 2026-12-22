@@ -1,6 +1,7 @@
 """Perturbation controls call the ordinary detached consumer, not a second decision table."""
 from copy import deepcopy
 from pathlib import Path
+import shutil
 import tempfile
 
 import nu8_transition as t
@@ -80,7 +81,103 @@ def state_controls(root, challenge):
         yield name,done
 
 
-def controls(root, report):
+def query_controls(root, report, transcript, domains):
+    """Reseal complete reference sessions, including boot, before ordinary lane replay."""
+    sapling = '1ee5363b6aaaa01a1506fcd46afe4d415ea9488643300f1816e5af7f07c06cf6'
+    orchard = '3aa0c97a6d331dbe2462b077b5931baf7a7025e5ac10b6c8b804f216c478925f'
+    spent = '0c20d2153ef01c6bf289629ddacbbf0cd11cd4fcfb7652e4ec36e596ab5e2565'
+    lanes = [x for x in t.ALL if x.origin == 'h599' and x.name not in t.UNPAIRED]
+    healthy = {r['scenario']:r for r in report['observations']}
+    right = t.folder(root,True)
+    builds = {'base':load(root/'Proofs/Build.json'),'reference':load(root/'Proofs/Reference/closure.json')}
+    def roots(fp):
+        for pool,key in ((1,sapling),(2,orchard)):
+            exact(fp['anchors'][pool].pop(key),False,'reviewed rejected-only root')
+    def coin(fp):
+        row, = [r for r in fp['utxos'] if (r['hash'],r['index']) == (spent,0)]
+        exact(row,dict(hash=spent,index=0,value=None,expected=None,exclusion=None,spent=True,
+                       probeSpent=False,probeCreated=False),'reviewed historical spend')
+        fp['utxos'].remove(row)
+        return row
+    def swapped(fp):
+        roots(fp)
+        for pool,key in ((1,orchard),(2,sapling)):
+            require(key not in fp['anchors'][pool],'wrong-pool control collision')
+            fp['anchors'][pool][key] = False
+    def substitute(fp):
+        row = coin(fp)
+        row['hash'] = 'ff'*32
+        require(not any(r['hash']==row['hash'] for r in fp['utxos']),'substitute control collision')
+        fp['utxos'].append(row)
+    def replace_orchard(fp):
+        answers = fp['anchors'][2]
+        exact(answers.pop(orchard),False,'reviewed Orchard absence')
+        require('00'*32 not in answers,'Orchard control collision')
+        answers['00'*32] = False
+    def duplicate(fp):
+        fp['utxos'].append(fp['utxos'][-1])
+    def unresolved(fp):
+        roots(fp)
+        fp['unresolvedAnchorProbes'] = owners
+    def wrong_type(fp):
+        fp['anchors'][1][sapling] = 0
+
+    plan = healthy['expired']['queries']
+    owners = sorted(r['rawSha256'] for r in plan['probes'] if r['roots']['sapling']==sapling)
+    require(owners and owners==sorted(r['rawSha256'] for r in plan['probes'] if r['roots']['orchard']==orchard),
+            'derived rejected root origins')
+    results = {'witnesses':{'sapling':sapling,'orchard':orchard,'spent':spent+':0','unresolved':owners}}
+    single = [next(x for x in lanes if x.name=='competing')]
+    for label,change,reason,scope in (
+            ('omit derived roots',roots,'sapling anchor query domain',lanes),
+            ('omit historical spend',coin,'transparent query domain',lanes),
+            ('swap pools',swapped,'sapling anchor query domain',single),
+            ('replace derived Orchard root',replace_orchard,'orchard anchor query domain',single),
+            ('replace historical spend',substitute,'transparent query domain',single),
+            ('duplicate outpoint',duplicate,'duplicate footprint outpoint',single),
+            ('forge unresolved parent',unresolved,'unresolved candidate anchor roots',single),
+            ('integer absence',wrong_type,'incorrect installed sapling anchor membership',single)):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            # Original candidate, requests, profiles and fixtures are read-only.
+            # Only the reference replies and their enclosing receipts change.
+            for name in ('Campaign','Prefix-complete','MixedFixtures'):
+                (workspace/name).symlink_to((root/name).resolve(),target_is_directory=True)
+            folder = t.folder(workspace,True)
+            folder.mkdir(parents=True)
+            seals,errors = {},{}
+            count = 0
+            for lane in scope:
+                exact(healthy[lane.name]['status'],'passed','healthy query control')
+                file = lane.name+'.run.json'
+                run = load(right/file)
+                shutil.copyfile(right/(lane.name+'.stderr'),folder/(lane.name+'.stderr'))
+                for key,_ in lane.sequence():
+                    request = key+'.request.json'
+                    shutil.copyfile(right/request,folder/request)
+                    response = key+'.json'
+                    value = load(right/response)
+                    change(value['observed']['footprint'])
+                    (folder/response).write_bytes(t.wire(value))
+                    run['records'][key] = dict(request=observations.canonical_hash(load(folder/request)),
+                                               response=digest(folder/response))
+                    count += 1
+                (folder/file).write_bytes(t.wire(run))
+                seals[lane.name] = digest(folder/file)
+            exact(count,64 if scope is lanes else 2,'joint omission inventory')
+            for lane in scope:
+                try:
+                    reader.run_lane(workspace,lane,builds,transcript,{},set(),domains)
+                except ValueError as error:
+                    exact(str(error),reason,label+' incidental failure: '+str(error)[:160])
+                    errors[lane.name] = str(error)
+                else:
+                    raise ValueError('surviving query mutation: '+label+' '+lane.name)
+            results[label] = dict(changedResponses=count,receiptSha256=seals,rejected=errors)
+    return results
+
+
+def controls(root, report, transcript, domains):
     seen = {}
     def challenge(name, expected, fn):
         try:
@@ -114,6 +211,7 @@ def controls(root, report):
     required = reader.required()
     seen['historic-resealed-H601'] = reader.regression.resealed_control(root)
     seen['installed-state-returns'] = dict(state_controls(root,challenge))
+    seen['required-query-domain'] = query_controls(root,report,transcript,domains)
     challenge('checkpoint upgraded to full','incompatible history origin',lambda:reader.origin(lane,reader.FULL))
     supplied = next(x for x in t.ALL if x.name == 'supplied')
     challenge('supplied replaces configured','incompatible history origin',lambda:reader.origin(supplied,reader.CHECKPOINT))

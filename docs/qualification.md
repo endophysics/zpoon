@@ -2655,12 +2655,17 @@ execution of that earlier binary.
 
 ### Experimental NU8 full transitions
 
-Use a separately trusted **transition reader**. Verify its external archive
-and tree SHA-256 against the handoff before using it. The standalone reader
-tree (based on `75404318eab64c85271086f1cf1ec5c98d63f31b`, with the review
-repairs) has a `manifest.json` mapping relative paths to sizes and hashes.
-`treeSha256` hashes that map as canonical JSON. It must match `readerTree`
-in the external `transition.json`. Do not execute code from the evidence.
+Use a separately trusted **transition reader**. Authenticate the SHA-256 of
+`reader.tar.xz` and its `treeSha256` via the trusted handoff or a reviewed
+checkout, **not** from the evidence or its embedded adapter. Only then
+extract the reader into a fresh directory. Check its exact file inventory
+against `reader.json` and `manifest.json` (regular files, sizes and hashes).
+`treeSha256` hashes the `members` map as sorted compact JSON and must match
+`readerTree` in the matching external `transition.json`. Keep both sidecars
+with their respective archives. Neither a second archive nor a matching
+self-reported digest authenticates code. The reader base is
+`526eaf014d99cc525524e49fd332eac098ed553f` plus the query-coverage changes;
+never overlay this tree on the maintained worker. Do not execute evidence code.
 From the trusted tree, with Python 3.11+ standard library:
 
 ```sh
@@ -2693,9 +2698,10 @@ matching suffix. `supplied` and `fault` are unpaired controls; a substituted
 funded H599 profile cannot establish historical funding.
 
 **Applicability.** The maintained qualification revision is
-`338ad48f05b64fd8a4dcd9947481f7c3303144f5`. Each required session runs
-the fresh audited worker or its distinct controls program; every paired
-session uses a fresh production router. No transfer from other builds or
+`338ad48f05b64fd8a4dcd9947481f7c3303144f5`. The reader reconsumes the
+recorded audited worker and control sessions and their paired production
+router sessions. No new builds, audits, admissions or mining are implied.
+No transfer from other builds or
 subsequent integration revisions. `Proofs/Build.json` binds the source,
 features, locks, commands, Lean private artifacts and kernel audit. Under
 `Proofs/Regression` the original H600 block at 1795818966 was permanently
@@ -2741,10 +2747,24 @@ external `nu8_selection` session at `3777438489099c7cff796eaa675ab3023712ad2c`
 is reconsumed, not rerun or attributed to the maintained worker. Its
 publications do not establish agreement on optional node preference.
 
-UTXO, nullifier and anchor lookups cover the original chain and decoded
-candidate footprint, not exhaustive private-map enumeration. Check
-spent, rejected-only and detached-only keys, survivors and shared roots;
-physically indexed unspendable scripts are distinct from spendable coins.
+Before reading reference replies, reconstruct the required finite query set
+from the configured genesis, prefix and decoded suffix blocks. Bind every
+historical Sprout/Sapling append receipt to its block and preceding frontier;
+replay Orchard/Ironwood appends from empty. Resolve suffixes by parent hash,
+applying each pool's commitments in transaction order, including rejected
+branches. The matrix's `queries` records each original, parent, frontier
+digest, commitments and resulting roots. Shared roots require one answer
+per pool/key, not one per branch. Unknown parents or missing primitive
+answers fail qualification; a reported empty unresolved list is insufficient.
+
+Every paired state must answer exactly the derived outpoints (including
+already-spent prefix outputs and all prospective creations and spends),
+nullifiers, named anchors and computed roots. Check typed presence and
+absence through rejection, continuation, detach and restoration. Genesis
+outputs are absent; physically indexed unspendable scripts are distinct
+from spendable coins. No private-map enumeration outside this footprint
+is claimed. `challenges.json` records the rejection causes and resealed
+session identities for the joint omissions and substitutions.
 Creator version is derived, not stored. Gross fees are aggregated before
 flooring 60%; NSM is excluded from issued supply. Shared SDKs, circuits,
 test factories, retained provider receipts, compilers, instrumentation,
@@ -2775,6 +2795,10 @@ for group in expired funded; do
   run reference --group "$group" --reference "$REF"
 done
 run collect --programs "$W/programs.json" --producer "$W/maintained"
+# For reconsumption start here with the immutable worker records. Collect only
+# missing tree primitives once, from the independently selected local provider.
+python3 -B tools/nu8_transition_review.py query-inputs --evidence "$W/worker" \
+  --provider "$(jq -r .native "$W/programs.json")"
 python3 -B tools/nu8_transition_review.py reader reader.tar.xz
 python3 -B tools/nu8_transition_review.py issue --workspace "$W" --prior "$OLD" --generation "$GEN" transition.tar.xz
 ```
