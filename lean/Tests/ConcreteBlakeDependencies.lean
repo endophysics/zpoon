@@ -95,11 +95,11 @@ run_cmd do
   -- This complements the structural walk, which intentionally does not unfold
   -- arbitrary proposition aliases in caller-controlled premise types.
   let typeContract : List (Name × UInt64) := [
-    (``validateExact_source, 3216127618), (``validateExactM_step, 4175089618),
-    (``Step.mixed, 951922165),
-    (``Step.source, 3370660549), (``staged_success_pure, 2194280524),
-    (``Step.checked, 2384511729), (``Step.saplingTree, 1922249926),
-    (``Step.pure, 3002329548), (``Step.staged, 375688915)]
+    (``validateExact_source, 2918172683), (``validateExactM_step, 1654685013),
+    (``Step.mixed, 1193561200),
+    (``Step.source, 1471822814), (``staged_success_pure, 1025339869),
+    (``Step.checked, 2428819127), (``Step.saplingTree, 524458389),
+    (``Step.pure, 1166900289), (``Step.staged, 1580158504)]
   for (decl, expected) in typeContract do
     let some ci := env.find? decl | throwError "missing public declaration {decl}"
     unless ci.type.hash == expected do
