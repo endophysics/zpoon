@@ -94,7 +94,8 @@ def check(root, transcript, mutant):
         else:
             exact([after['height'], after['phase'], after['issued']], [642, 'modern', [generation]],
                   'eligible publication')
-            projector.accept(before['observed'], after['observed'], raw)
+            projector.accept(before['observed'], after['observed'], raw, attempt=attempt,
+                             session=before['session'], generation=generation)
             exact(after['observed'], control['records'][3]['response']['observed'], 'retry child differs')
         if name == 'eligible':
             exact(attempt['equihash'], dict(request=dict(job=generation, k=9, n=200, raw=raw[:1487].hex()),

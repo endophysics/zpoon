@@ -27,6 +27,10 @@ SOURCES = ('tools/nu8_deployment_driver.py', 'tools/nu8_deployment_reference.py'
            'tools/nu8_deployment_lineage.py', 'tools/nu8_suffix.py',
            'tools/nu8_header_provider.py', 'tools/nu8_acceptance_projection.py',
            'tools/nu8_deployment_projection.py', 'tools/historical_nu63_evidence.py',
+           'tools/nu8_deployment_resolution.py', 'tools/nu8_deployment_trees.py',
+           'tools/nu8_acceptance_scripts.py', 'tools/nu8_acceptance_trees.py',
+           'tools/v7_digest_reference.py', 'tools/v7_legacy_reference.py',
+           'fixtures/nu8-acceptance/deployment-tree-primitives.json',
            'tools/typed_coin_reference.py', 'tools/fees_reference.py', 'tools/v7_block_reference.py',
            'tools/v7_shielded_reference.py', 'tools/v7_state_tree_reference.py',
            'tools/v5_cases.py', 'tools/v6_reference.py', 'tools/v7_transparent_cases.py',
@@ -35,6 +39,10 @@ SOURCES = ('tools/nu8_deployment_driver.py', 'tools/nu8_deployment_reference.py'
            'lean/Zcash/Experimental/NU8/Acceptance/Header.lean',
            'lean/Zcash/Runtime/NU8Prefix.lean', 'lean/Zcash/Runtime/NU8Acceptance.lean',
            'lean/Zcash/Runtime/NU8AcceptanceProbe.lean')
+
+# SHA-256 of encoded([sources, programs]) for the five fc729b5b observations.
+# Neither the historical producer nor the binary identities are the new reader.
+RETAINED_PRODUCER = '9aa5b71fc946c61153ad39f2a2a4e0f81e19eea64d2bb3c4da2e7fc434675173'
 
 # Producer identity recorded in the reviewed 338ad48f A500/A600/A642 evidence.
 # This is intentionally distinct from the current reader identity.
@@ -200,11 +208,10 @@ def check_trace(profile_data, steps, initial, records):
                request['blocks'][0]['receivedAt'], parent['tip'], int(installed), initial['basis']],
               'foreign attempt or unretired retry')
         if installed:
-            projector.accept(before['observed'], after['observed'], raw)
+            projector.accept(before['observed'], after['observed'], raw, attempt=attempt,
+                             session=initial['session'], generation=i)
             tip = hashlib.sha256(hashlib.sha256(raw[:1487]).digest()).digest()[::-1].hex()
             work = (1 << 256) // (decode(int.from_bytes(raw[104:108], 'little')) + 1)
-            exact(attempt['scope'], {'block': tip, 'fingerprint': sha(raw), 'session': initial['session'],
-                                     'generation': i}, 'foreign successful response')
             exact([after['phase'], child['tip'], child['height'], int(child['chainWork']), child['profileSha256'],
                    child['history']['branchId'], child['history']['leafCount'], attempt['stages']],
                   ['modern', tip, after['height'], int(parent['chainWork']) + work, digest, 0x42e13092,
@@ -344,27 +351,36 @@ def controls(profile_data, steps, initial, records):
     return labels
 
 
-def verify(a):
-    result = json.loads((a.output / 'transcript.json').read_bytes())
-    for name in ('profile', 'initialize', 'advance', 'cases'):
-        if sha(getattr(a, name).read_bytes()) != result[name + 'Sha256']:
+def qualify(output, *, profile, initialize, advance, cases, reviewed=False):
+    result = json.loads((output / 'transcript.json').read_bytes())
+    for name, path in [('profile', profile), ('initialize', initialize), ('advance', advance), ('cases', cases)]:
+        if sha(path.read_bytes()) != result[name + 'Sha256']:
             raise ValueError(name + ' input changed')
-    expected_sources = (REVIEWED_SOURCES if a.mode in ('verify-reviewed', 'controls-reviewed')
-                        else {name: sha((ROOT / name).read_bytes()) for name in SOURCES})
-    if result['sources'] != expected_sources:
-        raise ValueError('qualification producer source identity changed')
+    producer = sha(encoded([result['sources'], result['programs']]))
+    if reviewed:
+        exact(result['sources'], REVIEWED_SOURCES, 'reviewed producer source identity changed')
+    elif producer != RETAINED_PRODUCER:
+        exact(result['sources'], {name: sha((ROOT / name).read_bytes()) for name in SOURCES},
+              'qualification producer source identity changed')
     if result['lockSha256'] != sha((ROOT / 'crates/bonsai-native/Cargo.lock').read_bytes()):
         raise ValueError('qualification lock changed')
-    steps = json.loads(a.cases.read_bytes())['steps']
+    steps = json.loads(cases.read_bytes())['steps']
     for row in steps:
-        if sha((a.cases.parent / row['file']).read_bytes()) != row['sha256']:
+        if sha((cases.parent / row['file']).read_bytes()) != row['sha256']:
             raise ValueError('candidate file changed')
-    check_trace(a.profile.read_bytes(), steps, result['initial'], result['records'])
+    check_trace(profile.read_bytes(), steps, result['initial'], result['records'])
+    return result, steps
+
+
+def verify(a):
+    result, steps = qualify(a.output, profile=a.profile, initialize=a.initialize, advance=a.advance,
+                            cases=a.cases, reviewed=a.mode.endswith('-reviewed'))
     if a.mode in ('controls', 'controls-reviewed'):
         labels = controls(a.profile.read_bytes(), steps, result['initial'], result['records'])
         print('Rejected semantic controls:', ', '.join(labels))
     print('Transcript checks passed; verifier did not execute worker or authenticate provenance.')
-    reader_sources = {name: sha((ROOT / name).read_bytes()) for name in SOURCES if name.startswith('tools/')}
+    print('Producer sources and programs SHA256:', sha(encoded([result['sources'], result['programs']])))
+    reader_sources = {name: sha((ROOT / name).read_bytes()) for name in SOURCES if not name.startswith('lean/')}
     print('Current reader sources SHA256:', json.dumps(reader_sources, sort_keys=True))
 
 

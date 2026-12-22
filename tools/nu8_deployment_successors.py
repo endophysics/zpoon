@@ -14,6 +14,7 @@ import subprocess
 from historical_nu63_evidence import HistoryFrontier, HistorySource
 import nu8_acceptance_projection as projection
 from nu8_acceptance_exact import exact
+from nu8_deployment_driver import qualify
 import nu8_deployment_reference as reference
 from nu8_funded_prefix_mine import retarget
 import nu8_live_suffix as live
@@ -105,8 +106,11 @@ def mine(root, miner, workers):
 
 
 def cold_agreement(root):
-    """Both transcripts must also pass the full-state reader separately."""
-    a, b = [json.loads((root / name / 'transcript.json').read_bytes()) for name in ('extended', 'cold')]
+    """Independently check both sessions before crediting cold state agreement."""
+    a, b = [qualify(root / name, profile=root / 'funded-profiles/funding-after.json',
+                    initialize=root / 'funded-after-cut/initialize.jsonl',
+                    advance=root / 'funded-after-fork/advance.jsonl',
+                    cases=root / 'funded-successors/cases.json')[0] for name in ('extended', 'cold')]
     if a['initial']['session'] == b['initial']['session']:
         raise ValueError('cold run reused a session')
     for k in ('sources', 'programs', 'casesSha256', 'initializeSha256', 'advanceSha256', 'profileSha256'):

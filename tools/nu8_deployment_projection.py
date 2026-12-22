@@ -10,6 +10,9 @@ import json
 
 import nu8_acceptance_projection as p
 import nu8_deployment_reference as reference
+import nu8_deployment_resolution as resolution
+import nu8_deployment_trees as trees
+import nu8_header_provider as headers
 from nu8_acceptance_exact import exact
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySource
 
@@ -88,7 +91,7 @@ class Projection:
         _consistent(initial, profile, digest)
         self.frontier = HistoryFrontier(HistoryEpoch(3, p.BRANCH))
 
-    def accept(self, previous, after, raw):
+    def accept(self, previous, after, raw, *, attempt, session, generation):
         old = previous['historical']
         before = _consistent(previous, self.profile, self.digest)
         new = after['historical']
@@ -172,9 +175,9 @@ class Projection:
         exact(after['entries'], sorted(entries, key=lambda x: (x['hash'], x['index'])), 'typed inventory')
         exact(new['saplingActive'], old['saplingActive'], 'sapling activation')
         exact(new['headerWork'], (old['headerWork'] + [work])[-len(old['headerWork']):], 'header work')
-        headers = p._snapshot_consistency(new, history)
+        window = p._snapshot_consistency(new, history)
         old_headers = p._page_contents(old['snapshot']).get('headers', [])
-        exact(headers, (old_headers + [{'hash': tip, 'time': int.from_bytes(header[100:104], 'little'),
+        exact(window, (old_headers + [{'hash': tip, 'time': int.from_bytes(header[100:104], 'little'),
                                        'nBits': bits}])[-len(old_headers):], 'header window')
         expected = deepcopy(old['maps'])
         expected['utxos'] = p._legacy_map(entries)
@@ -190,4 +193,23 @@ class Projection:
         expected['sproutAnchors'] = [[json.loads(k), v] for k, v in rows.items()]
         for key in MAPS:
             exact(_map(new['maps'][key]), _map(expected[key]), 'map ' + key)
+        # Observing the right child does not establish that the recorded work
+        # belonged to this source, parent and generation.
+        fingerprint = sha256(raw).hexdigest()
+        exact(attempt['scope'], dict(block=tip, fingerprint=fingerprint, session=session,
+                                     generation=generation), 'foreign successful response')
+        exact(attempt['revision'], 'a2273ec795575a5d2e509fedec37b771c610b598', 'deployment ZIP revision')
+        pow_params = consensus['pow']
+        n, k = pow_params['equihashN'], pow_params['equihashK']
+        exact(attempt['equihash'], dict(request=dict(job=generation, n=n, k=k, raw=header.hex()),
+                                        valid=True), 'deployment Equihash record')
+        if (n, k) != (200, 9) or len(header) != 1487 or not headers.verify(header, n, k):
+            raise ValueError('deployment Equihash solution')
+        resolution.check(attempt, session=session, generation=generation, profile=self.profile,
+                         digest=self.digest, previous=previous, raw=raw, parsed=parsed,
+                         frames=frames, entries=entries, plan=plan)
+        exact(attempt['history'], dict(branch=p.BRANCH, leaves=history['leafCount'],
+                                       nodes=history['nodeCount'], root=history['root']),
+              'deployment history record')
+        trees.check(attempt, before=before, effects=effects, candidate=tip, fingerprint=fingerprint)
         self.frontier = frontier

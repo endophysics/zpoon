@@ -18,7 +18,7 @@ def _digest(row, kind, index, label):
     return sites[0]['digest']
 
 
-def check_scripts(name, case, a, occurrences, frames, rows):
+def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False):
     legacy_label = name + ' legacy trace'
     pq_label = name + ' PQ trace'
     old_label = name + ' old script trace'
@@ -81,17 +81,21 @@ def check_scripts(name, case, a, occurrences, frames, rows):
                                'commitment': coin['commitment'], 'outcome': outcome, 'failure': failure,
                                'budget': budget, 'static': static, 'sigops': min(static, budget),
                                'dynamic': dynamic, 'events': events})
-    b, c = projection.PRIMARY[1:3]
-    l1, l2 = projection.LIVE[1:3]
-    expected_legacy = ([[1, 'falseTop']] if name == 'h601-bad-legacy-auth' else
-                       [[1, 'ok'], [3, 'ok']] if case == b else
-                       [[1, 'ok']] if case in (l1, 'live-competing-h600') else [])
-    exact([[r['occurrence'], r['outcome']] for r in legacy_records],
-          expected_legacy, legacy_label)
-    exact([[r['occurrence'], r['index']] for r in pq_records],
-          [[1, 0]] if case in (c, l2) else [], pq_label)
-    exact([[r['transaction'], r['input']] for r in old_records],
-          [[2, 0]] if case == b else [], old_label)
+    if deployment:
+        exact([r['outcome'] for r in legacy_records], ['ok'] * len(legacy_records), legacy_label)
+        exact(pq_records, [], pq_label)
+    else:
+        b, c = projection.PRIMARY[1:3]
+        l1, l2 = projection.LIVE[1:3]
+        expected_legacy = ([[1, 'falseTop']] if name == 'h601-bad-legacy-auth' else
+                           [[1, 'ok'], [3, 'ok']] if case == b else
+                           [[1, 'ok']] if case in (l1, 'live-competing-h600') else [])
+        exact([[r['occurrence'], r['outcome']] for r in legacy_records],
+              expected_legacy, legacy_label)
+        exact([[r['occurrence'], r['index']] for r in pq_records],
+              [[1, 0]] if case in (c, l2) else [], pq_label)
+        exact([[r['transaction'], r['input']] for r in old_records],
+              [[2, 0]] if case == b else [], old_label)
     exact(a['old'], old_records, old_label)
     if type(a['transparent']) is not dict or set(a['transparent']) != {'legacy', 'pq'}:
         raise ValueError(name + ' transparent fields')
