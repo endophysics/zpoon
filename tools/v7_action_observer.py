@@ -14,6 +14,18 @@ import tomllib
 import orchard_action_reference as action
 
 
+# recovery.rs imports this sibling by relative path. Preserve the same layout
+# for the observer and every isolated Cargo mutant, outside the real checkout.
+RECOVERY = Path('offline-native/src/historical/ironwood_recovery.rs')
+
+
+def stage_recovery(root, workspace):
+    target = workspace / RECOVERY
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / 'crates' / RECOVERY, target)
+    return _hash(target.read_bytes())
+
+
 _PREFIX = 'V7_ACTION_ROWS:'
 _MARKER = '''        let mut transcript = Blake2bRead::init(&self.0[..]);
         plonk::verify_proof(&vk.params, &vk.vk, strategy, &instances, &mut transcript)'''
@@ -144,6 +156,7 @@ def observe(root: Path, output: Path, cases: list[dict], native: Path) -> dict:
     driver = workspace / 'driver'
     driver.mkdir()
     shutil.copytree(crate / 'src', driver / 'src')
+    recovery_hash = stage_recovery(root, workspace)
     manifest = (crate / 'Cargo.toml').read_text()
     manifest += '\n[patch.crates-io]\norchard = { path = "../orchard" }\n\n[[bin]]\nname = "shielded-action-observer"\npath = "src/main.rs"\n'
     (driver / 'Cargo.toml').write_text(manifest)
@@ -193,6 +206,7 @@ def observe(root: Path, output: Path, cases: list[dict], native: Path) -> dict:
         'instrumentedLockSha256': _hash(patched_bytes), 'nativeSha256': _hash(native.read_bytes()),
         'instrumentedNativeSha256': _hash(instrumented.read_bytes()),
         'nativeManifestSha256': _hash((crate / 'Cargo.toml').read_bytes()),
+        'sharedRecoverySha256': recovery_hash,
         'driverSourcesSha256': {p.name: _hash(p.read_bytes()) for p in sorted((crate / 'src').glob('*.rs'))},
         'rustc': _run(['rustc', '--version']).stdout.strip(),
         'cargo': _run(['cargo', '--version']).stdout.strip(),

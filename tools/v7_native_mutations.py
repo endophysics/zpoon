@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 
 from v7_digest_json import equal, load
+from v7_action_observer import RECOVERY, stage_recovery
 
 
 FAULTS = (
@@ -405,6 +406,8 @@ def _commands(ident):
     return {
         'build': ('cp -R "$ROOT/crates/shielded-native" "$WORK/crate" && '
                   'rm -rf "$WORK/crate/target" && '
+                  f'mkdir -p "$WORK/{RECOVERY.parent}" && '
+                  f'cp "$ROOT/crates/{RECOVERY}" "$WORK/{RECOVERY}" && '
                   'jq -r .mutation "$EVIDENCE" | (cd "$WORK/crate" && git apply -) && '
                   'CARGO_TARGET_DIR="$WORK/target" cargo build --offline --locked --message-format=json '
                   '--manifest-path "$WORK/crate/Cargo.toml"'),
@@ -439,6 +442,7 @@ def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]
     results = []
     with tempfile.TemporaryDirectory(prefix='v7-native-mutations-') as tmp:
         work = Path(tmp)
+        recovery_hash = stage_recovery(root, work)
         for ident, witness, preserved in FAULTS:
             witness_job, control_job = select(by_id[witness], ident), select(by_id[preserved], ident)
             witness_key = (witness, witness_job['request']['pool'])
@@ -482,6 +486,7 @@ def verify(root: Path, directory: Path, targets: list[dict]) -> list[dict]:
     source = {name: (source_root / 'src' / name).read_text() for name in ('sapling.rs', 'protocol.rs')}
     hashes = {name: hashlib.sha256((source_root / name).read_bytes()).hexdigest()
               for name in ('Cargo.toml', 'Cargo.lock')}
+    recovery_hash = hashlib.sha256((root / 'crates' / RECOVERY).read_bytes()).hexdigest()
     index = load(directory / 'index.json')
     if len(index) != len(FAULTS):
         raise ValueError('native mutation index has wrong length')
@@ -491,6 +496,7 @@ def verify(root: Path, directory: Path, targets: list[dict]) -> list[dict]:
         build = evidence['build']
         expected_build = {'mode': 'cargo build --offline --locked', 'exitCode': 0, 'fresh': True,
                           'manifestSha256': hashes['Cargo.toml'], 'lockSha256': hashes['Cargo.lock'],
+                          'sharedRecoverySha256': recovery_hash,
                           'originalSourceSha256': hashlib.sha256(source[filename].encode()).hexdigest(),
                           'mutantSourceSha256': hashlib.sha256(mutant.encode()).hexdigest()}
         if (any(build.get(k) != v for k, v in expected_build.items()) or

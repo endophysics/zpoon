@@ -35,7 +35,7 @@ REQUIRED = {
     'tools/v7_authorization_review.py', 'tools/v7_authorization_source.py', 'tools/v7_native_mutations.py',
     'tools/v7_authorization_reference.py', 'tools/v7_authorization_cases.py', 'tools/v7_authorization_faults.py',
     'tools/v7_authorization_qualification.py', 'tools/v7_authorization_mutations.py',
-    'crates/offline-native/src/historical/ironwood_recovery.rs',
+    'crates/offline-native/src/historical/ironwood_recovery.rs', 'tools/v7_action_observer.py',
     *('crates/shielded-native/src/' + s + '.rs' for s in
       ('main', 'protocol', 'protocol_fixture', 'recovery', 'sapling', 'sapling_fixture', 'strict_json', 'types')),
     *('lean/Zcash/Experimental/NU8/Authorization/Shielded/' + s + '.lean' for s in

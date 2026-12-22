@@ -16,6 +16,7 @@ import v7_authorization_mutations as lean
 import v7_authorization_source as source
 from v7_digest_json import encoded, equal, load, loads
 import v7_native_mutations as native
+from v7_action_observer import RECOVERY
 
 MANIFEST = 'shielded-delivery.json'
 
@@ -115,6 +116,8 @@ def check(root, gate):
     claims = [c for c in contract['claims'] if c['rule'] == 'rule:transaction:experimental-' + q.GATE]
     require(claims and equal(load(gate / 'claims.json'), claims), 'different contract claims')
     rows, targets, results = replay(root, gate)
+    require(load(gate / 'sdk/summary.json')['identities']['sharedRecoverySha256'] ==
+            sha256(root / 'crates' / RECOVERY), 'wrong SDK recovery source')
     results.extend(matrices(gate / 'sdk', targets, campaign))
     mutations(root, gate, rows, targets, campaign['tools'])
     results.append(lean.SCHEME_CASE)
