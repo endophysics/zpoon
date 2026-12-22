@@ -44,16 +44,16 @@ def _binding(root, inputs):
             'scope': 'Only missing Pedersen and Sinsemilla inputs. Recorded provider answers, not a proof of primitive truth.'}
 
 
-def collect(root, executable):
+def collect(root, executable, *, additional=()):
     """After sealing the campaign, query only gaps, including unchanged and eager paths."""
     inputs, known = _seed(root)
     binding = _binding(root, inputs)
     exact(identity.info(executable), binding['provider'], 'foreign compression provider')
     missing = {}
-    for name in sorted(identity.load(root / 'Campaign/files.json')):
-        if not name.endswith('.json') or name.endswith('.request.json') or name == 'identity.json':
-            continue
-        for attempt in identity.load(root / 'Campaign' / name)['attempts']:
+    paths = [root / 'Campaign' / name for name in sorted(identity.load(root / 'Campaign/files.json'))
+             if name.endswith('.json') and not name.endswith('.request.json') and name != 'identity.json']
+    for path in [*paths, *additional]:
+        for attempt in identity.load(path)['attempts']:
             for family, kind in (('sapling', 'sapling'), ('action', 'sinsemilla')):
                 for row in attempt[family]:
                     req = row['request']

@@ -96,6 +96,19 @@ def vendor(root):
     return pin
 
 
+# Detached checks must not import a producer's audit module. The maintained
+# deployment adds progress roots and direct-dependency/premise checks. Bind the
+# exact generator and generated kernel program, as well as the checked log.
+def proof_roots(root):
+    if info(root / 'tools/nu8_acceptance_audit.py')['sha256'] != 'cdd7f4b003f9f3b554a0f7b32415914a4ea6ea346bbd66e488f6af67430f8e1b':
+        return FULL_ROOTS
+    return FULL_ROOTS + ['Zcash.Experimental.NU8.Acceptance.' + name for name in (
+        'Deployment.enabled_iff', 'Deployment.select_iff', 'Supported.select', 'ActivationCut.no_reseed',
+        'ActivationCut.historicalWindow', 'Origin.lift', 'Header.Admissible.recheck', 'PreparedSource.complete',
+        'PreparedSource.deferred', 'ConstructibleState.complete', 'Admitted.authorized', 'realizing_provider',
+        'scoped_complete', 'ScopedProgress.unique', 'admitted_progress', 'Admitted.successor', 'activation_history')]
+
+
 def audit(root, evidence):
     folder = evidence / 'Audits/Full'
     inv = load(folder / 'inventory.json')
@@ -105,9 +118,14 @@ def audit(root, evidence):
         require(inv[module].get('source') == source, 'audit source mismatch: ' + module)
         require(set(inv[module]['artifacts']) == {'.ir', '.ir.sig', '.olean', '.olean.private', '.olean.server'},
                 'audit artifact inventory: ' + module)
-    require((folder / 'KernelAudit.lean').read_text() == audit_source(FULL_MODULES, FULL_ROOTS, True), 'foreign kernel audit')
+    roots = proof_roots(root)
+    if roots == FULL_ROOTS:
+        require((folder / 'KernelAudit.lean').read_text() == audit_source(FULL_MODULES, roots, True), 'foreign kernel audit')
+    else:
+        require(info(folder / 'KernelAudit.lean')['sha256'] == 'd3c4b08782ca62c10a8891a037fc8a2ac7dc5d13873ed3a3f2c927151268166d',
+                'foreign maintained kernel audit')
     log = (folder / 'KernelAudit.log').read_text()
-    for name in FULL_ROOTS:
+    for name in roots:
         require('AXIOMS ' + name + ' standard allowlist only' in log, 'audit proof root: ' + name)
     return {name: info(folder / name) for name in AUDIT_FILES}
 
@@ -207,7 +225,7 @@ def observe(root, evidence, programs, expected):
 def seal_before(root, evidence, programs, expected, output):
     before = observe(root, evidence, programs, expected)
     dump(output, {'format': 'nu8-qualification-v1', 'revision': expected, 'before': before,
-                  'proof_roots': FULL_ROOTS, 'features': FEATURES, 'audit': info(evidence / 'Audits/Full/inventory.json'),
+                  'proof_roots': proof_roots(root), 'features': FEATURES, 'audit': info(evidence / 'Audits/Full/inventory.json'),
                   'scope': 'Exact sources, vendor pin, toolchains, logs and outputs in the hash-bound Proofs/Build.json. No compiler, registry cache or executable is needed for detached checks.'})
 
 
@@ -231,7 +249,7 @@ def verify(root, evidence, manifest, archive_revision=None, excluded=None):
     require(obj.get('format') == 'nu8-qualification-v1', 'qualification format')
     if archive_revision is not None:
         require(obj['revision'] == archive_revision, 'archive revision mismatch')
-    require(obj['features'] == FEATURES and obj['proof_roots'] == FULL_ROOTS, 'qualification scope mismatch')
+    require(obj['features'] == FEATURES and obj['proof_roots'] == proof_roots(root), 'qualification scope mismatch')
     require(obj['after'] == obj['before'], 'campaign input drift')
     programs = obj['before']['programs']
     build_id = check_build(root, evidence, obj['revision'], source_inventory(root), programs)

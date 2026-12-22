@@ -74,7 +74,8 @@ def check_scripts(name, case, a, occurrences, frames, rows):
             budget = min(len(script) // 7812, 20)
             static = sum(op in (0xba, 0xbb, 0xbc) for _, _, op, _ in legacy.instructions(body))
             dynamic = sum(e['operation'] == 'verify' for e in events)
-            exact([outcome, static, dynamic], ['ok', 1, 1], pq_label)
+            expected = 'rejected' if name == 'h602-bad-pq-signature' else 'ok'
+            exact([outcome, static, dynamic], [expected, 1, 1], pq_label)
             pq_records.append({'occurrence': ordinal, 'index': index, 'script': script.hex(),
                                'body': body.hex(), 'start': offset + start, 'stop': offset + stop,
                                'lockTime': locktime, 'sequence': sequence, 'message': message,
