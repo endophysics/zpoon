@@ -245,6 +245,7 @@ run_cmd do
     for dependency in ← collectAxioms consumer do
       unless allowedAxioms.contains dependency do
         throwError "{consumer} uses unexpected axiom {dependency}"
-    IO.println s!"orchard-action-proof: {consumer}"
+    -- Only the receipt uses the source name; audit the exact kernel constant above.
+    IO.println s!"orchard-action-proof: {(privateToUserName? consumer).getD consumer}"
 
 end Tests.OrchardActionConsumers
