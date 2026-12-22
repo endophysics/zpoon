@@ -77,7 +77,7 @@ derives the payment schedule from the retained parent, checks V5–V7
 coinbase claims and Ironwood recovery, and returns a proposed ledger.
 It requires no caller-supplied funding map.
 
-The separate [configured NU8 acceptance route](docs/qualification.md#experimental-nu8-acceptance)
+The separate [scheduled NU8 acceptance route](docs/qualification.md#experimental-nu8-acceptance)
 checks original V5/V6/V7 blocks, including mixed authorization, and atomically
 publishes the complete child or restores the retained branch. Import
 `Zcash.Experimental.NU8.Acceptance` explicitly. The stable worker's NU8

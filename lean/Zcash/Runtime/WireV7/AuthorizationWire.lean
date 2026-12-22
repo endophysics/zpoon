@@ -77,6 +77,61 @@ private def readRole (r : Json) : Except String Role := do
 private def exactSize (j : Json) (n : Nat) : Except String Unit := do
   if (← j.getObj?).size != n then throw "object"
 
+/-- A native invalidity assertion is trusted only for the listed primitive
+encoding checks, and only at an existing field of the exactly echoed request.
+This checks attribution, not the native cryptographic implementation. -/
+def refusal (request failure : Json) : Except String String := do
+  exactSize failure 5
+  let kind ← failure.getObjValAs? String "kind"
+  let code ← failure.getObjValAs? String "code"
+  let site ← failure.getObjVal? "site"
+  let index ← failure.getObjVal? "index"
+  let _ ← failure.getObjValAs? String "detail"
+  if kind != "invalid" then
+    unless site.isNull && index.isNull do throw "failure location"
+    match kind, code with
+    | "unsupported", "capability" => return "unsupported"
+    | "operational", "unavailable" => return "operational"
+    | "provider", "malformed" => return "provider"
+    | _, _ => throw "failure category"
+  let pool ← request.getObjValAs? String "pool"
+  let bundle ← request.getObjVal? "bundle"
+  let name ← site.getStr?
+  let action := pool == "orchard" || pool == "ironwood"
+  let allowed :=
+    match code, name with
+    | "field-encoding", "anchor" => pool == "sapling" || action
+    | "field-encoding", "outputs.cmu" => pool == "sapling"
+    | "field-encoding", "actions.nf" | "field-encoding", "actions.cmx" => action
+    | "point-encoding", "spends.cv" | "point-encoding", "spends.rk"
+    | "point-encoding", "outputs.cv" | "point-encoding", "outputs.epk"
+    | "small-order", "spends.cv" | "small-order", "spends.rk"
+    | "small-order", "outputs.cv" | "small-order", "outputs.epk"
+    | "proof-encoding", "spends.proof" | "proof-encoding", "outputs.proof" => pool == "sapling"
+    | "point-encoding", "actions.cv" | "point-encoding", "actions.rk"
+    | "point-encoding", "actions.epk" | "identity", "actions.rk"
+    | "identity", "actions.epk" => action
+    | "proof-length", "proof" | "flags", "flags" => action
+    | _, _ => false
+  unless allowed do throw "failure code or site"
+  let value ← match name.splitOn "." with
+    | [field] => do
+      unless index.isNull do throw "failure index"
+      bundle.getObjVal? field
+    | [collection, field] => do
+      let i ← index.getNat?
+      let rows ← (← bundle.getObjVal? collection).getArr?
+      let some row := rows[i]? | throw "failure index"
+      row.getObjVal? field
+    | _ => throw "failure site"
+  if name == "flags" then
+    let _ ← value.getNat?
+  else
+    let raw ← decodeHex value
+    unless name == "proof" || raw.size == (if code == "proof-encoding" then 192 else 32) do
+      throw "failure input"
+  return "invalid"
+
 private def readArgs (j : Json) : Except String Arguments := do
   match ← (← j.getObjVal? "kind").getStr? with
   | "proof" =>
@@ -104,11 +159,12 @@ def decode (jobs : List Job) (output : String) : Except String (List Answer × L
   let mut evidence := #[]
   for job in jobs, line in lines do
     let j ← Json.parse line
-    if line != j.compress || (← j.getObjVal? "request") != request job then throw "echo"
-    if let .ok reason := j.getObjVal? "rejected" then
+    if line != j.compress then throw "malformed"
+    if (← j.getObjVal? "request") != request job then throw "foreign"
+    if let .ok failure := j.getObjVal? "failure" then
       exactSize j 2
-      if (← reason.getStr?).isEmpty then throw "reason"
-      throw "representation"
+      let category ← refusal (request job) failure
+      throw (if category == "invalid" then "representation" else category)
     exactSize j 3
     let key ← readWord (← j.getObjVal? "derived")
     let calls ← (← (← j.getObjVal? "calls").getArr?).toList.mapM readReceipt

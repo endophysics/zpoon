@@ -7,17 +7,17 @@ use groth16::{prepare_verifying_key, verify_proof, PreparedVerifyingKey, Proof, 
 use group::{Curve, GroupEncoding};
 use sapling_crypto::constants::VALUE_COMMITMENT_VALUE_GENERATOR;
 
-use crate::types::{bytes, Arguments, Receipt, Result, Sapling, Signature};
+use crate::types::{bytes, invalid, Arguments, InvalidCode, Receipt, Sapling, Signature, VerifyError, VerifyResult};
 
 // The bundled prover package is itself pinned. Its bytes are also checked by
 // zcash_proofs against the canonical Sapling parameter lengths and BLAKE2b
 // identities before we extract the very same Groth16 verifying keys.
-fn keys() -> Result<&'static (PreparedVerifyingKey<Bls12>, PreparedVerifyingKey<Bls12>)> {
+fn keys() -> VerifyResult<&'static (PreparedVerifyingKey<Bls12>, PreparedVerifyingKey<Bls12>)> {
     static KEYS: LazyLock<
         std::result::Result<(PreparedVerifyingKey<Bls12>, PreparedVerifyingKey<Bls12>), String>,
     > = LazyLock::new(|| {
-        let (spend, output) = wagyu_zcash_parameters::load_sapling_parameters();
         std::panic::catch_unwind(|| {
+            let (spend, output) = wagyu_zcash_parameters::load_sapling_parameters();
             let _checked = zcash_proofs::parse_parameters(&spend[..], &output[..], None);
             let svk = VerifyingKey::<Bls12>::read(&spend[..]).map_err(|e| e.to_string())?;
             let ovk = VerifyingKey::<Bls12>::read(&output[..]).map_err(|e| e.to_string())?;
@@ -27,22 +27,22 @@ fn keys() -> Result<&'static (PreparedVerifyingKey<Bls12>, PreparedVerifyingKey<
             "operational: bundled Sapling parameters failed identity verification".to_string()
         })?
     });
-    KEYS.as_ref().map_err(Clone::clone)
+    KEYS.as_ref().map_err(|_| VerifyError::Operational("Sapling parameters"))
 }
 
-fn scalar(s: &str) -> Result<Scalar> {
+fn scalar(s: &str, site: &'static str, index: Option<usize>) -> VerifyResult<Scalar> {
     Option::from(Scalar::from_repr(bytes(s)?))
-        .ok_or_else(|| "noncanonical Sapling field element".into())
+        .ok_or_else(|| invalid(InvalidCode::FieldEncoding, site, index))
 }
 
-fn point(s: &str) -> Result<jubjub::ExtendedPoint> {
+fn point(s: &str, site: &'static str, index: usize) -> VerifyResult<jubjub::ExtendedPoint> {
     Option::from(jubjub::ExtendedPoint::from_bytes(&bytes(s)?))
-        .ok_or_else(|| "invalid Jubjub point".into())
+        .ok_or_else(|| invalid(InvalidCode::PointEncoding, site, Some(index)))
 }
 
-fn proof(s: &str) -> Result<Proof<Bls12>> {
+fn proof(s: &str, site: &'static str, index: usize) -> VerifyResult<Proof<Bls12>> {
     let raw: [u8; 192] = bytes(s)?;
-    Proof::read(&raw[..]).map_err(|_| "invalid Sapling proof encoding".to_string())
+    Proof::read(&raw[..]).map_err(|_| invalid(InvalidCode::ProofEncoding, site, Some(index)))
 }
 
 fn proof_receipt(
@@ -68,7 +68,7 @@ fn signature_receipt<T: redjubjub::SigType>(
     index: Option<usize>,
     key: redjubjub::VerificationKey<T>,
     sig: &Signature,
-) -> Result<Receipt> {
+) -> VerifyResult<Receipt> {
     let message: [u8; 32] = bytes(&sig.message)?;
     let signature: [u8; 64] = bytes(&sig.signature)?;
     let accepted = key.verify(&message, &signature.into()).is_ok();
@@ -84,27 +84,27 @@ fn signature_receipt<T: redjubjub::SigType>(
     })
 }
 
-pub fn verify(bundle: &Sapling) -> Result<([u8; 32], Vec<Receipt>)> {
+pub fn verify(bundle: &Sapling) -> VerifyResult<([u8; 32], Vec<Receipt>)> {
     if bundle.spends.is_empty() && bundle.outputs.is_empty() {
         return Err("empty Sapling bundle".into());
     }
     if bundle.spends.len() > u16::MAX as usize || bundle.outputs.len() > u16::MAX as usize {
-        return Err("Sapling count exceeds supported domain".into());
+        return Err(VerifyError::Unsupported("Sapling count"));
     }
     let anchor = match (&bundle.anchor, bundle.spends.is_empty()) {
         (None, true) => None,
-        (Some(a), false) => Some(scalar(a)?),
+        (Some(a), false) => Some(scalar(a, "anchor", None)?),
         _ => return Err("Sapling anchor presence does not match spends".into()),
     };
     let (svk, ovk) = keys()?;
     let mut sum = jubjub::ExtendedPoint::identity();
     let mut receipts = Vec::with_capacity(bundle.spends.len() * 2 + bundle.outputs.len() + 1);
     for (i, spend) in bundle.spends.iter().enumerate() {
-        let cv = point(&spend.cv)?;
+        let cv = point(&spend.cv, "spends.cv", i)?;
         let rk_bytes = bytes::<32>(&spend.rk)?;
-        let rk_point = point(&spend.rk)?;
+        let rk_point = point(&spend.rk, "spends.rk", i)?;
         let rk = redjubjub::VerificationKey::<redjubjub::SpendAuth>::try_from(rk_bytes)
-            .map_err(|_| "invalid Sapling spend key".to_string())?;
+            .map_err(|_| invalid(InvalidCode::PointEncoding, "spends.rk", Some(i)))?;
         let nf = bytes::<32>(&spend.nf)?;
         let rk_affine = rk_point.to_affine();
         let cv_affine = cv.to_affine();
@@ -118,10 +118,13 @@ pub fn verify(bundle: &Sapling) -> Result<([u8; 32], Vec<Receipt>)> {
             packed[0],
             packed[1],
         ];
-        if bool::from(rk_point.is_small_order()) || bool::from(cv.is_small_order()) {
-            return Err("small-order Sapling spend point".into());
+        if bool::from(rk_point.is_small_order()) {
+            return Err(invalid(InvalidCode::SmallOrder, "spends.rk", Some(i)));
         }
-        let parsed = proof(&spend.proof)?;
+        if bool::from(cv.is_small_order()) {
+            return Err(invalid(InvalidCode::SmallOrder, "spends.cv", Some(i)));
+        }
+        let parsed = proof(&spend.proof, "spends.proof", i)?;
         let accepted = verify_proof(svk, &parsed, &input).is_ok();
         receipts.push(proof_receipt(
             "spendProof",
@@ -139,9 +142,9 @@ pub fn verify(bundle: &Sapling) -> Result<([u8; 32], Vec<Receipt>)> {
         sum += cv;
     }
     for (i, output) in bundle.outputs.iter().enumerate() {
-        let cv = point(&output.cv)?;
-        let cmu = scalar(&output.cmu)?;
-        let epk = point(&output.epk)?;
+        let cv = point(&output.cv, "outputs.cv", i)?;
+        let cmu = scalar(&output.cmu, "outputs.cmu", Some(i))?;
+        let epk = point(&output.epk, "outputs.epk", i)?;
         let cv_affine = cv.to_affine();
         let epk_affine = epk.to_affine();
         let input = [
@@ -151,10 +154,13 @@ pub fn verify(bundle: &Sapling) -> Result<([u8; 32], Vec<Receipt>)> {
             epk_affine.get_v(),
             cmu,
         ];
-        if bool::from(cv.is_small_order()) || bool::from(epk.is_small_order()) {
-            return Err("small-order Sapling output point".into());
+        if bool::from(cv.is_small_order()) {
+            return Err(invalid(InvalidCode::SmallOrder, "outputs.cv", Some(i)));
         }
-        let parsed = proof(&output.proof)?;
+        if bool::from(epk.is_small_order()) {
+            return Err(invalid(InvalidCode::SmallOrder, "outputs.epk", Some(i)));
+        }
+        let parsed = proof(&output.proof, "outputs.proof", i)?;
         let accepted = verify_proof(ovk, &parsed, &input).is_ok();
         receipts.push(proof_receipt(
             "outputProof",

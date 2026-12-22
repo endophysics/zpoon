@@ -88,6 +88,11 @@ def primary_inputs(root):
     for folder, pins in [(root, PINS), (ROOT, SOURCES)]:
         for name, value in pins.items():
             require(digest(folder / name) == value, 'pinned input: ' + name)
+    return expired_inputs(root)
+
+
+def expired_inputs(root):
+    """Common original blocks; callers must first verify their own pin sets."""
     cases = json.loads((ROOT / 'fixtures/nu8-acceptance/suffix.json').read_bytes())['cases']
     result = {}
     for case in cases:
@@ -348,6 +353,13 @@ def verify(root):
             'lean/Zcash/Runtime/NU8Acceptance.lean', 'lean/Zcash/Runtime/NU8AcceptanceProbe.lean'}, 'source inventory')
     for path, value in identity['source'].items():
         require(digest(producer / path) == value, 'wrong reviewed source ' + path)
+    known, jobs, rounds = verify_sessions(root, blocks, workers, read, transcript)
+    verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, identity, consumer)
+
+
+def verify_sessions(root, blocks, workers, read, transcript):
+    """Check all attempted jobs, including private branches that never publish."""
+    folder = root / 'Campaign'
     known, sessions_seen, jobs, rounds = {}, set(), 0, 0
     for key, steps in workers.items():
         prev = read(key)
@@ -413,6 +425,10 @@ def verify(root):
                 known[target] = now['observed']
             require(now['observed'] == known[target], name + ' replay state')
             prev = now
+    return known, jobs, rounds
+
+
+def verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, identity, consumer):
     def txids(name):
         return [r['txid'] for r in read(name)['attempts'][0]['resolution']['rows']]
     require(txids(B) == txids('h601-bad-legacy-auth') and blocks[B] != blocks['h601-bad-legacy-auth'],

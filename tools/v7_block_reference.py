@@ -290,6 +290,47 @@ def _decode_receipt(call):
         raise EvidenceError('Bool expected')
 
 
+def _refusal(request, failure):
+    _size(failure, 5)
+    kind, code, _ = (_string(_field(failure, key)) for key in ('kind', 'code', 'detail'))
+    site, index = (_field(failure, key) for key in ('site', 'index'))
+    if kind != 'invalid':
+        if site is not None or index is not None:
+            raise EvidenceError('failure location')
+        if (kind, code) not in {('unsupported', 'capability'), ('operational', 'unavailable'),
+                                ('provider', 'malformed')}:
+            raise EvidenceError('failure category')
+        raise EvidenceError(kind)
+    site = _string(site)
+    if request['pool'] == 'sapling':
+        points = ('spends.cv', 'spends.rk', 'outputs.cv', 'outputs.epk')
+        allowed = {'field-encoding': ('anchor', 'outputs.cmu'), 'point-encoding': points,
+                   'small-order': points, 'proof-encoding': ('spends.proof', 'outputs.proof')}
+    else:
+        allowed = {'field-encoding': ('anchor', 'actions.nf', 'actions.cmx'),
+                   'point-encoding': ('actions.cv', 'actions.rk', 'actions.epk'),
+                   'identity': ('actions.rk', 'actions.epk'), 'proof-length': ('proof',),
+                   'flags': ('flags',)}
+    if site not in allowed.get(code, ()):
+        raise EvidenceError('failure code or site')
+    name, dot, field = site.partition('.')
+    value = _field(request['bundle'], name)
+    if dot:
+        if type(index) is not int or not 0 <= index < len(_array(value)):
+            raise EvidenceError('failure index')
+        value = _field(value[index], field)
+    elif index is not None:
+        raise EvidenceError('failure index')
+    if site == 'flags':
+        if type(value) is not int or value < 0:
+            raise EvidenceError('Natural number expected')
+    else:
+        _hex(value, None)
+        if site != 'proof' and len(value) != (384 if code == 'proof-encoding' else 64):
+            raise EvidenceError('failure input')
+    raise EvidenceError('representation')
+
+
 def _decode_answers(scheduled, supplied):
     """Decode the entire exchange before applying any completion checks."""
     if len(_array(supplied)) != len(scheduled):
@@ -297,9 +338,9 @@ def _decode_answers(scheduled, supplied):
     for expected, answer in zip(scheduled, supplied, strict=True):
         if not compare(_field(answer, 'request'), expected):
             raise EvidenceError('echo')
-        if 'rejected' in answer:
+        if 'failure' in answer:
             _size(answer, 2)
-            raise EvidenceError('representation' if _string(answer['rejected']) else 'reason')
+            _refusal(expected, answer['failure'])
         _size(answer, 3)
         _hex(_field(answer, 'derived'), 'word')
         for call in _array(_field(answer, 'calls')):

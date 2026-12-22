@@ -160,7 +160,7 @@ def ActionFold (group : Zcash.Pools.Orchard.Statement.GroupOps)
   ∃ points, ActionCommitments raws points ∧
     (group.bindingKey points balance).representation = derived
 
-def Job.BindingFold (group : Zcash.Pools.Orchard.Statement.GroupOps) (j : Job) (e : Evidence) : Prop :=
+def Job.KeyFold (group : Zcash.Pools.Orchard.Statement.GroupOps) (j : Job) (key : Hash32) : Prop :=
   match j with
   | .old _ .sapling => True
   | .old r pool =>
@@ -171,11 +171,14 @@ def Job.BindingFold (group : Zcash.Pools.Orchard.Statement.GroupOps) (j : Job) (
     | none => False
     | some component => match component.tail with
       | none => False
-      | some tail => ActionFold group (component.actions.map (·.cv)) tail.balance e.derived
+      | some tail => ActionFold group (component.actions.map (·.cv)) tail.balance key
   | .modern j => match j.bundle with
     | .sapling _ => True
     | .protocol p => ActionFold group (p.actions.map (fun a => a.effect.cv))
-        p.source.owner.balance e.derived
+        p.source.owner.balance key
+
+def Job.BindingFold (group : Zcash.Pools.Orchard.Statement.GroupOps) (j : Job) (e : Evidence) : Prop :=
+  j.KeyFold group e.derived
 
 def NativeFoldMeaning (group : Zcash.Pools.Orchard.Statement.GroupOps)
     (js : List Job) (es : List Evidence) : Prop :=

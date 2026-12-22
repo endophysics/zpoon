@@ -38,14 +38,25 @@ fn verify(request: Request) -> Result<Value> {
         Request::Sapling(q) if q.revision == "Sapling" => sapling::verify(&q.bundle),
         Request::Orchard(q) if q.revision == "PostNu6_3" => protocol::verify(&q.bundle, false),
         Request::Ironwood(q) if q.revision == "PostNu6_3" => protocol::verify(&q.bundle, true),
-        _ => return Err("unsupported revision".into()),
+        _ => Err(VerifyError::Unsupported("revision")),
     };
     match result {
         Ok((derived, calls)) => {
             Ok(json!({"request":request, "derived":hex::encode(derived), "calls":calls}))
         }
-        Err(error) if error.starts_with("operational:") => Err(error),
-        Err(error) => Ok(json!({"request":request, "rejected":error})),
+        Err(error) => {
+            let failure = match error {
+                VerifyError::Invalid { code, site, index } =>
+                    json!({"kind":"invalid","code":code,"site":site,"index":index,"detail":""}),
+                VerifyError::Unsupported(detail) =>
+                    json!({"kind":"unsupported","code":"capability","site":null,"index":null,"detail":detail}),
+                VerifyError::Operational(detail) =>
+                    json!({"kind":"operational","code":"unavailable","site":null,"index":null,"detail":detail}),
+                VerifyError::Provider(detail) =>
+                    json!({"kind":"provider","code":"malformed","site":null,"index":null,"detail":detail}),
+            };
+            Ok(json!({"request":request, "failure":failure}))
+        }
     }
 }
 
@@ -93,6 +104,54 @@ fn dispatch(line: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn action_request() -> Value {
+        json!({"pool":"orchard","scope":{"job":7},"revision":"PostNu6_3",
+            "bundle":{"balance":0,"anchor":"00".repeat(32),"flags":255,
+                "actions":[{"cv":"00".repeat(32),"nf":"00".repeat(32),
+                    "rk":"00".repeat(32),"cmx":"00".repeat(32),"epk":"00".repeat(32),
+                    "auth":{"message":"00".repeat(32),"signature":"00".repeat(64)}}],
+                "proof":"","binding":{"message":"00".repeat(32),"signature":"00".repeat(64)}}})
+    }
+
+    #[test]
+    fn refusal_categories_are_closed_and_bound_to_the_request() {
+        let request = action_request();
+        let reply = dispatch(&request.to_string()).unwrap();
+        assert_eq!(reply["request"], request);
+        assert_eq!(reply["failure"], json!({"kind":"invalid","code":"flags",
+            "site":"flags","index":null,"detail":""}));
+
+        let mut unsupported = request.clone();
+        unsupported["revision"] = json!("unknown");
+        let reply = dispatch(&unsupported.to_string()).unwrap();
+        assert_eq!(reply["request"], unsupported);
+        assert_eq!(reply["failure"]["kind"], "unsupported");
+        assert_eq!(reply["failure"]["code"], "capability");
+
+        let mut malformed = request.clone();
+        malformed["bundle"]["actions"] = json!([]);
+        let reply = dispatch(&malformed.to_string()).unwrap();
+        assert_eq!(reply["failure"]["kind"], "provider");
+        assert_eq!(reply["failure"]["code"], "malformed");
+
+        let mut bad_anchor = request;
+        bad_anchor["bundle"]["flags"] = json!(0);
+        bad_anchor["bundle"]["anchor"] = json!("ff".repeat(32));
+        let reply = dispatch(&bad_anchor.to_string()).unwrap();
+        assert_eq!(reply["failure"]["kind"], "invalid");
+        assert_eq!(reply["failure"]["code"], "field-encoding");
+        assert_eq!(reply["failure"]["site"], "anchor");
+        assert!(reply["failure"]["index"].is_null());
+
+        let mut bad_point = action_request();
+        bad_point["bundle"]["flags"] = json!(0);
+        bad_point["bundle"]["actions"][0]["cv"] = json!("ff".repeat(32));
+        let reply = dispatch(&bad_point.to_string()).unwrap();
+        assert_eq!(reply["failure"]["code"], "point-encoding");
+        assert_eq!(reply["failure"]["site"], "actions.cv");
+        assert_eq!(reply["failure"]["index"], 0);
+    }
 
     #[test]
     fn duplicate_fields_are_rejected_before_dispatch() {

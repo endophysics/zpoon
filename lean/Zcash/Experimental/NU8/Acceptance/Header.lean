@@ -36,9 +36,10 @@ def projected (block : Block.Result) : Zcash.Primitives.Historical.Block :=
   fields ⟨fun _ => block.fingerprint, fun _ => block.headerId, fun _ => Zcash.Types.Hash32.zero⟩
     block.view []
 
-/-- Derive the entire contextual record before dispatching the expensive primitive.
-The local clock check is retryable; preceding contextual failures remain permanent.
-This intermediate value alone is not a successful header check. -/
+/-- Run historical contextual checks with the candidate time as checking time,
+so their local guard is automatically satisfied without changing historical
+failure order. Check target, proof of work and work before the separate retryable
+local-clock guard. Equihash and transaction checks have not yet run. -/
 def prepare (q : Scope) (block : Block.Result) : Except Failure HeaderRecord :=
   let p := q.before.profile.consensus.pow
   let h := block.view.header
@@ -48,8 +49,7 @@ def prepare (q : Scope) (block : Block.Result) : Except Failure HeaderRecord :=
     then .error (.rejected "equihash solution length")
     else .error (.unsupported "equihash parameters")
   else
-    match headerChecks q.before.asState (projected block) q.receivedAt with
-    | .error .localFuture => .error .timeDeferred
+    match headerChecks q.before.asState (projected block) (projected block).time with
     | .error _ => .error (.rejected "header context")
     | .ok () =>
       match decodeCompact h.nBits.toNat with
@@ -59,7 +59,10 @@ def prepare (q : Scope) (block : Block.Result) : Except Failure HeaderRecord :=
         else
           match Zcash.Header.Compact.workFor h.nBits.toNat with
           | none => .error (.rejected "work")
-          | some work => .ok ⟨block.headerId, h.time.toNat, h.nBits.toNat, work⟩
+          | some work =>
+            if (projected block).time ≤ q.receivedAt + q.before.profile.consensus.exceptions.localFutureSeconds then
+              .ok ⟨block.headerId, h.time.toNat, h.nBits.toNat, work⟩
+            else .error .timeDeferred
 
 def complete (expected : Request) (record : HeaderRecord) (reply : Reply) :
     Except Failure HeaderRecord :=

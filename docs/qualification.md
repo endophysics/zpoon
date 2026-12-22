@@ -2583,13 +2583,13 @@ Use the explicit `Zcash.Experimental.NU8.Acceptance` import and the
 cutoff below still applies to the older worker.
 
 **Deployment.** Use the [selected decision](../decisions/modern-conformance.json).
-The expired-stream regression uses `--legacy-h600` before the profile
-argument to schedule NU8 on the exact unscheduled `configured-regtest-nu7.json`
-base before genesis. The [funded history](../fixtures/nu8-acceptance/configured-regtest-nu8-history.json)
-already sets NU8 at H600. These fixtures use branch `0x42e13092`.
-`Deployment.select` uses the validated schedule, retained context,
-representation limits and optional exclusive `nu8Stop`, not a fixture
-hash or a fixed H639 cutoff. The proposal's height,
+`nu8_acceptance --deployment PROFILE HEIGHT` reports historical, modern,
+malformed or unsupported. The choice is by candidate height and typed consensus,
+not identifier or profile digest. Profile bytes, SHA-256, network compatibility
+and checked genesis must still match; a change requires fresh evidence.
+The [funded history](../fixtures/nu8-acceptance/configured-regtest-nu8-history.json)
+and expired-stream H600 lane are regression cases, not applicability rules.
+On branch `0x42e13092` the proposal's height,
 branch and receipt time do not select policy. The first header still commits
 to its NU7 parent history. Only the child MMR begins a new V3 epoch; the
 pools, note frontiers, anchors, nullifiers, old balances and NSM reserve do
@@ -2598,6 +2598,52 @@ The economics schedule and comparison use the separate contemporary ZIP
 revision in the decision. There is no public activation, peer selection or
 greatest-work rule here. A later upgrade, unsupported public gross domain
 or exhausted representation budget is not evidence of an invalid signature.
+
+**Capability limits.** `Deployment.select_iff` characterizes the interval.
+An absent activation is unscheduled, not an instruction to guess public
+metadata. An explicit `consensus.nu8Stop` is exclusive; absent means no known
+successor. Independently, stop before 500,000,000 (height/time interpretation).
+Unknown upgrades cannot be enabled via this interface.
+
+| Family | Required or excluded |
+| --- | --- |
+| Deployment | Inherited `validDeployment` and ZIP 219: strictly ordered prerequisites through NU7, explicit NU7 parameters, later NU8, u32 heights, nonempty identity and 64-character scope digest. No coincident or skipped upgrades. |
+| Header | Equihash (48,5) or (200,9) with canonical solution lengths, positive representable targets, inherited spacing and adjustment bounds. A full 102-header NU7 averaging window plus 11 earlier median headers and represented parent MMR are mandatory even on exception paths. Short or fabricated history is not substituted. |
+| Rewards | Inherited even slow start, positive halving intervals in the required ratio, valid funding periods, recipients, rates, disbursements, maturity and NU7 parameters. Seed once at NU7; reissuance no earlier than NU7. Redirect only the selected active stream; ends are exclusive. No new lockbox disbursement policy. Signed monetary bound below 2^63; intermediate and final ledger ranges remain checked. |
+| Formats | V5/V6/V7 under the same selected NU8 policy, including old-only blocks. No V1–V4, new PQ variants, unimplemented circuits, public gross-flow interpretation beyond the selected V7 subdomain, or automatic fallback to an older branch. |
+| Construction | Whole original buffer, u64 job and check time, count and digest budgets at most 2,000,000. Source framing, per-message limits, padded Merkle capacity, Script traces, exact charges, note-tree capacity and bounded history encoding are additional obligations. Sequence, expiry, timestamp and signed fee/range checks still apply independently of resource availability. |
+
+`Deployment.WireRepresentable` separates the import limits from scheduling
+and economic validity. All consensus integer fields use u32 or signed i64,
+except the display-hash PoW limit (256 bits). This includes both optional
+PoW/MTP thresholds and the Sprout checkpoint height and amount. Vectors are
+bounded at 2,000,000 items, byte strings at 268,435,456 bytes and raw genesis
+hex must be even-length lowercase. No out-of-range value becomes absent.
+`Wire.decodeConsensus_iff` relates the maintained decoder to field-by-field
+JSON values, including the order of every vector. `Wire.admissible_decode_iff`
+removes the integer side condition for a supported deployment. Shape, hashes,
+byte grammar, frame availability and profile-to-genesis binding still matter.
+
+`--economics PROFILE HEIGHT RESERVE` projects zero-fee issuance and both
+deposits for an explicit parent reserve. This is a parameter probe, not a
+block verdict, proof of seed backing or imported ancestry. The independent
+[integer reader](../tools/nu8_deployment_rewards.py) covers stream endpoints,
+reissuance and one/zero-zat halvings. The [deployment driver](../tools/nu8_deployment_driver.py)
+checks every child against an independent reconstruction from the historical
+observation, deployment and original bytes. This reader covers no-fee
+transparent blocks only, including a V5 coinbase with a V7 legacy spend.
+For successful attempts it also checks the header request and verdict,
+resolved coin occurrences, ordered Script events (including the H502 P2PKH
+signing message and result), empty demand, recovery, charges, history and
+empty-append tree schedules. Tree answers come from a pinned subset of two
+separate primitive inventories; this checks the transcript, not the native
+compression functions or changes to shielded pools. `controls-reviewed`
+reconsumes immutable producer transcripts with a distinct reader. `controls`
+exercises current runs. `nu8_deployment_successors.py compare --root D`
+qualifies both A500–H502 sessions independently before comparing them.
+The [mixed reader](../tools/nu8_deployment_regressions.py) reconstructs the
+separate H600 states, including unpublished attempts and cold replays.
+Neither an observed historical cut nor a supplied-state control proves ancestry.
 
 **State and trust.** `scope` takes one complete predecessor, generation,
 original buffer and received time. The old UTXO table is derived from the
@@ -2613,14 +2659,59 @@ The SHA interpretation, successful Equihash verdict, reached VM/Bonsai and
 shielded operations, parameter/build correspondence, Action binding-key fold
 and point encoding, recovery primitives and note-tree compression meanings
 remain explicit. Local BLAKE and assembly do not use a whole-append oracle.
-`tree_progress` and `Header.check_progress` are scoped converses, not
-universal completeness or provider availability.
+`Admitted` specifies complete framing, occurrence commitments, ordered
+resolution, valid authorization traces, recovery, economic constraints and
+independent state equations. `PreparedSource.complete` derives both actual
+preparations. `scoped_complete` constructs a common ticket and its exact
+`Prescription.after` from fidelity, initial root agreements, check-time
+eligibility and realizing channels. `ScopedProgress.unique` compares children
+for the same staged backend. `admitted_progress` constructs a faithful ideal
+backend from the granular witnesses, not a process-availability guarantee.
+`activation_history` threads actual successes and fidelity over finite original
+suffixes with a fixed build and primitive meanings. It neither proves every
+source witness exists nor identifies acceptance with an arbitrary validator.
+
+`SourceHistory.Facts.admitted` starts with original bytes, framing, value and
+resolution facts, digest and effect bounds and a representable canonical
+history extension. `SourceReplies.Source` supplies ordered script traces,
+per-call shielded truth, binding-key and encoding facts and recovery steps.
+It does not supply a transport plan, answers, `Ready` or a successful check.
+These facts construct owned responses and the admitted plan. Canonical tree
+and MMR construction needs faithful prior representations, initial roots,
+capacity and encoding bounds. `Admitted.prescription_unique` gives equality
+of the complete child even across distinct plans, answers and provider builds
+under the same meanings, parent, scope, roots and eligibility.
+`SourceHistory.activation_and_spend` takes an `Origin` and two source
+derivations: a quiet activation and a successor spending an old OP_TRUE
+output. It derives the second parent’s fidelity, a nonempty truthful script
+transcript and a two-block validated suffix.
+
+The [supplied-state example](../lean/Tests/NU8Witness/Witness.lean) constructs
+both derivations for fixed original blocks: NU8 activation at H499 and a
+V5 OP_TRUE spend of seven zats at H500, generations zero and one. The
+represented H498 parent has a one-leaf NU7 cache and a retained noncoinbase
+output. The first accepted child, including its reset cache, is the second
+parent. `supplied` derives both admissions, pure and staged progress, the
+nonempty old-script transcript, validated suffix and final representation.
+It assumes eight SHA-256 equalities (two block fingerprints, two double
+header hashes and a double transaction-pair hash), two Equihash (200, 9)
+verdicts, Sapling and Action empty-root agreements, and `PQ.Refines` for
+the fixed build and meanings. No PQ verification is demanded. The audit
+checks the SHA and Equihash calls separately on the exported constants;
+those checks are not kernel proofs of primitive correctness.
+
+`fromOrigin` specializes the history theorem **if** an authorized historical
+path embeds as this predecessor. No path to the model cut is supplied or
+claimed. Neither example proves availability or publication in one process.
+[Source challenges](../tools/nu8_source_witness_mutations.py) strengthen the
+original time bound with `False` or generation zero, without changing
+constructor arity. These are separate from structural premise-drift controls.
 
 `Retained.switchM` validates replacements privately. A rejected or unavailable
 later block preserves the entire published path, including any branch that
 was provisionally detached. Generation advances retire outstanding work;
 reissuance validates again. `accept_history` needs an executed, authorized
-historical path to the activation predecessor with the selected initial roots, not an
+historical path through A−1 with the selected initial roots, not an
 arbitrary imported snapshot. `Chain.live`, `Chain.pq_creator`,
 `Chain.pool_lookup` and `Chain.money` describe the retained suffix and
 `Source.conservation` preserves the predecessor's signed gap. A stronger
@@ -2631,8 +2722,11 @@ supply conclusion still needs the separate historical seed audit.
 initialize and advance files, SHA and BLAKE workers, historical native
 worker, production Bonsai executable, its SHA-256, its Cargo.lock SHA-256
 and the production shielded worker. The replay consumes the checked genesis
-and original blocks through the activation predecessor with receipts,
-never a post-activation snapshot.
+and the original blocks with receipts through A−1, never a post-activation
+snapshot. Only the exact unscheduled `configured-regtest-nu7.json` regression
+takes the leading `--legacy-h600` switch. That override applies before genesis;
+the separate `supplied-funded` test control changes the predecessor profile
+and cannot discharge `Origin`.
 Use the session and generation in the latest reply. Send sorted compact
 JSON, one line per command. `switch` takes `session`, `generation`, `detach`
 (newest-first prefix of `issued`) and `blocks` (oldest first, each with
@@ -2641,19 +2735,53 @@ place of those arrays. `resume` rechecks the owner and source before
 collecting fresh evidence. Only `ok` on a completed switch/resumption
 publishes. Inspect `progress`, `attempts`, `phase` and `observed`; `stale`,
 `provider`, `operational`, `unsupported` and `rejected` are distinct.
+`timeDeferred` means the deterministic header checks passed, including
+median time, active MTP upper limit, canonical required difficulty, supported
+target, header hash and work. Only local eligibility failed at that cut;
+Equihash, authorization and child construction are **not** established.
+Recheck the same bytes on the same parent with a later checking time, fresh
+generation and fresh evidence, retaining the original network reception rank.
+`nu8_deployment_headers.py verify --root D` distinguishes permanent compound
+faults, genuine deferral and an isolated eligible-rejection worker.
 
 Header context, solution length, target and work precede dispatch. Both
 Equihash and mixed shielded exchanges bound the deadline (60 s), stdout
 (64 MiB) and stderr (1 MiB) and terminate failed process groups. Mixed
 requests are limited to 32 MiB. A limit, timeout or unavailable executable
 is operational; an unsupported representation is unsupported; malformed,
-foreign, contradictory or incomplete replies are provider failures. A
-well-associated negative verdict is rejection. If multiple faults coexist,
+contradictory or incomplete replies are provider failures. Foreign mixed
+shielded requests are stale. A well-associated false verification receipt is
+rejection at authorization, distinct from an early input refusal.
+If multiple faults coexist,
 cheap header failure now precedes provider failure; transparent rejection
 precedes any shielded/recovery dispatch. The final authorization join
 replays the pure transparent check, not the native work. Test-only callers
 reduce the bounds and inject local transport faults; these are not proof
 or signature experiments.
+
+The mixed shielded provider returns exactly `request,derived,calls` or
+`request,failure`. The latter contains `kind,code,site,index,detail`.
+The complete request must match; `detail` is diagnostic text only.
+`unsupported/capability`, `operational/unavailable` and `provider/malformed`
+have null site and index. Unknown, contradictory or legacy replies are not
+invalidity. For `invalid`, a bundle field has null index; a collection field
+has the exact zero-based occurrence. The following are the only early
+negative assertions trusted of the native adapter:
+
+| Code | Source assertion |
+| --- | --- |
+| `field-encoding` | Noncanonical anchor, Sapling `outputs.cmu`, or Action `actions.nf`/`actions.cmx`. |
+| `point-encoding` | Invalid Sapling `spends.cv`/`spends.rk` or `outputs.cv`/`outputs.epk`, or Action `actions.cv`/`actions.rk`/`actions.epk`. |
+| `small-order` | Small-order Sapling point at one of the four Sapling point sites above. |
+| `identity` | Identity Action `actions.rk` or `actions.epk`. |
+| `proof-encoding` | Undecodable 192-byte Sapling `spends.proof` or `outputs.proof`. |
+| `proof-length` / `flags` | Wrong Action bundle `proof` length for the count, or `flags` illegal for the selected version. |
+
+Association checks location and representation, not the truth of a native
+verdict. Injected failures exercise classification and retirement only;
+`native-invalid.json` is a separate real producer observation. Configuration,
+malformed transport and unavailable parameters cannot establish invalidity.
+Recovery keeps its own source-bound contract.
 
 **Qualification.** Use a fresh external `E` with `Prefix-complete`,
 `LivePrefix`, `LiveFixtures`, `MixedFixtures` and `ShieldedFixtures` from

@@ -18,7 +18,7 @@ import tempfile
 import tomllib
 
 from mutation_module_closure import Closure
-from nu8_acceptance_audit import FULL_MODULES, FULL_ROOTS, audit_source
+from nu8_acceptance_audit import FULL_MODULES, FULL_ROOTS, WIRE_ROOTS, WITNESS_ROOTS, audit_source, witness_calls
 from source_identity import vendor_content
 
 PROGRAMS = {'worker': 'lean/.lake/build/bin/nu8_acceptance',
@@ -26,8 +26,10 @@ PROGRAMS = {'worker': 'lean/.lake/build/bin/nu8_acceptance',
             'sha': 'target-1/release/sha256-batch', 'blake': 'target-1/release/blake2b256-batch',
             'native': 'target-2/release/historical-canopy-reference', 'pq': 'target-3/release/bonsai-native',
             'shielded': 'target-4/debug/shielded-native'}
-AUDIT_FILES = ('inventory.json', 'Build.log', 'KernelAudit.lean', 'KernelAudit.log', 'Public.lean', 'Public.log',
-               'Stable0.lean', 'Stable0.log', 'Stable1.lean', 'Stable1.log')
+_HISTORICAL_AUDIT_FILES = ('inventory.json', 'Build.log', 'KernelAudit.lean', 'KernelAudit.log', 'Public.lean',
+                           'Public.log', 'Stable0.lean', 'Stable0.log', 'Stable1.lean', 'Stable1.log')
+AUDIT_FILES = _HISTORICAL_AUDIT_FILES + ('SourceWitness.lean', 'SourceWitness.log')
+AUDITED_ROOTS = FULL_ROOTS + WIRE_ROOTS + WITNESS_ROOTS
 FEATURES = {'worker': 'lean', 'controls': 'lean test controls', 'sha': 'zebra-oracle', 'blake': 'zebra-oracle',
             'native': 'offline-native --no-default-features', 'pq': 'bonsai-native --no-default-features',
             'shielded': 'shielded-native --no-default-features'}
@@ -72,7 +74,7 @@ def source_inventory(root):
     for directory, suffixes in [('lean', {'.lean'}), ('tools', {'.py'}), ('crates', {'.rs', '.toml', '.lock'}),
                                 ('xtask', {'.rs', '.toml'}), ('profiles', {'.json'}), ('decisions', {'.json'}),
                                 ('fixtures/nu8-acceptance', {'.json'}), ('fixtures/nu8-economics', {'.json'}),
-                                ('tests/nu8-acceptance', {'.py', '.lean'})]:
+                                ('tests/nu8-acceptance', {'.py', '.lean'}), ('tests/nu8-deployment', {'.lean'})]:
         for base, children, names in os.walk(root / directory):
             children[:] = [n for n in children if n not in ('.lake', 'target', '__pycache__')]
             for name in names:
@@ -96,38 +98,68 @@ def vendor(root):
     return pin
 
 
-# Detached checks must not import a producer's audit module. The maintained
-# deployment adds progress roots and direct-dependency/premise checks. Bind the
-# exact generator and generated kernel program, as well as the checked log.
-def proof_roots(root):
-    if info(root / 'tools/nu8_acceptance_audit.py')['sha256'] != 'cdd7f4b003f9f3b554a0f7b32415914a4ea6ea346bbd66e488f6af67430f8e1b':
-        return FULL_ROOTS
-    return FULL_ROOTS + ['Zcash.Experimental.NU8.Acceptance.' + name for name in (
-        'Deployment.enabled_iff', 'Deployment.select_iff', 'Supported.select', 'ActivationCut.no_reseed',
-        'ActivationCut.historicalWindow', 'Origin.lift', 'Header.Admissible.recheck', 'PreparedSource.complete',
-        'PreparedSource.deferred', 'ConstructibleState.complete', 'Admitted.authorized', 'realizing_provider',
-        'scoped_complete', 'ScopedProgress.unique', 'admitted_progress', 'Admitted.successor', 'activation_history')]
+# Detached readers use their own generator for the current audit. Only the exact
+# producers pinned by the acceptance and transition readers use historical audits;
+# bind both the historical generator and its output without executing producer code.
+_HISTORICAL_MODULES = ['Zcash.Experimental.NU8.Acceptance', 'Zcash.Runtime.NU8Acceptance',
+                       'Zcash.Runtime.NU8AcceptanceProbe']
+_ACCEPTANCE_ROOTS = ['Zcash.Experimental.NU8.Acceptance.' + name for name in (
+    'validate', 'validateM', 'validate_sound', 'validateM_sound', 'Execution.sound',
+    'Header.check_sound', 'Header.checkM_id', 'Retained.switchM', 'embed_exact', 'exact_inventory',
+    'accept_history', 'Chain.money', 'Chain.pool_lookup', 'Chain.live', 'Chain.pq_creator',
+    'Source.conservation', 'switch_active', 'failure_retains', 'validate_recorded', 'validateM_recorded',
+    'tree_progress')]
+_TRANSITION_ROOTS = _ACCEPTANCE_ROOTS + ['Zcash.Experimental.NU8.Acceptance.' + name for name in (
+    'Deployment.enabled_iff', 'Deployment.select_iff', 'Supported.select', 'ActivationCut.no_reseed',
+    'ActivationCut.historicalWindow', 'Origin.lift', 'Header.Admissible.recheck', 'PreparedSource.complete',
+    'PreparedSource.deferred', 'ConstructibleState.complete', 'Admitted.authorized', 'realizing_provider',
+    'scoped_complete', 'ScopedProgress.unique', 'admitted_progress', 'Admitted.successor', 'activation_history')]
+_HISTORICAL_AUDITS = {
+    # Revision: (proof roots, audit generator SHA-256, generated kernel program SHA-256).
+    '80c9f2c368037cd3999b52d635c22226acedaa89': (
+        _ACCEPTANCE_ROOTS, 'ea1669f45bbd6560ed144a727e44869af2cf13933ca99b9a75589143e6876d38',
+        '7762516f2b9fa6238cc92002dd3744e295e131eb6efadd5a2fcf1920623c9ece'),
+    '338ad48f05b64fd8a4dcd9947481f7c3303144f5': (
+        _TRANSITION_ROOTS, 'cdd7f4b003f9f3b554a0f7b32415914a4ea6ea346bbd66e488f6af67430f8e1b',
+        'd3c4b08782ca62c10a8891a037fc8a2ac7dc5d13873ed3a3f2c927151268166d'),
+}
 
 
-def audit(root, evidence):
+def proof_roots(revision_id):
+    historical = _HISTORICAL_AUDITS.get(revision_id)
+    return AUDITED_ROOTS if historical is None else historical[0]
+
+
+def audit(root, evidence, revision_id):
+    historical = _HISTORICAL_AUDITS.get(revision_id)
+    modules = FULL_MODULES if historical is None else _HISTORICAL_MODULES
     folder = evidence / 'Audits/Full'
     inv = load(folder / 'inventory.json')
-    closure = Closure(root, FULL_MODULES, None)
+    closure = Closure(root, modules, None)
     require(set(inv) == set(closure.sources), 'audit module closure mismatch')
     for module, source in closure.sources.items():
         require(inv[module].get('source') == source, 'audit source mismatch: ' + module)
         require(set(inv[module]['artifacts']) == {'.ir', '.ir.sig', '.olean', '.olean.private', '.olean.server'},
                 'audit artifact inventory: ' + module)
-    roots = proof_roots(root)
-    if roots == FULL_ROOTS:
-        require((folder / 'KernelAudit.lean').read_text() == audit_source(FULL_MODULES, roots, True), 'foreign kernel audit')
+    if historical is None:
+        require((folder / 'KernelAudit.lean').read_text() == audit_source(modules, FULL_ROOTS, True),
+                'foreign kernel audit')
+        require((folder / 'SourceWitness.lean').read_bytes() ==
+                (root / 'tests/nu8-deployment/SourceWitness.lean').read_bytes(), 'foreign source witness')
+        witness_calls((folder / 'SourceWitness.log').read_text())
+        files = AUDIT_FILES
     else:
-        require(info(folder / 'KernelAudit.lean')['sha256'] == 'd3c4b08782ca62c10a8891a037fc8a2ac7dc5d13873ed3a3f2c927151268166d',
-                'foreign maintained kernel audit')
+        _, generator, kernel = historical
+        require(info(root / 'tools/nu8_acceptance_audit.py')['sha256'] == generator,
+                'foreign historical audit generator')
+        files = _HISTORICAL_AUDIT_FILES
     log = (folder / 'KernelAudit.log').read_text()
-    for name in roots:
+    for name in proof_roots(revision_id):
         require('AXIOMS ' + name + ' standard allowlist only' in log, 'audit proof root: ' + name)
-    return {name: info(folder / name) for name in AUDIT_FILES}
+    inventory = {name: info(folder / name) for name in files}
+    if historical is not None:
+        require(inventory['KernelAudit.lean']['sha256'] == kernel, 'foreign historical kernel audit')
+    return inventory
 
 
 def program_info(programs):
@@ -143,7 +175,7 @@ def check_build(root, evidence, revision_id, sources, programs):
     require(receipt['vendor'] == load(root / 'requirements/vendor-zebra.json'), 'vendor identity mismatch')
     require(receipt['features'] == FEATURES and receipt['commands'] == COMMANDS, 'production feature identity')
     require(receipt['programs'] == programs and programs.keys() == PROGRAMS.keys(), 'build executable identity')
-    require(receipt['audit'] == audit(root, evidence), 'audit inventory mismatch')
+    require(receipt['audit'] == audit(root, evidence, revision_id), 'audit inventory mismatch')
     require(receipt['logs'] == build_logs(evidence), 'build log inventory')
     lean = tomllib.loads((root / 'toolchains.lock.toml').read_text())['lean']
     rust = tomllib.loads((root / 'rust-toolchain.toml').read_text())['toolchain']['channel']
@@ -207,7 +239,8 @@ def build(root, evidence, workspace, expected):
     revision(root, expected)
     require(source_inventory(root) == sources == source_inventory(tree) and vendor(tree) == pin, 'source changed during build')
     receipt = {'format': 'nu8-build-receipt-v1', 'revision': expected, 'sources': sources, 'vendor': pin,
-               'audit': audit(tree, evidence), 'features': FEATURES, 'commands': COMMANDS, 'logs': build_logs(evidence),
+               'audit': audit(tree, evidence, expected), 'features': FEATURES, 'commands': COMMANDS,
+               'logs': build_logs(evidence),
                'tool_versions': versions, 'programs': program_info(paths),
                'boundary': 'Local build observations. Content integrity is not authentication or independent reproduction.'}
     dump(evidence / 'Proofs/Build.json', receipt)
@@ -225,7 +258,8 @@ def observe(root, evidence, programs, expected):
 def seal_before(root, evidence, programs, expected, output):
     before = observe(root, evidence, programs, expected)
     dump(output, {'format': 'nu8-qualification-v1', 'revision': expected, 'before': before,
-                  'proof_roots': proof_roots(root), 'features': FEATURES, 'audit': info(evidence / 'Audits/Full/inventory.json'),
+                  'proof_roots': proof_roots(expected), 'features': FEATURES,
+                  'audit': info(evidence / 'Audits/Full/inventory.json'),
                   'scope': 'Exact sources, vendor pin, toolchains, logs and outputs in the hash-bound Proofs/Build.json. No compiler, registry cache or executable is needed for detached checks.'})
 
 
@@ -249,7 +283,8 @@ def verify(root, evidence, manifest, archive_revision=None, excluded=None):
     require(obj.get('format') == 'nu8-qualification-v1', 'qualification format')
     if archive_revision is not None:
         require(obj['revision'] == archive_revision, 'archive revision mismatch')
-    require(obj['features'] == FEATURES and obj['proof_roots'] == proof_roots(root), 'qualification scope mismatch')
+    require(obj['features'] == FEATURES and obj['proof_roots'] == proof_roots(obj['revision']),
+            'qualification scope mismatch')
     require(obj['after'] == obj['before'], 'campaign input drift')
     programs = obj['before']['programs']
     build_id = check_build(root, evidence, obj['revision'], source_inventory(root), programs)

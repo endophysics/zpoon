@@ -29,7 +29,9 @@ def main():
     calls=json.loads((d/'h603-native-shielded.json').read_bytes())
     if (len(calls['responses'])!=2 or
             any(q['scope']['rawSha256']!=meta['sha256'] for q in calls['requests']) or
-            any('rejected' in r or not all(c['accepted'] for c in r['calls']) for r in calls['responses'])):
+            any(set(r) != {'request', 'derived', 'calls'} or r['request'] != q or
+                not all(c['accepted'] for c in r['calls'])
+                for q, r in zip(calls['requests'], calls['responses'], strict=True))):
         raise ValueError('native source-bound verification evidence failed')
     paths=['h599-note-scan.json','h603-factory-transcript.jsonl','h603-notes-authorization.json',
            'h603-native-shielded.json','h603-sapling.json','h603-orchard.json','h603-projection.json','h603-mined.json']

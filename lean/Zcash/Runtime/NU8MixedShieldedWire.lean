@@ -111,7 +111,8 @@ def collectWithTrace (limits : Limits) (native : String) (jobs : List Json) (tra
   return do
     if lines.getLast? != some "" || lines.length != jobs.length + 1 then throw "cardinality"
     for (job,line,reply) in replies do
-      if line != reply.compress || (← reply.getObjVal? "request") != job then throw "association"
+      if line != reply.compress then throw "malformed"
+      if (← reply.getObjVal? "request") != job then throw "foreign"
     return replies.map (·.2.2)
 
 def collect (native : String) (jobs : List Json) : IO (Except String (List Json)) := do
@@ -168,10 +169,11 @@ private def receipt (j : Json) : Except String Zcash.Experimental.NU8.Authorizat
   return ⟨⟨← role j, ← args (← j.getObjVal? "args")⟩, ← (← j.getObjVal? "accepted").getBool?⟩
 
 def decodeEvidence (j : Json) : Except String Evidence := do
-  if let .ok rejected := j.getObjVal? "rejected" then
+  if let .ok failure := j.getObjVal? "failure" then
     exactSize j 2
-    if (← rejected.getStr?).isEmpty then throw "provider"
-    throw "invalid"
+    let request ← j.getObjVal? "request"
+    let category ← Zcash.Runtime.WireV7.AuthorizationWire.refusal request failure
+    throw category
   exactSize j 3
   return ⟨← readWord (← j.getObjVal? "derived"),
     ← (← (← j.getObjVal? "calls").getArr?).toList.mapM receipt⟩
@@ -185,10 +187,10 @@ def runWithTrace (limits : Limits) (native : String) (p : Plan) (trace : IO.Ref 
     | .ok requests => pure requests
   let responses ← match ← collectWithTrace limits native requests trace with
     | .error e =>
-      return .error (if e == "limit" || e == "timeout" || e == "capability" then e else "provider")
+      return .error (if e == "limit" || e == "timeout" || e == "capability" || e == "foreign" then e else "provider")
     | .ok responses => pure responses
   let es ← match responses.mapM decodeEvidence with
-    | .error e => return .error (if e == "invalid" then "invalid" else "provider")
+    | .error e => return .error (if e == "invalid" || e == "unsupported" || e == "operational" then e else "provider")
     | .ok es => pure es
   return .ok (es, ← trace.get)
 

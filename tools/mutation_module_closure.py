@@ -140,11 +140,14 @@ class Closure:
 
         for root_module in roots:
             visit(root_module)
-        # FeesProfile embeds the reviewed profile with include_str relative to
-        # the Lean source. The pristine and mutated roots share a fresh parent.
+        # These include_str inputs are relative to the importing Lean file,
+        # outside lean/. Copy them into the same isolated parent as the cone.
         self.inputs = {}
-        if 'Zcash.Runtime.FeesProfile' in self.graph:
-            name = 'profiles/configured-regtest-nu7.json'
+        for module, name in (
+                ('Zcash.Runtime.FeesProfile', 'profiles/configured-regtest-nu7.json'),
+                ('Zcash.Runtime.NU8Acceptance', 'fixtures/nu8-economics/configured-regtest-nu8-funded.json')):
+            if module not in self.graph:
+                continue
             source = self.root.parent / name
             if source.resolve() != source or not source.is_file():
                 raise ValueError('missing or indirect embedded profile')

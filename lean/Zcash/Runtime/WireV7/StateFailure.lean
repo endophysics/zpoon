@@ -175,7 +175,10 @@ def classify : ShieldedState.Error → Failure
       -- budget. `inventory` is a signing-message association failure.
       let category := if e == "notV7" then "unsupported" else if e == "inventory" then "provider" else "rule"
       { mk ("schedule:" ++ e) category "schedule" with reason := some e }
-  | .verifier e => { mk e (if e == "limit" then "resource" else if e == "representation" then "rule" else "provider") "verifier" with reason := some e }
+  | .verifier e =>
+      { mk e (if e == "limit" then "resource" else if e == "representation" then "rule"
+        else if e == "unsupported" then "unsupported" else if e == "operational" then "operational"
+        else if e == "foreign" then "stale" else "provider") "verifier" with reason := some e }
   | .authorization .association => mk "provider" "provider" "authorization"
   | .authorization .invalid => mk "invalid" "invalid" "authorization"
 

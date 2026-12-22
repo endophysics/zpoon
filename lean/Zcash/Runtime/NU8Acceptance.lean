@@ -94,6 +94,8 @@ private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.C
     | .error "timeout" => return .error (.operational "shielded timeout")
     | .error "capability" => return .error (.operational "shielded capability")
     | .error "unsupported" => return .error (.unsupported "shielded request")
+    | .error "operational" => return .error (.operational "shielded provider")
+    | .error "foreign" => return .error (.stale "shielded association")
     | .error "invalid" => return .error (.rejected "shielded input")
     | .error e => return .error (.provider ("shielded: " ++ e))
     | .ok pair => pure pair

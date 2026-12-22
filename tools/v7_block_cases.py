@@ -355,5 +355,8 @@ def transport_cases(rows):
         if label.endswith('-epk'):
             q = _variant(selected, original, 'shielded-decode-' + label + '-rejected', 'shielded-decoding')
             answer, = q['interpreted']
-            q['interpreted'] = [dict(request=answer['request'], rejected='identity epk')]
+            orchard = label.startswith('orchard')
+            q['interpreted'] = [dict(request=answer['request'], failure=dict(
+                kind='invalid', code='identity' if orchard else 'small-order',
+                site='actions.epk' if orchard else 'outputs.epk', index=0, detail='identity epk'))]
     return selected[len(rows):]

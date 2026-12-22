@@ -17,6 +17,12 @@ theorem enabled_iff (p a) : enabled p a = true ↔ Admissible p a := by
   simp only [enabled, Bool.and_eq_true, decide_eq_true_eq, Zip219.validProfile_iff,
     Admissible, and_assoc]
 
+/-- Selection entails the independent DTO integer bounds, not merely the
+semantic parameter checks. -/
+theorem Admissible.wireRepresentable {p a} (valid : Admissible p a) :
+    WireRepresentable p.consensus := by
+  exact valid.2.1.2.2.2.2.2.2.2.2.2.2.2.2
+
 theorem select_iff (p h a) : select p h = .ok (.modern a) ↔
     Admissible p a ∧ Within p h ∧ a ≤ h := by
   constructor
@@ -37,6 +43,10 @@ theorem select_iff (p h a) : select p h = .ok (.modern a) ↔
           · intro e; cases e
   · rintro ⟨allowed,range,activated⟩
     simp [select, allowed.2.1.1, (enabled_iff ..).mpr allowed, range, activated]
+
+theorem selected_wireRepresentable {p h a} (selected : select p h = .ok (.modern a)) :
+    WireRepresentable p.consensus :=
+  ((select_iff ..).mp selected).1.wireRepresentable
 
 theorem select_modern {p h a} (selected : select p h = .ok (.modern a)) :
     p.consensus.activations.nu8 = some a ∧ a ≤ h := by
