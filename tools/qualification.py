@@ -686,6 +686,7 @@ MANDATORY_CASES = {
         'OfflineConfigurationRegressions.test_invalid_authored_fields_do_not_regenerate_outputs',
         'OfflineConfigurationRegressions.test_exchange_never_coerces_omits_or_accepts_duplicate_fields',
         'OfflineConfigurationRegressions.test_generation_is_path_independent_without_native_or_lean_tools',
+        'OfflineConfigurationRegressions.test_matching_generated_profile_cannot_hide_a_stale_toolchain',
     },
     "measure_mainnet_stage_regressions.py": {
         'ChildrenCapabilityRegressions.test_missing_and_denied_children_interface_never_spawn',
