@@ -85,7 +85,7 @@ def additional_blocks():
     return pins
 
 
-def content_check(name, data, test_secrets):
+def content_check(name, data, test_secrets, *, binary_inputs=None):
     # Native artifacts are all excluded, including universal/fat Mach-O and archives.
     magics = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
               b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
@@ -103,6 +103,10 @@ def content_check(name, data, test_secrets):
     }
     block = PurePosixPath(name).stem
     raw = name == f"MixedFixtures/{block}.raw" and (blocks.get(block) or additional_blocks().get(block)) == digest(data)
+    # Other review consumers may supply a verified upstream tree or a
+    # separately checked original-block inventory. Never permit native magic.
+    if binary_inputs is not None and name in binary_inputs:
+        raw = binary_inputs[name] == digest(data)
     if data.startswith(magics) or (b"\0" in data and not raw):
         fail("binary content forbidden: " + name)
     if (PRIVATE.search(data) or SENSITIVE_NAMES.search(PurePosixPath(name).name)) and name not in test_secrets:

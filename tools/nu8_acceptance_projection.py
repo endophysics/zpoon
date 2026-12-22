@@ -26,8 +26,9 @@ LIVE_PROFILE = FUNDED_PROFILE.parents[1] / 'nu8-acceptance/configured-regtest-nu
 POOLS = ('sapling', 'orchard', 'ironwood')
 PRIMARY = ('h600', 'h601', 'h602', 'h603')
 LIVE = tuple('live-' + n for n in PRIMARY)
-BRANCHES = (PRIMARY, PRIMARY[:3] + ('h603-v7',), ('h600-competing',), ('funded-h600',),
-            LIVE, ('live-competing-h600', 'live-competing-h601'))
+BRANCHES = (PRIMARY + ('h604-continuation',), PRIMARY[:3] + ('h603-v7',), ('h600-competing',), ('funded-h600',),
+            LIVE, ('live-competing-h600', 'live-competing-h601'),
+            ('h600-coinbase-removal',), ('h600-sigops-limit',))
 
 
 def lineage(name):
@@ -67,7 +68,7 @@ def _table(entries):
     return table
 
 
-def check_initial(root: Path, observed: dict, origin='h599'):
+def check_initial(root: Path, observed: dict, origin='h599', *, stop=640):
     """Check every H599 coordinate against the genuine historical observation."""
     root = Path(root)
     expected = json.loads((root / prefix(origin) / 'h599.json').read_text())['state']
@@ -94,7 +95,7 @@ def check_initial(root: Path, observed: dict, origin='h599'):
     _eq('initial FDLDF', observed['fdldf'], 0)
     _eq('decision', observed['decision'], DECISION)
     _eq('activation', observed['nu8Activation'], 600)
-    _eq('stop', observed['stop'], 640)
+    _eq('stop', observed['stop'], stop)
 
 
 def _source(raw):
@@ -409,22 +410,27 @@ def legacy_claim(consensus, height, minted, deferred, fdldf, subsidy, miner):
     _eq('legacy implicit claim', terms[-1], subsidy + miner)
 
 
-def check(root: Path, previous: dict, after: dict, name: str):
+def check(root: Path, previous: dict, after: dict, name: str, *, stop=640):
     """Check one original block against its previously checked parent observation.
 
     Each lineage is rooted at its own checked H599, including alternate tips.
     """
     root = Path(root)
     height = 599 + len(lineage(name))
-    for key, value in (('decision', DECISION), ('nu8Activation', 600), ('stop', 640)):
+    for key, value in (('decision', DECISION), ('nu8Activation', 600), ('stop', stop)):
         _eq('before ' + key, previous[key], value)
         _eq('after ' + key, after[key], value)
+    raw = (root / 'MixedFixtures' / (name + '.raw')).read_bytes()
+    check_child(root, previous, after, name, raw, height, _history(root, name))
+
+
+def check_child(root, previous, after, name, raw, height, history):
+    """The compared schedules share NU7, halving intervals and NSM rates."""
     _eq('observation fields', set(after), {'historical', 'entries', 'fdldf', 'decision', 'nu8Activation', 'stop'})
     old, new = previous['historical'], after['historical']
     _eq('historical fields', set(new), set(old))
     before = old['snapshot'][0]['state']
     _eq('height sequence', before['height'], height - 1)
-    raw = (root / 'MixedFixtures' / (name + '.raw')).read_bytes()
     parsed = _parsed(raw)
     header = bytes.fromhex(parsed['headerRawHex'])
     _eq('parent hash', header[4:36][::-1].hex(), before['tip'])
@@ -456,7 +462,7 @@ def check(root: Path, previous: dict, after: dict, name: str):
         share = subsidy * stream['numerator'] // stream['denominator']
         if kinds == {'deferred'}:
             deferred += share
-        elif stream['id'] == 2 and kinds == {'transparent'} and height >= 600:
+        elif stream['id'] == 2 and kinds == {'transparent'} and height >= previous['nu8Activation']:
             fdldf += share
         else:
             raise ValueError('unsupported direct funding stream')
@@ -490,7 +496,6 @@ def check(root: Path, previous: dict, after: dict, name: str):
         meta[pool + 'Root'] = _display(child['root'])
         meta[pool + 'Frontier'] = child['frontier']
         meta[pool + 'LeafCount'] = child['count']
-    history = _history(root, name)
     meta['history'] = {k: v for k, v in history.items() if k != 'peaks'}
     _eq('snapshot begin', new['snapshot'][0],
         {'schemaVersion': 2, 'outcome': 'snapshot_begin', 'state': meta, 'storedNsmValueBalance': next_reserve})

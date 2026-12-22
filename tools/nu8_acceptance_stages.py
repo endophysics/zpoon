@@ -57,15 +57,15 @@ def need(ok, explanation):
 
 def expected(name, success, fault, generation, root):
     fields = BASE | ({'charges'} if success else {'reason'})
-    if name in EARLY:
+    if name in EARLY or name in ('h601-forward-reference', 'h603-spent-pq', 'h603-spent-pq-distinct'):
         return fields | {'earlySource'}, MILESTONES[:1]
     if name in CHEAP:
         return fields | {'earlySource'}, MILESTONES[:2]
     fields.add('equihash')
-    if name in HEADER:
+    if name in HEADER or name in ('h603-duplicate-nullifiers', 'h604-duplicate-nullifiers'):
         return fields | {'earlySource'}, MILESTONES[:2]
     fields.update(PLANNED)
-    if name == TRANSPARENT:
+    if name in (TRANSPARENT, 'h602-bad-pq-signature'):
         return fields, MILESTONES[:3]
     fields.update(('shielded', 'recovery'))
     if name == RECOVERY:
@@ -218,7 +218,7 @@ def operation_check(name, a, original, session, generation, success, *, root, pr
     if 'earlySource' in fields:
         need(a['earlySource'] == fingerprint, name + ' early original')
         return
-    case = ORIGINALS.get(name, name)
+    case = C if name == 'h602-bad-pq-signature' else ORIGINALS.get(name, name)
     exact(a['scope'], {'block': header, 'fingerprint': fingerprint, 'generation': generation, 'session': session},
           name + ' input scope')
     if parent is None:
@@ -232,7 +232,10 @@ def operation_check(name, a, original, session, generation, success, *, root, pr
     need(resolution['id'] == f'{session}:{generation}' and resolution['parent']['context'] == cut,
          name + ' resolution owner')
     rows = resolution['rows']
-    exact([r['version'] for r in rows], list(map(str, VERSIONS[case])), name + ' complete formats')
+    # Extra histories exercise the same publication checks without changing the
+    # required inventory of the earlier sealed acceptance campaign.
+    versions = {'h600-coinbase-removal': [7], 'h600-sigops-limit': [6], 'h604-continuation': [6]}.get(case) or VERSIONS[case]
+    exact([r['version'] for r in rows], list(map(str, versions)), name + ' complete formats')
     parsed = projection._parsed(raw)
     occurrences = parsed['occurrences']
     _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height)
@@ -275,5 +278,6 @@ def operation_check(name, a, original, session, generation, success, *, root, pr
         runtime.check(a, before, effects, header, fingerprint, transcript)
     if success:
         need(a['status'] == 'ok', name + ' success status')
-        exact(a['charges'], {'total': cost, 'pq': cost, 'p2sh': 0, 'dynamic': cost, 'covered': cost * 7858},
+        total = 20000 if case == 'h600-sigops-limit' else cost
+        exact(a['charges'], {'total': total, 'pq': cost, 'p2sh': 0, 'dynamic': cost, 'covered': cost * 7858},
               name + ' actual PQ charge')

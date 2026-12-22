@@ -2653,6 +2653,132 @@ comparisons. Modern component observations against the earlier H600–602 run
 are corroboration, not modern-node admission, H603 conformance or a fresh
 execution of that earlier binary.
 
+### Experimental NU8 full transitions
+
+Use a separately trusted **transition reader**. Verify its external archive
+and tree SHA-256 against the handoff before using it. The standalone reader
+tree (based on `75404318eab64c85271086f1cf1ec5c98d63f31b`, with the review
+repairs) has a `manifest.json` mapping relative paths to sizes and hashes.
+`treeSha256` hashes that map as canonical JSON. It must match `readerTree`
+in the external `transition.json`. Do not execute code from the evidence.
+From the trusted tree, with Python 3.11+ standard library:
+
+```sh
+python3 -B tools/nu8_transition_review.py verify /path/transition.tar.xz /path/transition.json
+tar -xOf /path/transition.tar.xz matrix.json |
+  jq -r '.observations[] | [.scenario,.candidateRevision,.domain,.status,.failure] | @tsv'
+```
+
+Detached verification relocates regular files, checks exact membership,
+source and process bindings, and regenerates the comparisons and semantic
+controls. It does not execute recorded programs or authenticate their
+issuance. Success means the conclusions were reproduced, not that every
+obligation passed. See `matrix.json` (`historyContract`, `obligations`,
+`observations`, `historicalRegression`), `challenges.json` and
+`evidence/{Campaign,Proofs/Zebra}` for actual exchanges.
+
+**Origin.** The principal comparison is `configured_checkpoint_origin`.
+The frozen contract requires independent construction through declared
+verification routes, not full semantic revalidation of the checkpoint
+segment. Both sides start with the same configured genesis and original
+prefix. ZPOON replays the historical commands and retained primitive
+receipts; the original expired profile receives its explicit pre-genesis
+NU8 overlay. The selected Zebra v8.0.1 production router checkpoints
+H0–105 from locally supplied hashes with PoW enabled. It performs real
+checkpoint checks, not full transaction/contextual verification. The
+mandatory cut precedes Canopy H106. H106 onward uses full `Request::Commit`,
+not proposal, prepared-block or preverified-state admission. The stronger
+`fully_verified_configured_history` is **blocked**, not inferred from a
+matching suffix. `supplied` and `fault` are unpaired controls; a substituted
+funded H599 profile cannot establish historical funding.
+
+**Applicability.** The maintained qualification revision is
+`338ad48f05b64fd8a4dcd9947481f7c3303144f5`. Each required session runs
+the fresh audited worker or its distinct controls program; every paired
+session uses a fresh production router. No transfer from other builds or
+subsequent integration revisions. `Proofs/Build.json` binds the source,
+features, locks, commands, Lean private artifacts and kernel audit. Under
+`Proofs/Regression` the original H600 block at 1795818966 was permanently
+rejected by `75404318` while Zebra deferred. At 1795818967 the identical
+bytes were accepted by both. The maintained worker defers and then accepts;
+neither historical session earns current credit. Component evidence under
+`prior/` only corroborates overlapping originals.
+
+| Sessions | Scope |
+|---|---|
+| `expired`, `cold`, `untraced`, `anchor`, `modern-spends` | Mixed V6/V7/V5/V7, genuine legacy and PQ scripts, earlier-in-block dependency, three shielded pools, old and per-site signatures, recovery, refusal and continuation. Cold reconstruction and trace-disabled negative/continuation use the same instrumented executable. |
+| `isolates`, `a500` | Reordered dependency; invalid PQ signature; distinct, correctly signed same-kind spent coin; same-block and prior-chain Sapling duplicates; genuine V5 proofs moved to a parent lacking their anchors. Check actual error and prerequisite successes, then valid continuation. |
+| `limit`, `coinbase`, `competing`, `a642` | 20,000 versus 20,001 sigops, seven-zatoshi coinbase removal, competing activation, variable difficulty, median and future times. |
+| `funded`, `funded-cold`, `funded-competitor`, `fork` | Genesis-selected funding, V7 → V5 → V6 → V7, FDLDF/deferred credits, implicit claim, invalid binding and invalid note, branch divergence at H506 and restoration. |
+| `supplied`, `fault` | Validated supplied-state, late operational failure, stale owner and valid continuation; no reference conformance credit. |
+
+The old foreign-anchor, reused-input and repeated-nullifier fixtures
+reach proof, input-kind and recovery failures, respectively. Replaying
+the identical spent transaction can hit candidate output overwrite;
+a re-signed distinct spender separates that case. No credit for the later
+rule from an earlier failure. Unknown and erased error causes fail closed;
+timeout aborts the session rather than becoming a consensus negative.
+
+**Observation.** Exact raw, time and occurrence associations precede
+comparison. A warm operation needs an earlier successful verification
+and insertion for the same transaction, input/pool and production key.
+The transparent key commits to both prior-output vectors. A checker alone
+is not a Bonsai call: compare the callback message, public-key and
+signature digests, signing context and verdict. The no-signature control
+runs at the interpreter only. Delayed callbacks keep their original
+request token. Shielded messages are observed at dispatch with the
+bundle outcome; proof internals and recovery plaintext remain opaque.
+`Proofs/Reference/closure.json` contains the exact overlay and compiler
+closure. Production clocks use original observation times; trace-off
+does not remove clock or state hooks.
+
+The installed-state comparison includes the entire best-chain prefix,
+chronological headers, pool balances, frontiers and history. Compare
+independent per-header work to stored partial work **above** the observed
+finalized tip. For the configured H505 fork, compare the longer H601
+branch and shorter heavier H600, including invalidate/reconsider. The
+external `nu8_selection` session at `3777438489099c7cff796eaa675ab3023712ad2c`
+is reconsumed, not rerun or attributed to the maintained worker. Its
+publications do not establish agreement on optional node preference.
+
+UTXO, nullifier and anchor lookups cover the original chain and decoded
+candidate footprint, not exhaustive private-map enumeration. Check
+spent, rejected-only and detached-only keys, survivors and shared roots;
+physically indexed unspendable scripts are distinct from spendable coins.
+Creator version is derived, not stored. Gross fees are aggregated before
+flooring 60%; NSM is excluded from issued supply. Shared SDKs, circuits,
+test factories, retained provider receipts, compilers, instrumentation,
+process recording and native truth remain assumptions. No public ancestry
+or universal implementation equivalence is claimed.
+
+**Fresh issuance.** Keep the clean maintained worktree in `$W/maintained`.
+Stage the retained original profiles, prefix and deployment commands,
+generation records, selector and historical receipts, and frozen regression
+in `$W/worker` as in the manifest. `nu8_transition_isolates.py`,
+`nu8_transition_anchor.py` and `nu8_transition_spent_pq.py` derive the
+additional candidates with the fixture miner and Bonsai factory; keep
+their `Proofs/{Isolates,Anchor,SpentPq}` receipts. Reuse the issued
+nonces for exact replay. `$GEN` holds original fixture build provenance,
+`$OLD` the historical component distribution. Use separate fresh build
+directories. From the reader checkout:
+
+```sh
+(cd "$W/maintained" && python3 -B tools/nu8_acceptance_identity.py build \
+  --workspace "$W/worker-build" --revision 338ad48f05b64fd8a4dcd9947481f7c3303144f5 \
+  --evidence "$W/worker" > "$W/programs.json")
+python3 -B tools/nu8_transition_build.py build "$REF" --zebra "$ZEBRA" --zips "$ZIPS"
+python3 -B tools/nu8_transition_build.py test "$REF" "$W/worker/Proofs/Tests"
+run() { op=$1; shift; python3 -B tools/nu8_transition.py "$op" --evidence "$W/worker" "$@"; }
+for group in expired funded; do
+  run prepare --group "$group" --originals "$GEN/originals"
+  run candidate --group "$group" --producer "$W/maintained" --programs "$W/programs.json"
+  run reference --group "$group" --reference "$REF"
+done
+run collect --programs "$W/programs.json" --producer "$W/maintained"
+python3 -B tools/nu8_transition_review.py reader reader.tar.xz
+python3 -B tools/nu8_transition_review.py issue --workspace "$W" --prior "$OLD" --generation "$GEN" transition.tar.xz
+```
+
 ### Experimental NU8 economics
 
 `Zcash.Experimental.NU8.Economics.prepare` and `staged` take the parent,
