@@ -1047,6 +1047,93 @@ def _check_source_headers(package: Path, export: Mapping[str, Any]) -> None:
                                  f"compiled-only {sorted(compiled - source - implicit)}")
 
 
+def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "lake") -> None:
+    """Compare every selected Lake module artifact with its recorded build trace.
+
+    This detects stale or substituted companions, not a forged trace. The caller
+    must use a trusted fresh build and include the entire owned import closure.
+    Raw ``lean -o`` overlays have no Lake trace and need their own sealed receipt.
+    """
+    if __package__:
+        from .lean_artifacts import module_files
+        from .lean_header import read_header
+    else:
+        from lean_artifacts import module_files
+        from lean_header import read_header
+
+    names = list(modules)
+    if not names or len(set(names)) != len(names):
+        raise IntegrityError("artifact verification requires distinct selected modules")
+    package = root / "lean"
+    lib = package / ".lake/build/lib/lean"
+    paths: list[Path] = []
+    expected: list[str] = []
+    sources: list[Path] = []
+    source_hashes: list[str] = []
+    for name in names:
+        if not isinstance(name, str) or not all(
+            re.fullmatch(r"[A-Za-z_][\w'!?]*", part) for part in name.split(".")
+        ):
+            raise IntegrityError(f"unsafe artifact module name {name!r}")
+        olean = lib.joinpath(*name.split(".")).with_suffix(".olean")
+        trace = olean.with_suffix(".trace")
+        try:
+            if trace.is_symlink() or not trace.is_file():
+                raise ValueError("missing or indirect trace")
+            record = strict_json(trace.read_text(encoding="utf-8"), trace)
+            outputs = record["outputs"]
+            if (record["schemaVersion"] != "2025-09-10" or record["synthetic"] is not False
+                    or type(outputs["m"]) is not bool):
+                raise ValueError("unsupported or synthetic Lake trace")
+            source = package.joinpath(*name.split(".")).with_suffix(".lean")
+            if read_header(source.read_text(encoding="utf-8")).is_module != outputs["m"]:
+                raise ValueError("source and trace module modes differ")
+            compiler = "Lean 4.37.1, commit 6be762c4573d467cf3159beda61a8e74cc269a36"
+            if not any(isinstance(row, list) and len(row) == 2 and row[0] == compiler
+                       for row in record["inputs"]):
+                raise ValueError("wrong or missing compiler identity")
+            source_rows = [row for row in record["inputs"] if isinstance(row, list) and len(row) == 2
+                           and row[0] == str(source.resolve())]
+            if (len(source_rows) != 1 or not isinstance(source_rows[0][1], str)
+                    or not re.fullmatch(r"[0-9a-f]{16}", source_rows[0][1])):
+                raise ValueError("missing source identity")
+            sources.append(source)
+            source_hashes.append(source_rows[0][1])
+            group = module_files(olean) if outputs["m"] else {".olean": olean}
+            descriptors = outputs["o"] + ([outputs["r"], outputs["rs"]] if outputs["m"] else [])
+            if len(descriptors) != len(group):
+                raise ValueError("incomplete artifact descriptors")
+            for (suffix, path), descriptor in zip(group.items(), descriptors, strict=True):
+                if not isinstance(descriptor, str) or not re.fullmatch(r"[0-9a-f]{16}" + re.escape(suffix), descriptor):
+                    raise ValueError(f"invalid descriptor for {suffix}")
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError(f"missing or indirect artifact {path}")
+                paths.append(path)
+                expected.append(descriptor[:16])
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+            raise IntegrityError(f"invalid Lake artifact group for {name}: {error}") from error
+
+    command = [lake, "env", "lean", "--run", "../tools/LeanArtifactHashes.lean"]
+    try:
+        result = subprocess.run(command, cwd=package,
+                                input=json.dumps([[str(path.resolve()) for path in group]
+                                                  for group in (paths, sources)]),
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    except OSError as error:
+        raise IntegrityError(f"cannot run Lake artifact verification: {error}") from error
+    if result.returncode:
+        raise IntegrityError("Lake artifact verification failed: " + (result.stderr.strip() or result.stdout.strip()))
+    try:
+        actual = strict_json(result.stdout, "Lake artifact hashes")
+    except ValueError as error:
+        raise IntegrityError(f"invalid Lake artifact hashes: {error}") from error
+    if not isinstance(actual, list) or len(actual) != len(expected) + len(source_hashes):
+        raise IntegrityError("incomplete Lake artifact hashes")
+    for path, want, got in zip(paths + sources, expected + source_hashes, actual, strict=True):
+        if got != want:
+            raise IntegrityError(f"Lake artifact differs from build trace: {path}")
+
+
 def export_environment(
     root: Path,
     modules: Iterable[str],
@@ -1076,8 +1163,8 @@ def export_environment(
             "Lean integrity export failed: " + (result.stderr.strip() or result.stdout.strip())
         )
     try:
-        value = json.loads(result.stdout)
-    except json.JSONDecodeError as error:
+        value = strict_json(result.stdout, "Lean integrity export")
+    except ValueError as error:
         raise IntegrityError(f"Lean integrity export did not emit JSON: {error}") from error
     if not isinstance(value, dict):
         raise IntegrityError("Lean integrity export must emit one object")

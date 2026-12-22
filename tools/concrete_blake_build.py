@@ -22,7 +22,7 @@ ACTORS = {'mixed_probe': 'mixed_block_commitments_probe', 'nu8_probe': 'historic
 MAIN = 'Zcash.Runtime.Historical.MixedBlockMain'
 PROOFS = 'Zcash.Validation.Historical.ConcreteBlakeProofs'
 TESTS = ('Tests.ConcreteBlakeDependencies', 'Tests.ConcreteBlakeRuntime', 'Tests.HistoricalNu8RawProbe',
-         'Tests.HistoricalSourceDomain', 'Tests.NU8Source', 'Tests.PrivateHistory')
+         'Tests.HistoricalSourceDomain', 'Tests.NU8Source', 'Tests.PrivateHistory', 'Zcash.Meta.CompilerLowering')
 TARGETS = (*ACTORS.values(), '+Tests.ConcreteBlakeDependencies', '+Tests.ConcreteBlakeRuntime')
 DOWNSTREAM = ('examples/downstream/Blake2b256.lean', 'examples/downstream/SaplingProvenance.lean')
 RECORDS = ('build.json', 'fresh-integrity.json')
@@ -52,7 +52,8 @@ def _modules(root):
     # needing them. Preserve the contract's library import order, then add
     # only our executable root (other roots each define a different `main`).
     from zpoon import selected_modules
-    library, applications = selected_modules(root)
+    names = {'lean/' + name for name in lean_inventory(root / 'lean')}
+    library, applications = selected_modules(root, source_names=names)
     require(MAIN in applications and PROOFS in library, 'missing concrete consumer module')
     return [*library, MAIN]
 
@@ -62,7 +63,7 @@ def _import_set(work):
     expected = {module.replace('.', '/') + '.olean' for module in (*_modules(work), *TESTS)}
     actual = {p.relative_to(lib).as_posix() for p in lib.rglob('*.olean')}
     require(actual == expected, 'fresh import module set differs: ' + str(sorted(actual ^ expected)))
-    # Lake's v4.35 trace records whether Lean produced a split module.  Require
+    # Lake's split-module trace records whether Lean produced a split module.  Require
     # the complete group even when a particular consumer would not open every
     # part: an import-all audit and --run can consume private bodies and IR.
     files = {role: {} for role in ('compilation', 'audit', 'interpreted', 'editor', 'linked')}

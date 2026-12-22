@@ -1,4 +1,4 @@
-"""Authoritative inventory checks for historical native primitive assumptions.
+"""Inventory and provenance lint for historical native primitive assumptions.
 
 This module deliberately has no command-line entry point.  The catalog owns when
 these checks run; it imports ``load`` for source-data checks and calls
@@ -74,6 +74,56 @@ def _unique_rows(rows: Iterable[Any], where: str) -> dict[str, dict[str, Any]]:
     return result
 
 
+_TOKEN = re.compile(
+    r'''(?P<raw>r(?P<hashes>\#*)"[\s\S]*?"(?P=hashes)|R"(?P<delimiter>[^ ()\\\t\r\n]{0,16})\([\s\S]*?\)(?P=delimiter)")'''
+    r'''|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|[^\s]'''
+)
+
+
+def _source_tokens(text: str, *, toml: bool) -> list[str]:
+    """Token-level locator, not a parser, dependency check, or execution evidence.
+
+    Keep quoted literals atomic and discard comments (including nested block
+    comments). TOML uses # comments; Rust uses # for attributes instead.
+    """
+    tokens: list[str] = []
+    pos = 0
+    while pos < len(text):
+        if text[pos].isspace():
+            pos += 1
+        elif (not toml and text.startswith("//", pos)) or (toml and text[pos] == "#"):
+            end = text.find("\n", pos)
+            pos = len(text) if end < 0 else end + 1
+        elif not toml and text.startswith("/*", pos):
+            pos += 2
+            depth = 1
+            while pos < len(text) and depth:
+                if text.startswith("/*", pos):
+                    depth += 1
+                    pos += 2
+                elif text.startswith("*/", pos):
+                    depth -= 1
+                    pos += 2
+                else:
+                    pos += 1
+            if depth:
+                _fail("unterminated block comment in source inventory")
+        else:
+            match = _TOKEN.match(text, pos)
+            if match is None:
+                _fail("invalid token in source inventory")
+            tokens.append(match.group())
+            pos = match.end()
+    return tokens
+
+
+def _contains_tokens(source: list[str], marker: list[str]) -> bool:
+    return bool(marker) and any(
+        source[i] == marker[0] and all(source[i + j] == marker[j] for j in range(1, len(marker)))
+        for i in range(len(source) - len(marker) + 1)
+    )
+
+
 def _relative_file(root: Path, value: Any, where: str) -> Path:
     text = _string(value, where)
     candidate = Path(text)
@@ -100,8 +150,18 @@ def _validate_source_markers(root: Path, value: Any, where: str) -> None:
             source = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as error:
             raise NativeSemanticsError(f"{where}[{index}].path is not UTF-8: {path_text}") from error
+        toml = path.suffix in {".toml", ".lock"}
+        source_tokens = _source_tokens(source, toml=toml)
         for marker in markers:
-            if marker not in source:
+            # The argument is a private local, not the identity of the
+            # reviewed projection adapter. Input binding requires a compiled
+            # projection/receipt observation; this lint cannot establish it.
+            locator = "ProjectBlock(" if marker == "ProjectBlock(current)" else marker
+            # This inventory row names the executable in a diagnostic literal,
+            # rather than a declaration or invocation.
+            diagnostic = marker == "historical-canopy-reference" and any(
+                token.startswith('"historical-canopy-reference:') for token in source_tokens)
+            if not diagnostic and not _contains_tokens(source_tokens, _source_tokens(locator, toml=toml)):
                 _fail(f"{where}[{index}] route marker is absent from {path_text}: {marker!r}")
 
 
@@ -265,9 +325,10 @@ def _validate_inventory(root: Path, inventory: dict[str, Any]) -> None:
 def load(root: Path) -> dict:
     """Load and validate the source-only historical primitive inventory.
 
-    This performs JSON, identifier, route, and source-marker checks. It does not
-    invoke Lean; use :func:`verify_elaborated` after the catalog's normal build
-    has produced the relevant artifacts.
+    This performs JSON, identifier, route, and source-locator lint. Locators
+    do not establish calls, input binding, or execution coverage. Compiled
+    receipt and input-trace observations remain separate native gates. Use
+    :func:`verify_elaborated` for the Lean inventory after the normal build.
     """
     root = Path(root)
     path = _relative_file(root, INVENTORY_PATH.as_posix(), "historical primitive inventory")
@@ -300,7 +361,7 @@ def verify_elaborated(root: Path, inventory: dict, *, lake: str) -> None:
     """Check inventory coverage against compiled Lean environment metadata.
 
     ``lake`` is a shell-style command prefix, for example
-    ``"elan run leanprover/lean4:v4.35.0 lake"``. The function only runs the
+    ``"elan run leanprover/lean4:v4.37.1 lake"``. The function only runs the
     read-only Lean exporter; it never regenerates catalog data or modifies source.
     """
     root = Path(root)

@@ -67,7 +67,7 @@ def select_checker(root, trusted):
         require(digest(issued / name) == digest(script), f'untrusted checker: {name}')
 
 
-def unpack(archive, destination, manifest, expected):
+def unpack(archive, destination, manifest, expected, *, preserve_executable=False):
     """Never extract a tar path, mode or link. Publish only a complete fresh directory."""
     import tempfile
     require(not destination.exists() and not destination.is_symlink(), 'extraction requires a fresh directory')
@@ -87,11 +87,13 @@ def unpack(archive, destination, manifest, expected):
                 with package.extractfile(member) as source, path.open('xb') as target:
                     shutil.copyfileobj(source, target)
                 require(path.stat().st_size == member.size, f'truncated member: {member.name}')
+                if preserve_executable and member.mode & 0o111:
+                    path.chmod(0o755)
         require(digest(root / manifest) == expected, f'bad dependency: {manifest}')
         root.rename(destination)
 
 
-def pack(archive, files, manifest, data):
+def pack(archive, files, manifest, data, *, preserve_executable=False):
     xz = str(archive).endswith('.tar.xz')
     options = {'preset': 3} if xz else {'compresslevel': 5}
     with tarfile.open(archive, 'x:xz' if xz else 'x:gz', **options) as package:
@@ -101,6 +103,8 @@ def pack(archive, files, manifest, data):
                     f'missing or indirect dependency: {name}')
             header = tarfile.TarInfo(name)
             header.size = path.stat().st_size
+            if preserve_executable and path.stat().st_mode & 0o111:
+                header.mode = 0o755
             with path.open('rb') as stream:
                 package.addfile(header, stream)
         header = tarfile.TarInfo(manifest)

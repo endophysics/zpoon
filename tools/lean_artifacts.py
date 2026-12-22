@@ -1,4 +1,4 @@
-"""Paths of the v4.35 module artifacts, independent of their producer.
+"""Paths of the v4.37.1 module artifacts, independent of their producer.
 
 Raw ``lean -o`` does not produce a Lake trace.  Overlay builders must discard
 all five paths for every replaced module, rebuild its reverse dependency

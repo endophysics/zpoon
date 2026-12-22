@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from observations import identity, source_closure
-from qualification import MANDATORY_CASES, require, run_unittest_controls
+from qualification import MANDATORY_CASES, require, run_unittest_controls, unittest_identities
 import script_sigops_cpp as cpp
 import script_sigops_mutations as faults
 import script_sigops_reference as ref
@@ -86,8 +86,13 @@ def check_evidence(output, cases, families):
     controls = json.loads((output / 'controls.json').read_bytes())
     for name, result in zip(CONTROL_TESTS, controls, strict=True):
         expected = MANDATORY_CASES[name]
+        stem = Path(name).stem
+        transcript = ''.join((output / f'{stem}.{stream}.log').read_text() for stream in ('stdout', 'stderr'))
+        identities = unittest_identities(transcript, stem, result['testsRun'], stem)
         require(result['testsRun'] == result['executions'] == len(expected) and
-                result['skipped'] == result['exitCode'] == 0 and result['passedCases'] == sorted(expected) and
+                result['skipped'] == result['exitCode'] == 0 and
+                result['passedCases'] == sorted(case.rsplit('.', 1)[-1] for case in expected) and
+                set(identities) == {stem + '.' + case for case in expected} and
                 Path(result['script']['path']).name == name, 'missing mandatory evidence controls')
     component = json.loads((output / 'component.json').read_bytes())
     ref.check_evidence(component)
@@ -106,6 +111,7 @@ def check_evidence(output, cases, families):
             [m['id'] for m in campaign['mutants']] == list(faults.MUTANTS), 'mutation inventory differs')
     require(json.loads(Path(campaign['baseline'][0]['stdout']['path']).read_bytes()) == faults.WANTED,
             'unmodified structural and limit observations missing')
+    faults.check_refactors(Path(__file__).resolve().parents[1], output / 'mutations', campaign['refactors'])
     for m in campaign['mutants']:
         faults.check(m['id'], m)
         edit = faults.MUTANTS[m['id']][0]

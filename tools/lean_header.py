@@ -1,4 +1,4 @@
-"""Read the maintained subset of Lean 4.35's Module.header, never the command body.
+"""Read the maintained subset of Lean 4.37.1's Module.header, never the command body.
 
 Project module paths use ordinary identifier components. Reject escaping or
 partial paths rather than silently dropping an edge. Positions index Python text.

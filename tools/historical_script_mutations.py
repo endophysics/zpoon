@@ -46,6 +46,17 @@ MUTANTS = (
 )
 
 
+REFACTORS = (
+    ('refactor-comment', TARGET, 'def target (branch input : Nat)',
+     '-- The caller retains the selected trial.\ndef target (branch input : Nat)', 1, 'execution-v4-redeem'),
+    ('refactor-formatting', TARGET, '.transparent input trial.candidate.site.program coin.value⟩\n\n/-- The selected tag',
+     '.transparent input\n      trial.candidate.site.program coin.value⟩\n\n/-- The selected tag', 1, 'execution-v4-redeem'),
+    ('refactor-local-name', TARGET,
+     'def target (branch input : Nat) (trial : VM.Trial) (coin : Output) : Context :=\n  ⟨UInt32.ofNat branch, UInt32.ofNat trial.tag.toNat,\n    .transparent input trial.candidate.site.program coin.value⟩',
+     'def target (branch input : Nat) (trial : VM.Trial) (resolved : Output) : Context :=\n  ⟨UInt32.ofNat branch, UInt32.ofNat trial.tag.toNat,\n    .transparent input trial.candidate.site.program resolved.value⟩', 1, 'execution-v4-redeem'),
+)
+
+
 def artifacts(base, rel):
     files = module_files((base/rel).with_suffix('.olean'))
     return {suffix: identity(path.resolve(strict=True)) for suffix, path in files.items()}
@@ -61,6 +72,9 @@ def witness(row):
 
 
 def expected_mutant(name, row, expected, actual):
+    if name.startswith('refactor-'):
+        equal(actual, expected, name+': changed observable trace')
+        return
     if row['family'] == 'raw':
         baseline = bytes.fromhex(row['preimage'])
         if name == 'version-word':
@@ -91,14 +105,14 @@ def expected_mutant(name, row, expected, actual):
     require(actual != expected, name+': historical expectation still accepted')
 
 
-def run(output, provider):
+def run(output, provider, experiments=MUTANTS):
     output.mkdir(parents=True, exist_ok=True)
     prefix = subprocess.check_output([os.environ.get('ZPOON_LAKE','lake'),'env','lean','--print-prefix'],
                                      cwd=LEAN, text=True).strip()
     compiler = Path(prefix)/'bin/lean'
     cases = {r['id']:r for r in ref.cases()}
     report = dict(compiler=identity(compiler), provider=identity(provider), cases=[])
-    for name, path, old, new, count, key in MUTANTS:
+    for name, path, old, new, count, key in experiments:
         case = output/name
         case.mkdir(exist_ok=True)
         commands = []
@@ -135,8 +149,9 @@ def run(output, provider):
                 file.parent.mkdir(parents=True, exist_ok=True)
                 text = (LEAN/rel).read_text()
                 if path == rel:
-                    require(text.count(old) == count, name+': ambiguous mutation')
+                    require(old != new and text.count(old) == count, name+': ambiguous or unchanged mutation')
                     text = text.replace(old, new)
+                    require(text != (LEAN/rel).read_text(), name+': source identity did not change')
                     (case/'mutant.lean').write_text(text)
                 file.write_text(text)
                 module = (overlay/rel).with_suffix('.olean')
@@ -162,4 +177,6 @@ def run(output, provider):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(strict=True))
+    experiments = REFACTORS if len(sys.argv) > 3 and sys.argv[3] == '--refactors' else MUTANTS
+    require(len(sys.argv) == (4 if experiments is REFACTORS else 3), 'usage: output provider [--refactors]')
+    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(strict=True), experiments)

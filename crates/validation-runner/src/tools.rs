@@ -16,7 +16,7 @@ use std::{
 pub const ZEBRA_COMMIT: &str = "534549fe6b4c851b4785515fd03380cbea9e1a23";
 pub const EMPTY_SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 pub const PROFILE_MANIFEST: &str = "profiles/standalone-layout.json";
-pub const LEAN_TOOLCHAIN: &str = "leanprover/lean4:v4.35.0";
+pub const LEAN_TOOLCHAIN: &str = "leanprover/lean4:v4.37.1";
 
 pub fn hash_bytes(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))

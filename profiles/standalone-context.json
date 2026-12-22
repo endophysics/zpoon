@@ -95,10 +95,10 @@
       "genuine fixture factory: bundled Sapling prover and pinned Orchard/Ironwood builders; construction is not full-consensus verification"
     ],
     "lean_toolchain": {
-      "identifier": "leanprover/lean4:v4.35.0",
-      "source_commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
-      "distribution_sha256": "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d",
-      "distribution_hash_status": "observed Linux release bytes; independently matched after transfer; not an asserted publisher checksum",
+      "identifier": "leanprover/lean4:v4.37.1",
+      "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+      "distribution_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "distribution_hash_status": "observed Linux release bytes; matched SHA-256 from the GitHub release asset API",
       "lock_path": "lean/lean-toolchain"
     },
     "adapter": {

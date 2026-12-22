@@ -1,6 +1,8 @@
 module
 import Lean
 import Lean.Util.CollectAxioms
+import Zcash.Meta.CompilerLowering
+meta import Zcash.Meta.CompilerLowering
 
 /-!
 The integrity contract consumes this program's JSON, not pretty-printer output.
@@ -172,6 +174,8 @@ private def safetyJson (information : ConstantInfo) : Json :=
   | _ => .null
 
 private def compilerLoweringOf? (environment : Environment) (name : Name) : Option Name := do
+  if name == name.getPrefix.str "_impl" && Zcash.Meta.reviewedTag environment name.getPrefix then
+    return name.getPrefix
   let source ← Lean.Compiler.isUnsafeRecName? name
   match environment.find? source with
   | some (.defnInfo definition) =>
@@ -185,12 +189,13 @@ private def runtimeViolations
     (environment : Environment) (name : Name) (information : ConstantInfo) (axioms : Array Name) : Array Json :=
   Id.run do
     let mut violations := #[]
-    if information.isUnsafe then
+    if information.isUnsafe && Zcash.Meta.unreviewedRuntime environment name information then
       violations := violations.push <| violationJson "unsafe_declaration" name.toString
     if information.isPartial && (compilerLoweringOf? environment name).isNone then
       violations := violations.push <| violationJson "partial_declaration" name.toString
     if let some implementation := Lean.Compiler.getImplementedBy? environment name then
-      violations := violations.push <| violationJson "implemented_by" implementation.toString
+      unless Zcash.Meta.reviewedTag environment name do
+        violations := violations.push <| violationJson "implemented_by" implementation.toString
     if (Lean.getExternAttrData? environment name).isSome then
       violations := violations.push <| violationJson "extern" name.toString
     if information.type.hasSorry || (allBody? information).any Expr.hasSorry then
