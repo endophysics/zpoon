@@ -72,16 +72,44 @@ private def openSession (backend : Backend) : IO Session := do
   backend.session.set (some session)
   return session
 
-private def confirmExit (s : Supervision) (session : Session) (shutdown : Bool) : IO Unit := do
+private def controlError : String → Option Error
+  | "!refusal" => some .nativeRefusal
+  | "!limit" => some .requestLimit
+  | "!transport" | "!timeout" => some .transportFailure
+  | _ => none
+
+/-- Only the supervisor owns this pipe's write end; the native provider has a
+separate stdout. After reaping, read at most the longest control including LF
+plus one surplus byte. Never drain a live stream or retry a primitive. -/
+private def terminalTail (session : Session) : IO String := do
+  let limit := (← IO.monoMsNow) + 2500
+  repeat
+    if let some code ← session.child.tryWait then
+      unless code == 0 do throw (IO.userError "tree supervisor failed")
+      break
+    if (← IO.monoMsNow) ≥ limit then throw (IO.userError "tree supervisor did not exit")
+    IO.sleep 5
+  let some tail := String.fromUTF8? (← session.child.stdout.read 12)
+    | throw (IO.userError "invalid tree supervisor output")
+  return tail
+
+private def pendingControl (tail : String) : IO String := do
+  let body := (tail.dropEnd 1).toString
+  unless tail.endsWith "\n" && (controlError body).isSome do
+    throw (IO.userError "missing or surplus tree supervisor control")
+  return body
+
+private def shutdown (s : Supervision) (session : Session) : IO Unit := do
   try
-    let code ← match ← session.child.tryWait with
-      | some code => pure code
-      | none => do
-        if shutdown then
-          session.child.stdin.putStrLn ""
-          session.child.stdin.flush
-        session.child.wait
-    unless code == 0 do throw (IO.userError "tree supervisor failed")
+    let sent ← try
+      session.child.stdin.putStrLn ""
+      session.child.stdin.flush
+      pure true
+    catch _ => pure false
+    let tail ← terminalTail session
+    -- A requested shutdown is silent. A peer lost while idle instead leaves
+    -- exactly one control, even if the shutdown write also failed.
+    unless sent && tail.isEmpty do discard (pendingControl tail)
   catch e =>
     s.broken.set true
     throw e
@@ -90,7 +118,7 @@ def Backend.stop (backend : Backend) : IO Unit := do
   backend.activeJob.set none
   if let some session ← backend.session.swap none then
     if let some s := backend.supervision then
-      confirmExit s session true
+      shutdown s session
     else if (← session.child.tryWait).isNone then
       session.child.kill
       let _ ← session.child.wait
@@ -224,23 +252,35 @@ private def transact (backend : Backend) (line : String) : IO (Except Error (Arr
     let capture := backend.supervision.bind Supervision.capture
     let started ← if capture.isSome then IO.monoMsNow else pure 0
     let session ← openSession backend
-    session.child.stdin.putStr line
-    session.child.stdin.flush
-    match ← session.replies.readFrame with
-    | .error _ => return .error .malformedReply
-    | .ok none => return .error (← noReply backend)
-    | .ok (some body) =>
-      if let some s := backend.supervision then
-        if let some record := capture then
-          record.set (some (.mkObj [("request", .str line), ("reply", .str body),
-            ("elapsedMs", toJson ((← IO.monoMsNow) - started)), ("deadlineMs", toJson s.deadlineMs)]))
-        if body == "!refusal" || body == "!limit" || body == "!timeout" || body == "!transport" then
-          -- A supervisor control frame follows retirement, never a primitive result.
-          backend.session.set none
-          confirmExit s session false
-          return .error (if body == "!refusal" then .nativeRefusal else
-            if body == "!limit" then .requestLimit else .transportFailure)
-      return readReplyArray body
+    let sent ← try
+      session.child.stdin.putStr line
+      session.child.stdin.flush
+      pure true
+    catch e =>
+      if backend.supervision.isNone then throw e
+      pure false
+    let body ← if sent then
+        match ← session.replies.readFrame with
+        | .error _ => return .error .malformedReply
+        | .ok none => return .error (← noReply backend)
+        | .ok (some body) => pure body
+      else do
+        -- The cached supervisor may already have retired an idle provider.
+        -- Detach first; a broken pipe, a zero exit or a stale JSON row alone
+        -- must never authorize continuation.
+        backend.session.set none
+        pendingControl (← terminalTail session)
+    if let some s := backend.supervision then
+      if let some record := capture then
+        record.set (some (.mkObj [("request", .str line), ("reply", .str body),
+          ("writeFailed", .bool (!sent)), ("elapsedMs", toJson ((← IO.monoMsNow) - started)),
+          ("deadlineMs", toJson s.deadlineMs)]))
+      if let some error := controlError body then
+        backend.session.set none
+        if sent then
+          unless (← terminalTail session).isEmpty do throw (IO.userError "surplus tree supervisor output")
+        return .error error
+    return readReplyArray body
   catch _ => return .error (← noReply backend)
 
 /-- Shared framed session and strict JSON parser for both compression channels. -/

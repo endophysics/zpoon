@@ -21,18 +21,34 @@ private def cost (t : Ticket) (limit : Nat) : Json := Json.mkObj [
 
 /-- Only the test executable supplies a different tree command. The real
 backend still allocates the job and checks every reply. -/
-abbrev TreeControl := Nat → Option (Array String)
+inductive TreeChange where
+  | fault (command : Array String)
+  | warm (command : Array String)
+  | reuse (prepare : NoteTree.Backend → IO Unit)
+
+abbrev TreeControl := Nat → Option TreeChange
 
 private def withTree {α : Type} (b : NoteTree.Backend) (control : TreeControl) (g : Nat)
     (traces : IO.Ref (Array Json)) (act : NoteTree.Backend → IO α) : IO α := do
   let some supervisor := b.supervision | throw (IO.userError "missing selector deadline")
-  let some command := control g | do
-    let result ← act b
-    supervisor.confirm
-    return result
-  b.stop
+  let (command, deadlineMs) ← match control g with
+    | none =>
+      let result ← act b
+      supervisor.confirm
+      return result
+    | some (.warm command) =>
+      b.stop
+      let result ← act (b.supervise {supervisor with command})
+      supervisor.confirm
+      return result
+    | some (.fault command) =>
+      b.stop
+      pure (command, 1000)
+    | some (.reuse prepare) =>
+      prepare b
+      pure (supervisor.command, supervisor.deadlineMs)
   let capture ← IO.mkRef (none : Option Json)
-  let controlled := b.supervise {supervisor with command, deadlineMs := 1000, capture := some capture}
+  let controlled := b.supervise {supervisor with command, deadlineMs, capture := some capture}
   let result ← act controlled
   supervisor.confirm
   let some observed ← capture.get | throw (IO.userError "controlled exchange not entered")

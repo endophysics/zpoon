@@ -22,11 +22,12 @@ DEPLOYMENT = '740c0985ab6a39595d4a6c329f9274daeaf03d72'
 HISTORICAL = '5cd63adfac7609ea7643d0cd50ac42a74d0ba1d7'
 TARGET = 'aarch64-apple-darwin'
 SCOPE = 'fresh genesis replay and combined selection; excluded programs identified, not embedded'
-FORMAT = 'nu8-retained-selection-review-v2'
-REVIEWED = 'bb4a4c3a69313019bcd5728dfacd35c85e84a3ec'
+FORMAT = 'nu8-retained-selection-review-v3'
+REVIEWED = 'a4f64b5add202e826b6b913f45fc2adf4ae44349'
 SHARED = {'common-source-receipt.json': '7a269a441df37b43d0461ea75b536464db8aed15903f384f02e6f9f879f69083',
           'selector-producer-final.json': '7bcf40b71fc2428d4ddc0b6513158088582ac1e3a774151479f5b38a809cc3de',
-          'worker-modules.json': 'dbb3cec1d62f881c5ccef6131499ad059619b7bf478fff506722d1fa89648444'}
+          'worker-modules.json': 'dbb3cec1d62f881c5ccef6131499ad059619b7bf478fff506722d1fa89648444',
+          'reviewed-producer.json': '2af00f3b698982e04d3cef9b3f881ba5bb2b7fb5d1131ab4c1f193541dda5c30'}
 PINS = ['requirements/current-contract.json', 'requirements/model.json', 'requirements/historical-primitives.json',
         'requirements/vendor-zebra.json', 'decisions/modern-conformance.json', 'toolchains.lock.toml',
         'lean/lean-toolchain', 'lean/lakefile.toml', 'Cargo.toml', 'Cargo.lock',
@@ -137,9 +138,24 @@ def reconcile(root, identity):
             changed[name] = {'deployment': original, 'selector': current[name]}
     require(len(overlap) == prior['overlap'] and set(changed) == {
         'Zcash.Runtime.Historical.NoteTree', 'Zcash.Runtime.NU8Prefix'}, 'unexpected shared dependency change')
+    reviewed = read(shared / 'reviewed-producer.json')
     for name in producer.PROVIDERS:
         exact(identity['programs'][name], old['programs'][name], 'reused provider ' + name)
-    return {'reviewed': REVIEWED, 'deployment': DEPLOYMENT, 'previousWorker': prior['selectorCode'],
+        exact(identity['programs'][name], reviewed['programs'][name], 'provider since review ' + name)
+    delta = {}
+    for family, expected in {
+        'lean': {'Zcash.Runtime.Historical.NoteTree', 'Zcash.Runtime.NU8Selection', 'Tests.NU8SelectionControls'},
+        'scripts': {'tools/nu8_selection_campaign.py', 'tools/nu8_selection_scenarios.py',
+                    'tools/nu8_selection_tree_fault.py'},
+    }.items():
+        before, after = reviewed['sources'][family], identity['sources'][family]
+        require(before.keys() == after.keys(), 'worker dependency roster: ' + family)
+        delta[family] = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
+        require(set(delta[family]) == expected, 'worker dependency delta: ' + family)
+    for name in producer.EXE:
+        require(reviewed['programs'][name]['sha256'] != identity['programs'][name]['sha256'], 'old worker ' + name)
+    return {'reviewed': REVIEWED, 'changesSinceReview': delta,
+            'deployment': DEPLOYMENT, 'previousWorker': prior['selectorCode'],
             'identicalLean': same, 'different': changed, 'producer': file_info(root / 'producer.json'),
             'boundary': 'Only selector tree supervision and prefix opt-in differ in the common closure. '
                         'Rebuilt selector and fresh sessions; no campaign equivalence or new deployment execution.'}
@@ -150,7 +166,7 @@ def check_producer(source, root, identity):
     commands = read(root / 'commands.json')
     exact([commands[k] for k in ('format', 'reviewed', 'deploymentCheckpoint', 'historicalSelector',
                                  'experimentalBase', 'platform')],
-          ['nu8-selection-commands-v2', REVIEWED, DEPLOYMENT, HISTORICAL, BASE, TARGET], 'source and command identity')
+          ['nu8-selection-commands-v3', REVIEWED, DEPLOYMENT, HISTORICAL, BASE, TARGET], 'source and command identity')
     require(re.fullmatch('[a-f0-9]{40}', commands['workerSource']) and commands['workerSource'] != REVIEWED,
             'fresh worker checkpoint')
     exact(read(root / 'shared/reconciliation.json'), reconcile(root, identity), 'shared handoff applicability')
@@ -169,6 +185,7 @@ def check_producer(source, root, identity):
     controls = (logs / 'controls.log').read_text()
     for name in ('test_certified_prefix_and_competing_originals', 'test_capacity_is_not_selection',
                  'test_partial_write_is_bounded_by_dispatch_deadline', 'test_cleanup_wait_failure_is_fail_stop',
+                 'test_idle_lean_sapling_and_action', 'test_idle_lean_requires_exact_retirement',
                  'test_cleanup_failure_cannot_emit_success_or_control_line', 'test_descriptor_digest_is_required'):
         require(re.search('^' + name + r' .* \.\.\. ok$', controls, re.M), 'missing required control: ' + name)
     for family in ('controls', 'main-regression'):
@@ -376,6 +393,14 @@ def joined(o):
               stage + ' healthy complete image')
         for suffix in ('-stale-owner', '-aba'):
             exact(faults.publications[stage + suffix][1:3], ['stale', 0], stage + suffix)
+    idle = o['idle']
+    for label, key, status, progress in (
+            ('idle-parent', cases.L1, 'published', 2), ('idle-refusal', cases.L1, 'blocked', 0),
+            ('idle-stale-owner', cases.L1, 'stale', 0), ('idle-healthy', cases.L2, 'published', 1),
+            ('idle-aba', cases.L2, 'stale', 0)):
+        exact(idle.publications.get(label), [key, status, progress, digests[key]], label + ' full published image')
+    exact(idle.plans['idle-retry'], idle.plans['idle-ready'], 'idle candidate ordering')
+    exact(idle.plans['idle-ready'][0], cases.L2, 'idle winner')
     return digests
 
 
@@ -422,6 +447,7 @@ def challenges(root: Path, source: Path):
     original = read(root / 'review.json')
     for key in ('sessions/cold/replies.jsonl', 'sessions/funded/receipt.json', 'audit/manifest.json', 'mutations/receipt.json',
                 'sessions/frames/requests.jsonl', 'sessions/faults/stderr.log', 'sessions/faults/replies.jsonl',
+                'sessions/idle/replies.jsonl', 'sessions/idle/stderr.log',
                 'mutations/ignore-fdldf-check.log', 'mutations/positive-boundary-check.log', 'shared/reconciliation.json'):
         incomplete = dict(original['files'])
         del incomplete[key]
@@ -503,8 +529,27 @@ def challenges(root: Path, source: Path):
                 block = (root / 'originals/MixedFixtures' / (cases.L2 + '.raw')).read_bytes()
                 reject('unretired stream', 'deadline or retirement', observed.tree_fault,
                        dict(event, retired=False), 'refusal', block, trace['treeJob'])
-                reject('unrelated compression', 'dispatched compression', observed.tree_fault,
+                reject('unrelated compression', 'attempted compression', observed.tree_fault,
                        dict(event, request='[]\n'), 'refusal', block, trace['treeJob'])
-    require({'unretired stream', 'understate replacement cost', 'false root exclusion'} <= set(rejected),
+    folder = root / 'sessions/idle'
+    record = read(folder / 'receipt.json')
+    for label in ('idle-refusal', 'idle-healthy'):
+        missing = [row for row in record['rows'] if row[0] != label]
+        reject('omit ' + label, 'idle lifecycle inventory', observed.check_receipt,
+               dict(record, rows=missing), 'idle', record['command'], identity)
+    with (folder / 'replies.jsonl').open('rb') as stream:
+        for (label, _, _), line in zip(record['rows'], stream, strict=True):
+            if label == 'idle-refusal':
+                trace, = load(line)['attempts']
+                event = trace['treeFault']
+                block = (root / 'originals/MixedFixtures' / (cases.L2 + '.raw')).read_bytes()
+                reject('omit idle retirement', 'idle deadline or retirement', observed.tree_fault,
+                       {k: v for k, v in event.items() if k != 'retired'}, 'idle', block, trace['treeJob'])
+                reject('pretend idle dispatch', 'idle deadline or retirement', observed.tree_fault,
+                       dict(event, writeFailed=False), 'idle', block, trace['treeJob'])
+                reject('stale idle reply', 'idle supervisor outcome', observed.tree_fault,
+                       dict(event, reply='[]'), 'idle', block, trace['treeJob'])
+    require({'unretired stream', 'understate replacement cost', 'false root exclusion',
+             'omit idle-refusal', 'omit idle retirement', 'omit idle-healthy'} <= set(rejected),
             'missing challenge cases')
     return {'scope': 'trusted reader, post-transport negative controls', 'rejected': rejected}

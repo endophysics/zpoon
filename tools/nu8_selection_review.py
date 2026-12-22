@@ -43,7 +43,8 @@ def collect(root, name, native):
 def controls(root):
     # The receipt is required by seal, including the focused anchor,
     # capacity and strict tree-retirement tests, not just a suite total.
-    suites = ['test_nu8_selection_capsule', 'test_nu8_selection_reference', 'test_nu8_selection_tree']
+    suites = ['test_nu8_selection_capsule', 'test_nu8_selection_reference', 'test_nu8_selection_tree',
+              'test_nu8_selection_lifecycle']
     suites.extend('catalog_requirements.CatalogRequirements.test_nu8_' + suffix for suffix in (
         'selection_specification_requires_its_opt_in_facade', 'selection_cannot_claim_a_modeled_upgrade',
         'economic_specification_uses_only_the_opt_in_root'))

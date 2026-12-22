@@ -3,7 +3,27 @@
 import json
 import os
 import signal
+import subprocess
 import sys
+import time
+
+
+def idle(native, marker, mode):
+    """The native checker owns stdin and stdout directly, with no reply proxy."""
+    if mode != '--sapling-tree-lines':
+        raise ValueError('unexpected idle channel')
+    with subprocess.Popen([native, mode]) as child:
+        deadline = time.monotonic() + 60
+        while not os.path.exists(marker):
+            if child.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError('missing healthy job or retirement trigger')
+            time.sleep(0.005)
+        child.terminate()
+        status = child.wait(timeout=2)
+        if status != -signal.SIGTERM:
+            raise RuntimeError('unexpected provider exit')
+        print(json.dumps({'idleExit': mode, 'nativeStatus': status, 'peerExit': 0}), file=sys.stderr, flush=True)
+    return 0
 
 
 def main(kind, mode):
@@ -30,4 +50,6 @@ def main(kind, mode):
 
 
 if __name__ == '__main__':
+    if sys.argv[1] == 'idle':
+        sys.exit(idle(*sys.argv[2:]))
     sys.exit(main(*sys.argv[1:]))

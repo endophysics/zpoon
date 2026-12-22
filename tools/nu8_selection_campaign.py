@@ -132,9 +132,9 @@ def identities(source, paths):
 
 
 def command(root, name, programs, lock):
-    args = ['@controls' if name in ('foreign', 'faults') else '@worker']
-    if name == 'faults':
-        args.append('--tree-faults')
+    args = ['@controls' if name in ('foreign', 'faults', 'idle') else '@worker']
+    if name in ('faults', 'idle'):
+        args.append('--tree-' + name)
     if name == 'frames':
         args.extend(['--frame-bytes', str(cases.FRAME_BYTES)])
     if name in cases.LEGACY_SESSIONS and name != 'stop':
@@ -162,6 +162,7 @@ def request(step, owner, saved, tickets):
 
 def classification(name):
     return {'foreign': 'fresh controlled header exchange',
+            'idle': 'fresh controlled idle exit after native validation',
             'faults': 'fresh controlled tree exchanges'}.get(name, 'fresh combined worker')
 
 

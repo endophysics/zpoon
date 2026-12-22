@@ -12,7 +12,7 @@ FUNDED = 'LivePrefix'
 FORK = 'CrossFork'
 LEGACY_SESSIONS = ('legacy', 'foreign', 'stop', 'frames')
 FORK_SESSIONS = ('cross', 'cold', 'faults')
-ROOTS = {**dict.fromkeys(LEGACY_SESSIONS, 599), 'funded': 599, **dict.fromkeys(FORK_SESSIONS, 505)}
+ROOTS = {**dict.fromkeys(LEGACY_SESSIONS, 599), 'funded': 599, 'idle': 599, **dict.fromkeys(FORK_SESSIONS, 505)}
 FRAME_BYTES = 512  # includes the terminating LF
 # Measured from the reviewed legacy originals, not from an actor reply.
 LEGACY_ANCHORS = {
@@ -277,6 +277,23 @@ class Script:
         self.publish('last-supported', A, 1)
         self.check(B, 'unsupported', label='same-capability-after-publish', full=True)
         self.plan('still-last-supported')
+
+    def idle(self):
+        self.policy()
+        self.admit(L0)
+        self.inspect(L0)
+        self.admit(L1, L0)
+        self.inspect(L1)
+        self.plan('funded-pq')
+        self.publish('idle-parent', L1, 2)
+        self.admit(L2, L1)
+        self.inspect(L2)
+        self.plan('idle-ready')
+        self.publish('idle-refusal', L2, 0, status='blocked', reason='idle')
+        self.plan('idle-retry')
+        self.publish('idle-stale-owner', L2, 0, status='stale', ticket='idle-ready')
+        self.publish('idle-healthy', L2, 1)
+        self.publish('idle-aba', L2, 0, status='stale', ticket='idle-ready')
 
     def funded(self):
         self.policy()

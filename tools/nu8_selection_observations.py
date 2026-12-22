@@ -24,7 +24,8 @@ from nu8_selection_scenarios import data, genesis, header_hash, historical, orig
 REPLY = {'status', 'rank', 'owner', 'notices', 'height', 'phase', 'tip', 'work', 'progress', 'checked',
          'issued', 'state', 'ticket', 'attempts', 'detail'}
 POOLS = ('sapling', 'orchard', 'ironwood')
-TREE_FAULTS = ('timeout', 'association', 'refusal')
+ENTERED_FAULTS = ('timeout', 'association', 'refusal')
+TREE_FAULTS = (*ENTERED_FAULTS, 'idle')
 
 
 def digest(obj):
@@ -168,10 +169,12 @@ def tree_fault(event, reason, block, job):
     expected = dict(job=job, round=0, pool='sapling', phase='empty', level=0, position=0,
                     left=node, right=node, domain='Zcash_PH', message=(64 + (1 << 261)).to_bytes(65, 'little').hex(),
                     candidate=header_hash(block), parent=block[4:36][::-1].hex(), rawSha256=sha256(block).hexdigest())
-    exact(event['request'], wire([expected]).decode(), reason + ' dispatched compression')
-    require(event['retired'] is True and event['deadlineMs'] == 1000 and type(event['elapsedMs']) is int and
+    idle = reason == 'idle'
+    exact(event['request'], wire([expected]).decode(), reason + ' attempted compression')
+    require(event.get('retired') is True and event.get('writeFailed') is idle and
+            event['deadlineMs'] == (60000 if idle else 1000) and type(event['elapsedMs']) is int and
             event['elapsedMs'] >= (1000 if reason == 'timeout' else 0), reason + ' deadline or retirement')
-    reply = ('!' + reason if reason != 'association' else
+    reply = ('!transport' if idle else '!' + reason if reason != 'association' else
              wire([{'request': dict(expected, job=job-1), 'result': '00'*32}]).decode().rstrip('\n'))
     exact(event['reply'], reply, reason + ' supervisor outcome')
 
@@ -436,7 +439,9 @@ class Observation:
                     progress = step.progress
                     attempted = min(req['budget'], len(suffix))
                     require(len(suffix) <= self.capacity, label + ' exceeded preflight')
-                    if step.reason in TREE_FAULTS:
+                    if step.reason == 'idle':
+                        require(progress == 0 and attempted == 1 and status == 'blocked', label + ' first edge')
+                    elif step.reason in ENTERED_FAULTS:
                         require(0 < progress < attempted and status == 'blocked', label + ' reached later edge')
                     else:
                         require(progress + int(bool(step.reason)) == attempted, label + ' replay length')
@@ -487,7 +492,8 @@ class Observation:
             if reason in TREE_FAULTS:
                 event = trace['treeFault']
                 tree_fault(event, reason, raw(self.blocks[x]), self.old_tree_jobs if height < 600 else self.jobs)
-                self.faults.append([reason, event['request']])
+                if reason in ENTERED_FAULTS:
+                    self.faults.append([reason, event['request']])
         self.envelope(result, label, req['observe'], status, rank, step.progress)
 
 
@@ -501,8 +507,13 @@ def check_receipt(record, name, args, identity):
             record['command'] == args and record['session'] == name and type(record['exit']) is int and
             record['exit'] == 0 and record['producer'] == digest(identity), name + ' execution receipt')
     classification = {'foreign': 'fresh controlled header exchange',
+                      'idle': 'fresh controlled idle exit after native validation',
                       'faults': 'fresh controlled tree exchanges'}.get(name, 'fresh combined worker')
     exact(record['classification'], classification, name + ' execution class')
+    if name == 'idle':
+        exact([r[0] for r in record['rows'] if r[0].startswith('idle-')],
+              ['idle-parent', 'idle-ready', 'idle-refusal', 'idle-retry', 'idle-stale-owner',
+               'idle-healthy', 'idle-aba'], 'idle lifecycle inventory')
 
 
 def session(root: Path, source: Path, name: str, identity: dict, records):
@@ -533,9 +544,12 @@ def session(root: Path, source: Path, name: str, identity: dict, records):
             observed.step(step, line(i, step.label, q))
         require(not qs.read() and not rs.read(), 'extra commands or observations')
     exact(record['writes'], writes, name + ' fragmented writes')
-    pq, dispatched = [], []
+    pq, dispatched, idle = [], [], []
     for line in (folder / 'stderr.log').read_bytes().splitlines():
         answer = load(line)
+        if 'idleExit' in answer:
+            idle.append((len(pq), answer))
+            continue
         if 'treeFault' in answer:
             require(type(answer['pid']) is int and answer['pid'] > 0, 'missing fault peer')
             dispatched.append([answer['treeFault'], answer['input']])
@@ -546,5 +560,7 @@ def session(root: Path, source: Path, name: str, identity: dict, records):
         pq.append([binding['id'], binding['job']])
     exact(pq, observed.pq, 'PQ execution owners')
     exact(dispatched, observed.faults, 'child dispatch versus actor retirement')
-    exact([k for k, _ in dispatched], list(TREE_FAULTS) if name == 'faults' else [], 'required entered operations')
+    exact([k for k, _ in dispatched], list(ENTERED_FAULTS) if name == 'faults' else [], 'required entered operations')
+    expected = [(1, {'idleExit': '--sapling-tree-lines', 'nativeStatus': -15, 'peerExit': 0})]
+    exact(idle, expected if name == 'idle' else [], 'idle exit between first and second PQ checks')
     return observed
