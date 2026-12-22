@@ -89,8 +89,11 @@ def expectation(row, entry, request, job):
 
 
 def schedule():
+    return _schedule(ref.cases())
+
+
+def _schedule(cases):
     inputs, outputs, calls = [], [], []
-    cases = ref.cases()
     require(len({x['id'] for x in cases}) == len(cases), 'duplicate historical case')
     frozen = json.loads((ROOT/'tests/historical_script_cases.json').read_bytes())
     equal(list(ref.FORMATS), frozen['formats'], 'frozen layouts')
@@ -153,7 +156,11 @@ def record():
 
 
 def check(output):
-    cases, inputs, expected, calls = schedule()
+    return _check(output, schedule())
+
+
+def _check(output, planned):
+    cases, inputs, expected, calls = planned
     for filename, rows in [('reference', cases), ('input', inputs), ('expected', expected), ('output', expected)]:
         actual = records((output/(filename+'.jsonl')).read_bytes())
         require(len(actual) == len(rows), 'historical '+filename+' count')

@@ -21,6 +21,7 @@ from script_sigops_jobs import execute, projection
 from script_sigops_route import prefix_projection, source_counts, source_request
 from script_vm_history import Replay
 from utxo_provenance_reference import read_original
+import historical_script_branch as retained_branch
 import historical_script_history as expected
 from historical_script_history_runner import _check_script, _get, source_dependencies
 
@@ -135,20 +136,11 @@ def schedule(report, io):
                 denied['installed'] == denied['before'] and restored.get('status') == 'ok' and
                 restored['before'] == denied['installed'] and restored['installed']['tip'] == trace.blocks[-1].block_hash,
                 'V4 retirement refusal/healthy retry failed')
-    branch_height = 423 if name == 'nu7' else LAST[name]
-    commands = [dict(op='advance', generation=h-1, blocks=[frames[h-1]], observe=False)
-                for h in range(1, branch_height+1)]
-    commands += [dict(op='detach', generation=branch_height, blocks=[], undo=[branch_height], observe=True),
-                 dict(op='advance', generation=branch_height+1, blocks=[frames[branch_height-1]], observe=True)]
+    commands = retained_branch.commands(name, frames)
     branch_command = [path('branch'), path('sha'), path('blake'), path('native'), str(init_path), 'native']
     branched = io.probe('retained-branch', branch_command, commands, [init_path])
-    require(len(branched) == len(commands)+1 and branched[0].get('status') == 'initialized', 'branch genesis failed')
-    for h, row in enumerate(branched[1:branch_height+1], 1):
-        require(row.get('status') == 'ok' and row.get('height') == h, f'branch H{h} failed')
-    detached, replayed = branched[-2:]
-    require(detached.get('status') == 'ok' and detached.get('tip') == trace.blocks[branch_height-1].block_hash and
-            replayed.get('status') == 'ok' and replayed.get('tip') == trace.blocks[branch_height].block_hash,
-            'retained V4 replay failed')
+    deployment = retained_branch.deployment(json.loads(profile.read_bytes()), manifest)
+    retained_branch.check(commands, branched, name, frames, trace, deployment, received)
     return dict(name=name, through=LAST[name], tip=trace.blocks[-1].block_hash,
                 occurrences=[[h, n, fmt] for h, n, fmt, _ in selected], sameBlock=list(same))
 

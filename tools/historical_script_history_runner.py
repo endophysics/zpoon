@@ -21,6 +21,7 @@ from script_sigops_jobs import projection
 from script_sigops_route import source_counts, source_request
 from script_vm_history import Replay
 from utxo_provenance_reference import read_original, replay_original
+import historical_script_branch as retained_branch
 import historical_script_history as expected
 import historical_script_history_builder as builder
 
@@ -28,7 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 LAST = 110
 
 def source_dependencies():
-    names = ('historical_script_history.py', 'historical_script_history_builder.py',
+    names = ('historical_script_history.py', 'historical_script_history_builder.py', 'historical_script_branch.py',
+             'branch_reference.py', 'concrete_blake_sessions.py', 'cross_pool_mixed_evidence.py',
+             'shielded_history_evidence.py', 'historical_difficulty_vectors.py',
              'historical_script_history_runner.py', 'historical_capture.py', 'historical_native_mutation.py',
              'historical_v5_bytes.py', 'mixed_block_reference.py', 'observations.py', 'script_sigops_exchange.py',
              'script_sigops_jobs.py', 'script_sigops_route.py', 'script_sigops_reference.py', 'script_vm_history.py',
@@ -378,27 +381,17 @@ def schedule(report, io):
             'sibling did not replay the exact checked prefix')
     rejected, accepted = fork_rows[-2:]
     require(rejected.get('status') == 'refused' and rejected.get('retained') is True and
+            (rejected['kind'], rejected['code']) == ('complete', 'historical-receipts') and
             rejected['installed'] == rejected['before'] and rejected['scriptCheck'] is None,
             'invalid sibling published or bypassed native failure')
     require(accepted.get('status') == 'ok' and accepted['before'] == rejected['installed'] and
             accepted['installed']['tip'] == valid_trace.blocks[-1].block_hash, 'valid sibling retry failed')
     _check_script(accepted, siblings[1]['finalize']['receipts'], valid_trace, consensus, builder.HEIGHT)
-    branch_commands = [dict(op='advance', generation=h-1, blocks=[frames[h-1]], observe=False)
-                       for h in range(1, builder.HEIGHT+1)]
-    branch_commands += [dict(op='switch', generation=builder.HEIGHT, blocks=[siblings[1]], undo=[builder.HEIGHT], observe=True),
-                        dict(op='switch', generation=builder.HEIGHT+1, blocks=[siblings[0]], undo=[builder.HEIGHT+1], observe=True),
-                        dict(op='switch', generation=builder.HEIGHT+2, blocks=[frames[builder.HEIGHT-1]], undo=[builder.HEIGHT+1], observe=True)]
+    branch_commands = retained_branch.commands('fast', frames, siblings)
     branch_command = [path('branch'), path('sha'), path('blake'), path('native'), str(init_path), 'native']
     branch_rows = io.probe('retained-branch', branch_command, branch_commands, [init_path])
-    require(len(branch_rows) == len(branch_commands)+1 and branch_rows[0].get('status') == 'initialized',
-            'retained branch initialization failed')
-    for h, row in enumerate(branch_rows[1:builder.HEIGHT+1], 1):
-        require(row.get('status') == 'ok' and row.get('height') == h, 'retained original failed')
-    a, b, c = branch_rows[-3:]
-    require(a.get('status') == 'ok' and a.get('tip') == valid_trace.blocks[-1].block_hash and
-            b.get('status') == 'refused' and b.get('tip') == a['tip'] and
-            c.get('status') == 'ok' and c.get('tip') == trace.blocks[builder.HEIGHT].block_hash,
-            'retained switch/rejection/retry failed')
+    deployment = retained_branch.deployment(json.loads(profile.read_bytes()), manifest)
+    retained_branch.check(branch_commands, branch_rows, 'fast', frames, trace, deployment, received, siblings, valid_trace)
     return {'originalThrough': LAST, 'selected': [101, 105, 110], 'v1Height': builder.HEIGHT,
             'sameBlockOrigin': [builder.HEIGHT, 1, 1, 0], 'validBlock': valid_trace.blocks[-1].block_hash,
             'retired': [1, 2, 3]}

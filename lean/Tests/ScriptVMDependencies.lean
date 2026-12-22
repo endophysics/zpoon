@@ -109,6 +109,9 @@ open Zcash.Pools.Transparent.Script
 #check ScriptExecution.failed_outcome
 #check ScriptExecution.failed_outcome_source
 #check ScriptExecution.failed_prefix_message
+#check ScriptExecution.rejection_retains
+#print axioms ScriptExecution.failed_outcome
+#print axioms ScriptExecution.failed_prefix_message
 #check ScriptExecution.replayInputs_failed
 #check ScriptExecution.accepted_history
 #check ScriptExecution.AcceptedInput.trial

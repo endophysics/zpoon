@@ -481,6 +481,54 @@ private def installedAmountWitness (scope : MixedBlockValidation.Prepared) : Jso
     ("allIndividualMoneyRange", toJson <| coordinates.all fun (_, value) => moneyRange consensus value),
     ("total", toJson total), ("aggregateExceedsMax", toJson (decide (total > consensus.subsidy.maxMoney)))]
 
+/-- Qualification only. Challenge the reached two-input failure prefix, not
+the first Script job (the funding transaction also performed a CHECKSIG).
+For the failing digest control submit the altered message to the real
+primitive as well: a correctly echoed negative reply must not authorize it. -/
+private def challengeOld (path : String) (job : Nat) (name : String)
+    (receipts : List Zcash.Primitives.Historical.Receipt) :
+    IO (List Zcash.Primitives.Historical.Receipt) := do
+  let mut result := #[]
+  let mut changed := false
+  for r in receipts do
+    let some t := r.scriptExecution | result := result.push r; continue
+    if t.job.txIndex != 2 || t.version > 4 then
+      result := result.push r
+      continue
+    let [first, second] := t.inputs | throw (IO.userError "expected two reached inputs")
+    let earlier := name == "old-earlier-digest"
+    let row := if earlier then first else second
+    let [hash, attempt, check] := row.events | throw (IO.userError "expected a P2PKH trial")
+    let .verify trial digest valid := check | throw (IO.userError "missing trial")
+    unless valid == earlier do throw (IO.userError "wrong reached verdict")
+    let events : List Zcash.Pools.Transparent.Script.VM.Event ← match name with
+      | "old-missing" => pure [hash, attempt]
+      | "old-surplus" => pure (row.events ++ row.events)
+      | "old-reorder" => pure [attempt, hash, check]
+      | "old-foreign-key" =>
+        pure [hash, attempt, .verify {trial with candidate := {trial.candidate with key := .empty}} digest valid]
+      | "old-earlier-digest" => pure [hash, attempt, .verify trial (digest.set! 0 (digest[0]! ^^^ 1)) valid]
+      | "old-wrong-digest" =>
+        let source := Json.mkObj [("rawSha256", .str t.job.rawSha256.displayHex),
+          ("parent", .str t.job.parentHash.displayHex), ("profile", .str t.job.profileSha256),
+          ("height", toJson t.job.height)]
+        let context := Json.mkObj [("source", source), ("job", toJson job),
+          ("transaction", toJson t.job.txIndex), ("version", toJson t.version), ("branch", toJson t.branch),
+          ("input", toJson row.index), ("ordinal", toJson 2)]
+        let provider ← ScriptBackend.Backend.create path
+        try
+          let reply ← provider.call context (.verify trial (digest.set! 0 (digest[0]! ^^^ 1)) false)
+          let .verify _ _ false := reply | throw (IO.userError "wrong message verified")
+          pure [hash, attempt, reply]
+        finally
+          provider.stop
+      | _ => throw (IO.userError "unknown old-format challenge")
+    let inputs := if earlier then [{first with events}, second] else [first, {second with events}]
+    result := result.push {r with scriptExecution := some {t with inputs}}
+    changed := true
+  unless changed do throw (IO.userError "missing old-format failure prefix")
+  return result.toList
+
 private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (rounds noteRounds : IO.Ref (Array Json))
     (blake : List Zcash.Primitives.Blake2b256.Batch.Request → Transport (List Zcash.Primitives.Blake2b256.Batch.Reply))
@@ -520,6 +568,8 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     | some name =>
       if concrete then
         pure (← liftM (run.challengeReplay name), run.receipts)
+      else if name.startsWith "old-" then
+        pure (run, ← liftM (challengeOld noteBackend.note.path job name run.receipts))
       else
         pure (run, ← liftM (ScriptTrace.challenge name run.receipts))
   let recordedBlake := fun batch => do

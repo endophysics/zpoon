@@ -5,15 +5,17 @@ recorded observations, not the excluded producers or a public chain.
 """
 from __future__ import annotations
 
+import argparse
 from copy import deepcopy
 import json
 from pathlib import Path
-import sys
 import tempfile
 
 import concrete_blake_sessions as paired
 from historical_capture import records, require
 from historical_v5_bytes import _strict_equal as equal
+import historical_script_branch as branch
+import historical_script_composed as composed
 import historical_script_faults as faults
 import historical_script_history as old
 import historical_script_history_runner as history
@@ -27,7 +29,7 @@ import script_vm_capsule as capsule
 import script_vm_qualification as gate
 
 MANIFEST = 'historical-script.json'
-SCHEMA = 'zpoon.historical-script.review.v1'
+SCHEMA = 'zpoon.historical-script.review.v2'
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = {'fast': ('fast-run-final-02', 110), 'nu5': ('nu5-run-final', 34), 'nu7': ('nu7-run-final', 482)}
 STATE = {'height','historyBranch','historyLeaves','historyRoot','profile','profileSha256','tip'}
@@ -53,6 +55,14 @@ def same_source(manifest, root):
 def probe(folder, report, label):
     command, = [c for c in report['probes'] if c['label'] == label]
     require(command['exitCode'] == 0, 'not executed: '+label)
+    init, = command['inputs']
+    require(Path(init['path']).name == 'initialize.jsonl', label + ': wrong initialization role')
+    equal(capsule.content(folder/'initialize.jsonl'), capsule.identity(init), label + ': genesis input')
+    exe = {name: item['path'] for name, item in report['executables'].items()}
+    argv = ([exe['branch'], exe['sha'], exe['blake'], exe['native'], init['path'], 'native']
+            if label == 'retained-branch' else
+            [exe['probe'], exe['sha'], exe['blake'], '--script-history', init['path'], '--note-tree', exe['native']])
+    equal(command['command'], argv, label + ': actor launch')
     for key, suffix in (('stdin','input.jsonl'),('stdout','stdout.jsonl'),('stderr','stderr.log')):
         item = command[key]
         path = folder/Path(item['path']).name
@@ -76,21 +86,6 @@ def checked(frame, row, state, h, trace, consensus, manifest):
     return row['installed']
 
 
-def branch(frames, rows, tip, valid, name):
-    height = 102 if name == 'fast' else 423 if name == 'nu7' else 34
-    require(len(rows) == len(frames)+1 and rows[0]['status'] == 'initialized', 'retained genesis')
-    for n, (frame, row) in enumerate(zip(frames, rows[1:], strict=True)):
-        require(frame['generation'] == n and row['generation'] == n+1, 'substituted generation')
-        if n < height:
-            require(row['status'] == 'ok' and row['height'] == n+1, 'bad retained prefix')
-    if name == 'fast':
-        equal([(r['status'], r['tip']) for r in rows[height+1:]],
-              [('ok',valid),('refused',valid),('ok',tip[height])], 'switch, rejection and restore')
-    else:
-        equal([(r['status'], r['tip']) for r in rows[height+1:]],
-              [('ok',tip[height-1]),('ok',tip[height])], 'detach and replay')
-
-
 def lane(linux, name, challenges):
     directory, last = RUNS[name]
     folder = linux/'final'/directory
@@ -102,8 +97,13 @@ def lane(linux, name, challenges):
             transport.digest(index/'prefix.index.jsonl') == manifest['indexSha256'] and
             transport.digest(profile) == manifest['profileSha256'], 'foreign history authority')
     pinned = records((index/'prefix.index.jsonl').read_bytes())
-    consensus = transport.load(profile)['consensus']
+    deployment = branch.deployment(transport.load(profile), manifest)
+    consensus = deployment['consensus']
     genesis = bytes.fromhex(consensus['genesis']['rawHex'])
+    init, = records((folder/'initialize.jsonl').read_bytes())
+    equal({k: init[k] for k in deployment}, deployment, 'actor deployment')
+    equal([init['command'], init['block']['hash'], init['block']['rawSha256']],
+          ['initialize', pinned[0]['blockHash'], pinned[0]['rawSha256']], 'actor genesis')
     def rebuild(blocks):
         return old.replay_original(blocks, genesis=genesis, maturity=consensus['subsidy']['coinbaseMaturity'],
                                    max_money=consensus['subsidy']['maxMoney'])
@@ -121,12 +121,16 @@ def lane(linux, name, challenges):
     for h, ordinal, fmt, txid in old.OCCURRENCES[name]:
         tx = trace.blocks[h].transactions[ordinal]
         require((tx.format, tx.txid) == (fmt, txid), 'foreign mandatory spend')
-    valid = None
+    alternative, fork = None, ()
     if name == 'fast':
         siblings, observed = probe(folder, report, 'sibling-history')
         bad, positive = observed[-2:]
+        equal(siblings[:-2], frames[:101], 'original sibling ancestry')
+        fork = siblings[-2:]
         require(len(observed) == 104 and observed[:102] == rows[:102], 'unrelated sibling prefix')
         require(bad['status'] == 'refused' and bad['retained'] is True and bad['scriptCheck'] is None
+                and (bad['kind'], bad['code']) == ('complete', 'historical-receipts')
+                and bad['request'] == fork[0]['request']
                 and bad['installed'] == bad['before'] == rows[101]['installed'], 'invalid sibling published')
         candidate = bytes.fromhex(siblings[-1]['request']['sourceHex'])
         alternative = rebuild([*originals[:102], candidate])
@@ -171,10 +175,11 @@ def lane(linux, name, challenges):
         equal(retired, ['retired-v1','retired-v2','retired-v3'] if name == 'fast' else ['retired-v4'], 'retirement inventory')
         equal(state, rows[-1]['installed'], 'restored tip')
     requests, answers = probe(folder, report, 'retained-branch')
-    branch(requests, answers, tip, valid, name)
+    def verify_retained(commands, responses):
+        branch.check(commands, responses, name, frames, trace, deployment, manifest['receivedAt'], fork, alternative)
+    verify_retained(requests, answers)
     if name == 'fast':
-        requests[-1]['generation'] -= 1
-        reject(challenges,'foreign-generation',lambda: branch(requests, answers, tip, valid, name))
+        challenges.update(branch.controls(requests, answers, verify_retained))
     return last
 
 
@@ -187,10 +192,10 @@ def reject(challenges, label, action):
         raise ValueError('accepted substitution: '+label)
 
 
-def controls(root):
+def _mutations(root, original):
     count = 0
     report = transport.load(root/'report.json')
-    cases = {r['id']:r for r in q.ref.cases()}
+    cases = {r['id']:r for r in original}
     for (name,path,before,after,_,key), row in zip(mutations.MUTANTS, report['cases'], strict=True):
         require(row['id'] == name and row['case'] == key, 'mutant identity')
         source = (ROOT/'lean'/path).read_text()
@@ -216,7 +221,58 @@ def controls(root):
     return count
 
 
+def _retained_cases(path):
+    # This is the reviewed request inventory, not authentication of the
+    # omitted upstream vectors. Recompute its results from the included bytes.
+    require(transport.digest(path) == '6a69a28823784e736f3b47a99459d2f4d45051b2c242929302a1b56f7e4471cd',
+            'changed retained case inventory')
+    cases = records(path.read_bytes())
+    for row in cases:
+        if row['family'] == 'raw':
+            result = q.ref.raw_digest(row['format'], bytes.fromhex(row['raw']), row['target'],
+                                      bytes.fromhex(row['scriptCode']), row['amount'], row['hashType'], row['branch'])
+            equal(list(result), [row['preimage'], row['digest'], row['error']], row['id'])
+        else:
+            mode = row['family'] == 'mode'
+            execution = q.ref.execution_case(row['format'], 'p2pkh' if mode else row['case'],
+                                             int(row['case']) if mode else 1, row['family'], row['branch'])
+            if row['id'] == 'execution-v4-p2pkh-later-branch':
+                execution['id'] += '-later-branch'
+            equal(row, execution, 'retained signed input')
+    return cases
+
+
+def _composed(linux):
+    signed, actors = linux/'signed', linux/'composed'
+    capture, launch = transport.load(signed/'capture.json'), transport.load(actors/'launch.json')
+    fast = linux/'final'/RUNS['fast'][0]
+    images = transport.load(fast/'report.json')['executables']
+    for name in ('worker', 'legacy', 'modern', 'blake', 'env'):
+        equal(capture['sha256'][name], images[name]['sha256'], 'signed '+name)
+    for name in ('probe', 'branch', 'sha', 'blake', 'native'):
+        equal(launch['executables'][name], images[name], 'composed '+name)
+    equal([capture['architecture'], launch['architecture']], ['x86_64', 'x86_64'], 'Linux producers')
+    for name in ('initialize.jsonl', 'original-history.input.jsonl'):
+        equal(capsule.content(signed/name), capsule.content(fast/name), 'original fast '+name)
+    # Use the actual modern failing transactions, not just version edits.
+    modern = {r['request']['id']:r['scriptCheck']['checked'][-1]
+              for r in paired.lines(linux/'paired/native.stdout.log') if 'request' in r
+              and r['request']['id'] in paired.FORK[:2]}
+    targets = {v: modern[f'fork-bad-v{v}-vm'] for v in (5, 6)}
+    standalone = {row['execution']['id']: row for row in paired.lines(linux.parent/'comparison/output.jsonl')
+                  if row.get('execution', {}).get('status') == 'falseTop'}
+    for version in range(1, 5):
+        targets[version] = standalone[f'execution-v{version}-later-input-failure-input-1']
+    result = composed.verify(signed, actors, targets)
+    equal(result, transport.load(actors/'readback.json'), 'composed families')
+    return result
+
+
 def verify(root, expected):
+    return _review(root, expected, retained_only=False)
+
+
+def _review(root, expected, *, retained_only):
     require(transport.digest(root/MANIFEST) == expected, 'wrong detached manifest')
     meta = transport.load(root/MANIFEST)
     require(meta['schema'] == SCHEMA and meta['scope'] == capsule.SCOPE, 'wrong reader scope')
@@ -224,35 +280,45 @@ def verify(root, expected):
     equal(transport.archive_files(root), set(roles) | {MANIFEST}, 'archive inventory')
     for role, record in roles.items():
         equal(capsule.content(root/transport.relative(role)), record, role)
-    contract = same_source(meta, root)
     data = root/'evidence'
-    comparison = q.check(data/'comparison')
-    original = records((data/'PinnedCpp/requests.jsonl').read_bytes())
-    equal(original, q.ref.cases(), 'pinned observer cases')
+    if retained_only:
+        original = _retained_cases(data/'PinnedCpp/requests.jsonl')
+        comparison = q._check(data/'comparison', q._schedule(original))
+        scope = dict(mode='retained-only', omitted=[
+            'Independent source, selected contract, real Zebra and external fixture authentication',
+            'Regeneration of original upstream raw vectors and the standalone modern component gate',
+            'Producer execution, mutation builds and Lean proof checking'])
+    else:
+        scope = dict(mode='trusted-checkout', contract=same_source(meta, root))
+        comparison = q.check(data/'comparison')
+        original = records((data/'PinnedCpp/requests.jsonl').read_bytes())
+        equal(original, q.ref.cases(), 'pinned observer cases')
     replies = {name:records((data/'PinnedCpp'/f'{name}-results.jsonl').read_bytes()) for name in ('plain','instrumented')}
     for run in replies.values():
         equal([x['id'] for x in run], [x['id'] for x in original], 'observer request order')
     report = cpp.observations(original, replies)
     equal(report, transport.load(data/'PinnedCpp/comparison.json'), 'zcashd readback')
     require(not report['failures'], 'zcashd discrepancy')
-    inputs, want, fixtures, refusals, inventory = gate._schedule()
-    component = data/'components'
-    equal(records((component/'input.jsonl').read_bytes()), inputs, 'modern inputs')
-    equal(records((component/'component.stdout.log').read_bytes()), want, 'modern responses')
-    current = transport.load(component/'component.json')
-    build = transport.load(data/'comparison/producer.json')['instrumentation']
-    gate._check_native(current, fixtures, refusals, current['programs'], build)
     challenges = {}
+    if not retained_only:
+        inputs, want, fixtures, refusals, inventory = gate._schedule()
+        component = data/'components'
+        equal(records((component/'input.jsonl').read_bytes()), inputs, 'modern inputs')
+        equal(records((component/'component.stdout.log').read_bytes()), want, 'modern responses')
+        current = transport.load(component/'component.json')
+        build = transport.load(data/'comparison/producer.json')['instrumentation']
+        gate._check_native(current, fixtures, refusals, current['programs'], build)
+        scope['modernRequests'] = len(inputs)
+        changed = deepcopy(current['programs'])
+        changed['observer']['sha256'] = '00'*32
+        reject(challenges,'reference-binary',lambda: gate._check_native(current, fixtures, refusals, changed, build))
+        reject(challenges,'stale-contract',lambda: same_source(dict(meta, contractDigest='00'*32), root))
+        reject(challenges,'stale-source',lambda: same_source(dict(meta, sourceSha256='00'*32), root))
+        equal(transport.load(component/'inventory.json'), [list(row) for row in inventory], 'required Script case inventory')
     def bind(rows):
         equal([r['id'] for r in rows], [r['id'] for r in original], 'original signed case identities')
     reject(challenges,'missing-case',lambda: bind(original[1:]))
     reject(challenges,'swapped-case',lambda: bind([original[1], original[0], *original[2:]]))
-    changed = deepcopy(current['programs'])
-    changed['observer']['sha256'] = '00'*32
-    reject(challenges,'reference-binary',lambda: gate._check_native(current, fixtures, refusals, changed, build))
-    reject(challenges,'stale-contract',lambda: same_source(dict(meta, contractDigest='00'*32), root))
-    reject(challenges,'stale-source',lambda: same_source(dict(meta, sourceSha256='00'*32), root))
-    equal(transport.load(component/'inventory.json'), [list(row) for row in inventory], 'required Script case inventory')
     lanes = {name:lane(data/'linux', name, challenges) for name in RUNS}
     folder = data/'linux/paired'
     frames = [r for r in paired.lines(folder/'script-fork.input.jsonl')
@@ -261,16 +327,22 @@ def verify(root, expected):
     results = {m:paired.session(folder,m,frames,ROOT/'profiles/configured-regtest-nu7.json') for m in paired.MODES}
     paired.compare(results)
     equal(json.loads(json.dumps(results)), transport.load(folder/'readback.json'), 'paired local and native history')
-    return dict(contract=contract, historical=comparison, zcashd=report['cases'], modernRequests=len(inputs),
-                configuredThrough=lanes, pairedInstalled=results['local']['accepted'], mutations=controls(data/'old-mutants'),
+    return dict(**scope, historical=comparison, zcashd=report['cases'], composed=_composed(data/'linux'),
+                configuredThrough=lanes, pairedInstalled=results['local']['accepted'],
+                mutations=_mutations(data/'old-mutants', original),
                 callbackControls=faults.check(data/'faults'), refused=challenges)
 
 
 if __name__ == '__main__':
-    archive, digest = sys.argv[1:]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--retained-only', action='store_true',
+                        help='check included observations only; no independent source or external fixture gate')
+    parser.add_argument('archive', type=Path)
+    parser.add_argument('manifest_sha256')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         # macOS returns /var/folders via the /var -> /private/var alias.
         # Canonicalize only the trusted parent, never a package member.
         destination = Path(tmp).resolve(strict=True)/'relocated'
-        transport.unpack(Path(archive), destination, MANIFEST, digest)
-        print(json.dumps(verify(destination, digest), indent=2))
+        transport.unpack(args.archive, destination, MANIFEST, args.manifest_sha256)
+        print(json.dumps(_review(destination, args.manifest_sha256, retained_only=args.retained_only), indent=2))

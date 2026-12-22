@@ -12,6 +12,12 @@ Scope: consensus block inputs, not relay flags or a wallet API. The pre-Overwint
 
 Use `Upgrades.Historical.formatFor`, `branchId` and `Transaction.Historical.Format.acceptsVersion` on prepared deployments. Zero is not admitted. No aliases migrate into the flagged formats. NU7 retires V4. The experimental V7 ALL-operand restriction is not a historical rule.
 
+## Reading historical qualification evidence
+
+Run `python3 -B tools/historical_script_review.py ARCHIVE MANIFEST_SHA256` from an independently trusted checkout with the pinned Zebra tree and external fixtures installed. `--retained-only` explicitly skips source and contract authentication, original upstream vector regeneration and the standalone modern component gate. It checks the supplied inventory, recomputes historical results, and replays recorded evidence. Neither mode executes the archived producers or checks Lean proofs anew.
+
+`tests/historical_script_candidates.json` fixes the configured V1–V4 sibling identities. The honest negative stops at native completion. The separate isolation run changes only the failed whole-Script comparator receipt, not any ECDSA answer. It must reach `falseTop` at transaction 2, input 1 after input 0 succeeds, without reaching input 2. Transcript challenges are not truthful native runs. Both the mixed and retained actors must preserve their complete parent and accept the healthy sibling. The local ZIP runs compute BLAKE locally; SHA and ECDSA remain interpreted.
+
 ## Block flags and evaluation
 
 zcashd [2.0.7](https://github.com/zcash/zcash/tree/0512e9eb00f97172346e0fac854625d59771e4f7/src) `main.cpp:2653`, [4.1.1](https://github.com/zcash/zcash/tree/6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d/src) `main.cpp:2837`, and [Zebra](https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-script/src/lib.rs#L177-L272) use P2SH and CHECKLOCKTIMEVERIFY. Not MINIMALDATA, STRICTENC, LOW_S, NULLDUMMY or CLEANSTACK. `crates/historical-native/eras/legacy_script_job.hpp` and `modern_era_adapter.cpp:311` call VerifyScript; the later `nu5_primitives.rs::scripts` uses Zebra. Use zcashd for the earlier deployed domains and Zebra for the modern overlap, not Zebra as a V1–3 oracle.
