@@ -1,4 +1,5 @@
 import copy
+import json
 import pathlib
 import sys
 import unittest
@@ -6,6 +7,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
 import nu8_deployment_cases as cases
 import nu8_deployment_reference as reference
+import nu8_deployment_capabilities as capabilities
 
 
 def consensus():
@@ -19,6 +21,68 @@ def consensus():
 
 
 class DeploymentReference(unittest.TestCase):
+    def test_wire_integer_domain(self):
+        path = pathlib.Path(__file__).resolve().parents[1] / 'profiles/zcash-historical-mainnet-nu7.json'
+        base = json.loads(path.read_text())['consensus']
+        self.assertTrue(reference.wire_representable(base))
+        paths = []
+        paths += [('activations', k) for k in ('overwinter', 'sapling', 'blossom', 'heartwood',
+                  'canopy', 'nu5', 'nu6', 'nu6_1', 'nu6_2', 'nu6_3', 'nu7', 'nu8')]
+        paths += [('pow', k) for k in ('equihashN', 'equihashK', 'averagingWindow',
+                  'maxAdjustUp', 'maxAdjustDown', 'preBlossomSpacing', 'postBlossomSpacing',
+                  'minDifficultyAfterParentHeight')]
+        paths += [('subsidy', k) for k in ('slowStartInterval', 'preBlossomHalvingInterval',
+                  'postBlossomHalvingInterval', 'coinbaseMaturity', 'fundingPeriodLength')]
+        paths += [('exceptions', k) for k in ('localFutureSeconds', 'mtpFutureFirstHeight', 'mtpFutureSeconds')]
+        paths += [('orchardRestrictionStart',), ('nu8Stop',), ('nu7', 'nsmReissuanceHeight')]
+        for path in paths:
+            for value, expected in [(0, True), (2**32-1, True), (2**32, False), (-1, False), (True, False)]:
+                with self.subTest(path=path, value=value):
+                    c = copy.deepcopy(base)
+                    target = c
+                    for part in path[:-1]:
+                        target = target[part]
+                    target[path[-1]] = value
+                    self.assertEqual(reference.wire_representable(c), expected)
+        for group, field in [('exceptions', 'mtpFutureFirstHeight'),
+                             ('pow', 'minDifficultyAfterParentHeight')]:
+            for value in (None, 42, 2**32-1, 2**32):
+                c = copy.deepcopy(base)
+                c[group][field] = value
+                self.assertEqual(reference.wire_representable(c), value != 2**32)
+        for field in ('id', 'startHeight', 'endHeight', 'numerator', 'denominator'):
+            c = copy.deepcopy(base)
+            c['subsidy']['fundingStreams'][0][field] = 2**32
+            self.assertFalse(reference.wire_representable(c))
+        for value, expected in [(-(2**63), True), (2**63-1, True),
+                                (-(2**63)-1, False), (2**63, False)]:
+            for path in [('subsidy', 'maxMoney'), ('subsidy', 'maxSubsidy'),
+                         ('nu7', 'initialNsmValueBalance')]:
+                c = copy.deepcopy(base)
+                c[path[0]][path[1]] = value
+                self.assertEqual(reference.wire_representable(c), expected)
+            c = copy.deepcopy(base)
+            c['exceptions']['sproutBalanceCheckpoint'] = {'height': 2**32-1, 'value': value}
+            self.assertEqual(reference.wire_representable(c), expected)
+            c['subsidy']['lockboxDisbursements'] = [{'value': value}]
+            c['exceptions']['sproutBalanceCheckpoint'] = None
+            self.assertEqual(reference.wire_representable(c), expected)
+        c = copy.deepcopy(base)
+        c['exceptions']['sproutBalanceCheckpoint'] = {'height': 2**32, 'value': 0}
+        self.assertFalse(reference.wire_representable(c))
+
+    def test_capability_matrix_thresholds_match_wire_model(self):
+        path = pathlib.Path(__file__).resolve().parents[1] / 'profiles/zcash-historical-mainnet-nu7.json'
+        profile = json.loads(path.read_text())
+        profile['consensus']['activations']['nu8'] = 3_543_500
+        rows = [row for row in capabilities.matrix(profile)
+                if row[0].startswith(('mtpFutureFirstHeight-', 'minDifficultyAfterParentHeight-', 'checkpoint-'))]
+        self.assertEqual(len(rows), 18)
+        for name, variant, _, expected in rows:
+            with self.subTest(name=name):
+                self.assertEqual(reference.wire_representable(variant['consensus']),
+                                 expected['status'] != 'malformed')
+
     def test_exclusive_funding_and_reissuance(self):
         c = consensus()
         before = reference.rewards(c, 500, 20_001)

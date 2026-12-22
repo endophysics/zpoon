@@ -2,6 +2,39 @@ use serde::{Deserialize, Serialize};
 
 pub type Result<T, E = String> = std::result::Result<T, E>;
 
+/// Refusals are explicit; protocol/representation errors never imply invalidity.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InvalidCode {
+    FieldEncoding,
+    PointEncoding,
+    ProofEncoding,
+    ProofLength,
+    SmallOrder,
+    Identity,
+    Flags,
+}
+
+#[derive(Debug)]
+pub enum VerifyError {
+    Invalid { code: InvalidCode, site: &'static str, index: Option<usize> },
+    Unsupported(&'static str),
+    Operational(&'static str),
+    Provider(String),
+}
+
+impl From<String> for VerifyError {
+    fn from(error: String) -> Self { Self::Provider(error) }
+}
+impl From<&str> for VerifyError {
+    fn from(error: &str) -> Self { Self::Provider(error.to_owned()) }
+}
+pub type VerifyResult<T> = std::result::Result<T, VerifyError>;
+
+pub fn invalid(code: InvalidCode, site: &'static str, index: Option<usize>) -> VerifyError {
+    VerifyError::Invalid { code, site, index }
+}
+
 pub fn bytes<const N: usize>(hex: &str) -> Result<[u8; N]> {
     let mut out = [0; N];
     hex::decode_to_slice(hex, &mut out).map_err(|_| format!("expected {N} bytes"))?;

@@ -75,6 +75,49 @@ private def i64 (json : Json) : Decode Int := do
   let value ← integer json
   if value < minI64 || value > maxI64 then fail "i64 out of range" else pure value
 
+/-- The integer primitives used by the consensus DTO decoder. -/
+def decodeWireU32 (json : Json) : Decode Nat := u32 json
+def decodeWireI64 (json : Json) : Decode Int := i64 json
+
+theorem decodeWireU32_iff (json : Json) (n : Nat) :
+    decodeWireU32 json = .ok n ↔ json.getNat? = .ok n ∧ n < 2^32 := by
+  unfold decodeWireU32 u32 natural
+  cases h : json.getNat? with
+  | error e => simp [Except.mapError, bind, Except.bind]
+  | ok x =>
+    simp only [Except.mapError, bind, Except.bind]
+    split <;> simp_all [fail, pure, Except.pure, maxU32] <;> omega
+
+theorem decodeWireI64_iff (json : Json) (n : Int) :
+    decodeWireI64 json = .ok n ↔ json.getInt? = .ok n ∧ -(2^63 : Int) ≤ n ∧ n < 2^63 := by
+  unfold decodeWireI64 i64 integer
+  cases h : json.getInt? with
+  | error e => simp [Except.mapError, bind, Except.bind]
+  | ok x =>
+    simp only [Except.mapError, bind, Except.bind]
+    split
+    · rename_i bad
+      simp only [Bool.or_eq_true, decide_eq_true_eq] at bad
+      simp only [fail, reduceCtorEq, false_iff, Except.ok.injEq, not_and]
+      intro eq lower upper
+      subst x
+      simp only [minI64, maxI64] at bad
+      omega
+    · rename_i good
+      simp at good
+      simp only [pure, Except.pure, Except.ok.injEq]
+      subst_vars
+      simp only [minI64, maxI64] at good
+      omega
+
+private theorem u32_bound {json : Json} {value : Nat} (h : u32 json = .ok value) :
+    value < 2^32 :=
+  ((decodeWireU32_iff ..).mp (by simpa [decodeWireU32] using h)).2
+
+private theorem i64_bound {json : Json} {value : Int} (h : i64 json = .ok value) :
+    -(2^63 : Int) ≤ value ∧ value < 2^63 :=
+  ((decodeWireI64_iff ..).mp (by simpa [decodeWireI64] using h)).2
+
 private def hexDigit? : Char → Option Nat
   | '0' => some 0 | '1' => some 1 | '2' => some 2 | '3' => some 3 | '4' => some 4
   | '5' => some 5 | '6' => some 6 | '7' => some 7 | '8' => some 8 | '9' => some 9
@@ -119,6 +162,20 @@ private def nullable (decode : Json → Decode α) (json : Json) : Decode (Optio
   match json with
   | .null => pure none
   | value => some <$> decode value
+
+private theorem nullable_u32_bound {json : Json} {value : Option Nat}
+    (decoded : nullable u32 json = .ok value) :
+    value.all (· < 2^32) = true := by
+  cases json <;> simp only [nullable, pure, Except.pure, Functor.map, Except.map] at decoded
+  all_goals
+    first
+    | cases decoded; rfl
+    | split at decoded <;> first
+      | contradiction
+      | rename_i n h
+        cases decoded
+        have bound := (decodeWireU32_iff ..).mp (by simpa [decodeWireU32] using h)
+        simpa using bound.2
 
 private def output (json : Json) : Decode Output := do
   let object ← exactObject ["value", "scriptPubKey"] json
@@ -311,6 +368,16 @@ private def pow (json : Json) : Decode Pow := do
     minDifficultyAfterParentHeight := ← nullable u32 (← required object "minDifficultyAfterParentHeight")
   }
 
+private theorem pow_minimum_bound {json : Json} {value : Pow}
+    (decoded : pow json = .ok value) :
+    value.minDifficultyAfterParentHeight.all (· < 2^32) = true := by
+  simp only [pow, bind, Except.bind] at decoded
+  repeat' (split at decoded <;> try contradiction)
+  simp only [pure, Except.pure, Except.ok.injEq] at decoded
+  subst value
+  apply nullable_u32_bound
+  assumption
+
 private def founder (json : Json) : Decode Founder := do
   let object ← exactObject ["address", "scriptPubKey"] json
   pure { address := ← string (← required object "address"), scriptPubKey := ← hexBytes (← required object "scriptPubKey") }
@@ -375,6 +442,31 @@ private def balanceCheckpoint (json : Json) : Decode SproutBalanceCheckpoint := 
   let object ← exactObject ["height", "blockHash", "value"] json
   pure { height := ← u32 (← required object "height"), blockHash := ← hash32 (← required object "blockHash"), value := ← i64 (← required object "value") }
 
+private theorem balanceCheckpoint_bound {json : Json} {value : SproutBalanceCheckpoint}
+    (decoded : balanceCheckpoint json = .ok value) :
+    value.height < 2^32 ∧ -(2^63 : Int) ≤ value.value ∧ value.value < 2^63 := by
+  simp only [balanceCheckpoint, bind, Except.bind] at decoded
+  repeat' (split at decoded <;> try contradiction)
+  simp only [pure, Except.pure, Except.ok.injEq] at decoded
+  subst value
+  constructor
+  · apply u32_bound; assumption
+  · apply i64_bound; assumption
+
+private theorem nullable_checkpoint_bound {json : Json} {value : Option SproutBalanceCheckpoint}
+    (decoded : nullable balanceCheckpoint json = .ok value) :
+    value.all (fun c => c.height < 2^32 && -(2^63 : Int) ≤ c.value && c.value < 2^63) = true := by
+  cases json <;> simp only [nullable, pure, Except.pure, Functor.map, Except.map] at decoded
+  all_goals
+    first
+    | cases decoded; rfl
+    | split at decoded <;> first
+      | contradiction
+      | rename_i n h
+        cases decoded
+        have bound := balanceCheckpoint_bound h
+        simpa [and_assoc] using bound
+
 private def exceptions (json : Json) : Decode Exceptions := do
   let object ← exactObject ["localFutureSeconds", "mtpFutureFirstHeight", "mtpFutureSeconds", "zip209Enabled", "sproutBalanceCheckpoint"] json
   pure {
@@ -384,6 +476,21 @@ private def exceptions (json : Json) : Decode Exceptions := do
     zip209Enabled := ← boolean (← required object "zip209Enabled")
     sproutBalanceCheckpoint := ← nullable balanceCheckpoint (← required object "sproutBalanceCheckpoint")
   }
+
+/-- The exception threshold decoded by the historical profile import remains
+within its u32 wire domain, including the absent case. -/
+private theorem exceptions_mtp_bound {json : Json} {value : Exceptions}
+    (decoded : exceptions json = .ok value) :
+    value.mtpFutureFirstHeight.all (· < 2^32) = true ∧
+    value.sproutBalanceCheckpoint.all (fun c =>
+      c.height < 2^32 && -(2^63 : Int) ≤ c.value && c.value < 2^63) = true := by
+  simp only [exceptions, bind, Except.bind] at decoded
+  repeat' (split at decoded <;> try contradiction)
+  simp only [pure, Except.pure, Except.ok.injEq] at decoded
+  subst value
+  constructor
+  · apply nullable_u32_bound; assumption
+  · apply nullable_checkpoint_bound; assumption
 
 private def nu7Parameters (json : Json) : Decode Nu7Parameters := do
   let object ← exactObject ["initialNsmValueBalance", "nsmReissuanceHeight"] json
@@ -409,6 +516,28 @@ private def consensus (json : Json) : Decode Consensus := do
 def decodeConsensus (json : Json) : Except String Consensus :=
   (consensus json).mapError fun
     | .malformed reason => reason
+
+/-- The full consensus import preserves the u32 representation bounds for
+both optional difficulty and median-time exception thresholds. -/
+theorem decodeConsensus_optionalHeight_bounds {json : Json} {co : Consensus}
+    (decoded : decodeConsensus json = .ok co) :
+    co.pow.minDifficultyAfterParentHeight.all (· < 2^32) = true ∧
+    co.exceptions.mtpFutureFirstHeight.all (· < 2^32) = true ∧
+    co.exceptions.sproutBalanceCheckpoint.all (fun c =>
+      c.height < 2^32 && -(2^63 : Int) ≤ c.value && c.value < 2^63) = true := by
+  unfold decodeConsensus at decoded
+  cases h : consensus json with
+  | error e => simp [h, Except.mapError] at decoded
+  | ok c =>
+    simp [h, Except.mapError] at decoded
+    subst co
+    simp only [consensus, bind, Except.bind] at h
+    repeat' (split at h <;> try contradiction)
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst c
+    constructor
+    · apply pow_minimum_bound; assumption
+    · apply exceptions_mtp_bound; assumption
 
 private def jobKind (json : Json) : Decode JobKind := do
   match ← natural json with

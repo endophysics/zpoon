@@ -118,7 +118,7 @@ def main():
             raise ValueError('native response cardinality')
         target = {'h603-bad-sapling': 'sapling', 'h603-bad-orchard': 'orchard'}.get(name)
         for plan, req, response in zip(plans_case, requests, responses, strict=True):
-            if response.get('request') != req or 'rejected' in response:
+            if set(response) != {'request', 'derived', 'calls'} or response['request'] != req:
                 raise ValueError('native response association failure')
             expected_calls = plan['calls']
             calls = response['calls']

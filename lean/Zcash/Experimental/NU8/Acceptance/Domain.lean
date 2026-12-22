@@ -21,6 +21,65 @@ def Equihash (p : Pow) : Prop :=
 
 instance (p : Pow) : Decidable (Equihash p) := by unfold Equihash; infer_instance
 
+/-- Integer representability of the consensus DTO, independently of consensus
+validity. Optional values are checked when present, never treated as sentinels.
+The fixed-width target is encoded as a 32-byte hash. -/
+def WireIntegers (co : Consensus) : Prop :=
+  (Zip219.schedule co.activations).all (fun h => h.all (· < 2^32)) = true ∧
+  co.pow.equihashN < 2^32 ∧ co.pow.equihashK < 2^32 ∧
+  co.pow.powLimit < 2^256 ∧ co.pow.averagingWindow < 2^32 ∧
+  co.pow.maxAdjustUp < 2^32 ∧ co.pow.maxAdjustDown < 2^32 ∧
+  co.pow.preBlossomSpacing < 2^32 ∧ co.pow.postBlossomSpacing < 2^32 ∧
+  co.pow.minDifficultyAfterParentHeight.all (· < 2^32) = true ∧
+  -(2^63 : Int) ≤ co.subsidy.maxMoney ∧ co.subsidy.maxMoney < 2^63 ∧
+  -(2^63 : Int) ≤ co.subsidy.maxSubsidy ∧ co.subsidy.maxSubsidy < 2^63 ∧
+  co.subsidy.slowStartInterval < 2^32 ∧ co.subsidy.preBlossomHalvingInterval < 2^32 ∧
+  co.subsidy.postBlossomHalvingInterval < 2^32 ∧ co.subsidy.coinbaseMaturity < 2^32 ∧
+  co.subsidy.fundingPeriodLength < 2^32 ∧
+  co.subsidy.fundingStreams.all (fun s =>
+    s.id < 2^32 && s.startHeight < 2^32 && s.endHeight < 2^32 &&
+    s.numerator < 2^32 && s.denominator < 2^32) = true ∧
+  co.subsidy.lockboxDisbursements.all (fun d =>
+    -(2^63 : Int) ≤ d.value && d.value < 2^63) = true ∧
+  co.exceptions.localFutureSeconds < 2^32 ∧
+  co.exceptions.mtpFutureFirstHeight.all (· < 2^32) = true ∧
+  co.exceptions.mtpFutureSeconds < 2^32 ∧
+  co.exceptions.sproutBalanceCheckpoint.all (fun c =>
+    c.height < 2^32 && -(2^63 : Int) ≤ c.value && c.value < 2^63) = true ∧
+  co.orchardRestrictionStart.all (· < 2^32) = true ∧
+  co.nu7.all (fun n => -(2^63 : Int) ≤ n.initialNsmValueBalance &&
+    n.initialNsmValueBalance < 2^63 && n.nsmReissuanceHeight < 2^32) = true ∧
+  co.nu8Stop.all (· < 2^32) = true
+
+instance (co : Consensus) : Decidable (WireIntegers co) := by
+  unfold WireIntegers
+  infer_instance
+
+/-- The non-integer restrictions of the historical consensus DTO. These
+are per-vector transport limits, not consensus block resource limits. -/
+def WireEncoding (co : Consensus) : Prop :=
+  co.genesis.rawHex.utf8ByteSize ≤ 2 * 268435456 ∧ co.genesis.rawHex.length % 2 = 0 ∧
+  co.genesis.rawHex.toList.all (fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')) = true ∧
+  co.genesis.emptySproutFrontier.size ≤ 268435456 ∧ co.genesis.emptySaplingFrontier.size ≤ 268435456 ∧
+  co.subsidy.founders.size ≤ 2000000 ∧ co.subsidy.fundingStreams.size ≤ 2000000 ∧
+  co.subsidy.lockboxDisbursements.size ≤ 2000000 ∧
+  co.subsidy.founders.all (fun f => f.scriptPubKey.size ≤ 268435456) = true ∧
+  co.subsidy.lockboxDisbursements.all (fun d => d.scriptPubKey.size ≤ 268435456) = true ∧
+  co.subsidy.fundingStreams.all (fun s => s.recipients.size ≤ 2000000 &&
+    s.recipients.all (fun r => match r with
+      | .deferred => true
+      | .direct a => a.scriptPubKey.size ≤ 268435456)) = true
+
+instance (co : Consensus) : Decidable (WireEncoding co) := by
+  unfold WireEncoding
+  infer_instance
+
+def WireRepresentable (co : Consensus) : Prop := WireIntegers co ∧ WireEncoding co
+
+instance (co : Consensus) : Decidable (WireRepresentable co) := by
+  unfold WireRepresentable
+  infer_instance
+
 /-- Additional conditions on top of the inherited deployment, funding and
 ZIP 218/235 arithmetic rules. A stop is exclusive and cannot enable an era. -/
 def Parameters (co : Consensus) (a : Nat) : Prop :=
@@ -31,7 +90,8 @@ def Parameters (co : Consensus) (a : Nat) : Prop :=
   co.pow.maxAdjustDown < UInt32.size ∧ co.exceptions.localFutureSeconds < UInt32.size ∧
   co.exceptions.mtpFutureSeconds < UInt32.size ∧
   co.subsidy.postBlossomHalvingInterval < UInt32.size ∧
-  co.subsidy.fundingStreams.all (fun s => s.endHeight < UInt32.size) = true
+  co.subsidy.fundingStreams.all (fun s => s.endHeight < UInt32.size) = true ∧
+  WireRepresentable co
 
 instance (co a) : Decidable (Parameters co a) := by unfold Parameters; infer_instance
 

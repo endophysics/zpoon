@@ -16,7 +16,7 @@ public def main (args : List String) : IO Unit := do
   let good ← collectWithTrace productionLimits healthy [request] trace
   require (match good with | .ok [j] => j == expected | _ => false) "healthy exchange"
   let bad ← collectWithTrace productionLimits foreign [request] trace
-  require (match bad with | .error "association" => true | _ => false) "foreign association"
+  require (match bad with | .error "foreign" => true | _ => false) "foreign association"
   let bad ← collectWithTrace productionLimits malformed [request] trace
   require (match bad with | .error _ => true | _ => false) "malformed response"
   let logged ← trace.get
@@ -25,6 +25,37 @@ public def main (args : List String) : IO Unit := do
   require (match limited with | .error "limit" => true | _ => false) "request limit"
   let again ← collect healthy [request]
   require (match again with | .ok [j] => j == expected | _ => false) "healthy continuation"
-  let negative := Json.mkObj [("request",request),("rejected",.str "invalid")]
-  require (match decodeEvidence negative with | .error "invalid" => true | _ => false) "native negative"
-  IO.println "transport caller: healthy, association, malformed, limit, negative, continuation"
+  let source := Json.mkObj [("pool",.str "orchard"),("bundle",Json.mkObj [
+    ("flags",toJson (255 : Nat)),("actions",toJson [Json.mkObj [("nf",.str (String.join (List.replicate 32 "ff")))]] )])]
+  let failure (kind code : String) (site index : Json) (detail : String) := Json.mkObj [
+    ("kind",.str kind),("code",.str code),("site",site),("index",index),("detail",.str detail)]
+  let response (req f : Json) := Json.mkObj [("request",req),("failure",f)]
+  let negative := response source (failure "invalid" "field-encoding" (.str "actions.nf") (toJson (0 : Nat)) "arbitrary diagnostic")
+  require (match decodeEvidence negative with | .error "invalid" => true | _ => false) "bound native negative"
+  let wrongIndex := response source (failure "invalid" "field-encoding" (.str "actions.nf") (toJson (1 : Nat)) "")
+  require (match decodeEvidence wrongIndex with | .error "invalid" => false | _ => true) "foreign occurrence"
+  let wrongCode := response source (failure "invalid" "unknown" (.str "actions.nf") (toJson (0 : Nat)) "")
+  require (match decodeEvidence wrongCode with | .error "invalid" => false | _ => true) "unknown code"
+  let wrongSite := response source (failure "invalid" "point-encoding" (.str "actions.nf") (toJson (0 : Nat)) "")
+  require (match decodeEvidence wrongSite with | .error "invalid" => false | _ => true) "wrong code and site"
+  let unsupported := response source (failure "unsupported" "capability" Json.null Json.null "")
+  require (match decodeEvidence unsupported with | .error "unsupported" => true | _ => false) "unsupported category"
+  let operational := response source (failure "operational" "unavailable" Json.null Json.null "")
+  require (match decodeEvidence operational with | .error "operational" => true | _ => false) "operational category"
+  let zero : Json := .str (String.join (List.replicate 32 "00"))
+  let receipt := Json.mkObj [("role",.str "aggregateProof"),("index",Json.null),
+    ("args",Json.mkObj [("kind",.str "proof"),("instances",toJson ([] : List Nat)),("proof",.str "")]),
+    ("accepted",toJson false)]
+  let evidence := Json.mkObj [("request",source),("derived",zero),("calls",toJson [receipt])]
+  require (match decodeEvidence evidence with | .ok e => e.receipts.any (fun r => !r.accepted) | _ => false) "false receipt retained"
+  let legacy := Json.mkObj [("request",source),("rejected",.str "invalid")]
+  require (match decodeEvidence legacy with | .error "invalid" => false | _ => true) "legacy is not invalid"
+  let empty := response source (Json.mkObj [])
+  require (match decodeEvidence empty with | .error "invalid" => false | _ => true) "empty failure"
+  let unknownKind := response source (failure "unknown" "capability" Json.null Json.null "")
+  require (match decodeEvidence unknownKind with | .error "invalid" => false | _ => true) "unknown category"
+  let contradictory := response source (failure "operational" "unavailable" (.str "flags") Json.null "")
+  require (match decodeEvidence contradictory with | .error "operational" => false | _ => true) "contradictory location"
+  let extra := Json.mkObj [("request",source),("failure",failure "invalid" "flags" (.str "flags") Json.null ""),("calls",toJson ([] : List Nat))]
+  require (match decodeEvidence extra with | .error "invalid" => false | _ => true) "contradictory response"
+  IO.println "transport caller: association, closed refusal, location, categories, continuation"

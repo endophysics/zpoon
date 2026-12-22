@@ -120,8 +120,10 @@ def generate(args):
             tx = digest.parse(raw)
             if tx.stop != len(raw) or digest.classification(tx) != 'coinbase' or signed['effect'] != provisional['effect'] or digest.signature_tree(tx, SIGNING)['digest'] != message:
                 raise ValueError('original transaction changed during signing')
-            verify = invoke(native_request(tx, message, args.height))
-            if verify.get('rejected') or len(verify.get('calls', [])) != 4 or not all(c['accepted'] for c in verify['calls']):
+            request = native_request(tx, message, args.height)
+            verify = invoke(request)
+            if (set(verify) != {'request', 'derived', 'calls'} or verify['request'] != request
+                    or len(verify['calls']) != 4 or not all(c['accepted'] for c in verify['calls'])):
                 raise ValueError('native proof or V6 authorization failed')
             # rawSha256 is only an association token here; the controller must
             # repeat recovery with the actual complete block digest.

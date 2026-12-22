@@ -73,7 +73,7 @@ class Factory:
             request = {'pool': plan['pool'], 'revision': plan['revision'],
                        'scope': scope, 'bundle': plan['bundle']}
             response = self.exchange(request)
-            if 'rejected' in response or response.get('request') != request:
+            if set(response) != {'request', 'derived', 'calls'} or response['request'] != request:
                 raise ValueError(f"native {plan['pool']} rejection: {response}")
             if response.get('calls') != plan['calls']:
                 raise ValueError(f"native {plan['pool']} calls differ from source inventory")

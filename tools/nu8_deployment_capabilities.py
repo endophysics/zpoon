@@ -26,6 +26,33 @@ def matrix(profile):
                                           'activation': activation, 'stop': stop}))
     add('predecessor', profile, a-1, 'historical', '', a, None)
     add('activation', profile, a, 'modern', '', a, None)
+    for group, field in [('exceptions', 'mtpFutureFirstHeight'),
+                         ('pow', 'minDifficultyAfterParentHeight')]:
+        for label, value in [('absent', None), ('active', a-1), ('inactive', a+1),
+                             ('u32-max', 2**32-1), ('u32-overflow', 2**32)]:
+            variant = copy.deepcopy(profile)
+            variant['consensus'][group][field] = value
+            name = f'{field}-{label}'
+            if value == 2**32:
+                variants.append((name, variant, a, {'status': 'malformed', 'reason': 'profile'}))
+            else:
+                add(name, variant, a, 'modern', '', a, None)
+    for label, height, value in [('absent', None, None), ('active', a-1, 0),
+                                 ('inactive', a+1, 0), ('u32-max-i64-min', 2**32-1, -(2**63)),
+                                 ('i64-max', 0, 2**63-1), ('height-overflow', 2**32, 0),
+                                 ('value-underflow', 0, -(2**63)-1), ('value-overflow', 0, 2**63)]:
+        variant = copy.deepcopy(profile)
+        variant['consensus']['exceptions']['sproutBalanceCheckpoint'] = (
+            None if height is None else {'height': height, 'value': value, 'blockHash': '00' * 32})
+        name = f'checkpoint-{label}'
+        if height == 2**32 or (value is not None and not -(2**63) <= value < 2**63):
+            variants.append((name, variant, a, {'status': 'malformed', 'reason': 'profile'}))
+        else:
+            add(name, variant, a, 'modern', '', a, None)
+    for label, raw in [('odd-hex', 'abc'), ('nonhex', '0x'), ('uppercase', 'FF')]:
+        variant = copy.deepcopy(profile)
+        variant['consensus']['genesis']['rawHex'] = raw
+        variants.append((label, variant, a, {'status': 'malformed', 'reason': 'profile'}))
     rebound = copy.deepcopy(profile)
     rebound['profileId'] += '-independent-binding'
     add('equivalent-consensus', rebound, a, 'modern', '', a, None)

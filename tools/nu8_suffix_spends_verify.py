@@ -47,7 +47,8 @@ def main():
     responses=[json.loads(line) for line in proc.stdout.splitlines()]
     if len(responses)!=len(requests):raise ValueError('native response cardinality')
     for request,response in zip(requests,responses,strict=True):
-        if response.get('request')!=request or 'rejected' in response or not all(c['accepted'] for c in response['calls']):
+        if (set(response) != {'request', 'derived', 'calls'} or response['request'] != request
+                or not all(c['accepted'] for c in response['calls'])):
             raise ValueError(f'native verification failed: {response}')
     a.output.write_text(json.dumps({'scope':'source-bound-native-component-not-acceptance',
                                     'requests':requests,'responses':responses},indent=2)+'\n')

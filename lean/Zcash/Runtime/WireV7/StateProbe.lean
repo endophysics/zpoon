@@ -27,7 +27,8 @@ private def verify (native : String) (evidence : IO.Ref (List Json)) (jobs : Lis
     "tools/v7_state_verify.py", native]} (some input)
   if out.exitCode != 0 || !out.stderr.isEmpty then return .error "provider"
   match AuthorizationWire.decode jobs out.stdout with
-  | .error e => return .error (if e == "representation" then e else "provider")
+  | .error e => return .error (if e == "representation" || e == "unsupported" ||
+      e == "operational" || e == "foreign" then e else "provider")
   | .ok (answers,rows) => evidence.set rows; return .ok answers
 
 /-- A blocked native read owns only the current provider session. Stopping

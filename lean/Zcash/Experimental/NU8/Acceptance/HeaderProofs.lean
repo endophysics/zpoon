@@ -11,6 +11,24 @@ open Zcash.Validation.Historical
 open Zcash.Validation.Historical.BlockProjection
 open Zcash.Header.Compact
 
+private theorem require_success' {ε : Type} (condition : Bool) (reason : ε) :
+    require condition reason = .ok () ↔ condition = true := by
+  cases condition <;> simp [require]
+
+private theorem require_bind_success' {ε α : Type} (condition : Bool) (reason : ε)
+    (next : Except ε α) (result : α) :
+    (require condition reason >>= fun _ => next) = .ok result ↔ condition = true ∧ next = .ok result := by
+  cases condition <;> simp [require, bind, Except.bind]
+
+private theorem permanent_context (state : Zcash.Validation.Historical.State)
+    (block : Zcash.Primitives.Historical.Block)
+    (now : Nat) :
+    headerChecks state block now = .ok () ↔
+      headerChecks state block block.time = .ok () ∧
+        SourceLocalFuture block.time now state.profile.consensus.exceptions.localFutureSeconds := by
+  simp only [headerChecks, require_bind_success', require_success', SourceLocalFuture]
+  simp [Nat.le_add_right, and_assoc, and_left_comm, and_comm]
+
 theorem checkM_id (exchange : Request → Id Reply) (q : Scope) (block : Block.Result) :
     checkM exchange q block = check q block (exchange (request q block)) := by
   cases h : prepare q block <;> simp [check, checkM, h]
@@ -25,7 +43,7 @@ theorem check_sound (equihash : Request → Prop) (q : Scope) (block : Block.Res
       (q.before.profile.consensus.pow.equihashN = 200 ∧
       q.before.profile.consensus.pow.equihashK = 9 ∧ block.view.header.solution.length = 1344)
   · simp only [check, checkM, prepare, params, not_true_eq_false, ↓reduceIte, bind, pure] at accepted
-    cases ctx : headerChecks q.before.asState (projected block) q.receivedAt with
+    cases ctx : headerChecks q.before.asState (projected block) (projected block).time with
     | error e => cases e <;> simp [ctx] at accepted
     | ok valid =>
       cases valid
@@ -40,24 +58,31 @@ theorem check_sound (equihash : Request → Prop) (q : Scope) (block : Block.Res
           cases workEq : Zcash.Header.Compact.workFor block.view.header.nBits.toNat with
           | none => simp [workEq] at accepted
           | some work =>
-            simp only [workEq, complete] at accepted
-            cases reply with
-            | unavailable reason | operational reason => simp at accepted
-            | result owner valid =>
-              by_cases ownerEq : owner = request q block
-              · subst owner
-                cases valid with
-                | false => simp at accepted
-                | true =>
-                  simp only [ne_eq, not_true_eq_false, ↓reduceIte, Bool.true_eq_false,
-                    Except.ok.injEq] at accepted
-                  subst record
-                  refine ⟨headerChecks_success_source _ _ _ ctx, params, ?_, ?_, rfl, rfl, rfl, ?_⟩
-                  · exact ⟨target, targetEq, Nat.le_of_not_gt (fun h => limits (Or.inl h)),
-                      Nat.le_of_not_gt (fun h => limits (Or.inr h))⟩
-                  · exact faithful _ rfl
-                  · exact (Zcash.Header.Compact.workFor_eq_some_iff _ _).mp workEq
-              · simp [ownerEq] at accepted
+            by_cases eligible : Eligible q block
+            · simp only [workEq, show (projected block).time ≤ q.receivedAt +
+                q.before.profile.consensus.exceptions.localFutureSeconds from eligible,
+                ↓reduceIte, complete] at accepted
+              cases reply with
+              | unavailable reason | operational reason => simp at accepted
+              | result owner valid =>
+                by_cases ownerEq : owner = request q block
+                · subst owner
+                  cases valid with
+                  | false => simp at accepted
+                  | true =>
+                    simp only [ne_eq, not_true_eq_false, ↓reduceIte, Bool.true_eq_false,
+                      Except.ok.injEq] at accepted
+                    subst record
+                    have context := (permanent_context _ _ _).mpr ⟨ctx, eligible⟩
+                    refine ⟨headerChecks_success_source _ _ _ context, params, ?_, ?_, rfl, rfl, rfl, ?_⟩
+                    · exact ⟨target, targetEq, Nat.le_of_not_gt (fun h => limits (Or.inl h)),
+                        Nat.le_of_not_gt (fun h => limits (Or.inr h))⟩
+                    · exact faithful _ rfl
+                    · exact (Zcash.Header.Compact.workFor_eq_some_iff _ _).mp workEq
+                · simp [ownerEq] at accepted
+            · have notLocal : ¬ ((projected block).time ≤ q.receivedAt +
+                  q.before.profile.consensus.exceptions.localFutureSeconds) := eligible
+              simp [workEq, notLocal] at accepted
   · simp only [check, checkM, prepare, params, not_false_eq_true, ↓reduceIte, bind, pure] at accepted
     split at accepted
     · contradiction
@@ -113,29 +138,101 @@ theorem check_progress (q : Scope) (block : Block.Result) (target work : Nat)
     (workEq : Zcash.Header.Compact.workFor block.view.header.nBits.toNat = some work) :
     check q block (.result (request q block) true) =
       .ok ⟨block.headerId, block.view.header.time.toNat, block.view.header.nBits.toNat, work⟩ := by
-  simp [check, checkM, prepare, complete, params, context, decoded, Nat.not_lt_of_ge limit,
-    Nat.not_lt_of_ge pow, workEq, bind, pure]
+  obtain ⟨permanent, eligible⟩ := (permanent_context _ _ _).mp context
+  change (projected block).time ≤ q.receivedAt + q.before.profile.consensus.exceptions.localFutureSeconds at eligible
+  simp [check, checkM, prepare, complete, params, permanent, decoded, Nat.not_lt_of_ge limit,
+    Nat.not_lt_of_ge pow, workEq, eligible, bind, pure]
 
 /-- A deferred preparation can only originate at the historical local-clock
 guard, not from an arbitrary contextual or primitive failure. -/
 theorem prepare_deferred_only_local (q : Scope) (block : Block.Result)
     (deferred : prepare q block = .error .timeDeferred) :
     headerChecks q.before.asState (projected block) q.receivedAt = .error .localFuture := by
+  have permanent : headerChecks q.before.asState (projected block)
+      (projected block).time = .ok () := by
+    simp only [prepare] at deferred
+    repeat' split at deferred <;> simp_all
+  have early : ¬ Eligible q block := by
+    intro eligible
+    have localOk : (projected block).time ≤ q.receivedAt +
+        q.before.profile.consensus.exceptions.localFutureSeconds := eligible
+    simp only [prepare, permanent] at deferred
+    cases decoded : decodeCompact block.view.header.nBits.toNat with
+    | none =>
+      simp [decoded] at deferred
+      split at deferred <;> try simp_all
+      all_goals split at deferred <;> simp_all
+    | some target =>
+      cases worked : Zcash.Header.Compact.workFor block.view.header.nBits.toNat with
+      | none =>
+        simp [decoded, worked] at deferred
+        split at deferred <;> try simp_all
+        all_goals split at deferred <;> simp_all
+      | some work =>
+        simp [decoded, worked, localOk] at deferred
+        split at deferred <;> try simp_all
+        all_goals split at deferred <;> simp_all
+  have source := headerChecks_success_source _ _ _ permanent
+  rcases source with ⟨parent, version, median, medianSource, window, mtp, _⟩
+  have medianEq := Zcash.Header.Historical.sourceMedian_unique medianSource
+    (Zcash.Header.Historical.medianTimePast_source _)
+  subst median
+  exact (headerChecks_localFuture_iff _ _ _ parent version window mtp).mpr early
+
+/-- Deferral certifies all cheap permanent checks, but not Equihash or any
+transaction-level check. Historical checking at the candidate time makes its
+local-clock guard trivially true without changing historical branch order. -/
+theorem prepare_deferred_cheap (q : Scope) (block : Block.Result)
+    (deferred : prepare q block = .error .timeDeferred) :
+    ((q.before.profile.consensus.pow.equihashN = 48 ∧
+      q.before.profile.consensus.pow.equihashK = 5 ∧ block.view.header.solution.length = 36) ∨
+     (q.before.profile.consensus.pow.equihashN = 200 ∧
+      q.before.profile.consensus.pow.equihashK = 9 ∧ block.view.header.solution.length = 1344)) ∧
+    headerChecks q.before.asState (projected block) (projected block).time = .ok () ∧
+    (∃ target work, decodeCompact block.view.header.nBits.toNat = some target ∧
+      target ≤ q.before.profile.consensus.pow.powLimit ∧ block.headerId.value ≤ target ∧
+      Zcash.Header.Compact.workFor block.view.header.nBits.toNat = some work) ∧
+    ¬ Eligible q block := by
   by_cases params : (q.before.profile.consensus.pow.equihashN = 48 ∧
       q.before.profile.consensus.pow.equihashK = 5 ∧ block.view.header.solution.length = 36) ∨
       (q.before.profile.consensus.pow.equihashN = 200 ∧
       q.before.profile.consensus.pow.equihashK = 9 ∧ block.view.header.solution.length = 1344)
   · simp only [prepare, params, not_true_eq_false, ↓reduceIte] at deferred
-    cases ctx : headerChecks q.before.asState (projected block) q.receivedAt with
-    | error reason => cases reason <;> simp_all
+    cases ctx : headerChecks q.before.asState (projected block) (projected block).time with
+    | error e => simp [ctx] at deferred
     | ok valid =>
       cases valid
-      simp only [ctx] at deferred
-      split at deferred <;> simp_all
-      split at deferred <;> simp_all
-      split at deferred <;> simp_all
+      cases decoded : decodeCompact block.view.header.nBits.toNat with
+      | none => simp [ctx, decoded] at deferred
+      | some target =>
+        by_cases limits : target > q.before.profile.consensus.pow.powLimit ∨ block.headerId.value > target
+        · simp [ctx, decoded, limits] at deferred
+        · cases worked : Zcash.Header.Compact.workFor block.view.header.nBits.toNat with
+          | none => simp [ctx, decoded, limits, worked] at deferred
+          | some work =>
+            have early : ¬ Eligible q block := by
+              intro eligible
+              have localOk : (projected block).time ≤ q.receivedAt +
+                  q.before.profile.consensus.exceptions.localFutureSeconds := eligible
+              simp [ctx, decoded, limits, worked, localOk] at deferred
+            exact ⟨params, rfl, ⟨target, work, rfl, Nat.le_of_not_gt (fun h => limits (Or.inl h)),
+              Nat.le_of_not_gt (fun h => limits (Or.inr h)), rfl⟩, early⟩
   · simp only [prepare, params, not_false_eq_true, ↓reduceIte] at deferred
     split at deferred <;> simp_all
+
+/-- Every cheap preparation failure returns before the Equihash exchange. -/
+theorem checkM_prepare_error [Monad m] (q : Scope) (block : Block.Result)
+    (exchange : Request → m Reply) (reason : Failure)
+    (failed : prepare q block = .error reason) :
+    checkM exchange q block = pure (.error reason) := by
+  simp [checkM, failed]
+
+/-- No Equihash dispatch occurs for any deferred preparation, independent of
+the primitive interpretation or whether the candidate is otherwise valid. -/
+theorem checkM_deferred_no_dispatch [Monad m] (q : Scope) (block : Block.Result)
+    (exchange : Request → m Reply) (deferred : prepare q block = .error .timeDeferred) :
+    checkM exchange q block = pure (.error .timeDeferred) := by
+  simp [checkM, deferred]
 
 /-- A bad median-time or representability window remains a permanent refusal,
 even when the local clock is too early. -/
@@ -160,13 +257,27 @@ theorem Admissible.deferred (equihash : Request → Prop) (q : Scope) (block : B
     check q block reply = .error .timeDeferred := by
   open Zcash.Header.Historical in
   rcases admissible with ⟨parent, version, ⟨median, medianSource, window, medianLt, mtp⟩,
-    params, _⟩
+    params, ⟨target, targetSource, encoded, limit, pow⟩, difficulty, _, _, _, bitsEq, workSource⟩
   have medianEq : median = medianTimePast q.before.asState.headers :=
     sourceMedian_unique medianSource (medianTimePast_source _)
   subst median
-  have failed : headerChecks q.before.asState (projected block) q.receivedAt = .error .localFuture :=
-    (headerChecks_localFuture_iff _ _ _ parent version ⟨window, medianLt⟩ mtp).mpr early
-  simp [check, checkM, prepare, params, failed, pure]
+  have decoded := (decodeCompact_eq_some_iff _ _).mpr targetSource
+  have canonical : canonicalBits (projected block).nBits = true := by
+    apply (canonicalBits_eq_true_iff _).mpr
+    exact ⟨target, targetSource, encoded⟩
+  have expected : expectedBitsAt q.before.asState.profile.consensus q.before.asState.height
+      q.before.asState.headers (projected block).time = some (projected block).nBits :=
+    expectedBitsAt_complete _ _ _ _ difficulty
+  have ctx : headerChecks q.before.asState (projected block) (projected block).time = .ok () := by
+    cases first : q.before.asState.profile.consensus.exceptions.mtpFutureFirstHeight <;>
+      simp_all [headerChecks, require, bind, Except.bind]
+  have workEq : Zcash.Header.Compact.workFor block.view.header.nBits.toNat = some record.work := by
+    apply (workFor_eq_some_iff _ _).mpr
+    simpa [bitsEq] using workSource
+  have notLocal : ¬ ((projected block).time ≤ q.receivedAt +
+      q.before.profile.consensus.exceptions.localFutureSeconds) := early
+  simp [check, checkM, prepare, params, ctx, decoded, Nat.not_lt_of_ge limit,
+    Nat.not_lt_of_ge pow, workEq, notLocal, pure]
 
 /-- Deferred headers do not invoke the primitive provider. -/
 theorem Admissible.checkM_deferred [Monad m] (equihash : Request → Prop)

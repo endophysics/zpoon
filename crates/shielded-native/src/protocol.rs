@@ -15,15 +15,16 @@ use pasta_curves::{
     pallas,
 };
 
-use crate::types::{bytes, Arguments, Protocol, Receipt, Result};
+use crate::types::{bytes, invalid, Arguments, InvalidCode, Protocol, Receipt, VerifyError, VerifyResult};
 
 static VK: LazyLock<VerifyingKey> =
     LazyLock::new(|| VerifyingKey::build(OrchardCircuitVersion::PostNu6_3));
 static VALUE_BASE: LazyLock<pallas::Point> =
     LazyLock::new(|| pallas::Point::hash_to_curve("z.cash:Orchard-cv")(b"v"));
 
-fn point(raw: [u8; 32], name: &str) -> Result<pallas::Point> {
-    Option::from(pallas::Point::from_bytes(&raw)).ok_or_else(|| format!("invalid {name} point"))
+fn point(raw: [u8; 32], site: &'static str, index: usize) -> VerifyResult<pallas::Point> {
+    Option::from(pallas::Point::from_bytes(&raw))
+        .ok_or_else(|| invalid(InvalidCode::PointEncoding, site, Some(index)))
 }
 
 fn coordinates(p: pallas::Point) -> (pallas::Base, pallas::Base) {
@@ -37,41 +38,53 @@ fn coordinates(p: pallas::Point) -> (pallas::Base, pallas::Base) {
     }
 }
 
-pub fn verify(bundle: &Protocol, ironwood: bool) -> Result<([u8; 32], Vec<Receipt>)> {
-    if bundle.actions.is_empty() || bundle.actions.len() > u16::MAX as usize {
-        return Err("invalid Action count".into());
+pub fn verify(bundle: &Protocol, ironwood: bool) -> VerifyResult<([u8; 32], Vec<Receipt>)> {
+    if bundle.actions.is_empty() {
+        return Err("empty Action bundle".into());
+    }
+    if bundle.actions.len() > u16::MAX as usize {
+        return Err(VerifyError::Unsupported("Action count"));
     }
     let version = if ironwood {
         BundleVersion::ironwood_v3()
     } else {
         BundleVersion::orchard_v3()
     };
-    let flags = Flags::from_byte(bundle.flags, version).ok_or("invalid protocol flags")?;
+    let flags = Flags::from_byte(bundle.flags, version)
+        .ok_or_else(|| invalid(InvalidCode::Flags, "flags", None))?;
     let anchor_bytes = bytes::<32>(&bundle.anchor)?;
-    let anchor = Option::from(Anchor::from_bytes(anchor_bytes)).ok_or("invalid anchor")?;
+    let anchor = Option::from(Anchor::from_bytes(anchor_bytes))
+        .ok_or_else(|| invalid(InvalidCode::FieldEncoding, "anchor", None))?;
     let mut instances = Vec::with_capacity(bundle.actions.len());
     let mut rows = Vec::with_capacity(bundle.actions.len());
     let mut keys = Vec::with_capacity(bundle.actions.len());
     let mut sum = pallas::Point::identity();
-    for action in &bundle.actions {
+    for (i, action) in bundle.actions.iter().enumerate() {
         let cv_raw = bytes::<32>(&action.cv)?;
         let nf_raw = bytes::<32>(&action.nf)?;
         let rk_raw = bytes::<32>(&action.rk)?;
         let cmx_raw = bytes::<32>(&action.cmx)?;
         let epk_raw = bytes::<32>(&action.epk)?;
-        let cv_point = point(cv_raw, "cv")?;
-        let rk_point = point(rk_raw, "rk")?;
-        let epk = point(epk_raw, "epk")?;
-        if bool::from(rk_point.is_identity()) || bool::from(epk.is_identity()) {
-            return Err("identity Action rk or epk".into());
+        let cv_point = point(cv_raw, "actions.cv", i)?;
+        let rk_point = point(rk_raw, "actions.rk", i)?;
+        let epk = point(epk_raw, "actions.epk", i)?;
+        if bool::from(rk_point.is_identity()) {
+            return Err(invalid(InvalidCode::Identity, "actions.rk", Some(i)));
         }
-        let cv = Option::from(ValueCommitment::from_bytes(&cv_raw)).ok_or("invalid cv")?;
-        let nf = Option::from(Nullifier::from_bytes(&nf_raw)).ok_or("invalid nullifier")?;
-        let cmx =
-            Option::from(ExtractedNoteCommitment::from_bytes(&cmx_raw)).ok_or("invalid cmx")?;
-        let rk = VerificationKey::<SpendAuth>::try_from(rk_raw).map_err(|_| "invalid rk")?;
+        if bool::from(epk.is_identity()) {
+            return Err(invalid(InvalidCode::Identity, "actions.epk", Some(i)));
+        }
+        let cv = Option::from(ValueCommitment::from_bytes(&cv_raw))
+            .ok_or_else(|| invalid(InvalidCode::PointEncoding, "actions.cv", Some(i)))?;
+        let nf = Option::from(Nullifier::from_bytes(&nf_raw))
+            .ok_or_else(|| invalid(InvalidCode::FieldEncoding, "actions.nf", Some(i)))?;
+        let cmx = Option::from(ExtractedNoteCommitment::from_bytes(&cmx_raw))
+            .ok_or_else(|| invalid(InvalidCode::FieldEncoding, "actions.cmx", Some(i)))?;
+        let rk = VerificationKey::<SpendAuth>::try_from(rk_raw)
+            .map_err(|_| invalid(InvalidCode::PointEncoding, "actions.rk", Some(i)))?;
         instances.push(
-            Instance::from_parts(anchor, cv, nf, rk.clone(), cmx, flags).ok_or("identity rk")?,
+            Instance::from_parts(anchor, cv, nf, rk.clone(), cmx, flags)
+                .ok_or_else(|| invalid(InvalidCode::Identity, "actions.rk", Some(i)))?,
         );
         let (cx, cy) = coordinates(cv_point);
         let (rx, ry) = coordinates(rk_point);
@@ -98,7 +111,7 @@ pub fn verify(bundle: &Protocol, ironwood: bool) -> Result<([u8; 32], Vec<Receip
     }
     let proof = hex::decode(&bundle.proof).map_err(|_| "invalid proof hex")?;
     if proof.len() != Proof::expected_proof_size(bundle.actions.len()) {
-        return Err("invalid aggregate proof length".into());
+        return Err(invalid(InvalidCode::ProofLength, "proof", None));
     }
     let proof = Proof::new(proof);
     let accepted = proof.verify(&VK, &instances).is_ok();
