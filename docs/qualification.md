@@ -2501,9 +2501,17 @@ one compression, including incomplete frames (16 KiB including LF), not
 startup, the whole block or arbitrary OS failure. On error the supervisor
 kills the group, waits for its leader (2 s cleanup limit) and closes pipes.
 A refusal (exit 2), timeout or malformed/foreign reply is operational,
-not a consensus negative. The selector checks retirement before continuing;
-failed cleanup or lost supervision is fail-stop. This assumes a functioning
-supervisor and OS, not containment of processes escaping their group.
+not a consensus negative. If a provider exits between exchanges, the next
+write can fail after its supervisor has already reported retirement. The
+selector accepts only a zero supervisor exit and one exact LF-terminated
+control on that owned stream, with no trailing bytes. It polls for exit for
+at most 2.5 s, then reads at most 12 bytes from the closed pipe. It returns
+a blocked operation, discards the stream and job, and does not retry the
+write. A later operation needs a fresh owner and job. A broken pipe or zero
+exit alone is insufficient. Missing, damaged or surplus terminal evidence,
+unsuccessful cleanup and unconfirmed exit are fail-stop. This assumes a
+functioning OS and the supervisor as sole writer of the control pipe, not
+containment of processes escaping their group or crash durability.
 
 - Tickets bind session, generation and revision. Script/PQ scopes bind
   session and job; shielded requests bind the job and are checked against
@@ -2522,6 +2530,13 @@ supervisor and OS, not containment of processes escaping their group.
   funded H602. Its stderr dispatch and the actor's `treeFault` record bind
   the first compression and retirement. These are distinct from earlier
   budget stops, authorization negatives and supply assumptions.
+- `nu8_selection_controls --tree-idle` runs the real Sapling provider through
+  the funded H602 check. Only after that check returns does the test launcher
+  end the idle provider and wait for the supervisor to exit. Publication must
+  refuse without changing the full H601 image. Replanning in the same actor
+  must reject the old ticket and publish the same H602 occurrence and rank.
+  `--tree-lifecycle` exercises the shared Lean consumer with component peers
+  on both channels; those exchanges are not native validation evidence.
 
 `checked_publication` requires a certified authorized origin, the deployed
 checkers' primitive meanings and historical authorization residuals for
