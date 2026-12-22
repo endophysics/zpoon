@@ -8,7 +8,7 @@ meta import Zcash.Validation.Historical.ScriptDigestSpec
 open Zcash.Pools.Transparent.Script.VM
 
 private def bytes (xs : List UInt8) : ByteArray := ⟨xs.toArray⟩
-private def ctx : Context := ⟨0, 1, 0, 0, false⟩
+private def ctx : Context := ⟨0, 1, 0, 0, .modern, false⟩
 private def sig : List UInt8 := [48, 6, 2, 1, 1, 2, 1, 1, 1]
 private def key (n : UInt8) : List UInt8 := 2 :: n :: List.replicate 31 0
 private def push (xs : List UInt8) : List UInt8 := UInt8.ofNat xs.length :: xs
@@ -55,3 +55,8 @@ public def main : IO Unit := do
   -- the final byte belongs to a later push of unrelated data, 83.
   let unlocking := bytes (push sig ++ push (key 1) ++ [172,1,131])
   IO.println s!"unlock-tag: {reprStr (tags (execute ctx unlocking (bytes [81])) [])}"
+  let single := (sig.dropLast ++ [35])
+  let program := bytes (push single ++ push (key 1) ++ [172,145])
+  for policy in [Policy.sprout, .zip, .modern] do
+    let selected := { ctx with outputCount := 0, policy := policy }
+    IO.println s!"policy-{reprStr policy}: {observe (execute selected ByteArray.empty program) []}"

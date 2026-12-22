@@ -18,10 +18,15 @@ from typing import Any
 import zip244_reference
 import zip229_reference
 import v6_reference
+import v4_signature_digest_cases as zip243
 from historical_v5_bytes import _strict_equal
 
 Json = dict[str, Any]
 TAGS = (1, 2, 3, 0x81, 0x82, 0x83)
+BRANCHES = (('overwinter', 0x5ba81b19), ('sapling', 0x76b809bb), ('blossom', 0x2bb40e60),
+            ('heartwood', 0xf5b9230b), ('canopy', 0xe9ff75a6), ('nu5', 0xc2d6d0b4),
+            ('nu6', 0xc8e71055), ('nu6_1', 0x4dec4df0), ('nu6_2', 0x5437f330),
+            ('nu6_3', 0x37a5165b), ('nu7', 0x77190ad9))
 P = 2**256 - 2**32 - 977
 N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 G = (0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
@@ -270,7 +275,7 @@ def original_request(block: bytes, occurrence: int, input_index: int, previous_o
     txs = observed['view']['transactions']
     if type(occurrence) is not int or not 0 <= occurrence < len(txs): raise ValueError('original occurrence outside block')
     selected = txs[occurrence]
-    if selected['classification'] not in ('v5','v6'): raise ValueError('original occurrence is not V5/V6')
+    if selected['classification'] not in ('v4','v5','v6'): raise ValueError('outside Zebra Script overlap')
     start, stop = selected['location']
     return {'id':id,'sourceHex':block.hex(),'start':start,'limit':stop,'occurrence':occurrence,
             'inputIndex':input_index,'upgrade':upgrade,'previousOutputs':deepcopy(previous_outputs)}
@@ -324,15 +329,24 @@ def compare(cases: list[Json], plain: Json, instrumented: Json, build_identity: 
         if response['previousOutputs'] != request['previousOutputs']: raise ValueError('ordered previous outputs differ')
         raw = bytes.fromhex(expected_source['wireHex'])
         version = int.from_bytes(raw[:4], 'little') & 0x7fffffff
-        ref = zip244_reference if version == 5 else zip229_reference
-        tx = ref.parse(raw)
-        selected = tx.inputs[request['inputIndex']]
-        field = selected.script_sig_field
-        width = 1 if field[0] < 253 else {253:3, 254:5, 255:9}[field[0]]
-        script = field[width:]
+        if version == 4:
+            tx = zip243.parse_transaction(raw)
+            selected = tx.inputs[request['inputIndex']]
+            script = selected.script_sig
+            branch = dict(BRANCHES)[request['upgrade']]
+            if request['upgrade'] not in ('nu5','nu6','nu6_1','nu6_2','nu6_3'):
+                raise ValueError('V4 outside Zebra Script overlap')
+        else:
+            ref = zip244_reference if version == 5 else zip229_reference
+            tx = ref.parse(raw)
+            selected = tx.inputs[request['inputIndex']]
+            field = selected.script_sig_field
+            width = 1 if field[0] < 253 else {253:3, 254:5, 255:9}[field[0]]
+            script = field[width:]
+            branch = int.from_bytes(tx.branch,'little')
         if (response.get('inputIndex') != request['inputIndex']
             or response.get('upgrade') != request['upgrade']
-            or response.get('branch') != int.from_bytes(tx.branch,'little')
+            or response.get('branch') != branch
             or response.get('unlock') != script.hex()
             or response.get('lock') != request['previousOutputs'][request['inputIndex']]['scriptPubKey']
             or response.get('lockTime') != int.from_bytes(tx.lock_time,'little')
@@ -374,7 +388,13 @@ def compare_original(request: Json, expected_valid: bool, expected_events: list[
     for event in result['cases'][0]['events']:
         if event['kind'] == 'verify':
             try:
-                digest = _digest(raw,version,event['tag'],request['previousOutputs'],request['inputIndex'])
+                if version == 4:
+                    index = request['inputIndex']
+                    ctx = zip243.transparent(dict(BRANCHES)[request['upgrade']], event['tag'], index,
+                                             bytes.fromhex(event['program']), request['previousOutputs'][index]['value'])
+                    digest = zip243.reference(raw, ctx)['digest']
+                else:
+                    digest = _digest(raw,version,event['tag'],request['previousOutputs'],request['inputIndex'])
             except (zip244_reference.ContextError, zip229_reference.ContextError) as error:
                 raise ValueError('original C++ trace contains a prohibited digest request') from error
             if event['digest'] != digest:

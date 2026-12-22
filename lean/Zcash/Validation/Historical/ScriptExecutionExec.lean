@@ -13,7 +13,7 @@ open Zcash.Pools.Transparent.Script Zcash.Primitives.Historical Zcash.Upgrades.H
 open Zcash.Primitives.Blake2b256 (Interpretation)
 open Zcash.Primitives.Blake2b256.Batch (Request Reply)
 open Zcash.Transaction.Transparent.Wire (InputView)
-open ActionAuthorization (TxView)
+open ScriptDigest (TxView)
 
 inductive Error where
   | context | association | cardinality
@@ -27,8 +27,9 @@ its last byte has no role in selecting the digest mode. -/
 def program (tx : TxView) (i : Nat) (wire : InputView) (coin : Output) : VM.Plan Unit :=
   VM.execute (context tx i wire) (wire.scriptSig.extract tx.bytes) coin.scriptPubKey
 
-def selected (projection : MixedBlockProjection.Projection) (job : Job) : Option TxView :=
-  if job.kind = .scripts then projection.view.transactions[job.txIndex]?.bind modern else none
+def selected (projection : MixedBlockProjection.Projection) (prepared : Prepared) (job : Job) : Option TxView :=
+  if job.kind = .scripts then projection.view.transactions[job.txIndex]?.map (TxView.ofView prepared.era)
+  else none
 
 def spends (tx : TxView) (ordinal : Nat) : List InputView :=
   if ordinal = 0 then [] else tx.supported.inputs
@@ -38,57 +39,66 @@ structure Work where
   job : Job
   input : Nat
   events : List VM.Event
+  signing : List VM.Event
+
+def workFor (tx : TxView) (job : Job) (row : ScriptInput) : Work :=
+  ⟨tx, job, row.index, row.events, row.signing⟩
 
 /-- No zip truncation and no lookup by value. Scripts with no calls still
 require replay of the full program; empty inventories require no witnesses. -/
 def replayInputs (tx : TxView) (job : Job) : Nat → List InputView → List Output →
-    List (Nat × List VM.Event) → Except Error Unit
+    List ScriptInput → Except Error Unit
   | _, [], [], [] => .ok ()
-  | i, wire :: wires, coin :: coins, (index, events) :: rest =>
+  | i, wire :: wires, coin :: coins, ⟨index, events, _⟩ :: rest =>
     if i ≠ index then .error .association else
     match VM.replay (program tx i wire coin) events with
     | .error e => .error (.transcript e)
-    | .ok (.error e) => .error (.script job.txIndex i e)
+    | .ok (.error e) => if rest.isEmpty then .error (.script job.txIndex i e) else .error .cardinality
     | .ok (.ok _) => replayInputs tx job (i+1) wires coins rest
   | _, _, _, _ => .error .cardinality
 
-def admitted (prepared : Prepared) (tx : TxView) : Bool :=
-  tx.branch == branchId prepared.era && match tx with
-    | .v5 _ => prepared.effective.format.acceptsVersion 5 true Zcash.Transaction.V5.nu5GroupId.toNat 0
-    | .v6 _ => prepared.effective.format.acceptsVersion 6 true Zcash.Transaction.V6.nu6GroupId.toNat 0
+/-- Check the original word and group, not the effective layout number. -/
+def admittedAt (era : Era) (tx : TxView) : Bool :=
+  let v := tx.supported
+  tx.branch == branchId era && (formatFor era).acceptsVersion (Int.ofNat v.version.raw)
+    v.version.overwintered (v.groupId.getD 0).toNat (v.expiryHeight.getD 0).toNat
+
+def admitted (prepared : Prepared) (tx : TxView) : Bool := admittedAt prepared.era tx
 
 def inspect (projection : MixedBlockProjection.Projection) (prepared : Prepared) (r : Receipt) :
     Except Error (List Work) :=
-  match selected projection r.job, r.scriptExecution with
-  | none, none => .ok []
+  match selected projection prepared r.job, r.scriptExecution with
+  | none, none => if r.job.kind = .scripts then .error .context else .ok []
   | some tx, some t =>
     if !admitted prepared tx then .error .context
     else if t.job = r.job ∧ t.version = version tx ∧ t.branch = tx.branch then
       match replayInputs tx r.job 0 (spends tx r.job.txIndex) r.job.previousOutputs t.inputs with
       | .error e => .error e
-      | .ok _ => .ok (t.inputs.map fun row => ⟨tx, r.job, row.1, row.2⟩)
+      | .ok _ => .ok (t.inputs.map (workFor tx r.job))
     else .error .association
   | _, _ => .error .association
 
 def collect (projection : MixedBlockProjection.Projection) (prepared : Prepared) :
     List Receipt → Except Error (List Work)
   | [] => .ok []
-  | r :: rs => do
-    let inputs ← inspect projection prepared r
-    let tail ← collect projection prepared rs
-    return inputs ++ tail
+  | r :: rs =>
+    match inspect projection prepared r with
+    | .error e => if rs.any (·.scriptExecution.isSome) then .error .association else .error e
+    | .ok inputs => do
+      let tail ← collect projection prepared rs
+      return inputs ++ tail
 
 def messages (hash : Interpretation) : List Work → Except Error Unit
   | [] => .ok ()
   | w :: rest => do
-    let _ ← (ScriptDigest.check hash w.tx w.job.previousOutputs w.input w.events).mapError Error.signing
+    let _ ← (ScriptDigest.check hash w.tx w.job.previousOutputs w.input w.events w.signing).mapError Error.signing
     messages hash rest
 
 def messagesM [Monad m] (exchange : List Request → m (List Reply)) (job : Nat) :
     List Work → m (Except Error Unit)
   | [] => pure (.ok ())
   | w :: rest => do
-    match ← ScriptDigest.checkM exchange job w.job.txIndex w.tx w.job.previousOutputs w.input w.events with
+    match ← ScriptDigest.checkM exchange job w.job.txIndex w.tx w.job.previousOutputs w.input w.events w.signing with
     | .error e => pure (.error (.signing e))
     | .ok _ => messagesM exchange job rest
 
@@ -101,10 +111,9 @@ def failedPrefix (projection : MixedBlockProjection.Projection) (prepared : Prep
   | r :: rs =>
     match inspect projection prepared r with
     | .ok work => work ++ failedPrefix projection prepared rs
-    | .error (.script _ i _) =>
-      match selected projection r.job, r.scriptExecution with
-      | some tx, some t =>
-        (t.inputs.take (i + 1)).map fun row => ⟨tx, r.job, row.1, row.2⟩
+    | .error (.script ..) =>
+      match selected projection prepared r.job, r.scriptExecution with
+      | some tx, some t => t.inputs.map (workFor tx r.job)
       | _, _ => []
     | .error _ => []
 

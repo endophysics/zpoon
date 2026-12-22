@@ -91,8 +91,8 @@ failed replacement does not publish an intermediate ancestor.
 
 ## Commands
 
-Install the toolchains in `lean/lean-toolchain` and `rust-toolchain.toml`;
-the command front end needs Python 3.11 or later.
+See [development setup](docs/development.md) for toolchains, pre-commit
+secret scanning, and initial checks.
 
 | Command | Gate |
 |---|---|

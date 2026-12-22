@@ -34,6 +34,8 @@ ALGORITHM = 'a88a1f906dbd6fdd449bd78eeeaf1da20e752f294d7afb03ff6d9535d6e1b8ef'
 SOURCES = ('requirements/current-contract.json', PROFILE, MONITOR, 'lean/Tests/Blake2b256Vectors.lean',
            'lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0', 'fixtures/golden/blake2b256.json',
            'lean/Tests/ConcreteBlakeDependencies.lean', 'lean/Tests/ConcreteBlakeRuntime.lean',
+           'tools/historical_script_history.py', 'tools/historical_script_qualification.py',
+           'tools/historical_script_reference.py', 'tools/v3_signature_digest_cases.py', 'tools/v4_signature_digest_cases.py',
            'lean/Zcash/Validation/Historical/ConcreteBlakeExec.lean',
            'lean/Zcash/Validation/Historical/ConcreteBlakeProofs.lean',
            'lean/Zcash/Runtime/Historical/MixedBlockProbe.lean', 'lean/Zcash/Runtime/Historical/ScriptTrace.lean',

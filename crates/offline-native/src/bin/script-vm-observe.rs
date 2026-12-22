@@ -34,7 +34,9 @@ fn observe(r: &Request) -> Result<Value, String> {
     if cursor.position() != raw.len() as u64 || tx.zcash_serialize_to_vec().map_err(|e| e.to_string())? != raw {
         return Err("transaction interval is not exact canonical serialization".into());
     }
-    if !matches!(tx.tx_version(), TxVersion::V5 | TxVersion::V6) { return Err("not V5/V6".into()); }
+    if !matches!(tx.tx_version(), TxVersion::V4 | TxVersion::V5 | TxVersion::V6) {
+        return Err("transaction outside Zebra comparison domain".into());
+    }
     let (nu, branch) = match r.upgrade.as_str() {
         "nu5" => (NetworkUpgrade::Nu5, 0xc2d6d0b4u32),
         "nu6" => (NetworkUpgrade::Nu6, 0xc8e71055),
@@ -44,7 +46,13 @@ fn observe(r: &Request) -> Result<Value, String> {
         "nu7" => (NetworkUpgrade::Nu7, 0x77190ad9),
         _ => return Err("unsupported parent upgrade".into()),
     };
-    if raw.get(8..12) != Some(branch.to_le_bytes().as_slice()) { return Err("encoded branch differs from selected parent upgrade".into()); }
+    // V4 carries no branch field: its first input begins after the group and count.
+    // Zebra's deployed V4 overlap here is NU5 through NU6.3, not NU7.
+    if tx.tx_version() == TxVersion::V4 {
+        if nu == NetworkUpgrade::Nu7 { return Err("V4 retired at NU7".into()); }
+    } else if raw.get(8..12) != Some(branch.to_le_bytes().as_slice()) {
+        return Err("encoded branch differs from selected parent upgrade".into());
+    }
     let inputs = tx.inputs();
     if tx.is_coinbase() || r.previous_outputs.len() != inputs.len() || r.input_index >= inputs.len() {
         return Err("selected input or ordered previous outputs invalid".into());

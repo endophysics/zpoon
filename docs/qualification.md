@@ -625,8 +625,9 @@ does not imply there is a JoinSplit to authorize.
 The historical transparent adapter derives the Overwinter branch from
 selection and takes the amount from that input's resolved output in the
 immediately preceding transaction state. Its raw signature byte is
-zero-extended. The script being executed must be supplied with a
-script-context witness: a P2SH redeem script need not equal the spent
+zero-extended. The standalone adapter requires a script-context witness.
+The [checked Script route](script-execution.md) instead derives the program
+from the actual trial: a P2SH redeem script need not equal the spent
 output's `scriptPubKey`. The JoinSplit authorization adapter requires
 actual authorization and fixes ALL with no transparent input. Neither
 adapter verifies a signature or replaces an aggregate native check.

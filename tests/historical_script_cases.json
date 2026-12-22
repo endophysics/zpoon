@@ -1,0 +1,11 @@
+{
+  "baseline": "5cd63adfac7609ea7643d0cd50ac42a74d0ba1d7",
+  "zcashd": ["0512e9eb00f97172346e0fac854625d59771e4f7", "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d"],
+  "zebra": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+  "formats": ["v1", "v2", "alias-5", "alias-2147483647", "v3", "v4"],
+  "modesPerFormat": [1, 2, 3, 129, 130, 131, 0, 33, 67, 255],
+  "raw": ["wide-type", "invalid-index", "sentinel", "sentinel-acp-domain", "missing-single-sprout", "missing-single-zip", "alias-word", "join-description", "join-key", "join-signature", "other-script", "other-sequence", "single-padding", "selected-outpoint", "selected-amount", "zip-branch", "zip143-literal", "zip243-literal"],
+  "execution": ["p2pkh", "redeem", "wrong-outer", "multisig-retry", "multisig-short", "nonzero-dummy", "empty", "bad-der-before-key", "invalid-key", "stack-produced", "skipped", "disabled-inactive", "pushed-separator", "malformed-push", "numeric-limit", "stack-limit", "cltv-active", "cltv-final", "no-calls", "two-checks", "missing-single-false-not", "missing-single-zip-verify", "later-input-failure", "repeated-occurrences", "wrong-signed-message"],
+  "history": ["v1", "v2", "v3", "v4", "v4-later-branch", "same-block", "overwinter", "sapling", "retired-sprout", "retired-v3", "retired-v4", "rejection-retry", "retained-replay"],
+  "controls": ["selector", "version-word", "raw-tag", "script-code", "amount", "branch", "joinsplit", "callback", "missing", "surplus", "reorder", "wrong-digest", "foreign-parent", "foreign-generation", "finisher", "source-only", "coupled"]
+}

@@ -11,7 +11,7 @@ namespace Zcash.Runtime.Historical.ScriptTrace
 open Lean Zcash.Pools.Transparent.Script Zcash.Primitives.Historical
 open Zcash.Validation.Historical Zcash.Primitives.Blake2b256
 open Zcash.Validation.Historical.ScriptExecution (selected program spends version)
-open ActionAuthorization (TxView)
+open ScriptDigest (TxView)
 
 /-- The runtime only proposes transcripts. The pure and staged consumers
 reconstruct the complete plan, including all control-dependent calls. -/
@@ -33,7 +33,8 @@ def drive (call : Nat → VM.Event → IO VM.Event) (plan : VM.Plan Unit)
 verification. The second pass consumes the retained replies via `Staged.runM`. -/
 abbrev Batches := IO.Ref (Array (List Batch.Reply))
 
-def answer (backend : ScriptBackend.Backend) (batches : Batches) (job txIndex : Nat)
+def answer (backend : ScriptBackend.Backend) (batches : Batches)
+    (signing : IO.Ref (Array VM.Event)) (job txIndex : Nat)
     (tx : TxView) (previous : List Output) (input : Nat) (identity : Json)
     (ordinal : Nat) (event : VM.Event) (concrete : Bool := false) : IO VM.Event := do
   let context := Json.mkObj [("source", identity), ("job", toJson job), ("transaction", toJson txIndex),
@@ -48,9 +49,16 @@ def answer (backend : ScriptBackend.Backend) (batches : Batches) (job txIndex : 
       batches.modify (·.push replies)
       return replies
     match ← ScriptDigest.messageM exchange job txIndex tx previous input ordinal trial with
-    | .error (.schedule (.batch .inputLimit)) => throw (IO.userError "script-backend resource: message")
+    | .error (.schedule (.batch .inputLimit)) | .error (.zip (.batch .inputLimit)) =>
+      throw (IO.userError "script-backend resource: message")
     | .error e => throw (IO.userError s!"script-backend protocol: message {reprStr e}")
-    | .ok digest => backend.call context (.verify trial digest.val false)
+    | .ok (.ready digest) => backend.call context (.verify trial digest.val false)
+    | .ok (.sha256d bytes) =>
+      let call := VM.Event.hash trial.candidate.site .hash256 bytes .empty
+      let reply ← backend.call (context.setObjVal! "trial" (ScriptBackend.eventJson (.attempt trial.candidate))) call
+      let .hash _ _ _ digest := reply | throw (IO.userError "script-backend protocol: signing hash")
+      signing.modify (·.push reply)
+      backend.call context (.verify trial digest false)
 
 def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
     (projection : MixedBlockProjection.Projection) (prepared : Prepared) (receipts : List Receipt)
@@ -65,20 +73,22 @@ def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
     if failed then
       result := result.push r
       continue
-    match selected projection r.job with
+    match selected projection prepared r.job with
     | none => result := result.push r
     | some tx =>
-      let mut inputs := #[]
+      unless ScriptExecution.admitted prepared tx do return receipts
+      let mut inputs : Array ScriptInput := #[]
       let mut i := 0
       let origin := Json.mkObj [("rawSha256", .str r.job.rawSha256.displayHex),
         ("parent", .str r.job.parentHash.displayHex), ("profile", .str r.job.profileSha256),
         ("height", toJson r.job.height)]
       for wire in spends tx r.job.txIndex, coin in r.job.previousOutputs do
         if failed then break
+        let signing ← IO.mkRef #[]
         let (events, verdict) ← drive (fun ordinal event =>
-          answer backend batches job r.job.txIndex tx r.job.previousOutputs i origin ordinal event concrete)
+          answer backend batches signing job r.job.txIndex tx r.job.previousOutputs i origin ordinal event concrete)
           (program tx i wire coin)
-        inputs := inputs.push (i,events)
+        inputs := inputs.push ⟨i, events, (← signing.get).toList⟩
         i := i+1
         if let .error _ := verdict then failed := true
       result := result.push { r with scriptExecution := some ⟨r.job, version tx, tx.branch, inputs.toList⟩ }
@@ -169,7 +179,7 @@ def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) := d
   let mut changed := false
   for r in receipts do
     let some t := r.scriptExecution | result := result.push r; continue
-    let (i,events) :: tail := t.inputs | result := result.push r; continue
+    let ⟨i, events, signing⟩ :: tail := t.inputs | result := result.push r; continue
     let isCheck := fun (e : VM.Event) => match e with | .verify .. => true | _ => false
     if changed || !events.any isCheck then result := result.push r; continue
     let mutated := events.map fun event =>
@@ -183,13 +193,13 @@ def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) := d
         | _ => event
       | _ => event
     let altered ← match name with
-      | "missing" => pure { t with inputs := (i, events.dropLast) :: tail }
-      | "surplus" => pure { t with inputs := (i, events ++ events) :: tail }
-      | "wrong-index" => pure { t with inputs := (i+1, events) :: tail }
+      | "missing" => pure { t with inputs := ⟨i, events.dropLast, signing⟩ :: tail }
+      | "surplus" => pure { t with inputs := ⟨i, events ++ events, signing⟩ :: tail }
+      | "wrong-index" => pure { t with inputs := ⟨i+1, events, signing⟩ :: tail }
       | "wrong-source" => pure { t with job := { t.job with txIndex := t.job.txIndex + 1 } }
       | "wrong-branch" => pure { t with branch := t.branch + 1 }
       | "foreign-key" | "wrong-digest" | "wrong-digest-false" | "wrong-result" =>
-        pure { t with inputs := (i, mutated) :: tail }
+        pure { t with inputs := ⟨i, mutated, signing⟩ :: tail }
       | _ => throw (IO.userError "unknown execution challenge")
     result := result.push {r with scriptExecution := some altered}
     changed := true
@@ -200,7 +210,8 @@ def traceJson (receipts : List Receipt) : Json := .arr <| (receipts.filterMap fu
   r.scriptExecution.map fun t => Json.mkObj [
     ("job", ((Protocol.encodeJobs [t.job]).getArrVal? 0).toOption.getD .null),
     ("version", toJson t.version), ("branch", toJson t.branch),
-    ("inputs", .arr <| t.inputs.toArray.map fun (i, events) => Json.mkObj
-      [("inputIndex", toJson i), ("events", .arr (events.toArray.map ScriptBackend.eventJson))])]).toArray
+    ("inputs", .arr <| t.inputs.toArray.map fun row => Json.mkObj <|
+      [("inputIndex", toJson row.index), ("events", .arr (row.events.toArray.map ScriptBackend.eventJson))] ++
+      if t.version ≤ 2 then [("sha256d", .arr (row.signing.toArray.map ScriptBackend.eventJson))] else [])]).toArray
 
 end Zcash.Runtime.Historical.ScriptTrace

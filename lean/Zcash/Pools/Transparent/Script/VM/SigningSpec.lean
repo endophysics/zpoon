@@ -37,10 +37,36 @@ instance (tag : UInt8) : Decidable (AllowedTag tag) := by
   unfold AllowedTag
   infer_instance
 
-def isSingle (tag : UInt8) : Prop := tag.toNat = 3 ∨ tag.toNat = 131
+/-- The low five bits, not just the six modern encodings, select SINGLE. -/
+def isSingle (tag : UInt8) : Prop := tag.toNat % 32 = 3
 instance (tag : UInt8) : Decidable (isSingle tag) := by
   unfold isSingle
   infer_instance
+
+/-- On the modern admitted domain the masked rule is exactly the original
+two SINGLE bytes. -/
+theorem modern_single_equivalence (tag : UInt8) (valid : AllowedTag tag) :
+    isSingle tag ↔ tag.toNat = 3 ∨ tag.toNat = 131 := by
+  unfold AllowedTag at valid
+  unfold isSingle
+  omega
+
+def PolicyTag (ctx : Context) (tag : UInt8) : Prop :=
+  ctx.policy ≠ .modern ∨ AllowedTag tag
+
+instance (ctx : Context) (tag : UInt8) : Decidable (PolicyTag ctx tag) := by
+  unfold PolicyTag
+  infer_instance
+
+def MissingSingle (ctx : Context) (tag : UInt8) : Prop :=
+  ctx.policy ≠ .zip ∧ isSingle tag ∧ ctx.outputCount ≤ ctx.inputIndex
+
+instance (ctx : Context) (tag : UInt8) : Decidable (MissingSingle ctx tag) := by
+  unfold MissingSingle
+  infer_instance
+
+def missingResult (ctx : Context) : Except Failure Bool :=
+  if ctx.policy = .sprout then .ok false else .error .single
 
 def makeTrial (candidate : Candidate) : Trial :=
   ⟨candidate, candidate.operand.extract 0 (candidate.operand.size - 1),
@@ -58,15 +84,15 @@ inductive Checked (ctx : Context) (c : Candidate) : List Event → Except Failur
       Checked ctx c [.attempt c] (.error .der)
   | tag (nonempty : c.operand.size ≠ 0) (der : StrictDER c.operand)
       (key : KeySyntax c.key) (suffix : c.operand = (makeTrial c).der.push (makeTrial c).tag)
-      (bad : ¬ AllowedTag (makeTrial c).tag) : Checked ctx c [.attempt c] (.error .hashType)
+      (bad : ¬ PolicyTag ctx (makeTrial c).tag) : Checked ctx c [.attempt c] (.error .hashType)
   | single (nonempty : c.operand.size ≠ 0) (der : StrictDER c.operand)
       (key : KeySyntax c.key) (suffix : c.operand = (makeTrial c).der.push (makeTrial c).tag)
-      (tag : AllowedTag (makeTrial c).tag) (single : isSingle (makeTrial c).tag)
-      (missing : ctx.outputCount ≤ ctx.inputIndex) : Checked ctx c [.attempt c] (.error .single)
+      (tag : PolicyTag ctx (makeTrial c).tag) (missing : MissingSingle ctx (makeTrial c).tag) :
+      Checked ctx c [.attempt c] (missingResult ctx)
   | verify (nonempty : c.operand.size ≠ 0) (der : StrictDER c.operand)
       (key : KeySyntax c.key) (suffix : c.operand = (makeTrial c).der.push (makeTrial c).tag)
-      (tag : AllowedTag (makeTrial c).tag)
-      (available : ¬ isSingle (makeTrial c).tag ∨ ctx.inputIndex < ctx.outputCount)
+      (tag : PolicyTag ctx (makeTrial c).tag)
+      (available : ¬ MissingSingle ctx (makeTrial c).tag)
       (width : digest.size = 32) :
       Checked ctx c [.attempt c, .verify (makeTrial c) digest b] (.ok b)
 

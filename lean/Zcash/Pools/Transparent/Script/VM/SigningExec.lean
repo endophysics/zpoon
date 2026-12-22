@@ -43,8 +43,8 @@ def checkCandidate (ctx : Context) (c : Candidate)
     else
       let trial := makeTrial c
       if c.operand ≠ trial.der.push trial.tag then next (.error .der)
-      else if ¬ AllowedTag trial.tag then next (.error .hashType)
-      else if isSingle trial.tag ∧ ctx.outputCount ≤ ctx.inputIndex then next (.error .single)
+      else if ¬ PolicyTag ctx trial.tag then next (.error .hashType)
+      else if MissingSingle ctx trial.tag then next (missingResult ctx)
       else .verify trial (fun b => next (.ok b))
 
 /-- The key list supplies a structural termination measure, not execution fuel. -/

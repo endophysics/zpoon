@@ -38,28 +38,22 @@ private theorem checked_runs (ctx : Context) (c : Candidate) (k : Except Failure
   · by_cases der : StrictDER c.operand
     · by_cases key : KeySyntax c.key
       · by_cases suffix : c.operand = (makeTrial c).der.push (makeTrial c).tag
-        · by_cases tag : AllowedTag (makeTrial c).tag
-          · by_cases single : isSingle (makeTrial c).tag ∧ ctx.outputCount ≤ ctx.inputIndex
+        · by_cases tag : PolicyTag ctx (makeTrial c).tag
+          · by_cases single : MissingSingle ctx (makeTrial c).tag
             · simp only [ite_eq_right empty, ite_eq_right (not_not_intro der), ite_eq_right (not_not_intro key),
                 ite_eq_right (not_not_intro suffix), ite_eq_right (not_not_intro tag), ite_eq_left single]
               constructor
               · rintro ⟨tail, rfl, run⟩
-                exact ⟨[.attempt c], .error .single, tail,
-                  .single empty der key suffix tag single.1 single.2, run, rfl⟩
+                exact ⟨[.attempt c], missingResult ctx, tail,
+                  .single empty der key suffix tag single, run, rfl⟩
               · rintro ⟨first, out, rest, check, run, rfl⟩
                 cases check <;> simp_all <;> omega
             · simp only [ite_eq_right empty, ite_eq_right (not_not_intro der), ite_eq_right (not_not_intro key),
                 ite_eq_right (not_not_intro suffix), ite_eq_right (not_not_intro tag), ite_eq_right single, runs_verify_iff]
               constructor
               · rintro ⟨tail, rfl, digest, b, rest, width, rfl, run⟩
-                have available : ¬ isSingle (makeTrial c).tag ∨ ctx.inputIndex < ctx.outputCount := by
-                  by_cases h : isSingle (makeTrial c).tag
-                  · right
-                    have hx : ¬ ctx.outputCount ≤ ctx.inputIndex := fun hh => single ⟨h, hh⟩
-                    omega
-                  · exact Or.inl h
                 exact ⟨[.attempt c, .verify (makeTrial c) digest b], .ok b, rest,
-                  .verify empty der key suffix tag available width, run, rfl⟩
+                  .verify empty der key suffix tag single width, run, rfl⟩
               · rintro ⟨first, out, rest, check, run, rfl⟩
                 cases check with
                 | der _ bad => exact (bad der).elim
@@ -67,7 +61,7 @@ private theorem checked_runs (ctx : Context) (c : Candidate) (k : Except Failure
                 | key _ _ bad => exact (bad key).elim
                 | suffix _ _ _ bad => exact (bad suffix).elim
                 | tag _ _ _ _ bad => exact (bad tag).elim
-                | single _ _ _ _ _ hs hm => exact (single ⟨hs, hm⟩).elim
+                | single _ _ _ _ _ hs => exact (single hs).elim
                 | verify _ _ _ _ _ _ width =>
                   exact ⟨_, rfl, _, _, _, width, rfl, run⟩
           · simp only [ite_eq_right empty, ite_eq_right (not_not_intro der), ite_eq_right (not_not_intro key),

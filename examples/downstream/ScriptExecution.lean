@@ -21,15 +21,15 @@ theorem v5 {view : Zcash.Transaction.V5.View}
     (truth : Truthful p accepted.receipts) (ordinary : 0 < ordinal)
     (tx : accepted.commitments.projection.block.transactions[ordinal]? = some dto)
     (original : accepted.commitments.projection.view.transactions[ordinal]? = some (.v5 view))
-    (input : (ActionAuthorization.TxView.v5 view).supported.inputs[i]? = some wire) :
+    (input : (ScriptDigest.TxView.v5 view).supported.inputs[i]? = some wire) :
     ∃ previous coin events, AcceptedInput sha hash p state raw time accepted ordinal dto (.v5 view) i wire previous coin events ∧
       ∀ (n : Nat) trial digest result, events[n]? = some (.verify trial digest result) →
-        ScriptDigest.DigestSpec hash (.v5 view) previous i trial digest ∧
+        ScriptDigest.DigestSpec hash p (.v5 view) previous i trial digest ∧
         result = p.verify trial.candidate.key trial.der digest ∧
         V5SignatureDigest.FaithfulTransparentRequest (ScriptDigest.v5Occurrence events n view i) view
           (ScriptDigest.v5Request i trial) := by
   obtain ⟨previous,coin,events,source,_⟩ :=
-    accepted_history (tx := .v5 view) history observation truth ordinary tx original input
+    accepted_history history observation truth ordinary tx original input
   exact ⟨_,_,_,source,fun _ _ _ _ found => source.trial found⟩
 
 /-- V6 also binds the ordinal of the operation to the request identifier. -/
@@ -39,15 +39,15 @@ theorem v6 {view : Zcash.Transaction.V6.View}
     (truth : Truthful p accepted.receipts) (ordinary : 0 < ordinal)
     (tx : accepted.commitments.projection.block.transactions[ordinal]? = some dto)
     (original : accepted.commitments.projection.view.transactions[ordinal]? = some (.v6 view))
-    (input : (ActionAuthorization.TxView.v6 view).supported.inputs[i]? = some wire) :
+    (input : (ScriptDigest.TxView.v6 view).supported.inputs[i]? = some wire) :
     ∃ previous coin events, AcceptedInput sha hash p state raw time accepted ordinal dto (.v6 view) i wire previous coin events ∧
       ∀ (n : Nat) trial digest result, events[n]? = some (.verify trial digest result) →
-        ScriptDigest.DigestSpec hash (.v6 view) previous i trial digest ∧
+        ScriptDigest.DigestSpec hash p (.v6 view) previous i trial digest ∧
         result = p.verify trial.candidate.key trial.der digest ∧
         V6SignatureDigest.FaithfulTransparentRequest (ScriptDigest.v6Occurrence events n raw ordinal i)
           raw ordinal (ScriptDigest.v6Request i n trial) := by
   obtain ⟨previous,coin,events,source,_⟩ :=
-    accepted_history (tx := .v6 view) history observation truth ordinary tx original input
+    accepted_history history observation truth ordinary tx original input
   exact ⟨_,_,_,source,fun _ _ _ _ found => source.trial found⟩
 
 private def afterHash : VM.Plan Unit → Option VM.Trial
@@ -87,12 +87,13 @@ private theorem reached {plan : VM.Plan Unit} {events}
 
 /-- The selected source scripts demand a check after HASH160. Acceptance
 supplies the actual event, its digest association and its faithful request. -/
-theorem selected_history {tx : ActionAuthorization.TxView}
+theorem selected_history {tx : ScriptDigest.TxView}
     (history : UtxoProvenance.MixedExecutionHistory sha hash blocks state)
     (observation : UtxoProvenance.MixedStepObservation sha hash state raw time accepted)
     (truth : Truthful p accepted.receipts) (ordinary : 0 < ordinal)
     (projected : accepted.commitments.projection.block.transactions[ordinal]? = some dto)
     (original : accepted.commitments.projection.view.transactions[ordinal]? = some tx.supported)
+    (chosen : ScriptDigest.TxView.ofView accepted.prepared.era tx.supported = tx)
     (input : tx.supported.inputs[i]? = some wire)
     (calls : ∀ previous coin, accepted.prepared.scriptContexts[ordinal]? = some previous →
       previous[i]? = some coin →
@@ -100,15 +101,17 @@ theorem selected_history {tx : ActionAuthorization.TxView}
     ∃ previous coin events trial digest result,
       AcceptedInput sha hash p state raw time accepted ordinal dto tx i wire previous coin events ∧
       events[2]? = some (.verify trial digest result) ∧
-      ScriptDigest.DigestSpec hash tx previous i trial digest ∧
+      ScriptDigest.DigestSpec hash p tx previous i trial digest ∧
       result = p.verify trial.candidate.key trial.der digest ∧
       match tx with
+      | .sprout _ | .zip .. => VM.AttemptBefore trial digest result events
       | .v5 v => V5SignatureDigest.FaithfulTransparentRequest (ScriptDigest.v5Occurrence events 2 v i)
           v (ScriptDigest.v5Request i trial)
       | .v6 _ => V6SignatureDigest.FaithfulTransparentRequest (ScriptDigest.v6Occurrence events 2 raw ordinal i)
           raw ordinal (ScriptDigest.v6Request i 2 trial) := by
   obtain ⟨previous, coin, events, source, _⟩ :=
     accepted_history history observation truth ordinary projected original input
+  rw [chosen] at source
   have run : VM.Runs (program tx i wire coin) events (.ok ()) :=
     (VM.execute_iff _ _ _ _ _).mpr source.success.evaluated
   obtain ⟨trial, digest, result, found⟩ :=

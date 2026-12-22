@@ -77,12 +77,18 @@ def _events(transcripts, job):
         source = dict(rawSha256=original['rawSha256'], parent=original['parentHash'],
                       profile=original['profileSha256'], height=original['height'])
         for current in receipt['inputs']:
+            hashes = iter(current.get('sha256d', []))
             for index, event in enumerate(current['events']):
                 if event['kind'] == 'attempt':
                     continue
                 context = dict(source=source, job=job, transaction=original['txIndex'], version=receipt['version'],
                                branch=receipt['branch'], input=current['inputIndex'], ordinal=index)
                 trial = event['kind'] == 'verify'
+                if trial and receipt['version'] <= 2:
+                    digest = next(hashes)
+                    equal(digest['output'], event['digest'], 'pre-ECDSA SHA256d')
+                    yield dict(kind='event', context=dict(context, trial=current['events'][index-1]),
+                               event=dict(digest, output='')), digest['output']
                 pending = dict(event, result=False) if trial else dict(event, output='')
                 yield dict(kind='event', context=context, event=pending), event['result' if trial else 'output']
 
@@ -128,12 +134,12 @@ def _wire(row, mode, stream, counts):
         for pending, result in _events(check['checked'], job):
             if pending['event']['kind'] == 'verify':
                 counts['ecdsa'] += 1
-                if external:
+                if external and pending['context']['version'] >= 3:
                     while True:
                         batch = next(batches, None)
                         require(batch, 'missing signing batch before ECDSA')
                         consume('script', *_external(batch))
-                        if batch[-1]['request']['stage'] in ('v5Signature', 'v6Signature'):
+                        if batch[-1]['request']['stage'] in ('final', 'v5Signature', 'v6Signature'):
                             equal(batch[-1]['digest'], pending['event']['digest'], 'external ECDSA input')
                             break
             consume('script', [pending], [result])

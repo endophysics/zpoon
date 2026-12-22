@@ -1,4 +1,4 @@
-"""Modern spending, legacy Script. A sealed run is rechecked without running its binaries."""
+"""Historical transparent spending. A sealed run is rechecked without running its binaries."""
 from collections import Counter
 from copy import deepcopy
 import json
@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
+import historical_script_qualification as historical
 
 from historical_capture import records
 from historical_v5_bytes import _strict_equal
@@ -27,6 +29,12 @@ NATIVE = 'script-vm-observe'
 SOURCES = (
     'tools/script_vm_qualification.py', 'tools/script_vm_history.py', 'tools/script_vm_reference.py',
     'tools/script_vm_composed.py', 'tools/script_vm_fork.py', 'tools/v4_signature_digest_cases.py',
+    'tools/historical_script_history.py', 'tools/historical_script_reference.py', 'tools/sprout_cases.py',
+    'tools/v3_signature_digest_cases.py', 'tests/historical_script_cases.json',
+    'tools/historical_script_qualification.py', 'tests/test_historical_script_reference.py',
+    *('lean/Zcash/Transaction/SignatureDigest/Sprout/' + f + '.lean' for f in
+      ('Context','Spec','Exec','Proofs','WireBounds','NoninterferenceProofs')),
+    *('lean/Zcash/Transaction/SignatureDigest/ScriptZip' + f + '.lean' for f in ('Spec','Exec','Proofs')),
     'tools/mixed_block_reference.py', history.composed.POW,
     'tools/script_vm_native.py', 'tools/script_vm_instrument.py', 'tools/script_vm_mutations.py',
     'tools/lean_header.py', 'tools/lean_artifacts.py', 'tools/v5_wire_mutations.py',
@@ -53,7 +61,7 @@ SOURCES = (
     *('lean/Zcash/Pools/Transparent/Script/VM/' + file + '.lean' for file in
       ('Types','Values','Local','Plan','Meaning','Replay','SigningSpec','SigningExec','SigningProofs','Spec','Exec',
        'Witness','CoreProofs','LocalProofs','PushProofs','SkipProofs','IfProofs','EndProofs','TimeProofs',
-       'PlainProofs','CryptoProofs','Proofs')),
+       'PlainProofs','CryptoProofs','Proofs','DemandProofs')),
     'crates/offline-native/Cargo.lock', 'crates/offline-native/Cargo.toml',
     'crates/offline-native/src/bin/script-vm-observe.rs', 'crates/offline-native/src/historical/script_primitives.rs',
     'crates/offline-native/src/historical/main.rs', 'crates/offline-native/src/historical/nu5_primitives.rs',
@@ -65,7 +73,7 @@ FAMILIES = {'script-' + name for name in ('framing_push_limits', 'numeric_stack'
             'hash_verify', 'phases_p2sh', 'cltv', 'signature_der_keys', 'multisignature', 'digest_modes',
             'native-v5', 'native-v6', 'discrepancy', 'policy', 'continuation', 'mutations', 'evidence')}
 FAMILIES.update(history.CASES.values())
-FAMILIES.add('script-downstream')
+FAMILIES.update(('script-downstream', 'script-historical-raw', 'script-historical-execution', 'script-v4-overlap'))
 EXAMPLES = ((300, 5), (425, 6))
 EXE = 'script_execution_examples'
 CONTROLS = ('same-count-family', 'same-count-case', 'substituted-stage', 'copied-digest', 'repaired-occurrence')
@@ -117,6 +125,12 @@ def _schedule():
         inputs.append(request)
         expected.append(dict(id=request['id'], status='source', events=[]))
         inventory.append((request['id'], 'script-policy', 'source', 'component.json'))
+    for row in historical.ref.cases():
+        raw = row['family'] == 'raw'
+        inventory.append((row['id'], 'script-historical-raw' if raw else 'script-historical-execution',
+                          'preimage' if raw else 'signed-inputs', 'historical/output.jsonl'))
+    inventory.extend((r['request']['id'], 'script-v4-overlap', 'native-trial', 'historical/instrumented.json')
+                     for r in historical.zebra_cases())
     inventory.extend((name, family, history.stage(name), 'history/report.json') for name, family in history.CASES.items())
     inventory.extend((f'downstream-v{v}-h{h}', 'script-downstream', 'accepted-example', 'examples.json')
                      for h, v in EXAMPLES)
@@ -287,6 +301,11 @@ def run(root, output, args):
                            native.run_observations(args.instrumented, requests, trace=True)]
     _check_native(component, fixtures, refusals, programs, build)
     (output/'component.json').write_bytes(wire(component))
+    instrumentation = output/'instrumentation/producer.json'
+    instrumentation.write_bytes(wire(build))
+    historical.run(SimpleNamespace(output=output/'historical', probe=Path(programs['script']['path']),
+                     provider=Path(programs['native']['path']), observer=Path(programs['observer']['path']),
+                     instrumentation=instrumentation))
     history.run(root, output/'history', args)
     run_process(root, output, 'examples', _example_command(programs['examples']['path'], output/'history'), examples)
     (output/'examples.json').write_bytes(wire(dict(commands=examples)))
@@ -360,6 +379,12 @@ def check_evidence(output, cases, families, resolve=lambda path: Path(path)):
                   'history binaries')
     _strict_equal(report['inputs']['solutions'], next(
         item for item in sources if item['path'] == str(root/history.composed.POW)), 'sibling solution source')
+    _strict_equal(json.loads((inst/'producer.json').read_bytes()), build, 'instrumentation record')
+    old = json.loads((output/'historical/producer.json').read_bytes())
+    _strict_equal(old['instrumentation'], build, 'historical observer build')
+    for role, name in [('probe','script'), ('provider','native'), ('observer','observer')]:
+        _strict_equal(old[role], programs[name], 'historical '+role)
+    historical.check(output/'historical')
     history.check(output/'history', resolve)
     checked(programs['examples'], output/EXE)
     _check_examples(output, programs, Path(cases[0]['evidence']['path']).parent, checked)

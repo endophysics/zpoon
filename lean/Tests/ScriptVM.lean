@@ -29,8 +29,13 @@ private def component (backend : ScriptBackend.Backend) (row : Json) : IO Json :
   let name ← get (row.getObjVal? "id")
   let unlock ← get (row.getObjVal? "unlock" >>= decodeHex)
   let lock ← get (row.getObjVal? "lock" >>= decodeHex)
+  let policy ← match (row.getObjValAs? String "policy").toOption with
+    | none | some "modern" => pure VM.Policy.modern
+    | some "sprout" => pure VM.Policy.sprout
+    | some "zip" => pure VM.Policy.zip
+    | some _ => throw (IO.userError "unknown VM policy")
   let ctx : VM.Context := ⟨← get (row.getObjValAs? Nat "inputIndex"), ← get (row.getObjValAs? Nat "outputCount"),
-    ← get (row.getObjValAs? Nat "lockTime"), ← get (row.getObjValAs? Nat "sequence"), false⟩
+    ← get (row.getObjValAs? Nat "lockTime"), ← get (row.getObjValAs? Nat "sequence"), policy, false⟩
   let results ← IO.mkRef (← get (row.getObjVal? "results" >>= Json.getArr?)).toList
   let call := fun (n : Nat) (event : VM.Event) => do
     match event with
@@ -46,6 +51,8 @@ private def component (backend : ScriptBackend.Backend) (row : Json) : IO Json :
   report name plan events result
 
 private def epoch : String → Option Era
+  | "sprout" => some .sprout | "overwinter" => some .overwinter | "sapling" => some .sapling
+  | "blossom" => some .blossom | "heartwood" => some .heartwood | "canopy" => some .canopy
   | "nu5" => some .nu5 | "nu6" => some .nu6 | "nu6_1" => some .nu6_1
   | "nu6_2" => some .nu6_2 | "nu6_3" => some .nu6_3 | "nu7" => some .nu7
   | _ => none
@@ -80,9 +87,9 @@ private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) 
   let ordinal ← get (row.getObjValAs? Nat "occurrence")
   let i ← get (row.getObjValAs? Nat "inputIndex")
   let .ok view := Zcash.Transaction.Supported.decodeExact ⟨raw,start,stop⟩ | return refuse
-  let some tx := ScriptExecution.modern view | return refuse
   let some era := epoch (← get (row.getObjValAs? String "upgrade")) | return refuse
-  unless tx.branch == branchId era do return refuse
+  let tx := ScriptDigest.TxView.ofView era view
+  unless ScriptExecution.admittedAt era tx do return refuse
   let previous ← get do
     let rows ← row.getObjVal? "previousOutputs" >>= Json.getArr?
     rows.toList.mapM fun out => do
@@ -94,18 +101,73 @@ private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) 
   let some coin := previous[i]? | return refuse
   let plan := ScriptExecution.program tx i wire coin
   let batches ← IO.mkRef #[]
-  let (events,result) ← ScriptTrace.drive (ScriptTrace.answer backend batches job ordinal tx previous i name) plan
+  let signing ← IO.mkRef #[]
+  let (events,result) ← ScriptTrace.drive (ScriptTrace.answer backend batches signing job ordinal tx previous i name) plan
+  let hashes := (← signing.get).toList
   let position ← IO.mkRef 0
   let checked ← ScriptDigest.checkM (fun _ => do
     let index ← position.get
     position.set (index+1)
-    pure ((← batches.get)[index]?.getD [])) job ordinal tx previous i events
+    pure ((← batches.get)[index]?.getD [])) job ordinal tx previous i events hashes
   unless checked.isOk && (← position.get) == (← batches.get).size do
     throw (IO.userError "inconsistent Script signing exchanges")
   let response ← report name plan events result
+  if (row.getObjValAs? Bool "historical").toOption == some true then
+    let pureCheck := ScriptDigest.check Zcash.Primitives.Blake2b256.hash tx previous i events hashes
+    unless pureCheck.isOk do throw (IO.userError "pure signing disagreement")
+    let replies := (← batches.get).map fun batch => Json.arr <| batch.toArray.map fun reply =>
+      Json.mkObj [("request", Zcash.Runtime.SignatureDigest.requestJson reply.request),
+        ("digest", .str (Zcash.Runtime.LegacyIdentity.encodeHex reply.digest))]
+    return Json.mkObj [("execution", response), ("version", toJson (ScriptExecution.version tx)),
+      ("branch", toJson tx.branch), ("batches", .arr replies),
+      ("sha256d", .arr <| hashes.toArray.map ScriptBackend.eventJson)]
   if (row.getObjValAs? Bool "challenge").toOption == some true then
     return Json.mkObj [("original", response), ("replay", ← challenge plan events)]
   return response
+
+open Zcash.Transaction.SignatureDigest in
+/-- Raw contexts are intentionally not authorized spends. In particular
+the no-input target and arbitrary UInt32 are not Script operations. -/
+private def rawDemand (row : Json) : IO Json := do
+  let name ← get (row.getObjVal? "id")
+  let raw ← get (row.getObjVal? "raw" >>= decodeHex)
+  let .ok view := Zcash.Transaction.Supported.decodeExact ⟨raw, 0, raw.size⟩
+    | throw (IO.userError s!"{name}: transaction decoding failed")
+  let word ← get (row.getObjValAs? Nat "hashType")
+  let branch ← get (row.getObjValAs? Nat "branch")
+  unless word < 2^32 && branch < 2^32 do throw (IO.userError "raw context outside UInt32")
+  let idx ← get (row.getObjValAs? (Option Nat) "target")
+  let script ← get (row.getObjVal? "scriptCode" >>= decodeHex)
+  let amount ← get (row.getObjValAs? Int "amount")
+  let ctx : Context := ⟨branch.toUInt32, word.toUInt32, match idx with
+    | none => .noTransparentInput
+    | some i => .transparent i script amount⟩
+  let failure := fun (e : String) => Json.mkObj [("id", name), ("error", .str e)]
+  let success := fun (bytes : ByteArray) (digest : Option ByteArray) => Json.mkObj
+    [("id", name), ("error", .null), ("preimage", .str (Zcash.Runtime.LegacyIdentity.encodeHex bytes)),
+     ("digest", toJson (digest.map Zcash.Runtime.LegacyIdentity.encodeHex))]
+  let zip : ScriptZip.View → IO Json := fun v => do
+    let hash := Zcash.Primitives.Blake2b256.hash
+    match ScriptZip.plan v ctx, ScriptZip.digest hash v ctx with
+    | .ok plan, .ok d =>
+      let some bytes := plan.finalMessage (plan.componentMessages.map fun m => hash m.2.1 m.2.2)
+        | throw (IO.userError "raw assembly failed")
+      return success bytes (some d.val)
+    | .error _, .error _ =>
+      if idx.any (· ≥ view.inputs.length) then return failure "invalid-index"
+      throw (IO.userError "unexpected ZIP context failure")
+    | _, _ => throw (IO.userError "raw schedule disagreement")
+  match view with
+  | .legacy v =>
+    match Sprout.preimage v ctx with
+    | .ok bytes => return success bytes none
+    | .error .inputIndex => return failure "invalid-index"
+    | .error .missingSingleOutput => return failure "missing-single"
+    | .error .sentinelAnyoneCanPay => return failure "sentinel-acp-domain"
+    | .error .missingAuthorization => throw (IO.userError "unexpected missing authorization")
+  | .v3 v => zip (.v3 v)
+  | .v4 v => zip (.v4 v)
+  | _ => throw (IO.userError "expected a pre-V5 raw transaction")
 
 public def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected historical-canopy-reference")
@@ -118,7 +180,8 @@ public def main (args : List String) : IO Unit := do
       if line.isEmpty then break
       job := job + 1
       let row ← get (Json.parse line)
-      let result ← if (row.getObjVal? "sourceHex").isOk then original backend job row else component backend row
+      let result ← if (row.getObjVal? "raw").isOk then rawDemand row
+        else if (row.getObjVal? "sourceHex").isOk then original backend job row else component backend row
       IO.println result.compress
   finally
     backend.stop

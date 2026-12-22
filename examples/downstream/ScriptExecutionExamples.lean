@@ -50,13 +50,13 @@ private def events (rows : Array Json) : IO (List VM.Event) := do
   require (t.tag == 1 && result) "expected successful SIGHASH_ALL"
   return es
 
-private def checked (tx : ActionAuthorization.TxView) (coin : Output) (es : List VM.Event) : IO Unit := do
+private def checked (tx : ScriptDigest.TxView) (coin : Output) (es : List VM.Event) : IO Unit := do
   let some wire := tx.supported.inputs[0]? | throw (IO.userError "missing original input")
   let plan := program tx 0 wire coin
   match VM.replay plan es with
   | .ok (.ok ()) => pure ()
   | _ => throw (IO.userError "original VM replay")
-  match Zcash.Validation.Historical.ScriptDigest.check Zcash.Primitives.Blake2b256.hash tx [coin] 0 es with
+  match Zcash.Validation.Historical.ScriptDigest.check Zcash.Primitives.Blake2b256.hash tx [coin] 0 es [] with
   | .ok () => pure ()
   | _ => throw (IO.userError "original digest")
   let [h, a, .verify trial digest result] := es | throw (IO.userError "missing verification")
@@ -72,7 +72,7 @@ private def checked (tx : ActionAuthorization.TxView) (coin : Output) (es : List
   match VM.replay plan wrongKey with
   | .error .foreign => pure ()
   | _ => throw (IO.userError "key substitution accepted")
-  match Zcash.Validation.Historical.ScriptDigest.check Zcash.Primitives.Blake2b256.hash tx [coin] 0 wrongDigest with
+  match Zcash.Validation.Historical.ScriptDigest.check Zcash.Primitives.Blake2b256.hash tx [coin] 0 wrongDigest [] with
   | .error .discrepancy => pure ()
   | _ => throw (IO.userError "digest substitution accepted")
 
@@ -105,11 +105,11 @@ private def consume (history : Array Json) (path : String) (height version : Nat
   let cursor : Zcash.Encoding.Fields.Cursor := ⟨raw, start, stop⟩
   let tx ← if version == 5 then
       match Zcash.Transaction.V5.decodeExact cursor with
-      | .ok v => pure (ActionAuthorization.TxView.v5 v)
+      | .ok v => pure (ScriptDigest.TxView.v5 v)
       | .error _ => throw (IO.userError "V5 original decode")
     else
       match Zcash.Transaction.V6.decodeExact cursor with
-      | .ok v => pure (ActionAuthorization.TxView.v6 v)
+      | .ok v => pure (ScriptDigest.TxView.v6 v)
       | .error _ => throw (IO.userError "V6 original decode")
   let traces ← array row "scriptTrace"
   let selected ← traces.filterM fun t => do

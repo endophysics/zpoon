@@ -113,11 +113,12 @@ def _batches(check, source, job):
     # scopes, in order, even when the second pass stops at a message mismatch.
     expected = []
     for tx in source:
+        if tx['version'] < 3: continue
         for row in tx['inputs']:
             i = row['inputIndex']
             for k, event in enumerate(row['events']):
                 if event['kind'] == 'verify':
-                    expected.append(((tx['job']['txIndex'], i, 4+(i+k)**2+i, 6 if tx['version'] == 6 else None),
+                    expected.append(((tx['job']['txIndex'], i, 4+(i+k)**2+i, None if tx['version'] == 5 else tx['version']),
                                      event['digest']))
     groups = []
     for batch in check['batches']:
@@ -193,11 +194,18 @@ def _expectations(label, invalid, trace, jobs, observe, names):
     result, matrix = [], []
     block = trace.blocks[-1]
     for job in jobs:
-        if job['kind'] != 1 or job['txIndex'] == 1: continue
+        if job['kind'] != 1: continue
         txindex = job['txIndex']
         tx = block.transactions[txindex]
         v = tx.version
-        require((txindex, v) in ((0, 6), (2, 5), (3, 6)), 'wrong spending occurrence')
+        require((txindex, v) in ((0, 6), (1, 4), (2, 5), (3, 6)), 'wrong spending occurrence')
+        if v == 4:
+            name = f'fork-{label}-1-0'
+            require(len(tx.inputs) == 1, 'wrong V4 split input count')
+            events = observe(block.raw, txindex, 0, job['previousOutputs'], name, [True], True)
+            names.add(name)
+            result.append(dict(job=job, version=v, branch=BRANCH, inputs=[dict(inputIndex=0, events=events)]))
+            continue
         raw = block.raw[slice(*tx.interval)]
         require(int.from_bytes(raw[8:12], 'little') == BRANCH, 'wrong activation branch')
         result.append(dict(job=job, version=v, branch=BRANCH, inputs=[]))
