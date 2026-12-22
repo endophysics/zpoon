@@ -464,6 +464,7 @@ def run(root: Path, output: Path, cases: list[dict], native: Path) -> list[dict]
                         'witnessAuxiliary': witness_aux, 'preservedAuxiliary': control_aux,
                         'build': {'mode': 'cargo build --offline --locked', 'exitCode': 0, 'fresh': True,
                         'manifestSha256': hashes['Cargo.toml'], 'lockSha256': hashes['Cargo.lock'],
+                        'sharedRecoverySha256': recovery_hash,
                         'originalSourceSha256': hashlib.sha256(source[filename].encode()).hexdigest(),
                         'mutantSourceSha256': hashlib.sha256(mutant.encode()).hexdigest(),
                         'mutantBinarySha256': hashlib.sha256(binary.read_bytes()).hexdigest()},
