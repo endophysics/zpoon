@@ -114,7 +114,7 @@ Use `query --source`, `query --obligation`, or `query --missing` for provision-l
 | transparent | `rule:transparent:coinbase-layout` | all | 1 scoped operations; see `query --domain transparent` |
 | transparent | `rule:transparent:history-derived-provenance` | all | 2 scoped operations; see `query --domain transparent` |
 | transparent | `rule:transparent:script` | NU5 | 0 scoped operations; see `query --domain transparent` |
-| transparent | `rule:transparent:script-execution` | NU5, NU6, NU6.1, NU6.2, NU6.3, NU7 | 0 scoped operations; see `query --domain transparent` |
+| transparent | `rule:transparent:script-execution` | all | 0 scoped operations; see `query --domain transparent` |
 | transparent | `rule:transparent:script-sigops` | all | 6 scoped operations; see `query --domain transparent` |
 | transparent | `rule:transparent:state-transition` | Genesis, Sprout, Overwinter, Sapling, Blossom, Heartwood, Canopy, NU5 | 3 scoped operations; see `query --domain transparent` |
 | types | `rule:types:hash-outpoint` | all | 0 scoped operations; see `query --domain types` |

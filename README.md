@@ -20,9 +20,14 @@ and tip properties of historical transitions using only `import Zcash.Spec`.
 projected block. The [native offline example](examples/native) exercises genuine
 providers and a distinct Zebra full-Commit path.
 
+See the [consumer guide](docs/public-api.md) for a pinned Git or local dependency.
+Run `python3 -B tools/zpoon.py consumer` for the four interpreted and compiled
+workflows without native provisioning. [Test obligations](docs/test-obligations.md)
+distinguish this smoke test from integrity and native qualification.
+
 ## Lean module boundaries
 
-Use the pinned Lean 4.35.0 toolchain. `Zcash`, `Zcash.Spec`, `Zcash.Exec` and
+Use the pinned Lean 4.37.1 toolchain. `Zcash`, `Zcash.Spec`, `Zcash.Exec` and
 `Zcash.Proofs` re-export their respective public interfaces. Ordinary clients
 need neither `import all` nor a Lake access exception. Use `public import`
 when your own module re-exports an interface. Mathematical owners expose
@@ -87,7 +92,11 @@ For [mixed historical and NU8 fork choice](docs/qualification.md#experimental-nu
 import `Zcash.Experimental.NU8.Selection` explicitly. `nu8_selection` compares
 eligible checked histories by exact work, breaks ties by first reception,
 and revalidates the replacement before changing the published branch. A
-failed replacement does not publish an intermediate ancestor.
+failed replacement does not publish an intermediate ancestor. The
+[deployment predicate and scoped completeness](docs/public-api.md#experimental-imports)
+apply to configured schedules and known eligible histories only. The production
+comparison uses H0–105 checkpoint verification and full commits from H106,
+with a finite query domain and shared dependencies; it is not public ancestry.
 
 ## Commands
 
@@ -134,9 +143,14 @@ and [adversarial checks](docs/historical-validation.md#historical-adversarial-ch
 - Seeded transparent and configured NU7 offline modes assume supplied
   parent provenance. Neither a trusted seed nor Testnet address encoding
   establishes public Testnet validation.
-- Native parsing, scripts, proofs, signatures, non-history pool-tree updates,
-  and hash correctness retain their explicit premises. Checked history is
-  constructed under interpreted hashes and retained parent ancestry.
+- Native results have different meanings on different routes:
+
+  | Route | What is checked | What remains assumed |
+  | --- | --- | --- |
+  | Checked V1–V6 Script and signing | Original bytes, reached trials, version-specific messages, exact replies and resolved inputs shared with accounting | Truth of interpreted hash and signature operations, not a native Script verdict |
+  | Older native projections | The selected interface and receipt association | Native parsing, Script or pool updates not rederived by that consumer |
+  | Concrete personalized BLAKE2b-256 | Local executable and its proved correspondence | No discharge of SHA, signatures, proof systems or external calls |
+  | Staged history, pool trees and authorization | Checked transitions, request ownership and accepted replies under the stated laws | Primitive truth, historical circuit limits, parent provenance and process implementation; monadic soundness is not availability |
 - The released specification resolved [ZIP #1456](https://github.com/zcash/zips/issues/1456)
   consistently with the existing separate Ironwood subtraction. That does
   not qualify public Ironwood accounting or discharge supplied-context premises.
