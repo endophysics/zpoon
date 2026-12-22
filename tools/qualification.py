@@ -1317,7 +1317,13 @@ def main() -> int:
                                              children_started.ru_utime - children_started.ru_stime))
     receipt = {"schemaVersion": 1, "gate": arguments.gate, "status": "passed" if failure is None else "failed",
                "families": families, "executions": sum(families.values()), "cases": cases, "artifacts": artifacts,
-               "failure": failure, "execution": assessment}
+               "failure": failure}
+    # Component readers reconstruct their exact versioned receipts, including
+    # the complete artifact list. Keep non-deterministic costs in the run log.
+    if hasattr(arguments, "run_component"):
+        print(json.dumps({"execution": assessment}, sort_keys=True), flush=True)
+    else:
+        receipt["execution"] = assessment
     if partial.execution_accounting is not None:
         receipt["executionAccounting"] = partial.execution_accounting
     if failure is not None and partial.report is not None:
