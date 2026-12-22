@@ -21,6 +21,8 @@ import module_audits
 import native_semantics
 import offline_config
 import semantic_inventory
+import public_consumer
+import source_inventory
 import upgrade_identities
 from source_identity import ZEBRA_UPSTREAM, provision_vendor
 from qualification import CATALOG_TESTS
@@ -32,18 +34,8 @@ DOC = ROOT / "docs/consensus-coverage.md"
 LAKE = os.environ.get("ZPOON_LAKE", "lake")
 
 
-def selected_modules(root: Path = ROOT) -> tuple[list[str], list[str]]:
-    package = root / "lean"
-    modules = ["Zcash"]
-    applications = []
-    config = tomllib.loads((package / "lakefile.toml").read_text())
-    roots = {exe["root"] for exe in config.get("lean_exe", [])}
-    for path in sorted((package / "Zcash").rglob("*.lean")):
-        module = ".".join(path.relative_to(package).with_suffix("").parts)
-        if module.startswith("Zcash.Meta."):
-            continue  # The elaboration tool is not in the consensus trust boundary.
-        (applications if module in roots else modules).append(module)
-    return modules, applications
+def selected_modules(root: Path = ROOT, *, source_names=None) -> tuple[list[str], list[str]]:
+    return source_inventory.selected_modules(root, source_names=source_names)
 
 
 def run_checked(argv: list[str], cwd: Path = ROOT) -> None:
@@ -59,6 +51,7 @@ def current_model(plain: dict) -> tuple[dict, dict]:
     if lean["release"].removeprefix("v") not in reported or lean["source_commit"] not in reported:
         raise ValueError(f"wrong Lean toolchain: {reported}")
     run_checked([LAKE, "build", *modules, *applications, "Zcash.Meta.IntegrityExport", "Tests"], ROOT / "lean")
+    integrity.verify_artifact_groups(ROOT, [*modules, *applications, "Zcash.Meta.CompilerLowering", "Zcash.Meta.IntegrityExport"], lake=LAKE)
     upgrade_identities.verify_lean(ROOT, lake=LAKE)
     native_semantics.verify_elaborated(ROOT, plain["historical_primitives"], lake=shlex.quote(LAKE))
     model = {**plain, "import_policy": integrity.selected_import_policy(modules, applications),
@@ -140,23 +133,8 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         targets = tomllib.loads(config)
         run_checked([LAKE, "build", *targets["defaultTargets"],
                      *(exe["name"] for exe in targets.get("lean_exe", []))], consumer)
-        # Ordinary external modules must not see an implementation helper,
-        # transport or any opt-in V7 declaration via the stable umbrella.
-        forbidden = ["Zcash.Types.Hash32.nibble", "Zcash.Runtime.Binary.maxFileBytes"]
-        if (ROOT / "lean/Zcash/Experimental/NU8.lean").is_file():
-            forbidden.append("Zcash.Transaction.V7.Envelope.Header")
-        probe = consumer / "Boundary.lean"
-        probe.write_text("module\nimport Zcash\n\n" + "".join(f"#check {name}\n" for name in forbidden))
-        check = subprocess.run([LAKE, "env", "lean", "--json", probe.name], cwd=consumer,
-                               text=True, stdout=subprocess.PIPE, check=False)
-        errors = [row["data"] for line in check.stdout.splitlines()
-                  if (row := json.loads(line)).get("severity") == "error"]
-        # The namespace of a hidden member is visible; absent namespaces
-        # instead fail at identifier resolution. Match the complete diagnostic.
-        expected = [f"Unknown constant `{forbidden[0]}`",
-                    *(f"Unknown identifier `{name}`" for name in forbidden[1:])]
-        if check.returncode != 1 or sorted(errors) != sorted(expected):
-            raise ValueError(f"external visibility boundary failed: {errors}")
+        public_consumer.check_visibility(
+            consumer, experimental=(ROOT / "lean/Zcash/Experimental/NU8.lean").is_file())
     run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
     if scripted_controls:
         for test in CATALOG_TESTS:
@@ -282,6 +260,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256") or None)
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("consumer", help="run the pure public workflows, without vendor or corpus provisioning")
     sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
     vendor = sub.add_parser("vendor", help="provision exact vendored sources into a Gitless package")
     vendor.add_argument("dependency", choices=("zebra",))
@@ -334,6 +313,12 @@ def main() -> int:
         replay.add_argument("--" + option, required=True, type=int)
     args = parser.parse_args()
     try:
+        if args.command == "consumer":
+            client = ROOT / "examples/public"
+            run_checked([LAKE, "build", "public_client"], client)
+            run_checked([LAKE, "env", "lean", "--run", "PublicClient.lean"], client)
+            run_checked([str(client / ".lake/build/bin/public_client")], client)
+            return 0
         if args.command == "vendor":
             print(json.dumps(provision_vendor(ROOT, args.repository), sort_keys=True))
             return 0
