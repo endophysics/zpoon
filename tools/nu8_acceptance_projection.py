@@ -68,7 +68,7 @@ def _table(entries):
     return table
 
 
-def check_initial(root: Path, observed: dict, origin='h599', *, stop=640):
+def check_initial(root: Path, observed: dict, origin='h599'):
     """Check every H599 coordinate against the genuine historical observation."""
     root = Path(root)
     expected = json.loads((root / prefix(origin) / 'h599.json').read_text())['state']
@@ -95,7 +95,7 @@ def check_initial(root: Path, observed: dict, origin='h599', *, stop=640):
     _eq('initial FDLDF', observed['fdldf'], 0)
     _eq('decision', observed['decision'], DECISION)
     _eq('activation', observed['nu8Activation'], 600)
-    _eq('stop', observed['stop'], stop)
+    _eq('stop', observed['stop'], expected['profile']['consensus'].get('nu8Stop'))
 
 
 def _source(raw):
@@ -410,14 +410,14 @@ def legacy_claim(consensus, height, minted, deferred, fdldf, subsidy, miner):
     _eq('legacy implicit claim', terms[-1], subsidy + miner)
 
 
-def check(root: Path, previous: dict, after: dict, name: str, *, stop=640):
+def check(root: Path, previous: dict, after: dict, name: str):
     """Check one original block against its previously checked parent observation.
 
     Each lineage is rooted at its own checked H599, including alternate tips.
     """
     root = Path(root)
     height = 599 + len(lineage(name))
-    for key, value in (('decision', DECISION), ('nu8Activation', 600), ('stop', stop)):
+    for key, value in (('decision', DECISION), ('nu8Activation', 600), ('stop', None)):
         _eq('before ' + key, previous[key], value)
         _eq('after ' + key, after[key], value)
     raw = (root / 'MixedFixtures' / (name + '.raw')).read_bytes()

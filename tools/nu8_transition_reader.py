@@ -120,7 +120,7 @@ def candidate(root, lane, case, previous, now, tree_job, transcript):
     if case is None:
         exact([now[k] for k in ('status','basis','height','phase','generation','issued','attempts','progress')],
               ['initialized',basis,599,'historical',0,[],[],0],lane.name+' replay')
-        projection.check_initial(root,now['observed'],lane.origin,stop=None)
+        projection.check_initial(root,now['observed'],lane.origin)
         return tree_job
     result, reason = 'ok',''
     if case in t.REFUSALS:
@@ -161,7 +161,7 @@ def candidate(root, lane, case, previous, now, tree_job, transcript):
     if name in (t.L2, economics.NOTE, economics.BINDING):
         economics.verify_authorization(name,attempt,bytes.fromhex(frame['sourceHex']),load(root / 'LiveFixtures/v6/receipts.json'))
     if installed:
-        projection.check(root,before,now['observed'],name,stop=None)
+        projection.check(root,before,now['observed'],name)
     return tree_job
 
 
