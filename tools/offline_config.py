@@ -447,7 +447,19 @@ def check(root: Path) -> dict[str, str]:
     inputs = [DESCRIPTION, PROVENANCE, LAKEFILE, "profiles/profile.schema.json", EQUIHASH_SOURCE,
               *generated, "tools/offline_config.py", "tools/upgrade_identities.py",
               upgrade_identities.EXPORTER_PATH, upgrade_identities.PROJECTION_PATH, *upgrade_identities.SOURCE_PATHS]
-    return {str(name): hashlib.sha256((root / name).read_bytes()).hexdigest() for name in inputs}
+    # Generated JSON can agree with provenance while both still select an old
+    # compiler. Check actual dependencies before issuing a configuration identity.
+    identities = {str(name): hashlib.sha256((root / name).read_bytes()).hexdigest() for name in inputs}
+    for lock in strict_json(generated[PROFILE], PROFILE)["dependency_locks"]:
+        name = lock["path"]
+        path = (root / name).resolve(strict=True)
+        if not path.is_relative_to(root.resolve()):
+            raise ValueError(f"offline dependency escapes source root: {name}")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if digest != lock["sha256"]:
+            raise ValueError(f"stale offline dependency lock: {name}")
+        identities[name] = digest
+    return identities
 
 
 def generate(root: Path) -> None:

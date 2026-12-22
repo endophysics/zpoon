@@ -47,6 +47,14 @@ class OfflineConfigurationRegressions(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), original + b"\n", "check must never repair drift")
                 path.write_bytes(original)
 
+    def test_matching_generated_profile_cannot_hide_a_stale_toolchain(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.clone(root)
+            (root / "lean/lean-toolchain").write_text("leanprover/lean4:v4.35.0\n")
+            with self.assertRaisesRegex(ValueError, "stale offline dependency lock: lean/lean-toolchain"):
+                config.check(root)
+
     def test_invalid_authored_fields_do_not_regenerate_outputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

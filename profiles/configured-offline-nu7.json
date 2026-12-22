@@ -64,7 +64,7 @@
     },
     {
       "path": "lean/lean-toolchain",
-      "sha256": "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c",
+      "sha256": "8fb7c58358b1b6d48fcc33c9b1346e0b3e1e0fca517e1e3c0f8d36860b75c205",
       "scope": "Lean source/toolchain selection"
     },
     {
