@@ -26,6 +26,9 @@ WANTED = dict(multi=[34, 52, 40, 7, 1, 0, 0, 0, 0, 0, 1, 1, 22, 0] +
 # Non-semantic edits of the same production caller must change the sealed
 # source identity while leaving the complete executable witness intact.
 REFACTORS = {
+    'extract-helper': Edit(BLOCK, 'def transaction ',
+        '  let spent := previous.toArray\n  let inputs := view.inputs.mapIdx fun i wire =>\n    let script := wire.scriptSig.extract raw\n    let redeem := if ordinal = 0 then none else\n      spent[i]?.bind fun output => p2sh script output.scriptPubKey',
+        '  let spent := previous.toArray\n  let lookup := fun (i : Nat) (script : ByteArray) =>\n    spent[i]?.bind fun output => p2sh script output.scriptPubKey\n  let inputs := view.inputs.mapIdx fun i wire =>\n    let script := wire.scriptSig.extract raw\n    let redeem := if ordinal = 0 then none else lookup i script'),
     'comment': Edit(BLOCK, 'def transaction ', 'let spent := previous.toArray',
                     'let spent := previous.toArray -- same resolved coins'),
     'formatting': Edit(BLOCK, 'def transaction ', 'spent[i]?.bind fun output => p2sh script output.scriptPubKey',

@@ -72,7 +72,7 @@ class ScriptMutationArtifacts(unittest.TestCase):
                 mutations._group(source, olean, root / 'other' / 'M')
 
 
-    def test_selected_private_substitution_refused_after_resealing(self):
+    def test_selected_companion_substitution_refused_after_resealing(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             lean = root / 'lean'
@@ -92,11 +92,16 @@ class ScriptMutationArtifacts(unittest.TestCase):
                 self.assertEqual(identity(path), record)
             args = (selected, [Path('M.lean')], case, 'consumer', [{'artifacts': artifacts}], lean, verify)
             mutations._check_selected(*args)
-            private = Path(selected[0]['artifacts']['.olean.private']['path'])
-            private.write_bytes(b'baseline private body')
-            selected[0]['artifacts']['.olean.private'] = identity(private)
-            with self.assertRaisesRegex(ValueError, 'differs from rebuilt'):
-                mutations._check_selected(*args)
+            for suffix in artifacts:
+                with self.subTest(suffix=suffix):
+                    path = Path(selected[0]['artifacts'][suffix]['path'])
+                    original = path.read_bytes()
+                    path.write_bytes(b'stale baseline artifact ' + suffix.encode())
+                    selected[0]['artifacts'][suffix] = identity(path)
+                    with self.assertRaisesRegex(ValueError, 'differs from rebuilt'):
+                        mutations._check_selected(*args)
+                    path.write_bytes(original)
+                    selected[0]['artifacts'][suffix] = identity(path)
 
 
 class CapsuleControls(unittest.TestCase):

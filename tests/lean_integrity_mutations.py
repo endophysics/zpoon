@@ -376,7 +376,7 @@ end Zcash.Chain.Historical
             encoding="utf-8",
         )
         build = subprocess.run(
-            ["lake", "build", "Zcash.IntegrityControlAlias"],
+            ["lake", "build", "Zcash.IntegrityControlAlias", "Zcash.Meta.CompilerLowering"],
             cwd=package,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

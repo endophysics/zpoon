@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import runpy
 import signal
 import subprocess
@@ -51,6 +52,10 @@ class ProcessSupervisionError(ProcessInfrastructureError):
 
 CATALOG_TESTS = (
     "test_lean_header.py",
+    "test_qualification_obligations.py",
+    "test_public_consumer.py",
+    "test_native_semantics.py",
+    "test_source_inventory.py",
     "test_concrete_blake_build_artifacts.py",
     "test_branch_reference.py",
     "test_seed_evidence.py",
@@ -104,537 +109,600 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "observation_controls.py": {
+        'ObservationControls.test_zero_native_work_and_missing_native_prerequisite_are_not_success',
+        'ObservationControls.test_full_report_cannot_suppress_a_selected_scenario',
+        'ObservationControls.test_missing_mandatory_gate_is_blocked_even_without_native_history_change',
+        'ObservationControls.test_nu8_summary_rejects_case_deletion_and_same_count_duplication',
+        'ObservationControls.test_nu8_summary_rejects_absent_required_lane',
+        'ObservationControls.test_original_identity_is_checked_not_rebound',
+        'ObservationControls.test_zip143_comparison_controls_reject_isolated_changes',
+        'ObservationControls.test_zip143_controls_fail_if_returned_digest_is_not_compared',
+        'PortableZip143Coverage.test_portable_modes_cannot_be_removed_or_relabeled',
+        'PortableZip143Coverage.test_portable_single_must_have_a_real_selected_output',
+        'PortableZip143Coverage.test_portable_boundary_checks_length_not_labels_or_row_count',
+    },
+    'test_public_consumer.py': {
+        'BoundaryControls.test_isolated_negative_references_ignore_wording',
+        'BoundaryControls.test_experimental_boundary_requires_third_negative',
+        'BoundaryControls.test_unrelated_diagnostic_cannot_pass',
+        'BoundaryControls.test_success_or_multiple_errors_cannot_pass',
+        'BoundaryControls.test_failed_positive_import_is_not_a_negative_success',
+        'BoundaryControls.test_import_closure_rejects_second_import',
+        'BoundaryControls.test_import_closure_rejects_transitive_test_module',
+        'BoundaryControls.test_git_pin_must_be_full_commit',
+    },
+    'test_lean_json_transport.py': {
+        'Transport.test_worker_malformed_frame_never_dispatches_close',
+        'Transport.test_profile_nested_key',
+        'Transport.test_probe_nested_key',
+    },
+    'test_native_semantics.py': {
+        'SourceLocatorControls.test_refactors_preserve_locator_but_change_identity',
+        'SourceLocatorControls.test_comment_or_string_cannot_supply_a_locator',
+        'SourceLocatorControls.test_missing_operation_is_not_a_locator',
+        'SourceLocatorControls.test_locator_does_not_claim_argument_binding',
+        'SourceLocatorControls.test_real_projection_adapter_refactors',
+        'SourceLocatorControls.test_trace_outcomes_are_not_interchangeable',
+        'SourceLocatorControls.test_unmatched_and_ambiguous_edits_are_invalid',
+        'SourceLocatorControls.test_refactor_evidence_rejects_omission_and_substitution',
+        'SourceLocatorControls.test_toml_comments_and_quoted_hash',
+        'SourceLocatorControls.test_rust_attribute_is_not_a_comment',
+    },
+    'test_source_inventory.py': {
+        'SourceInventoryControls.test_clean_export_relocates_and_preserves_membership_and_mode',
+        'SourceInventoryControls.test_unregistered_and_hidden_lean_are_rejected',
+        'SourceInventoryControls.test_symlink_sources_rejected',
+        'SourceInventoryControls.test_external_gitlink_and_materialized_tracked_link',
+        'SourceInventoryControls.test_archive_rejects_symlink_and_unexpected_member',
+        'SourceInventoryControls.test_external_inventory_and_bytes_are_required',
+        'SourceInventoryControls.test_legacy_contract_and_explicit_inventory',
+        'SourceInventoryControls.test_gzip_and_xz_transport',
+    },
+    'upgrade_identity_lean_controls.py': {
+        'UpgradeIdentityLeanControls.test_actual_lean_exports_unchanged_projection',
+        'UpgradeIdentityLeanControls.test_actual_lean_rejects_missing_modeled_identity',
+        'UpgradeIdentityLeanControls.test_actual_lean_rejects_unmapped_future_constructor',
+        'UpgradeIdentityLeanControls.test_unrelated_source_failures_are_invalid',
+        'UpgradeIdentityLeanControls.test_compiler_and_output_failures_are_invalid',
+    },
+    "test_qualification_obligations.py": {
+        'QualificationObligations.test_unittest_identity_inventory', 'QualificationObligations.test_missing_or_duplicate_identity_refused',
+        'QualificationObligations.test_zero_work_and_skips_refused', 'QualificationObligations.test_unittest_runner_records_real_work',
+        'QualificationObligations.test_equal_count_class_substitution_refused_before_execution',
+        'QualificationObligations.test_assessment_uses_registered_gate',
+    },
     "test_work_qualification.py": {
-        "test_invalid_target_cannot_score", "test_changed_coin_same_key", "test_equal_work_uses_first_leaf",
-        "test_missing_eligible_candidate", "test_stale_ticket_retains_original",
+        'WorkQualification.test_invalid_target_cannot_score', 'WorkQualification.test_changed_coin_same_key', 'WorkQualification.test_equal_work_uses_first_leaf',
+        'WorkQualification.test_missing_eligible_candidate', 'WorkQualification.test_stale_ticket_retains_original',
     },
     "test_work_reference.py": {
-        "test_compact_boundaries", "test_full_path_totals_and_order",
-        "test_header_framing", "test_detached_exact_recheck",
+        'WorkReferenceTests.test_compact_boundaries', 'WorkReferenceTests.test_full_path_totals_and_order',
+        'WorkReferenceTests.test_header_framing', 'WorkReferenceTests.test_detached_exact_recheck',
     },
     "test_work_delivery.py": {
-        "test_roundtrip_inventory_and_modes", "test_multiple_independently_hashed_parts",
-        "test_external_inventory_must_match_distribution", "test_missing_sidecars_are_incomplete",
-        "test_reject_substituted_index_or_archive", "test_reject_traversal_links_and_modes_even_if_outer_hash_updated",
-        "test_reject_unexpected_binary_archive_and_symlink", "test_limit_is_actual_compressed_size_and_cleans_failure",
-        "test_destination_must_be_new_and_outside_campaign",
+        'DeliveryTest.test_roundtrip_inventory_and_modes', 'DeliveryTest.test_multiple_independently_hashed_parts',
+        'DeliveryTest.test_external_inventory_must_match_distribution', 'DeliveryTest.test_missing_sidecars_are_incomplete',
+        'DeliveryTest.test_reject_substituted_index_or_archive', 'DeliveryTest.test_reject_traversal_links_and_modes_even_if_outer_hash_updated',
+        'DeliveryTest.test_reject_unexpected_binary_archive_and_symlink', 'DeliveryTest.test_limit_is_actual_compressed_size_and_cleans_failure',
+        'DeliveryTest.test_destination_must_be_new_and_outside_campaign',
     },
     "test_seed_distribution.py": {
-        "test_pinned_source_restores_only_executable_marker",
-        "test_changed_executable_rejected_by_source_checker",
-        "test_missing_protocol_member_rejected_by_inventory",
-        "test_same_size_protocol_substitution_rejected_by_digest",
-        "test_replaced_source_manifest_rejected_by_pin",
-        "test_upstream_rejects_unsafe_or_colliding_members",
+        'SeedDistributionTests.test_pinned_source_restores_only_executable_marker',
+        'SeedDistributionTests.test_changed_executable_rejected_by_source_checker',
+        'SeedDistributionTests.test_missing_protocol_member_rejected_by_inventory',
+        'SeedDistributionTests.test_same_size_protocol_substitution_rejected_by_digest',
+        'SeedDistributionTests.test_replaced_source_manifest_rejected_by_pin',
+        'SeedDistributionTests.test_upstream_rejects_unsafe_or_colliding_members',
     },
     "test_seed_evidence.py": {
-        "test_missing_and_substituted_obligations_are_refused",
-        "test_complete_module_groups_refuse_missing_and_extra_members",
-        "test_resealed_audit_omission_is_refused",
+        'SeedEvidenceTests.test_missing_and_substituted_obligations_are_refused',
+        'SeedEvidenceTests.test_complete_module_groups_refuse_missing_and_extra_members',
+        'SeedEvidenceTests.test_resealed_audit_omission_is_refused',
     },
     "test_seed_histories.py": {
-        "test_independent_fee_losses", "test_checkpoint_boundaries",
-        "test_occurrence_association_refusals", "test_research_profile_identity",
-        "test_inclusive_genesis_is_not_literal_configured_issuance",
+        'SeedHistoryTests.test_independent_fee_losses', 'SeedHistoryTests.test_checkpoint_boundaries',
+        'SeedHistoryTests.test_occurrence_association_refusals', 'SeedHistoryTests.test_research_profile_identity',
+        'SeedHistoryTests.test_inclusive_genesis_is_not_literal_configured_issuance',
     },
     "test_branch_reference.py": {
-        "test_extensional_maps_and_duplicate_keys", "test_inverse_before_images_and_absent_vs_null",
-        "test_association_and_malformed_edits_refuse_without_publication",
-        "test_failed_switch_progress_never_publishes_and_recovers", "test_aba_and_records_from_same_height_other_fork",
-        "test_seeded_supplied_controls", "test_non_mutating_forward_and_comparison",
+        'BranchReferenceTests.test_extensional_maps_and_duplicate_keys', 'BranchReferenceTests.test_inverse_before_images_and_absent_vs_null',
+        'BranchReferenceTests.test_association_and_malformed_edits_refuse_without_publication',
+        'BranchReferenceTests.test_failed_switch_progress_never_publishes_and_recovers', 'BranchReferenceTests.test_aba_and_records_from_same_height_other_fork',
+        'BranchReferenceTests.test_seeded_supplied_controls', 'BranchReferenceTests.test_non_mutating_forward_and_comparison',
     },
     "test_lean_header.py": {
-        "test_compiler_modifiers_and_command_boundary", "test_keep_declaration_modifiers",
-        "test_invalid_or_unsupported_header_blocks_experiment", "test_legacy_fixture_cannot_be_mistaken_for_module",
+        'HeaderControls.test_compiler_modifiers_and_command_boundary', 'HeaderControls.test_keep_declaration_modifiers',
+        'HeaderControls.test_invalid_or_unsupported_header_blocks_experiment', 'HeaderControls.test_legacy_fixture_cannot_be_mistaken_for_module',
     },
     "test_concrete_blake_build_artifacts.py": {
-        "test_role_coverage_and_no_raw_trace_in_group", "test_missing_and_substituted_companions",
-        "test_detached_receipt_binds_roles_source_and_toolchain",
-        "test_legacy_or_synthetic_build_cannot_replace_a_fresh_module", "test_foreign_module",
+        'ArtifactInventoryTests.test_role_coverage_and_no_raw_trace_in_group', 'ArtifactInventoryTests.test_missing_and_substituted_companions',
+        'ArtifactInventoryTests.test_detached_receipt_binds_roles_source_and_toolchain',
+        'ArtifactInventoryTests.test_legacy_or_synthetic_build_cannot_replace_a_fresh_module', 'ArtifactInventoryTests.test_foreign_module',
     },
     "contract_integrity_regressions.py": {
-        "test_compact_selection_preserves_semantics_and_independent_rows",
-        "test_compact_selection_rejects_ambiguous_or_unbound_metadata",
-        "test_compact_selection_authenticates_metadata_and_exact_import_edges",
-        "test_definition_body_change_changes_transitive_semantic_digest",
-        "test_extra_implicit_premise_changes_claim_statement",
-        "test_rule_and_its_scenario_cannot_disappear_from_selected_contract",
-        "test_real_forbidden_import_path_is_rejected",
-        "test_registered_owner_is_checked_even_without_a_spec_suffix",
-        "test_module_public_reachability_does_not_hide_private_meta_dependencies",
-        "test_module_labels_and_public_metadata_cannot_be_omitted",
-        "test_missing_private_theorem_body_is_incomplete",
-        "test_source_header_disagrees_with_compiled_imports",
-        "test_public_body_exposure_and_phase_are_contract_evidence",
-        "test_scope_rejects_nonexistent_lean_operation_owner",
-        "test_privileged_export_cannot_supply_a_hidden_or_meta_only_claim",
-        "test_wrong_claim_premise_is_not_a_catalog_label_change",
-        "test_role_cannot_relabel_an_endpoint_absent_from_the_elaborated_statement",
-        "test_optional_configuration_inputs_are_bound_and_reported",
+        'ElaboratedIntegrityContractRegression.test_compact_selection_preserves_semantics_and_independent_rows',
+        'ElaboratedIntegrityContractRegression.test_compact_selection_rejects_ambiguous_or_unbound_metadata',
+        'ElaboratedIntegrityContractRegression.test_compact_selection_authenticates_metadata_and_exact_import_edges',
+        'ElaboratedIntegrityContractRegression.test_definition_body_change_changes_transitive_semantic_digest',
+        'ElaboratedIntegrityContractRegression.test_extra_implicit_premise_changes_claim_statement',
+        'ElaboratedIntegrityContractRegression.test_rule_and_its_scenario_cannot_disappear_from_selected_contract',
+        'ElaboratedIntegrityContractRegression.test_real_forbidden_import_path_is_rejected',
+        'ElaboratedIntegrityContractRegression.test_registered_owner_is_checked_even_without_a_spec_suffix',
+        'ElaboratedIntegrityContractRegression.test_module_public_reachability_does_not_hide_private_meta_dependencies',
+        'ElaboratedIntegrityContractRegression.test_module_labels_and_public_metadata_cannot_be_omitted',
+        'ElaboratedIntegrityContractRegression.test_missing_private_theorem_body_is_incomplete',
+        'ElaboratedIntegrityContractRegression.test_source_header_disagrees_with_compiled_imports',
+        'ElaboratedIntegrityContractRegression.test_public_body_exposure_and_phase_are_contract_evidence',
+        'ElaboratedIntegrityContractRegression.test_scope_rejects_nonexistent_lean_operation_owner',
+        'ElaboratedIntegrityContractRegression.test_privileged_export_cannot_supply_a_hidden_or_meta_only_claim',
+        'ElaboratedIntegrityContractRegression.test_wrong_claim_premise_is_not_a_catalog_label_change',
+        'ElaboratedIntegrityContractRegression.test_role_cannot_relabel_an_endpoint_absent_from_the_elaborated_statement',
+        'ElaboratedIntegrityContractRegression.test_optional_configuration_inputs_are_bound_and_reported',
     },
     "sapling_provenance_evidence_controls.py": {
-        "test_original_observations", "test_compact_correspondence", "test_page_protocol", "test_empty_and_carry",
-        "test_failed_publication", "test_retry_and_successor", "test_installed_inventory", "test_parent_balance",
+        'SnapshotControls.test_original_observations', 'SnapshotControls.test_compact_correspondence', 'SnapshotControls.test_page_protocol', 'SnapshotControls.test_empty_and_carry',
+        'SnapshotControls.test_failed_publication', 'SnapshotControls.test_retry_and_successor', 'SnapshotControls.test_installed_inventory', 'SnapshotControls.test_parent_balance',
     },
     "sapling_tree_evidence_controls.py": {
-        "test_unmodified_detached_inputs", "test_refusal_retries", "test_late_root_prefixes",
-        "test_retry_after_preflight_does_not_skip_a_job", "test_wire_retry_job",
-        "test_retry_message_and_child", "test_no_dependent_work_after_failure",
-        "test_frozen_compression_nodes", "test_metadata_only_current_stage",
-        "test_missing_and_foreign_authority", "test_payload_substitution_under_unchanged_jobs",
-        "test_launch_omissions_and_substitutions",
+        'EvidenceControls.test_unmodified_detached_inputs', 'EvidenceControls.test_refusal_retries', 'EvidenceControls.test_late_root_prefixes',
+        'EvidenceControls.test_retry_after_preflight_does_not_skip_a_job', 'EvidenceControls.test_wire_retry_job',
+        'EvidenceControls.test_retry_message_and_child', 'EvidenceControls.test_no_dependent_work_after_failure',
+        'EvidenceControls.test_frozen_compression_nodes', 'EvidenceControls.test_metadata_only_current_stage',
+        'EvidenceControls.test_missing_and_foreign_authority', 'EvidenceControls.test_payload_substitution_under_unchanged_jobs',
+        'EvidenceControls.test_launch_omissions_and_substitutions',
     },
     "test_sapling_tree_reference.py": {
-        "test_compression_boundaries", "test_independent_interval_order_and_batch",
-        "test_reader_writer_distinction", "test_inventory_and_compression_controls",
-        "test_schedule_rejects_relabelled_round", "test_supplied_capacity_and_empty_append",
+        'SaplingTreeReference.test_compression_boundaries', 'SaplingTreeReference.test_independent_interval_order_and_batch',
+        'SaplingTreeReference.test_reader_writer_distinction', 'SaplingTreeReference.test_inventory_and_compression_controls',
+        'SaplingTreeReference.test_schedule_rejects_relabelled_round', 'SaplingTreeReference.test_supplied_capacity_and_empty_append',
     },
     "test_sapling_tree_vectors.py": {
-        "test_fixed_vectors_accept_matching_queries", "test_distinct_canonical_substitutions_fail",
-        "test_request_binding", "test_six_bit_level_and_high_child_bits",
+        'SaplingTreeVectorsTest.test_fixed_vectors_accept_matching_queries', 'SaplingTreeVectorsTest.test_distinct_canonical_substitutions_fail',
+        'SaplingTreeVectorsTest.test_request_binding', 'SaplingTreeVectorsTest.test_six_bit_level_and_high_child_bits',
     },
     "test_sapling_tree_mutations.py": {
-        "test_launch_provenance_rejects_corruption", "test_exact_inventory_rejects_missing_and_equal_count_substitution",
-        "test_frozen_parameter_expectations_distinguish_mutations", "test_resealed_unrelated_patch_is_rejected",
-        "test_evidence_reader_rejects_changed_or_escaping_file",
+        'SaplingTreeMutationEvidence.test_launch_provenance_rejects_corruption', 'SaplingTreeMutationEvidence.test_exact_inventory_rejects_missing_and_equal_count_substitution',
+        'SaplingTreeMutationEvidence.test_frozen_parameter_expectations_distinguish_mutations', 'SaplingTreeMutationEvidence.test_resealed_unrelated_patch_is_rejected',
+        'SaplingTreeMutationEvidence.test_evidence_reader_rejects_changed_or_escaping_file',
     },
     "sapling_tree_genuine.py": {
-        "test_exact_packing_and_source_context", "test_missing_and_foreign_reply", "test_same_root_wrong_frontier_control",
+        'SaplingGenuineControls.test_exact_packing_and_source_context', 'SaplingGenuineControls.test_missing_and_foreign_reply', 'SaplingGenuineControls.test_same_root_wrong_frontier_control',
     },
     "blake2b256_evidence_controls.py": {
-        "test_retained_results", "test_matching_wrong_answers", "test_consistent_campaign_forgery",
-        "test_work_inventory", "test_malformed_rows", "test_answers_and_status", "test_host_authority",
+        'Blake2b256Evidence.test_retained_results', 'Blake2b256Evidence.test_matching_wrong_answers', 'Blake2b256Evidence.test_consistent_campaign_forgery',
+        'Blake2b256Evidence.test_work_inventory', 'Blake2b256Evidence.test_malformed_rows', 'Blake2b256Evidence.test_answers_and_status', 'Blake2b256Evidence.test_host_authority',
     },
     "test_sapling_recovery.py": {
-        "test_frozen_model_vector", "test_reencrypted_semantic_controls",
-        "test_invalid_diversifier_after_decryption", "test_unsigned_and_wire_authentication",
-        "test_non_prime_subgroup_point", "test_genuine_source_vector", "test_source_selection",
-        "test_aead_exact_plaintext_sizes", "test_model_only_wrong_plaintext_widths",
+        'RecoveryControls.test_frozen_model_vector', 'RecoveryControls.test_reencrypted_semantic_controls',
+        'RecoveryControls.test_invalid_diversifier_after_decryption', 'RecoveryControls.test_unsigned_and_wire_authentication',
+        'RecoveryControls.test_non_prime_subgroup_point', 'RecoveryControls.test_genuine_source_vector', 'RecoveryControls.test_source_selection',
+        'RecoveryControls.test_aead_exact_plaintext_sizes', 'RecoveryControls.test_model_only_wrong_plaintext_widths',
     },
     "test_sapling_recovery_gate.py": {
-        "test_evidence_substitution", "test_trace_association",
-        "test_untruthful_primitive", "test_missing_work", "test_exact_transport_inventory",
+        'SaplingGateTests.test_evidence_substitution', 'SaplingGateTests.test_trace_association',
+        'SaplingGateTests.test_untruthful_primitive', 'SaplingGateTests.test_missing_work', 'SaplingGateTests.test_exact_transport_inventory',
     },
     "test_sapling_recovery_transport.py": {
-        "test_pinned_only_and_source_projection", "test_mismatch_and_wrong_scope_are_not_repaired",
-        "test_fresh_trace_and_projection_are_authenticated",
+        'TransportControls.test_pinned_only_and_source_projection', 'TransportControls.test_mismatch_and_wrong_scope_are_not_repaired',
+        'TransportControls.test_fresh_trace_and_projection_are_authenticated',
     },
     "test_sapling_recovery_native.py": {
-        "test_exact_native_receipt", "test_missing_skipped_or_substituted_work",
-        "test_wrong_build_target_or_missing_build",
+        'NativeReceiptTests.test_exact_native_receipt', 'NativeReceiptTests.test_missing_skipped_or_substituted_work',
+        'NativeReceiptTests.test_wrong_build_target_or_missing_build',
     },
     "test_sapling_recovery_mutations.py": {
-        "test_later_guard_requires_unaffected_controls", "test_coupled_ock_requires_all_authentication_failures",
-        "test_agreement_does_not_constrain_later_failures",
+        'SaplingMutationObservationTests.test_later_guard_requires_unaffected_controls', 'SaplingMutationObservationTests.test_coupled_ock_requires_all_authentication_failures',
+        'SaplingMutationObservationTests.test_agreement_does_not_constrain_later_failures',
     },
     "test_sapling_recovery_source.py": {
-        "test_source_archive_excludes_unrelated_and_binds_manifest", "test_mismatched_runtime_refuses_without_archive",
-        "test_external_symlinks_are_not_copied", "test_reader_identity_needs_no_git_and_detects_changes",
-        "test_locked_sdk_checksum_and_tar_paths",
+        'SourceArchiveTests.test_source_archive_excludes_unrelated_and_binds_manifest', 'SourceArchiveTests.test_mismatched_runtime_refuses_without_archive',
+        'SourceArchiveTests.test_external_symlinks_are_not_copied', 'SourceArchiveTests.test_reader_identity_needs_no_git_and_detects_changes',
+        'SourceArchiveTests.test_locked_sdk_checksum_and_tar_paths',
     },
     "test_ironwood_recovery.py": {
-        "test_chacha20_poly1305_rfc8439", "test_model_recovery_and_memo", "test_reordered_calls_rejected",
-        "test_wrong_seed_derived_esk_rejected", "test_wrong_commitment_rejected", "test_wrong_ephemeral_key_rejected",
-        "test_foreign_and_duplicate_jobs_rejected", "test_absence_has_no_fabricated_job",
-        "test_summary_disagreement_rejected", "test_ciphertext_authentication",
-        "test_false_cannot_identify_the_first_action", "test_script_prefix_requires_bound_recovery",
+        'RecoveryReferenceTests.test_chacha20_poly1305_rfc8439', 'RecoveryReferenceTests.test_model_recovery_and_memo', 'RecoveryReferenceTests.test_reordered_calls_rejected',
+        'RecoveryReferenceTests.test_wrong_seed_derived_esk_rejected', 'RecoveryReferenceTests.test_wrong_commitment_rejected', 'RecoveryReferenceTests.test_wrong_ephemeral_key_rejected',
+        'RecoveryReferenceTests.test_foreign_and_duplicate_jobs_rejected', 'RecoveryReferenceTests.test_absence_has_no_fabricated_job',
+        'RecoveryReferenceTests.test_summary_disagreement_rejected', 'RecoveryReferenceTests.test_ciphertext_authentication',
+        'RecoveryReferenceTests.test_false_cannot_identify_the_first_action', 'RecoveryReferenceTests.test_script_prefix_requires_bound_recovery',
     },
     "test_ironwood_recovery_gate.py": {
-        "test_poisons_preserve_job_and_have_exact_inventory", "test_late_checks_keep_earlier_calls_unchanged",
-        "test_copied_trace_and_output_keep_the_corrected_index",
-        "test_failure_boundaries", "test_final_candidate_publication", "test_old_rcm_request",
+        'IronwoodGateTests.test_poisons_preserve_job_and_have_exact_inventory', 'IronwoodGateTests.test_late_checks_keep_earlier_calls_unchanged',
+        'IronwoodGateTests.test_copied_trace_and_output_keep_the_corrected_index',
+        'IronwoodGateTests.test_failure_boundaries', 'IronwoodGateTests.test_final_candidate_publication', 'IronwoodGateTests.test_old_rcm_request',
     },
     "test_sapling_balance.py": {
-        "test_native_fixture_openings", "test_residual_signs_and_occurrences", "test_domains_and_no_wrap",
-        "test_cofactor_full_group_and_subgroup", "test_same_count_evidence_substitutions",
-        "test_model_finite_association_not_universal_injectivity",
+        'SaplingBalanceReference.test_native_fixture_openings', 'SaplingBalanceReference.test_residual_signs_and_occurrences', 'SaplingBalanceReference.test_domains_and_no_wrap',
+        'SaplingBalanceReference.test_cofactor_full_group_and_subgroup', 'SaplingBalanceReference.test_same_count_evidence_substitutions',
+        'SaplingBalanceReference.test_model_finite_association_not_universal_injectivity',
     },
     "script_sigops_legacy_evidence.py": {
-        "test_unchanged", "test_receipt_mutations", "test_native_no_work", "test_mutant_no_work",
-        "test_decoder_no_work", "test_build_no_work", "test_driver_swaps", "test_decoder_target",
-        "test_build_targets", "test_input_binding", "test_launch_contract", "test_launch_inventory",
-        "test_build_output_binding", "test_sdk_configuration",
+        'LegacyEvidence.test_unchanged', 'LegacyEvidence.test_receipt_mutations', 'LegacyEvidence.test_native_no_work', 'LegacyEvidence.test_mutant_no_work',
+        'LegacyEvidence.test_decoder_no_work', 'LegacyEvidence.test_build_no_work', 'LegacyEvidence.test_driver_swaps', 'LegacyEvidence.test_decoder_target',
+        'LegacyEvidence.test_build_targets', 'LegacyEvidence.test_input_binding', 'LegacyEvidence.test_launch_contract', 'LegacyEvidence.test_launch_inventory',
+        'LegacyEvidence.test_build_output_binding', 'LegacyEvidence.test_sdk_configuration',
     },
     "script_sigops_route_controls.py": {
-        "test_unchanged_execution", "test_missing_native_requests", "test_missing_parent_exchanges",
-        "test_job_and_receipt_accounting", "test_failed_positive_script", "test_foreign_execute_context",
-        "test_unrelated_snapshot_field", "test_route_case_inventory", "test_probe_interval_and_finalize",
-        "test_session_termination_and_order", "test_probe_disposition", "test_failed_successor_script",
+        'SavedRoute.test_unchanged_execution', 'SavedRoute.test_missing_native_requests', 'SavedRoute.test_missing_parent_exchanges',
+        'SavedRoute.test_job_and_receipt_accounting', 'SavedRoute.test_failed_positive_script', 'SavedRoute.test_foreign_execute_context',
+        'SavedRoute.test_unrelated_snapshot_field', 'SavedRoute.test_route_case_inventory', 'SavedRoute.test_probe_interval_and_finalize',
+        'SavedRoute.test_session_termination_and_order', 'SavedRoute.test_probe_disposition', 'SavedRoute.test_failed_successor_script',
     },
     "test_script_vm_reference.py": {
-        "test_inventory", "test_fixed_source_witnesses", "test_hand_derived_traces", "test_index_arity_precedes_width",
+        'ScriptVMReference.test_inventory', 'ScriptVMReference.test_fixed_source_witnesses', 'ScriptVMReference.test_hand_derived_traces', 'ScriptVMReference.test_index_arity_precedes_width',
     },
     "test_script_vm_capsule.py": {
-        "test_export_unpack_and_reconsume_without_original", "test_detached_positive_and_identity",
-        "test_same_count_case_substitution_rejected", "test_same_count_family_substitution_rejected",
-        "test_missing_and_substituted_contents_rejected", "test_resealed_positive_association_rejected",
-        "test_original_path_never_falls_back", "test_omitted_source_inventory_rejected",
-        "test_changed_binary_and_contract_pair_rejected", "test_unsafe_archive_members_rejected",
+        'CapsuleControls.test_export_unpack_and_reconsume_without_original', 'CapsuleControls.test_detached_positive_and_identity',
+        'CapsuleControls.test_same_count_case_substitution_rejected', 'CapsuleControls.test_same_count_family_substitution_rejected',
+        'CapsuleControls.test_missing_and_substituted_contents_rejected', 'CapsuleControls.test_resealed_positive_association_rejected',
+        'CapsuleControls.test_original_path_never_falls_back', 'CapsuleControls.test_omitted_source_inventory_rejected',
+        'CapsuleControls.test_changed_binary_and_contract_pair_rejected', 'CapsuleControls.test_unsafe_archive_members_rejected',
     },
     "test_script_sigops_reference.py": {
-        "test_literal_source_witnesses", "test_inventory_and_zero_execution_rejected",
-        "test_evidence_omissions", "test_faults_against_unchanged_oracle",
-        "test_weakened_predicate_and_coupled_execution", "test_required_qualification_inventory",
+        'ScriptSigopsReference.test_literal_source_witnesses', 'ScriptSigopsReference.test_inventory_and_zero_execution_rejected',
+        'ScriptSigopsReference.test_evidence_omissions', 'ScriptSigopsReference.test_faults_against_unchanged_oracle',
+        'ScriptSigopsReference.test_weakened_predicate_and_coupled_execution', 'ScriptSigopsReference.test_required_qualification_inventory',
     },
     "shielded_history_reference.py": {
-        "test_base_activation_and_repeated_roots", "test_exact_events_spans_multiplicity_and_namespaces",
-        "test_duplicate_rejection_and_continuation", "test_owning_parent_anchor_and_prior_roots",
-        "test_exact_map_and_sequence_distinguish_substitutions",
-        "test_activation_preserves_previous_pool_history_and_occurrence_identity",
-        "test_inactive_and_full_history_replay",
+        'FiniteHistory.test_base_activation_and_repeated_roots', 'FiniteHistory.test_exact_events_spans_multiplicity_and_namespaces',
+        'FiniteHistory.test_duplicate_rejection_and_continuation', 'FiniteHistory.test_owning_parent_anchor_and_prior_roots',
+        'FiniteHistory.test_exact_map_and_sequence_distinguish_substitutions',
+        'FiniteHistory.test_activation_preserves_previous_pool_history_and_occurrence_identity',
+        'FiniteHistory.test_inactive_and_full_history_replay',
     },
     "shielded_history_evidence.py": {
-        "test_complete_pages_source_and_generation", "test_equal_count_stream_must_keep_order_and_occurrence",
-        "test_continuation_requires_exact_retry_and_successor_generations",
-        "test_exact_dormant_observation", "test_snapshot_and_coordinates_reject_coercion",
-        "test_refusal_freshness_uses_owning_wire_nullifiers",
+        'EvidenceControls.test_complete_pages_source_and_generation', 'EvidenceControls.test_equal_count_stream_must_keep_order_and_occurrence',
+        'EvidenceControls.test_continuation_requires_exact_retry_and_successor_generations',
+        'EvidenceControls.test_exact_dormant_observation', 'EvidenceControls.test_snapshot_and_coordinates_reject_coercion',
+        'EvidenceControls.test_refusal_freshness_uses_owning_wire_nullifiers',
     },
     "note_tree_trace_regressions.py": {
-        "test_retained_successes_and_parent_refusal", "test_four_original_poisons",
-        "test_same_count_foreign_observation_with_corrected_context", "test_nested_schema_and_serialized_types",
-        "test_native_lean_checks_causality_not_only_expected_result", "test_native_lean_early_and_hashed_refusals",
-        "test_hash_refusal_requires_actual_parent_root_disagreement",
-        "test_real_wire_restart_and_exceptional_zero",
+        'NoteTreeTraceRegressions.test_retained_successes_and_parent_refusal', 'NoteTreeTraceRegressions.test_four_original_poisons',
+        'NoteTreeTraceRegressions.test_same_count_foreign_observation_with_corrected_context', 'NoteTreeTraceRegressions.test_nested_schema_and_serialized_types',
+        'NoteTreeTraceRegressions.test_native_lean_checks_causality_not_only_expected_result', 'NoteTreeTraceRegressions.test_native_lean_early_and_hashed_refusals',
+        'NoteTreeTraceRegressions.test_hash_refusal_requires_actual_parent_root_disagreement',
+        'NoteTreeTraceRegressions.test_real_wire_restart_and_exceptional_zero',
     },
     "orchard_action_context.py": {
-        "test_context_controls_change_the_named_ordered_fields",
-        "test_context_manifest_cannot_relabel_a_different_block",
+        'ContextControls.test_context_controls_change_the_named_ordered_fields',
+        'ContextControls.test_context_manifest_cannot_relabel_a_different_block',
     },
     "orchard_action_omission_rehearsal_controls.py": {
-        "test_fast_harness_reducer_flow_passes",
-        "test_real_data_rehearsal_derives_all_expectations",
+        'OmissionRehearsalControls.test_fast_harness_reducer_flow_passes',
+        'OmissionRehearsalControls.test_real_data_rehearsal_derives_all_expectations',
     },
     "orchard_action_omission.py": {
-        "test_matrix_validation_requires_proof_binding_positive_and_final_multi_action",
-        "test_same_count_semantic_controls_and_weak_checker_detector",
-        "test_real_mutant_provenance_patch_reconstruction_and_cleanup",
-        "test_rejects_consumed_copy_drift_unrelated_lock_drift_and_missing_patch",
-        "test_failure_safe_capture_retains_incomplete_streams",
-        "test_post_cleanup_replay_manifest_accounting_and_mixed_sibling",
+        'OrchardActionOmissionTests.test_matrix_validation_requires_proof_binding_positive_and_final_multi_action',
+        'OrchardActionOmissionTests.test_same_count_semantic_controls_and_weak_checker_detector',
+        'OrchardActionOmissionTests.test_real_mutant_provenance_patch_reconstruction_and_cleanup',
+        'OrchardActionOmissionTests.test_rejects_consumed_copy_drift_unrelated_lock_drift_and_missing_patch',
+        'OrchardActionOmissionTests.test_failure_safe_capture_retains_incomplete_streams',
+        'OrchardActionOmissionTests.test_post_cleanup_replay_manifest_accounting_and_mixed_sibling',
     },
     "orchard_action_prepared.py": {
-        "test_public_capture_survives_private_fixture_cleanup",
-        "test_later_failure_retains_the_closed_public_capture",
-        "test_missing_truncated_changed_and_summary_only_streams_are_refused",
-        "test_different_session_cannot_replace_the_original",
-        "test_same_count_resealed_foreign_exchange_is_refused",
-        "test_omission_misattribution_is_refused_without_native_executions",
-        "test_omission_inventory_rejects_duplicates_and_missing_ids",
+        'PreparedCaptureTests.test_public_capture_survives_private_fixture_cleanup',
+        'PreparedCaptureTests.test_later_failure_retains_the_closed_public_capture',
+        'PreparedCaptureTests.test_missing_truncated_changed_and_summary_only_streams_are_refused',
+        'PreparedCaptureTests.test_different_session_cannot_replace_the_original',
+        'PreparedCaptureTests.test_same_count_resealed_foreign_exchange_is_refused',
+        'PreparedCaptureTests.test_omission_misattribution_is_refused_without_native_executions',
+        'PreparedCaptureTests.test_omission_inventory_rejects_duplicates_and_missing_ids',
     },
     "orchard_action_relation.py": {
-        "test_exact_echo_not_just_output_or_count", "test_null_is_not_a_missing_result_or_identity",
-        "test_total_primitive_canonical_field_result", "test_traces_distinguish_case_domain_and_bit_order",
+        'ReplayControls.test_exact_echo_not_just_output_or_count', 'ReplayControls.test_null_is_not_a_missing_result_or_identity',
+        'ReplayControls.test_total_primitive_canonical_field_result', 'ReplayControls.test_traces_distinguish_case_domain_and_bit_order',
     },
     "history_reference_controls.py": {
-        "test_published_zip221_singleton", "test_all_versions_through_64_leaves",
-        "test_omissions_and_epoch_domain", "test_compact_boundaries_and_work",
-        "test_original_counts_and_post_block_roots", "test_ordered_metadata_uses_endpoints_not_extrema",
-        "test_v1_v2_original_bundles",
+        'HistoryReferenceControls.test_published_zip221_singleton', 'HistoryReferenceControls.test_all_versions_through_64_leaves',
+        'HistoryReferenceControls.test_omissions_and_epoch_domain', 'HistoryReferenceControls.test_compact_boundaries_and_work',
+        'HistoryReferenceControls.test_original_counts_and_post_block_roots', 'HistoryReferenceControls.test_ordered_metadata_uses_endpoints_not_extrema',
+        'HistoryReferenceControls.test_v1_v2_original_bundles',
     },
     "history_stage_runtime_controls.py": {
-        "test_exact_old_and_new_epoch_trace", "test_rejects_omitted_round_and_stale_job",
-        "test_rejects_same_width_lies_and_foreign_epoch", "test_rejects_different_raw_capture_or_executable",
+        'HistoricalStageControls.test_exact_old_and_new_epoch_trace', 'HistoricalStageControls.test_rejects_omitted_round_and_stale_job',
+        'HistoricalStageControls.test_rejects_same_width_lies_and_foreign_epoch', 'HistoricalStageControls.test_rejects_different_raw_capture_or_executable',
     },
     "historical_history_evidence_controls.py": {
-        "test_finalize_omission_and_substitution", "test_same_total_rounds_wrong_branch_or_preimage",
-        "test_stale_identity_and_exact_echo_wrong_digest", "test_pool_result_bound_to_genuine_job_and_retained_old_history",
-        "test_missing_v1_v3_or_same_format_reset", "test_structural_substitutions_keep_same_cardinality",
-        "test_native_backend_identity_must_close",
+        'StageEvidenceControls.test_finalize_omission_and_substitution', 'StageEvidenceControls.test_same_total_rounds_wrong_branch_or_preimage',
+        'StageEvidenceControls.test_stale_identity_and_exact_echo_wrong_digest', 'StageEvidenceControls.test_pool_result_bound_to_genuine_job_and_retained_old_history',
+        'SemanticInventoryControls.test_missing_v1_v3_or_same_format_reset', 'SemanticInventoryControls.test_structural_substitutions_keep_same_cardinality',
+        'StageEvidenceControls.test_native_backend_identity_must_close',
     },
     "history_review_evidence_controls.py": {
-        "test_full_scope_healthy_and_minimum_timestamp_positives", "test_poison_inventory",
-        "test_review_reproduction_truncated_payload", "test_exact_inventory_handles_unrelated_diagnostics",
-        "test_every_individual_omission_and_substitution", "test_whole_family_cannot_disappear_or_be_replaced_by_markers",
-        "test_different_echo_and_same_error_is_not_the_named_case", "test_duplicate_keys_and_numeric_coercions_are_not_evidence",
+        'TimestampObservationControls.test_full_scope_healthy_and_minimum_timestamp_positives', 'TimestampObservationControls.test_poison_inventory',
+        'TimestampObservationControls.test_review_reproduction_truncated_payload', 'CaseInventoryControls.test_exact_inventory_handles_unrelated_diagnostics',
+        'CaseInventoryControls.test_every_individual_omission_and_substitution', 'CaseInventoryControls.test_whole_family_cannot_disappear_or_be_replaced_by_markers',
+        'CaseInventoryControls.test_different_echo_and_same_error_is_not_the_named_case', 'CaseInventoryControls.test_duplicate_keys_and_numeric_coercions_are_not_evidence',
     },
     "catalog_requirements.py": {
-        "test_backlog_cannot_precede_a_prerequisite",
-        "test_primitive_job_cannot_disappear_from_its_routes",
-        "test_reviewed_zip221_locator_cannot_revert", "test_future_zip_dispositions_do_not_imply_deployment",
+        'CatalogRequirements.test_backlog_cannot_precede_a_prerequisite',
+        'CatalogRequirements.test_primitive_job_cannot_disappear_from_its_routes',
+        'CatalogRequirements.test_reviewed_zip221_locator_cannot_revert', 'CatalogRequirements.test_future_zip_dispositions_do_not_imply_deployment',
     },
-    "catalog_views.py": {"test_semantics_view_does_not_infer_full_header_or_native_completeness"},
+    "catalog_views.py": {'CatalogViews.test_semantics_view_does_not_infer_full_header_or_native_completeness'},
     "source_package_regressions.py": {
-        "test_empty_export_publishes_only_the_verified_tree",
-        "test_zip_source_deterministic_staging_and_failed_publish",
-        "test_zip_source_boundary_defects", "test_zip_source_metadata_and_same_count_dangling_override",
+        'SourcePackageRegressions.test_empty_export_publishes_only_the_verified_tree',
+        'ZipSourcePackageRegressions.test_zip_source_deterministic_staging_and_failed_publish',
+        'ZipSourcePackageRegressions.test_zip_source_boundary_defects', 'ZipSourcePackageRegressions.test_zip_source_metadata_and_same_count_dangling_override',
     },
     "cross_pool_accounting_evidence.py": {
-        "test_source_inventory_is_complete_and_separating",
-        "test_source_consumer_rejects_omission_and_same_count_substitution",
-        "test_projection_inventory_keeps_pool_association_and_gross_flows",
-        "test_mutation_inventory_covers_each_separating_arithmetic_role",
-        "test_mutation_refuses_incomplete_or_substituted_inventory",
-        "test_mutation_refuses_wrong_schema_types_and_duplicate_keys",
-        "test_mutation_refuses_reject_all_unrelated_change_and_wrong_stage",
-        "test_mutation_separates_execution_failure_and_blocked_run",
-        "test_mutation_requires_precise_impact_and_unchanged_positive",
-        "test_source_witnesses_reject_wrong_sign_schedule_and_fee_stage",
+        'CrossPoolAccountingEvidenceControls.test_source_inventory_is_complete_and_separating',
+        'CrossPoolAccountingEvidenceControls.test_source_consumer_rejects_omission_and_same_count_substitution',
+        'CrossPoolAccountingEvidenceControls.test_projection_inventory_keeps_pool_association_and_gross_flows',
+        'CrossPoolAccountingEvidenceControls.test_mutation_inventory_covers_each_separating_arithmetic_role',
+        'ArithmeticMutationClassifier.test_mutation_refuses_incomplete_or_substituted_inventory',
+        'ArithmeticMutationClassifier.test_mutation_refuses_wrong_schema_types_and_duplicate_keys',
+        'ArithmeticMutationClassifier.test_mutation_refuses_reject_all_unrelated_change_and_wrong_stage',
+        'ArithmeticMutationClassifier.test_mutation_separates_execution_failure_and_blocked_run',
+        'ArithmeticMutationClassifier.test_mutation_requires_precise_impact_and_unchanged_positive',
+        'CrossPoolAccountingEvidenceControls.test_source_witnesses_reject_wrong_sign_schedule_and_fee_stage',
     },
     "cross_pool_mixed_evidence.py": {
-        "test_ordered_flow_keeps_gross_pool_contributions_and_fee",
-        "test_inventory_and_same_count_occurrence_substitution_are_rejected",
-        "test_synthetic_equal_bytes_keep_disabled_zero_balance_namespaces_separate",
-        "test_supplied_total_witness_requires_late_amount_branch_and_healthy_retry",
-        "test_exact_sprout_mapping_rejects_same_key_payload_and_silent_extra",
-        "test_snapshot_schema_and_trace_reference_refuse_malformed_state",
-        "test_sprout_append_requires_associated_parent_and_installed_tree",
+        'CrossPoolMixedEvidenceControls.test_ordered_flow_keeps_gross_pool_contributions_and_fee',
+        'CrossPoolMixedEvidenceControls.test_inventory_and_same_count_occurrence_substitution_are_rejected',
+        'CrossPoolMixedEvidenceControls.test_synthetic_equal_bytes_keep_disabled_zero_balance_namespaces_separate',
+        'CrossPoolMixedEvidenceControls.test_supplied_total_witness_requires_late_amount_branch_and_healthy_retry',
+        'CrossPoolMixedEvidenceControls.test_exact_sprout_mapping_rejects_same_key_payload_and_silent_extra',
+        'CrossPoolMixedEvidenceControls.test_snapshot_schema_and_trace_reference_refuse_malformed_state',
+        'CrossPoolMixedEvidenceControls.test_sprout_append_requires_associated_parent_and_installed_tree',
     },
     "v6_original_reference_controls.py": {
-        "test_frozen_ids_families_and_strict_requests",
-        "test_every_frozen_expectation_is_rederived_from_its_original_request",
-        "test_successes_bind_complete_physical_views_and_opaque_reconstruction",
-        "test_mandatory_zero_ironwood_count_and_present_zero_tail_remain_distinct",
-        "test_pool_and_occurrence_swaps_are_detected_by_frozen_source_records",
-        "test_all_format_and_late_v6_blocks_bind_every_occurrence",
-        "test_deliberate_envelope_compactsize_and_truncation_controls_have_individual_codes",
-        "test_budget_dimensions_are_independent",
-        "test_same_shape_pools_retain_distinct_rich_signed_payloads",
-        "test_r3_refusal_precedence_matrix_is_physically_first",
-        "test_r5_boundary_and_compactsize_witnesses_are_content_distinct",
-        "test_retained_originals_have_frozen_manifest_index_block_and_slice_bindings",
-        "test_native_cases_remain_original_or_single_explicit_original_byte_edits",
+        'V6SyntheticReferenceControls.test_frozen_ids_families_and_strict_requests',
+        'V6SyntheticReferenceControls.test_every_frozen_expectation_is_rederived_from_its_original_request',
+        'V6SyntheticReferenceControls.test_successes_bind_complete_physical_views_and_opaque_reconstruction',
+        'V6SyntheticReferenceControls.test_mandatory_zero_ironwood_count_and_present_zero_tail_remain_distinct',
+        'V6SyntheticReferenceControls.test_pool_and_occurrence_swaps_are_detected_by_frozen_source_records',
+        'V6SyntheticReferenceControls.test_all_format_and_late_v6_blocks_bind_every_occurrence',
+        'V6SyntheticReferenceControls.test_deliberate_envelope_compactsize_and_truncation_controls_have_individual_codes',
+        'V6SyntheticReferenceControls.test_budget_dimensions_are_independent',
+        'V6SyntheticReferenceControls.test_same_shape_pools_retain_distinct_rich_signed_payloads',
+        'V6SyntheticReferenceControls.test_r3_refusal_precedence_matrix_is_physically_first',
+        'V6SyntheticReferenceControls.test_r5_boundary_and_compactsize_witnesses_are_content_distinct',
+        'V6OriginalReferenceControls.test_retained_originals_have_frozen_manifest_index_block_and_slice_bindings',
+        'V6OriginalReferenceControls.test_native_cases_remain_original_or_single_explicit_original_byte_edits',
     },
     "v6_original_runner_controls.py": {
-        "test_case_inventory_rejects_all_omitted_pool_and_multiple_v6_substitutions",
-        "test_native_inventory_rejects_omitted_or_duplicate_originals",
-        "test_genuine_multiple_v6_positive_precedes_all_poison_controls",
-        "test_poison_consumer_rejects_missing_duplicate_or_wrong_target",
-        "test_reconcile_rejects_duplicate_ids_types_and_unexpected_records",
-        "test_invoke_rejects_unbound_or_duplicate_json_process_evidence",
-        "test_binding_consumer_rejects_stale_source_dependency_and_executable",
-        "test_mutation_consumer_rejects_missing_or_fabricated_work",
-        "test_mutation_consumer_accepts_complete_hash_bound_evidence",
-        "test_mutation_consumer_rejects_empty_hash_bound_witness",
-        "test_mutation_consumer_rejects_unrelated_hash_bound_witness_error",
-        "test_mutation_consumer_rejects_malformed_hash_bound_witness_json",
-        "test_mutation_consumer_rejects_truncated_hash_bound_witness_json",
-        "test_mutation_consumer_rejects_extra_hash_bound_witness_error",
-        "test_mutation_consumer_rejects_contradictory_claimed_witness_summary",
-        "test_mutation_consumer_rejects_substituted_build_step",
-        "test_mutation_consumer_rejects_reordered_build_steps",
-        "test_mutation_consumer_rejects_duplicate_build_step",
-        "test_mutation_consumer_rejects_inconsistent_module_inventory",
-        "test_mutation_consumer_rejects_compiler_outside_selected_context",
-        "test_mutation_consumer_rejects_nonempty_irrelevant_patch",
-        "test_mutation_consumer_rejects_proof_build_omission",
-        "test_mutation_consumer_rejects_contradictory_witness_stderr",
-        "test_mutation_consumer_rejects_producer_plan_omitting_an_intermediate_proof",
-        "test_mutation_consumer_rejects_error_in_successful_build_log",
-        "test_mutation_consumer_rejects_fatal_build_stderr",
-        "test_mutation_consumer_rejects_failed_baseline_build_log",
-        "test_mutation_consumer_rejects_empty_compiled_proof_root",
-        "test_mutation_consumer_rejects_unloadable_compiled_proof_root",
-        "test_checked_writer_inventory_rejects_missing_case_and_changed_expected_bytes",
+        'V6OriginalRunnerControls.test_case_inventory_rejects_all_omitted_pool_and_multiple_v6_substitutions',
+        'V6OriginalRunnerControls.test_native_inventory_rejects_omitted_or_duplicate_originals',
+        'V6OriginalRunnerControls.test_genuine_multiple_v6_positive_precedes_all_poison_controls',
+        'V6OriginalRunnerControls.test_poison_consumer_rejects_missing_duplicate_or_wrong_target',
+        'V6OriginalRunnerControls.test_reconcile_rejects_duplicate_ids_types_and_unexpected_records',
+        'V6OriginalRunnerControls.test_invoke_rejects_unbound_or_duplicate_json_process_evidence',
+        'V6OriginalRunnerControls.test_binding_consumer_rejects_stale_source_dependency_and_executable',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_missing_or_fabricated_work',
+        'V6OriginalRunnerControls.test_mutation_consumer_accepts_complete_hash_bound_evidence',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_empty_hash_bound_witness',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_unrelated_hash_bound_witness_error',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_malformed_hash_bound_witness_json',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_truncated_hash_bound_witness_json',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_extra_hash_bound_witness_error',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_contradictory_claimed_witness_summary',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_substituted_build_step',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_reordered_build_steps',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_duplicate_build_step',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_inconsistent_module_inventory',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_compiler_outside_selected_context',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_nonempty_irrelevant_patch',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_proof_build_omission',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_contradictory_witness_stderr',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_producer_plan_omitting_an_intermediate_proof',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_error_in_successful_build_log',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_fatal_build_stderr',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_failed_baseline_build_log',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_empty_compiled_proof_root',
+        'V6OriginalRunnerControls.test_mutation_consumer_rejects_unloadable_compiled_proof_root',
+        'V6OriginalRunnerControls.test_checked_writer_inventory_rejects_missing_case_and_changed_expected_bytes',
     },
     "mixed_block_reference_controls.py": {
-        "test_static_identity_set_and_semantic_boundaries",
-        "test_frozen_whole_block_anchors_match_complete_observations",
-        "test_every_positive_has_exact_complete_occurrences_and_dto_fields",
-        "test_header_identity_and_raw_fingerprint_use_different_hex_conventions",
-        "test_effective_v2_raw_words_five_and_six_are_not_flagged_formats",
-        "test_positive_orchard_bundle_uses_the_admitted_flag_subset",
-        "test_authorization_tree_uses_ff_placeholders_leaf_padding_and_raw_child_order",
-        "test_tree_shapes_repetition_and_named_observations_are_distinct",
-        "test_non_tail_duplicate_is_not_the_historical_tail_mutation",
-        "test_auth_only_change_preserves_effect_root_but_changes_authorization_root",
-        "test_parent_context_and_zero_terminator_are_bound_to_the_combined_message",
-        "test_offset_exact_binds_original_spans",
-        "test_refusals_are_prehash_and_modelled_individually",
-        "test_negative_witnesses_bind_original_prefix_and_failure_sites",
-        "test_negative_witnesses_reject_rotated_early_failures",
-        "test_nested_noncanonical_compact_is_distinct_from_late_truncation",
-        "test_leading_zero_fingerprint_is_raw_and_distinct_from_header_identity",
-        "test_trace_is_grouped_raw_and_reuses_a_computed_observation",
-        "test_pinned_public_native_overlap_is_eligible_but_not_contextual_admission",
-        "test_complete_v6_dto_is_bound_to_independently_decoded_source_fields",
-        "test_v6_leaves_distinguish_real_authorization_odd_parity_and_repeated_ordinals",
-        "test_v6_auth_only_proof_change_preserves_effects_and_shifts_later_source_intervals",
-        "test_v6_blake_transport_version_is_explicit_while_v5_and_sha_stay_legacy",
+        'MixedBlockReferenceTests.test_static_identity_set_and_semantic_boundaries',
+        'MixedBlockReferenceTests.test_frozen_whole_block_anchors_match_complete_observations',
+        'MixedBlockReferenceTests.test_every_positive_has_exact_complete_occurrences_and_dto_fields',
+        'MixedBlockReferenceTests.test_header_identity_and_raw_fingerprint_use_different_hex_conventions',
+        'MixedBlockReferenceTests.test_effective_v2_raw_words_five_and_six_are_not_flagged_formats',
+        'MixedBlockReferenceTests.test_positive_orchard_bundle_uses_the_admitted_flag_subset',
+        'MixedBlockReferenceTests.test_authorization_tree_uses_ff_placeholders_leaf_padding_and_raw_child_order',
+        'MixedBlockReferenceTests.test_tree_shapes_repetition_and_named_observations_are_distinct',
+        'MixedBlockReferenceTests.test_non_tail_duplicate_is_not_the_historical_tail_mutation',
+        'MixedBlockReferenceTests.test_auth_only_change_preserves_effect_root_but_changes_authorization_root',
+        'MixedBlockReferenceTests.test_parent_context_and_zero_terminator_are_bound_to_the_combined_message',
+        'MixedBlockReferenceTests.test_offset_exact_binds_original_spans',
+        'MixedBlockReferenceTests.test_refusals_are_prehash_and_modelled_individually',
+        'MixedBlockReferenceTests.test_negative_witnesses_bind_original_prefix_and_failure_sites',
+        'MixedBlockReferenceTests.test_negative_witnesses_reject_rotated_early_failures',
+        'MixedBlockReferenceTests.test_nested_noncanonical_compact_is_distinct_from_late_truncation',
+        'MixedBlockReferenceTests.test_leading_zero_fingerprint_is_raw_and_distinct_from_header_identity',
+        'MixedBlockReferenceTests.test_trace_is_grouped_raw_and_reuses_a_computed_observation',
+        'MixedBlockReferenceTests.test_pinned_public_native_overlap_is_eligible_but_not_contextual_admission',
+        'MixedBlockReferenceTests.test_complete_v6_dto_is_bound_to_independently_decoded_source_fields',
+        'MixedBlockReferenceTests.test_v6_leaves_distinguish_real_authorization_odd_parity_and_repeated_ordinals',
+        'MixedBlockReferenceTests.test_v6_auth_only_proof_change_preserves_effects_and_shifts_later_source_intervals',
+        'MixedBlockReferenceTests.test_v6_blake_transport_version_is_explicit_while_v5_and_sha_stay_legacy',
     },
     "mixed_block_integrity.py": {
-        "test_intact_observations_are_accepted",
-        "test_missing_and_count_preserving_duplicate_cases_are_rejected",
-        "test_missing_tree_and_combined_layers_are_rejected",
-        "test_coordinate_corrected_donor_is_rejected",
-        "test_foreign_header_and_suffix_are_rejected",
-        "test_header_negatives_cannot_be_credited_before_combination",
-        "test_native_record_comparison_is_complete",
-        "test_stale_source_profile_contract_or_provider_is_rejected",
+        'MixedBlockIntegrity.test_intact_observations_are_accepted',
+        'MixedBlockIntegrity.test_missing_and_count_preserving_duplicate_cases_are_rejected',
+        'MixedBlockIntegrity.test_missing_tree_and_combined_layers_are_rejected',
+        'MixedBlockIntegrity.test_coordinate_corrected_donor_is_rejected',
+        'MixedBlockIntegrity.test_foreign_header_and_suffix_are_rejected',
+        'MixedBlockIntegrity.test_header_negatives_cannot_be_credited_before_combination',
+        'MixedBlockIntegrity.test_native_record_comparison_is_complete',
+        'MixedBlockIntegrity.test_stale_source_profile_contract_or_provider_is_rejected',
     },
     "mixed_block_runner_controls.py": {
-        "test_intact_ordinary_runner_credits_separate_control_executions",
-        "test_runner_rejects_missing_or_count_preserving_transport_launches",
-        "test_runner_rejects_a_summary_or_stale_transcript_in_place_of_launch",
-        "test_runner_rejects_missing_live_poisons_even_with_executed_unit_tests",
-        "test_direct_slot_evidence_cannot_cover_a_missing_prepared_family",
-        "test_runner_rejects_early_site_and_count_preserving_negative_substitutions",
-        "test_runner_rejects_the_right_refusal_at_the_wrong_occurrence",
-        "test_count_preserving_v5_only_inputs_cannot_replace_multi_v6",
-        "test_genuine_scope_requires_bound_completion_and_nu7",
-        "test_exact_sha256d_inventory_rejects_the_executed_single_sha_role",
-        "test_mixed_accounting_does_not_count_overlapping_families_or_unsent_results_as_commands",
+        'MixedBlockRunnerControls.test_intact_ordinary_runner_credits_separate_control_executions',
+        'MixedBlockRunnerControls.test_runner_rejects_missing_or_count_preserving_transport_launches',
+        'MixedBlockRunnerControls.test_runner_rejects_a_summary_or_stale_transcript_in_place_of_launch',
+        'MixedBlockRunnerControls.test_runner_rejects_missing_live_poisons_even_with_executed_unit_tests',
+        'MixedBlockRunnerControls.test_direct_slot_evidence_cannot_cover_a_missing_prepared_family',
+        'MixedBlockRunnerControls.test_runner_rejects_early_site_and_count_preserving_negative_substitutions',
+        'MixedBlockRunnerControls.test_runner_rejects_the_right_refusal_at_the_wrong_occurrence',
+        'MixedBlockRunnerControls.test_count_preserving_v5_only_inputs_cannot_replace_multi_v6',
+        'MixedBlockRunnerControls.test_genuine_scope_requires_bound_completion_and_nu7',
+        'MixedBlockRunnerControls.test_exact_sha256d_inventory_rejects_the_executed_single_sha_role',
+        'MixedBlockRunnerControls.test_mixed_accounting_does_not_count_overlapping_families_or_unsent_results_as_commands',
     },
     "mixed_block_context_regressions.py": {
-        "test_retained_session_requires_poison_preservation_and_followup_consumption",
-        "test_activation_constructs_the_old_root_before_the_new_epoch_root",
-        "test_v6_pool_coverage_distinguishes_omitted_bundles_and_unflagged_aliases",
-        "test_foreign_history_echo_cannot_pass_truthful_trace",
-        "test_v5_compact_reader_rejects_noncanonical_wire",
+        'MixedBlockContextRegressions.test_retained_session_requires_poison_preservation_and_followup_consumption',
+        'MixedBlockContextRegressions.test_activation_constructs_the_old_root_before_the_new_epoch_root',
+        'MixedBlockContextRegressions.test_v6_pool_coverage_distinguishes_omitted_bundles_and_unflagged_aliases',
+        'MixedBlockContextRegressions.test_foreign_history_echo_cannot_pass_truthful_trace',
+        'MixedBlockContextRegressions.test_v5_compact_reader_rejects_noncanonical_wire',
     },
     "zip244_inventory_controls.py": {
-        "test_exact_independent_inventory_accepts_the_canonical_cases",
-        "test_omitted_frozen_slot_is_rejected",
-        "test_preserved_id_duplicate_literal_is_rejected",
-        "test_label_preserved_context_substitution_is_rejected",
-        "test_missing_shielded_context_subfamily_is_rejected",
-        "test_omitted_or_reversed_distinguishing_pair_is_rejected",
-        "test_generator_omission_fails_through_the_ordinary_gate_runner",
-        "test_comparator_omission_fails_through_the_ordinary_gate_runner",
-        "test_pinned_single_cannot_bless_an_earlier_lean_refusal",
-        "test_context_refusals_do_not_credit_other_boundaries",
-        "test_refusal_policy_bypass_fails_through_the_ordinary_gate_runner",
-        "test_native_comparator_omission_fails_through_the_ordinary_gate_runner",
-        "test_native_applicability_suppression_fails_through_the_ordinary_gate_runner",
-        "test_individual_native_applicability_cannot_be_suppressed",
-        "test_post_validation_cull_fails_before_subprocess_dispatch",
-        "test_generated_lane_lineage_binds_jobs_source_context_and_exclusions",
-        "test_launched_failure_retains_raw_output_without_association",
-        "test_native_response_omission_substitution_and_comparison_skip_are_distinct",
+        'Zip244InventoryControls.test_exact_independent_inventory_accepts_the_canonical_cases',
+        'Zip244InventoryControls.test_omitted_frozen_slot_is_rejected',
+        'Zip244InventoryControls.test_preserved_id_duplicate_literal_is_rejected',
+        'Zip244InventoryControls.test_label_preserved_context_substitution_is_rejected',
+        'Zip244InventoryControls.test_missing_shielded_context_subfamily_is_rejected',
+        'Zip244InventoryControls.test_omitted_or_reversed_distinguishing_pair_is_rejected',
+        'Zip244InventoryControls.test_generator_omission_fails_through_the_ordinary_gate_runner',
+        'Zip244InventoryControls.test_comparator_omission_fails_through_the_ordinary_gate_runner',
+        'Zip244InventoryControls.test_pinned_single_cannot_bless_an_earlier_lean_refusal',
+        'Zip244InventoryControls.test_context_refusals_do_not_credit_other_boundaries',
+        'Zip244InventoryControls.test_refusal_policy_bypass_fails_through_the_ordinary_gate_runner',
+        'Zip244InventoryControls.test_native_comparator_omission_fails_through_the_ordinary_gate_runner',
+        'Zip244InventoryControls.test_native_applicability_suppression_fails_through_the_ordinary_gate_runner',
+        'Zip244InventoryControls.test_individual_native_applicability_cannot_be_suppressed',
+        'Zip244InventoryControls.test_post_validation_cull_fails_before_subprocess_dispatch',
+        'Zip244InventoryControls.test_generated_lane_lineage_binds_jobs_source_context_and_exclusions',
+        'Zip244InventoryControls.test_launched_failure_retains_raw_output_without_association',
+        'Zip244InventoryControls.test_native_response_omission_substitution_and_comparison_skip_are_distinct',
     },
     "zip244_semantic_obligations.py": {
-        "test_exact_independent_semantic_obligations_accept",
-        "test_259_row_reproduction_fails_at_semantic_inventory_boundary",
-        "test_every_curated_cell_is_required_even_when_its_family_remains",
-        "test_original_id_cannot_hide_a_duplicate_request",
-        "test_tag_ciphertext_offset_and_decoded_width_must_match_the_cell",
-        "test_label_preserved_empty_source_substitutions_are_rejected",
-        "test_same_length_and_wrong_class_shielded_substitutions_are_rejected",
-        "test_typed_native_declarations_are_independently_bound",
-        "test_fresh_upstream_generator_preserves_independent_obligations",
-        "test_upstream_spend_only_equals_empty_is_rejected_before_dispatch",
-        "test_upstream_equalized_sapling_proof_order_is_rejected",
-        "test_upstream_sapling_scalar_boundary_mutation_is_rejected",
-        "test_upstream_bounded_surrounding_mutation_is_rejected",
-        "test_typed_native_source_qualification_precedes_eligibility",
+        'Zip244SemanticObligations.test_exact_independent_semantic_obligations_accept',
+        'Zip244SemanticObligations.test_259_row_reproduction_fails_at_semantic_inventory_boundary',
+        'Zip244SemanticObligations.test_every_curated_cell_is_required_even_when_its_family_remains',
+        'Zip244SemanticObligations.test_original_id_cannot_hide_a_duplicate_request',
+        'Zip244SemanticObligations.test_tag_ciphertext_offset_and_decoded_width_must_match_the_cell',
+        'Zip244SemanticObligations.test_label_preserved_empty_source_substitutions_are_rejected',
+        'Zip244SemanticObligations.test_same_length_and_wrong_class_shielded_substitutions_are_rejected',
+        'Zip244SemanticObligations.test_typed_native_declarations_are_independently_bound',
+        'Zip244SemanticObligations.test_fresh_upstream_generator_preserves_independent_obligations',
+        'Zip244SemanticObligations.test_upstream_spend_only_equals_empty_is_rejected_before_dispatch',
+        'Zip244SemanticObligations.test_upstream_equalized_sapling_proof_order_is_rejected',
+        'Zip244SemanticObligations.test_upstream_sapling_scalar_boundary_mutation_is_rejected',
+        'Zip244SemanticObligations.test_upstream_bounded_surrounding_mutation_is_rejected',
+        'Zip244SemanticObligations.test_typed_native_source_qualification_precedes_eligibility',
     },
     "zip244_prepared_controls.py": {
-        "test_exact_compiled_context_rows_are_accepted",
-        "test_missing_context_record_is_rejected",
-        "test_duplicate_context_record_is_rejected",
-        "test_substituted_context_record_is_rejected",
-        "test_false_context_record_is_rejected",
+        'Zip244PreparedControls.test_exact_compiled_context_rows_are_accepted',
+        'Zip244PreparedControls.test_missing_context_record_is_rejected',
+        'Zip244PreparedControls.test_duplicate_context_record_is_rejected',
+        'Zip244PreparedControls.test_substituted_context_record_is_rejected',
+        'Zip244PreparedControls.test_false_context_record_is_rejected',
     },
     "zip244_transport_controls.py": {
-        "test_complete_campaign_pairs_obligations_to_invocations",
-        "test_gate_rejects_omitted_original_campaign_after_later_checks",
-        "test_one_leaf_or_primitive_obligation_cannot_disappear",
-        "test_duplicate_and_count_preserving_substitution_are_rejected",
-        "test_id_does_not_cover_foreign_selector_outcome_or_command",
-        "test_missing_command_is_not_completion",
-        "test_job_trace_cannot_earn_other_same_code_credits",
-        "test_earlier_sibling_cannot_mask_targeted_association",
-        "test_exact_echo_must_isolate_one_false_digest",
+        'TransportControls.test_complete_campaign_pairs_obligations_to_invocations',
+        'TransportControls.test_gate_rejects_omitted_original_campaign_after_later_checks',
+        'TransportControls.test_one_leaf_or_primitive_obligation_cannot_disappear',
+        'TransportControls.test_duplicate_and_count_preserving_substitution_are_rejected',
+        'TransportControls.test_id_does_not_cover_foreign_selector_outcome_or_command',
+        'TransportControls.test_missing_command_is_not_completion',
+        'TransportControls.test_job_trace_cannot_earn_other_same_code_credits',
+        'TransportControls.test_earlier_sibling_cannot_mask_targeted_association',
+        'TransportControls.test_exact_echo_must_isolate_one_false_digest',
     },
     "v5_zip244_reference.py": {
-        "test_compact_size_reader_accepts_exact_width_boundaries",
-        "test_zero_overlong_compact_reproductions_are_source_refusals",
-        "test_truncated_extended_compact_prefix_is_a_source_refusal",
-        "test_noncanonical_compact_cases_cover_all_v5_fields_and_live_operations",
-        "test_orchard_proof_length_remains_an_opaque_raw_source_field",
-        "test_signed_previous_outputs_cover_exact_i64_messages_and_native_domain",
-        "test_signed_negative_fixture_rejects_reference_range_narrowing",
-        "test_signed_malformed_json_translation_and_native_exclusion_are_input_derived",
-        "test_signed_acp_unselected_values_are_equal_only_after_actual_comparison",
-        "test_signed_obligation_registry_rejects_id_preserved_value_and_ordinal_substitutions",
-        "test_signed_validator_accepts_r3_job_normalization_but_not_noninteger_jobs",
+        'Zip244ReferenceTests.test_compact_size_reader_accepts_exact_width_boundaries',
+        'Zip244ReferenceTests.test_zero_overlong_compact_reproductions_are_source_refusals',
+        'Zip244ReferenceTests.test_truncated_extended_compact_prefix_is_a_source_refusal',
+        'Zip244ReferenceTests.test_noncanonical_compact_cases_cover_all_v5_fields_and_live_operations',
+        'Zip244ReferenceTests.test_orchard_proof_length_remains_an_opaque_raw_source_field',
+        'Zip244ReferenceTests.test_signed_previous_outputs_cover_exact_i64_messages_and_native_domain',
+        'Zip244ReferenceTests.test_signed_negative_fixture_rejects_reference_range_narrowing',
+        'Zip244ReferenceTests.test_signed_malformed_json_translation_and_native_exclusion_are_input_derived',
+        'Zip244ReferenceTests.test_signed_acp_unselected_values_are_equal_only_after_actual_comparison',
+        'Zip244ReferenceTests.test_signed_obligation_registry_rejects_id_preserved_value_and_ordinal_substitutions',
+        'Zip244ReferenceTests.test_signed_validator_accepts_r3_job_normalization_but_not_noninteger_jobs',
     },
     "utxo_provenance_controls.py": {
-        "test_six_disjoint_transaction_domains_and_exact_intervals",
-        "test_existing_mixed_bytes_preserve_repeated_occurrences_without_authorization_claim",
-        "test_genesis_empty_and_exact_original_identity",
-        "test_modern_vector_order_selection_shielded_and_anyonecanpay",
-        "test_script_boundary_skips_numbering_and_accounting",
-        "test_lifetime_reuse_and_parent_id_vacancy",
-        "test_input_cut_refusals_and_configured_maturity",
-        "test_permuted_inputs_are_not_inferred_from_net_inventory",
-        "test_exact_snapshot_and_native_scope",
-        "test_keyed_snapshot_requires_encoding_even_at_genesis",
-        "test_keyed_snapshot_distinguishes_relocations_and_swaps",
-        "test_correct_key_changed_or_missing_fields",
-        "test_same_length_and_tip_do_not_bind_alternate_parent",
-        "test_missing_and_duplicate_pages_on_a_real_second_boundary",
-        "test_header_window_is_bounded_but_original_prefix_is_complete",
-        "test_native_rejection_must_end_at_the_targeted_job",
-        "test_execution_report_rejects_omitted_and_substituted_evidence",
+        'OriginalByteControls.test_six_disjoint_transaction_domains_and_exact_intervals',
+        'OriginalByteControls.test_existing_mixed_bytes_preserve_repeated_occurrences_without_authorization_claim',
+        'OriginalByteControls.test_genesis_empty_and_exact_original_identity',
+        'OriginalByteControls.test_modern_vector_order_selection_shielded_and_anyonecanpay',
+        'SourceComponentControls.test_script_boundary_skips_numbering_and_accounting',
+        'SourceComponentControls.test_lifetime_reuse_and_parent_id_vacancy',
+        'SourceComponentControls.test_input_cut_refusals_and_configured_maturity',
+        'SourceComponentControls.test_permuted_inputs_are_not_inferred_from_net_inventory',
+        'ObservationControls.test_exact_snapshot_and_native_scope',
+        'ObservationControls.test_keyed_snapshot_requires_encoding_even_at_genesis',
+        'ObservationControls.test_keyed_snapshot_distinguishes_relocations_and_swaps',
+        'ObservationControls.test_correct_key_changed_or_missing_fields',
+        'ObservationControls.test_same_length_and_tip_do_not_bind_alternate_parent',
+        'ObservationControls.test_missing_and_duplicate_pages_on_a_real_second_boundary',
+        'ObservationControls.test_header_window_is_bounded_but_original_prefix_is_complete',
+        'ObservationControls.test_native_rejection_must_end_at_the_targeted_job',
+        'ObservationControls.test_execution_report_rejects_omitted_and_substituted_evidence',
     },
     "utxo_provenance_inventory_controls.py": {
-        "test_exact_reviewed_consumer_ids_and_coordinates",
-        "test_plan_rejects_all_v6_consumers_omitted",
-        "test_plan_rejects_only_shielded_consumer_omitted",
-        "test_plan_rejects_same_count_duplicate_transparent",
-        "test_plan_rejects_wrong_original_occurrence",
-        "test_collection_rejects_missing_actual_observation",
-        "test_plan_rejects_missing_snapshot_or_competing_candidate",
-        "test_representation_domains_reject_omission_and_substitution",
+        'ConsumerInventoryControls.test_exact_reviewed_consumer_ids_and_coordinates',
+        'ConsumerInventoryControls.test_plan_rejects_all_v6_consumers_omitted',
+        'ConsumerInventoryControls.test_plan_rejects_only_shielded_consumer_omitted',
+        'ConsumerInventoryControls.test_plan_rejects_same_count_duplicate_transparent',
+        'ConsumerInventoryControls.test_plan_rejects_wrong_original_occurrence',
+        'ConsumerInventoryControls.test_collection_rejects_missing_actual_observation',
+        'ConsumerInventoryControls.test_plan_rejects_missing_snapshot_or_competing_candidate',
+        'ConsumerInventoryControls.test_representation_domains_reject_omission_and_substitution',
     },
     "adversarial_controls.py": {
-        "test_edit_cannot_escape_into_an_attributed_or_meta_declaration",
-        "test_same_verdict_does_not_hide_changed_decoded_input",
-        "test_changed_operator_commitment_refuses_to_run",
-        "test_omitted_required_positive_blocks_fast_command_before_build",
-        "test_same_count_substitution_and_generated_shortfall_fail",
-        "test_unreviewed_fast_operator_removal_cannot_redefine_the_gate",
-        "test_parallel_mutations_preserve_receipt_order_and_resource_scope",
-        "test_monitor_refusal_survives_serial_and_spawned_workers",
+        'AdversarialControls.test_edit_cannot_escape_into_an_attributed_or_meta_declaration',
+        'AdversarialControls.test_same_verdict_does_not_hide_changed_decoded_input',
+        'AdversarialControls.test_changed_operator_commitment_refuses_to_run',
+        'AdversarialControls.test_omitted_required_positive_blocks_fast_command_before_build',
+        'AdversarialControls.test_same_count_substitution_and_generated_shortfall_fail',
+        'AdversarialControls.test_unreviewed_fast_operator_removal_cannot_redefine_the_gate',
+        'AdversarialControls.test_parallel_mutations_preserve_receipt_order_and_resource_scope',
+        'AdversarialControls.test_monitor_refusal_survives_serial_and_spawned_workers',
     },
     "review_capsule_controls.py": {
-        "test_known_consistent_nu63_activation_predecessor_passes",
-        "test_nu7_shape_passes_with_full_retained_header_context",
-        "test_peer_component_digest_disagreement_fails",
-        "test_duplicate_component_cannot_hide_missing_ironwood_nullifiers",
-        "test_reserve_scalar_must_match_both_identities",
-        "test_missing_logical_reserve_fails",
-        "test_legacy_28_header_cache_fails",
-        "test_multiplicity_count_and_whole_digest_controls_fail",
-        "test_original_selected_manifest_digest_rejects_byte_tampering",
-        "test_selected_nu7_capsule_rejects_reselected_peer_component_digest",
-        "test_selected_nu7_capsule_rejects_reselected_duplicate_namespace",
-        "test_selected_nu7_capsule_rejects_reselected_contradictory_scalar",
-        "test_selected_nu7_capsule_rejects_reselected_duplicate_source",
-        "test_selected_nu7_manifest_digest_rejects_byte_tampering",
-        "test_selected_nu7_capsule_rejects_reselected_native_mutation_raw",
-        "test_selected_nu7_capsule_rejects_missing_primary_positive_fee_repair",
-        "test_selected_nu7_capsule_rejects_primary_repair_substituted_by_fee_negative",
-        "test_selected_nu7_capsule_rejects_primary_repair_from_unrelated_parent",
-        "test_selected_nu7_capsule_rejects_contradictory_primary_fee_accounting",
-        "test_selected_nu7_capsule_rejects_primary_ledger_observation_substitution",
-        "test_selected_nu7_capsule_rejects_fee_parent_snapshot_substitution",
-        "test_selected_nu7_capsule_rejects_fee_overclaim_substitution",
-        "test_selected_nu7_capsule_rejects_reselected_activation_seed_parent",
-        "test_selected_nu7_capsule_rejects_reselected_reissuance_parent_accounting",
+        'ReviewCapsuleControls.test_known_consistent_nu63_activation_predecessor_passes',
+        'ReviewCapsuleControls.test_nu7_shape_passes_with_full_retained_header_context',
+        'ReviewCapsuleControls.test_peer_component_digest_disagreement_fails',
+        'ReviewCapsuleControls.test_duplicate_component_cannot_hide_missing_ironwood_nullifiers',
+        'ReviewCapsuleControls.test_reserve_scalar_must_match_both_identities',
+        'ReviewCapsuleControls.test_missing_logical_reserve_fails',
+        'ReviewCapsuleControls.test_legacy_28_header_cache_fails',
+        'ReviewCapsuleControls.test_multiplicity_count_and_whole_digest_controls_fail',
+        'ReviewCapsuleControls.test_original_selected_manifest_digest_rejects_byte_tampering',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_reselected_peer_component_digest',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_reselected_duplicate_namespace',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_reselected_contradictory_scalar',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_reselected_duplicate_source',
+        'ReviewCapsuleControls.test_selected_nu7_manifest_digest_rejects_byte_tampering',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_reselected_native_mutation_raw',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_missing_primary_positive_fee_repair',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_primary_repair_substituted_by_fee_negative',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_primary_repair_from_unrelated_parent',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_contradictory_primary_fee_accounting',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_primary_ledger_observation_substitution',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_fee_parent_snapshot_substitution',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_fee_overclaim_substitution',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_reselected_activation_seed_parent',
+        'ReviewCapsuleControls.test_selected_nu7_capsule_rejects_reselected_reissuance_parent_accounting',
     },
     "offline_config_regressions.py": {
-        "test_detects_authoring_drift_and_every_edited_output",
-        "test_invalid_authored_fields_do_not_regenerate_outputs",
-        "test_exchange_never_coerces_omits_or_accepts_duplicate_fields",
-        "test_generation_is_path_independent_without_native_or_lean_tools",
+        'OfflineConfigurationRegressions.test_detects_authoring_drift_and_every_edited_output',
+        'OfflineConfigurationRegressions.test_invalid_authored_fields_do_not_regenerate_outputs',
+        'OfflineConfigurationRegressions.test_exchange_never_coerces_omits_or_accepts_duplicate_fields',
+        'OfflineConfigurationRegressions.test_generation_is_path_independent_without_native_or_lean_tools',
     },
     "measure_mainnet_stage_regressions.py": {
-        "test_missing_and_denied_children_interface_never_spawn",
-        "test_readable_empty_children_interface_allows_runner",
-        "test_children_enumeration_lost_during_stop_is_not_reaping",
-        "test_orphaned_separate_session_ignoring_term_is_reaped",
-        "test_stage_deadline_cleans_term_ignoring_runner",
-        "test_disk_budget_crossing_is_live_and_persisted",
-        "test_filesystem_reserve_stops_before_spawn",
-        "test_external_sigterm_persists_cancellation",
-        "test_completed_runner_error_is_not_reclassified",
-        "test_memory_guard_and_canopy_supervisor_receipt",
+        'ChildrenCapabilityRegressions.test_missing_and_denied_children_interface_never_spawn',
+        'ChildrenCapabilityRegressions.test_readable_empty_children_interface_allows_runner',
+        'ChildrenCapabilityRegressions.test_children_enumeration_lost_during_stop_is_not_reaping',
+        'MeasureMainnetStageRegressions.test_orphaned_separate_session_ignoring_term_is_reaped',
+        'MeasureMainnetStageRegressions.test_stage_deadline_cleans_term_ignoring_runner',
+        'MeasureMainnetStageRegressions.test_disk_budget_crossing_is_live_and_persisted',
+        'MeasureMainnetStageRegressions.test_filesystem_reserve_stops_before_spawn',
+        'MeasureMainnetStageRegressions.test_external_sigterm_persists_cancellation',
+        'MeasureMainnetStageRegressions.test_completed_runner_error_is_not_reclassified',
+        'MeasureMainnetStageRegressions.test_memory_guard_and_canopy_supervisor_receipt',
     },
     "mainnet_canopy_preflight_regressions.py": {
-        "test_ack_then_eof_allows_clean_database_exit",
-        "test_ack_is_not_success_when_exit_exceeds_the_bound",
-        "test_ack_is_not_success_after_unsolicited_output_or_nonzero_exit",
+        'CanopyPreflightClose.test_ack_then_eof_allows_clean_database_exit',
+        'CanopyPreflightClose.test_ack_is_not_success_when_exit_exceeds_the_bound',
+        'CanopyPreflightClose.test_ack_is_not_success_after_unsolicited_output_or_nonzero_exit',
     },
 }
 
@@ -654,6 +722,20 @@ def parse_unittest_count(transcript: str, label: str) -> tuple[int, int]:
     return total, skipped_count
 
 
+def unittest_identities(transcript: str, label: str, total: int, module: str = "__main__") -> list[str]:
+    """Record each successful test by selected module, class and method."""
+    rows = re.findall(r"^(test_[a-zA-Z0-9_]+) \(([^()\n]+)\)(?:\n[^\n]+)? \.\.\. "
+                      r"(?:ok|[^\n]*\n(?:(?!test_[a-zA-Z0-9_]+ \().*\n)*?ok)$",
+                      transcript, re.MULTILINE)
+    identities = [owner if owner.endswith("." + method) else f"{owner}.{method}"
+                  for method, owner in rows]
+    identities = [module + name[len("__main__"):] if name.startswith("__main__.") else name
+                  for name in identities]
+    require(len(identities) == total and len(set(identities)) == total,
+            f"{label}: successful unittest identity inventory is incomplete or duplicated")
+    return sorted(identities)
+
+
 def run_process(root: Path, output: Path, label: str, argv: list[str], cases: list[dict[str, Any]], *,
                 timeout: float | None = None, check: bool = True, env: dict[str, str] | None = None,
                 resource_limit: tuple[int, int] | None = None, stdin: Path | None = None,
@@ -663,6 +745,7 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
     input_identity = identity(stdin) if stdin is not None else None
     expired = False
     exceeded = None
+    started = time.monotonic()
     rss_peak, process_peak = 0, 0
     monitor = (runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/measure_mainnet_stage.py"))
                if resource_limit is not None and sys.platform == "linux" else None)
@@ -714,6 +797,7 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
     if read_transcript:
         transcript = stdout.read_text(encoding="utf-8", errors="replace") + stderr.read_text(encoding="utf-8", errors="replace")
     cases.append({"label": label, "command": argv, "exitCode": status,
+                  "wallSeconds": time.monotonic() - started,
                   "stdout": identity(stdout), "stderr": identity(stderr)})
     if input_identity is not None:
         cases[-1]["stdin"] = input_identity
@@ -733,6 +817,41 @@ def run_process(root: Path, output: Path, label: str, argv: list[str], cases: li
     return transcript, str(stdout), status
 
 
+# Discover in a separate interpreter, using the same unittest loader as the
+# script. Never run the script's __main__ or treat its output as a test pass.
+_DISCOVER_UNITTEST = """
+import json, runpy, sys, types, unittest
+path = sys.argv[1]
+sys.path.insert(0, str(__import__('pathlib').Path(path).parent))
+namespace = runpy.run_path(path, run_name='__qualification_discovery__')
+module = types.SimpleNamespace(**namespace)
+suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+def walk(item):
+    if isinstance(item, unittest.TestSuite):
+        for child in item:
+            yield from walk(child)
+    else:
+        yield item.id()
+print('ZPOON_UNITTEST_INVENTORY=' + json.dumps(list(walk(suite))))
+"""
+
+
+def discover_unittest(root: Path, output: Path, script: Path, args: tuple[str, ...]) -> tuple[list[str], dict[str, Any]]:
+    discovery: list[dict[str, Any]] = []
+    transcript, _, _ = run_process(root, output, script.stem + ".discovery",
+                                    [sys.executable, "-B", "-c", _DISCOVER_UNITTEST, str(script), *args],
+                                    discovery)
+    rows = re.findall(r"^ZPOON_UNITTEST_INVENTORY=(.+)$", transcript, re.MULTILINE)
+    require(len(rows) == 1, f"{script.stem}: unittest discovery did not report one inventory")
+    found = json.loads(rows[0])
+    require(isinstance(found, list) and all(isinstance(item, str) for item in found),
+            f"{script.stem}: invalid unittest discovery inventory")
+    prefix = "__qualification_discovery__."
+    found = [script.stem + "." + item[len(prefix):] if item.startswith(prefix) else item for item in found]
+    require(found and len(found) == len(set(found)), f"{script.stem}: empty or duplicate unittest discovery")
+    return sorted(found), discovery[0]
+
+
 def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[str, ...], family: str,
                           script_args: dict[str, tuple[str, ...]] | None = None
                           ) -> tuple[dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -742,15 +861,26 @@ def run_unittest_controls(root: Path, output: Path, *, gate: str, tests: tuple[s
     for filename in tests:
         script = root / "tests" / filename
         require(script.is_file(), f"{gate}: required control script is missing: {script}")
-        argv = [sys.executable, "-B", str(script), *(script_args or {}).get(filename, ()), "-v"]
+        script_id = identity(script)
+        args = (script_args or {}).get(filename, ())
+        discovered, discovery = discover_unittest(root, output, script, args)
+        required = {script.stem + "." + case for case in MANDATORY_CASES.get(filename, set())}
+        missing = required - set(discovered)
+        require(not missing, f"{script.stem}: required unittest identities absent from discovery: {sorted(missing)}")
+        argv = [sys.executable, "-B", str(script), *args, "-v"]
         transcript, _, _ = run_process(root, output, script.stem, argv, cases)
         total, skipped = parse_unittest_count(transcript, script.stem)
         require(skipped == 0, f"{script.stem}: mandatory unittest controls were skipped")
-        passed = set(re.findall(r"^(test_[a-zA-Z0-9_]+) \(.+\) \.\.\. ok$", transcript, re.MULTILINE))
-        missing = MANDATORY_CASES.get(filename, set()) - passed
-        require(not missing, f"{script.stem}: mandatory unittest controls did not execute successfully: {sorted(missing)}")
-        cases[-1].update(script=identity(script), testsRun=total, skipped=skipped, executions=total,
-                         passedCases=sorted(passed))
+        passed_ids = unittest_identities(transcript, script.stem, total, script.stem)
+        require(passed_ids == discovered, f"{script.stem}: executed unittest identities differ from discovery")
+        require(identity(script) == script_id, f"{script.stem}: control script changed during execution")
+        passed = {name.rsplit(".", 1)[-1] for name in passed_ids}
+        cases[-1].update(script=script_id, testsRun=total, skipped=skipped, executions=total,
+                         passedCases=sorted(passed), passedTestIds=passed_ids, discovery=discovery,
+                         role="harness/evidence reliability (execution accounting; test semantics vary)",
+                         prerequisite="selected Python interpreter and required test inputs",
+                         target=str(script), domain=family,
+                         observation="successful unittest identities; mandatory registered cases present")
         executed += total - skipped
     require(executed > 0, f"{gate}: no control test executed")
     return {family: executed}, cases, artifacts
@@ -762,14 +892,35 @@ def run_lean_integrity(root: Path, output: Path) -> tuple[dict[str, int], list[d
     for filename in ("lean_integrity_mutations.py", "offline_policy_drift.py", "upgrade_identity_lean_controls.py"):
         script = root / "tests" / filename
         require(script.is_file(), f"lean-integrity: required control script is missing: {script}")
-        transcript, _, _ = run_process(root, output, script.stem, [sys.executable, "-B", str(script)], cases)
+        script_id = identity(script)
+        discovery = None
+        discovered = []
+        argv = [sys.executable, "-B", str(script)]
+        if filename == "upgrade_identity_lean_controls.py":
+            discovered, discovery = discover_unittest(root, output, script, ())
+            required = {script.stem + "." + case for case in MANDATORY_CASES[filename]}
+            require(required <= set(discovered), f"{script.stem}: required identity control absent from discovery")
+            argv.append("-v")
+        transcript, _, _ = run_process(root, output, script.stem, argv, cases)
+        require(identity(script) == script_id, f"{script.stem}: control script changed during execution")
+        if discovery is not None:
+            total, skipped = parse_unittest_count(transcript, script.stem)
+            require(skipped == 0, f"{script.stem}: mandatory unittest controls were skipped")
+            passed_ids = unittest_identities(transcript, script.stem, total, script.stem)
+            require(passed_ids == discovered, f"{script.stem}: executed identities differ from discovery")
+            cases[-1].update(discovery=discovery, passedTestIds=passed_ids, testsRun=total, skipped=skipped)
         cases_seen = re.findall(r"^rejected: (.+?) \(", transcript, re.MULTILINE)
+        if filename == "upgrade_identity_lean_controls.py":
+            cases_seen.append("modeled upgrade missing from projection")
         if filename == "lean_integrity_mutations.py":
             require("passed: alternate private proof (unchanged logical contract)" in transcript,
                     "lean-integrity: alternate private proof did not pass")
         require(len(cases_seen) == len(set(cases_seen)) and not observed.intersection(cases_seen),
                 f"lean-integrity: duplicate mutation receipt in {filename}")
-        cases[-1].update(script=identity(script), mutations=sorted(cases_seen), executions=len(cases_seen))
+        cases[-1].update(script=script_id, mutations=sorted(cases_seen), executions=len(cases_seen),
+                         role="formal contract/integrity", prerequisite="working Lean toolchain and pristine build",
+                         target=str(script), domain="registered elaborated mutation controls",
+                         observation="named intended mutation rejections and required unchanged proof")
         observed.update(cases_seen)
     require(observed == MUTATION_CONTROLS,
             f"lean-integrity: actual mutation controls differ: missing={sorted(MUTATION_CONTROLS - observed)}, extra={sorted(observed - MUTATION_CONTROLS)}")
@@ -1084,10 +1235,39 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     adversarial.add_argument("--nu7-observation", type=Path, required=True)
 
 
+def gate_assessment(gate: str) -> dict[str, Any]:
+    """Use the existing gate/source registration, not a second gate inventory."""
+    from execution import CONTROL_GATES, CONTROL_SCRIPTS
+    registered = CONTROL_GATES.get(gate, {})
+    # Component gates carry their exact observed families and caller on the
+    # receipt. Only the common obligations are shared across domains here.
+    if gate == "linux-supervisor":
+        assessment = dict(roles=["harness/evidence reliability"], prerequisites="Linux process groups and child supervision",
+                          domain="complete job tree", observation="termination, resource and reaping outcomes")
+    elif gate == "historical-retention":
+        assessment = dict(roles=["harness/evidence reliability", "native boundary/conformance"],
+                          prerequisites="retained historical run and matching provider identities",
+                          domain="retained profile handoff", observation="parity and mismatched handoff rejection")
+    else:
+        assessment = dict(registered.get("assessment", {
+            "roles": ["feature behavior", "native boundary/conformance", "harness/evidence reliability"],
+            "prerequisites": "selected source, probe and gate-specific inputs listed in the execution command",
+            "domain": gate,
+            "observation": "per-case probe or reference outcomes and associated receipts, grouped by family",
+        }))
+    assessment["target"] = gate
+    assessment["registeredFamilies"] = sorted(registered.get("families", ()))
+    assessment["registeredSources"] = list(CONTROL_SCRIPTS.get(gate, ()))
+    return assessment
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     command_arguments(parser)
     arguments = parser.parse_args()
+    started = time.monotonic()
+    cpu_started = time.process_time()
+    children_started = resource.getrusage(resource.RUSAGE_CHILDREN)
     root = arguments.root.resolve(strict=True)
     output = arguments.output.resolve()
     if output.exists():
@@ -1127,9 +1307,17 @@ def main() -> int:
         logged = identity(log)
         if logged not in artifacts:
             artifacts.append(logged)
+    if failure is None and (not families or any(type(value) is not int or value <= 0 for value in families.values())):
+        failure = "qualification reported no work for a required family"
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    assessment = gate_assessment(arguments.gate)
+    assessment.update(command=sys.argv, observedFamilies=sorted(families),
+                      wallSeconds=time.monotonic() - started, selfCpuSeconds=time.process_time() - cpu_started,
+                      reapedChildCpuSeconds=(children.ru_utime + children.ru_stime -
+                                             children_started.ru_utime - children_started.ru_stime))
     receipt = {"schemaVersion": 1, "gate": arguments.gate, "status": "passed" if failure is None else "failed",
                "families": families, "executions": sum(families.values()), "cases": cases, "artifacts": artifacts,
-               "failure": failure}
+               "failure": failure, "execution": assessment}
     if partial.execution_accounting is not None:
         receipt["executionAccounting"] = partial.execution_accounting
     if failure is not None and partial.report is not None:

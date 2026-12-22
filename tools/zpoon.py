@@ -25,7 +25,7 @@ import public_consumer
 import source_inventory
 import upgrade_identities
 from source_identity import ZEBRA_UPSTREAM, provision_vendor
-from qualification import CATALOG_TESTS
+from qualification import CATALOG_TESTS, run_unittest_controls
 from observations import identity, source_closure, fresh_pass
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -137,8 +137,22 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
             consumer, experimental=(ROOT / "lean/Zcash/Experimental/NU8.lean").is_file())
     run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
     if scripted_controls:
-        for test in CATALOG_TESTS:
-            run_checked([sys.executable, "-B", str(ROOT / "tests" / test)])
+        run_checked([LAKE, "build", "historical_worker", "historical_policy_observer",
+                     "offline_context_probe"], ROOT / "lean")
+        # Share the qualification loader: a zero exit without any tests is not a pass.
+        with tempfile.TemporaryDirectory(prefix="zpoon-controls-") as temporary:
+            directory = Path(temporary)
+            try:
+                _, cases, _ = run_unittest_controls(
+                    ROOT, directory, gate="check", tests=(*CATALOG_TESTS, "test_lean_json_transport.py"),
+                    family="catalog and compiled transport")
+            except ValueError:
+                for log in directory.glob("*.stderr.log"):
+                    if "Traceback" in (text := log.read_text()):
+                        print(text, file=sys.stderr)
+                raise
+            for case in cases:
+                print(f"{case['label']}: {case['testsRun']} passed: {', '.join(case['passedTestIds'])}")
     print(f"integrity contract {result.selected_digest} (external expectation {'checked' if result.expected_digest_used else 'not supplied'})")
     return result.selected_digest
 
