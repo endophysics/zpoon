@@ -245,7 +245,8 @@ def run(root: Path, output: Path, probe: Path, case_data: dict, launch, signing_
              Edit(path, "private def signingV6 ", "⟨0, index, ByteArray.empty", "⟨0, index - 1, ByteArray.empty"))
     target = "historical_utxo_mixed_probe"
     with isolated_lean(root, work, edits, receipt) as mutant:
-        build_lean(mutant, work, target, commands, seconds=100, memory_mib=4096)
+        # Same cold mixed-probe build as the reset control, not the smaller component probe.
+        build_lean(mutant, work, target, commands, seconds=160, memory_mib=4096)
         binary = work / target
         shutil.copy2(mutant / ".lake/build/bin" / target, binary)
         executable = identity(binary, executable=True)
