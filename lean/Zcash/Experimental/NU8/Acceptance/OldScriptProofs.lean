@@ -12,6 +12,45 @@ open Zcash.Pools.Transparent.Script
 
 attribute [local simp] bind Except.bind pure Except.pure throw Except.mapError
 
+theorem Job.signing_wire (j : Job) (wire : j.tx.Wire) : j.signing.Wire := by
+  cases j with
+  | mk _ tx => cases tx <;> exact wire
+
+@[simp] theorem Job.signing_bytes (j : Job) : j.signing.bytes = j.tx.bytes := by
+  cases j with
+  | mk _ tx => cases tx <;> rfl
+
+/-- V5 and V6 already have the complete digest after the BLAKE schedule.
+No external double-SHA answer is necessary or allowed in this lane. -/
+theorem Job.signing_complete (j : Job) {hash prim events} (wire : j.tx.Wire)
+    (legal : ∀ t d b, VM.Event.verify t d b ∈ events →
+      ScriptDigest.DigestSpec hash prim j.signing j.previous j.input t d) :
+    ScriptDigest.check hash j.signing j.previous j.input events [] = .ok () := by
+  induction events with
+  | nil => rfl
+  | cons event rest ih =>
+    have later := ih fun _ _ _ mem => legal _ _ _ (List.mem_cons_of_mem _ mem)
+    cases event with
+    | attempt _ | hash _ _ _ _ => exact later
+    | verify t d b =>
+      obtain ⟨demand, built, same⟩ :=
+        (ScriptDigest.message_iff (j.signing_wire wire)).mpr (legal t d b List.mem_cons_self)
+      cases demand with
+      | ready digest =>
+        subst d
+        simp [ScriptDigest.check, built, ScriptDigest.consume, ScriptDigest.Demand.value, later]
+      | sha256d bytes =>
+        have suffix := (legal t d b List.mem_cons_self).1
+        cases choice : j.tx with
+        | v5 view =>
+          cases tree : Zcash.Transaction.SignatureDigest.V5.tree view (ScriptDigest.context j.previous j.input t) <;>
+            simp [Job.signing, choice, ScriptDigest.message, ScriptDigest.plan, suffix,
+              Except.map, Except.mapError, Functor.map, tree] at built
+        | v6 view =>
+          cases tree : Zcash.Transaction.SignatureDigest.V6.tree view (ScriptDigest.context j.previous j.input t) <;>
+            simp [Job.signing, choice, ScriptDigest.message, ScriptDigest.plan, suffix,
+              Except.map, Except.mapError, Functor.map, tree] at built
+
 theorem v5Wire {c v} (h : Zcash.Transaction.V5.decodeExact c = .ok v) :
     (Zcash.Validation.Historical.ActionAuthorization.TxView.v5 v).Wire := by
   have wire := (Zcash.Transaction.V5.decodeExact_view_iff c v).mp h
@@ -200,7 +239,7 @@ private theorem scan_sound (hash : Zcash.Primitives.Blake2b256.Interpretation)
         cases replayed : VM.replay (program j) r.events with
         | error e => simp [replayed] at ok
         | ok verdict =>
-          cases checked : ScriptDigest.check hash j.tx j.previous j.input r.events with
+          cases checked : ScriptDigest.check hash j.signing j.previous j.input r.events [] with
           | error e => simp [replayed, checked] at ok
           | ok valid =>
             cases valid
@@ -211,10 +250,10 @@ private theorem scan_sound (hash : Zcash.Primitives.Blake2b256.Interpretation)
               have tail : scan hash js rs = .ok () := by simpa [replayed, checked] using ok
               apply Covered.cons
               · refine ⟨coords.1, coords.2, ?_, ?_, ?_⟩
-                · exact (ScriptExecution.replay_exact _ _ _ _ _ _).mp replayed
+                · simpa only [Job.signing_bytes] using (ScriptExecution.replay_exact j.signing j.input j.wire j.coin _ _).mp replayed
                 · exact truth r (by simp)
                 · intro trial digest result member
-                  exact ScriptDigest.check_sound (wire j (by simp)) checked member
+                  exact ScriptDigest.check_sound (j.signing_wire (wire j (by simp))) checked (by simp) member
               · apply ih rs
                 · intro x member; exact truth x (by simp [member])
                 · intro x member; exact wire x (by simp [member])
@@ -225,11 +264,11 @@ primitive meanings, and every digest it actually requested. -/
 def FailedSource (hash : Zcash.Primitives.Blake2b256.Interpretation) (prim : VM.Primitives)
     (j : Job) (r : Record) (cause : VM.Failure) : Prop :=
   r.occurrence = j.occurrence ∧ r.input = j.input ∧
-  VM.Evaluation (Zcash.Validation.Historical.ScriptExecution.context j.tx j.input j.wire)
+  VM.Evaluation (Zcash.Validation.Historical.ScriptExecution.context j.signing j.input j.wire)
     (j.wire.scriptSig.extract j.tx.bytes) j.coin.scriptPubKey r.events (.error cause) ∧
   (∀ e ∈ r.events, VM.Meaning prim e) ∧
   (∀ trial digest result, VM.Event.verify trial digest result ∈ r.events →
-    Zcash.Validation.Historical.ScriptDigest.DigestSpec hash j.tx j.previous j.input trial digest)
+    Zcash.Validation.Historical.ScriptDigest.DigestSpec hash prim j.signing j.previous j.input trial digest)
 
 theorem scan_failed (hash : Zcash.Primitives.Blake2b256.Interpretation)
     (prim : VM.Primitives) (jobs : List Job) (records : List Record)
@@ -254,7 +293,7 @@ theorem scan_failed (hash : Zcash.Primitives.Blake2b256.Interpretation)
         cases replayed : VM.replay (program j) r.events with
         | error e => simp [replayed] at failed
         | ok verdict =>
-          cases checked : ScriptDigest.check hash j.tx j.previous j.input r.events with
+          cases checked : ScriptDigest.check hash j.signing j.previous j.input r.events [] with
           | error e => simp [replayed, checked] at failed
           | ok valid =>
             cases valid
@@ -266,9 +305,9 @@ theorem scan_failed (hash : Zcash.Primitives.Blake2b256.Interpretation)
                     Except.error (Error.script occurrence input cause) at failed
                 cases failed
                 refine ⟨j, by simp, r, by simp, rfl, rfl, coords.1, coords.2, ?_, truth r (by simp), ?_⟩
-                · exact (ScriptExecution.replay_exact _ _ _ _ _ _).mp replayed
+                · simpa only [Job.signing_bytes] using (ScriptExecution.replay_exact j.signing j.input j.wire j.coin _ _).mp replayed
                 · intro trial digest result member
-                  exact ScriptDigest.check_sound (wire j (by simp)) checked member
+                  exact ScriptDigest.check_sound (j.signing_wire (wire j (by simp))) checked (by simp) member
               · change Except.error Error.association = Except.error (.script occurrence input cause) at failed
                 cases failed
             | ok success =>

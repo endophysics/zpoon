@@ -81,7 +81,7 @@ def export(*, definition_body: dict | None = None, theorem_type: dict | None = N
     theorem["home_module"] = "Zcash.Proofs"
     return {
         "schema": integrity.LEAN_EXPORT_SCHEMA,
-        "toolchain": {"lean": "4.35.0"},
+        "toolchain": {"lean": "4.37.1"},
         "modules": [
             {"module": "Zcash.Spec", "imports": []},
             {"module": "Zcash.Proofs", "imports": [{"module": "Zcash.Spec"}]},

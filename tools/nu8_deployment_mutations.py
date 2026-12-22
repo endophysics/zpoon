@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build isolated NU8 mutation challenges against the current source checkout.
 
-Each case copies the complete source dependency cone and the five Lean 4.35
+Each case copies the complete source dependency cone and the five Lean 4.37.1
 companion roles for unchanged imports into a private, single-entry LEAN_PATH.
 The changed module and every reverse import in the chosen cone are rebuilt.
 No checkout source or shared build artifact is modified. Results distinguish

@@ -390,6 +390,18 @@ theorem signing_success_operands
   | done layout policy _ =>
     exact ⟨_, layout, policy.resolve_left (by simp [required])⟩
 
+private theorem checked_verify_origin
+    (run : Checked ctx c events result) (member : Event.verify trial digest b ∈ events) :
+    ∃ answer, result = .ok answer ∧ trial = makeTrial c ∧ StrictDER c.operand ∧
+      KeySyntax c.key ∧ c.operand = trial.der.push trial.tag := by
+  cases run <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+  case verify nonempty der key suffix tag available width =>
+    rcases member with impossible | found
+    · cases impossible
+    · cases found
+      exact ⟨_, rfl, rfl, der, key, suffix⟩
+  all_goals cases member
+
 /-- Every actual verification comes from the admitted key and DER operand. -/
 theorem search_verify_origin
     (run : Search ctx site si ki sigs keys events result)
@@ -401,19 +413,13 @@ theorem search_verify_origin
   | complete => simp at member
   | short => simp at member
   | fail enough check =>
-    cases check <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at member <;>
-      cases member
+    obtain ⟨_, impossible, _⟩ := checked_verify_origin check member
+    contradiction
   | step enough check next ih =>
     simp only [List.mem_append] at member
     rcases member with first | rest
-    · cases check <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at first
-      case empty => cases first
-      case key => cases first
-      case verify nonempty der key suffix tag available width =>
-        rcases first with impossible | found
-        · cases impossible
-        · cases found
-          exact ⟨_, rfl, by simp, der, key, suffix⟩
+    · obtain ⟨_, _, eq, der, key, suffix⟩ := checked_verify_origin check first
+      exact ⟨_, eq, by simp, der, key, suffix⟩
     · obtain ⟨c, eq, belongs, der, key, suffix⟩ := ih rest
       refine ⟨c, eq, ?_, der, key, suffix⟩
       split at belongs

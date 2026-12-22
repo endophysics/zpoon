@@ -83,38 +83,9 @@ private def shaChannel (j : Json) : Except String Block.Staged.ShaExchange := do
   return fun requests => requests.filterMap fun r =>
     (table.find? (·.1 == r.input)).map fun d => ⟨r,d.2⟩
 
-open Std.Internal.Parsec Std.Internal.Parsec.String in
-/-- Read the outer request before JSON object insertion can overwrite an ID.
-Escaped and literal spellings of a key have the same decoded identity. -/
-private def outer : Parser Json := do
-  ws
-  if (← peek!) != '{' then return ← Json.Parser.anyCore
-  discard (pchar '{')
-  ws
-  if (← peek!) == '}' then
-    discard (pchar '}')
-    ws
-    return .obj ∅
-  let field := do
-    discard (pchar '"')
-    let key ← Json.Parser.str
-    ws
-    discard (pchar ':')
-    ws
-    return (key, ← Json.Parser.anyCore)
-  let first ← field
-  let fields ← manyCore (pchar ',' *> ws *> field) #[first]
-  discard (pchar '}')
-  ws
-  let mut result : Std.TreeMap.Raw String Json := ∅
-  for (key,value) in fields do
-    if result.contains key then fail "ambiguous request"
-    result := result.insert key value
-  return .obj result
-
-open Std.Internal.Parsec Std.Internal.Parsec.String in
-def parseLine (line : String) : Except String Json :=
-  Parser.run (outer <* eof) line
+/-- The pinned parser rejects repeated decoded keys at every nesting level,
+including differently escaped spellings of the same request ID. -/
+def parseLine (line : String) : Except String Json := Json.parse line
 
 private def envelope (j : Json) : Except String (String × Block.Input × Bool) := do
   unless (← j.getObj?).size == 12 do throw "unexpected fields"

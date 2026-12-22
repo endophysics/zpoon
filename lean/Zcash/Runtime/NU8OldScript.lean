@@ -21,16 +21,17 @@ private def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Na
     (j : Job) (ordinal : Nat) (event : VM.Event) : IO VM.Event := do
   let context := Json.mkObj [("source", identity), ("job", toJson job),
     ("transaction", toJson j.occurrence),
-    ("version", toJson (Zcash.Validation.Historical.ScriptExecution.version j.tx)),
+    ("version", toJson (Zcash.Validation.Historical.ScriptExecution.version j.signing)),
     ("branch", toJson j.tx.branch), ("input", toJson j.input), ("ordinal", toJson ordinal)]
   match event with
   | .attempt _ => throw (IO.userError "old-script protocol: unexpected local attempt")
   | .hash .. => backend.call context event
   | .verify trial .. =>
     match ← Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake
-        job j.occurrence j.tx j.previous j.input ordinal trial with
+        job j.occurrence j.signing j.previous j.input ordinal trial with
     | .error e => throw (IO.userError s!"old-script digest: {reprStr e}")
-    | .ok digest => backend.call context (.verify trial digest.val false)
+    | .ok (.ready digest) => backend.call context (.verify trial digest.val false)
+    | .ok (.sha256d _) => throw (IO.userError "non-modern demand for V5/V6 Script")
 
 /-- Collect real, dynamically reached VM calls. Digest requests are made for
 actual trials, using their original event ordinals and resolved outputs. The

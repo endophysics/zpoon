@@ -65,7 +65,6 @@ theorem run_sound {p : Primitives} {input : Input} {note : Note}
   simp_all [OutgoingClause, PlaintextClause, SeedClause, CommitmentClause,
     EphemeralClause, Note.diversifier, Note.seed, Note.valueBytes, Note.version,
     ock, kdf, gd, psi, rcm]
-  simp [byteEq eskEq, byteEq commitEq, byteEq epkEq]
 
 private instance : LawfulBEq ByteArray where
   eq_of_beq := byteEq

@@ -62,9 +62,8 @@ private theorem search_demand (h : Search ctx site si ki sigs keys events result
 private theorem signing_demand (h : Signing ctx site ops stack events result)
     (mem : Event.verify t digest b ∈ events) : TrialDemand ctx site t := by
   cases h with
-  | bad _ => simp at mem
-  | failed _ search => exact search_demand search mem
-  | done _ search => exact search_demand search mem
+  | bad _ | policy _ _ _ => simp at mem
+  | failed _ _ search | done _ _ search => exact search_demand search mem
 
 /-- An attempt immediately precedes its verification in the same trace. -/
 def AttemptBefore (t : Trial) (digest : ByteArray) (b : Bool) (events : List Event) : Prop :=
@@ -106,9 +105,8 @@ private theorem search_attempt (h : Search ctx site si ki sigs keys events resul
 theorem signing_trial_attempt (h : Signing ctx site ops stack events result)
     (mem : Event.verify t digest b ∈ events) : AttemptBefore t digest b events := by
   cases h with
-  | bad _ => simp at mem
-  | failed _ search => exact search_attempt search mem
-  | done _ search => exact search_attempt search mem
+  | bad _ | policy _ _ _ => simp at mem
+  | failed _ _ search | done _ _ search => exact search_attempt search mem
 
 inductive SigningEvent : Event → Prop where
   | attempt : SigningEvent (.attempt c)
@@ -212,9 +210,8 @@ theorem located_attempt (located : LocatedEvent ctx phase code (.attempt candida
   obtain ⟨s, ins, events, result, frame, active, _, _, sign, mem⟩ := located
   refine ⟨s, ins, frame, active, ?_⟩
   cases sign with
-  | bad _ => simp at mem
-  | failed _ search => exact search_candidate search mem
-  | done _ search => exact search_candidate search mem
+  | bad _ | policy _ _ _ => simp at mem
+  | failed _ _ search | done _ _ search => exact search_candidate search mem
 
 /-- The location witness also fixes DER, key syntax, suffix and policy. -/
 theorem located_trial_demand (h : LocatedDemand ctx phase program t digest b) :

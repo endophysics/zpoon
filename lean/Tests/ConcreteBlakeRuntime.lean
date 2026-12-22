@@ -1,6 +1,7 @@
 module
 
 import Lean
+meta import Zcash.Meta.CompilerLowering
 import Zcash.Runtime.Historical.MixedBlockProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
@@ -282,7 +283,7 @@ run_cmd do
   let used := calls env ``MixedBlockProbe.run
   for n in used do
     let some info := env.find? n | throwError "missing runtime dependency: {n}"
-    if info.isUnsafe || (Compiler.getImplementedBy? env n).isSome || (getExternAttrData? env n).isSome then
+    if Zcash.Meta.unreviewedRuntime env n info then
       throwError "unreviewed Zcash runtime substitution: {n}"
     if let .defnInfo d := info then
       if d.value.hasSorry then throwError "admitted runtime body: {n}"
@@ -318,6 +319,6 @@ run_cmd do
                          ``Zcash.Runtime.SignatureDigest.exchange] do
         if deps.contains forbidden then throwError "local hash reaches {forbidden}"
     IO.println s!"CONCRETE_BLAKE_RUNTIME {root} -> {required}"
-  IO.println "CONCRETE_BLAKE_RUNTIME checked Zcash bodies: no unsafe, extern, implemented_by or sorry"
+  IO.println "CONCRETE_BLAKE_RUNTIME checked Zcash bodies: no unreviewed runtime substitution or sorry"
 
 end Tests.ConcreteBlakeRuntime

@@ -172,6 +172,7 @@ def audit_source(modules, roots, full):
     return '''module
 import Lean
 import Lean.Util.CollectAxioms
+meta import Zcash.Meta.CompilerLowering
 ''' + imports + mutants + '''
 namespace AcceptanceAudit
 open Lean Elab Command
@@ -215,11 +216,11 @@ private meta def requireType (env : Environment) (root : Name) (required : List 
 private meta def safeBodies (env : Environment) (root : Name) : CommandElabM Unit := do
   for n in bodyClosure env root do
     let some info := env.find? n | throwError "missing body dependency {n}"
-    if info.isUnsafe || (Compiler.getImplementedBy? env n).isSome || (getExternAttrData? env n).isSome then
+    if Zcash.Meta.unreviewedRuntime env n info then
       throwError "runtime substitution or unsafe body: {n}"
     if let some value := info.value? (allowOpaque := true) then
       if value.hasSorry then throwError "admitted body: {n}"
-  IO.println s!"BODIES {root} no unsafe/extern/implemented_by/sorry in project closure"
+  IO.println s!"BODIES {root} no unreviewed substitution or sorry in project closure"
 ''' + ('''-- Mutants are deliberately local controls, never acceptance implementations.
 open Zcash.Experimental.NU8.Acceptance Zcash.Validation.Historical
 -- Applying the exact interface detects strengthened assumptions even when
@@ -387,7 +388,7 @@ def main():
     modules = CORE_MODULES if args.core else FULL_MODULES
     try:
         with (output / 'Build.log').open('wb') as log:
-            targets = ['+' + m if m.startswith('Tests.') else m for m in modules]
+            targets = ['+' + m for m in [*modules, 'Zcash.Meta.CompilerLowering']]
             if not args.core:
                 targets += ['Zcash', 'Zcash.Experimental.NU8', '+Tests.NU8WireDomain']
             built = subprocess.run(['lake', 'build', *targets], cwd=ROOT / 'lean', env=env,

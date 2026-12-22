@@ -24,6 +24,13 @@ structure Job where
   wire : InputView
   coin : Output
 
+/-- A retained NU8 legacy job can only originate in V5 or V6. In particular
+its signing plan cannot consume a pre-Overwinter SHA transcript. -/
+def Job.signing (j : Job) : ScriptDigest.TxView :=
+  match j.tx with
+  | .v5 v => .v5 v
+  | .v6 v => .v6 v
+
 structure Record where
   occurrence : Nat
   input : Nat
@@ -99,7 +106,7 @@ def plan (p : Policy.Prepared) : Except Error (List Job) :=
   planRows p.request.parameters.epoch p.proposal.rows
 
 def program (j : Job) : VM.Plan Unit :=
-  ScriptExecution.program j.tx j.input j.wire j.coin
+  ScriptExecution.program j.signing j.input j.wire j.coin
 
 /-- Each record is consumed exactly once, including scripts with no primitive
 calls. A failed script is reported only after its reached messages are checked. -/
@@ -109,7 +116,7 @@ def scan (hash : Zcash.Primitives.Blake2b256.Interpretation) :
   | j :: js, r :: rs => do
     if r.occurrence ≠ j.occurrence ∨ r.input ≠ j.input then throw .association
     let verdict ← (VM.replay (program j) r.events).mapError Error.replay
-    let _ ← (ScriptDigest.check hash j.tx j.previous j.input r.events).mapError Error.signing
+    let _ ← (ScriptDigest.check hash j.signing j.previous j.input r.events []).mapError Error.signing
     match verdict with
     | .error e => if rs.isEmpty then throw (.script j.occurrence j.input e) else throw .association
     | .ok () => scan hash js rs
@@ -125,11 +132,11 @@ def finish (hash : Zcash.Primitives.Blake2b256.Interpretation) (p : Policy.Prepa
 def InputSource (hash : Zcash.Primitives.Blake2b256.Interpretation) (prim : VM.Primitives)
     (j : Job) (r : Record) : Prop :=
   r.occurrence = j.occurrence ∧ r.input = j.input ∧
-  VM.Evaluation (ScriptExecution.context j.tx j.input j.wire)
+  VM.Evaluation (ScriptExecution.context j.signing j.input j.wire)
     (j.wire.scriptSig.extract j.tx.bytes) j.coin.scriptPubKey r.events (.ok ()) ∧
   (∀ e ∈ r.events, VM.Meaning prim e) ∧
   (∀ trial digest result, VM.Event.verify trial digest result ∈ r.events →
-    ScriptDigest.DigestSpec hash j.tx j.previous j.input trial digest)
+    ScriptDigest.DigestSpec hash prim j.signing j.previous j.input trial digest)
 
 /-- Exact, non-truncating alignment of original inputs with resolved coins. -/
 inductive Paired (occurrence : Nat) (tx : TxView) (previous : List Output) :

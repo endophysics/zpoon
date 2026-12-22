@@ -40,14 +40,15 @@ def check_isolated() -> None:
         package = root / "lean"
         (package / "Zcash/Meta").mkdir(parents=True)
         shutil.copyfile(ROOT / "lean/lean-toolchain", package / "lean-toolchain")
-        shutil.copyfile(ROOT / "lean/Zcash/Meta/IntegrityExport.lean", package / "Zcash/Meta/IntegrityExport.lean")
-        (package / "lakefile.toml").write_text('name = "controlledTerms"\n[[lean_lib]]\nname = "Guarded"\n')
+        for module in ("CompilerLowering.lean", "IntegrityExport.lean"):
+            shutil.copyfile(ROOT / "lean/Zcash/Meta" / module, package / "Zcash/Meta" / module)
+        (package / "lakefile.toml").write_text('name = "controlledTerms"\n[[lean_lib]]\nname = "Guarded"\n[[lean_lib]]\nname = "Zcash"\n')
         path = package / "Guarded.lean"
         selected = root / "contract.json"
 
         def build(text):
             path.write_text(text)
-            result = subprocess.run(["lake", "build", "Guarded"], cwd=package, stdout=subprocess.PIPE,
+            result = subprocess.run(["lake", "build", "Guarded", "Zcash.Meta.CompilerLowering"], cwd=package, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, check=False)
             if result.returncode:
                 raise AssertionError("control did not reach integrity; Lean failed to build:\n" + result.stdout)
@@ -78,8 +79,6 @@ def check_isolated() -> None:
         (package / "Zcash/Control/Exec.lean").write_text("def Control.candidateHeight : Nat := 1\n")
         (package / "Zcash/Spec.lean").write_text("def Control.genesisHeight : Nat := 0\n")
         (package / "Zcash/Relations.lean").write_text("import Zcash.Control.Exec\n\n" + BASE)
-        with (package / "lakefile.toml").open("a") as config:
-            config.write('\n[[lean_lib]]\nname = "Zcash"\n')
         subprocess.run(["lake", "build", "Zcash.Spec", "Zcash.Relations"], cwd=package, check=True,
                        stdout=subprocess.DEVNULL)
         exported = integrity.export_environment(root, modules)
@@ -146,8 +145,11 @@ def check_module_private_closure() -> None:
         root = Path(temporary)
         package = root / "lean"
         (package / "Zcash/Meta").mkdir(parents=True)
+        (root / "tools").mkdir()
+        shutil.copyfile(ROOT / "tools/LeanArtifactHashes.lean", root / "tools/LeanArtifactHashes.lean")
         shutil.copyfile(ROOT / "lean/lean-toolchain", package / "lean-toolchain")
-        shutil.copyfile(ROOT / "lean/Zcash/Meta/IntegrityExport.lean", package / "Zcash/Meta/IntegrityExport.lean")
+        for module in ("CompilerLowering.lean", "IntegrityExport.lean"):
+            shutil.copyfile(ROOT / "lean/Zcash/Meta" / module, package / "Zcash/Meta" / module)
         (package / "lakefile.toml").write_text('name = "moduleControl"\n[[lean_lib]]\nname = "Zcash"\n')
         core = package / "Zcash/Core.lean"
         facade = package / "Zcash/Spec.lean"
@@ -176,12 +178,65 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
 
         def build(text: str):
             core.write_text(text)
-            run("lake", "build", "Zcash.Spec")
+            run("lake", "build", "Zcash.Spec", "Zcash.Meta.CompilerLowering")
             return integrity.export_environment(root, ["Zcash.Spec"])
 
         policy = integrity.selected_import_policy(["Zcash.Spec", "Zcash.Core"], [])
         document = {**CATALOG, "import_policy": policy}
         baseline_export = build(core_text)
+        integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+        from lean_artifacts import module_files
+        artifacts = module_files(package / ".lake/build/lib/lean/Zcash/Core.olean")
+        for suffix, artifact in artifacts.items():
+            original = artifact.read_bytes()
+            try:
+                artifact.write_bytes(original + b"stale")
+                try:
+                    integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+                except integrity.IntegrityError as error:
+                    if "differs from build trace" not in str(error):
+                        raise
+                else:
+                    raise AssertionError(f"stale {suffix} accepted")
+            finally:
+                artifact.write_bytes(original)
+        private = artifacts[".olean.private"]
+        original = private.read_bytes()
+        try:
+            private.unlink()
+            try:
+                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+            except integrity.IntegrityError as error:
+                if "missing or indirect artifact" not in str(error):
+                    raise
+            else:
+                raise AssertionError("missing private artifact accepted")
+        finally:
+            private.write_bytes(original)
+        try:
+            core.write_text(core_text + "\n-- stale source\n")
+            try:
+                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+            except integrity.IntegrityError as error:
+                if "differs from build trace" not in str(error):
+                    raise
+            else:
+                raise AssertionError("stale source accepted")
+        finally:
+            core.write_text(core_text)
+        trace = private.with_name("Core.trace")
+        original_trace = trace.read_text()
+        try:
+            trace.write_text(original_trace.replace("Lean 4.37.1", "Lean 4.35.0"))
+            try:
+                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+            except integrity.IntegrityError as error:
+                if "compiler identity" not in str(error):
+                    raise
+            else:
+                raise AssertionError("old compiler trace accepted")
+        finally:
+            trace.write_text(original_trace)
         baseline = integrity.propose(root, document, baseline_export)
         if baseline["integrity"]["violations"]:
             raise AssertionError(f"module baseline failed: {baseline['integrity']['violations']}")
@@ -245,7 +300,7 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
 
         build(core_text)
         facade.write_text("module\nimport Zcash.Core\n")
-        run("lake", "build", "Zcash.Spec")
+        run("lake", "build", "Zcash.Spec", "Zcash.Meta.CompilerLowering")
         run("lake", "env", "lean", "Consumer.lean", ok=False)
         private_facade = integrity.export_environment(root, ["Zcash.Spec"])
         violations = integrity.propose(root, document, private_facade)["integrity"]["violations"]
@@ -257,7 +312,7 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
         (runtime / "Bad.lean").write_text("module\npublic def Zcash.Runtime.bad : Nat := 1\n")
         (package / "Zcash/Middle.lean").write_text("module\nmeta import Zcash.Runtime.Bad\n")
         facade.write_text("module\nimport Zcash.Middle\npublic import Zcash.Core\n")
-        run("lake", "build", "Zcash.Spec")
+        run("lake", "build", "Zcash.Spec", "Zcash.Meta.CompilerLowering")
         exported = integrity.export_environment(root, ["Zcash.Spec"])
         violations = integrity.propose(root, document, exported)["integrity"]["violations"]
         if not any("Zcash.Spec -> Zcash.Middle -> Zcash.Runtime.Bad" in v for v in violations):

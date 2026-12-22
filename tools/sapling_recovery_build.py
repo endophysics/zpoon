@@ -65,7 +65,7 @@ def _inputs(root):
 def _modules(root):
     config = tomllib.loads((root / 'lean/lakefile.toml').read_text())
     roots = {item['name']: item['root'] for item in config['lean_exe']}
-    imports = private_imports(root / 'lean', [*AUDITS, *(roots[k] for k in ACTORS)])
+    imports = private_imports(root / 'lean', [*AUDITS, 'Zcash.Meta.CompilerLowering', *(roots[k] for k in ACTORS)])
     return [line.removeprefix('import all ') for line in imports]
 
 
@@ -235,7 +235,7 @@ def _check_tools(root, deps, work, record):
     target = record['target']
     require(target['host'] and target['machine'] and 'host: ' + target['rust'] in versions['rustc'].splitlines()
             and target['lean'] in versions['lean'], 'missing baseline target')
-    require('CONCRETE_BLAKE_RUNTIME checked Zcash bodies: no unsafe, extern, implemented_by or sorry'
+    require('CONCRETE_BLAKE_RUNTIME checked Zcash bodies: no unreviewed runtime substitution or sorry'
             in (work / 'Tests.ConcreteBlakeRuntime.stdout.log').read_text(), 'missing runtime audit')
 
 

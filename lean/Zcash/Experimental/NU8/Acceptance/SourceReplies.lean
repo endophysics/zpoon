@@ -30,11 +30,11 @@ The signature-message condition applies to every reached verification,
 including a false result. -/
 def OldTrace (hash : Zcash.Primitives.Blake2b256.Interpretation)
     (prim : VM.Primitives) (j : OldScript.Job) : Prop :=
-  ∃ events, VM.Evaluation (ScriptExecution.context j.tx j.input j.wire)
+  ∃ events, VM.Evaluation (ScriptExecution.context j.signing j.input j.wire)
       (j.wire.scriptSig.extract j.tx.bytes) j.coin.scriptPubKey events (.ok ()) ∧
     (∀ e ∈ events, VM.Meaning prim e) ∧
     (∀ trial digest result, VM.Event.verify trial digest result ∈ events →
-      ScriptDigest.DigestSpec hash j.tx j.previous j.input trial digest)
+      ScriptDigest.DigestSpec hash prim j.signing j.previous j.input trial digest)
 
 /-- An empty unlocking script spending an OP_TRUE output needs no primitive
 calls, regardless of transaction context. -/

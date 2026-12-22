@@ -103,7 +103,7 @@ def _commands(lake, name, binary, source):
     module = MODULE + (".Model" if name == "offset-exec" else ".Proofs")
     return {
         "toolchain": ([lake, "env", "lean", "--version"], None),
-        "build": ([*build, TARGET], 300),
+        "build": ([*build, TARGET, "+Zcash.Meta.CompilerLowering"], 300),
         "execute": ([str(binary), str(source)], 30),
         "proofs": ([*build, MODULE + ".Proofs"], 120),
         "audit": ([lake, "env", "lean", "--run", "../../lean/Zcash/Meta/IntegrityExport.lean", "--",

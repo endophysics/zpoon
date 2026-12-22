@@ -83,7 +83,7 @@ def run(root: Path, output: Path) -> tuple[dict, list[dict]]:
             patch.write_text("".join(line for path in mutations for line in unified_diff(
                 (lean / path).read_text().splitlines(keepends=True),
                 (project / path).read_text().splitlines(keepends=True), f"a/lean/{path}", f"b/lean/{path}")))
-        run_process(project, directory, f"{label}-action-correspondence", [lake, "build", CORRESPONDENCE],
+        run_process(project, directory, f"{label}-action-correspondence", [lake, "build", CORRESPONDENCE, "Zcash.Meta.CompilerLowering"],
                     commands, timeout=180)
         _, stdout, status = run_process(project, directory, f"{label}-instanceOrderAndArity",
                                        [lake, "env", "lean", "--json", str(WITNESS)], commands,

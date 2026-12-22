@@ -225,8 +225,9 @@ theorem old_scan_complete {hash prim jobs records}
   | nil => rfl
   | @cons j r js rs input covered ih =>
     obtain ⟨occ, index, eval, truth, digest⟩ := input
-    have replay := (ScriptExecution.replay_exact j.tx j.input j.wire j.coin r.events (.ok ())).mpr eval
-    have checked := ScriptDigest.check_complete (wire j (by simp)) digest
+    have replay := (ScriptExecution.replay_exact j.signing j.input j.wire j.coin r.events (.ok ())).mpr
+      (by simpa only [OldScript.Job.signing_bytes] using eval)
+    have checked := j.signing_complete (wire j (by simp)) digest
     have tail := ih (fun x mem => wire x (by simp [mem]))
     simp [OldScript.scan, OldScript.program, occ, index, replay, checked, tail,
       bind, Except.bind, Except.mapError]

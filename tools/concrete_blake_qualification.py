@@ -128,7 +128,7 @@ def _audit(output):
     for name in RUNTIME:
         require(any(line.startswith('CONCRETE_BLAKE_RUNTIME ') and line.split(' -> ')[0].endswith('.' + name)
                     for line in runtime.splitlines()), 'missing runtime audit: ' + name)
-    require('checked Zcash bodies: no unsafe, extern, implemented_by or sorry' in runtime,
+    require('checked Zcash bodies: no unreviewed runtime substitution or sorry' in runtime,
             'missing executable audit')
     below, boundary, after, registry = sessions.lines(output / 'nu8.stdout.log')
     for height, row in enumerate((below, boundary, after), 598):

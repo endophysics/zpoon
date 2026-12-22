@@ -2,6 +2,7 @@ module
 
 import Lean
 import Lean.Util.CollectAxioms
+meta import Zcash.Meta.CompilerLowering
 import Zcash.Experimental.NU8.Economics
 import Zcash.Runtime.NU8EconomicsProbe
 meta import Zcash.Experimental.NU8.Economics.Payouts
@@ -642,7 +643,7 @@ private meta def visit (env : Environment) (root : Name) (runtime : Bool) : Comm
     pending := pending.pop
     if seen.contains n then continue
     let some info := env.find? n | throwError "missing private dependency {n} of {root}"
-    if info.isUnsafe || (Compiler.getImplementedBy? env n).isSome || (getExternAttrData? env n).isSome then
+    if Zcash.Meta.unreviewedRuntime env n info then
       throwError "unreviewed project substitution: {n}"
     seen := seen.insert n
     let deps := if runtime then

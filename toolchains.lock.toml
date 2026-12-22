@@ -11,20 +11,26 @@ cargo_fuzz = "0.13.1"
 cargo_fuzz_cli_build_rust = "1.91.0"
 
 [lean]
-release = "v4.35.0"
-toolchain = "leanprover/lean4:v4.35.0"
-source_commit = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
+release = "v4.37.1"
+toolchain = "leanprover/lean4:v4.37.1"
+source_commit = "6be762c4573d467cf3159beda61a8e74cc269a36"
 source_repository = "https://github.com/leanprover/lean4"
-release_page = "https://github.com/leanprover/lean4/releases/tag/v4.35.0"
+release_page = "https://github.com/leanprover/lean4/releases/tag/v4.37.1"
 core = "bundled with the pinned Lean distribution"
 std = "bundled with the pinned Lean distribution"
 no_mathlib = true
 
 [lean.assets.linux-x86_64]
-url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst"
-observed_sha256 = "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
-observed_bytes = 594481375
-checksum_provenance = "locally acquired release bytes; this lock asserts no unpublished publisher SHA-256"
+url = "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+observed_sha256 = "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1"
+observed_bytes = 661235214
+checksum_provenance = "downloaded bytes matched GitHub release asset digest and size"
+
+[lean.assets.darwin-aarch64]
+url = "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+observed_sha256 = "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75"
+observed_bytes = 690173677
+checksum_provenance = "downloaded bytes matched GitHub release asset digest and size"
 
 [lean.checking]
 permitted_axioms = ["propext", "Classical.choice", "Quot.sound"]

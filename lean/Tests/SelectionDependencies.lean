@@ -2,6 +2,7 @@ module
 
 import Lean
 import Lean.Util.CollectAxioms
+meta import Zcash.Meta.CompilerLowering
 import Zcash.Chain.Historical.SelectionProofs
 import Zcash.Runtime.Historical.BranchProbe
 
@@ -171,7 +172,7 @@ private meta def closure (env : Environment) (root : Name) (runtime := false) : 
     if seen.contains n then continue
     seen := seen.insert n
     let some info := env.find? n | throwError "missing dependency {n} of {root}"
-    if info.isUnsafe || (Compiler.getImplementedBy? env n).isSome || (getExternAttrData? env n).isSome then
+    if Zcash.Meta.unreviewedRuntime env n info then
       throwError "unreviewed project substitution: {n}"
     if runtime && (match info with | .opaqueInfo _ => true | _ => false) then
       -- These two partial stream readers are the existing framing boundary.

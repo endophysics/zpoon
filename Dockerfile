@@ -11,8 +11,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential ca-certificates clang-18 cmake curl git libclang-18-dev pkg-config python3 zstd \
  && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.91.0
-RUN curl -fSL -o /tmp/lean.tar.zst https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst \
- && echo '7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d  /tmp/lean.tar.zst' | sha256sum -c - \
+RUN curl -fSL -o /tmp/lean.tar.zst https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst \
+ && echo 'dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  /tmp/lean.tar.zst' | sha256sum -c - \
  && mkdir -p /opt/lean \
  && tar --zstd -xf /tmp/lean.tar.zst -C /opt/lean --strip-components=1 \
  && rm /tmp/lean.tar.zst

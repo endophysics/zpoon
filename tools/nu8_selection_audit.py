@@ -168,7 +168,7 @@ def verify(root: Path, evidence: Path):
     markers += ['AXIOMS ' + n + ':' for n in ROOTS] + ['STATEMENT ' + n + ' ' for n in ROOTS]
     markers += ['DIRECT ' + PREFIX + n + ' -> ' + PREFIX + d for n, deps in PROOFS.items() for d in deps]
     markers += ['PATH ' + n + ' -> ' + d for n, deps in PATHS.items() for d in deps]
-    markers += ['BODIES ' + n + ' no unsafe/extern/implemented_by/sorry in project closure' for n in ['main', RUNTIME + 'runWith'] + EXEC]
+    markers += ['BODIES ' + n + ' no unreviewed substitution or sorry in project closure' for n in ['main', RUNTIME + 'runWith'] + EXEC]
     if any(m not in log for m in markers):
         raise ValueError('incomplete kernel audit log')
     for name, symbol in [('Stable0', PREFIX + 'greatest'), ('Stable1', PREFIX + 'greatest'), ('Sealed', PREFIX + 'Checked.mk')]:
