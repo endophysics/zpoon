@@ -37,7 +37,8 @@ def decodeProfile (bytes : ByteArray) : Except String Zcash.Network.Historical.P
 
 /-- Only the explicitly selected, byte-pinned original regression has an
 external schedule. Never overlay a generic or already scheduled profile. -/
-def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat) : IO Replay := do
+def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
+    (supervision : Option NoteTree.Supervision := none) : IO Replay := do
   let bytes ← IO.FS.readBinFile input.profile
   let profile ← IO.ofExcept (decodeProfile bytes)
   let line ← IO.FS.readFile input.initPath
@@ -70,8 +71,9 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat) : IO Replay
   unless (output.getObjValAs? String "outcome").toOption == some "initialized" &&
       decide (initial.profile = deployment) do
     throw (IO.userError "genesis refused")
+  let trees := fun (b : NoteTree.Backend) => (supervision.map b.supervise).getD b
   let p : BranchProbe.Providers := ⟨input.sha, input.blake, ← History.Backend.create input.blake,
-    ← NoteTree.Backend.create input.native, ← NoteTree.Backend.createSapling input.native,
+    trees (← NoteTree.Backend.create input.native), trees (← NoteTree.Backend.createSapling input.native),
     true, ← IO.mkRef 0⟩
   try
     let file ← IO.FS.Handle.mk input.advance .read
@@ -97,9 +99,9 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat) : IO Replay
       throw (IO.userError "wrong historical cut")
     return ⟨initial, consensus, c⟩
   finally
-    p.note.stop
-    p.sapling.stop
-    p.history.stop
+    try p.note.stop finally
+      try p.sapling.stop finally p.history.stop
+    if let some s := supervision then s.confirm
 
 /-- The modern-only worker cannot opt into a partial prefix. -/
 def replay (input : Inputs) (legacyH600 := false) : IO Replay := replayTo input legacyH600 none

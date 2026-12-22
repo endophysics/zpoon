@@ -22,14 +22,18 @@ DEPLOYMENT = '740c0985ab6a39595d4a6c329f9274daeaf03d72'
 HISTORICAL = '5cd63adfac7609ea7643d0cd50ac42a74d0ba1d7'
 TARGET = 'aarch64-apple-darwin'
 SCOPE = 'fresh genesis replay and combined selection; excluded programs identified, not embedded'
-FORMAT = 'nu8-retained-selection-review-v1'
+FORMAT = 'nu8-retained-selection-review-v2'
+REVIEWED = 'bb4a4c3a69313019bcd5728dfacd35c85e84a3ec'
+SHARED = {'common-source-receipt.json': '7a269a441df37b43d0461ea75b536464db8aed15903f384f02e6f9f879f69083',
+          'selector-producer-final.json': '7bcf40b71fc2428d4ddc0b6513158088582ac1e3a774151479f5b38a809cc3de',
+          'worker-modules.json': 'dbb3cec1d62f881c5ccef6131499ad059619b7bf478fff506722d1fa89648444'}
 PINS = ['requirements/current-contract.json', 'requirements/model.json', 'requirements/historical-primitives.json',
         'requirements/vendor-zebra.json', 'decisions/modern-conformance.json', 'toolchains.lock.toml',
         'lean/lean-toolchain', 'lean/lakefile.toml', 'Cargo.toml', 'Cargo.lock',
         'fixtures/nu8-acceptance/configured-regtest-nu8-history.json', 'fixtures/nu8-acceptance/suffix.json',
         'fixtures/nu8-acceptance/live-suffix.json', 'profiles/configured-regtest-nu7.json']
 REQUIRED_LOGS = ['contract-diff.log', 'qualified.log', 'main-regression.log', 'mutations.log', 'controls.log',
-                 'mining.file', 'mining.sha256',
+                 'mining.file', 'mining.sha256', 'downstream.log', 'contract-update.log', 'providers-check.log',
                  'providers.file', 'providers.sha256', 'toolchain.log', 'lean.log', 'solver.log',
                  *(f'cargo-{i}.log' for i in range(1, 5))]
 
@@ -40,7 +44,8 @@ def read(path):
 
 def pins(source):
     roles = list(PINS)
-    for pattern in ('tools/*.py', 'crates/**/Cargo.toml', 'crates/**/Cargo.lock', 'crates/**/*.rs'):
+    for pattern in ('tools/*.py', 'tests/test_nu8_selection_*.py', 'crates/**/Cargo.toml',
+                    'crates/**/Cargo.lock', 'crates/**/*.rs'):
         roles.extend(str(p.relative_to(source)) for p in source.glob(pattern) if 'target' not in p.parts)
     return {f: file_info(source / f) for f in sorted(roles)}
 
@@ -63,6 +68,9 @@ def required(files):
                       'originals/Prefix-complete/bounded-native.stderr', 'originals/LivePrefix/suffix.json',
                       'originals/CrossFork/mining.json', 'originals/CrossFork/h505-common.json'}
     required_paths.update('logs/' + name for name in REQUIRED_LOGS)
+    required_paths.update('shared/' + name for name in (*SHARED, 'reconciliation.json'))
+    required_paths.update(('mutations/ignore-fdldf-check.log', 'mutations/positive-boundary-check.log',
+                           'mutations/positive-fdldf-check.log'))
     required_paths.update(f'sessions/{name}/{file}' for name in cases.ROOTS for file in
                           ('requests.jsonl', 'replies.jsonl', 'stderr.log', 'receipt.json', 'trees.json'))
     require(required_paths <= files.keys(), 'missing review roles: ' + ', '.join(sorted(required_paths - files.keys())))
@@ -110,13 +118,42 @@ def companions(root, identity, mutation):
             'mutation compiler')
 
 
+def reconcile(root, identity):
+    shared = root / 'shared'
+    for name, pin in SHARED.items():
+        require(file_info(shared / name)['sha256'] == pin, 'changed original handoff: ' + name)
+    old = read(shared / 'selector-producer-final.json')
+    deployed = read(shared / 'worker-modules.json')
+    prior = read(shared / 'common-source-receipt.json')
+    current = identity['sources']['lean']
+    overlap = set(deployed) & current.keys()
+    same, changed = {}, {}
+    for name in sorted(overlap):
+        original = deployed[name]['source']
+        require(original == prior['identicalLean'][name] == old['sources']['lean'][name], 'prior overlap: ' + name)
+        if original == current[name]:
+            same[name] = original
+        else:
+            changed[name] = {'deployment': original, 'selector': current[name]}
+    require(len(overlap) == prior['overlap'] and set(changed) == {
+        'Zcash.Runtime.Historical.NoteTree', 'Zcash.Runtime.NU8Prefix'}, 'unexpected shared dependency change')
+    for name in producer.PROVIDERS:
+        exact(identity['programs'][name], old['programs'][name], 'reused provider ' + name)
+    return {'reviewed': REVIEWED, 'deployment': DEPLOYMENT, 'previousWorker': prior['selectorCode'],
+            'identicalLean': same, 'different': changed, 'producer': file_info(root / 'producer.json'),
+            'boundary': 'Only selector tree supervision and prefix opt-in differ in the common closure. '
+                        'Rebuilt selector and fresh sessions; no campaign equivalence or new deployment execution.'}
+
+
 def check_producer(source, root, identity):
     logs = root / 'logs'
     commands = read(root / 'commands.json')
-    exact([commands[k] for k in ('format', 'workerSource', 'deploymentCheckpoint', 'historicalSelector',
+    exact([commands[k] for k in ('format', 'reviewed', 'deploymentCheckpoint', 'historicalSelector',
                                  'experimentalBase', 'platform')],
-          ['nu8-selection-commands-v1', '3777438489099c7cff796eaa675ab3023712ad2c', DEPLOYMENT,
-           HISTORICAL, BASE, TARGET], 'source and command identity')
+          ['nu8-selection-commands-v2', REVIEWED, DEPLOYMENT, HISTORICAL, BASE, TARGET], 'source and command identity')
+    require(re.fullmatch('[a-f0-9]{40}', commands['workerSource']) and commands['workerSource'] != REVIEWED,
+            'fresh worker checkpoint')
+    exact(read(root / 'shared/reconciliation.json'), reconcile(root, identity), 'shared handoff applicability')
     source_binding(identity['sources'], producer.sources(source))
     solver = program_binding(identity, logs)
     lock = tomllib.loads((source / 'toolchains.lock.toml').read_text())
@@ -124,7 +161,16 @@ def check_producer(source, root, identity):
     require(lock['project']['rust'] + '-' + TARGET in (logs / 'toolchain.log').read_text(), 'Rust target')
     for i in range(1, 5):
         require('Finished ' in (logs / f'cargo-{i}.log').read_text(), 'provider build completion')
-    require('Build completed successfully' in (logs / 'qualified.log').read_text(), 'qualified caller build')
+    for name in ('qualified', 'downstream'):
+        require('Build completed successfully' in (logs / (name + '.log')).read_text(), name + ' build')
+    exact((logs / 'providers-check.log').read_text().splitlines(),
+          [line.split()[1] + ': OK' for line in (logs / 'providers.sha256').read_text().splitlines()],
+          'reused native artifacts')
+    controls = (logs / 'controls.log').read_text()
+    for name in ('test_certified_prefix_and_competing_originals', 'test_capacity_is_not_selection',
+                 'test_partial_write_is_bounded_by_dispatch_deadline', 'test_cleanup_wait_failure_is_fail_stop',
+                 'test_cleanup_failure_cannot_emit_success_or_control_line', 'test_descriptor_digest_is_required'):
+        require(re.search('^' + name + r' .* \.\.\. ok$', controls, re.M), 'missing required control: ' + name)
     for family in ('controls', 'main-regression'):
         text = (logs / (family + '.log')).read_text()
         require(re.search(r'^Ran [1-9]\d* tests? in ', text, re.M) and text.rstrip().endswith('OK'), family + ' checks')
@@ -315,6 +361,21 @@ def joined(o):
                           (cold, 'cold-heavy', 'heavy600'), (cross, 'cold-funded-shielded', cases.L2),
                           (f, 'funded-shielded', cases.L2)]:
         exact(s.publications[label][3], digests[key], label + ' full published image')
+    for h in cases.LEGACY_ANCHORS:
+        exact(o['legacy'].plans[f'certified-anchor-{h}'], ['root'], 'settled certified prefix')
+    for session, label, parent in [(o['legacy'], 'extension-over-capacity', 'root'),
+                                   (cross, 'cross-over-capacity', cases.L1)]:
+        exact(session.publications[label], [parent, 'blocked', 0, observed.digest(session.states[parent])],
+              label + ' no attempted edge')
+    faults = o['faults']
+    for stage, parent, progress, replay in [('historical', 'root', 1, 97), ('activation', 'root', 94, 97),
+                                            ('modern', 'light599', 2, 3)]:
+        exact(faults.publications[stage + '-entered'], [parent, 'blocked', progress,
+              observed.digest(faults.states[parent])], stage + ' entered abort')
+        exact(faults.publications[stage + '-healthy'], [cases.L2, 'published', replay, digests[cases.L2]],
+              stage + ' healthy complete image')
+        for suffix in ('-stale-owner', '-aba'):
+            exact(faults.publications[stage + suffix][1:3], ['stale', 0], stage + suffix)
     return digests
 
 
@@ -359,7 +420,9 @@ def challenges(root: Path, source: Path):
             return
         raise ValueError('accepted substitution: ' + name)
     original = read(root / 'review.json')
-    for key in ('sessions/cold/replies.jsonl', 'sessions/funded/receipt.json', 'audit/manifest.json', 'mutations/receipt.json'):
+    for key in ('sessions/cold/replies.jsonl', 'sessions/funded/receipt.json', 'audit/manifest.json', 'mutations/receipt.json',
+                'sessions/frames/requests.jsonl', 'sessions/faults/stderr.log', 'sessions/faults/replies.jsonl',
+                'mutations/ignore-fdldf-check.log', 'mutations/positive-boundary-check.log', 'shared/reconciliation.json'):
         incomplete = dict(original['files'])
         del incomplete[key]
         reject('omit ' + key, 'missing review roles', required, incomplete)
@@ -413,4 +476,35 @@ def challenges(root: Path, source: Path):
                 broken = deepcopy(row['state'])
                 observed.meta(broken)['nsmValueBalance'] += observed.meta(session.states['root'])['nsmValueBalance']
                 reject('second reserve seed', 'published complete state', session.capture, cases.L2, broken)
+    # Use a checked initial image, not a second selector, to disrupt the new
+    # settled-policy cases and the preflight with the live ticket still saved.
+    with (root / 'sessions/legacy/replies.jsonl').open('rb') as stream:
+        legacy = observed.Observation(source, root / 'originals', 'legacy', load(stream.readline()),
+                                      trees(root, 'legacy', identity))
+        for step in legacy.script.steps:
+            row = load(stream.readline())
+            legacy.step(step, row)
+            if step.label == 'certified-anchor-599':
+                changed_tip = dict(row['checked'][0], status='outsideAnchor')
+                reject('false root exclusion', 'known contender inventory', legacy.envelope,
+                       dict(row, checked=[changed_tip]), step.label, True, 'checked', 0, 0)
+            if step.label == 'extension-over-capacity':
+                reject('understate replacement cost', 'side data', legacy.step, step,
+                       dict(row, detail=dict(row['detail'], required=0)))
+                reject('consume ticket on preflight', 'outcome, ownership or ticket', legacy.step, step,
+                       dict(row, ticket=None))
+                break
+    with (root / 'sessions/faults/replies.jsonl').open('rb') as stream:
+        labels = read(root / 'sessions/faults/receipt.json')['rows']
+        for (label, _, _), line in zip(labels, stream, strict=True):
+            if label == 'modern-entered':
+                trace = load(line)['attempts'][-1]
+                event = trace['treeFault']
+                block = (root / 'originals/MixedFixtures' / (cases.L2 + '.raw')).read_bytes()
+                reject('unretired stream', 'deadline or retirement', observed.tree_fault,
+                       dict(event, retired=False), 'refusal', block, trace['treeJob'])
+                reject('unrelated compression', 'dispatched compression', observed.tree_fault,
+                       dict(event, request='[]\n'), 'refusal', block, trace['treeJob'])
+    require({'unretired stream', 'understate replacement cost', 'false root exclusion'} <= set(rejected),
+            'missing challenge cases')
     return {'scope': 'trusted reader, post-transport negative controls', 'rejected': rejected}

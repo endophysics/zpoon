@@ -140,6 +140,23 @@ def handles (a b : Path) := (a.frames.take (a.frames.length - cut a b)).map (·.
 
 def replacement (a b : Path) := (b.frames.reverse.drop (cut a b)).map Frame.request
 
+/-- Operator capacity is outside eligibility and ticket ownership. Even a
+zero-cost plan still has to pass publishM's freshness and image checks. -/
+def defaultCapacity : Nat := 1024
+
+def Ticket.required (t : Ticket) : Nat := t.selected.length - t.common
+
+def Ticket.withinCapacity (t : Ticket) (limit : Nat) : Bool := decide (t.required ≤ limit)
+
+theorem replacement_cost (s : Book) (t : Tip) :
+    (ticket s t).required = (replacement s.current.active t.path).length := by
+  simp [Ticket.required, ticket, sequence, replacement]
+
+theorem within_capacity_iff (s : Book) (t : Tip) (limit : Nat) :
+    (ticket s t).withinCapacity limit = true ↔
+      (replacement s.current.active t.path).length ≤ limit := by
+  simp [Ticket.withinCapacity, replacement_cost]
+
 def Matches (a b : Path) : Prop :=
   sequence a = sequence b ∧ a.image.phase.ConsensusEq b.image.phase
 

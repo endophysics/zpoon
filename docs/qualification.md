@@ -2440,11 +2440,21 @@ strictly below activation. Supply advances only through that cut. The
 worker replays genesis and those advances, never a work score, supplied
 inventory or activation snapshot. Each compact, sorted JSON line includes
 `op`, `observe` and `owner` (the latest `[session,generation,revision]`).
+The byte limit is 32 MiB **including LF**. An optional leading
+`--frame-bytes N` lowers it (1 through 33554432). The worker bounds storage
+before decoding UTF-8 or parsing JSON. It reports `blocked` on the first
+excess byte and drains to LF without storing the tail. EOF during discard
+closes the loop; a shorter, unterminated body gets one refusal. A framing
+error issues no job and preserves the saved plan. Waiting for input or a
+reader of stdout has no deadline.
 
 - `policy` takes `limits`: `anchor` (missing `null`, explicit `"research"`
   or `{height,block}`), absolute minimum common height `retainedFrom`, and
   `maxUndo` (removed edges or `null`). No anchor is assumed at startup.
   A policy that excludes the incumbent does not authorize a replacement.
+  Settled heights are absolute, including genesis and the certified prefix
+  through the cut. This hash filter never substitutes for the original
+  occurrence sequence used to compare branches.
 - `receive` takes a `parent` ordinal (zero is the cut) and `notice`
   with `sourceHex` and `receivedAt`. The retained parent and complete bytes
   identify an occurrence. A duplicate keeps its rank. A known unchecked
@@ -2455,8 +2465,21 @@ inventory or activation snapshot. Each compact, sorted JSON line includes
   with the same bytes and a later check time. `Branch.Input.receivedAt`
   records that attempt, not the first notice. Times do not determine the
   common ancestor. Unsupported, blocked, stale and rejected are distinct.
-- `plan` saves one ticket. `publish` takes its `ticket.owner` as `ticket`
-  plus `budget`. The worker rechecks the decision and the replacement
+- `plan` saves one ticket and reports `detail.required`, `capacity` and
+  `withinCapacity` for the greatest history, **not** a promise of execution.
+  `Ticket.required` counts replacements, not undo. `replacement_cost` and
+  `within_capacity_iff` equate this count and its test with the length of
+  `replacement` after `cut` for a freshly issued ticket.
+- `capacity` takes a natural `edges` (initially 1024). This local limit is
+  outside policy, the registry and ticket ownership. If the current plan
+  exceeds it, `publish` reports `blocked` with the same detail, no checks,
+  unchanged state and a reusable ticket. Raise `edges` to at least `required`
+  and publish that ticket with a sufficient `budget`; there is no fallback
+  to a weaker prefix. A stale owner cannot use this shortcut.
+- `publish` takes `ticket.owner` as `ticket` plus a per-attempt `budget`.
+  This separate natural limit can exceed 1024. A deliberately smaller
+  budget can still interrupt an entered replay and retire its scopes.
+  The worker rechecks the decision and the replacement
   suffix, including historical edges before the actual activation parent.
   Success requires the full intended state and original sequence. Failure
   leaves the published path unchanged and retires attempted scopes.
@@ -2467,6 +2490,38 @@ inventory or activation snapshot. Each compact, sorted JSON line includes
   balances, FDLDF, issue journal and checked roster. `audit` with
   `checkpoint` reads the branch's historical seed report; its success is
   not a condition of eligibility or publication.
+
+**Provider ownership.** Run the selector from the repository root with
+POSIX Python 3.11 or later. Its prefix replay, historical branches and
+modern checker opt in to `tools/nu8_selection_tree.py`; other historical
+and acceptance workers retain their prior transport. Each Sapling or
+Action stream has its own supervisor and provider process group. The
+60,000 ms monotonic deadline covers dispatch writes and reply reads for
+one compression, including incomplete frames (16 KiB including LF), not
+startup, the whole block or arbitrary OS failure. On error the supervisor
+kills the group, waits for its leader (2 s cleanup limit) and closes pipes.
+A refusal (exit 2), timeout or malformed/foreign reply is operational,
+not a consensus negative. The selector checks retirement before continuing;
+failed cleanup or lost supervision is fail-stop. This assumes a functioning
+supervisor and OS, not containment of processes escaping their group.
+
+- Tickets bind session, generation and revision. Script/PQ scopes bind
+  session and job; shielded requests bind the job and are checked against
+  the exact batch in a fresh process. Equihash echoes the job and header
+  in a fresh exchange. The foreign-header control changes job, not session
+  at the same job.
+- Tree job numbers are stream-owner counters, not global session IDs.
+  Echoes bind job, round, original bytes' digest, parent, candidate, pool,
+  position and primitive input. Fresh process confinement separates owners;
+  failures retire streams without resetting the counters. Historical
+  immutable receipts are checked again against newly prepared jobs, not
+  treated as outstanding live replies.
+- Only `nu8_selection_controls --tree-faults` switches the Sapling peer at
+  three fixed test generations (1,000 ms deadline). The peer leaves a
+  partial reply open at H507, echoes the wrong job at H600, or refuses at
+  funded H602. Its stderr dispatch and the actor's `treeFault` record bind
+  the first compression and retirement. These are distinct from earlier
+  budget stops, authorization negatives and supply assumptions.
 
 `checked_publication` requires a certified authorized origin, the deployed
 checkers' primitive meanings and historical authorization residuals for
@@ -2483,6 +2538,15 @@ the adjacent descriptor separately, then run:
 ```sh
 python3 -B tools/nu8_selection_capsule.py --challenge "$ARCHIVE.tar.xz"
 ```
+
+Producer gates include `python3 -B tools/nu8_selection_review.py --evidence
+"$E" controls` and `seal`. The 1,025-edge ranking is supplied data, not a
+native chain. Real replays use 0/1 and 94/95 edge limits. The Lean boundary
+witnesses separate payloads, creators, map keys and values, FDLDF, reserve
+storage and occurrence sequences at `Matches` and connect refusal to
+`finish`. Supplied states are not a reachability claim. Ignoring FDLDF
+breaks the isolated witness after rebuilding its dependency; this is a
+proof control, not a changed native-history run or a full mutant build.
 
 The detached reader does not launch archived programs. It checks the
 source, compiler and provider identities, kernel and mutation records,

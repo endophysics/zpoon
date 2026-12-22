@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Collect fresh compression answers separately from trusted, offline review."""
 import argparse
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from nu8_acceptance_identity import dump
@@ -37,6 +40,19 @@ def collect(root, name, native):
     print(name, len(answers), 'distinct compression inputs', flush=True)
 
 
+def controls(root):
+    # The receipt is required by seal, including the focused anchor,
+    # capacity and strict tree-retirement tests, not just a suite total.
+    suites = ['test_nu8_selection_capsule', 'test_nu8_selection_reference', 'test_nu8_selection_tree']
+    suites.extend('catalog_requirements.CatalogRequirements.test_nu8_' + suffix for suffix in (
+        'selection_specification_requires_its_opt_in_facade', 'selection_cannot_claim_a_modeled_upgrade',
+        'economic_specification_uses_only_the_opt_in_root'))
+    with (root / 'logs/controls.log').open('wb') as log:
+        subprocess.run([sys.executable, '-B', '-m', 'unittest', '-v', *suites], cwd=reader.ROOT,
+                       env=dict(os.environ, PYTHONPATH=os.pathsep.join(('tests', 'tools'))),
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
+
+
 def seal(root):
     source = reader.ROOT
     lib = source / 'lean/.lake/build/lib/lean'
@@ -45,6 +61,8 @@ def seal(root):
                     reader.audit.module_files(Path(m.replace('.', '/') + '.olean')).items()} for m in modules}
     reader.producer.put(root / 'worker-companions.json', reader.cases.wire(companions))
     reader.producer.put(root / 'reference.json', reader.cases.wire(reference.run()))
+    reader.producer.put(root / 'shared/reconciliation.json', reader.cases.wire(
+        reader.reconcile(root, reader.read(root / 'producer.json'))))
     files = reader.inventory(root)
     reader.required(files)
     report = reader.evaluate(root, source)
@@ -60,10 +78,13 @@ def main():
     trees = sub.add_parser('trees')
     trees.add_argument('--native', type=Path, required=True)
     trees.add_argument('sessions', choices=list(ROOTS), nargs='+')
+    sub.add_parser('controls')
     sub.add_parser('seal')
     args = p.parse_args()
     root = args.evidence.resolve(strict=True)
-    if args.command == 'trees':
+    if args.command == 'controls':
+        controls(root)
+    elif args.command == 'trees':
         for name in args.sessions:
             collect(root, name, args.native.resolve(strict=True))
     else:

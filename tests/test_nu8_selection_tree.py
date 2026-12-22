@@ -1,0 +1,245 @@
+import importlib.util
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+
+SUPERVISOR = Path(__file__).resolve().parents[1] / 'tools/nu8_selection_tree.py'
+SPEC = importlib.util.spec_from_file_location('nu8_selection_tree', SUPERVISOR)
+tree = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(tree)
+
+# This is a real separate native-protocol peer, not a production test hook.
+PROVIDER = '''#!/usr/bin/env python3
+import os, sys, time
+mode = os.environ['PEER_MODE']
+with open(os.environ['PEER_PID'], 'w') as f:
+    f.write(str(os.getpid()))
+if mode == 'nonreading':
+    time.sleep(20)
+if mode == 'descendant':
+    if os.fork() == 0:
+        time.sleep(0.5)
+        with open(os.environ['PEER_PID'] + '.survived', 'w') as f:
+            f.write('survived')
+        os._exit(0)
+while True:
+    line = sys.stdin.buffer.readline()
+    if not line:
+        break
+    if mode == 'logged-refusal':
+        os.write(2, b'dispatch receipt\\n')
+        os._exit(2)
+    if mode == 'refusal':
+        os._exit(2)
+    if mode == 'closed':
+        os._exit(3)
+    if mode == 'partial':
+        os.write(1, b'partial')
+        time.sleep(20)
+    if mode == 'incomplete':
+        os.write(1, b'partial')
+        os._exit(0)
+    if mode == 'double':
+        os.write(1, b'one\\ntwo\\n')
+    elif mode == 'extra':
+        os.write(1, b'one\\nx')
+    elif mode == 'large':
+        os.write(1, b'x' * 16384 + b'\\n')
+    elif mode == 'boundary':
+        os.write(1, b'x' * 16383 + b'\\n')
+    elif mode == 'invalid':
+        os.write(1, b'\\xff\\n')
+    elif mode == 'magic':
+        os.write(1, b'!timeout\\n')
+    elif mode == 'malformed':
+        os.write(1, b'not-json\\n')
+    elif mode == 'split':
+        os.write(1, b'caf\\xc3')
+        time.sleep(0.02)
+        os.write(1, b'\\xa9\\n')
+    else:
+        os.write(1, line)
+'''
+
+
+class TreeSupervisorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.provider = self.root / 'provider'
+        self.provider.write_text(PROVIDER)
+        self.provider.chmod(0o755)
+        self.pidfile = self.root / 'pid'
+
+    def start(self, mode, *, deadline=200, channel='--note-tree-lines', wrapper=None):
+        env = os.environ.copy()
+        env.update(PEER_MODE=mode, PEER_PID=str(self.pidfile))
+        command = [sys.executable, '-I', '-S', '-B']
+        if wrapper is None:
+            command.append(str(SUPERVISOR))
+        else:
+            command.extend(['-c', wrapper, str(SUPERVISOR)])
+        command.extend([str(deadline), str(self.provider), channel])
+        return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=env)
+
+    def run_peer(self, mode, data, **kwargs):
+        self.pidfile.unlink(missing_ok=True)
+        proc = self.start(mode, **kwargs)
+        deadline = time.monotonic() + 3
+        while not self.pidfile.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        out, err = proc.communicate(data, timeout=5)
+        self.assertEqual(err, b'')
+        self.assertTrue(self.pidfile.exists(), mode)
+        pid = int(self.pidfile.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        return proc.returncode, out
+
+    def test_persistent_session_and_clean_shutdown(self):
+        for channel in ('--note-tree-lines', '--sapling-tree-lines'):
+            with self.subTest(channel=channel):
+                self.assertEqual(self.run_peer('echo', b'first\nsecond\n\n', channel=channel),
+                                 (0, b'first\nsecond\n'))
+
+    def test_malformed_reply_passes_unchanged_and_shutdown_is_silent(self):
+        self.assertEqual(self.run_peer('malformed', b'one\n\n'), (0, b'not-json\n'))
+        self.assertEqual(self.run_peer('split', b'one\n\n'), (0, 'café\n'.encode()))
+
+    def test_reply_limits_and_protocol_violations(self):
+        cases = {'large': b'!limit\n', 'invalid': b'!transport\n',
+                 'double': b'!transport\n', 'extra': b'!transport\n',
+                 'magic': b'!transport\n', 'incomplete': b'!transport\n',
+                 'closed': b'!transport\n'}
+        for mode, expected in cases.items():
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_peer(mode, b'request\n'), (0, expected))
+        self.assertEqual(self.run_peer('boundary', b'request\n\n'),
+                         (0, b'x' * 16383 + b'\n'))
+
+    def test_timeouts_and_refusal(self):
+        for mode, expected in [('partial', b'!timeout\n'),
+                               ('nonreading', b'!timeout\n'),
+                               ('refusal', b'!refusal\n')]:
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_peer(mode, b'x' * 16383 + b'\n'), (0, expected))
+
+    def test_request_bound_and_eof(self):
+        frame = b'x' * 16383 + b'\n'
+        self.assertEqual(self.run_peer('echo', frame + b'\n'), (0, frame))
+        self.assertEqual(self.run_peer('echo', b'x' * 16384 + b'\n'), (0, b'!limit\n'))
+        self.assertEqual(self.run_peer('echo', b'partial'), (1, b''))
+        self.assertEqual(self.run_peer('echo', b''), (1, b''))
+
+    def test_cleanup_failure_cannot_emit_success_or_control_line(self):
+        # Inject an OS failure only in the test launcher, after actually killing
+        # the group, so this checks fail-stop without leaving a live process.
+        wrapper = '''import os, runpy, sys
+real = os.killpg
+def fail(pid, sig):
+    try:
+        real(pid, sig)
+    except ProcessLookupError:
+        pass
+    raise PermissionError('injected cleanup failure')
+os.killpg = fail
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
+        for mode, data in [('partial', b'x\n'), ('refusal', b'x\n'),
+                           ('echo', b'\n')]:
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_peer(mode, data, wrapper=wrapper), (1, b''))
+
+    def test_termination_retires_provider_without_spoofing_a_result(self):
+        proc = self.start('nonreading')
+        deadline = time.monotonic() + 3
+        while not self.pidfile.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertTrue(self.pidfile.exists())
+        pid = int(self.pidfile.read_text())
+        proc.send_signal(signal.SIGTERM)
+        out, err = proc.communicate(timeout=5)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual((out, err), (b'', b''))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_shutdown_kills_provider_descendants(self):
+        self.assertEqual(self.run_peer('descendant', b'hello\n\n'), (0, b'hello\n'))
+        time.sleep(0.7)
+        self.assertFalse(Path(str(self.pidfile) + '.survived').exists())
+
+    def test_arbitrary_provider_arguments(self):
+        env = os.environ.copy()
+        env.update(PEER_MODE='echo', PEER_PID=str(self.pidfile))
+        proc = subprocess.Popen(
+            [sys.executable, '-I', '-S', '-B', str(SUPERVISOR), '500',
+             sys.executable, '-I', '-S', '-B', str(self.provider), '--sapling-tree-lines'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        out, err = proc.communicate(b'hello\n\n', timeout=5)
+        self.assertEqual((proc.returncode, out, err), (0, b'hello\n', b''))
+
+    def test_partial_write_is_bounded_by_dispatch_deadline(self):
+        env = os.environ.copy()
+        env.update(PEER_MODE='nonreading', PEER_PID=str(self.pidfile))
+        child = subprocess.Popen([str(self.provider), '--note-tree-lines'], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 start_new_session=True, bufsize=0, env=env)
+        os.set_blocking(child.stdin.fileno(), False)
+        os.set_blocking(child.stdout.fileno(), False)
+        original_write = os.write
+        calls = 0
+
+        def partial_write(fd, data):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return original_write(fd, data[:1])
+            raise BlockingIOError()
+
+        try:
+            with mock.patch.object(tree.os, 'write', side_effect=partial_write):
+                with self.assertRaises(tree.Failure) as failure:
+                    tree.exchange(child, b'request\n', 0.05)
+            self.assertEqual(failure.exception.kind, 'timeout')
+            self.assertGreater(calls, 1)
+        finally:
+            self.assertTrue(tree.cleanup(child))
+
+    def test_cleanup_wait_failure_is_fail_stop(self):
+        class Child:
+            pid = 123
+            stdin = mock.Mock()
+            stdout = mock.Mock()
+
+            def wait(self, timeout):
+                raise subprocess.TimeoutExpired('provider', timeout)
+
+        with mock.patch.object(tree.os, 'killpg'):
+            self.assertFalse(tree.cleanup(Child()))
+
+    def test_provider_stderr_is_inherited(self):
+        proc = self.start('logged-refusal')
+        out, err = proc.communicate(b'request\n', timeout=5)
+        self.assertEqual((proc.returncode, out, err),
+                         (0, b'!refusal\n', b'dispatch receipt\n'))
+
+    def test_failed_launch_reports_transport(self):
+        self.provider.unlink()
+        proc = self.start('echo')
+        out, err = proc.communicate(b'x\n', timeout=5)
+        self.assertEqual((proc.returncode, out, err), (0, b'!transport\n', b''))
+
+
+if __name__ == '__main__':
+    unittest.main()

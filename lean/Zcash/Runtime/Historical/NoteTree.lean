@@ -25,6 +25,17 @@ structure Session where private mk ::
   child : IO.Process.Child childConfig
   replies : Frames.Reader
 
+/-- Opt-in process supervision. A failed cleanup latches across the historical
+and modern catch boundaries: no next actor reply may claim retirement. -/
+structure Supervision where
+  broken : IO.Ref Bool
+  deadlineMs : Nat := 60000
+  command : Array String := #[]
+  capture : Option (IO.Ref (Option Json)) := none
+
+def Supervision.confirm (s : Supervision) : IO Unit := do
+  if ← s.broken.get then throw (IO.userError "unconfirmed tree provider retirement")
+
 /-- Owned by one worker. A successful child is reused across rounds and jobs. -/
 structure Backend where private mk ::
   path : String
@@ -33,6 +44,10 @@ structure Backend where private mk ::
   nextJob : IO.Ref Nat
   activeJob : IO.Ref (Option Nat)
   strictCleanup : Bool
+  supervision : Option Supervision
+
+def Backend.supervise (backend : Backend) (s : Supervision) : Backend :=
+  { backend with strictCleanup := true, supervision := some s }
 
 /-- Request loops promising checked retirement must not continue on a failed
 kill or wait. Historical workers retain their original best-effort policy. -/
@@ -40,23 +55,43 @@ def Backend.strict (backend : Backend) : Backend :=
   { backend with strictCleanup := true }
 
 def Backend.create (path : String) : IO Backend := do
-  pure ⟨path, "--note-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false⟩
+  pure ⟨path, "--note-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false, none⟩
 
 def Backend.createSapling (path : String) : IO Backend := do
-  pure ⟨path, "--sapling-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false⟩
+  pure ⟨path, "--sapling-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false, none⟩
 
 private def openSession (backend : Backend) : IO Session := do
   if let some session ← backend.session.get then return session
-  let child ← IO.Process.spawn {
-    toStdioConfig := childConfig, cmd := backend.path, args := #[backend.mode] }
+  let (cmd,args) := match backend.supervision with
+    | none => (backend.path, #[backend.mode])
+    | some s =>
+      let native := if s.command.isEmpty then #[backend.path] else s.command
+      ("python3", #["-I","-S","-B","tools/nu8_selection_tree.py", toString s.deadlineMs] ++ native ++ #[backend.mode])
+  let child ← IO.Process.spawn { toStdioConfig := childConfig, cmd, args }
   let session := ⟨child, ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle child.stdout) (maxFrameBytes - 1)⟩
   backend.session.set (some session)
   return session
 
+private def confirmExit (s : Supervision) (session : Session) (shutdown : Bool) : IO Unit := do
+  try
+    let code ← match ← session.child.tryWait with
+      | some code => pure code
+      | none => do
+        if shutdown then
+          session.child.stdin.putStrLn ""
+          session.child.stdin.flush
+        session.child.wait
+    unless code == 0 do throw (IO.userError "tree supervisor failed")
+  catch e =>
+    s.broken.set true
+    throw e
+
 def Backend.stop (backend : Backend) : IO Unit := do
   backend.activeJob.set none
   if let some session ← backend.session.swap none then
-    if (← session.child.tryWait).isNone then
+    if let some s := backend.supervision then
+      confirmExit s session true
+    else if (← session.child.tryWait).isNone then
       session.child.kill
       let _ ← session.child.wait
       pure ()
@@ -173,6 +208,11 @@ private def parseReply (request : Request) (expected : Json) (rows : Array Json)
 /-- EOF or an I/O failure is not mathematical null. Only an observed exit 2
 identifies a native refusal; don't block on a child that merely closed stdout. -/
 private def noReply (backend : Backend) : IO Error := do
+  if let some s := backend.supervision then
+    -- No control frame: a caught I/O exception must not masquerade as
+    -- confirmed supervisor retirement, even across a validator catch.
+    s.broken.set true
+    return .transportFailure
   if let some session ← backend.session.get then
     try
       if (← session.child.tryWait) == some 2 then return .nativeRefusal
@@ -181,13 +221,26 @@ private def noReply (backend : Backend) : IO Error := do
 
 private def transact (backend : Backend) (line : String) : IO (Except Error (Array Json)) := do
   try
+    let capture := backend.supervision.bind Supervision.capture
+    let started ← if capture.isSome then IO.monoMsNow else pure 0
     let session ← openSession backend
     session.child.stdin.putStr line
     session.child.stdin.flush
     match ← session.replies.readFrame with
     | .error _ => return .error .malformedReply
     | .ok none => return .error (← noReply backend)
-    | .ok (some body) => return readReplyArray body
+    | .ok (some body) =>
+      if let some s := backend.supervision then
+        if let some record := capture then
+          record.set (some (.mkObj [("request", .str line), ("reply", .str body),
+            ("elapsedMs", toJson ((← IO.monoMsNow) - started)), ("deadlineMs", toJson s.deadlineMs)]))
+        if body == "!refusal" || body == "!limit" || body == "!timeout" || body == "!transport" then
+          -- A supervisor control frame follows retirement, never a primitive result.
+          backend.session.set none
+          confirmExit s session false
+          return .error (if body == "!refusal" then .nativeRefusal else
+            if body == "!limit" then .requestLimit else .transportFailure)
+      return readReplyArray body
   catch _ => return .error (← noReply backend)
 
 /-- Shared framed session and strict JSON parser for both compression channels. -/

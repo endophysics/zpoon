@@ -24,6 +24,8 @@ EXEC = 'Zcash.Experimental.NU8.Selection.Exec'
 SPEC = 'Zcash.Experimental.NU8.Selection.Spec'
 EXEC_WITNESS = 'Tests.NU8SelectionMutationExec'
 SOURCE_WITNESS = 'Tests.NU8SelectionMutationSource'
+BOUNDARY_WITNESS = 'Tests.NU8SelectionMutationBoundary'
+FDLDF_WITNESS = 'Tests.NU8SelectionMutationFDLDF'
 WINNER = 'def winner (s : Book) := choose score Tip.rank (eligible s)'
 REVERSED = '''def winner (s : Book) :=
   (eligible s).foldl (fun best t => match best with
@@ -32,9 +34,18 @@ REVERSED = '''def winner (s : Book) :=
         then some t else some u) none'''
 TIE = 'w = total → s.rank t ≤ s.rank u'
 STEP = 'SourceTotal past (e :: xs) (total + w)'
+PHASE_MATCH = 'a.image.phase.ConsensusEq b.image.phase'
+IGNORE_FDLDF = '''Acceptance.RetainedCore.Phase.ConsensusEq
+    (match a.image.phase, b.image.phase with
+     | .modern x, .modern y => .modern {x with fdldf := y.fdldf}
+     | x, _ => x) b.image.phase'''
 CASES = [
     ('positive-exec', {}, EXEC_WITNESS, [EXEC], None),
     ('positive-source', {}, SOURCE_WITNESS, [SPEC], None),
+    ('positive-boundary', {}, BOUNDARY_WITNESS, [EXEC], None),
+    ('positive-fdldf', {}, FDLDF_WITNESS, [EXEC], None),
+    ('ignore-fdldf', {EXEC: [(PHASE_MATCH, IGNORE_FDLDF)]},
+     FDLDF_WITNESS, [EXEC], 'fdldf_separates'),
     # The independent witness calls the actual NU8 winner, not a stand-in fold.
     ('coupled-latest-tie', {EXEC: [(WINNER, REVERSED)],
                             SPEC: [(TIE, 'w = total → s.rank u ≤ s.rank t')]},
@@ -49,7 +60,7 @@ CASES = [
         'SourceTotal past (e :: xs) ((total + w) % (2 ^ 256))')]},
      SOURCE_WITNESS, [SPEC], 'source_add_once'),
 ]
-ROOTS = [EXEC_WITNESS, SOURCE_WITNESS]
+ROOTS = [EXEC_WITNESS, SOURCE_WITNESS, BOUNDARY_WITNESS, FDLDF_WITNESS]
 ENVIRONMENT = {'LEAN_PATH': 'isolated per-case overlay', 'LEAN_SRC_PATH': 'unset', 'LEAN_SYSROOT': 'unset'}
 
 
@@ -75,6 +86,9 @@ def _check_result(output, entry, terminal, expected_failure, witness_line):
         if terminal == EXEC_WITNESS:
             if 'unsolved goals' not in text:
                 raise ValueError('ranking witness did not expose a false goal')
+        elif terminal == FDLDF_WITNESS:
+            if 'omega could not prove' not in text:
+                raise ValueError('FDLDF witness did not expose a false goal')
         elif not any(x in text for x in ('Type mismatch', 'Application type mismatch')):
             raise ValueError('arithmetic witness did not expose a type mismatch')
 
@@ -84,6 +98,8 @@ def _witness_line(source, name):
     start = next(i for i, line in enumerate(lines) if line.startswith('theorem ' + name + ' '))
     if name == 'source_add_once':
         return next(i + 1 for i in range(start, len(lines)) if lines[i].startswith('  exact '))
+    if name == 'fdldf_separates':
+        return next(i + 1 for i in range(start, len(lines)) if lines[i].rstrip().endswith('<;> omega'))
     # Unsolved goals are reported at the enclosing `by`.
     return next(i + 1 for i in range(start, len(lines)) if lines[i].rstrip().endswith(':= by'))
 

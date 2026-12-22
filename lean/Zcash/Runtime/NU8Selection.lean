@@ -13,6 +13,34 @@ open Zcash.Chain.Historical.Selection (Anchor Limits Status Notice)
 structure Session where
   book : Book
   saved : Option Ticket := none
+  capacity : Nat := defaultCapacity
+
+private def cost (t : Ticket) (limit : Nat) : Json := Json.mkObj [
+  ("capacity", toJson limit), ("required", toJson t.required),
+  ("withinCapacity", toJson (t.withinCapacity limit))]
+
+/-- Only the test executable supplies a different tree command. The real
+backend still allocates the job and checks every reply. -/
+abbrev TreeControl := Nat → Option (Array String)
+
+private def withTree {α : Type} (b : NoteTree.Backend) (control : TreeControl) (g : Nat)
+    (traces : IO.Ref (Array Json)) (act : NoteTree.Backend → IO α) : IO α := do
+  let some supervisor := b.supervision | throw (IO.userError "missing selector deadline")
+  let some command := control g | do
+    let result ← act b
+    supervisor.confirm
+    return result
+  b.stop
+  let capture ← IO.mkRef (none : Option Json)
+  let controlled := b.supervise {supervisor with command, deadlineMs := 1000, capture := some capture}
+  let result ← act controlled
+  supervisor.confirm
+  let some observed ← capture.get | throw (IO.userError "controlled exchange not entered")
+  unless (← b.session.get).isNone && (← b.activeJob.get).isNone do
+    throw (IO.userError "tree stream or owner not retired")
+  traces.modify fun rows => rows.modify (rows.size - 1) fun row =>
+    row.setObjVal! "treeFault" (observed.setObjVal! "retired" (.bool true))
+  return result
 
 private def label (e : Status) := ((reprStr e).splitOn ".").getLast!
 
@@ -77,9 +105,11 @@ private def report (r : NU8Prefix.Replay) (s : Session) (status : Status) (rank 
 /-- The historical job tag is not an owner. Re-prepare and authorize from
 scratch, checking every retained observation against the new contextual jobs. -/
 private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
-    (traces : IO.Ref (Array Json)) (exchange : NU8Acceptance.ExchangeMap) (budget : Nat) : Validators IO :=
-  { historical := fun session c x => do
-      let outcome ← BranchProbe.attempt old budget c x
+    (traces : IO.Ref (Array Json)) (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
+    (budget : Nat) : Validators IO :=
+  { historical := fun session c x =>
+      withTree old.sapling tree c.generation traces fun sapling => do
+      let outcome ← BranchProbe.attempt {old with sapling} budget c x
       let code := match outcome with | .ok _ => "ok" | .error e => BranchProbe.code e
       traces.modify (·.push (.mkObj [("session",toJson session),("generation",toJson c.generation),
         ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
@@ -89,19 +119,19 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
       return outcome
     modern := fun session q => do
       if q.input.job ≥ budget then return .error (.operational "attempt budget")
-      NU8Acceptance.attempt modern session traces exchange q }
+      withTree modern.sapling tree q.input.job traces fun sapling =>
+        NU8Acceptance.attempt {modern with sapling} session traces exchange q }
 
 private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
-    (exchange : NU8Acceptance.ExchangeMap) : IO Session := do
+    (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl) : IO Session := do
   let s := session.book
   let traces ← IO.mkRef #[]
   let immediate := fun (e : Status) => do
     report r session e none 0 false #[]
     pure session
-  if line.utf8ByteSize > 32*1024*1024 then return ← immediate .blocked
   let .ok j := Json.parse line | return ← immediate .blocked
-  unless j.compress ++ "\n" == line do return ← immediate .blocked
+  unless j.compress == line do return ← immediate .blocked
   let .ok obj := j.getObj? | return ← immediate .blocked
   let .ok key := j.getObjVal? "owner" >>= readOwner | return ← immediate .blocked
   let .ok op := j.getObjValAs? String "op" | return ← immediate .blocked
@@ -124,10 +154,13 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     | .ok (next,rank) =>
       let st := if next.journal.revision == s.journal.revision then Status.duplicate else .pending
       return ← reply {session with book := next} st (some rank) 0 .null
+  if op == "capacity" && obj.size == 4 then
+    let .ok edges := j.getObjValAs? Nat "edges" | return ← refuse .blocked
+    return ← reply {session with capacity := edges} .checked none 0 (toJson edges)
   if op == "plan" && obj.size == 3 then
     match plan s with
-    | .error e => return ← reply ⟨s,none⟩ e none 0 .null
-    | .ok t => return ← reply ⟨s,some t⟩ .checked (some t.rank) 0 .null
+    | .error e => return ← reply {session with saved := none} e none 0 .null
+    | .ok t => return ← reply {session with saved := some t} .checked (some t.rank) 0 (cost t session.capacity)
   if op == "audit" && obj.size == 4 then
     let .ok k := j.getObjValAs? Nat "checkpoint" | return ← refuse .blocked
     let (book,a) := audit s k
@@ -145,8 +178,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     | .error e => return ← refuse e
     | .ok next => return ← reply {session with book := next} .checked (some rank) 0 .null
   let .ok budget := j.getObjValAs? Nat "budget" | return ← refuse .blocked
-  if budget > 1024 then return ← refuse .blocked
-  let v := validators old modern traces exchange (s.current.generation + budget)
+  let v := validators old modern traces exchange tree (s.current.generation + budget)
   if op == "check" && obj.size == 6 then
     let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
     let .ok x := j.getObjVal? "block" >>= candidate | return ← refuse .blocked
@@ -156,37 +188,52 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     let some saved := session.saved | return ← refuse .stale
     let .ok claimed := j.getObjVal? "ticket" >>= readOwner | return ← refuse .blocked
     unless claimed = saved.owner do return ← refuse .stale
+    -- A stale plan never authorizes preflight. The capacity gate does not
+    -- enter a checker or consume the ticket. publishM still rechecks all fields.
+    if saved.owner = owner s ∧ saved.withinCapacity session.capacity = false then
+      return ← reply session .blocked (some saved.rank) 0 (cost saved session.capacity)
     let result ← publishM v s saved
-    return ← reply ⟨result.book,none⟩ result.status (some saved.rank) result.progress .null
+    return ← reply {session with book := result.book, saved := none}
+      result.status (some saved.rank) result.progress .null
   refuse .blocked
 
 /-- Both production and the separate damaged-exchange control start with
 an actual replay, never a caller-provided inventory, score, or tip. -/
-def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap) : IO Unit := do
+def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
+    (tree : TreeControl := fun _ => none) : IO Unit := do
+  let maxFrame := 32 * 1024 * 1024
+  let (limit,args) := match args with
+    | "--frame-bytes" :: n :: rest => (n.toNat?.getD 0,rest)
+    | _ => (maxFrame,args)
+  unless 1 ≤ limit && limit ≤ maxFrame do throw (IO.userError "invalid frame byte limit")
   let (legacy,args) := match args with | "--legacy-h600" :: rest => (true,rest) | _ => (false,args)
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded,root] := args
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native root-height")
   let some height := root.toNat? | throw (IO.userError "expected historical observation height")
-  let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩ legacy (some height)
+  let monitor : NoteTree.Supervision := {broken := ← IO.mkRef false}
+  let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩ legacy (some height) (some monitor)
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
-  let mut state : Session := ⟨start replay.controller session ⟨.missing,0,none⟩,none⟩
+  let mut state : Session := {book := start replay.controller session ⟨.missing,0,none⟩}
   let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
-    ← NoteTree.Backend.create native,← NoteTree.Backend.createSapling native,true,← IO.mkRef replay.controller.generation⟩
+    (← NoteTree.Backend.create native).supervise monitor, (← NoteTree.Backend.createSapling native).supervise monitor,
+    true,← IO.mkRef replay.controller.generation⟩
   let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true,
-    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
+    (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,← IO.mkRef NU8MixedShieldedWire.productionLimits⟩
   try
     report replay state .checked (some 0) 0 true #[]
-    let stdin ← IO.getStdin
+    -- The wire limit includes LF. Frames strips that byte and discards an
+    -- oversized tail without retaining it before returning the next body.
+    let reader ← Frames.Reader.ofStream (← IO.getStdin) (limit - 1)
     repeat
-      let line ← stdin.getLine
-      if line.isEmpty then break
-      state ← operate replay state line old p exchange
+      match ← reader.readFrame with
+      | .ok none => break
+      | .error _ => report replay state .blocked none 0 false #[]
+      | .ok (some body) => state ← operate replay state body old p exchange tree
   finally
     try NU8Acceptance.close p finally
-      old.history.stop
-      old.note.stop
-      old.sapling.stop
+      try old.history.stop finally
+        try old.note.stop finally old.sapling.stop
 
 def run (args : List String) : IO Unit := runWith args id
 

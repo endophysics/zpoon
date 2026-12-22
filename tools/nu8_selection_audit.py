@@ -23,6 +23,7 @@ MODULES = ['Zcash.Experimental.NU8.Selection', 'Zcash.Runtime.NU8SelectionMain']
 ROOTS = [PREFIX + x for x in (
     'greatest', 'source_greatest', 'publication', 'supply', 'audit_independent', 'checked_publication',
     'issued', 'advance', 'staged_step', 'Valid.inputs', 'Valid.certified', 'SourceTotal.unique',
+    'replacement_cost', 'within_capacity_iff',
     'SourceTotal.positive', 'route_old', 'route_new', 'Matches.modern', 'Provenance.readback',
     'Registry.Sound.complete', 'Registry.retry_after_deferral', 'Registry.reorder',
     'managed_start', 'Managed.afterReceive', 'Managed.afterConfigure', 'Managed.afterAttempt',
@@ -38,12 +39,14 @@ PROOFS = {
     'Managed.afterPublish': ['Atomic.publication', 'Atomic.refused', 'Atomic.preserved'],
     'Managed.non_decreasing': ['Managed.incumbent', 'Registry.winner_best'],
 }
-EXEC = [PREFIX + x for x in ('checkM', 'completeM', 'plan', 'publishM', 'switchM')]
+EXEC = [PREFIX + x for x in ('checkM', 'completeM', 'plan', 'publishM', 'switchM', 'Ticket.withinCapacity')]
 PATHS = {
     'main': [RUNTIME + 'run'],
     RUNTIME + 'run': [RUNTIME + 'runWith'],
     RUNTIME + 'runWith': [PREFIX + x for x in ('receive', 'completeM', 'plan', 'publishM', 'detach', 'audit')] + [
         'Zcash.Runtime.NU8Prefix.replayTo', 'Zcash.Runtime.NU8Acceptance.attempt',
+        'Zcash.Runtime.Historical.Frames.Reader.readFrame', 'Zcash.Runtime.Historical.NoteTree.Supervision.confirm',
+        PREFIX + 'Ticket.withinCapacity', PREFIX + 'Ticket.required',
         'Zcash.Runtime.Historical.BranchProbe.attempt', 'Zcash.Chain.Historical.Branch.validateM',
         'Zcash.Experimental.NU8.Acceptance.validateM', 'Zcash.Experimental.NU8.Acceptance.Deployment.select',
         'Zcash.Chain.Historical.Selection.choose', 'Zcash.Chain.Retained.switchM',

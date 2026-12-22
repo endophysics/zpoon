@@ -11,6 +11,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import platform
+import select
 import subprocess
 import sys
 
@@ -39,7 +40,7 @@ def put(path, content):
 
 
 def prepare(source, root, inputs, name, modern, fork):
-    legacy = name in ('legacy', 'foreign', 'stop')
+    legacy = name in cases.LEGACY_SESSIONS
     folder = cases.LEGACY if legacy else cases.FUNDED
     directory = root / folder
     fixtures = source / 'fixtures/nu8-acceptance'
@@ -60,7 +61,7 @@ def prepare(source, root, inputs, name, modern, fork):
             put(root / filename, (modern / filename).read_bytes())
         tree = 'ShieldedFixtures/live-h602-ironwood.json'
         put(root / tree, (modern / tree).read_bytes())
-        if name in ('cold', 'cross'):
+        if name in cases.FORK_SESSIONS:
             require(fork is not None, 'required alternative historical suffix')
             lines = (directory / 'advance.jsonl').read_bytes().splitlines(keepends=True)
             put(directory / 'through505.jsonl', b''.join(lines[:505]))
@@ -71,7 +72,7 @@ def prepare(source, root, inputs, name, modern, fork):
 
 
 def check_inputs(source, root, name):
-    legacy = name in ('legacy', 'foreign', 'stop')
+    legacy = name in cases.LEGACY_SESSIONS
     folder = root / (cases.LEGACY if legacy else cases.FUNDED)
     fixtures = source / 'fixtures/nu8-acceptance'
     original = source / 'profiles/configured-regtest-nu7.json' if legacy else fixtures / 'configured-regtest-nu8-history.json'
@@ -97,7 +98,7 @@ def check_inputs(source, root, name):
     if not legacy:
         require(info(original)['sha256'] == live['profile'], 'funded deployment')
         require(info(root / 'ShieldedFixtures/live-h602-ironwood.json')['sha256'] == live['ironwood'], 'tree witness')
-    if name in ('cold', 'cross'):
+    if name in cases.FORK_SESSIONS:
         lines = (folder / 'advance.jsonl').read_bytes().splitlines(keepends=True)
         require((folder / 'through505.jsonl').read_bytes() == b''.join(lines[:505]), 'common prefix')
 
@@ -106,7 +107,8 @@ def sources(source):
     modules = Closure(source, list(MODULES.values()), None).sources
     return {'lean': modules, 'scripts': {k: info(source / k) for k in (
         'tools/nu8_selection_scenarios.py', 'tools/nu8_selection_campaign.py', 'tools/nu8_selection_boundary.py',
-        'tools/nu8_header_provider.py',
+        'tools/nu8_header_provider.py', 'tools/nu8_transport_exchange.py',
+        'tools/nu8_selection_tree.py', 'tools/nu8_selection_tree_fault.py',
         'lean/lean-toolchain', 'lean/lakefile.toml', LOCK)}}
 
 
@@ -130,8 +132,12 @@ def identities(source, paths):
 
 
 def command(root, name, programs, lock):
-    args = ['@controls' if name == 'foreign' else '@worker']
-    if name in ('legacy', 'foreign'):
+    args = ['@controls' if name in ('foreign', 'faults') else '@worker']
+    if name == 'faults':
+        args.append('--tree-faults')
+    if name == 'frames':
+        args.extend(['--frame-bytes', str(cases.FRAME_BYTES)])
+    if name in cases.LEGACY_SESSIONS and name != 'stop':
         args.append('--legacy-h600')
     args.extend('originals/' + str(p.relative_to(root)) for p in genesis(root, name))
     args.extend(['@sha', '@blake', '@native', '@pq', programs['pq']['sha256'], lock, '@shielded', str(cases.ROOTS[name])])
@@ -140,9 +146,33 @@ def command(root, name, programs, lock):
 
 def request(step, owner, saved, tickets):
     req = dict(step.request, owner=owner)
+    if step.label == 'fragmented-utf8':
+        return (json.dumps(req, sort_keys=True, separators=(',', ':'), ensure_ascii=False) + '\n').encode()
+    if req['op'] == 'frame':
+        sample = dict(req, op='announce', advertised=1)
+        if step.label in ('over-limit', 'at-limit'):
+            width = cases.FRAME_BYTES - len(wire(sample)) + 1 + (step.label == 'over-limit')
+            return wire(dict(sample, advertised=int('1' * width)))
+        return {'invalid-utf8': b'"\xc3("\n', 'bad-json': b'[\n',
+                'noncanonical': b' ' + wire(sample), 'truncated': wire(sample)[:-1]}[step.label]
     if req['op'] == 'publish':
         req['ticket'] = saved if req['ticket'] == 'saved' else tickets[req['ticket']]
     return wire(req)
+
+
+def classification(name):
+    return {'foreign': 'fresh controlled header exchange',
+            'faults': 'fresh controlled tree exchanges'}.get(name, 'fresh combined worker')
+
+
+def fragments(step, line):
+    if step.label == 'fragmented-utf8':
+        # Deliver the leading byte of é separately from its continuation.
+        split = line.index(b'\xc3') + 1
+        return [line[:split], line[split:]]
+    if step.label in ('at-limit', 'over-limit'):
+        return [line[:1], line[1:-2], line[-2:-1], line[-1:]]
+    return [line]
 
 
 def run(evidence, name, paths, identity):
@@ -154,6 +184,7 @@ def run(evidence, name, paths, identity):
     actual = [str(paths[arg[1:]]) if arg.startswith('@') else
               str(evidence / arg) if arg.startswith('originals/') else arg for arg in args]
     receipts = []
+    writes = {}
     with (output / 'requests.jsonl').open('xb') as sent, (output / 'replies.jsonl').open('xb') as received, \
             (output / 'stderr.log').open('xb') as err:
         worker = subprocess.Popen(actual, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
@@ -174,9 +205,22 @@ def run(evidence, name, paths, identity):
                 line = request(step, reply['owner'], saved, tickets)
                 sent.write(line)
                 sent.flush()
-                worker.stdin.write(line)
-                worker.stdin.flush()
+                pieces = fragments(step, line)
+                early = step.label == 'over-limit'
+                if name == 'frames':
+                    writes[step.label] = {'sizes': list(map(len, pieces)), 'beforeLF': early}
+                for piece in (pieces[:-1] if early else pieces):
+                    worker.stdin.write(piece)
+                    worker.stdin.flush()
+                if step.label == 'truncated':
+                    worker.stdin.close()
+                if early:
+                    # Refusal must arrive while the overlong input is still open.
+                    require(select.select([worker.stdout], [], [], 10)[0], 'waiting for LF past frame limit')
                 reply = read(step.label, step.status, line)
+                if early:
+                    worker.stdin.write(pieces[-1])
+                    worker.stdin.flush()
                 if step.request['op'] == 'plan' and reply['ticket']:
                     tickets[step.label] = reply['ticket']['owner']
             worker.stdin.close()
@@ -188,7 +232,7 @@ def run(evidence, name, paths, identity):
             worker.stdout.close()
             worker.stdin.close()
     put(output / 'receipt.json', wire({'session': name, 'command': args, 'exit': 0,
-        'classification': 'fresh combined worker' if name != 'foreign' else 'fresh controlled header exchange',
+        'classification': classification(name), 'writes': writes,
         'producer': sha256(wire(identity)).hexdigest(), 'rows': receipts}))
     print(name, len(script.steps), 'commands; exit 0', flush=True)
 

@@ -6,6 +6,38 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import nu8_selection_reference as ref
+import nu8_selection_observations as observed
+import nu8_selection_scenarios as cases
+
+
+class AnchorTests(unittest.TestCase):
+    def test_certified_prefix_and_competing_originals(self):
+        # Reviewed H599 legacy root. The full campaign reconstructs every
+        # prefix entry; here only the three distinguishing heights are used.
+        reader = observed.Observation.__new__(observed.Observation)
+        reader.h, reader.active = 599, 'root'
+        prefix = [None] * 600
+        for h, block in cases.LEGACY_ANCHORS.items():
+            prefix[h] = [h, {'blockHash': block}]
+        reader.base = {'maps': {'prefix': prefix}}
+        fixture = cases.data(Path(__file__).resolve().parents[1] / 'fixtures/nu8-acceptance/suffix.json')
+        reader.blocks = {r['id']: cases.block_frame(bytes.fromhex(r['rawHex'])) for r in fixture['cases']}
+        reader.paths = {'root': [], cases.A: [cases.A], cases.B: [cases.A, cases.B], cases.ALT: [cases.ALT]}
+        def check(h, block, expected):
+            reader.limits = {'anchor': {'height': h, 'block': block}, 'maxUndo': None, 'retainedFrom': 0}
+            for path in reader.paths:
+                with self.subTest(height=h, block=block, path=path):
+                    self.assertEqual(reader.permitted(path), 'checked' if path in expected else 'outsideAnchor')
+        for h, block in cases.LEGACY_ANCHORS.items():
+            check(h, block, reader.paths)
+            check(h, '00' * 32, ())
+        hashes = {r['id']: r['headerHash'] for r in fixture['cases']}
+        check(600, hashes[cases.A], (cases.A, cases.B))
+        check(600, hashes[cases.ALT], (cases.ALT,))
+        check(601, hashes[cases.B], (cases.B,))
+        check(601, hashes[cases.A], ())
+        check(602, hashes[cases.B], ())
+        check(-1, cases.LEGACY_ANCHORS[599], ())
 
 
 class FiniteSelectionTests(unittest.TestCase):
@@ -18,6 +50,11 @@ class FiniteSelectionTests(unittest.TestCase):
         self.active = [self.a, self.b]
         self.opts = dict(base_height=100, base_work=123, activation=102,
                          horizon=100, max_undo=2)
+
+    def test_capacity_is_not_selection(self):
+        self.assertEqual(ref.capacity_example(),
+                         {'winner': 'leaf', 'ranking': ['leaf', 'prefix'], 'required': 1025,
+                          'fitsDefault': False, 'fitsRaised': True})
 
     def test_exact_work_and_bounds(self):
         self.assertEqual(ref.compact_work(self.heavy), 1 << 255)

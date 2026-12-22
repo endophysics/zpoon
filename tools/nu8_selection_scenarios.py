@@ -10,7 +10,16 @@ from pathlib import Path
 LEGACY = 'Prefix-complete'
 FUNDED = 'LivePrefix'
 FORK = 'CrossFork'
-ROOTS = {'legacy': 599, 'foreign': 599, 'stop': 599, 'funded': 599, 'cross': 505, 'cold': 505}
+LEGACY_SESSIONS = ('legacy', 'foreign', 'stop', 'frames')
+FORK_SESSIONS = ('cross', 'cold', 'faults')
+ROOTS = {**dict.fromkeys(LEGACY_SESSIONS, 599), 'funded': 599, **dict.fromkeys(FORK_SESSIONS, 505)}
+FRAME_BYTES = 512  # includes the terminating LF
+# Measured from the reviewed legacy originals, not from an actor reply.
+LEGACY_ANCHORS = {
+    0: '05a60a92d99d85997cce3b87616c089f6124d7342af37106edc76126334a2c38',
+    598: '007318d9b31a8f9ef79c8124c84f9028d0339826af250c31ad3fe3e682c7742d',
+    599: '00be9c2d900446c27cbc49d116363706bdde57a1ed4bdf99dcb4b7c0263799e1',
+}
 A, B, C = 'h600', 'h601', 'h602'
 ALT, BAD = 'h600-competing', 'h601-bad-legacy-auth'
 L0, L1, L2, L3 = ('live-h' + str(h) for h in range(600, 604))
@@ -63,7 +72,7 @@ def historical(path, start, end):
 
 
 def genesis(root, name):
-    legacy = name in ('legacy', 'foreign', 'stop')
+    legacy = name in LEGACY_SESSIONS
     folder = root / (LEGACY if legacy else FUNDED)
     profile = (folder / 'profile.json' if name != 'stop' else folder / 'bounded.json')
     init = folder / ('bounded-init.jsonl' if name == 'stop' else 'initialize.jsonl')
@@ -76,7 +85,7 @@ def originals(source, root, name):
     """Rebind candidates to frozen originals or the new miner's manifest."""
     fixtures = source / 'fixtures/nu8-acceptance'
     cases = {c['id']: c for c in data(fixtures / 'suffix.json')['cases']}
-    funded = name in ('funded', 'cross', 'cold')
+    funded = name not in LEGACY_SESSIONS
     if funded:
         cases = data(root / FUNDED / 'suffix.json')['cases']
     result = {}
@@ -90,7 +99,7 @@ def originals(source, root, name):
             block = bytearray(raw(result[A]))
             block[offset:offset+4] = value.to_bytes(4, 'little')
             result[key] = block_frame(block, result[A]['receivedAt'])
-    if name in ('cross', 'cold'):
+    if name in FORK_SESSIONS:
         light = historical(root / FUNDED / 'advance.jsonl', 1, 599)
         heavy = historical(root / FORK / 'advance.jsonl', 506, 599)
         for h in range(506, 600):
@@ -159,8 +168,29 @@ class Script:
     def detach(self, label, name='root', status='checked'):
         self.add(label, 'detach', status, full=True, name=name, rank=self.ranks[name])
 
+    def capacity(self, label, edges):
+        self.add(label, 'capacity', full=True, edges=edges)
+
+    def frames(self):
+        self.policy()
+        self.plan('before-bad-frames')
+        for label in ('over-limit', 'invalid-utf8', 'noncanonical', 'bad-json'):
+            self.add(label, 'frame', 'blocked')
+        self.add('at-limit', 'frame', 'announced')
+        self.publish('after-bad-frames', 'root', 0)
+        self.policy('fragmented-utf8', anchor={'height': 0, 'block': 'é'})
+        self.plan('utf8-policy-took-effect', 'empty')
+        self.policy('healthy-command')
+        self.plan('before-eof')
+        self.add('truncated', 'frame', 'blocked')
+
     def legacy(self):
         self.plan('no-trust', 'missingAnchor')
+        for height, block in LEGACY_ANCHORS.items():
+            self.policy('settled-' + str(height), anchor={'height': height, 'block': block})
+            self.plan('certified-anchor-' + str(height))
+        self.policy('wrong-root', anchor={'height': 599, 'block': LEGACY_ANCHORS[598]})
+        self.plan('outside-certified-prefix', 'empty')
         self.policy()
         self.add('high-advertisement', 'announce', 'announced', advertised=2**300)
         self.add('unknown-ordinal', 'receive', 'unknownParent', parent=700, notice=self.blocks[A])
@@ -179,8 +209,12 @@ class Script:
         self.inspect(A)
         self.publish('completion-invalidates', ALT, 0, status='stale')
         self.check(A, 'duplicate', label='repeat-completion')
+        self.capacity('no-replay', 0)
         self.plan('tie-first-reception')
-        self.publish('install-activation', A, 1)
+        self.publish('extension-over-capacity', A, 0, status='blocked', reason='capacity')
+        self.capacity('one-edge', 1)
+        self.publish('install-activation', A, 1, budget=1025)
+        self.capacity('legacy-default', 1024)
         self.plan('before-arrival')
         self.receive('target')
         self.publish('arrival-invalidates', A, 0, status='stale')
@@ -296,7 +330,8 @@ class Script:
         self.publish('cold-heavy', 'heavy600', 95)
 
     def cross(self):
-        self.policy()
+        settled = {'height': 505, 'block': raw(self.blocks['heavy506'])[4:36][::-1].hex()}
+        self.policy('cross-settled', anchor=settled)
         self.history('light')
         self.admit(L0, 'light599')
         self.inspect(L0)
@@ -316,8 +351,11 @@ class Script:
         self.plan('shorter-too-deep')
         self.policy('cut-pruned', retained=506)
         self.plan('shorter-pruned')
-        self.policy('exact-cut-and-depth', retained=505, undo=96)
+        self.policy('exact-cut-and-depth', anchor=settled, retained=505, undo=96)
+        self.capacity('short-by-one', 94)
         self.plan('heaviest-shorter')
+        self.publish('cross-over-capacity', 'heavy600', 0, status='blocked', reason='capacity')
+        self.capacity('exact-cross-cost', 95)
         self.publish('old-prefix-refusal', 'heavy600', 2, budget=2, status='blocked')
         self.plan('at-activation')
         self.publish('activation-refusal', 'heavy600', 94, budget=94, status='blocked')
@@ -327,6 +365,24 @@ class Script:
         self.plan('post-detach-alternative')
         self.publish('reapplied-heavy', 'heavy600', 95)
         self.add('selected-spine', 'audit', full=True, checkpoint=479)
+
+    def faults(self):
+        self.policy()
+        self.history('light')
+        for child, parent in ((L0, 'light599'), (L1, L0), (L2, L1)):
+            self.admit(child, parent)
+            self.inspect(child)
+        for label, count, reason, recovery in (
+                ('historical', 1, 'timeout', 97), ('activation', 94, 'association', 97),
+                ('modern', 2, 'refusal', 3)):
+            if label != 'historical':
+                self.detach(label + '-parent', 'root' if label == 'activation' else 'light599')
+            self.plan(label + '-ready')
+            self.publish(label + '-entered', L2, count, status='blocked', reason=reason)
+            self.plan(label + '-retry')
+            self.publish(label + '-stale-owner', L2, 0, status='stale', ticket=label + '-ready')
+            self.publish(label + '-healthy', L2, recovery)
+            self.publish(label + '-aba', L2, 0, status='stale', ticket=label + '-ready')
 
 
 def scenario(blocks, name):

@@ -127,6 +127,17 @@ def _control(expected, mutant):
     return {"reference": expected, "mutant": mutant, "distinguished": expected != mutant}
 
 
+def capacity_example():
+    """The review's supplied checked model, not an accepted 1,025-edge chain."""
+    chain = [_edge(str(h), 0x1d00ffff, h, activation=600) for h in range(600, 1625)]
+    candidates = [_candidate('prefix', 1, chain[:-1]), _candidate('leaf', 2, chain)]
+    model = compare_ranking(candidates, [], base_height=599, base_work=1, activation=600, horizon=0, max_undo=0)
+    winner = model['ranking'][0]
+    cost = 599 + len(next(c['path'] for c in candidates if c['id'] == winner)) - model['common_height'][winner]
+    return {'winner': winner, 'ranking': model['ranking'], 'required': cost,
+            'fitsDefault': cost <= 1024, 'fitsRaised': cost <= 1025}
+
+
 def run():
     """Run deterministic exhaustive model controls; return JSON-friendly results."""
     light, heavy = 0x1d00ffff, 0x01010000
@@ -203,6 +214,7 @@ def run():
         raise AssertionError("countermodel failed to distinguish")
     return {"scope": "finite supplied-data model only; not validator or runtime execution",
             "exhaustive_cases": checked, "example": expected,
+            "capacity": capacity_example(),
             "notice": {"first": first, "retry": retry, "registry": ranks},
             "future": {"before": before, "after": after},
             "unknown_parent_after_resolution": resolved,

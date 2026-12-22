@@ -8,6 +8,16 @@ open Zcash.Experimental.NU8.Acceptance
 at a later check of the identical header under a different owner. The normal
 backend still runs; neither validation nor the verdict is overridden. -/
 public def main (args : List String) : IO Unit := do
+  if let "--tree-faults" :: rest := args then
+    -- Generation numbers are from the fixed H505 script. Discovery and
+    -- all other publication edges use the production providers.
+    return ← Zcash.Runtime.NU8Selection.runWith rest id fun g => do
+      let kind ← match g with
+        | 604 => some "timeout"
+        | 797 => some "association"
+        | 898 => some "refusal"
+        | _ => none
+      return #["python3","-I","-S","-B","tools/nu8_selection_tree_fault.py",kind]
   let saved ← IO.mkRef (none : Option Header.Request)
   let used ← IO.mkRef false
   Zcash.Runtime.NU8Selection.runWith args fun b => {b with header := fun req => do

@@ -285,6 +285,8 @@ def run_reader(archive, challenge=False):
     with tempfile.TemporaryDirectory(prefix='nu8-selection-detached-') as temp:
         root = Path(temp)
         manifest = extract(archive, root)
+        require(reader.read(root / 'evidence/commands.json')['workerSource'] == manifest['head'],
+                'worker checkpoint differs from archived source')
         result = reader.verify(root / 'evidence', root / 'source')
         require(isinstance(result, dict), 'trusted reader returned invalid verification report')
         report = {'transport': 'verified; authenticate descriptor independently', 'head': manifest['head'],

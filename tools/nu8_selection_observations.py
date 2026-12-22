@@ -24,6 +24,7 @@ from nu8_selection_scenarios import data, genesis, header_hash, historical, orig
 REPLY = {'status', 'rank', 'owner', 'notices', 'height', 'phase', 'tip', 'work', 'progress', 'checked',
          'issued', 'state', 'ticket', 'attempts', 'detail'}
 POOLS = ('sapling', 'orchard', 'ironwood')
+TREE_FAULTS = ('timeout', 'association', 'refusal')
 
 
 def digest(obj):
@@ -58,7 +59,7 @@ def prefix(root, name):
         blocks.append(entry(block, h))
         total += compact_work(word(block, 104))
     recorded = data(advances.parent / f'h{height}.json')['state']
-    if name in ('legacy', 'foreign', 'stop'):
+    if name in cases.LEGACY_SESSIONS:
         profile['consensus']['activations']['nu8'] = 600
         recorded['profile']['consensus'] = profile['consensus']
         for item in (recorded['profile'], recorded['snapshot'][0]['state'], recorded['modern']):
@@ -161,17 +162,33 @@ def modern(root, case, block, parent, observed, frontier, records):
     return frontier
 
 
+def tree_fault(event, reason, block, job):
+    # The first Pedersen operation is the eager level-zero empty-tree call.
+    node = '01' + '00' * 31
+    expected = dict(job=job, round=0, pool='sapling', phase='empty', level=0, position=0,
+                    left=node, right=node, domain='Zcash_PH', message=(64 + (1 << 261)).to_bytes(65, 'little').hex(),
+                    candidate=header_hash(block), parent=block[4:36][::-1].hex(), rawSha256=sha256(block).hexdigest())
+    exact(event['request'], wire([expected]).decode(), reason + ' dispatched compression')
+    require(event['retired'] is True and event['deadlineMs'] == 1000 and type(event['elapsedMs']) is int and
+            event['elapsedMs'] >= (1000 if reason == 'timeout' else 0), reason + ' deadline or retirement')
+    reply = ('!' + reason if reason != 'association' else
+             wire([{'request': dict(expected, job=job-1), 'result': '00'*32}]).decode().rstrip('\n'))
+    exact(event['reply'], reply, reason + ' supervisor outcome')
+
+
 def attempt(trace, block, at, session, generation, height, deployment, status, reason, case, pq, parent, records):
     exact([trace['generation'], trace['height'], trace['profile'], trace['receivedAt'], trace['parent']],
           [generation, height, deployment, at, block[4:36][::-1].hex()], case + ' job owner or context')
     fingerprint = sha256(block).hexdigest()
+    fault = reason in TREE_FAULTS
+    require(('treeFault' in trace) == fault, case + ' unexpected or omitted tree exchange')
     if height < 600:
-        exact([trace['session'], trace['raw'], trace['status']],
-              [session, fingerprint, reason or ('resource' if status == 'blocked' else 'ok')], case + ' historical check')
+        code = 'provider' if fault else reason or ('resource' if status == 'blocked' else 'ok')
+        exact([trace['session'], trace['raw'], trace['status']], [session, fingerprint, code], case + ' historical check')
         return
-    exact(trace['status'], 'ok' if status == 'checked' else status, case + ' modern attempt')
+    exact(trace['status'], 'provider' if fault else 'ok' if status == 'checked' else status, case + ' modern attempt')
     if reason:
-        exact(trace['reason'], reason, case + ' refusal stage')
+        exact(trace['reason'], 'Sapling compression' if fault else reason, case + ' refusal stage')
     if status == 'timeDeferred' or reason == 'header context':
         exact([trace['earlySource'], trace['stages']], [fingerprint, ['admitted', 'prepared']], case + ' early refusal')
         return
@@ -225,6 +242,10 @@ def attempt(trace, block, at, session, generation, height, deployment, status, r
               case + ' checked PQ cost')
         require(trace['history']['leaves'] == height - 599, 'history write')
         runtime_trees.check(trace, meta(parent), effects, header_hash(block), fingerprint, records)
+    elif fault:
+        exact([trace['stages'], trace['sapling'], trace['action']], [stages.MILESTONES[:5], [], []],
+              case + ' tree fault after authorization')
+        require('history' not in trace and 'charges' not in trace, 'advanced after tree fault')
     else:
         exact(trace['stages'], stages.MILESTONES[:4], 'real shielded authorization refusal')
 
@@ -252,6 +273,9 @@ class Observation:
         self.states, self.frontiers = {}, {}
         self.plans, self.publications, self.pq = {}, {}, []
         self.jobs, self.old_jobs = 0, 0
+        self.capacity = 1024
+        self.faults = []
+        self.old_tree_jobs = 0
         self.agreement = {}
         self.windows = {'root': [(h['time'], h['nBits']) for h in
                                  projection._page_contents(self.base['snapshot'])['headers']]}
@@ -273,8 +297,14 @@ class Observation:
         if anchor is None:
             return 'missingAnchor'
         if isinstance(anchor, dict):
-            index = anchor['height'] - self.h - 1
-            if not (0 <= index < len(b) and self.tip(b[index]) == anchor['block']):
+            h = anchor['height']
+            if not 0 <= h <= self.h + len(b):
+                return 'outsideAnchor'
+            # prefix() checked the dense, absolute-height map against original
+            # genesis and every historical buffer. The candidate adds only b.
+            expected = (self.base['maps']['prefix'][h][1]['blockHash'] if h <= self.h
+                        else self.tip(b[h - self.h - 1]))
+            if expected != anchor['block']:
                 return 'outsideAnchor'
         if self.h + cut < self.limits['retainedFrom']:
             return 'pruned'
@@ -308,6 +338,10 @@ class Observation:
                       'cut': cut, 'modern': self.h + len(self.paths[chosen]) >= 600}
         self.tickets[label] = self.saved['owner']
         return self.saved['rank']
+
+    def cost(self, n):
+        required = len(self.paths[n]) - common(self.paths[self.active], self.paths[n])
+        return {'required': required, 'capacity': self.capacity, 'withinCapacity': required <= self.capacity}
 
     def capture(self, n, state):
         if n in self.states:
@@ -346,7 +380,7 @@ class Observation:
     def step(self, step, result):
         n, req, status, label = step.name, step.request, step.status, step.label
         op = req['op']
-        rank, attempts = None, []
+        rank, attempts, detail = None, [], None
         if op == 'receive' and n:
             rank = self.script.ranks[n]
             if status != 'duplicate':
@@ -380,8 +414,18 @@ class Observation:
         elif op == 'inspect':
             rank = self.script.ranks[n]
             self.capture(n, result['detail'])
+        elif op == 'capacity':
+            detail = self.capacity = req['edges']
         elif op == 'plan':
             rank = self.decide(label)
+            if self.saved is not None:
+                detail = self.cost(self.plans[label][0])
+        elif op == 'publish' and step.reason == 'capacity':
+            detail = self.cost(n)
+            rank = self.script.ranks[n]
+            require(not detail['withinCapacity'] and self.saved['rank'] == rank and self.saved['owner'] == self.owner()
+                    and not step.progress and status == 'blocked', label + ' capability outcome')
+            self.publications[label] = [self.active, status, step.progress, digest(result['state'])]
         elif op == 'publish':
             if self.saved is not None and req['ticket'] == 'saved':
                 rank = self.script.ranks[n]
@@ -391,7 +435,11 @@ class Observation:
                     suffix = self.paths[n][cut:]
                     progress = step.progress
                     attempted = min(req['budget'], len(suffix))
-                    require(progress + int(bool(step.reason)) == attempted, label + ' replay length')
+                    require(len(suffix) <= self.capacity, label + ' exceeded preflight')
+                    if step.reason in TREE_FAULTS:
+                        require(0 < progress < attempted and status == 'blocked', label + ' reached later edge')
+                    else:
+                        require(progress + int(bool(step.reason)) == attempted, label + ' replay length')
                     attempts = [(x, self.g+j, 'checked', '') for j, x in enumerate(suffix[:progress])]
                     if step.reason:
                         attempts.append((suffix[progress], self.g+progress, status, step.reason))
@@ -417,7 +465,7 @@ class Observation:
             require(d['historicalHeight'] == 599 and d['checkpoint'] == 479 and d['stored'] == d['logical'],
                     'wrong audited prefix')
         if op not in ('inspect', 'audit'):
-            exact(result['detail'], None, label + ' side data')
+            exact(result['detail'], detail, label + ' side data')
         require(len(attempts) == len(result['attempts']), label + ' attempted edge count')
         for (x, gen, outcome, reason), trace in zip(attempts, result['attempts'], strict=True):
             height = self.h + len(self.paths[self.script.parents[x]]) + 1
@@ -425,6 +473,8 @@ class Observation:
                     outcome, reason, x, self.pq, self.states.get(self.script.parents[x]), self.records)
             if height < 600:
                 self.old_jobs += 1
+                if outcome == 'checked' or reason in TREE_FAULTS:
+                    self.old_tree_jobs += 1
             else:
                 self.jobs += 1
                 exact(trace['treeJob'], self.jobs, label + ' fresh tree job')
@@ -434,6 +484,10 @@ class Observation:
                     exact(history, self.agreement.setdefault(x, history), label + ' replayed MMR')
                 if outcome == 'stale':
                     require('foreign-header:599:600' in trace['stages'], 'did not substitute the actual old job')
+            if reason in TREE_FAULTS:
+                event = trace['treeFault']
+                tree_fault(event, reason, raw(self.blocks[x]), self.old_tree_jobs if height < 600 else self.jobs)
+                self.faults.append([reason, event['request']])
         self.envelope(result, label, req['observe'], status, rank, step.progress)
 
 
@@ -443,10 +497,11 @@ def association(row, label, request, reply):
 
 
 def check_receipt(record, name, args, identity):
-    require(set(record) == {'command', 'session', 'exit', 'producer', 'classification', 'rows'} and
+    require(set(record) == {'command', 'session', 'exit', 'producer', 'classification', 'rows', 'writes'} and
             record['command'] == args and record['session'] == name and type(record['exit']) is int and
             record['exit'] == 0 and record['producer'] == digest(identity), name + ' execution receipt')
-    classification = 'fresh controlled header exchange' if name == 'foreign' else 'fresh combined worker'
+    classification = {'foreign': 'fresh controlled header exchange',
+                      'faults': 'fresh controlled tree exchanges'}.get(name, 'fresh combined worker')
     exact(record['classification'], classification, name + ' execution class')
 
 
@@ -465,18 +520,31 @@ def session(root: Path, source: Path, name: str, identity: dict, records):
             return load(reply)
         observed = Observation(source, inputs, name, line(0, 'genesis-replay'), records)
         require(len(record['rows']) == 1 + len(observed.script.steps), name + ' required observations')
+        writes = {}
         for i, step in enumerate(observed.script.steps, 1):
             q = qs.readline()
             saved = (observed.saved or {}).get('owner')
             require(q == producer.request(step, observed.owner(), saved, observed.tickets), step.label + ' input association')
+            if name == 'frames':
+                if step.label in ('over-limit', 'at-limit'):
+                    require(len(q) == cases.FRAME_BYTES + (step.label == 'over-limit'), 'wrong frame length')
+                writes[step.label] = {'sizes': list(map(len, producer.fragments(step, q))),
+                                      'beforeLF': step.label == 'over-limit'}
             observed.step(step, line(i, step.label, q))
         require(not qs.read() and not rs.read(), 'extra commands or observations')
-    pq = []
+    exact(record['writes'], writes, name + ' fragmented writes')
+    pq, dispatched = [], []
     for line in (folder / 'stderr.log').read_bytes().splitlines():
         answer = load(line)
+        if 'treeFault' in answer:
+            require(type(answer['pid']) is int and answer['pid'] > 0, 'missing fault peer')
+            dispatched.append([answer['treeFault'], answer['input']])
+            continue
         binding = answer['request']['binding']
         exact([answer['accepted'], binding['kind'], binding['binarySha256'], binding['lockSha256']],
               [True, 'pq', identity['programs']['pq']['sha256'], lock], 'PQ provider identity')
         pq.append([binding['id'], binding['job']])
     exact(pq, observed.pq, 'PQ execution owners')
+    exact(dispatched, observed.faults, 'child dispatch versus actor retirement')
+    exact([k for k, _ in dispatched], list(TREE_FAULTS) if name == 'faults' else [], 'required entered operations')
     return observed
