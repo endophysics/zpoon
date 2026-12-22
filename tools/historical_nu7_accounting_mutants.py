@@ -200,7 +200,8 @@ def compile_witnesses(lean: Path, directory: Path, operator: Operator, commands:
             f"{operator.name}: {_label(mutated)} did not audit both exact witness declarations")
     for report, dependency in zip(reports, ("sourceNsmFeeContribution", countermodel.dependency), strict=True):
         expected = f"Zcash.Validation.Historical.{dependency}"
-        require(isinstance(report.get("axioms"), list) and set(report["axioms"]) <= {"propext"}
+        # Lean 4.37 collects choice through the source arithmetic in these witnesses.
+        require(isinstance(report.get("axioms"), list) and set(report["axioms"]) <= {"propext", "Classical.choice"}
                 and report.get("directSourceDependencies") == [expected]
                 and report.get("allowedSourceDirectDependencies") == [expected],
                 f"{operator.name}: witness audit admitted an unexpected axiom or source dependency")
