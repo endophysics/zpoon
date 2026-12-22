@@ -13,7 +13,7 @@ defaultTargets = ["public_client"]
 [[require]]
 name = "zcashLean"
 git = "file:///absolute/path/to/zpoon"
-rev = "cc90b8fc78988d469b93a77a642c88e1a305afd4"
+rev = "91a33e1ae0fb932b75219082095315e3e8d22c56"
 subDir = "lean"
 
 [[lean_exe]]
@@ -32,7 +32,7 @@ that is not permission to import its verification harness.
 From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
 against the working copy. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
-`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision cc90b8fc78988d469b93a77a642c88e1a305afd4`.
+`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision 91a33e1ae0fb932b75219082095315e3e8d22c56`.
 The latter checks Lake's resolved revision and subdirectory. Both check imports
 and deny network and original checkout reads after provisioning. The portable
 quick command does not claim sandbox isolation. The separate
