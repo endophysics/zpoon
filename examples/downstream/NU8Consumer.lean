@@ -1,0 +1,17 @@
+module
+
+-- This is an opt-in aggregate, not a stable umbrella.
+import V7Envelope
+import V7Shielded
+import V7Transparent
+import V7Digests
+import TypedCoins
+import V7Legacy
+import V7PQ
+import V7Block
+import NU8Policy
+import NU8Acceptance
+import V7State
+import Zip219
+import FeesNsm
+import NU8DeploymentSelection

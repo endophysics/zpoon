@@ -1,0 +1,10 @@
+name = "zpoonPublicClient"
+defaultTargets = ["public_client"]
+
+[[require]]
+name = "zcashLean"
+path = "../../lean"
+
+[[lean_exe]]
+name = "public_client"
+root = "PublicClient"

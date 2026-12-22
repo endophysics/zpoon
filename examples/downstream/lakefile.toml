@@ -102,6 +102,13 @@ name = "NU8Policy"
 [[lean_lib]]
 name = "NU8Acceptance"
 
+# Explicit opt-in; its root imports the reviewed experimental consumer set.
+[[lean_lib]]
+name = "NU8Consumer"
+
+[[lean_lib]]
+name = "NU8DeploymentSelection"
+
 [[lean_lib]]
 name = "V7State"
 

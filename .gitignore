@@ -8,6 +8,8 @@
 /lean/.lake/
 /examples/downstream/.lake/
 /examples/downstream/lake-manifest.json
+/examples/public/.lake/
+/examples/public/lake-manifest.json
 /crates/*/target/
 __pycache__/
 .DS_Store
