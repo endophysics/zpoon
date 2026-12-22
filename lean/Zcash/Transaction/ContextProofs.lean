@@ -187,6 +187,8 @@ theorem checkTiming_height_lock_strict :
       mode := 0, network := 0, flags := 2, height := 6, blockTime := 0,
       version := 4, branch := 0, lockTime := 5, expiry := 0, sequences := [0]
     } = .accept := by
-  constructor <;> decide +kernel
+  simp [checkTiming, ValidTimingFlags, TimingHeightSupplied, ValidContextHeight,
+    checkTimingNormalized, SupportedTimingMode, SupportedTimingVersion, ValidEmbeddedTimingBranch,
+    checkTimingDispatch, checkLockTiming, LockTimeEnabled]
 
 end Zcash.Transaction.Context
