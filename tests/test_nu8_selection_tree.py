@@ -16,19 +16,20 @@ tree = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(tree)
 
 # This is a real separate native-protocol peer, not a production test hook.
-PROVIDER = '''#!/usr/bin/env python3
-import os, sys, time
+PROVIDER = '''import os, subprocess, sys, time
 mode = os.environ['PEER_MODE']
+if mode == 'descendant':
+    subprocess.Popen([sys.executable, '-I', '-S', '-B', '-c',
+        "import os,time; "
+        "open(os.environ['PEER_PID'] + '.child', 'w').write(str(os.getpid())); "
+        "time.sleep(1); "
+        "open(os.environ['PEER_PID'] + '.survived', 'w').write('survived')"])
+    while not os.path.exists(os.environ['PEER_PID'] + '.child'):
+        time.sleep(0.005)
 with open(os.environ['PEER_PID'], 'w') as f:
     f.write(str(os.getpid()))
 if mode == 'nonreading':
     time.sleep(20)
-if mode == 'descendant':
-    if os.fork() == 0:
-        time.sleep(0.5)
-        with open(os.environ['PEER_PID'] + '.survived', 'w') as f:
-            f.write('survived')
-        os._exit(0)
 while True:
     line = sys.stdin.buffer.readline()
     if not line:
@@ -79,27 +80,32 @@ class TreeSupervisorTests(unittest.TestCase):
         self.provider.chmod(0o755)
         self.pidfile = self.root / 'pid'
 
-    def start(self, mode, *, deadline=200, channel='--note-tree-lines', wrapper=None):
-        env = os.environ.copy()
+    def start(self, mode, *, deadline=2500, channel='--note-tree-lines', wrapper=None,
+              interpreter=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
         env.update(PEER_MODE=mode, PEER_PID=str(self.pidfile))
         command = [sys.executable, '-I', '-S', '-B']
         if wrapper is None:
             command.append(str(SUPERVISOR))
         else:
             command.extend(['-c', wrapper, str(SUPERVISOR)])
-        command.extend([str(deadline), str(self.provider), channel])
+        command.extend([str(deadline), interpreter or sys.executable, '-I', '-S', '-B',
+                        str(self.provider), channel])
         return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env)
+
+    def wait_ready(self, proc):
+        deadline = time.monotonic() + 5
+        while not self.pidfile.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertTrue(self.pidfile.exists(), 'peer did not become ready')
 
     def run_peer(self, mode, data, **kwargs):
         self.pidfile.unlink(missing_ok=True)
         proc = self.start(mode, **kwargs)
-        deadline = time.monotonic() + 3
-        while not self.pidfile.exists() and proc.poll() is None and time.monotonic() < deadline:
-            time.sleep(0.005)
+        self.wait_ready(proc)
         out, err = proc.communicate(data, timeout=5)
         self.assertEqual(err, b'')
-        self.assertTrue(self.pidfile.exists(), mode)
         pid = int(self.pidfile.read_text())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
@@ -131,7 +137,8 @@ class TreeSupervisorTests(unittest.TestCase):
                                ('nonreading', b'!timeout\n'),
                                ('refusal', b'!refusal\n')]:
             with self.subTest(mode=mode):
-                self.assertEqual(self.run_peer(mode, b'x' * 16383 + b'\n'), (0, expected))
+                self.assertEqual(self.run_peer(mode, b'x' * 16383 + b'\n', deadline=200),
+                                 (0, expected))
 
     def test_request_bound_and_eof(self):
         frame = b'x' * 16383 + b'\n'
@@ -158,14 +165,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         for mode, data in [('partial', b'x\n'), ('refusal', b'x\n'),
                            ('echo', b'\n')]:
             with self.subTest(mode=mode):
-                self.assertEqual(self.run_peer(mode, data, wrapper=wrapper), (1, b''))
+                self.assertEqual(self.run_peer(mode, data, wrapper=wrapper, deadline=200), (1, b''))
 
     def test_termination_retires_provider_without_spoofing_a_result(self):
         proc = self.start('nonreading')
-        deadline = time.monotonic() + 3
-        while not self.pidfile.exists() and proc.poll() is None and time.monotonic() < deadline:
-            time.sleep(0.005)
-        self.assertTrue(self.pidfile.exists())
+        self.wait_ready(proc)
         pid = int(self.pidfile.read_text())
         proc.send_signal(signal.SIGTERM)
         out, err = proc.communicate(timeout=5)
@@ -176,23 +180,25 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_shutdown_kills_provider_descendants(self):
         self.assertEqual(self.run_peer('descendant', b'hello\n\n'), (0, b'hello\n'))
-        time.sleep(0.7)
+        childfile = Path(str(self.pidfile) + '.child')
+        self.assertTrue(childfile.exists())
+        child_pid = int(childfile.read_text())
+        time.sleep(1.2)
         self.assertFalse(Path(str(self.pidfile) + '.survived').exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
 
     def test_arbitrary_provider_arguments(self):
-        env = os.environ.copy()
-        env.update(PEER_MODE='echo', PEER_PID=str(self.pidfile))
-        proc = subprocess.Popen(
-            [sys.executable, '-I', '-S', '-B', str(SUPERVISOR), '500',
-             sys.executable, '-I', '-S', '-B', str(self.provider), '--sapling-tree-lines'],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        proc = self.start('echo', channel='--sapling-tree-lines')
+        self.wait_ready(proc)
         out, err = proc.communicate(b'hello\n\n', timeout=5)
         self.assertEqual((proc.returncode, out, err), (0, b'hello\n', b''))
 
     def test_partial_write_is_bounded_by_dispatch_deadline(self):
         env = os.environ.copy()
         env.update(PEER_MODE='nonreading', PEER_PID=str(self.pidfile))
-        child = subprocess.Popen([str(self.provider), '--note-tree-lines'], stdin=subprocess.PIPE,
+        child = subprocess.Popen([sys.executable, '-I', '-S', '-B', str(self.provider),
+                                  '--note-tree-lines'], stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  start_new_session=True, bufsize=0, env=env)
         os.set_blocking(child.stdin.fileno(), False)
@@ -230,13 +236,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_provider_stderr_is_inherited(self):
         proc = self.start('logged-refusal')
+        self.wait_ready(proc)
         out, err = proc.communicate(b'request\n', timeout=5)
         self.assertEqual((proc.returncode, out, err),
                          (0, b'!refusal\n', b'dispatch receipt\n'))
 
     def test_failed_launch_reports_transport(self):
-        self.provider.unlink()
-        proc = self.start('echo')
+        proc = self.start('echo', interpreter=str(self.root / 'missing-interpreter'))
         out, err = proc.communicate(b'x\n', timeout=5)
         self.assertEqual((proc.returncode, out, err), (0, b'!transport\n', b''))
 

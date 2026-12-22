@@ -1,5 +1,6 @@
 module
 
+public import Zcash.Experimental.NU8.Acceptance
 public import Zcash.Experimental.NU8.Selection
 
 public section

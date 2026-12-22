@@ -206,6 +206,7 @@ private theorem effect_source (v : Value) (ok : v.WellFormed) :
   rw [ByteArray.append_empty] at o eo
   exact ⟨⟨spends,outputs⟩, ⟨atOut f p, s, o⟩, es, eo⟩
 
+set_option maxHeartbeats 800000 in
 private theorem auth_source (v : Value) (ok : v.WellFormed) :
     ∃ a, Exact (AuthSpec v.spends.length v.outputs.length) (Payloads.cursor (appendAuth .empty v.auth)) a ∧
       a.materialize (appendAuth .empty v.auth) = v.auth := by
@@ -299,6 +300,7 @@ private theorem effect_source {pool : Pool} (v : Value) (ok : v.WellFormed pool)
   exact ⟨⟨acts,some v.flags⟩, ⟨atOut f p, s, by
     simp only [FlagsSpec, ite_eq_right (Nat.ne_of_gt pos)]; exact ⟨v.flags,rfl,flags⟩⟩, es, rfl⟩
 
+set_option maxHeartbeats 800000 in
 private theorem auth_source {pool : Pool} (v : Value) (ok : v.WellFormed pool) :
     ∃ a, Exact (AuthSpec v.actions.length) (Payloads.cursor (appendAuth .empty v.auth)) a ∧
       a.materialize (appendAuth .empty v.auth) = v.auth ∧ a.proof.length = proofSize v.actions.length := by

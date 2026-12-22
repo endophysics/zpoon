@@ -2,7 +2,9 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -12,8 +14,7 @@ CONTROLS = ROOT / 'lean/.lake/build/bin/nu8_selection_controls'
 # The successful rows exercise request association, not native compression.
 # Job 1 stays alive until Lean has consumed its reply. Job 2 must never reach
 # this or a replacement peer; only the caller's job 3 may open a new stream.
-PEER = '''#!/usr/bin/env python3
-import json, os, sys, time
+PEER = '''import json, os, sys, time
 from pathlib import Path
 
 request, = json.loads(sys.stdin.buffer.readline())
@@ -49,14 +50,23 @@ class LeanLifecycle(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             marker, events, peer = (folder / name for name in ('exit', 'requests', 'peer'))
-            peer.write_text(PEER + f'sys.exit({code})\n')
+            peer_source = folder / 'peer.py'
+            peer_source.write_text(PEER + f'sys.exit({code})\n')
+            peer.write_text('#!/bin/sh\nexec ' + shlex.join(
+                [sys.executable, '-I', '-S', '-B', str(peer_source)]) + ' "$@"\n')
             peer.chmod(0o755)
+            bindir = folder / 'bin'
+            bindir.mkdir()
+            (bindir / 'python3').symlink_to(sys.executable)
+            env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+            env.update(PATH=str(bindir) + os.pathsep + os.defpath,
+                       EVENTS=str(events), MARKER=str(marker), DAMAGE=damage or '')
             if damage:
                 (folder / 'tools').mkdir()
                 (folder / 'tools/nu8_selection_tree.py').write_text(PEER + DAMAGED)
             proc = subprocess.run([CONTROLS, '--tree-lifecycle', channel, peer, marker],
                                   cwd=folder if damage else ROOT, capture_output=True, timeout=12,
-                                  env=dict(os.environ, EVENTS=str(events), MARKER=str(marker), DAMAGE=damage or ''))
+                                  env=env)
             self.assertTrue(marker.exists(), proc.stderr)
             rows = [json.loads(row) for row in events.read_bytes().splitlines()]
             self.assertEqual([r for _, r in rows], [{'channel': channel, 'job': j}

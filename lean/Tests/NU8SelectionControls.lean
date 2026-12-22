@@ -13,11 +13,9 @@ private def exitIdle (marker : System.FilePath) (b : NoteTree.Backend) : IO Unit
   IO.FS.writeFile marker "exit\n"
   let limit := (← IO.monoMsNow) + 5000
   repeat
-    -- POSIX tryWait reaps the child. Leave both its exit status and the
-    -- pipe untouched for the production consumer under test.
-    let state ← IO.Process.output {cmd := "ps", args := #["-p", toString session.child.pid, "-o", "state="]}
-    unless state.exitCode == 0 do throw (IO.userError "missing owned supervisor")
-    if state.stdout.trimAscii.startsWith "Z" then break
+    -- Lean 4.37 reaps on its event loop. Wait for the cached status without
+    -- reading stdout; the production exchange must still consume the control.
+    if (← session.child.tryWait).isSome then break
     if (← IO.monoMsNow) ≥ limit then throw (IO.userError "idle supervisor still running")
     IO.sleep 5
 
