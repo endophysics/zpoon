@@ -66,15 +66,19 @@ def load(path):
     return json.loads(path.read_bytes())
 
 
-def source_inventory(root):
+def source_inventory(root, revision_id=None):
     # A deliberate superset of the executable closure. Include the interpreters,
     # deployment, actual build scripts and lockfiles, not just worker entry points.
     paths = {'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'toolchains.lock.toml', '.cargo/config.toml',
              'lean/lakefile.toml', 'lean/lake-manifest.json', 'lean/lean-toolchain', 'requirements/vendor-zebra.json'}
-    for directory, suffixes in [('lean', {'.lean'}), ('tools', {'.py'}), ('crates', {'.rs', '.toml', '.lock'}),
-                                ('xtask', {'.rs', '.toml'}), ('profiles', {'.json'}), ('decisions', {'.json'}),
-                                ('fixtures/nu8-acceptance', {'.json'}), ('fixtures/nu8-economics', {'.json'}),
-                                ('tests/nu8-acceptance', {'.py', '.lean'}), ('tests/nu8-deployment', {'.lean'})]:
+    directories = [('lean', {'.lean'}), ('tools', {'.py'}), ('crates', {'.rs', '.toml', '.lock'}),
+                   ('xtask', {'.rs', '.toml'}), ('profiles', {'.json'}), ('decisions', {'.json'}),
+                   ('fixtures/nu8-acceptance', {'.json'}), ('fixtures/nu8-economics', {'.json'}),
+                   ('tests/nu8-acceptance', {'.py', '.lean'})]
+    # The pinned producers predate the external witness in the audit closure.
+    if revision_id not in _HISTORICAL_AUDITS:
+        directories.append(('tests/nu8-deployment', {'.lean'}))
+    for directory, suffixes in directories:
         for base, children, names in os.walk(root / directory):
             children[:] = [n for n in children if n not in ('.lake', 'target', '__pycache__')]
             for name in names:
@@ -193,7 +197,7 @@ def build_logs(evidence):
 def build(root, evidence, workspace, expected):
     revision(root, expected)
     require(not workspace.exists() and not workspace.is_relative_to(root), 'build workspace must be fresh and external')
-    sources = source_inventory(root)
+    sources = source_inventory(root, expected)
     pin = vendor(root)
     tree = workspace / 'source'
     tree.mkdir(parents=True)
@@ -205,7 +209,7 @@ def build(root, evidence, workspace, expected):
         require(archive.wait() == 0, 'revision export failed')
     shutil.copytree(root / 'vendor/zebra', tree / 'vendor/zebra', dirs_exist_ok=True, symlinks=True,
                     ignore=shutil.ignore_patterns('.git', 'target', '__pycache__', '.DS_Store'))
-    require(source_inventory(tree) == sources and vendor(tree) == pin, 'exported build source differs')
+    require(source_inventory(tree, expected) == sources and vendor(tree) == pin, 'exported build source differs')
     logs = evidence / 'Proofs/Build'
     logs.mkdir(parents=True, exist_ok=False)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('LEAN_', 'LAKE_', 'CARGO_PROFILE_', 'CARGO_TARGET_'))
@@ -237,7 +241,8 @@ def build(root, evidence, workspace, expected):
         lean.result()
     paths = {k: (tree if k in ('worker', 'controls') else workspace) / name for k, name in PROGRAMS.items()}
     revision(root, expected)
-    require(source_inventory(root) == sources == source_inventory(tree) and vendor(tree) == pin, 'source changed during build')
+    require(source_inventory(root, expected) == sources == source_inventory(tree, expected) and vendor(tree) == pin,
+            'source changed during build')
     receipt = {'format': 'nu8-build-receipt-v1', 'revision': expected, 'sources': sources, 'vendor': pin,
                'audit': audit(tree, evidence, expected), 'features': FEATURES, 'commands': COMMANDS,
                'logs': build_logs(evidence),
@@ -250,7 +255,7 @@ def build(root, evidence, workspace, expected):
 
 def observe(root, evidence, programs, expected):
     revision(root, expected)
-    sources = source_inventory(root)
+    sources = source_inventory(root, expected)
     executables = program_info(programs)
     return {'programs': executables, 'build': check_build(root, evidence, expected, sources, executables)}
 
@@ -287,7 +292,7 @@ def verify(root, evidence, manifest, archive_revision=None, excluded=None):
             'qualification scope mismatch')
     require(obj['after'] == obj['before'], 'campaign input drift')
     programs = obj['before']['programs']
-    build_id = check_build(root, evidence, obj['revision'], source_inventory(root), programs)
+    build_id = check_build(root, evidence, obj['revision'], source_inventory(root, obj['revision']), programs)
     require(obj['before']['build'] == build_id, 'build receipt hash mismatch')
     require(obj['audit'] == info(evidence / 'Audits/Full/inventory.json'), 'qualification audit identity')
     require(obj['campaign'] == campaign_files(evidence), 'campaign observation seal mismatch')
@@ -321,7 +326,7 @@ def controls(root, evidence, manifest, revision_id):
     expect('archive revision mismatch', lambda: verify(root, evidence, manifest, '0' * 40))
     with tempfile.TemporaryDirectory(prefix='nu8-identity-controls-') as tmp:
         tmp = Path(tmp)
-        inventory = source_inventory(root)
+        inventory = source_inventory(root, revision_id)
         for name in inventory:
             dest = tmp / 'source' / name
             dest.parent.mkdir(parents=True, exist_ok=True)

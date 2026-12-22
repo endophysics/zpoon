@@ -41,7 +41,7 @@ def inputs(run, old, workspace):
     root = run / 'worker'
     files = current()
     source = run/'maintained'
-    for name in identity.source_inventory(source):
+    for name in identity.source_inventory(source, t.BASE):
         files['source/'+name] = source / name
     add_tree(files,'evidence',root)
     programs = {'fixture-miner':workspace/'miner/release/nu8-suffix-miner',
