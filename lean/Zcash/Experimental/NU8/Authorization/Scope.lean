@@ -19,7 +19,9 @@ def Registered : Prop :=
     (k, 0) ∈ Zcash.Network.NU8.activeBundleIds ∧
     (k, 0) ∈ Zcash.Network.NU8.activeSighashVariants
 
-instance : Decidable Registered := by unfold Registered; infer_instance
+instance : Decidable Registered := by
+  unfold Registered
+  exact List.decidableBAll _ _
 
 /-- `Coins.submit` checks deployment, candidate successor, activation and the
 pinned cut, then matches every original branch against the supplied epoch.

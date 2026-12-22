@@ -37,7 +37,15 @@ def BodyFormat.Source (format : BodyFormat) (envelope : Envelope.Value) : Prop :
   | .v6 => ∃ groupId, envelope.groupId = some groupId ∧ V6.SelectsV6 envelope.version groupId
 
 instance (format : BodyFormat) (envelope : Envelope.Value) : Decidable (format.Source envelope) := by
-  cases format <;> unfold BodyFormat.Source <;> infer_instance
+  -- The only possible witness is the retained group ID. Finite-type search
+  -- over UInt32 makes even a missing group impractical to decide.
+  cases format <;> unfold BodyFormat.Source
+  · infer_instance
+  · infer_instance
+  · exact Option.decidableExistsMem (p := V3.SelectsV3 envelope.version) envelope.groupId
+  · exact Option.decidableExistsMem (p := V4.SelectsV4 envelope.version) envelope.groupId
+  · exact Option.decidableExistsMem (p := V5.SelectsV5 envelope.version) envelope.groupId
+  · exact Option.decidableExistsMem (p := V6.SelectsV6 envelope.version) envelope.groupId
 
 /-- The lossless union of each supported transaction body. -/
 inductive View where
