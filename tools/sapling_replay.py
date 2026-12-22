@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 import re
 
@@ -13,7 +14,8 @@ import mixed_block_context as mixed
 from observations import identity
 from orchard_action_context import _encoded
 from orchard_action_evidence import _one
-from qualification import QualificationError, parse_unittest_count, require
+from qualification import (QualificationError, discovery_command, discovery_identities, parse_unittest_count,
+                           require, unittest_assessment, unittest_identities)
 import sapling_components as components
 import sapling_context as context
 import sapling_evidence as retained
@@ -32,6 +34,7 @@ ROLES = frozenset({SEAL, HISTORY, FORKS, 'checked/generated/context.json', 'chec
                      for side in ('stdin', 'stdout', 'stderr')),
                    *(f'checked/{label}-{part}.jsonl' for label in context.HISTORIES for part in ('initialize', 'attempts')),
                    *(f'{label}.{side}.log' for label in ('retained/test_sapling_evidence', 'checked/test_sapling_context',
+                     'retained/test_sapling_evidence.discovery', 'checked/test_sapling_context.discovery',
                      'checked/generate-sapling-context', 'sapling-boundary', *('checked/' + x for x in context.HISTORIES))
                      for side in ('stdout', 'stderr')),
                    'sapling-boundary.process.json', *('loader/' + p for p in components.SOURCES)})
@@ -245,17 +248,29 @@ def recover(root, runtime, directory, observation, row, command, programs, artif
         return {'command': argv, 'label': label, 'exitCode': 0,
                 **{side: items[f'{group}/{label}.{side}.log'] for side in ('stdout', 'stderr')}}
 
-    def unittest(group, label, expected):
+    def unittest(group, label, expected, family, report, identifier):
         test = script('tests/' + label + '.py')
+        path = Path(test['path'])
+        scan = process(label + '.discovery', discovery_command(command[0], path, ()), group)
+        inventory = ''.join((runtime / group / f'{label}.discovery.{side}.log').read_text(encoding='utf-8')
+                            for side in ('stdout', 'stderr'))
         case = process(label, [command[0], '-B', test['path'], '-v'], group)
         require(case['stdout']['bytes'] == 0, label + ': unexpected stdout')
         text = (runtime / group / (label + '.stderr.log')).read_text(encoding='utf-8')
-        return {**case, **test_counts(text, expected, label), 'script': test}
+        counts = test_counts(text, expected, label)
+        passed = unittest_identities(text, label, counts['testsRun'], label)
+        require(passed == discovery_identities(path, inventory), label + ': execution differs from discovery')
+        # Duration is recorded telemetry, not evidence that any test ran.
+        elapsed = _one((r for r in report['cases'] if r['id'] == identifier), label)['wallSeconds']
+        require(type(elapsed) is float and math.isfinite(elapsed) and elapsed >= 0, label + ': invalid duration')
+        return {**case, **counts, 'script': test, 'passedTestIds': passed, 'discovery': scan,
+                'wallSeconds': elapsed, **unittest_assessment(path, family)}
 
     accepted = retained.evaluate(stage, profile)
     for case in accepted:
         case['raw'] = logical(case['raw'])
-    test = unittest('retained', 'test_sapling_evidence', retained._REQUIRED_TESTS)
+    test = unittest('retained', 'test_sapling_evidence', retained._REQUIRED_TESTS,
+                    'sapling-independent-controls', history, retained._TEST)
     original_inputs = [*inputs, script('tools/sapling_evidence.py'), script('tools/sapling_reference.py'),
                        script('tools/sapling_relation_reference.py'), *(r['raw'] for r in accepted), test['script']]
     accepted.append({**test, 'id': retained._TEST, 'receiptLevel': 'standalone-reference'})
@@ -311,7 +326,8 @@ def recover(root, runtime, directory, observation, row, command, programs, artif
     cases = evaluate(connect)
     fork = _one((case for case in cases if case['id'] == context._ACCEPT), 'Sapling V5 installation')
     checks = _challenge_publication(checked, fork, evaluate, connect)
-    test = unittest('checked', 'test_sapling_context', context.REQUIRED_TESTS)
+    test = unittest('checked', 'test_sapling_context', context.REQUIRED_TESTS,
+                    'sapling-context-controls', forks, context._CONTROLS)
     cases.append({**test, 'id': context._CONTROLS, 'families': ['sapling-context-controls']})
     families = Counter(f for c in cases for f in c['families'] for _ in range(c['executions']))
     block_ids = [{**identity(stage.corpus / stage.index[h]['path']), 'path': str(old_corpus / stage.index[h]['path'])}

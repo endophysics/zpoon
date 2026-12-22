@@ -38,6 +38,7 @@ def challenge(reports, expected, cases, families, additional, counts, artifacts,
         ('three-summary-artifacts-only', [items[k] for k in (replay.HISTORY, replay.FORKS, replay.SEAL)]),
         ('missing-role', [a for a in artifacts if a != items['checked/sapling-context-native.stdout.raw']]),
         ('duplicate-role', [*artifacts, artifacts[0]]),
+        ('missing-discovery', [a for a in artifacts if a != items['retained/test_sapling_evidence.discovery.stdout.log']]),
         ('missing-checked-work', [a for a in artifacts if a != items['checked/' + context.HISTORIES[1] + '.stdout.log']]),
         ('missing-boundary-execution', [a for a in artifacts if a != items['sapling-boundary.stdout.log']])):
         reject(name, lambda: replay.roles(submission, original), 'evidence role')
@@ -47,6 +48,8 @@ def challenge(reports, expected, cases, families, additional, counts, artifacts,
     for name, reason in (
         ('zero-tests-and-nonzero-test-exit', 'Sapling primary replay'),
         ('context-test-zero', 'Sapling checked replay'),
+        ('substituted-test-owner', 'passedTestIds'),
+        ('failed-context-discovery', 'discovery.exitCode'),
         ('context-negative-rejected-at-queue-not-batch', 'failureStage'),
         ('stale-checked-observation-hashes', 'checkedObservationSha256'),
         ('v4-positive-downgraded-to-structural-summary', 'key set differs'),
@@ -70,6 +73,11 @@ def challenge(reports, expected, cases, families, additional, counts, artifacts,
                 by_id[key].update(testsRun=0, exitCode=1)
         elif name == 'context-test-zero':
             by_id[context._CONTROLS].update(testsRun=0, exitCode=1)
+        elif name == 'substituted-test-owner':
+            ids = by_id[retained._TEST]['passedTestIds']
+            ids[0] = 'test_sapling_evidence.Foreign.' + ids[0].rsplit('.', 1)[-1]
+        elif name == 'failed-context-discovery':
+            by_id[context._CONTROLS]['discovery']['exitCode'] = 1
         elif name == 'context-negative-rejected-at-queue-not-batch':
             for variant in context._VARIANTS:
                 by_id[context._PREFIX + 'native-' + variant]['failureStage'] = 'queue'
