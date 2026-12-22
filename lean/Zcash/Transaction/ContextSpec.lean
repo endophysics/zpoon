@@ -154,6 +154,8 @@ instance (input : TimingInput) : Decidable (ValidEmbeddedTimingBranch input) := 
 
 instance (input : TimingInput) : Decidable (LockTimeEnabled input) := by
   unfold LockTimeEnabled
+  -- Search only the supplied sequences, not the entire UInt32 domain.
+  letI := List.decidableBEx (fun seq : UInt32 => seq.toNat ≠ 0xffffffff) input.sequences
   infer_instance
 
 instance (upgrade : Upgrade) (version : UInt8) :

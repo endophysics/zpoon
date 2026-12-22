@@ -8,6 +8,12 @@ namespace Tests.WireEnvelopeDispatch
 
 open Lean Zcash.Transaction
 
+-- Exercise the public source decision itself, not just the executable dispatcher.
+example : Supported.BodyFormat.v3.Source ⟨⟨0x80000003⟩, some 0x03c48270⟩ ∧
+    ¬ Supported.BodyFormat.v3.Source ⟨⟨0x80000003⟩, none⟩ ∧
+    ¬ Supported.BodyFormat.v6.Source ⟨⟨0x80000006⟩, some 0xffffffff⟩ := by
+  decide
+
 private def classification : Option Supported.BodyFormat → String
   | none => "unsupported"
   | some .v1 => "legacy-v1"
