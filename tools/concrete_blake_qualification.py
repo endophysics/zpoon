@@ -27,13 +27,14 @@ PROOFS = ('validateExact_source', 'validateExactM_step', 'Step.mixed', 'Step.sou
           'staged_success_pure', 'Step.checked', 'Step.saplingTree')
 RUNTIME = ('MixedBlockProbe.serveCheckedHistory', 'MixedBlockProbe.localBatch', 'MixedBlockProbe.finish',
            'ScriptTrace.answer', 'ScriptTrace.Capture.exchange', 'ScriptBackend.Backend.localBlake',
-           'History.concreteExchange', 'ConcreteBlake.exchange')
+           'History.concreteExchange', 'ConcreteBlake.exchange', 'MixedBlockValidation.finishMConcreteRecovery')
 # The independent known answers and the offset/high-word challenges predate
 # this component. Reuse only the unchanged primitive slice, never its binary.
 ALGORITHM = 'a88a1f906dbd6fdd449bd78eeeaf1da20e752f294d7afb03ff6d9535d6e1b8ef'
 SOURCES = ('requirements/current-contract.json', PROFILE, MONITOR, 'lean/Tests/Blake2b256Vectors.lean',
            'lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0', 'fixtures/golden/blake2b256.json',
            'lean/Tests/ConcreteBlakeDependencies.lean', 'lean/Tests/ConcreteBlakeRuntime.lean',
+           'requirements/ethlib-pin.json', 'tools/sapling_recovery_transport.py', 'tools/sapling_recovery_reference.py',
            'tools/historical_script_history.py', 'tools/historical_script_qualification.py',
            'tools/historical_script_reference.py', 'tools/v3_signature_digest_cases.py', 'tools/v4_signature_digest_cases.py',
            'lean/Zcash/Validation/Historical/ConcreteBlakeExec.lean',
@@ -52,7 +53,8 @@ GROUPS = {
     'concrete-blake-original': ('v5-full-installation', 'v6-full-installation', 'pure-exact-v5', 'pure-exact-v6',
                                 'sapling-v5', 'sapling-v6', 'header-parent-next', 'nonempty-reset'),
     'concrete-blake-script': ('v5-ecdsa', 'v6-ecdsa', *sessions.FORK),
-    'concrete-blake-refusal': (*sessions.LIMITS, 'nu8-at', 'nu8-after', sessions.POISON, 'replacement-and-successor'),
+    'concrete-blake-refusal': (*sessions.LIMITS, 'nu8-at', 'nu8-after', sessions.POISON, sessions.WRONG_EXPANSION,
+                               'replacement-and-successor'),
     'concrete-blake-selection': ('default-native', 'trapped-local', 'ordinary-local', 'fallback-batch', 'fallback-parent',
                                  'fallback-next', 'fallback-script', *sessions.REPLAYS),
     'concrete-blake-evidence': ('omitted-proof', 'omitted-history', 'omitted-script', 'relabelled-local',

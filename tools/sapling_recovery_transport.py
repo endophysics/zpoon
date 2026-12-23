@@ -87,8 +87,10 @@ def load_pinned_script_frames(directory, filename='script-history.input.jsonl', 
     result = []
     for frame in frames:
         name = frame['request']['id']
-        eligible = (filename == _FILES[0] and name.startswith('original-') and
-                    name.removeprefix('original-').isdigit()) or (filename == _FILES[1] and name == 'fork-valid-accepted')
+        # Both signed files contain original prefix frames. Never supplement a
+        # challenge or a failed fork, even when it shares the same source.
+        original = name.startswith('original-') and name.removeprefix('original-').isdigit()
+        eligible = original or (filename == _FILES[1] and name == 'fork-valid-accepted')
         result.append(_supplement(frame) if eligible else frame)
     return result
 

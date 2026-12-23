@@ -13,6 +13,7 @@ from mixed_block_reference import evaluate
 from observations import canonical_hash, sha256
 from qualification import require
 from sapling_tree_genuine import SCRIPT_MANIFEST, _poison
+from sapling_recovery_transport import load_pinned_script_frames
 
 HEIGHTS = (300, 412, 413, 414, 420, 425, 426, 478, 479)
 FORK = ('fork-bad-v5-vm', 'fork-bad-v6-vm', 'fork-valid-accepted')
@@ -21,6 +22,7 @@ REPLAYS = tuple('replay-' + kind for kind in ('digest', 'personalization', 'job'
 LIMITS = {'malformed': ('source', 'truncated'), 'over-budget': ('resource', 'raw-limit')}
 MODES = {'native': '--script-history', 'local': '--concrete-blake-history'}
 POISON = 'changed-sapling-frontier'
+WRONG_EXPANSION = 'wrong-sapling-esk'
 
 
 def lines(path):
@@ -38,7 +40,8 @@ def originals(output):
         path = output / name
         equal(dict(bytes=path.stat().st_size, sha256=sha256(path)), roles['output/history/' + name],
               'original Script authority: ' + name)
-    frames = [r for r in lines(output / 'script-fork.input.jsonl')
+    pinned = load_pinned_script_frames(output, 'script-fork.input.jsonl', descriptor='script-capsule.raw')
+    frames = [r for r in pinned
               if r['request']['id'].startswith('original-') or r['request']['id'] in FORK]
     equal([r['request']['id'] for r in frames], [*(f'original-{n}' for n in range(1, 478)), *FORK],
           'original checked fork inventory')
@@ -55,6 +58,15 @@ def attempts(frames, mode):
     for frame in frames:
         name = frame['request']['id']
         if name == 'original-412':
+            if mode == 'local':
+                changed = deepcopy(frame['finalize'])
+                receipt, = [r for r in changed['receipts'] if r['job']['kind'] == 10]
+                trace, = receipt['saplingRecovery']
+                esk, = [call for call in trace['calls'] if call['role'] == 'esk']
+                digest = bytes.fromhex(esk['output'])
+                require(len(digest) == 64, 'missing full expansion')
+                esk['output'] = (digest[:-1] + bytes([digest[-1] ^ 1])).hex()
+                add(frame, WRONG_EXPANSION, finalize=changed)
             add(frame, POISON, finalize=_poison(frame['finalize']))
         if mode == 'local' and name == 'original-425':
             for challenge in REPLAYS:
@@ -339,6 +351,13 @@ def session(output, mode, frames, profile):
             require(row['preparedJobs'] is None and row['scriptCheck'] is None and
                     all(row[key] == [] for key in ('trace', 'historyTrace', 'saplingTrace', 'saplingTreeTrace', 'noteTreeTrace')),
                     name + ' reached primitive work')
+        elif name == WRONG_EXPANSION:
+            equal((mode, height, row['kind'], row['code']),
+                  ('local', 412, 'provider', 'sapling-recovery'), 'wrong expansion stage')
+            require('transcript' in row['detail'] and row['preparedJobs'] ==
+                    [r['job'] for r in frame['finalize']['receipts']] and
+                    not any(row[k] for k in ('saplingTrace', 'noteTreeTrace', 'saplingTreeTrace', 'historyTrace')),
+                    'expansion was not checked on the associated plan before further work')
         elif name == POISON:
             equal((row['kind'], row['code']), ('sapling-tree', 'receipt-disagreement'), 'late failure')
             tree = check_frame(frame, row, height, prefix_only=True)
@@ -450,7 +469,7 @@ def ordinary(output):
 def compare(sessions):
     native, local = sessions['native'], sessions['local']
     equal(native['workload'], local['workload'], 'covered operation inventory')
-    equal(native['snapshots'], {k: v for k, v in local['snapshots'].items() if k not in REPLAYS},
+    equal(native['snapshots'], {k: v for k, v in local['snapshots'].items() if k not in (*REPLAYS, WRONG_EXPANSION)},
           'full original parent and installed state')
     def stable(mode):
         return {name: {k: v for k, v in row.items() if k != 'nanos'} for name, row in mode['targets'].items()}

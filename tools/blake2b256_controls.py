@@ -16,25 +16,24 @@ from qualification import require, run_process
 from zip244_cases import ZEBRA_VECTOR, zebra_vectors
 
 MODULE = "Zcash.Primitives.Blake2b256"
-DIR = MODULE.replace(".", "/")
 TARGET = "blake2b256_smoke"
 EXPECTATIONS = Path("fixtures/golden/blake2b256.json")
-READ = "bytes[i % 256]'(Nat.lt_of_le_of_lt (Nat.mod_le i 256) h)"
-ALIAS = Edit(f"{DIR}/Exec.lean", "def byte (", "bytes[i].toUInt64", f"({READ}).toUInt64")
+ETH = "EthLib.Cryptography.Hash.Blake2b"
+EXEC = "ethlib/EthLib/Cryptography/Hash/Blake2b"
+PROOF = "ethlib/EthLib/Cryptography/Proofs/Hash/Blake2b"
+# Alias only real message positions. Preserve right padding, including the last partial word.
+ALIAS = Edit(f"{EXEC}/Digest.lean", "def blockWords (", "wordLE (paddedByte msg)",
+             "wordLE (fun j => if j < msg.size then paddedByte msg (j % 256) else 0)")
 MUTANTS = {
     "offset-exec": (ALIAS,),
     "offset-coupled": (
         ALIAS,
-        Edit(f"{DIR}/Model.lean", "def padded (", "(bytes.data[i]?).getD 0",
-             f"if h : i < bytes.size then {READ} else 0"),
-        # The model now has the same bounds split. No new addressing premise.
-        Edit(f"{DIR}/Proofs.lean", "private theorem byte_spec ",
-             "  split\n  next h => rw [getElem?_pos a.data i h]; rfl\n  next h => rw [getElem?_neg a.data i h]; rfl",
-             "  split <;> rfl"),
+        Edit(f"{PROOF}/Model.lean", "def block (", "word (byte msg)",
+             "word (fun j => if j < msg.size then byte msg (j % 256) else 0)"),
     ),
     "high-coupled": (
-        Edit(f"{DIR}/Compression/Exec.lean", "def compress (", "  let v := v.set 13 (v[13] ^^^ t1)\n", ""),
-        Edit(f"{DIR}/Compression/Spec.lean", "def compress (",
+        Edit(f"{EXEC}.lean", "def compress (", "  let v := v.set 13 (v[13] ^^^ t1)\n", ""),
+        Edit(f"{PROOF}/Compression.lean", "def compress (",
              "  let v := v.set 13 (v[13] ^^^ (t >>> 64).setWidth 64)\n", ""),
     ),
 }
@@ -108,15 +107,17 @@ def _commands(lake, name, binary, source):
         "proofs": ([*build, MODULE + ".Proofs"], 120),
         "audit": ([lake, "env", "lean", "--run", "../../lean/Zcash/Meta/IntegrityExport.lean", "--",
                    "--module", "Blake2b256Smoke", "--module", module,
-                   "--owned-prefix", "Zcash", "--owned-prefix", "Tests", "--owned-prefix", "Blake2b256Smoke"], 120),
+                   "--owned-prefix", "Zcash", "--owned-prefix", "EthLib",
+                   "--owned-prefix", "Tests", "--owned-prefix", "Blake2b256Smoke"], 120),
     }
 
 
 def _proof(name, code, log):
     if name == "offset-exec":
-        require(code == 1 and f"{DIR}/Proofs.lean:" in log and "rfl" in log and "i % 256" in log,
-                "implementation-only fault did not fail byte refinement as intended")
-        return "byte_spec rejected"
+        require(code == 1 and "Proofs/Hash/Blake2b/Digest.lean:" in log and
+                "unsolved goals" in log and "% 256" in log,
+                "implementation-only fault did not fail block decoding refinement as intended")
+        return "blockWords_toBitVec rejected"
     require(code == 0, f"{name}: correspondence build failed")
     return "passed"
 
@@ -133,17 +134,18 @@ def _audit(path: Path, cmd: list[str], contract: dict, name: str) -> dict:
         if symbol not in reached:
             reached.add(symbol)
             pending.extend(declarations[symbol]["dependencies"]["owned"])
-    required = {MODULE + suffix for suffix in (".hash", ".Batch.ideal", ".Batch.check", ".Compression.compress")}
+    required = {MODULE + suffix for suffix in (".hash", ".Batch.ideal", ".Batch.check")}
+    required.update({ETH + ".hash256", ETH + ".compress"})
     required.add("Zcash.Transaction.Digest.V5.Staged.runM")
     require(required <= reached and not any(s.startswith("Zcash.Runtime.SignatureDigest.") for s in reached),
             f"{name}: compiled consumer does not use the pure BLAKE2b-256 path")
     current = {r["name"]: r for r in integrity._semantic_definition_rows(declarations)}
     selected = {r["name"]: r for r in contract["definitions"]}
-    changed = {key for key, row in current.items() if key.startswith(MODULE + ".") and
+    changed = {key for key, row in current.items() if key.startswith((MODULE + ".", ETH + ".")) and
                row["local_digest"] != selected[key]["local_digest"]}
-    wanted = {"baseline": set(), "offset-exec": {"Exec.byte"}, "offset-coupled": {"Exec.byte", "Model.padded"},
-              "high-coupled": {"Compression.compress", "Compression.Spec.compress"}}[name]
-    require({MODULE + "." + s for s in wanted} <= changed and bool(changed) == bool(wanted),
+    wanted = {"baseline": set(), "offset-exec": {"blockWords"}, "offset-coupled": {"blockWords", "Spec.block"},
+              "high-coupled": {"compress", "Spec.compress"}}[name]
+    require({ETH + "." + s for s in wanted} <= changed and bool(changed) == bool(wanted),
             f"{name}: unexpected local definition drift: {sorted(changed)}")
     hashes = {}
     for key in (MODULE + ".hash", MODULE + ".Model.hash"):
