@@ -9,9 +9,9 @@ import stat
 from collections.abc import Iterable
 
 if __package__:
-    from .source_identity import vendor_content
+    from .source_identity import qualification_files, vendor_content
 else:
-    from source_identity import vendor_content
+    from source_identity import qualification_files, vendor_content
 
 SCHEMA = 1
 
@@ -33,33 +33,49 @@ def canonical_hash(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
 
 
-def source_closure(root: Path) -> str:
-    """Bind current first-party implementation, tests, pins, and the actual vendor tree.
+SOURCE_POLICY = "zpoon.qualification-source.v2"
+LEGACY_SOURCE_POLICY = "zpoon.qualification-source.v1"
 
-    Generated results, build products and captured replay corpora are never
-    treated as sources. Corpus indexes are supplied separately by each lane.
-    """
-    suffixes = {".c", ".cxx", ".cpp", ".h", ".hpp", ".rs", ".lock", ".toml", ".lean", ".py", ".sh", ".json", ".nix", ".md"}
-    skip = {".git", ".lake", "target", "__pycache__", ".cargo-home"}
+
+def source_digest(rows) -> str:
+    """Domain-separate current receipts, even on a tree with no generated outputs."""
+    return canonical_hash({"policy": SOURCE_POLICY, "files": rows})
+
+
+def source_closure(root: Path) -> str:
+    return source_digest(source_inventory(root))
+
+
+def source_inventory(root: Path, *, vendor: Path | None = None,
+                     policy: str = SOURCE_POLICY) -> list[tuple[str, str]]:
+    """Detached readers can relocate the Zebra tree, never substitute a digest."""
+    if policy not in (SOURCE_POLICY, LEGACY_SOURCE_POLICY):
+        raise ValueError(f"unknown qualification source policy: {policy}")
+    legacy = policy == LEGACY_SOURCE_POLICY
     inventory = []
     for name in ("Cargo.toml", "Cargo.lock", "toolchains.lock.toml", "rust-toolchain.toml", ".cargo/config.toml"):
         path = root / name
+        if not legacy and path.resolve() != root.resolve() / name:
+            raise ValueError(f"indirect qualification source: {name}")
         inventory.append((name, sha256(path)))
-    _, zebra = vendor_content(root / "vendor/zebra")
+    _, zebra = vendor_content(root / "vendor/zebra" if vendor is None else vendor)
     inventory.append(("vendor/zebra", zebra))
-    for name in ("lean", "crates", "xtask", "fuzz", "requirements", "tools", "profiles", "tests", "fixtures", "scripts", "examples", "decisions", "docs"):
-        for directory, children, names in os.walk(root / name, followlinks=False):
-            children[:] = sorted(set(children) - skip - ({"artifacts", "corpus"} if name == "fuzz" else set()))
-            for basename in sorted(set(names) - skip):
-                path = Path(directory) / basename
-                if path.is_symlink():
-                    inventory.append((path.relative_to(root).as_posix(), "link:" + os.readlink(path)))
-                    if path.is_file():
-                        inventory.append((path.relative_to(root).as_posix(), sha256(path)))
-                elif path.is_file() and (name == "fixtures" or path.suffix in suffixes
-                                         or basename in ("lean-toolchain", "Makefile", "Dockerfile")):
-                    inventory.append((path.relative_to(root).as_posix(), sha256(path)))
-    return canonical_hash(sorted(inventory))
+    for path in qualification_files(root, legacy=legacy):
+        name = path.relative_to(root).as_posix()
+        if legacy and path.is_symlink():
+            inventory.append((name, "link:" + os.readlink(path)))
+            if not path.is_file():
+                continue
+        inventory.append((name, sha256(path)))
+    return sorted(inventory)
+
+
+def check_source(root: Path, expected: str, *, policy: str, vendor: Path | None = None) -> None:
+    """Use the independently selected producer policy. Never retry a mismatch as v1."""
+    rows = source_inventory(root, vendor=vendor, policy=policy)
+    actual = canonical_hash(rows) if policy == LEGACY_SOURCE_POLICY else source_digest(rows)
+    if actual != expected:
+        raise ValueError(f"{policy}: source closure mismatch (measured {actual})")
 
 
 def seal_row(lane: str, *, contract: str, source: str, toolchains: dict, inputs: list[dict],

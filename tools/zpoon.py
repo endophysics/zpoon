@@ -26,7 +26,7 @@ import source_inventory
 import upgrade_identities
 from source_identity import ZEBRA_UPSTREAM, provision_vendor
 from qualification import CATALOG_TESTS, run_unittest_controls
-from observations import identity, source_closure, fresh_pass
+from observations import canonical_hash, identity, source_closure, fresh_pass
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / "requirements/current-contract.json"
@@ -133,6 +133,7 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         targets = tomllib.loads(config)
         run_checked([LAKE, "build", *targets["defaultTargets"],
                      *(exe["name"] for exe in targets.get("lean_exe", []))], consumer)
+        print("downstream manifest", public_consumer.local_dependency(consumer, ROOT / "lean"))
         public_consumer.check_visibility(
             consumer, experimental=(ROOT / "lean/Zcash/Experimental/NU8.lean").is_file())
     run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
@@ -329,9 +330,24 @@ def main() -> int:
     try:
         if args.command == "consumer":
             client = ROOT / "examples/public"
+            package = ROOT / "lean"
+            manifest = client / "lake-manifest.json"
+            before = None
+            if manifest.exists() or manifest.is_symlink():
+                before = public_consumer.local_dependency(client, package)
+            nodes = public_consumer._scan(client / "PublicClient.lean", package)
             run_checked([LAKE, "build", "public_client"], client)
+            selected = public_consumer.local_dependency(client, package)
+            if before is not None and before != selected:
+                raise ValueError("client dependency changed during build")
+            bindings = public_consumer.check_resolved_imports(client, package, nodes, offline=False)
             run_checked([LAKE, "env", "lean", "--run", "PublicClient.lean"], client)
-            run_checked([str(client / ".lake/build/bin/public_client")], client)
+            binary = client / ".lake/build/bin/public_client"
+            run_checked([str(binary)], client)
+            if public_consumer.local_dependency(client, package) != selected:
+                raise ValueError("client dependency changed during execution")
+            print("consumer binding", json.dumps({"manifest": selected, "executable": identity(binary),
+                  "resolvedImports": len(bindings), "importsSha256": canonical_hash(bindings)}, sort_keys=True))
             return 0
         if args.command == "vendor":
             print(json.dumps(provision_vendor(ROOT, args.repository), sort_keys=True))

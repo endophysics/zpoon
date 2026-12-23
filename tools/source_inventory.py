@@ -11,6 +11,7 @@ import tomllib
 import unicodedata
 
 import review_transport as transport
+from source_identity import EXAMPLE_MANIFESTS, metadata, qualification_files
 
 INVENTORY = 'source-inventory.json'
 SCHEMA = 'zpoon.tracked-source.v1'
@@ -37,8 +38,6 @@ def tracked(root):
     return [name for name, (mode, _) in tracked_entries(root).items() if mode != '160000']
 
 
-def metadata(name):
-    return any(part.startswith('._') for part in Path(name).parts)
 
 
 def check_source_name(name):
@@ -52,6 +51,11 @@ def check_source_name(name):
 def inventory(root):
     files, links, external = {}, {}, {}
     entries = tracked_entries(root)
+    # Export all tracked files, not just the qualification subset. Refuse to
+    # silently drop real source observed by a producer outside the index.
+    extra = {path.relative_to(root).as_posix() for path in qualification_files(root)} - entries.keys()
+    transport.require(not extra, f'unregistered qualification sources: {sorted(extra)}')
+    transport.require(not EXAMPLE_MANIFESTS.intersection(entries), 'tracked generated example manifest')
     for name, (mode, oid) in entries.items():
         if mode == '160000':
             transport.require(name == 'vendor/zebra', f'unexpected submodule: {name}')
@@ -99,7 +103,8 @@ def validate_inventory(data):
         key = unicodedata.normalize('NFC', name).casefold()
         transport.require(key not in keys and key != INVENTORY.casefold(), f'colliding source member: {name}')
         keys.add(key)
-        transport.require(not metadata(name) and name != INVENTORY and isinstance(row, dict) and
+        transport.require(not metadata(name) and name not in EXAMPLE_MANIFESTS and name != INVENTORY and
+                          isinstance(row, dict) and
                           set(row) == {'bytes', 'sha256', 'executable'} and type(row['bytes']) is int and
                           row['bytes'] >= 0 and type(row['executable']) is bool and isinstance(row['sha256'], str) and
                           len(row['sha256']) == 64 and all(c in '0123456789abcdef' for c in row['sha256']),

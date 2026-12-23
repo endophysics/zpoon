@@ -162,6 +162,11 @@ MANDATORY_CASES = {
         'SourceInventoryControls.test_archive_rejects_symlink_and_unexpected_member',
         'SourceInventoryControls.test_external_inventory_and_bytes_are_required',
         'SourceInventoryControls.test_legacy_contract_and_explicit_inventory',
+        'SourceInventoryControls.test_build_order_and_metadata_survive_export',
+        'SourceInventoryControls.test_source_substitution_and_selected_inputs_invalidate',
+        'SourceInventoryControls.test_untracked_semantic_files_cannot_disappear_in_export',
+        'SourceInventoryControls.test_original_policy_is_explicit_and_never_a_fallback',
+        'SourceInventoryControls.test_generated_manifest_cannot_select_another_package',
         'SourceInventoryControls.test_gzip_and_xz_transport',
     },
     'upgrade_identity_lean_controls.py': {

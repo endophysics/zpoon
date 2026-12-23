@@ -10,6 +10,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import source_inventory as source
 import review_transport as transport
+import observations
+import public_consumer
 
 
 class SourceInventoryControls(unittest.TestCase):
@@ -129,6 +131,94 @@ class SourceInventoryControls(unittest.TestCase):
         self.put('lean/Zcash/Extra.lean', 'module\n')
         with self.assertRaisesRegex(ValueError, 'unexpected'):
             source.selected_modules(self.root)
+
+    def qualification_tree(self):
+        for path in ('Cargo.toml', 'Cargo.lock', 'toolchains.lock.toml', 'rust-toolchain.toml',
+                     '.cargo/config.toml', 'lean/lake-manifest.json', 'tests/controller.py',
+                     'requirements/selected.json', 'examples/public/PublicClient.lean'):
+            self.put(path, 'selected bytes')
+        self.put('vendor/zebra/fixture.rs', 'fixture')
+        subprocess.run(['git', 'add', '-f', '.'], cwd=self.root, check=True)
+
+    def test_build_order_and_metadata_survive_export(self):
+        self.qualification_tree()
+        original = observations.source_closure(self.root)
+        for name in ('examples/public/lake-manifest.json', 'examples/downstream/lake-manifest.json',
+                     'examples/public/._PublicClient.lean', 'fixtures/.DS_Store', 'fixtures/._cache/x.json',
+                     'lean/.lake/build/Example.lean', 'crates/test/target/debug/generated.rs'):
+            self.put(name, 'incidental')
+            self.assertEqual(observations.source_closure(self.root), original, name)
+        archive, inventory = self.export()
+        dest = self.base / 'detached'
+        source.relocate(archive, dest, inventory)
+        observations.check_source(dest, original, policy=observations.SOURCE_POLICY)
+        self.assertFalse((dest / 'examples/public/lake-manifest.json').exists())
+
+    def test_source_substitution_and_selected_inputs_invalidate(self):
+        self.qualification_tree()
+        original = observations.source_closure(self.root)
+        for name in ('lean/Zcash/Foo.lean', 'tests/controller.py', 'requirements/selected.json',
+                     'lean/lake-manifest.json', 'Cargo.lock', 'vendor/zebra/fixture.rs'):
+            path = self.root / name
+            saved = path.read_bytes()
+            path.write_bytes(b'changed')
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'source closure mismatch'):
+                observations.check_source(self.root, original, policy=observations.SOURCE_POLICY)
+            path.write_bytes(saved)
+        (self.root / 'tests/controller.py').rename(self.root / 'tests/substitute.py')
+        with self.assertRaisesRegex(ValueError, 'source closure mismatch'):
+            observations.check_source(self.root, original, policy=observations.SOURCE_POLICY)
+
+    def test_untracked_semantic_files_cannot_disappear_in_export(self):
+        self.qualification_tree()
+        original = observations.source_closure(self.root)
+        for name in ('crates/demo/src/added.rs', 'examples/public/Extra.lean',
+                     'examples/elsewhere/lake-manifest.json', 'tools/review.py'):
+            path = self.put(name, 'not registered')
+            with self.subTest(name=name):
+                self.assertNotEqual(observations.source_closure(self.root), original)
+                with self.assertRaisesRegex(ValueError, 'unregistered qualification sources'):
+                    self.export()
+            path.unlink()
+
+    def test_original_policy_is_explicit_and_never_a_fallback(self):
+        self.qualification_tree()
+        path = self.put('examples/downstream/lake-manifest.json', 'old generated input')
+        # Compute the old commitment independently of the policy being challenged.
+        rows = observations.source_inventory(self.root)
+        legacy = observations.canonical_hash(sorted(rows + [('examples/downstream/lake-manifest.json',
+                                                            observations.sha256(path))]))
+        current = observations.source_closure(self.root)
+        old = observations.LEGACY_SOURCE_POLICY
+        observations.check_source(self.root, legacy, policy=old)
+        with self.assertRaisesRegex(ValueError, 'unknown qualification source policy'):
+            observations.check_source(self.root, current, policy='unknown')
+        for expected, policy in ((legacy, observations.SOURCE_POLICY), (current, old), ('0' * 64, old)):
+            with self.assertRaisesRegex(ValueError, 'source closure mismatch'):
+                observations.check_source(self.root, expected, policy=policy)
+        path.write_text('substitution')
+        with self.assertRaisesRegex(ValueError, 'source closure mismatch'):
+            observations.check_source(self.root, legacy, policy=old)
+        observations.check_source(self.root, current, policy=observations.SOURCE_POLICY)
+
+    def test_generated_manifest_cannot_select_another_package(self):
+        self.qualification_tree()
+        client, package = self.root / 'examples/public', self.root / 'lean'
+        entry = dict(type='path', name='zcashLean', dir='../../lean', copy=False, inherited=False,
+                     configFile='lakefile.toml', manifestFile='lake-manifest.json')
+        manifest = dict(packages=[entry], lakeDir='.lake', packagesDir='.lake/packages')
+        path = self.put('examples/public/lake-manifest.json', json.dumps(manifest))
+        self.assertEqual(public_consumer.local_dependency(client, package), observations.sha256(path))
+        for key, value in (('dir', '..'), ('configFile', 'foreign.lean'), ('type', 'git'), ('name', 'another')):
+            path.write_text(json.dumps({**manifest, 'packages': [{**entry, key: value}]}))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'foreign client dependency'):
+                public_consumer.local_dependency(client, package)
+        path.write_text(json.dumps({**manifest, 'packages': [entry, entry]}))
+        with self.assertRaisesRegex(ValueError, 'dependency inventory'):
+            public_consumer.local_dependency(client, package)
+        path.write_text(json.dumps(manifest).replace('"dir":', '"dir": "foreign", "dir":'))
+        with self.assertRaisesRegex(ValueError, 'duplicate JSON key'):
+            public_consumer.local_dependency(client, package)
 
     def test_gzip_and_xz_transport(self):
         item = self.put('payload', 'hello')
