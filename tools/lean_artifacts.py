@@ -21,9 +21,14 @@ def dependency_selected(lean: Path) -> bool:
 def search_path(lean: Path, *roots: Path) -> str:
     """Resolve the selected dependency before adding its compiled import root."""
     paths = [str(path) for path in roots]
+    if any(os.pathsep in path for path in paths):
+        raise ValueError('multiple or invalid Lean artifact roots')
     if dependency_selected(lean):
         from ethlib_dependency import verified_library
-        paths.append(str(verified_library(lean)))
+        path = str(verified_library(lean))
+        if os.pathsep in path:
+            raise ValueError('multiple or invalid Lean dependency roots')
+        paths.append(path)
     return os.pathsep.join(paths)
 
 
