@@ -24,7 +24,10 @@ def search_path(lean: Path, *roots: Path) -> str:
     if any(os.pathsep in path for path in paths):
         raise ValueError('multiple or invalid Lean artifact roots')
     if dependency_selected(lean):
-        from ethlib_dependency import verified_library
+        if __package__:
+            from .ethlib_dependency import verified_library
+        else:
+            from ethlib_dependency import verified_library
         path = str(verified_library(lean))
         if os.pathsep in path:
             raise ValueError('multiple or invalid Lean dependency roots')

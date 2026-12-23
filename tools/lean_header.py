@@ -6,7 +6,11 @@ partial paths rather than silently dropping an edge. Positions index Python text
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from lean_artifacts import dependency_selected
+
+if __package__:
+    from .lean_artifacts import dependency_selected
+else:
+    from lean_artifacts import dependency_selected
 
 
 @dataclass(frozen=True)
@@ -111,7 +115,10 @@ def private_imports(package: Path, roots) -> list[str]:
     seen = set()
     dependency = {}
     if dependency_selected(package):
-        from ethlib_dependency import modules
+        if __package__:
+            from .ethlib_dependency import modules
+        else:
+            from ethlib_dependency import modules
         dependency = modules(package)
 
     def visit(module):
