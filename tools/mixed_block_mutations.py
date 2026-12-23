@@ -446,7 +446,15 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
                 env=os.environ | {"LEAN_PATH": str(build)})
 
     sha_query, sha_expectations, sha_frozen = _freeze_sha_witness(baseline)
-    positive = _observe_sha_identity(lean, baseline, compiler, build, sha_query, sha_expectations,
+    # The positive witness must run on the five files owned by its receipt,
+    # not refer outside the run to a mutable Lake build. Share dependencies only.
+    positive_build = baseline / "oleans"
+    positive_build.mkdir()
+    projection = PROJECTION_EXEC.with_suffix(".olean")
+    seed_overlay(build, positive_build, {projection})
+    for path in module_files(projection).values():
+        shutil.copyfile(build / path, positive_build / path)
+    positive = _observe_sha_identity(lean, baseline, compiler, positive_build, sha_query, sha_expectations,
                                      sha_frozen, "zip229", commands)
     rows = [{**_positive_row(witness, compiler, commands), "shaIdentityWitness": positive}]
     artifacts = [identity(sha_query), identity(sha_expectations), *positive["compiledTarget"].values(),
