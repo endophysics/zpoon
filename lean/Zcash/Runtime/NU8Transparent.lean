@@ -38,7 +38,7 @@ def collect (backends : NU8PolicyProviders.Backends) (identity : String)
     let old ← NU8OldScript.collect backends.legacy sourceIdentity p
     match old with
     | .error e => return .error (.oldPlan e)
-    | .ok old => return .ok ⟨identity, sourceIdentity, backends.pq.build,
+    | .ok old => return .ok ⟨identity, sourceIdentity, backends.pq.identity,
         ⟨observations.legacy, observations.pq⟩, old, observations⟩
   catch e => return .error (.provider s!"old-script-provider: {e}")
 

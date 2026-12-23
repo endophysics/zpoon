@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Authorization.PQ.Coverage
+public import Zcash.Experimental.NU8.Authorization.PQ.Concrete
 public import Zcash.Runtime.TypedCoinInput
 public import Zcash.Runtime.TypedCoinReport
 public import Zcash.Runtime.Historical.Frames
@@ -15,11 +16,36 @@ namespace Zcash.Runtime.V7PQ
 open Lean Zcash.Experimental.NU8 Zcash.Experimental.NU8.Authorization.PQ
 open Zcash.Runtime.WireV7.Transport
 
+inductive VerifyMode where
+  | native
+  | localBonsai (identity : Build)
+
 structure Backend where
   native : String
   build : Build
   lockFile : String
   trace : Bool
+  mode : VerifyMode := .native
+
+/-- The selected identity covers both local verifier and native SHA when local
+verification is selected; it is never the native verifier's identity. -/
+def Backend.identity (b : Backend) : Build :=
+  match b.mode with
+  | .native => b.build
+  | .localBonsai identity => identity
+
+/-- Bind the executable containing the local verifier and the independently
+selected native SHA provider into a composite identity. -/
+def localMode (binarySha256 lockSha256 : String) : IO VerifyMode := do
+  let app ← IO.appPath
+  let result ← IO.Process.output {cmd := "python3", args := #["-I", "-S", "-c",
+    "import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1],'rb'),'sha256').hexdigest())", app.toString]}
+  unless result.exitCode == 0 && result.stderr.isEmpty do
+    throw (IO.userError "local Bonsai executable identity unavailable")
+  let digest := result.stdout.trimAscii.toString
+  unless digest.length == 64 do throw (IO.userError "invalid local Bonsai executable identity")
+  return .localBonsai ⟨"lean-bonsai-v1:" ++ digest,
+    "native-sha256:" ++ binarySha256 ++ ":" ++ lockSha256⟩
 
 abbrev Driver := ExceptT String IO
 
@@ -136,6 +162,7 @@ def receipt (h : Header) (e : VM.Event) : Receipt := ⟨h, e⟩
 particular an empty signature and a budget refusal never reach `exchange`. -/
 def drive (backend : Backend) (id : String) (h : Header) (plan : VM.Plan)
     (calls : Array Receipt := #[]) : Driver (List Receipt × Except VM.Failure Nat) := do
+  unless h.session.build == backend.identity do throw "identity"
   match plan with
   | .done result => return (calls.toList, result)
   | .hash site double input resume =>
@@ -147,9 +174,14 @@ def drive (backend : Backend) (id : String) (h : Header) (plan : VM.Plan)
     drive backend id h (resume output) (calls.push (receipt h (.hash site double input output)))
   | .verify site key signature resume =>
     let .ok bound := binding id h site | throw "association"
-    let request := Json.mkObj [("binding", bound), ("operation", .str "verify"), ("key", hex key),
-      ("signature", hex signature), ("message", hex h.input.message.val), ("context", hex h.ctx)]
-    let .ok accepted := (← exchange backend request "accepted").getBool? | throw "malformed"
+    let accepted ← match backend.mode with
+      | .native => do
+        let request := Json.mkObj [("binding", bound), ("operation", .str "verify"), ("key", hex key),
+          ("signature", hex signature), ("message", hex h.input.message.val), ("context", hex h.ctx)]
+        let .ok accepted := (← exchange backend request "accepted").getBool? | throw "malformed"
+        pure accepted
+      | .localBonsai _ =>
+        pure (Bonsai.verify Bonsai.concrete key h.input.message.val h.ctx signature)
     drive backend id h (resume accepted) (calls.push (receipt h (.verify site key signature accepted)))
 
 private def eventJson : VM.Event → Json

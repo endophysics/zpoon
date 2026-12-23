@@ -20,6 +20,7 @@ public import Zcash.Experimental.NU8.Coins.LegacyProofs
 public import Zcash.Experimental.NU8.Authorization.Shielded.VerifiedInputs
 public import Zcash.Experimental.NU8.Authorization.LegacyRejectionProofs
 public import Zcash.Experimental.NU8.Authorization.PQ.Proofs
+public import Zcash.Experimental.NU8.Authorization.PQ.ConcreteProofs
 public import Zcash.Experimental.NU8.Block.Proofs
 public import Zcash.Experimental.NU8.Policy.CoveredTimingProofs
 public import Zcash.Experimental.NU8.ShieldedState.Proofs

@@ -15,8 +15,10 @@ structure Backends where
   pq : V7PQ.Backend
 
 /-- The legacy worker is opened lazily; PQ invokes its pinned executable per call. -/
-def setup (legacyPath pqPath binarySha256 lockSha256 lockFile : String) (trace : Bool := false) : IO Backends := do
-  return ⟨← ScriptBackend.Backend.create legacyPath, ⟨pqPath, ⟨binarySha256, lockSha256⟩, lockFile, trace⟩⟩
+def setup (legacyPath pqPath binarySha256 lockSha256 lockFile : String) (trace : Bool := false)
+    (localBonsai : Bool := false) : IO Backends := do
+  let mode ← if localBonsai then V7PQ.localMode binarySha256 lockSha256 else pure .native
+  return ⟨← ScriptBackend.Backend.create legacyPath, ⟨pqPath, ⟨binarySha256, lockSha256⟩, lockFile, trace, mode⟩⟩
 
 def stop (b : Backends) : IO Unit := b.legacy.stop
 
@@ -32,7 +34,7 @@ def collect (b : Backends) (id : String) (p : Profile) (q : Coins.Request)
   try
     let some legacy ← V7LegacyProbe.collect b.legacy id q.parameters.job out
       | return .error "limit"
-    let session : Authorization.PQ.Session := ⟨Authorization.Legacy.binding p q, b.pq.build⟩
+    let session : Authorization.PQ.Session := ⟨Authorization.Legacy.binding p q, b.pq.identity⟩
     let result ← (V7PQ.collect b.pq id session out).run
     match result with
     | .error e => return .error e

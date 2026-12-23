@@ -22,7 +22,7 @@ def evaluate (backend : Backend) (base : Consensus) (request : Json) : IO Json :
     | .error e => return refuse e
     | .ok out => pure out
   if !supported out then return refuse "unsupported"
-  let session : Session := ⟨Authorization.Legacy.binding p q, backend.build⟩
+  let session : Session := ⟨Authorization.Legacy.binding p q, backend.identity⟩
   match ← (collect backend id session out).run with
   | .error e => return refuse e
   | .ok attempt =>
@@ -60,6 +60,10 @@ end Zcash.Runtime.V7PQ
 
 def main (args : List String) : IO Unit := do
   let native :: binary :: lock :: options := args
-    | throw (IO.userError "expected bonsai-native binary-sha256 lock-sha256 [--trace]")
-  unless options.isEmpty || options == ["--trace"] do throw (IO.userError "invalid PQ options")
-  Zcash.Runtime.V7PQ.run ⟨native, ⟨binary, lock⟩, "../crates/bonsai-native/Cargo.lock", !options.isEmpty⟩
+    | throw (IO.userError "expected bonsai-native binary-sha256 lock-sha256 [--trace] [--local-bonsai]")
+  unless options.all (fun o => o == "--trace" || o == "--local-bonsai") &&
+      options.length == options.eraseDups.length do throw (IO.userError "invalid PQ options")
+  let mode ← if options.contains "--local-bonsai" then
+    Zcash.Runtime.V7PQ.localMode binary lock else pure .native
+  Zcash.Runtime.V7PQ.run ⟨native, ⟨binary, lock⟩, "../crates/bonsai-native/Cargo.lock",
+    options.contains "--trace", mode⟩

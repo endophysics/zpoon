@@ -80,7 +80,7 @@ private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.C
     | .ok t => pure t
   log.modify ([("transparent",NU8PolicyProviders.report t.observations),
     ("old",.arr (t.old.records.toArray.map oldRecord))] ++ ·)
-  match (Transparent.check c.prepared p.scripts.pq.build t.answers t.old).mapError transparentError with
+  match (Transparent.check c.prepared p.scripts.pq.identity t.answers t.old).mapError transparentError with
   | .error e => return .error e
   | .ok _ => pure ()
   let shieldedTrace ← IO.mkRef []
@@ -134,7 +134,7 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
     ("profile",.str q.before.profile.profileSha256),("receivedAt",toJson q.receivedAt),
     ("height",toJson (q.before.height + 1)),("parent",.str q.before.tip.displayHex)]
   let backend : Backend IO := {
-    send := Digest.send Digest.sha, header := equihash p.headerCommand p.headerDeadline log, build := p.scripts.pq.build,
+    send := Digest.send Digest.sha, header := equihash p.headerCommand p.headerDeadline log, build := p.scripts.pq.identity,
     collect := collect p session log, sapling := SaplingTree.exchange p.sapling (some s),
     action := p.action.exchange (some a), treeJob := job,
     milestone := fun step => stages.modify (·.push step),
@@ -276,6 +276,9 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   if let ["--deployment",profile,height] := args then
     let some h := height.toNat? | throw (IO.userError "expected candidate height")
     return ← report profile h
+  let (localBonsai,args) := match args with
+    | "--local-bonsai" :: rest => (true,rest)
+    | _ => (false,args)
   let (legacyH600,args) := match args with
     | "--legacy-h600" :: rest => (true,rest)
     | _ => (false,args)
@@ -293,7 +296,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let mut pending : Option Retained.Pending := none
   let limits ← IO.mkRef shieldedLimits
   let deadline ← IO.mkRef headerDeadlineMs
-  let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true,
+  let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none
