@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tarfile
 import tomllib
@@ -52,8 +53,13 @@ def plan(root, directory, selected):
 
 
 def _inputs(root):
-    return {'lean/' + name: value for name, value in lean_inventory(root / 'lean').items()} | {
-        name: digest(root / name) for name in (PROFILE, 'toolchains.lock.toml')}
+    inputs = {'lean/' + name: value for name, value in lean_inventory(root / 'lean').items()}
+    if 'lean/ethlib/source.json' in inputs:
+        from ethlib_dependency import PIN
+        name = 'requirements/ethlib-pin.json'
+        inputs[name] = digest(root / name)
+        require(inputs[name] == digest(PIN), 'different audit dependency lock')
+    return inputs | {name: digest(root / name) for name in (PROFILE, 'toolchains.lock.toml')}
 
 
 class Audit:
@@ -63,6 +69,7 @@ class Audit:
         self.reports = reports
         self.roots = roots
         self.inputs = _inputs(root)
+        self.packaged = 'lean/ethlib/source.json' in self.inputs
         pin = tomllib.loads((root / 'toolchains.lock.toml').read_text())['lean']
         self.compiler = f"Lean {pin['release'].removeprefix('v')}, commit {pin['source_commit']}"
         require(pin['source_commit'] in tools['version'] and pin['release'].removeprefix('v') in tools['version']
@@ -80,17 +87,37 @@ class Audit:
         return ('buildDir = ' + json.dumps(str(work / 'build')) + '\n').encode() + self.lakefile
 
     def _launch(self, cwd, prefix, work):
+        if self.packaged:
+            require(cwd == work / 'source/lean', 'foreign audit package root')
+        config = [] if self.packaged else ['--file', str(work / 'lakefile.toml')]
         return dict(cwd=str(cwd), env={'PATH': str(prefix / 'bin') + ':/usr/bin:/bin'},
-                    argv=[str(prefix / 'bin/lake'), '--file', str(work / 'lakefile.toml'), '--no-cache',
+                    argv=[str(prefix / 'bin/lake'), *config, '--no-cache',
                           '--rehash', '--fail-fast', '--no-ansi', 'build', *('+' + m for m in self.targets)],
-                    configSha256=sha256(self._config(work)).hexdigest())
+                    configSha256=sha256(self.lakefile if self.packaged else self._config(work)).hexdigest())
+
+    def artifact(self, work, name):
+        """Map one retained module role to its actual fresh Lake output."""
+        build = work / 'build'
+        if self.packaged:
+            owner = work / 'source/lean'
+            if Path(name).parts[0] == 'EthLib':
+                owner /= 'ethlib'
+            build = owner / '.lake/build'
+        return build / 'lib/lean' / name
 
     def _trace(self, path, module, cwd, prefix, build, stdout):
         stem = module.replace('.', '/')
+        search = str(build / 'lib/lean')
+        if self.packaged:
+            dependency = cwd / 'ethlib'
+            search = f'{dependency}/.lake/build/lib/lean:{search}'
+            if module.startswith('EthLib.'):
+                cwd = dependency
+                build = cwd / '.lake/build'
         src = cwd / (stem + '.lean')
         lib = build / 'lib/lean'
         ir = build / 'ir'
-        launch = (f'.> LEAN_PATH={lib} {prefix}/bin/lean {src} -o {lib}/{stem}.olean -i {lib}/{stem}.ilean '
+        launch = (f'.> LEAN_PATH={search} {prefix}/bin/lean {src} -o {lib}/{stem}.olean -i {lib}/{stem}.ilean '
                   f'-c {ir}/{stem}.c --setup {ir}/{stem}.setup.json --json')
         trace = load(path)
         inputs = [key for key, _ in trace['inputs']]
@@ -107,16 +134,16 @@ class Audit:
         # Compare *all* other trace data, including dependency and output hashes.
         return canonical_hash(dict(trace, log=trace['log'][1:]))
 
-    def _snapshot(self, lib, cwd, prefix, build, stdout):
+    def _snapshot(self, locate, cwd, prefix, build, stdout):
         files, groups = {}, {}
         for module in self.modules:
             obj = Path(module.replace('.', '/') + '.olean')
             paths = module_files(obj)
             trace = obj.with_suffix('.trace')
             for path in (*paths.values(), trace):
-                files[str(path)] = content(lib / path)
+                files[str(path)] = content(locate(path))
             groups[module] = dict(companions={s: files[str(p)]['sha256'] for s, p in paths.items()},
-                                  traceSha256=self._trace(lib / trace, module, cwd, prefix, build, stdout))
+                                  traceSha256=self._trace(locate(trace), module, cwd, prefix, build, stdout))
         return files, dict(moduleCount=len(groups), groupsSha256=canonical_hash(groups),
                            roots={name: groups[name] for name in self.roots},
                            reports={name: sha256(data).hexdigest() for name, data in self.reports.items()})
@@ -127,7 +154,8 @@ class Audit:
         # the source closure and the non-synthetic traces, not a job offset.
         require(sorted(built) == self.modules and result['moduleCount'] == len(built),
                 'incomplete fresh audit build')
-        return dict(schema='zpoon.sync-audit-build.v1', **self.selected, inputsSha256=canonical_hash(self.inputs),
+        schema = 'zpoon.sync-audit-build.v2' if self.packaged else 'zpoon.sync-audit-build.v1'
+        return dict(schema=schema, **self.selected, inputsSha256=canonical_hash(self.inputs),
                     tools=self.tools, prefix=str(prefix), work=str(work), launch=self._launch(cwd, prefix, work),
                     exitCode=0, stdout=stdout, stderr='', result=result)
 
@@ -135,28 +163,39 @@ class Audit:
         cwd = checkout / 'lean'
         require(self.inputs == _inputs(checkout), 'different audit build inputs')
         prefix = Path(subprocess.check_output(['lean', '--print-prefix'], cwd=cwd, text=True).strip()).resolve(strict=True)
+        work.mkdir()
+        if self.packaged:
+            # A buildDir override alone leaves path dependencies on the original
+            # checkout's .lake. Stage only measured sources, never either cache.
+            for name in self.inputs:
+                dest = work / 'source' / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(checkout / name, dest)
+            require(self.inputs == _inputs(work / 'source'), 'different staged audit inputs')
+            cwd = work / 'source/lean'
+        else:
+            (work / 'lakefile.toml').write_bytes(self._config(work))
         launch = self._launch(cwd, prefix, work)
         require(all(digest(prefix / 'bin' / k) == self.tools[k] for k in ('lean', 'lake')) and
                 sysroot_digest(prefix) == self.tools['sysroot'] and
                 subprocess.check_output([prefix / 'bin/lean', '--version'], env=launch['env'], text=True).strip()
                 == self.tools['version'], 'foreign audit build tools')
-        work.mkdir()
-        (work / 'lakefile.toml').write_bytes(self._config(work))
         proc = subprocess.run(launch['argv'], cwd=cwd, env=launch['env'], capture_output=True, timeout=1800)
         require(proc.returncode == 0 and not proc.stderr, 'audit build failed: ' + (proc.stderr + proc.stdout[-800:]).decode())
-        require(self.inputs == _inputs(checkout) and (work / 'lakefile.toml').read_bytes() == self._config(work),
-                'changed audit build inputs')
+        unchanged = (self.inputs == _inputs(work / 'source') if self.packaged else
+                     (work / 'lakefile.toml').read_bytes() == self._config(work))
+        require(unchanged and self.inputs == _inputs(checkout), 'changed audit build inputs')
         stdout = proc.stdout.decode()
-        build = work / 'build'
-        files, result = self._snapshot(build / 'lib/lean', cwd, prefix, build, stdout)
+        build = cwd / '.lake/build' if self.packaged else work / 'build'
+        files, result = self._snapshot(lambda path: self.artifact(work, path), cwd, prefix, build, stdout)
         return files, self._record(cwd, prefix, work, stdout, result)
 
     def check(self, lib, receipt, *, historical):
         # Recorded paths are labels only. Never resolve them or launch anything.
         cwd, prefix, work = map(Path, (receipt['launch']['cwd'], receipt['prefix'], receipt['work']))
         require(all(p.is_absolute() for p in (cwd, prefix, work)), 'relative audit build path')
-        build = cwd / '.lake/build' if historical else work / 'build'
-        files, result = self._snapshot(lib, cwd, prefix, build, receipt['stdout'])
+        build = cwd / '.lake/build' if historical or self.packaged else work / 'build'
+        files, result = self._snapshot(lambda path: lib / path, cwd, prefix, build, receipt['stdout'])
         require(equal(receipt, self._record(cwd, prefix, work, receipt['stdout'], result)),
                 'different source, build or audit group')
         return files

@@ -39,7 +39,7 @@ def _seal_audit(checkout, directory, plan):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp).resolve() / 'audit'
         files, build = plan.issue(checkout, work)
-        paths = {name: work / 'build/lib/lean' / name for name in files}
+        paths = {name: plan.artifact(work, name) for name in files}
         record = dict(plan.selected, roots=plan.roots, files=files, build=build)
         return transport.pack(directory / MODULES, paths, MANIFEST, encoded(record))
 

@@ -22,14 +22,19 @@ class AuditControls(unittest.TestCase):
         cls.base = Path(temp.name).resolve()
         source = cls.base / 'source'
         for name in ('lean/lakefile.toml', 'lean/lake-manifest.json', 'lean/lean-toolchain',
-                     'toolchains.lock.toml', audit.PROFILE):
+                     'toolchains.lock.toml', 'requirements/ethlib-pin.json', audit.PROFILE):
             (source / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, source / name)
+        shutil.copytree(ROOT / 'lean/ethlib', source / 'lean/ethlib',
+                        ignore=shutil.ignore_patterns('.lake', '._*', '.DS_Store'))
         (source / 'lean/Tests').mkdir()
         dep = source / 'lean/Tests/Base.lean'
         dep.write_text('module\npublic def answer : Nat := 42\n')
         (source / 'lean/Tests/Audit.lean').write_text(
-            'module\nimport all Tests.Base\n#guard answer > 0\n#eval IO.println "audited"\n')
+            'module\nimport all Tests.Base\nimport all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest\n'
+            'meta import EthLib.Cryptography.Hash.Blake2b.Digest\n'
+            '#guard answer > 0\n#guard (EthLib.Cryptography.Hash.Blake2b.blake2b256 ByteArray.empty)[0] == 14\n'
+            '#eval IO.println "audited"\n')
         prefix = Path(subprocess.check_output(['lean', '--print-prefix'], cwd=source / 'lean', text=True).strip())
         tools = {name: transport.digest(prefix / 'bin' / name) for name in ('lean', 'lake')}
         tools.update(sysroot=audit.sysroot_digest(prefix),
@@ -56,20 +61,24 @@ class AuditControls(unittest.TestCase):
     def test_source_built_archive_and_relocated_readback(self):
         review._check_audit(self.base, dict(auditManifestSha256=self.pin), self.relocated)
         files = self.relocated.check(self.lib, self.receipt, historical=False)
-        self.assertEqual(set(files), {f'Tests/{m}.{s}' for m in ('Base', 'Audit') for s in
+        modules = {'Tests/Base', 'Tests/Audit'} | {
+            path.relative_to(ROOT / 'lean/ethlib').with_suffix('').as_posix()
+            for path in (ROOT / 'lean/ethlib/EthLib').rglob('*.lean')}
+        self.assertEqual(set(files), {f'{m}.{s}' for m in modules for s in
                                      ('olean', 'olean.private', 'olean.server', 'ir', 'ir.sig', 'trace')})
         self.assertIn('info: Tests/Audit.lean:', self.receipt['stdout'])
         self.assertFalse(Path(self.receipt['work']).exists())
 
     def test_missing_companions(self):
         lib = shutil.copytree(self.lib, self.base / 'partial')
-        for suffix in ('olean', 'olean.private', 'olean.server', 'ir', 'ir.sig', 'trace'):
-            name = 'Tests/Base.' + suffix
-            with self.subTest(role=name):
-                (lib / name).unlink()
-                with self.assertRaisesRegex(ValueError, 'missing or indirect dependency'):
-                    self.relocated.check(lib, self.receipt, historical=False)
-                shutil.copyfile(self.lib / name, lib / name)
+        for module in ('Tests/Base', 'EthLib/Cryptography/Proofs/Hash/Blake2b/Digest'):
+            for suffix in ('olean', 'olean.private', 'olean.server', 'ir', 'ir.sig', 'trace'):
+                name = module + '.' + suffix
+                with self.subTest(role=name):
+                    (lib / name).unlink()
+                    with self.assertRaisesRegex(ValueError, 'missing or indirect dependency'):
+                        self.relocated.check(lib, self.receipt, historical=False)
+                    shutil.copyfile(self.lib / name, lib / name)
 
     def test_wrong_source_toolchain_or_failed_build(self):
         with self.assertRaisesRegex(ValueError, 'different audit build inputs'):
@@ -88,7 +97,7 @@ class AuditControls(unittest.TestCase):
         files = {name: self.lib / name for name in self.record['files']}
         for name in files:
             if name.startswith('Tests/Base.') and not name.endswith('.trace'):
-                files[name] = self.other / 'build/lib/lean' / name
+                files[name] = self.changed.artifact(self.other, name)
         changed = dict(self.record, files={k: audit.content(v) for k, v in files.items()})
         pin = transport.pack(directory / review.MODULES, files, review.MANIFEST, encoded(changed))
         self.assertNotEqual(pin, self.pin)
