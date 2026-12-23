@@ -6,6 +6,7 @@ import Zcash.Chain.Historical.ScriptExecutionProofs
 import Zcash.Pools.Transparent.Script.VM.Witness
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
 import all Tests.PrivateHistory
 import all Zcash.Accounting.PoolEffects.Spec
 import all Zcash.Chain.Historical.ActionCompositionProofs

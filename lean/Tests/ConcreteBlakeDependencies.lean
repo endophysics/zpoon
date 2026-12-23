@@ -5,6 +5,7 @@ import Lean.Util.CollectAxioms
 import Zcash.Validation.Historical.ConcreteBlakeProofs
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
 import all Tests.PrivateHistory
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
 import all Zcash.Primitives.Blake2b256.Proofs
@@ -56,6 +57,8 @@ run_cmd do
     ``CheckedHistory.ExactRemainingNativeMeanings]
   let checks := [
     (``validateExact_source, [``validateExact, ``Blake2b256.hash_eq_model,
+      ``EthLib.Cryptography.Hash.Blake2b.hash256_eq_spec,
+      ``EthLib.Cryptography.Hash.Blake2b.compress_toBitVec,
       ``MixedBlockValidation.validateExact_success_source, ``MixedBlockValidation.finish,
       ``ScriptExecution.check, ``SaplingAuthorization.check, ``SaplingTreeValidation.plan]),
     (``validateExactM_step, [``validateExactM, ``prepareExactM, ``finishM,

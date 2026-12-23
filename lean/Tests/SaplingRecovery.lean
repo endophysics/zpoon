@@ -8,6 +8,7 @@ meta import Tests.SaplingRecoveryWitness
 meta import Zcash.Chain.Historical.SaplingRecoveryProofs
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
 import all Tests.HistoricalGenesisFixtures
 import all Tests.PrivateHistory
 import all Tests.SaplingRecoveryWitness

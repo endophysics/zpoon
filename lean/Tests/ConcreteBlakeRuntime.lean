@@ -5,6 +5,12 @@ meta import Zcash.Meta.CompilerLowering
 import Zcash.Runtime.Historical.MixedBlockProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
+import all EthLib.Cryptography.Hash.Blake2b
+import all EthLib.Cryptography.Hash.Blake2b.Digest
+import all EthLib.Cryptography.Hash.Padding
+import all EthLib.Cryptography.Hash.Sha512
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Compression
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Model
 import all Zcash.Accounting.Amount
 import all Zcash.Accounting.Arithmetic
 import all Zcash.Accounting.Historical
@@ -56,6 +62,7 @@ import all Zcash.Pools.Orchard.NoteTree.CodecSpec
 import all Zcash.Pools.Orchard.NoteTree.Compression
 import all Zcash.Pools.Orchard.NoteTree.Exec
 import all Zcash.Pools.Orchard.NoteTree.Spec
+import all Zcash.Pools.Orchard.Recovery.Concrete
 import all Zcash.Pools.Orchard.Recovery.Exec
 import all Zcash.Pools.Orchard.Recovery.Replay
 import all Zcash.Pools.Orchard.Recovery.Spec
@@ -70,6 +77,7 @@ import all Zcash.Pools.Sapling.NoteTree.Codec
 import all Zcash.Pools.Sapling.NoteTree.CodecSpec
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.Spec
+import all Zcash.Pools.Sapling.Recovery.Concrete
 import all Zcash.Pools.Sapling.Recovery.Exec
 import all Zcash.Pools.Sapling.Recovery.Replay
 import all Zcash.Pools.Sapling.Recovery.Spec
@@ -102,6 +110,7 @@ import all Zcash.Pools.Transparent.Script.VM.SigningSpec
 import all Zcash.Pools.Transparent.Script.VM.Spec
 import all Zcash.Pools.Transparent.Script.VM.Types
 import all Zcash.Pools.Transparent.Script.VM.Values
+import all Zcash.Primitives.Blake2b
 import all Zcash.Primitives.Blake2b256.Batch.Exec
 import all Zcash.Primitives.Blake2b256.Batch.Spec
 import all Zcash.Primitives.Blake2b256.Compression.Constants
@@ -110,6 +119,9 @@ import all Zcash.Primitives.Blake2b256.Compression.Spec
 import all Zcash.Primitives.Blake2b256.Exec
 import all Zcash.Primitives.Blake2b256.Model
 import all Zcash.Primitives.Blake2b256.Spec
+import all Zcash.Primitives.Blake2b512.Exec
+import all Zcash.Primitives.Blake2b512.Model
+import all Zcash.Primitives.Blake2b512.Spec
 import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec
@@ -197,6 +209,7 @@ import all Zcash.Validation.Historical.AdmissionSpec
 import all Zcash.Validation.Historical.BlockProjectionSpec
 import all Zcash.Validation.Historical.CompletionSpec
 import all Zcash.Validation.Historical.ConcreteBlakeExec
+import all Zcash.Validation.Historical.ConcreteRecovery
 import all Zcash.Validation.Historical.Exec
 import all Zcash.Validation.Historical.HistoryExec
 import all Zcash.Validation.Historical.HistorySpec
@@ -275,7 +288,8 @@ private meta def calls (env : Environment) (root : Name) : NameSet := Id.run do
     seen := seen.insert n
     if let some (.defnInfo d) := env.find? n then
       for dep in d.value.getUsedConstants do
-        if (`Zcash).isPrefixOf (visible dep) then stack := stack.push dep
+        if (`Zcash).isPrefixOf (visible dep) || (`EthLib).isPrefixOf (visible dep) then
+          stack := stack.push dep
   return seen
 
 run_cmd do
@@ -301,12 +315,16 @@ run_cmd do
        ``SaplingRecovery.check, ``Zcash.Pools.Sapling.Recovery.check, ``Zcash.Primitives.Blake2b256.hash,
        ``SaplingTreeValidation.plan, ``SaplingTreeStaged.run, ``MixedBlockValidation.compareSapling,
        ``NoteTreeStaged.run, ``HistoryStaged.run, ``Batch.check]),
+    (``MixedBlockValidation.finishMConcreteRecovery, [``MixedBlockValidation.checkConcreteRecovery,
+       ``Zcash.Pools.Sapling.Recovery.checkConcrete, ``Zcash.Pools.Orchard.Recovery.checkConcrete,
+       ``EthLib.Cryptography.Hash.Blake2b.hash512, ``EthLib.Cryptography.Hash.Blake2b.hash256]),
     (``ScriptTrace.answer, [``ScriptBackend.Backend.call, ``ScriptBackend.Backend.blake,
        ``ScriptBackend.Backend.localBlake, ``ConcreteBlake.exchange]),
     (``ScriptTrace.Capture.exchange, [``ScriptBackend.Backend.localBlake, ``ConcreteBlake.exchange]),
     (``ScriptBackend.Backend.localBlake, [``ConcreteBlake.exchange]),
     (``History.concreteExchange, [``ConcreteBlake.historyExchange, ``ConcreteBlake.exchange]),
-    (``ConcreteBlake.exchange, [``Zcash.Primitives.Blake2b256.hash, ``Compression.compress])]
+    (``ConcreteBlake.exchange, [``Zcash.Primitives.Blake2b256.hash,
+      ``EthLib.Cryptography.Hash.Blake2b.hash256, ``EthLib.Cryptography.Hash.Blake2b.compress])]
   for (root, required) in checks do
     let some entry := used.toList.find? (fun n => visible n == root)
       | throwError "checked actor does not reach {root}"
