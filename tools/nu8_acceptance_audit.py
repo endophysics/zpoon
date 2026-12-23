@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from lean_artifacts import module_files
+from lean_artifacts import module_files, module_library
 from mutation_module_closure import Closure
 from nu8_header_provider import verify as equihash
 
@@ -37,6 +37,7 @@ WIRE_ROOTS = ['Zcash.Runtime.Historical.Protocol.' + x for x in (
 CORE_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_steps', 'validateM_steps',
                                     'Retained.switchM', 'embed_exact', 'exact_inventory')]
 FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'validateM_sound',
+                                    'validateM_local_sound', 'LocalEvidence.toEvidence', 'Transition.recovery_settlement',
                                     'Execution.sound', 'Header.check_sound', 'Header.checkM_id',
                                     'Retained.switchM', 'embed_exact', 'exact_inventory', 'accept_history',
                                     'Chain.money', 'Chain.pool_lookup', 'Chain.live', 'Chain.pq_creator',
@@ -108,6 +109,7 @@ def audit_source(modules, roots, full):
                       for root in ('validate', 'validateM', 'Header.checkM'))
     if full:
         for root, deps in {
+                'validateM_local_sound': ['validateM_sound', 'LocalEvidence.toEvidence'],
                 'scoped_complete': ['PreparedSource.complete', 'ConstructibleState.complete',
                                     'Admitted.authorized', 'issue_progress'],
                 'PreparedSource.complete': ['Framing.complete', 'Resolution.prepare', 'Resolution.staged',
@@ -146,6 +148,11 @@ def audit_source(modules, roots, full):
                    '  requireDirect env `Tests.NU8Witness.fromOrigin [``SourceHistory.activation_and_spend]\n'
                    '  for n in [`Tests.NU8Witness.facts, `Tests.NU8Witness.base, `Tests.NU8Witness.active, '
                    '`Tests.NU8Witness.supplied, `Tests.NU8Witness.fromOrigin] do auditWitness env n\n')
+        checks += ('  requireDirect env ``LocalEvidence.toEvidence '
+                   '[``Zcash.Experimental.NU8.Authorization.PQ.Bonsai.local_refines]\n'
+                   '  requireBody env `main [`Zcash.Experimental.NU8.Authorization.PQ.Bonsai.verify, '
+                   '`Zcash.Experimental.NU8.Authorization.PQ.Bonsai.concrete, '
+                   '`EthLib.Cryptography.Hash.Blake2b.hash512, `Zcash.Primitives.Blake2s256.hash]\n')
         checks += ('  auditPremises env\n'
                    '  requireBody env `' + PREFIX + 'ScopedProgress [`' + PREFIX + 'validate, `'
                    + PREFIX + 'validateM, `' + PREFIX + 'Prescription.after]\n')
@@ -192,7 +199,8 @@ private meta def bodyClosure (env : Environment) (root : Name) : NameSet := Id.r
         | _ => none
       if let some value := value then
         for dep in value.getUsedConstants do
-          if (`Zcash).isPrefixOf (visible dep) then todo := todo.push dep
+          if (`Zcash).isPrefixOf (visible dep) || (`EthLib).isPrefixOf (visible dep) then
+            todo := todo.push dep
   return seen
 private meta def requireBody (env : Environment) (root : Name) (required : List Name) : CommandElabM Unit := do
   unless (env.find? root).isSome do throwError "missing root {root}"
@@ -236,7 +244,7 @@ example {m q x plan r} {b : Backend Id} (s : Admitted m q x plan b.build r)
 private meta def projectDecl (env : Environment) (n : Name) : Bool := Id.run do
   let some i := env.getModuleIdxFor? n | return false
   let some mod := env.header.moduleNames[i]? | return false
-  return (`Zcash).isPrefixOf mod || (`Tests).isPrefixOf mod
+  return (`Zcash).isPrefixOf mod || (`Tests).isPrefixOf mod || (`EthLib).isPrefixOf mod
 private meta def checkPremises (env : Environment) (seeds : Array Name) (witness : Bool) :
     CommandElabM Nat := do
   -- Follow project definitions AND constructor field types (a structure
@@ -334,9 +342,9 @@ end AcceptanceAudit
 
 def inventory(modules):
     closure = Closure(ROOT, modules, None)
-    library = ROOT / 'lean/.lake/build/lib/lean'
     result = {}
     for module in closure.order:
+        library = module_library(ROOT / 'lean', module)
         artifacts = module_files(Path(module.replace('.', '/') + '.olean'))
         result[module] = {'source': closure.sources[module], 'artifacts': {
             role: sha256((library / relative).read_bytes()).hexdigest()

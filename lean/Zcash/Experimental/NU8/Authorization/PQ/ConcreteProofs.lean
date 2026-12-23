@@ -9,6 +9,16 @@ public import Zcash.Primitives.Blake2s256.Proofs
 
 namespace Zcash.Experimental.NU8.Authorization.PQ.Bonsai
 
+theorem buffer_bytes (m : Bytes) : bytes (buffer m) = m := by
+  change m.toArray.toList = m
+  simp
+
+theorem full32_bytes (d : Zcash.Primitives.Blake2s256.Digest) :
+    (full32 d).val = d.val.data.toList := rfl
+
+theorem full64_bytes (d : Zcash.Primitives.Blake2b512.Digest) :
+    (full64 d).val = d.val.data.toList := rfl
+
 /-- Independent primitive models, with the same exact parameter blocks. -/
 def concreteModel : Hashes where
   blake2s d m := full32 (Zcash.Primitives.Blake2s256.Model.hash (shortParameter d) (buffer m))

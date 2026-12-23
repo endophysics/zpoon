@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.SourceHistory
+public import Zcash.Experimental.NU8.Acceptance.LocalBonsai
 
 /-!
 Opt-in configured NU8 acceptance. `scope` derives the only original block
