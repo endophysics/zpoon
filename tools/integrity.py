@@ -18,9 +18,13 @@ from typing import Any, Iterable, Mapping, Sequence
 
 if __package__:
     from . import ethlib_dependency
+    from .lean_artifacts import module_files
+    from .lean_header import read_header
     from .offline_config import strict_json
 else:
     import ethlib_dependency
+    from lean_artifacts import module_files
+    from lean_header import read_header
     from offline_config import strict_json
 
 
@@ -1046,8 +1050,6 @@ def apply(path: Path, candidate: Mapping[str, Any]) -> None:
 
 def _check_source_headers(package: Path, export: Mapping[str, Any]) -> None:
     """Cross-check compiled direct edges against the selected source headers."""
-    from lean_header import read_header
-
     graph = _module_graph(export)
     external = {m for m in graph if m.startswith("EthLib.")}
     if external:
@@ -1091,12 +1093,6 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
     must use a trusted fresh build and include the entire owned import closure.
     Raw ``lean -o`` overlays have no Lake trace and need their own sealed receipt.
     """
-    if __package__:
-        from .lean_artifacts import module_files
-        from .lean_header import read_header
-    else:
-        from lean_artifacts import module_files
-        from lean_header import read_header
 
     names = list(modules)
     if not names or len(set(names)) != len(names):
