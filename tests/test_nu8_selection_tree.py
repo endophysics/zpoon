@@ -18,16 +18,23 @@ SPEC.loader.exec_module(tree)
 # This is a real separate native-protocol peer, not a production test hook.
 PROVIDER = '''import os, subprocess, sys, time
 mode = os.environ['PEER_MODE']
-if mode == 'descendant':
+if mode in ('descendant', 'never-ready', 'stalled'):
     subprocess.Popen([sys.executable, '-I', '-S', '-B', '-c',
         "import os,time; "
-        "open(os.environ['PEER_PID'] + '.child', 'w').write(str(os.getpid())); "
-        "time.sleep(1); "
+        "open(os.environ['PEER_PID'] + '.child.pending', 'w').write(str(os.getpid())); "
+        "os.replace(os.environ['PEER_PID'] + '.child.pending', os.environ['PEER_PID'] + '.child'); "
+        "time.sleep(20 if os.environ['PEER_MODE'] != 'descendant' else 1); "
         "open(os.environ['PEER_PID'] + '.survived', 'w').write('survived')"])
     while not os.path.exists(os.environ['PEER_PID'] + '.child'):
         time.sleep(0.005)
-with open(os.environ['PEER_PID'], 'w') as f:
+if mode == 'never-ready':
+    with open(os.environ['PEER_PID'] + '.started.pending', 'w') as f:
+        f.write(str(os.getpid()))
+    os.replace(os.environ['PEER_PID'] + '.started.pending', os.environ['PEER_PID'] + '.started')
+    time.sleep(20)
+with open(os.environ['PEER_PID'] + '.pending', 'w') as f:
     f.write(str(os.getpid()))
+os.replace(os.environ['PEER_PID'] + '.pending', os.environ['PEER_PID'])
 if mode == 'nonreading':
     time.sleep(20)
 while True:
@@ -43,6 +50,9 @@ while True:
         os._exit(3)
     if mode == 'partial':
         os.write(1, b'partial')
+        time.sleep(20)
+    if mode == 'stalled':
+        open(os.environ['PEER_PID'] + '.request', 'w').close()
         time.sleep(20)
     if mode == 'incomplete':
         os.write(1, b'partial')
@@ -79,9 +89,57 @@ class TreeSupervisorTests(unittest.TestCase):
         self.provider.write_text(PROVIDER)
         self.provider.chmod(0o755)
         self.pidfile = self.root / 'pid'
+        self.sequence = 0
+
+    @staticmethod
+    def retire(proc, pidfile=None, *, peer_group=False):
+        """Retire and reap a fixture-owned process, even on an assertion failure."""
+        def kill_peer_group():
+            if peer_group:
+                pid = proc.pid
+            else:
+                try:
+                    pid = int(pidfile.read_text())
+                except FileNotFoundError:
+                    try:
+                        pid = int(Path(str(pidfile) + '.started').read_text())
+                    except FileNotFoundError:
+                        return
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        try:
+            if proc.poll() is None:
+                if peer_group:
+                    kill_peer_group()
+                else:
+                    try:
+                        proc.terminate()
+                    except ProcessLookupError:
+                        pass
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    kill_peer_group()
+                    proc.kill()
+                    proc.wait(timeout=3)
+                # A normal protocol exit has already reaped its group. Avoid
+                # signalling cached PIDs again when unittest runs its cleanups.
+                if not peer_group and proc.returncode:
+                    kill_peer_group()
+        finally:
+            for name in ('stdin', 'stdout', 'stderr'):
+                stream = getattr(proc, name)
+                if stream is not None:
+                    stream.close()
+                    setattr(proc, name, None)
 
     def start(self, mode, *, deadline=2500, channel='--note-tree-lines', wrapper=None,
               interpreter=None):
+        self.sequence += 1
+        self.pidfile = self.root / f'pid-{self.sequence}'
         env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
         env.update(PEER_MODE=mode, PEER_PID=str(self.pidfile))
         command = [sys.executable, '-I', '-S', '-B']
@@ -91,8 +149,10 @@ class TreeSupervisorTests(unittest.TestCase):
             command.extend(['-c', wrapper, str(SUPERVISOR)])
         command.extend([str(deadline), interpreter or sys.executable, '-I', '-S', '-B',
                         str(self.provider), channel])
-        return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env)
+        self.addCleanup(self.retire, proc, self.pidfile)
+        return proc
 
     def wait_ready(self, proc):
         deadline = time.monotonic() + 5
@@ -101,7 +161,6 @@ class TreeSupervisorTests(unittest.TestCase):
         self.assertTrue(self.pidfile.exists(), 'peer did not become ready')
 
     def run_peer(self, mode, data, **kwargs):
-        self.pidfile.unlink(missing_ok=True)
         proc = self.start(mode, **kwargs)
         self.wait_ready(proc)
         out, err = proc.communicate(data, timeout=5)
@@ -195,12 +254,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual((proc.returncode, out, err), (0, b'hello\n', b''))
 
     def test_partial_write_is_bounded_by_dispatch_deadline(self):
-        env = os.environ.copy()
+        env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
         env.update(PEER_MODE='nonreading', PEER_PID=str(self.pidfile))
         child = subprocess.Popen([sys.executable, '-I', '-S', '-B', str(self.provider),
                                   '--note-tree-lines'], stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  start_new_session=True, bufsize=0, env=env)
+        self.addCleanup(self.retire, child, peer_group=True)
         os.set_blocking(child.stdin.fileno(), False)
         os.set_blocking(child.stdout.fileno(), False)
         original_write = os.write
@@ -221,6 +281,88 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.assertGreater(calls, 1)
         finally:
             self.assertTrue(tree.cleanup(child))
+
+    def assert_retired(self, proc, pids):
+        self.assertIsNotNone(proc.poll())
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(proc.pid, os.WNOHANG)
+        for index, pid in enumerate(pids):
+            # An orphan descendant may briefly remain a zombie under a Linux
+            # init that does not reap promptly; it is no longer executing and
+            # cannot be reaped by this test process.
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                stat = Path(f'/proc/{pid}/stat')
+                try:
+                    zombie = stat.read_text().rsplit(')', 1)[1].split()[0] == 'Z'
+                except FileNotFoundError:
+                    zombie = False
+                if zombie:
+                    if index == 0:
+                        self.fail(f'peer {pid} was not reaped')
+                    break
+                if time.monotonic() >= deadline:
+                    self.fail(f'process {pid} survived fixture cleanup')
+                time.sleep(0.005)
+
+    def challenged_fixture(self):
+        fixture = type(self)(methodName='runTest')
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        return fixture
+
+    def finish_challenge(self, fixture, proc, *, never_ready=False):
+        pidfile = fixture.pidfile
+        peerfile = Path(str(pidfile) + '.started') if never_ready else pidfile
+        pids = [int(peerfile.read_text()), int(Path(str(pidfile) + '.child').read_text())]
+        self.assertTrue(fixture.doCleanups())
+        self.assert_retired(proc, pids)
+        proc.communicate(timeout=5)
+        self.assertEqual(self.run_peer('echo', b'fresh request\n\n'),
+                         (0, b'fresh request\n'))
+
+    def test_fixture_cleans_up_after_never_ready_failure(self):
+        fixture = self.challenged_fixture()
+        processes = []
+        start = fixture.start
+
+        def remember(*args, **kwargs):
+            proc = start(*args, **kwargs)
+            processes.append(proc)
+            return proc
+
+        with mock.patch.object(fixture, 'start', side_effect=remember):
+            with self.assertRaisesRegex(AssertionError, 'peer did not become ready'):
+                fixture.run_peer('never-ready', b'request\n')
+        self.assertTrue(Path(str(fixture.pidfile) + '.started').exists())
+        self.finish_challenge(fixture, processes[0], never_ready=True)
+
+    def test_fixture_cleans_up_after_ready_assertion_failure(self):
+        fixture = self.challenged_fixture()
+        proc = fixture.start('stalled')
+        fixture.wait_ready(proc)
+        with self.assertRaises(AssertionError):
+            fixture.assertEqual('actual', 'deliberately different')
+        self.finish_challenge(fixture, proc)
+
+    def test_fixture_cleans_up_after_communicate_timeout(self):
+        fixture = self.challenged_fixture()
+        proc = fixture.start('stalled', deadline=20000)
+        fixture.wait_ready(proc)
+        proc.stdin.write(b'request\n')
+        proc.stdin.flush()
+        request = Path(str(fixture.pidfile) + '.request')
+        deadline = time.monotonic() + 5
+        while not request.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertTrue(request.exists(), 'peer did not receive request')
+        with self.assertRaises(subprocess.TimeoutExpired):
+            proc.communicate(timeout=0.2)
+        self.finish_challenge(fixture, proc)
 
     def test_cleanup_wait_failure_is_fail_stop(self):
         class Child:

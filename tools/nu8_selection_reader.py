@@ -8,6 +8,7 @@ import re
 import tomllib
 import v6_reference
 
+import qualification
 import nu8_selection_audit as audit
 import nu8_selection_campaign as producer
 from nu8_selection_capsule import BASE, file_info, load, require
@@ -49,6 +50,15 @@ def pins(source):
                     'crates/**/Cargo.lock', 'crates/**/*.rs'):
         roles.extend(str(p.relative_to(source)) for p in source.glob(pattern) if 'target' not in p.parts)
     return {f: file_info(source / f) for f in sorted(roles)}
+
+
+def lifecycle_controls(transcript):
+    total, skipped = qualification.parse_unittest_count(transcript, 'selection controls')
+    require(not skipped, 'selection controls skipped')
+    passed = set(qualification.unittest_identities(transcript, 'selection controls', total))
+    for module in ('test_nu8_selection_tree', 'test_nu8_selection_lifecycle'):
+        needed = {module + '.' + name for name in qualification.MANDATORY_CASES[module + '.py']}
+        require(needed and not needed - passed, 'missing lifecycle controls: ' + str(sorted(needed - passed)))
 
 
 def inventory(root):
@@ -183,10 +193,9 @@ def check_producer(source, root, identity):
           [line.split()[1] + ': OK' for line in (logs / 'providers.sha256').read_text().splitlines()],
           'reused native artifacts')
     controls = (logs / 'controls.log').read_text()
+    lifecycle_controls(controls)
     for name in ('test_certified_prefix_and_competing_originals', 'test_capacity_is_not_selection',
-                 'test_partial_write_is_bounded_by_dispatch_deadline', 'test_cleanup_wait_failure_is_fail_stop',
-                 'test_idle_lean_sapling_and_action', 'test_idle_lean_requires_exact_retirement',
-                 'test_cleanup_failure_cannot_emit_success_or_control_line', 'test_descriptor_digest_is_required'):
+                 'test_descriptor_digest_is_required'):
         require(re.search('^' + name + r' .* \.\.\. ok$', controls, re.M), 'missing required control: ' + name)
     for family in ('controls', 'main-regression'):
         text = (logs / (family + '.log')).read_text()

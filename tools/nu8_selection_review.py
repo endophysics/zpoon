@@ -52,6 +52,7 @@ def controls(root):
         subprocess.run([sys.executable, '-B', '-m', 'unittest', '-v', *suites], cwd=reader.ROOT,
                        env=dict(os.environ, PYTHONPATH=os.pathsep.join(('tests', 'tools'))),
                        stdout=log, stderr=subprocess.STDOUT, check=True)
+    reader.lifecycle_controls((root / 'logs/controls.log').read_text())
 
 
 def seal(root):

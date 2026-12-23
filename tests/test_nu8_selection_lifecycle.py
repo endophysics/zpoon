@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,8 @@ CONTROLS = ROOT / 'lean/.lake/build/bin/nu8_selection_controls'
 PEER = '''import json, os, sys, time
 from pathlib import Path
 
+with open(os.environ['PEER_PIDS'], 'a') as f:
+    print(os.getpid(), file=f)
 request, = json.loads(sys.stdin.buffer.readline())
 job = request['job']
 assert sys.argv[-1] == {'sapling': '--sapling-tree-lines', 'action': '--note-tree-lines'}[request['channel']]
@@ -46,10 +49,45 @@ sys.exit(1 if case == 'nonzero' else 0)
 
 
 class LeanLifecycle(unittest.TestCase):
+    def run_controls(self, command, *, cwd, env, peer_pids):
+        proc = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=env, start_new_session=True)
+        completed = False
+        try:
+            stdout, stderr = proc.communicate(timeout=12)
+            completed = True
+            return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+        finally:
+            try:
+                if not completed:
+                    # The supervisor owns a separate provider session. Allow
+                    # its normal SIGTERM handler to retire that group first.
+                    self.terminate_group(proc.pid, signal.SIGTERM)
+                    try:
+                        proc.communicate(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        self.terminate_group(proc.pid, signal.SIGKILL)
+                    finally:
+                        if peer_pids.exists():
+                            for pid in peer_pids.read_text().splitlines():
+                                self.terminate_group(int(pid), signal.SIGKILL)
+                        proc.wait(timeout=3)
+            finally:
+                proc.stdout.close()
+                proc.stderr.close()
+
+    @staticmethod
+    def terminate_group(pid, sig):
+        try:
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            pass
+
     def run_case(self, channel, code=0, damage=None):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            marker, events, peer = (folder / name for name in ('exit', 'requests', 'peer'))
+            marker, events, peer, peer_pids = (
+                folder / name for name in ('exit', 'requests', 'peer', 'peer-pids'))
             peer_source = folder / 'peer.py'
             peer_source.write_text(PEER + f'sys.exit({code})\n')
             peer.write_text('#!/bin/sh\nexec ' + shlex.join(
@@ -60,13 +98,14 @@ class LeanLifecycle(unittest.TestCase):
             (bindir / 'python3').symlink_to(sys.executable)
             env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
             env.update(PATH=str(bindir) + os.pathsep + os.defpath,
-                       EVENTS=str(events), MARKER=str(marker), DAMAGE=damage or '')
+                       EVENTS=str(events), MARKER=str(marker), DAMAGE=damage or '',
+                       PEER_PIDS=str(peer_pids))
             if damage:
                 (folder / 'tools').mkdir()
                 (folder / 'tools/nu8_selection_tree.py').write_text(PEER + DAMAGED)
-            proc = subprocess.run([CONTROLS, '--tree-lifecycle', channel, peer, marker],
-                                  cwd=folder if damage else ROOT, capture_output=True, timeout=12,
-                                  env=env)
+            proc = self.run_controls([CONTROLS, '--tree-lifecycle', channel, peer, marker],
+                                     cwd=folder if damage else ROOT, env=env,
+                                     peer_pids=peer_pids)
             self.assertTrue(marker.exists(), proc.stderr)
             rows = [json.loads(row) for row in events.read_bytes().splitlines()]
             self.assertEqual([r for _, r in rows], [{'channel': channel, 'job': j}
@@ -96,3 +135,7 @@ class LeanLifecycle(unittest.TestCase):
         for damage in ('absent', 'malformed', 'truncated', 'extra', 'double', 'stale', 'nonzero'):
             with self.subTest(damage=damage):
                 self.run_case('sapling', damage=damage)
+
+
+if __name__ == '__main__':
+    unittest.main()
