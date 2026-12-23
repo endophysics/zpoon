@@ -138,13 +138,13 @@ class ArtifactControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'multiple'):
             self.closure.overlay(self.root / 'first:second', [])
         link = self.base / 'Std'
-        link.symlink_to(self.root / 'source')
+        link.symlink_to(self.closure.root)
         with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
             self.closure.check(self.base, self.closure.inventory)
         link.unlink()
         source = self.base / 'Zcash/A.lean'
         source.unlink()
-        source.hardlink_to(self.root / 'source/Zcash/A.lean')
+        source.hardlink_to(self.closure.source_files['Zcash.A'])
         with self.assertRaisesRegex(ValueError, 'unexpected module inventory member'):
             self.closure.check(self.base, self.closure.inventory)
 
