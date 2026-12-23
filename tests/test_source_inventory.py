@@ -263,14 +263,24 @@ class SourceInventoryControls(unittest.TestCase):
         client, package = self.root / 'examples/public', self.root / 'lean'
         entry = dict(type='path', name='zcashLean', dir='../../lean', copy=False, inherited=False,
                      configFile='lakefile.toml', manifestFile='lake-manifest.json')
-        manifest = dict(packages=[entry], lakeDir='.lake', packagesDir='.lake/packages')
+        (package / 'ethlib').mkdir()
+        inherited = dict(type='path', name='EthLib', dir='../../lean/ethlib', copy=False,
+                         inherited=True, configFile='lakefile.toml', manifestFile='lake-manifest.json')
+        manifest = dict(packages=[entry, inherited], lakeDir='.lake', packagesDir='.lake/packages')
         path = self.put('examples/public/lake-manifest.json', json.dumps(manifest))
         self.assertEqual(public_consumer.local_dependency(client, package), observations.sha256(path))
-        for key, value in (('dir', '..'), ('configFile', 'foreign.lean'), ('type', 'git'), ('name', 'another')):
-            path.write_text(json.dumps({**manifest, 'packages': [{**entry, key: value}]}))
+        for key, value in (('dir', '..'), ('configFile', 'foreign.lean'), ('type', 'git')):
+            path.write_text(json.dumps({**manifest, 'packages': [{**entry, key: value}, inherited]}))
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'foreign client dependency'):
                 public_consumer.local_dependency(client, package)
-        path.write_text(json.dumps({**manifest, 'packages': [entry, entry]}))
+        path.write_text(json.dumps({**manifest, 'packages': [{**entry, 'name': 'another'}, inherited]}))
+        with self.assertRaisesRegex(ValueError, 'dependency names'):
+            public_consumer.local_dependency(client, package)
+        for key, value in (('dir', '../../lean'), ('name', 'alias'), ('inherited', False)):
+            path.write_text(json.dumps({**manifest, 'packages': [entry, {**inherited, key: value}]}))
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                public_consumer.local_dependency(client, package)
+        path.write_text(json.dumps({**manifest, 'packages': [entry, inherited, entry]}))
         with self.assertRaisesRegex(ValueError, 'dependency inventory'):
             public_consumer.local_dependency(client, package)
         path.write_text(json.dumps(manifest).replace('"dir":', '"dir": "foreign", "dir":'))
