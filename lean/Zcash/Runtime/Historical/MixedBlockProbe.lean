@@ -9,7 +9,7 @@ public import Zcash.Runtime.Historical.ScriptProbe
 public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.SignatureDigest.Blake2b
-public import Zcash.Validation.Historical.MixedBlockValidationExec
+public import Zcash.Validation.Historical.ConcreteRecovery
 
 public section
 
@@ -589,7 +589,10 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
       if let some recorder := replay then
         liftM (SaplingTreePureReplay.recordBlake recorder replies)
     pure replies
-  let result ← MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
+  let result ← if concrete then
+    MixedBlockValidation.finishMConcreteRecovery recordedBlake historyCall noteCall saplingCall job noteJob scope checked
+  else
+    MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
   if let some (report, notes, recorder) := capture then
     let observed ← (notes.get : IO (List (NoteTreeStaged.Request × NoteTreeStaged.Reply)))
     let observation ← ScriptProbe.observe scope job run checked challenge result observed.reverse recorder snapshotJson
