@@ -52,7 +52,7 @@ def consume(name, archive, pin, vendor, selection):
         else:
             require(checked['gate'] == 'script-vm', 'wrong Script gate')
             gates = {'script-vm': {k: checked[k] for k in ('executions', 'families', 'receiptSha256')}}
-            generated = content(issued / 'source' / GENERATED)
+            generated = content(issued / 'generated' / GENERATED)
             vendor_pin = manifest['externalVendor']
         return {'role': manifest_name, 'manifestSha256': pin, 'reader': content(READER / reader),
                 'selection': selection, 'gates': gates, 'scope': checked['scope']}, vendor_pin, generated

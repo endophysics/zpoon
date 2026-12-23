@@ -16,6 +16,7 @@ import sys
 import tempfile
 
 from lean_header import read_header
+from review_transport import unique
 
 ROOT = Path(__file__).resolve().parents[1]
 LAKE = os.environ.get("ZPOON_LAKE", "lake")
@@ -63,6 +64,26 @@ def _run(args: list[str], cwd: Path, *, offline: bool = False) -> subprocess.Com
 def _hash(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def local_dependency(client: Path, package: Path) -> str:
+    """Generated manifests are execution inputs, not first-party source."""
+    path = client / "lake-manifest.json"
+    if path.is_symlink():
+        raise ValueError(f"indirect client manifest: {path}")
+    data = path.read_bytes()
+    manifest = json.loads(data, object_pairs_hook=unique)
+    entries = manifest.get("packages")
+    if (not isinstance(entries, list) or len(entries) != 1 or
+            manifest.get("lakeDir") != ".lake" or manifest.get("packagesDir") != ".lake/packages"):
+        raise ValueError(f"unexpected client dependency inventory: {path}")
+    entry = entries[0]
+    if (entry.get("type") != "path" or entry.get("name") != "zcashLean" or
+            entry.get("configFile") != "lakefile.toml" or entry.get("manifestFile") != "lake-manifest.json" or
+            entry.get("inherited") is not False or entry.get("copy") is not False or
+            not isinstance(entry.get("dir"), str) or (client / entry["dir"]).resolve() != package.resolve(strict=True)):
+        raise ValueError(f"foreign client dependency: {path}")
+    return hashlib.sha256(data).hexdigest()
 
 
 def _project(name: str) -> bool:
@@ -247,11 +268,15 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             '[[lean_exe]]\nname = "public_client"\nroot = "PublicClient"\n')
         _run([LAKE, "update"], consumer)
         if git_url:
-            manifest = json.loads((consumer / "lake-manifest.json").read_text())
+            manifest = json.loads((consumer / "lake-manifest.json").read_text(), object_pairs_hook=unique)
             entries = [p for p in manifest["packages"] if p["name"] == "zcashLean"]
-            if len(entries) != 1 or entries[0]["rev"] != revision or entries[0]["subDir"] != "lean":
+            if (len(entries) != 1 or len(manifest["packages"]) != 1 or entries[0]["type"] != "git" or
+                    entries[0]["rev"] != revision or entries[0]["subDir"] != "lean" or entries[0]["url"] != git_url):
                 raise ValueError("resolved Git dependency does not match pinned revision and subdirectory")
             package = consumer / ".lake/packages/zcashLean/lean"
+        else:
+            local_dependency(consumer, package)
+        provisioned = _hash(consumer / "lake-manifest.json")
         nodes = _scan(consumer / "PublicClient.lean", package)
         if nodes["PublicClient"]["source_sha256"] != _hash(example / "PublicClient.lean"):
             raise ValueError("installed client source differs from selected example")
@@ -266,6 +291,8 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             targets.append("Zcash")
         _run([LAKE, "build", *targets], consumer, offline=True)
         bindings = check_resolved_imports(consumer, package, nodes, offline=True)
+        if _hash(consumer / "lake-manifest.json") != provisioned:
+            raise ValueError("consumer dependency changed after provisioning")
         observation = {"schema": "zpoon.public-consumer.closure.v1", "toolchain": TOOLCHAIN,
                        "package": str(package.resolve()), "sources": nodes, "bindings": bindings,
                        "manifest": json.loads((consumer / "lake-manifest.json").read_text()),

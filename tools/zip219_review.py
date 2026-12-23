@@ -52,7 +52,7 @@ if __name__ == '__main__':
         sys.path[0] = str(ROOT / 'tools')
 
 import integrity
-from observations import canonical_hash, identity, sha256, source_inventory
+from observations import identity, sha256, source_digest, source_inventory
 from review_roles import Run, PREFIX, content, continuation, control_summary
 from review_transport import load
 from source_identity import vendor_content
@@ -79,7 +79,7 @@ def _sources(vendor):
             'ambiguous source names or changed vendor')
     require(sha256(ROOT / VECTOR_MAIN_687113) == sha256(vendor / VECTOR_MAIN_687113.relative_to(VENDOR)),
             'unverified Zebra vector')
-    return sources, canonical_hash(inventory), pin
+    return sources, source_digest(inventory), pin
 
 
 def _selection(outputs, corpus, source, digest):
@@ -106,7 +106,7 @@ def export(output, archive, contracts, corpus, shielded=None, fees=None, transpa
                 'sources': sources, 'sourceBytes': {name: path.stat().st_size for name, path in files.items()},
                 'contractDigest': digest, 'externalVendor': pin, 'components': {}, 'supplement': {},
                 'embedded': {EMBEDDED: {**content(identity(ROOT / EMBEDDED)), 'utf8': (ROOT / EMBEDDED).read_text()}}}
-    supplements = {str(VECTOR_MAIN_687113): ROOT / VECTOR_MAIN_687113}
+    supplements = {str(VECTOR_MAIN_687113): ROOT / VECTOR_MAIN_687113, EMBEDDED: ROOT / EMBEDDED}
     for run in _selection(outputs, corpus, source, digest):
         plan, paths = run.roles(sources, exporting=True)
         if run.gate == 'fees-nsm':
@@ -324,7 +324,7 @@ def verify(expected_manifest, vendor, require_all):
     digest = integrity.read_contract(ROOT / 'requirements/current-contract.json')['digest']
     require(digest == manifest['contractDigest'], 'foreign contract')
     outputs = {k: ROOT / PREFIX[k] for k in selected}
-    supplements = {str(VECTOR_MAIN_687113)}
+    supplements = {str(VECTOR_MAIN_687113), EMBEDDED}
     results = {}
     for run in _selection(outputs, ROOT / 'corpus', source, digest):
         if run.gate == gate.GATE:

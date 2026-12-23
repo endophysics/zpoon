@@ -389,7 +389,7 @@ class ArchiveReview(NativeReviewControls, AuditReviewControls, unittest.TestCase
             with self.subTest(field=field):
                 manifest = json.loads(original)
                 if field == 'sources':
-                    del manifest[field]['examples/downstream/lake-manifest.json']
+                    del manifest[field]['lean/lake-manifest.json']
                 elif field == 'artifactRoles':
                     roles = manifest['dependencies'][field]
                     roles[0] = roles[1]

@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -11,7 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_transport as transport
 import integrity
-from observations import canonical_hash, source_closure
+from observations import source_closure, source_digest, source_inventory
 from source_identity import vendor_content
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,10 +41,6 @@ def reader(name):
     return gate
 
 SCOPE = 'retained observations only; no archived command or executable is run'
-SUFFIXES = {'.c', '.cxx', '.cpp', '.h', '.hpp', '.rs', '.lock', '.toml', '.lean', '.py', '.sh', '.json', '.nix', '.md'}
-SKIP = {'.git', '.lake', 'target', '__pycache__', '.cargo-home'}
-TOP = ('Cargo.toml', 'Cargo.lock', 'toolchains.lock.toml', 'rust-toolchain.toml', '.cargo/config.toml')
-TREES = ('lean', 'crates', 'xtask', 'fuzz', 'requirements', 'tools', 'profiles', 'tests', 'fixtures', 'scripts', 'examples', 'decisions', 'docs')
 
 
 def require(condition, message):
@@ -85,31 +80,11 @@ def identities(value):
 
 
 def inventory(root, vendor):
-    """The exact observations.source_closure inventory, with contents retained separately."""
-    rows, paths = [], {}
-    def add(name, path):
-        if path.is_symlink():
-            rows.append([name, 'link:' + os.readlink(path)])
-            if not path.is_file():
-                return
-            resolved = path.resolve(strict=True)
-            require(resolved.is_relative_to(root), 'source link escapes source root')
-            path = resolved
-        transport.regular(path)
-        rows.append([name, transport.digest(path)])
-        paths[name] = path
-    for name in TOP:
-        add(name, root / name)
-    rows.append(['vendor/zebra', vendor])
-    for name in TREES:
-        for directory, children, names in os.walk(root / name, followlinks=False):
-            children[:] = sorted(set(children) - SKIP - ({'artifacts', 'corpus'} if name == 'fuzz' else set()))
-            for basename in sorted(set(names) - SKIP):
-                path = Path(directory) / basename
-                if path.is_symlink() or (path.is_file() and (name == 'fixtures' or path.suffix in SUFFIXES or
-                                                              basename in ('lean-toolchain', 'Makefile', 'Dockerfile'))):
-                    add(path.relative_to(root).as_posix(), path)
-    return sorted(rows), paths
+    """Share the actual qualification walk; the separately checked pin is not a substitute."""
+    rows = source_inventory(root)
+    require(dict(rows)['vendor/zebra'] == vendor, 'changed external Zebra')
+    paths = {name: root / name for name, _ in rows if name != 'vendor/zebra'}
+    return [list(row) for row in rows], paths
 
 
 def vendor_pin(root, vendor):
@@ -162,7 +137,7 @@ def export(output, archive, root=ROOT, *, name='script-vm'):
     cases, families = receipt_check(receipt, selected)
     pin = vendor_pin(root, root / 'vendor/zebra')
     rows, sources = inventory(root, pin['contentSha256'])
-    closure = canonical_hash(rows)
+    closure = source_digest(rows)
     require(closure == source_closure(root), 'source inventory mismatch')
     dependencies = transport.load(output / 'dependencies.json')
     contract = integrity.read_contract(root / 'requirements/current-contract.json')['digest']
@@ -188,6 +163,11 @@ def export(output, archive, root=ROOT, *, name='script-vm'):
     for name, path in sources.items():
         retain('source/' + name, path)
         originals[str(root / name)] = 'source/' + name
+    # The joint experimental distribution compares the generated downstream
+    # dependency across both captures. Keep it outside first-party source.
+    generated = 'examples/downstream/lake-manifest.json'
+    if selected == 'script-vm' and (root / generated).exists():
+        retain('generated/' + generated, root / generated)
     for path in sorted(output.rglob('*')):
         if path.is_dir() and not path.is_symlink():
             continue
@@ -243,7 +223,7 @@ def verify(issued, expected, vendor, *, name='script-vm'):
     require(manifest['receipt'] == 'output/receipt.json' and manifest['dependencies'] == 'output/dependencies.json',
             'wrong gate roles')
     rows = manifest['sourceInventory']
-    require(isinstance(rows, list) and rows == sorted(rows) and canonical_hash(rows) == manifest['sourceSha256'],
+    require(isinstance(rows, list) and rows == sorted(rows) and source_digest(rows) == manifest['sourceSha256'],
             'source inventory mismatch')
     source_rows = [r for r in rows if isinstance(r, list) and len(r) == 2 and r[0] != 'vendor/zebra' and
                    not r[1].startswith('link:')]

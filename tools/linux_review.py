@@ -17,7 +17,7 @@ from integrity import read_contract
 import ironwood_recovery_qualification as recovery
 import nu8_capability_qualification as cutoff
 import nu8_projected_review
-from observations import canonical_hash, source_inventory
+from observations import LEGACY_SOURCE_POLICY, canonical_hash, source_inventory
 from review_transport import archive_files, digest, load, regular, relative, require, unpack
 import sapling_capsule
 from sapling_replay import successful
@@ -79,7 +79,7 @@ def _selection(root, original, vendor, handoff, supplement):
     pin = load(original / 'requirements/vendor-zebra.json')
     require(vendor.is_dir() and not vendor.is_symlink() and pin == selection['vendor'] == candidate['vendor'],
             'unavailable or foreign external Zebra tree')
-    inventory = source_inventory(original, vendor=vendor)
+    inventory = source_inventory(original, vendor=vendor, policy=LEGACY_SOURCE_POLICY)
     require(dict(inventory)['vendor/zebra'] == pin['contentSha256'], 'unverified external Zebra contents')
     loader = sapling_capsule.components.ZEBRA
     require(digest(original / loader) == digest(root / 'source' / loader)

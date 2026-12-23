@@ -1,4 +1,4 @@
-"""Content identity of the pinned Zebra source, independent of a checkout's Git layout."""
+"""Membership of qualification inputs and independent content identity of pinned Zebra."""
 from __future__ import annotations
 
 import hashlib
@@ -20,6 +20,51 @@ ADMIN = {".git", "target", "__pycache__", ".DS_Store"}
 
 def _walk_error(error: OSError) -> None:
     raise error
+
+
+# These outputs are never first-party source. A build which actually selects
+# a Lake dependency must separately check its manifest and installed artifacts.
+EXAMPLE_MANIFESTS = frozenset({'examples/public/lake-manifest.json',
+                               'examples/downstream/lake-manifest.json'})
+
+
+def metadata(name: str) -> bool:
+    return any(part.startswith('._') or part == '.DS_Store' for part in Path(name).parts)
+
+
+def qualification_files(root: Path, *, legacy: bool = False):
+    """Walk maintained inputs, not Git's view of them. V1 is for sealed records only."""
+    suffixes = {'.c', '.cxx', '.cpp', '.h', '.hpp', '.rs', '.lock', '.toml', '.lean', '.py',
+                '.sh', '.json', '.nix', '.md'}
+    skip = {'.git', '.lake', 'target', '__pycache__', '.cargo-home'}
+    for tree in ('lean', 'crates', 'xtask', 'fuzz', 'requirements', 'tools', 'profiles', 'tests',
+                 'fixtures', 'scripts', 'examples', 'decisions', 'docs'):
+        base = root / tree
+        if not legacy and base.is_symlink():
+            raise ValueError(f'indirect source directory: {tree}')
+        if not base.exists():
+            continue
+        for directory, children, names in os.walk(base, followlinks=False, onerror=_walk_error):
+            directory = Path(directory)
+            ignored = skip | {'artifacts', 'corpus'} if tree == 'fuzz' else skip
+            children[:] = [child for child in children if child not in ignored and (legacy or not metadata(child))]
+            if not legacy:
+                for child in children:
+                    if (directory / child).is_symlink():
+                        raise ValueError(f'indirect source directory: {directory / child}')
+            for basename in names:
+                if basename in skip or (not legacy and metadata(basename)):
+                    continue
+                path = directory / basename
+                if not legacy and basename == 'lake-manifest.json' and path.relative_to(root).as_posix() in EXAMPLE_MANIFESTS:
+                    continue
+                if path.is_symlink() or tree == 'fixtures' or path.suffix in suffixes or basename in (
+                        'lean-toolchain', 'Makefile', 'Dockerfile'):
+                    if not legacy and path.is_symlink():
+                        raise ValueError(f'indirect qualification source: {path}')
+                    if not path.is_symlink() and not path.is_file():
+                        raise ValueError(f'not a regular source: {path}')
+                    yield path
 
 
 def vendor_content(directory: Path) -> tuple[int, str]:

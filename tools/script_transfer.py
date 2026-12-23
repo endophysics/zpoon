@@ -15,7 +15,7 @@ import review_transport as transport
 import script_delivery as delivery
 import script_vm_capsule as capsule
 import script_vm_mutations as mutations
-from observations import canonical_hash, source_inventory
+from observations import LEGACY_SOURCE_POLICY, canonical_hash, source_inventory
 from review_transport import archive_files, digest, load, require
 from script_delivery import encoded
 from script_vm_capsule import content
@@ -55,7 +55,7 @@ def check_source(root, rows, selection, vendor):
     for name in ('lean/lake-manifest.json', delivery.GENERATED):
         require(name in inventory and content(source / name)['sha256'] == inventory[name],
                 'wrong generated source: ' + name)
-    actual = source_inventory(source, vendor=vendor)
+    actual = source_inventory(source, vendor=vendor, policy=LEGACY_SOURCE_POLICY)
     require([list(row) for row in actual] == rows, 'extracted source differs from selected inventory')
     # This supplement may change only the named assurance inputs. Compute its
     # closure over the measured original, without overlaying the old checkout.

@@ -145,7 +145,7 @@ class CapsuleControls(unittest.TestCase):
                       {'id': 'mutation', 'executions': 1, 'evidence': raw}]
         rows = sorted([[r.removeprefix('source/'), i['sha256']] for r, i in self.roles.items()
                        if r.startswith('source/')] + [['vendor/zebra', self.pin['contentSha256']]])
-        closure = capsule.canonical_hash(rows)
+        closure = capsule.source_digest(rows)
         self.put('output/dependencies.json', encoded({'sourceSha256': closure, 'contractDigest': 'd' * 64,
                                                        'files': [binary]}))
         self.receipt = {'schemaVersion': 1, 'gate': 'script-vm', 'status': 'passed', 'failure': None,

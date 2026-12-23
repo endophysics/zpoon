@@ -23,7 +23,7 @@ import historical_script_mutations as mutations
 import historical_script_qualification as q
 import historical_script_zcashd as cpp
 from integrity import read_contract
-from observations import canonical_hash
+from observations import source_digest
 import review_transport as transport
 import script_vm_capsule as capsule
 import script_vm_qualification as gate
@@ -40,7 +40,7 @@ def same_source(manifest, root):
     # an archive-supplied digest nor an arbitrary copy of the checker suffices.
     pin = capsule.vendor_pin(ROOT, ROOT/'vendor/zebra')
     rows, paths = capsule.inventory(ROOT, pin['contentSha256'])
-    equal(manifest['sourceSha256'], canonical_hash(rows), 'current source closure')
+    equal(manifest['sourceSha256'], source_digest(rows), 'current source closure')
     equal(manifest['sources'], rows, 'source paths and hashes')
     for name, path in paths.items():
         if name in manifest['externalFixtures']:
