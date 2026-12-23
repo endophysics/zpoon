@@ -13,7 +13,7 @@ defaultTargets = ["public_client"]
 [[require]]
 name = "zcashLean"
 git = "file:///absolute/path/to/zpoon"
-rev = "ce39eace3debd36c792655e5a067f8180b2df062"
+rev = "983798c48080edb14b3e7cdc9682777606cbd146"
 subDir = "lean"
 
 [[lean_exe]]
@@ -32,12 +32,34 @@ that is not permission to import its verification harness.
 From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
 against the working copy. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
-`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision ce39eace3debd36c792655e5a067f8180b2df062`.
+`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision 983798c48080edb14b3e7cdc9682777606cbd146`.
 The latter checks Lake's resolved revision and subdirectory. Both check imports
 and deny network and original checkout reads after provisioning. The portable
 quick command does not claim sandbox isolation. The separate
 [downstream suite](../examples/downstream) includes integration examples with
 runtime backends and external vectors; these are not pure install prerequisites.
+
+## Reusable hashes
+
+The checked-in path dependency `lean/ethlib` is a source-only extract of the
+local EthLib candidate. No sibling checkout or prebuilt modules are required.
+Use it as a Lake path dependency named `EthLib` for
+[standalone BLAKE2b](../examples/public/EthLibClient.lean), or import
+[the BLAKE2s leaf](../examples/public/Blake2sClient.lean) from `zcashLean`.
+Neither leaf imports validation. For the typed Zcash interfaces, import
+`Zcash.Primitives.Blake2b256.Proofs`, `Zcash.Primitives.Blake2b512.Proofs` or
+`Zcash.Primitives.Blake2s256.Proofs`. Use `hash` with exactly 16, 16 or 8 binary
+personalization bytes respectively, or `unpersonalized` for all zeros. Results are
+32, 64 or 32 raw bytes. These are separate unkeyed sequential modes, not prefixes
+of each other. Each `hash_eq_model` applies to every message; the counters are
+nonwrapping below 2^128 bytes for BLAKE2b and 2^64 bytes for BLAKE2s.
+
+Verify the installed closure with `python3 -B tools/ethlib_dependency.py lean`.
+To review a replacement, run `python3 -B tools/ethlib_dependency.py --extract
+"$ETHLIB" --commit "$REVISION" "$NEW_LEAF"` with a full commit and a new directory.
+Compare the printed pin with `requirements/ethlib-pin.json`. Review all source and
+workspace changes before replacing the package, refreshing profile locks and
+rechecking the contract. Do not edit the extracted algorithms.
 
 ## Source and build identity
 
@@ -107,6 +129,14 @@ before dispatch, also in nested profiles and probes. A rejected frame installs
 no state. This stricter transport rule does not change consensus byte decoding.
 
 ## Experimental imports
+
+The configured acceptance and retained selection workers accept a leading
+`--local-bonsai` before their normal arguments. This runs the Lean verifier at
+each reached PQ site before continuing the VM. The native SHA provider is
+still needed. The local session identifies both executables and cannot reuse
+native verifier replies. Without the flag the verifier is native.
+`Acceptance.validateM_local_sound` derives verifier refinement, not receipt
+authenticity, SHA correctness, signature security or public ancestry.
 
 Use the separate [NU8 consumer target](nu8-consumers.md), not the stable
 umbrella. `Acceptance.Deployment.Admissible p a` requires the ZIP 219
