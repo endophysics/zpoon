@@ -1,0 +1,6 @@
+name = "EthLib"
+defaultTargets = ["EthLib"]
+
+[[lean_lib]]
+name = "EthLib"
+globs = ["EthLib.+"]

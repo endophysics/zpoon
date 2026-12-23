@@ -6,6 +6,31 @@ closure, and copy rather than link sealed artifacts; this helper does not
 assert that any of the paths exists or that the remaining cache is valid.
 """
 from pathlib import Path
+import os
+import tomllib
+
+
+def dependency_selected(lean: Path) -> bool:
+    """A missing selected package must not turn a workspace into a legacy one."""
+    if lean.is_dir() and any(entry.name == 'ethlib' for entry in lean.iterdir()):
+        return True
+    config = lean / 'lakefile.toml'
+    return config.is_file() and bool(tomllib.loads(config.read_text()).get('require', []))
+
+
+def search_path(lean: Path, *roots: Path) -> str:
+    """Resolve the selected dependency before adding its compiled import root."""
+    paths = [str(path) for path in roots]
+    if dependency_selected(lean):
+        from ethlib_dependency import verified_library
+        paths.append(str(verified_library(lean)))
+    return os.pathsep.join(paths)
+
+
+def module_library(lean: Path, module: str) -> Path:
+    """Map a closure-verified module to its actual Lake producer."""
+    package = lean / 'ethlib' if module.partition('.')[0] == 'EthLib' else lean
+    return package / '.lake/build/lib/lean'
 
 
 def module_files(olean: Path) -> dict[str, Path]:
