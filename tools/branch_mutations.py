@@ -147,7 +147,8 @@ def _build(root, closure, directory, name):
     changed = mutate(source, name)
     changes = {module: changed}
     affected = closure.affected(changes, [WITNESS])
-    require(affected[-1] == WITNESS, 'witness is not terminal in reverse closure')
+    require(WITNESS in affected and not any(WITNESS in closure.graph[m] for m in affected),
+            'witness is not terminal in reverse closure')
     modules = [module for module in affected if module != WITNESS]
     env, inventory = closure.overlay(directory, affected)
     (directory / closure.relative(module)).write_text(changed)
@@ -179,7 +180,8 @@ def actor_build(root, closure, directory, name):
     module, source, changed = actor_edit(closure, name)
     changes = {module: changed}
     affected = closure.affected(changes, [ACTOR])
-    require(affected[-1] == ACTOR, name + ': actor is not terminal')
+    require(ACTOR in affected and not any(ACTOR in closure.graph[m] for m in affected),
+            name + ': actor is not terminal')
     modules = [m for m in affected if m != ACTOR]
     env, inventory = closure.overlay(directory, affected)
     (directory / closure.relative(module)).write_text(changed)
@@ -383,7 +385,7 @@ def check(output: Path):
     output = output.resolve()
     report = json.loads((output / 'report.json').read_text())
     require(report['schema'] == 1 and report['root'] == WITNESS, 'wrong mutation report')
-    closure = Closure(output / 'pristine', [WITNESS], None)
+    closure = Closure(output / 'pristine', [WITNESS], None, manifest=False)
     closure.inventory = report['pristine']
     closure.check(output / 'pristine' / 'lean', closure.inventory)
     require(set(closure.inventory) == set(closure.order), 'missing pristine witness module')
@@ -436,7 +438,7 @@ def check(output: Path):
             all(isinstance(digest, str) and len(digest) == 64 and
                 all(c in '0123456789abcdef' for c in digest) for digest in binaries.values()),
             'missing native executable identities')
-    actor = Closure(output / 'actor-pristine', [ACTOR], None)
+    actor = Closure(output / 'actor-pristine', [ACTOR], None, manifest=False)
     actor.inventory = report['actor']['pristine']
     require(set(actor.inventory) == set(actor.order), 'missing pristine actor module')
     actor.check(output / 'actor-pristine' / 'lean', actor.inventory)

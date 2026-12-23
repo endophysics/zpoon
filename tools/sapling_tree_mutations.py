@@ -17,7 +17,8 @@ import subprocess
 from historical_mutation import Edit, apply_edit, isolated_lean
 from sapling_tree_reference import PerfectTree, compression_message, decode_frontier, toy_compression
 from note_tree_semantic_mutations import prepare_overlay
-from lean_artifacts import module_files
+from lean_artifacts import dependency_selected, module_files, search_path
+from mutation_module_closure import _members
 from lean_header import read_header
 from v5_wire_mutations import compilation_order, mutation_closure
 from observations import identity
@@ -293,7 +294,7 @@ def _capture_command(base, command):
             'stderr': _file(base, Path(command['stderr']['path']))}
 
 
-def _check_launches(output, row, compiler, root):
+def _check_launches(output, row, compiler, root, dependency=False):
     """Check launch-time observations against the prescribed sequence and retained bytes."""
     name = row['id']
     paths, witness = _plan(root, name)
@@ -337,7 +338,8 @@ def _check_launches(output, row, compiler, root):
         require(launch.get('argv') == argv and launch.get('cwd') == cwd,
                 f'{name}: wrong argv or logical cwd')
         require(launch.get('executable') == executable, f'{name}: wrong executable identity')
-        require(launch.get('leanPath') == (['original-build'] if baseline else ['overlay']),
+        require(launch.get('leanPath') == (['original-build'] if baseline else ['overlay']) +
+                (['ethlib-build'] if dependency else []),
                 f'{name}: wrong LEAN_PATH order')
         expected_input = row.get('input') if not compiling else None
         require('stdin' in launch and launch['stdin'] == expected_input, f'{name}: wrong stdin identity')
@@ -397,7 +399,19 @@ def run(root: Path, output: Path, *, original_block: Path, lake: str | None = No
                             text=True, capture_output=True, timeout=15, check=True).stdout.strip()
     lean = Path(prefix) / 'bin/lean'
     compiler = identity(lean, executable=True)
-    env = {**os.environ, 'LEAN_PATH': str(root / 'lean/.lake/build/lib/lean')}
+    dependency = dependency_selected(root / 'lean')
+    dependency_roles = {}
+    dependency_library = None
+    if dependency:
+        from ethlib_dependency import modules, verified_library
+        dependency_library = verified_library(root / 'lean')
+        for name in sorted(modules(root / 'lean')):
+            for relative in module_files(Path(name.replace('.', '/') + '.olean')).values():
+                target = output / 'dependency' / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(dependency_library / relative, target)
+                dependency_roles[relative.as_posix()] = _file(output, target)
+    env = {**os.environ, 'LEAN_PATH': search_path(root / 'lean', root / 'lean/.lake/build/lib/lean')}
 
     def run_process(cwd, case, label, argv, launches, *, env, stdin=None, **kwargs):
         # Observe the actual arguments, environment and selected files immediately
@@ -408,6 +422,8 @@ def run(root: Path, output: Path, *, original_block: Path, lake: str | None = No
         roots = [(str(lean), 'compiler'),
                  (str(root / 'lean/.lake/build/lib/lean'), 'original-build'),
                  (str(root / 'lean'), 'source/lean')]
+        if dependency_library is not None:
+            roots.append((str(dependency_library), 'ethlib-build'))
         if not baseline:
             roots.extend([(str(overlay), 'overlay'), (str(cwd), 'sandbox/lean')])
         roots.sort(key=lambda pair: len(pair[0]), reverse=True)
@@ -674,10 +690,26 @@ def run(root: Path, output: Path, *, original_block: Path, lake: str | None = No
                  'commands': [_capture_command(output, c) for c in launches]})
     for row in rows:
         row['classification'] = _classification(row['id'])
-    report = {'schema': 3, 'compiler': compiler, 'cases': rows}
+    report = {'schema': 4 if dependency else 3, 'compiler': compiler, 'cases': rows}
+    if dependency:
+        report['dependencyArtifacts'] = dependency_roles
     (output / 'report.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     check_evidence(output, root=root, compiler=compiler)
     return list(IDS)
+
+
+def _check_dependency_artifacts(output, root, roles):
+    from ethlib_dependency import modules
+    paths = {path for name in modules(root / 'lean')
+             for path in module_files(Path(name.replace('.', '/') + '.olean')).values()}
+    require(isinstance(roles, dict) and set(roles) == {p.as_posix() for p in paths},
+            'missing dependency artifact roles')
+    _members(output / 'dependency', set(paths))
+    for path in paths:
+        record = roles[path.as_posix()]
+        require(record.get('relative') == 'dependency/' + path.as_posix(),
+                'foreign dependency artifact role')
+        _read(output, record)
 
 
 def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
@@ -692,12 +724,15 @@ def check_evidence(output: Path, *, root: Path | None = None, compiler: dict):
 
     from historical_v5_bytes import _strict_load
     report = _strict_load((output / 'report.json').read_text(), 'mutation report')
-    require(report['schema'] == 3 and [r['id'] for r in report['cases']] == list(IDS),
+    dependency = dependency_selected(root / 'lean')
+    require(report['schema'] == (4 if dependency else 3) and [r['id'] for r in report['cases']] == list(IDS),
             'mutation inventory changed')
+    if dependency:
+        _check_dependency_artifacts(output, root, report.get('dependencyArtifacts'))
     require(report['compiler'] == compiler, 'compiler identity changed')
     for row in report['cases']:
         name = row['id']
-        _check_launches(output, row, compiler, root)
+        _check_launches(output, row, compiler, root, dependency)
         if name == WEAKEN_ID:
             source(row['original'], CODEC_SPEC)
             source(row['guard'], CODEC_GUARD)

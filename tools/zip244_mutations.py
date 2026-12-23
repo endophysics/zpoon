@@ -9,6 +9,7 @@ import subprocess
 from observations import identity
 from qualification import require, run_process
 from v5_wire_mutations import check_experiment, substitute
+from lean_artifacts import search_path
 
 
 EFFECTS_SPEC = Path("Zcash/Transaction/Digest/V5/EffectsSpec.lean")
@@ -329,7 +330,7 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
     run_process(lean, baseline, "normal-sources", [lake, "build", *NORMAL_MODULES], commands, timeout=120)
     build = lean / ".lake/build/lib/lean"
     run_process(lean, baseline, "fixed-literals", [compiler["path"], "--json", str(WITNESS)], commands,
-                timeout=30, env=os.environ | {"LEAN_PATH": str(build)})
+                timeout=30, env=os.environ | {"LEAN_PATH": search_path(lean, build)})
 
     rows: list[dict] = []
     artifacts: list[dict] = [step[stream] for step in commands for stream in ("stdout", "stderr")]

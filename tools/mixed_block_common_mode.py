@@ -13,6 +13,7 @@ from mixed_block_reference import evaluate, expected_trace
 from observations import canonical_hash, identity
 from qualification import require, run_process
 from v5_wire_mutations import seed_overlay, substitute
+from lean_artifacts import search_path
 
 Json = dict[str, Any]
 
@@ -202,7 +203,7 @@ def run(root: Path, output: Path, sha_backend: Path, blake_backend: Path) -> tup
     baseline_text, _, baseline_status = run_process(
         baseline_project, baseline, "baseline-two-route-witness",
         [compiler["path"], "--json", str(baseline_project / WITNESS)], commands, check=False, timeout=30,
-        env=os.environ | {"LEAN_PATH": str(baseline_project / ".lake" / "build" / "lib" / "lean")})
+        env=os.environ | {"LEAN_PATH": search_path(baseline_project, baseline_project / ".lake" / "build" / "lib" / "lean")})
     require(baseline_status == 0 and "mixed-common-mode: selector-is-original" in baseline_text,
             "unchanged common-mode witness did not retain the original V6 authorization meaning")
 
@@ -232,12 +233,12 @@ def run(root: Path, output: Path, sha_backend: Path, blake_backend: Path) -> tup
     )))
     run_process(mutant_project, mutant, "mutant-theorem-signatures",
                 [compiler["path"], "--json", str(signatures)], commands, timeout=30,
-                env=os.environ | {"LEAN_PATH": str(mutant_project / ".lake" / "build" / "lib" / "lean")})
+                env=os.environ | {"LEAN_PATH": search_path(mutant_project, mutant_project / ".lake" / "build" / "lib" / "lean")})
 
     witness_text, witness_stdout, witness_status = run_process(
         mutant_project, mutant, "mutant-two-route-witness",
         [compiler["path"], "--json", str(mutant_project / WITNESS)], commands, check=False, timeout=30,
-        env=os.environ | {"LEAN_PATH": str(mutant_project / ".lake" / "build" / "lib" / "lean")})
+        env=os.environ | {"LEAN_PATH": search_path(mutant_project, mutant_project / ".lake" / "build" / "lib" / "lean")})
     expected_error = "Expression\n  originalV6AuthorizationLeaves\ndid not evaluate to `true`"
     require(witness_status == 1 and _diagnostics(Path(witness_stdout)) == [expected_error]
             and ROUTE_MARKER in witness_text,

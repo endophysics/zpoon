@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import re
 
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from mixed_block_common_mode import _command_artifacts, _prepare_project
 from observations import identity
 from qualification import QualificationError, require, run_process
@@ -315,7 +315,7 @@ def run(root: Path, output: Path) -> tuple[dict, list[dict], list[dict]]:
                                 commands, timeout=20)
     compiler = identity(Path(Path(stdout).read_text().strip()) / "bin/lean", executable=True)
     build = pristine / ".lake/build/lib/lean"
-    env = os.environ | {"LEAN_PATH": str(build)}
+    env = os.environ | {"LEAN_PATH": search_path(pristine, build)}
     positive = [compiler["path"], "--json", str(WITNESS)]
     run_process(pristine, baseline, "fixed-positive", positive, commands, timeout=30, env=env)
     pending = []
@@ -335,7 +335,7 @@ def run(root: Path, output: Path) -> tuple[dict, list[dict], list[dict]]:
         seed_overlay(build, overlay, {olean})
         steps: list[dict] = []
         argv = [compiler["path"], "--json"]
-        mutant_env = env | {"LEAN_PATH": str(overlay)}
+        mutant_env = env | {"LEAN_PATH": search_path(pristine, overlay)}
         interface_compiles = mutation.tier != KERNEL
         run_process(project, directory, "module", [*argv, "-o", str(overlay / olean), str(mutation.path)],
                     steps, check=interface_compiles, timeout=35, env=mutant_env)

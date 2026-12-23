@@ -7,6 +7,7 @@ from pathlib import Path
 from observations import identity
 from qualification import require, run_process
 from v5_wire_mutations import check_experiment, compilation_order, substitute
+from lean_artifacts import search_path
 from v6_mutation_evidence import _successful_lake_build, _successful_lean_build, select_tools
 from v6_wire_mutations import _omit_late_v6_from_plan
 
@@ -278,7 +279,7 @@ def run(root, output, commands, artifacts):
     run_process(lean, baseline, "unchanged-literals", [lake, "build", *targets], baseline_steps, timeout=120)
     _successful_lake_build(baseline, "ZIP229 baseline")
     build = lean / ".lake/build/lib/lean"
-    env = os.environ | {"LEAN_PATH": str(build)}
+    env = os.environ | {"LEAN_PATH": search_path(lean, build)}
     for source in (*witnesses, Path("Tests/WireV6Mutations.lean"), Path("Tests/WirePreV5IdentityDomain.lean")):
         name = f"literal-{source.stem}"
         run_process(lean, baseline, name, [compiler["path"], "--json", str(source)], baseline_steps, env=env, timeout=30)

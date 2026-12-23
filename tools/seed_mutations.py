@@ -71,7 +71,8 @@ def _changed(closure, directory, name, definitions):
 def _overlay(root, closure, directory, name, definitions, terminal):
     changes = _changed(closure, closure.directory, name, definitions)
     affected = closure.affected(changes, [terminal])
-    require(affected[-1] == terminal, name + ': terminal not invalidated')
+    require(terminal in affected and not any(terminal in closure.graph[m] for m in affected),
+            name + ': source-only terminal is not safely invalidated')
     modules = [module for module in affected if module != terminal]
     env, inventory = closure.overlay(directory, affected)
     for module, text in changes.items():
@@ -198,7 +199,7 @@ def check(output: Path):
     inputs = output.parent / 'inputs'
     report = load(output / 'report.json')
     require(report['schema'] == 1, 'wrong mutation schema')
-    closure = Closure(output / 'pristine', [WITNESS, ACTOR], None)
+    closure = Closure(output / 'pristine', [WITNESS, ACTOR], None, manifest=False)
     require(closure.sources == report['sources'] and set(closure.order) == set(report['pristine']),
             'missing or substituted pristine source closure')
     closure.inventory = report['pristine']

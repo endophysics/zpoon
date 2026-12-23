@@ -15,7 +15,7 @@ import tempfile
 
 from historical_capture import require, records
 from historical_v5_bytes import _strict_equal as equal
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from observations import identity
 from script_sigops_exchange import wire
 from v5_wire_mutations import compilation_order, mutation_closure, seed_overlay
@@ -118,11 +118,12 @@ def run(output, provider, experiments=MUTANTS):
         commands = []
         def execute(root, lib, label, args, stdin=b'', exitcode=0):
             cmd = [str(compiler), *map(str, args)]
-            p = subprocess.run(cmd, input=stdin, env=dict(os.environ, LEAN_PATH=str(lib)), cwd=root,
+            selected = search_path(LEAN, lib)
+            p = subprocess.run(cmd, input=stdin, env=dict(os.environ, LEAN_PATH=selected), cwd=root,
                                capture_output=True, timeout=100)
             (case/(label+'.stdout')).write_bytes(p.stdout)
             (case/(label+'.stderr')).write_bytes(p.stderr)
-            commands.append(dict(command=cmd, cwd=str(root), leanPath=str(lib), exit=p.returncode))
+            commands.append(dict(command=cmd, cwd=str(root), leanPath=selected, exit=p.returncode))
             require(p.returncode == exitcode, name+': '+label+' unexpected result; see '+str(case))
             return p.stdout
         roots = {PROOF} if key is None else {PROBE}

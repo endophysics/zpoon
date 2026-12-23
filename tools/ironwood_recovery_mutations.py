@@ -8,6 +8,7 @@ import subprocess
 from historical_mutation import Edit, isolated_lean
 from note_tree_semantic_mutations import prepare_overlay, compile_module, retain_overlay
 from v5_wire_mutations import compilation_order, mutation_closure
+from lean_artifacts import search_path
 from observations import identity, sha256
 from qualification import require, run_process
 
@@ -97,7 +98,7 @@ def run_recovery_mutations(root, out, lake, witness, expected, mutants, *, proof
                                    launches, timeout=30, env=env)
         return json.loads(Path(stdout).read_text())
     baseline = []
-    require(execute(root / 'lean', out, baseline, {**os.environ, 'LEAN_PATH': str(root / 'lean/.lake/build/lib/lean')}) == expected,
+    require(execute(root / 'lean', out, baseline, {**os.environ, 'LEAN_PATH': search_path(root / 'lean', root / 'lean/.lake/build/lib/lean')}) == expected,
             'frozen recovery control disagrees')
     results = []
     for name, edits, target in mutants:

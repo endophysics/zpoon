@@ -15,7 +15,7 @@ import stat
 import subprocess
 import tomllib
 
-from lean_artifacts import module_files
+from lean_artifacts import dependency_selected, module_files
 from lean_header import read_header
 
 
@@ -104,19 +104,39 @@ def _imports(text, module):
         raise ValueError('module header required: ' + module)
     for imp in header.imports:
         root = imp.module.split('.')[0]
-        if root in ('Zcash', 'Tests'):
+        if root in ('Zcash', 'Tests', 'EthLib'):
             yield imp.module
         elif root not in ('Init', 'Lean', 'Std'):
             raise ValueError('unapproved import root: ' + imp.module)
 
 
 class Closure:
-    def __init__(self, root, roots, directory):
-        self.root = (Path(root) / 'lean').resolve()
+    def __init__(self, root, roots, directory, *, manifest=True):
+        self.root = _direct_root(Path(root) / 'lean')
         self.directory = None if directory is None else _direct_root(directory)
         self.graph = {}
         self.order = []
         self.sources = {}
+        self.source_files = {}
+        self.package_files = {}
+        dependency_root = self.root if manifest else self.root / '__dependency__'
+        package = dependency_root / 'ethlib'
+        eth_modules = {}
+        if dependency_selected(dependency_root):
+            from ethlib_dependency import modules, verify
+            verify(dependency_root, manifest=manifest)
+            eth_modules = modules(dependency_root, manifest=manifest)
+            for base, dirs, files in os.walk(package, followlinks=False):
+                dirs[:] = sorted(d for d in dirs if d != '.lake')
+                for name in dirs:
+                    if (Path(base) / name).is_symlink():
+                        raise ValueError('indirect dependency directory: ' + str(Path(base) / name))
+                for name in sorted(files):
+                    path = Path(base) / name
+                    if path.is_symlink() or not path.is_file() or path.resolve() != path or path.stat().st_nlink != 1:
+                        raise ValueError('indirect dependency source: ' + str(path))
+                    relative = Path('__dependency__') / path.relative_to(dependency_root)
+                    self.package_files[relative] = (path, _file_hash(path))
         active = set()
 
         def visit(module):
@@ -125,11 +145,26 @@ class Closure:
             if module in active:
                 raise ValueError('cyclic source imports: ' + module)
             active.add(module)
-            source = self.root / (module.replace('.', '/') + '.lean')
-            if source.is_symlink() or not source.is_file() or source.absolute() != source.resolve():
-                raise ValueError('missing project module source: ' + module)
+            relative = module.replace('.', '/') + '.lean'
+            if module == 'EthLib' or module.startswith('EthLib.'):
+                if module not in eth_modules:
+                    raise ValueError('missing pinned dependency module: ' + module)
+                source = Path(eth_modules[module])
+                if source != package / relative:
+                    raise ValueError('foreign dependency module source: ' + module)
+            else:
+                source = self.root / relative
+            if source.is_symlink() or not source.is_file() or source.absolute() != source.resolve() or source.stat().st_nlink != 1:
+                raise ValueError('missing or indirect project module source: ' + module)
             content = source.read_bytes()
+            # Retained closures contain flattened build sources as well as the
+            # independently verified package; never accept divergent copies.
+            flattened = self.root / relative
+            if (module == 'EthLib' or module.startswith('EthLib.')) and flattened.exists():
+                if flattened.is_symlink() or flattened.resolve() != flattened or flattened.read_bytes() != content:
+                    raise ValueError('dependency source substitution: ' + module)
             self.sources[module] = sha256(content).hexdigest()
+            self.source_files[module] = source
             deps = list(dict.fromkeys(_imports(content.decode(), module)))
             for dep in deps:
                 visit(dep)
@@ -166,11 +201,16 @@ class Closure:
         self.sysroot = sysroot_digest(prefix)
         self.env['LEAN_PATH'] = str(self.directory)
         self.directory.mkdir(parents=True)
+        for path, (source, _) in self.package_files.items():
+            target = self.directory / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
         for module in self.order:
             relative = self.relative(module)
             target = self.directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(self.root / relative, target)
+            source = eth_modules[module] if module == 'EthLib' or module.startswith('EthLib.') else self.root / relative
+            shutil.copyfile(source, target)
         self.inventory = {}
         for module in self.order:
             self.compile(module)
@@ -202,34 +242,68 @@ class Closure:
         # Raw lean -o selects no editor files. Diagnostics and receipts live
         # outside LEAN_PATH, never alongside the source and its five roles.
         paths = {Path(self.relative(module)) for module in self.order}
+        paths.update(self.package_files)
         for module in modules:
             paths.update(_paths(module).values())
         _members(directory, paths)
+        for path, (_, digest) in self.package_files.items():
+            if _file_hash(directory / path) != digest:
+                raise ValueError('dependency package substitution: ' + str(path))
         return {module: _roles(directory, module) for module in modules}
 
     def affected(self, changed, roots):
+        changes = changed if isinstance(changed, dict) else {}
         changed = set(changed)
-        needed = set()
+        if not changed <= self.sources.keys():
+            raise ValueError('foreign source selection')
+        graph = dict(self.graph)
+        if self.package_files:
+            for module, text in changes.items():
+                deps = list(dict.fromkeys(_imports(text, module)))
+                if any(dep not in self.sources for dep in deps):
+                    raise ValueError('unselected project import')
+                graph[module] = deps
+        needed, active, order = set(), set(), []
         def visit(module):
+            if module in active:
+                raise ValueError('cyclic source imports: ' + module)
             if module in needed:
                 return
-            needed.add(module)
-            for dep in self.graph[module]:
+            if module not in graph:
+                raise ValueError('foreign root: ' + module)
+            active.add(module)
+            for dep in graph[module]:
                 visit(dep)
+            active.remove(module)
+            needed.add(module)
+            order.append(module)
         for module in roots:
             visit(module)
-        affected = set(changed)
-        for module in self.order:
-            if any(dep in affected for dep in self.graph[module]):
-                affected.add(module)
         if not changed <= needed:
             raise ValueError('mutation is not in selected root closure')
-        return [module for module in self.order if module in needed and module in affected]
+        # Package-aware overlays must invalidate cached dependants even outside
+        # the requested witness. Legacy detached records retain their original
+        # selected-root closure and remain readable under their original policy.
+        if self.package_files:
+            for module in self.order:
+                visit(module)
+        else:
+            order = self.order
+        affected = set(changed)
+        for module in order:
+            if any(dep in affected for dep in graph[module]):
+                affected.add(module)
+        return [module for module in order if module in affected and (self.package_files or module in needed)]
 
     def overlay(self, directory, modules):
         directory = _direct_root(directory)
         if any(module not in self.sources for module in modules):
             raise ValueError('foreign module invalidation')
+        invalidated = set(modules)
+        if len(invalidated) != len(modules) or (self.package_files and any(
+                module not in invalidated and any(dep in invalidated for dep in deps)
+                for module, deps in self.graph.items())):
+            raise ValueError('incomplete reverse module invalidation')
         self.check(self.directory, self.inventory)
         shutil.copytree(self.directory, directory, symlinks=True)
         self.check(directory, self.inventory)
@@ -244,6 +318,7 @@ class Closure:
             return self.sources
         if not self.sources.keys() >= changes.keys():
             raise ValueError('foreign source selection')
+        self.affected(changes, list(self.graph))
         selected = self.sources.copy()
         for module, text in changes.items():
             for dep in _imports(text, module):
@@ -284,7 +359,8 @@ class Closure:
         if source_only not in self.sources:
             raise ValueError('missing source-only terminal')
         affected = self.affected(changes, [*modules, source_only])
-        if source_only not in affected or modules != [m for m in affected if m != source_only]:
+        if (source_only not in affected or modules != [m for m in affected if m != source_only]
+                or (self.package_files and any(source_only in self.graph[m] for m in modules))):
             raise ValueError('incomplete rebuilt module selection')
         return {'pristine': {m: roles for m, roles in self.inventory.items() if m not in affected},
                 'sourceOnly': source_only}
