@@ -52,13 +52,16 @@ def qualification_files(root: Path, *, legacy: bool = False):
                 for child in children:
                     if (directory / child).is_symlink():
                         raise ValueError(f'indirect source directory: {directory / child}')
+            # The extracted package is an exact input set, including extensionless
+            # assets such as its license. Keep build and metadata exclusions above.
+            package_source = not legacy and tree == 'lean' and directory.is_relative_to(base / 'ethlib')
             for basename in names:
                 if basename in skip or (not legacy and metadata(basename)):
                     continue
                 path = directory / basename
                 if not legacy and basename == 'lake-manifest.json' and path.relative_to(root).as_posix() in EXAMPLE_MANIFESTS:
                     continue
-                if path.is_symlink() or tree == 'fixtures' or path.suffix in suffixes or basename in (
+                if path.is_symlink() or package_source or tree == 'fixtures' or path.suffix in suffixes or basename in (
                         'lean-toolchain', 'Makefile', 'Dockerfile'):
                     if not legacy and path.is_symlink():
                         raise ValueError(f'indirect qualification source: {path}')
