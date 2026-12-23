@@ -245,7 +245,8 @@ def verify_run(files, native):
             closure['sourceSha256'].keys() and 'Tests.NU8EconomicsDependencies' in closure['modules'],
             'incomplete private closure')
     for module, roles in closure['modules'].items():
-        name = 'lean/'+module.replace('.','/')+'.lean'
+        prefix = 'lean/ethlib/' if module.startswith('EthLib.') else 'lean/'
+        name = prefix+module.replace('.','/')+'.lean'
         require(sources[name] == closure['sourceSha256'][module] and
                 set(roles)=={'.olean','.olean.server','.olean.private','.ir','.ir.sig'} and
                 all(HEX64.fullmatch(h) for h in roles.values()) and

@@ -47,6 +47,12 @@ def read(path):
 
 def pins(source):
     roles = list(PINS)
+    from lean_artifacts import dependency_selected
+    if dependency_selected(source / 'lean'):
+        from ethlib_dependency import verify
+        verify(source / 'lean')
+        roles.extend(('requirements/ethlib-pin.json', 'lean/lake-manifest.json', 'lean/ethlib/source.json',
+                      'lean/ethlib/LICENSE', 'lean/ethlib/lakefile.toml', 'lean/ethlib/lake-manifest.json'))
     for pattern in ('tools/*.py', 'tests/test_nu8_selection_*.py', 'crates/**/Cargo.toml',
                     'crates/**/Cargo.lock', 'crates/**/*.rs'):
         roles.extend(str(p.relative_to(source)) for p in source.glob(pattern) if 'target' not in p.parts)

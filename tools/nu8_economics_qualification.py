@@ -273,13 +273,13 @@ def sources():
 
 
 def dependencies():
-    from lean_artifacts import module_files
+    from lean_artifacts import module_files, module_library
     from mutation_module_closure import Closure
     from nu8_economics_review import object_id, tree_id, forbidden
     closure = Closure(ROOT,['Tests.NU8EconomicsDependencies','Tests.NU8EconomicsPayouts'],None)
     artifacts = {}
     for module in closure.order:
-        path = ROOT/'lean/.lake/build/lib/lean'/Path(*module.split('.')).with_suffix('.olean')
+        path = module_library(ROOT / 'lean', module) / Path(*module.split('.')).with_suffix('.olean')
         artifacts[module] = {role:digest(p) for role,p in module_files(path).items()}
     prefix = Path(invoke(['lean','--print-prefix'],cwd=ROOT/'lean')[0].decode().strip())
     save(OUT/'lean.json',dict(modules=artifacts,imports=closure.graph,sourceSha256=closure.sources,

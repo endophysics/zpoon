@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 
 import nu8_economics_cases
+from lean_artifacts import search_path
 
 PREFIX = 'Zcash.Experimental.NU8.'
 EXEC = PREFIX + 'Economics.Exec'
@@ -133,8 +134,7 @@ def run(root, directory):
             dst = temp / profile.relative_to(root)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(profile, dst)
-        path = str(overlay) + os.pathsep + str(leanroot / '.lake/build/lib/lean')
-        env['LEAN_PATH'] = path
+        env['LEAN_PATH'] = search_path(leanroot, overlay)
         lean_command = shutil.which('lean')
         lean = None
         if lean_command:

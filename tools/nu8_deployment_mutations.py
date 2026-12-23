@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import tomllib
 
-from lean_artifacts import module_files
+from lean_artifacts import module_files, module_library
 from mutation_module_closure import Closure, sysroot_digest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -237,10 +237,10 @@ def case_run(case, output, timeout):
             base = Path(tmp)
             artifact = base / 'closure'
             artifact.mkdir()
-            cache = ROOT / 'lean/.lake/build/lib/lean'
             artifact_hashes = {}
             for module in graph.order:
-                src = ROOT / 'lean' / relative(module)
+                cache = module_library(ROOT / 'lean', module)
+                src = graph.source_files[module]
                 dst = artifact / relative(module)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)

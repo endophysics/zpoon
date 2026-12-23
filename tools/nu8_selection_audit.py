@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 import nu8_acceptance_audit as base
-from lean_artifacts import module_files
+from lean_artifacts import module_files, module_library
 from mutation_module_closure import Closure
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,9 +71,8 @@ def digest(path):
 
 def inventory(root):
     closure = Closure(root, MODULES, None)
-    lib = root / 'lean/.lake/build/lib/lean'
     return {m: {'source': closure.sources[m], 'artifacts': {
-        role: digest(lib / path) for role, path in
+        role: digest(module_library(root / 'lean', m) / path) for role, path in
         module_files(Path(m.replace('.', '/') + '.olean')).items()}}
         for m in closure.order}
 

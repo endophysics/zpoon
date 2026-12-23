@@ -284,7 +284,8 @@ def verify_live(files, native, *, anchored=True):
                     'PQ execution or outpoint association mismatch')
     modules = read('integration/inventory')
     for module, row in modules.items():
-        require(row['source'] == sources['lean/'+module.replace('.','/')+'.lean'] and
+        prefix = 'lean/ethlib/' if module.startswith('EthLib.') else 'lean/'
+        require(row['source'] == sources[prefix+module.replace('.','/')+'.lean'] and
                 set(row['artifacts']) == {'.ir','.ir.sig','.olean','.olean.server','.olean.private'} and
                 all(len(v)==64 for v in row['artifacts'].values()), 'incomplete live module: '+module)
     log = data('integration/KernelAudit.log').decode()

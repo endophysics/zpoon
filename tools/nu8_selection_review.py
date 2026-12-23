@@ -57,9 +57,8 @@ def controls(root):
 
 def seal(root):
     source = reader.ROOT
-    lib = source / 'lean/.lake/build/lib/lean'
     modules = reader.read(root / 'producer.json')['sources']['lean']
-    companions = {m: {role: file_info(lib / p)['sha256'] for role, p in
+    companions = {m: {role: file_info(reader.audit.module_library(source / 'lean', m) / p)['sha256'] for role, p in
                     reader.audit.module_files(Path(m.replace('.', '/') + '.olean')).items()} for m in modules}
     reader.producer.put(root / 'worker-companions.json', reader.cases.wire(companions))
     reader.producer.put(root / 'reference.json', reader.cases.wire(reference.run()))

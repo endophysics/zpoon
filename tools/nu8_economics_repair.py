@@ -76,7 +76,8 @@ def paired(files, native):
             s['native']['sha256'] in {native['production'],loads(files['evidence/reviewed/native.json'])[0]['sha256']},
             'incomplete paired correspondence or stale harness')
     for module, fingerprint in s['sourceSha256'].items():
-        require(digest(files['source/current/lean/'+module.replace('.','/')+'.lean']) == fingerprint,
+        prefix = 'lean/ethlib/' if module.startswith('EthLib.') else 'lean/'
+        require(digest(files['source/current/'+prefix+module.replace('.','/')+'.lean']) == fingerprint,
                 'wrong paired dependency: '+module)
     for name, fingerprint in s['embeddedInputs'].items():
         require(digest(files['source/current/'+name]) == fingerprint and

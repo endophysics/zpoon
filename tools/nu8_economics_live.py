@@ -31,7 +31,7 @@ def retain(dest, path):
 
 def capture(controller, programs):
     from mutation_module_closure import Closure
-    from lean_artifacts import module_files
+    from lean_artifacts import module_files, module_library
     modules = load(LIVE/'integration/inventory.json')
     closure = Closure(controller,['Zcash.Experimental.NU8.Acceptance','Zcash.Runtime.NU8AcceptanceProbe'],None)
     require(modules.keys() == closure.sources.keys(),'incorrect combined audit roots')
@@ -43,9 +43,9 @@ def capture(controller, programs):
                'tools/nu8_funded_prefix_mine.py','tools/nu8_suffix.py'}
     for module, fingerprint in closure.sources.items():
         name = module.replace('.','/')
-        source = 'lean/'+name+'.lean'
+        source = closure.source_files[module].relative_to(controller).as_posix()
         sources.add(source)
-        roles = module_files(controller/('lean/.lake/build/lib/lean/'+name+'.olean'))
+        roles = module_files(module_library(controller / 'lean', module) / (name + '.olean'))
         require(modules[module] == dict(source=fingerprint,artifacts={k:digest(v) for k,v in roles.items()}),
                 'combined audit drift: '+module)
         for p in re.findall(r'include_str\s+"([^"]+)"',(controller/source).read_text()):

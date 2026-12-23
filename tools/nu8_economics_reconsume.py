@@ -334,7 +334,7 @@ def reconsume_joined(files):
         if name in manifest['overlay']:
             data = files[PREFIX + 'integration-source/' + name]
         else:
-            path = 'lean/' + name
+            path = ('lean/ethlib/' if module.startswith('EthLib.') else 'lean/') + name
             reviewed = PREFIX + 'reviewed-source/' + path
             data = files[reviewed] if reviewed in files else files['source/current/' + path]
         require(digest(data) == sha, 'effective source mismatch: ' + module)
