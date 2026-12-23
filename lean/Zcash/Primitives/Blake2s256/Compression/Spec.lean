@@ -55,14 +55,14 @@ def rounds (m : Vector Word 16) (v : Vector Word 16) : Nat → Vector Word 16
 - `h` is the state and `m` is the message block.
 - `t` is the 64-bit offset counter and `f` is the final block flag.
 
-It takes the offset counter as one 32-bit vector, as §3.2 does.
+The low and high 32-bit words of the 64-bit counter enter the work vector separately.
 
 BLAKE2s uses `r = 10`. -/
 def compress (r : Nat) (h : Vector Word 8) (m : Vector Word 16) (t : BitVec 64) (f : Bool) :
     Vector Word 8 :=
   -- The work vector starts as the state followed by the IV.
   let v : Vector Word 16 := h ++ IV.map UInt32.toBitVec
-  -- Word 12 takes `t mod 2^32` and word 13 takes `t >> 64`, both by exclusive-or.
+  -- Word 12 takes `t mod 2^32` and word 13 takes `t >>> 32`, both by exclusive-or.
   let v := v.set 12 (v[12] ^^^ t.setWidth 32)
   let v := v.set 13 (v[13] ^^^ (t >>> 32).setWidth 32)
   -- The final block inverts all bits of word 14.
