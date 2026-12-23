@@ -45,6 +45,27 @@ theorem Plan.replayConcrete_sound {p : Primitives} {calls : List Call}
         simpa [eval, answer, width] using ih c.output tail ok
       · contradiction
 
+/-- The extra concrete comparisons preserve the original dependent replay. -/
+theorem Plan.replayConcrete_replay {calls : List Call} {a : α} {program : Plan α}
+    (ok : program.replayConcrete calls = .ok a) : program.replay calls = .ok a := by
+  induction program generalizing calls with
+  | done b => cases calls <;> simp [replayConcrete, replay] at ok ⊢; exact ok
+  | failed e => simp [replayConcrete] at ok
+  | request op next ih =>
+    cases calls with
+    | nil => simp [replayConcrete] at ok
+    | cons c cs =>
+      rw [replayConcrete] at ok
+      split at ok
+      · next associated =>
+        obtain ⟨domain, role, input, width, _⟩ := associated
+        simpa [replay, domain, role, input, width] using ih c.output ok
+      · contradiction
+
+theorem checkConcrete_replay {input : Input} {calls : List Call} {note : Note}
+    (ok : checkConcrete input calls = .ok note) : check input calls = .ok note :=
+  Plan.replayConcrete_replay ok
+
 theorem checkConcrete_sound {p : Primitives} {input : Input} {calls : List Call} {note : Note}
     (truth : NonHashTruthful p calls) (ok : checkConcrete input calls = .ok note) :
     Related (concretePrimitives p) input note :=
