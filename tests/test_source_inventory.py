@@ -145,8 +145,7 @@ class SourceInventoryControls(unittest.TestCase):
         original = observations.source_closure(self.root)
         for name in ('examples/public/lake-manifest.json', 'examples/downstream/lake-manifest.json',
                      'examples/public/._PublicClient.lean', 'fixtures/.DS_Store', 'fixtures/._cache/x.json',
-                     'lean/.lake/build/Example.lean', 'lean/ethlib/.lake/build/lib/lean/Blake.lean',
-                     'crates/test/target/debug/generated.rs'):
+                     'lean/.lake/build/Example.lean', 'crates/test/target/debug/generated.rs'):
             self.put(name, 'incidental')
             self.assertEqual(observations.source_closure(self.root), original, name)
         archive, inventory = self.export()
@@ -159,6 +158,8 @@ class SourceInventoryControls(unittest.TestCase):
         self.qualification_tree()
         self.put('lean/ethlib/LICENSE', 'selected license')
         original = observations.source_closure(self.root)
+        self.put('lean/ethlib/.lake/build/lib/lean/Blake.lean', 'generated')
+        observations.check_source(self.root, original, policy=observations.SOURCE_POLICY)
         for name in ('lean/Zcash/Foo.lean', 'tests/controller.py', 'requirements/selected.json',
                      'lean/lake-manifest.json', 'lean/ethlib/LICENSE', 'Cargo.lock', 'vendor/zebra/fixture.rs'):
             path = self.root / name
