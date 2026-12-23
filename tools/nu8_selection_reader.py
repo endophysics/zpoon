@@ -29,7 +29,8 @@ SHARED = {'common-source-receipt.json': '7a269a441df37b43d0461ea75b536464db8aed1
           'selector-producer-final.json': '7bcf40b71fc2428d4ddc0b6513158088582ac1e3a774151479f5b38a809cc3de',
           'worker-modules.json': 'dbb3cec1d62f881c5ccef6131499ad059619b7bf478fff506722d1fa89648444',
           'reviewed-producer.json': '2af00f3b698982e04d3cef9b3f881ba5bb2b7fb5d1131ab4c1f193541dda5c30'}
-PINS = ['requirements/current-contract.json', 'requirements/model.json', 'requirements/historical-primitives.json',
+PINS = ['tests/nu8_selection_process.py',
+        'requirements/current-contract.json', 'requirements/model.json', 'requirements/historical-primitives.json',
         'requirements/vendor-zebra.json', 'decisions/modern-conformance.json', 'toolchains.lock.toml',
         'lean/lean-toolchain', 'lean/lakefile.toml', 'Cargo.toml', 'Cargo.lock',
         'fixtures/nu8-acceptance/configured-regtest-nu8-history.json', 'fixtures/nu8-acceptance/suffix.json',

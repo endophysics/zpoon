@@ -140,6 +140,7 @@ MANDATORY_CASES = {
         'TreeSupervisorTests.test_fixture_cleans_up_after_never_ready_failure',
         'TreeSupervisorTests.test_fixture_cleans_up_after_ready_assertion_failure',
         'TreeSupervisorTests.test_fixture_cleans_up_after_communicate_timeout',
+        'TreeSupervisorTests.test_fixture_retires_group_after_supervisor_exit',
         'TreeSupervisorTests.test_cleanup_wait_failure_is_fail_stop',
         'TreeSupervisorTests.test_provider_stderr_is_inherited',
         'TreeSupervisorTests.test_failed_launch_reports_transport',
@@ -147,6 +148,7 @@ MANDATORY_CASES = {
     'test_nu8_selection_lifecycle.py': {
         'LeanLifecycle.test_idle_lean_sapling_and_action',
         'LeanLifecycle.test_idle_lean_requires_exact_retirement',
+        'LeanLifecycle.test_completed_launcher_does_not_disown_detached_peer',
     },
     'test_public_consumer.py': {
         'BoundaryControls.test_isolated_negative_references_ignore_wording',

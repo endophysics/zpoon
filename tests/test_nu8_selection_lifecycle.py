@@ -3,11 +3,13 @@ import json
 import os
 from pathlib import Path
 import shlex
-import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nu8_selection_process import FixtureProcess, executing
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROLS = ROOT / 'lean/.lake/build/bin/nu8_selection_controls'
@@ -50,38 +52,14 @@ sys.exit(1 if case == 'nonzero' else 0)
 
 class LeanLifecycle(unittest.TestCase):
     def run_controls(self, command, *, cwd, env, peer_pids):
-        proc = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, env=env, start_new_session=True)
-        completed = False
+        proc = FixtureProcess(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              env=env, peer_files=(peer_pids,))
         try:
             stdout, stderr = proc.communicate(timeout=12)
-            completed = True
             return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
         finally:
-            try:
-                if not completed:
-                    # The supervisor owns a separate provider session. Allow
-                    # its normal SIGTERM handler to retire that group first.
-                    self.terminate_group(proc.pid, signal.SIGTERM)
-                    try:
-                        proc.communicate(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        self.terminate_group(proc.pid, signal.SIGKILL)
-                    finally:
-                        if peer_pids.exists():
-                            for pid in peer_pids.read_text().splitlines():
-                                self.terminate_group(int(pid), signal.SIGKILL)
-                        proc.wait(timeout=3)
-            finally:
-                proc.stdout.close()
-                proc.stderr.close()
-
-    @staticmethod
-    def terminate_group(pid, sig):
-        try:
-            os.killpg(pid, sig)
-        except ProcessLookupError:
-            pass
+            # Finish before run_case can assert or discard the ownership file.
+            proc.retire()
 
     def run_case(self, channel, code=0, damage=None):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,6 +102,42 @@ class LeanLifecycle(unittest.TestCase):
                 self.assertIs(event['writeFailed'], True)
                 self.assertEqual(event['reply'], '!' + expected)
                 self.assertEqual(json.loads(event['request']), [{'channel': channel, 'job': 2}])
+
+    def test_completed_launcher_does_not_disown_detached_peer(self):
+        # A stale entry naming another live session is not authority to kill it.
+        python = [sys.executable, '-I', '-S', '-B', '-c']
+        env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+        other = FixtureProcess([*python, 'import sys; print(input(), flush=True)'],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+        self.addCleanup(other.retire)
+        launcher = """import os, subprocess, sys
+p = subprocess.Popen([sys.executable, '-I', '-S', '-B', '-c', 'import time; time.sleep(60)'],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+with open(sys.argv[1], 'a') as f:
+    print(p.pid, file=f)
+print(os.getpid(), p.pid, os.getsid(p.pid), flush=True)
+sys.exit(7)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            records = folder / 'peers'
+            records.write_text(f'{other.pid}\n')
+            result = self.run_controls([*python, launcher, records], cwd=folder, env=env, peer_pids=records)
+            with self.assertRaisesRegex(AssertionError, '7 != 0'):
+                self.assertEqual(result.returncode, 0, result.stderr)
+            parent, pid, session = map(int, result.stdout.split())
+            self.assertEqual(pid, session)
+            self.assertEqual(records.read_text().splitlines(), [str(other.pid), str(pid)])
+            with self.assertRaises(ChildProcessError):
+                os.waitpid(parent, os.WNOHANG)
+            self.assertFalse(executing(pid), f'detached peer {pid} survived')
+            with self.assertRaises(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+            self.assertEqual(other.communicate(b'still owned\n', timeout=5), (b'still owned\n', None))
+            self.assertEqual(other.returncode, 0)
+            fresh = self.run_controls([*python, 'print(6 * 7)'], cwd=folder, env=env, peer_pids=records)
+            self.assertEqual((fresh.returncode, fresh.stdout, fresh.stderr), (0, b'42\n', b''))
 
     def test_idle_lean_sapling_and_action(self):
         for channel in ('sapling', 'action'):
