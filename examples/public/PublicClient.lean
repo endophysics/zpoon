@@ -3,11 +3,15 @@ module
 import Zcash.Transaction.V1.SourceBytesProofs
 import Zcash.Primitives.Blake2b256.Exec
 import Zcash.Primitives.Blake2b256.Batch.Proofs
+import Zcash.Primitives.Blake2b512.Proofs
+import Zcash.Primitives.Blake2s256.Proofs
 import Zcash.Accounting.ArithmeticProofs
 import Zcash.Validation.Historical.HistoryStaged
 meta import Zcash.Transaction.V1.SourceBytesProofs
 meta import Zcash.Primitives.Blake2b256.Exec
 meta import Zcash.Primitives.Blake2b256.Batch.Proofs
+meta import Zcash.Primitives.Blake2b512.Proofs
+meta import Zcash.Primitives.Blake2s256.Proofs
 meta import Zcash.Accounting.ArithmeticProofs
 meta import Zcash.Validation.Historical.HistoryStaged
 
@@ -94,10 +98,22 @@ def batchOK : Bool := Id.run do
     | _ => false
   return good && bad
 
+def adapterOK : Bool :=
+  let msg : ByteArray := ⟨#[0x61, 0x62, 0x63]⟩
+  let b512 : ByteArray := ⟨#[0xba, 0x80, 0xa5, 0x3f, 0x98, 0x1c, 0x4d, 0x0d,
+    0x6a, 0x27, 0x97, 0xb6, 0x9f, 0x12, 0xf6, 0xe9, 0x4c, 0x21, 0x2f, 0x14,
+    0x68, 0x5a, 0xc4, 0xb7, 0x4b, 0x12, 0xbb, 0x6f, 0xdb, 0xff, 0xa2, 0xd1,
+    0x7d, 0x87, 0xc5, 0x39, 0x2a, 0xab, 0x79, 0x2d, 0xc2, 0x52, 0xd5, 0xde,
+    0x45, 0x33, 0xcc, 0x95, 0x18, 0xd3, 0x8a, 0xa8, 0xdb, 0xf1, 0x92, 0x5a,
+    0xb9, 0x23, 0x86, 0xed, 0xd4, 0x00, 0x99, 0x23]⟩
+  (Zcash.Primitives.Blake2b512.unpersonalized msg).val == b512 &&
+    (Zcash.Primitives.Blake2s256.parsePersonalization ⟨#[0]⟩).isNone
+
 public def main : IO Unit := do
   unless parseOK && malformedOK do throw (IO.userError "original-byte parsing failed")
   unless (hash personal ByteArray.empty).val == expected do throw (IO.userError "hash vector failed")
   unless checkedAdd false 4 5 == some 9 && checkedSub false 4 5 == none do
     throw (IO.userError "checked accounting failed")
   unless batchOK && stagedOK do throw (IO.userError "provider association failed")
+  unless adapterOK do throw (IO.userError "public hash adapters failed")
   IO.println "public workflows: parse, hash, accounting, provider: ok"

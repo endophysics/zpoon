@@ -170,6 +170,85 @@ class BoundaryControls(unittest.TestCase):
                 public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
             run.assert_not_called()
 
+    def test_inherited_package_inventory_and_pin(self):
+        package = self.consumer / "dependency"
+        (package / "ethlib").mkdir(parents=True)
+        common = {"configFile": "lakefile.toml", "manifestFile": "lake-manifest.json"}
+        direct = {**common, "name": "zcashLean", "type": "path", "dir": "../dependency",
+                  "inherited": False, "copy": False}
+        inherited = {**common, "name": "EthLib", "type": "path", "dir": "../dependency/ethlib",
+                     "inherited": True, "copy": False}
+        client = self.consumer / "client"
+        client.mkdir()
+        manifest = {"lakeDir": ".lake", "packagesDir": ".lake/packages",
+                    "packages": [direct, inherited]}
+        path = client / "lake-manifest.json"
+        def check(entries):
+            path.write_text(json.dumps({**manifest, "packages": entries}))
+            return public_consumer.local_dependency(client, package)
+        self.assertEqual(len(check([direct, inherited])), 64)
+        (self.consumer / "alias").symlink_to(package / "ethlib", target_is_directory=True)
+        for entries in ([direct], [direct, inherited, inherited],
+                        [direct, {**inherited, "dir": "../alias"}],
+                        [direct, {**inherited, "name": "Alias"}],
+                        [direct, {**inherited, "dir": "../dependency"}],
+                        [direct, {**inherited, "inherited": False}]):
+            with self.subTest(entries=entries), self.assertRaises(ValueError):
+                check(entries)
+        git = {**common, "name": "zcashLean", "type": "git", "inherited": False,
+               "url": "file:///repo", "rev": "a" * 40, "subDir": "lean"}
+        path.write_text(json.dumps({**manifest, "packages": [git, inherited]}))
+        public_consumer.local_dependency(client, package, git_url="file:///repo", revision="a" * 40)
+        with self.assertRaises(ValueError):
+            public_consumer.local_dependency(client, package, git_url="file:///repo", revision="b" * 40)
+
+    def test_ethlib_transitive_source_and_artifact_are_bound(self):
+        package = self.consumer / "dependency"
+        source = package / "ethlib/EthLib/Hash.lean"
+        source.parent.mkdir(parents=True)
+        source.write_text("module\nprelude\nimport Init\n")
+        client = self.consumer / "Client.lean"
+        client.write_text("module\nprelude\npublic meta import EthLib.Hash\n")
+        nodes = public_consumer._scan(client, package)
+        self.assertEqual(nodes["PublicClient"]["imports"][0]["phase"], "meta")
+        self.assertTrue(nodes["PublicClient"]["imports"][0]["exported"])
+        toolchain = self.consumer / "toolchain"
+        artifact = package / "ethlib/.lake/build/lib/lean/EthLib/Hash.olean"
+        core = toolchain / "lib/lean/Init.olean"
+        for path in (artifact, core):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"artifact")
+        def resolution(path):
+            return subprocess.CompletedProcess([], 0, json.dumps({
+                "prefix": str(toolchain),
+                "deps": {"PublicClient": [str(path)], "EthLib.Hash": [str(core)]}}), "")
+        with patch.object(public_consumer.subprocess, "run", return_value=resolution(artifact)):
+            bindings = public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
+            self.assertEqual(bindings[1]["artifact_root"], "EthLib")
+        foreign = self.consumer / "foreign/EthLib/Hash.olean"
+        foreign.parent.mkdir(parents=True)
+        foreign.write_bytes(b"artifact")
+        with patch.object(public_consumer.subprocess, "run", return_value=resolution(foreign)):
+            with self.assertRaisesRegex(ValueError, "unexpected resolved artifact"):
+                public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
+        source.write_text("module\nprelude\nimport Tests.Hidden\n")
+        with self.assertRaisesRegex(ValueError, "Tests.Hidden"):
+            public_consumer._scan(client, package)
+
+    def test_git_checkout_rejects_wrong_commit_and_dirty_tree(self):
+        package = self.consumer / "checkout/lean"
+        for head, dirty, valid in (("a" * 40, "", True), ("b" * 40, "", False),
+                                   ("a" * 40, " M lean/Zcash.lean", False)):
+            replies = [subprocess.CompletedProcess([], 0, head, ""),
+                       subprocess.CompletedProcess([], 0, dirty, "")]
+            with self.subTest(head=head, dirty=dirty), patch.object(
+                    public_consumer.subprocess, "run", side_effect=replies):
+                if valid:
+                    public_consumer.check_git_checkout(package, "a" * 40)
+                else:
+                    with self.assertRaises(ValueError):
+                        public_consumer.check_git_checkout(package, "a" * 40)
+
     def test_git_pin_must_be_full_commit(self):
         with self.assertRaises(ValueError):
             public_consumer.run_consumer(git_url="https://example.invalid/repo", revision="main")
