@@ -130,6 +130,11 @@ MANDATORY_CASES = {
         'BoundaryControls.test_failed_positive_import_is_not_a_negative_success',
         'BoundaryControls.test_import_closure_rejects_second_import',
         'BoundaryControls.test_import_closure_rejects_transitive_test_module',
+        'BoundaryControls.test_header_variants_reject_forbidden_edges',
+        'BoundaryControls.test_deep_forbidden_edge_and_comment_handling',
+        'BoundaryControls.test_missing_and_unsupported_sources_fail',
+        'BoundaryControls.test_resolver_checks_each_transitive_edge_and_hash',
+        'BoundaryControls.test_resolver_refuses_changed_source',
         'BoundaryControls.test_git_pin_must_be_full_commit',
     },
     'test_lean_json_transport.py': {

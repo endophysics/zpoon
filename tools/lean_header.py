@@ -31,7 +31,7 @@ _WORD = re.compile(r"[A-Za-z_][\w'!?]*(?:\.[A-Za-z_][\w'!?]*)*")
 
 def _space(text, pos):
     while pos < len(text):
-        if text[pos] in ' \n\r':
+        if text[pos] in ' \t\n\r':
             pos += 1
         elif text.startswith('--', pos):
             end = text.find('\n', pos)
@@ -76,6 +76,13 @@ def read_header(text: str) -> Header:
         public = take('public')
         meta = take('meta')
         if not take('import'):
+            # Modifiers can also start commands such as public section.
+            probe = _space(text, pos)
+            while (word := _WORD.match(text, probe)) and word[0] in ('public', 'meta'):
+                probe = _space(text, word.end())
+            word = _WORD.match(text, probe)
+            if (public or meta) and word and word[0] == 'import':
+                raise ValueError('unsupported Lean import modifiers')
             return Header(module, tuple(imports), end, prelude)
         all_ = take('all')
         if (public or meta or all_) and not module:
@@ -83,10 +90,15 @@ def read_header(text: str) -> Header:
         if all_ and public:
             raise ValueError('public import all is not supported by Lean')
         name = _WORD.match(text, _space(text, pos))
-        if not name or (name.end() < len(text) and text[name.end()] not in ' \r\n' and
+        if not name or (name.end() < len(text) and text[name.end()] not in ' \t\r\n' and
                         not text.startswith(('--', '/-'), name.end())):
             raise ValueError('unsupported Lean module name in header')
         pos = name.end()
+        # Only one module per import. Do not truncate a same-line module list.
+        after = _space(text, pos)
+        extra = _WORD.match(text, after)
+        if extra and '.' in extra[0] and '\n' not in text[pos:after]:
+            raise ValueError(f'unsupported trailing module name: {extra[0]}')
         imports.append(Import(name[0], public or not module, meta, all_, start, pos))
 
 
