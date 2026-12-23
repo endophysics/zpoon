@@ -6,6 +6,13 @@ import Zcash.Experimental.NU8.Policy.CoveredTimingProofs
 import Zcash.Runtime.NU8PolicyProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
+import all EthLib.Cryptography.Hash.Blake2b
+import all EthLib.Cryptography.Hash.Blake2b.Digest
+import all EthLib.Cryptography.Hash.Padding
+import all EthLib.Cryptography.Hash.Sha512
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Compression
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Model
 import all Zcash.Accounting.Amount
 import all Zcash.Accounting.Arithmetic
 import all Zcash.Accounting.ArithmeticProofs
@@ -73,6 +80,7 @@ import all Zcash.Experimental.NU8.Authorization.LegacyReplayProofs
 import all Zcash.Experimental.NU8.Authorization.LegacySpec
 import all Zcash.Experimental.NU8.Authorization.PQ.Bonsai
 import all Zcash.Experimental.NU8.Authorization.PQ.Bounded
+import all Zcash.Experimental.NU8.Authorization.PQ.Concrete
 import all Zcash.Experimental.NU8.Authorization.PQ.Coverage
 import all Zcash.Experimental.NU8.Authorization.PQ.Instruction
 import all Zcash.Experimental.NU8.Authorization.PQ.InstructionProofs
@@ -281,6 +289,7 @@ import all Zcash.Pools.Transparent.Script.VM.Spec
 import all Zcash.Pools.Transparent.Script.VM.TimeProofs
 import all Zcash.Pools.Transparent.Script.VM.Types
 import all Zcash.Pools.Transparent.Script.VM.Values
+import all Zcash.Primitives.Blake2b
 import all Zcash.Primitives.Blake2b256.Batch.Exec
 import all Zcash.Primitives.Blake2b256.Batch.Proofs
 import all Zcash.Primitives.Blake2b256.Batch.Spec
@@ -292,6 +301,12 @@ import all Zcash.Primitives.Blake2b256.Exec
 import all Zcash.Primitives.Blake2b256.Model
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Primitives.Blake2b256.Spec
+import all Zcash.Primitives.Blake2b512.Exec
+import all Zcash.Primitives.Blake2b512.Spec
+import all Zcash.Primitives.Blake2s256.Compression.Constants
+import all Zcash.Primitives.Blake2s256.Compression.Exec
+import all Zcash.Primitives.Blake2s256.Exec
+import all Zcash.Primitives.Blake2s256.Spec
 import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec

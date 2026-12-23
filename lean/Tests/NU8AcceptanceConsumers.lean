@@ -31,6 +31,21 @@ public def consumers (build : PQ.Build) (c : Economics.Candidate) (r : Answers) 
   let .ok _ := Economics.checkRecovery c.job r.recovery | throw (IO.userError "recovery prerequisite")
   unless c.job.actions.length == 2 && r.recovery.recoveredOutputs.map (·.value) == [5, 0] do
     throw (IO.userError "expected two ordered recoveries")
+  -- Keep the original request, role, width and receipt association intact.
+  -- Each changed complete digest must fail before its dependent operation.
+  for role in ["ock", "kdf", "esk", "psi", "rcm"] do
+    unless r.recovery.ironwoodRecovery.any (fun t => t.calls.any (fun call => call.role == role)) do
+      throw (IO.userError s!"missing recovery role {role}")
+    let poisoned := { r.recovery with ironwoodRecovery := r.recovery.ironwoodRecovery.map fun t =>
+      { t with calls := t.calls.map fun call =>
+        if call.role == role then
+          { call with output := ByteArray.empty.push (call.output[0]! ^^^ 1) ++
+              call.output.extract 1 call.output.size }
+        else call } }
+    let .error (.provider "recovery") := Economics.checkRecovery c.job poisoned
+      | throw (IO.userError s!"accepted poisoned recovery {role}")
+    let .ok () := Economics.checkRecovery c.job r.recovery
+      | throw (IO.userError s!"healthy recovery after {role}")
   -- Shorten both the job owner and its local consumer, not a foreign reply
   -- against an unchanged job. The tail has no monetary effect, but is owed.
   let shortened := {c.job with actions := c.job.actions.take 1}

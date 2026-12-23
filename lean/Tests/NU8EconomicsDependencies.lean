@@ -8,6 +8,13 @@ import Zcash.Runtime.NU8EconomicsProbe
 meta import Zcash.Experimental.NU8.Economics.Payouts
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
+import all EthLib.Cryptography.Hash.Blake2b
+import all EthLib.Cryptography.Hash.Blake2b.Digest
+import all EthLib.Cryptography.Hash.Padding
+import all EthLib.Cryptography.Hash.Sha512
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Compression
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Model
 import all Zcash.Accounting.Amount
 import all Zcash.Accounting.Arithmetic
 import all Zcash.Accounting.ArithmeticProofs
@@ -238,6 +245,7 @@ import all Zcash.Pools.Orchard.NoteTree.Codec
 import all Zcash.Pools.Orchard.NoteTree.CodecSpec
 import all Zcash.Pools.Orchard.NoteTree.Exec
 import all Zcash.Pools.Orchard.NoteTree.Spec
+import all Zcash.Pools.Orchard.Recovery.Concrete
 import all Zcash.Pools.Orchard.Recovery.Exec
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.Replay
@@ -314,6 +322,7 @@ import all Zcash.Pools.Transparent.Script.VM.Spec
 import all Zcash.Pools.Transparent.Script.VM.TimeProofs
 import all Zcash.Pools.Transparent.Script.VM.Types
 import all Zcash.Pools.Transparent.Script.VM.Values
+import all Zcash.Primitives.Blake2b
 import all Zcash.Primitives.Blake2b256.Batch.Exec
 import all Zcash.Primitives.Blake2b256.Batch.Proofs
 import all Zcash.Primitives.Blake2b256.Batch.Spec
@@ -325,6 +334,10 @@ import all Zcash.Primitives.Blake2b256.Exec
 import all Zcash.Primitives.Blake2b256.Model
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Primitives.Blake2b256.Spec
+import all Zcash.Primitives.Blake2b512.Exec
+import all Zcash.Primitives.Blake2b512.Model
+import all Zcash.Primitives.Blake2b512.Proofs
+import all Zcash.Primitives.Blake2b512.Spec
 import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec

@@ -13,6 +13,7 @@ import all Zcash.Pools.Orchard.Statement.Spec
 import all Zcash.Pools.Sapling.NoteTree.CodecSpec
 import all Zcash.Pools.Sapling.NoteTree.Spec
 import all Zcash.Pools.Sapling.Statement.Spec
+import all Zcash.Primitives.Blake2b
 import all Zcash.Primitives.Blake2b256.Spec
 import all Zcash.Types
 -- END generated private audit imports

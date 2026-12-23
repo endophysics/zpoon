@@ -36,6 +36,14 @@ private def damage (fault : String) (r : Answers) : Answers :=
   | "summary" =>
     let recoveredOutputs := r.recovery.recoveredOutputs.map fun o => {o with value := o.value + 1}
     {r with recovery := {r.recovery with recoveredOutputs}}
+  | "recovery-esk" =>
+    let traces := r.recovery.ironwoodRecovery.map fun t =>
+      {t with calls := t.calls.map fun c =>
+        if c.role == "esk" then
+          {c with output := ByteArray.empty.push (c.output[0]! ^^^ 1) ++
+            c.output.extract 1 c.output.size}
+        else c}
+    {r with recovery := {r.recovery with ironwoodRecovery := traces}}
   | _ => r
 
 private def inject (plan : List (Nat × String)) (mode : IO.Ref String)
@@ -60,7 +68,7 @@ private def inject (plan : List (Nat × String)) (mode : IO.Ref String)
           let some old ← saved.get | throw (IO.userError "missing retired receipt")
           b.milestone s!"retired:{old.job.generation}"
           return .ok {r with recovery := old}
-        if ["old","parent","pq-cost","revision","messages","omitted","summary"].contains fault then
+        if ["old","parent","pq-cost","revision","messages","omitted","summary","recovery-esk"].contains fault then
           b.milestone ("injected:" ++ fault)
         return .ok (damage fault r)
     compare := fun h => do

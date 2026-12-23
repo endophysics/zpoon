@@ -14,6 +14,7 @@ import Zcash.Transaction.Digest.V7.ReconstructionProofs
 import Zcash.Runtime.WireV7.DigestProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
+import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
 import all Tests.PrivateHistory
 import all Zcash
 import all Zcash.Accounting.Exec
@@ -41,6 +42,7 @@ import all Zcash.Chain.Historical.BranchLedgerProofs
 import all Zcash.Chain.Historical.BranchProofs
 import all Zcash.Chain.Historical.BranchSourceProofs
 import all Zcash.Chain.Historical.BranchSpec
+import all Zcash.Chain.Historical.ConcreteRecoveryProofs
 import all Zcash.Chain.Historical.CutProofs
 import all Zcash.Chain.Historical.Domain
 import all Zcash.Chain.Historical.IronwoodRecoveryProofs
@@ -98,6 +100,8 @@ import all Zcash.Pools.Ironwood
 import all Zcash.Pools.Offline.Exec
 import all Zcash.Pools.Offline.Proofs
 import all Zcash.Pools.Offline.Spec
+import all Zcash.Pools.Orchard.Recovery.Concrete
+import all Zcash.Pools.Orchard.Recovery.ConcreteProofs
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
 import all Zcash.Pools.Orchard.Spec
@@ -105,6 +109,8 @@ import all Zcash.Pools.Sapling.NoteTree.CodecGeometryProofs
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
+import all Zcash.Pools.Sapling.Recovery.Concrete
+import all Zcash.Pools.Sapling.Recovery.ConcreteProofs
 import all Zcash.Pools.Sapling.Recovery.Proofs
 import all Zcash.Pools.Sapling.Recovery.ReplayProofs
 import all Zcash.Pools.Sapling.Statement.Balance
@@ -131,6 +137,18 @@ import all Zcash.Pools.Transparent.Spec
 import all Zcash.Pools.Transparent.Types
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
 import all Zcash.Primitives.Blake2b256.Proofs
+import all Zcash.Primitives.Blake2b512.Exec
+import all Zcash.Primitives.Blake2b512.Model
+import all Zcash.Primitives.Blake2b512.Proofs
+import all Zcash.Primitives.Blake2b512.Spec
+import all Zcash.Primitives.Blake2s256.Compression.Constants
+import all Zcash.Primitives.Blake2s256.Compression.Exec
+import all Zcash.Primitives.Blake2s256.Compression.Proofs
+import all Zcash.Primitives.Blake2s256.Compression.Spec
+import all Zcash.Primitives.Blake2s256.Exec
+import all Zcash.Primitives.Blake2s256.Model
+import all Zcash.Primitives.Blake2s256.Proofs
+import all Zcash.Primitives.Blake2s256.Spec
 import all Zcash.Primitives.Offline.Contracts
 import all Zcash.Primitives.Offline.Types
 import all Zcash.Primitives.Transparent
@@ -215,6 +233,8 @@ import all Zcash.Validation.Historical.ActionAuthorizationOwnership
 import all Zcash.Validation.Historical.ActionAuthorizationProofs
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs
+import all Zcash.Validation.Historical.ConcreteRecovery
+import all Zcash.Validation.Historical.ConcreteRecoveryProofs
 import all Zcash.Validation.Historical.IronwoodRecoveryOwnership
 import all Zcash.Validation.Historical.IronwoodRecoveryProofs
 import all Zcash.Validation.Historical.NoteTreeCompleteness

@@ -30,6 +30,10 @@ import Tests.WireV4
 import Tests.WireV4Coupled
 import Tests.WireV5Coupled
 import Tests.Blake2b256
+import Tests.Blake2b256Migration
+import Tests.Blake2s256
+import Tests.ConcreteRecoveryAssumptions
+import Tests.NU8RecoveryAssumptions
 import Tests.Zip244Coupled
 import Tests.Zip244History
 import Tests.Zip229Mutations
