@@ -186,8 +186,10 @@ class SourceInventoryControls(unittest.TestCase):
         path = self.put('examples/downstream/lake-manifest.json', 'old generated input')
         # Compute the old commitment independently of the policy being challenged.
         rows = observations.source_inventory(self.root)
-        legacy = observations.canonical_hash(sorted(rows + [('examples/downstream/lake-manifest.json',
-                                                            observations.sha256(path))]))
+        legacy = observations.canonical_hash(sorted(rows + [
+            ('examples/downstream/lake-manifest.json', observations.sha256(path)),
+            ('lean/Zcash/._Foo.lean', observations.sha256(self.root / 'lean/Zcash/._Foo.lean')),
+        ]))
         current = observations.source_closure(self.root)
         old = observations.LEGACY_SOURCE_POLICY
         observations.check_source(self.root, legacy, policy=old)
