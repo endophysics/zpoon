@@ -66,6 +66,16 @@ theorem Source.settlement (a : Source sha prim s c r x) :
       c.prepared.proposal.rows c.prepared.proposal.economics :=
   ⟨a.ready.schedule, a.ready.assessed, a.payouts⟩
 
+/-- The actual successful economic consumer establishes both original-action
+recovery and funding settlement under the residual non-hash meanings only. -/
+theorem finish_recovery_settlement (ready : PreparedFrom sha s c) (truth : truthful prim r)
+    (ok : finish c r = .ok x) :
+    RecoverySource prim (recoveryJob c.prepared) r ∧
+      Settlement s.before.profile s.before.parent.economics c.schedule
+        c.prepared.proposal.rows c.prepared.proposal.economics := by
+  have source := finish_sound ready truth ok
+  exact ⟨source.recovery, source.settlement⟩
+
 /-- No dropped/repeated/reordered economic occurrences, even with repeated
 transaction payloads. The transparent gross flow is the actual resolver flow. -/
 theorem Source.ordered (a : Source sha prim s c r x) :

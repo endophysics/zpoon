@@ -128,6 +128,16 @@ structure Transition (m : Meaning) (q : Scope) (s : State) (build : Authorizatio
     (w.effects.inputs.orchard.leaves = [] → s.orchard.current = q.before.orchard.current) ∧
     (w.effects.inputs.ironwood.leaves = [] → s.ironwood.current = q.before.ironwood.current)
 
+/-- The accepted transition's recovered Ironwood occurrences and its funding
+settlement belong to the same economic certificate. Recovery soundness uses
+the non-hash meanings in `Evidence.recovery`; its hash facts are local. -/
+theorem Transition.recovery_settlement {m q s build c w r a trees mmr}
+    (t : Transition m q s build c w r a trees mmr) :
+    Economics.RecoverySource m.recovery (Economics.recoveryJob c.prepared) r.recovery ∧
+      Economics.Settlement q.before.profile q.before.parent.economics c.schedule
+        c.prepared.proposal.rows c.prepared.proposal.economics :=
+  ⟨t.economic.recovery, t.economic.settlement⟩
+
 def Source (m : Meaning) (q : Scope) (s : State) : Prop :=
   ∃ build c w r a trees mmr, Transition m q s build c w r a trees mmr
 

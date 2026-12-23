@@ -4,6 +4,8 @@ import all Init.Data.String.Defs
 public import Zcash.Experimental.NU8.Economics.Recovery
 public import Zcash.Experimental.NU8.Policy.Proofs
 public import Zcash.Pools.Orchard.Recovery.ReplayProofs
+public import Zcash.Primitives.Blake2b256.Proofs
+public import Zcash.Primitives.Blake2b512.Proofs
 
 @[expose] public section
 
@@ -24,7 +26,10 @@ private theorem localAnswer_eval (p : Recovery.Primitives) (op : Recovery.Operat
     (h : localAnswer op = some b) : op.eval (localPrimitives p) = some b := by
   have ock : "Zcash_Orchardock".toUTF8.size = 16 := by decide
   have kdf : "Zcash_OrchardKDF".toUTF8.size = 16 := by decide
-  cases op <;> simp_all [localAnswer, Recovery.Operation.eval, localPrimitives]
+  have expand : "Zcash_ExpandSeed".toUTF8.size = 16 := by decide
+  cases op <;> simp_all [localAnswer, localPrimitives, Recovery.concreteAnswer,
+    Recovery.Operation.eval, Recovery.concretePrimitives,
+    Zcash.Primitives.Blake2b256.hash_eq_model, Zcash.Primitives.Blake2b512.hash_eq_model]
 
 private theorem replayLocal_sound {p : Recovery.Primitives} {calls : List Recovery.Call}
     {a : α} {program : Recovery.Plan α}

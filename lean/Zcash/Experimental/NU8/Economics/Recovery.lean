@@ -5,7 +5,7 @@ public import Zcash.Experimental.NU8.Acceptance.Contract
 public import Zcash.Experimental.NU8.Economics.Streams
 public import Zcash.Experimental.NU8.Coins.FrameExec
 public import Zcash.Validation.Historical.IronwoodRecoveryExec
-public import Zcash.Primitives.Blake2b256.Exec
+public import Zcash.Pools.Orchard.Recovery.Concrete
 
 @[expose] public section
 
@@ -52,19 +52,10 @@ def recoveryJob (p : Policy.Prepared) : RecoveryJob := Id.run do
   return ⟨binding, revision, generation, source, p.block.fingerprint,
     p.request.parameters.epoch, actions, ready⟩
 
-/-- BLAKE2b-256 is interpreted by the local implementation. Other operations,
-including BLAKE2b-512, retain their explicitly scoped primitive meanings. -/
-def localPrimitives (p : Recovery.Primitives) : Recovery.Primitives :=
-  { p with blake256 := fun personal message =>
-      if h : personal.size = 16 then (Zcash.Primitives.Blake2b256.hash ⟨personal, h⟩ message).val
-      else ByteArray.empty }
-
-def localAnswer : Recovery.Operation → Option ByteArray
-  | .Ock cv cmx epk => some ((Zcash.Primitives.Blake2b256.hash
-      ⟨"Zcash_Orchardock".toUTF8, by decide⟩ (Recovery.zeros 32 ++ cv ++ cmx ++ epk)).val)
-  | .Kdf shared epk => some ((Zcash.Primitives.Blake2b256.hash
-      ⟨"Zcash_OrchardKDF".toUTF8, by decide⟩ (shared ++ epk)).val)
-  | _ => none
+/-- Use the shared concrete recovery interpretation and the exact same
+full-output answers as the historical recovery route. -/
+abbrev localPrimitives := Recovery.concretePrimitives
+abbrev localAnswer := Recovery.concreteAnswer
 
 /-- Only nonlocal operations require provider-correctness assumptions. -/
 def truthful (p : Recovery.Primitives) (r : Replies) : Prop :=
