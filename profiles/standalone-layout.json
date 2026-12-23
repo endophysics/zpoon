@@ -41,7 +41,7 @@
     },
     {
       "path": "requirements/ethlib-pin.json",
-      "sha256": "79d398724c8dca8b59f11a39653eb91b4357933183d7189cacd9151e9222ef2c",
+      "sha256": "d325a82ca8d1051e8739bf2866e49ad0b68fd973c6a70037a387ef03af6a52cb",
       "scope": "EthLib source commit, tree and complete BLAKE2b closure lock"
     }
   ],
