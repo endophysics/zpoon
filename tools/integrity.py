@@ -17,8 +17,10 @@ import subprocess
 from typing import Any, Iterable, Mapping, Sequence
 
 if __package__:
+    from . import ethlib_dependency
     from .offline_config import strict_json
 else:
+    import ethlib_dependency
     from offline_config import strict_json
 
 
@@ -1019,13 +1021,18 @@ def _check_source_headers(package: Path, export: Mapping[str, Any]) -> None:
     """Cross-check compiled direct edges against the selected source headers."""
     from lean_header import read_header
 
-    _module_graph(export)
+    graph = _module_graph(export)
+    external = {m for m in graph if m.startswith("EthLib.")}
+    if external:
+        selected = ethlib_dependency.modules(package)
+        if external - selected.keys():
+            raise IntegrityError(f"unselected dependency modules: {sorted(external - selected.keys())}")
     for row in export["modules"]:
         module = row["module"]
         parts = module.split(".")
         if not all(re.fullmatch(r"[A-Za-z_][\w'!?]*", part) for part in parts):
             raise IntegrityError(f"unsafe source module name {module!r}")
-        path = package.joinpath(*parts).with_suffix(".lean")
+        path = selected[module] if module in external else package.joinpath(*parts).with_suffix(".lean")
         try:
             header = read_header(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError) as error:
@@ -1038,6 +1045,9 @@ def _check_source_headers(package: Path, export: Mapping[str, Any]) -> None:
             for edge in row["imports"]
         }
         source = {(edge.module, edge.exported, edge.meta, edge.import_all) for edge in header.imports}
+        for edge in header.imports:
+            if edge.module.startswith("EthLib.") and edge.module not in external:
+                raise IntegrityError(f"missing imported EthLib module: {edge.module}")
         implicit = set()
         if not header.prelude:
             implicit = {("Init", True, False, False), ("Init", True, True, False)}
@@ -1065,7 +1075,9 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
     if not names or len(set(names)) != len(names):
         raise IntegrityError("artifact verification requires distinct selected modules")
     package = root / "lean"
-    lib = package / ".lake/build/lib/lean"
+    external = {name for name in names if isinstance(name, str) and name.startswith("EthLib.")}
+    if external and external - ethlib_dependency.modules(package).keys():
+        raise IntegrityError("unselected EthLib artifact group")
     paths: list[Path] = []
     expected: list[str] = []
     sources: list[Path] = []
@@ -1075,7 +1087,10 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
             re.fullmatch(r"[A-Za-z_][\w'!?]*", part) for part in name.split(".")
         ):
             raise IntegrityError(f"unsafe artifact module name {name!r}")
-        olean = lib.joinpath(*name.split(".")).with_suffix(".olean")
+        owner = package / "ethlib" if name in external else package
+        olean = (owner / ".lake/build/lib/lean").joinpath(*name.split(".")).with_suffix(".olean")
+        if olean.resolve() != package.resolve() / olean.relative_to(package):
+            raise IntegrityError(f"indirect module artifact: {olean}")
         trace = olean.with_suffix(".trace")
         try:
             if trace.is_symlink() or not trace.is_file():
@@ -1085,7 +1100,7 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
             if (record["schemaVersion"] != "2025-09-10" or record["synthetic"] is not False
                     or type(outputs["m"]) is not bool):
                 raise ValueError("unsupported or synthetic Lake trace")
-            source = package.joinpath(*name.split(".")).with_suffix(".lean")
+            source = owner.joinpath(*name.split(".")).with_suffix(".lean")
             if read_header(source.read_text(encoding="utf-8")).is_module != outputs["m"]:
                 raise ValueError("source and trace module modes differ")
             compiler = "Lean 4.37.1, commit 6be762c4573d467cf3159beda61a8e74cc269a36"
@@ -1113,7 +1128,7 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
         except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
             raise IntegrityError(f"invalid Lake artifact group for {name}: {error}") from error
 
-    command = [lake, "env", "lean", "--run", "../tools/LeanArtifactHashes.lean"]
+    command = [lake, "env", "lean", "--run", str(Path(__file__).with_name("LeanArtifactHashes.lean").resolve())]
     try:
         result = subprocess.run(command, cwd=package,
                                 input=json.dumps([[str(path.resolve()) for path in group]
@@ -1148,7 +1163,10 @@ def export_environment(
     command = [lake, "env", "lean", "--run", "Zcash/Meta/IntegrityExport.lean", "--"]
     for module in module_names:
         command.extend(("--module", _required_string(module, "Lean module")))
-    for prefix in owned_prefixes:
+    prefixes = list(owned_prefixes)
+    if "Zcash" in prefixes and "EthLib" not in prefixes:
+        prefixes.append("EthLib")
+    for prefix in prefixes:
         command.extend(("--owned-prefix", _required_string(prefix, "owned module prefix")))
     result = subprocess.run(
         command,

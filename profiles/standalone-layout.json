@@ -36,8 +36,13 @@
     },
     {
       "path": "lean/lake-manifest.json",
-      "sha256": "8e69b732648cab8b31367ee4c5446d133fff5eed74a94d128529e43fc96c7976",
-      "scope": "observed Lean dependency lock for the pinned Lean workspace"
+      "sha256": "f2ced4c737024dcb1cce9124b97f3d8981c20094c01b7daea0d97943f0b8c5c8",
+      "scope": "Lean core/Std and local EthLib package selection"
+    },
+    {
+      "path": "requirements/ethlib-pin.json",
+      "sha256": "79d398724c8dca8b59f11a39653eb91b4357933183d7189cacd9151e9222ef2c",
+      "scope": "EthLib source commit, tree and complete BLAKE2b closure lock"
     }
   ],
   "build": {
