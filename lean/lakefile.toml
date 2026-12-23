@@ -2,6 +2,10 @@ name = "zcashLean"
 version = "0.1.0"
 defaultTargets = ["Zcash"]
 
+[[require]]
+name = "EthLib"
+path = "ethlib"
+
 [[lean_lib]]
 name = "Zcash"
 roots = ["Zcash"]
@@ -165,3 +169,7 @@ root = "Tests.ScriptVM"
 [[lean_exe]]
 name = "sapling_boundary"
 root = "Tests.SaplingBoundary"
+
+[[lean_exe]]
+name = "concrete_recovery"
+root = "Tests.ConcreteRecovery"

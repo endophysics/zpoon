@@ -6,6 +6,7 @@ partial paths rather than silently dropping an edge. Positions index Python text
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from lean_artifacts import dependency_selected
 
 
 @dataclass(frozen=True)
@@ -108,12 +109,30 @@ def private_imports(package: Path, roots) -> list[str]:
     Lake also tracks changes to private proofs and implementations.
     """
     seen = set()
+    dependency = {}
+    if dependency_selected(package):
+        from ethlib_dependency import modules
+        dependency = modules(package)
 
     def visit(module):
-        if module in seen or module.partition('.')[0] not in ('Tests', 'Zcash'):
+        prefix = module.partition('.')[0]
+        if prefix in ('Init', 'Lean', 'Std'):
+            return
+        if prefix not in ('Tests', 'Zcash', 'EthLib'):
+            raise ValueError('unapproved import root: ' + module)
+        if module in seen:
             return
         seen.add(module)
-        path = package.joinpath(*module.split('.')).with_suffix('.lean')
+        if prefix == 'EthLib':
+            if module not in dependency:
+                raise ValueError('missing pinned dependency module: ' + module)
+            path = dependency[module]
+            if path != package.absolute() / 'ethlib' / (module.replace('.', '/') + '.lean'):
+                raise ValueError('foreign dependency module: ' + module)
+        else:
+            path = package.joinpath(*module.split('.')).with_suffix('.lean')
+        if path.is_symlink() or not path.is_file() or path.absolute() != path.resolve():
+            raise ValueError('missing or indirect module source: ' + module)
         for edge in read_header(path.read_text(encoding="utf-8")).imports:
             visit(edge.module)
 
