@@ -543,7 +543,7 @@ throughout the session. At the comma-separated candidate heights it adds
 full before/after snapshots and, on local success, a second pure validation
 from the original bytes. The paired gate uses
 `--script-history` for its native comparison. It requires the Script
-manifest named below. Choose exactly one primitive prerequisite:
+manifest named below. Use the fresh primitive prerequisite for this pin:
 `--fresh-algorithm` runs the baseline and all three offset/counter mutants
 from the current source, or `--algorithm-evidence "$ALGORITHM_CAMPAIGN"`
 requires the original reviewed BLAKE fast campaign `campaign.json`
@@ -551,6 +551,11 @@ requires the original reviewed BLAKE fast campaign `campaign.json`
 Fresh execution retains the edited sources, binaries, raw observations,
 proof logs and scoped exports for detached comparison. It does not replace
 or relabel the historical campaign.
+The historical evidence names a different implementation and cannot
+qualify the new package. The gate reconstructs modern Sapling traces for
+pinned, previously successful Script frames from their exact source bytes;
+these are supplied receipts, not new SDK observations. A changed last byte
+in the H412 expansion must fail locally before authorization and tree work.
 
 ```sh
 python3 -B tools/qualification.py --root "$PWD" --output "$RUN/blake" concrete-blake \

@@ -131,9 +131,10 @@ ZPOON's first-party code, Lean proofs, and documentation are available under
 either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE),
 at your option.
 
-Third-party material retains its upstream terms. The BLAKE2b compression
-code, model and proof are adapted from [EthLib](https://github.com/ethereum/EthLib/tree/c91b04a0b688c48d4f01601b1bf62c2bc9a9f896/EthLib/Cryptography)
-under [CC0-1.0](lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0).
+Third-party material retains its upstream terms. The [pinned EthLib leaf](lean/ethlib/source.json)
+supplies BLAKE2b and its proofs under [CC0-1.0](lean/ethlib/LICENSE).
+The frozen pre-migration model and the BLAKE2s compression adaptation retain the
+[earlier EthLib attribution](lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0).
 See also [Zebra](vendor/zebra),
 the [copied fixture provenance](fixtures/upstream/manifest.toml) and its
 [upstream notice](fixtures/upstream/LICENSE-MIT), and the
