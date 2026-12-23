@@ -72,7 +72,7 @@ theorem roundsFrom_zero_toBitVec (m v : Vector UInt32 16) (n : Nat) :
     -- Round `n` comes after the first `n` rounds.
     rw [roundsFrom_add, Nat.zero_add, roundsFrom, roundsFrom, round_toBitVec, ih, Spec.rounds]
 
-/-- The low and high halves of a 32-bit vector made of two 32-bit vectors. -/
+/-- The low and high halves of a 64-bit vector made of two 32-bit vectors. -/
 private theorem append_halves (hi lo : BitVec 32) :
     (hi ++ lo).setWidth 32 = lo ∧ ((hi ++ lo) >>> 32).setWidth 32 = hi := by
   refine ⟨BitVec.setWidth_append_eq_right, BitVec.eq_of_getLsbD_eq fun i hi64 => ?_⟩
@@ -81,7 +81,7 @@ private theorem append_halves (hi lo : BitVec 32) :
 
 /-- F, read word by word as 32-bit vectors, is the F of the model.
 
-The counter of the model is the 32-bit vector whose high word is `t1` and whose low word is `t0`.
+The counter of the model is the 64-bit vector whose high word is `t1` and whose low word is `t0`.
 
 This holds for every round count, state, message block, counter and flag. -/
 theorem compress_toBitVec (r : Nat) (h : Vector UInt32 8) (m : Vector UInt32 16) (t0 t1 : UInt32)
