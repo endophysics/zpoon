@@ -29,15 +29,17 @@ CAPTURES = ('events.jsonl', 'input-files.jsonl', 'identities.json', 'identities-
             *(f'inputs/corpus/{part}' for part in ('manifest.json', 'prefix.index.jsonl', 'controls.index.jsonl')),
             *(f'frames/{role}.jsonl' for role in ('primary-lean', 'primary-modern-primitives')),
             *(f'logs/{role}.{side}.raw' for role in ('primary-lean', 'primary-modern-primitives') for side in ('stdin', 'stdout')))
-ROLES = frozenset({SEAL, HISTORY, FORKS, 'checked/generated/context.json', 'checked/generated/blocks/0000000429.raw',
+LEGACY_ROLES = frozenset({SEAL, HISTORY, FORKS, 'checked/generated/context.json', 'checked/generated/blocks/0000000429.raw',
                    *(f'checked/sapling-context-{actor}.{side}.raw' for actor in ('native', 'worker')
                      for side in ('stdin', 'stdout', 'stderr')),
                    *(f'checked/{label}-{part}.jsonl' for label in context.HISTORIES for part in ('initialize', 'attempts')),
                    *(f'{label}.{side}.log' for label in ('retained/test_sapling_evidence', 'checked/test_sapling_context',
-                     'retained/test_sapling_evidence.discovery', 'checked/test_sapling_context.discovery',
                      'checked/generate-sapling-context', 'sapling-boundary', *('checked/' + x for x in context.HISTORIES))
                      for side in ('stdout', 'stderr')),
                    'sapling-boundary.process.json', *('loader/' + p for p in components.SOURCES)})
+ROLES = LEGACY_ROLES | {f'{label}.discovery.{side}.log'
+                        for label in ('retained/test_sapling_evidence', 'checked/test_sapling_context')
+                        for side in ('stdout', 'stderr')}
 
 
 def option(argv, flag):
@@ -48,11 +50,12 @@ def identified(path, original):
     return {**identity(path), 'path': str(original)}
 
 
-def roles(artifacts, original):
+def roles(artifacts, original, *, legacy_linux=False):
+    expected = LEGACY_ROLES if legacy_linux else ROLES
     actual = {item['path']: item for item in artifacts}
-    require(len(actual) == len(artifacts) and set(actual) == {str(original / role) for role in ROLES},
+    require(len(actual) == len(artifacts) and set(actual) == {str(original / role) for role in expected},
             'Sapling missing, duplicate or foreign evidence role')
-    return {role: actual[str(original / role)] for role in ROLES}
+    return {role: actual[str(original / role)] for role in expected}
 
 
 def successful(row, lane, workload, source, contract, toolchains):
@@ -188,7 +191,7 @@ def _challenge_publication(checked, fork, evaluate, connect):
     return checks
 
 
-def recover(root, runtime, directory, observation, row, command, programs, artifacts, source, contract):
+def recover(root, runtime, directory, observation, row, command, programs, artifacts, source, contract, *, legacy_linux=False):
     """Build expected reports from process output and the sealed primary session, not its summaries."""
     original = option(command, '--output')
     old_stage = option(row['command'], '--output')
@@ -196,7 +199,7 @@ def recover(root, runtime, directory, observation, row, command, programs, artif
     old_corpus = option(row['command'], '--corpus')
     require(option(command, '--root') == old_root and option(command, '--inputs') / 'corpora/nu63' == old_corpus,
             'Sapling selected different roots')
-    items = roles(artifacts, original)
+    items = roles(artifacts, original, legacy_linux=legacy_linux)
     for role, item in items.items():
         path = runtime / role
         require(path.resolve(strict=True) == path, 'Sapling evidence role redirected: ' + role)
@@ -250,14 +253,17 @@ def recover(root, runtime, directory, observation, row, command, programs, artif
 
     def unittest(group, label, expected, family, report, identifier):
         test = script('tests/' + label + '.py')
-        path = Path(test['path'])
-        scan = process(label + '.discovery', discovery_command(command[0], path, ()), group)
-        inventory = ''.join((runtime / group / f'{label}.discovery.{side}.log').read_text(encoding='utf-8')
-                            for side in ('stdout', 'stderr'))
         case = process(label, [command[0], '-B', test['path'], '-v'], group)
         require(case['stdout']['bytes'] == 0, label + ': unexpected stdout')
         text = (runtime / group / (label + '.stderr.log')).read_text(encoding='utf-8')
         counts = test_counts(text, expected, label)
+        if legacy_linux:
+            # This producer recorded the exact test transcript, not a discovery subprocess.
+            return {**case, **counts, 'script': test}
+        path = Path(test['path'])
+        scan = process(label + '.discovery', discovery_command(command[0], path, ()), group)
+        inventory = ''.join((runtime / group / f'{label}.discovery.{side}.log').read_text(encoding='utf-8')
+                            for side in ('stdout', 'stderr'))
         passed = unittest_identities(text, label, counts['testsRun'], label)
         require(passed == discovery_identities(path, inventory), label + ': execution differs from discovery')
         # Duration is recorded telemetry, not evidence that any test ran.

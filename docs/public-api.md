@@ -70,8 +70,12 @@ vendor=vendor)` in a separately trusted checkout. Select the expected digest,
 policy and vendor independently of the payload. Original sealed records use
 `LEGACY_SOURCE_POLICY` (`zpoon.qualification-source.v1`, canonical hash of the
 original sorted rows, including any example manifests or sidecars present when
-issued). Use the original producer snapshot and original readers for those
-records. Never retry a failed v2 check as v1. A source comparison is not a
+issued). Use the original producer snapshot and independently trusted readers.
+For the original five-lane Linux delivery, follow [the retained Linux
+workflow](qualification.md#reviewing-the-retained-linux-selection); it checks
+v1 throughout, including its pre-discovery Sapling evidence. Standalone Sapling
+verification requires v2. Other old records still need their original readers.
+Never retry a failed v2 check as v1. A source comparison is not a
 fresh execution, contract check or verification of absent binaries.
 
 ## Imports and promises

@@ -363,6 +363,11 @@ def _history(root, original, selection, row, receipt, scenarios, bound):
     return {k: details[k] for k in ('lastHeight', 'lastBlockHash')}
 
 
+def _sapling(original, capsule, digest, vendor):
+    # The five-lane producer predates both v2 membership and test discovery.
+    return sapling_capsule.verify(original, capsule, digest, vendor=vendor, policy=LEGACY_SOURCE_POLICY)
+
+
 def verify(root, original, vendor, parameters, handoff, supplement):
     base, files, bound = _bindings(root, parameters, supplement)
     selection, sources = _selection(root, original, vendor, handoff, supplement)
@@ -400,8 +405,8 @@ def verify(root, original, vendor, parameters, handoff, supplement):
     capsule = root / 'sapling-capsule'
     for name in (sapling_capsule.GATE, sapling_capsule.LANE):
         _strict_equal(load(capsule / name / 'stage-observation.json'), stages[name], name + ' capsule observation')
-    checks[sapling_capsule.GATE] = sapling_capsule.verify(
-        original, capsule, supplement['sha256']['sapling-capsule/manifest.json'], vendor=vendor)
+    checks[sapling_capsule.GATE] = _sapling(
+        original, capsule, supplement['sha256']['sapling-capsule/manifest.json'], vendor)
     checks[cutoff.GATE] = nu8_projected_review.verify(
         run / cutoff.GATE / 'runtime', root / 'inputs/corpora/nu7', original / cutoff.PROFILE,
         receipts[recovery.LATER.lane]['identities'], receipts[cutoff.GATE], source, tools,

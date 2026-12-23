@@ -2417,6 +2417,21 @@ linux_review unpack "$FRESH_DIR"
 linux_review verify "$FRESH_DIR" --vendor "$ZEBRA" --parameters "$PARAMETERS"
 ```
 
+Use the original five-lane delivery and an independently trusted reader, not
+Python from the extraction. This command fixes the original qualification
+source policy (v1) for the selection **and** its nested Sapling read. It
+requires the original pre-discovery test transcripts and exact role inventory.
+The standalone `tools/sapling_capsule.py verify` command checks current v2
+sources and requires both discovery and execution. Neither reader retries a
+mismatch in another domain. The full integration controls need the same
+private delivery, independent hashes, real Zebra checkout and parameter files:
+
+```sh
+python3 -I -B tests/linux_review_controls.py --delivery "$DELIVERY" \
+  --handoff-sha256 "$HANDOFF_SHA256" --supplement-sha256 "$SUPPLEMENT_SHA256" \
+  --vendor "$ZEBRA" --parameters "$PARAMETERS" -v
+```
+
 The selection covers configured NU6.3 and NU7 histories, Ironwood recovery,
 Sapling statement inputs, and the NU8 capability boundary. The reader
 checks the supplied parameter files and Zebra tree against the original

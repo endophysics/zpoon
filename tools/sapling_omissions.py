@@ -20,7 +20,8 @@ def compare(reports, expected, cases, families, additional, counts):
     _strict_equal(forks, expected[1], 'Sapling checked replay')
 
 
-def challenge(reports, expected, cases, families, additional, counts, artifacts, original, stage, native, runtime):
+def challenge(reports, expected, cases, families, additional, counts, artifacts, original, stage, native, runtime,
+              *, legacy_linux=False):
     compare(reports, expected, cases, families, additional, counts)
     results = []
 
@@ -33,23 +34,24 @@ def challenge(reports, expected, cases, families, additional, counts, artifacts,
             return
         raise QualificationError(name + ': accepted unsupported Sapling evidence')
 
-    items = replay.roles(artifacts, original)
+    items = replay.roles(artifacts, original, legacy_linux=legacy_linux)
     for name, submission in (
         ('three-summary-artifacts-only', [items[k] for k in (replay.HISTORY, replay.FORKS, replay.SEAL)]),
         ('missing-role', [a for a in artifacts if a != items['checked/sapling-context-native.stdout.raw']]),
         ('duplicate-role', [*artifacts, artifacts[0]]),
-        ('missing-discovery', [a for a in artifacts if a != items['retained/test_sapling_evidence.discovery.stdout.log']]),
+        *((('missing-discovery', [a for a in artifacts if a != items['retained/test_sapling_evidence.discovery.stdout.log']]),)
+          if not legacy_linux else ()),
         ('missing-checked-work', [a for a in artifacts if a != items['checked/' + context.HISTORIES[1] + '.stdout.log']]),
         ('missing-boundary-execution', [a for a in artifacts if a != items['sapling-boundary.stdout.log']])):
-        reject(name, lambda: replay.roles(submission, original), 'evidence role')
+        reject(name, lambda: replay.roles(submission, original, legacy_linux=legacy_linux), 'evidence role')
 
     # Alter the decoded child reports and construct matching outer rows. These
     # probes must reach semantic comparison, not fail at a stale checksum.
     for name, reason in (
         ('zero-tests-and-nonzero-test-exit', 'Sapling primary replay'),
         ('context-test-zero', 'Sapling checked replay'),
-        ('substituted-test-owner', 'passedTestIds'),
-        ('failed-context-discovery', 'discovery.exitCode'),
+        *((('substituted-test-owner', 'passedTestIds'), ('failed-context-discovery', 'discovery.exitCode'))
+          if not legacy_linux else ()),
         ('context-negative-rejected-at-queue-not-batch', 'failureStage'),
         ('stale-checked-observation-hashes', 'checkedObservationSha256'),
         ('v4-positive-downgraded-to-structural-summary', 'key set differs'),

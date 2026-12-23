@@ -81,7 +81,7 @@ def require_inventory(cases, families, artifacts, source, contract, observation,
 
 
 def consume(cases, families, artifacts, source, contract, observation, row, programs, command,
-            runtime, root, toolchains):
+            runtime, root, toolchains, *, legacy_linux=False):
     """Shared entry for live and manifest-authenticated relocated evidence."""
     replay.successful(row, LANE, 'bounded-verification', source, contract, toolchains)
     by_id = {row['id']: row for row in cases}
@@ -91,11 +91,13 @@ def consume(cases, families, artifacts, source, contract, observation, row, prog
     require(set(families) == FAMILIES and all(type(n) is int and n > 0 for n in families.values()),
             'incomplete Sapling families')
     reports, expected, stage, native, executable, native_counts, native_cases, checks = replay.recover(
-        root, runtime, observation.parent, observation, row, command, programs, artifacts, source, contract)
+        root, runtime, observation.parent, observation, row, command, programs, artifacts, source, contract,
+        legacy_linux=legacy_linux)
     original = replay.option(command, '--output')
     concrete_counts, concrete = boundary.verify(runtime, executable, original)
     checks.extend(omissions.challenge(reports, expected, cases, families, native_cases + concrete,
-                                     native_counts | concrete_counts, artifacts, original, stage, native, runtime))
+                                     native_counts | concrete_counts, artifacts, original, stage, native, runtime,
+                                     legacy_linux=legacy_linux))
     checks.extend(challenge_balance_association(reports, expected, families, native_cases + concrete,
                                                 native_counts | concrete_counts))
     retained._inventory(reports[0]['cases'])

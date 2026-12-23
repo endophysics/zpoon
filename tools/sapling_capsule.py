@@ -7,7 +7,7 @@ import shutil
 from historical_v5_bytes import _strict_equal
 from integrity import read_contract
 from mixed_block_context import _load
-from observations import identity, sha256, source_digest, source_inventory
+from observations import LEGACY_SOURCE_POLICY, SOURCE_POLICY, check_source, identity, sha256
 from orchard_action_evidence import _one
 from qualification import require
 import sapling_qualification as sapling
@@ -18,9 +18,9 @@ MANIFEST = 'manifest.json'
 OBSERVATION = 'stage-observation.json'
 
 
-def _files():
+def _files(*, legacy_linux=False):
     yield from (f'{GATE}/{name}' for name in ('invocation.json', 'stdout.log', 'stderr.log', 'runtime/receipt.json'))
-    yield from (f'{GATE}/runtime/{name}' for name in sorted(replay.ROLES))
+    yield from (f'{GATE}/runtime/{name}' for name in sorted(replay.LEGACY_ROLES if legacy_linux else replay.ROLES))
     yield f'{LANE}/{OBSERVATION}'
     yield f'{LANE}/{components.TEST_REPORT}'
     prefix = f'{LANE}/runtime/'
@@ -74,10 +74,16 @@ def export(run, output):
     return sha256(output / MANIFEST)
 
 
-def verify(root, directory, digest, *, vendor=None):
+def verify(root, directory, digest, *, vendor=None, policy=SOURCE_POLICY):
     require(sha256(directory / MANIFEST) == digest, 'Sapling manifest digest mismatch')
     manifest = _load(directory / MANIFEST, 'Sapling inventory')
-    source = source_digest(source_inventory(root, vendor=vendor))
+    # Policy comes only from the trusted caller, never the manifest or a refusal.
+    source = manifest.get('sourceSha256')
+    try:
+        check_source(root, source, policy=policy, vendor=vendor)
+    except ValueError as exc:
+        raise ValueError(f'Sapling manifest.sourceSha256: {exc}') from exc
+    legacy_linux = policy == LEGACY_SOURCE_POLICY
     contract = read_contract(root / 'requirements/current-contract.json')['digest']
     inventory = _inventory(directory)
     _strict_equal(manifest, {'schemaVersion': 1, 'gate': GATE, 'sourceSha256': source, 'contractSha256': contract,
@@ -95,7 +101,7 @@ def verify(root, directory, digest, *, vendor=None):
     runtime = gate_dir / 'runtime'
     _strict_equal(gate['receipt'], replay.identified(runtime / 'receipt.json', original / 'receipt.json'), 'Sapling receipt')
     receipt = _load(runtime / 'receipt.json', GATE)
-    require(set(inventory) == set(_files()) | _snapshot_roles(receipt) | {f'{GATE}/{OBSERVATION}'},
+    require(set(inventory) == set(_files(legacy_linux=legacy_linux)) | _snapshot_roles(receipt) | {f'{GATE}/{OBSERVATION}'},
             'Sapling capsule role set differs')
     evidence = [replay.identified(gate_dir / name, original.parent / name)
                 for name in ('stdout.log', 'stderr.log', 'invocation.json')]
@@ -109,7 +115,7 @@ def verify(root, directory, digest, *, vendor=None):
     _strict_equal(gate['executions'], receipt['executions'], 'Sapling family total')
     _strict_equal(gate['scenarios'], {'scenario:' + GATE: families}, 'Sapling scenario counts')
     checks = sapling.consume(receipt['cases'], families, receipt['artifacts'], source, contract, stage_path, stage,
-                             programs, command, runtime, root, manifest['toolchains'])
+                             programs, command, runtime, root, manifest['toolchains'], legacy_linux=legacy_linux)
     _strict_equal(gate['detail'], {'receiptStatus': 'passed', 'families': families, 'consumerControls': checks},
                   'Sapling consumer controls')
     return {'status': 'passed', 'mode': 'retained-evidence-reconsumption', 'sourceSha256': source,

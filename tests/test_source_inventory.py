@@ -203,6 +203,61 @@ class SourceInventoryControls(unittest.TestCase):
             observations.check_source(self.root, legacy, policy=old)
         observations.check_source(self.root, current, policy=observations.SOURCE_POLICY)
 
+    def test_linux_and_standalone_sapling_require_distinct_source_policies(self):
+        # Portable boundary control only: no observations or real vendor here.
+        import integrity
+        import linux_review
+        import sapling_capsule as capsule
+
+        self.qualification_tree()
+        (self.root / 'lean/Zcash/._Foo.lean').unlink()
+        contract = {'schema': integrity.CONTRACT_SCHEMA}
+        contract['digest'] = integrity.digest(contract)
+        self.put('requirements/current-contract.json', json.dumps(contract))
+        vendor = (self.root / 'vendor/zebra').rename(self.base / 'external')
+        folder = self.base / 'capsule'
+        folder.mkdir()
+        manifest = folder / capsule.MANIFEST
+        old = observations.LEGACY_SOURCE_POLICY
+
+        def seal(source):
+            record = dict(schemaVersion=1, gate=capsule.GATE, sourceSha256=source,
+                          contractSha256=contract['digest'], files={}, toolchains={},
+                          requiredCases=sorted(capsule.sapling.CASE_IDS),
+                          requiredFamilies=sorted(capsule.sapling.FAMILIES))
+            manifest.write_text(json.dumps(record))
+            return observations.sha256(manifest)
+
+        def current(pin):
+            capsule.verify(self.root, folder, pin, vendor=vendor)
+
+        def original(pin):
+            linux_review._sapling(self.root, folder, pin, vendor)
+
+        rows = observations.source_inventory(self.root, vendor=vendor)
+        legacy = observations.source_inventory(self.root, vendor=vendor, policy=old)
+        self.assertEqual(rows, legacy)
+        v1 = observations.canonical_hash(legacy)
+        v2 = observations.source_digest(rows)
+        self.assertNotEqual(v1, v2)
+        for source, selected, wrong in ((v1, original, current), (v2, current, original)):
+            pin = seal(source)
+            with self.assertRaisesRegex(ValueError, 'cannot read strict JSON: .*stage-observation.json'):
+                selected(pin)
+            with self.assertRaisesRegex(ValueError, 'source closure mismatch'):
+                wrong(pin)
+        self.put('examples/downstream/lake-manifest.json', 'original selector')
+        with self.assertRaisesRegex(ValueError, 'source closure mismatch'):
+            original(seal(v1))
+        with self.assertRaisesRegex(ValueError, 'cannot read strict JSON: .*stage-observation.json'):
+            current(seal(v2))
+        changed = observations.source_inventory(self.root, vendor=vendor, policy=old)
+        with self.assertRaisesRegex(ValueError, 'cannot read strict JSON: .*stage-observation.json'):
+            original(seal(observations.canonical_hash(changed)))
+        for read in (original, current):
+            with self.assertRaisesRegex(ValueError, 'source closure mismatch'):
+                read(seal('0' * 64))
+
     def test_generated_manifest_cannot_select_another_package(self):
         self.qualification_tree()
         client, package = self.root / 'examples/public', self.root / 'lean'
