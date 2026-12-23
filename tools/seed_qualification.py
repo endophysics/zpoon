@@ -11,8 +11,8 @@ import branch_sessions as sessions
 import seed_histories as histories
 import seed_mutations as mutations
 from integrity import read_contract
-from lean_artifacts import module_files
-from mutation_module_closure import _members, sysroot_digest
+from lean_artifacts import dependency_selected, module_files, search_path
+from mutation_module_closure import Closure, _members, sysroot_digest
 from observations import identity, source_closure
 from review_transport import digest, load, require
 
@@ -70,15 +70,25 @@ def arguments(parser):
     parser.set_defaults(run_component=run)
 
 
-def _modules(output, root=None):
+def _modules(output, root=None, *, selection_root=None):
     directory = output / 'modules'
     roles = {}
-    for module in MODULES:
+    selected = root if root is not None else selection_root
+    dependency = {}
+    library = None
+    if selected is not None and dependency_selected(selected / 'lean'):
+        from ethlib_dependency import modules, verified_library
+        dependency = modules(selected / 'lean')
+        if root is not None:
+            library = verified_library(root / 'lean')
+    paths = [(module, root / 'lean/.lake/build/lib/lean' if root is not None else None) for module in MODULES]
+    paths.extend((Path(name.replace('.', '/') + '.olean'), library) for name in sorted(dependency))
+    for module, source in paths:
         for relative in module_files(module).values():
             target = directory / relative
             if root is not None:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(root / 'lean/.lake/build/lib/lean' / relative, target)
+                shutil.copyfile(source / relative, target)
             roles[relative.as_posix()] = digest(target)
     _members(directory, {Path(path) for path in roles})
     return roles
@@ -209,7 +219,7 @@ def _dependencies(deps, output, resolve, *, check_current=True):
         require(item['path'] == str(Path(deps['root']) / name) and locate(item) == root / name,
                 'wrong source role ' + name)
     require(deps['contractDigest'] == read_contract(root / SOURCES[0])['digest'], 'foreign seed contract')
-    modules = _modules(output)
+    modules = _modules(output, selection_root=root)
     require(modules == deps['modules'], 'changed module artifact group')
     locate(deps['lean'])
     locate(deps['python'])
@@ -264,8 +274,9 @@ def check_evidence(output, cases, families, *, resolve=None):
             'foreign mutation launch paths')
     require(report['binaries'] == {Path(item['path']).name: item['sha256'] for item in deps['programs'][1:]},
             'foreign mutation providers')
+    graph = Closure(root, [mutations.WITNESS, mutations.ACTOR], None)
     for module, expected in report['sources'].items():
-        require(digest(root / 'lean' / (module.replace('.', '/') + '.lean')) == expected,
+        require(module in graph.sources and graph.sources[module] == expected,
                 'foreign mutation source: ' + module)
     observed = _observe(output, deps, root)
     require(observed == load(output / 'observations.json'), 'seed observations disagree with reconsumption')
@@ -290,7 +301,7 @@ def run(root, output, args):
     (output / 'dependencies.json').write_bytes(sessions.encode(deps))
     from qualification import run_process
     env = {k: v for k, v in os.environ.items() if k not in ('LEAN_PATH', 'LEAN_SYSROOT', 'LEAN_SRC_PATH')}
-    env['LEAN_PATH'] = str(root / 'lean/.lake/build/lib/lean')
+    env['LEAN_PATH'] = search_path(root / 'lean', root / 'lean/.lake/build/lib/lean')
     launches = []
     run_process(root / 'lean', output, 'seed-dependencies',
                 [deps['lean']['path'], 'Tests/SeedDependencies.lean'], launches, env=env, timeout=180)

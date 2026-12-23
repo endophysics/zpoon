@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 from historical_mutation import Edit, apply_edit
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from lean_header import read_header
 from v5_wire_mutations import compilation_order, mutation_closure, seed_overlay
 from historical_v5_bytes import _strict_equal
@@ -317,7 +317,7 @@ def run(root: Path, output: Path) -> list[str]:
     lake = os.environ.get('ZPOON_LAKE', 'lake')
     prefix = subprocess.check_output([lake, 'env', 'lean', '--print-prefix'], cwd=lean_dir, text=True).strip()
     lean = str(Path(prefix) / 'bin/lean')
-    env = {**os.environ, 'LEAN_PATH': str(cache)}
+    env = {**os.environ, 'LEAN_PATH': search_path(lean_dir, cache)}
     baseline = _command(lean_dir, env, [lean, '--run', str(lean_dir / WITNESS)], out, 'baseline')
     if _parse(Path(baseline['stdout']['path']).read_text()) != EXPECTED:
         raise RuntimeError('baseline disagrees with hand-derived expectations')
@@ -337,7 +337,7 @@ def run(root: Path, output: Path) -> list[str]:
             overlay.mkdir()
             seed_overlay(cache, overlay, {p.with_suffix('.olean') for p in paths} |
                          {Path(witness).with_suffix('.olean')})
-            menv = {**env, 'LEAN_PATH': str(overlay)}
+            menv = {**env, 'LEAN_PATH': search_path(lean_dir, overlay)}
             modules, commands = [], [baseline_command]
             for path in paths:
                 original = lean_dir / path

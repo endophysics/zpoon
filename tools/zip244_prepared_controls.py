@@ -10,7 +10,7 @@ import subprocess
 
 from observations import identity
 from qualification import require, run_process
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from lean_header import read_header
 from v5_wire_mutations import check_experiment, seed_overlay, substitute
 
@@ -245,7 +245,7 @@ def _context_omission_experiment(lean: Path, output: Path, compiler: dict, build
                                                    candidate.splitlines(keepends=True),
                                                    f"a/lean/{WITNESS}", f"b/lean/{WITNESS}")))
     commands: list[dict] = []
-    environment = os.environ | {"LEAN_PATH": str(overlay)}
+    environment = os.environ | {"LEAN_PATH": search_path(lean, overlay)}
     destination = (overlay / WITNESS).with_suffix(".olean")
     destination.parent.mkdir(parents=True, exist_ok=True)
     run_process(lean, case, "build-omitted-context-record",
@@ -359,7 +359,7 @@ def run(root: Path, output: Path) -> tuple[dict, list[dict], list[dict]]:
     build = lean / ".lake/build/lib/lean"
     _, witness_stdout, _ = run_process(lean, baseline, "prepared-witness",
                                        [compiler["path"], "--json", str(WITNESS)], commands, timeout=30,
-                                       env=os.environ | {"LEAN_PATH": str(build)})
+                                       env=os.environ | {"LEAN_PATH": search_path(lean, build)})
     aggregate_guards = _guard_rows(witness_stdout, "aggregate", SUCCESS_FIXTURES, "accepted")
     use_guards = _guard_rows(witness_stdout, "uses", PREPARED_USE_GUARDS, "accepted")
     negative_guards = _guard_rows(witness_stdout, "refusals", PREPARED_USE_NEGATIVE_GUARDS,

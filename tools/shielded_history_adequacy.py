@@ -7,7 +7,7 @@ from pathlib import Path
 
 from historical_mutation import Edit, build_lean, isolated_lean, run_bounded
 from qualification import require
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from observations import identity
 from v5_wire_mutations import seed_overlay
 
@@ -61,7 +61,7 @@ def run(root: Path, output: Path) -> tuple[dict, list, list]:
             relative = Path(FILE).with_suffix(".olean")
             seed_overlay(root / "lean/.lake/build/lib/lean", compiled, {relative})
             target = compiled / relative
-            lean_path = str(compiled)
+            lean_path = search_path(root / "lean", compiled)
             lean = os.environ.get("ZPOON_LEAN", "lean")
             command = ["env", f"LEAN_PATH={lean_path}", lean]
             run_bounded(mutant, work, "mutant-endpoint",

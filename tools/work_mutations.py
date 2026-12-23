@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import tomllib
 
-from lean_artifacts import module_files
+from lean_artifacts import dependency_selected, module_files
 from mutation_module_closure import Closure, sysroot_digest
 
 WORK = 'Zcash.Chain.Historical.WorkSpec'
@@ -63,7 +63,7 @@ def run(root: Path, output: Path) -> dict:
     output.mkdir(parents=True, exist_ok=False)
     lean_root = root / 'lean'
     closure = Closure(root, [WORK_PROOF, WITNESS], None)
-    sources = {m: (lean_root / module_path(m)).read_bytes() for m in closure.order}
+    sources = {m: closure.source_files[m].read_bytes() for m in closure.order}
     env = {k: v for k, v in os.environ.items() if k not in ('LEAN_PATH', 'LEAN_SRC_PATH', 'LEAN_SYSROOT')}
     prefix = Path(subprocess.check_output(['lean', '--print-prefix'], cwd=lean_root, env=env, text=True).strip())
     lean = prefix / 'bin/lean'
@@ -75,6 +75,10 @@ def run(root: Path, output: Path) -> dict:
     compiler = digest(lean.read_bytes())
     sysroot = sysroot_digest(prefix)
     artifacts = lean_root / '.lake/build/lib/lean'
+    dependency_artifacts = None
+    if dependency_selected(lean_root):
+        from ethlib_dependency import verified_library
+        dependency_artifacts = verified_library(lean_root)
     # Each invocation uses a fresh root; never search the checkout via LEAN_PATH.
     with tempfile.TemporaryDirectory(prefix='work-mutations-') as scratch:
         scratch = Path(scratch)
@@ -85,7 +89,7 @@ def run(root: Path, output: Path) -> dict:
             if module == WITNESS:
                 continue
             for role, rel in module_files(module_path(module).with_suffix('.olean')).items():
-                src = artifacts / rel
+                src = (dependency_artifacts if module == 'EthLib' or module.startswith('EthLib.') else artifacts) / rel
                 if not src.is_file():
                     raise ValueError(f'missing companion {src}; build the scoped work and preference proof modules first')
                 dst = base / rel

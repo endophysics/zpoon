@@ -12,7 +12,7 @@ from pathlib import Path
 
 import mixed_block_cases as fixtures
 import mixed_block_reference as reference
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from observations import identity
 from qualification import require, run_process
 from v5_wire_mutations import check_experiment, seed_overlay, substitute
@@ -415,7 +415,7 @@ def _observe_sha_identity(lean: Path, directory: Path, compiler: dict, oleans: P
     inputs = [identity(query), identity(expectations), identity(lean / SHA_WITNESS)]
     _, stdout, _ = run_process(lean, directory, f"pure-v6-identity-{role}",
                                 [compiler["path"], "--run", str(SHA_WITNESS)], commands, timeout=30, stdin=query,
-                                env=os.environ | {"LEAN_PATH": str(oleans)})
+                                env=os.environ | {"LEAN_PATH": search_path(lean, oleans)})
     observation = json.loads(Path(stdout).read_text())
     _require_sha_identity(observation, frozen, role)
     require([identity(Path(item["path"])) for item in inputs] == inputs,
@@ -443,7 +443,7 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
     build = lean / ".lake/build/lib/lean"
     run_process(lean, baseline, "unchanged-literal-evaluation",
                 [compiler["path"], "--json", str(WITNESS)], commands, timeout=30,
-                env=os.environ | {"LEAN_PATH": str(build)})
+                env=os.environ | {"LEAN_PATH": search_path(lean, build)})
 
     sha_query, sha_expectations, sha_frozen = _freeze_sha_witness(baseline)
     # The positive witness must run on the five files owned by its receipt,

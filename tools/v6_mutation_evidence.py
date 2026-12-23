@@ -19,7 +19,7 @@ from typing import Any
 
 from observations import identity
 from qualification import QualificationError, require, run_process
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from lean_header import read_header
 from v5_wire_mutations import compilation_order, mutation_closure, seed_overlay
 
@@ -259,13 +259,13 @@ def _successful_lake_build(case: Path, label: str) -> None:
     _require(_LAKE_COMPLETION.fullmatch(last.rstrip()) is not None, f"{label}: missing Lake build completion")
 
 
-def _load_overlay(case: Path, output: Path, compiler: dict, modules: list[Path], artifacts: list[dict]) -> dict:
+def _load_overlay(root: Path, case: Path, output: Path, compiler: dict, modules: list[Path], artifacts: list[dict]) -> dict:
     identifier = case.name
     label = f"{identifier}: compiled overlay"
     imports = [module.with_suffix("").as_posix().replace("/", ".") for module in modules]
     stdin = output / f"{identifier}.lean"
     stdin.write_text("".join(f"import {name}\n" for name in imports), encoding="utf-8")
-    overlay = str(case / "oleans")
+    overlay = search_path(root / "lean", case / "oleans")
     launches: list[dict] = []
     # Pinned Lean searches LEAN_PATH before its standard library and commits
     # to the first root for each package. Each named output is bound in this
@@ -297,7 +297,7 @@ def _recompile_overlay(root: Path, case: Path, output: Path, compiler: dict,
             run_process(root / "lean", output, label,
                         [compiler["path"], "--json", "--root=" + str(case / "source"),
                          "-o", str(dest), str(case / "source" / relative)],
-                        launches, timeout=35, env=os.environ | {"LEAN_PATH": str(overlay)})
+                        launches, timeout=35, env=os.environ | {"LEAN_PATH": search_path(root / "lean", overlay)})
             artifacts.extend(launches[0][stream] for stream in ("stdout", "stderr"))
             _successful_lean_build(output, label, f"{case.name}: {label}")
             actual = (case / "oleans" / relative).with_suffix(".olean")
@@ -488,6 +488,6 @@ def consume_mutations(root: Path, output: Path, rows: list[dict], artifacts: lis
     validation = Path(tempfile.mkdtemp(prefix="overlay-imports.", dir=output))
     results = []
     for case, modules in overlays:
-        results.append(_load_overlay(case, validation, compiler, modules, artifacts))
+        results.append(_load_overlay(root, case, validation, compiler, modules, artifacts))
         _recompile_overlay(root, case, validation, compiler, modules, artifacts)
     return results

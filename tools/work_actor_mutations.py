@@ -176,6 +176,11 @@ def exercise(root, output, deps, *, issue):
     clock_commands, t1 = _clock_commands(init, frames)
     directory = output / 'actor-mutants'
     graph = Closure(root, [ACTOR], None)
+    dependency_library = None
+    from lean_artifacts import dependency_selected
+    if issue and dependency_selected(root / 'lean'):
+        from ethlib_dependency import verified_library
+        dependency_library = verified_library(root / 'lean')
     sources = {module: (root / 'lean' / module_path(module)).read_bytes() for module in (EXEC, SPEC)}
     mutations = {
         'freeze-clock': {EXEC: [('  return (⟨parent.path, s.current.generation⟩, attempt)',
@@ -230,11 +235,12 @@ def exercise(root, output, deps, *, issue):
                     rel = module_path(module)
                     (base / rel).parent.mkdir(parents=True, exist_ok=True)
                     if module in affected:
-                        data = changed[module] if module in changed else (root / 'lean' / rel).read_bytes()
+                        data = changed[module] if module in changed else graph.source_files[module].read_bytes()
                         (base / rel).write_bytes(data)
                     else:
                         for path in module_files(rel.with_suffix('.olean')).values():
-                            shutil.copyfile(root / 'lean/.lake/build/lib/lean' / path, base / path)
+                            library = dependency_library if module == 'EthLib' or module.startswith('EthLib.') else root / 'lean/.lake/build/lib/lean'
+                            shutil.copyfile(library / path, base / path)
                             require(digest(base / path) == deps['companions'][str(path)], 'foreign reused module')
                 built = {}
                 for module in affected[:-1]:

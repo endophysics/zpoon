@@ -8,6 +8,7 @@ from pathlib import Path
 from observations import identity
 from qualification import require, run_process
 from v5_wire_mutations import check_experiment, substitute
+from lean_artifacts import search_path
 
 WITNESS = Path("Tests/WireV6Mutations.lean")
 REQUIRED_PROOF_ROOTS = ("Zcash.Validation.Historical.V6ProjectionProofs",)
@@ -324,7 +325,7 @@ def run(root: Path, output: Path, *, lake: str, compiler: dict) -> tuple[list[di
     build = lean / ".lake/build/lib/lean"
     run_process(lean, baseline, "unchanged-literal-evaluation",
                 [compiler["path"], "--json", str(WITNESS)], commands, timeout=30,
-                env=os.environ | {"LEAN_PATH": str(build)})
+                env=os.environ | {"LEAN_PATH": search_path(lean, build)})
 
     rows = [_positive_row(witness, compiler, commands)]
     # The witness is a selected source input, not a file produced under output.

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from historical_mutation import Edit, apply_edit, isolated_lean
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from note_tree_semantic_mutations import build_overlay
 from observations import identity
 from qualification import require, run_process
@@ -142,7 +142,7 @@ def run(root, out, lake):
     lean = Path(prefix) / 'bin/lean'
     launches = []
     source = root / 'lean' / WITNESS
-    baseline = {**os.environ, 'LEAN_PATH': str(root / 'lean/.lake/build/lib/lean')}
+    baseline = {**os.environ, 'LEAN_PATH': search_path(root / 'lean', root / 'lean/.lake/build/lib/lean')}
     _, stdout, _ = run_process(root / 'lean', out, 'original', [str(lean), '--run', str(source)],
                                launches, timeout=30, env=baseline)
     require(json.loads(Path(stdout).read_text()) == WANTED, 'unchanged structural or completion witness disagrees')

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from historical_mutation import Edit, isolated_lean
 from historical_note_tree_reference import EMPTY_ROOT, observe_native, raw_node, small_cases
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from lean_header import read_header
 from observations import identity
 from qualification import require, run_process
@@ -47,7 +47,7 @@ def prepare_overlay(root, sandbox, *paths):
     overlay = sandbox / ".lake/build/lib/lean"
     overlay.mkdir(parents=True)
     seed_overlay(baseline_cache, overlay, {Path(path).with_suffix(".olean") for path in paths})
-    return overlay, {**os.environ, "LEAN_PATH": str(overlay)}
+    return overlay, {**os.environ, "LEAN_PATH": search_path(root / "lean", overlay)}
 
 
 def compile_module(sandbox, overlay, out, path, lean, launches, env, *, check=True):
@@ -112,7 +112,7 @@ def check_opaque_meaning(root, out, lean, compiler):
     out.mkdir()
     launches = []
     package = root / "lean"
-    baseline = {**os.environ, "LEAN_PATH": str(package / ".lake/build/lib/lean")}
+    baseline = {**os.environ, "LEAN_PATH": search_path(package, package / ".lake/build/lib/lean")}
     source = package / PROOF_CONSUMER
     run_process(package, out, "original-consumer", [str(lean), str(source)], launches, timeout=10, env=baseline)
     binding = {"id": out.name, "compiler": compiler, "consumer": identity(source)}

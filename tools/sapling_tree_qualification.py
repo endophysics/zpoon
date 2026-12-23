@@ -3,6 +3,7 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+from lean_artifacts import search_path
 import subprocess
 import sys
 
@@ -128,7 +129,7 @@ def run(root, output, args):
     (output / 'component').mkdir()
     families, _, _ = component.run(root, output / 'component', args)
     launches = []
-    env = {**os.environ, 'LEAN_PATH': str(root / 'lean/.lake/build/lib/lean')}
+    env = {**os.environ, 'LEAN_PATH': search_path(root / 'lean', root / 'lean/.lake/build/lib/lean')}
     run_process(root / 'lean', output, 'dependencies', [deps['programs']['lean']['path'],
                 'Tests/SaplingTreeDependencies.lean'], launches, env=env, timeout=60)
     _proof(output)

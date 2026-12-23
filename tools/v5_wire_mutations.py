@@ -6,10 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from collections.abc import Callable
 
-from lean_artifacts import module_files
+from lean_artifacts import dependency_selected, module_files, search_path
 from lean_header import read_header
 from observations import identity
 from qualification import require, run_process
@@ -106,16 +107,33 @@ def compilation_order(lean: Path, modules: set[Path]) -> list[Path]:
 def mutation_closure(lean: Path, changed: set[Path], roots: set[Path]) -> set[Path]:
     """Rebuild affected dependencies of the selected experiment roots, not unrelated modules."""
     graph: dict[Path, set[Path]] = {}
+    dependency = {}
+    if dependency_selected(lean):
+        from ethlib_dependency import modules
+        dependency = modules(lean)
+    if any(path.parts and path.parts[0] == 'ethlib' for path in changed):
+        raise ValueError('dependency mutations require the cross-package Closure overlay')
 
     def visit(path: Path) -> None:
         if path in graph:
             return
         graph[path] = set()
         for imported in read_header((lean / path).read_text()).imports:
-            dependency = Path(imported.module.replace(".", "/") + ".lean")
-            if (lean / dependency).is_file():
-                graph[path].add(dependency)
-                visit(dependency)
+            prefix = imported.module.partition('.')[0]
+            if prefix in ('Init', 'Lean', 'Std'):
+                continue
+            if prefix == 'EthLib':
+                if imported.module not in dependency:
+                    raise ValueError('missing pinned dependency module: ' + imported.module)
+                target = Path(dependency[imported.module]).relative_to(lean)
+            elif prefix in ('Zcash', 'Tests'):
+                target = Path(imported.module.replace(".", "/") + ".lean")
+            else:
+                raise ValueError('unapproved import root: ' + imported.module)
+            if not (lean / target).is_file() or (lean / target).resolve() != (lean / target).absolute():
+                raise ValueError('missing or indirect module: ' + imported.module)
+            graph[path].add(target)
+            visit(target)
 
     for path in roots | changed:
         visit(path)
@@ -129,10 +147,20 @@ def mutation_closure(lean: Path, changed: set[Path], roots: set[Path]) -> set[Pa
 
 def seed_overlay(base: Path, overlay: Path, replaced: set[Path]) -> None:
     """Keep immutable dependencies visible without hard-linking a mutable output."""
+    workspace = dependency_selected(base)
+    if workspace:
+        from ethlib_dependency import verify
+        verify(base)
     for path in base.iterdir():
         target = overlay / path.name
         below = {Path(*item.parts[1:]) for item in replaced if len(item.parts) > 1 and item.parts[0] == path.name}
-        if below:
+        if workspace and path.name == 'ethlib':
+            if below:
+                raise ValueError('dependency mutations require the cross-package Closure overlay')
+            shutil.copytree(path, target, ignore=shutil.ignore_patterns('.lake'))
+        elif workspace and path.name in ('lakefile.toml', 'lake-manifest.json'):
+            shutil.copyfile(path, target)
+        elif below:
             target.mkdir()
             seed_overlay(path, target, below)
         elif not any(len(item.parts) == 1 and (
@@ -170,7 +198,7 @@ def check_experiment(lean: Path, case: Path, compiler: dict, build: Path, witnes
         target.write_text(candidate)
     patch = case / "mutation.diff"
     patch.write_text("".join(diff))
-    env = os.environ | {"LEAN_PATH": str(overlay)}
+    env = os.environ | {"LEAN_PATH": search_path(lean, overlay)}
     build_command = [compiler["path"], "--json"] if json_build_diagnostics else [compiler["path"]]
     for relative in order:
         dest = (overlay / relative).with_suffix(".olean")
@@ -228,7 +256,7 @@ def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
                 "Zcash.Transaction.V5.LocalityProofs", "Tests.WireV5Coupled",
                 "Tests.WirePreV5IdentityDomain"], baseline_commands, timeout=90)
     build = lean / ".lake/build/lib/lean"
-    env = os.environ | {"LEAN_PATH": str(build)}
+    env = os.environ | {"LEAN_PATH": search_path(lean, build)}
     for witness in witnesses:
         run_process(lean, baseline, witness.stem, [compiler["path"], "--json", str(witness)],
                     baseline_commands, timeout=20, env=env)

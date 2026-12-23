@@ -8,7 +8,7 @@ import sys
 
 import branch_sessions as sessions
 from integrity import read_contract
-from lean_artifacts import module_files
+from lean_artifacts import dependency_selected, module_files, search_path
 from mutation_module_closure import Closure, sysroot_digest
 from observations import identity, source_closure
 from review_transport import digest, load, require
@@ -60,7 +60,12 @@ def arguments(parser):
 
 def _companions(root, graph):
     library = root / 'lean/.lake/build/lib/lean'
-    return {str(path): digest(library / path) for module in graph.order
+    dependency = None
+    if dependency_selected(root / 'lean'):
+        from ethlib_dependency import verified_library
+        dependency = verified_library(root / 'lean')
+    return {str(path): digest((dependency if module == 'EthLib' or module.startswith('EthLib.') else library) / path)
+            for module in graph.order
             for path in module_files(mutations.module_path(module).with_suffix('.olean')).values()}
 
 
@@ -177,7 +182,7 @@ def check_evidence(output, cases, families, *, portable_root=None):
     _audit(output, deps)
     mutant = mutations.verify(root, output / 'mutations')
     require(mutant['compiler']['sha256'] == deps['lean']['sha256'] and mutant['compiler']['sysroot_sha256'] == deps['sysroot']
-            and all(digest(root / 'lean' / mutations.module_path(m)) == sha for m, sha in mutant['sources'].items())
+            and all(digest(graph.source_files[m]) == sha for m, sha in mutant['sources'].items())
             and all(deps['companions'][k] == v for k, v in mutant['companions'].items()), 'foreign mutation closure')
     runtime = actor.exercise(root, output, deps, issue=False)
     result = _observe(root, output, deps)
@@ -200,7 +205,7 @@ def run(root, output, args):
                 sources=[identity(root / name) for name in SOURCES], leanSources=graph.sources, companions=_companions(root, graph))
     (output / 'dependencies.json').write_bytes(sessions.encode(deps))
     env = {k: v for k, v in os.environ.items() if k not in ('LEAN_SYSROOT', 'LEAN_SRC_PATH')}
-    env['LEAN_PATH'] = str(root / 'lean/.lake/build/lib/lean')
+    env['LEAN_PATH'] = search_path(root / 'lean', root / 'lean/.lake/build/lib/lean')
     audits = []
     run_process(root / 'lean', output, 'selection-dependencies',
                 [deps['lean']['path'], 'Tests/SelectionDependencies.lean'], audits, env=env, timeout=180)
