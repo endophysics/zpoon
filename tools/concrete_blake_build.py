@@ -5,11 +5,13 @@ builder, not a proof of either compiler correctness or process execution.
 Detached consumption never runs the retained programs or imports their code.
 """
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tomllib
 
+import ethlib_dependency
 import integrity
 from lean_artifacts import module_files
 from historical_mutation import lean_inventory
@@ -24,10 +26,12 @@ PROOFS = 'Zcash.Validation.Historical.ConcreteBlakeProofs'
 TESTS = ('Tests.ConcreteBlakeDependencies', 'Tests.ConcreteBlakeRuntime', 'Tests.HistoricalNu8RawProbe',
          'Tests.HistoricalSourceDomain', 'Tests.NU8Source', 'Tests.PrivateHistory', 'Zcash.Meta.CompilerLowering')
 TARGETS = (*ACTORS.values(), '+Tests.ConcreteBlakeDependencies', '+Tests.ConcreteBlakeRuntime')
-DOWNSTREAM = ('examples/downstream/Blake2b256.lean', 'examples/downstream/SaplingProvenance.lean')
+EXTRA_INPUTS = ('examples/downstream/Blake2b256.lean', 'examples/downstream/SaplingProvenance.lean',
+                'requirements/ethlib-pin.json')
 RECORDS = ('build.json', 'fresh-integrity.json')
 TOOLS = ('lean', 'lake', 'leanc', 'clang')
 LIB = Path('lean/.lake/build/lib/lean')
+ETHLIB = Path('lean/ethlib/.lake/build/lib/lean')
 BIN = Path('lean/.lake/build/bin')
 
 
@@ -39,7 +43,7 @@ def _save(path, value):
 
 def inputs(root):
     return {'lean/' + name: digest for name, digest in lean_inventory(root / 'lean').items()} | {
-        name: sha256(root / name) for name in DOWNSTREAM}
+        name: sha256(root / name) for name in EXTRA_INPUTS}
 
 
 def _sources(record, selected, staged):
@@ -55,13 +59,14 @@ def _modules(root):
     names = {'lean/' + name for name in lean_inventory(root / 'lean')}
     library, applications = selected_modules(root, source_names=names)
     require(MAIN in applications and PROOFS in library, 'missing concrete consumer module')
-    return [*library, MAIN]
+    return [*library, *ethlib_dependency.modules(root / 'lean'), MAIN]
 
 
 def _import_set(work):
-    lib = work / LIB
-    expected = {module.replace('.', '/') + '.olean' for module in (*_modules(work), *TESTS)}
-    actual = {p.relative_to(lib).as_posix() for p in lib.rglob('*.olean')}
+    libraries = (work / LIB, work / ETHLIB)
+    expected = {work / (ETHLIB if module.startswith('EthLib.') else LIB) / (module.replace('.', '/') + '.olean')
+                for module in (*_modules(work), *TESTS)}
+    actual = {p for lib in libraries for p in lib.rglob('*.olean')}
     require(actual == expected, 'fresh import module set differs: ' + str(sorted(actual ^ expected)))
     # Lake's split-module trace records whether Lean produced a split module.  Require
     # the complete group even when a particular consumer would not open every
@@ -75,8 +80,8 @@ def _import_set(work):
             hashes[path] = sha256(path)
         files[role][path.relative_to(work).as_posix()] = hashes[path]
 
-    for name in sorted(expected):
-        module = lib / name
+    for module in sorted(expected):
+        require(module.resolve() == work.resolve() / module.relative_to(work), 'indirect package artifact')
         group = module_files(module)
         trace = module.with_suffix('.trace')
         require(trace.is_file() and not trace.is_symlink(), 'missing or unsafe artifact: ' + str(trace))
@@ -92,7 +97,7 @@ def _import_set(work):
         for role in ('compilation', 'audit', 'interpreted'):
             add(role, trace)
         add('editor', module.with_suffix('.ilean'))
-    actual_group = {p for p in lib.rglob('*') if p.is_file() and
+    actual_group = {p for lib in libraries for p in lib.rglob('*') if p.is_file() and
                     (p.name.endswith(('.olean', '.olean.server', '.olean.private', '.ir', '.ir.sig')))}
     require(actual_group == allowed, 'foreign or missing module artifact: ' + str(sorted(map(str, actual_group ^ allowed))))
     for name in ACTORS.values():
@@ -105,7 +110,7 @@ def environment(programs, original, *, imports):
     # No inherited LEAN_PATH, Lake overrides, or workspace build directories.
     env = {'PATH': str(Path(programs['lean']['path']).parent) + ':/usr/bin:/bin'}
     if imports:
-        env['LEAN_PATH'] = str(original / 'build' / LIB)
+        env['LEAN_PATH'] = os.pathsep.join(str(original / 'build' / lib) for lib in (LIB, ETHLIB))
     return env
 
 
@@ -118,7 +123,8 @@ def _steps(tools, work):
         ('build', [tools['lake']['path'], '--no-cache', '--rehash', '--fail-fast', '--no-ansi',
                    'build', *TARGETS, *('+' + m for m in modules)], 1800),
         ('export', [lean, '--run', 'Zcash/Meta/IntegrityExport.lean', '--',
-                    *(word for name in modules for word in ('--module', name)), '--owned-prefix', 'Zcash'], 900),
+                    *(word for name in modules for word in ('--module', name)),
+                    '--owned-prefix', 'Zcash', '--owned-prefix', 'EthLib'], 900),
     )
 
 
@@ -148,7 +154,7 @@ def _semantic(path, contract):
     observed = load(path)
     requested = _modules(path.parent / 'build')
     equal(observed['requested_modules'], requested, 'integrity roots')
-    equal(observed['owned_prefixes'], ['Zcash'], 'integrity ownership')
+    equal(observed['owned_prefixes'], ['Zcash', 'EthLib'], 'integrity ownership')
     equal(observed['toolchain'], contract['toolchain'], 'integrity toolchain')
     modules = {r['module']: r for r in contract['import_graph']}
     modules = {name: modules[name] for name in requested}
@@ -247,7 +253,8 @@ def issue(root, output, deps, contract):
     equal(inputs(work), selected, 'source changed during build')
     # Retain imports, interpreter artifacts, editor metadata and Lake traces.
     # Intermediate C and object files are not used by the selected consumers.
-    shutil.rmtree(lean / '.lake/build/ir')
+    for package in (lean, lean / 'ethlib'):
+        shutil.rmtree(package / '.lake/build/ir')
     programs = {key: identity(work / BIN / name, executable=True) for key, name in ACTORS.items()}
     deps['programs'].update(programs, lean=tools['lean'])
     record = dict(schema='zpoon.concrete-blake.build.v2', sourceSha256=deps['sourceSha256'],
