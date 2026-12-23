@@ -78,7 +78,8 @@ def lean_name(name):
 def source_controls():
     """Weaken one actual field at a time; keep all other arguments and fields."""
     text = (ROOT / 'lean/Zcash/Experimental/NU8/Acceptance/Source.lean').read_text()
-    original = text[text.index('structure Transition '):text.index('\ndef Source (')]
+    # Copy only the indented structure, not theorems about its projections.
+    original = re.split(r'\n(?=\S)', text[text.index('structure Transition '):], maxsplit=1)[0]
     mutants = ['namespace Zcash.Experimental.NU8.Acceptance', 'open Zcash.Primitives ShieldedState']
     pairs = []
     for field, dep in [('header', 'Header.Source'), ('transparent', 'Transparent.Source'),
