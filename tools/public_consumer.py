@@ -4,6 +4,7 @@ This is not the privileged integrity audit or a native conformance test.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+
+from lean_header import read_header
 
 ROOT = Path(__file__).resolve().parents[1]
 LAKE = os.environ.get("ZPOON_LAKE", "lake")
@@ -57,50 +60,125 @@ def _run(args: list[str], cwd: Path, *, offline: bool = False) -> subprocess.Com
     return subprocess.run(args, cwd=cwd, env=env, text=True, check=True)
 
 
-def _closure(source: Path, package: Path) -> list[str]:
-    """Follow explicit project imports, rejecting test, runtime and meta modules."""
-    pending = [source]
-    seen: set[Path] = set()
-    modules: set[str] = set()
-    pattern = re.compile(
-        r"^[ \t]*(?:(?:public|meta)[ \t]+)?import[ \t]+(?:all[ \t]+)?"
-        r"([A-Za-z0-9_.]+(?:[ \t]+[A-Za-z0-9_.]+)*)", re.M)
+def _hash(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _project(name: str) -> bool:
+    return name == "Zcash" or name.startswith("Zcash.")
+
+
+def _scan(source: Path, package: Path) -> dict:
+    """Read the installed dependency sources, retaining every import phase and edge."""
+    package = package.resolve()
+    pending = [("PublicClient", source.resolve())]
+    nodes = {}
     while pending:
-        path = pending.pop()
-        if path in seen:
+        name, path = pending.pop()
+        if name in nodes:
             continue
-        seen.add(path)
-        for name in (name for row in pattern.findall(path.read_text()) for name in row.split()):
-            if name.startswith(("Tests", "Zcash.Runtime", "Zcash.Meta")):
-                raise ValueError(f"non-public dependency in consumer closure: {name}")
-            if not (name == "Zcash" or name.startswith("Zcash.")):
-                continue
-            if name in modules:
-                continue
-            modules.add(name)
-            target = package.joinpath(*name.split(".")).with_suffix(".lean")
-            if not target.is_file():
-                raise ValueError(f"missing source for consumer dependency {name}")
-            pending.append(target)
-    if not modules:
+        if name != "PublicClient" and (not path.is_relative_to(package) or not path.is_file()):
+            raise ValueError(f"missing or escaping source for consumer dependency {name}: {path}")
+        data = path.read_bytes()
+        try:
+            header = read_header(data.decode("utf-8"))
+        except (UnicodeError, ValueError) as error:
+            raise ValueError(f"unsupported header in {name}: {error}") from error
+        edges = []
+        if not header.prelude:
+            edges.extend({"module": "Init", "phase": phase, "exported": True,
+                          "import_all": False, "implicit": True}
+                         for phase in ("ordinary", "meta"))
+        for edge in header.imports:
+            dependency = edge.module
+            if any(dependency == prefix or dependency.startswith(prefix + ".")
+                   for prefix in ("Tests", "Zcash.Runtime", "Zcash.Meta")):
+                raise ValueError(f"non-public dependency in consumer closure: {dependency}")
+            edges.append({"module": dependency, "phase": "meta" if edge.meta else "ordinary",
+                          "exported": edge.exported, "import_all": edge.import_all,
+                          "implicit": False})
+            if _project(dependency):
+                target = package.joinpath(*dependency.split('.')).with_suffix('.lean')
+                if target.resolve() != target or not target.is_file():
+                    raise ValueError(f"missing source for consumer dependency {dependency}")
+                pending.append((dependency, target))
+        nodes[name] = {"source": str(path), "source_sha256": hashlib.sha256(data).hexdigest(),
+                       "module_header": header.is_module, "prelude": header.prelude, "imports": edges}
+    if len(nodes) == 1:
         raise ValueError("empty consumer dependency closure")
-    return sorted(modules)
+    return nodes
 
 
-def _check_resolved_imports(consumer: Path, package: Path) -> None:
+def _closure(source: Path, package: Path) -> list[str]:
+    """Return the pure project module identities in a source-only check."""
+    return sorted(name for name in _scan(source, package) if name != "PublicClient")
+
+
+def check_resolved_imports(consumer: Path, package: Path, nodes: dict, *, offline: bool) -> list[dict]:
+    """Bind every source edge, including both implicit Init phases, to Lean's resolver.
+
+    --deps prints one artifact per header import in order; it is not itself a
+    transitive closure. Query each project source rather than just the client.
+    """
+    consumer, package = consumer.resolve(), package.resolve()
+    for importer, node in nodes.items():
+        if _hash(Path(node["source"])) != node["source_sha256"]:
+            raise ValueError(f"source changed during consumer build: {importer}")
+    # Lake computes its environment only once. The subprocess remains inside
+    # the same sandbox for the external consumer and all Lean invocations.
+    script = ("import json,subprocess,sys\n"
+              "def lean(*args):\n"
+              " return subprocess.run(['lean',*args],check=True,text=True,capture_output=True).stdout\n"
+              "paths=json.loads(sys.argv[1])\n"
+              "print(json.dumps({'prefix':lean('--print-prefix').strip(),"
+              "'deps':{name:lean('--deps',path).splitlines() for name,path in paths.items()}}))\n")
+    sources = {name: node["source"] for name, node in nodes.items()}
+    args = [LAKE, "env", sys.executable, "-c", script, json.dumps(sources)]
+    if offline:
+        args = _sandbox(args)
     env = {**os.environ, "ELAN_TOOLCHAIN": TOOLCHAIN}
-    prefix = subprocess.run(_sandbox([LAKE, "env", "lean", "--print-prefix"]),
-                            cwd=consumer, env=env, text=True, capture_output=True, check=True).stdout.strip()
-    deps = subprocess.run(_sandbox([LAKE, "env", "lean", "--deps", "PublicClient.lean"]),
-                          cwd=consumer, env=env, text=True, capture_output=True, check=True).stdout.splitlines()
-    roots = (package.resolve(), Path(prefix).resolve())
-    resolved = [Path(line).resolve() for line in deps if line.strip()]
-    if not resolved or not any(p.is_relative_to(roots[0]) for p in resolved):
-        raise ValueError("no resolved project imports")
-    for path in resolved:
-        if not path.is_file() or not any(path.is_relative_to(root) for root in roots):
-            raise ValueError(f"consumer resolved an external or missing artifact: {path}")
-    print(f"resolved direct import artifacts: {len(resolved)}; dependency and Lean toolchain only", flush=True)
+    result = subprocess.run(args, cwd=consumer, env=env, text=True, capture_output=True, check=True)
+    resolution = json.loads(result.stdout)
+    if not resolution["prefix"]:
+        raise ValueError("Lean returned an empty toolchain prefix")
+    toolchain = Path(resolution["prefix"]).resolve()
+    bindings = []
+    hashes = {}
+
+    def artifact_hash(path):
+        if path not in hashes:
+            hashes[path] = _hash(path)
+        return hashes[path]
+    for importer, node in sorted(nodes.items()):
+        source = Path(node["source"])
+        if _hash(source) != node["source_sha256"]:
+            raise ValueError(f"source changed during consumer resolution: {importer}")
+        paths = [Path(line).resolve() for line in resolution["deps"][importer] if line.strip()]
+        if len(paths) != len(node["imports"]):
+            raise ValueError(f"Lean dependency count disagrees with parsed header for {importer}")
+        for edge, path in zip(node["imports"], paths):
+            dependency = edge["module"]
+            root = package if _project(dependency) else toolchain
+            suffix = Path(*dependency.split('.')).with_suffix('.olean')
+            expected = (package / ".lake/build/lib/lean" if root == package else toolchain / "lib/lean") / suffix
+            if path != expected or not path.is_file():
+                raise ValueError(f"unexpected resolved artifact for {importer} -> {dependency}: {path}")
+            # --deps names the base olean, not the additional regions Lean can
+            # load for private/meta phases. Record all present adjacent regions
+            # without claiming that --deps reports which ones were selected.
+            regions = []
+            for candidate in (Path(str(path) + ".server"), Path(str(path) + ".private"),
+                              path.with_suffix(".ir"), path.with_suffix(".ir.sig")):
+                if candidate.exists():
+                    resolved = candidate.resolve()
+                    if not resolved.is_file() or resolved != candidate:
+                        raise ValueError(f"unexpected artifact region for {dependency}: {candidate}")
+                    regions.append({"path": str(resolved), "sha256": artifact_hash(resolved)})
+            bindings.append({"importer": importer, **edge, "artifact": str(path),
+                             "artifact_sha256": artifact_hash(path), "available_regions": regions,
+                             "artifact_root": "package" if root == package else "toolchain"})
+    return bindings
 
 
 def check_visibility(consumer: Path, *, experimental: bool = False, offline: bool = False) -> None:
@@ -174,7 +252,10 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             if len(entries) != 1 or entries[0]["rev"] != revision or entries[0]["subDir"] != "lean":
                 raise ValueError("resolved Git dependency does not match pinned revision and subdirectory")
             package = consumer / ".lake/packages/zcashLean/lean"
-        closure = _closure(consumer / "PublicClient.lean", package)
+        nodes = _scan(consumer / "PublicClient.lean", package)
+        if nodes["PublicClient"]["source_sha256"] != _hash(example / "PublicClient.lean"):
+            raise ValueError("installed client source differs from selected example")
+        closure = sorted(name for name in nodes if name != "PublicClient")
         print(f"public source import closure: {len(closure)} modules: {', '.join(closure)}", flush=True)
         # Provisioning ends here. Verify network denial before using it, and
         # also deny reads of the original checkout and its sibling worktrees.
@@ -184,7 +265,17 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         if visibility:
             targets.append("Zcash")
         _run([LAKE, "build", *targets], consumer, offline=True)
-        _check_resolved_imports(consumer, package)
+        bindings = check_resolved_imports(consumer, package, nodes, offline=True)
+        observation = {"schema": "zpoon.public-consumer.closure.v1", "toolchain": TOOLCHAIN,
+                       "package": str(package.resolve()), "sources": nodes, "bindings": bindings,
+                       "manifest": json.loads((consumer / "lake-manifest.json").read_text()),
+                       "package_inputs": {name: _hash(package / name) for name in
+                                          ("lakefile.toml", "lakefile.lean", "lean-toolchain", "lake-manifest.json")
+                                          if (package / name).is_file()},
+                       "inputs": {name: _hash(consumer / name) for name in
+                                  ("PublicClient.lean", "lean-toolchain", "lakefile.toml", "lake-manifest.json")},
+                       "executable_sha256": _hash(consumer / ".lake/build/bin/public_client")}
+        print("public-consumer-observation " + json.dumps(observation, sort_keys=True), flush=True)
         _run([LAKE, "env", "lean", "--run", "PublicClient.lean"], consumer, offline=True)
         _run([str(consumer / ".lake/build/bin/public_client")], consumer, offline=True)
         if visibility:
