@@ -13,7 +13,7 @@ defaultTargets = ["public_client"]
 [[require]]
 name = "zcashLean"
 git = "file:///absolute/path/to/zpoon"
-rev = "91a33e1ae0fb932b75219082095315e3e8d22c56"
+rev = "ce39eace3debd36c792655e5a067f8180b2df062"
 subDir = "lean"
 
 [[lean_exe]]
@@ -32,12 +32,47 @@ that is not permission to import its verification harness.
 From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
 against the working copy. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
-`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision 91a33e1ae0fb932b75219082095315e3e8d22c56`.
+`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision ce39eace3debd36c792655e5a067f8180b2df062`.
 The latter checks Lake's resolved revision and subdirectory. Both check imports
 and deny network and original checkout reads after provisioning. The portable
 quick command does not claim sandbox isolation. The separate
 [downstream suite](../examples/downstream) includes integration examples with
 runtime backends and external vectors; these are not pure install prerequisites.
+
+## Source and build identity
+
+The quick command and the isolated clients read Lean module headers from the
+installed package. They follow ordinary and meta imports transitively, check
+`lean --deps` for each source and record resolved module artifacts. They reject
+`Tests`, `Zcash.Runtime` and `Zcash.Meta` dependencies. A phase modifier on a
+pure import is allowed. The external command prints a
+`public-consumer-observation` JSON line with all edges, including implicit
+`Init` phases, hashes of resolved artifacts and the available companion files.
+This describes resolution, not which regions the kernel loaded or a private-body
+audit. `zpoon.py check` separately checks that audit and ordinary visibility.
+
+Building `examples/public` or `examples/downstream` before or after qualification
+is fine. The two example `lake-manifest.json` files are generated, not first-party
+source. The local client must still resolve to this checkout's `lean/` package.
+An unexpected dependency is an error: inspect the manifest and run `lake update`
+in that example directory to regenerate it. The tracked `lean/lake-manifest.json`,
+Lake configurations, toolchain and Cargo locks, implementation, tests, readers,
+case data and actual Zebra bytes are still bound. The source walk skips build
+and replay trees, AppleDouble entries and `.DS_Store`, not arbitrary ignored or
+untracked sources. Export includes tracked files beyond this qualification set
+and refuses to drop an unregistered qualification input. Provision the pinned
+Zebra tree separately for source-bound readback; the pure client needs none.
+
+For `observations.source_closure`, new records use
+`zpoon.qualification-source.v2` (canonical hash of `policy` and sorted `files`).
+Use `observations.check_source(root, expected, policy=observations.SOURCE_POLICY,
+vendor=vendor)` in a separately trusted checkout. Select the expected digest,
+policy and vendor independently of the payload. Original sealed records use
+`LEGACY_SOURCE_POLICY` (`zpoon.qualification-source.v1`, canonical hash of the
+original sorted rows, including any example manifests or sidecars present when
+issued). Use the original producer snapshot and original readers for those
+records. Never retry a failed v2 check as v1. A source comparison is not a
+fresh execution, contract check or verification of absent binaries.
 
 ## Imports and promises
 
