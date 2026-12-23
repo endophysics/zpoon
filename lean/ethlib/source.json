@@ -1,12 +1,12 @@
 {
-  "commit": "c65b1853856b85881db9fc1f6c8705656c5fdb51",
+  "commit": "9ced3fcf25487425bc74e0e9d62fa59829b3f5a1",
   "files": {
     "EthLib/Cryptography/Hash/Blake2b.lean": "ecaebbeb295c2519e7bca783ff0d5e1294c854b73f56e7456932d95e4968a27e",
     "EthLib/Cryptography/Hash/Blake2b/Digest.lean": "6801d31cad4ba4b23048f5377d4dbd3cb7d846f1f1e87c80d58fad3e406b7d6a",
     "EthLib/Cryptography/Hash/Padding.lean": "7db5e4a1a41ec11545c0a68626ae74dcc874dc93910c5610e6ba32886f4bbaad",
     "EthLib/Cryptography/Hash/Sha512.lean": "74340912e87ed3ae7997fbf680d83511ca5a0c9c73cf56c2a01058ab93b8aefd",
     "EthLib/Cryptography/Proofs/Hash/Blake2b/Compression.lean": "326887983de68097c493d47f317ec91d0c984627bf60fb042863d349fd97f7dd",
-    "EthLib/Cryptography/Proofs/Hash/Blake2b/Digest.lean": "6102f5e904cc10c05dbd9097ec5cb8bebe332203707e68681d67b76fa3aaaf99",
+    "EthLib/Cryptography/Proofs/Hash/Blake2b/Digest.lean": "ccd7c6e355603220e8507abf8aef8da79dadbc070f1bc323334c45c6af863ff3",
     "EthLib/Cryptography/Proofs/Hash/Blake2b/Model.lean": "5a31d509e23db3919606a476926a88701567702d9a0a5631c5940768cdabf21e",
     "LICENSE": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673"
   },
@@ -17,7 +17,7 @@
   ],
   "schema": "zpoon.ethlib-source.v1",
   "toolchain": "leanprover/lean4:v4.36.0",
-  "tree": "ab85530c7cf39211cdd1e1a43cee836256a2c046",
+  "tree": "0a6ec3cb00e2a53c92017fe1033971d9b58eecae",
   "upstream": "https://github.com/ethereum/EthLib",
   "workspace": {
     "lake-manifest.json": "5fd9b2a10a6ab23e46f4960a24dc97f9ef98edc3749f0093c96f3afdbe2a615f",
