@@ -31,6 +31,9 @@ public import Zcash.Transaction.Identity.PreV5.Proofs
 public import Zcash.Primitives.Sha256.Batch.Proofs
 public import Zcash.Primitives.Blake2b256.Batch.Proofs
 public import Zcash.Primitives.Blake2b256.Proofs
+public import Zcash.Primitives.Blake2b512.Proofs
+public import Zcash.Primitives.Blake2s256.Proofs
+public import Zcash.Chain.Historical.ConcreteRecoveryProofs
 public import Zcash.Transaction.SignatureDigest.V3.Proofs
 public import Zcash.Transaction.SignatureDigest.V3.ContextProofs
 public import Zcash.Transaction.SignatureDigest.V3.Sizes
