@@ -21,7 +21,7 @@ import historical_v6_bytes as gate
 import v6_cases
 import v6_reference
 from integrity import read_contract
-from lean_artifacts import module_files
+from lean_artifacts import module_files, search_path
 from lean_header import read_header
 from observations import identity
 from qualification import QualificationError
@@ -121,7 +121,7 @@ class V6OriginalRunnerControls(unittest.TestCase):
                 olean_path = (overlay / relative).with_suffix(".olean")
                 olean_path.parent.mkdir(parents=True, exist_ok=True)
                 subprocess.run([compiler["path"], "--json", "--root=" + str(source), "-o", str(olean_path),
-                                str(source_path)], cwd=lean, env=os.environ | {"LEAN_PATH": str(overlay)},
+                                str(source_path)], cwd=lean, env=os.environ | {"LEAN_PATH": search_path(lean, overlay)},
                                check=True, capture_output=True, timeout=35)
                 companions = {suffix: identity(path) for suffix, path in module_files(olean_path).items()
                               if suffix != ".olean"} if read_header(candidate).is_module else {}
@@ -638,19 +638,19 @@ class V6OriginalRunnerControls(unittest.TestCase):
 
     def test_overlay_closure_and_sibling_invalidation(self) -> None:
         with tempfile.TemporaryDirectory() as work:
-            root = Path(work)
+            root = Path(work).resolve()
             source, base, overlay = root / "source", root / "base", root / "overlay"
-            source.mkdir()
+            (source / "Zcash").mkdir(parents=True)
             base.mkdir()
             overlay.mkdir()
-            (source / "A.lean").write_text("module\npublic def a := 1\n")
-            (source / "B.lean").write_text("module\n/- import Ignored -/\npublic import A\n")
-            (source / "C.lean").write_text("module\nmeta import B\n")
-            (source / "D.lean").write_text("module\nimport A\n")
-            selected = mutation_closure(source, {Path("A.lean")}, {Path("C.lean")})
-            self.assertEqual(selected, {Path("A.lean"), Path("B.lean"), Path("C.lean")})
-            self.assertEqual(compilation_order(source, selected),
-                             [Path("A.lean"), Path("B.lean"), Path("C.lean")])
+            (source / "Zcash/A.lean").write_text("module\npublic def a := 1\n")
+            (source / "Zcash/B.lean").write_text("module\n/- import Ignored -/\npublic import Zcash.A\n")
+            (source / "Zcash/C.lean").write_text("module\nmeta import Zcash.B\n")
+            (source / "Zcash/D.lean").write_text("module\nimport Zcash.A\n")
+            chain = [Path("Zcash") / name for name in ("A.lean", "B.lean", "C.lean")]
+            selected = mutation_closure(source, {chain[0]}, {chain[-1]})
+            self.assertEqual(selected, set(chain))
+            self.assertEqual(compilation_order(source, selected), chain)
             for name in ("A.olean", "A.olean.private", "A.olean.server", "A.ir", "A.ir.sig", "A.ilean",
                          "AB.ir"):
                 (base / name).write_text(name)
