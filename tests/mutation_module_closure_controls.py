@@ -32,7 +32,7 @@ class SysrootControls(unittest.TestCase):
 class HeaderGraphControls(unittest.TestCase):
     def test_private_and_meta_edges_rebuild_consumers(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             source = root / 'lean/Zcash'
             source.mkdir(parents=True)
             (source / 'A.lean').write_text('module\npublic def a := 1\n')
@@ -44,7 +44,7 @@ class HeaderGraphControls(unittest.TestCase):
 
     def test_foreign_root_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             source = root / 'lean/Zcash'
             source.mkdir(parents=True)
             (source / 'A.lean').write_text('module\nmeta import Foreign.Code\n')
@@ -59,24 +59,19 @@ class ArtifactControls(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.base = self.root / 'base'
         self.base.mkdir()
-        self.closure = Closure.__new__(Closure)
+        source = self.root / 'lean/Zcash'
+        source.mkdir(parents=True)
+        (source / 'A.lean').write_text('module\n-- Zcash.A')
+        (source / 'B.lean').write_text('module\nimport Zcash.A\n-- Zcash.B')
+        self.closure = Closure(self.root, ['Zcash.B'], None)
         self.closure.directory = self.base
-        self.closure.order = ['Zcash.A', 'Zcash.B']
-        self.closure.graph = {'Zcash.A': [], 'Zcash.B': ['Zcash.A']}
         self.closure.env = {}
         self.closure.compiler = 'a' * 64
         self.closure.sysroot = 'c' * 64
-        self.closure.root = self.root / 'source'
-        self.closure.inputs = {}
-        self.closure.sources = {}
         for module in self.closure.order:
-            source = self.closure.relative(module)
-            data = ('module\n-- ' + module).encode()
-            for parent in (self.base, self.closure.root):
-                path = parent / source
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-            self.closure.sources[module] = sha256(data).hexdigest()
+            path = self.base / self.closure.relative(module)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.closure.source_files[module].read_bytes())
             for role, path in module_files(self.base / (module.replace('.', '/') + '.olean')).items():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((module + role).encode())

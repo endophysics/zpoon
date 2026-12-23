@@ -33,37 +33,37 @@ class ScriptMutationArtifacts(unittest.TestCase):
     def test_reverse_closure_and_companion_isolation(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            lean = root / 'lean'
-            lean.mkdir()
+            lean = root.resolve() / 'lean'
+            (lean / 'Zcash').mkdir(parents=True)
             for name, text in {
-                'A.lean': 'module\npublic def value := 1\n',
-                'B.lean': 'module\npublic import A\n',
-                'Witness.lean': 'module\nimport B\n',
+                'Zcash/A.lean': 'module\npublic def value := 1\n',
+                'Zcash/B.lean': 'module\npublic import Zcash.A\n',
+                'Tests.lean': 'module\nimport Zcash.B\n',
             }.items():
                 (lean / name).write_text(text)
-            edit = Edit('A.lean', 'def value ', '1', '2')
-            paths = mutations._plan(lean, (edit,), 'Witness.lean')
-            self.assertEqual(paths, [Path('A.lean'), Path('B.lean')])
+            edit = Edit('Zcash/A.lean', 'def value ', '1', '2')
+            paths = mutations._plan(lean, (edit,), 'Tests.lean')
+            self.assertEqual(paths, [Path('Zcash/A.lean'), Path('Zcash/B.lean')])
             base, overlay = root / 'base', root / 'overlay'
-            base.mkdir()
+            (base / 'Zcash').mkdir(parents=True)
             overlay.mkdir()
             for path in paths:
                 for suffix, artifact in module_files((base / path).with_suffix('.olean')).items():
                     artifact.write_bytes(('old' + suffix).encode())
             seed_overlay(base, overlay, {p.with_suffix('.olean') for p in paths})
-            self.assertFalse(any(overlay.iterdir()))
+            self.assertFalse(any((overlay / 'Zcash').iterdir()))
 
     def test_caller_witness_rebuilds_indirect_runtime_imports(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             consumer = Path(mutations.caller_witness.WITNESS).relative_to('lean')
             owner = '.'.join(Path(mutations.CALLER).with_suffix('').parts)
             for path, imports in ((mutations.CALLER, ''), (mutations.CALLER_PROOF, 'import all ' + owner),
-                                  ('Runtime.lean', 'import ' + owner), (consumer, 'meta import Runtime')):
+                                  ('Zcash/Runtime.lean', 'import ' + owner), (consumer, 'meta import Zcash.Runtime')):
                 source = root / path
                 source.parent.mkdir(parents=True, exist_ok=True)
                 source.write_text('module\n' + imports + '\n')
-            self.assertEqual(mutations._caller_plan(root)[0], [Path(mutations.CALLER), Path('Runtime.lean')])
+            self.assertEqual(mutations._caller_plan(root)[0], [Path(mutations.CALLER), Path('Zcash/Runtime.lean')])
 
     def test_missing_and_stale_artifact_groups_are_refused(self):
         with tempfile.TemporaryDirectory() as temp:
