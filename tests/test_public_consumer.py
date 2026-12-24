@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -155,6 +156,74 @@ class BoundaryControls(unittest.TestCase):
             project_artifact.unlink()
             with self.assertRaisesRegex(ValueError, "unexpected resolved artifact"):
                 public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=True)
+
+    @unittest.skipUnless(os.name == "posix", "uses executable scripts and FIFOs")
+    def test_child_resolvers_are_bounded_ordered_and_fail_closed(self):
+        root = self.consumer.resolve()
+        lake, lean = root / "lake", root / "lean"
+        lake.write_text('#!/bin/sh\n[ "$1" = env ] || exit 1\nshift\nexec "$@"\n')
+        lean.write_text(f"#!{sys.executable}\n" + r"""
+import fcntl, os, signal, sys
+from pathlib import Path
+if sys.argv[1:] == ["--print-prefix"]:
+    print(Path.cwd())
+    sys.exit()
+assert sys.argv[1] == "--deps"
+signal.alarm(20)  # Deadlock guard, not a timing assertion.
+name = Path(sys.argv[2]).stem
+def event(sign):
+    with open("events", "a+") as log:
+        fcntl.flock(log, fcntl.LOCK_EX)
+        print(sign + name, file=log, flush=True)
+        log.seek(0)
+        return sum(line.startswith("+") for line in log)
+# Hold the first wave until all four enter. Finish M3 before M0.
+number = event("+")
+if number == 4:
+    os.write(os.open("ready", os.O_WRONLY), b"xxxx")
+if number <= 4:
+    os.read(os.open("ready", os.O_RDONLY), 1)
+if name == "M0":
+    os.read(os.open("done", os.O_RDONLY), 1)
+event("-")
+if name == "M3":
+    os.write(os.open("done", os.O_WRONLY), b"x")
+    if os.getenv("FAIL_CHILD"):
+        sys.exit(23)
+print(Path.cwd() / "lib/lean" / (name + ".olean"))
+""")
+        for path in (lake, lean):
+            path.chmod(0o700)
+        for name in ("ready", "done"):
+            os.mkfifo(root / name)
+            self.addCleanup(os.close, os.open(root / name, os.O_RDWR))
+        (root / "lib/lean").mkdir(parents=True)
+        nodes = {}
+        for i in range(9):
+            name = f"M{i}"
+            source = root / f"{name}.lean"
+            source.write_text(f"module\nprelude\nimport {name}\n")
+            (root / f"lib/lean/{name}.olean").write_text(name)
+            nodes[name] = {"source": str(source), "source_sha256": public_consumer._hash(source),
+                           "imports": [{"module": name}]}
+        with patch.object(public_consumer, "LAKE", str(lake)), patch.dict(
+                os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], FAIL_CHILD=""):
+            bindings = public_consumer.check_resolved_imports(root, root / "pkg", nodes, offline=False)
+            events = (root / "events").read_text().splitlines()
+            self.assertLess(events.index("-M3"), events.index("-M0"))
+            active = peak = 0
+            for event in events:
+                active += 1 if event.startswith("+") else -1
+                peak = max(active, peak)
+            self.assertEqual((peak, active), (4, 0))
+            self.assertEqual([(b["importer"], Path(b["artifact"]).stem) for b in bindings],
+                             [(name, name) for name in nodes])
+            (root / "events").unlink()
+            os.environ["FAIL_CHILD"] = "1"
+            with self.assertRaises(subprocess.CalledProcessError) as failed:
+                public_consumer.check_resolved_imports(root, root / "pkg", nodes, offline=False)
+            self.assertIn("exit status 23", failed.exception.stderr)
+            self.assertEqual(failed.exception.stdout, "")
 
     def test_resolver_refuses_changed_source(self):
         package = self.consumer / "dependency"
