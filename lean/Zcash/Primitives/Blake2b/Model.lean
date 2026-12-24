@@ -1,13 +1,15 @@
 module
 
-public import EthLib.Cryptography.Hash.Blake2b.Digest
-public import EthLib.Cryptography.Proofs.Hash.Blake2b.Compression
+public import Zcash.Primitives.Blake2b.CompressionModel
+
+/- Adapted from endophysics/EthLib 9ced3fcf25487425bc74e0e9d62fa59829b3f5a1 (CC0-1.0).
+   See ../Blake2b256/Compression/LICENSE-CC0. -/
 
 /-! # Whole-message BLAKE2b model -/
 
 @[expose] public section
 
-namespace EthLib.Cryptography.Hash.Blake2b.Spec
+namespace Zcash.Primitives.Blake2b.Spec
 
 /-- Number of blocks, including the final block even for an empty message. -/
 def blockCount (n : Nat) : Nat := max 1 ((n + 127) / 128)
@@ -64,4 +66,4 @@ def hash256 (personal : Vector UInt8 16) (msg : ByteArray) : Vector UInt8 32 :=
 def hash512 (personal : Vector UInt8 16) (msg : ByteArray) : Vector UInt8 64 :=
   serialize 64 (by decide) (digestState 64 personal msg)
 
-end EthLib.Cryptography.Hash.Blake2b.Spec
+end Zcash.Primitives.Blake2b.Spec

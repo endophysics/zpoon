@@ -1,15 +1,16 @@
 module
 
 public import Zcash.Primitives.Blake2b256.Compression.Constants
+public import Zcash.Primitives.Blake2b.Compression
 
 @[expose] public section
 
 namespace Zcash.Primitives.Blake2b256.Compression
 
-abbrev rotr := EthLib.Cryptography.Hash.Blake2b.rotr
-abbrev mix := EthLib.Cryptography.Hash.Blake2b.mix
-abbrev round := EthLib.Cryptography.Hash.Blake2b.round
-abbrev roundsFrom := EthLib.Cryptography.Hash.Blake2b.roundsFrom
-abbrev compress := EthLib.Cryptography.Hash.Blake2b.compress
+abbrev rotr := Blake2b.rotr
+abbrev mix := Blake2b.mix
+abbrev round := Blake2b.round
+abbrev roundsFrom := Blake2b.roundsFrom
+abbrev compress := Blake2b.compress
 
 end Zcash.Primitives.Blake2b256.Compression

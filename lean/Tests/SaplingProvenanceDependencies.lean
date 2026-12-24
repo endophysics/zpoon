@@ -5,7 +5,6 @@ import Lean.Util.CollectAxioms
 import Zcash.Chain.Historical.SaplingProvenanceProofs
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
-import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
 import all Tests.PrivateHistory
 import all Zcash.Accounting.PoolEffects.Spec
 import all Zcash.Chain.Historical.ActionCompositionProofs
@@ -31,6 +30,8 @@ import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
 import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Proofs
+import all Zcash.Primitives.Blake2b.CompressionProofs
+import all Zcash.Primitives.Blake2b.Proofs
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Validation.Historical.ActionAuthorizationExec

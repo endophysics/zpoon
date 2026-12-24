@@ -11,7 +11,7 @@ import tomllib
 import unicodedata
 
 import review_transport as transport
-from lean_artifacts import dependency_selected
+from lean_artifacts import require_standalone
 from source_identity import EXAMPLE_MANIFESTS, metadata, qualification_files
 
 INVENTORY = 'source-inventory.json'
@@ -161,11 +161,7 @@ def selected_modules(root, *, source_names=None):
     """Select registered modules; source_names must come from an independently bound inventory."""
     root = root.resolve()
     package = root / 'lean'
-    dependency_modules = {}
-    if dependency_selected(package):
-        from ethlib_dependency import modules, verify
-        verify(package)
-        dependency_modules = modules(package)
+    require_standalone(package)
     contract_only = False
     if source_names is not None:
         names = set(source_names)
@@ -202,12 +198,6 @@ def selected_modules(root, *, source_names=None):
                 found.add(name)
     checked = {name for name in found if not (contract_only and name.startswith('lean/Zcash/Meta/'))}
     transport.require(checked == expected, f'Lean source membership mismatch: missing={sorted(expected - checked)}, unexpected={sorted(checked - expected)}')
-    if dependency_modules and not contract_only:
-        registered = {name for name in names if name.startswith('lean/ethlib/') and name.endswith('.lean')}
-        actual = {path.relative_to(root).as_posix() for path in dependency_modules.values()}
-        transport.require(registered == actual,
-                          f'EthLib source membership mismatch: missing={sorted(actual - registered)}, '
-                          f'unexpected={sorted(registered - actual)}')
     transport.require('lean/Zcash.lean' in names, 'missing registered Zcash umbrella')
     transport.regular(package / 'Zcash.lean')
     config = tomllib.loads((package / 'lakefile.toml').read_text())

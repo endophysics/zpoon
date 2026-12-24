@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 
-from lean_artifacts import dependency_selected, module_files, search_path
+from lean_artifacts import module_files, require_standalone, search_path
 from lean_header import read_header
 from observations import identity
 from qualification import require, run_process
@@ -107,26 +107,23 @@ def compilation_order(lean: Path, modules: set[Path]) -> list[Path]:
 def mutation_closure(lean: Path, changed: set[Path], roots: set[Path]) -> set[Path]:
     """Rebuild affected dependencies of the selected experiment roots, not unrelated modules."""
     graph: dict[Path, set[Path]] = {}
-    dependency = {}
-    if dependency_selected(lean):
-        from ethlib_dependency import modules
-        dependency = modules(lean)
-    if any(path.parts and path.parts[0] == 'ethlib' for path in changed):
-        raise ValueError('dependency mutations require the cross-package Closure overlay')
+    require_standalone(lean)
 
     def visit(path: Path) -> None:
+        if (path.is_absolute() or not path.parts or path.parts[0] not in ('Zcash', 'Tests')
+                or '..' in path.parts or path.suffix != '.lean'):
+            raise ValueError('unapproved project module path: ' + str(path))
         if path in graph:
             return
+        source = lean / path
+        if not source.is_file() or source.resolve() != source.absolute():
+            raise ValueError('missing or indirect module: ' + str(path))
         graph[path] = set()
         for imported in read_header((lean / path).read_text()).imports:
             prefix = imported.module.partition('.')[0]
             if prefix in ('Init', 'Lean', 'Std'):
                 continue
-            if prefix == 'EthLib':
-                if imported.module not in dependency:
-                    raise ValueError('missing pinned dependency module: ' + imported.module)
-                target = Path(dependency[imported.module]).relative_to(lean)
-            elif prefix in ('Zcash', 'Tests'):
+            if prefix in ('Zcash', 'Tests'):
                 target = Path(imported.module.replace(".", "/") + ".lean")
             else:
                 raise ValueError('unapproved import root: ' + imported.module)
@@ -147,20 +144,10 @@ def mutation_closure(lean: Path, changed: set[Path], roots: set[Path]) -> set[Pa
 
 def seed_overlay(base: Path, overlay: Path, replaced: set[Path]) -> None:
     """Keep immutable dependencies visible without hard-linking a mutable output."""
-    workspace = dependency_selected(base)
-    if workspace:
-        from ethlib_dependency import verify
-        verify(base)
     for path in base.iterdir():
         target = overlay / path.name
         below = {Path(*item.parts[1:]) for item in replaced if len(item.parts) > 1 and item.parts[0] == path.name}
-        if workspace and path.name == 'ethlib':
-            if below:
-                raise ValueError('dependency mutations require the cross-package Closure overlay')
-            shutil.copytree(path, target, ignore=shutil.ignore_patterns('.lake'))
-        elif workspace and path.name in ('lakefile.toml', 'lake-manifest.json'):
-            shutil.copyfile(path, target)
-        elif below:
+        if below:
             target.mkdir()
             seed_overlay(path, target, below)
         elif not any(len(item.parts) == 1 and (

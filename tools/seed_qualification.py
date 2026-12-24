@@ -11,7 +11,7 @@ import branch_sessions as sessions
 import seed_histories as histories
 import seed_mutations as mutations
 from integrity import read_contract
-from lean_artifacts import dependency_selected, module_files, search_path
+from lean_artifacts import module_files, search_path
 from mutation_module_closure import Closure, _members, sysroot_digest
 from observations import identity, source_closure
 from review_transport import digest, load, require
@@ -70,25 +70,15 @@ def arguments(parser):
     parser.set_defaults(run_component=run)
 
 
-def _modules(output, root=None, *, selection_root=None):
+def _modules(output, root=None):
     directory = output / 'modules'
     roles = {}
-    selected = root if root is not None else selection_root
-    dependency = {}
-    library = None
-    if selected is not None and dependency_selected(selected / 'lean'):
-        from ethlib_dependency import modules, verified_library
-        dependency = modules(selected / 'lean')
-        if root is not None:
-            library = verified_library(root / 'lean')
-    paths = [(module, root / 'lean/.lake/build/lib/lean' if root is not None else None) for module in MODULES]
-    paths.extend((Path(name.replace('.', '/') + '.olean'), library) for name in sorted(dependency))
-    for module, source in paths:
+    for module in MODULES:
         for relative in module_files(module).values():
             target = directory / relative
             if root is not None:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source / relative, target)
+                shutil.copyfile(root / 'lean/.lake/build/lib/lean' / relative, target)
             roles[relative.as_posix()] = digest(target)
     _members(directory, {Path(path) for path in roles})
     return roles
@@ -219,7 +209,7 @@ def _dependencies(deps, output, resolve, *, check_current=True):
         require(item['path'] == str(Path(deps['root']) / name) and locate(item) == root / name,
                 'wrong source role ' + name)
     require(deps['contractDigest'] == read_contract(root / SOURCES[0])['digest'], 'foreign seed contract')
-    modules = _modules(output, selection_root=root)
+    modules = _modules(output)
     require(modules == deps['modules'], 'changed module artifact group')
     locate(deps['lean'])
     locate(deps['python'])

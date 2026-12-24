@@ -199,7 +199,7 @@ def check(output: Path):
     inputs = output.parent / 'inputs'
     report = load(output / 'report.json')
     require(report['schema'] == 1, 'wrong mutation schema')
-    closure = Closure(output / 'pristine', [WITNESS, ACTOR], None, manifest=False)
+    closure = Closure(output / 'pristine', [WITNESS, ACTOR], None)
     require(closure.sources == report['sources'] and set(closure.order) == set(report['pristine']),
             'missing or substituted pristine source closure')
     closure.inventory = report['pristine']

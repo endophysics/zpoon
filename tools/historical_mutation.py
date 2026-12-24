@@ -213,11 +213,9 @@ def isolated_dependency(output: Path, registry: Path, crate: str, version: str, 
         shutil.rmtree(candidate)
 
 
-def lean_inventory(root: Path, *, verify_dependency: bool = True) -> dict[str, str]:
-    from lean_artifacts import dependency_selected
-    if verify_dependency and dependency_selected(root):
-        from ethlib_dependency import verify
-        verify(root)
+def lean_inventory(root: Path) -> dict[str, str]:
+    from lean_artifacts import require_standalone
+    require_standalone(root)
     result = {}
     for base, directories, files in os.walk(root):
         directories[:] = sorted(set(directories) - {".lake", ".git"})
@@ -227,8 +225,7 @@ def lean_inventory(root: Path, *, verify_dependency: bool = True) -> dict[str, s
         for name in sorted(files):
             path = Path(base) / name
             relative = path.relative_to(root)
-            if (path.suffix in {".lean", ".toml", ".json"} or name == "lean-toolchain"
-                    or relative.parts[0] == "ethlib"):
+            if path.suffix in {".lean", ".toml", ".json"} or name == "lean-toolchain":
                 if path.is_symlink() or not path.is_file():
                     raise InvalidMutation(f"experimental Lean sources may not be indirect: {path}")
                 result[relative.as_posix()] = sha256(path)
@@ -277,7 +274,7 @@ def isolated_lean(root: Path, output: Path, edits: tuple[Edit, ...], receipt: di
             selected[edit.path] = before, apply_edit(current, edit)
         for path, (_, text) in selected.items():
             (candidate / path).write_text(text)
-        changed = lean_inventory(candidate, verify_dependency=False)
+        changed = lean_inventory(candidate)
         if {path for path in changed if changed[path] != original[path]} != set(selected):
             raise InvalidMutation("declared mutation paths did not all change")
         patch = output / "mutation.diff"
@@ -292,7 +289,7 @@ def isolated_lean(root: Path, output: Path, edits: tuple[Edit, ...], receipt: di
         try:
             yield candidate
         finally:
-            if lean_inventory(live) != original or lean_inventory(candidate, verify_dependency=False) != changed:
+            if lean_inventory(live) != original or lean_inventory(candidate) != changed:
                 raise InvalidMutation("baseline or mutant source changed after sealing the edit")
 
 

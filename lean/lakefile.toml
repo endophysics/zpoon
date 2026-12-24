@@ -2,10 +2,6 @@ name = "zcashLean"
 version = "0.1.0"
 defaultTargets = ["Zcash"]
 
-[[require]]
-name = "EthLib"
-path = "ethlib"
-
 [[lean_lib]]
 name = "Zcash"
 roots = ["Zcash"]

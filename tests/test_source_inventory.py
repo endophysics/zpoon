@@ -70,6 +70,15 @@ class SourceInventoryControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'indirect source directory'):
             self.export()
 
+    def test_selected_modules_rejects_foreign_lake_dependencies(self):
+        manifest = self.put('lean/lake-manifest.json', json.dumps({'packages': [{'name': 'foreign'}]}))
+        with self.assertRaises(ValueError):
+            source.selected_modules(self.root)
+        manifest.write_text(json.dumps({'packages': []}))
+        self.put('lean/lakefile.toml', '[[require]]\nname = "foreign"\n')
+        with self.assertRaises(ValueError):
+            source.selected_modules(self.root)
+
     def test_external_gitlink_and_materialized_tracked_link(self):
         (self.root / 'alias').symlink_to('script')
         subprocess.run(['git', 'add', 'alias'], cwd=self.root, check=True)
@@ -134,9 +143,10 @@ class SourceInventoryControls(unittest.TestCase):
 
     def qualification_tree(self):
         for path in ('Cargo.toml', 'Cargo.lock', 'toolchains.lock.toml', 'rust-toolchain.toml',
-                     '.cargo/config.toml', 'lean/lake-manifest.json', 'tests/controller.py',
+                     '.cargo/config.toml', 'tests/controller.py',
                      'requirements/selected.json', 'examples/public/PublicClient.lean'):
             self.put(path, 'selected bytes')
+        self.put('lean/lake-manifest.json', json.dumps({'packages': []}))
         self.put('vendor/zebra/fixture.rs', 'fixture')
         subprocess.run(['git', 'add', '-f', '.'], cwd=self.root, check=True)
 
@@ -156,12 +166,13 @@ class SourceInventoryControls(unittest.TestCase):
 
     def test_source_substitution_and_selected_inputs_invalidate(self):
         self.qualification_tree()
-        self.put('lean/ethlib/LICENSE', 'selected license')
+        self.put('lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0', 'selected license')
         original = observations.source_closure(self.root)
-        self.put('lean/ethlib/.lake/build/lib/lean/Blake.lean', 'generated')
+        self.put('lean/.lake/build/lib/lean/Blake.lean', 'generated')
         observations.check_source(self.root, original, policy=observations.SOURCE_POLICY)
         for name in ('lean/Zcash/Foo.lean', 'tests/controller.py', 'requirements/selected.json',
-                     'lean/lake-manifest.json', 'lean/ethlib/LICENSE', 'Cargo.lock', 'vendor/zebra/fixture.rs'):
+                     'lean/lake-manifest.json', 'lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0',
+                     'Cargo.lock', 'vendor/zebra/fixture.rs'):
             path = self.root / name
             saved = path.read_bytes()
             path.write_bytes(b'changed')
@@ -211,24 +222,22 @@ class SourceInventoryControls(unittest.TestCase):
         client, package = self.root / 'examples/public', self.root / 'lean'
         entry = dict(type='path', name='zcashLean', dir='../../lean', copy=False, inherited=False,
                      configFile='lakefile.toml', manifestFile='lake-manifest.json')
-        (package / 'ethlib').mkdir()
-        inherited = dict(type='path', name='EthLib', dir='../../lean/ethlib', copy=False,
-                         inherited=True, configFile='lakefile.toml', manifestFile='lake-manifest.json')
-        manifest = dict(packages=[entry, inherited], lakeDir='.lake', packagesDir='.lake/packages')
+        foreign = dict(type='path', name='foreign', dir='../../foreign', copy=False,
+                       inherited=True, configFile='lakefile.toml', manifestFile='lake-manifest.json')
+        manifest = dict(packages=[entry], lakeDir='.lake', packagesDir='.lake/packages')
         path = self.put('examples/public/lake-manifest.json', json.dumps(manifest))
         self.assertEqual(public_consumer.local_dependency(client, package), observations.sha256(path))
         for key, value in (('dir', '..'), ('configFile', 'foreign.lean'), ('type', 'git')):
-            path.write_text(json.dumps({**manifest, 'packages': [{**entry, key: value}, inherited]}))
+            path.write_text(json.dumps({**manifest, 'packages': [{**entry, key: value}]}))
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'foreign client dependency'):
                 public_consumer.local_dependency(client, package)
-        path.write_text(json.dumps({**manifest, 'packages': [{**entry, 'name': 'another'}, inherited]}))
+        path.write_text(json.dumps({**manifest, 'packages': [{**entry, 'name': 'another'}]}))
         with self.assertRaisesRegex(ValueError, 'dependency names'):
             public_consumer.local_dependency(client, package)
-        for key, value in (('dir', '../../lean'), ('name', 'alias'), ('inherited', False)):
-            path.write_text(json.dumps({**manifest, 'packages': [entry, {**inherited, key: value}]}))
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                public_consumer.local_dependency(client, package)
-        path.write_text(json.dumps({**manifest, 'packages': [entry, inherited, entry]}))
+        path.write_text(json.dumps({**manifest, 'packages': [entry, foreign]}))
+        with self.assertRaises(ValueError):
+            public_consumer.local_dependency(client, package)
+        path.write_text(json.dumps({**manifest, 'packages': [entry, entry]}))
         with self.assertRaisesRegex(ValueError, 'dependency inventory'):
             public_consumer.local_dependency(client, package)
         path.write_text(json.dumps(manifest).replace('"dir":', '"dir": "foreign", "dir":'))

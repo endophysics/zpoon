@@ -18,22 +18,21 @@ from zip244_cases import ZEBRA_VECTOR, zebra_vectors
 MODULE = "Zcash.Primitives.Blake2b256"
 TARGET = "blake2b256_smoke"
 EXPECTATIONS = Path("fixtures/golden/blake2b256.json")
-ETH = "EthLib.Cryptography.Hash.Blake2b"
-EXEC = "ethlib/EthLib/Cryptography/Hash/Blake2b"
-PROOF = "ethlib/EthLib/Cryptography/Proofs/Hash/Blake2b"
+CORE = "Zcash.Primitives.Blake2b"
+SOURCE = CORE.replace(".", "/")
 # Alias only real message positions. Preserve right padding, including the last partial word.
-ALIAS = Edit(f"{EXEC}/Digest.lean", "def blockWords (", "wordLE (paddedByte msg)",
+ALIAS = Edit(f"{SOURCE}/Digest.lean", "def blockWords (", "wordLE (paddedByte msg)",
              "wordLE (fun j => if j < msg.size then paddedByte msg (j % 256) else 0)")
 MUTANTS = {
     "offset-exec": (ALIAS,),
     "offset-coupled": (
         ALIAS,
-        Edit(f"{PROOF}/Model.lean", "def block (", "word (byte msg)",
+        Edit(f"{SOURCE}/Model.lean", "def block (", "word (byte msg)",
              "word (fun j => if j < msg.size then byte msg (j % 256) else 0)"),
     ),
     "high-coupled": (
-        Edit(f"{EXEC}.lean", "def compress (", "  let v := v.set 13 (v[13] ^^^ t1)\n", ""),
-        Edit(f"{PROOF}/Compression.lean", "def compress (",
+        Edit(f"{SOURCE}/Compression.lean", "def compress (", "  let v := v.set 13 (v[13] ^^^ t1)\n", ""),
+        Edit(f"{SOURCE}/CompressionModel.lean", "def compress (",
              "  let v := v.set 13 (v[13] ^^^ (t >>> 64).setWidth 64)\n", ""),
     ),
 }
@@ -107,14 +106,14 @@ def _commands(lake, name, binary, source):
         "proofs": ([*build, MODULE + ".Proofs"], 120),
         "audit": ([lake, "env", "lean", "--run", "../../lean/Zcash/Meta/IntegrityExport.lean", "--",
                    "--module", "Blake2b256Smoke", "--module", module,
-                   "--owned-prefix", "Zcash", "--owned-prefix", "EthLib",
+                   "--owned-prefix", "Zcash",
                    "--owned-prefix", "Tests", "--owned-prefix", "Blake2b256Smoke"], 120),
     }
 
 
 def _proof(name, code, log):
     if name == "offset-exec":
-        require(code == 1 and "Proofs/Hash/Blake2b/Digest.lean:" in log and
+        require(code == 1 and f"{SOURCE}/Proofs.lean:" in log and
                 "unsolved goals" in log and "% 256" in log,
                 "implementation-only fault did not fail block decoding refinement as intended")
         return "blockWords_toBitVec rejected"
@@ -135,17 +134,17 @@ def _audit(path: Path, cmd: list[str], contract: dict, name: str) -> dict:
             reached.add(symbol)
             pending.extend(declarations[symbol]["dependencies"]["owned"])
     required = {MODULE + suffix for suffix in (".hash", ".Batch.ideal", ".Batch.check")}
-    required.update({ETH + ".hash256", ETH + ".compress"})
+    required.update({CORE + ".hash256", CORE + ".compress"})
     required.add("Zcash.Transaction.Digest.V5.Staged.runM")
     require(required <= reached and not any(s.startswith("Zcash.Runtime.SignatureDigest.") for s in reached),
             f"{name}: compiled consumer does not use the pure BLAKE2b-256 path")
     current = {r["name"]: r for r in integrity._semantic_definition_rows(declarations)}
     selected = {r["name"]: r for r in contract["definitions"]}
-    changed = {key for key, row in current.items() if key.startswith((MODULE + ".", ETH + ".")) and
+    changed = {key for key, row in current.items() if key.startswith((MODULE + ".", CORE + ".")) and
                row["local_digest"] != selected[key]["local_digest"]}
     wanted = {"baseline": set(), "offset-exec": {"blockWords"}, "offset-coupled": {"blockWords", "Spec.block"},
               "high-coupled": {"compress", "Spec.compress"}}[name]
-    require({ETH + "." + s for s in wanted} <= changed and bool(changed) == bool(wanted),
+    require({CORE + "." + s for s in wanted} <= changed and bool(changed) == bool(wanted),
             f"{name}: unexpected local definition drift: {sorted(changed)}")
     hashes = {}
     for key in (MODULE + ".hash", MODULE + ".Model.hash"):

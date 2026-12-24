@@ -8,7 +8,7 @@ import sys
 
 import branch_sessions as sessions
 from integrity import read_contract
-from lean_artifacts import dependency_selected, module_files, search_path
+from lean_artifacts import module_files, search_path
 from mutation_module_closure import Closure, sysroot_digest
 from observations import identity, source_closure
 from review_transport import digest, load, require
@@ -60,11 +60,7 @@ def arguments(parser):
 
 def _companions(root, graph):
     library = root / 'lean/.lake/build/lib/lean'
-    dependency = None
-    if dependency_selected(root / 'lean'):
-        from ethlib_dependency import verified_library
-        dependency = verified_library(root / 'lean')
-    return {str(path): digest((dependency if module == 'EthLib' or module.startswith('EthLib.') else library) / path)
+    return {str(path): digest(library / path)
             for module in graph.order
             for path in module_files(mutations.module_path(module).with_suffix('.olean')).values()}
 

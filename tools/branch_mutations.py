@@ -385,7 +385,7 @@ def check(output: Path):
     output = output.resolve()
     report = json.loads((output / 'report.json').read_text())
     require(report['schema'] == 1 and report['root'] == WITNESS, 'wrong mutation report')
-    closure = Closure(output / 'pristine', [WITNESS], None, manifest=False)
+    closure = Closure(output / 'pristine', [WITNESS], None)
     closure.inventory = report['pristine']
     closure.check(output / 'pristine' / 'lean', closure.inventory)
     require(set(closure.inventory) == set(closure.order), 'missing pristine witness module')
@@ -438,7 +438,7 @@ def check(output: Path):
             all(isinstance(digest, str) and len(digest) == 64 and
                 all(c in '0123456789abcdef' for c in digest) for digest in binaries.values()),
             'missing native executable identities')
-    actor = Closure(output / 'actor-pristine', [ACTOR], None, manifest=False)
+    actor = Closure(output / 'actor-pristine', [ACTOR], None)
     actor.inventory = report['actor']['pristine']
     require(set(actor.inventory) == set(actor.order), 'missing pristine actor module')
     actor.check(output / 'actor-pristine' / 'lean', actor.inventory)

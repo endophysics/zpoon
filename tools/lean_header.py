@@ -8,9 +8,9 @@ from pathlib import Path
 import re
 
 if __package__:
-    from .lean_artifacts import dependency_selected
+    from .lean_artifacts import require_standalone
 else:
-    from lean_artifacts import dependency_selected
+    from lean_artifacts import require_standalone
 
 
 @dataclass(frozen=True)
@@ -112,32 +112,19 @@ def private_imports(package: Path, roots) -> list[str]:
     imports with private access. Declare every project edge the audit needs so
     Lake also tracks changes to private proofs and implementations.
     """
+    require_standalone(package)
     seen = set()
-    dependency = {}
-    if dependency_selected(package):
-        if __package__:
-            from .ethlib_dependency import modules
-        else:
-            from ethlib_dependency import modules
-        dependency = modules(package)
 
     def visit(module):
         prefix = module.partition('.')[0]
         if prefix in ('Init', 'Lean', 'Std'):
             return
-        if prefix not in ('Tests', 'Zcash', 'EthLib'):
+        if prefix not in ('Tests', 'Zcash'):
             raise ValueError('unapproved import root: ' + module)
         if module in seen:
             return
         seen.add(module)
-        if prefix == 'EthLib':
-            if module not in dependency:
-                raise ValueError('missing pinned dependency module: ' + module)
-            path = dependency[module]
-            if path != package.absolute() / 'ethlib' / (module.replace('.', '/') + '.lean'):
-                raise ValueError('foreign dependency module: ' + module)
-        else:
-            path = package.joinpath(*module.split('.')).with_suffix('.lean')
+        path = package.joinpath(*module.split('.')).with_suffix('.lean')
         if path.is_symlink() or not path.is_file() or path.absolute() != path.resolve():
             raise ValueError('missing or indirect module source: ' + module)
         for edge in read_header(path.read_text(encoding="utf-8")).imports:

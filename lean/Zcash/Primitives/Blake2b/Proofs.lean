@@ -1,12 +1,17 @@
 module
 
-public import EthLib.Cryptography.Proofs.Hash.Blake2b.Model
+public import Zcash.Primitives.Blake2b.Digest
+public import Zcash.Primitives.Blake2b.Model
+public import Zcash.Primitives.Blake2b.CompressionProofs
+
+/- Adapted from endophysics/EthLib 9ced3fcf25487425bc74e0e9d62fa59829b3f5a1 (CC0-1.0).
+   See ../Blake2b256/Compression/LICENSE-CC0. -/
 
 /-! # Whole-message BLAKE2b refinement -/
 
 @[expose] public section
 
-namespace EthLib.Cryptography.Hash.Blake2b
+namespace Zcash.Primitives.Blake2b
 
 /-- A message byte in range is read unchanged. -/
 theorem paddedByte_of_lt (msg : ByteArray) (i : Nat) (h : i < msg.size) :
@@ -172,4 +177,4 @@ theorem hash512_eq_spec (personal : Vector UInt8 16) (msg : ByteArray) :
   simp only [hash512, Spec.hash512, serialize_toBitVec,
     finalState_toBitVec 64 personal msg (by decide)]
 
-end EthLib.Cryptography.Hash.Blake2b
+end Zcash.Primitives.Blake2b

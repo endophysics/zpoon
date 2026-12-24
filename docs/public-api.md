@@ -41,25 +41,20 @@ runtime backends and external vectors; these are not pure install prerequisites.
 
 ## Reusable hashes
 
-`lean/ethlib` contains the EthLib sources for BLAKE2b and its proofs.
-Lake builds these modules from source, so no separate checkout is required.
-Use it as a Lake path dependency named `EthLib` for
-[standalone BLAKE2b](../examples/public/EthLibClient.lean), or import
-[the BLAKE2s leaf](../examples/public/Blake2sClient.lean) from `zcashLean`.
-Neither leaf imports validation. For the typed Zcash interfaces, import
+The first-party `zcashLean` package has no Lake dependencies. Import
+`Zcash.Primitives.Blake2b.Digest` for
+[standalone BLAKE2b](../examples/public/Blake2bClient.lean), or use
+[the BLAKE2s leaf](../examples/public/Blake2sClient.lean). Neither leaf imports
+validation or runtime code. `Zcash.Primitives.Blake2b.Proofs` provides the
+whole-message refinements `hash256_eq_spec` and `hash512_eq_spec`.
+See [source attribution](../README.md#license) for the original CC0 terms.
+For the typed Zcash interfaces, import
 `Zcash.Primitives.Blake2b256.Proofs`, `Zcash.Primitives.Blake2b512.Proofs` or
 `Zcash.Primitives.Blake2s256.Proofs`. Use `hash` with exactly 16, 16 or 8 binary
 personalization bytes respectively, or `unpersonalized` for all zeros. Results are
 32, 64 or 32 raw bytes. These are separate unkeyed sequential modes, not prefixes
 of each other. Each `hash_eq_model` applies to every message; the counters are
 nonwrapping below 2^128 bytes for BLAKE2b and 2^64 bytes for BLAKE2s.
-
-Verify the installed closure with `python3 -B tools/ethlib_dependency.py lean`.
-To review a replacement, run `python3 -B tools/ethlib_dependency.py --extract
-"$ETHLIB" --commit "$REVISION" "$NEW_LEAF"` with a full commit and a new directory.
-Compare the printed pin with `requirements/ethlib-pin.json`. Review all source and
-workspace changes before replacing the package, refreshing profile locks and
-rechecking the contract. Do not edit the extracted algorithms.
 
 ## Source and build identity
 
