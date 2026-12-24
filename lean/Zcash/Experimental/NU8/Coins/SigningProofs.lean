@@ -45,21 +45,37 @@ def Signed (p : Parameters) (r : Resolved) (s : Option Computed) : Prop :=
       s = some ⟨signingQuery p r, view, some (signingCoins r, rows),
         cachedMeaning (signingQuery p r).scope roots (Build.sign (signingCoins r) rows)⟩
 
+/-- Sharing the preimages preserves the full result, including errors and traces,
+for arbitrary input, not only for a valid or well-associated frame. -/
+theorem sign_unshared (p : Parameters) (r : Resolved) :
+    sign p r = (do
+      match r.frame.body with
+      | .old _ => return none
+      | .modern view roots =>
+        let q := signingQuery p r
+        if Agrees q.branch view.envelope.header.branch then
+          let rows ← (select view q.scope.occurrence (signingCoins r) r.frame.request.selection).mapError signingError
+          let work : Work := some (signingCoins r, rows)
+          if Fits (Build.plan (fields view) work) q.budget then
+            return some ⟨q, view, work, signCached q.scope roots (Build.sign (signingCoins r) rows)⟩
+          else throw "budget"
+        else throw "branch") := rfl
+
 theorem sign_iff (p : Parameters) (r : Resolved) (s : Option Computed) :
     sign p r = .ok s ↔ Signed p r s := by
   cases h : r.frame.body with
-  | old b => simp [sign, Signed, h, pure, Except.pure, eq_comm]
+  | old b => simp [sign_unshared, Signed, h, pure, Except.pure, eq_comm]
   | modern v roots =>
     by_cases hb : Agrees (some p.epoch) v.envelope.header.branch
     · cases hs : select v r.frame.request.ordinal (signingCoins r) r.frame.request.selection with
       | error e =>
-        simp [sign, Signed, h, signingQuery, hb, hs, ← select_iff, bind, Except.bind, Except.mapError]
+        simp [sign_unshared, Signed, h, signingQuery, hb, hs, ← select_iff, bind, Except.bind, Except.mapError]
       | ok rows =>
         by_cases hf : Fits (Build.plan (fields v) (some (signingCoins r, rows))) p.budget
-        · simp [sign, Signed, h, signingQuery, hb, hs, hf, ← select_iff,
+        · simp [sign_unshared, Signed, h, signingQuery, hb, hs, hf, ← select_iff,
             bind, Except.bind, pure, Except.pure, Except.mapError, signCached_model, eq_comm]
-        · simp [sign, Signed, h, signingQuery, hb, hs, hf, ← select_iff, bind, Except.bind, Except.mapError]
-    · simp [sign, Signed, h, signingQuery, hb]
+        · simp [sign_unshared, Signed, h, signingQuery, hb, hs, hf, ← select_iff, bind, Except.bind, Except.mapError]
+    · simp [sign_unshared, Signed, h, signingQuery, hb]
 
 theorem signing_fidelity (r : Resolved) :
     Fidelity (signingCoins r) (legacySpent r.spent) (pqSpent r.spent) := ⟨rfl, rfl⟩

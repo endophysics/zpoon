@@ -10,6 +10,9 @@ import only the experimental route you need:
   staged validation, source history and retained-state publication.
 - `Zcash.Experimental.NU8.Selection` adds cross-activation selection and
   checked publication over locally known eligible histories.
+- `Zcash.Experimental.NU8.Resources` adds [source-derived budgets and cost
+  bounds](nu8-resources.md) for the acceptance and retained selection routes.
+  This separate import is not a new consensus policy or a deadline guarantee.
 
 From `examples/downstream`, check and build the opt-in aggregate separately:
 

@@ -4,6 +4,7 @@ public import Zcash.Experimental.NU8.Authorization.LegacyExec
 public import Zcash.Runtime.TypedCoinInput
 public import Zcash.Runtime.TypedCoinReport
 public import Zcash.Runtime.Historical.ScriptTrace
+public import Zcash.Runtime.NU8Framing
 meta import Zcash.Experimental.NU8.Authorization.LegacyExec
 meta import Zcash.Runtime.TypedCoinInput
 meta import Zcash.Runtime.TypedCoinReport
@@ -26,7 +27,7 @@ private def answer (backend : ScriptBackend.Backend) (id : String) (job : Nat)
   | .hash .. => backend.call context pending
   | .verify trial .. => backend.call context (.verify trial input.message.val false)
 
-private def render (record : Record) (result : Except VM.Failure Unit) : Json :=
+def render (record : Record) (result : Except VM.Failure Unit) : Json :=
   let input := record.input
   let outcome := match result with
     | .ok _ => "ok"
@@ -56,8 +57,8 @@ def collect (backend : ScriptBackend.Backend) (id : String) (job : Nat)
     let (events, result) ← ScriptTrace.drive (answer backend id job input) (program input)
     let record : Record := ⟨input, events⟩
     let observation := render record result
-    bytes := bytes + observation.compress.utf8ByteSize
-    if bytes > maxBytes then return none
+    let some next := NU8Framing.retain maxBytes bytes observation | return none
+    bytes := next
     observations := observations.push observation
     records := records.push record
     if let .error reason := result then

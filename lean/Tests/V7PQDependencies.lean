@@ -200,6 +200,8 @@ import all Zcash.Primitives.Sha256.Spec
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.Protocol
+import all Zcash.Runtime.NU8Compact
+import all Zcash.Runtime.NU8Framing
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.TypedCoinReport
 import all Zcash.Runtime.V7PQDriver

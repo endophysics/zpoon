@@ -2,7 +2,8 @@
 
 The reference interpreters check ECDSA, hashes and the selected Bonsai program.
 Agreement is not a proof of either implementation or the native provider.
-Old-format Script is bounded to the corpus's empty-unlock / OP_TRUE lock.
+The original corpus uses OP_TRUE; measured V5/V6 multisig uses the independently
+derived original-input sighash and the same legacy VM reference.
 The caller independently binds spent coins and signing digests to the source.
 """
 import v7_legacy_reference as legacy
@@ -22,20 +23,16 @@ def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False)
     legacy_label = name + ' legacy trace'
     pq_label = name + ' PQ trace'
     old_label = name + ' old script trace'
-    legacy_records, pq_records, old_records = [], [], []
+    from nu8_resource_old import jobs
+    old = jobs(occurrences, frames, rows)
+    old_records = [{k: r[k] for k in ('transaction', 'input', 'events')} for r in old]
+    legacy_records, pq_records = [], []
     legacy_stopped = False
     for ordinal, (occ, frame, row) in enumerate(zip(occurrences, frames, rows, strict=True)):
         version, _, coinbase, _, _, tr = frame
         if coinbase or tr is None:
             continue
         if version != 7:
-            inputs = tr['transparent']['inputs']
-            exact(len(inputs), len(row['spent']), old_label)
-            for index, (source, coin) in enumerate(zip(inputs, row['spent'], strict=True)):
-                exact(coin['kind'], 'legacy', old_label)
-                exact(source['scriptSig']['wireHex'], '', old_label)
-                exact(coin['script'], '51', old_label)
-                old_records.append({'transaction': ordinal, 'input': index, 'events': []})
             continue
         legacy_coins = [c for c in row['spent'] if c['kind'] == 'legacy']
         pq_coins = [c for c in row['spent'] if c['kind'] == 'pq']
@@ -74,8 +71,11 @@ def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False)
             budget = min(len(script) // 7812, 20)
             static = sum(op in (0xba, 0xbb, 0xbc) for _, _, op, _ in legacy.instructions(body))
             dynamic = sum(e['operation'] == 'verify' for e in events)
-            expected = 'rejected' if name == 'h602-bad-pq-signature' else 'ok'
-            exact([outcome, static, dynamic], [expected, 1, 1], pq_label)
+            expected = 'rejected' if name in ('h602-bad-pq-signature', 'pq20-late-invalid') else 'ok'
+            trials = 20 if name in ('pq20', 'pq20-late-invalid') else 1
+            exact([outcome, static, dynamic], [expected, trials, trials], pq_label)
+            if trials == 20:
+                exact([e['accepted'] for e in events], [True] * 19 + [expected == 'ok'], pq_label + ' late site')
             pq_records.append({'occurrence': ordinal, 'index': index, 'script': script.hex(),
                                'body': body.hex(), 'start': offset + start, 'stop': offset + stop,
                                'lockTime': locktime, 'sequence': sequence, 'message': message,
@@ -85,6 +85,15 @@ def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False)
     if deployment:
         exact([r['outcome'] for r in legacy_records], ['ok'] * len(legacy_records), legacy_label)
         exact(pq_records, [], pq_label)
+    elif name in ('h601-old-good', 'h601-old-bad', 'pq20', 'pq20-late-invalid'):
+        heavy = name.startswith('pq')
+        exact([(r['occurrence'], r['outcome']) for r in legacy_records], [(1, 'ok')], legacy_label)
+        exact([(r['occurrence'], r['index']) for r in pq_records], [(2, 0)] if heavy else [], pq_label)
+        bad = name == 'h601-old-bad'
+        exact([[r['transaction'], r['version'], r['input'], r['outcome'],
+                [e['result'] for e in r['events'] if e['kind'] == 'verify']] for r in old],
+              [] if heavy else [[2, 5, 0, 'ok', []], [3, 6, 0, 'ok', [False, True]],
+                                [4, 5, 0, 'falseTop' if bad else 'ok', [False, not bad]]], old_label)
     else:
         b, c = projection.PRIMARY[1:3]
         l1, l2 = projection.LIVE[1:3]
@@ -97,8 +106,11 @@ def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False)
               [[1, 0]] if case in (c, l2) else [], pq_label)
         exact([[r['transaction'], r['input']] for r in old_records],
               [[2, 0]] if case == b else [], old_label)
+        exact([[r['unlock'], r['lock'], r['events']] for r in old],
+              [['', '51', []]] if case == b else [], old_label)
     exact(a['old'], old_records, old_label)
     if type(a['transparent']) is not dict or set(a['transparent']) != {'legacy', 'pq'}:
         raise ValueError(name + ' transparent fields')
     exact(a['transparent']['legacy'], legacy_records, legacy_label)
     exact(a['transparent']['pq'], pq_records, pq_label)
+    return old

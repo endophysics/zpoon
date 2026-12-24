@@ -24,6 +24,7 @@ structure Providers where
   headerCommand : Array String
   headerDeadline : IO.Ref Nat
   shieldedLimits : IO.Ref NU8MixedShieldedWire.Limits
+  oldTranscriptLimit : IO.Ref Nat
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -71,10 +72,15 @@ private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.C
     | return .error (.operational "coin observation")
   log.modify ([("resolution",coins),("scope",original),("deferred",toJson c.schedule.deferred),
     ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)
-  let t ← match ← NU8Transparent.collect p.scripts id original c.prepared with
-    | .error (.provider "limit") => return .error (.operational "script representation")
-    | .error (.provider "timeout") => return .error (.operational "script timeout")
-    | .error (.provider "capability") => return .error (.operational "script capability")
+  let oldLimit ← p.oldTranscriptLimit.get
+  let collected ← NU8Transparent.collect p.scripts id original c.prepared oldLimit
+  match collected with
+  | .error (.oldResource _) => p.oldTranscriptLimit.set NU8OldScript.maxTranscriptBytes
+  | .ok t => unless t.old.records.isEmpty do p.oldTranscriptLimit.set NU8OldScript.maxTranscriptBytes
+  | _ => pure ()
+  let t ← match collected with
+    | .error (.oldResource e) => return .error (.operational e)
+    | .error (.operational e) => return .error (.operational e)
     | .error (.provider e) => return .error (.provider e)
     | .error (.oldPlan _) => return .error (.provider "old script collection")
     | .ok t => pure t
@@ -272,7 +278,8 @@ private def report (path : System.FilePath) (h : Nat) : IO Unit := do
 point always uses the fixed Equihash provider below. -/
 def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basis)
     (headerCommand : Array String) (headerDeadlineMs : Nat)
-    (shieldedLimits : NU8MixedShieldedWire.Limits) : IO Unit := do
+    (shieldedLimits : NU8MixedShieldedWire.Limits)
+    (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes) : IO Unit := do
   if let ["--deployment",profile,height] := args then
     let some h := height.toNat? | throw (IO.userError "expected candidate height")
     return ← report profile h
@@ -296,8 +303,9 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let mut pending : Option Retained.Pending := none
   let limits ← IO.mkRef shieldedLimits
   let deadline ← IO.mkRef headerDeadlineMs
+  let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
-    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits⟩
+    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits,oldLimit⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin

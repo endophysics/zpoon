@@ -13,4 +13,5 @@ public def main (args : List String) : IO Unit := do
     | _ => defaults
   -- Allow process startup under concurrent builds before timing out the sleeping test provider.
   let headerDeadline := if mode == "header-timeout" then 2000 else 60000
-  Zcash.Runtime.NU8Acceptance.runWithProviders rest id .historical #[header] headerDeadline limits
+  let oldLimit := if mode == "old-transcript" then 2 else Zcash.Runtime.NU8OldScript.maxTranscriptBytes
+  Zcash.Runtime.NU8Acceptance.runWithProviders rest id .historical #[header] headerDeadline limits oldLimit
