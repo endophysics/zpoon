@@ -336,6 +336,8 @@ CONTROL_SCRIPTS = {
                    "tests/history_review_evidence_controls.py",
                    "Cargo.lock", "atlas/source/source.lock.json"),
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py",
+                          "examples/downstream/nu8_inventory.py", "examples/downstream/NU8Consumer.lean",
+                          "examples/downstream/lakefile.toml",
                           "tools/qualification.py", "tools/source_inventory.py", "tools/native_semantics.py",
                           "tools/historical_script_mutations.py", "tools/script_sigops_mutations.py",
                           "tools/historical_mutation.py", "crates/historical-native/eras/legacy_era_adapter.cpp",

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Check the reviewed opt-in consumer inventory before building NU8Consumer."""
 
+from importlib import import_module
 from pathlib import Path
-import re
 import sys
 import tomllib
+import types
+import uuid
 
 # Identities, not a count: substitutions require an intentional review here.
 REVIEWED = frozenset({
@@ -14,22 +16,53 @@ REVIEWED = frozenset({
 })
 
 
+def _header_parser():
+    # A private package makes both the parser and its relative dependencies come
+    # from this checkout, regardless of cwd, PYTHONPATH, or loaded modules.
+    tools = Path(__file__).resolve().parents[2] / "tools"
+    package = "_nu8_inventory_" + uuid.uuid4().hex
+    module = types.ModuleType(package)
+    module.__path__ = [str(tools)]
+    sys.modules[package] = module
+    try:
+        return import_module(".lean_header", package)
+    finally:
+        for name in tuple(sys.modules):
+            if name == package or name.startswith(package + "."):
+                del sys.modules[name]
+
+
+lean_header = _header_parser()
+
+
 def check(directory: Path) -> None:
     config = tomllib.loads((directory / "lakefile.toml").read_text())
-    libraries = [entry["name"] for entry in config.get("lean_lib", [])]
+    if config.get("srcDir", ".") != ".":
+        raise ValueError("unexpected Lake source directory")
+    libraries = config.get("lean_lib", [])
     for name in REVIEWED | {"NU8Consumer"}:
-        if libraries.count(name) != 1:
+        matches = [entry for entry in libraries if entry.get("name") == name]
+        if len(matches) != 1:
             raise ValueError(f"expected exactly one Lake library: {name}")
-        if not (directory / f"{name}.lean").is_file():
+        # Default Lake roots/globs bind the library to its namesake source.
+        if matches[0] != {"name": name}:
+            raise ValueError(f"unexpected Lake library configuration: {name}")
+        source = directory / f"{name}.lean"
+        if source.is_symlink() or not source.is_file():
             raise ValueError(f"missing consumer source: {name}")
     defaults = set(config.get("defaultTargets", []))
     if defaults & (REVIEWED | {"NU8Consumer"}):
         raise ValueError("experimental consumers must remain opt-in")
     source = (directory / "NU8Consumer.lean").read_text()
-    # Do not let an import inside a block comment satisfy the inventory.
-    if "/-" in source or "-/" in source:
-        raise ValueError("aggregate must not contain block comments")
-    imports = re.findall(r"^[ \t]*(?:public[ \t]+)?import[ \t]+([A-Za-z][A-Za-z0-9_.]*)[ \t]*$", source, re.MULTILINE)
+    header = lean_header.read_header(source)
+    # Header.end is the end of the last import, before trailing trivia.
+    if not header.is_module or header.prelude or lean_header._space(source, header.end) != len(source):
+        raise ValueError("aggregate must contain only a module header and imports")
+    imports = [edge.module for edge in header.imports]
+    # In a `module`, unmodified imports are non-exported. Preserve that
+    # inventory rather than silently accepting a changed public interface.
+    if any(edge.exported or edge.meta or edge.import_all for edge in header.imports):
+        raise ValueError("experimental consumer imports must be unmodified ordinary imports")
     if len(imports) != len(REVIEWED) or set(imports) != REVIEWED:
         raise ValueError(f"experimental consumer imports differ: missing={sorted(REVIEWED - set(imports))}, extra={sorted(set(imports) - REVIEWED)}")
 
