@@ -41,6 +41,12 @@ controls; unavailable compilers or unrelated failures are not semantic kills.
 No claim about the proportion of structural tests or runtime follows from this
 survey.
 
+The catalog's NU8 resource controls check padding, execution prefixes, disjoint
+intervals, batching, original-source authority and failed private publication.
+They do not require a benchmark host. The [resource campaign](nu8-resources.md)
+separately compares complete paired receipts and checks counters at reached
+operations. Timing thresholds are not part of either gate.
+
 When registering a new mandatory control, add its script to the existing
 qualification gate and its required `Class.method` identities to
 `MANDATORY_CASES`; include

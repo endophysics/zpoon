@@ -236,7 +236,8 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     true,← IO.mkRef replay.controller.generation⟩
   let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
-    #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,← IO.mkRef NU8MixedShieldedWire.productionLimits⟩
+    #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
+    ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes⟩
   try
     report replay state .checked (some 0) 0 true #[]
     -- The wire limit includes LF. Frames strips that byte and discards an

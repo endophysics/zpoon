@@ -22,12 +22,26 @@ structure Session where private mk ::
   child : IO.Process.Child childConfig
   replies : Frames.Reader
 
+inductive FailureKind where
+  | resource | capability | timeout | protocol | provider | transport
+  deriving Repr, BEq
+
+structure Failure where
+  kind : FailureKind
+  detail : String
+  deriving Repr
+
 structure Backend where private mk ::
   path : String
   session : IO.Ref (Option Session)
+  fault : IO.Ref (Option Failure)
 
 def Backend.create (path : String) : IO Backend := do
-  pure ⟨path, ← IO.mkRef none⟩
+  pure ⟨path, ← IO.mkRef none, ← IO.mkRef none⟩
+
+/-- The typed cause is set at the point of refusal, not inferred from exception text. -/
+def Backend.takeFailure (backend : Backend) : IO (Option Failure) :=
+  backend.fault.swap none
 
 def Backend.stop (backend : Backend) : IO Unit := do
   if let some session ← backend.session.swap none then
@@ -123,47 +137,51 @@ open Std.Internal.Parsec Std.Internal.Parsec.String in
 private def parseRows (line : String) : Except String (Array Json) :=
   Parser.run (ws *> wireJson 32 <* eof) line >>= Json.getArr?
 
-private def failure (kind detail : String) : IO α :=
-  throw (IO.userError s!"script-backend {kind}: {detail}")
+private def failure (backend : Option Backend) (kind : FailureKind) (detail : String) : IO α := do
+  if let some backend := backend then backend.fault.set (some ⟨kind, detail⟩)
+  throw (IO.userError s!"script-backend {reprStr kind}: {detail}")
+
+def Backend.refuse (backend : Backend) (kind : FailureKind) (detail : String) : IO α :=
+  failure backend kind detail
 
 private def exchange (backend : Backend) (requests : Array Json) : IO (Array Json) := do
   if requests.isEmpty then return #[]
-  if requests.size > maxBatch then failure "resource" "batch limit"
+  if requests.size > maxBatch then failure backend .resource "batch limit"
   let line := (Json.arr requests).compress ++ "\n"
   -- Leave space for the echoed requests and all result envelopes.
-  if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+  if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure backend .resource "frame limit"
   try
-    let session ← try openSession backend catch e => failure "transport" s!"{e}"
+    let session ← try openSession backend catch e => failure backend .capability s!"{e}"
     let frame ← try
       session.child.stdin.putStr line
       session.child.stdin.flush
       session.replies.readFrame
-    catch e => failure "transport" s!"{e}"
+    catch e => failure backend .transport s!"{e}"
     let body ← match frame with
-      | .error e => failure "protocol" e
+      | .error e => failure backend .protocol e
       | .ok none =>
         if (← session.child.tryWait) == some 2 then
-          failure "provider" "worker refused request"
+          failure backend .provider "worker refused request"
         else
-          failure "transport" "worker closed stdout"
+          failure backend .transport "worker closed stdout"
       | .ok (some body) => pure body
     let rows ← match parseRows body with
-      | .error e => failure "protocol" e
+      | .error e => failure backend .protocol e
       | .ok rows => pure rows
-    if rows.size != requests.size then failure "protocol" "cardinality"
+    if rows.size != requests.size then failure backend .protocol "cardinality"
     let mut results := #[]
     for i in [:requests.size] do
       let row := rows[i]!
       let object ← match row.getObj? with
-        | .error _ => failure "protocol" "reply object"
+        | .error _ => failure backend .protocol "reply object"
         | .ok o => pure o
-      if object.size != 2 then failure "protocol" "reply fields"
+      if object.size != 2 then failure backend .protocol "reply fields"
       let echo ← match row.getObjVal? "request" with
-        | .error _ => failure "protocol" "missing echo"
+        | .error _ => failure backend .protocol "missing echo"
         | .ok v => pure v
-      if echo != requests[i]! then failure "protocol" "request association"
+      if echo != requests[i]! then failure backend .protocol "request association"
       let result ← match row.getObjVal? "result" with
-        | .error _ => failure "protocol" "missing result"
+        | .error _ => failure backend .protocol "missing result"
         | .ok v => pure v
       results := results.push result
     return results
@@ -171,42 +189,48 @@ private def exchange (backend : Backend) (requests : Array Json) : IO (Array Jso
     try backend.stop catch _ => pure ()
     throw e
 
-private def resultBytes (value : Json) (width : Nat) : IO ByteArray := do
+private def resultBytes (backend : Option Backend) (value : Json) (width : Nat) : IO ByteArray := do
   let text ← match value.getStr? with
-    | .error _ => failure "protocol" "digest type"
+    | .error _ => failure backend .protocol "digest type"
     | .ok s => pure s
   if text.utf8ByteSize != 2 * width || !text.toList.all (fun c =>
       ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')) then
-    failure "protocol" "digest encoding"
+    failure backend .protocol "digest encoding"
   match decodeHex value with
   | .ok bytes => return bytes
-  | .error _ => failure "protocol" "digest encoding"
+  | .error _ => failure backend .protocol "digest encoding"
 
-private def checkBlake (batch : List Batch.Request) : IO Unit := do
-  if batch.length > maxBatch then failure "resource" "batch limit"
-  if batch.any (fun r => r.input.size > Batch.maxInputBytes) then failure "resource" "BLAKE input limit"
+private def checkBlake (backend : Option Backend) (batch : List Batch.Request) : IO Unit := do
+  if batch.length > maxBatch then failure backend .resource "batch limit"
+  if batch.any (fun r => r.input.size > Batch.maxInputBytes) then failure backend .resource "BLAKE input limit"
   if batch.any (fun r => r.job ≥ 2 ^ 64 || r.occurrence ≥ 2 ^ 64 || r.index ≥ 2 ^ 64 ||
       r.signingRequest.any (· ≥ 2 ^ 64) || r.version.any (fun v => v != 3 && v != 4 && v != 6)) then
-    failure "resource" "BLAKE coordinate limit"
+    failure backend .resource "BLAKE coordinate limit"
   if batch.foldl (fun n r => n + r.input.size) 0 > (maxFrame - 512 * maxBatch) / 2 then
-    failure "resource" "BLAKE frame limit"
+    failure backend .resource "BLAKE frame limit"
 
 /-- Local requests retain the same provider and wire resource limits. -/
-def Backend.localBlake (batch : List Batch.Request) : IO (List Batch.Reply) := do
-  checkBlake batch
+private def localBlakeWith (backend : Option Backend) (batch : List Batch.Request) : IO (List Batch.Reply) := do
+  checkBlake backend batch
   unless batch.isEmpty do
     let line := (Json.arr (batch.map blakeJson).toArray).compress ++ "\n"
-    if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+    if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure backend .resource "frame limit"
   return Zcash.Validation.Historical.ConcreteBlake.exchange batch
+
+def Backend.localBlake (batch : List Batch.Request) : IO (List Batch.Reply) :=
+  localBlakeWith none batch
+
+def Backend.localBlakeFor (backend : Backend) (batch : List Batch.Request) : IO (List Batch.Reply) :=
+  localBlakeWith backend batch
 
 /-- Ordered typed BLAKE2b requests are sent in one worker frame. -/
 def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Batch.Reply) := do
   try
-    checkBlake batch
+    checkBlake backend batch
     let rows ← exchange backend (batch.map blakeJson).toArray
     let mut replies := []
     for (request, result) in batch.zip rows.toList do
-      let digest ← resultBytes result 32
+      let digest ← resultBytes backend result 32
       replies := ⟨request, digest⟩ :: replies
     return replies.reverse
   catch e =>
@@ -217,22 +241,22 @@ def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Ba
 def Backend.call (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
   try
     match event with
-    | .attempt _ => failure "protocol" "attempt is not a primitive request"
+    | .attempt _ => failure backend .protocol "attempt is not a primitive request"
     | .hash _ _ input output =>
-      if !output.isEmpty then failure "protocol" "hash output must be empty"
-      if input.size > Batch.maxInputBytes then failure "resource" "hash input limit"
+      if !output.isEmpty then failure backend .protocol "hash output must be empty"
+      if input.size > Batch.maxInputBytes then failure backend .resource "hash input limit"
     | .verify _ digest result =>
-      if digest.size != 32 || result then failure "protocol" "invalid verify request"
+      if digest.size != 32 || result then failure backend .protocol "invalid verify request"
     let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
     let rows ← exchange backend #[request]
     let result := rows[0]!
     match event with
-    | .attempt _ => failure "protocol" "attempt"
-    | .hash s a input _ => return .hash s a input (← resultBytes result a.width)
+    | .attempt _ => failure backend .protocol "attempt"
+    | .hash s a input _ => return .hash s a input (← resultBytes backend result a.width)
     | .verify trial digest _ =>
       match result with
       | .bool b => return .verify trial digest b
-      | _ => failure "protocol" "verify result type"
+      | _ => failure backend .protocol "verify result type"
   catch e =>
     try backend.stop catch _ => pure ()
     throw e

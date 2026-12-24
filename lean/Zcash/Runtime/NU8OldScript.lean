@@ -27,8 +27,10 @@ private def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Na
   | .attempt _ => throw (IO.userError "old-script protocol: unexpected local attempt")
   | .hash .. => backend.call context event
   | .verify trial .. =>
-    match ← Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake
+    match ← Zcash.Validation.Historical.ScriptDigest.messageM backend.localBlakeFor
         job j.occurrence j.signing j.previous j.input ordinal trial with
+    | .error (.schedule (.batch .inputLimit)) | .error (.zip (.batch .inputLimit)) =>
+      backend.refuse .resource "old-script digest input limit"
     | .error e => throw (IO.userError s!"old-script digest: {reprStr e}")
     | .ok (.ready digest) => backend.call context (.verify trial digest.val false)
     | .ok (.sha256d _) => throw (IO.userError "non-modern demand for V5/V6 Script")
@@ -36,11 +38,17 @@ private def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Na
 /-- Collect real, dynamically reached VM calls. Digest requests are made for
 actual trials, using their original event ordinals and resolved outputs. The
 caller must pass this transcript to `OldScript.finish`; collection alone is
-not a validation result. Provider and budget errors remain IO failures. -/
-def collect (backend : ScriptBackend.Backend) (identity : Json) (p : Policy.Prepared) :
-    IO (Except Error Transcript) := do
+not a validation result. Provider exceptions are classified by the caller; a transcript refusal is
+returned directly as a typed outcome. -/
+inductive CollectFailure where
+  | plan (cause : Error)
+  | resource (detail : String)
+
+def collect (backend : ScriptBackend.Backend) (identity : Json) (p : Policy.Prepared)
+    (limit : Nat := maxTranscriptBytes) :
+    IO (Except CollectFailure Transcript) := do
   let jobs ← match plan p with
-    | .error e => return .error e
+    | .error e => return .error (.plan e)
     | .ok jobs => pure jobs
   let mut records : List Record := []
   let mut bytes := 0
@@ -49,8 +57,8 @@ def collect (backend : ScriptBackend.Backend) (identity : Json) (p : Policy.Prep
       (answer backend identity p.request.parameters.job j) (program j)
     let encoded := Json.arr (events.toArray.map ScriptBackend.eventJson)
     bytes := bytes + encoded.compress.utf8ByteSize
-    if bytes > maxTranscriptBytes then
-      throw (IO.userError "old-script resource: transcript limit")
+    if bytes > limit then
+      return .error (.resource "old-script transcript limit")
     records := ⟨j.occurrence, j.input, events⟩ :: records
     if let .error _ := verdict then break
   return .ok ⟨Authorization.Legacy.binding p.flight.context.profile p.request, records.reverse⟩

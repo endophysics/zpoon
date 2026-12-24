@@ -9,7 +9,7 @@ namespace Zcash.Experimental.NU8.Coins
 
 open Zcash.Transaction.Digest.V7 Zcash.Primitives.Blake2b256
 
-def signingQuery (p : Parameters) (r : Resolved) : Query :=
+@[inline] def signingQuery (p : Parameters) (r : Resolved) : Query :=
   ⟨r.frame.request.source, ⟨p.job, r.frame.request.ordinal⟩, p.budget,
     some p.epoch, .sign (signingCoins r) r.frame.request.selection⟩
 
@@ -41,9 +41,13 @@ def sign (p : Parameters) (r : Resolved) : Except String (Option Computed) := do
     if Agrees q.branch view.envelope.header.branch then
       let rows ← (select view q.scope.occurrence (signingCoins r) r.frame.request.selection).mapError signingError
       let work : Work := some (signingCoins r, rows)
-      let plan := Build.plan (fields view) work
+      -- Share this occurrence's exact selected preimages between the guard and
+      -- the hash calls. No reuse across resolutions or signature sites.
+      let signing := Build.sign (signingCoins r) rows
+      let f := fields view
+      let plan : Plan := ⟨Build.identity f.effects, Build.auth f.effects.header.branch f.auths, some signing⟩
       if Fits plan q.budget then
-        return some ⟨q, view, work, signCached q.scope roots (Build.sign (signingCoins r) rows)⟩
+        return some ⟨q, view, work, signCached q.scope roots signing⟩
       else throw "budget"
     else throw "branch"
 

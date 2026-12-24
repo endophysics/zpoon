@@ -130,7 +130,8 @@ private def complete (providers : Backends) (common : Fields) (id mode : String)
     else providers
   let gathered ← collect backend id p.flight.context.profile p.request p.proposal
   let actual ← match gathered with
-    | .error e => return result (("detail",.str e) :: published q.parent common) "authorization" "provider"
+    | .error (.provider e) => return result (("detail",.str e) :: published q.parent common) "authorization" "provider"
+    | .error (.operational e) => return result (("detail",.str e) :: published q.parent common) "authorization" "operational"
     | .ok value => pure value
   let common := ("providers",report actual) :: common
   let control := mode.startsWith "interval-" || mode.startsWith "proposal-"
