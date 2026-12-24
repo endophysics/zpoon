@@ -5,6 +5,7 @@ public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.SignatureDigest.Blake2b
 public import Zcash.Pools.Transparent.Script.VM.Types
 public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Validation.Historical.ScriptShaExec
 
 public section
 
@@ -233,6 +234,30 @@ def Backend.call (backend : Backend) (context : Json) (event : VM.Event) : IO VM
       match result with
       | .bool b => return .verify trial digest b
       | _ => failure "protocol" "verify result type"
+  catch e =>
+    try backend.stop catch _ => pure ()
+    throw e
+
+/-- Dispatch locally before the provider, preserving the original endpoint's
+request limits even for operations that no longer cross the wire. -/
+def Backend.callSha (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
+  try
+    match event with
+    | .hash _ _ input output =>
+      if !output.isEmpty then failure "protocol" "hash output must be empty"
+      if input.size > Batch.maxInputBytes then failure "resource" "hash input limit"
+      let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
+      let line := (Json.arr #[request]).compress ++ "\n"
+      if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+    | _ => pure ()
+    match Zcash.Validation.Historical.ScriptSha.localAnswer event with
+    | some reply => return reply
+    | none =>
+      match Zcash.Validation.Historical.ScriptSha.providerRequest event with
+      | none => failure "protocol" "missing local hash"
+      | some request =>
+        let reply ← backend.call context request
+        return Zcash.Validation.Historical.ScriptSha.associate event reply
   catch e =>
     try backend.stop catch _ => pure ()
     throw e

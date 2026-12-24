@@ -27,8 +27,8 @@ public import Zcash.Transaction.Legacy.ValueReadbackProofs
 public import Zcash.Transaction.Supported.ValueReadbackProofs
 public import Zcash.Transaction.Supported.LocalityProofs
 public import Zcash.Encoding.Words.Proofs
-public import Zcash.Transaction.Identity.PreV5.Proofs
-public import Zcash.Primitives.Sha256.Batch.Proofs
+public import Zcash.Transaction.Identity.PreV5.Concrete
+public import Zcash.Primitives.Sha256.Batch.Concrete
 public import Zcash.Primitives.Blake2b256.Batch.Proofs
 public import Zcash.Primitives.Blake2b256.Proofs
 public import Zcash.Primitives.Blake2b512.Proofs
@@ -104,6 +104,7 @@ public import Zcash.Validation.Historical.V5SignatureDigestProofs
 public import Zcash.Validation.Historical.V5PreparedEndpointProofs
 public import Zcash.Chain.Historical.UtxoMixedProofs
 public import Zcash.Validation.Historical.ConcreteBlakeProofs
+public import Zcash.Validation.Historical.ConcreteShaProofs
 public import Zcash.Validation.Historical.UtxoSigningProofs
 public import Zcash.Pools.Sprout.Wire.ValueReadbackProofs
 public import Zcash.Pools.Sprout.Groth16Wire.Proofs

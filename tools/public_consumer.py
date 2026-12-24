@@ -241,8 +241,9 @@ print(json.dumps({'prefix': prefix, 'deps': deps}))
     return bindings
 
 
-def run_leaf_client(root: Path, package: Path, name: str) -> None:
-    """Run a separate relocated client with only its direct leaf dependency."""
+def run_leaf_client(root: Path, package: Path, name: str, *,
+                    allowed=("Zcash.Primitives.",)) -> None:
+    """Run a separate relocated client with an explicit public import boundary."""
     client = root / name
     client.mkdir()
     example = ROOT / "examples/public" / f"{name}.lean"
@@ -260,8 +261,8 @@ def run_leaf_client(root: Path, package: Path, name: str) -> None:
     if nodes["PublicClient"]["source_sha256"] != _hash(example):
         raise ValueError("installed leaf source differs from selected example")
     for module in nodes:
-        if _project(module) and not module.startswith("Zcash.Primitives."):
-            raise ValueError(f"standalone hash client imported consensus: {module}")
+        if _project(module) and not module.startswith(allowed):
+            raise ValueError(f"standalone hash client imported outside its boundary: {module}")
     _verify_network_isolation(client)
     _run([LAKE, "build", "leaf_client"], client, offline=True)
     bindings = check_resolved_imports(client, package, nodes, offline=True)
@@ -389,6 +390,9 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             check_visibility(consumer, experimental=(package / "Zcash/Experimental/NU8.lean").is_file(), offline=True)
         run_leaf_client(root, package, "Blake2bClient")
         run_leaf_client(root, package, "Blake2sClient")
+        run_leaf_client(root, package, "Sha256Client", allowed=(
+            "Zcash.Primitives.Sha256.", "Zcash.Accounting.", "Zcash.Encoding.",
+            "Zcash.Pools.", "Zcash.Transaction.", "Zcash.Types"))
         require_standalone(package)
         if package_inputs != {name: _hash(package / name) for name in
                               ("lakefile.toml", "lakefile.lean", "lean-toolchain", "lake-manifest.json")

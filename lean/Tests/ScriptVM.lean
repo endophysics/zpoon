@@ -25,7 +25,7 @@ private def report (name : Json) (plan : VM.Plan Unit) (events : List VM.Event)
     | .error cause => (reprStr cause).splitOn "." |>.getLast!
   return Json.mkObj [("id", name), ("status", .str status), ("events", .arr (events.toArray.map ScriptBackend.eventJson))]
 
-private def component (backend : ScriptBackend.Backend) (row : Json) : IO Json := do
+private def component (backend : ScriptBackend.Backend) (row : Json) (localSha : Bool) : IO Json := do
   let name ← get (row.getObjVal? "id")
   let unlock ← get (row.getObjVal? "unlock" >>= decodeHex)
   let lock ← get (row.getObjVal? "lock" >>= decodeHex)
@@ -44,7 +44,9 @@ private def component (backend : ScriptBackend.Backend) (row : Json) : IO Json :
       results.set rest
       return VM.Event.verify trial (← get (answer.getObjVal? "digest" >>= decodeHex))
         (← get (answer.getObjValAs? Bool "result"))
-    | _ => backend.call (Json.mkObj [("id", name), ("ordinal", toJson n)]) event
+    | _ =>
+      let context := Json.mkObj [("id", name), ("ordinal", toJson n)]
+      if localSha then backend.callSha context event else backend.call context event
   let plan := VM.execute ctx unlock lock
   let (events,result) ← ScriptTrace.drive call plan
   unless (← results.get).isEmpty do throw (IO.userError "surplus scheduled result")
@@ -78,7 +80,7 @@ private def challenge (plan : VM.Plan Unit) (events : List VM.Event) : IO Json :
     check "ignored" [h,a,.verify t d false,c,.verify v f true],
     check "false" [h,a,.verify t d false,b,.verify u e true,c,.verify v f false]]
 
-private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) : IO Json := do
+private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) (localSha : Bool) : IO Json := do
   let name ← get (row.getObjVal? "id")
   let refuse := Json.mkObj [("id", name), ("status", .str "source"), ("events", .arr #[])]
   let raw ← get (row.getObjVal? "sourceHex" >>= decodeHex)
@@ -102,7 +104,7 @@ private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) 
   let plan := ScriptExecution.program tx i wire coin
   let batches ← IO.mkRef #[]
   let signing ← IO.mkRef #[]
-  let (events,result) ← ScriptTrace.drive (ScriptTrace.answer backend batches signing job ordinal tx previous i name) plan
+  let (events,result) ← ScriptTrace.drive (ScriptTrace.answer backend batches signing job ordinal tx previous i name · · false localSha) plan
   let hashes := (← signing.get).toList
   let position ← IO.mkRef 0
   let checked ← ScriptDigest.checkM (fun _ => do
@@ -112,9 +114,10 @@ private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) 
   unless checked.isOk && (← position.get) == (← batches.get).size do
     throw (IO.userError "inconsistent Script signing exchanges")
   let response ← report name plan events result
-  if (row.getObjValAs? Bool "historical").toOption == some true then
-    let pureCheck := ScriptDigest.check Zcash.Primitives.Blake2b256.hash tx previous i events hashes
-    unless pureCheck.isOk do throw (IO.userError "pure signing disagreement")
+  if localSha || (row.getObjValAs? Bool "historical").toOption == some true then
+    if (row.getObjValAs? Bool "historical").toOption == some true then
+      let pureCheck := ScriptDigest.check Zcash.Primitives.Blake2b256.hash tx previous i events hashes
+      unless pureCheck.isOk do throw (IO.userError "pure signing disagreement")
     let replies := (← batches.get).map fun batch => Json.arr <| batch.toArray.map fun reply =>
       Json.mkObj [("request", Zcash.Runtime.SignatureDigest.requestJson reply.request),
         ("digest", .str (Zcash.Runtime.LegacyIdentity.encodeHex reply.digest))]
@@ -170,7 +173,10 @@ private def rawDemand (row : Json) : IO Json := do
   | _ => throw (IO.userError "expected a pre-V5 raw transaction")
 
 public def main (args : List String) : IO Unit := do
-  let [path] := args | throw (IO.userError "expected historical-canopy-reference")
+  let (path, localSha) ← match args with
+    | [path] => pure (path, false)
+    | [path, "--concrete-sha"] => pure (path, true)
+    | _ => throw (IO.userError "expected historical-canopy-reference [--concrete-sha]")
   let backend ← ScriptBackend.Backend.create path
   try
     let stdin ← IO.getStdin
@@ -181,7 +187,7 @@ public def main (args : List String) : IO Unit := do
       job := job + 1
       let row ← get (Json.parse line)
       let result ← if (row.getObjVal? "raw").isOk then rawDemand row
-        else if (row.getObjVal? "sourceHex").isOk then original backend job row else component backend row
+        else if (row.getObjVal? "sourceHex").isOk then original backend job row localSha else component backend row localSha
       IO.println result.compress
   finally
     backend.stop

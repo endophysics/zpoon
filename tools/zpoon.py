@@ -17,7 +17,7 @@ from urllib.parse import quote
 sys.dont_write_bytecode = True
 import catalog
 import integrity
-from lean_artifacts import require_standalone
+from lean_artifacts import checked_lean_toolchain, require_standalone, selected_lake
 import module_audits
 import native_semantics
 import offline_config
@@ -26,13 +26,13 @@ import public_consumer
 import source_inventory
 import upgrade_identities
 from source_identity import ZEBRA_UPSTREAM, provision_vendor
-from qualification import CATALOG_TESTS, run_unittest_controls
+from qualification import CATALOG_TESTS, SHA_TESTS, run_unittest_controls
 from observations import canonical_hash, identity, source_closure, fresh_pass
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / "requirements/current-contract.json"
 DOC = ROOT / "docs/consensus-coverage.md"
-LAKE = os.environ.get("ZPOON_LAKE", "lake")
+LAKE = selected_lake()
 
 
 def selected_modules(root: Path = ROOT, *, source_names=None) -> tuple[list[str], list[str]]:
@@ -46,11 +46,8 @@ def run_checked(argv: list[str], cwd: Path = ROOT) -> None:
 def current_model(plain: dict) -> tuple[dict, dict]:
     module_audits.check(ROOT)
     modules, applications = selected_modules()
-    lock = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())
-    lean = lock["lean"]
     reported = subprocess.check_output([LAKE, "env", "lean", "--version"], cwd=ROOT / "lean", text=True).strip()
-    if lean["release"].removeprefix("v") not in reported or lean["source_commit"] not in reported:
-        raise ValueError(f"wrong Lean toolchain: {reported}")
+    lean = checked_lean_toolchain(ROOT, reported)
     run_checked([LAKE, "build", *("+" + m for m in modules), *applications,
                  "Zcash.Meta.IntegrityExport", "Tests"], ROOT / "lean")
     integrity.verify_artifact_groups(ROOT, [*modules, *applications, "Zcash.Meta.CompilerLowering", "Zcash.Meta.IntegrityExport"], lake=LAKE)
@@ -123,7 +120,8 @@ def check_rust_layers(root: Path) -> None:
                 pending.extend(edges.get(dependency, ()))
 
 
-def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = True) -> str:
+def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = True,
+               sha_output: Path | None = None) -> str:
     check_rust_layers(ROOT)
     current, exported = current_model(model)
     result = integrity.check(ROOT, current, exported, CONTRACT, expected)
@@ -146,6 +144,13 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         public_consumer.check_visibility(
             consumer, experimental=(ROOT / "lean/Zcash/Experimental/NU8.lean").is_file())
     run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
+    # Bounded verification delegates catalog controls, never the compiled SHA witnesses.
+    import concrete_sha_qualification as sha
+    with tempfile.TemporaryDirectory(prefix="zpoon-sha-") as temporary:
+        evidence = sha_output.resolve() if sha_output else Path(temporary) / "fast"
+        run_checked([sys.executable, "-B", "tools/qualification.py", "--root", str(ROOT),
+                     "--output", str(evidence), sha.FAST])
+        print(sha.FAST, sha.verify_fast(evidence), "native campaign not selected")
     if scripted_controls:
         run_checked([LAKE, "build", "historical_worker", "historical_policy_observer",
                      "offline_context_probe"], ROOT / "lean")
@@ -154,7 +159,8 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
             directory = Path(temporary)
             try:
                 _, cases, _ = run_unittest_controls(
-                    ROOT, directory, gate="check", tests=(*CATALOG_TESTS, "test_lean_json_transport.py"),
+                    ROOT, directory, gate="check",
+                    tests=tuple(t for t in CATALOG_TESTS if t not in SHA_TESTS) + ("test_lean_json_transport.py",),
                     family="catalog and compiled transport")
             except ValueError:
                 for log in directory.glob("*.stderr.log"):
@@ -285,7 +291,8 @@ def main() -> int:
     parser.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256") or None)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("consumer", help="run the pure public workflows, without vendor or corpus provisioning")
-    sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
+    check = sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
+    check.add_argument("--sha-output", type=Path, help="retain the mandatory fast SHA receipt in a fresh directory")
     vendor = sub.add_parser("vendor", help="provision exact vendored sources into a Gitless package")
     vendor.add_argument("dependency", choices=("zebra",))
     vendor.add_argument("--repository", default=ZEBRA_UPSTREAM,
@@ -422,7 +429,7 @@ def main() -> int:
                 integrity.apply(CONTRACT, candidate)
             return 0
         if args.command == "check":
-            pure_check(model, args.expected_contract_digest)
+            pure_check(model, args.expected_contract_digest, sha_output=args.sha_output)
             return 0
         if args.command == "adversarial":
             import historical_adversarial

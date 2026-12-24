@@ -36,13 +36,18 @@ abbrev Batches := IO.Ref (Array (List Batch.Reply))
 def answer (backend : ScriptBackend.Backend) (batches : Batches)
     (signing : IO.Ref (Array VM.Event)) (job txIndex : Nat)
     (tx : TxView) (previous : List Output) (input : Nat) (identity : Json)
-    (ordinal : Nat) (event : VM.Event) (concrete : Bool := false) : IO VM.Event := do
+    (ordinal : Nat) (event : VM.Event) (concrete : Bool := false) (localSha : Bool := false)
+    (hash160 : Option (IO.Ref (Array VM.Event)) := none) : IO VM.Event := do
   let context := Json.mkObj [("source", identity), ("job", toJson job), ("transaction", toJson txIndex),
     ("version", toJson (version tx)), ("branch", toJson tx.branch), ("input", toJson input),
     ("ordinal", toJson ordinal)]
   match event with
   | .attempt _ => throw (IO.userError "script-backend protocol: attempt is local")
-  | .hash .. => backend.call context event
+  | .hash _ algorithm .. =>
+    let reply ← if localSha then backend.callSha context event else backend.call context event
+    if localSha && algorithm == .hash160 then
+      if let some retained := hash160 then retained.modify (·.push reply)
+    return reply
   | .verify trial .. =>
     let exchange := fun requests => do
       let replies ← if concrete then ScriptBackend.Backend.localBlake requests else backend.blake requests
@@ -55,14 +60,16 @@ def answer (backend : ScriptBackend.Backend) (batches : Batches)
     | .ok (.ready digest) => backend.call context (.verify trial digest.val false)
     | .ok (.sha256d bytes) =>
       let call := VM.Event.hash trial.candidate.site .hash256 bytes .empty
-      let reply ← backend.call (context.setObjVal! "trial" (ScriptBackend.eventJson (.attempt trial.candidate))) call
+      let signingContext := context.setObjVal! "trial" (ScriptBackend.eventJson (.attempt trial.candidate))
+      let reply ← if localSha then backend.callSha signingContext call else backend.call signingContext call
       let .hash _ _ _ digest := reply | throw (IO.userError "script-backend protocol: signing hash")
       signing.modify (·.push reply)
       backend.call context (.verify trial digest false)
 
 def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
     (projection : MixedBlockProjection.Projection) (prepared : Prepared) (receipts : List Receipt)
-    (concrete : Bool := false) :
+    (concrete : Bool := false) (localSha : Bool := false)
+    (hash160 : Option (IO.Ref (Array VM.Event)) := none) :
     IO (List Receipt) := do
   -- A malformed or refused native frame must reach the usual completion
   -- guard unchanged. Never request work on a foreign previous-output vector.
@@ -86,7 +93,7 @@ def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
         if failed then break
         let signing ← IO.mkRef #[]
         let (events, verdict) ← drive (fun ordinal event =>
-          answer backend batches signing job r.job.txIndex tx r.job.previousOutputs i origin ordinal event concrete)
+          answer backend batches signing job r.job.txIndex tx r.job.previousOutputs i origin ordinal event concrete localSha hash160)
           (program tx i wire coin)
         inputs := inputs.push ⟨i, events, (← signing.get).toList⟩
         i := i+1
@@ -100,14 +107,18 @@ structure Capture where
   position : IO.Ref Nat
   concrete : Bool
   mismatch : IO.Ref Bool
+  localSha : Bool
+  hash160 : Array VM.Event
 
 def capture (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
-    (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false) : IO Capture := do
+    (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false)
+    (localSha : Bool := false) : IO Capture := do
   let provider ← ScriptBackend.Backend.create path
   try
     let batches ← IO.mkRef #[]
-    let enriched ← attach provider batches job projection prepared receipts concrete
-    return ⟨enriched, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false⟩
+    let hash160 ← IO.mkRef #[]
+    let enriched ← attach provider batches job projection prepared receipts concrete localSha (some hash160)
+    return ⟨enriched, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false, localSha, ← hash160.get⟩
   finally
     provider.stop
 
@@ -127,6 +138,17 @@ def Capture.exchange [Monad m] [MonadLiftT IO m] (run : Capture)
         liftM (run.mismatch.set true : IO Unit)
         return []
     pure retained
+
+/-- Compare published HASH160 events with the exact replies obtained from the
+transformed RIPEMD160 requests before those events were consumed by the VM. -/
+def Capture.shaBound (run : Capture) (receipts : List Receipt) : Bool :=
+  if !run.localSha then false else
+  let events := receipts.flatMap fun r =>
+    match r.scriptExecution with
+    | none => []
+    | some t => t.inputs.flatMap fun row => row.events.filter fun event =>
+      match event with | .hash _ .hash160 .. => true | _ => false
+  events == run.hash160.toList
 
 def Capture.replayMismatch (run : Capture) : IO Bool :=
   run.mismatch.get
@@ -204,6 +226,38 @@ def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) := d
     result := result.push {r with scriptExecution := some altered}
     changed := true
   unless changed do throw (IO.userError "challenge did not reach a signature check")
+  return result.toList
+
+/-- Corrupt one actual retained local SHA event or signing digest. -/
+def challengeSha (name : String) (receipts : List Receipt) : IO (List Receipt) := do
+  unless name == "sha-event" || name == "sha-signing" do
+    throw (IO.userError "unknown SHA challenge")
+  let mut changed := false
+  let mut result := #[]
+  for r in receipts do
+    let some t := r.scriptExecution | result := result.push r; continue
+    let mut inputs := #[]
+    for row in t.inputs do
+      let mutate := fun (changed : Bool) (e : VM.Event) => match e with
+        | .hash site algorithm input output =>
+          if !changed && !output.isEmpty &&
+              (algorithm == .sha256 || algorithm == .hash256 || (name == "sha-event" && algorithm == .hash160)) then
+            (true, VM.Event.hash site algorithm input (output.set! 0 (output[0]! ^^^ 1)))
+          else (false, e)
+        | _ => (false, e)
+      let mut events := #[]
+      for e in row.events do
+        let (altered, e') := if name == "sha-event" then mutate changed e else (false, e)
+        if altered then changed := true
+        events := events.push e'
+      let mut signing := #[]
+      for e in row.signing do
+        let (altered, e') := if name == "sha-signing" then mutate changed e else (false, e)
+        if altered then changed := true
+        signing := signing.push e'
+      inputs := inputs.push {row with events := events.toList, signing := signing.toList}
+    result := result.push {r with scriptExecution := some {t with inputs := inputs.toList}}
+  unless changed do throw (IO.userError "SHA challenge did not reach a hash")
   return result.toList
 
 def traceJson (receipts : List Receipt) : Json := .arr <| (receipts.filterMap fun r =>

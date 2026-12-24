@@ -50,7 +50,12 @@ class ProcessSupervisionError(ProcessInfrastructureError):
     """The supervisor itself failed, not the job or its resource budget."""
 
 
+SHA_TESTS = (
+    "test_concrete_sha_vectors.py", "test_concrete_sha_script.py", "test_concrete_sha_history.py",
+    "test_concrete_sha_gate.py", "test_sha_delivery.py",
+)
 CATALOG_TESTS = (
+    *SHA_TESTS,
     "test_lean_header.py",
     "test_qualification_obligations.py",
     "test_public_consumer.py",
@@ -109,6 +114,49 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    "test_concrete_sha_vectors.py": {
+        "EvidenceControls.test_reference_and_controls",
+        "EvidenceControls.test_coupled_wrong_digest_is_not_accepted",
+        "EvidenceControls.test_wrong_double_and_length_are_not_accepted",
+        "EvidenceControls.test_untruthful_correct_echo_cannot_be_silently_accepted",
+        "EvidenceControls.test_missing_and_substituted_evidence_rejected",
+        "EvidenceControls.test_absolute_lake_without_global_lean",
+        "EvidenceControls.test_shadowed_lean_does_not_supply_report",
+        "EvidenceControls.test_wrong_selected_identity",
+        "EvidenceControls.test_resealed_compiler_mismatch",
+    },
+    "test_concrete_sha_script.py": {
+        "LocalOpcodeControls.test_direct_corpus_source_digest_and_result",
+        "LocalOpcodeControls.test_local_positive_and_missing_work",
+        "LocalOpcodeControls.test_wrong_source_and_digest_rejected",
+        "LocalOpcodeControls.test_substituted_schedule_and_reference_rejected",
+        "LocalOpcodeControls.test_provider_trap_and_failed_probe",
+        "LocalOpcodeControls.test_provider_substitution_rejected",
+    },
+    "test_concrete_sha_history.py": {
+        "HistoryReaderControls.test_promised_families_and_explicit_absences",
+        "HistoryReaderControls.test_sha1_only_missing_and_substituted_families_rejected",
+        "HistoryReaderControls.test_signing_is_not_direct_opcode_coverage",
+        "HistoryReaderControls.test_sha_batch_digest_and_input_association",
+        "HistoryReaderControls.test_script_digest_input_and_provider_selection",
+        "HistoryReaderControls.test_timing_classification_and_interval_controls",
+    },
+    "test_concrete_sha_gate.py": {
+        "GateControls.test_missing_required_work",
+        "GateControls.test_zero_exit_is_not_execution",
+        "GateControls.test_missing_family_and_same_count_substitution",
+        "GateControls.test_missing_runtime_path_or_private_claim",
+    },
+    "test_sha_delivery.py": {
+        "ShaDeliveryTests.test_complete_distribution_and_separate_preflight",
+        "ShaDeliveryTests.test_missing_index_and_wrong_expected",
+        "ShaDeliveryTests.test_missing_or_substituted_archive",
+        "ShaDeliveryTests.test_wrong_scope_and_revision_in_archive",
+        "ShaDeliveryTests.test_missing_and_extra_members",
+        "ShaDeliveryTests.test_reader_and_checkout_binding",
+        "ShaDeliveryTests.test_substituted_archived_reader_and_incomplete_index",
+        "ShaDeliveryTests.test_issue_external_paths_and_reject_wrong_revision",
+    },
     "observation_controls.py": {
         'ObservationControls.test_zero_native_work_and_missing_native_prerequisite_are_not_success',
         'ObservationControls.test_full_report_cannot_suppress_a_selected_scenario',
@@ -1149,6 +1197,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     recovery.set_defaults(run_component=run_sapling_recovery)
     import concrete_blake_qualification as concrete_blake
     concrete_blake.arguments(subcommands.add_parser(concrete_blake.GATE))
+    import concrete_sha_qualification as concrete_sha
+    concrete_sha.arguments(subcommands)
     import history_mmr_qualification
     history = subcommands.add_parser(history_mmr_qualification.GATE)
     history.set_defaults(run_component=history_mmr_qualification.run)

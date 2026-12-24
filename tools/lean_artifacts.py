@@ -7,7 +7,21 @@ assert that any of the paths exists or that the remaining cache is valid.
 """
 from pathlib import Path
 import os
+import re
 import tomllib
+
+
+def selected_lake() -> str:
+    return os.environ.get('ZPOON_LAKE', 'lake')
+
+
+def checked_lean_toolchain(root: Path, reported: str) -> dict:
+    """Check the observed release and source commit, not the host triple."""
+    lean = tomllib.loads((root / 'toolchains.lock.toml').read_text())['lean']
+    version = re.search(r'\bversion ([^,\s)]+).*?\bcommit ([^,\s)]+)', reported) if isinstance(reported, str) else None
+    if not version or version.groups() != (lean['release'].removeprefix('v'), lean['source_commit']):
+        raise ValueError(f'wrong Lean toolchain: {reported}')
+    return lean
 
 
 def require_standalone(lean: Path) -> None:
