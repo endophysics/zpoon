@@ -41,8 +41,8 @@ runtime backends and external vectors; these are not pure install prerequisites.
 
 ## Reusable hashes
 
-The checked-in path dependency `lean/ethlib` is a source-only extract of the
-local EthLib candidate. No sibling checkout or prebuilt modules are required.
+`lean/ethlib` contains the EthLib sources for BLAKE2b and its proofs.
+Lake builds these modules from source, so no separate checkout is required.
 Use it as a Lake path dependency named `EthLib` for
 [standalone BLAKE2b](../examples/public/EthLibClient.lean), or import
 [the BLAKE2s leaf](../examples/public/Blake2sClient.lean) from `zcashLean`.

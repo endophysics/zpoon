@@ -12,6 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import bonsai_session as session
 
+# These stdlib-only diagnostics should not run site hooks inside the short deadlines.
+PYTHON = (sys.executable, '-I', '-S', '-u', '-c')
+
 
 class Sessions(unittest.TestCase):
     def setUp(self):
@@ -22,7 +25,7 @@ class Sessions(unittest.TestCase):
         self.err = self.root / 'stderr'
 
     def worker(self, code, timeout=0.4):
-        return session.Session([sys.executable, '-u', '-c', code], cwd=self.root,
+        return session.Session([*PYTHON, code], cwd=self.root,
                                timeout=2, step_timeout=timeout,
                                stdout_path=self.out, stderr_path=self.err)
 
@@ -52,31 +55,33 @@ class Sessions(unittest.TestCase):
             ("import sys; sys.stdout.buffer.write(b'\\xff\\xfe{\\0}\\0\\n')", 'malformed JSON frame', 'receive'),
             ("import sys; print('{}'); sys.stderr.buffer.write(b'\\xff')", 'non-UTF-8', 'finish'),
             ("print('{\"a\":1,\"a\":2}', flush=True)", 'malformed JSON frame', 'receive'),
-            ("import time; time.sleep(3)", 'timeout', 'receive'),
+            ("import sys,time; print('stalled', file=sys.stderr); time.sleep(3)", 'timeout', 'receive'),
             ("pass", 'early stdout EOF', 'receive'),
             ("import sys; sys.stdout.write('{}'); sys.stdout.flush()", 'unterminated', 'receive'),
             ("import sys; print('{}', flush=True); sys.exit(7)", 'nonzero exit', 'finish'),
             ("print('{}', flush=True); print('{}', flush=True)", 'surplus stdout', 'finish'),
-            ("import time; print('{}', flush=True); time.sleep(.1); print('extra', flush=True)", 'surplus stdout', 'finish'),
-            ("import time; print('{}', flush=True); input(); time.sleep(3)", 'timeout', 'exchange'),
+            ("import sys,time; print('{}'); sys.stdin.read(); time.sleep(.1); print('extra')", 'surplus stdout', 'finish'),
+            ("import sys,time; print('{}'); input(); print('stalled', file=sys.stderr); time.sleep(3)", 'timeout', 'exchange'),
         ]
         for code, error, operation in cases:
             with self.subTest(error=error, operation=operation):
-                with self.assertRaisesRegex(session.ProtocolError, error):
-                    with self.worker(code) as s:
-                        if operation != 'receive':
-                            s.receive()
+                with self.worker(code) as s:
+                    if operation != 'receive':
+                        self.assertEqual(s.receive(), {})
+                    with self.assertRaisesRegex(session.ProtocolError, error):
                         if operation == 'receive':
                             s.receive()
                         elif operation == 'exchange':
                             s.exchange(b'{}\n')
                         else:
                             s.finish()
+                if error == 'timeout':
+                    self.assertEqual(self.err.read_bytes(), b'stalled\n')
                 self.assertIsNotNone(s.proc.poll())
 
     def test_capture_surplus_and_partial_on_failure(self):
         with self.assertRaisesRegex(session.ProtocolError, 'surplus stdout'):
-            with self.worker("import time; print('{}', flush=True); time.sleep(.1); print('surplus', flush=True)") as s:
+            with self.worker("import sys; print('{}'); sys.stdin.read(); print('surplus')") as s:
                 s.receive()
                 s.finish()
         self.assertEqual(self.out.read_bytes(), b'{}\nsurplus\n')
@@ -99,10 +104,10 @@ class Sessions(unittest.TestCase):
             with self.assertRaisesRegex(session.ProtocolError, 'stderr output limit'):
                 with self.worker("import sys,time; sys.stderr.write('e'*100); sys.stderr.flush(); time.sleep(3)") as s:
                     s.receive()
-        with self.assertRaisesRegex(session.ProtocolError, 'timeout'):
-            with self.worker("import time; print('{}', flush=True); time.sleep(3)") as s:
-                s.receive()
-                s.exchange(b'"' + b'x' * (4 * 1024 * 1024) + b'"\n')
+        with self.worker("import time; print('{}'); time.sleep(3)") as s:
+            self.assertEqual(s.receive(), {})
+            with self.assertRaisesRegex(session.ProtocolError, 'timeout'):
+                s.send(b'"' + b'x' * (4 * 1024 * 1024) + b'"\n')
         self.assertIsNotNone(s.proc.poll())
 
     def test_large_valid_frame(self):
@@ -113,12 +118,12 @@ class Sessions(unittest.TestCase):
         self.assertEqual(self.out.stat().st_size, 2 * 1024 * 1024 + 3)
 
     def test_total_deadline_includes_caller_work(self):
-        with self.assertRaisesRegex(session.ProtocolError, 'timeout'):
-            with session.Session([sys.executable, '-u', '-c',
-                                  "import time; print('{}', flush=True); time.sleep(3)"],
-                                 cwd=self.root, timeout=.2, step_timeout=1) as s:
-                s.receive()
-                time.sleep(.25)
+        # A second frame is available: only the total deadline should prevent reading it.
+        with session.Session([*PYTHON, "print('{}'); print('{}')"],
+                             cwd=self.root, timeout=.2, step_timeout=1) as s:
+            self.assertEqual(s.receive(), {})
+            time.sleep(.25)
+            with self.assertRaisesRegex(session.ProtocolError, 'timeout'):
                 s.receive()
 
     def test_cancellation_and_closed_input(self):
@@ -135,36 +140,38 @@ class Sessions(unittest.TestCase):
                 s.send(b'{}\n')
         self.assertIsNotNone(s.proc.poll())
 
-    def test_group_cleanup_on_schema_failure(self):
-        pidfile = self.root / 'child.pid'
-        child = "import os,time; open('child.pid','w').write(str(os.getpid())); time.sleep(30)"
-        code = ("import subprocess,sys,time; subprocess.Popen([sys.executable,'-c'," + repr(child) + "]); "
-                "\nwhile not __import__('os').path.exists('child.pid'): time.sleep(.005)\n"
-                "print('{}', flush=True); time.sleep(30)")
-        with self.assertRaisesRegex(ValueError, 'schema'):
-            with self.worker(code) as s:
-                s.receive()
-                raise ValueError('schema')
-        pid = int(pidfile.read_text())
-        status = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
-        self.assertTrue(not status or status.startswith('Z'), status)
+    def group_worker(self, *, exit_leader):
+        # The child signals readiness on inherited stdout only after closing the PID file.
+        child = ("import os,time; from pathlib import Path; "
+                 "Path('child.pid').write_text(str(os.getpid())); print('{}'); time.sleep(30)")
+        code = f"import subprocess; child = subprocess.Popen({[*PYTHON, child]!r})"
+        if not exit_leader:
+            code += "; child.wait()"
+        return self.worker(code)
+
+    def assert_group_stopped(self, s):
         self.assertIsNotNone(s.proc.poll())
+        pid = int((self.root / 'child.pid').read_text())
+        result = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True)
+        status = result.stdout.strip()
+        # A reparented dead child may briefly remain a zombie, which is not running.
+        self.assertTrue((result.returncode == 1 and not status) or
+                        (result.returncode == 0 and status.startswith('Z')), result)
+
+    def test_group_cleanup_on_schema_failure(self):
+        with self.assertRaisesRegex(ValueError, 'schema'):
+            with self.group_worker(exit_leader=False) as s:
+                self.assertEqual(s.receive(), {})
+                raise ValueError('schema')
+        self.assert_group_stopped(s)
 
     def test_group_cleanup_after_leader_exit(self):
-        pidfile = self.root / 'child.pid'
-        child = "import os,time; open('child.pid','w').write(str(os.getpid())); time.sleep(30)"
-        code = ("import subprocess,sys,time; subprocess.Popen([sys.executable,'-c'," + repr(child) + "]); "
-                "\nwhile not __import__('os').path.exists('child.pid'): time.sleep(.005)\n"
-                "print('{}', flush=True)")
-        with self.assertRaisesRegex(session.ProtocolError, 'timeout'):
-            with self.worker(code) as s:
-                s.receive()
+        with self.group_worker(exit_leader=True) as s:
+            self.assertEqual(s.receive(), {})
+            self.assertEqual(s.proc.wait(timeout=1), 0)
+            with self.assertRaisesRegex(session.ProtocolError, 'timeout'):
                 s.finish()
-        pid = int(pidfile.read_text())
-        # A reparented dead child may briefly remain a zombie, which is not running.
-        status = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
-        self.assertTrue(not status or status.startswith('Z'), status)
-        self.assertIsNotNone(s.proc.poll())
+        self.assert_group_stopped(s)
 
 
 if __name__ == '__main__':
