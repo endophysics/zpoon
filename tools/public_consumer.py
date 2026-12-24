@@ -175,12 +175,24 @@ def check_resolved_imports(consumer: Path, package: Path, nodes: dict, *, offlin
             raise ValueError(f"source changed during consumer build: {importer}")
     # Lake computes its environment only once. The subprocess remains inside
     # the same sandbox for the external consumer and all Lean invocations.
-    script = ("import json,subprocess,sys\n"
-              "def lean(*args):\n"
-              " return subprocess.run(['lean',*args],check=True,text=True,capture_output=True).stdout\n"
-              "paths=json.loads(sys.argv[1])\n"
-              "print(json.dumps({'prefix':lean('--print-prefix').strip(),"
-              "'deps':{name:lean('--deps',path).splitlines() for name,path in paths.items()}}))\n")
+    # Lean takes one input per --deps. Overlap independent starts, preserving
+    # source order and propagating any resolver failure before using the result.
+    script = """\
+import json, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+def lean(*args):
+    return subprocess.run(['lean', *args], check=True, text=True, capture_output=True).stdout
+
+def dependencies(path):
+    return lean('--deps', path).splitlines()
+
+paths = json.loads(sys.argv[1])
+prefix = lean('--print-prefix').strip()
+with ThreadPoolExecutor(max_workers=4) as pool:
+    deps = dict(zip(paths, pool.map(dependencies, paths.values()), strict=True))
+print(json.dumps({'prefix': prefix, 'deps': deps}))
+"""
     sources = {name: node["source"] for name, node in nodes.items()}
     args = [LAKE, "env", sys.executable, "-c", script, json.dumps(sources)]
     if offline:
