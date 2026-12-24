@@ -1,6 +1,6 @@
 # Maintenance closure — Lean 4.37.1
 
-**R1 and R2 fixed. Q1 partial. Q2 measured.** Selected code before this handoff: main `7e959c64410d`, experimental NU8 `a58e05ad81ce`. The observations below do not qualify later SHA, scenario or resource work. See `maintenance/applicability.json` (origins, revisions, source-v2 and contract digests), `maintenance/turnaround.json` (raw samples) and `maintenance/index.json` (14 external `.tar.xz` capsules). In the review directory these files sit beside this note. Paths in logs identify original producers; do not execute saved commands.
+**R1 and R2 fixed. Q1 partial. Q2 measured.** The original producer observations below are for main `7e959c64410d` and experimental NU8 `a58e05ad81ce`, not later reader, SHA, scenario or resource changes. See `maintenance/applicability.json` (origins, revisions, source-v2 and contract digests), `maintenance/turnaround.json` (raw samples) and `maintenance/index.json` (14 external `.tar.xz` capsules). Their original copies are under `delivery/` in the metadata supplement. Do not execute recorded commands or untrusted payloads.
 
 ## Corrections
 
@@ -33,8 +33,56 @@ Wall seconds on a shared Apple M3 Max, 16 cores, 64 GiB, Lean 4.37.1 `6be762c457
 
 Implementation rebuilt Exec, Proofs, migration and the client. Private and comment edits rebuilt one proof-side job each and no client job. The private companion changed despite stable public `.olean`; all edits changed source identity. Every trial rechecked traces and private export and ran both client modes. Four independent `lean --deps` processes now overlap inside one Lake environment; no result cache. Three before and three after per track matched all 62 sources, 257 ordered bindings and the executable hash within each track. Raw wall, self and reaped-child CPU, setup, discovery, hashing, fixtures, native, reader and packing samples overlap; do not sum them as elapsed time or infer universal speedups.
 
+## Review follow-up — retained evidence, not a new campaign
+
+The 14 capsules, the detached inventories, both reports, index, original note, 20 logs and outer checksums are unchanged. `REPORT-REVISION.json` identifies the original report commits. The corrected reader is a separate distribution: `maintenance/reader/` at main `887155ad2c62c23f958c9f9371ec2713f3fb0297` or NU8 `013b7376239eede6476369f2dcb440f2c876ba68` over the original recipe Python files. `READER.json` lists the resulting files and hashes. The old `recipes` capsule remains historical data, not the acceptance reader.
+
+- **Fresh Python controls:** 14 NU8 inventory; 17 public and four header tests per track. Fake Lake/Lean children exercised the real four-worker batch, reverse completion, ordered bindings and failure without successful output. This new test changes the test tree; do not substitute the new tips for the original source selections. Both backlog/rendered/contract byte comparisons, `docs --check` and digest-pinned queries passed.
+- **Retained:** restored both complete source-v2 inventories and checked the compiler exports (45,726 / 65,912 declarations), common, native, mixed history, NU8 activation/concrete and historical transition slices. No fresh compilation, sandbox installation, native campaign or performance sampling. The compiled nested-comment positive is from the original NU8 producer. The Rust provider and ancestry limitations above still apply.
+- **Refusals:** all ten reviewer mutants failed at the intended checks. Repacked main-checks variants with a duplicated three-test suite or a failed Script actor passed relocation, then failed semantic readback and the corresponding report check. These are synthetic controls, not replacement evidence. The checker requires the two/seven chosen suites (6/49 executions), client launches and installation identities, original Script sources and streams, component probes, V7 associations and aggregate outcomes. It checks recorded artifacts, not the present existence of historical executables.
+- `maintenance-review-results.tar.xz` contains the separate follow-up note and logs under `results/`. See `logs/{preflight,original-final-validation,final-validation,report,semantic-controls,reviewer-controls}.log`, `logs/reviewer/` and the per-scope logs. Original logs remain under `delivery/review-logs/`.
+
 ## Detached review
 
-Authenticate `index.json` against this handoff commit, then check `SHA256SUMS` from the external review directory. `index.json` gives exact sizes, hashes, member counts, manifests and external files. Executables and compiled companions are identified, not shipped. Retained checks do not run Lean or native producers. Fixtures can contain deterministic test-only material. Supply the six omitted fonts from each pinned ZIP source tree and the pinned Zebra checkout. Historical transition replay also needs 28 excluded upstream files by hash.
+Start with independently trusted copies of this note and the selected reader. Use absolute paths, normal Python assertions and an empty `W`. Set `U` to the upload directory. Authenticate the upload ledger separately; its supplemental checksums are not the original producer ledger. Verify the following SHA-256 pins **before** extraction:
 
-Use a trusted checkout at the selected revision as cwd (NU8 for shared scopes). Inspect `recipes` independently before trusting its Python files; use absolute paths and normal assertions. With `D` the review directory, `R` the trusted recipe directory, `B` an empty directory, `T` `main` or `nu8`, run `python3 -B "$R/relocate.py" "$D" "$D/index.json" "$B/$S" "$S"` for each `$T-source`, `$T-compiler`, `$T-checks`, `$T-mixed` and, on NU8, `nu8-activation` and `nu8-concrete`. Run `python3 -B "$R/readback.py" "$B" "$T" project common native history` and append `activation` on NU8. For `transition-retained` append the independently provisioned modern source directory (`zebra/`, `zips/`) and trusted historical reader tree at `526eaf014d99` to the relocation command. That reader requires the exact original tree and reconstructed archive hashes. The two older supplements use internal `SHA256SUMS` plus exact membership instead of `relocate.py`. See `review-logs/` for the actual relocated checks, including missing, extra and substituted member refusals.
+| File | SHA-256 |
+|---|---|
+| `maintenance-metadata.tar.xz` | `837bd25e14f38f07e9a355bc71e3320bcc82549fd3e7ff3f5deb70c994065cdd` |
+| `maintenance-reader.tar.xz` | `525bc0c979be7d28c991d37cd615127bcd514bcfbad5beab47f313326bd7c442` |
+| `delivery/SHA256SUMS` (after extraction) | `67b83a5c0817cf7106adaa4f43e2950b82250c654dd90b6150d868f9557a7f5d` |
+
+Prepare `M` and `N` as independent main and NU8 checkouts at the **original report** revisions `2bc3935639e08d209544ed6cfb605f3c3c5d1242` and `47def978b23d20bf5e11e067c8d3d7dec7a6f8b9`. These carry the selected code plus its reports. Provide complete `vendor/zebra` at `534549fe6b4c851b4785515fd03380cbea9e1a23` and the six pinned `atlas/source/zcash-zips-source/static/assets/fonts/` files per checkout. Match `index.json` external hashes. For the 28 historical omissions set `P` to the external directory with `zebra/` at `ffb797028f9559fe330ee87f40d23068174cd834` and `zips/` at `a2273ec795575a5d2e509fedec37b771c610b598`. Set `H` to the independently trusted transition reader (base `526eaf014d99cc525524e49fd332eac098ed553f`, reader tree `429a61d789da6506c8d989c54085972775230d84761c441bc923a12b808b1fc9`). No fonts or executable dependencies are supplied here.
+
+```sh
+set -eu
+(cd "$U" && shasum -a 256 -c UPLOAD-SHA256SUMS)
+tar -xJf "$U/maintenance-metadata.tar.xz" -C "$W"
+tar -xJf "$U/maintenance-reader.tar.xz" -C "$W"
+tar -xJf "$U/maintenance-review-results.tar.xz" -C "$W"
+D=$W/delivery R=$W/reader B=$W/readback
+mkdir "$B"
+cd "$N"
+cmp maintenance/index.json "$D/index.json"
+jq -r '.[].name' "$D/index.json" | while read -r name; do cp "$U/$name" "$D/"; done
+python3 -B "$R/delivery_check.py" "$D"
+(cd "$D" && shasum -a 256 -c SHA256SUMS)
+relocate() {
+    scope=$1; shift
+    python3 -B "$R/relocate.py" "$D" "$D/index.json" "$B/$scope" "$scope" "$@"
+}
+for t in main nu8; do
+    if [ "$t" = main ]; then cd "$M"; else cd "$N"; fi
+    for s in source compiler checks mixed; do relocate "$t-$s"; done
+done
+cd "$N"
+for s in nu8-activation nu8-concrete recipes; do relocate "$s"; done
+relocate transition-retained "$P" "$H"
+(cd "$M" && python3 -B "$R/readback.py" "$B" main project common native history)
+python3 -B "$R/readback.py" "$B" nu8 project common native history activation
+python3 -B "$R/report.py" "$W"
+python3 -B "$R/finish.py" "$W" "$M" "$N"
+python3 -B "$R/test_retained.py" "$W" "$M" -v
+```
+
+`report.py` compares the original reports in memory. `finish.py` also checks the two older supplements by exact membership and internal `SHA256SUMS`. Neither issues missing expectations. The last command perturbs temporary copies only. Stop on missing prerequisites; incomplete restoration is not a compiler or feature verdict.
