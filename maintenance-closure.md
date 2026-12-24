@@ -35,12 +35,15 @@ Implementation rebuilt Exec, Proofs, migration and the client. Private and comme
 
 ## Review follow-up — retained evidence, not a new campaign
 
-The 14 capsules, the detached inventories, both reports, index, original note, 20 logs and outer checksums are unchanged. `REPORT-REVISION.json` identifies the original report commits. The corrected reader is a separate distribution: `maintenance/reader/` at main `887155ad2c62c23f958c9f9371ec2713f3fb0297` or NU8 `013b7376239eede6476369f2dcb440f2c876ba68` over the original recipe Python files. `READER.json` lists the resulting files and hashes. The old `recipes` capsule remains historical data, not the acceptance reader.
+The 14 capsules, inventories, reports, index, original note, 20 logs and outer checksums are unchanged. `REPORT-REVISION.json` identifies the original report commits. The round-two reader is `maintenance/reader/` at main `6e6c6be9ede2c0b19e3e53d692cd99c8d5e5a77d` or NU8 `d6c9fc26042d4a35cee431256debd64ec8a595d3` over the original recipe Python files. `READER.json` lists the resulting files and hashes. The old `recipes` capsule remains historical data, not the acceptance reader.
 
-- **Fresh Python controls:** 14 NU8 inventory; 17 public and four header tests per track. Fake Lake/Lean children exercised the real four-worker batch, reverse completion, ordered bindings and failure without successful output. This new test changes the test tree; do not substitute the new tips for the original source selections. Both backlog/rendered/contract byte comparisons, `docs --check` and digest-pinned queries passed.
-- **Retained:** restored both complete source-v2 inventories and checked the compiler exports (45,726 / 65,912 declarations), common, native, mixed history, NU8 activation/concrete and historical transition slices. No fresh compilation, sandbox installation, native campaign or performance sampling. The compiled nested-comment positive is from the original NU8 producer. The Rust provider and ancestry limitations above still apply.
-- **Refusals:** all ten reviewer mutants failed at the intended checks. Repacked main-checks variants with a duplicated three-test suite or a failed Script actor passed relocation, then failed semantic readback and the corresponding report check. These are synthetic controls, not replacement evidence. The checker requires the two/seven chosen suites (6/49 executions), client launches and installation identities, original Script sources and streams, component probes, V7 associations and aggregate outcomes. It checks recorded artifacts, not the present existence of historical executables.
-- `maintenance-review-results.tar.xz` contains the separate follow-up note and logs under `results/`. See `logs/{preflight,original-final-validation,final-validation,report,semantic-controls,reviewer-controls}.log`, `logs/reviewer/` and the per-scope logs. Original logs remain under `delivery/review-logs/`.
+- **Round one:** restored both complete source-v2 inventories and checked the compiler exports (45,726 / 65,912 declarations) and historical transition replay. The 14 NU8 inventory controls, header tests, authored/rendered/contract byte comparisons, `docs --check` and digest-pinned queries passed. The compiled nested-comment positive belongs to the original NU8 producer.
+- **Round two:** reused that relocation and rechecked both common, native and mixed-history slices, NU8 activation/concrete, the 41-file delivery and the original reports (36 gates and unchanged timing tables). No new compilation, Linux supervisor execution, sandbox install, native campaign or performance sample. Q1 remains partial for the reasons above.
+- **M4:** both consumers now validate the same registered schedules, sources, commands, discovery, transcripts and accounting. Catalog: 344/440 executions. Linux: one supervisor suite, ten mandatory identities and six inputs per track. Lean: 17 named mutations, including two credits from five upgrade unittests. The extra selection remains 6/49 executions.
+- **M5:** the pristine build requires actual success, the absent target requires its specific failed build and diagnostic, and only the missing tool may fail before spawn. Saved commands and historical executable paths are data only.
+- **Controls:** eight retained test groups passed. The original ten mutants and nine new variants per track failed at their intended checks; the latter also failed report comparison at the same checks. Separate synthetic main-checks capsules with the foreign ten-test suite (369 members) and failed pristine launch (365) passed relocation before semantic refusal. These are not original evidence. See `results/logs/{test-retained,diagnostics,report,finish}.log`, `old/`, `probes/`, `repack/` and per-track logs in `maintenance-review-results.tar.xz`. Original logs remain under `delivery/review-logs/`.
+
+**C2 source only:** `FOLLOWUP-SOURCE.json` records both parent/target pairs (main `887155ad2c62` → `13d22e7c0098`, NU8 `013b7376239e` → `c9dcfaf724e0`). The shared `followup-source/tests/test_public_consumer.py` has SHA-256 `e0fa8ce3d69727cb7a8fc6c2b46e948904908d70e8ed2ec3ca4207da2f8461f4`. All 17 tests passed per track using this file. Fake Lake/Lean processes exercise out-of-order completion, importer associations, the four-child limit and no binding report on failure. The original catalogs still use the original 16-test file.
 
 ## Detached review
 
@@ -49,7 +52,8 @@ Start with independently trusted copies of this note and the selected reader. Us
 | File | SHA-256 |
 |---|---|
 | `maintenance-metadata.tar.xz` | `837bd25e14f38f07e9a355bc71e3320bcc82549fd3e7ff3f5deb70c994065cdd` |
-| `maintenance-reader.tar.xz` | `525bc0c979be7d28c991d37cd615127bcd514bcfbad5beab47f313326bd7c442` |
+| `maintenance-reader.tar.xz` | `a6e77485ae91c70f6b2c5a6b946d451def3e73521bbe16c8b32c1d43fc5c6498` |
+| `maintenance-followup-source.tar.xz` | `63e49190fa94a767cb5416807055498692249248c5a736199abe03de4bc84f66` |
 | `delivery/SHA256SUMS` (after extraction) | `67b83a5c0817cf7106adaa4f43e2950b82250c654dd90b6150d868f9557a7f5d` |
 
 Prepare `M` and `N` as independent main and NU8 checkouts at the **original report** revisions `2bc3935639e08d209544ed6cfb605f3c3c5d1242` and `47def978b23d20bf5e11e067c8d3d7dec7a6f8b9`. These carry the selected code plus its reports. Provide complete `vendor/zebra` at `534549fe6b4c851b4785515fd03380cbea9e1a23` and the six pinned `atlas/source/zcash-zips-source/static/assets/fonts/` files per checkout. Match `index.json` external hashes. For the 28 historical omissions set `P` to the external directory with `zebra/` at `ffb797028f9559fe330ee87f40d23068174cd834` and `zips/` at `a2273ec795575a5d2e509fedec37b771c610b598`. Set `H` to the independently trusted transition reader (base `526eaf014d99cc525524e49fd332eac098ed553f`, reader tree `429a61d789da6506c8d989c54085972775230d84761c441bc923a12b808b1fc9`). No fonts or executable dependencies are supplied here.
@@ -59,6 +63,7 @@ set -eu
 (cd "$U" && shasum -a 256 -c UPLOAD-SHA256SUMS)
 tar -xJf "$U/maintenance-metadata.tar.xz" -C "$W"
 tar -xJf "$U/maintenance-reader.tar.xz" -C "$W"
+tar -xJf "$U/maintenance-followup-source.tar.xz" -C "$W"
 tar -xJf "$U/maintenance-review-results.tar.xz" -C "$W"
 D=$W/delivery R=$W/reader B=$W/readback
 mkdir "$B"
@@ -86,3 +91,16 @@ python3 -B "$R/test_retained.py" "$W" "$M" -v
 ```
 
 `report.py` compares the original reports in memory. `finish.py` also checks the two older supplements by exact membership and internal `SHA256SUMS`. Neither issues missing expectations. The last command perturbs temporary copies only. Stop on missing prerequisites; incomplete restoration is not a compiler or feature verdict.
+
+Rerun the C2 test file against each trusted checkout without changing the historical test inputs (POSIX):
+
+```sh
+for t in main nu8; do
+    if [ "$t" = main ]; then repo=$M; else repo=$N; fi
+    c=$W/c2-$t
+    mkdir -p "$c/tests"
+    ln -s "$repo/tools" "$c/tools"
+    cp "$W/followup-source/tests/test_public_consumer.py" "$c/tests/"
+    (cd "$c" && python3 -B tests/test_public_consumer.py -v)
+done
+```
