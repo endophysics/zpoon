@@ -10,35 +10,42 @@ import os
 import tomllib
 
 
-def dependency_selected(lean: Path) -> bool:
-    """A missing selected package must not turn a workspace into a legacy one."""
-    if lean.is_dir() and any(entry.name == 'ethlib' for entry in lean.iterdir()):
-        return True
+def require_standalone(lean: Path) -> None:
+    """The library and raw-Lean overlays must not acquire a second package root."""
     config = lean / 'lakefile.toml'
-    return config.is_file() and bool(tomllib.loads(config.read_text()).get('require', []))
+    manifest = lean / 'lake-manifest.json'
+    alternate = lean / 'lakefile.lean'
+    if (lean.is_symlink() or config.is_symlink() or manifest.is_symlink() or
+            alternate.is_symlink() or alternate.exists()):
+        raise ValueError('indirect or alternate Lean workspace configuration')
+    # Source-only overlays have neither Lake file.
+    project = tomllib.loads(config.read_text()) if config.exists() else {}
+    if project.get('require', []) != []:
+        raise ValueError('unexpected Lean package dependency')
+    if manifest.exists() or project.get('name') == 'zcashLean':
+        if __package__:
+            from .offline_config import strict_json
+        else:
+            from offline_config import strict_json
+        if not manifest.is_file():
+            raise ValueError('missing Lean package manifest')
+        lock = strict_json(manifest.read_bytes(), manifest)
+        if not isinstance(lock, dict) or lock.get('packages') != []:
+            raise ValueError('unexpected Lean manifest dependencies')
+        if project.get('name') == 'zcashLean' and (
+                lock != {'version': '1.3.0', 'name': 'zcashLean', 'packages': [],
+                         'packagesDir': '.lake/packages', 'lakeDir': '.lake', 'fixedToolchain': False}
+                or lock['fixedToolchain'] is not False):
+            raise ValueError('invalid zcashLean package manifest')
 
 
 def search_path(lean: Path, *roots: Path) -> str:
-    """Resolve the selected dependency before adding its compiled import root."""
+    """Use only the requested project or overlay artifact roots."""
+    require_standalone(lean)
     paths = [str(path) for path in roots]
     if any(os.pathsep in path for path in paths):
         raise ValueError('multiple or invalid Lean artifact roots')
-    if dependency_selected(lean):
-        if __package__:
-            from .ethlib_dependency import verified_library
-        else:
-            from ethlib_dependency import verified_library
-        path = str(verified_library(lean))
-        if os.pathsep in path:
-            raise ValueError('multiple or invalid Lean dependency roots')
-        paths.append(path)
     return os.pathsep.join(paths)
-
-
-def module_library(lean: Path, module: str) -> Path:
-    """Map a closure-verified module to its actual Lake producer."""
-    package = lean / 'ethlib' if module.partition('.')[0] == 'EthLib' else lean
-    return package / '.lake/build/lib/lean'
 
 
 def module_files(olean: Path) -> dict[str, Path]:

@@ -14,7 +14,6 @@ import Zcash.Transaction.Digest.V7.ReconstructionProofs
 import Zcash.Runtime.WireV7.DigestProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
-import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
 import all Tests.PrivateHistory
 import all Zcash
 import all Zcash.Accounting.Exec
@@ -135,6 +134,8 @@ import all Zcash.Pools.Transparent.Script.VM.SkipProofs
 import all Zcash.Pools.Transparent.Script.VM.TimeProofs
 import all Zcash.Pools.Transparent.Spec
 import all Zcash.Pools.Transparent.Types
+import all Zcash.Primitives.Blake2b.CompressionProofs
+import all Zcash.Primitives.Blake2b.Proofs
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Primitives.Blake2b512.Exec

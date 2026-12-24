@@ -75,12 +75,8 @@ def source_inventory(root, revision_id=None):
                    ('xtask', {'.rs', '.toml'}), ('profiles', {'.json'}), ('decisions', {'.json'}),
                    ('fixtures/nu8-acceptance', {'.json'}), ('fixtures/nu8-economics', {'.json'}),
                    ('tests/nu8-acceptance', {'.py', '.lean'})]
-    from lean_artifacts import dependency_selected
-    if dependency_selected(root / 'lean'):
-        from ethlib_dependency import verify
-        verify(root / 'lean')
-        paths.update(('requirements/ethlib-pin.json', 'lean/ethlib/source.json', 'lean/ethlib/LICENSE',
-                      'lean/ethlib/lakefile.toml', 'lean/ethlib/lake-manifest.json'))
+    from lean_artifacts import require_standalone
+    require_standalone(root / 'lean')
     # The pinned producers predate the external witness in the audit closure.
     if revision_id not in _HISTORICAL_AUDITS:
         directories.append(('tests/nu8-deployment', {'.lean'}))

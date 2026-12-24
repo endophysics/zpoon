@@ -22,18 +22,17 @@ class AuditControls(unittest.TestCase):
         cls.base = Path(temp.name).resolve()
         source = cls.base / 'source'
         for name in ('lean/lakefile.toml', 'lean/lake-manifest.json', 'lean/lean-toolchain',
-                     'toolchains.lock.toml', 'requirements/ethlib-pin.json', audit.PROFILE):
+                     'toolchains.lock.toml', audit.PROFILE):
             (source / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, source / name)
-        shutil.copytree(ROOT / 'lean/ethlib', source / 'lean/ethlib',
-                        ignore=shutil.ignore_patterns('.lake', '._*', '.DS_Store'))
+        shutil.copytree(ROOT / 'lean/Zcash/Primitives/Blake2b', source / 'lean/Zcash/Primitives/Blake2b')
         (source / 'lean/Tests').mkdir()
         dep = source / 'lean/Tests/Base.lean'
         dep.write_text('module\npublic def answer : Nat := 42\n')
         (source / 'lean/Tests/Audit.lean').write_text(
-            'module\nimport all Tests.Base\nimport all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest\n'
-            'meta import EthLib.Cryptography.Hash.Blake2b.Digest\n'
-            '#guard answer > 0\n#guard (EthLib.Cryptography.Hash.Blake2b.blake2b256 ByteArray.empty)[0] == 14\n'
+            'module\nimport all Tests.Base\nimport all Zcash.Primitives.Blake2b.Proofs\n'
+            'meta import Zcash.Primitives.Blake2b.Digest\n'
+            '#guard answer > 0\n#guard (Zcash.Primitives.Blake2b.blake2b256 ByteArray.empty)[0] == 14\n'
             '#eval IO.println "audited"\n')
         prefix = Path(subprocess.check_output(['lean', '--print-prefix'], cwd=source / 'lean', text=True).strip())
         tools = {name: transport.digest(prefix / 'bin' / name) for name in ('lean', 'lake')}
@@ -62,8 +61,8 @@ class AuditControls(unittest.TestCase):
         review._check_audit(self.base, dict(auditManifestSha256=self.pin), self.relocated)
         files = self.relocated.check(self.lib, self.receipt, historical=False)
         modules = {'Tests/Base', 'Tests/Audit'} | {
-            path.relative_to(ROOT / 'lean/ethlib').with_suffix('').as_posix()
-            for path in (ROOT / 'lean/ethlib/EthLib').rglob('*.lean')}
+            path.relative_to(ROOT / 'lean').with_suffix('').as_posix()
+            for path in (ROOT / 'lean/Zcash/Primitives/Blake2b').rglob('*.lean')}
         self.assertEqual(set(files), {f'{m}.{s}' for m in modules for s in
                                      ('olean', 'olean.private', 'olean.server', 'ir', 'ir.sig', 'trace')})
         self.assertIn('info: Tests/Audit.lean:', self.receipt['stdout'])
@@ -71,7 +70,7 @@ class AuditControls(unittest.TestCase):
 
     def test_missing_companions(self):
         lib = shutil.copytree(self.lib, self.base / 'partial')
-        for module in ('Tests/Base', 'EthLib/Cryptography/Proofs/Hash/Blake2b/Digest'):
+        for module in ('Tests/Base', 'Zcash/Primitives/Blake2b/Proofs'):
             for suffix in ('olean', 'olean.private', 'olean.server', 'ir', 'ir.sig', 'trace'):
                 name = module + '.' + suffix
                 with self.subTest(role=name):

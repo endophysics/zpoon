@@ -6,13 +6,6 @@ import Zcash.Experimental.NU8.Authorization.PQ.Proofs
 import Zcash.Runtime.V7PQProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
-import all EthLib.Cryptography.Hash.Blake2b
-import all EthLib.Cryptography.Hash.Blake2b.Digest
-import all EthLib.Cryptography.Hash.Padding
-import all EthLib.Cryptography.Hash.Sha512
-import all EthLib.Cryptography.Proofs.Hash.Blake2b.Compression
-import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
-import all EthLib.Cryptography.Proofs.Hash.Blake2b.Model
 import all Zcash.Accounting.Amount
 import all Zcash.Accounting.Arithmetic
 import all Zcash.Accounting.ArithmeticProofs
@@ -178,6 +171,13 @@ import all Zcash.Pools.Transparent.Script.VM.Spec
 import all Zcash.Pools.Transparent.Script.VM.Types
 import all Zcash.Pools.Transparent.Script.VM.Values
 import all Zcash.Primitives.Blake2b
+import all Zcash.Primitives.Blake2b.Compression
+import all Zcash.Primitives.Blake2b.CompressionModel
+import all Zcash.Primitives.Blake2b.CompressionProofs
+import all Zcash.Primitives.Blake2b.Constants
+import all Zcash.Primitives.Blake2b.Digest
+import all Zcash.Primitives.Blake2b.Model
+import all Zcash.Primitives.Blake2b.Proofs
 import all Zcash.Primitives.Blake2b256.Batch.Exec
 import all Zcash.Primitives.Blake2b256.Batch.Proofs
 import all Zcash.Primitives.Blake2b256.Batch.Spec

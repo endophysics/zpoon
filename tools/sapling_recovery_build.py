@@ -15,7 +15,7 @@ import tempfile
 import tomllib
 
 import branch_sessions as branch
-from concrete_blake_build import BIN, ETHLIB, LIB, TOOLS, environment
+from concrete_blake_build import BIN, LIB, TOOLS, environment
 from historical_mutation import lean_inventory
 from historical_v5_bytes import _strict_equal as equal
 import integrity
@@ -59,7 +59,7 @@ def _inputs(root):
     return {'lean/' + name: value for name, value in lean_inventory(root / 'lean').items()} | {
         name: digest(root / name) for name in ('examples/downstream/SaplingRecovery.lean', 'Cargo.toml',
         'Cargo.lock', 'crates/zebra-oracle/Cargo.toml', native.MANIFEST, 'crates/offline-native/Cargo.lock',
-        'rust-toolchain.toml', '.cargo/config.toml', 'toolchains.lock.toml', 'requirements/ethlib-pin.json',
+        'rust-toolchain.toml', '.cargo/config.toml', 'toolchains.lock.toml',
         'requirements/current-contract.json')}
 
 
@@ -83,9 +83,8 @@ def _artifacts(root, work, origin, *, issue=False):
         return dest
 
     for module in _modules(root):
-        leaf = module.startswith('EthLib.')
-        obj = (ETHLIB if leaf else LIB) / (module.replace('.', '/') + '.olean')
-        package = origin / ('lean/ethlib' if leaf else 'lean')
+        obj = LIB / (module.replace('.', '/') + '.olean')
+        package = origin / 'lean'
         meta = load(bind(obj.with_suffix('.trace')))
         inputs = dict(meta['inputs'])
         require(meta['synthetic'] is False and meta['outputs']['m'] is True and meta['depHash'] and
@@ -108,7 +107,7 @@ def _steps(root, work, tools, cargo):
     lean = tools['lean']['path']
     lake = tools['lake']['path']
     env = environment(tools, root, imports=False)
-    imports = env | {'LEAN_PATH': os.pathsep.join(map(str, (root / LIB, root / ETHLIB)))}
+    imports = env | {'LEAN_PATH': str(root / LIB)}
     public = env | {'LEAN_PATH': os.pathsep.join((str(work / 'public'), imports['LEAN_PATH']))}
     yield 'compiler', root / 'lean', [lean, '--version'], env, 30
     yield 'lake', root / 'lean', [lake, '--version'], env, 30

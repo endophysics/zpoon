@@ -4,7 +4,7 @@ public import Zcash.Primitives.Blake2b256.Exec
 public import Zcash.Primitives.Blake2b256.Model
 public import Zcash.Primitives.Blake2b256.Compression.Proofs
 public import Zcash.Primitives.Blake2b256.Batch.Proofs
-public import EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
+public import Zcash.Primitives.Blake2b.Proofs
 
 @[expose] public section
 
@@ -14,7 +14,7 @@ namespace Exec
 
 theorem counter (n : Nat) :
     ((n / 2^64).toUInt64.toBitVec ++ n.toUInt64.toBitVec) = BitVec.ofNat 128 n := by
-  exact EthLib.Cryptography.Hash.Blake2b.counter n
+  exact Blake2b.counter n
 
 /-- The nonwrapping bound is on the mathematical message, not the batch budget. -/
 theorem counter_exact (msg : ByteArray) (i : Nat) (bound : msg.size < 2^128) :
@@ -34,12 +34,12 @@ end Exec
 theorem final_block (n : Nat) :
     let k := (n - 1) / 128
     Model.blockCount n = k + 1 ∧ (n = 0 ∨ 128 * k < n) ∧ n ≤ 128 * (k + 1) := by
-  unfold Model.blockCount EthLib.Cryptography.Hash.Blake2b.Spec.blockCount
+  unfold Model.blockCount Blake2b.Spec.blockCount
   omega
 
 /-- Total equality, without a transport bound or a success assumption. -/
 theorem hash_eq_model (p : Personalization) (msg : ByteArray) : hash p msg = Model.hash p msg :=
-  congrArg Blake2b.ofVector (EthLib.Cryptography.Hash.Blake2b.hash256_eq_spec (Blake2b.toVector p) msg)
+  congrArg Blake2b.ofVector (Blake2b.hash256_eq_spec (Blake2b.toVector p) msg)
 
 /-- Truth of the local provider is separate from checking the ordered association. -/
 theorem ideal_hash_truthful (requests : List Batch.Request) :

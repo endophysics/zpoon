@@ -8,9 +8,8 @@ uses its original constant tables, concatenation, right padding and one-piece co
 namespace Tests.PreMigration
 
 open Zcash.Primitives.Blake2b256 (Personalization)
-open Zcash.Primitives.Blake2b (ofVector toVector)
-open EthLib.Cryptography.Hash.Blake2b
-open EthLib.Cryptography.Hash.Blake2b.Spec (Word)
+open Zcash.Primitives.Blake2b
+open Zcash.Primitives.Blake2b.Spec (Word)
 
 private theorem reverseOr (a b c d e f g h : Word) :
     h ||| (g ||| (f ||| (e ||| (d ||| (c ||| (b ||| a)))))) =

@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from lean_artifacts import module_files, module_library
+from lean_artifacts import module_files, require_standalone
 from mutation_module_closure import Closure
 from nu8_header_provider import verify as equihash
 
@@ -153,7 +153,7 @@ def audit_source(modules, roots, full):
                    '[``Zcash.Experimental.NU8.Authorization.PQ.Bonsai.local_refines]\n'
                    '  requireBody env `main [`Zcash.Experimental.NU8.Authorization.PQ.Bonsai.verify, '
                    '`Zcash.Experimental.NU8.Authorization.PQ.Bonsai.concrete, '
-                   '`EthLib.Cryptography.Hash.Blake2b.hash512, `Zcash.Primitives.Blake2s256.hash]\n')
+                   '`Zcash.Primitives.Blake2b.hash512, `Zcash.Primitives.Blake2s256.hash]\n')
         checks += ('  auditPremises env\n'
                    '  requireBody env `' + PREFIX + 'ScopedProgress [`' + PREFIX + 'validate, `'
                    + PREFIX + 'validateM, `' + PREFIX + 'Prescription.after]\n')
@@ -200,7 +200,7 @@ private meta def bodyClosure (env : Environment) (root : Name) : NameSet := Id.r
         | _ => none
       if let some value := value then
         for dep in value.getUsedConstants do
-          if (`Zcash).isPrefixOf (visible dep) || (`EthLib).isPrefixOf (visible dep) then
+          if (`Zcash).isPrefixOf (visible dep) then
             todo := todo.push dep
   return seen
 private meta def requireBody (env : Environment) (root : Name) (required : List Name) : CommandElabM Unit := do
@@ -245,7 +245,7 @@ example {m q x plan r} {b : Backend Id} (s : Admitted m q x plan b.build r)
 private meta def projectDecl (env : Environment) (n : Name) : Bool := Id.run do
   let some i := env.getModuleIdxFor? n | return false
   let some mod := env.header.moduleNames[i]? | return false
-  return (`Zcash).isPrefixOf mod || (`Tests).isPrefixOf mod || (`EthLib).isPrefixOf mod
+  return (`Zcash).isPrefixOf mod || (`Tests).isPrefixOf mod
 private meta def checkPremises (env : Environment) (seeds : Array Name) (witness : Bool) :
     CommandElabM Nat := do
   -- Follow project definitions AND constructor field types (a structure
@@ -342,10 +342,11 @@ end AcceptanceAudit
 
 
 def inventory(modules):
+    require_standalone(ROOT / 'lean')
     closure = Closure(ROOT, modules, None)
     result = {}
     for module in closure.order:
-        library = module_library(ROOT / 'lean', module)
+        library = ROOT / 'lean/.lake/build/lib/lean'
         artifacts = module_files(Path(module.replace('.', '/') + '.olean'))
         result[module] = {'source': closure.sources[module], 'artifacts': {
             role: sha256((library / relative).read_bytes()).hexdigest()

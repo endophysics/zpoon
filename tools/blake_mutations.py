@@ -17,7 +17,6 @@ import tempfile
 
 import blake_mutations_b as b
 import blake_mutations_s as s
-import ethlib_dependency
 from observations import canonical_hash, sha256
 from v7_digest_json import encoded, load, equal
 
@@ -134,15 +133,13 @@ def sources(lean, family):
         }
         files.update(
             {
-                p.relative_to(lean / "ethlib").as_posix(): p.read_text()
-                for p in ethlib_dependency.modules(lean).values()
+                p.relative_to(lean).as_posix(): p.read_text()
+                for p in (folder / "Blake2b").glob("*.lean")
             }
         )
     files["Probe.lean"] = PROBE[family]
     files["lean-toolchain"] = (lean / "lean-toolchain").read_text()
-    files["lakefile.toml"] = 'name = "blake_mutants"\n[[lean_lib]]\nname = "Zcash"\n' + (
-        '[[lean_lib]]\nname = "EthLib"\n' if family == B else ""
-    )
+    files["lakefile.toml"] = 'name = "blake_mutants"\n[[lean_lib]]\nname = "Zcash"\n'
     return files
 
 
@@ -300,7 +297,7 @@ def commands(family, name):
     yield "probe", ["lake", "env", "lean", "Probe.lean"]
     if name == COUPLED[family]:
         proof = (
-            "EthLib.Cryptography.Proofs.Hash.Blake2b.Digest"
+            "Zcash.Primitives.Blake2b.Proofs"
             if family == B
             else "Zcash.Primitives.Blake2s256.Proofs"
         )

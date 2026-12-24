@@ -1,9 +1,9 @@
 module
 
-import EthLib.Cryptography.Hash.Blake2b.Digest
-meta import EthLib.Cryptography.Hash.Blake2b.Digest
+import Zcash.Primitives.Blake2b.Digest
+meta import Zcash.Primitives.Blake2b.Digest
 
-open EthLib.Cryptography.Hash.Blake2b
+open Zcash.Primitives.Blake2b
 
 def message : ByteArray := ⟨#[0x61, 0x62, 0x63]⟩
 
@@ -14,5 +14,5 @@ def expected : Array UInt8 := #[0xbd, 0xdd, 0x81, 0x3c, 0x63, 0x42, 0x39, 0x72,
 
 public def main : IO Unit := do
   unless (blake2b256 message).toArray == expected do
-    throw (IO.userError "standalone EthLib BLAKE2b vector failed")
-  IO.println "standalone EthLib BLAKE2b: ok"
+    throw (IO.userError "standalone BLAKE2b vector failed")
+  IO.println "standalone BLAKE2b: ok"

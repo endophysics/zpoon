@@ -170,50 +170,48 @@ class BoundaryControls(unittest.TestCase):
                 public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
             run.assert_not_called()
 
-    def test_inherited_package_inventory_and_pin(self):
+    def test_single_package_inventory_and_git_revision(self):
         package = self.consumer / "dependency"
-        (package / "ethlib").mkdir(parents=True)
+        package.mkdir()
         common = {"configFile": "lakefile.toml", "manifestFile": "lake-manifest.json"}
         direct = {**common, "name": "zcashLean", "type": "path", "dir": "../dependency",
                   "inherited": False, "copy": False}
-        inherited = {**common, "name": "EthLib", "type": "path", "dir": "../dependency/ethlib",
+        inherited = {**common, "name": "Foreign", "type": "path", "dir": "../dependency",
                      "inherited": True, "copy": False}
         client = self.consumer / "client"
         client.mkdir()
         manifest = {"lakeDir": ".lake", "packagesDir": ".lake/packages",
-                    "packages": [direct, inherited]}
+                    "packages": [direct]}
         path = client / "lake-manifest.json"
         def check(entries):
             path.write_text(json.dumps({**manifest, "packages": entries}))
             return public_consumer.local_dependency(client, package)
-        self.assertEqual(len(check([direct, inherited])), 64)
-        (self.consumer / "alias").symlink_to(package / "ethlib", target_is_directory=True)
-        for entries in ([direct], [direct, inherited, inherited],
-                        [direct, {**inherited, "dir": "../alias"}],
-                        [direct, {**inherited, "name": "Alias"}],
-                        [direct, {**inherited, "dir": "../dependency"}],
-                        [direct, {**inherited, "inherited": False}]):
+        self.assertEqual(len(check([direct])), 64)
+        (self.consumer / "alias").symlink_to(package, target_is_directory=True)
+        for entries in ([], [direct, inherited], [direct, direct],
+                        [{**direct, "dir": "../alias"}], [{**direct, "name": "Alias"}],
+                        [{**direct, "dir": ".."}], [{**direct, "inherited": True}]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 check(entries)
         git = {**common, "name": "zcashLean", "type": "git", "inherited": False,
                "url": "file:///repo", "rev": "a" * 40, "subDir": "lean"}
-        path.write_text(json.dumps({**manifest, "packages": [git, inherited]}))
+        path.write_text(json.dumps({**manifest, "packages": [git]}))
         public_consumer.local_dependency(client, package, git_url="file:///repo", revision="a" * 40)
         with self.assertRaises(ValueError):
             public_consumer.local_dependency(client, package, git_url="file:///repo", revision="b" * 40)
 
-    def test_ethlib_transitive_source_and_artifact_are_bound(self):
+    def test_primitive_transitive_source_and_artifact_are_bound(self):
         package = self.consumer / "dependency"
-        source = package / "ethlib/EthLib/Hash.lean"
+        source = package / "Zcash/Primitives/Blake2b/Digest.lean"
         source.parent.mkdir(parents=True)
         source.write_text("module\nprelude\nimport Init\n")
         client = self.consumer / "Client.lean"
-        client.write_text("module\nprelude\npublic meta import EthLib.Hash\n")
+        client.write_text("module\nprelude\npublic meta import Zcash.Primitives.Blake2b.Digest\n")
         nodes = public_consumer._scan(client, package)
         self.assertEqual(nodes["PublicClient"]["imports"][0]["phase"], "meta")
         self.assertTrue(nodes["PublicClient"]["imports"][0]["exported"])
         toolchain = self.consumer / "toolchain"
-        artifact = package / "ethlib/.lake/build/lib/lean/EthLib/Hash.olean"
+        artifact = package / ".lake/build/lib/lean/Zcash/Primitives/Blake2b/Digest.olean"
         core = toolchain / "lib/lean/Init.olean"
         for path in (artifact, core):
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -221,11 +219,11 @@ class BoundaryControls(unittest.TestCase):
         def resolution(path):
             return subprocess.CompletedProcess([], 0, json.dumps({
                 "prefix": str(toolchain),
-                "deps": {"PublicClient": [str(path)], "EthLib.Hash": [str(core)]}}), "")
+                "deps": {"PublicClient": [str(path)], "Zcash.Primitives.Blake2b.Digest": [str(core)]}}), "")
         with patch.object(public_consumer.subprocess, "run", return_value=resolution(artifact)):
             bindings = public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
-            self.assertEqual(bindings[1]["artifact_root"], "EthLib")
-        foreign = self.consumer / "foreign/EthLib/Hash.olean"
+            self.assertEqual(bindings[0]["artifact_root"], "package")
+        foreign = self.consumer / "foreign/Zcash/Primitives/Blake2b/Digest.olean"
         foreign.parent.mkdir(parents=True)
         foreign.write_bytes(b"artifact")
         with patch.object(public_consumer.subprocess, "run", return_value=resolution(foreign)):

@@ -6,7 +6,6 @@
 /fuzz/artifacts/
 /fuzz/corpus/
 /lean/.lake/
-/lean/ethlib/.lake/
 /examples/downstream/.lake/
 /examples/downstream/lake-manifest.json
 /examples/public/.lake/

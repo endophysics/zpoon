@@ -16,8 +16,8 @@ from urllib.parse import quote
 
 sys.dont_write_bytecode = True
 import catalog
-import ethlib_dependency
 import integrity
+from lean_artifacts import require_standalone
 import module_audits
 import native_semantics
 import offline_config
@@ -44,12 +44,8 @@ def run_checked(argv: list[str], cwd: Path = ROOT) -> None:
 
 
 def current_model(plain: dict) -> tuple[dict, dict]:
-    external = ethlib_dependency.modules(ROOT / "lean")
     module_audits.check(ROOT)
     modules, applications = selected_modules()
-    # Include the imported properties and private implementations as explicit roots.
-    # Otherwise an omitted dependency edge could silently remove its proof audit.
-    modules.extend(external)
     lock = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())
     lean = lock["lean"]
     reported = subprocess.check_output([LAKE, "env", "lean", "--version"], cwd=ROOT / "lean", text=True).strip()
@@ -61,17 +57,16 @@ def current_model(plain: dict) -> tuple[dict, dict]:
     upgrade_identities.verify_lean(ROOT, lake=LAKE)
     native_semantics.verify_elaborated(ROOT, plain["historical_primitives"], lake=shlex.quote(LAKE))
     bindings = dict(plain.get("configuration_inputs", {}))
-    for relative in ("requirements/ethlib-pin.json", "lean/ethlib/source.json", "lean/ethlib/LICENSE",
-                     "lean/ethlib/lakefile.toml", "lean/ethlib/lake-manifest.json", "lean/lakefile.toml",
-                     "lean/lake-manifest.json", "lean/lean-toolchain"):
+    for relative in ("lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain"):
         bindings[relative] = identity(ROOT / relative)["sha256"]
     model = {**plain, "configuration_inputs": bindings,
              "import_policy": integrity.selected_import_policy(modules, applications),
              "allowed_axioms": {"global": lean["checking"]["permitted_axioms"], "claims": {}},
              "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
     result = integrity.export_environment(ROOT, modules, lake=LAKE)
-    if {r["module"] for r in result["modules"] if r["module"].startswith("EthLib.")} != external.keys():
-        raise ValueError("the private export does not cover the pinned EthLib closure")
+    missing = set(modules) - {row["module"] for row in result["modules"]}
+    if missing:
+        raise ValueError(f"private export missing selected modules: {sorted(missing)}")
     # Each Lake executable owns a different root `main`, so Lean cannot import
     # two worker roots together. Audit each real executable environment, merge
     # shared owned declarations once, and give those root symbols a module key.
@@ -347,7 +342,7 @@ def main() -> int:
         if args.command == "consumer":
             client = ROOT / "examples/public"
             package = ROOT / "lean"
-            ethlib_dependency.verify(package)
+            require_standalone(package)
             manifest = client / "lake-manifest.json"
             before = None
             if manifest.exists() or manifest.is_symlink():
@@ -363,7 +358,7 @@ def main() -> int:
             run_checked([str(binary)], client)
             if public_consumer.local_dependency(client, package) != selected:
                 raise ValueError("client dependency changed during execution")
-            ethlib_dependency.verify(package)
+            require_standalone(package)
             print("consumer binding", json.dumps({"manifest": selected, "executable": identity(binary),
                   "resolvedImports": len(bindings), "importsSha256": canonical_hash(bindings)}, sort_keys=True))
             return 0

@@ -8,7 +8,6 @@ meta import Tests.SaplingRecoveryWitness
 meta import Zcash.Chain.Historical.SaplingRecoveryProofs
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
-import all EthLib.Cryptography.Proofs.Hash.Blake2b.Digest
 import all Tests.HistoricalGenesisFixtures
 import all Tests.PrivateHistory
 import all Tests.SaplingRecoveryWitness
@@ -51,6 +50,8 @@ import all Zcash.Pools.Sapling.Recovery.Proofs
 import all Zcash.Pools.Sapling.Recovery.ReplayProofs
 import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Proofs
+import all Zcash.Primitives.Blake2b.CompressionProofs
+import all Zcash.Primitives.Blake2b.Proofs
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
 import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Validation.Historical.ActionAuthorizationExec

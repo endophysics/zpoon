@@ -1,6 +1,9 @@
 module
 
-public import EthLib.Cryptography.Hash.Blake2b
+public import Zcash.Primitives.Blake2b.Compression
+
+/- Adapted from endophysics/EthLib 9ced3fcf25487425bc74e0e9d62fa59829b3f5a1 (CC0-1.0).
+   See ../Blake2b256/Compression/LICENSE-CC0. -/
 
 /-!
 # Sequential BLAKE2b digests
@@ -14,7 +17,7 @@ The personalization is the exact 16-byte field of the parameter block.
 
 @[expose] public section
 
-namespace EthLib.Cryptography.Hash.Blake2b
+namespace Zcash.Primitives.Blake2b
 
 /-- Read eight bytes in little-endian order, RFC 7693 §2.4. -/
 def wordLE (byte : Nat → UInt8) (offset : Nat) : UInt64 :=
@@ -76,4 +79,4 @@ def blake2b256 (msg : ByteArray) : Vector UInt8 32 := hash256 (Vector.replicate 
 /-- BLAKE2b-512 with the default all-zero personalization. -/
 def blake2b512 (msg : ByteArray) : Vector UInt8 64 := hash512 (Vector.replicate 16 0) msg
 
-end EthLib.Cryptography.Hash.Blake2b
+end Zcash.Primitives.Blake2b

@@ -1,11 +1,11 @@
 """Trusted BLAKE2b probe, reference driver and ordered changes for blake_mutations."""
 
-P = "EthLib/Cryptography/Hash/Blake2b/Digest.lean"
-C = "EthLib/Cryptography/Hash/Blake2b.lean"
-M = "EthLib/Cryptography/Proofs/Hash/Blake2b/Model.lean"
-D = "EthLib/Cryptography/Proofs/Hash/Blake2b/Digest.lean"
+P = "Zcash/Primitives/Blake2b/Digest.lean"
+C = "Zcash/Primitives/Blake2b/Compression.lean"
+M = "Zcash/Primitives/Blake2b/Model.lean"
+D = "Zcash/Primitives/Blake2b/Proofs.lean"
 probe = r"""import Zcash.Primitives.Blake2b256.Exec
-open EthLib.Cryptography.Hash.Blake2b
+open Zcash.Primitives.Blake2b
 open Zcash.Primitives.Blake2b256
 
 def p : Vector UInt8 16 := #v[0,128,255,1,2,3,4,5,6,7,8,9,10,11,12,13]
@@ -24,7 +24,7 @@ def hex (a : Array UInt8) : String := String.join <| a.toList.map fun b =>
       IO.println s!"facade:{key}:{n}:{hex (hash fp (msg n)).val.data}"
   for n in [0,1,15,16,17,32] do
     let b := msg n
-    IO.println s!"parse:{n}:{(parsePersonalization b).isSome}"
+    IO.println s!"parse:{n}:{(Zcash.Primitives.Blake2b256.parsePersonalization b).isSome}"
   for n in [18446744073709551615,18446744073709551616,18446744073709551623,340282366920938463463374607431768211455] do
     let v := Exec.compression (initialState 32 p) (blockWords (msg 128) 0) n false
     IO.println s!"counter:{n}:{hex (serialize 64 (by decide) v).toArray}"

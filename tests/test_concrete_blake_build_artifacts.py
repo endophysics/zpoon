@@ -84,6 +84,12 @@ class ArtifactInventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not a fresh module build'):
                 self.inventory()
 
+    def test_import_environment_selects_only_workspace_library(self):
+        programs = {'lean': {'path': '/toolchain/bin/lean'}}
+        env = build.environment(programs, self.work, imports=True)
+        self.assertEqual(env['LEAN_PATH'], str(self.work / 'build' / build.LIB))
+        self.assertNotIn('LEAN_PATH', build.environment(programs, self.work, imports=False))
+
     def test_foreign_module(self):
         (self.module.parent / 'Foreign.ir').write_text('foreign')
         with self.assertRaisesRegex(ValueError, 'foreign or missing module artifact'):
