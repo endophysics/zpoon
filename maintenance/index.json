@@ -1,0 +1,846 @@
+{
+ "blake-retained": {
+  "bytes": 17959556,
+  "members": 2131,
+  "name": "blake-retained.tar.xz",
+  "origin": "historical retained only; see history status and verification logs in recipes",
+  "sha256": "fb362eb630b1638726ce11b9940359c37141349a8f33d83fb462ee628b12084e"
+ },
+ "main-checks": {
+  "bytes": 620556,
+  "externalFiles": {},
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "39973c9f415a6040719bffa47f2e89b75d5d1d6f23e87908e99698f91b2515a6",
+   "producer": "7e959c64410d1b2454fa6b1e23cd3ff42b666aec",
+   "scope": "checks",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "379d94a732fce2aa57cbed0704b0531ef440a6ca9add2f0d1739f3f5b9c555cf",
+   "tree": "8d3d520a9e830539606430d25df8783ef78e19d7"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "00750a8fe0ed35fe56907ff02a38ac98b7acb69ccea6a8e65f0059cc75dcf6c1",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "main-checks",
+   "selfCpuSeconds": 0.44399900000000003,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 1.0293696660082787
+  },
+  "members": 365,
+  "name": "main-checks.tar.xz",
+  "sha256": "6a4978abcb80ba773e2b7a2c6224a417bfcfa388495cf10b714a57dc8f298972"
+ },
+ "main-compiler": {
+  "bytes": 10430088,
+  "externalFiles": {},
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "39973c9f415a6040719bffa47f2e89b75d5d1d6f23e87908e99698f91b2515a6",
+   "producer": "7e959c64410d1b2454fa6b1e23cd3ff42b666aec",
+   "scope": "compiler",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "379d94a732fce2aa57cbed0704b0531ef440a6ca9add2f0d1739f3f5b9c555cf",
+   "tree": "8d3d520a9e830539606430d25df8783ef78e19d7"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "55bd33ca2859b242c96adc46bb809701dad87a161c21904348eee87e0a2b8332",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "main-compiler",
+   "selfCpuSeconds": 7.031826,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 19.997198499972
+  },
+  "members": 25,
+  "name": "main-compiler.tar.xz",
+  "sha256": "144e97dfe0e8bb1aba9ee5f11c33bb68ae1dc98c20d06710cd08dc7e502bf6fb"
+ },
+ "main-mixed": {
+  "bytes": 14932176,
+  "externalFiles": {},
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "39973c9f415a6040719bffa47f2e89b75d5d1d6f23e87908e99698f91b2515a6",
+   "producer": "7e959c64410d1b2454fa6b1e23cd3ff42b666aec",
+   "scope": "mixed",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "379d94a732fce2aa57cbed0704b0531ef440a6ca9add2f0d1739f3f5b9c555cf",
+   "tree": "8d3d520a9e830539606430d25df8783ef78e19d7"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "72c5c0b44a9f9b1cf95934d08ddc854235165ebc050e3d83d337aed188a1e7e9",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "main-mixed",
+   "selfCpuSeconds": 9.602926,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 29.52772420900874
+  },
+  "members": 49,
+  "name": "main-mixed.tar.xz",
+  "sha256": "aaeaa5ab907ce1c40af964d54614866b7d2414cb67abd5d40483275906341016"
+ },
+ "main-source": {
+  "bytes": 14587908,
+  "externalFiles": {
+   "atlas/source/zcash-zips-source/static/assets/fonts/Raleway-Italic-VariableFont_wght.ttf": {
+    "bytes": 303788,
+    "sha256": "cabbe31da3d0ca920047af996e85c7edea205fb996b309d7d52053f510b9ecf7"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Raleway-VariableFont_wght.ttf": {
+    "bytes": 309444,
+    "sha256": "fee471ff8d2a0827ac3fb77344fb93e6428d0f01d0e83e792b7c5e3e7da1e117"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Bold-webfont.woff": {
+    "bytes": 21320,
+    "sha256": "a629b5570d16e1450d7621907a85b07392f2959b2792145864ac84fc0dbe7307"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Light-webfont.woff": {
+    "bytes": 20904,
+    "sha256": "072c31e5770897b5bf1d6a566b33b9332bfd7e0baeb64d45dd58d02794eeb4a6"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Medium-webfont.woff": {
+    "bytes": 21184,
+    "sha256": "0c743a880dc0cfd9028f74d7b23db7131ff230f0927129418de147be4f556031"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Regular-webfont.woff": {
+    "bytes": 20924,
+    "sha256": "7838acd6a8bd0836972523ffbe20c9745d03b07d89968d9cc9bc57f46e567895"
+   }
+  },
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "39973c9f415a6040719bffa47f2e89b75d5d1d6f23e87908e99698f91b2515a6",
+   "producer": "7e959c64410d1b2454fa6b1e23cd3ff42b666aec",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "379d94a732fce2aa57cbed0704b0531ef440a6ca9add2f0d1739f3f5b9c555cf",
+   "tree": "8d3d520a9e830539606430d25df8783ef78e19d7"
+  },
+  "manifest": "source-inventory.json",
+  "manifestSha256": "f4cde8e249f691baffd4ea14f0b9e58b4101caac2ccab874316c4fd30518fadf",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "main-source",
+   "selfCpuSeconds": 5.42769,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 15.40251012519002
+  },
+  "members": 1861,
+  "name": "main-source.tar.xz",
+  "sha256": "46ddefea57ecb6b4966ac91674a1c863f89591e384360d8af14fb08229c7964b"
+ },
+ "nu8-activation": {
+  "bytes": 21861776,
+  "externalFiles": {},
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "85b872cb6fc09e40416d828b3008fa64b003c6003e169f87ef3dce24999916c1",
+   "producer": "a58e05ad81cedca6c804acea4836fad944fa1a84",
+   "scope": "activation",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "0401c13024f147141bd7ccae8a946f0c13b0bec2f27b3a566afa3a97dca41d37",
+   "tree": "e34f82595f7853d0375e3b0b996bc77ce5ecad1d"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "df2d056eb73de400588826ede703381518a2c3cfe7c3500e5b46562fdbae3aa0",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "nu8-activation",
+   "selfCpuSeconds": 5.183612,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 5.240449790842831
+  },
+  "members": 94,
+  "name": "nu8-activation.tar.xz",
+  "sha256": "320ba2766fff94fb11099aae1e74735de046c2095d1b1de22669b62040603f2a"
+ },
+ "nu8-checks": {
+  "bytes": 1157500,
+  "externalFiles": {},
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "85b872cb6fc09e40416d828b3008fa64b003c6003e169f87ef3dce24999916c1",
+   "producer": "a58e05ad81cedca6c804acea4836fad944fa1a84",
+   "scope": "checks",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "0401c13024f147141bd7ccae8a946f0c13b0bec2f27b3a566afa3a97dca41d37",
+   "tree": "e34f82595f7853d0375e3b0b996bc77ce5ecad1d"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "c7a5ea54dbacc63d91e75a077427f3184d3137f877a46da5653ad741e9f62f53",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "nu8-checks",
+   "selfCpuSeconds": 0.40496499999999996,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 0.49358883406966925
+  },
+  "members": 700,
+  "name": "nu8-checks.tar.xz",
+  "sha256": "5e078ed50fb26f2ba784e291c72f36f25966f2eb18515ac6ac00e9619c4555f5"
+ },
+ "nu8-compiler": {
+  "bytes": 15678112,
+  "externalFiles": {},
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "85b872cb6fc09e40416d828b3008fa64b003c6003e169f87ef3dce24999916c1",
+   "producer": "a58e05ad81cedca6c804acea4836fad944fa1a84",
+   "scope": "compiler",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "0401c13024f147141bd7ccae8a946f0c13b0bec2f27b3a566afa3a97dca41d37",
+   "tree": "e34f82595f7853d0375e3b0b996bc77ce5ecad1d"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "213ec5eedfb35df4e55d8e3aaa9fe50f37ae1723930247d8d9dc2ba8f1c96e34",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "nu8-compiler",
+   "selfCpuSeconds": 6.512242,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 6.563407458830625
+  },
+  "members": 25,
+  "name": "nu8-compiler.tar.xz",
+  "sha256": "318dbd70f2cb70ef86939f7124a7b089dcaa6af4c6804c06a63db78aee39521a"
+ },
+ "nu8-concrete": {
+  "bytes": 14356964,
+  "externalFiles": {},
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "85b872cb6fc09e40416d828b3008fa64b003c6003e169f87ef3dce24999916c1",
+   "producer": "a58e05ad81cedca6c804acea4836fad944fa1a84",
+   "scope": "concrete",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "0401c13024f147141bd7ccae8a946f0c13b0bec2f27b3a566afa3a97dca41d37",
+   "tree": "e34f82595f7853d0375e3b0b996bc77ce5ecad1d"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "2f2cdf161f819815a176720ed55836ba0e2422f088f572d142a52432f642be84",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "nu8-concrete",
+   "selfCpuSeconds": 3.541476,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 3.6995196659117937
+  },
+  "members": 121,
+  "name": "nu8-concrete.tar.xz",
+  "sha256": "34b85dc37500491bc74ef1ab26c0fbe2233590fdffab37a7de027b6924e4f0e3"
+ },
+ "nu8-mixed": {
+  "bytes": 14932336,
+  "externalFiles": {},
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "85b872cb6fc09e40416d828b3008fa64b003c6003e169f87ef3dce24999916c1",
+   "producer": "a58e05ad81cedca6c804acea4836fad944fa1a84",
+   "scope": "mixed",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "0401c13024f147141bd7ccae8a946f0c13b0bec2f27b3a566afa3a97dca41d37",
+   "tree": "e34f82595f7853d0375e3b0b996bc77ce5ecad1d"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "3f7bbc561dc754adf572931256cfd806deb5f337156ccffbea1698d3ea853cbd",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "nu8-mixed",
+   "selfCpuSeconds": 5.172855,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 5.191204124828801
+  },
+  "members": 49,
+  "name": "nu8-mixed.tar.xz",
+  "sha256": "feee5e25649fd9fb3045b74ae4e76e31ef558e1662d9b099770914f49c3d1a7a"
+ },
+ "nu8-source": {
+  "bytes": 18323816,
+  "externalFiles": {
+   "atlas/source/zcash-zips-source/static/assets/fonts/Raleway-Italic-VariableFont_wght.ttf": {
+    "bytes": 303788,
+    "sha256": "cabbe31da3d0ca920047af996e85c7edea205fb996b309d7d52053f510b9ecf7"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Raleway-VariableFont_wght.ttf": {
+    "bytes": 309444,
+    "sha256": "fee471ff8d2a0827ac3fb77344fb93e6428d0f01d0e83e792b7c5e3e7da1e117"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Bold-webfont.woff": {
+    "bytes": 21320,
+    "sha256": "a629b5570d16e1450d7621907a85b07392f2959b2792145864ac84fc0dbe7307"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Light-webfont.woff": {
+    "bytes": 20904,
+    "sha256": "072c31e5770897b5bf1d6a566b33b9332bfd7e0baeb64d45dd58d02794eeb4a6"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Medium-webfont.woff": {
+    "bytes": 21184,
+    "sha256": "0c743a880dc0cfd9028f74d7b23db7131ff230f0927129418de147be4f556031"
+   },
+   "atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Regular-webfont.woff": {
+    "bytes": 20924,
+    "sha256": "7838acd6a8bd0836972523ffbe20c9745d03b07d89968d9cc9bc57f46e567895"
+   }
+  },
+  "identity": {
+   "compiler": {
+    "assets": {
+     "darwin-aarch64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 690173677,
+      "observed_sha256": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-darwin_aarch64.tar.zst"
+     },
+     "linux-x86_64": {
+      "checksum_provenance": "downloaded bytes matched GitHub release asset digest and size",
+      "observed_bytes": 661235214,
+      "observed_sha256": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "url": "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst"
+     }
+    },
+    "checking": {
+     "permitted_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+     ],
+     "runtime_partial_loops": [
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.serveWith._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.discardOversizedFrame._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Frames.0.Zcash.Runtime.Historical.Frames.readBody._unsafe_rec",
+      "_private.Zcash.Runtime.Historical.Main.0.Zcash.Runtime.Historical.Main.writeSnapshot._unsafe_rec",
+      "_private.Zcash.Runtime.Offline.ContextProbe.0.readBoundedRequest._unsafe_rec"
+     ]
+    },
+    "core": "bundled with the pinned Lean distribution",
+    "no_mathlib": true,
+    "release": "v4.37.1",
+    "release_page": "https://github.com/leanprover/lean4/releases/tag/v4.37.1",
+    "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+    "source_repository": "https://github.com/leanprover/lean4",
+    "std": "bundled with the pinned Lean distribution",
+    "toolchain": "leanprover/lean4:v4.37.1"
+   },
+   "contractDigest": "85b872cb6fc09e40416d828b3008fa64b003c6003e169f87ef3dce24999916c1",
+   "producer": "a58e05ad81cedca6c804acea4836fad944fa1a84",
+   "sourcePolicy": "zpoon.qualification-source.v2",
+   "sourceSha256": "0401c13024f147141bd7ccae8a946f0c13b0bec2f27b3a566afa3a97dca41d37",
+   "tree": "e34f82595f7853d0375e3b0b996bc77ce5ecad1d"
+  },
+  "manifest": "source-inventory.json",
+  "manifestSha256": "ece3fade16fb8596a5ce6130cf2dbcdf5068f64cbf8f5d8cca240e3bf7dbef2c",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "nu8-source",
+   "selfCpuSeconds": 3.434165,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 3.5283348329830915
+  },
+  "members": 2660,
+  "name": "nu8-source.tar.xz",
+  "sha256": "763859223f88285f7731e762fbd3f151278bd193b35712f67a64cdf8fd0280cd"
+ },
+ "recipes": {
+  "bytes": 235984,
+  "externalFiles": {},
+  "identity": {
+   "origin": "review and reproduction inputs only",
+   "producer": "maintenance",
+   "trusted": "Inspect independently before running. No recorded command selects code for retained readback."
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "3324af8503b6c938c246cb2d756f409887c5af5dbbfd374e843051c969adab44",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "recipes",
+   "selfCpuSeconds": 0.07826799999999999,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 0.09148083417676389
+  },
+  "members": 75,
+  "name": "recipes.tar.xz",
+  "sha256": "95723558eaf1d1edd0bc90931a6a6143fafe297fdea742964cb94ab0ffead123"
+ },
+ "sync-runtime-retained": {
+  "bytes": 51872,
+  "members": 26,
+  "name": "sync-runtime-retained.tar.xz",
+  "origin": "historical retained only; see history status and verification logs in recipes",
+  "sha256": "ab759f8217d5b7f515f6026accd281fca4ece677a80dcc65c280a03668761172"
+ },
+ "transition-retained": {
+  "bytes": 106049440,
+  "externalFiles": {
+   "original/upstream/artifacts/modern-zebra/book/theme/fonts/ibm-plex-mono-400-latin.woff2": {
+    "bytes": 14708,
+    "sha256": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7"
+   },
+   "original/upstream/artifacts/modern-zebra/book/theme/fonts/ibm-plex-mono-600-latin.woff2": {
+    "bytes": 15620,
+    "sha256": "0d1f0b8d0722224e32e9f28261bdc86c79115be73444ae5eceb73976a1bcdf83"
+   },
+   "original/upstream/artifacts/modern-zebra/book/theme/fonts/ibm-plex-sans-var-italic-latin-ext.woff2": {
+    "bytes": 33900,
+    "sha256": "bf44b77cc751203b2f0ce95c048a9d8f984313f84b58106c7c4410ca50314016"
+   },
+   "original/upstream/artifacts/modern-zebra/book/theme/fonts/ibm-plex-sans-var-italic-latin.woff2": {
+    "bytes": 50184,
+    "sha256": "4363757d2695c7633f98472855849f7c30528eba869d7968ee35b58c87cf14c1"
+   },
+   "original/upstream/artifacts/modern-zebra/book/theme/fonts/ibm-plex-sans-var-latin-ext.woff2": {
+    "bytes": 30964,
+    "sha256": "d160e20920ae4d6556518d352d3af27a74e9b0de3d8fe17b1c1044fc75aa2f81"
+   },
+   "original/upstream/artifacts/modern-zebra/book/theme/fonts/ibm-plex-sans-var-latin.woff2": {
+    "bytes": 45712,
+    "sha256": "e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470"
+   },
+   "original/upstream/artifacts/modern-zebra/docker/.env": {
+    "bytes": 2808,
+    "sha256": "b066f2467c8b4592b3c4f2af9488f64da11781af2a626ec7205488db14db8551"
+   },
+   "original/upstream/artifacts/modern-zebra/docker/test.env": {
+    "bytes": 2585,
+    "sha256": "788edd60a5c36a52525a51c0fd9d3a22683a9fbd3d8ce36d597bfe8ed19ddff2"
+   },
+   "original/upstream/artifacts/modern-zips/static/assets/fonts/Raleway-Italic-VariableFont_wght.ttf": {
+    "bytes": 303788,
+    "sha256": "cabbe31da3d0ca920047af996e85c7edea205fb996b309d7d52053f510b9ecf7"
+   },
+   "original/upstream/artifacts/modern-zips/static/assets/fonts/Raleway-VariableFont_wght.ttf": {
+    "bytes": 309444,
+    "sha256": "fee471ff8d2a0827ac3fb77344fb93e6428d0f01d0e83e792b7c5e3e7da1e117"
+   },
+   "original/upstream/artifacts/modern-zips/static/assets/fonts/Roboto-Bold-webfont.woff": {
+    "bytes": 21320,
+    "sha256": "a629b5570d16e1450d7621907a85b07392f2959b2792145864ac84fc0dbe7307"
+   },
+   "original/upstream/artifacts/modern-zips/static/assets/fonts/Roboto-Light-webfont.woff": {
+    "bytes": 20904,
+    "sha256": "072c31e5770897b5bf1d6a566b33b9332bfd7e0baeb64d45dd58d02794eeb4a6"
+   },
+   "original/upstream/artifacts/modern-zips/static/assets/fonts/Roboto-Medium-webfont.woff": {
+    "bytes": 21184,
+    "sha256": "0c743a880dc0cfd9028f74d7b23db7131ff230f0927129418de147be4f556031"
+   },
+   "original/upstream/artifacts/modern-zips/static/assets/fonts/Roboto-Regular-webfont.woff": {
+    "bytes": 20924,
+    "sha256": "7838acd6a8bd0836972523ffbe20c9745d03b07d89968d9cc9bc57f46e567895"
+   },
+   "original/upstream/atlas/source/zcash-zips-source/static/assets/fonts/Raleway-Italic-VariableFont_wght.ttf": {
+    "bytes": 303788,
+    "sha256": "cabbe31da3d0ca920047af996e85c7edea205fb996b309d7d52053f510b9ecf7"
+   },
+   "original/upstream/atlas/source/zcash-zips-source/static/assets/fonts/Raleway-VariableFont_wght.ttf": {
+    "bytes": 309444,
+    "sha256": "fee471ff8d2a0827ac3fb77344fb93e6428d0f01d0e83e792b7c5e3e7da1e117"
+   },
+   "original/upstream/atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Bold-webfont.woff": {
+    "bytes": 21320,
+    "sha256": "a629b5570d16e1450d7621907a85b07392f2959b2792145864ac84fc0dbe7307"
+   },
+   "original/upstream/atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Light-webfont.woff": {
+    "bytes": 20904,
+    "sha256": "072c31e5770897b5bf1d6a566b33b9332bfd7e0baeb64d45dd58d02794eeb4a6"
+   },
+   "original/upstream/atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Medium-webfont.woff": {
+    "bytes": 21184,
+    "sha256": "0c743a880dc0cfd9028f74d7b23db7131ff230f0927129418de147be4f556031"
+   },
+   "original/upstream/atlas/source/zcash-zips-source/static/assets/fonts/Roboto-Regular-webfont.woff": {
+    "bytes": 20924,
+    "sha256": "7838acd6a8bd0836972523ffbe20c9745d03b07d89968d9cc9bc57f46e567895"
+   },
+   "original/upstream/vendor/zebra/book/theme/fonts/ibm-plex-mono-400-latin.woff2": {
+    "bytes": 14708,
+    "sha256": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7"
+   },
+   "original/upstream/vendor/zebra/book/theme/fonts/ibm-plex-mono-600-latin.woff2": {
+    "bytes": 15620,
+    "sha256": "0d1f0b8d0722224e32e9f28261bdc86c79115be73444ae5eceb73976a1bcdf83"
+   },
+   "original/upstream/vendor/zebra/book/theme/fonts/ibm-plex-sans-var-italic-latin-ext.woff2": {
+    "bytes": 33900,
+    "sha256": "bf44b77cc751203b2f0ce95c048a9d8f984313f84b58106c7c4410ca50314016"
+   },
+   "original/upstream/vendor/zebra/book/theme/fonts/ibm-plex-sans-var-italic-latin.woff2": {
+    "bytes": 50184,
+    "sha256": "4363757d2695c7633f98472855849f7c30528eba869d7968ee35b58c87cf14c1"
+   },
+   "original/upstream/vendor/zebra/book/theme/fonts/ibm-plex-sans-var-latin-ext.woff2": {
+    "bytes": 30964,
+    "sha256": "d160e20920ae4d6556518d352d3af27a74e9b0de3d8fe17b1c1044fc75aa2f81"
+   },
+   "original/upstream/vendor/zebra/book/theme/fonts/ibm-plex-sans-var-latin.woff2": {
+    "bytes": 45712,
+    "sha256": "e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470"
+   },
+   "original/upstream/vendor/zebra/docker/.env": {
+    "bytes": 2517,
+    "sha256": "d510867b96283d9ca71a6ca65b1b754bde132b6138ab6d918db39ea395cc0491"
+   },
+   "original/upstream/vendor/zebra/docker/test.env": {
+    "bytes": 2613,
+    "sha256": "95082e79531a8a42d21f451ac1cd0b0659c7e2cb8e391b5edccf84a895471e78"
+   }
+  },
+  "identity": {
+   "fullOuterExternal": {
+    "bytes": 106756240,
+    "sha256": "2871df006dffffbdefc1e226e4334de3fd37ca12bd1e77c2b74d292795a5e037"
+   },
+   "origin": "retained data, not a current execution",
+   "originalNestedExternal": {
+    "bytes": 102247692,
+    "sha256": "61b7e25d27e1ba8828cb1ef1f0e69c60586ee1e4e296b5705ded56fa1986c6e5"
+   },
+   "producer": "338ad48f05b64fd8a4dcd9947481f7c3303144f5"
+  },
+  "manifest": "membership.json",
+  "manifestSha256": "b0147581e2536ca5275bc50f48db4befbc1f6421674ddcb08be4bda9859ad896",
+  "measurement": {
+   "reapedChildCpuSeconds": 0.0,
+   "sample": "transition-retained",
+   "selfCpuSeconds": 46.002634,
+   "stage": "scan + index + xz packaging",
+   "wallSeconds": 115.69813062506728
+  },
+  "members": 10669,
+  "name": "transition-retained.tar.xz",
+  "sha256": "23493b99f60db4475cb76919bbdff21cecedf44c259c847b86213fbbfb78472e"
+ }
+}

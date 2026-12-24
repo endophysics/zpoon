@@ -1,0 +1,810 @@
+{
+ "evidence": "Paths relative to track-checks unless prefixed build/ or audit/ (track-compiler), mixed/ (track-mixed), activation/ or concrete/ (nu8 scopes). Historical inventory notes predate fresh checks. index.json authenticates the actual delivered scopes.",
+ "external": {
+  "historical": {
+   "main": {
+    "contentSha256": "54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c",
+    "fileCount": 1642,
+    "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+    "schemaVersion": 1
+   },
+   "nu8": {
+    "contentSha256": "54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c",
+    "fileCount": 1642,
+    "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+    "schemaVersion": 1
+   }
+  },
+  "modern": {
+   "zebra": {
+    "cargoLockSha256": "46dc891b1f89aa3ca33cd5943191f8a1a2231dd97e61adaadb4e7b933212488a",
+    "contentSha256": "9bc7e0b8ba5d2992254116b8f2283266d5fd2caf78ca6d12acb9a5857750598d",
+    "fileCount": 1836,
+    "release": "v8.0.1",
+    "repository": "https://github.com/ZcashFoundation/zebra",
+    "revision": "ffb797028f9559fe330ee87f40d23068174cd834",
+    "tagObject": "94396120db52fddb4a4f1f412d3ad131a389faae",
+    "tree": "9b792ab48c2773de0937538dbf72496ad09397f7"
+   },
+   "zips": {
+    "contentSha256": "71939f0ec5a43f422ff9ffee35e49372605bcbb9938ed492372a737013fd45b9",
+    "fileCount": 245,
+    "protocolSha256": "a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8",
+    "repository": "https://github.com/zcash/zips",
+    "revision": "a2273ec795575a5d2e509fedec37b771c610b598",
+    "tree": "63844495f34d66fa64c1b2356e920752ea31646c"
+   }
+  }
+ },
+ "gates": [
+  {
+   "applicability": "Empty project cache at baseline; actual Lean, profile, lock and Lake inputs match the selected source. Full source/companion trace and module group closure checked locally. Detached mode checks inventory, not excluded executables or oleans.",
+   "cases": "864 module groups, 40 executables; all library, test, meta, exporter and app targets",
+   "evidence": [
+    "build/project.json",
+    "build/clean.json",
+    "build/warm.json",
+    "audit/groups.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "Lean project",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Current library and separate worker exports, resolved private bodies, premises, axioms, allowed partial loops and substitutions. Exactly one changed gap before digest; explicit selection then non-writing check. Route review in recipes:r2/.",
+   "cases": {
+    "claims": 1044,
+    "declarations": 45726,
+    "exportedModules": 695
+   },
+   "evidence": [
+    "audit/decision.json",
+    "audit/environment.json",
+    "audit/policy.json",
+    "stages/semantics.stdout.log",
+    "stages/docs.json",
+    "stages/config.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "R2 and formal integrity",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Real isolated macOS runs; Git pins predate R2 prose/selection and, on NU8, removal of the old downstream Python test and its documentation update. Neither touched the runner or installed Lean inputs. Source closure and every resolved edge compared. Not Linux isolation or a remote registry install.",
+   "cases": "path + installed local Git; each public, Blake2b and Blake2s clients interpreted and linked; positive plus 2 negative visibility probes",
+   "evidence": [
+    "public/path.stdout.log",
+    "public/git.stdout.log",
+    "public/git.json",
+    "quick/reference.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "external public API",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Current Lean apps, supplied Rust backends, original configured inputs. Poisoned digest refusals followed by healthy continuation. No public-origin assumption discharged.",
+   "cases": "Sapling H412, two Ironwood inputs; 478 accepted steps per mode; 483 native, 494 local, 483 ordinary attempts; 4 traps; 11 controls",
+   "evidence": [
+    "native/ironwood-captured.stdout.log",
+    "native/ironwood-captured-second.stdout.log",
+    "mixed/observed.json",
+    "mixed/launches.json",
+    "mixed/programs.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "concrete recovery, mixed Script and default/local dispatch",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Current reference, ordered primitive calls and original-byte actor responses including retired contexts; not a new instrumented Zebra comparison.",
+   "cases": {
+    "cases": 417,
+    "executionByLayout": {
+     "alias-2147483647": 24,
+     "alias-5": 24,
+     "v1": 24,
+     "v2": 24,
+     "v3": 24,
+     "v4": 25
+    },
+    "primitiveExchanges": 450,
+    "requests": 569
+   },
+   "evidence": [
+    "native/original-script/observations.json",
+    "native/original-script/reference.jsonl",
+    "native/original-script/provider.jsonl",
+    "native/original-script/actor.stdout.log"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "original Script V1, effective V2, V3, V4",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Current probe and reference schedule with supplied native primitive provider. Mixed consumer is a separate observation.",
+   "cases": 410,
+   "evidence": [
+    "native/script/cases.json",
+    "native/script/input.jsonl",
+    "native/script/probe.stdout.log"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "Script VM through V5 and V6",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Mandatory module, discovery and execution identities; no count-only substitution.",
+   "cases": 344,
+   "evidence": [
+    "catalog-integrity/receipt.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "catalog, source and case-identity controls",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "All registered intended mutations with pristine baseline, not just failure exit codes.",
+   "cases": 17,
+   "evidence": [
+    "lean-integrity/receipt.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "private/integrity and semantic faults",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Linux x86_64 supervisor only; checked local test/script identities.",
+   "cases": 10,
+   "evidence": [
+    "linux/receipt.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "Linux whole-process supervision",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Focused controls using qualification discovery. Not a complete domain gate.",
+   "cases": 6,
+   "evidence": [
+    "extra/executions.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "duplicate/escaped/nested JSON keys, companion loss, stale private identity and scoped controls",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Actual local launches; neither error credited as a consensus rejection.",
+   "cases": "pristine success; missing tool: infrastructure; unrelated target: unreached",
+   "evidence": [
+    "extra/infrastructure/outcomes.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "infrastructure classifications",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Offline locked Rust 1.91.0 scoped tests, not replacements for the supplied provider executables.",
+   "cases": "SDK recovery",
+   "evidence": [
+    "native/rust/recovery.stdout.log",
+    "native/rust/compiler.stdout.log"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "current Rust unit tests",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Verified equality of every source selected by the isolated NU8 mutation recipe and same compiler; see primitiveInputs. Main proof build, clients, recovery and history executed independently.",
+   "cases": "same 19 + 18 observations, not extra executions",
+   "evidence": [
+    "nu8-concrete:concrete/primitives"
+   ],
+   "origin": "reuse with checked unchanged dependencies",
+   "scope": "primitive-only mutation witnesses",
+   "status": "passed within scope",
+   "track": "main"
+  },
+  {
+   "applicability": "Empty project cache at baseline; actual Lean, profile, lock and Lake inputs match the selected source. Full source/companion trace and module group closure checked locally. Detached mode checks inventory, not excluded executables or oleans.",
+   "cases": "1248 module groups, 63 executables; all library, test, meta, exporter and app targets",
+   "evidence": [
+    "build/project.json",
+    "build/clean.json",
+    "build/warm.json",
+    "audit/groups.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "Lean project",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Current library and separate worker exports, resolved private bodies, premises, axioms, allowed partial loops and substitutions. Exactly one changed gap before digest; explicit selection then non-writing check. Route review in recipes:r2/.",
+   "cases": {
+    "claims": 1370,
+    "declarations": 65912,
+    "exportedModules": 1017
+   },
+   "evidence": [
+    "audit/decision.json",
+    "audit/environment.json",
+    "audit/policy.json",
+    "stages/semantics.stdout.log",
+    "stages/docs.json",
+    "stages/config.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "R2 and formal integrity",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Real isolated macOS runs; Git pins predate R2 prose/selection and, on NU8, removal of the old downstream Python test and its documentation update. Neither touched the runner or installed Lean inputs. Source closure and every resolved edge compared. Not Linux isolation or a remote registry install.",
+   "cases": "path + installed local Git; each public, Blake2b and Blake2s clients interpreted and linked; positive plus 3 negative visibility probes",
+   "evidence": [
+    "public/path.stdout.log",
+    "public/git.stdout.log",
+    "public/git.json",
+    "quick/reference.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "external public API",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Current Lean apps, supplied Rust backends, original configured inputs. Poisoned digest refusals followed by healthy continuation. No public-origin assumption discharged.",
+   "cases": "Sapling H412, two Ironwood inputs; 478 accepted steps per mode; 483 native, 494 local, 483 ordinary attempts; 4 traps; 11 controls",
+   "evidence": [
+    "native/ironwood-captured.stdout.log",
+    "native/ironwood-captured-second.stdout.log",
+    "mixed/observed.json",
+    "mixed/launches.json",
+    "mixed/programs.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "concrete recovery, mixed Script and default/local dispatch",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Current reference, ordered primitive calls and original-byte actor responses including retired contexts; not a new instrumented Zebra comparison.",
+   "cases": {
+    "cases": 417,
+    "executionByLayout": {
+     "alias-2147483647": 24,
+     "alias-5": 24,
+     "v1": 24,
+     "v2": 24,
+     "v3": 24,
+     "v4": 25
+    },
+    "primitiveExchanges": 450,
+    "requests": 569
+   },
+   "evidence": [
+    "native/original-script/observations.json",
+    "native/original-script/reference.jsonl",
+    "native/original-script/provider.jsonl",
+    "native/original-script/actor.stdout.log"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "original Script V1, effective V2, V3, V4",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Current probe and reference schedule with supplied native primitive provider. Mixed consumer is a separate observation.",
+   "cases": 410,
+   "evidence": [
+    "native/script/cases.json",
+    "native/script/input.jsonl",
+    "native/script/probe.stdout.log"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "Script VM through V5 and V6",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Mandatory module, discovery and execution identities; no count-only substitution.",
+   "cases": 440,
+   "evidence": [
+    "catalog-integrity/receipt.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "catalog, source and case-identity controls",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "All registered intended mutations with pristine baseline, not just failure exit codes.",
+   "cases": 17,
+   "evidence": [
+    "lean-integrity/receipt.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "private/integrity and semantic faults",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Linux x86_64 supervisor only; checked local test/script identities.",
+   "cases": 10,
+   "evidence": [
+    "linux/receipt.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "Linux whole-process supervision",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Focused controls using qualification discovery. Not a complete domain gate.",
+   "cases": 49,
+   "evidence": [
+    "extra/executions.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "duplicate/escaped/nested JSON keys, companion loss, stale private identity and scoped controls",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Actual local launches; neither error credited as a consensus rejection.",
+   "cases": "pristine success; missing tool: infrastructure; unrelated target: unreached",
+   "evidence": [
+    "extra/infrastructure/outcomes.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "infrastructure classifications",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Offline locked Rust 1.91.0 scoped tests, not replacements for the supplied provider executables.",
+   "cases": "SDK recovery; shielded refusal and duplicate-key tests",
+   "evidence": [
+    "native/rust/recovery.stdout.log",
+    "native/rust/shielded.stdout.log",
+    "native/rust/compiler.stdout.log"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "current Rust unit tests",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Current parser, exact targets, standalone and workflow invocations. Real compiler on both aggregate forms.",
+   "cases": "14 import/target controls; unchanged + nested-comment aggregate",
+   "evidence": [
+    "guard",
+    "aggregate/comparison.json",
+    "aggregate/comment/NU8Consumer.lean",
+    "catalog-integrity/receipt.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "R1 opt-in NU8 consumer",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Fresh current workers and audit artifacts; original observations reader. Not the entire V7 campaign.",
+   "cases": "acceptance, selection, premise checks, legacy outcomes and controls",
+   "evidence": [
+    "acceptance-audit/inventory.json",
+    "selection-audit/inventory.json",
+    "stages/premises.stdout.log",
+    "native/legacy/inventory.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "NU8 compiler audits and V7 legacy restrictions",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Current probes and native/local workers; separate reference and proof controls. Reconsumed Ironwood subfolder remains historical, not credited as a new launch.",
+   "cases": "19 BLAKE2b and 18 BLAKE2s observations including baselines; 45 hashes, 56 signatures, 11 VM cases, H602 acceptance and publication",
+   "evidence": [
+    "concrete/primitives",
+    "concrete/bonsai/identities.json",
+    "stages/bonsai.stdout.log",
+    "stages/concrete-readback.stdout.log"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "concrete BLAKE and Bonsai",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Compared requests and responses with the original references except bound nonces. Configured checkpoint only.",
+   "cases": "a642, fault; header refusals, local-future retry, operational/stale continuation",
+   "evidence": [
+    "activation/a642/observations.json",
+    "activation/fault/observations.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "parameterized acceptance and continuation",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Fresh worker sessions. First cross readback lacked original fork H599 parent; restored original input and verified same recorded session. No worker rerun counted.",
+   "cases": {
+    "cross": 415,
+    "faults": 220,
+    "legacy": 76
+   },
+   "evidence": [
+    "activation/input-derivation.json",
+    "activation/producer.json",
+    "activation/sessions",
+    "stages/selector.json",
+    "stages/cross-read.json"
+   ],
+   "origin": "fresh execution of current changed code",
+   "scope": "selection and publication",
+   "status": "passed within scope",
+   "track": "nu8"
+  },
+  {
+   "applicability": "Original handoffs and recorded identities, not current source. Historical paths and full distributions referenced there remain external.",
+   "cases": "historical 4.37.1 producers only",
+   "evidence": [
+    "blake-retained:original/",
+    "recipes:historical/blake/status.json"
+   ],
+   "origin": "original fresh execution",
+   "scope": "reported BLAKE delivery + review",
+   "status": "historical only",
+   "track": "historical"
+  },
+  {
+   "applicability": "Earlier EthLib-era inputs; legacy missing mutant stdout, reconstructed acceptance JSONL and absent selection wire remain labeled. Not current binary evidence.",
+   "cases": "old + follow-up scopes",
+   "evidence": [
+    "blake-retained:evidence/",
+    "blake-retained:legacy/",
+    "recipes:historical/blake/relocated-current.log",
+    "recipes:historical/blake/relocated-legacy.log"
+   ],
+   "origin": "reconsumed original evidence",
+   "scope": "BLAKE, Ironwood and Bonsai retained outputs",
+   "status": "historical only",
+   "track": "historical"
+  },
+  {
+   "applicability": "Reconstructed byte-identical archived input with 28 separately authenticated upstream objects, then checked 69 queries with independently chosen historical reader. Not current 4.37.1 execution.",
+   "cases": {
+    "producer_compiler_pin": "4.35.0",
+    "producer_revision": "338ad48f05b64fd8a4dcd9947481f7c3303144f5",
+    "reader_base": "526eaf014d99cc525524e49fd332eac098ed553f",
+    "selected_contract_sha256": "329292e69589eff9a8978aa9154a82e3393ffd37205a2430f01ad81bc67305e9"
+   },
+   "evidence": [
+    "transition-retained:delivery/transition.json",
+    "review-logs/transition-retained.log"
+   ],
+   "origin": "reconsumed original evidence",
+   "scope": "transition-finite-queries-and-cross-activation",
+   "status": "historical only",
+   "track": "historical"
+  },
+  {
+   "applicability": "Supplemental membership and original hashes only. Current probes independently executed above.",
+   "cases": {
+    "producer_compiler_pin": "4.35.0",
+    "producer_revision": "3810baeca4d1e63cc702a64266d5f3734fe6bf4c",
+    "selected_contract_sha256": "32e9da494820fc3045b808707a5a08690a0669624f77ee041022bb2f739aefb9"
+   },
+   "evidence": [
+    "sync-runtime-retained:metadata/",
+    "recipes:historical/behavior/sync-detached-readback.log"
+   ],
+   "origin": "reconsumed original evidence",
+   "scope": "historical-script-vm-and-v7-legacy-runtime",
+   "status": "hash-only; semantic gate not credited",
+   "track": "historical"
+  },
+  {
+   "applicability": "Scoped supplier programs, current Lean probes and Rust tests do not establish full source-matched rebuilds, full instrumented independent reference campaigns, or qualification of other agents\u2019 changes.",
+   "cases": "not credited",
+   "evidence": [
+    "recipes:historical/behavior/status.json",
+    "recipes:historical/blake/status.json"
+   ],
+   "origin": "unavailable/blocked",
+   "scope": "missing exact pre-maintenance sealed full 4.37.1 campaigns and current full native closure",
+   "status": "partial",
+   "track": "both"
+  },
+  {
+   "applicability": "Only configured checkpoint inputs. No chain ancestry, crypto truth, shielded proof or JoinSplit authorization conclusion.",
+   "cases": "not credited",
+   "evidence": [
+    "transition-retained:delivery/transition.json"
+   ],
+   "origin": "unavailable/blocked",
+   "scope": "fully verified configured H1\u2013105 and public origin",
+   "status": "not established",
+   "track": "nu8"
+  }
+ ],
+ "identities": {
+  "main": {
+   "architecture": "arm64",
+   "baseline": {
+    "contract": "e8dc91b9ff1f6c9536624af74105426eee006c4ac6018b45476936584f7ae818",
+    "revision": "de99d2e2513024b7dc0bf0693c75a1a9f2199a69",
+    "source": "845b3429d10ea51515a884b16205faf13486643a1b6121471d07dfcde295a13c"
+   },
+   "buildAndOptions": "compiler:build/{project,clean}.json; exact compiler/tool hashes, argv, inputs and release in audit/identity.json",
+   "compiler": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+   "installedGitRevision": "9eff00f7a0d045e741c4baeab5e4db3a4b1e4bc0",
+   "launchHEADs": {
+    "7e959c64410d1b2454fa6b1e23cd3ff42b666aec": [
+     "stages/catalog-integrity",
+     "public/git",
+     "audit/bind"
+    ],
+    "9eff00f7a0d045e741c4baeab5e4db3a4b1e4bc0": [
+     "stages/catalog",
+     "stages/config",
+     "stages/controls",
+     "stages/docs",
+     "stages/lean-integrity",
+     "stages/mixed",
+     "stages/original-script",
+     "stages/semantics",
+     "public/path",
+     "audit/artifacts",
+     "audit/select"
+    ],
+    "de99d2e2513024b7dc0bf0693c75a1a9f2199a69": [
+     "stages/public-tests",
+     "native/components",
+     "native/ironwood-captured-second",
+     "native/ironwood-captured",
+     "build/clean",
+     "build/warm",
+     "quick/after-1",
+     "quick/after-2",
+     "quick/after-3",
+     "quick/before-1",
+     "quick/before-2",
+     "quick/before-3",
+     "quick/first",
+     "impact/baseline-client",
+     "impact/baseline-proof",
+     "impact/comment-client",
+     "impact/comment-proof",
+     "impact/implementation-client",
+     "impact/implementation-proof",
+     "impact/private-client",
+     "impact/private-proof",
+     "impact/restore-comment-client",
+     "impact/restore-comment-proof",
+     "impact/restore-implementation-client",
+     "impact/restore-implementation-proof",
+     "impact/restore-private-client",
+     "impact/restore-private-proof"
+    ]
+   },
+   "programIndex": "compiler:audit/groups.json",
+   "selected": {
+    "contractDigest": "39973c9f415a6040719bffa47f2e89b75d5d1d6f23e87908e99698f91b2515a6",
+    "producer": "7e959c64410d1b2454fa6b1e23cd3ff42b666aec",
+    "sourcePolicy": "zpoon.qualification-source.v2",
+    "sourceSha256": "379d94a732fce2aa57cbed0704b0531ef440a6ca9add2f0d1739f3f5b9c555cf",
+    "tree": "8d3d520a9e830539606430d25df8783ef78e19d7",
+    "vendor": {
+     "contentSha256": "54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c",
+     "fileCount": 1642,
+     "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+     "schemaVersion": 1
+    },
+    "zipFileCount": 244
+   },
+   "selection": "R2 selected the new backlog after builds. HEADs are sampled by the wrapper at exit, not claims of a pristine checkout. Use build/project.json hashes and audit/decision.json, not just HEAD. R1 changed the NU8 guard and registration; Q2 changed the consumer runner. Neither changed any Lean build input. No qualification transfer to future changes.",
+   "suppliedRust": {
+    "differences": [
+     "crates/bonsai-native/Cargo.lock",
+     "crates/bonsai-native/Cargo.toml",
+     "crates/bonsai-native/src/main.rs",
+     "crates/bonsai-native/vendor/bonsai/Cargo.toml",
+     "crates/bonsai-native/vendor/bonsai/examples/custody_timing.rs",
+     "crates/bonsai-native/vendor/bonsai/src/backend.rs",
+     "crates/bonsai-native/vendor/bonsai/src/bin/verify.rs",
+     "crates/bonsai-native/vendor/bonsai/src/fors.rs",
+     "crates/bonsai-native/vendor/bonsai/src/hash.rs",
+     "crates/bonsai-native/vendor/bonsai/src/lib.rs",
+     "crates/bonsai-native/vendor/bonsai/src/params.rs",
+     "crates/bonsai-native/vendor/bonsai/src/sign.rs",
+     "crates/bonsai-native/vendor/bonsai/src/tests.rs",
+     "crates/bonsai-native/vendor/bonsai/src/trace.rs",
+     "crates/bonsai-native/vendor/bonsai/src/verify.rs",
+     "crates/bonsai-native/vendor/bonsai/src/wots.rs",
+     "crates/offline-native/src/bin/script-vm-observe.rs",
+     "crates/offline-native/src/historical/nu5_primitives.rs",
+     "crates/offline-native/src/historical/sapling_recovery.rs",
+     "crates/shielded-native/Cargo.lock",
+     "crates/shielded-native/Cargo.toml",
+     "crates/shielded-native/src/main.rs",
+     "crates/shielded-native/src/protocol.rs",
+     "crates/shielded-native/src/protocol_fixture.rs",
+     "crates/shielded-native/src/recovery.rs",
+     "crates/shielded-native/src/sapling.rs",
+     "crates/shielded-native/src/sapling_fixture.rs",
+     "crates/shielded-native/src/strict_json.rs",
+     "crates/shielded-native/src/types.rs",
+     "crates/validation-core/tests/nu8_economics_profiles.rs",
+     "crates/validation-runner/src/tools.rs"
+    ],
+    "identities": "checks:native/{historical-build,providers}.json",
+    "revision": "338ad48f05b64fd8a4dcd9947481f7c3303144f5",
+    "scope": "supplied binaries matched original program and producer-input hashes; not built from selected Rust sources"
+   }
+  },
+  "nu8": {
+   "architecture": "arm64",
+   "baseline": {
+    "contract": "037463014a8e6c62b08aa871a0bf1923aecd8fdf026157c5d5c4e96b42b127bb",
+    "revision": "da3077aa47ad174d29dc2389a5e2de7a7b8f46f4",
+    "source": "936647d8b2fa85fade8587cdb9aba3ba4cf44e49606452d020a13ab787727a11"
+   },
+   "buildAndOptions": "compiler:build/{project,clean}.json; exact compiler/tool hashes, argv, inputs and release in audit/identity.json",
+   "compiler": "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+   "installedGitRevision": "a377283a683eb73ad6506f258c10c2c926118fbb",
+   "launchHEADs": {
+    "41ea35272fe5cdf59f325df8bd888b1cb8c18046": [
+     "stages/docs-final",
+     "guard/aggregate-final",
+     "guard/direct-final",
+     "guard/tests-final"
+    ],
+    "a29e16d378f6e0995e26a866c544352c076aaa41": [
+     "stages/acceptance-audit",
+     "stages/blake2b",
+     "stages/premises",
+     "stages/public-tests",
+     "native/components",
+     "aggregate/aggregate",
+     "aggregate/harmless",
+     "quick/after-1",
+     "quick/after-2",
+     "quick/after-3",
+     "quick/before-1",
+     "quick/before-2",
+     "quick/before-3",
+     "quick/first"
+    ],
+    "a377283a683eb73ad6506f258c10c2c926118fbb": [
+     "stages/acceptance",
+     "stages/blake2s",
+     "stages/bonsai",
+     "stages/catalog",
+     "stages/complete-inputs",
+     "stages/concrete-readback",
+     "stages/config",
+     "stages/controls",
+     "stages/cross-read",
+     "stages/docs",
+     "stages/fault-and-retry",
+     "stages/lean-integrity",
+     "stages/mixed",
+     "stages/original-script",
+     "stages/selection-audit",
+     "stages/selector",
+     "stages/semantics",
+     "public/git",
+     "public/path",
+     "audit/artifacts",
+     "audit/select"
+    ],
+    "a58e05ad81cedca6c804acea4836fad944fa1a84": [
+     "stages/catalog-integrity",
+     "audit/bind"
+    ],
+    "da3077aa47ad174d29dc2389a5e2de7a7b8f46f4": [
+     "stages/prepare",
+     "native/ironwood-captured-second",
+     "native/ironwood-captured",
+     "guard/cases",
+     "guard/direct",
+     "guard/workflow",
+     "build/clean",
+     "build/warm",
+     "impact/baseline-client",
+     "impact/baseline-proof",
+     "impact/comment-client",
+     "impact/comment-proof",
+     "impact/implementation-client",
+     "impact/implementation-proof",
+     "impact/private-client",
+     "impact/private-proof",
+     "impact/restore-comment-client",
+     "impact/restore-comment-proof",
+     "impact/restore-implementation-client",
+     "impact/restore-implementation-proof",
+     "impact/restore-private-client",
+     "impact/restore-private-proof"
+    ]
+   },
+   "programIndex": "compiler:audit/groups.json",
+   "selected": {
+    "contractDigest": "85b872cb6fc09e40416d828b3008fa64b003c6003e169f87ef3dce24999916c1",
+    "producer": "a58e05ad81cedca6c804acea4836fad944fa1a84",
+    "sourcePolicy": "zpoon.qualification-source.v2",
+    "sourceSha256": "0401c13024f147141bd7ccae8a946f0c13b0bec2f27b3a566afa3a97dca41d37",
+    "tree": "e34f82595f7853d0375e3b0b996bc77ce5ecad1d",
+    "vendor": {
+     "contentSha256": "54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c",
+     "fileCount": 1642,
+     "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+     "schemaVersion": 1
+    },
+    "zipFileCount": 244
+   },
+   "selection": "R2 selected the new backlog after builds. HEADs are sampled by the wrapper at exit, not claims of a pristine checkout. Use build/project.json hashes and audit/decision.json, not just HEAD. R1 changed the NU8 guard and registration; Q2 changed the consumer runner. Neither changed any Lean build input. No qualification transfer to future changes.",
+   "suppliedRust": {
+    "differences": [
+     "crates/offline-native/src/bin/script-vm-observe.rs",
+     "crates/shielded-native/src/main.rs",
+     "crates/shielded-native/src/protocol.rs",
+     "crates/shielded-native/src/sapling.rs",
+     "crates/shielded-native/src/types.rs",
+     "crates/validation-runner/src/tools.rs"
+    ],
+    "identities": "checks:native/{historical-build,providers}.json",
+    "revision": "338ad48f05b64fd8a4dcd9947481f7c3303144f5",
+    "scope": "supplied binaries matched original program and producer-input hashes; not built from selected Rust sources"
+   }
+  }
+ },
+ "primitiveInputs": {
+  "blake2b": {
+   "Probe.lean": "71ca74d878e3fba18a098b9ec1dfbfc690c674d4c2147c46f4333fa212ce01f1",
+   "Zcash/Primitives/Blake2b.lean": "2f522c14c6b99ae8bc7c04021391c824fec4c179bac835ce4f31d8a50a85f29b",
+   "Zcash/Primitives/Blake2b/Compression.lean": "cbd4c8c211bada017216fb3e0335b3a02a0b0279c1000cc4e2a20353f2719e10",
+   "Zcash/Primitives/Blake2b/CompressionModel.lean": "c06017694425c96f01ddd60433128d5765c9fd91ee98bd22d90322cf52a6387b",
+   "Zcash/Primitives/Blake2b/CompressionProofs.lean": "6b6365bfaaf7210537ab71688bef41c766025944216fbf617e6dc65d0ba988f1",
+   "Zcash/Primitives/Blake2b/Constants.lean": "4a0b0012d69d85908a4577f2b3d5ddecc3e10f9f7386a6f9ddc01ac9deb052dc",
+   "Zcash/Primitives/Blake2b/Digest.lean": "3dd246cf6d33758cc4dc0bcb776e4052595f0b17e313173f24bda3f16005a676",
+   "Zcash/Primitives/Blake2b/Model.lean": "65ff17bfc9c00eed8b1a006f412d2a412b6c9fb6d024c99f6d732c8d1f2ccf99",
+   "Zcash/Primitives/Blake2b/Proofs.lean": "ca187f66406cfe416a7911ee9e7ac7dc4c5b8d2fefd69b101b8d5bb4269074d0",
+   "Zcash/Primitives/Blake2b256/Compression/Constants.lean": "7bf4e70a07ad6a435facd839bf50054f13134411c76d3a53cf26e75d410f56d0",
+   "Zcash/Primitives/Blake2b256/Compression/Exec.lean": "9ba444136c03864c67a1de24772e45b2787f238e51871f3693983364601a21a4",
+   "Zcash/Primitives/Blake2b256/Exec.lean": "ea516982fc3630eed74719bbd1042e3fbff8f2a64caa06d1919f7e13c3a624eb",
+   "Zcash/Primitives/Blake2b256/Spec.lean": "db62382e7486dfddc622ee8c473b147624c0e6d4b7dd066feeba9aed9c7f2644",
+   "lakefile.toml": "0d2474ff3069aa7433e5e16fe7de4e6702e4d6f4a27cee85b7b0ac7f24fea3ea",
+   "lean-toolchain": "8fb7c58358b1b6d48fcc33c9b1346e0b3e1e0fca517e1e3c0f8d36860b75c205"
+  },
+  "blake2s": {
+   "Probe.lean": "5b0b206f294d77437cb47de62dfdbf9b78a24a75f6480c0799555a1a730f8e08",
+   "Zcash/Primitives/Blake2s256/Compression/Constants.lean": "8cc16808ede76edac0f6aebcb9e8bf360fdeb463f6f972fb4f9092c0360067b2",
+   "Zcash/Primitives/Blake2s256/Compression/Exec.lean": "cee21e4d99f429a38e01789c7c46a6297510a814dd722625e1d644cef655c460",
+   "Zcash/Primitives/Blake2s256/Compression/Proofs.lean": "3e320167931a4c545e03e7d6e64aa448b74639d39a1a0dd5065803f19d5bea56",
+   "Zcash/Primitives/Blake2s256/Compression/Spec.lean": "ce992c8c045b3f1c8d723ec0d342e577bbe922ad568b3aad21428093f889eb47",
+   "Zcash/Primitives/Blake2s256/Exec.lean": "8aebe5e2de9b2f7aee3758c26f686483f4fd25189077a9b3d99c9ed0b2986ad2",
+   "Zcash/Primitives/Blake2s256/Model.lean": "563032ed34997c3ed2b4330f69fbb69e99ec62a93fb562f08568509cedbf7c0f",
+   "Zcash/Primitives/Blake2s256/Proofs.lean": "370eccf435318f63e7003ac1b785822be8aa75aa8a703e3c2eff704fe4ac8834",
+   "Zcash/Primitives/Blake2s256/Spec.lean": "2a7dd4129f9d5475549a3c605e41befe48257293668ecc1d2c751b5bf02fbb31",
+   "lakefile.toml": "0d2474ff3069aa7433e5e16fe7de4e6702e4d6f4a27cee85b7b0ac7f24fea3ea",
+   "lean-toolchain": "8fb7c58358b1b6d48fcc33c9b1346e0b3e1e0fca517e1e3c0f8d36860b75c205"
+  }
+ },
+ "status": "partial; scoped observations only"
+}
