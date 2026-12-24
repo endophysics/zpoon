@@ -1,19 +1,20 @@
 # Experimental NU8 validation resources
 
-Import `Zcash.Experimental.NU8.Resources` explicitly. This package does not
-change block validity, provider deadlines, fork choice or deployment readiness.
+Import `Zcash.Experimental.NU8.Resources` for the pure model and
+`Zcash.Runtime.NU8ExecutionWork` for the production collector refinement.
+Neither changes block validity, provider deadlines, fork choice or deployment readiness.
 
 ## Capacity decision for the maintained routes
 
-**Partial; keep the resource-sufficiency merge on hold.** The outstanding
-issue is local logical work, not a requirement to model the compiler or GC.
-A valid block can also be too expensive to report again in one session.
-An observer stop is not a consensus verdict.
+**The local work bound is not a universal capacity guarantee.** The collector
+proof starts at a reached demand and follows the actual IO calls. It does not
+assume a pass roster. A valid block can still be too expensive to report again
+in one session. An observer stop is not a consensus verdict.
 
 | Claim | What is established | Boundary |
 |---|---|---|
-| Counted execution | `SourceWalk.run_result` erases to preflight. `LocalRoute.attempt_bound` and `replacement_bound` preserve the result and bound separate local and reservation vectors, including a failed last edge. | Requires an ordered collector trace at each reached demand. Prescribed successful walks are constructed from source executions. The IO loop-to-trace relation remains open. |
-| Reservations | Source schedules for root messages, VM inventory, comparison bits, bulk copies and publication. | Not a bound on all nested work inside wire decoding, `Block.prepare`, failed preflight or later projections. |
+| Counted execution | `NU8ExecutionWork.attempt_bound` and `replacement_bound` give the unchanged result, the prior reservation inequality and **existence** of a bounded local run. Includes preparation errors, a refused or interrupted driver, failed checks and the failed final private edge. | `Linked` identifies the `Id` observation with the actual collector at its initial IO token, plus build identity and primitive reply association. No assumed local trace, successful verdict or resource bound. |
+| Reservations | Keep `Attempt`'s inventory, bulk-copy, comparison, root and publication tariffs distinct. The local bounds instead use reached owners and source schedules. | A selected old digest tree is charged in full on interruption. No claim about every decoder operation, intermediate buffer, allocation, or peak live memory. |
 | Local capacities | `NU8ResourceTransport.sufficient` constructs canonical source witnesses, derives four guard deliveries under `Selected`, and yields the same prescribed state and bounded logical walks. | Printable, escape-free source schemas; not every valid block or chain state. Child replies, publication, diagnostic buffers and deadlines remain separate. |
 | Measured only | 14 acceptance/selection launches and 16 ancestry launches; check session identity before normalization, and serial wall intervals through shutdown for paired runs. | Recorded identity detects reuse, not fabrication. CPU and internal stages overlap the measured wall interval. |
 | Trust and unexecuted gates | Demand-local provider availability and primitive meanings; Lean kernel, compiler, host, supervisor and linked native libraries. | No public-mainnet replay, exhaustive density search, physical memory theorem, fresh mining or new component campaign. |
@@ -39,28 +40,66 @@ to each successful private installation. No assumption that the last or the
 next edge succeeds. Stale nominations, failed unwind, retirement and publication
 are covered without replacing the existing atomicity proof.
 
-`ResolutionRoute.run` uses the metered preflight. `SourceWalk` counts
-format, preparation, projection and admission callback entries through the
-first error, and successful list elements. Each total is at most four times
-the input count budget, even on failure. Admission script payload bytes and
-the static sigop unlocking projection have narrower, reached-list bounds.
-The latter is post-materialization, not a predictive input bound. In
-particular, zero root reserve on failed preflight is **not** zero executed
-work or a theorem excluding partial hash work.
+`NU8ExecutionWork` adds a second vector without changing those results or
+hypotheses. `preparation` follows admission and `Economics.plan` before
+`PreparationWork.run`'s policy stages. `demand` uses the actual opening
+result. `LinkedSuffix` requests the collector observation only at reached
+modern or activation demands, indexed by session and the rebased scope.
+A failed rewind or stale ticket enters no validator; a failed check counts
+that edge's reached prefix and does not request the next observation.
+The proof is for the `Id` validator and selector with those observations,
+not a simulation of OS processes, arbitrary `Backend IO` code or the complete
+session supervisor.
 
-`LegacyWalk` records empty instructions as well as multi-candidate chunks.
-`throughEvent` stops at the instruction containing the pending request.
-`PQWalk` counts advances through parse-selected complete and suspended
-programs; parse failure itself has zero VM advances. `NU8PQDiagnosis`
-separately refines `diagnoseLoop` and the preceding completed replay.
-`Collector` charges each traced pass by original job: unlock + lock + 10,000
-advances for old/legacy, 10,000 for PQ, consumed event slots plus a pending
-dispatch, and old signing trees including a pending trial. `LocalRoute.Trace`
-uses the actual staged, opening and collection outcomes. It does **not**
-derive IO pass multiplicity from the backend result. Error traces allow
-stopped prefixes; they do not prove which prefix an arbitrary backend
-executed. A discarded extra pass is detected for the measured corpus by
-independent stage counters, not universally excluded by this theorem.
+- **Preflight.** `PreflightWork.bound` preserves `Policy.preflight`.
+  The raw-size guard precedes the decoder. Count a decoder entry even on
+  malformed input, then format, preparation, projection and admission
+  callbacks through the first failure and successful `mapM` elements.
+  Each list total is at most four times the count budget. `payload_eq`
+  identifies old admission and unlocking bytes with the reached `SourceWalk`
+  payloads. Sigop instruction-decoder entries include a malformed last step.
+  `PreflightSchedule` counts V7 decode and old admission entries, and literal
+  fragments and bytes in constructed plans **before** the fit decision.
+  Rejection of an old identity prevents construction of its authorization
+  tree. The budget permits both. These are logical occurrences, not primitive
+  calls. `Block.prepare` constructs plans and checks fit; transaction root
+  evaluation in `Block.Staged.build` is gated on successful preflight and
+  parent context. Failed preflight therefore has no such evaluation, not
+  zero source work. Work internal to a failed decoder, unrelated callback
+  arithmetic and every individual fit-test node are not priced here.
+- **Resolution and signing.** `BlockRoots.build_prefix` uses the whole
+  projected plan as the transaction-root ceiling. `FrameRoots` accounts
+  separately for resolver inspection and coin-walk rereads of the original
+  occurrences. V7 uses the attempted input journal, old direct identity uses
+  child-first evaluation, and each entered old staged tree reserves its full
+  schedule. `LookupWork` measures key width per visited comparator in parent
+  duplicate tests, the two identity guards and spends; it does not count
+  balancing or update traversals. `SigningWork` follows `Coins.sign` through
+  the first error. A failed fit still counts constructed literals. A successful
+  cached signing counts only the new trace tail, with both operands of each
+  signing-root concatenation. `JobSlices` bounds eager V7 legacy/PQ unlock
+  extraction at each enabled driver or scan by the original backing per site.
+  These projections do not cover every copy of a source or old script.
+- **Production collection.** `NU8DriverWork.collect_erases` and `post_erases`
+  recover the maintained collector and its authorization continuation. IO
+  binds thread the returned value and world, including thrown exceptions and
+  the failure slot. `NU8ScriptDrive`, `NU8LegacyWork`, `NU8PQDrive` and
+  `NU8PQWork` count VM advances, event slots and attempted dispatches,
+  including the final unanswered request. An old pending verify includes its
+  signing tree. PQ parse failure has no VM advances; a diagnosed failure also
+  charges the replay and diagnostic loop. `NU8LegacyRetention` and
+  `NU8PQRetention` count each tested record, including the first refusal,
+  records actually retained and their event slots even if later discarded.
+  These are not encoded byte sizes. The primitive premise constrains only
+  successful historical hash/verify response association and hash width.
+- **Replay.** `NU8DriverReplies.post_bound` derives replayable records from
+  the collectors. `ReplayWork` follows the legacy, PQ and old scan guards,
+  including semantic errors, and the reached old signing-message checker.
+  A replay event is not a new provider call. The collection pre-check and
+  final authorization are separate sites: each has ceiling one even for
+  empty jobs, and final authorization is entered **exactly** once on a
+  successful collection and zero times otherwise. `LocalRoute` remains the
+  abstract trace interface, not the premise of the production bound.
 
 Let `B` be backing bytes, `U` parent coins, `T` transactions, `I/O` inputs
 and outputs per transaction. `S = Attempt.stateSize` includes scripts, retained
@@ -79,13 +118,13 @@ coin/identity budget below. These are separate axes, not summable times.
 | Whole-route: replacement | path comparisons, ticket elements, handles, cleanup, publications, attempt vectors | `2ΣpathLengths + tips + 2·activeLength`; key lengths; active length; suffix length + 1; one observation; sum by evolving parent | selected path policy and individual guards | failed third edge after parents of 1,282 → 1,284 → 1,285 entries | `Nomination.sound`, `Replacement.ceiling` | Historical validator charged by calls and source bytes, not its internals. Publication is an event, not free serialization |
 | Measurement-only: accepted cold ancestry | replay + startup wall seconds | no latency theorem | observed completion, unchanged deadlines | H100 2.87–3.97; H300 9.03–9.39; H480 16.31–16.46; H599 20.33–21.34 | `nu8_resource_growth.readback` | Two standard plus two probed at each cut; figures standard only, OS cache uncontrolled |
 
-The old identity and authorization root reservations are selected after
-preflight, and later signing reserves after preparation. They are **not** a
-bound on every instruction or partially computed hash inside a failed
-preflight. The VM, copying and observation reservations do not by themselves
-bound compiled list traversal, tree balancing, bigint code, GC, peak RSS,
-or all early malformed-input paths. Cold historical internals, provider
-implementations and IO scheduling are not covered by the composed theorem.
+The local vector is a staged logical envelope. Its ceilings may require
+decoding, projecting transactions, resolving source rows or evaluating a
+guard; they are not a constant-time allocation precheck. Do not add these
+units to the older reservations or treat the original zero `rootReservation`
+on preflight failure as a zero-cost result. Cold historical internals,
+provider implementations, compiled list traversal, bigint code, GC, peak
+RSS and IO scheduling are outside the bound.
 
 ### Representation subset
 
@@ -236,7 +275,7 @@ Use `python3 -B tools/nu8_resource_campaign.py INPUTS PROVIDERS RUN --probe OUT
 --release-shielded` with the supplied original layout and identified providers.
 Repeat with `local`, or origins `selection`, `funded`, `signing`. Read via
 `tools/nu8_resource_readback.py RUN INPUTS OUT/sites.json REPORT --controls`
-(controls on native expired only). The reader challenges lost/doubled visits,
+(controls on the limits and expired regression lanes, not selection). The reader challenges lost/doubled visits,
 failed trials, overlapping intervals, dropped stages, wrong input/pool, stale
 signing, omitted output and candidate-selected capacity.
 
