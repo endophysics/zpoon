@@ -7,7 +7,7 @@ import nu8_resource_growth as growth
 import nu8_resource_readback as reader
 import nu8_resource_review as review
 from nu8_resource_campaign import steps
-from nu8_resource_frames import LIMITS, check_actual_sequence, pq_exchanges
+from nu8_resource_frames import LIMITS, check_actual_sequence, encoded_width, pq_exchanges
 from nu8_transport_integration import continued, unpublished
 from nu8_selection_scenarios import wire
 from observations import sha256, source_digest
@@ -16,7 +16,15 @@ from v7_digest_json import load
 
 ROOT = review.ROOT
 GROUPS = {'limits': ('heavy-native', 'heavy-local'), 'history': ('selected', 'regression'), 'checks': ()}
-BASE = '05c6a29bd5a0f3578ab8783047fdb1b97cdaa7167577aca114fd5c3fc69dcabe'
+BASE = '44600349944b029da18f1f0031d7b53e36e9cafa305b10751fc083c319b23964'
+# The diagnostic stop belongs to the reviewed workers, not to this build.
+# Pin that run's original producer closure, contract and probe independently.
+INTERRUPTED = '9bac5f0a007f3df95b51ac12d1a079347b937b57bfbda76393bb25eaafda05d9'
+PROOF_ONLY = {
+    'lean/Zcash/Runtime/NU8ResourceTransport.lean', 'lean/Zcash/Runtime/NU8PQDiagnosis.lean',
+    'lean/Tests/NU8PolicyDependencies.lean', 'lean/Tests/V7LegacyDependencies.lean',
+    'lean/Tests/V7PQDependencies.lean',
+}
 
 
 def files(root, scope):
@@ -32,12 +40,14 @@ def files(root, scope):
         paths.extend([key, 'checked-' + key + '.json'])
     if scope == 'limits':
         paths.extend(['HeavyInputs/cases2/provenance.json', 'OldInputs2/construction.json', 'OldInputs2/mined.json',
-                      'limit-native', 'limit-native.log', 'pins/over-cap-producer.py'])
+                      'limit-native', 'limit-native.log', 'pins/over-cap-producer.py', 'pins/prior-sites.json',
+                      'WidthWitness.lean', 'schema-input.jsonl', 'widths.jsonl'])
     elif scope == 'history':
         paths.append('growth')
     else:
         paths.extend(['ScriptFailure/run', 'audit1', 'nu8-resource-review-controls/reviewer_controls.py',
-                      'reviewer-results.json', 'linked.log', 'contract-diff.log', 'contract-update.log',
+                      'nu8-resource-second-review-controls/reviewer_controls.py', 'old-review.json', 'new-review.json',
+                      'extra_controls.py', 'extra-controls.json', 'linked.log', 'contract-update.log', 'transport',
                       'qualification.log', 'reader-tests.log', 'pins/integrity.json'])
     result = {}
     for p in paths:
@@ -69,23 +79,28 @@ def provenance(root, key, pins):
     rows = load(root / key / 'producer.json')
     reader.same(source_digest(rows), run['sourceSha256'], 'campaign-era source inventory')
     sources = dict(rows)
-    reader.same(sources['requirements/current-contract.json'], pins['executionContractFile'], 'run-era contract file')
-    reader.same(run['contractDigest'], pins['executionContract'], 'run-era contract')
+    prior = key == 'limit-native'
+    if prior:
+        reader.same(sha256(root / key / 'run.json'), INTERRUPTED, 'reviewed diagnostic run')
+    else:
+        reader.same(sources['requirements/current-contract.json'], pins['executionContractFile'], 'run-era contract file')
+        reader.same(run['contractDigest'], pins['executionContract'], 'run-era contract')
     reader.same(run['compiler'], pins['compiler'], 'Lean toolchain')
-    reader.same(run['sitesSha256'], sha256(root / 'probe/sites.json'), 'bound probe')
+    sites = root / ('pins/prior-sites.json' if prior else 'probe/sites.json')
+    reader.same(run['sitesSha256'], sha256(sites), 'bound probe')
     reader.same(run['cases'], sha256(root / 'inputs/cases.json'), 'candidate inventory')
     reader.same(sources['vendor/zebra'], pins['vendor'], 'pinned Zebra')
-    for name, digest in rows:
-        # Proof-only files were added while the paired processes ran. Neither
-        # runtime imports Resources. The proof archive binds the later closure.
-        if name.startswith('lean/Zcash/Experimental/NU8/Resources') or name == 'lean/Zcash/Runtime/NU8ResourceTransport.lean':
+    # For the prior run, source_digest(rows) is anchored by INTERRUPTED.
+    # Do not compare old producers with new workers or call them a rerun.
+    for name, digest in (() if prior else rows):
+        if name.startswith('lean/Zcash/Experimental/NU8/Resources') or name in PROOF_ONLY:
             continue
         if name.startswith(('lean/', 'crates/', 'profiles/', 'fixtures/nu8-')) or name in (
                 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'toolchains.lock.toml', 'tools/nu8_header_provider.py',
                 'tools/nu8_selection_scenarios.py', 'tools/nu8_transport_exchange.py', 'tools/nu8_selection_tree.py',
                 'tools/nu8_resource_instrument.py', 'tools/bonsai_session.py'):
             reader.same(sha256(ROOT / name), digest, 'changed worker dependency ' + name)
-    producer = root / 'pins/over-cap-producer.py' if key == 'limit-native' else ROOT / 'tools/nu8_resource_campaign.py'
+    producer = root / 'pins/over-cap-producer.py' if prior else ROOT / 'tools/nu8_resource_campaign.py'
     reader.same(sources['tools/nu8_resource_campaign.py'], sha256(producer), 'actual campaign producer')
     reader.same({k: p['sha256'] for k, p in run['providers'].items()},
                 {k: p['sha256'] for k, p in pins['providers'].items()}, 'current providers')
@@ -125,7 +140,51 @@ def over_cap(root, cases, pins):
     check_actual_sequence(expected[:len(diagnostics)], diagnostics)
     total = sum(map(len, diagnostics))
     reader.need(total - len(diagnostics[-1]) <= MAX_STDERR < total, 'diagnostic cap crossing')
+    reader.same((len(diagnostics), total, MAX_STDERR), (50, 16_848_665, 16_777_216), 'reviewed stop')
     print('Interrupted diagnostics:', len(diagnostics), 'frames,', total, 'bytes;', MAX_STDERR, 'allowed')
+
+
+def compact_slack(item, remaining=128):
+    """The Lean selector adds one spare comma per nonempty container."""
+    reader.need(remaining > 0, 'depth outside compact subset')
+    if isinstance(item, dict):
+        for key in item:
+            compact_slack(key, remaining)
+    if isinstance(item, (list, dict)):
+        children = item.values() if isinstance(item, dict) else item
+        return int(bool(item)) + sum(compact_slack(x, remaining-1) for x in children)
+    if isinstance(item, str):
+        reader.need(item.isascii() and item.isprintable() and '"' not in item and '\\' not in item,
+                    'string outside compact subset')
+    return 0
+
+
+def widths(root):
+    """Reconstruct the inputs and expected output of the retained Lean check
+    from semantically accepted attempts. No validator or compiler invocation.
+    """
+    actual = iter(reader.samples(root / 'schema-input.jsonl'))
+    results = iter(reader.samples(root / 'widths.jsonl'))
+    families = set()
+    for i, (row, _) in enumerate(reader.samples(root / 'heavy-native/0-plain/responses.jsonl')):
+        if row['status'] != 'ok':
+            continue
+        for a in row['attempts']:
+            for name, values in [('legacy', a['transparent']['legacy']), ('pq', a['transparent']['pq']),
+                                 ('old', [j['events'] for j in a['old']]),
+                                 ('mixed', [j['request'] for j in a['shielded']])]:
+                if not values:
+                    continue
+                families.add(name)
+                batch = dict(index=i, family=name, values=values)
+                reader.same(wire(next(actual)[0]), wire(batch), 'Lean selector input')
+                size = sum(encoded_width(j) + int(name == 'mixed') for j in values)
+                bound = size + sum(map(compact_slack, values))
+                cap = LIMITS['mixed_request' if name == 'mixed' else name + '_retained']
+                reader.need(bound <= cap, name + ' selected budget')
+                reader.same(next(results)[0], [i, name, len(values), size, bound, cap], 'Lean selector result')
+    reader.same(families, {'legacy', 'old', 'pq', 'mixed'}, 'successful schema witnesses')
+    reader.need(next(actual, None) is None and next(results, None) is None, 'extra schema observations')
 
 
 def faults(root, cases, pins):
@@ -205,8 +264,15 @@ def read(root, scope):
     if scope == 'checks':
         for module, data in load(root / 'audit1/inventory.json').items():
             reader.same(sha256(ROOT / 'lean' / (module.replace('.', '/') + '.lean')), data['source'], module)
-        controls = load(root / 'reviewer-results.json')
-        reader.same([c['outcome'] for c in controls['controls']], ['rejected']*9, 'review challenges')
+        for name, count, script in [('old', 9, 'nu8-resource-review-controls'),
+                                    ('new', 22, 'nu8-resource-second-review-controls')]:
+            reader.same(sha256(root / script / 'reviewer_controls.py'), pins['controls'][name], 'review suite')
+            controls = load(root / (name + '-review.json'))['controls']
+            reader.same([c['outcome'] for c in controls], ['rejected'] * count, name + ' review challenges')
+        extra = load(root / 'extra-controls.json')
+        reader.same(extra['selection'], {'distinctEqualTimes': 4, 'duplicate': 'rejected'}, 'selection controls')
+        reader.same(set(extra['drops']), {r + f for r in ('header', 'pq', 'shielded', 'recovery')
+                                         for f in ('Processes', 'InputBytes', 'OutputBytes')}, 'real pipe drop controls')
         reader.same(load(root / 'pins/integrity.json')['selected'], manifest['contract'], 'audited export')
         faults(root, cases, pins)
         return
@@ -231,6 +297,7 @@ def read(root, scope):
         completed.update({name: v['block']['sha256'] for name, v in mined.items()})
         reader.same(completed, pins['cases'], 'all six mined inputs')
         over_cap(root, cases, pins)
+        widths(root)
     else:
         data = load(root / 'growth/manifest.json')
         reader.same(data['backend'], 'local', 'ancestry mode')

@@ -5,10 +5,18 @@ change block validity, provider deadlines, fork choice or deployment readiness.
 
 ## Capacity decision for the maintained routes
 
-The whole-route theorems below constrain **logical charges**, not all physical
-operations. Keep unconditional resource sufficiency open. In particular a
-successful block can be too expensive to **report** again in the same session.
-There is no reason to interpret a full diagnostic buffer as an invalid block.
+**Partial; keep the resource-sufficiency merge on hold.** The outstanding
+issue is local logical work, not a requirement to model the compiler or GC.
+A valid block can also be too expensive to report again in one session.
+An observer stop is not a consensus verdict.
+
+| Claim | What is established | Boundary |
+|---|---|---|
+| Counted execution | `SourceWalk.run_result` erases to preflight. `LocalRoute.attempt_bound` and `replacement_bound` preserve the result and bound separate local and reservation vectors, including a failed last edge. | Requires an ordered collector trace at each reached demand. Prescribed successful walks are constructed from source executions. The IO loop-to-trace relation remains open. |
+| Reservations | Source schedules for root messages, VM inventory, comparison bits, bulk copies and publication. | Not a bound on all nested work inside wire decoding, `Block.prepare`, failed preflight or later projections. |
+| Local capacities | `NU8ResourceTransport.sufficient` constructs canonical source witnesses, derives four guard deliveries under `Selected`, and yields the same prescribed state and bounded logical walks. | Printable, escape-free source schemas; not every valid block or chain state. Child replies, publication, diagnostic buffers and deadlines remain separate. |
+| Measured only | 14 acceptance/selection launches and 16 ancestry launches; check session identity before normalization, and serial wall intervals through shutdown for paired runs. | Recorded identity detects reuse, not fabrication. CPU and internal stages overlap the measured wall interval. |
+| Trust and unexecuted gates | Demand-local provider availability and primitive meanings; Lean kernel, compiler, host, supervisor and linked native libraries. | No public-mainnet replay, exhaustive density search, physical memory theorem, fresh mining or new component campaign. |
 
 ### Proved
 
@@ -31,6 +39,29 @@ to each successful private installation. No assumption that the last or the
 next edge succeeds. Stale nominations, failed unwind, retirement and publication
 are covered without replacing the existing atomicity proof.
 
+`ResolutionRoute.run` uses the metered preflight. `SourceWalk` counts
+format, preparation, projection and admission callback entries through the
+first error, and successful list elements. Each total is at most four times
+the input count budget, even on failure. Admission script payload bytes and
+the static sigop unlocking projection have narrower, reached-list bounds.
+The latter is post-materialization, not a predictive input bound. In
+particular, zero root reserve on failed preflight is **not** zero executed
+work or a theorem excluding partial hash work.
+
+`LegacyWalk` records empty instructions as well as multi-candidate chunks.
+`throughEvent` stops at the instruction containing the pending request.
+`PQWalk` counts advances through parse-selected complete and suspended
+programs; parse failure itself has zero VM advances. `NU8PQDiagnosis`
+separately refines `diagnoseLoop` and the preceding completed replay.
+`Collector` charges each traced pass by original job: unlock + lock + 10,000
+advances for old/legacy, 10,000 for PQ, consumed event slots plus a pending
+dispatch, and old signing trees including a pending trial. `LocalRoute.Trace`
+uses the actual staged, opening and collection outcomes. It does **not**
+derive IO pass multiplicity from the backend result. Error traces allow
+stopped prefixes; they do not prove which prefix an arbitrary backend
+executed. A discarded extra pass is detected for the measured corpus by
+independent stage counters, not universally excluded by this theorem.
+
 Let `B` be backing bytes, `U` parent coins, `T` transactions, `I/O` inputs
 and outputs per transaction. `S = Attempt.stateSize` includes scripts, retained
 headers and prefix, frontier and MMR geometry, anchors, nullifiers, chain-work
@@ -46,7 +77,7 @@ coin/identity budget below. These are separate axes, not summable times.
 | Whole-route: transparent replay | event visits | collection/check ≤ `2·old + 2·legacy + 4·PQ`, authorization adds one inventory | per-VM and transcript guards, not one joint cap | 120 PQ advances on success, 160 on late failure; 20 verifies each | `Attempt.collectionBudget`, `OldScript`, `Legacy`, `PQ`, `vm_schedule` | VM advances, event entries, nested primitives and wrapper dispatch are different units |
 | Component: old signing | calls, input bytes, BLAKE blocks | sum of per-job source schedules over trial budgets, up to three visits | workspace and batches below | 46 / 2,568 / 52 in one construction pass | `OldDigest.sourceBudget`, `nu8_resource_old` | Includes candidate failures. Two further model passes on good, one on bad, not extra child processes |
 | Whole-route: replacement | path comparisons, ticket elements, handles, cleanup, publications, attempt vectors | `2ΣpathLengths + tips + 2·activeLength`; key lengths; active length; suffix length + 1; one observation; sum by evolving parent | selected path policy and individual guards | failed third edge after parents of 1,282 → 1,284 → 1,285 entries | `Nomination.sound`, `Replacement.ceiling` | Historical validator charged by calls and source bytes, not its internals. Publication is an event, not free serialization |
-| Measurement-only: accepted cold ancestry | replay + startup wall seconds | no latency theorem | observed completion, unchanged deadlines | H100 3.13–3.14; H300 9.81–9.84; H480 16.29–16.37; H599 21.04–21.77 | `nu8_resource_growth.readback` | Two standard plus two probed at each cut; figures standard only, OS cache uncontrolled |
+| Measurement-only: accepted cold ancestry | replay + startup wall seconds | no latency theorem | observed completion, unchanged deadlines | H100 2.87–3.97; H300 9.03–9.39; H480 16.31–16.46; H599 20.33–21.34 | `nu8_resource_growth.readback` | Two standard plus two probed at each cut; figures standard only, OS cache uncontrolled |
 
 The old identity and authorization root reservations are selected after
 preflight, and later signing reserves after preparation. They are **not** a
@@ -64,11 +95,31 @@ delimiters, including empty arrays. Add one LF per line, not per retained item.
 Use the maximum for independent frames and the sum for a shared budget; charge
 each echo, source span, previous coin and repeated backing buffer in its own
 job. For post-render guards include the **first refused item** in constructed
-work. `Transport.completed_result_mono` preserves completed encoding under an
-increase with the same inputs and behavior. `NU8ResourceTransport` connects
-the mixed envelope and retention guards; `nu8_resource_frames` reconstructs
-local widths and compares emitted frames. This is not a universal proof of
-`Json.compress`, nor of external response size, availability or timeliness.
+work. `nu8_resource_frames` independently checks concrete exchanges.
+
+The Lean selector is more specific. `project` constructs the unencoded
+mixed schema and largest checked vector from each original job, before any
+capacity test. The retention selectors use ordered source Script executions,
+including event data, not a count of signatures or a block-size guess. This
+requires constructing the typed schemas (including each hex expansion);
+it is not a preallocation bound. `NU8Compact.width` walks them to depth 128,
+charges the actual decimal formatter, quotes, delimiters and key widths,
+and allows one spare comma per nonempty container. It excludes strings
+outside printable ASCII or requiring quote/backslash escapes. Those values
+still use the original printer at runtime. There is no universal
+canonical-equivalence theorem for `Json.compress`.
+
+`Selected.mono` allows larger vector, request and retention capacities with
+the same jobs and provider behavior. `deliver` covers `NU8Framing.pack`
+and all prefixes of the three `retain` accumulators. The `Available.collect`
+contract only demands delivery **after** these local guards are discharged.
+It still requires truthful available services and all other operational
+conditions. The Lean witness checked 13 batches from accepted commands
+against the reference printer at exact capacity and one byte short. Examples
+(actual / selected bytes): old 4,874 / 4,884; V7 legacy 1,952 / 1,958;
+PQ20 632,351 / 632,373; two mixed requests 65,777 / 65,798 including LF.
+These are schema witnesses from the measured runs, not machine-checked
+source-admission derivations for the raw blocks.
 
 | Scope and interface | Unit | Required capacity | Runtime limit | Maximum observed or reconstructed | Owner | Conditions and residual |
 |---|---|---|---|---|---|---|
@@ -76,7 +127,7 @@ local widths and compares emitted frames. This is not a universal proof of
 | Component: old/V7 Script | LF bytes | batch `E+1`; ≤1,024 requests | 40 MiB less 256 KiB in, 40 MiB out | 1,065 / 1,092; old local signing 2,486 per batch | `ScriptBackend`, `signing_frames` | Local signing widths reconstructed by ready frontier; each message ≤16 MiB and batch payload ≤(40 MiB−512 KiB)/2; 64-bit coordinates |
 | Component: retained Script | bytes without LF | sum of encoded event arrays or job records per family | 16 MiB each | old 4,887; V7 legacy 1,952; PQ 632,404 | `attempt_frames`, `aggregate` | Per attempt, not a session-wide logger budget |
 | Component: native PQ | LF bytes | each binding includes `2B` for the whole backing, selected coin, span, key, signature and echo | 32 MiB each direction | 336,948 / 336,977 per call | `pq_exchanges` | Ordered full diagnostic bytes checked; local verify does not spawn this provider |
-| Component: mixed proof jobs | LF bytes | sum `E+1` by direction; price all job values before guard | 32/64 MiB; each vector <65,536 | 65,777 / 86,400; source envelopes 68,442 / 91,980 | `mixed_extent_capacity`, `attempt_frames` | External answer association and extent; not maximal action density |
+| Component: mixed proof jobs | LF bytes | sum `E+1` by direction; price all job values before guard | 32/64 MiB; each vector <65,536 | 65,777 / 86,400; independent envelopes 68,442 / 91,980 | `NU8ResourceTransport.deliver`, `attempt_frames` | External answer association and extent; not maximal action density |
 | Component: recovery and tree | LF bytes | `E+1` per exchange, including singleton arrays for trees | 64 MiB each recovery direction; 16 KiB tree | 3,426 / 18,236; 647 / 735 | `attempt_frames`, `trees` | Associated primitive behavior, no deadline conclusion |
 | Measurement-only: command, publication and logs | bytes | body excludes LF; count LF in each response and session sum | 32 MiB in, 64 MiB reply, 256 MiB stdout, 16 MiB stderr | growth reply 12,634,708; selection stdout 69,944,431; interrupted diagnostics 16,848,665 | `bonsai_session`, `nu8_resource_closure.over_cap` | Observer can stop independently of consensus; no verdict inferred for interrupted command |
 | Supplied-state: observation | array bytes | `1 + 262144·257` before enclosing response | 64 MiB frame | 67,371,009 | `supplied_state_volume` | Width witness only, no claim of ancestry |
