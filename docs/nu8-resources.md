@@ -275,7 +275,7 @@ Use `python3 -B tools/nu8_resource_campaign.py INPUTS PROVIDERS RUN --probe OUT
 --release-shielded` with the supplied original layout and identified providers.
 Repeat with `local`, or origins `selection`, `funded`, `signing`. Read via
 `tools/nu8_resource_readback.py RUN INPUTS OUT/sites.json REPORT --controls`
-(controls on the limits and expired regression lanes, not selection). The reader challenges lost/doubled visits,
+(controls on limits, expired regression and selection). The reader challenges lost/doubled visits,
 failed trials, overlapping intervals, dropped stages, wrong input/pool, stale
 signing, omitted output and candidate-selected capacity.
 

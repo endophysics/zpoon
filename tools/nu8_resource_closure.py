@@ -47,6 +47,7 @@ def files(root, scope):
     else:
         paths.extend(['ScriptFailure/run', 'audit1', 'nu8-resource-review-controls/reviewer_controls.py',
                       'nu8-resource-second-review-controls/reviewer_controls.py', 'old-review.json', 'new-review.json',
+                      'nu8-resource-third-review-controls/reviewer_controls.py', 'third-review.json',
                       'extra_controls.py', 'extra-controls.json', 'linked.log', 'contract-update.log', 'transport',
                       'qualification.log', 'reader-tests.log', 'pins/integrity.json'])
     result = {}
@@ -269,6 +270,17 @@ def read(root, scope):
             reader.same(sha256(root / script / 'reviewer_controls.py'), pins['controls'][name], 'review suite')
             controls = load(root / (name + '-review.json'))['controls']
             reader.same([c['outcome'] for c in controls], ['rejected'] * count, name + ' review challenges')
+        reader.same(sha256(root / 'nu8-resource-third-review-controls/reviewer_controls.py'),
+                    '4f265d0a17c1f7eb8b9dee1723f8ee20ceecda453f56149ef85e2b2395277a0f', 'header review suite')
+        third = load(root / 'third-review.json')
+        reader.same({k: (v['outcome'], v['actors']) for k, v in third['baselines'].items()},
+                    {'paired': ('PASS', 4), 'regression': ('PASS', 2)}, 'header review baselines')
+        reader.same([(c['control'], c['outcome'], c['error']) for c in third['controls']], [
+            ('header/omit-receipt-and-counters', 'rejected', 'missing header exchange'),
+            ('header/false-result-with-correct-byte-volume', 'rejected', 'header verdict'),
+            ('header/true-result-but-equihash-rejection', 'rejected', 'header verdict'),
+            ('header/foreign-job-positive-rejection-control', 'rejected', 'header source'),
+        ], 'semantic header controls')
         extra = load(root / 'extra-controls.json')
         reader.same(extra['selection'], {'distinctEqualTimes': 4, 'duplicate': 'rejected'}, 'selection controls')
         reader.same(set(extra['drops']), {r + f for r in ('header', 'pq', 'shielded', 'recovery')
@@ -280,7 +292,7 @@ def read(root, scope):
     for key in GROUPS[scope]:
         run = provenance(root, key, pins)
         reader.same(run['samples'], 1 if key == 'regression' else 2, 'selected repetitions')
-        report = reader.verify(root / key, root / 'inputs', sites, key != 'selected')
+        report = reader.verify(root / key, root / 'inputs', sites, controls=True)
         reader.same(wire(report), (root / ('checked-' + key + '.json')).read_bytes(), 'independent report ' + key)
         actor = report['actors'][0]
         reader.same(actor['backend'], 'local' if key == 'heavy-local' else 'native', 'selected backend')

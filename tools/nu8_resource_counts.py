@@ -12,7 +12,7 @@ import nu8_acceptance_stages as stages
 from nu8_acceptance_stages import need, projection, coins, signing
 from nu8_selection_scenarios import header_hash, wire
 from nu8_resource_schedule import admission, hash_schedule, raw_rows, same, script_io, vm_schedule
-from nu8_resource_frames import attempt_frames
+from nu8_resource_frames import attempt_frames, header_frames
 from observations import sha256 as file_digest
 import v7_reference
 
@@ -252,50 +252,78 @@ def trees(a, effects, parent, c):
     return dict(treeSites=dict(phases), treeLimit=bound, leaves=leaves), child
 
 
+def expected_prefix(name, raw, received_at, local_future):
+    """Prescribed terminal milestone, reason and required Equihash result.
+
+    None means no dispatch. Header.prepare checks context before local time;
+    beginWithHeader can still reject a duplicate after a true reply, before
+    the planned milestone. These lanes contain semantic attempts only.
+    """
+    stage, reason = NEGATIVES.get(name, (7, None))
+    if stage < 2 or reason == 'header context':
+        return stage, reason, None
+    if int.from_bytes(raw[100:104], 'little') > received_at + local_future:
+        return 2, 'local-future', None
+    return stage, reason, reason != 'equihash'
+
+
+def header_exchange(raw, a, pow_params, valid):
+    if valid is None:
+        need('equihash' not in a, 'unexpected header exchange')
+        return None
+    need('equihash' in a, 'missing header exchange')
+    reply = a['equihash']
+    need(type(reply) is dict and reply.keys() == {'request', 'valid'}, 'header response schema')
+    need(type(a['generation']) is int and a['generation'] >= 0, 'header job')
+    request = dict(job=a['generation'], n=pow_params['equihashN'], k=pow_params['equihashK'], raw=raw[:1487].hex())
+    exact(reply['request'], request, 'header source')
+    exact(reply['valid'], valid, 'header verdict')
+    return dict(request=request, valid=valid)
+
+
 def attempt(key, source, a, client, by_stage, parent, backend, binary, diagnostics, baseline):
     name = ALIASES.get(key, key)
     case = stages.C if name == 'h602-bad-pq-signature' else stages.ORIGINALS.get(name, name)
     raw = bytes.fromhex(source['sourceHex'])
     digest, header = sha256(raw).hexdigest(), header_hash(raw)
-    stage = len(a['stages'])
+    consensus = parent['consensus']
+    stage, reason, valid = expected_prefix(name, raw, source['receivedAt'], consensus['exceptions']['localFutureSeconds'])
     exact(a['stages'], stages.MILESTONES[:stage], 'stage order')
-    need(stage in (1, 2, 3, 4, 7) and (stage == 7) == (a['status'] == 'ok'), 'attempt prefix')
-    need(a['status'] in ('ok', 'rejected', 'timeDeferred'), 'not a semantic attempt')
-    expected = NEGATIVES.get(name, (7, None))
-    if name == 'h600' and source['receivedAt'] == int.from_bytes(raw[100:104], 'little') - 7201:
-        expected = (2, 'local-future')
-    same((stage, a.get('reason')), expected, 'prescribed failure prefix')
+    status = 'ok' if stage == 7 else 'timeDeferred' if reason == 'local-future' else 'rejected'
+    same((a['status'], a.get('reason')), (status, reason), 'prescribed failure prefix')
+    same('earlySource' in a, stage < 3, 'attempt scope')
     same(a['receivedAt'], source['receivedAt'], 'receipt time')
     same(a['parent'], raw[4:36][::-1].hex(), 'parent header')
     same(a['profile'], parent['profile'], 'profile')
     same(a['height'], parent['snapshot']['height'] + 1, 'checked predecessor')
-    eq = a.get('equihash')
-    if eq:
-        exact(eq['request'], {'job': a['generation'], 'n': 200, 'k': 9, 'raw': raw[:1487].hex()}, 'header source')
+    exchange = header_exchange(raw, a, consensus['pow'], valid)
+    widths = header_frames(exchange)
+    request, response = widths['headerRequest'], widths['headerResponse']
     c = sum(by_stage.values(), Counter())
-    process(c, 'header', [eq['request']] if eq else [], [eq] if eq else [])
+    child_io(c, 'header', request['count'], request['total'], response['total'])
     b = len(raw)
     result = dict(name=key, source=digest, height=a['height'], status=a['status'], generation=a['generation'],
                   reason=a.get('reason'), parent=a['parent'], rawBytes=b, countBudget=b//10,
                   parentEntries=len(parent['entries']), stage=stage, counts=dict(c))
-    early = 'earlySource' in a
-    if early:
+    if stage < 3:
         same(a['earlySource'], digest, 'early raw')
-        need(stage <= 2 and not any(a[k] for k in ('action', 'sapling')), 'early work')
+        need(not any(a[k] for k in ('action', 'sapling')), 'early work')
         need(c['transactionReads'] <= b // 10 and c['parentVisits'] <= len(parent['entries']), 'early prefix')
-        admission(raw, a, by_stage, parent, baseline)
+        admission(raw, a, by_stage, parent, baseline, header_valid=valid)
+        result['interfaces'] = widths
         return result, None
     exact(a['scope'], dict(block=header, fingerprint=digest, generation=a['generation'], session=client), 'scope')
     q, occ, frames, shapes, cut, effects, child = signing_sites(raw, a, client, parent['entries'])
     rows = a['resolution']['rows']
     old = stages.check_scripts(name, case, a, occ, frames, rows)
-    admission(raw, a, by_stage, parent, baseline, occ=occ, frames=frames, shapes=shapes)
+    admission(raw, a, by_stage, parent, baseline, header_valid=valid, occ=occ, frames=frames, shapes=shapes)
     n = len(occ)
     result.update(shapes=shapes, coinOperationLimit=2 * len(parent['entries']) + sum(
         2 * item['inputs'] + item['outputs'] for item in shapes))
     need(n <= b // 10, 'framing')
     result['construction'] = dict(by_stage['admitted'])
     result.update(scripts(raw, a, rows, old, by_stage, backend, binary, diagnostics))
+    result['interfaces'].update(widths)
     # The worker emits both exchange lists, even empty ones, only after
     # Transparent.check. A failed Script cannot have started either child.
     transparent = a['transparent']
@@ -321,4 +349,4 @@ def attempt(key, source, a, client, by_stage, parent, backend, binary, diagnosti
         same(a['charges']['total'], 20000, 'at consensus sigop limit')
     nullifiers = {p: parent['nullifiers'][p].union(projection._display(x) for x in es['nullifiers'])
                   for p, es in effects.items()}
-    return result, dict(snapshot=snapshot, entries=child, profile=a['profile'], nullifiers=nullifiers)
+    return result, dict(snapshot=snapshot, entries=child, profile=a['profile'], consensus=consensus, nullifiers=nullifiers)

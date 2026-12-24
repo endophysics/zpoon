@@ -4,7 +4,9 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from nu8_resource_counts import check_blocks, intervals, local_cost, process
+from nu8_resource_counts import check_blocks, expected_prefix, header_exchange, intervals, local_cost, process
+from nu8_resource_frames import header_frames
+from nu8_selection_scenarios import wire
 from nu8_resource_campaign import claim_session
 from nu8_resource_readback import check_wall, published, source_budget, spread
 
@@ -75,6 +77,31 @@ class CostControls(unittest.TestCase):
                     reached[key] += 1 if suffix == 'ErrorBytes' else -1
                     with self.assertRaisesRegex(ValueError, role):
                         process(reached, role, [{}], [True])
+
+    def test_header_local_cut_and_precedence(self):
+        raw = bytes(100) + (8000).to_bytes(4, 'little')
+        self.assertEqual(expected_prefix('candidate', raw, 800, 7200), (7, None, True))
+        self.assertEqual(expected_prefix('candidate', raw, 799, 7200), (2, 'local-future', None))
+        self.assertEqual(expected_prefix('target', raw, 799, 7200), (2, 'header context', None))
+        self.assertEqual(expected_prefix('h600-sigops-excess', raw, 799, 7200), (1, 'sigops', None))
+
+    def test_header_response_schema_and_refused_frame(self):
+        raw = bytes(1487)
+        params = dict(equihashN=200, equihashK=9)
+        request = dict(job=1, n=200, k=9, raw=raw.hex())
+        reply = dict(request=request, valid=False)
+        def check(value, valid=False):
+            return header_exchange(raw + b'body', dict(generation=1, equihash=value), params, valid)
+        widths = header_frames(check(reply))
+        self.assertEqual(widths['headerResponse']['total'], len(wire(reply)))
+        self.assertEqual(widths['headerRequest']['count'], 1)
+        self.assertEqual(header_frames(None)['headerResponse']['count'], 0)
+        for value in (None, {}, dict(reply, extra=0), dict(request=request), dict(reply, valid=0),
+                      dict(reply, valid='false'), dict(reply, request=dict(request, job=True))):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'header'):
+                check(value)
+        with self.assertRaisesRegex(ValueError, 'unexpected header exchange'):
+            check(None, None)
 
     def test_equal_timings_require_distinct_sessions(self):
         launches, times = set(), []

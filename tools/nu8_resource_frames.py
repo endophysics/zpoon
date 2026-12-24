@@ -289,6 +289,14 @@ def signing_frames(generation, jobs, limits):
                     for node in layer]
 
 
+def header_frames(exchange):
+    """Price the required exchange, including attempts that never reach Script."""
+    request = each(() if exchange is None else (exchange['request'],), None)
+    response = each(() if exchange is None else (exchange,), LIMITS['header_output'])
+    require(response['fits'], 'headerResponse representation limit')
+    return {'headerRequest': request, 'headerResponse': response}
+
+
 def attempt_frames(raw, attempt, old, rows, *, mode, binary=None, lock=None,
                    pq_actual=None, limits=None):
     """Price a previously semantically validated attempt and reconstructed old jobs.
@@ -334,9 +342,6 @@ def attempt_frames(raw, attempt, old, rows, *, mode, binary=None, lock=None,
         'treeResponses': each((x['replies'] for family in ('action', 'sapling')
                                for x in attempt.get(family, [])), limits['tree_frame']),
     }
-    if attempt.get('equihash'):
-        out['headerRequest'] = each([attempt['equihash']['request']], None)
-        out['headerResponse'] = each([attempt['equihash']], limits['header_output'])
     requests, replies = pq_exchanges(raw, attempt, rows, binary=binary, lock=lock, mode=mode)
     out['pqRequests'] = each(requests, limits['pq_request'])
     out['pqResponses'] = each(replies, limits['pq_output'])

@@ -124,6 +124,43 @@ def reject(change, match):
         raise ValueError('challenge survived: ' + match)
 
 
+def challenge_header(args, passed):
+    """Alter the receipt and matching counters together, after digest checks."""
+    key, source, a, _, delta, *_ = args
+    reason = a.get('reason')
+    before_dispatch = reason in ('local-future', 'header context')
+    if before_dispatch:
+        label, error = 'spurious-header-' + reason.removeprefix('header '), 'unexpected header exchange'
+    elif reason == 'equihash':
+        label, error = 'missing-rejected-header-extract', 'prepared sliceBytes outside source interval'
+    elif key in ('h601-old-bad', 'h601-bad-legacy-auth'):
+        label, error = 'missing-header-before-script-error', 'missing header exchange'
+    elif key == 'h603-duplicate-nullifiers':
+        label, error = 'false-header-before-duplicate', 'header verdict'
+    else:
+        return
+    if label in passed:
+        return
+    changed = a.copy()
+    counts = delta['prepared'].copy()
+    if before_dispatch:
+        request = dict(job=a['generation'], n=200, k=9, raw=source['sourceHex'][:2 * 1487])
+        changed['equihash'] = dict(request=request, valid=True)
+        counts.update(headerProcesses=1, headerInputBytes=len(wire(request)),
+                      headerOutputBytes=len(wire(changed['equihash'])))
+    elif reason == 'equihash':
+        counts['sliceBytes'] = 1487  # Projection only, losing the dispatched request.
+    elif key == 'h603-duplicate-nullifiers':
+        changed['equihash'] = dict(a['equihash'], valid=False)
+        counts['headerOutputBytes'] = len(wire(changed['equihash']))
+    else:
+        del changed['equihash']
+        for field in ('Processes', 'InputBytes', 'OutputBytes', 'ErrorBytes'):
+            counts.pop('header' + field, None)
+    reject(lambda: attempt(key, source, changed, args[3], dict(delta, prepared=counts), *args[5:]), error)
+    passed.add(label)
+
+
 def challenge(args, passed):
     key, source, a, _, delta, *_ = args
     if key not in ('h601-bad-legacy-auth', 'h602', 'h603-v7', 'h600-sigops-limit', 'h601-forward-reference',
@@ -259,6 +296,7 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
             historical = initial['historical']
             snapshot = historical['snapshot'][0]['state']
             parents[snapshot['tip']] = dict(entries=initial['entries'], snapshot=snapshot, profile=snapshot['profileSha256'],
+                consensus=historical['profile']['consensus'],
                 nullifiers={p: {k for k, _ in historical['maps'][p + 'Nullifiers']} for p in ('sapling', 'orchard', 'ironwood')})
             subsidy = historical['profile']['consensus']['subsidy']
             state = dict(maps={k: len(v) for k, v in historical['maps'].items()},
@@ -310,7 +348,9 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
                         providers['pq']['sha256'], diagnostics, run['baseline'])
                 result, child = attempt(*args)
                 if controls is not None:
-                    challenge(args, controls)
+                    challenge_header(args, controls)
+                    if not selection:
+                        challenge(args, controls)
                     if label == 'costly-prefix' and ordinal == 1:
                         same(response['status'], 'rejected', 'failed replacement control')
                         same(response['progress'], 2, 'successful private edges')
@@ -405,10 +445,13 @@ def verify(run_dir, inputs, sites_path, controls=False):
             same(current, signature, 'observer noninterference: full semantic frames')
             measured.append(actor)
     if controls:
-        if signature[0] == 'limits':
-            same(len(passed), 19, 'fifteen challenges over four reached inputs')
+        if signature[0] == 'selection':
+            same(passed, {'spurious-header-local-future', 'spurious-header-context',
+                          'missing-header-before-script-error'}, 'selection challenges')
+        elif signature[0] == 'limits':
+            same(len(passed), 20, 'limits challenges')
         else:
-            same(len(passed), 20, 'fifteen challenges over five reached inputs')
+            same(len(passed), 23, 'regression challenges')
     return dict(runSha256=digest(run_dir / 'run.json'), challenges=sorted(passed or []), actors=measured,
                 wallSpread={m: spread([x['wallSeconds'] for x in measured if x['tracing'] == m])
                             for m in ('operations', 'standard')})
@@ -420,7 +463,7 @@ if __name__ == '__main__':
     parser.add_argument('inputs', type=Path)
     parser.add_argument('sites', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--controls', action='store_true', help='run on native expired campaign')
+    parser.add_argument('--controls', action='store_true', help='run on limits, expired or selection campaigns')
     args = parser.parse_args()
     report = verify(args.run, args.inputs, args.sites, args.controls)
     encoded = wire(report)

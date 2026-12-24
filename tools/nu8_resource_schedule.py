@@ -164,7 +164,7 @@ def pool_prefix(occ, frames, parent):
     return anchors, visited, False
 
 
-def admission(raw, a, by_stage, parent, baseline, *, occ=None, frames=None, shapes=None):
+def admission(raw, a, by_stage, parent, baseline, *, header_valid, occ=None, frames=None, shapes=None):
     size = len(raw)
     stage_schema(by_stage, a['stages'])
     visits = by_stage['admitted']
@@ -240,11 +240,11 @@ def admission(raw, a, by_stage, parent, baseline, *, occ=None, frames=None, shap
         return
     prepared = by_stage['prepared']
     hash_schedule(prepared, 'sha', [size] if 'earlySource' in a else [], 'early fingerprint')
-    reached = 'planned' in by_stage or 'duplicate' in (reason or '')
-    anchors, fresh, duplicate = pool_prefix(occ, frames, parent) if reached else (0, 0, False)
+    anchors, fresh, duplicate = pool_prefix(occ, frames, parent) if header_valid else (0, 0, False)
     same(duplicate, 'duplicate' in (reason or ''), 'first repeated nullifier')
     exact_counts(prepared, dict(anchorVisits=anchors, nullifierVisits=fresh), 'prepared')
-    header_reads = 1 + int('equihash' in a)
+    # Header projection, plus the original-byte request even on a false reply.
+    header_reads = 1 + int(header_valid is not None)
     fields('prepared', prepared, size, header_reads, 1487 * header_reads)
     for name in ('planned', 'collected'):
         if name in by_stage:
