@@ -93,10 +93,13 @@ class StateControls(unittest.TestCase):
         a.pop('session')
         with self.assertRaisesRegex(ValueError, 'initial fields'):
             initial_check(a)
-        s = {'attempts': [], 'checked': [], 'detail': None, 'height': 599, 'issued': [],
+        tip = dict(cut=599, height=599, phase='historical', rank=0, status='missingAnchor', tip='x', work='0')
+        s = {'attempts': [], 'checked': [tip], 'detail': None, 'height': 599, 'issued': [],
              'notices': 0, 'owner': [3, 599, 0], 'phase': 'historical', 'progress': 0,
              'rank': 0, 'state': {}, 'status': 'checked', 'ticket': None, 'tip': 'x', 'work': '0'}
         selection_initial(s)
+        with self.assertRaisesRegex(ValueError, 'selection initial tips'):
+            selection_initial(dict(s, checked=[dict(tip, status='checked')]))
         s['owner'][1] = True
         with self.assertRaisesRegex(ValueError, 'selection owner'):
             selection_initial(s)

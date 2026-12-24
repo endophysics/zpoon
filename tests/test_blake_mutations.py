@@ -50,7 +50,8 @@ def fixture(family, base):
             else:
                 run["proof"] = stage(
                     commands["proof"],
-                    "error: Zcash/Primitives/Blake2s256/Proofs.lean:25:4\nModel.parameterByte p (24 + 0)\n",
+                    "error: Zcash/Primitives/Blake2s256/Proofs.lean:25:4: Tactic `rfl` failed\n"
+                    "Model.parameterByte p (24 + 0)\n",
                     1,
                 )
         raw["runs"].append(run)
@@ -89,6 +90,11 @@ class MutationControls(unittest.TestCase):
                 m.verify_report(family, report, wanted)
 
     def test_raw_stages_and_coupled_results(self):
+        with self.assertRaisesRegex(ValueError, "proof status"):
+            m.checked_proof(m.B, False, "Build completed successfully")
+        with self.assertRaisesRegex(ValueError, "parameter lemma"):
+            m.checked_proof(m.S, 1, "error: Zcash/Primitives/Blake2s256/Proofs.lean:1:0\n"
+                                  "Model.parameterByte p (24 + 0)")
         for family in m.FAMILIES:
             base = m.sources(m.LEAN, family)
             raw = fixture(family, base)

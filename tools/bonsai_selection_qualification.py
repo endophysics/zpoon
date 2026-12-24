@@ -51,6 +51,11 @@ def initial_check(reply):
         same(reply[key], value, 'selection initial ' + key)
     require(isinstance(reply['state'], dict) and isinstance(reply['checked'], list),
             'selection initial state and checked')
+    # The book starts with a missing anchor. The first request installs the
+    # research policy; only subsequent full observations can report a checked tip.
+    same(reply['checked'], [dict(cut=599, height=599, phase='historical', rank=0,
+                                 status='missingAnchor', tip=reply['tip'], work=reply['work'])],
+         'selection initial tips')
 
 
 def metadata(initial, rows, expected, nonce):
@@ -67,7 +72,6 @@ def metadata(initial, rows, expected, nonce):
         tips.append(dict(rank=rank, height=599+rank, tip=data['tip'], work=data['chainWork'],
                          phase='modern' if rank else 'historical', cut=599, status='checked'))
     if initial is not None:
-        same(initial['checked'], tips[:1], 'selection initial tips')
         for field in ('tip', 'work'):
             same(initial[field], tips[0][field], 'selection initial ' + field)
     for i, row in enumerate(rows):

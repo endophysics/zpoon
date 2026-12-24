@@ -213,13 +213,14 @@ def checked_build(output, label):
 
 
 def checked_proof(family, code, output):
+    require(type(code) is int and type(output) is str, "coupled proof status or log type")
     if family == B:
         require(code == 0, "BLAKE2b coupled proof")
         checked_build(output, "coupled proof")
         return {"coupled_proof_returncode": code}
     require(
         code == 1
-        and "error: Zcash/Primitives/Blake2s256/Proofs.lean:" in output
+        and "error: Zcash/Primitives/Blake2s256/Proofs.lean:25:4: Tactic `rfl` failed" in output
         and "Model.parameterByte p (24 + 0)" in output
         and "Build completed successfully" not in output,
         "BLAKE2s coupled parameter lemma",
@@ -247,10 +248,10 @@ def comparison(family, item, expected, rows):
 def verify_original(root, family, report):
     """The original b log has markers, not structured exit codes. The s log has no stdout."""
     expected = expectations(family)
-    for name, value in LEGACY.items():
-        if name.startswith(family + "/"):
-            require(sha256(root / "primitives" / name) == value, "legacy identity: " + name)
     if family == S:
+        require(isinstance(report, dict) and report.keys() == {"cases", "reference", "source"}
+                and isinstance(report["cases"], list) and len(report["cases"]) == len(s.MUTANTS) + 1,
+                "legacy BLAKE2s inventory")
         for record, item in zip(report["cases"][1:], s.MUTANTS, strict=True):
             actual = {item[4]: LEGACY_S_ACTUAL[item[0]]}
             selected = comparison(S, item, expected, actual)
@@ -262,6 +263,10 @@ def verify_original(root, family, report):
             equal(report["cases"][0], {"id": "baseline", "classification": "pass", "differences": {}}),
             "legacy BLAKE2s reported baseline",
         )
+    for name, value in LEGACY.items():
+        if name.startswith(family + "/"):
+            require(sha256(root / "primitives" / name) == value, "legacy identity: " + name)
+    if family == S:
         return
     require(
         isinstance(report, dict)
