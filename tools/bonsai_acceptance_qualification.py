@@ -3,97 +3,168 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import subprocess
-import tempfile
 import time
 
+import bonsai_programs
+from bonsai_session import Session
+from bonsai_state import compare, diagnostics, events, frames, integer, require, same, seconds
+from observations import canonical_hash, sha256
+from v7_digest_json import encoded, load
+from nu8_selection_campaign import LEGACY_PINS
+
 ROOT = Path(__file__).resolve().parents[1]
-CASES = ("isolates-00-h600", "isolates-01-h601-forward-reference", "isolates-02-h601",
-         "isolates-03-h602-bad-pq-signature", "isolates-04-h602")
+CASES = ('isolates-00-h600', 'isolates-01-h601-forward-reference', 'isolates-02-h601',
+         'isolates-03-h602-bad-pq-signature', 'isolates-04-h602')
+FIELDS = {'announced', 'attempts', 'basis', 'generation', 'height', 'issued',
+          'observed', 'phase', 'progress', 'reason', 'session', 'status'}
 
 
-def events(value):
-    if isinstance(value, dict):
-        if value.get("operation") == "verify" and "accepted" in value:
-            yield value
-        for child in value.values():
-            yield from events(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from events(child)
+def inputs(campaign):
+    requests = [load(campaign / (name + '.request.json')) for name in CASES]
+    expected = [load(campaign / (name + '.json')) for name in CASES]
+    # The five original request/response pairs are the comparator, not selected
+    # by the submitted report. Their nonce is rebound only at the protocol fields.
+    files = {case + suffix: sha256(campaign / (case + suffix))
+             for case in CASES for suffix in ('.request.json', '.json')}
+    require(canonical_hash(files) == '19202f6981ab88f598f803b04bcebebbd24fac58d4ad94be88eeab09b540b3e9',
+            'original acceptance input identity')
+    return requests, expected
 
 
-def main():
+def genesis_check(observed, prefix):
+    path = prefix / 'h599.json'
+    require(hashlib.sha256(path.read_bytes()).hexdigest() == LEGACY_PINS['h599.json'],
+            'genesis source identity')
+    source = load(path)['state']
+    require(isinstance(observed, dict) and observed.keys() ==
+            {'decision', 'entries', 'fdldf', 'historical', 'nu8Activation', 'stop'}, 'genesis observed fields')
+    for key, value in {'decision': 'decision:nu8-conformance-2026-12-21', 'fdldf': 0,
+                       'nu8Activation': 600, 'stop': None}.items():
+        same(observed[key], value, 'genesis ' + key)
+    historical = observed['historical']
+    require(isinstance(historical, dict) and historical.keys() == source.keys(), 'genesis historical fields')
+    for key in source.keys() - {'profile'}:
+        same(historical[key], source[key], 'genesis historical ' + key)
+    profile = source['profile'].copy()
+    profile['consensus'] = profile['consensus'].copy()
+    profile['consensus']['activations'] = dict(profile['consensus']['activations'], nu8=600)
+    same(historical['profile'], profile, 'genesis historical profile')
+    entries = observed['entries']
+    utxos = source['maps']['utxos']
+    require(isinstance(entries, list) and len(entries) == len(utxos), 'genesis entries')
+    for entry, (key, value) in zip(entries, utxos, strict=True):
+        expected = {'coinbase': value['coinbase'], 'created': value['originHeight'], 'creator': None,
+                    'hash': value['hash'], 'index': value['index'], 'version': value['originVersion'],
+                    'payload': {'kind': 'legacy', 'scriptPubKey': value['scriptPubKey'], 'value': value['value']}}
+        same(key, [value['hash'], value['index']], 'genesis source outpoint')
+        same(entry, expected, 'genesis entry')
+
+
+def initial_check(initial):
+    require(isinstance(initial, dict) and initial.keys() == FIELDS, 'acceptance initial fields')
+    integer(initial['session'], 'acceptance session')
+    for key, value in {'announced': None, 'attempts': [], 'basis': 'historical', 'generation': 0,
+                       'height': 599, 'issued': [], 'phase': 'historical', 'progress': 0,
+                       'reason': '', 'status': 'initialized'}.items():
+        same(initial[key], value, 'acceptance initial ' + key)
+    require(isinstance(initial['observed'], dict), 'acceptance initial observed')
+
+
+def validate(initial, rows, stale, expected):
+    initial_check(initial)
+    nonce = initial['session']
+    require(isinstance(rows, list) and len(rows) == len(CASES), 'acceptance row count')
+    for ordinal, (name, old, actual) in enumerate(zip(CASES, expected, rows, strict=True), 1):
+        require(isinstance(actual, dict) and actual.keys() == FIELDS, name + ': acceptance fields')
+        integer(actual['session'], 'acceptance session')
+        integer(old['session'], 'source acceptance session')
+        same(actual['generation'], ordinal, name + ': generation')
+        for field in ('height', 'progress'):
+            integer(actual[field], name + ': ' + field)
+        compare(actual, old, nonce, old['session'])
+        list(events(actual['attempts']))
+    require(any(e['accepted'] is False for e in events(rows[3]['attempts'])), 'missing invalid signature')
+    require(any(e['accepted'] is True for e in events(rows[4]['attempts'])), 'missing valid signature')
+    same(rows[3]['observed'], rows[2]['observed'], 'invalid signature changed state')
+    require(isinstance(stale, dict) and stale.keys() == FIELDS, 'stale acceptance fields')
+    for key in FIELDS - {'status', 'reason', 'attempts', 'progress'}:
+        same(stale[key], rows[-1][key], 'stale changed ' + key)
+    for key, value in {'status': 'stale', 'reason': 'session/generation', 'attempts': [], 'progress': 0}.items():
+        same(stale[key], value, 'stale ' + key)
+
+
+def verify_retained(root: Path, ids: dict, *, legacy: bool):
+    try:
+        bonsai_programs.check_prefix(root / 'worker/Prefix-complete')
+        report = load(root / 'acceptance.json')
+        require(isinstance(report, dict) and report.keys() == {'workerSha256', 'requestNames', 'requests', 'results'}, 'acceptance report fields')
+        same(report['workerSha256'], ids['worker']['sha256'], 'acceptance worker identity')
+        same(report['requestNames'], list(CASES), 'acceptance request names')
+        requests, expected = inputs(root / 'worker/Campaign')
+        same(report['requests'], requests, 'acceptance requests')
+        require(isinstance(report['results'], dict) and report['results'].keys() == {'native', 'local'}, 'acceptance modes')
+        initials = []
+        for mode in ('native', 'local'):
+            r = report['results'][mode]
+            require(isinstance(r, dict) and r.keys() == {'seconds', 'argv', 'rows', 'stale', 'stderr'}, 'acceptance result fields')
+            seconds(r['seconds'])
+            bonsai_programs.check_argv(r['argv'], mode, ids)
+            require(type(r['stderr']) is str, 'acceptance stderr type')
+            same((root / (mode + '-acceptance.stderr')).read_bytes().decode('utf-8'), r['stderr'], 'acceptance stderr capture')
+            raw = frames(root / (mode + '-acceptance.raw.jsonl'), 7)
+            same(raw[1:6], r['rows'], 'acceptance raw rows')
+            same(raw[6], r['stale'], 'acceptance raw stale')
+            validate(raw[0], r['rows'], r['stale'], expected)
+            diagnostics(r['stderr'], mode, raw[0]['session'], ids['pq']['sha256'])
+            genesis_check(raw[0]['observed'], root / 'worker/Prefix-complete')
+            initials.append(raw[0])
+        compare(initials[0], initials[1], initials[0]['session'], initials[1]['session'])
+    except (KeyError, TypeError, IndexError, OSError, UnicodeError) as exc:
+        raise ValueError('invalid retained acceptance: ' + str(exc)) from exc
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--worker", type=Path, required=True)
-    parser.add_argument("--campaign", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
+    parser.add_argument('--worker', type=Path, required=True)
+    parser.add_argument('--campaign', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    bonsai_programs.add_arguments(parser)
+    args = parser.parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)
-    recorded = json.loads((args.campaign / "isolates.run.json").read_text())
-    command = [str(args.worker.resolve())] + recorded["argv"][1:]
-    command[2] = str(ROOT / "profiles/configured-regtest-nu7.json")
-    requests = [json.loads((args.campaign / (name + ".request.json")).read_text()) for name in CASES]
-    expected = [json.loads((args.campaign / (name + ".json")).read_text()) for name in CASES]
+    (args.output / 'acceptance.json').unlink(missing_ok=True)
+    requests, expected = inputs(args.campaign)
+    base = bonsai_programs.command(args, args.campaign.parent / 'Prefix-complete')
     results = {}
-    for mode in ("native", "local"):
-        argv = command[:1] + (["--local-bonsai"] if mode == "local" else []) + command[1:]
+    initials = []
+    for mode in ('native', 'local'):
+        argv = base.copy()
+        if mode == 'local':
+            argv.insert(1, '--local-bonsai')
         start = time.monotonic()
-        with tempfile.TemporaryFile(mode="w+") as stderr:
-            process = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       stderr=stderr, text=True)
-            initial = json.loads(process.stdout.readline())
+        with Session(argv, cwd=ROOT, stdout_path=args.output / (mode + '-acceptance.raw.jsonl'),
+                     stderr_path=args.output / (mode + '-acceptance.stderr')) as session:
+            initial = session.receive()
+            initial_check(initial)
+            genesis_check(initial['observed'], args.campaign.parent / 'Prefix-complete')
             previous = initial
             rows = []
             for request in requests:
-                wire = dict(request, session=previous["session"], generation=previous["generation"])
-                process.stdin.write(json.dumps(wire, sort_keys=True, separators=(",", ":")) + "\n")
-                process.stdin.flush()
-                line = process.stdout.readline()
-                if not line:
-                    raise RuntimeError(f"{mode}: worker exited before reply")
-                previous = json.loads(line)
+                previous = session.exchange(encoded(dict(request, session=previous['session'], generation=previous['generation'])))
                 rows.append(previous)
-            stale = dict(requests[-1], session=previous["session"] + 1,
-                         generation=previous["generation"])
-            process.stdin.write(json.dumps(stale, sort_keys=True, separators=(",", ":")) + "\n")
-            process.stdin.flush()
-            stale_reply = json.loads(process.stdout.readline())
-            if (stale_reply["status"], stale_reply["reason"]) != ("stale", "session/generation"):
-                raise ValueError(f"{mode}: foreign session was not refused")
-            if stale_reply["observed"] != previous["observed"] or stale_reply["attempts"]:
-                raise ValueError(f"{mode}: stale request changed state or invoked providers")
-            process.stdin.close()
-            status = process.wait(timeout=1800)
-            stderr.seek(0)
-            diagnostic = stderr.read()
-        seconds = time.monotonic() - start
-        (args.output / (mode + "-acceptance.raw.jsonl")).write_text(
-            "".join(json.dumps(x) + "\n" for x in [initial] + rows + [stale_reply]))
-        (args.output / (mode + "-acceptance.stderr")).write_text(diagnostic)
-        if status:
-            raise RuntimeError(f"{mode}: exit {status}: {diagnostic}")
-        for name, old, actual in zip(CASES, expected, rows, strict=True):
-            for field in ("status", "reason", "height", "phase", "progress", "observed"):
-                if actual[field] != old[field]:
-                    raise ValueError(f"{mode}/{name}: changed {field}: {actual[field] if field != 'observed' else '<state>'!r} != {old[field] if field != 'observed' else '<state>'!r}")
-        bad = list(events(rows[3]["attempts"]))
-        good = list(events(rows[4]["attempts"]))
-        if not any(x["accepted"] is False for x in bad) or not any(x["accepted"] is True for x in good):
-            raise ValueError(f"{mode}: missing reached invalid/valid signature")
-        if rows[3]["observed"] != rows[2]["observed"]:
-            raise ValueError(f"{mode}: invalid signature changed state")
-        results[mode] = {"seconds": seconds, "argv": argv, "rows": rows,
-                         "stale": stale_reply, "stderr": diagnostic}
-    for a, b in zip(results["native"]["rows"], results["local"]["rows"], strict=True):
-        for field in ("status", "reason", "height", "phase", "progress", "observed"):
-            if a[field] != b[field]:
-                raise ValueError(f"native/local {field} mismatch")
-    report = {"workerSha256": hashlib.sha256(args.worker.read_bytes()).hexdigest(),
-              "requestNames": CASES, "requests": requests, "results": results}
-    (args.output / "acceptance.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("passed native/local invalid and valid PQ acceptance with post-state")
+            stale = dict(requests[-1], session=previous['session'] + 1, generation=previous['generation'])
+            stale_reply = session.exchange(encoded(stale))
+            diagnostic = session.finish()
+        validate(initial, rows, stale_reply, expected)
+        diagnostics(diagnostic, mode, initial['session'], sha256(args.pq))
+        initials.append(initial)
+        results[mode] = {'seconds': time.monotonic() - start, 'argv': argv, 'rows': rows,
+                         'stale': stale_reply, 'stderr': diagnostic}
+    compare(initials[0], initials[1], initials[0]['session'], initials[1]['session'])
+    report = {'workerSha256': hashlib.sha256(args.worker.read_bytes()).hexdigest(),
+              'requestNames': CASES, 'requests': requests, 'results': results}
+    (args.output / 'acceptance.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    print('passed native/local invalid and valid PQ acceptance with post-state')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

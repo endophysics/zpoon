@@ -39,7 +39,8 @@ def wire(obj):
 
 
 def data(path):
-    return json.loads(path.read_bytes())
+    from v7_digest_json import load
+    return load(path)
 
 
 def raw(frame):

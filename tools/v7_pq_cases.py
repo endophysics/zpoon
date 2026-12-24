@@ -11,6 +11,7 @@ import typed_coin_cases as typed
 import v7_transparent_cases as tr
 import v7_legacy_cases as legacy
 import v7_pq_reference as ref
+import v7_digest_json as strict
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/v7-pq/signatures.json"
 
@@ -332,7 +333,7 @@ def rows():
     case("cltv-final", "cltv", b"\x51\xb1\x75\x51", lock=1, sequence=0xFFFFFFFF)
     case("cltv-low", "cltv", b"\x52\xb1\x75\x51", lock=1)
     case("unsupported-info", "source", b"\x51", info=b"\x01")
-    fixtures = json.loads(FIXTURES.read_text())
+    fixtures = strict.load(FIXTURES)
     for kind, entry in fixtures["cases"].items():
         key = bytes.fromhex(entry["key"])
         sigs = [bytes.fromhex(x) for x in entry["signatures"]]
@@ -525,7 +526,7 @@ def _generate(proc):
         reply = proc.stdout.readline()
         if not reply:
             raise RuntimeError("fixture factory exited without a reply")
-        cache[cache_key] = json.loads(reply)
+        cache[cache_key] = strict.loads(reply)
         return cache[cache_key]
 
     key = bytes.fromhex(factory(b"")["key"])
