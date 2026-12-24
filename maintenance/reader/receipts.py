@@ -66,6 +66,40 @@ def launch(folder, row, role, argv, *, cwd=None, stdin=None):
         require(row.get('stdin') is None, f'{role}: unexpected stdin')
 
 
+def transcript(folder, label):
+    return ''.join((folder / f'{label}.{k}.log').read_text() for k in ('stdout', 'stderr'))
+
+
+def unittest_row(folder, row, selected, gate):
+    """Validate the unittest portion, not the credit for named mutations."""
+    mutation = gate == 'lean-integrity'
+    label = selected.stem
+    python = interpreter(row, label)
+    launch(folder, row, label, [python, '-B', str(selected), '-v'])
+    discovery = row.get('discovery')
+    require(isinstance(discovery, dict), f'{label}: missing discovery')
+    launch(folder, discovery, label + '.discovery', q.discovery_command(python, selected, ()))
+    discovered = q.discovery_identities(selected, transcript(folder, label + '.discovery'))
+    ran = transcript(folder, label)
+    count, skipped = q.parse_unittest_count(ran, label)
+    require(type(row.get('skipped')) is int and skipped == row['skipped'] == 0
+            and type(row.get('testsRun')) is int and count == row['testsRun']
+            and (mutation or (type(row.get('executions')) is int and count == row['executions'])),
+            f'{label}: skipped or mismatched execution count')
+    passed = q.unittest_identities(ran, label, count, label)
+    require(discovered == passed == row.get('passedTestIds')
+            and all(name.startswith(label + '.') for name in passed)
+            and (mutation or sorted({name.rsplit('.', 1)[-1] for name in passed}) == row.get('passedCases')),
+            f'{label}: discovery and execution identities disagree')
+    # The two catalogs have different mandatory sets. Their complete frozen
+    # identities are checked together by the gate, including in cross-track reports.
+    if gate != 'catalog-integrity':
+        mandatory = {label + '.' + name for name in q.MANDATORY_CASES.get(selected.name, ())}
+        require(mandatory <= set(passed) if gate == 'extra' else mandatory == set(passed),
+                f'{label}: required execution identities differ')
+    return passed
+
+
 def extra(track, src, folder):
     receipt = load(folder / 'executions.json')
     suites = extra_suites(track)
@@ -82,27 +116,7 @@ def extra(track, src, folder):
         label = script.stem
         same(script, row['script'], label)
         require(type(row.get('executions')) is int and row['executions'] > 0, f'{label}: no executed work')
-        python = interpreter(row, label)
-        launch(folder, row, label, [python, '-B', str(selected), '-v'])
-        discovery = row.get('discovery')
-        require(isinstance(discovery, dict), f'{label}: missing discovery')
-        launch(folder, discovery, label + '.discovery', q.discovery_command(python, selected, ()))
-
-        def transcript(name):
-            return ''.join((folder / f'{name}.{k}.log').read_text() for k in ('stdout', 'stderr'))
-
-        discovered = q.discovery_identities(script, transcript(label + '.discovery'))
-        ran = transcript(label)
-        count, skipped = q.parse_unittest_count(ran, label)
-        require(skipped == row.get('skipped') == 0 and count == row.get('testsRun') == row['executions'],
-                f'{label}: skipped or mismatched execution count')
-        passed = q.unittest_identities(ran, label, count, label)
-        mandatory = {label + '.' + name for name in q.MANDATORY_CASES.get(script.name, ())}
-        require(discovered == passed == row.get('passedTestIds') and mandatory <= set(passed)
-                and all(name.startswith(label + '.') for name in passed)
-                and sorted({name.rsplit('.', 1)[-1] for name in passed}) == row.get('passedCases'),
-                f'{label}: discovery and execution identities disagree')
-        ids.extend(passed)
+        ids.extend(unittest_row(folder, row, selected, 'extra'))
     require(obs.canonical_hash(sorted(ids)) == EXTRA_IDS[track], 'extra required execution identities changed')
     require(type(receipt.get('executions')) is int and receipt['executions'] == len(ids),
             'extra validated execution total differs')

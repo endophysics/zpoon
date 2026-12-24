@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 import delivery_check
+import gates
 import receipts
 import relocate
 import review_transport as rt
@@ -70,6 +71,96 @@ class Retained(unittest.TestCase):
         self.checks = self.base / (track + '-checks')
         shutil.copytree(mounted / self.checks.name, self.checks)
         self.provider = rt.load(self.checks / 'native/providers.json')['programs']['native']
+
+    def test_required_gates(self):
+        for track in ('main', 'nu8'):
+            self.prepare(track)
+            def check(name):
+                return gates.gate(track, self.src, self.checks / name, self.workspace)
+            catalog, lean, linux = 'catalog-integrity', 'lean-integrity', 'linux'
+            self.assertEqual(check(catalog), 344 if track == 'main' else 440)
+            self.assertEqual(check(linux), 10)
+            upgrade = rt.load(self.checks / lean / 'receipt.json')['cases'][-1]
+            self.assertEqual((upgrade['testsRun'], upgrade['executions'], check(lean)), (5, 2, 17))
+            foreign = next(r for r in rt.load(self.checks / catalog / 'receipt.json')['cases']
+                           if r['label'] == 'test_native_semantics')
+            self.assertEqual(foreign['executions'], 10)
+            for name, edit, reason in [
+                (linux, lambda r: r.update(cases=[], executions=0, families={'whole-job-supervision': 0}), 'expected suite schedule'),
+                (linux, lambda r: r['cases'].append(r['cases'][0]), 'expected suite schedule'),
+                (linux, lambda r: r.update(cases=[foreign]), 'expected suite schedule.*measure_mainnet_stage_regressions'),
+                (linux, lambda r: r.update(gate=catalog), 'wrong gate'),
+                (linux, lambda r: r.update(families={'catalog-structural': 10}), 'family total'),
+                (linux, lambda r: r['execution'].update(inputs={}), 'complete source inputs'),
+                (linux, lambda r: r['execution']['inputs'].pop('tools/source_identity.py'), 'complete source inputs'),
+                (linux, lambda r: r['execution']['inputs'].update({'supervision.py': '0'*64}), 'source identity mismatch'),
+                (linux, lambda r: r['cases'][0]['passedTestIds'].pop(), 'execution identities disagree'),
+                (linux, lambda r: r['cases'][0].pop('discovery'), 'missing discovery'),
+                (catalog, lambda r: r['cases'][0].pop('script'), 'script: missing or substituted'),
+                (catalog, lambda r: r['cases'][0].pop('discovery'), 'missing discovery'),
+                (catalog, lambda r: r['cases'][0]['discovery'].update(exitCode=137, timedOut=True), 'discovery: infrastructure'),
+                (catalog, lambda r: r['cases'][0]['discovery']['command'].pop(), 'wrong launch command'),
+                (catalog, lambda r: r['cases'][0]['command'].pop(), 'wrong launch command'),
+                (catalog, lambda r: r['cases'][0].update(testsRun=0, skipped=4, passedCases=[]), 'mismatched execution count'),
+                (catalog, lambda r: r['cases'][0].update(executions=1), 'mismatched execution count'),
+                (catalog, lambda r: r['cases'][0].update(passedCases=[]), 'identities disagree'),
+                (lean, lambda r: r['cases'][-1].pop('discovery'), 'missing discovery'),
+                (lean, lambda r: r['cases'][-1].update(executions=5), 'mutation accounting'),
+                (lean, lambda r: r['cases'][0]['mutations'].pop(), 'mutation accounting'),
+            ]:
+                with self.subTest(track=track, gate=name, reason=reason), \
+                        change(self.checks / name / 'receipt.json', edit), self.assertRaisesRegex(ValueError, reason):
+                    check(name)
+            # Replace a real mandatory identity across both logs and all row
+            # inventories. Discovery, execution and counts still agree.
+            folder = self.checks / linux
+            def substitute(row):
+                case = row['cases'][0]
+                old = case['passedTestIds'][0].rsplit('.', 1)[1]
+                for call, channel in ((case['discovery'], 'stdout'), (case, 'stderr')):
+                    log = folder / Path(call[channel]['path']).name
+                    log.write_text(log.read_text().replace(old, old + '_other'))
+                    call[channel].update(info(log))
+                for field in ('passedTestIds', 'passedCases'):
+                    case[field] = sorted(v.replace(old, old + '_other') for v in case[field])
+            with change(folder / 'receipt.json', substitute), self.assertRaisesRegex(ValueError, 'required execution identities differ'):
+                check(linux)
+
+    def test_infrastructure_controls(self):
+        for track in ('main', 'nu8'):
+            self.prepare(track)
+            folder = self.checks / 'extra/infrastructure'
+            path = folder / 'outcomes.json'
+            def check():
+                gates.infrastructure(track, folder, self.workspace)
+            check()
+            self.assertEqual(rt.load(path)['missing-tool']['launches'], [])
+            for key, edit, reason in [
+                ('pristine', lambda r: r.update(launches=[]), 'expected one build launch'),
+                ('pristine', lambda r: r['launches'][0].update(exitCode=137, timedOut=True), 'infrastructure failure'),
+                ('pristine', lambda r: r['launches'][0].update(resourceExceeded='memory'), 'infrastructure failure'),
+                ('pristine', lambda r: r['launches'][0]['stdout'].update(sha256='0'*64), 'stdout: missing or substituted'),
+                ('pristine', lambda r: r['launches'][0].pop('stderr'), 'wrong stream path'),
+                ('missing-tool', lambda r: r.update(detail='timeout'), 'pre-spawn'),
+                ('missing-tool', lambda r: r.update(lake='/tmp/other'), 'pre-spawn'),
+                ('missing-tool', lambda r: r.update(launches=[{}]), 'pre-spawn'),
+                ('unrelated-build', lambda r: r['launches'][0].update(exitCode=0), 'non-timeout build failure'),
+                ('unrelated-build', lambda r: r['launches'][0].update(timedOut=True), 'non-timeout build failure'),
+                ('unrelated-build', lambda r: r.update(target='+Tests.Other'), 'wrong control target'),
+                ('unrelated-build', lambda r: r['launches'][0]['command'].pop(), 'wrong build command'),
+            ]:
+                with self.subTest(track=track, key=key, reason=reason), \
+                        change(path, lambda rows: edit(rows[key])), self.assertRaisesRegex(ValueError, reason):
+                    check()
+            for key, text, reason in [('pristine', 'nothing to do', 'missing useful build success'),
+                                      ('unrelated-build', 'error: disk full', 'missing absent-target diagnostic')]:
+                log = folder / key / Path(rt.load(path)[key]['launches'][0]['stdout']['path']).name
+                before = log.read_bytes()
+                log.write_text(text)
+                with change(path, lambda r: r[key]['launches'][0]['stdout'].update(info(log))), \
+                        self.assertRaisesRegex(ValueError, reason):
+                    check()
+                log.write_bytes(before)
 
     def test_extra_schedule_and_executions(self):
         for track in ('main', 'nu8'):
@@ -197,19 +288,30 @@ class Retained(unittest.TestCase):
         self.prepare('main')
         original = rt.load(WORK / 'delivery/index.json')['main-checks']
         manifest = original['manifest']
+        def foreign_suite(receipt):
+            catalog = self.checks / 'catalog-integrity'
+            row = next(r for r in rt.load(catalog / 'receipt.json')['cases'] if r['label'] == 'test_native_semantics')
+            for call in (row, row['discovery']):
+                for key in ('stdout', 'stderr'):
+                    log = Path(call[key]['path']).name
+                    shutil.copyfile(catalog / log, self.checks / 'linux' / log)
+            receipt['cases'] = [row]
         for scope, name, edit, reason in [
             ('common', 'extra/executions.json', lambda r: r['cases'].__setitem__(0, r['cases'][1]), 'extra suite schedule: missing'),
             ('native', 'native/original-script/observations.json', lambda r: r['launch'][0].update(exitCode=137, timedOut=True), 'actor: infrastructure'),
+            ('common', 'extra/infrastructure/outcomes.json', lambda r: r['pristine']['launches'][0].update(exitCode=137, timedOut=True), 'pristine: infrastructure'),
+            ('common', 'linux/receipt.json', foreign_suite, 'linux-supervisor: expected suite schedule'),
         ]:
-            root = self.base / scope
+            root = self.base / Path(name).parent.name
             mount = root / 'readback'
             mount.mkdir(parents=True)
             archive = root / original['name']
             with change(self.checks / name, edit):
                 data = rt.load(self.checks / manifest)
-                data['members'][name] = info(self.checks / name)
-                digest = rt.pack(archive, {n:self.checks/n for n in data['members']}, manifest, json.dumps(data).encode())
-            entry = dict(original, **info(archive), manifestSha256=digest)
+                members = {n: self.checks / n for n in rt.archive_files(self.checks) - {manifest}}
+                data['members'] = {n: info(p) for n, p in sorted(members.items())}
+                digest = rt.pack(archive, members, manifest, json.dumps(data).encode())
+            entry = dict(original, **info(archive), manifestSha256=digest, members=len(members) + 1)
             self.assertNotEqual(entry['sha256'], original['sha256'])
             relocate.extract(root, entry, mount / 'main-checks', 'main-checks', [])
             for source in (WORK / 'readback').iterdir():

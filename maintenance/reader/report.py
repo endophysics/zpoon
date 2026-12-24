@@ -7,6 +7,7 @@ from review_transport import load,require
 from pathlib import Path
 import sys,statistics,json,hashlib,tarfile
 import delivery_check, receipts
+from gates import common as common_gates
 
 if not __debug__: raise RuntimeError('use normal Python assertions')
 w=Path(sys.argv[1]).resolve();d=w/'delivery';mount=w/'readback';logs=d/'review-logs'
@@ -97,7 +98,7 @@ def describe(track):
         entry=entries[track+'-'+k]['identity'];assert all(entry[n]==identity[n] for n in ('producer','sourceSha256','tree','contractDigest','compiler'))
     baseline=get('impact/baseline-impact.json');providers=get('native/providers.json')
     src=mount/(track+'-source');checks=mount/(track+'-checks');workspace=Path(project['workspace'])
-    extra_count=receipts.extra(track,src,checks/'extra')
+    totals=common_gates(track,src,checks,workspace)
     quick=receipts.quick_clients(checks,workspace)
     receipts.installed(track,checks,workspace,'path')
     installation=receipts.installed(track,checks,workspace,'git')[0]
@@ -125,11 +126,9 @@ def describe(track):
     gate(track,'concrete recovery, mixed Script and default/local dispatch','Sapling H412, two Ironwood inputs; 478 accepted steps per mode; 483 native, 494 local, 483 ordinary attempts; 4 traps; 11 controls',['native/ironwood-captured.stdout.log','native/ironwood-captured-second.stdout.log','mixed/observed.json','mixed/launches.json','mixed/programs.json'],'Current Lean apps, supplied Rust backends, original configured inputs. Poisoned digest refusals followed by healthy continuation. No public-origin assumption discharged.')
     gate(track,'original Script V1, effective V2, V3, V4',get('native/original-script/observations.json')['summary'],['native/original-script/observations.json','native/original-script/reference.jsonl','native/original-script/provider.jsonl','native/original-script/actor.stdout.log'],'Current reference, ordered primitive calls and original-byte actor responses including retired contexts; not a new instrumented Zebra comparison.')
     gate(track,'Script VM through V5 and V6',get('native/script/cases.json')['executions'],['native/script/cases.json','native/script/input.jsonl','native/script/probe.stdout.log'],'Current probe and reference schedule with supplied native primitive provider. Mixed consumer is a separate observation.')
-    for name in ('catalog-integrity','lean-integrity','linux','extra'):
+    for name,total in totals.items():
         path=name+('/executions.json' if name=='extra' else '/receipt.json')
-        receipt={'executions':extra_count} if name=='extra' else get(path)
-        if name!='extra':require(receipt['status']=='passed' and receipt['executions']>0, 'not a passed gate: '+name)
-        gate(track,{'catalog-integrity':'catalog, source and case-identity controls','lean-integrity':'private/integrity and semantic faults','linux':'Linux whole-process supervision','extra':'duplicate/escaped/nested JSON keys, companion loss, stale private identity and scoped controls'}[name],receipt['executions'],[path],{'catalog-integrity':'Mandatory module, discovery and execution identities; no count-only substitution.','lean-integrity':'All registered intended mutations with pristine baseline, not just failure exit codes.','linux':'Linux x86_64 supervisor only; checked local test/script identities.','extra':'Focused controls using qualification discovery. Not a complete domain gate.'}[name])
+        gate(track,{'catalog-integrity':'catalog, source and case-identity controls','lean-integrity':'private/integrity and semantic faults','linux':'Linux whole-process supervision','extra':'duplicate/escaped/nested JSON keys, companion loss, stale private identity and scoped controls'}[name],total,[path],{'catalog-integrity':'Mandatory module, discovery and execution identities; no count-only substitution.','lean-integrity':'All registered intended mutations with pristine baseline, not just failure exit codes.','linux':'Linux x86_64 supervisor only; checked local test/script identities.','extra':'Focused controls using qualification discovery. Not a complete domain gate.'}[name])
     gate(track,'infrastructure classifications','pristine success; missing tool: infrastructure; unrelated target: unreached',['extra/infrastructure/outcomes.json'],'Actual local launches; neither error credited as a consensus rejection.')
     rust=['native/rust/recovery.stdout.log']+(['native/rust/shielded.stdout.log'] if track=='nu8' else [])
     for p in rust:assert 'test result: ok. ' in file(track,p).read_text() and 'test result: ok. 0 passed' not in file(track,p).read_text()
