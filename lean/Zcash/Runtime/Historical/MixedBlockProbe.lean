@@ -1152,6 +1152,15 @@ private def observedSha (trace : List Json) : Except String Zcash.Primitives.Sha
   return fun input => ((table.find? fun pair => pair.1 == input).map Prod.snd).getD
     Zcash.Primitives.Blake2b256.zero
 
+-- The checkpoint is deliberately after both the replay action and publication.
+-- Passing the clock explicitly permits a deterministic ordering control.
+private def completeTimed {α β : Type} (clock : IO Nat) (started : Nat)
+    (replay : IO α) (publish : α → IO β) : IO (α × β × Nat) := do
+  let checked ← replay
+  let installed ← publish checked
+  let stopped ← clock
+  pure (checked, installed, stopped - started)
+
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
@@ -1225,7 +1234,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       | .ok scope => (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay concrete localSha).run
       | .error refusal => pure (.error refusal)
     let elapsed := (← IO.monoNanosNow) - started
-    let pureResult ← match replay, preparation, result with
+    let replayAction : IO (Option Json) := do
+      match replay, preparation, result with
       | some recorder, .ok scope, .ok accepted =>
         let direct ← if localSha then
           SaplingTreePureReplay.shaExact recorder before source.cursor received accepted.receipts
@@ -1260,14 +1270,26 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             ("kind", toJson direct.failure.1), ("code", toJson direct.failure.2)])
       | some _, _, .error _ => pure <| some (Json.mkObj [("status", toJson "staged-refused")])
       | _, _, _ => pure none
-    state := MixedBlockValidation.publishState before result
+    let publish : Option Json → IO State := fun _ => pure (MixedBlockValidation.publishState before result)
+    let (pureResult, published, totalValidationNanos) ← if localSha then do
+        let (checked, installed, total) ← completeTimed IO.monoNanosNow started replayAction publish
+        pure (checked, installed, some total)
+      else do
+        let checked ← replayAction
+        pure (checked, ← publish checked, none)
+    state := published
     let diagnostics ← if paired then do
         let snapshots ← if selected then
             pure [("fullBefore", ← fullState before), ("fullInstalled", ← fullState state)]
           else pure []
         pure (("stepNanos", toJson elapsed) :: snapshots)
       else pure []
-    let fields := selection ++ diagnostics ++ [("request", request), ("provider", toJson "lean-staged"), ("receivedAt", toJson received),
+    let timing := match totalValidationNanos with
+      | some total => [("totalValidationNanos", toJson total),
+          ("timingClassification", toJson (if result.isOk then
+            "accepted-replayed-published" else "staged-refused-retained"))]
+      | none => []
+    let fields := selection ++ diagnostics ++ timing ++ [("request", request), ("provider", toJson "lean-staged"), ("receivedAt", toJson received),
       ("before", observe before), ("installed", observe state), ("modern", Protocol.modernSnapshot state),
       ("preparedJobs", preparation.toOption.map (fun scope => Protocol.encodeJobs scope.prepared.jobs) |>.getD .null),
       ("trace", toJson (← trace.get).reverse), ("historyTrace", .arr (← rounds.get)),

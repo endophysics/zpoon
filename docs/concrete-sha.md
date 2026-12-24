@@ -83,3 +83,79 @@ The runtime replays retained local results, not a hash substituted after
 verification. The broader validator still depends on receipt providers;
 internal hashing in those providers, cryptographic security, correctness of
 the compiler and equivalence of the native backend are not established here.
+
+## Qualification
+
+`python3 -B tools/zpoon.py check --sha-output /fresh/fast` runs the mandatory
+`concrete-sha-fast` gate and reconsumes its receipt. Omit `--sha-output` to
+discard the evidence after checking. The gate builds and elaborates
+`Tests.ConcreteShaDependencies`, checks complete Lake artifact groups, runs
+`sha256_vectors` against pinned NIST/OpenSSL answers, and runs `script_vm_probe`
+with a failing provider trap. The reader tests are also registered in
+`catalog-integrity`. No native worker, Zebra checkout or original history
+is needed for these local SHA witnesses.
+
+`hash-a8` and `hash-aa` are empty-message controls. For each of `sha256` and
+`hash256`, `direct-<algorithm>-{55,56,63,64,65,55-alt}` pushes binary bytes
+(including zero and high-bit bytes), hashes them, and uses `OP_EQUAL` against
+the independent digest. The two 55-byte inputs differ at one byte. Check
+the exact input, site, opcode, ordinal, digest and terminal stack verdict in
+`direct/local.stdout.jsonl`; a provider invocation is a failure even if its
+output is correct.
+
+The **separate native lane** requires the complete pinned Zebra checkout
+(`requirements/vendor-zebra.json`), issued Script VM capsule, built Rust
+providers, `file`, and a Lean toolchain with a writable build directory:
+
+```sh
+python3 -B tools/qualification.py --root . --output /fresh/native concrete-sha-native \
+  --expected-contract-digest "$CONTRACT" --script-capsule "$ISSUED" \
+  --sha-backend "$SHA_BATCH" --blake-backend "$BLAKE_BATCH" \
+  --note-tree-backend "$HISTORICAL_CANOPY_REFERENCE"
+```
+
+The native receipt covers paired Script requests and wire, three compiled
+dispatch controls, and paired genesis-initialized mixed history. `faults/`
+retains the patches, actual commands, results and provider traffic. Compilation
+failure, timeouts and missing prerequisites do not count as behavioral kills.
+`history/manifest.json` separates observed families from promised ones.
+Its counts are semantic requests per ordinary/fork lane, not physical hash
+evaluations inside pure replay, rechecking or opaque workers. In particular,
+the original history reaches HASH160 and ECDSA but no direct SHA256/HASH256
+or legacy signing. Standalone V1, V2 and unflagged aliases 5 and 2147483647
+are original-format transactions with supplied previous outputs, not installed
+blocks. The selected profile activates Overwinter at height 2, before a
+coinbase matures; the checked actor accepts no externally supplied UTXO state.
+
+### Timing scope
+
+`stepNanos` remains the staged interval in paired diagnostics. Local SHA
+also reports `totalValidationNanos`, from the same start through mandatory
+pure replay, comparison and the publication decision. The start follows
+outer JSON/request and receipt decoding; parsing the original block inside
+validation, worker waits and internal trace collection are included.
+`accepted-replayed-published` includes `shaExact`; `staged-refused-retained`
+has no successful replay and includes retaining the parent. Final state
+snapshots, response diagnostics, serialization and writing are outside
+both intervals. These elapsed times are neither consensus limits nor a
+resource-sufficiency claim. Older staged-only records supply no total.
+
+### Detached review
+
+Use `tools/sha_review.py` from a separately trusted **complete checkout**
+at the issued revision with the pinned Zebra sources. Supply the expected
+index SHA-256 from the independent handoff, never from the distribution.
+The directory must include `delivery-index.json`, `sha_review.py` and the
+three `.tar.xz` archives. Preflight authenticates all members; it does not
+replace any of the semantic checks. Destinations must be fresh.
+
+```sh
+python3 -B "$TRUSTED/tools/sha_review.py" preflight "$TRUSTED" "$DELIVERY" "$INDEX_SHA256"
+for scope in source realization history; do
+  python3 -B "$TRUSTED/tools/sha_review.py" verify "$TRUSTED" "$DELIVERY" \
+    "$INDEX_SHA256" "$scope" "$NEW/$scope"
+done
+```
+
+The reader reconsumes observations and identities, not archived executables.
+Rebuild and run the actual gates to make a fresh execution claim.

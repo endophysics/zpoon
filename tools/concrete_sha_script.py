@@ -26,6 +26,27 @@ from script_sigops_exchange import wire
 
 HERE = Path(__file__).resolve()
 ALGORITHMS = {'ripemd160', 'sha1', 'sha256', 'hash160', 'hash256'}
+TRAP = '#!/bin/sh\n: > "${0%/*}/provider-called"\nexit 1\n'
+
+
+def local_cases():
+    """Direct SHA opcode cases, including the original empty witnesses."""
+    original = {row['id']: row for row in vm.cases()}
+    cases = [original['hash-a8'], original['hash-aa']]
+    payloads = [(str(n), b'\x00\x80' + bytes((i * 37 + n) % 256 for i in range(n - 2)))
+                for n in (55, 56, 63, 64, 65)]
+    payloads.append(('55-alt', b'\x00\xff' + payloads[0][1][2:]))
+    for opcode, algorithm in ((0xa8, 'sha256'), (0xaa, 'hash256')):
+        for label, payload in payloads:
+            digest = hashlib.sha256(payload).digest()
+            if algorithm == 'hash256':
+                digest = hashlib.sha256(digest).digest()
+            # OP_EQUAL makes success depend on the exact digest, not its size.
+            lock = bytes([len(payload)]) + payload + bytes([opcode, 32]) + digest + b'\x87'
+            cases.append(dict(id=f'direct-{algorithm}-{label}', unlock='', lock=lock.hex(),
+                              inputIndex=0, outputCount=1, lockTime=0,
+                              sequence=0xfffffffe, results=[]))
+    return cases
 
 
 def schedule():
@@ -44,9 +65,9 @@ def schedule():
             calls.extend(invoked)
             families.append(row['format'])
     # These are actual VM hash operations, not synthetic backend requests.
-    for row in vm.cases():
-        if row['id'] not in {f'hash-{op:02x}' for op in range(0xa6, 0xab)}:
-            continue
+    component_cases = [row for row in vm.cases()
+                       if row['id'] in {'hash-a6', 'hash-a7', 'hash-a9'}] + local_cases()
+    for row in component_cases:
         result = vm.expected(row)
         inputs.append(row)
         expected.append(result)
@@ -157,6 +178,53 @@ def wrong_reply(rows):
                 reply['result'] = ('00' if value[:2] != '00' else '01') + value[2:]
                 return rows
     raise RuntimeError('no digest reply to challenge')
+
+
+def verify_local(output: Path) -> dict:
+    out = output.resolve()
+    inputs = local_cases()
+    expected = [vm.expected(row) for row in inputs]
+    equal(records((out/'input.jsonl').read_bytes()), inputs, 'local input schedule')
+    equal(records((out/'expected.jsonl').read_bytes()), expected, 'local reference schedule')
+    equal(records((out/'local.stdout.jsonl').read_bytes()), expected, 'local outputs')
+    manifest = json.loads((out/'producer.json').read_bytes(), object_pairs_hook=unique)
+    require(manifest['command'] == [manifest['probe']['path'], str(Path(manifest['output'])/'provider-trap'),
+                                    '--concrete-sha'], 'local command binding')
+    require(manifest['exitCode'] == 0, 'local probe exit status')
+    require(len(manifest['probe']['sha256']) == 64 and manifest['probe']['bytes'] > 0,
+            'missing probe identity')
+    require((out/'provider-trap').read_text() == TRAP, 'provider trap substituted')
+    require(not (out/'provider-called').exists(), 'native provider selected')
+    require(set(manifest['logs']) == {'input.jsonl', 'expected.jsonl',
+            'local.stdout.jsonl', 'local.stderr.log', 'provider-trap'}, 'incomplete local log manifest')
+    for name, digest in manifest['logs'].items():
+        require(hashlib.sha256((out/name).read_bytes()).hexdigest() == digest, 'log digest: '+name)
+    return dict(requests=len(inputs), cases=[row['id'] for row in inputs],
+                inputLengths={row['id']: len(bytes.fromhex(result['events'][0]['input']))
+                              for row, result in zip(inputs, expected, strict=True)})
+
+
+def run_local(probe: Path, output: Path) -> dict:
+    out = output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    inputs = local_cases()
+    expected = [vm.expected(row) for row in inputs]
+    (out/'input.jsonl').write_bytes(b''.join(map(wire, inputs)))
+    (out/'expected.jsonl').write_bytes(b''.join(map(wire, expected)))
+    trap = out/'provider-trap'
+    trap.write_text(TRAP)
+    trap.chmod(0o700)
+    command = [str(probe.resolve()), str(trap), '--concrete-sha']
+    with (out/'input.jsonl').open('rb') as src, (out/'local.stdout.jsonl').open('wb') as stdout, \
+            (out/'local.stderr.log').open('wb') as stderr:
+        result = subprocess.run(command, stdin=src, stdout=stdout, stderr=stderr,
+                                check=True, timeout=600)
+    logs = {name: hashlib.sha256((out/name).read_bytes()).hexdigest()
+            for name in ('input.jsonl', 'expected.jsonl', 'local.stdout.jsonl',
+                         'local.stderr.log', 'provider-trap')}
+    (out/'producer.json').write_bytes(wire(dict(probe=identity(probe.resolve()), output=str(out),
+        architecture=platform.machine(), command=command, exitCode=result.returncode, logs=logs)))
+    return verify_local(out)
 
 
 def record():

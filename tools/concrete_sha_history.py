@@ -116,6 +116,15 @@ def unjob(value):
     return value
 
 
+def script_stage(pending):
+    context = pending['context']
+    if 'trial' in context:
+        require(pending['event']['algorithm'] == 'hash256' and context['version'] in (1, 2),
+                'invalid legacy signing demand')
+        return 'script:signing-v' + str(context['version'])
+    return 'script:' + pending['event']['algorithm']
+
+
 def event_wire(pending, result, mode):
     event = pending['event']
     if mode == 'local' and event['kind'] == 'hash':
@@ -152,9 +161,7 @@ def wire(row, mode, stream, sha_stream, counts):
             event = pending['event']
             if event['kind'] == 'hash':
                 raw = bytes.fromhex(event['input'])
-                counts[('script:' + event['algorithm'], len(raw))] += 1
-                if 'trial' in pending['context']:
-                    counts[('script:signing-v' + str(pending['context']['version']), len(raw))] += 1
+                counts[(script_stage(pending), len(raw))] += 1
                 if event['algorithm'] in ('sha256', 'hash256', 'hash160'):
                     digest = hashlib.sha256(raw).digest()
                     if event['algorithm'] == 'hash256':
@@ -271,8 +278,46 @@ def operation_records(output):
                 dispatch = ('script-provider' if mode == 'native' or algorithm not in ('sha256', 'hash256', 'hash160')
                             else 'local-sha+provider-ripemd160' if algorithm == 'hash160' else 'local-sha')
                 yield dict(mode=mode, case=name, provider=dispatch, context=pending['context'],
-                           stage='script:' + algorithm, input=event['input'], inputBytes=len(raw),
+                           stage=script_stage(pending), input=event['input'], inputBytes=len(raw),
                            shaFirst=first.hex() if first is not None else None, result=result)
+
+
+def coverage(counts):
+    """Account for installed-state observations, not standalone campaigns."""
+    stages = {
+        'blockFingerprint': ('blockFingerprint',),
+        'headerFirst': ('blockHeader:first',),
+        'headerSecond': ('blockHeader:second',),
+        'transactionFirst': ('transactions:first',),
+        'transactionSecond': ('transactions:second',),
+        'merkleFirst': tuple(stage for stage, _ in counts if stage.startswith('merkle:') and stage.endswith(':first')),
+        'merkleSecond': tuple(stage for stage, _ in counts if stage.startswith('merkle:') and stage.endswith(':second')),
+        'scriptHash160': ('script:hash160',),
+        'ecdsa': ('ecdsa',),
+        'scriptSha256': ('script:sha256',),
+        'scriptHash256': ('script:hash256',),
+        'legacySigning': ('script:signing-v1', 'script:signing-v2'),
+        'scriptSha1': ('script:sha1',),
+        'scriptRipemd160': ('script:ripemd160',),
+    }
+    promised = {'blockFingerprint', 'headerFirst', 'headerSecond', 'transactionFirst', 'transactionSecond',
+                'merkleFirst', 'merkleSecond', 'scriptHash160', 'ecdsa'}
+    families = {name: dict(promised=name in promised,
+                           count=sum(value for (stage, _), value in counts.items() if stage in names))
+                for name, names in stages.items()}
+    for name in promised:
+        require(families[name]['count'] > 0, 'missing installed-state family ' + name)
+    return {'installedState': families,
+            'standalone': 'not inferred from installed-state history'}
+
+
+def check_timing(row):
+    total = row.get('totalValidationNanos')
+    staged = row['stepNanos']
+    require(type(total) is int and total >= staged, 'invalid total validation interval')
+    expected = ('accepted-replayed-published' if row['status'] == 'ok'
+                else 'staged-refused-retained')
+    equal(row.get('timingClassification'), expected, 'timing classification')
 
 
 def inspect(output, frames):
@@ -314,6 +359,7 @@ def inspect(output, frames):
                 reply, = step['replies']
                 equal(reply['request'], step['request'], name + ' modern note echo')
             if mode == 'local':
+                check_timing(row)
                 expected_replay = (dict(status='ok', completionEqual=True, stateEqual=True, headerEqual=True)
                                    if row['status'] == 'ok' else dict(status='staged-refused'))
                 equal(row['pureFinish'], expected_replay, name + ' pure replay')
@@ -382,9 +428,8 @@ def inspect(output, frames):
         equal(unjob(a['scriptCheck']['checked']), unjob(b['scriptCheck']['checked']),
               name + ' exact Script capture')
     equal(results['native'][1], results['local'][1], 'SHA operation inventory')
-    require(any(stage.startswith('script:') and stage != 'script:ripemd160' for stage, _ in results['native'][1]),
-            'no reached Script SHA operations')
     return {'cases': len(native), 'accepted': 478, 'challenges': list(CHALLENGES),
+            'coverage': coverage(results['native'][1]),
             'operations': [dict(stage=k[0], inputBytes=k[1], count=v) for k, v in sorted(results['native'][1].items())]}
 
 

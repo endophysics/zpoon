@@ -8,6 +8,7 @@ import all Tests.ConcreteBlakeRuntime
 import Zcash.Transaction.Identity.PreV5.Concrete
 import Zcash.Validation.Historical.ConcreteShaProofs
 import Zcash.Runtime.Historical.MixedBlockProbe
+meta import Zcash.Runtime.Historical.MixedBlockProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
 import all Tests.ConcreteBlakeDependencies
@@ -116,6 +117,7 @@ run_cmd do
       (`Zcash.Runtime.Historical.MixedBlockProbe.serveCheckedHistory,
         [``ConcreteSha.prepareObservedM, ``ConcreteSha.finishObservedM, ``SaplingTreePureReplay.shaExact,
          ``MixedBlockValidation.publishState, ``ScriptTrace.Capture.shaBound,
+         `Zcash.Runtime.Historical.MixedBlockProbe.completeTimed,
          ``Zcash.Runtime.LegacyIdentity.envelope, `Zcash.Runtime.Historical.MixedBlockProbe.recordSha]),
       (``ConcreteSha.prepareObservedM, [``Sha256.Batch.localExchange, ``MixedBlockValidation.prepareExactM,
         ``Sha256.Batch.check, ``Sha256.hash]),
@@ -141,5 +143,20 @@ run_cmd do
       if (`Zcash.Primitives.Sha256).isPrefixOf (visible n) then
         if let .opaqueInfo _ := info then throwError "opaque SHA execution bridge: {n}"
     IO.println s!"CONCRETE_SHA_RUNTIME {root} {used.toList.length}"
+
+-- Use the actor's timing combinator, not a threshold on the machine under test.
+#eval show IO Unit from do
+  for accepted in [true, false] do
+    let events ← IO.mkRef ([] : List String)
+    let mark := fun s => events.modify (· ++ [s])
+    let clock := do mark "clock"; pure (19 : Nat)
+    let replay := do mark (if accepted then "replay" else "refusal"); pure accepted
+    let publish := fun value => do mark "publish"; pure value
+    let (checked, installed, elapsed) ← MixedBlockProbe.completeTimed clock 10 replay publish
+    let first := if accepted then "replay" else "refusal"
+    unless checked == accepted && installed == accepted && elapsed == 9 &&
+        (← events.get) == [first, "publish", "clock"] do
+      throw (IO.userError "validation timing ordering control failed")
+    IO.println s!"CONCRETE_SHA_TIMING {first} publish clock {elapsed}"
 
 end Tests.ConcreteShaDependencies
