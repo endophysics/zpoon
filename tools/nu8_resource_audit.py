@@ -10,7 +10,7 @@ from nu8_acceptance_audit import ROOT, audit_source, inventory, invoke
 PREFIX = 'Zcash.Experimental.NU8.'
 RES = PREFIX + 'Resources.'
 MODULES = [PREFIX + 'Resources', 'Zcash.Runtime.NU8Selection', 'Zcash.Runtime.NU8ResourceTransport',
-           'Zcash.Runtime.NU8PQDiagnosis']
+           'Zcash.Runtime.NU8PQDiagnosis', 'Zcash.Runtime.NU8ExecutionWork']
 ROOTS = [RES + n for n in (
     'sufficient', 'Domain.facts', 'Domain.selected', 'Capacity.Frame.monotone', 'Capacity.plan_enough',
     'ResolutionCost.original', 'ResolutionCost.signed', 'ResolutionCost.SourceResolution.complete',
@@ -42,9 +42,28 @@ ROOTS = [RES + n for n in (
     'SourceWalk.run_refines', 'SourceWalk.admissionStage_first_error', 'SourceWalk.run_unlocking_bytes',
     'SourceWalk.run_admission_bytes', 'SourceWalk.run_call_bound', 'SourceWalk.run_element_bound',
     'Collector.passBound', 'Collector.collectedBound', 'Collector.prescribed',
+    'PreflightSchedule.preparation_erasure', 'PreflightSchedule.prefix_first_error',
+    'PreflightWork.bound', 'PreflightWork.payload_eq', 'PreflightWork.staticLegacy_eq',
+    'PreflightWork.scheduleNodes_bound', 'PreflightWork.scheduleBytes_bound',
+    'BlockRoots.build_bound', 'BlockRoots.build_prefix', 'BlockRoots.schedule_metrics',
+    'FrameRoots.read_modern', 'FrameRoots.read_old', 'FrameRoots.request_bound', 'FrameRoots.loaded_bound',
+    'LookupWork.bound', 'SigningWork.copies_eq', 'SigningWork.scan_bound', 'JobSlices.legacy_bound',
+    'JobSlices.pq_bound', 'PreparationWork.same_walk', 'PreparationWork.bound', 'ReplayWork.signing_erases',
+    'ReplayWork.legacyScan_erases', 'ReplayWork.pqScan_erases', 'ReplayWork.oldScan_erases',
+    'ReplayWork.result_eq', 'ReplayWork.bound',
     'LocalRoute.attempt_bound', 'LocalRoute.prescribed_bound', 'LocalRoute.replacement_bound')] + [
     PREFIX + 'Coins.sign_unshared'] + ['Zcash.Runtime.' + n for n in (
     'NU8PQDiagnosis.diagnosisAdvances_bound', 'NU8PQDiagnosis.diagnosed_refines', 'NU8PQDiagnosis.diagnosis_replay',
+    'NU8ScriptDrive.Trace.erases', 'NU8ScriptDrive.legacy_visit', 'NU8ScriptDrive.old_visit',
+    'NU8LegacyWork.LegacyLoop.erases', 'NU8LegacyWork.OldLoop.erases', 'NU8LegacyWork.legacy_bound',
+    'NU8LegacyWork.old_bound', 'NU8LegacyReplies.legacy_records', 'NU8LegacyReplies.old_replies',
+    'NU8LegacyRetention.legacy_bound', 'NU8LegacyRetention.old_bound', 'NU8PQRetention.bound',
+    'NU8PQDrive.driveRun_result', 'NU8PQDrive.driveRun_pending', 'NU8PQDrive.drive_identity_mismatch',
+    'NU8PQDrive.diagnosisEvents_bound', 'NU8PQDrive.diagnosisCost_bound', 'NU8PQWork.bound', 'NU8PQReplies.records',
+    'NU8DriverWork.modern_erases', 'NU8DriverWork.drivers_erases', 'NU8DriverWork.collect_erases',
+    'NU8DriverWork.authorization_erases', 'NU8DriverWork.post_erases', 'NU8DriverWork.total_entries',
+    'NU8DriverReplies.post_bound', 'NU8ExecutionWork.outcome_eq', 'NU8ExecutionWork.source_at_demand',
+    'NU8ExecutionWork.attempt_bound', 'NU8ExecutionWork.branch_bound', 'NU8ExecutionWork.replacement_bound',
     'NU8Compact.render_le', 'NU8Framing.retain_prefix', 'NU8Framing.source_packed', 'NU8Framing.refused',
     'NU8ResourceTransport.requests_of_project', 'NU8ResourceTransport.Selected.mono',
     'NU8ResourceTransport.deliver', 'NU8ResourceTransport.sufficient')]
@@ -81,6 +100,32 @@ example {m b q src w} (d : Resources.Attempt.Domain m b q src) (t : Resources.Lo
     Resources.Attempt.Below (Resources.Attempt.run m.sha b q).spent (Resources.Attempt.budget m.sha q src) ∧
     Resources.Collector.Below (Resources.LocalRoute.spent q w) (Resources.LocalRoute.budget q src) :=
   Resources.LocalRoute.attempt_bound d t
+open Zcash.Runtime
+example {u m b q src} (d : Resources.Attempt.Domain m b q src) (link : NU8ExecutionWork.Linked u m b q) :
+    (Resources.Attempt.run m.sha b q).result = validateM (m := Id) b q ∧
+    Resources.Attempt.Below (Resources.Attempt.run m.sha b q).spent (Resources.Attempt.budget m.sha q src) ∧
+    ∃ n, NU8ExecutionWork.Run u m b q n ∧ NU8ExecutionWork.Below n (NU8ExecutionWork.budget m q src) :=
+  NU8ExecutionWork.attempt_bound d link
+example {m us} {v : Resources.Replacement.Host m} {s key parents}
+    (source : Resources.Replacement.Sources v s key parents) (link : NU8ExecutionWork.LinkedSuffix us v s key) :
+    (Resources.Replacement.execute v s key).1 = Selection.publishM v.validators s key ∧
+    Resources.Attempt.Below (Resources.Replacement.execute v s key).2 (Resources.Replacement.ceiling v s key parents) ∧
+    ∃ n, NU8ExecutionWork.Suffix us v s key n ∧ NU8ExecutionWork.Below n (NU8ExecutionWork.suffixLimit m s key parents) :=
+  NU8ExecutionWork.replacement_bound source link
+example (prim : Zcash.Pools.Transparent.Script.VM.Primitives) (p : NU8Acceptance.Providers)
+    (assoc : NU8LegacyWork.Associated p.scripts.legacy) (session log c w s) :
+    ∃ n, (NU8DriverWork.post prim p session log c w).spent s n ∧ NU8CostIO.Below n (NU8DriverWork.total c.prepared) ∧
+      n (.entries .authorize) = NU8DriverReplies.authorizationEntries p session log c w.plan s :=
+  NU8DriverReplies.post_bound prim p assoc session log c w s
+#print NU8ExecutionWork.Linked
+#print NU8ExecutionWork.Run
+#print NU8ExecutionWork.Connected
+#print NU8ExecutionWork.LinkedSuffix
+#print NU8ExecutionWork.budget
+#print NU8LegacyWork.Associated
+#print NU8CostIO.Axis
+#print Resources.PreparationWork.Axis
+#print Resources.PreflightWork.Unit
 #print Resources.LocalRoute.Trace
 #print Resources.Collector.Collected
 #print Resources.LocalRoute.replacement_bound
@@ -119,6 +164,8 @@ def audit(out):
                                     'Bonsai.countedVerify', 'SelectionCost.publish', 'Attempt.run', 'Replacement.execute',
                                     'Attempt.budget', 'Replacement.ceiling', 'Transport.checkWidths')]
     body_roots.extend([PREFIX + 'Coins.sign', 'Zcash.Runtime.NU8Acceptance.run', 'Zcash.Runtime.NU8Selection.run'])
+    body_roots.extend([RES + 'PreparationWork.run', 'Zcash.Runtime.NU8DriverWork.post',
+                       'Zcash.Runtime.NU8ExecutionWork.Run', 'Zcash.Runtime.NU8ExecutionWork.Suffix'])
     checks = ''.join(f'  safeBodies env `{name}\n' for name in body_roots)
     checks += f'  requireBody env `{PREFIX}Coins.sign [`{PREFIX}Coins.signCached, `Zcash.Transaction.Digest.V7.Build.sign]\n'
     checks += f'  requireBody env `Zcash.Runtime.NU8Acceptance.run [`{PREFIX}Acceptance.validateM, `{PREFIX}Coins.sign]\n'
@@ -127,6 +174,9 @@ def audit(out):
     checks += f'  requireBody env `{RES}Replacement.execute [`{RES}Attempt.run, `{RES}Nomination.run, `{PREFIX}Selection.checkM, `{PREFIX}Selection.finish]\n'
     checks += '  requireBody env `Zcash.Runtime.NU8Acceptance.run [`Zcash.Runtime.NU8OldScript.collect, `Zcash.Validation.Historical.ScriptDigest.messageM, `Zcash.Runtime.NU8PolicyProviders.scriptFailure]\n'
     checks += f'  requireBody env `{RES}Attempt.run [`{RES}SourceWalk.run]\n'
+    checks += f'  requireBody env `{RES}PreparationWork.run [`{RES}PreflightWork.run, `{RES}BlockRoots.build, `{RES}FrameRoots.request, `{RES}FrameRoots.loaded, `{RES}LookupWork.run, `{RES}SigningWork.scan]\n'
+    checks += '  requireBody env `Zcash.Runtime.NU8DriverWork.post [`Zcash.Runtime.V7LegacyProbe.collect, `Zcash.Runtime.V7PQ.collect, `Zcash.Runtime.NU8OldScript.collect, `Zcash.Runtime.NU8DriverWork.authorization, `Zcash.Runtime.NU8CostIO.Action.collecting]\n'
+    checks += f'  requireBody env `Zcash.Runtime.NU8ExecutionWork.Suffix [`Zcash.Runtime.NU8ExecutionWork.Run, `Zcash.Runtime.NU8DriverWork.post, `{RES}PreparationWork.run, `{PREFIX}Selection.checkM]\n'
     checks += '  requireBody env `Zcash.Runtime.NU8MixedShieldedWire.runWithTrace [`Zcash.Runtime.NU8MixedShieldedWire.schema, `Zcash.Runtime.NU8Framing.pack]\n'
     for role in ('V7LegacyProbe', 'V7PQ', 'NU8OldScript'):
         checks += f'  requireBody env `Zcash.Runtime.{role}.collect [`Zcash.Runtime.NU8Framing.retain]\n'
@@ -134,7 +184,8 @@ def audit(out):
         'set_option maxHeartbeats 3000000 in\nrun_cmd do\n  let env ← getEnv\n' + checks + 'end AcceptanceAudit\n')
     if invoke(source, out / 'Private.lean', env):
         raise ValueError('private body, substitution or axiom audit; see Private.log')
-    if invoke('module\nimport ' + MODULES[0] + '\nimport ' + MODULES[2] + '\n' + INTERFACE, out / 'Downstream.lean', env):
+    public = ''.join('import ' + MODULES[i] + '\n' for i in (0, 2, 4))
+    if invoke('module\n' + public + INTERFACE, out / 'Downstream.lean', env):
         raise ValueError('public source interface audit; see Downstream.log')
     if inventory(MODULES) != before:
         raise ValueError('module closure changed during audit')

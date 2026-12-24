@@ -151,13 +151,23 @@ def challenge(args, passed):
         mutate('old-ordinal', lambda x, _: x['old'][1]['events'][1].update(ordinal=1000), 'old script trace')
     if key in ('pq20', 'pq20-late-invalid'):
         mutate(key + '-trial', lambda x, _: x['transparent']['pq'][0]['events'].pop(), 'PQ trace')
+    if key == 'pq20-late-invalid':
+        # No authorization after this verdict. Remove just one of the two
+        # diagnostic traversals, retaining every receipt and the same result.
+        steps = delta['planned']['pqSteps']
+        need(steps > 0 and steps % 4 == 0 and 'collected' not in delta, 'diagnosed failure prefix')
+        mutate('missing-diagnosis-pass', lambda _, d: d['planned'].subtract(pqSteps=steps // 4), 'pqSteps')
     if key == 'h602':
         def drop(_, d):
             for counts in d.values():
                 counts.pop('slices', None)
                 counts.pop('sliceBytes', None)
         mutate('coupled-loss', drop, 'slices')
-        mutate('doubled-pass', lambda _, d: d['planned'].update(pqSteps=d['planned']['pqSteps']), 'pqSteps')
+        # Alter only VM advances at the successful authorization site. The
+        # expected count is independently reconstructed from instructions.
+        need(delta['collected']['pqSteps'] > 0, 'nonempty replay')
+        mutate('doubled-pass', lambda _, d: d['collected'].update(pqSteps=d['collected']['pqSteps']), 'pqSteps')
+        mutate('missing-pass', lambda _, d: d['collected'].subtract(pqSteps=d['collected']['pqSteps']), 'pqSteps')
         p = a['transparent']['pq'][0]
         reject(lambda: intervals(bytes.fromhex(source['sourceHex']), [p, p]), 'overlapping PQ intervals')
         passed.add('overlap')
@@ -396,9 +406,9 @@ def verify(run_dir, inputs, sites_path, controls=False):
             measured.append(actor)
     if controls:
         if signature[0] == 'limits':
-            same(len(passed), 17, 'thirteen challenges over four reached inputs')
+            same(len(passed), 19, 'fifteen challenges over four reached inputs')
         else:
-            same(len(passed), 19, 'fourteen challenges over five reached inputs')
+            same(len(passed), 20, 'fifteen challenges over five reached inputs')
     return dict(runSha256=digest(run_dir / 'run.json'), challenges=sorted(passed or []), actors=measured,
                 wallSpread={m: spread([x['wallSeconds'] for x in measured if x['tracing'] == m])
                             for m in ('operations', 'standard')})
