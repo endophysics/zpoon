@@ -20,12 +20,19 @@ def timed(label,fn,*args,**kwargs):
         with (out/'stages.jsonl').open('a') as f:print(json.dumps(t),file=f)
 
 
+# The missing tool fails before spawning, not while building the absent target.
+INFRASTRUCTURE_TARGETS = {
+    'pristine': '+Tests.Blake2b256Migration',
+    'missing-tool': '+Tests.Blake2b256Migration',
+    'unrelated-build': '+Tests.AbsentControlFixture',
+}
+
+
 def failures():
     path=out/'infrastructure';path.mkdir()
     tests={}
-    for key in ('pristine','missing-tool','unrelated-build'):
+    for key,target in INFRASTRUCTURE_TARGETS.items():
         runs=[];case=path/key;case.mkdir()
-        target='+Tests.Blake2b256Migration' if key!='unrelated-build' else '+Tests.AbsentControlFixture'
         tool=str(case/'missing-lake') if key=='missing-tool' else 'lake'
         os.environ['ZPOON_LAKE']=tool
         try:

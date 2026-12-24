@@ -1,12 +1,12 @@
 """RETAINED DATA ONLY. Run with independently reviewed source as cwd, after relocate.py.
 No Lean, external provider, worker, saved Python program or submitted command is run.
 """
-from measure import root,q,obs,cpu
+from measure import root,obs,cpu
 import sys,os,time,json,tomllib,re
 from pathlib import Path
 import source_inventory as si,integrity,catalog,offline_config,script_vm_qualification as vm
 from review_transport import load,require
-import receipts
+import gates, receipts
 from receipts import same
 from historical_v5_bytes import _strict_equal as equal
 
@@ -56,42 +56,9 @@ def project():
     print('retained export accepted:',len(modules),'module inventories',len(groups['programs']),'app identities',len(export['declarations']),'declarations',flush=True)
 
 
-def cases(folder,rows):
-    total=0
-    for row in rows:
-        assert row['exitCode']==0 and row['executions']>0
-        for stream in ('stdout','stderr'):same(folder/Path(row[stream]['path']).name,row[stream])
-        if 'script' in row:same(src/'tests'/Path(row['script']['path']).name,row['script'])
-        if row.get('mutations'):
-            raw=''.join((folder/Path(row[k]['path']).name).read_text() for k in ('stdout','stderr'))
-            seen=re.findall(r'^rejected: (.+?) \(',raw,re.M)
-            if row['label']=='upgrade_identity_lean_controls':seen.append('modeled upgrade missing from projection')
-            if row['label']=='lean_integrity_mutations':assert 'passed: alternate private proof (unchanged logical contract)' in raw
-            assert sorted(seen)==row['mutations'] and len(seen)==row['executions']
-        if row.get('discovery'):
-            script=src/'tests'/Path(row['script']['path']).name;d=row['discovery']
-            for k in ('stdout','stderr'):same(folder/Path(d[k]['path']).name,d[k])
-            def text(call):return ''.join((folder/Path(call[k]['path']).name).read_text() for k in ('stdout','stderr'))
-            found=q.discovery_identities(script,text(d));ran,skipped=q.parse_unittest_count(text(row),script.stem)
-            ids=q.unittest_identities(text(row),script.stem,ran,script.stem)
-            assert not skipped and found==ids==row['passedTestIds'] and {script.stem+'.'+v for v in q.MANDATORY_CASES.get(script.name,())}<=set(ids)
-        total+=row['executions']
-    return total
-
-
 def common():
-    for name in ('catalog-integrity','lean-integrity','linux'):
-        folder=checks/name;report=load(folder/'receipt.json');rows=report['cases']
-        assert report['status']=='passed' and report['executions']==cases(folder,rows)==sum(report['families'].values())
-        if name=='catalog-integrity':assert [Path(r['script']['path']).name for r in rows]==list(q.CATALOG_TESTS)
-        if name=='lean-integrity':assert {x for r in rows for x in r['mutations']}==q.MUTATION_CONTROLS
-        if name=='linux':
-            for n,sha in report['execution']['inputs'].items():
-                script=Path(__file__).with_name(n) if n=='supervision.py' else src/n
-                assert obs.sha256(script)==sha
-        print(name,report['executions'])
-    print('extra', receipts.extra(track, src, checks/'extra'))
-    assert {k:v['classification'] for k,v in load(checks/'extra/infrastructure/outcomes.json').items()}=={'pristine':'pristine success','missing-tool':'infrastructure-failure-or-timeout','unrelated-build':'unreached-target'}
+    for name,total in gates.common(track,src,checks,workspace).items():
+        print(name,total)
     baseline=load(checks/'impact/baseline-impact.json')
     for tag in ('implementation','comment','private'):
         row=load(checks/f'impact/{tag}-impact.json');edited={**baseline['source'],**row['edits']}
