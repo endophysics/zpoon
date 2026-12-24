@@ -180,7 +180,19 @@ def instrument(module, source, table, sites):
         elif role.startswith('process:'):
             key = role[8:]
             call = one(r'^(v_\w+) = l_IO_Process_output\(v_\w+, (v_\w+)\);$', body, symbol)
-            require(f'lean_ctor_set({call[2]}, 0,' in body, key + ' input option')
+            if key == 'shielded':
+                # The compiler reuses Batch.ready's one-field cell as
+                # Option.some, or allocates a fresh cell for shared values.
+                site = body[:call.start()]
+                batch = one(r'^(v_\w+) = \w+_NU8Framing_pack\(.*\);$', site, key)[1]
+                value = one(rf'^(v_input_\d+_) = lean_ctor_get\({batch}, 0\);$', site, key)[1]
+                reused = one(rf'^(v_\w+) = {batch};$', site, key)[1]
+                fresh = one(rf'^lean_ctor_set\((v_\w+), 0, {value}\);$', site, key)[1]
+                require(f'lean_ctor_set_tag({reused}, 1);' in site and
+                        sorted(re.findall(rf'^{call[2]} = (v_\w+);$', site, re.M)) == sorted([reused, fresh]),
+                        'shielded input option alternatives')
+            else:
+                require(f'lean_ctor_set({call[2]}, 0,' in body, key + ' input option')
             before = add(key + 'Processes') + add(key + 'InputBytes', f'lean_string_size(lean_ctor_get({call[2]},0))-1')
             result = f'lean_ctor_get({call[1]},0)'
             after = f'\nif (!lean_obj_tag({call[1]})) {{\n'

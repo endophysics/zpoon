@@ -9,7 +9,8 @@ from nu8_acceptance_audit import ROOT, audit_source, inventory, invoke
 
 PREFIX = 'Zcash.Experimental.NU8.'
 RES = PREFIX + 'Resources.'
-MODULES = [PREFIX + 'Resources', 'Zcash.Runtime.NU8Selection', 'Zcash.Runtime.NU8ResourceTransport']
+MODULES = [PREFIX + 'Resources', 'Zcash.Runtime.NU8Selection', 'Zcash.Runtime.NU8ResourceTransport',
+           'Zcash.Runtime.NU8PQDiagnosis']
 ROOTS = [RES + n for n in (
     'sufficient', 'Domain.facts', 'Domain.selected', 'Capacity.Frame.monotone', 'Capacity.plan_enough',
     'ResolutionCost.original', 'ResolutionCost.signed', 'ResolutionCost.SourceResolution.complete',
@@ -34,9 +35,19 @@ ROOTS = [RES + n for n in (
     'OldDigest.prefix_with_pending_unconditional', 'Attempt.collected_bound',
     'Attempt.source_projection', 'Attempt.attempt_bound', 'Replacement.rebuild_bound',
     'Replacement.rebuild_erases', 'Replacement.replacement_bound', 'Transport.completed_result_mono',
-    'Transport.oversized_last', 'Transport.boundJobs_lines', 'Transport.checkWidths_sound')] + [
-    PREFIX + 'Coins.sign_unshared', 'Zcash.Runtime.NU8ResourceTransport.mixed_extent_capacity',
-    'Zcash.Runtime.NU8ResourceTransport.old_retention_guard', 'Zcash.Runtime.NU8ResourceTransport.pq_retention_guard']
+    'Transport.oversized_last', 'Transport.boundJobs_lines', 'Transport.checkWidths_sound',
+    'LegacyWalk.old_verify_interrupted', 'LegacyWalk.legacy_pending_trace', 'LegacyWalk.old_pending_trace',
+    'LegacyWalk.legacy_complete_trace', 'LegacyWalk.old_complete_trace', 'LegacyWalk.pending_length',
+    'PQWalk.job_run', 'PQWalk.job_stopped', 'PQWalk.checker_run', 'PQWalk.erase_execute',
+    'SourceWalk.run_refines', 'SourceWalk.admissionStage_first_error', 'SourceWalk.run_unlocking_bytes',
+    'SourceWalk.run_admission_bytes', 'SourceWalk.run_call_bound', 'SourceWalk.run_element_bound',
+    'Collector.passBound', 'Collector.collectedBound', 'Collector.prescribed',
+    'LocalRoute.attempt_bound', 'LocalRoute.prescribed_bound', 'LocalRoute.replacement_bound')] + [
+    PREFIX + 'Coins.sign_unshared'] + ['Zcash.Runtime.' + n for n in (
+    'NU8PQDiagnosis.diagnosisAdvances_bound', 'NU8PQDiagnosis.diagnosed_refines', 'NU8PQDiagnosis.diagnosis_replay',
+    'NU8Compact.render_le', 'NU8Framing.retain_prefix', 'NU8Framing.source_packed', 'NU8Framing.refused',
+    'NU8ResourceTransport.requests_of_project', 'NU8ResourceTransport.Selected.mono',
+    'NU8ResourceTransport.deliver', 'NU8ResourceTransport.sufficient')]
 
 # An application with the precise public interface rejects extra premises,
 # including hidden answer, fit, result or validation-success arguments.
@@ -65,6 +76,17 @@ example {m} {v : Resources.Replacement.Host m} {s key parents}
     (Resources.Replacement.execute v s key).1 = Selection.publishM v.validators s key ∧
     ∀ axis, (Resources.Replacement.execute v s key).2 axis ≤ Resources.Replacement.ceiling v s key parents axis :=
   Resources.Replacement.replacement_bound d
+example {m b q src w} (d : Resources.Attempt.Domain m b q src) (t : Resources.LocalRoute.Trace m b q w) :
+    (Resources.Attempt.run m.sha b q).result = validateM (m := Id) b q ∧
+    Resources.Attempt.Below (Resources.Attempt.run m.sha b q).spent (Resources.Attempt.budget m.sha q src) ∧
+    Resources.Collector.Below (Resources.LocalRoute.spent q w) (Resources.LocalRoute.budget q src) :=
+  Resources.LocalRoute.attempt_bound d t
+#print Resources.LocalRoute.Trace
+#print Resources.Collector.Collected
+#print Resources.LocalRoute.replacement_bound
+#print Zcash.Runtime.NU8ResourceTransport.Selected
+#print Zcash.Runtime.NU8ResourceTransport.Available
+#print Zcash.Runtime.NU8ResourceTransport.sufficient
 #print Resources.Attempt.UnitOfWork
 #print Resources.Attempt.Domain
 #print Resources.Attempt.Aligned
@@ -104,11 +126,15 @@ def audit(out):
     checks += f'  requireBody env `{RES}Attempt.run [`{RES}ResolutionRoute.run, `{RES}TreeRoute.run, `{RES}HistoryRoute.run, `{PREFIX}Acceptance.authorize]\n'
     checks += f'  requireBody env `{RES}Replacement.execute [`{RES}Attempt.run, `{RES}Nomination.run, `{PREFIX}Selection.checkM, `{PREFIX}Selection.finish]\n'
     checks += '  requireBody env `Zcash.Runtime.NU8Acceptance.run [`Zcash.Runtime.NU8OldScript.collect, `Zcash.Validation.Historical.ScriptDigest.messageM, `Zcash.Runtime.NU8PolicyProviders.scriptFailure]\n'
+    checks += f'  requireBody env `{RES}Attempt.run [`{RES}SourceWalk.run]\n'
+    checks += '  requireBody env `Zcash.Runtime.NU8MixedShieldedWire.runWithTrace [`Zcash.Runtime.NU8MixedShieldedWire.schema, `Zcash.Runtime.NU8Framing.pack]\n'
+    for role in ('V7LegacyProbe', 'V7PQ', 'NU8OldScript'):
+        checks += f'  requireBody env `Zcash.Runtime.{role}.collect [`Zcash.Runtime.NU8Framing.retain]\n'
     source = audit_source(MODULES, ROOTS, False) + '\nnamespace AcceptanceAudit\nopen Lean Elab Command\n' + (
         'set_option maxHeartbeats 3000000 in\nrun_cmd do\n  let env ← getEnv\n' + checks + 'end AcceptanceAudit\n')
     if invoke(source, out / 'Private.lean', env):
         raise ValueError('private body, substitution or axiom audit; see Private.log')
-    if invoke('module\nimport ' + MODULES[0] + '\n' + INTERFACE, out / 'Downstream.lean', env):
+    if invoke('module\nimport ' + MODULES[0] + '\nimport ' + MODULES[2] + '\n' + INTERFACE, out / 'Downstream.lean', env):
         raise ValueError('public source interface audit; see Downstream.log')
     if inventory(MODULES) != before:
         raise ValueError('module closure changed during audit')

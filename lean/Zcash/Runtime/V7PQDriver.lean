@@ -5,6 +5,7 @@ public import Zcash.Experimental.NU8.Authorization.PQ.Concrete
 public import Zcash.Runtime.TypedCoinInput
 public import Zcash.Runtime.TypedCoinReport
 public import Zcash.Runtime.Historical.Frames
+public import Zcash.Runtime.NU8Framing
 meta import Zcash.Experimental.NU8.Authorization.PQ.Coverage
 meta import Zcash.Runtime.TypedCoinInput
 meta import Zcash.Runtime.TypedCoinReport
@@ -313,8 +314,8 @@ def collect (backend : Backend) (id : String) (s : Session) (out : Coins.Proposa
         pure (some body, calls, result, detail)
     let r : Record := ⟨input, body, calls⟩
     let observation := render r detail
-    size := size + observation.compress.utf8ByteSize
-    if size > maxBytes then throw "limit"
+    let some next := NU8Framing.retain maxBytes size observation | throw "limit"
+    size := next
     records := records.push r
     observations := observations.push observation
     if let .error e := result then

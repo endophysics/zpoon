@@ -319,6 +319,8 @@ import all Zcash.Runtime.Historical.Protocol
 import all Zcash.Runtime.Historical.ScriptBackend
 import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.NU8Compact
+import all Zcash.Runtime.NU8Framing
 import all Zcash.Runtime.NU8PolicyProbe
 import all Zcash.Runtime.NU8PolicyProviders
 import all Zcash.Runtime.SignatureDigest.Blake2b

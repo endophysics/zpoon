@@ -2,6 +2,7 @@ module
 
 import all Zcash.Experimental.NU8.Economics.Exec
 public import Zcash.Experimental.NU8.Resources.WalkCoins
+public import Zcash.Experimental.NU8.Resources.SourceWalk
 public import Zcash.Experimental.NU8.Acceptance.Digest
 public import Zcash.Experimental.NU8.Economics.Exec
 
@@ -196,7 +197,7 @@ theorem resolve_bound (q : Policy.Request) (f : Policy.Flight) (build : Policy.B
 operations accumulated before the failure. -/
 @[no_expose] def run (sha : Sha256.Interpretation) (q : Acceptance.Scope) : Meter Acceptance.Failure Economics.Candidate :=
   chain (lift (Economics.plan q.before)) fun schedule =>
-  chain (mapError (chain (lift (Policy.preflight (q.request schedule.scope).deployment q.input)) fun f =>
+  chain (mapError (chain (lift (SourceWalk.run (q.request schedule.scope).deployment q.input).result) fun f =>
       resolve (q.request schedule.scope) f (Policy.stagedBuilder (Acceptance.Digest.send sha) q.input)) Economics.classify) fun p =>
   lift (.ok (Economics.Candidate.mk q schedule p (Economics.recoveryJob p)))
 
@@ -218,7 +219,7 @@ theorem erases (sha : Sha256.Interpretation) (q : Acceptance.Scope) :
     cases hf : Policy.preflight (q.request schedule.scope).deployment q.input with
     | error e =>
       simp only [Acceptance.Scope.request] at hf
-      simp [run, chain, lift, mapError, hs, hf, Economics.staged, Economics.prepareWith,
+      simp [run, SourceWalk.run_result, chain, lift, mapError, hs, hf, Economics.staged, Economics.prepareWith,
         Policy.prepare, bind, Except.bind, Except.mapError, Acceptance.Scope.request]
     | ok f =>
       have rr := resolve_result (q.request schedule.scope) f
@@ -226,7 +227,7 @@ theorem erases (sha : Sha256.Interpretation) (q : Acceptance.Scope) :
       cases hr : (resolve (q.request schedule.scope) f
           (Policy.stagedBuilder (Acceptance.Digest.send sha) q.input)).result <;>
         simp only [Acceptance.Scope.request] at hf hr rr <;>
-        simp [run, chain, lift, mapError, hs, hf, hr, ← rr, Economics.staged,
+        simp [run, SourceWalk.run_result, chain, lift, mapError, hs, hf, hr, ← rr, Economics.staged,
           Economics.prepareWith, Policy.prepare, bind, Except.bind, Except.mapError,
           Acceptance.Scope.request, pure, Except.pure]
 
@@ -236,12 +237,12 @@ theorem bound (sha : Sha256.Interpretation) (q : Acceptance.Scope) :
   | error e => simp [run, budget, chain, lift, hs]
   | ok schedule =>
     cases hf : Policy.preflight (q.request schedule.scope).deployment q.input with
-    | error e => simp [run, budget, chain, lift, mapError, hs, hf, Except.mapError]
+    | error e => simp [run, SourceWalk.run_result, budget, chain, lift, mapError, hs, hf, Except.mapError]
     | ok f =>
       have rb := resolve_bound (q.request schedule.scope) f
         (Policy.stagedBuilder (Acceptance.Digest.send sha) q.input)
       cases hr : (resolve (q.request schedule.scope) f
           (Policy.stagedBuilder (Acceptance.Digest.send sha) q.input)).result <;>
-        simpa [run, budget, chain, lift, mapError, hs, hf, hr, Except.mapError] using rb
+        simpa [run, SourceWalk.run_result, budget, chain, lift, mapError, hs, hf, hr, Except.mapError] using rb
 
 end Zcash.Experimental.NU8.Resources.ResolutionRoute

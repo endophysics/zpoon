@@ -7,7 +7,8 @@ public import Lean.Data.Json
 
 namespace Zcash.Experimental.NU8.Resources.Transport
 
-/-- Actual local JSONL widths used by the native mixed-shielded encoder. -/
+/-- Reference JSONL widths for the generic checked-certificate interface.
+The production encoder and its independent selector live in NU8Framing. -/
 def jsonLineBytes (j : Lean.Json) : Nat := (j.compress ++ "\n").utf8ByteSize
 
 def jsonLines (jobs : List Lean.Json) : List Nat := jobs.map jsonLineBytes

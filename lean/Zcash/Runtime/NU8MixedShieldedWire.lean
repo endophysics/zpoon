@@ -2,6 +2,7 @@ module
 
 public import Zcash.Experimental.NU8.Acceptance.MixedShieldedFinish
 public import Zcash.Runtime.WireV7.AuthorizationWire
+public import Zcash.Runtime.NU8Framing
 
 public section
 
@@ -39,65 +40,78 @@ def scope (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Json :=
     ("previous", toJson (r.previousOutputs.map fun o =>
       Json.mkObj [("value", toJson o.value), ("scriptPubKey", hex o.scriptPubKey)]))]
 
-private def sapling (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Except String Json := do
+/-- Derive the largest checked vector from the original job. Keep the payload
+lazy so a rejected cardinality never allocates the corresponding JSON. -/
+structure Schema where
+  items : Nat
+  payload : Unit → Except String Json
+
+def Schema.request (bound : Nat) (s : Schema) : Except String Json :=
+  if s.items ≥ bound then .error "unsupported" else s.payload ()
+
+private def sapling (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Except String Schema := do
   let v := Zcash.Validation.Historical.SaplingAuthorization.componentOf r.view
   let some (balance, _) := v.balance | throw "balance"
   let some binding := v.bindingSig | throw "binding"
-  if v.spends.length ≥ limits.itemBound ∨ v.outputs.length ≥ limits.itemBound then throw "unsupported"
-  if v.spends.length ≠ v.spendProofs.length ∨ v.spends.length ≠ v.spendAuthSigs.length ∨
-      v.outputs.length ≠ v.outputProofs.length then throw "cardinality"
-  let raw := r.view.bytes
-  let spends := (v.spends.zip (v.spendProofs.zip v.spendAuthSigs)).map fun (s, proof, signature) =>
-    Json.mkObj [("cv", word s.cv), ("nf", word s.nullifier), ("rk", word s.rk),
-      ("proof", hex (proof.extract raw)), ("auth", signed r.message.val (signature.extract raw))]
-  let outputs := (v.outputs.zip v.outputProofs).map fun (o, proof) =>
-    Json.mkObj [("cv", word o.cv), ("cmu", word o.cmu), ("epk", word o.ephemeralKey),
-      ("proof", hex (proof.extract raw))]
-  let body := Json.mkObj [("balance", toJson balance),
-    ("anchor", optional (fun a => word a.1) v.anchor),
-    ("spends", toJson spends), ("outputs", toJson outputs),
-    ("binding", signed r.message.val (binding.extract raw))]
-  return Json.mkObj [("scope", scope p r), ("pool", .str "sapling"),
-    ("revision", .str "Sapling"), ("bundle", body)]
+  return ⟨max v.spends.length v.outputs.length, fun _ => do
+    if v.spends.length ≠ v.spendProofs.length ∨ v.spends.length ≠ v.spendAuthSigs.length ∨
+        v.outputs.length ≠ v.outputProofs.length then throw "cardinality"
+    let raw := r.view.bytes
+    let spends := (v.spends.zip (v.spendProofs.zip v.spendAuthSigs)).map fun (s, proof, signature) =>
+      Json.mkObj [("cv", word s.cv), ("nf", word s.nullifier), ("rk", word s.rk),
+        ("proof", hex (proof.extract raw)), ("auth", signed r.message.val (signature.extract raw))]
+    let outputs := (v.outputs.zip v.outputProofs).map fun (o, proof) =>
+      Json.mkObj [("cv", word o.cv), ("cmu", word o.cmu), ("epk", word o.ephemeralKey),
+        ("proof", hex (proof.extract raw))]
+    let body := Json.mkObj [("balance", toJson balance),
+      ("anchor", optional (fun a => word a.1) v.anchor),
+      ("spends", toJson spends), ("outputs", toJson outputs),
+      ("binding", signed r.message.val (binding.extract raw))]
+    return Json.mkObj [("scope", scope p r), ("pool", .str "sapling"),
+      ("revision", .str "Sapling"), ("bundle", body)]⟩
 
-private def action (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) (ironwood : Bool) : Except String Json := do
+private def action (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) (ironwood : Bool) : Except String Schema := do
   let pool := if ironwood then Zcash.Validation.Historical.ActionAuthorization.Pool.ironwood
     else Zcash.Validation.Historical.ActionAuthorization.Pool.orchard
   let some component := r.view.region pool | throw "pool"
   let some tail := component.tail | throw "tail"
-  if component.actions.length ≥ limits.itemBound then throw "unsupported"
-  if component.actions.length ≠ tail.actionSigs.length then throw "cardinality"
-  let raw := r.view.bytes
-  let actions := (component.actions.zip tail.actionSigs).map fun (a, signature) =>
-    Json.mkObj [("cv", word a.cv), ("nf", word a.nullifier), ("rk", word a.rk),
-      ("cmx", word a.cmx), ("epk", word a.ephemeralKey),
-      ("auth", signed r.message.val (signature.extract raw))]
-  let body := Json.mkObj [("balance", toJson tail.balance), ("anchor", word tail.anchor),
-    ("flags", toJson tail.flags.toNat), ("actions", toJson actions),
-    ("proof", hex (tail.proof.extract raw)),
-    ("binding", signed r.message.val (tail.bindingSig.extract raw))]
-  return Json.mkObj [("scope", scope p r), ("pool", .str (if ironwood then "ironwood" else "orchard")),
-    ("revision", .str "PostNu6_3"), ("bundle", body)]
+  return ⟨component.actions.length, fun _ => do
+    if component.actions.length ≠ tail.actionSigs.length then throw "cardinality"
+    let raw := r.view.bytes
+    let actions := (component.actions.zip tail.actionSigs).map fun (a, signature) =>
+      Json.mkObj [("cv", word a.cv), ("nf", word a.nullifier), ("rk", word a.rk),
+        ("cmx", word a.cmx), ("epk", word a.ephemeralKey),
+        ("auth", signed r.message.val (signature.extract raw))]
+    let body := Json.mkObj [("balance", toJson tail.balance), ("anchor", word tail.anchor),
+      ("flags", toJson tail.flags.toNat), ("actions", toJson actions),
+      ("proof", hex (tail.proof.extract raw)),
+      ("binding", signed r.message.val (tail.bindingSig.extract raw))]
+    return Json.mkObj [("scope", scope p r), ("pool", .str (if ironwood then "ironwood" else "orchard")),
+      ("revision", .str "PostNu6_3"), ("bundle", body)]⟩
+
+def schema (p : Zcash.Experimental.NU8.Policy.Prepared) : Job → Except String Schema
+  | .old r .sapling => sapling p r
+  | .old r .orchard => action p r false
+  | .old r .ironwood => action p r true
+  | .modern j =>
+    let count := match j.bundle with
+      | .sapling s => max s.spends.length s.outputs.length
+      | .protocol a => a.actions.length
+    .ok ⟨count, fun _ => .ok (Zcash.Runtime.WireV7.AuthorizationWire.request j)⟩
+
+def requestJob (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) (j : Job) : Except String Json :=
+  (schema p j).bind (Schema.request limits.itemBound)
 
 def requests (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Except String (List Json) :=
-  r.pools.mapM fun pool => match pool with
-    | .sapling => sapling productionLimits p r
-    | .orchard => action productionLimits p r false
-    | .ironwood => action productionLimits p r true
+  r.pools.mapM fun pool => requestJob productionLimits p (.old r pool)
 
 /-- Bounded JSONL exchange. Echoes associate observations with exact requests;
 they do not by themselves establish the correctness of native verification. -/
 def collectWithTrace (limits : Limits) (native : String) (jobs : List Json) (trace : IO.Ref (List Json)) :
     IO (Except String (List Json)) := do
   if jobs.isEmpty then return .ok []
-  let mut encoded := []
-  let mut size := 0
-  for job in jobs do
-    let line := job.compress ++ "\n"
-    size := size + line.utf8ByteSize
-    if size > limits.requestBytes then return .error "limit"
-    encoded := line :: encoded
-  let input := String.join encoded.reverse
+  let .ready input := NU8Framing.pack limits.requestBytes 0 [] jobs
+    | return .error "limit"
   let args := #["-I", "-S", "-B", "tools/nu8_transport_exchange.py", "--limits",
     toString limits.deadlineMs, toString limits.outputBytes, toString limits.stderrBytes, native]
   let result ← (IO.Process.output {cmd := "python3", args} (some input)).toBaseIO
@@ -118,18 +132,6 @@ def collectWithTrace (limits : Limits) (native : String) (jobs : List Json) (tra
 def collect (native : String) (jobs : List Json) : IO (Except String (List Json)) := do
   let trace ← IO.mkRef []
   collectWithTrace productionLimits native jobs trace
-
-private def requestJob (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) : Job → Except String Json
-  | .old r .sapling => sapling limits p r
-  | .old r .orchard => action limits p r false
-  | .old r .ironwood => action limits p r true
-  | .modern j => do
-    match j.bundle with
-    | .sapling s =>
-      if s.spends.length ≥ limits.itemBound ∨ s.outputs.length ≥ limits.itemBound then throw "unsupported"
-    | .protocol a =>
-      if a.actions.length ≥ limits.itemBound then throw "unsupported"
-    return Zcash.Runtime.WireV7.AuthorizationWire.request j
 
 private def readWord (j : Json) : Except String Hash32 := do
   let some w := Hash32.ofWireBytes (← decodeHex j) | throw "word"
