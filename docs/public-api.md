@@ -13,7 +13,7 @@ defaultTargets = ["public_client"]
 [[require]]
 name = "zcashLean"
 git = "file:///absolute/path/to/zpoon"
-rev = "8b36849b6209ba1874e53d780db2a5f91f8d324b"
+rev = "263d702bd70f771e94743c01ce158a497ca38b37"
 subDir = "lean"
 
 [[lean_exe]]
@@ -32,7 +32,7 @@ that is not permission to import its verification harness.
 From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
 against the working copy. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
-`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision 8b36849b6209ba1874e53d780db2a5f91f8d324b`.
+`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision 263d702bd70f771e94743c01ce158a497ca38b37`.
 The latter checks Lake's resolved revision and subdirectory. Both check imports
 and deny network and original checkout reads after provisioning. The portable
 quick command does not claim sandbox isolation. The separate
@@ -55,6 +55,13 @@ personalization bytes respectively, or `unpersonalized` for all zeros. Results a
 32, 64 or 32 raw bytes. These are separate unkeyed sequential modes, not prefixes
 of each other. Each `hash_eq_model` applies to every message; the counters are
 nonwrapping below 2^128 bytes for BLAKE2b and 2^64 bytes for BLAKE2s.
+
+For SHA-256 and SHA256d, import `Zcash.Primitives.Sha256.Proofs`. `hash`
+and `double` consume bytes, not hex strings. The [SHA client](../examples/public/Sha256Client.lean)
+also uses `Transaction.Identity.PreV5.Concrete` to bind a V1 identity to an
+interval inside a larger buffer. See [SHA refinement and limits](concrete-sha.md).
+The pinned Git example above selects the stable shared library. For NU8 use
+this branch's local package or pin its own revision.
 
 ## Source and build identity
 
@@ -124,6 +131,15 @@ before dispatch, also in nested profiles and probes. A rejected frame installs
 no state. This stricter transport rule does not change consensus byte decoding.
 
 ## Experimental imports
+
+`nu8_acceptance` and `nu8_selection` use the shared SHA-256 adapter for
+modern block preparation. `Acceptance.validateM_concreteSha_sound` fixes
+the send function for this channel and derives the source result for
+`Meaning.concreteSha`. It still requires parent fidelity, header, collected
+authorization and recovery evidence, and tree assumptions. It does not
+replace the historical prefix provider or SHA inside modern Script or PQ
+providers. The [historical SHA mode](concrete-sha.md#opt-in-backend) is a
+separate opt-in, not a change to the default worker.
 
 The configured acceptance and retained selection workers accept a leading
 `--local-bonsai` before their normal arguments. This runs the Lean verifier at

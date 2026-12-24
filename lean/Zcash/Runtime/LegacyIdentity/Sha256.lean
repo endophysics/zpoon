@@ -81,15 +81,23 @@ inductive TransportError where
 
 abbrev Transport := ExceptT TransportError IO
 
+/-- Preserve the byte limit even when the selected transport is in-process. -/
+def envelope (requests : List Request) : Transport (Json × String) := do
+  let request := toJson (requests.map requestJson)
+  let encoded := request.compress
+  if encoded.utf8ByteSize > 64 * 1024 * 1024 then throw .transportLimit
+  return (request, encoded)
+
+def replyJson (reply : Reply) : Json :=
+  (requestJson reply.request).setObjVal! "digest" (toJson (encodeHex reply.digest))
+
 /-- One physical call for each nonempty logical batch. Record both payloads
 before interpreting the response. A process or representation failure is not
 reported as a mismatch with the block commitment. -/
 def exchange (backend : String) (trace : IO.Ref (List Json))
     (requests : List Request) : Transport (List Reply) := do
   if requests.isEmpty then return []
-  let request := toJson (requests.map requestJson)
-  let encoded := request.compress
-  if encoded.utf8ByteSize > 64 * 1024 * 1024 then throw .transportLimit
+  let (request, encoded) ← envelope requests
   let processed ← (try
     (do return some (← IO.Process.output { cmd := backend } (some encoded)))
     catch _ => pure none : IO (Option IO.Process.Output))

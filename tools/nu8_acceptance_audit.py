@@ -38,6 +38,7 @@ CORE_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_steps', 'v
                                     'Retained.switchM', 'embed_exact', 'exact_inventory')]
 FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'validateM_sound',
                                     'validateM_local_sound', 'LocalEvidence.toEvidence', 'Transition.recovery_settlement',
+                                    'Digest.sha_eq_model', 'Digest.concrete_truth', 'validateM_concreteSha_sound',
                                     'Execution.sound', 'Header.check_sound', 'Header.checkM_id',
                                     'Retained.switchM', 'embed_exact', 'exact_inventory', 'accept_history',
                                     'Chain.money', 'Chain.pool_lookup', 'Chain.live', 'Chain.pq_creator',
@@ -111,6 +112,8 @@ def audit_source(modules, roots, full):
     if full:
         for root, deps in {
                 'validateM_local_sound': ['validateM_sound', 'LocalEvidence.toEvidence'],
+                'validateM_concreteSha_sound': ['validateM_sound', 'Digest.concrete_truth'],
+                'Digest.concrete_truth': ['Digest.sha_eq_model', 'Digest.truth'],
                 'scoped_complete': ['PreparedSource.complete', 'ConstructibleState.complete',
                                     'Admitted.authorized', 'issue_progress'],
                 'PreparedSource.complete': ['Framing.complete', 'Resolution.prepare', 'Resolution.staged',
@@ -149,6 +152,11 @@ def audit_source(modules, roots, full):
                    '  requireDirect env `Tests.NU8Witness.fromOrigin [``SourceHistory.activation_and_spend]\n'
                    '  for n in [`Tests.NU8Witness.facts, `Tests.NU8Witness.base, `Tests.NU8Witness.active, '
                    '`Tests.NU8Witness.supplied, `Tests.NU8Witness.fromOrigin] do auditWitness env n\n')
+        checks += ('  requireDirect env ``Digest.sha_eq_model [``Zcash.Primitives.Sha256.hash_eq_model]\n'
+                   '  requireType env ``validateM_concreteSha_sound [``Meaning.concreteSha, ``Digest.send, '
+                   '``Digest.sha, ``validateM, ``Source, ``Evidence, ``Fidelity]\n'
+                   '  requireBody env `main [``Digest.send, ``Digest.sha, ``Zcash.Primitives.Sha256.hash, '
+                   '``Zcash.Primitives.Sha256.Fips.Fast.sha256]\n')
         checks += ('  requireDirect env ``LocalEvidence.toEvidence '
                    '[``Zcash.Experimental.NU8.Authorization.PQ.Bonsai.local_refines]\n'
                    '  requireBody env `main [`Zcash.Experimental.NU8.Authorization.PQ.Bonsai.verify, '

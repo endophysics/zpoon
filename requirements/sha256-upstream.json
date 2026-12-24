@@ -1,0 +1,159 @@
+{
+  "lean4-hash": {
+    "repository": "https://github.com/pure-algebra/lean4-hash.git",
+    "revision": "ab7eda433f0390fde7aa240189761540c9744c79",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "c51d370d20b9c1b2906d5583a1e9c519eaaf5d2033010eecfc7788e399d8eecf"
+      },
+      {
+        "path": "Hash/Sha256/Bridge.lean",
+        "sha256": "9c7c3cd0b87adeb1c08b396b9b796e9bee9a95bcba2a6c192828584d6ac97d46"
+      },
+      {
+        "path": "Hash/Sha256/Fast.lean",
+        "sha256": "0bf4f491b7ec80988c617c7db309f64e915dcfad3ea2b18addd144c83eab4dcc"
+      },
+      {
+        "path": "Hash/Sha256/Impl.lean",
+        "sha256": "2ecbb6cd197a57de10ece45d2764a2d85e0f9404f2bd7ba8695af7845498af22"
+      },
+      {
+        "path": "Hash/Sha256/Lengths.lean",
+        "sha256": "2d695444297d4691e11ad8b964ca36126ebeb83153abff74bbb9f5b9285fe75a"
+      },
+      {
+        "path": "Hash/Sha256/Spec.lean",
+        "sha256": "76651a7cd5df18033f45fc35901639b6b3887cb0a13032dc6651446438d1c361"
+      },
+      {
+        "path": "Hash/Sha256/Vec.lean",
+        "sha256": "bae0c03acdc71aeb95b42b08e385d95af3785ca9091ae63ededae48b8768d947"
+      },
+      {
+        "path": "Hash/Sha256/Api.lean",
+        "sha256": "c517bf25b01afef784174df6ce49e24bb3e7bcadcbd941fb76204b47fc795942"
+      },
+      {
+        "path": "lean-toolchain",
+        "sha256": "3aac669c7a910ec2389f4e4f921b605adf6ebf2d1e0c9b9cd0be4d33f3f5db71"
+      },
+      {
+        "path": "lakefile.toml",
+        "sha256": "bd1eb2fdbff4f8543579c7a8482f9331a8ecb1852202ab5853d93e2d28b36a0c"
+      }
+    ]
+  },
+  "EthLib": {
+    "repository": "https://github.com/ethereum/EthLib.git",
+    "revision": "9568f48aa6427bc663c34932432c82edc9c3206d",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673"
+      },
+      {
+        "path": "EthLib/Base/Bytes.lean",
+        "sha256": "b20fb06c931003ca1968088a539613f3017c1a07a561101e50c70e8c71b2248a"
+      },
+      {
+        "path": "EthLib/Base/List.lean",
+        "sha256": "88ec5288328603ecf964aaff1b334515e5feb6929534e1e7117f9716a1cb6fa4"
+      },
+      {
+        "path": "EthLib/Base/Proofs/ByteList.lean",
+        "sha256": "03c0cbd1b1243ef2e698580791bca5cb47df662fe7a8eeb4e12d57c1d7294aa6"
+      },
+      {
+        "path": "EthLib/Base/Proofs/List.lean",
+        "sha256": "f6f4ab64b35896f152bac2bb274c390e55311885dcba9147a6d313f13f0ef9ce"
+      },
+      {
+        "path": "EthLib/Cryptography/Hash/Padding.lean",
+        "sha256": "7db5e4a1a41ec11545c0a68626ae74dcc874dc93910c5610e6ba32886f4bbaad"
+      },
+      {
+        "path": "EthLib/Cryptography/Hash/Sha256.lean",
+        "sha256": "8b0decb7b81801883cec7b5e758a1f828e29d059deb9ec632ca43a78c44884ad"
+      },
+      {
+        "path": "EthLib/Cryptography/Proofs/Hash/Padding.lean",
+        "sha256": "4dacf4d4c12e13102ce482c40b0630ad1e86312355359cbb2b1a7e2f66e4298c"
+      },
+      {
+        "path": "EthLib/Cryptography/Proofs/Hash/PrimeRoots.lean",
+        "sha256": "188e6788ae9ea05b1bfb9a5db6c20eef07750479390dc94e3ce4ac6ba6d01909"
+      },
+      {
+        "path": "EthLib/Cryptography/Proofs/Hash/Sha256.lean",
+        "sha256": "a577a0c3bb5d53ea5ea10f078db2485f6ee2dd44f8bdbc70bcebce9b0274135e"
+      },
+      {
+        "path": "lean-toolchain",
+        "sha256": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
+      }
+    ]
+  },
+  "hacl-star": {
+    "repository": "https://github.com/hacl-star/hacl-star.git",
+    "revision": "f557259007db9933442dde10aa995c1b00bd3446",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "c5accbbd8546e94c34aed24afe689a617627d18eed5a6c48277e48db57c23851"
+      },
+      {
+        "path": "code/hash/Hacl.Hash.SHA2.fsti",
+        "sha256": "a12a9f39b6898808c5d2c6a334de136a7e482a508b6f8cd78c9e0357207326bd"
+      },
+      {
+        "path": "dist/gcc-compatible/Hacl_Hash_SHA2.c",
+        "sha256": "5b34672d592299b6557051c905b453cc968981f0e6529e6c48a12e43434aa273"
+      }
+    ]
+  },
+  "fips180-4": {
+    "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf",
+    "sha256": "0455b406d89648d20cbde375561e19c245b9815e894164c2670772e3d54deb82"
+  },
+  "extraction": {
+    "Hash/Sha256/Bridge.lean": {
+      "imports": [
+        "Hash.Sha256.Lengths",
+        "Init.Data.Vector.Basic",
+        "Init.Data.Array.DecidableEq",
+        "Init.Data.Array.Basic"
+      ],
+      "localSha256": "6ae8275e411814f3dd45868a280fb8a5adecb8112747b94e67810c8bf7239534"
+    },
+    "Hash/Sha256/Fast.lean": {
+      "imports": [
+        "Hash.Sha256.Lengths"
+      ],
+      "localSha256": "61e1f5948317c3e7d9a9d37b0973276a7e784fcaff87ccbfada549306e9b74cf"
+    },
+    "Hash/Sha256/Impl.lean": {
+      "imports": [
+        "Hash.Sha256.Spec"
+      ],
+      "localSha256": "bff2bd7e5c8f6e41efee9ba8280b29ab95a37eebd5ba14cf43b6153af9d2f4b6"
+    },
+    "Hash/Sha256/Lengths.lean": {
+      "imports": [
+        "Hash.Sha256.Impl"
+      ],
+      "localSha256": "e616eaf054c0d57a8581447a67b11d0b8c48771680c9a4c9c89a6f6ceaedbf31"
+    },
+    "Hash/Sha256/Spec.lean": {
+      "imports": [
+        "Hash.Sha256.Vec"
+      ],
+      "localSha256": "76fc7ebb93a439942ed1548cb4854606a34addee77ea9882d4985edd5f18e640"
+    },
+    "Hash/Sha256/Vec.lean": {
+      "imports": [],
+      "localSha256": "eee043e886436bc917cd27b26f3946d2ed89ad26dedbd7bb66a5ee05f932bcb6"
+    }
+  }
+}

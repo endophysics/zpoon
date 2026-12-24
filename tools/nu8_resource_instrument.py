@@ -52,7 +52,7 @@ SITES = {
     VM + 'SigningExec': {'checkCandidate___redArg': 'legacyCandidates'},
     NU + 'Authorization/PQ/VM': {'advance': 'pqSteps', 'parse': 'pqParses'},
     NU + 'Authorization/PQ/Bonsai': {'verify': 'bonsai'},
-    NU + 'Acceptance/Digest': {'sha': 'hash:sha', 'compress': 'shaBlocks'},
+    'Primitives/Sha256/Fips/Fast': {'sha256': 'hash:sha', 'compress': 'shaBlocks'},
     'Primitives/Blake2b/Digest': {'hash256': 'hash:b256', 'hash512': 'hash:b512'},
     'Primitives/Blake2b/Compression': {'compress': 'bBlocks'},
     'Primitives/Blake2s256/Exec': {'hash': 'hash:s256'},

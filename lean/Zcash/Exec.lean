@@ -37,7 +37,7 @@ public import Zcash.Transaction.Digest.V6.Staged
 public import Zcash.Transaction.Identity.V6.Exec
 public import Zcash.Transaction.AuthorizationCommitment.V6.Exec
 public import Zcash.Transaction.SignatureDigest.V6.Exec
-public import Zcash.Primitives.Sha256.Batch.Exec
+public import Zcash.Primitives.Sha256.Batch.Local
 public import Zcash.Primitives.Blake2b256.Exec
 public import Zcash.Primitives.Blake2b256.Batch.Exec
 public import Zcash.Primitives.Blake2b512.Exec
@@ -95,6 +95,7 @@ public import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 public import Zcash.Validation.Historical.MixedBlockValidationExec
 public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Validation.Historical.ConcreteShaExec
 public import Zcash.Chain.Historical.BranchExec
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Chain.Historical.SelectionExec

@@ -161,11 +161,13 @@ def _sapling(frame, row, plan, job):
     return {'batches': len(expected), 'requests': sum(len(x['requests']) for x in expected), 'authorizations': count}
 
 
-def check_frame(frame, row, height, *, prefix_only=False) -> dict:
+def check_frame(frame, row, height, *, prefix_only=False, note_job=None) -> dict:
     """Check one selected successful frame or one genuine bad-script sibling.
 
     Previous-output and signature-verdict authority, sequence continuity and the
     actual ECDSA transport are intentionally the caller's separate obligations.
+    The caller supplies the independent note-worker allocation counter when
+    its schedule includes pre-preparation failures. Never infer it from replies.
     """
     request = frame['request']
     job = request['job']
@@ -210,7 +212,7 @@ def check_frame(frame, row, height, *, prefix_only=False) -> dict:
     query = {'initialRoot': INITIAL_ROOT, 'parentRoot': parent['root'], 'parentCount': parent['leafCount'],
              'parentFrontier': parent['frontier'], 'leaves': leaves}
     context = {'candidate': block['hash'], 'parent': block['parentHash'], 'rawSha256': block['rawSha256']}
-    tree = audit_trace(query, row['saplingTreeTrace'], job, context=context)
+    tree = audit_trace(query, row['saplingTreeTrace'], job if note_job is None else note_job, context=context)
     if prefix_only:
         return tree
     signing = _script(row, plan, job, bad, height)

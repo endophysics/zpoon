@@ -152,6 +152,17 @@ import all Zcash.Primitives.Blake2s256.Proofs
 import all Zcash.Primitives.Blake2s256.Spec
 import all Zcash.Primitives.Offline.Contracts
 import all Zcash.Primitives.Offline.Types
+import all Zcash.Primitives.Sha256.Batch.Concrete
+import all Zcash.Primitives.Sha256.Batch.Local
+import all Zcash.Primitives.Sha256.Exec
+import all Zcash.Primitives.Sha256.Fips.Bridge
+import all Zcash.Primitives.Sha256.Fips.Fast
+import all Zcash.Primitives.Sha256.Fips.Impl
+import all Zcash.Primitives.Sha256.Fips.Lengths
+import all Zcash.Primitives.Sha256.Fips.Spec
+import all Zcash.Primitives.Sha256.Fips.Vec
+import all Zcash.Primitives.Sha256.Model
+import all Zcash.Primitives.Sha256.Proofs
 import all Zcash.Primitives.Transparent
 import all Zcash.Proofs
 import all Zcash.Runtime.WireV7.DigestObservation
@@ -179,6 +190,7 @@ import all Zcash.Transaction.Digest.V7.TreeProofs
 import all Zcash.Transaction.Digest.V7.Types
 import all Zcash.Transaction.EffectiveV2.LayoutProofs
 import all Zcash.Transaction.Exec
+import all Zcash.Transaction.Identity.PreV5.Concrete
 import all Zcash.Transaction.Proofs
 import all Zcash.Transaction.SignatureDigest.V3.IndexedOriginalProofs
 import all Zcash.Transaction.SignatureDigest.V3.Noninterference
@@ -236,6 +248,8 @@ import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs
 import all Zcash.Validation.Historical.ConcreteRecovery
 import all Zcash.Validation.Historical.ConcreteRecoveryProofs
+import all Zcash.Validation.Historical.ConcreteShaExec
+import all Zcash.Validation.Historical.ConcreteShaProofs
 import all Zcash.Validation.Historical.IronwoodRecoveryOwnership
 import all Zcash.Validation.Historical.IronwoodRecoveryProofs
 import all Zcash.Validation.Historical.NoteTreeCompleteness
@@ -256,6 +270,8 @@ import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
 import all Zcash.Validation.Historical.SaplingTreePreparationProofs
 import all Zcash.Validation.Historical.SaplingTreeValidationProofs
 import all Zcash.Validation.Historical.ScriptExecutionProofs
+import all Zcash.Validation.Historical.ScriptShaExec
+import all Zcash.Validation.Historical.ScriptShaProofs
 import all Zcash.Validation.Historical.ShieldedEvents
 import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.SigopsProofs

@@ -251,6 +251,10 @@ name = "script_vm_probe"
 root = "Tests.ScriptVM"
 
 [[lean_exe]]
+name = "sha256_vectors"
+root = "Tests.Sha256Vectors"
+
+[[lean_exe]]
 name = "sapling_boundary"
 root = "Tests.SaplingBoundary"
 

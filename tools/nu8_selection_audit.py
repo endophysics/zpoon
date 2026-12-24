@@ -45,6 +45,8 @@ PATHS = {
     RUNTIME + 'run': [RUNTIME + 'runWith'],
     RUNTIME + 'runWith': [PREFIX + x for x in ('receive', 'completeM', 'plan', 'publishM', 'detach', 'audit')] + [
         'Zcash.Runtime.NU8Prefix.replayTo', 'Zcash.Runtime.NU8Acceptance.attempt',
+        'Zcash.Experimental.NU8.Acceptance.Digest.send', 'Zcash.Experimental.NU8.Acceptance.Digest.sha',
+        'Zcash.Primitives.Sha256.hash', 'Zcash.Primitives.Sha256.Fips.Fast.sha256',
         'Zcash.Runtime.Historical.Frames.Reader.readFrame', 'Zcash.Runtime.Historical.NoteTree.Supervision.confirm',
         'Zcash.Runtime.Historical.NoteTree.terminalTail', 'Zcash.Runtime.Historical.NoteTree.pendingControl',
         PREFIX + 'Ticket.withinCapacity', PREFIX + 'Ticket.required',

@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Validation.Historical.MixedBlockValidationExec
-public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Validation.Historical.ConcreteShaExec
 public import Zcash.Validation.Historical.SaplingTreeStagedSpec
 
 public section
@@ -87,19 +87,30 @@ def interpretation (recorder : Recorder) : IO (Except String Zcash.Pools.Sapling
   unless consistent table fallback do return .error "conflicting Pedersen replies"
   return .ok fun domain message => lookup table (domain, message) fallback
 
-/-- Replay the original cursor, *including* preparation. Only SHA, Sinsemilla
-and Pedersen are observed interpretations; BLAKE is computed again. -/
-def concreteExact (recorder : Recorder) (sha : Zcash.Primitives.Sha256.Interpretation)
-    (before : State) (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
-    (receipts : List Receipt) : IO (Except String MixedBlockValidation.Accepted) := do
+private def treeReplay {ε : Type} (recorder : Recorder)
+    (validate : Zcash.Pools.Orchard.NoteTree.Sinsemilla → Zcash.Pools.Sapling.NoteTree.Pedersen →
+      Except ε MixedBlockValidation.Accepted) : IO (Except String MixedBlockValidation.Accepted) := do
   let .ok pedersen ← interpretation recorder | return .error "inconsistent recorded Pedersen response"
   let note ← recorder.note.get
   unless consistent note none do return .error "conflicting Sinsemilla replies"
   let sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla := fun domain message =>
     lookup note (domain, message) none
-  match ConcreteBlake.validateExact sha sinsemilla pedersen before cursor receivedAt (fun _ => receipts) with
+  match validate sinsemilla pedersen with
   | .error _ => return .error "pure original-byte validation refused"
   | .ok accepted => return .ok accepted
+
+/-- Only SHA, Sinsemilla and Pedersen are observed; BLAKE is computed again. -/
+def concreteExact (recorder : Recorder) (sha : Zcash.Primitives.Sha256.Interpretation)
+    (before : State) (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
+    (receipts : List Receipt) : IO (Except String MixedBlockValidation.Accepted) :=
+  treeReplay recorder fun sinsemilla pedersen =>
+    ConcreteBlake.validateExact sha sinsemilla pedersen before cursor receivedAt (fun _ => receipts)
+
+/-- Only the two note trees are observed. No SHA table or default digest. -/
+def shaExact (recorder : Recorder) (before : State) (cursor : Zcash.Encoding.Fields.Cursor)
+    (receivedAt : Nat) (receipts : List Receipt) : IO (Except String MixedBlockValidation.Accepted) :=
+  treeReplay recorder fun sinsemilla pedersen =>
+    ConcreteSha.validateExact sinsemilla pedersen before cursor receivedAt (fun _ => receipts)
 
 /-- Evaluate the real pure finisher on the staged preparation and native
 receipts. Every recorded primitive response is checked against the selected
