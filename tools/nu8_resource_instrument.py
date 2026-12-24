@@ -25,7 +25,7 @@ WORKERS = ('nu8_acceptance', 'nu8_selection')
 # failed final operation, not a call to a wrapper or the terminal nil test.
 SITES = {
     'Runtime/NU8Prefix': {'replayTo': 'stage:replay', 'observe': 'stateObservations'},
-    ACCEPT: {'operate': 'stage:command', 'attempt': 'stage:attempt', 'attempt___lam__0': 'milestone',
+    ACCEPT: {'operate': 'stage:command', 'attempt': 'stage:attempt', 'attempt___lam__1': 'milestone',
              'collect': 'collections', 'equihash': 'process:header', 'reply': 'reply'},
     SELECT: {'operate': 'stage:command', 'report': 'reply'},
     'Runtime/NU8MixedShieldedWire': {'collectWithTrace': 'process:shielded', 'requestJob': 'shieldedJobs'},
@@ -148,7 +148,8 @@ def instrument(module, source, table, sites):
         if role.startswith('stage:'):
             code = f'nu8_stage("{role[6:]}");\n'
         elif role == 'milestone':
-            require(args[1].startswith('v_step_'), 'milestone argument')
+            require(len(args) == 2 and args[1].startswith('v_step_'), 'milestone argument')
+            one(r' = lean_array_push\(\w+, ' + args[1] + r'\);$', body, 'milestone append')
             code = f'nu8_stage(lean_string_cstr({args[1]}));\n'
         elif role.startswith('list:'):
             _, index, key = role.split(':')
