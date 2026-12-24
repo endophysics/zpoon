@@ -16,12 +16,13 @@ From `examples/downstream`, check and build the opt-in aggregate separately:
 ```sh
 python3 nu8_inventory.py
 lake build NU8Consumer
-python3 -m unittest -v test_nu8_inventory
+python3 ../../tests/test_nu8_inventory.py -v
 ```
 
 The inventory checker binds the aggregate to the reviewed example names and
-checks that the target remains outside `defaultTargets`; the unit controls
-include omissions and equal-count substitutions. The aggregate imports the
+checks that the target remains outside `defaultTargets`. The catalog controls
+accept nested comments and reject missing, duplicate, substituted or
+wrong-phase imports. The aggregate imports the
 existing component examples and `NU8DeploymentSelection`, which composes an
 admitted transition with its source relation and source-derived greatest-work
 selection with provenance. The stable default build remains separate.
