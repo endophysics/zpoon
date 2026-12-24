@@ -1,12 +1,12 @@
 """Mandatory local SHA checks and separately provisioned native qualification."""
 from pathlib import Path
-import os
 import sys
 
 import concrete_sha_script as script
 import concrete_sha_vectors as vectors
 from historical_mutation import lean_inventory
 from integrity import verify_artifact_groups
+from lean_artifacts import checked_lean_toolchain, selected_lake
 from lean_header import private_imports
 from observations import canonical_hash, identity, sha256
 from qualification import (MANDATORY_CASES, SHA_TESTS, discovery_identities, parse_unittest_count,
@@ -16,6 +16,8 @@ from review_transport import archive_files, load
 FAST = 'concrete-sha-fast'
 NATIVE = 'concrete-sha-native'
 AUDIT = 'Tests.ConcreteShaDependencies'
+BUILD = ['build', '+' + AUDIT, 'sha256_vectors', 'script_vm_probe']
+PRIVATE = ['env', 'lean', 'Tests/ConcreteShaDependencies.lean']
 ROOT = Path(__file__).resolve().parents[1]
 SHA = 'Zcash.Primitives.Sha256.'
 HIST = 'Zcash.Validation.Historical.'
@@ -97,6 +99,18 @@ def _log(output, case):
     return ''.join(parts)
 
 
+def verify_vectors(data, build, private, binary):
+    """Check fresh and detached evidence identically, without executing recorded paths."""
+    producer = vectors.verify(data)
+    lake = build[0]
+    require(isinstance(lake, str) and lake and build == [lake, *BUILD] and private == [lake, *PRIVATE]
+            and producer['lean_command'] == [lake, 'env', 'lean', '--version'], 'inconsistent SHA Lake selection')
+    checked_lean_toolchain(ROOT, producer['lean_version'])
+    require(producer['command'] == [binary['path']] and producer['binary_path'] == binary['path']
+            and producer['binary_sha256'] == binary['sha256'] and
+            producer['source_sha256'] == sha256(ROOT/'lean/Tests/Sha256Vectors.lean'), 'vector executable mismatch')
+
+
 def verify_fast(output):
     """Reconsume an issued fast receipt without executing tools from the evidence."""
     receipt = load(output / 'receipt.json')
@@ -111,12 +125,7 @@ def verify_fast(output):
             and build['leanSources'] == canonical_hash(lean_inventory(ROOT/'lean')), 'private SHA source mismatch')
     _log(output, execution)
     data = output / 'vectors'
-    vectors.verify(data)
-    producer = load(data/'producer.json')
-    require(producer['command'] == [execution['binary']['path']] and
-            producer['binary_path'] == execution['binary']['path'] and
-            producer['binary_sha256'] == execution['binary']['sha256'] and
-            producer['source_sha256'] == sha256(ROOT/'lean/Tests/Sha256Vectors.lean'), 'vector executable mismatch')
+    verify_vectors(data, build['command'], private['command'], execution['binary'])
     direct = script.verify_local(output/'direct')
     require(vm['producer'] == load(output/'direct/producer.json') and vm['observations'] == direct,
             'direct VM producer mismatch')
@@ -136,14 +145,14 @@ def verify_fast(output):
 def run_fast(root, output, args):
     require(root == ROOT, 'SHA qualification must run from the selected checkout')
     package = root/'lean'
-    lake = os.environ.get('ZPOON_LAKE', 'lake')
+    lake = selected_lake()
     cases = []
-    run_process(package, output, 'build', [lake, 'build', '+' + AUDIT, 'sha256_vectors', 'script_vm_probe'], cases)
+    run_process(package, output, 'build', [lake, *BUILD], cases)
     modules = [name.removeprefix('import all ') for name in
                private_imports(package, [AUDIT, 'Tests.Sha256Vectors', 'Tests.ScriptVM'])]
     verify_artifact_groups(root, modules, lake=lake)
     cases[-1].update(leanSources=canonical_hash(lean_inventory(package)), modules=modules)
-    text, _, _ = run_process(package, output, 'private', [lake, 'env', 'lean', 'Tests/ConcreteShaDependencies.lean'], cases)
+    text, _, _ = run_process(package, output, 'private', [lake, *PRIVATE], cases)
     audit = audit_inventory(text)
     cases[-1].update(inventory=audit, source=sha256(package/'Tests/ConcreteShaDependencies.lean'))
     binaries = package/'.lake/build/bin'
@@ -152,8 +161,7 @@ def run_fast(root, output, args):
     run_process(root, output, 'vectors', [sys.executable, '-B', str(root/'tools/concrete_sha_vectors.py'),
                 'run', '--probe', binary['path'], '--output', str(data)], cases)
     # Re-read complete work, even if a producer was replaced by a zero-exit command.
-    vectors.verify(data)
-    require(load(data/'producer.json')['binary_sha256'] == binary['sha256'], 'changed SHA producer')
+    verify_vectors(data, cases[0]['command'], cases[1]['command'], binary)
     cases[-1].update(binary=binary)
     direct = script.run_local(binaries/'script_vm_probe', output/'direct')
     cases.append(dict(label='direct-vm', producer=load(output/'direct/producer.json'), observations=direct))

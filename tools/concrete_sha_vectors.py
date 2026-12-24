@@ -13,7 +13,8 @@ SHA-256 implementation, not Python hashlib. NIST supplies the first digest for t
 The provenance of an OpenSSL build must not be conflated with HACL*. The
 producer's source hash records the visible source at invocation; it is not a
 proof that the supplied binary was built from that source. Verification reads
-retained observations and does not execute or authenticate the binary.
+retained observations and does not execute or authenticate the binary. The
+fast qualification gate checks the observed compiler against the project pin.
 """
 import argparse
 import hashlib
@@ -22,6 +23,8 @@ import pathlib
 import platform
 import subprocess
 import sys
+
+from lean_artifacts import selected_lake
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NIST = ROOT / 'fixtures/sha256/SHA256ShortMsg.rsp'
@@ -234,7 +237,7 @@ def verify(folder):
         raise ValueError('input inventory mismatch')
     producer = json_strict((folder / 'producer.json').read_bytes())
     if set(producer) != {'binary_sha256', 'binary_path', 'command', 'stderr', 'exit_code',
-                        'source_sha256', 'reader_sha256', 'architecture', 'lean_version'} or producer['exit_code'] != 0:
+                        'source_sha256', 'reader_sha256', 'architecture', 'lean_command', 'lean_version'} or producer['exit_code'] != 0:
         raise ValueError('producer failed or malformed')
     if any(len(producer[k]) != 64 for k in ('binary_sha256', 'source_sha256', 'reader_sha256')):
         raise ValueError('missing source, reader or binary identity')
@@ -242,6 +245,7 @@ def verify(folder):
         raise ValueError('reader identity differs from original')
     validate(ref, json_strict((folder / 'observation.json').read_bytes()))
     print(f"verified {len(inputs)} observations; NIST 65; batch 5; length 7; coupled faults 4; composition faults 3 (retained outputs only)")
+    return producer
 
 
 def run(probe, folder):
@@ -254,13 +258,15 @@ def run(probe, folder):
     (folder / 'reference.json').write_bytes(refdata)
     (folder / 'input.json').write_bytes(inp)
     (folder / 'observation.json').write_bytes(process.stdout)
+    lean_command = [selected_lake(), 'env', 'lean', '--version']
     producer = {'binary_sha256': digest(probe.read_bytes()), 'binary_path': str(probe.resolve()),
                 'command': [str(probe.resolve())], 'stderr': process.stderr.decode('utf-8', 'replace'),
                 'exit_code': process.returncode,
                 'source_sha256': digest((ROOT / 'lean/Tests/Sha256Vectors.lean').read_bytes()),
                 'reader_sha256': digest(pathlib.Path(__file__).read_bytes()),
                 'architecture': platform.machine(),
-                'lean_version': subprocess.run(['lean', '--version'], cwd=ROOT / 'lean',
+                'lean_command': lean_command,
+                'lean_version': subprocess.run(lean_command, cwd=ROOT / 'lean',
                                                check=True, capture_output=True, text=True).stdout.strip()}
     (folder / 'producer.json').write_bytes(canonical(producer))
     names = ('nist.rsp', 'reference.json', 'input.json', 'observation.json', 'producer.json')

@@ -120,6 +120,10 @@ MANDATORY_CASES = {
         "EvidenceControls.test_wrong_double_and_length_are_not_accepted",
         "EvidenceControls.test_untruthful_correct_echo_cannot_be_silently_accepted",
         "EvidenceControls.test_missing_and_substituted_evidence_rejected",
+        "EvidenceControls.test_absolute_lake_without_global_lean",
+        "EvidenceControls.test_shadowed_lean_does_not_supply_report",
+        "EvidenceControls.test_wrong_selected_identity",
+        "EvidenceControls.test_resealed_compiler_mismatch",
     },
     "test_concrete_sha_script.py": {
         "LocalOpcodeControls.test_direct_corpus_source_digest_and_result",

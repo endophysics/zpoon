@@ -17,7 +17,7 @@ from urllib.parse import quote
 sys.dont_write_bytecode = True
 import catalog
 import integrity
-from lean_artifacts import require_standalone
+from lean_artifacts import checked_lean_toolchain, require_standalone, selected_lake
 import module_audits
 import native_semantics
 import offline_config
@@ -32,7 +32,7 @@ from observations import canonical_hash, identity, source_closure, fresh_pass
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / "requirements/current-contract.json"
 DOC = ROOT / "docs/consensus-coverage.md"
-LAKE = os.environ.get("ZPOON_LAKE", "lake")
+LAKE = selected_lake()
 
 
 def selected_modules(root: Path = ROOT, *, source_names=None) -> tuple[list[str], list[str]]:
@@ -46,11 +46,8 @@ def run_checked(argv: list[str], cwd: Path = ROOT) -> None:
 def current_model(plain: dict) -> tuple[dict, dict]:
     module_audits.check(ROOT)
     modules, applications = selected_modules()
-    lock = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())
-    lean = lock["lean"]
     reported = subprocess.check_output([LAKE, "env", "lean", "--version"], cwd=ROOT / "lean", text=True).strip()
-    if lean["release"].removeprefix("v") not in reported or lean["source_commit"] not in reported:
-        raise ValueError(f"wrong Lean toolchain: {reported}")
+    lean = checked_lean_toolchain(ROOT, reported)
     run_checked([LAKE, "build", *("+" + m for m in modules), *applications,
                  "Zcash.Meta.IntegrityExport", "Tests"], ROOT / "lean")
     integrity.verify_artifact_groups(ROOT, [*modules, *applications, "Zcash.Meta.CompilerLowering", "Zcash.Meta.IntegrityExport"], lake=LAKE)

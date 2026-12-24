@@ -95,6 +95,12 @@ with a failing provider trap. The reader tests are also registered in
 `catalog-integrity`. No native worker, Zebra checkout or original history
 is needed for these local SHA witnesses.
 
+Set `ZPOON_LAKE` to select Lake (an absolute path works without a global
+`lean`). The build, private audit and `lake env lean --version` query use
+that selection. The gate checks the observed release and source commit in
+`vectors/producer.json` against `toolchains.lock.toml`, including on detached
+review. This checks consistency, not compiler correctness or binary provenance.
+
 `hash-a8` and `hash-aa` are empty-message controls. For each of `sha256` and
 `hash256`, `direct-<algorithm>-{55,56,63,64,65,55-alt}` pushes binary bytes
 (including zero and high-bit bytes), hashes them, and uses `OP_EQUAL` against

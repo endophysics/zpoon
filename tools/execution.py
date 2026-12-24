@@ -338,7 +338,7 @@ CONTROL_SCRIPTS = {
                           "tools/qualification.py", "tools/source_inventory.py", "tools/native_semantics.py",
                           "tools/concrete_sha_qualification.py", "tools/concrete_sha_vectors.py",
                           "tools/concrete_sha_script.py", "tools/concrete_sha_history.py", "tools/sha_review.py",
-                          "fixtures/sha256/SHA256ShortMsg.rsp", "fixtures/sha256/openssl-reference.json",
+                          "fixtures/sha256/SHA256ShortMsg.rsp", "fixtures/sha256/openssl-reference.json", "toolchains.lock.toml",
                           "tools/historical_script_mutations.py", "tools/script_sigops_mutations.py",
                           "tools/historical_mutation.py", "crates/historical-native/eras/legacy_era_adapter.cpp",
                           "tools/seed_distribution.py", "tools/review_transport.py", "tools/script_vm_capsule.py",
