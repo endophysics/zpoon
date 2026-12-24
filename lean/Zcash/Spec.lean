@@ -67,6 +67,7 @@ public import Zcash.Commitments.AuthorizationMerkle.Spec
 public import Zcash.Commitments.HistoryAuthorization.Spec
 public import Zcash.Primitives.Historical
 public import Zcash.Primitives.Sha256.Spec
+public import Zcash.Primitives.Sha256.Model
 public import Zcash.Primitives.Sha256.Batch.Spec
 public import Zcash.Primitives.Blake2b256.Spec
 public import Zcash.Primitives.Blake2b256.Model

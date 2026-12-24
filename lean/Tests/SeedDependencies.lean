@@ -57,6 +57,12 @@ import all Zcash.Primitives.Blake2b.CompressionProofs
 import all Zcash.Primitives.Blake2b.Proofs
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
 import all Zcash.Primitives.Blake2b256.Proofs
+import all Zcash.Primitives.Sha256.Exec
+import all Zcash.Primitives.Sha256.Fips.Fast
+import all Zcash.Primitives.Sha256.Fips.Impl
+import all Zcash.Primitives.Sha256.Fips.Lengths
+import all Zcash.Primitives.Sha256.Fips.Spec
+import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Runtime.Historical.BranchProbe
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
@@ -87,6 +93,7 @@ import all Zcash.Validation.Historical.SaplingOwnership
 import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
 import all Zcash.Validation.Historical.SaplingTreePreparationProofs
 import all Zcash.Validation.Historical.SaplingTreeValidationProofs
+import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.ShieldedEvents
 import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.V5PreparedContextProofs

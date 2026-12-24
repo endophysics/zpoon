@@ -20,6 +20,9 @@ and tip properties of historical transitions using only `import Zcash.Spec`.
 projected block. The [native offline example](examples/native) exercises genuine
 providers and a distinct Zebra full-Commit path.
 
+[Concrete SHA-256 and SHA256d](docs/concrete-sha.md) covers the standalone
+byte API, its proof boundary and the opt-in mixed history backend.
+
 See the [consumer guide](docs/public-api.md) for a pinned Git or local dependency.
 Run `python3 -B tools/zpoon.py consumer` for the four interpreted and compiled
 workflows without native provisioning. [Test obligations](docs/test-obligations.md)

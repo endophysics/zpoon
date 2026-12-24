@@ -124,7 +124,14 @@ import all Zcash.Primitives.Blake2b512.Spec
 import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec
+import all Zcash.Primitives.Sha256.Batch.Local
 import all Zcash.Primitives.Sha256.Batch.Spec
+import all Zcash.Primitives.Sha256.Exec
+import all Zcash.Primitives.Sha256.Fips.Fast
+import all Zcash.Primitives.Sha256.Fips.Impl
+import all Zcash.Primitives.Sha256.Fips.Lengths
+import all Zcash.Primitives.Sha256.Fips.Spec
+import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sha256.Spec
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
@@ -209,6 +216,7 @@ import all Zcash.Validation.Historical.BlockProjectionSpec
 import all Zcash.Validation.Historical.CompletionSpec
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteRecovery
+import all Zcash.Validation.Historical.ConcreteShaExec
 import all Zcash.Validation.Historical.Exec
 import all Zcash.Validation.Historical.HistoryExec
 import all Zcash.Validation.Historical.HistorySpec
@@ -247,6 +255,7 @@ import all Zcash.Validation.Historical.ScriptDigestExec
 import all Zcash.Validation.Historical.ScriptDigestSpec
 import all Zcash.Validation.Historical.ScriptExecutionExec
 import all Zcash.Validation.Historical.ScriptExecutionSpec
+import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.SigopsExec
 import all Zcash.Validation.Historical.SigopsSpec
 import all Zcash.Validation.Historical.Spec

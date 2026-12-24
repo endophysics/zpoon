@@ -1004,8 +1004,16 @@ class CatalogViews(unittest.TestCase):
                     self.assertIn(("operation_applicability", operation_id, f"upgrade:{upgrade}"), graph)
                 for name in (identity, batch, root, mutation, uniqueness, header):
                     self.assertIn("V5/V6", operations[name]["applicability"]["conditions"])
-                self.assertIn("single-SHA Truthful", operations[batch]["premises"]["application"])
-                self.assertIn("not native parser evidence", " ".join(operations[identity]["remaining_work"]))
+                # Check the selected statements, not mutable explanatory prose.
+                sha = {row["claim"]: row["selected_statement"]["statement_dependencies"]
+                       for op in (batch, identity) for row in operations[op]["premises"]["logical"]}
+                external = sha["claim:primitives:sha256-batch-truthful"]
+                self.assertIn("Zcash.Primitives.Sha256.Batch.Truthful", external)
+                self.assertIn("Zcash.Primitives.Sha256.Interpretation", external)
+                for claim in ("claim:primitives:sha256-local-exchange", "claim:transaction:pre-v5-local"):
+                    self.assertIn("Zcash.Primitives.Sha256.Model.hash", sha[claim])
+                    self.assertNotIn("Zcash.Primitives.Sha256.Interpretation", sha[claim])
+                self.assertTrue(operations[identity]["remaining_work"])
                 self.assertIn("native parser fidelity", operations[projection]["premises"]["application"])
                 self.assertIn("Zebra's post-Canopy duplicate-ID policy", operations[mutation]["premises"]["application"])
                 framing_conditions = operations[framing]["applicability"]["conditions"]
