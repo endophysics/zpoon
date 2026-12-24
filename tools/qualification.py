@@ -51,6 +51,11 @@ class ProcessSupervisionError(ProcessInfrastructureError):
 
 
 CATALOG_TESTS = (
+    "test_blake_mutations.py",
+    "test_blake_reconsume.py",
+    "test_bonsai_session.py",
+    "test_bonsai_state.py",
+    "test_bonsai_typed.py",
     "test_lean_header.py",
     "test_qualification_obligations.py",
     "test_public_consumer.py",
@@ -113,6 +118,45 @@ MUTATION_CONTROLS = {
 }
 
 MANDATORY_CASES = {
+    'test_blake_mutations.py': {
+        'MutationControls.test_selected_expectations_and_witnesses',
+        'MutationControls.test_raw_stages_and_coupled_results',
+        'MutationControls.test_strict_json',
+    },
+    'test_blake_reconsume.py': {
+        'RetainedRoles.test_receipt_paths_are_labels_not_executables',
+        'RetainedRoles.test_recovery_outcome_is_typed_and_pinned',
+    },
+    'test_bonsai_session.py': {
+        'Sessions.test_healthy_exact_capture_and_one_shot',
+        'Sessions.test_exchange',
+        'Sessions.test_failures',
+        'Sessions.test_capture_surplus_and_partial_on_failure',
+        'Sessions.test_limits_and_stalled_write',
+        'Sessions.test_large_valid_frame',
+        'Sessions.test_total_deadline_includes_caller_work',
+        'Sessions.test_cancellation_and_closed_input',
+        'Sessions.test_group_cleanup_on_schema_failure',
+        'Sessions.test_group_cleanup_after_leader_exit',
+    },
+    'test_bonsai_state.py': {
+        'StateControls.test_strict_json',
+        'StateControls.test_typed_observation_and_unknown_fields',
+        'StateControls.test_receipt_nonce_and_all_fields',
+        'StateControls.test_native_diagnostic_contract',
+        'StateControls.test_event_boolean',
+        'StateControls.test_framing',
+        'StateControls.test_elapsed_domain',
+        'StateControls.test_initial_schema',
+    },
+    'test_bonsai_typed.py': {
+        'TypedBonsai.test_live_boolean_responses',
+        'TypedBonsai.test_record_nested_types_and_shape',
+        'TypedBonsai.test_live_framing_and_duplicates',
+        'TypedBonsai.test_vm_stream_exchange_and_extra_frame',
+        'TypedBonsai.test_retained_concrete_poison',
+        'TypedBonsai.test_retained_vm_poison',
+    },
     "observation_controls.py": {
         'ObservationControls.test_zero_native_work_and_missing_native_prerequisite_are_not_success',
         'ObservationControls.test_full_report_cannot_suppress_a_selected_scenario',
