@@ -243,7 +243,7 @@ def run_lane(root, lane, builds, transcript, known, owners, domains):
     right = session(root,lane,programs,closure,True) if paired else None
     previous = reference = None
     tree_job = 0
-    path, rows, prior, packets = [lane.origin],[],[],[]
+    path, rows, prior, packets, coins = [lane.origin],[],[],[],{}
     for seq,(key,case) in enumerate(lane.sequence(),lane.activation-1):
         now = next(left)
         tree_job = candidate(root,lane,case,previous,now,tree_job,transcript)
@@ -282,15 +282,12 @@ def run_lane(root, lane, builds, transcript, known, owners, domains):
                 if case != extras.STRUCTURE:
                     exact(other['requestId'],f'{seq}:{row["rawSha256"]}:{row["receivedAt"]}',key+' request scope')
                 if case in compare.REFUSALS:
-                    row['reached'] = compare.refusal(case,frame,reference['observed'],other,lane.trace)
+                    row['reached'], decoded = compare.inspect_refusal(case,frame,reference['observed'],other,lane.trace)
                     row['stage'] = other['stage']
-                    if case != extras.STRUCTURE and lane.trace:
-                        groups = operations.refusal(other,bytes.fromhex(frame['sourceHex']),now['attempts'][0],prior)
+                    if decoded is not None and lane.trace:
+                        groups = operations.refusal_sites(other,decoded,now['attempts'][0],prior,previous['observed'],coins)
                         prerequisites(root,case,other,prior)
-                        if case in ('h602-bad-pq-signature','h601-bad-legacy-auth'):
-                            site = 'Pq' if case == 'h602-bad-pq-signature' else 'Legacy'
-                            failed = groups[1,site,0]
-                            require(failed and failed[-1].get('result')=='failed', 'missing failed script callback')
+                        operations.target(case, groups)
                 else:
                     row['projection'] = compare.transition(frame,previous['observed'],now,other,lane.trace,prior)
                 if case != extras.STRUCTURE:
@@ -307,6 +304,7 @@ def run_lane(root, lane, builds, transcript, known, owners, domains):
                 exact(row['reference'],'deferred','local-time paired outcome')
             reference = other
         rows.append(row)
+        operations.remember(coins,now['observed'])
         previous = now
     recorded = t.folder(root,False)/(lane.name+'.stderr')
     check_pq(lane,recorded,packets)
@@ -382,7 +380,7 @@ def fork_issuance(root):
               'issued vs installed fork H'+str(h))
 
 
-def funded_controls(root):
+def funded_controls(root, source):
     def raw(case):
         return (root / 'MixedFixtures' / (case+'.raw')).read_bytes()
     # The count, unrelated transactions, fees and removals are held fixed;
@@ -400,7 +398,9 @@ def funded_controls(root):
     exact([factory['branch'],factory['height'],factory['payout']],[projection.BRANCH,602,83333355],'recovery context')
     sources = load(root / 'Proofs/Build.json')['sources']
     for name,pin in factory['sources'].items():
-        require(sources[name]['sha256']==pin and digest(t.ROOT / name)==pin, 'factory source')
+        # The retained signed fixture predates the typed provider errors. Bind
+        # its factory to the verified producer, not to today's verifier source.
+        require(sources[name]['sha256']==pin and digest(source / name)==pin, 'factory source')
     mined = [economics.loads(line) for line in (root/'LiveFixtures/miner.jsonl').read_bytes().splitlines()]
     names = (t.L0,t.L1,t.L2,t.L3,economics.CLAIM,economics.NOTE,economics.BINDING,t.X,t.Y)
     for name,log in zip(names,mined,strict=True):
@@ -485,7 +485,7 @@ def builds(root, source):
     historical_replay(root)
     generation(root)
     fork_issuance(root)
-    funded_controls(root)
+    funded_controls(root, source)
     for lane in t.VARIABLE:
         t.additional.inputs(root,lane)
     for name,expected,mine in adjacent.variants(root):

@@ -5,12 +5,13 @@ all five paths for every replaced module, rebuild its reverse dependency
 closure, and copy rather than link sealed artifacts; this helper does not
 assert that any of the paths exists or that the remaining cache is valid.
 """
+from hashlib import sha256
 from pathlib import Path
 import os
 import tomllib
 
 
-def require_standalone(lean: Path) -> None:
+def require_standalone(lean: Path, *, retained_435: bool = False) -> None:
     """The library and raw-Lean overlays must not acquire a second package root."""
     config = lean / 'lakefile.toml'
     manifest = lean / 'lake-manifest.json'
@@ -29,7 +30,14 @@ def require_standalone(lean: Path) -> None:
             from offline_config import strict_json
         if not manifest.is_file():
             raise ValueError('missing Lean package manifest')
-        lock = strict_json(manifest.read_bytes(), manifest)
+        data = manifest.read_bytes()
+        lock = strict_json(data, manifest)
+        # Read-only historical NU8 inventories predate Lake's schema change.
+        # This is the exact dependency-free producer lock, not a version range.
+        if retained_435:
+            if sha256(data).hexdigest() != '8e69b732648cab8b31367ee4c5446d133fff5eed74a94d128529e43fc96c7976':
+                raise ValueError('foreign retained Lake manifest')
+            return
         if not isinstance(lock, dict) or lock.get('packages') != []:
             raise ValueError('unexpected Lean manifest dependencies')
         if project.get('name') == 'zcashLean' and (

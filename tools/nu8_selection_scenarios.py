@@ -72,10 +72,10 @@ def historical(path, start, end):
     return rows
 
 
-def genesis(root, name):
+def genesis(root, name, *, profile=None):
     legacy = name in LEGACY_SESSIONS
     folder = root / (LEGACY if legacy else FUNDED)
-    profile = (folder / 'profile.json' if name != 'stop' else folder / 'bounded.json')
+    profile = profile if profile is not None else (folder / 'profile.json' if name != 'stop' else folder / 'bounded.json')
     init = folder / ('bounded-init.jsonl' if name == 'stop' else 'initialize.jsonl')
     advance = folder / ('bounded-advance.jsonl' if name == 'stop' else
                         'through505.jsonl' if ROOTS[name] == 505 else 'advance.jsonl')

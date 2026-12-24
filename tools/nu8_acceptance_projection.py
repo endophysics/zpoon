@@ -245,14 +245,21 @@ def _project_transactions(parent, parsed, height, anchor_sets=None):
     return [_entry(c) for c in inventory.values()], frames, effects, counts
 
 
-def _tree(root, name, raw, before, leaves, nullifiers=None, pool='ironwood'):
+def _tree(root, name, raw, before, leaves, nullifiers=None, pool='ironwood', *, generated=False):
     if not leaves:
         return dict(before)
     if pool == 'ironwood':
         name = 'live-h602' if name.startswith('live-') else 'h602'
     witness = root / 'ShieldedFixtures' / f'{name}-{pool}.json'
     evidence = json.loads(witness.read_text())
-    matches = [row for row in evidence['blocks'] if row['sha256'] == sha256(raw).hexdigest()]
+    if generated:
+        # Generated blocks may change unrelated transparent bytes, never the
+        # authenticated shielded transition. Bind both parent and effects.
+        matches = [row for row in evidence['blocks']
+                   if row['parent'] == before and row['commitmentsWire'] == leaves
+                   and (nullifiers is None or row['nullifiersWire'] == nullifiers)]
+    else:
+        matches = [row for row in evidence['blocks'] if row['sha256'] == sha256(raw).hexdigest()]
     if len(matches) != 1:
         raise ValueError(f'{name}: missing source-bound tree evidence')
     row = matches[0]
@@ -270,9 +277,9 @@ def _tree(root, name, raw, before, leaves, nullifiers=None, pool='ironwood'):
     return child
 
 
-def _history(root, name, *, challenge=None):
+def _history(root, name, *, challenge=None, lineage_frames=None):
     """Rebuild the NU8 epoch MMR from original blocks, never a candidate MMR."""
-    names = lineage(name)
+    names = lineage(name) if lineage_frames is None else [item['case'] for item in lineage_frames]
     initial = json.loads((root / prefix(name) / 'h599.json').read_text())['state']['snapshot'][0]['state']
     pools = {p: {'root': _display(initial[p + 'Root']), 'frontier': initial[p + 'Frontier'],
                  'count': initial[p + 'LeafCount']}
@@ -281,13 +288,16 @@ def _history(root, name, *, challenge=None):
     frontier = HistoryFrontier(epoch)
     previous = initial['tip']
     for number, item in enumerate(names, 600):
-        raw = (root / 'MixedFixtures' / (item + '.raw')).read_bytes()
+        frame = None if lineage_frames is None else lineage_frames[number - 600]
+        raw = ((root / 'MixedFixtures' / (item + '.raw')).read_bytes() if frame is None
+               else bytes.fromhex(frame['frame']['sourceHex']))
         parsed = _parsed(raw)
         header = bytes.fromhex(parsed['headerRawHex'])
         _eq('history parent', header[4:36][::-1].hex(), previous)
         previous = sha256(sha256(header).digest()).digest()[::-1].hex()
         counts = [0, 0, 0]
         leaves = {p: [] for p in pools}
+        nullifiers = {p: [] for p in pools}
         for occurrence in parsed['occurrences']:
             tx = bytes.fromhex(occurrence['rawHex'])
             if occurrence['format'] in ('v5', 'v6'):
@@ -298,6 +308,7 @@ def _history(root, name, *, challenge=None):
                     event = extracted[pool]
                     counts[i] += bool(event['leaves'] or event['nullifiers'])
                     leaves[pool].extend(event['leaves'])
+                    nullifiers[pool].extend(event['nullifiers'])
             elif occurrence['format'] == 'v7':
                 budget = {k: '2000000' for k in ('perMap', 'entries', 'payload', 'totalPayload', 'items')}
                 result = shielded.observe({**_source(tx), 'budget': budget})
@@ -307,11 +318,14 @@ def _history(root, name, *, challenge=None):
                     event = _modern_event(pool)
                     counts[i] += bool(event['leaves'] or event['nullifiers'])
                     leaves[POOLS[i]].extend(event['leaves'])
+                    nullifiers[POOLS[i]].extend(event['nullifiers'])
             else:
                 raise ValueError('unsupported history transaction format')
         prior_ironwood = pools['ironwood']['root']
         for pool in pools:
-            pools[pool] = _tree(root, item, raw, pools[pool], leaves[pool], pool=pool)
+            pools[pool] = _tree(root, item, raw, pools[pool], leaves[pool],
+                                nullifiers[pool] if frame is not None and frame['role'] == 'generated' else None,
+                                pool=pool, generated=frame is not None and frame['role'] == 'generated')
         roots = tuple(bytes.fromhex(pools[p]['root']) for p in pools)
         if item == name and challenge is not None:
             if challenge == 'root':
@@ -429,15 +443,22 @@ def check(root: Path, previous: dict, after: dict, name: str):
     """
     root = Path(root)
     height = 599 + len(lineage(name))
-    for key, value in (('decision', DECISION), ('nu8Activation', 600), ('stop', None)):
-        _eq('before ' + key, previous[key], value)
-        _eq('after ' + key, after[key], value)
     raw = (root / 'MixedFixtures' / (name + '.raw')).read_bytes()
     check_child(root, previous, after, name, raw, height, _history(root, name))
 
 
-def check_child(root, previous, after, name, raw, height, history):
+class InventoryMismatch(ValueError):
+    """Only the reported typed inventory differs from the checked child projection."""
+    def __init__(self, reason, projected):
+        super().__init__(reason)
+        self.projected = projected
+
+
+def check_child(root, previous, after, name, raw, height, history, *, generated=False, activation=600, stop=None):
     """The compared schedules share NU7, halving intervals and NSM rates."""
+    for key, value in (('decision', DECISION), ('nu8Activation', activation), ('stop', stop)):
+        _eq('before ' + key, previous[key], value)
+        _eq('after ' + key, after[key], value)
     _eq('observation fields', set(after), {'historical', 'entries', 'fdldf', 'decision', 'nu8Activation', 'stop'})
     old, new = previous['historical'], after['historical']
     _eq('historical fields', set(new), set(old))
@@ -457,7 +478,6 @@ def check_child(root, previous, after, name, raw, height, history):
     anchors = {pool: {k for k, _ in old['maps'][pool + 'Anchors']}
                for pool in ('sapling', 'orchard', 'ironwood')}
     entries, frames, effects, _ = _project_transactions(previous['entries'], parsed, height, anchors)
-    _eq('typed inventory', _table(after['entries']), _table(entries))
     reserve = before['nsmValueBalance']
     gross = sum(frame[4] for frame in frames)
     voluntary = sum(frame[5] for frame in frames)
@@ -504,7 +524,8 @@ def check_child(root, previous, after, name, raw, height, history):
     for pool, event in effects.items():
         parent_tree = {'root': _display(before[pool + 'Root']), 'frontier': before[pool + 'Frontier'],
                        'count': before[pool + 'LeafCount']}
-        child = _tree(root, name, raw, parent_tree, event['leaves'], event['nullifiers'], pool)
+        child = _tree(root, name, raw, parent_tree, event['leaves'], event['nullifiers'], pool,
+                      generated=generated)
         meta[pool + 'Root'] = _display(child['root'])
         meta[pool + 'Frontier'] = child['frontier']
         meta[pool + 'LeafCount'] = child['count']
@@ -545,6 +566,13 @@ def check_child(root, previous, after, name, raw, height, history):
     _eq('map names', set(new['maps']), set(expected_maps))
     for component in expected_maps:
         _eq('map ' + component, _mapping(new['maps'][component]), _mapping(expected_maps[component]))
+    # Keep this relation last. Even an incorrect publication must justify
+    # every other coordinate, including the independent legacy UTXO map.
+    actual, expected = _table(after['entries']), _table(entries)
+    try:
+        _eq('typed inventory', actual, expected)
+    except ValueError as exc:
+        raise InventoryMismatch(str(exc), entries) from exc
 
 
 def controls(root: Path, previous: dict, after: dict, name: str):

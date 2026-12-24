@@ -106,7 +106,7 @@ def controls(root, blocks, read, known, transcript):
         probe('same-width PQ ' + field, L2, L2 + ' PQ trace',
               lambda a: pq(a)['events'][0].update({field: flip(pq(a)['events'][0][field])}))
     probe('PQ site', L2, L2 + ' PQ trace', lambda a: pq(a)['events'][0].update(pc=40))
-    probe('PQ spent coin', L2, L2 + ' resolution occurrence',
+    probe('PQ spent coin', L2, L2 + ' resolution row 1',
           lambda a: a['resolution']['rows'][1]['spent'][0].update(commitment=flip(pq(a)['commitment'])))
     probe('ECDSA site', B, B + ' legacy trace', lambda a: ecdsa(a).update(pc=ecdsa(a)['pc'] + 1))
     probe('same-width ECDSA key', TRANSPARENT, TRANSPARENT + ' legacy trace',

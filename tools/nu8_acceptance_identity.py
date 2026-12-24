@@ -76,7 +76,7 @@ def source_inventory(root, revision_id=None):
                    ('fixtures/nu8-acceptance', {'.json'}), ('fixtures/nu8-economics', {'.json'}),
                    ('tests/nu8-acceptance', {'.py', '.lean'})]
     from lean_artifacts import require_standalone
-    require_standalone(root / 'lean')
+    require_standalone(root / 'lean', retained_435=revision_id in _HISTORICAL_AUDITS)
     # The pinned producers predate the external witness in the audit closure.
     if revision_id not in _HISTORICAL_AUDITS:
         directories.append(('tests/nu8-deployment', {'.lean'}))
@@ -141,7 +141,7 @@ def audit(root, evidence, revision_id):
     modules = FULL_MODULES if historical is None else _HISTORICAL_MODULES
     folder = evidence / 'Audits/Full'
     inv = load(folder / 'inventory.json')
-    closure = Closure(root, modules, None)
+    closure = Closure(root, modules, None, retained_435=historical is not None)
     require(set(inv) == set(closure.sources), 'audit module closure mismatch')
     for module, source in closure.sources.items():
         require(inv[module].get('source') == source, 'audit source mismatch: ' + module)

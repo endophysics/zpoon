@@ -40,8 +40,8 @@ def entry(block, h):
     return [h, {'height': h, 'blockHash': header_hash(block), 'rawSha256': sha256(block).hexdigest()}]
 
 
-def prefix(root, name):
-    profile_path, init_path, advances = genesis(root, name)
+def prefix(root, name, *, profile=None):
+    profile_path, init_path, advances = genesis(root, name, profile=profile)
     init = data(init_path)
     profile = data(profile_path)
     require(init['profileSha256'] == sha256(profile_path.read_bytes()).hexdigest() and
@@ -95,7 +95,7 @@ def state_shape(state, path, blocks, base, total, label):
     exact(old['headerWork'], [compact_work(r['nBits']) for r in window], label + ' header window')
 
 
-def modern(root, case, block, parent, observed, frontier, records):
+def modern(root, case, block, parent, observed, frontier, records, *, curated=True):
     """Independent original transaction, inventory, pool and MMR recurrence.
 
     Native compression answers are observations, not proofs. The funded
@@ -158,7 +158,7 @@ def modern(root, case, block, parent, observed, frontier, records):
     calculated = frontier.cache()
     exact(end['history'], {k: v for k, v in calculated.items() if k != 'peaks'}, case + ' epoch history')
     exact(projection._page_contents(new['snapshot'])['historyPeaks'], calculated['peaks'], case + ' peaks')
-    if case in cases.LIVE_RAW or (case in (cases.A, cases.ALT) and observed['stop'] is None):
+    if curated and (case in cases.LIVE_RAW or (case in (cases.A, cases.ALT) and observed['stop'] is None)):
         projection.check(root, parent, observed, case)
     return frontier
 
@@ -210,30 +210,17 @@ def attempt(trace, block, at, session, generation, height, deployment, status, r
     _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height)
     parsed = parsed['occurrences']
     q = {'id': resolution['id'], 'epoch': str(projection.BRANCH), 'job': str(generation), 'budget': '2000000'}
-    frames = []
-    for n, (r, occ, rw) in enumerate(zip(rows, parsed, resolved, strict=True)):
-        tx = stages.original_tx(occ, n)
-        frame = stages.coins._frame(q, tx)
-        frames.append(frame)
-        exact([r['ordinal'], r['txid'], r['version'], r['coinbase'], r['spent']],
-              [str(n), frame[1], str(frame[0]), frame[2], rw[1]], case + ' resolved occurrence')
-        signature = None
-        if frame[0] == 7:
-            request = stages.coins._digest_request(q, tx, 'all', rw[1])
-            request.update(source=block.hex(), start=int(occ['span'][0]), limit=int(occ['span'][1]))
-            signature = stages.signing.expected(request)
-            require(signature['status'] == 'ok', case + ' signing source')
-        exact(r['signing'], signature, case + ' original signing sites')
+    locks = [12500002, 8333334] if case in cases.LIVE_RAW or case == 'heavy600' else [0, 0]
+    exact([trace['deferred'], trace['fdldf']], locks, case + ' deposits')
+    cut = {'profile': deployment, 'parentId': block[4:36].hex(), 'parent': str(height-1), 'height': str(height),
+           'activation': '600', 'maxSubsidy': '1250000000', 'revision': 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'}
+    stages.check_resolution(case, resolution, parent, cut, parsed, resolved, block, q, locks)
+    frames = [stages.coins._frame(q, stages.original_tx(occ, n)) for n, occ in enumerate(parsed)]
     positive = stages.ORIGINALS.get(case, case)
     stages.check_scripts(case, positive, trace, parsed, frames, rows)
     if case == cases.BAD:
         exact(trace['stages'], stages.MILESTONES[:3], 'real legacy script refusal')
         return
-    locks = [12500002, 8333334] if case in cases.LIVE_RAW or case == 'heavy600' else [0, 0]
-    exact([trace['deferred'], trace['fdldf'], resolution['deposits']], [*locks, str(sum(locks))], case + ' deposits')
-    cut = {'profile': deployment, 'parentId': block[4:36].hex(), 'parent': str(height-1), 'height': str(height),
-           'activation': '600', 'maxSubsidy': '1250000000', 'revision': 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'}
-    exact(resolution['parent']['context'], cut, case + ' resolution context')
     stages.check_jobs(case, positive, trace, block, parsed, q, rows, cut)
     stages.check_recovery(case, positive, trace, block, parsed)
     if positive in (cases.C, cases.L2):
@@ -258,12 +245,13 @@ def common(a, b):
 
 
 class Observation:
-    def __init__(self, source, root, name, first, records):
+    def __init__(self, source, root, name, first, records, *, blocks=None, script=None, curated=True, profile=None):
         self.records = records
         self.name, self.root = name, root
-        self.blocks = originals(source, root, name)
-        self.script = scenario(self.blocks, name)
-        self.base, self.work = prefix(root, name)
+        self.blocks = originals(source, root, name) if blocks is None else blocks
+        self.script = scenario(self.blocks, name) if script is None else script
+        self.curated = curated
+        self.base, self.work = prefix(root, name, profile=profile)
         self.h = cases.ROOTS[name]
         self.profile = self.base['profile']['profileSha256']
         self.session = first['owner'][0]
@@ -359,7 +347,7 @@ class Observation:
         else:
             previous = self.script.parents[n]
             self.frontiers[n] = modern(self.root, n, raw(self.blocks[n]), self.states[previous], state,
-                                       self.frontiers.get(previous), self.records)
+                                       self.frontiers.get(previous), self.records, curated=self.curated)
             exact(self.agreement[n], meta(state)['history'], n + ' validator history binding')
         self.states[n] = state
 

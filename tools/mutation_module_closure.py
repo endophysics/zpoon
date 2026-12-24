@@ -113,9 +113,11 @@ def _imports(text, module):
 
 
 class Closure:
-    def __init__(self, root, roots, directory):
+    def __init__(self, root, roots, directory, *, retained_435=False):
         self.root = _direct_root(Path(root) / 'lean')
-        require_standalone(self.root)
+        if retained_435 and directory is not None:
+            raise ValueError('historical closure is read-only')
+        require_standalone(self.root, retained_435=retained_435)
         self.directory = None if directory is None else _direct_root(directory)
         self.graph = {}
         self.order = []
