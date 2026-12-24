@@ -6,7 +6,7 @@ import shutil
 
 from nu8_acceptance_exact import exact
 import nu8_acceptance_projection as projection
-from nu8_acceptance_stages import MILESTONES
+from nu8_acceptance_stages import MILESTONES, check_resolution
 import nu8_acceptance_trees as runtime
 import nu8_header_provider as headers
 import nu8_transition_anchor as anchor
@@ -194,13 +194,19 @@ def check(root,lane,case,previous,now,job,transcript):
           [parent-additional,before['deferredValueBalance']+dict(deposits).get(0,0),dict(deposits).get(1,0),
            str(int(before['chainWork'])+((1<<256)//(target+1)))],'additional economic and work projection')
     mmr = history(root,lane,h)
-    projection.check_child(root,previous['observed'],current,case,raw,h,mmr)
+    projection.check_child(root,previous['observed'],current,case,raw,h,mmr,
+                           activation=lane.activation, stop=profile['consensus'].get('nu8Stop'))
     exact(a['history'],{'leaves':h-initial,'branch':projection.BRANCH,'nodes':mmr['nodeCount'],'root':mmr['root']},
           'additional history construction')
     exact(a['charges'],dict.fromkeys(('total','pq','p2sh','dynamic','covered'),0),'coinbase sigops')
-    exact(a['resolution']['parent']['context'],{'profile':pin,'parentId':raw[4:36].hex(),'parent':str(h-1),
-          'height':str(h),'activation':str(lane.activation),'maxSubsidy':'1250000000',
-          'revision':'fe4349d6a619e05226c261a9b2517c86a5fe18bf'},'deployment resolver cut')
-    _,_,effects,_ = projection._project_transactions(previous['observed']['entries'],projection._parsed(raw),h)
+    cut = {'profile':pin,'parentId':raw[4:36].hex(),'parent':str(h-1),
+           'height':str(h),'activation':str(lane.activation),'maxSubsidy':'1250000000',
+           'revision':'fe4349d6a619e05226c261a9b2517c86a5fe18bf'}
+    parsed = projection._parsed(raw)
+    _, resolved, effects, _ = projection._project_transactions(previous['observed']['entries'], parsed, h)
+    q = {'id': f"{previous['session']}:{previous['generation']}", 'epoch': str(projection.BRANCH),
+         'job': str(previous['generation']), 'budget': '2000000'}
+    check_resolution(case, a['resolution'], previous['observed'], cut, parsed['occurrences'],
+                     resolved, raw, q, (dict(deposits).get(0,0), dict(deposits).get(1,0)))
     runtime.check(a,before,effects,work_hash[::-1].hex(),sha256(raw).hexdigest(),transcript)
     return job+1

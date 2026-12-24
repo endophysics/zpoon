@@ -3102,6 +3102,165 @@ python3 -B tools/nu8_transition_review.py reader reader.tar.xz
 python3 -B tools/nu8_transition_review.py issue --workspace "$W" --prior "$OLD" --generation "$GEN" transition.tar.xz
 ```
 
+### Generated NU8 histories and semantic reduction
+
+Use the maintained transition `worker` and its sibling `maintained` tree
+above, not a supplied H599 snapshot. `--providers` names a private Cargo
+build workspace (`target-1` through `target-4`); the issuer builds all five
+current providers locked and offline, with the shielded verifier in release
+mode and unchanged provider timeouts. The older `Proofs/Build.json` binds
+only the retained core and primitive receipts. The modern build is the
+locked, instrumented `modern-transition` directory above, **not** historical
+Zebra. The following example uses fresh absolute output paths outside the
+checkout, local fixture material only, and the standalone solver's Cargo.lock
+beside its manifest. Keep that lock and the actual generated directory. The
+seed fixes choices, not the winning solver thread or signature bytes.
+
+```sh
+nu8() { python3 -B tools/zpoon.py nu8-conformance "$@"; }
+cargo build --manifest-path tools/nu8_suffix_miner/Cargo.toml --release --offline --target-dir "$GEN"
+cargo build --manifest-path crates/bonsai-native/Cargo.toml --release --locked --offline \
+  --features fixture-factory --target-dir "$GEN"
+nu8 generate --inputs "$W/worker" --seed 20261224 --workers 2 \
+  --miner "$GEN/release/nu8-suffix-miner" --factory "$GEN/release/bonsai-native" --output "$OUT/products"
+python3 -B tools/nu8_acceptance_audit.py --output "$OUT/audits/Audits/Full"
+(cd lean && lake build nu8_selection +Zcash.Experimental.NU8.Selection)
+python3 -B tools/nu8_selection_audit.py --output "$OUT/audits/Selection"
+fresh() { op=$1; shift; nu8 "$op" --inputs "$W/worker" \
+  --reference "$REF" --providers "$PROVIDERS" --audits "$OUT/audits" "$@"; }
+fresh run --generated "$OUT/products" --jobs 3 --output "$OUT/run"
+# Alternatively exercise one observer deliberately, in its own mixed session:
+fresh run --generated "$OUT/products" --challenge continuation --output "$OUT/continuation"
+fresh run --generated "$OUT/products" --challenge authorization --output "$OUT/authorization"
+# FAILED names a failed run or a challenge above; PIN authenticates its manifest.
+fresh reduce --failure "$FAILED" --digest "$PIN" --budget 2 --output "$OUT/reduced"
+# DIGEST is the new manifest hash printed by the reducer, not PIN.
+nu8 replay --inputs "$W/worker" --evidence "$OUT/reduced" --digest "$DIGEST" \
+  --archive "$OUT/reduced.tar.xz"
+```
+
+The reducer verifies the entire failed run and recomputes its plan, not just
+a seed or a loose descriptor. `--budget 0` executes only fresh reproduction,
+one new session per implementation. The reduced capsule includes the original
+manifest and report under `initial/`, not the original run's raw streams.
+Keep that run separately by `inputManifest`. Each experiment in the reduced
+capsule has its own streams.
+On another machine extract the retained-only archive into an empty directory
+and point `replay` at it, without `--archive`. Authenticate the outer digest
+and descriptor separately. Use the same trusted reader source, compiler
+records and external input identities listed in `producer.json`. No archived
+path is a command to execute. The archive contains raw requests, original
+bytes, responses, audit/build records, plan, report and measurements, not
+programs, upstream checkouts or the previous transition delivery. Use
+`replay --output NEW` to reissue a report for one of the pinned reviewed
+deliveries. The copy keeps the prior report/manifest pairs in `reviewed/`
+(v1), `reviewed-v2/` and `reviewed-ordinary/` where applicable.
+Every other member must still match its original receipt. `readback` names
+the original producer, prior reader and current reader separately. This
+does not re-execute a worker or change the provenance of the streams.
+
+**Domain.** This is a leaf grammar, not arbitrary-chain fuzzing. H0–599
+is replayed through the configured historical actor with retained primitive
+receipts; the expired profile selects H600 before genesis. The other profile
+has active funding from genesis. The paired production route checkpoints
+H0–105 with PoW and uses full Commit thereafter. No public ancestry, fresh
+verification of every historical primitive, or enumeration of private maps
+is claimed. Suffixes have 1–4 transactions per block and at most eight
+acceptance commands. Distinct equal-work H600 siblings race in both arrival
+orders. The selector checks first reception, not completion order, including
+deferral, duplicate reception, foreign bytes, detach and repeated-tip tickets.
+The reference commits both children separately; it has no matching selector
+or operational fault API.
+
+Each `nu8-leaf-v1` choice uses SHA-256 of the revision, a zero byte, the
+unsigned 64-bit big-endian seed and the named ASCII field, reduced modulo
+its range. The split is 1–7 zats (8–14 on sibling two), tag 1–15, padding
+1–3 NOPs, header delay 1–30 s and recheck delay 1–7 s. No split output is
+spent. Only the V7 H602 spend consumes the H601 PQ coin (shared index 1,
+local index 0); fee 13 and removal 2 stay fixed. A public fixture key signs
+the newly derived digest, then a different message, with identical transaction
+effects. Both originals are committed and mined separately. H603 changes
+only the V6 reward and time on the original chain; shielded proofs, anchors
+and witnesses are reused only with identical consuming fields and parents.
+The live H600 variant changes time, not the funded source transaction. No
+new note proof is needed or credited. The independent projections check the
+ordered spent/created inventory, pool effects and history, reserve recurrence,
+recovery, both lockboxes, consumed sites, queries fixed from original bytes,
+and cache provenance. The native/local option changes Bonsai only. These
+workers use the actual SHA/BLAKE providers; the opt-in historical concrete
+BLAKE actor below is a separate component, not a switch on these workers.
+
+The retained curated core supplies other activation heights, a heavier
+shorter fork, anchor and signature separators, near-limit controls and
+supplied/operational cases. The maturity, wrong-kind, duplicate-spend,
+exclusive funding endpoint and successor component expectations are not
+new authorized histories. Existing discrepancies retain their selected
+dispositions. Read `report.json` by lane, origin and stage. Event counts
+are not cost bounds; timing includes orchestration and reader work. No
+generator failure or discarded case gives coverage.
+
+**Observation ownership.** `events` contains native command results with
+`publicationGeneration` and primitive calls with `attemptGeneration`. Join
+calls by `session`, `attemptGeneration`, `rawSha256`, `stage`, `site` and
+zero-based callback `ordinal` within the site. Transparent sites are
+`[family, transaction occurrence, local input]`, shielded sites are
+`[pool, transaction occurrence, role, index]`. Ordinal is not the script
+opcode ordinal. A stale command or detach need not have an attempt. Do not
+join calls on the resulting generation or infer validator cost from timings.
+
+**Failures.** A failed comparison exits nonzero and preserves a classified
+report. Only semantic disagreement on the H602 continuation's typed inventory
+or the failed PQ callback's message in `mixed` is reducible. Missing evidence,
+harness errors and operational failures do not establish either predicate.
+An unsafe interruption stops that session; `availability` distinguishes
+partial streams, absent frames and unexecuted sides. Inspect raw captures
+even if a build or integrity failure prevents sealing. A successful detached
+readback confirms the report, not a successful experiment.
+
+For ordinary failures see `failure.observations.adjudication`: `affected`
+identifies the reporting side(s), `failed` names the differing field, and
+`healthyRequest` and `healthySites` identify the checked positive transition.
+A typed-inventory discrepancy can affect native, local, both candidate
+modes, or Zebra alone. A joint candidate/Zebra discrepancy is unsupported,
+even if the stale inventories agree. The reader retains the evidence and
+reports `unsupported joint candidate/reference inventory discrepancy` without
+witness or reduction credit. It does not vote among reporters.
+For supported disputes the reader checks the other state coordinates, uses the child
+inventory projected from the original transactions and checked predecessor
+for installed queries, and checks reapplication independently. A wrong PQ
+message does not exempt the callback's owner, key, signature, result or cache
+context. Neither discrepancy excuses a missing healthy verification site or
+a foreign request. Multiple unrelated errors do not earn reduction credit.
+
+After decoding, refusals and successes must report the same source-derived
+identity fields: the configured NU8 branch at the child height, block hash
+and parent, and every ordered transaction's original bytes by length and
+digest, version, branch, transaction and authorization IDs and signed removal
+balance. The last is V7's NSM delta (zero if absent), zero for V5/V6.
+This check precedes refusal-site adjudication, including with tracing off.
+It does not require successful spending or balanced economics. A codec
+refusal has no decoded identity.
+
+`--challenge` tests just one predicate on a copy: substitute the pre-rejection
+inventory at healthy continuation, or associate the failed callback with the
+other signed message. Credit requires clean full comparisons on the unmodified
+streams. `challenge-detected` is not a validator defect. Without that flag the
+same classifier observes actual discrepancies without injecting anything.
+
+The budget counts attempted proposals after mandatory reproduction. First
+prune unrelated commands and detach/reapply; only then try the pre-issued
+one-output, zero-delay pair with new signatures, commitments and work.
+Acceptance requires the same property, affected sides, occurrence and
+prerequisite, and a strict lexicographic decrease in commands, transaction
+occurrences, original bytes and summed header seconds. Freshness follows
+the required signing messages, signatures and originals; a consistently
+wrong reported message need not change. The fixed prefix, H600–601, failed H602 and
+healthy H602 are required. No global minimum is claimed. A lost distinction
+or stage change rejects the proposal; timeout or incomplete evidence blocks
+it. Both stop this dependent sequence. `report.json` checkpoints `last`
+before the next attempt, accounts for unattempted proposals and distinguishes
+unstable reproduction (no new witness) from successful shrinkage.
+
 ### Experimental NU8 economics
 
 `Zcash.Experimental.NU8.Economics.prepare` and `staged` take the parent,

@@ -67,24 +67,20 @@ def identity(raw, height, before, attempt, reference):
     require(decoded['status'] == decoded['contextCheck'] == 'ok' and not decoded['duplicateTxids'] and
             not decoded['legacyTailMutated'], 'independent commitments')
     _, frames, effects, _ = projection._project_transactions(before['entries'], decoded, height)
-    transactions = []
+    expected = operations.decoded_identity(decoded, height, consensus(before)['tip'])
+    transactions = expected['transactions']
     events = []
-    for i,(item,row,frame) in enumerate(zip(decoded['occurrences'],attempt['resolution']['rows'],frames,strict=True)):
-        tx = bytes.fromhex(item['rawHex'])
-        txid = projection._display(item['txid'])
-        exact([row['txid'],int(row['fee']),int(row['voluntary'])], [txid,frame[4],frame[5]], 'transaction accounting')
-        transactions.append({'ordinal':i,'bytes':len(tx),'sha256':sha256(tx).hexdigest(),
-            'version':int(item['format'][1:]),'txid':txid,'auth':projection._display(item['authorizationLeaf']),
-            'removalBalance':-frame[5], 'branch':projection.BRANCH})
+    for tx,row,frame in zip(transactions,attempt['resolution']['rows'],frames,strict=True):
+        txid = tx['txid']
+        exact([row['txid'],int(row['fee']),int(row['voluntary']),tx['removalBalance']],
+              [txid,frame[4],frame[5],-frame[5]], 'transaction accounting')
         events.extend([f'tx {txid}',f'checked {txid} {frame[4]}'])
         for c in frame[1]:
             lock = ('pq {} {} {}'.format(c['format'],c['scheme'],c['commitment']) if c['kind'] == 'pq'
                     else 'legacy '+c['script'])
             events.append('spent {} {} {} {} {} {} {}'.format(txid,c['hash'],c['index'],c['created'],
                           str(c['coinbase']).lower(),c['value'],lock))
-    expected = {'hash':header(raw),'height':height,'branch':projection.BRANCH,'parent':consensus(before)['tip'],
-                'transactions':transactions}
-    exact(reference['identity'],expected,'reference ordered transaction/authorization identity')
+    exact(reference.get('identity'),expected,'reference ordered transaction/authorization identity')
     return {'transactionRoot':decoded['transactionRoot'],'authorizationRoot':decoded['authorizationRoot'],
             'commitment':decoded['combinedCommitment'],'transactions':transactions,'effects':effects,
             'coins':[{'ordinal':i,'spent':f[1],'created':f[2]} for i,f in enumerate(frames)]}, events, frames
@@ -168,6 +164,12 @@ REFUSALS = {
 
 
 def refusal(case, frame, parent, row, trace=True):
+    site, _ = inspect_refusal(case, frame, parent, row, trace)
+    return site
+
+
+def inspect_refusal(case, frame, parent, row, trace=True):
+    """Return the reached site and the same checked occurrences for callback verification."""
     stage, site = REFUSALS[case]
     raw = bytes.fromhex(frame['sourceHex'])
     status = 'deferred' if case in (t.CLOCK,t.additional.FUTURE) else 'rejected'
@@ -179,12 +181,11 @@ def refusal(case, frame, parent, row, trace=True):
     if stage == 'codec':
         exact(row['events'], [], 'codec rejection before router')
         require('identity' not in row, 'unparsed source identity')
+        return site, None
+    decoded = operations.refusal_identity(row, raw, parent)
+    if not trace:
+        exact([row['events'],row['operations']], [[],[]], 'disabled refusal trace')
     else:
-        exact([row['identity']['hash'],row['identity']['parent'],row['identity']['height']],
-              [header(raw),parent['tip'],parent['height']+1],case+' refusal header')
-        if not trace:
-            exact([row['events'],row['operations']], [[],[]], 'disabled refusal trace')
-            return site
         if stage not in ('block','equihash') or case == extras.EXCESS:
             exact(row['events'][:5], ['target','equihash','merkle','limits','clock '+str(frame['receivedAt'])],
                   case+' full semantic route')
@@ -192,4 +193,4 @@ def refusal(case, frame, parent, row, trace=True):
             require('sigops 20001 20000' in row['events'], 'missing excess sigop count')
         if stage == 'context':
             require(any(e.startswith('verified ') for e in row['events']), 'context before semantic verification')
-    return site
+    return site, decoded

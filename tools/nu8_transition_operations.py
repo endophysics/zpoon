@@ -4,6 +4,10 @@ from hashlib import sha256
 
 from nu8_acceptance_exact import exact
 import nu8_acceptance_projection as projection
+import nu8_acceptance_bundles as bundles
+import v7_digest_reference as signing
+import v7_legacy_reference as legacy
+import v7_pq_reference as pq
 from review_transport import require
 from v7_reference import compact
 
@@ -121,22 +125,104 @@ def verify(row, attempt, transactions, frames, prior):
     return [check_site(row,key,sites[key],prior,groups[key]) for key in sorted(sites)]
 
 
-def refusal(row, raw, attempt, prior):
+def script_callback(q, source, version, detail, spent, pool, index):
+    if version != 7:
+        coin = [c for c in spent if c['kind'] == 'legacy'][index]
+        exact(coin['script'], '51', 'refusal old script')
+        exact(detail['transparent']['inputs'][index]['scriptSig']['wireHex'], '', 'refusal old script')
+        return [], 'ok'
+    result = signing.expected(projection.coins._digest_request(q,source,'all',spent))
+    require(result['status'] == 'ok', 'refusal source signing')
+    kind = pool.lower()
+    matches = [s['digest'] for s in result['signatures'] if s['kind'] == kind and s['index'] == index]
+    require(len(matches) == 1, 'refusal script signing site')
+    message, = matches
+    coin = [c for c in spent if c['kind'] == kind][index]
+    record = detail['inputs' if pool == 'Legacy' else 'pqInputs'][index]
+    locktime = 0 if detail['lockTime'] is None else int(detail['lockTime'][0])
+    sequence = int(record['sequence'][0])
+    script = record['auth']['scriptSig'][2]
+    if pool == 'Legacy':
+        result = legacy.execute({'unlock':script, 'lock':coin['script'], 'lockTime':locktime,
+                                 'sequence':sequence, 'inputIndex':index,
+                                 'outputCount':len(detail['outputs']), 'message':message})
+        return callbacks(pool, {'events':result['events']}), result['status']
+    encoded = bytes.fromhex(script)
+    args, body = pq.parse(encoded, bytes.fromhex(coin['commitment']))
+    outcome, events, _ = pq.execute(args,body,len(encoded),locktime,sequence,bytes.fromhex(message))
+    return callbacks(pool, {'message':message,'events':events}), outcome
+
+
+def remember(coins, observed):
+    for entry in observed['entries']:
+        coin = projection._coin(entry)
+        coins[coin['hash'], int(coin['index'])] = coin
+
+
+def decoded_identity(decoded, height, parent):
+    """The paired suffix is in the checked NU8 epoch, even on early rejection."""
+    header = decoded['header']
+    exact(header['parentHash'], parent, 'decoded identity parent')
+    transactions = []
+    for occ in decoded['occurrences']:
+        data = bytes.fromhex(occ['rawHex'])
+        version = int(occ['format'][1:])
+        exact(int.from_bytes(data[8:12], 'little'), projection.BRANCH, 'decoded transaction branch')
+        # V5/V6 have no NSM delta. Read V7's signed wire value before
+        # any balance, input availability or authorization requirements.
+        removal = 0
+        if version == 7:
+            deltas = occ['envelope']['value']['deltas']
+            removal = next((int(v) for t, variant, v in deltas if (t, variant) == ('6', '0')), 0)
+        transactions.append({'ordinal':occ['ordinal'], 'bytes':len(data), 'sha256':sha256(data).hexdigest(),
+            'version':version, 'txid':projection._display(occ['txid']),
+            'auth':projection._display(occ['authorizationLeaf']), 'removalBalance':removal,
+            'branch':projection.BRANCH})
+    return {'hash':header['hash'], 'height':height, 'parent':parent, 'branch':projection.BRANCH,
+            'transactions':transactions}
+
+
+def refusal_identity(row, raw, parent):
+    decoded = projection.block.expected(dict(id='refusal',job=1,sourceHex=raw.hex(),start=0,limit=len(raw),
+                                             countBudget=100,budget=2000000))
+    require(decoded['status'] == 'ok', 'refusal source decoding')
+    expected = decoded_identity(decoded, parent['height'] + 1, parent['tip'])
+    exact(row.get('identity'), expected, 'refusal decoded identity')
+    return decoded['occurrences']
+
+
+def refusal(row, raw, attempt, prior, predecessor, coin_history=None):
+    parent = predecessor['historical']['snapshot'][0]['state']
+    decoded = refusal_identity(row, raw, parent)
+    return refusal_sites(row, decoded, attempt, prior, predecessor, coin_history)
+
+
+def refusal_sites(row, decoded, attempt, prior, predecessor, coin_history=None):
     # Early exit may cancel siblings. Check actual site ownership and allowed
     # prefixes, not a fictional complete success. Only check_site can grant
     # credit and only against the independently resolved consuming occurrence.
     txs = row['identity']['transactions']
-    decoded = projection.block.expected(dict(id='refusal',job=1,sourceHex=raw.hex(),start=0,limit=len(raw),
-                                             countBudget=100,budget=2000000))['occurrences']
     q = {'id':'refusal','epoch':str(projection.BRANCH),'job':'1','budget':'2000000'}
-    allowed = {}
-    for i,(tx,occ) in enumerate(zip(txs,decoded,strict=True)):
+    allowed, sources, inputs_by_occurrence, details = {}, [], [], []
+    current = {(c['hash'], int(c['index'])): c for c in map(projection._coin, predecessor['entries'])}
+    require(len(current) == len(predecessor['entries']), 'duplicate predecessor coin')
+    inventory = dict(coin_history or ())
+    inventory.update(current)
+    height = row['identity']['height']
+    for i,occ in enumerate(decoded):
         data = bytes.fromhex(occ['rawHex'])
         source = projection._source(data)
-        version, txid, _, inputs, _, detail = projection.coins._frame(q,dict(source=source,ordinal=str(i),selection=None))
-        exact([tx[k] for k in ('ordinal','bytes','sha256','txid','auth','version','branch')],
-              [i,len(data),sha256(data).hexdigest(),txid,projection._display(occ['authorizationLeaf']),version,projection.BRANCH],
-              'refusal original transaction')
+        tx_source = dict(source=source,ordinal=str(i),selection=None)
+        version, txid, cb, inputs, outputs, detail = projection.coins._frame(q,tx_source)
+        sources.append(tx_source)
+        inputs_by_occurrence.append(inputs)
+        details.append(detail)
+        for n,out in enumerate(outputs):
+            coin = {'hash':txid, 'index':str(n), **out, 'created':str(height),
+                    'coinbase':cb, 'version':str(version), 'creator':str(i)}
+            if projection.coins._eligible(coin):
+                inventory[txid,n] = coin
+        exact([txs[i]['txid'], txs[i]['version']], [txid, version], 'refusal input identity')
         for pool in SCRIPT:
             for n in range(sum(kind==pool.lower() for _,_,kind in inputs)):
                 allowed[i,pool,n] = []
@@ -156,17 +242,37 @@ def refusal(row, raw, attempt, prior):
         require(key in allowed, 'foreign refusal site')
         i,pool,index = key
         dispatch = allowed[key]
-        body = receipts[len(dispatch):]
+        inputs = inputs_by_occurrence[i]
+        spent = [inventory.get((h,n)) for h,n,_ in inputs]
+        if any(c is None or c['kind'] != kind for c,(_,_,kind) in zip(spent,inputs,strict=True)):
+            spent = None
+        require(spent is not None, 'refusal unavailable predecessor coins')
+        if 'resolution' in attempt:
+            exact(attempt['resolution']['rows'][i]['spent'], spent, 'refusal typed predecessor coins')
         messages = []
-        for (role,n), e in zip(dispatch,receipts[:len(dispatch)],strict=True):
-            msg = dict(message=e['message'],role=role,index=n)
+        if dispatch:
+            if txs[i]['version'] == 7:
+                result = signing.expected(projection.coins._digest_request(q,sources[i],'all',spent))
+                require(result['status'] == 'ok', 'refusal source signing')
+                kinds = {'spendSignature':'spend','actionSignature':'action','binding':'binding'}
+                typ = POOLS.index(pool) + 2
+                by_site = {(s['type'],s['kind'],s['index']):s['digest'] for s in result['signatures']}
+                messages = [dict(role=role,index=n,
+                                 message=by_site[typ,kinds[role],None if role == 'binding' else n])
+                            for role,n in dispatch]
+            else:
+                plan = bundles.legacy_plan(bytes.fromhex(decoded[i]['rawHex']),txs[i]['version'],pool.lower(),spent)
+                binding = next(c['args']['message'] for c in plan['calls'] if c['role'] == 'binding')
+                messages = [dict(role='shared',index=0,message=binding)]
+        body = receipts[len(dispatch):]
+        for msg, e in zip(messages,receipts[:len(dispatch)]):
             exact(e,dict(msg,request=row['requestId'],occurrence=i,txid=txs[i]['txid'],pool=pool,
                          context='',event='dispatch'),'wrong pool dispatch')
-            messages.append(msg)
         if not body:
             continue
         digest = body[0]['context']
-        require(len(bytes.fromhex(digest))==32 and (not dispatch or messages[-1]['message']==digest), 'cache binding mismatch')
+        expected_digest = messages[-1]['message'] if dispatch else context(txs[i],pool,spent)
+        exact(digest,expected_digest,'refusal cache binding')
         base = dict(request=row['requestId'],occurrence=i,txid=txs[i]['txid'],pool=pool,index=index,context=digest)
         actions = []
         for event in body:
@@ -176,15 +282,11 @@ def refusal(row, raw, attempt, prior):
                       'bonsai':{'key','message','signature','signing','accepted'}}
             require(set(payload)==fields[payload['event']]|{'event'}, 'surplus refusal receipt')
             actions.append(payload)
+        expected_callbacks, outcome = (script_callback(q,sources[i],txs[i]['version'],details[i],spent,pool,index)
+                                       if pool in SCRIPT else ([], None))
         if actions == [cache('hit')]:
-            # No credit for a failure or another hit. For script hits in a
-            # rejected block the source may have been spent on this branch.
-            source = next((grouped(p).get((j,pool,index)) for p in reversed(prior)
-                           for j,tx in enumerate(p['identity']['transactions']) if dict(tx,ordinal=i)==txs[i]
-                           and any(e.get('result')=='inserted' for e in grouped(p).get((j,pool,index),[]))),None)
-            require(source is not None, 'orphan refusal cache hit')
-            check_site(row,key,(digest,[{k:v for k,v in x.items() if k not in base}
-                                         for x in source[len(dispatch)+1:-2]],messages),prior,receipts)
+            # Only a complete, source-bound successful insertion grants a hit.
+            check_site(row,key,(digest,expected_callbacks,messages),prior,receipts)
             continue
         require(actions[0] == cache('miss'), 'missing cache miss')
         tail = [a for a in actions[1:] if a['event']=='cache']
@@ -193,12 +295,30 @@ def refusal(row, raw, attempt, prior):
         types = [e['event'] for e in callback]
         require(types in ([[],['checker'],['checker','bonsai']] if pool=='Pq' else [[],['legacy']] if pool=='Legacy' else [[]]),
                 'surplus refusal callback')
-        if pool in SCRIPT and 'resolution' in attempt:
-            spent = attempt['resolution']['rows'][i]['spent']
-            exact(digest,context(txs[i],pool,spent),'refusal previous coin context')
-            for site in attempt['transparent'][pool.lower()]:
-                if (site['occurrence'],site['index']) == (i,index) and tail:
-                    exact(callback,callbacks(pool,site),'refusal callback binding')
-                    exact(tail,[cache('failed')] if site['outcome']!='ok' else [cache('verified'),cache('inserted')],
-                          'refusal script verdict')
+        if pool in SCRIPT:
+            exact(callback, expected_callbacks if tail else expected_callbacks[:len(callback)],
+                  'refusal callback binding')
+            if tail:
+                exact(tail,[cache('verified'),cache('inserted')] if outcome == 'ok' else [cache('failed')],
+                      'refusal script verdict')
+            if 'resolution' in attempt:
+                for site in attempt['transparent'][pool.lower()]:
+                    if (site['occurrence'],site['index']) == (i,index) and tail:
+                        exact(callback,callbacks(pool,site),'refusal callback binding')
+                        exact(tail,[cache('failed')] if site['outcome']!='ok' else [cache('verified'),cache('inserted')],
+                              'refusal script verdict')
     return groups
+
+
+def target(case, groups):
+    targets = {'h602-bad-pq-signature':(1,'Pq',0),
+               'h601-bad-legacy-auth':(1,'Legacy',0),
+               'live-h602-bad-binding':(0,'Ironwood',0),
+               'h603-bad-old-binding':(1,'Orchard',0),
+               'h603-bad-orchard':(1,'Orchard',0),
+               'h603-bad-sapling':(1,'Sapling',0),
+               # This compound rejection stops at verification, not the later anchor check.
+               'h601-foreign-anchor':(3,'Ironwood',0)}
+    if case in targets:
+        site = groups.get(targets[case], [])
+        require(site and site[-1].get('result') == 'failed', 'missing required failed refusal site')

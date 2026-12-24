@@ -6,6 +6,7 @@ receipt substitution as a primitive failure or runs a native verifier.
 from hashlib import sha256
 import json
 
+import fees_reference as fees
 from ironwood_recovery_reference import check_action
 from nu8_acceptance_bundles import legacy_plan
 from nu8_acceptance_exact import exact
@@ -199,8 +200,98 @@ def isolated_parent(root, case):
     return previous
 
 
+def check_resolution(name, resolution, parent, context, occurrences, frames, raw, q, locks):
+    """Bind the complete consumed input and arithmetic trace to checked sources."""
+    state = parent['historical']['snapshot'][0]['state']
+    exact([state['tip'], state['height']], [raw[4:36][::-1].hex(), int(context['height']) - 1],
+          name + ' resolution checked predecessor')
+    initial = [state[k + 'ValueBalance'] for k in ('transparent', 'sprout', 'sapling', 'orchard', 'ironwood', 'deferred')]
+    initial.append(parent['fdldf'])
+    parent_coins = [projection._coin(c) for c in parent['entries']]
+    entries = [{'key': {'hash': c['hash'], 'index': c['index']}, 'coin': c} for c in parent_coins]
+    exact(resolution['parent'], {'context': context, 'balances': list(map(str, initial)),
+                                 'reserve': str(state['nsmValueBalance']), 'entries': entries},
+          name + ' resolution parent')
+    exact(len(resolution['rows']), len(occurrences), name + ' resolution rows')
+    current = {(c['hash'], int(c['index'])): c for c in parent_coins}
+    physical = initial[:5]
+    for ordinal, (occ, resolved, row) in enumerate(zip(occurrences, frames, resolution['rows'], strict=True)):
+        cb, spent, outputs, balances, fee, removal = resolved
+        body = original_tx(occ, ordinal)
+        version, txid, _, _, _, _ = coins._frame(q, body)
+        for coin in spent:
+            exact(current.pop((coin['hash'], int(coin['index'])), None), coin, name + ' resolution spend')
+        created = []
+        for index, output in enumerate(outputs):
+            coin = {'hash': txid, 'index': str(index), **output, 'created': context['height'],
+                    'coinbase': cb, 'version': str(version), 'creator': str(ordinal)}
+            if coins._eligible(coin):
+                current[(txid, index)] = coin
+                created.append(coin)
+        signing_result = deltas = economics = None
+        if version == 7:
+            request = coins._digest_request(q, body, 'all', spent)
+            request.update(source=raw.hex(), start=int(occ['span'][0]), limit=int(occ['span'][1]))
+            signing_result = signing.expected(request)
+            need(signing_result['status'] == 'ok', name + ' signing source')
+            source = {'bytes': raw.hex(), 'start': str(occ['span'][0]), 'limit': str(occ['span'][1])}
+            deltas = fees.observe({'mode': 'declared', 'source': source})['deltas']
+            if cb:
+                value = fees.declared(source)
+                fields = fees.coinbase(value['effects'][1])
+                span = value['maps'][1]['records'][list(value['effects']).index(1)]['payloadSpan']
+                economics = {'height': str(fields['height']), 'subsidy': str(fields['subsidy']),
+                             'deposits': [[str(k), str(v)] for k, v in fields['deposits']], 'span': span}
+        flows = [[sum(int(c['value']) for c in spent), sum(int(c['value']) for c in outputs)], [0, 0]]
+        flows += [[max(b, 0), max(-b, 0)] for b in balances]
+        physical = [b - a + z for b, (a, z) in zip(physical, flows, strict=True)]
+        expected_row = {'ordinal': str(ordinal), 'version': str(version), 'coinbase': cb, 'txid': txid,
+                        'spent': spent, 'created': created, 'signing': signing_result, 'fee': str(fee),
+                        'voluntary': str(removal), 'deltas': deltas, 'economics': economics,
+                        'flows': [[str(a), str(b)] for a, b in flows],
+                        'grossIn': str(sum(a for a, _ in flows)), 'grossOut': str(sum(b for _, b in flows)),
+                        'after': list(map(str, physical))}
+        exact(row, expected_row, name + ' resolution row ' + str(ordinal))
+    inventory = sorted(current.values(), key=lambda c: (int.from_bytes(bytes.fromhex(c['hash']), 'little'), int(c['index'])))
+    exact(resolution['inventory'], inventory, name + ' resolution inventory')
+    gross = sum(f[4] for f in frames)
+    voluntary = sum(f[5] for f in frames)
+    reserve = state['nsmValueBalance']
+    height = int(context['height'])
+    scheduled = (1_250_000_000 // 2 // 3) // (1 << ((1458 + height - 480) // 864))
+    additional = (reserve * (6_931_680_000 // 864) + 9_999_999_999) // 10_000_000_000
+    mandatory = 6 * gross // 10
+    child = reserve - additional + mandatory + voluntary
+    final = physical + [initial[5] + locks[0], initial[6] + locks[1]]
+    cb = frames[0]
+    minted = sum(int(c['value']) for c in cb[2]) - sum(cb[3])
+    source = projection._source(bytes.fromhex(occurrences[0]['rawHex']))
+    if occurrences[0]['format'] == 'v7':
+        declared = fees.declared(source)
+        fields = fees.coinbase(declared['effects'][1])
+        deposits = [(kind, value) for kind, value in enumerate(locks) if value]
+        exact((fields['height'], fields['subsidy'], fields['deposits'], declared['feeDelta']),
+              (height, scheduled + additional, deposits, gross), name + ' coinbase economic claim')
+        exact(minted + cb[5], scheduled + additional - sum(locks) + gross - mandatory,
+              name + ' coinbase payout')
+    else:
+        projection.legacy_claim(parent['historical']['profile']['consensus'], height, minted, *locks,
+                                scheduled + additional, gross - mandatory)
+    summary = {'id': q['id'], 'scope': 'conditional-coins', 'grossFees': gross,
+               'voluntary': voluntary, 'coinbaseVoluntary': frames[0][5], 'mandatory': mandatory,
+               'miner': gross - mandatory, 'scheduled': scheduled, 'additional': additional,
+               'subsidy': scheduled + additional, 'deposits': sum(locks),
+               'afterPayout': reserve - additional, 'afterFees': reserve - additional + mandatory,
+               'childReserve': child, 'physicalDelta': sum(physical) - sum(initial[:5]),
+               'issuedDelta': sum(final) - sum(initial), 'reserveDelta': child - reserve}
+    for key, value in summary.items():
+        exact(resolution[key], value if key in ('id', 'scope') else str(value), name + ' resolution ' + key)
+    exact(resolution['balances'], list(map(str, final)), name + ' resolution balances')
+    exact(set(resolution), set(summary) | {'parent', 'rows', 'inventory', 'balances'}, name + ' resolution fields')
+ 
+ 
 def operation_check(name, a, original, session, generation, success, *, root, profile, fault='',
-                    parent=None, transcript=None):
+                    parent=None, transcript=None, history=None):
     fields, stages = expected(name, success, fault, generation, root)
     need(set(a) == fields and a['stages'] == stages, name + ' stage prefix')
     raw = bytes.fromhex(original['sourceHex'])
@@ -240,21 +331,10 @@ def operation_check(name, a, original, session, generation, success, *, root, pr
     occurrences = parsed['occurrences']
     _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height)
     q = {'id': resolution['id'], 'epoch': str(projection.BRANCH), 'job': str(generation), 'budget': '2000000'}
-    frames = []
-    for i, (row, occ, resolved_row) in enumerate(zip(rows, occurrences, resolved, strict=True)):
-        body = original_tx(occ, i)
-        frame = coins._frame(q, body)
-        frames.append(frame)
-        version, txid, cb, _, _, _ = frame
-        exact([row['ordinal'], row['txid'], row['version'], row['coinbase'], row['spent']],
-              [str(i), txid, str(version), cb, resolved_row[1]], name + ' resolution occurrence')
-        signature = None
-        if version == 7:
-            request = coins._digest_request(q, body, 'all', resolved_row[1])
-            request.update(source=original['sourceHex'], start=int(occ['span'][0]), limit=int(occ['span'][1]))
-            signature = signing.expected(request)
-            need(signature['status'] == 'ok', name + ' signing source')
-        exact(row['signing'], signature, name + ' original signing sites')
+    locks = (12500002, 8333334) if name.startswith('live-') or case == FUNDED else (0, 0)
+    need((a['deferred'], a['fdldf']) == locks, name + ' lockboxes')
+    check_resolution(name, resolution, parent, cut, occurrences, resolved, raw, q, locks)
+    frames = [coins._frame(q, original_tx(occ, i)) for i, occ in enumerate(occurrences)]
     check_scripts(name, case, a, occurrences, frames, rows)
     cost = int(case in (C, L2))
     if cost:
@@ -264,13 +344,12 @@ def operation_check(name, a, original, session, generation, success, *, root, pr
         need(rows[2]['spent'][0]['creator'] == '1' and rows[2]['spent'][0]['hash'] == rows[1]['txid'] and
              [(r['fee'], r['voluntary']) for r in rows] == [('0', '0'), ('7', '0'), ('4', '0'), ('11', '3')],
              name + ' same-block V7 to V5')
-    locks = (12500002, 8333334) if name.startswith('live-') or case == FUNDED else (0, 0)
-    need((a['deferred'], a['fdldf']) == locks and int(resolution['deposits']) == sum(locks), name + ' lockboxes')
     if 'shielded' in fields:
         check_jobs(name, case, a, raw, occurrences, q, rows, cut)
         check_recovery(name, case, a, raw, occurrences)
     if 'history' in fields:
-        history = projection._history(root, case)
+        if history is None:
+            history = projection._history(root, case)
         exact(a['history'], {'leaves': height - 599, 'branch': projection.BRANCH, 'nodes': history['nodeCount'],
                              'root': history['root']}, name + ' history construction')
         if transcript is None:

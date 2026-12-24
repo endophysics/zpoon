@@ -119,8 +119,9 @@ def _probe(raw, height, plan):
 
 
 class Plan:
-    def __init__(self, root, lane, oracle):
-        boot = t.configured(root,lane)
+    def __init__(self, root, lane, oracle, *, boot=None):
+        if boot is None:
+            boot = t.configured(root,lane)
         folder = root/lane.prefix
         self.profile = load(folder/'initialize.jsonl')['profileSha256']
         self.history = Coins()
@@ -253,8 +254,14 @@ def derive(root, transcript, *, executable=None):
             if lane.name not in t.UNPAIRED and lane.prefix not in plans:
                 plans[lane.prefix] = Plan(root,lane,oracle)
         exact(list(oracle.used),list(oracle._values),'unused or reordered query primitive')
+    # The existing supplement was collected by the unmodified query owner.
+    # Keep that immutable producer identity when consuming the retained file.
+    legacy = dict(sha256='68bd466dcd08e77699ce6ae7d9c5767a7b2cce5aa30fbc591553a12077a39cd5',bytes=14252)
+    collector = identity.info(Path(__file__).resolve())
+    if executable is None and supplement['binding']['collector'] == legacy:
+        collector = legacy
     binding = dict(provider=provider,build=identity.info(root/'Proofs/Build.json'),
-                   retainedSha256=canonical_hash(transcript),collector=identity.info(Path(__file__).resolve()),
+                   retainedSha256=canonical_hash(transcript),collector=collector,
                    plans={k:canonical_hash(v.summary) for k,v in plans.items()},
                    scope='additional tree compressions only; not admission, proof verification or new state reads')
     if executable is not None:

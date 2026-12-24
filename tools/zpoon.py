@@ -337,8 +337,12 @@ def main() -> int:
     replay.add_argument("--stop-height", type=int, required=True)
     for option in ("deadline-seconds", "disk-gib", "reserve-gib", "memory-gib"):
         replay.add_argument("--" + option, required=True, type=int)
+    import nu8_conformance
+    nu8_conformance.register(sub)
     args = parser.parse_args()
     try:
+        if args.command == "nu8-conformance":
+            return nu8_conformance.execute(args)
         if args.command == "consumer":
             client = ROOT / "examples/public"
             package = ROOT / "lean"
