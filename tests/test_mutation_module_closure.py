@@ -18,6 +18,20 @@ from v5_wire_mutations import mutation_closure, seed_overlay
 
 
 class ModuleClosureControls(unittest.TestCase):
+    def test_root_modules_participate_in_reverse_closure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lean = Path(temp).resolve()
+            leaf = Path('Zcash/Leaf.lean')
+            (lean / 'Zcash').mkdir()
+            (lean / leaf).write_text('module\npublic def value := 1\n')
+            (lean / 'Zcash.lean').write_text('module\npublic import Zcash.Leaf\n')
+            (lean / 'Tests.lean').write_text('module\nimport Zcash\n')
+            self.assertEqual(mutation_closure(lean, {leaf}, {Path('Tests.lean')}),
+                             {leaf, Path('Zcash.lean'), Path('Tests.lean')})
+            (lean / 'TestsExtra.lean').write_text('module\nimport Zcash\n')
+            with self.assertRaisesRegex(ValueError, 'unapproved project module path'):
+                mutation_closure(lean, {leaf}, {Path('TestsExtra.lean')})
+
     def test_blake_private_body_and_companion_controls(self):
         lean = ROOT / 'lean'
         module = 'Zcash.Primitives.Blake2b.CompressionProofs'

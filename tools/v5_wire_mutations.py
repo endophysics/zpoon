@@ -110,8 +110,9 @@ def mutation_closure(lean: Path, changed: set[Path], roots: set[Path]) -> set[Pa
     require_standalone(lean)
 
     def visit(path: Path) -> None:
-        if (path.is_absolute() or not path.parts or path.parts[0] not in ('Zcash', 'Tests')
-                or '..' in path.parts or path.suffix != '.lean'):
+        namespace = path.parts[0] if len(path.parts) > 1 else path.stem
+        if (path.is_absolute() or '..' in path.parts or path.suffix != '.lean'
+                or namespace not in ('Zcash', 'Tests')):
             raise ValueError('unapproved project module path: ' + str(path))
         if path in graph:
             return
