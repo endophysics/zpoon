@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -111,9 +112,10 @@ class BoundaryControls(unittest.TestCase):
         nodes = public_consumer._scan(client, package)
         self.assertEqual(nodes["PublicClient"]["imports"][-1]["phase"], "meta")
         self.assertTrue(nodes["Zcash.Good"]["imports"][-1]["exported"])
-        deeper.write_text("module\nimport Zcash.Meta.Hidden\n")
-        with self.assertRaisesRegex(ValueError, "Zcash.Meta.Hidden"):
-            public_consumer._closure(client, package)
+        for name in ("Zcash.Meta.Hidden", "ZpoonIronwood.Invocation", "ZpoonPallas.Concrete"):
+            deeper.write_text(f"module\nimport {name}\n")
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, re.escape(name)):
+                public_consumer._closure(client, package)
 
     def test_missing_and_unsupported_sources_fail(self):
         package = self.consumer / "dependency"
@@ -332,6 +334,10 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with patch.object(public_consumer.subprocess, "run", return_value=resolution(foreign)):
             with self.assertRaisesRegex(ValueError, "unexpected resolved artifact"):
                 public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
+            foreign.unlink()
+            foreign.symlink_to(artifact)
+            with self.assertRaisesRegex(ValueError, "unexpected resolved artifact"):
+                public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
         source.write_text("module\nprelude\nimport Tests.Hidden\n")
         with self.assertRaisesRegex(ValueError, "Tests.Hidden"):
             public_consumer._scan(client, package)
@@ -497,6 +503,44 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with patch.object(public_consumer.subprocess, "run", return_value=resolver(toolchain / "lib/lean/Mathlib/Algebra.olean")):
             with self.assertRaisesRegex(ValueError, "CompElliptic.Pasta -> Mathlib.Algebra"):
                 public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
+
+    def test_focused_client_cannot_reach_ironwood_through_allowed_prefix(self):
+        package = self.consumer / "dependency"
+        client = self.consumer / "FocusedClient.lean"
+        client.write_text("module\nimport Zcash.Primitives.Hash\n")
+        hash_module = package / "Zcash/Primitives/Hash.lean"
+        hash_module.parent.mkdir(parents=True)
+        for name in ("Zcash.Primitives.Ironwood", "Zcash.Pools.Orchard.Statement.Ironwood"):
+            with self.subTest(name=name):
+                ironwood = package.joinpath(*name.split(".")).with_suffix(".lean")
+                ironwood.parent.mkdir(parents=True, exist_ok=True)
+                ironwood.write_text("import Init\n")
+                hash_module.write_text(f"module\nmeta import {name}\n")
+                closure = public_consumer._scan(client, package, client_module="FocusedClient")
+                with self.assertRaisesRegex(ValueError, re.escape(name)):
+                    public_consumer._check_focused(closure, public_consumer._LEAF_BOUNDARY)
+
+    def test_ironwood_client_requires_explicit_git_selection_and_job(self):
+        job = self.consumer / "job.json"
+        job.touch()
+        selected = ("ironwood_client",)
+        git = {"git_url": "file:///repo", "revision": "a" * 40}
+        with self.assertRaisesRegex(ValueError, "requires --git-url"):
+            public_consumer.run_consumer(targets=selected, ironwood_job=job)
+        with self.assertRaisesRegex(ValueError, "requires --git-url"):
+            public_consumer.run_consumer(targets=selected, **git)
+        with self.assertRaisesRegex(ValueError, "requires explicit --target"):
+            public_consumer.run_consumer(ironwood_job=job, **git)
+        self.assertNotIn("ironwood_client", public_consumer._select_targets(
+            (), git_url=git["git_url"], ironwood_job=None))
+
+    def test_linked_ironwood_requires_formal_accept_not_just_successful_exit(self):
+        startup = subprocess.CompletedProcess([], 0, "ok: linked Pallas/Ironwood startup\n")
+        for answer in ("", "formalReject\n", "formalAccept\nformalAccept\n"):
+            checked = subprocess.CompletedProcess([], 0, answer)
+            with self.subTest(answer=answer), patch.object(public_consumer, "_run", side_effect=[startup, checked]), \
+                 self.assertRaisesRegex(ValueError, "unexpected linked Ironwood check response"):
+                public_consumer._run_ironwood(self.consumer / "bin", self.consumer / "job", self.consumer)
 
     def test_git_pin_must_be_full_commit(self):
         with self.assertRaises(ValueError):

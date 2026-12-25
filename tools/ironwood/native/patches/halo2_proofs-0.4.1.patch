@@ -1,0 +1,142 @@
+--- a/src/plonk.rs
++++ b/src/plonk.rs
+@@ -39,6 +39,10 @@
+ 
+ use std::io;
+ 
++mod native_qualification;
++#[doc(hidden)]
++pub use native_qualification::{qualification_hex, record_qualification, record_qualification_read};
++
+ /// This is a verifying key which allows for the verification of proofs for a
+ /// particular circuit.
+ #[derive(Clone, Debug)]
+--- a/src/plonk/verifier/batch.rs
++++ b/src/plonk/verifier/batch.rs
+@@ -93,6 +93,7 @@
+             acc
+         }
+ 
++        let items = self.items.len();
+         let final_msm = self
+             .items
+             .into_par_iter()
+@@ -106,8 +107,12 @@
+                 let instances: Vec<_> = instances.iter().map(|i| &i[..]).collect();
+ 
+                 let strategy = BatchStrategy::new(params);
+-                let mut transcript = Blake2bRead::init(&item.proof[..]);
+-                verify_proof(params, vk, strategy, &instances, &mut transcript).map_err(|e| {
++                crate::plonk::record_qualification("singletonBatch", items, i, params, vk, &instances, &item.proof);
++                let mut remaining = &item.proof[..];
++                let mut transcript = Blake2bRead::init(&mut remaining);
++                let result = verify_proof(params, vk, strategy, &instances, &mut transcript);
++                crate::plonk::record_qualification_read("singletonBatch", i, item.proof.len(), remaining.len(), &result);
++                result.map_err(|e| {
+                     tracing::debug!("Batch item {} failed verification: {}", i, e);
+                     e
+                 })
+@@ -117,9 +122,13 @@
+                 |acc, res| res.map(|proof_msm| accumulate_msm(acc, proof_msm)),
+             );
+ 
+-        match final_msm {
++        let accepted = match final_msm {
+             Ok(msm) => msm.eval(),
+             Err(_) => false,
++        };
++        if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_some() {
++            eprintln!("IRONWOOD_BOUNDARY {{\"event\":\"batchVerdict\",\"items\":{items},\"accepted\":{accepted}}}");
+         }
++        accepted
+     }
+ }
+--- /dev/null
++++ b/src/plonk/native_qualification.rs
+@@ -0,0 +1,86 @@
++// Scratch-only instrumentation; records the same slices passed to Halo2.
++use std::{fmt::Write as _, io};
++
++use group::ff::PrimeField;
++
++use super::{Error, VerifyingKey};
++use crate::{arithmetic::CurveAffine, poly::commitment::Params};
++
++/// Encodes native captured bytes for lossless JSON transport.
++pub fn qualification_hex(bytes: &[u8]) -> String {
++    let mut hex = String::with_capacity(bytes.len() * 2);
++    for byte in bytes {
++        write!(hex, "{byte:02x}").unwrap();
++    }
++    hex
++}
++
++struct ParameterDigest(blake2b_simd::State, usize);
++
++impl io::Write for ParameterDigest {
++    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
++        self.0.update(data);
++        self.1 += data.len();
++        Ok(data.len())
++    }
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
++
++/// Records the exact native proof-verifier input tuple when collection is enabled.
++pub fn record_qualification<C: CurveAffine>(
++    path: &str,
++    items: usize,
++    item: usize,
++    params: &Params<C>,
++    vk: &VerifyingKey<C>,
++    instances: &[&[&[C::Scalar]]],
++    proof: &[u8],
++) {
++    if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_none() {
++        return;
++    }
++    let mut cols = String::from("[");
++    for (i, instance) in instances.iter().enumerate() {
++        if i != 0 { cols.push(','); }
++        cols.push('[');
++        for (j, column) in instance.iter().enumerate() {
++            if j != 0 { cols.push(','); }
++            cols.push('[');
++            for (k, row) in column.iter().enumerate() {
++                if k != 0 { cols.push(','); }
++                write!(cols, "\"{}\"", qualification_hex(row.to_repr().as_ref())).unwrap();
++            }
++            cols.push(']');
++        }
++        cols.push(']');
++    }
++    cols.push(']');
++    let pinned = format!("{:?}", vk.pinned());
++    let mut digest = ParameterDigest(blake2b_simd::Params::new().hash_length(32).to_state(), 0);
++    params.write(&mut digest).unwrap();
++    eprintln!(concat!("IRONWOOD_BOUNDARY {{\"event\":\"proof\",\"path\":\"{}\",",
++                     "\"items\":{},\"item\":{},\"count\":{},\"instances\":{},\"proof\":\"{}\",",
++                     "\"proofBytes\":{},\"k\":{},\"paramsBytes\":{},\"paramsBlake2b256\":\"{}\",",
++                     "\"vkPinned\":\"{}\",\"vkTranscript\":\"{}\",",
++                     "\"keyPersonalization\":\"Halo2-Verify-Key\",",
++                     "\"transcriptPersonalization\":\"Halo2-Transcript\",\"challenge\":\"Challenge255\"}}"),
++              path, items, item, instances.len(), cols, qualification_hex(proof), proof.len(),
++              params.k(), digest.1, digest.0.finalize().to_hex(), qualification_hex(pinned.as_bytes()),
++              qualification_hex(vk.transcript_repr.to_repr().as_ref()));
++}
++
++/// Records reader consumption and the proof invocation result.
++pub fn record_qualification_read<T>(
++    path: &str, item: usize, supplied: usize, remaining: usize, result: &Result<T, Error>,
++) {
++    if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_none() {
++        return;
++    }
++    let error = result.as_ref().err().map(|e| format!("{:?}", e));
++    let error_hex = error.as_deref().map_or_else(|| "null".to_owned(), |e|
++        format!("\"{}\"", qualification_hex(e.as_bytes())));
++    eprintln!("IRONWOOD_BOUNDARY {{\"event\":\"proofRead\",\"path\":\"{path}\",\"item\":{item},\"supplied\":{supplied},\"read\":{},\"remaining\":{remaining},\"returnedOk\":{},\"errorHex\":{error_hex}}}",
++        supplied - remaining, result.is_ok());
++}

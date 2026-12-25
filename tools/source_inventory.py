@@ -11,8 +11,8 @@ import tomllib
 import unicodedata
 
 import review_transport as transport
-from lean_artifacts import require_package
-from lean_owners import OWNED_PREFIXES, module_source
+from lean_artifacts import guard_project_roots, require_package
+from lean_owners import PHYSICAL_PREFIXES, locked_vendor_files, module_source
 from source_identity import EXAMPLE_MANIFESTS, metadata, qualification_files
 
 INVENTORY = 'source-inventory.json'
@@ -136,6 +136,7 @@ def export(root, archive, external_inventory):
     transport.require(str(archive).endswith('.tar.xz'), 'source export requires .tar.xz')
     transport.require(not external_inventory.exists(), 'inventory already exists')
     selected_modules(root)
+    locked_vendor_files(root)
     record = inventory(root)
     validate_inventory(record)
     data = encoded(record)
@@ -163,6 +164,7 @@ def selected_modules(root, *, source_names=None):
     root = root.resolve()
     package = root / 'lean'
     require_package(package)
+    guard_project_roots(package)
     contract_only = False
     if source_names is not None:
         names = set(source_names)
@@ -175,10 +177,10 @@ def selected_modules(root, *, source_names=None):
         # contract already inventories every audited non-Meta module.
         contract = transport.load(root / 'requirements/current-contract.json')
         names = {module_source(package, row['module']).relative_to(root).as_posix()
-                 for row in contract['import_graph'] if row['module'].split('.')[0] in OWNED_PREFIXES}
+                 for row in contract['import_graph'] if row['module'].split('.')[0] in PHYSICAL_PREFIXES}
         contract_only = True
-    owners = {module_source(package, prefix).relative_to(root).with_suffix('').as_posix(): prefix
-              for prefix in OWNED_PREFIXES}
+    owners = [module_source(package, prefix).relative_to(root).with_suffix('').as_posix()
+              for prefix in PHYSICAL_PREFIXES]
     expected = {name for name in names if name.endswith('.lean') and not metadata(name)
                 and any(name == owner + '.lean' or name.startswith(owner + '/') for owner in owners)}
     for name in expected:
@@ -192,11 +194,8 @@ def selected_modules(root, *, source_names=None):
             transport.regular(path)
             found[name] = '.'.join(path.relative_to(owner).with_suffix('').parts)
 
-    for name, prefix in owners.items():
+    for name in owners:
         directory = root / name
-        alternate = (package / 'vendor' if directory.parent == package else package) / prefix
-        for path in (alternate, alternate.with_suffix('.lean')):
-            transport.require(not path.exists() and not path.is_symlink(), f'competing Lean source owner: {path}')
         source = directory.with_suffix('.lean')
         if source.exists() or source.is_symlink():
             record(source, directory.parent)

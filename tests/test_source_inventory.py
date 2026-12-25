@@ -12,7 +12,9 @@ import source_inventory as source
 import review_transport as transport
 import observations
 import public_consumer
-from lean_artifacts import expected_git_packages
+from lean_artifacts import expected_git_packages, guard_project_roots
+from lean_owners import VENDOR_LOCK, locked_vendor_files
+import module_audits
 
 
 class SourceInventoryControls(unittest.TestCase):
@@ -155,7 +157,7 @@ class SourceInventoryControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected=.*CompElliptic'):
             source.selected_modules(self.root, source_names=names - {port})
         duplicate = self.put('lean/CompElliptic/Example.lean', 'module\n')
-        with self.assertRaisesRegex(ValueError, 'competing Lean source owner'):
+        with self.assertRaisesRegex(ValueError, 'shadows a reserved module: .*CompElliptic'):
             source.selected_modules(self.root, source_names=names)
         duplicate.unlink()
         duplicate.parent.rmdir()
@@ -166,6 +168,45 @@ class SourceInventoryControls(unittest.TestCase):
         self.put('lean/Zcash/Extra.lean', 'module\n')
         with self.assertRaisesRegex(ValueError, 'unexpected'):
             source.selected_modules(self.root)
+
+    def test_hash_locked_vendor_and_scoped_legacy_source(self):
+        vendor = self.put('lean/vendor/Ironwood/Proof.lean', 'import Init\n')
+        license_file = self.put('lean/vendor/Ironwood/COPYING', 'reviewed license\n')
+        base = self.root / 'lean/vendor'
+        self.put(VENDOR_LOCK.as_posix(), json.dumps({
+            path.relative_to(base).as_posix(): transport.digest(path) for path in (vendor, license_file)
+        }))
+        self.put('lean/Zcash/Primitives/Ironwood.lean', 'import Ironwood.Proof\n')
+        self.put('lean/Tests/IronwoodRecovery.lean',
+                 'module\nimport Zcash.Foo\n' + module_audits.BEGIN + '\n' + module_audits.END + '\n')
+        list(module_audits.expected(self.root))
+        foreign = self.put('lean/Zcash/Primitives/Ironwood/Unreviewed.lean', 'import Init\n')
+        with self.assertRaisesRegex(ValueError, 'unapproved legacy Lean source: .*Unreviewed'):
+            list(module_audits.expected(self.root))
+        foreign.unlink()
+        license_file.write_text('substituted license\n')
+        with self.assertRaisesRegex(ValueError, 'reviewed lock: Ironwood/COPYING'):
+            locked_vendor_files(self.root)
+        license_file.write_text('reviewed license\n')
+        self.put('lean/vendor/Ironwood/Extra.lean', 'import Init\n')
+        with self.assertRaisesRegex(ValueError, 'unexpected=.*Ironwood/Extra.lean'):
+            locked_vendor_files(self.root)
+
+    def test_competing_compiled_and_retired_lean_owners(self):
+        from unittest.mock import patch
+        package = self.root / 'lean'
+        with patch.dict('os.environ', {'LEAN_PATH': str(self.base / 'ambient')}):
+            other = self.base / 'ambient/Clean/Verify.olean'
+            other.parent.mkdir(parents=True)
+            other.touch()
+            with self.assertRaisesRegex(ValueError, r'shadows a reserved module: .*ambient/Clean'):
+                guard_project_roots(package)
+            other.unlink()
+            other.parent.rmdir()
+            guard_project_roots(package)
+        self.put('lean/.lake/build/lib/lean/ZpoonIronwood.olean', 'old build')
+        with self.assertRaisesRegex(ValueError, 'shadows a reserved module: .*ZpoonIronwood'):
+            guard_project_roots(package)
 
     def qualification_tree(self):
         for path in ('Cargo.toml', 'Cargo.lock', 'toolchains.lock.toml', 'rust-toolchain.toml',

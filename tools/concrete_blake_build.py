@@ -13,7 +13,7 @@ import tomllib
 
 import integrity
 from lean_artifacts import expected_git_packages, module_files, package_source_root, provision_dependencies
-from lean_owners import OWNED_PREFIXES
+from lean_owners import VENDOR_LOCK, OWNED_PREFIXES, declaration_exclusions, locked_vendor_files, permitted_legacy_modules
 from historical_mutation import lean_inventory
 from historical_v5_bytes import _strict_equal as equal
 from observations import canonical_hash, identity, sha256
@@ -43,8 +43,11 @@ def _save(path, value):
 
 
 def inputs(root):
-    return {'lean/' + name: digest for name, digest in lean_inventory(root / 'lean').items()} | {
-        name: sha256(root / name) for name in EXTRA_INPUTS}
+    vendor = locked_vendor_files(root)
+    return ({'lean/' + name: digest for name, digest in lean_inventory(root / 'lean').items()}
+            | {name: sha256(root / name) for name in EXTRA_INPUTS}
+            | ({VENDOR_LOCK.as_posix(): sha256(root / VENDOR_LOCK)} if vendor else {})
+            | {'lean/vendor/' + name: value for name, value in vendor.items()})
 
 
 def _sources(record, selected, staged):
@@ -80,15 +83,18 @@ def _import_set(work):
             hashes[path] = sha256(path)
         files[role][path.relative_to(work).as_posix()] = hashes[path]
 
+    legacy = permitted_legacy_modules(work / 'lean', locked_vendor_files(work))
     for module in sorted(expected):
         require(module.resolve() == work.resolve() / module.relative_to(work), 'indirect package artifact')
-        group = module_files(module)
+        name = '.'.join(module.relative_to(work / LIB).with_suffix('').parts)
         trace = module.with_suffix('.trace')
         require(trace.is_file() and not trace.is_symlink(), 'missing or unsafe artifact: ' + str(trace))
         metadata = json.loads(trace.read_text())
-        require(metadata['outputs']['m'] is True and metadata['synthetic'] is False,
-                'not a fresh module build: ' + str(trace))
-        for path in group.values():
+        mode = metadata['outputs']['m']
+        require(metadata['synthetic'] is False and
+                (mode is True or (mode is False and name in legacy)), 'not a fresh module build: ' + str(trace))
+        group = module_files(module).values() if mode else (module,)
+        for path in group:
             allowed.add(path)
             # Both ordinary compilation and --run can request import-all;
             # conservatively bind the whole group to each import role.
@@ -129,7 +135,9 @@ def _steps(tools, work):
                    'build', *TARGETS, *('+' + m for m in modules)], 1800),
         ('export', [lean, '--run', 'Zcash/Meta/IntegrityExport.lean', '--', '--check-closure',
                     *(word for name in modules for word in ('--module', name)),
-                    *(word for prefix in OWNED_PREFIXES for word in ('--owned-prefix', prefix))], 900),
+                    *(word for prefix in OWNED_PREFIXES for word in ('--owned-prefix', prefix)),
+                    *(word for name in declaration_exclusions(locked_vendor_files(work))
+                      for word in ('--dependency-module', name))], 900),
     )
 
 
@@ -164,6 +172,8 @@ def _semantic(path, contract, original, compiler, *, fresh):
     requested = _modules(work)
     equal(observed['requested_modules'], requested, 'integrity roots')
     equal(observed['owned_prefixes'], list(OWNED_PREFIXES), 'integrity ownership')
+    equal(observed.get('dependency_modules', []), declaration_exclusions(locked_vendor_files(work)),
+          'integrity dependency modules')
     equal(observed['toolchain'], contract['toolchain'], 'integrity toolchain')
     library = Path(compiler['path']).parents[1] / 'lib/lean'
     equal(observed['toolchain_lib'], str(library), 'resolved compiler library')
@@ -187,8 +197,8 @@ def _semantic(path, contract, original, compiler, *, fresh):
     selected = {r['name_text']: r for r in contract['declarations'] if r['home_module'] in selected_modules}
     require(selected.keys() == declarations.keys(), 'fresh declaration inventory differs')
     for name, row in declarations.items():
-        actual = {key: row[key] for key in ('name_text', 'home_module', 'kind', 'visibility', 'compiler', 'axioms',
-                                            'exported', 'exposed_body', 'meta')}
+        actual = {key: row[key] for key in ('name_text', 'home_module', 'kind', 'visibility', 'compiler', 'axioms')}
+        actual.update({key: row[key] for key in ('exported', 'exposed_body', 'meta') if key in row})
         actual['type_digest'] = integrity.digest(row['type'])
         equal(actual, selected[name], 'fresh type, compiler and axioms: ' + name)
     definitions = integrity._semantic_definition_rows(declarations)

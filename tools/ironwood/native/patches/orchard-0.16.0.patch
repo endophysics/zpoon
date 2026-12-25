@@ -1,0 +1,89 @@
+--- a/src/circuit.rs
++++ b/src/circuit.rs
+@@ -1,6 +1,7 @@
+ //! The Orchard Action circuit implementation.
+ 
+ use alloc::vec::Vec;
++use std::eprintln;
+ 
+ use group::{Curve, GroupEncoding};
+ use halo2_proofs::{
+@@ -1375,8 +1376,15 @@
+         let instances: Vec<_> = instances.iter().map(|i| &i[..]).collect();
+ 
+         let strategy = SingleVerifier::new(&vk.params);
+-        let mut transcript = Blake2bRead::init(&self.0[..]);
+-        plonk::verify_proof(&vk.params, &vk.vk, strategy, &instances, &mut transcript)
++        if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_some() {
++            eprintln!("IRONWOOD_BOUNDARY {{\"event\":\"keySelection\",\"revision\":\"{:?}\"}}", vk.circuit_version());
++        }
++        plonk::record_qualification("single", 1, 0, &vk.params, &vk.vk, &instances, &self.0);
++        let mut remaining = &self.0[..];
++        let mut transcript = Blake2bRead::init(&mut remaining);
++        let result = plonk::verify_proof(&vk.params, &vk.vk, strategy, &instances, &mut transcript);
++        plonk::record_qualification_read("single", 0, self.0.len(), remaining.len(), &result);
++        result
+     }
+ 
+     /// Adds this proof to the given batch for verification with the given instances.
+--- a/src/bundle/batch.rs
++++ b/src/bundle/batch.rs
+@@ -1,5 +1,6 @@
+ use alloc::vec::Vec;
+ use core::fmt;
++use std::eprintln;
+ 
+ use halo2_proofs::plonk;
+ use pasta_curves::vesta;
+@@ -87,18 +88,31 @@
+             return Err(BatchError::RestrictionUnsupportedByKey);
+         }
+ 
+-        for action in bundle.actions().iter() {
++        if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_some() {
++            eprintln!("IRONWOOD_BOUNDARY {{\"event\":\"keySelection\",\"revision\":\"{:?}\"}}", self.vk.circuit_version());
++        }
++        for (index, action) in bundle.actions().iter().enumerate() {
++            let key = action.rk();
++            let signature = action.authorization();
++            if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_some() {
++                let hex = plonk::qualification_hex;
++                eprintln!("IRONWOOD_BOUNDARY {{\"event\":\"signature\",\"role\":\"actionSignature\",\"index\":{index},\"key\":\"{}\",\"message\":\"{}\",\"signature\":\"{}\"}}",
++                    hex(&<[u8; 32]>::from(key)), hex(&sighash), hex(&<[u8; 64]>::from(signature)));
++            }
+             self.signatures.push(BundleSignature {
+-                signature: action
+-                    .rk()
+-                    .create_batch_item(action.authorization().clone(), &sighash),
++                signature: key.create_batch_item(signature.clone(), &sighash),
+             });
+         }
+ 
++        let key = bundle.binding_validating_key();
++        let signature = bundle.authorization().binding_signature();
++        if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_some() {
++            let hex = plonk::qualification_hex;
++            eprintln!("IRONWOOD_BOUNDARY {{\"event\":\"signature\",\"role\":\"binding\",\"index\":null,\"key\":\"{}\",\"message\":\"{}\",\"signature\":\"{}\"}}",
++                hex(&<[u8; 32]>::from(&key)), hex(&sighash), hex(&<[u8; 64]>::from(signature)));
++        }
+         self.signatures.push(BundleSignature {
+-            signature: bundle
+-                .binding_validating_key()
+-                .create_batch_item(bundle.authorization().binding_signature().clone(), &sighash),
++            signature: key.create_batch_item(signature.clone(), &sighash),
+         });
+ 
+         bundle
+@@ -134,7 +148,11 @@
+             validator.queue(sig.signature.clone());
+         }
+ 
+-        match validator.verify(&mut rng) {
++        let signatures = validator.verify(&mut rng);
++        if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_some() {
++            eprintln!("IRONWOOD_BOUNDARY {{\"event\":\"signatureBatchVerdict\",\"count\":{},\"accepted\":{}}}", self.signatures.len(), signatures.is_ok());
++        }
++        match signatures {
+             // If signatures are valid, check the proofs.
+             Ok(()) => self.proofs.finalize(&self.vk.params, &self.vk.vk),
+             Err(e) => {

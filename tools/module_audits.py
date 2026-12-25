@@ -8,8 +8,10 @@ Only the common intersection of the historical tests is factored out.
 from pathlib import Path
 import argparse
 import os
-from lean_artifacts import require_package
-from lean_header import private_imports, read_header
+from lean_artifacts import guard_project_roots, require_package
+from lean_header import imports_from, private_imports, read_header
+from lean_owners import locked_vendor_files, permitted_legacy_modules
+from source_identity import metadata
 
 ROOT = Path(__file__).resolve().parents[1]
 BEGIN = '-- BEGIN generated private audit imports (tools/module_audits.py)'
@@ -20,15 +22,17 @@ COMMON = 'Tests.PrivateHistory'
 def current_sources(root):
     for sub in ('lean', 'examples/downstream'):
         for parent, directories, files in os.walk(root / sub):
-            directories[:] = [name for name in directories if name != '.lake']
+            directories[:] = [name for name in directories if name != '.lake' and not metadata(name)]
             for name in files:
-                if name.endswith('.lean'):
+                if name.endswith('.lean') and not metadata(name):
                     yield Path(parent) / name
 
 
 def expected(root):
     package = root / 'lean'
     require_package(package)
+    guard_project_roots(package)
+    legacy = permitted_legacy_modules(package, locked_vendor_files(root))
     shared = package / 'Tests/PrivateHistory.lean'
     audits = {}
     for path in current_sources(root):
@@ -37,8 +41,16 @@ def expected(root):
         text = path.read_text()
         head, mark, body = text.partition(BEGIN)
         header = read_header(head)
-        if not header.is_module:
-            raise ValueError(f'legacy Lean source: {path}')
+        if path.is_relative_to(package):
+            owner = package / 'vendor' if path.is_relative_to(package / 'vendor') else package
+            module = '.'.join(path.relative_to(owner).with_suffix('').parts)
+            # Check all direct edges, not just roots of generated test audits.
+            tuple(imports_from(header, module))
+        else:
+            module = None
+        if (not header.is_module and module not in legacy
+                or module in legacy and path.resolve() != path.absolute()):
+            raise ValueError(f'unapproved legacy Lean source: {path}')
         if not mark:
             if path.parent == package / 'Tests' and ('\nrun_cmd ' in text or '\n#audit_' in text):
                 raise ValueError(f'no private dependency inventory for {path}')
@@ -72,5 +84,17 @@ def check(root, *, write=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--write', action='store_true')
-    check(ROOT, write=parser.parse_args().write)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--write', action='store_true')
+    action.add_argument('--mathlib-cache', action='store_true', help='list the selected Mathlib cache roots')
+    args = parser.parse_args()
+    if args.mathlib_cache:
+        locked_vendor_files(ROOT, required=True)
+        roots = {edge.module for path in current_sources(ROOT)
+                 for edge in read_header(path.read_text(encoding='utf-8')).imports
+                 if edge.module.partition('.')[0] == 'Mathlib'}
+        if not roots:
+            raise ValueError('no selected Mathlib imports')
+        print('\n'.join(sorted(roots)))
+    else:
+        check(ROOT, write=args.write)

@@ -14,10 +14,12 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 from lean_artifacts import (
-    PACKAGE_MODULES, PROJECT_MODULES, expected_git_packages, git_checkout_command,
-    package_source_root, pinned_git_checkout, provision_dependencies, require_package,
+    PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
+    git_checkout_command, package_artifact_roots, package_source_root, pinned_git_checkout,
+    provision_dependencies, require_package,
 )
 from lean_header import read_header
 from review_transport import unique
@@ -70,10 +72,16 @@ def _lean_env() -> dict[str, str]:
                   "LAKE_ARTIFACT_CACHE": "false", "LAKE_CACHE_DIR": "", "LAKE_CONFIG": ""}
 
 
-def _run(args: list[str], cwd: Path, *, offline: bool = False) -> subprocess.CompletedProcess:
+def _run(args: list[str], cwd: Path, *, offline: bool = False, timeout: int | None = None,
+         capture_stdout: bool = False) -> subprocess.CompletedProcess:
     if offline:
         args = _sandbox(args)
-    return subprocess.run(args, cwd=cwd, env=_lean_env(), text=True, check=True)
+    return subprocess.run(args, cwd=cwd, env=_lean_env(), text=True, check=True, timeout=timeout,
+                          stdout=subprocess.PIPE if capture_stdout else None)
+
+
+def _elapsed_ms(start: float) -> int:
+    return round((time.monotonic() - start) * 1000)
 
 
 def _hash(path: Path) -> str:
@@ -174,6 +182,9 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient") -
                          for phase in ("ordinary", "meta"))
         for edge in header.imports:
             dependency = edge.module
+            namespace = dependency.partition(".")[0]
+            if namespace in RETIRED_MODULES:
+                raise ValueError(f"retired dependency in consumer closure: {dependency}")
             if any(dependency == prefix or dependency.startswith(prefix + ".")
                    for prefix in ("Tests", "Zcash.Runtime", "Zcash.Meta")):
                 raise ValueError(f"non-public dependency in consumer closure: {dependency}")
@@ -223,17 +234,18 @@ def lean(*args):
 def dependencies(path):
     return lean('--deps', path).splitlines()
 
-paths = json.loads(sys.argv[1])
+paths = json.load(sys.stdin)
 prefix = lean('--print-prefix').strip()
 with ThreadPoolExecutor(max_workers=4) as pool:
     deps = dict(zip(paths, pool.map(dependencies, paths.values()), strict=True))
 print(json.dumps({'prefix': prefix, 'deps': deps}))
 """
     sources = {name: node["source"] for name, node in nodes.items()}
-    args = [LAKE, "env", sys.executable, "-c", script, json.dumps(sources)]
+    args = [LAKE, "env", sys.executable, "-c", script]
     if offline:
         args = _sandbox(args)
-    result = subprocess.run(args, cwd=consumer, env=_lean_env(), text=True, capture_output=True, check=True)
+    result = subprocess.run(args, cwd=consumer, env=_lean_env(), text=True, capture_output=True,
+                            input=json.dumps(sources), check=True)
     resolution = json.loads(result.stdout)
     if not resolution["prefix"]:
         raise ValueError("Lean returned an empty toolchain prefix")
@@ -249,7 +261,7 @@ print(json.dumps({'prefix': prefix, 'deps': deps}))
         source = Path(node["source"])
         if _hash(source) != node["source_sha256"]:
             raise ValueError(f"source changed during consumer resolution: {importer}")
-        paths = [Path(line).resolve() for line in resolution["deps"][importer] if line.strip()]
+        paths = [Path(os.path.abspath(consumer / line)) for line in resolution["deps"][importer] if line.strip()]
         if len(paths) != len(node["imports"]):
             raise ValueError(f"Lean dependency count disagrees with parsed header for {importer}")
         for edge, path in zip(node["imports"], paths):
@@ -264,7 +276,7 @@ print(json.dumps({'prefix': prefix, 'deps': deps}))
             else:
                 root, artifact_root = toolchain / "lib/lean", "toolchain"
             expected = root.joinpath(*dependency.split('.')).with_suffix('.olean')
-            if path != expected or not path.is_file():
+            if path != expected or path.resolve() != expected or not path.is_file():
                 raise ValueError(f"unexpected resolved artifact for {importer} -> {dependency}: {path}")
             # --deps names the base olean, not the additional regions Lean can
             # load for private/meta phases. Record all present adjacent regions
@@ -288,7 +300,7 @@ def _check_focused(nodes: dict, allowed: tuple[str, ...]) -> None:
         for edge in node["imports"]:
             name = edge["module"]
             namespace = name.partition(".")[0]
-            if ((_project(name) and (name.startswith("Zcash.Primitives.Pallas") or
+            if ((_project(name) and (name.startswith(_FOCUSED_EXCLUSIONS) or
                                      not name.startswith(allowed))) or
                     namespace in VENDOR_ROOTS or namespace in PACKAGE_MODULES):
                 raise ValueError(f"focused client imported outside its boundary: {name}")
@@ -329,6 +341,11 @@ def check_visibility(consumer: Path, *, experimental: bool = False, offline: boo
 # Build the focused targets before building anything with Pallas in a clean workspace.
 _LEAF_BOUNDARY = ("Zcash.Primitives.", "Zcash.Accounting.", "Zcash.Encoding.",
                   "Zcash.Pools.", "Zcash.Transaction.", "Zcash.Types")
+_FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
+                       "Zcash.Pools.Orchard.Statement.Ironwood")
+_IRONWOOD_TARGET = "ironwood_client"
+_LINKED_STARTUP_TIMEOUT = 30
+_IRONWOOD_CHECK_TIMEOUT = 600
 _PUBLIC_TARGETS = {
     "focused_client": ("FocusedClient", _LEAF_BOUNDARY),
     "blake2b_client": ("Blake2bClient", ("Zcash.Primitives.",)),
@@ -336,6 +353,7 @@ _PUBLIC_TARGETS = {
     "sha256_client": ("Sha256Client", _LEAF_BOUNDARY),
     "public_client": ("PublicClient", ()),
     "pallas_client": ("PallasClient", ()),
+    _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
 
@@ -343,6 +361,36 @@ _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
 def _available_targets() -> tuple[str, ...]:
     return (*_PUBLIC_TARGETS, *(name for name in _COMPOSITION_TARGETS
                                 if (ROOT / "examples/downstream" / f"{name}.lean").is_file()))
+
+
+def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
+                    ironwood_job: Path | None) -> list[str]:
+    available = _available_targets()
+    if set(targets) - set(available):
+        raise ValueError("unknown public or composition client target")
+    if _IRONWOOD_TARGET in targets:
+        if not git_url or ironwood_job is None:
+            raise ValueError("ironwood_client requires --git-url, --revision and --ironwood-job")
+        if not ironwood_job.is_file():
+            raise ValueError(f"missing Ironwood job: {ironwood_job}")
+    elif ironwood_job is not None:
+        raise ValueError("--ironwood-job requires explicit --target ironwood_client")
+    return [target for target in available if target in targets or (not targets and target != _IRONWOOD_TARGET)]
+
+
+def _run_ironwood(binary: Path, job: Path, consumer: Path) -> dict:
+    observations = {}
+    for phase, arg, output, timeout in (
+            ("startup", "--startup", "ok: linked Pallas/Ironwood startup", _LINKED_STARTUP_TIMEOUT),
+            ("check", str(job), "formalAccept", _IRONWOOD_CHECK_TIMEOUT)):
+        start = time.monotonic()
+        result = _run([str(binary), arg], consumer, offline=True, timeout=timeout, capture_stdout=True)
+        elapsed = _elapsed_ms(start)
+        actual = result.stdout.strip()
+        if actual != output:
+            raise ValueError(f"unexpected linked Ironwood {phase} response: {result.stdout!r}")
+        observations[phase] = {"elapsed_ms": elapsed, "timeout_seconds": timeout, "output": actual}
+    return observations
 
 
 def _copy_sources(package: Path) -> None:
@@ -363,17 +411,19 @@ def _consumer_inputs(consumer: Path, package: Path) -> tuple[dict, dict]:
 
 
 def run_consumer(*, git_url: str | None = None, revision: str | None = None,
-                 visibility: bool = False, targets: tuple[str, ...] = ()) -> None:
+                 visibility: bool = False, targets: tuple[str, ...] = (),
+                 ironwood_job: Path | None = None, report: Path | None = None) -> None:
     """Build fresh Zcash sources and run dependency-only checks in an offline sandbox."""
     _validate_git_pin(git_url, revision)
-    available = _available_targets()
-    if set(targets) - set(available):
-        raise ValueError("unknown public or composition client target")
-    selected = [target for target in available if not targets or target in targets]
+    selected = _select_targets(targets, git_url=git_url, ironwood_job=ironwood_job)
     with tempfile.TemporaryDirectory(prefix="zpoon-external-") as temporary:
         root = Path(temporary).resolve()
         consumer = root / "client"
         consumer.mkdir()
+        if ironwood_job is not None:
+            job = consumer / "ironwood-job.json"
+            shutil.copyfile(ironwood_job, job)
+            job_identity = {"path": str(job), "sha256": _hash(job)}
         if git_url:
             checkout = consumer / ".lake/packages/zcashLean"
             checkout.mkdir(parents=True)
@@ -389,7 +439,13 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             _copy_sources(package)
             requirement = f'path = {json.dumps(str(package))}'
         require_package(package)
+        if (package / ".lake").exists():
+            raise ValueError(f"unexpected project build state in external dependency: {package}")
+        # Only the locked upstream caches are staged. Compile the selected
+        # project checkout in its own empty workspace.
+        start = time.monotonic()
         provision_dependencies(ROOT / "lean", consumer)
+        dependency_stage_ms = _elapsed_ms(start)
 
         example = ROOT / "examples/public"
         shutil.copy2(example / "lean-toolchain", consumer)
@@ -422,26 +478,52 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         # already present. The sandbox denies the original checkout and network.
         _verify_network_isolation(consumer)
         print("network sandbox: verified; original checkout and sibling reads denied", flush=True)
+        start = time.monotonic()
         _run([LAKE, "update"], consumer, offline=True)
+        lake_update_ms = _elapsed_ms(start)
         provisioned = local_dependency(consumer, package, git_url=git_url, revision=revision)
+        toolchain_version = _run([LAKE, "env", "lean", "--version"], consumer, offline=True,
+                                 capture_stdout=True).stdout.strip()
+        checked_lean_toolchain(ROOT, toolchain_version)
         inputs, package_inputs = _consumer_inputs(consumer, package)
         manifest = json.loads((consumer / "lake-manifest.json").read_text())
 
         observations = []
         for target, (module, nodes) in sources.items():
+            start = time.monotonic()
             _run([LAKE, "build", target], consumer, offline=True)
+            build_ms = _elapsed_ms(start)
             bindings = check_resolved_imports(consumer, package, nodes, offline=True)
             if _consumer_inputs(consumer, package) != (inputs, package_inputs):
                 raise ValueError("consumer or dependency inputs changed during build")
             observation = {"schema": "zpoon.public-consumer.closure.v3", "toolchain": TOOLCHAIN,
                            "target": target, "client": module, "package": str(package),
                            "sources": nodes, "bindings": bindings, "manifest": manifest,
-                           "package_inputs": package_inputs, "inputs": inputs}
+                           "package_inputs": package_inputs, "inputs": inputs,
+                           "toolchain_version": toolchain_version, "build_ms": build_ms,
+                           "dependency_stage_ms": dependency_stage_ms, "lake_update_ms": lake_update_ms}
             if target in _PUBLIC_TARGETS:
                 binary = consumer / ".lake/build/bin" / target
+                if binary.resolve() != binary:
+                    raise ValueError(f"indirect external executable: {binary}")
+                observation["executable"] = str(binary)
                 observation["executable_sha256"] = _hash(binary)
-                _run([LAKE, "env", "lean", "--run", f"{module}.lean"], consumer, offline=True)
-                _run([str(binary)], consumer, offline=True)
+                if target == _IRONWOOD_TARGET:
+                    compiled = consumer / ".lake/build/lib/lean" / f"{module}.olean"
+                    if compiled.resolve() != compiled:
+                        raise ValueError(f"indirect compiled external client: {compiled}")
+                    observation["olean"] = str(compiled)
+                    observation["olean_sha256"] = _hash(compiled)
+                    observation["job"] = job_identity
+                    observation["linked"] = _run_ironwood(binary, job, consumer)
+                    if _hash(job) != job_identity["sha256"]:
+                        raise ValueError("Ironwood job changed during consumer execution")
+                else:
+                    _run([LAKE, "env", "lean", "--run", f"{module}.lean"], consumer, offline=True)
+                    start = time.monotonic()
+                    _run([str(binary)], consumer, offline=True, timeout=_LINKED_STARTUP_TIMEOUT)
+                    observation["linked"] = {"elapsed_ms": _elapsed_ms(start),
+                                             "timeout_seconds": _LINKED_STARTUP_TIMEOUT}
                 if _hash(binary) != observation["executable_sha256"]:
                     raise ValueError(f"client executable changed during execution: {target}")
             else:
@@ -464,7 +546,13 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             for name, node in observation["sources"].items():
                 if _hash(Path(node["source"])) != node["source_sha256"]:
                     raise ValueError(f"source changed during consumer execution: {name}")
-            print("public-consumer-observation " + json.dumps(observation, sort_keys=True), flush=True)
+        if report is None:
+            for observation in observations:
+                print("public-consumer-observation " + json.dumps(observation, sort_keys=True), flush=True)
+        else:
+            with report.open("x") as stream:
+                json.dump(observations, stream, sort_keys=True)
+                stream.write("\n")
 
 
 if __name__ == "__main__":
@@ -476,6 +564,9 @@ if __name__ == "__main__":
                         help="also build the stable umbrella and check its ordinary import boundary")
     parser.add_argument("--target", action="append", choices=_available_targets(),
                         help="build only the selected target(s); can be repeated")
+    parser.add_argument("--ironwood-job", type=Path,
+                        help="retained positive source/boundary JSON for explicit ironwood_client")
+    parser.add_argument("--report", type=Path, help="write observations to a new JSON file instead of stdout")
     options = parser.parse_args()
     run_consumer(git_url=options.git_url, revision=options.revision, visibility=options.visibility,
-                 targets=tuple(options.target or ()))
+                 targets=tuple(options.target or ()), ironwood_job=options.ironwood_job, report=options.report)
