@@ -6,7 +6,7 @@ permissions:
 jobs:
   pure:
     runs-on: macos-14
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,6 +17,9 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
           "$HOME/.elan/bin/elan" toolchain install "$(cat lean/lean-toolchain)"
+      - name: Provision the pinned mathematical dependencies
+        working-directory: lean
+        run: lake exe cache get $(grep -hrE '^(public )?import Mathlib\.' vendor | awk '{print $NF}' | sort -u)
       - run: python3 -B tools/zpoon.py consumer
       - run: python3 tools/zpoon.py check
       - run: python3 tools/zpoon.py docs --check
