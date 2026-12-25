@@ -1,54 +1,13 @@
 # ZPOON: Lean Zcash consensus core
 
 ZPOON is an executable formal library of Zcash consensus rules in Lean.
-It includes proofs and qualified execution adapters, not a production node
-or an unconditional security certification.
-
-## Overview
-
-Start with the [public client](examples/public/PublicClient.lean). It parses
-a transaction from its original bytes, checks that the encoding reproduces
-the selected interval and rejects trailing data. The accompanying proof
-applies `V1.encode_original_of_decodePrefix` to a successful parse. Parsing
-alone doesn't establish that a transaction is valid in a particular block.
-The client also checks arithmetic, hashes a message and detects a reply
-associated with the wrong job.
-
-The [specification](lean/Zcash/Spec.lean) describes the rules and their
-assumptions. Pure algorithms execute them; theorems connect the results
-to the specification. Runtime adapters supply external operations.
-[Qualification](docs/qualification.md) records which implementations,
-inputs and outcomes were checked. A matching request and reply do not
-prove that the provider computed the right answer.
-
-This branch adds **opt-in NU8 research** to the active and historical rules.
-A proposal or test profile doesn't activate an upgrade. Import
-`Zcash.Experimental.NU8.Acceptance` for scheduled V5–V7 blocks with mixed
-authorization, or `Zcash.Experimental.NU8.Selection` for replacement across
-activation. The [deployment conditions](docs/public-api.md#experimental-imports)
-define the scope, not a standalone V7 check or the
-[finite checkpoint-based comparison](docs/qualification.md#experimental-nu8-full-transitions).
-
-Lean computes personalized BLAKE2b-256, BLAKE2b-512 and BLAKE2s-256.
-The [concrete historical route](docs/concrete-sha.md) hashes original bytes,
-builds transaction trees and computes early signing messages before signature
-verification. Reached Script SHA256 and HASH256 run locally, as does the
-SHA-256 half of HASH160. `nu8_acceptance` and `nu8_selection` use the same
-SHA implementation for modern block preparation. This doesn't replace their
-historical prefix providers or prove native Script, RIPEMD-160, SHA-1 or
-signature operations. Generic checks can still take interpretations.
-
-These boundaries let researchers compare proposed rules by their effects,
-proof obligations and [resource needs](docs/nu8-resources.md). Results
-depend on the selected source, starting state and cryptographic assumptions.
-A measured run doesn't establish network throughput, propagation time,
-prover feasibility or public-chain ancestry.
 
 ## Try the public library
 
 With Lean 4.37.1 installed, run `python3 -B tools/zpoon.py consumer` from
-the repository root. It runs the public client interpreted and compiled,
-without native providers, proving parameters, a database or a block corpus.
+the repository root. It runs the [public client](examples/public/PublicClient.lean)
+interpreted and compiled, without native providers, proving parameters,
+a database or a block corpus.
 For your own Lake package, use the [consumer guide](docs/public-api.md):
 
 ```lean
