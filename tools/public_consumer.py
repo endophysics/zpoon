@@ -15,12 +15,18 @@ import subprocess
 import sys
 import tempfile
 
+from lean_artifacts import (
+    PACKAGE_MODULES, PROJECT_MODULES, expected_git_packages, git_checkout_command,
+    package_source_root, pinned_git_checkout, provision_dependencies, require_package,
+)
 from lean_header import read_header
 from review_transport import unique
 
 ROOT = Path(__file__).resolve().parents[1]
 LAKE = os.environ.get("ZPOON_LAKE", "lake")
 TOOLCHAIN = "leanprover/lean4:v4.37.1"
+
+VENDOR_ROOTS = {name for name, source in PROJECT_MODULES.items() if source == "vendor"}
 
 
 def _sandbox(args: list[str]) -> list[str]:
@@ -54,11 +60,20 @@ def _verify_network_isolation(cwd: Path) -> None:
                    cwd=cwd, check=True)
 
 
+def _lean_env() -> dict[str, str]:
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    for name in ("LEAN_PATH", "LEAN_SRC_PATH", "LEAN_GITHASH", "LEAN_SYSROOT",
+                 "LAKE_OVERRIDE_LEAN", "LAKE_PKG_URL_MAP"):
+        env.pop(name, None)
+    return env | {"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "2",
+                  "MATHLIB_NO_CACHE_ON_UPDATE": "1", "LAKE_NO_CACHE": "1",
+                  "LAKE_ARTIFACT_CACHE": "false", "LAKE_CACHE_DIR": "", "LAKE_CONFIG": ""}
+
+
 def _run(args: list[str], cwd: Path, *, offline: bool = False) -> subprocess.CompletedProcess:
     if offline:
         args = _sandbox(args)
-    env = {**os.environ, "ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "2"}
-    return subprocess.run(args, cwd=cwd, env=env, text=True, check=True)
+    return subprocess.run(args, cwd=cwd, env=_lean_env(), text=True, check=True)
 
 
 def _hash(path: Path) -> str:
@@ -74,59 +89,78 @@ def _bound_path(base: Path, value: str, expected: Path) -> bool:
     return Path(os.path.abspath(candidate)) == target and candidate.resolve() == target
 
 
+def _validate_git_pin(git_url: str | None, revision: str | None) -> None:
+    if bool(git_url) != bool(revision):
+        raise ValueError("git_url and revision must be supplied together")
+    if revision and not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("revision must be a full lowercase 40-hex commit")
+
+
 def local_dependency(client: Path, package: Path, *, git_url: str | None = None,
                      revision: str | None = None) -> str:
     """Validate the complete provisioned package graph, not just its direct root."""
+    _validate_git_pin(git_url, revision)
     path = client / "lake-manifest.json"
     if path.is_symlink():
         raise ValueError(f"indirect client manifest: {path}")
+    overrides = client / ".lake/package-overrides.json"
+    if overrides.exists() or overrides.is_symlink():
+        raise ValueError(f"alternate client dependencies: {overrides}")
+    require_package(package)
     data = path.read_bytes()
     manifest = json.loads(data, object_pairs_hook=unique)
-    entries = manifest.get("packages")
-    if (not isinstance(entries, list) or len(entries) != 1 or
-            manifest.get("lakeDir") != ".lake" or manifest.get("packagesDir") != ".lake/packages"):
+    entries = manifest.get("packages") if isinstance(manifest, dict) else None
+    if (not isinstance(entries, list) or any(
+            not isinstance(entry, dict) or not isinstance(entry.get("name"), str)
+            for entry in entries) or manifest.get("version") != "1.3.0" or
+            manifest.get("lakeDir") != ".lake" or manifest.get("packagesDir") != ".lake/packages" or
+            manifest.get("fixedToolchain") is not False or
+            not isinstance(manifest.get("name"), str) or not manifest["name"]):
         raise ValueError(f"unexpected client dependency inventory: {path}")
-    by_name = {entry.get("name"): entry for entry in entries}
-    if set(by_name) != {"zcashLean"}:
+    by_name = {entry["name"]: entry for entry in entries}
+    if len(by_name) != len(entries):
+        raise ValueError(f"duplicate client dependency inventory: {path}")
+    inherited = expected_git_packages(inherited=True)
+    if by_name.keys() != inherited.keys() | {"zcashLean"}:
         raise ValueError(f"unexpected client dependency names: {path}")
-    entry = by_name["zcashLean"]
+    entry = by_name.pop("zcashLean")
+    expected = {"name": "zcashLean", "scope": "", "configFile": "lakefile.toml",
+                "manifestFile": "lake-manifest.json", "inherited": False}
     if git_url:
-        valid = (entry.get("type") == "git" and entry.get("url") == git_url and
-                 entry.get("rev") == revision and entry.get("subDir") == "lean")
+        valid = _bound_path(client, ".lake/packages/zcashLean/lean", package)
+        expected |= {"type": "git", "url": git_url, "rev": revision, "inputRev": revision,
+                     "subDir": "lean"}
     else:
-        valid = (entry.get("type") == "path" and entry.get("copy") is False and
-                 isinstance(entry.get("dir"), str) and
-                 _bound_path(client, entry["dir"], package))
-    if (not valid or entry.get("configFile") != "lakefile.toml" or
-            entry.get("manifestFile") != "lake-manifest.json" or entry.get("inherited") is not False):
+        directory = entry.get("dir")
+        valid = isinstance(directory, str) and _bound_path(client, directory, package)
+        expected |= {"type": "path", "dir": directory, "copy": False}
+    if (not valid or entry != expected or entry["inherited"] is not False or
+            (not git_url and entry["copy"] is not False)):
         raise ValueError(f"foreign client dependency: {path}")
+    if by_name != inherited or any(row["inherited"] is not True for row in by_name.values()):
+        raise ValueError(f"unexpected inherited client dependency inventory: {path}")
     return hashlib.sha256(data).hexdigest()
 
 
 def check_git_checkout(package: Path, revision: str) -> None:
-    """Bind the installed sources to the requested commit, not just manifest text."""
-    checkout = package.parent
-    def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(checkout), *args], check=True,
-                              capture_output=True, text=True).stdout.strip()
-    if git("rev-parse", "HEAD") != revision or git("status", "--porcelain", "--untracked-files=all"):
-        raise ValueError("installed Git checkout differs from the requested commit")
+    """Bind the installed Zcash sources to the requested commit, not just manifest text."""
+    pinned_git_checkout(package.parent, revision, untracked=True)
 
 
 def _project(name: str) -> bool:
     return name == "Zcash" or name.startswith("Zcash.")
 
 
-def _scan(source: Path, package: Path) -> dict:
-    """Read the installed dependency sources, retaining every import phase and edge."""
+def _scan(source: Path, package: Path, *, client_module: str = "PublicClient") -> dict:
+    """Read project and vendored sources, retaining every import phase and edge."""
     package = package.resolve()
-    pending = [("PublicClient", source.resolve())]
+    pending = [(client_module, source.resolve())]
     nodes = {}
     while pending:
         name, path = pending.pop()
         if name in nodes:
             continue
-        if name != "PublicClient" and (not path.is_relative_to(package) or not path.is_file()):
+        if name != client_module and (not path.is_relative_to(package) or not path.is_file()):
             raise ValueError(f"missing or escaping source for consumer dependency {name}: {path}")
         data = path.read_bytes()
         try:
@@ -146,8 +180,10 @@ def _scan(source: Path, package: Path) -> dict:
             edges.append({"module": dependency, "phase": "meta" if edge.meta else "ordinary",
                           "exported": edge.exported, "import_all": edge.import_all,
                           "implicit": False})
-            if _project(dependency):
-                target = package.joinpath(*dependency.split('.')).with_suffix('.lean')
+            namespace = dependency.partition(".")[0]
+            if _project(dependency) or namespace in VENDOR_ROOTS:
+                root = package / "vendor" if namespace in VENDOR_ROOTS else package
+                target = root.joinpath(*dependency.split('.')).with_suffix('.lean')
                 if target.resolve() != target or not target.is_file():
                     raise ValueError(f"missing source for consumer dependency {dependency}")
                 pending.append((dependency, target))
@@ -197,8 +233,7 @@ print(json.dumps({'prefix': prefix, 'deps': deps}))
     args = [LAKE, "env", sys.executable, "-c", script, json.dumps(sources)]
     if offline:
         args = _sandbox(args)
-    env = {**os.environ, "ELAN_TOOLCHAIN": TOOLCHAIN}
-    result = subprocess.run(args, cwd=consumer, env=env, text=True, capture_output=True, check=True)
+    result = subprocess.run(args, cwd=consumer, env=_lean_env(), text=True, capture_output=True, check=True)
     resolution = json.loads(result.stdout)
     if not resolution["prefix"]:
         raise ValueError("Lean returned an empty toolchain prefix")
@@ -219,9 +254,16 @@ print(json.dumps({'prefix': prefix, 'deps': deps}))
             raise ValueError(f"Lean dependency count disagrees with parsed header for {importer}")
         for edge, path in zip(node["imports"], paths):
             dependency = edge["module"]
-            root = package if _project(dependency) else toolchain
-            suffix = Path(*dependency.split('.')).with_suffix('.olean')
-            expected = (root / ".lake/build/lib/lean" if root != toolchain else toolchain / "lib/lean") / suffix
+            namespace = dependency.partition(".")[0]
+            inherited = PACKAGE_MODULES.get(namespace)
+            if _project(dependency) or namespace in VENDOR_ROOTS:
+                root, artifact_root = package / ".lake/build/lib/lean", "package"
+            elif inherited:
+                root = package_source_root(consumer, inherited) / ".lake/build/lib/lean"
+                artifact_root = inherited
+            else:
+                root, artifact_root = toolchain / "lib/lean", "toolchain"
+            expected = root.joinpath(*dependency.split('.')).with_suffix('.olean')
             if path != expected or not path.is_file():
                 raise ValueError(f"unexpected resolved artifact for {importer} -> {dependency}: {path}")
             # --deps names the base olean, not the additional regions Lean can
@@ -237,48 +279,19 @@ print(json.dumps({'prefix': prefix, 'deps': deps}))
                     regions.append({"path": str(resolved), "sha256": artifact_hash(resolved)})
             bindings.append({"importer": importer, **edge, "artifact": str(path),
                              "artifact_sha256": artifact_hash(path), "available_regions": regions,
-                             "artifact_root": "package" if root == package else "toolchain"})
+                             "artifact_root": artifact_root})
     return bindings
 
 
-def run_leaf_client(root: Path, package: Path, name: str, *,
-                    allowed=("Zcash.Primitives.",)) -> None:
-    """Run a separate relocated client with an explicit public import boundary."""
-    client = root / name
-    client.mkdir()
-    example = ROOT / "examples/public" / f"{name}.lean"
-    source = client / "PublicClient.lean"
-    shutil.copy2(example, source)
-    (client / "lean-toolchain").write_text(TOOLCHAIN + "\n")
-    (client / "lakefile.toml").write_text(
-        f'name = "{name}"\ndefaultTargets = ["leaf_client"]\n'
-        f'[[require]]\nname = "zcashLean"\npath = {json.dumps(str(package))}\n'
-        '[[lean_exe]]\nname = "leaf_client"\nroot = "PublicClient"\n')
-    _run([LAKE, "update"], client)
-    manifest_path = client / "lake-manifest.json"
-    provisioned = local_dependency(client, package)
-    nodes = _scan(source, package)
-    if nodes["PublicClient"]["source_sha256"] != _hash(example):
-        raise ValueError("installed leaf source differs from selected example")
-    for module in nodes:
-        if _project(module) and not module.startswith(allowed):
-            raise ValueError(f"standalone hash client imported outside its boundary: {module}")
-    _verify_network_isolation(client)
-    _run([LAKE, "build", "leaf_client"], client, offline=True)
-    bindings = check_resolved_imports(client, package, nodes, offline=True)
-    if _hash(manifest_path) != provisioned:
-        raise ValueError("leaf dependency changed after provisioning")
-    print("public-leaf-observation " + json.dumps(
-        {"client": name, "manifest": json.loads(manifest_path.read_text()),
-         "sources": nodes, "bindings": bindings,
-         "executable_sha256": _hash(client / ".lake/build/bin/leaf_client")}, sort_keys=True), flush=True)
-    _run([LAKE, "env", "lean", "--run", "PublicClient.lean"], client, offline=True)
-    _run([str(client / ".lake/build/bin/leaf_client")], client, offline=True)
-    if _hash(manifest_path) != provisioned:
-        raise ValueError("leaf dependency changed during execution")
-    for module, node in nodes.items():
-        if _hash(Path(node["source"])) != node["source_sha256"]:
-            raise ValueError(f"source changed during leaf execution: {module}")
+def _check_focused(nodes: dict, allowed: tuple[str, ...]) -> None:
+    for node in nodes.values():
+        for edge in node["imports"]:
+            name = edge["module"]
+            namespace = name.partition(".")[0]
+            if ((_project(name) and (name.startswith("Zcash.Primitives.Pallas") or
+                                     not name.startswith(allowed))) or
+                    namespace in VENDOR_ROOTS or namespace in PACKAGE_MODULES):
+                raise ValueError(f"focused client imported outside its boundary: {name}")
 
 
 def check_visibility(consumer: Path, *, experimental: bool = False, offline: bool = False) -> None:
@@ -300,7 +313,7 @@ def check_visibility(consumer: Path, *, experimental: bool = False, offline: boo
             if offline:
                 args = _sandbox(args)
             result = subprocess.run(args, cwd=consumer, text=True, capture_output=True,
-                                    env={**os.environ, "ELAN_TOOLCHAIN": TOOLCHAIN})
+                                    env=_lean_env())
             rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
             errors = [row for row in rows if row.get("severity") == "error"]
             if (result.returncode != 1 or len(errors) != 1 or
@@ -313,98 +326,145 @@ def check_visibility(consumer: Path, *, experimental: bool = False, offline: boo
     print(f"public visibility: {len(forbidden)} isolated negative references, positive import: ok")
 
 
-def run_consumer(*, git_url: str | None = None, revision: str | None = None,
-                 visibility: bool = False) -> None:
-    """Provision local source or a pinned Git subdir, then execute offline.
+# Build the focused targets before building anything with Pallas in a clean workspace.
+_LEAF_BOUNDARY = ("Zcash.Primitives.", "Zcash.Accounting.", "Zcash.Encoding.",
+                  "Zcash.Pools.", "Zcash.Transaction.", "Zcash.Types")
+_PUBLIC_TARGETS = {
+    "focused_client": ("FocusedClient", _LEAF_BOUNDARY),
+    "blake2b_client": ("Blake2bClient", ("Zcash.Primitives.",)),
+    "blake2s_client": ("Blake2sClient", ("Zcash.Primitives.",)),
+    "sha256_client": ("Sha256Client", _LEAF_BOUNDARY),
+    "public_client": ("PublicClient", ()),
+    "pallas_client": ("PallasClient", ()),
+}
+_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
 
-    The local dependency is a fresh source-only copy, not a sibling checkout or
-    an existing build. A Git run requires the caller's full immutable revision.
-    """
-    if bool(git_url) != bool(revision):
-        raise ValueError("git_url and revision must be supplied together")
-    if revision and not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("revision must be a full lowercase 40-hex commit")
+
+def _available_targets() -> tuple[str, ...]:
+    return (*_PUBLIC_TARGETS, *(name for name in _COMPOSITION_TARGETS
+                                if (ROOT / "examples/downstream" / f"{name}.lean").is_file()))
+
+
+def _copy_sources(package: Path) -> None:
+    original = ROOT / "lean"
+    require_package(original)
+    package.mkdir()
+    for name in ("Zcash", "vendor"):
+        shutil.copytree(original / name, package / name, symlinks=True,
+                        ignore=shutil.ignore_patterns("._*"))
+    for name in ("Zcash.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"):
+        shutil.copy2(original / name, package)
+
+
+def _consumer_inputs(consumer: Path, package: Path) -> tuple[dict, dict]:
+    config_inputs = ("lakefile.toml", "lean-toolchain", "lake-manifest.json")
+    return ({name: _hash(consumer / name) for name in config_inputs},
+            {name: _hash(package / name) for name in config_inputs})
+
+
+def run_consumer(*, git_url: str | None = None, revision: str | None = None,
+                 visibility: bool = False, targets: tuple[str, ...] = ()) -> None:
+    """Build fresh Zcash sources and run dependency-only checks in an offline sandbox."""
+    _validate_git_pin(git_url, revision)
+    available = _available_targets()
+    if set(targets) - set(available):
+        raise ValueError("unknown public or composition client target")
+    selected = [target for target in available if not targets or target in targets]
     with tempfile.TemporaryDirectory(prefix="zpoon-external-") as temporary:
-        # macOS commonly supplies /var/... as TMPDIR, while /var is a
-        # symlink to /private/var. Generate canonical paths so the strict
-        # manifest check can reject aliases without rejecting our own client.
         root = Path(temporary).resolve()
         consumer = root / "client"
         consumer.mkdir()
-        example = ROOT / "examples/public"
-        shutil.copy2(example / "PublicClient.lean", consumer)
-        shutil.copy2(example / "lean-toolchain", consumer)
         if git_url:
+            checkout = consumer / ".lake/packages/zcashLean"
+            checkout.mkdir(parents=True)
+            git_checkout_command(checkout, "init", "-q")
+            git_checkout_command(checkout, "remote", "add", "--", "origin", git_url)
+            git_checkout_command(checkout, "fetch", "--depth=1", "origin", revision)
+            git_checkout_command(checkout, "checkout", "--detach", revision)
+            package = checkout / "lean"
+            check_git_checkout(package, revision)
             requirement = f'git = {json.dumps(git_url)}\nrev = {json.dumps(revision)}\nsubDir = "lean"'
         else:
             package = root / "dependency"
-            package.mkdir()
-            shutil.copytree(ROOT / "lean/Zcash", package / "Zcash", ignore=shutil.ignore_patterns("._*"))
-            shutil.copy2(ROOT / "lean/Zcash.lean", package)
-            shutil.copy2(ROOT / "lean/lakefile.toml", package)
-            shutil.copy2(ROOT / "lean/lake-manifest.json", package)
-            (package / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+            _copy_sources(package)
             requirement = f'path = {json.dumps(str(package))}'
-        (consumer / "lakefile.toml").write_text(
-            'name = "zpoonPublicClient"\ndefaultTargets = ["public_client"]\n'
-            f'[[require]]\nname = "zcashLean"\n{requirement}\n'
-            '[[lean_exe]]\nname = "public_client"\nroot = "PublicClient"\n')
-        _run([LAKE, "update"], consumer)
-        if git_url:
-            package = consumer / ".lake/packages/zcashLean/lean"
-            check_git_checkout(package, revision)
-        from lean_artifacts import require_standalone
-        require_standalone(package)
-        package_inputs = {name: _hash(package / name) for name in
-                          ("lakefile.toml", "lakefile.lean", "lean-toolchain", "lake-manifest.json")
-                          if (package / name).is_file()}
-        provisioned = local_dependency(consumer, package, git_url=git_url, revision=revision)
-        nodes = _scan(consumer / "PublicClient.lean", package)
-        if nodes["PublicClient"]["source_sha256"] != _hash(example / "PublicClient.lean"):
-            raise ValueError("installed client source differs from selected example")
-        closure = sorted(name for name in nodes if name != "PublicClient")
-        print(f"public source import closure: {len(closure)} modules: {', '.join(closure)}", flush=True)
-        # Provisioning ends here. Verify network denial before using it, and
-        # also deny reads of the original checkout and its sibling worktrees.
+        require_package(package)
+        provision_dependencies(ROOT / "lean", consumer)
+
+        example = ROOT / "examples/public"
+        shutil.copy2(example / "lean-toolchain", consumer)
+        config = ['name = "zpoonPublicClient"',
+                  f'[[require]]\nname = "zcashLean"\n{requirement}']
+        sources = {}
+        for target in selected:
+            if target in _PUBLIC_TARGETS:
+                module, boundary = _PUBLIC_TARGETS[target]
+                source = example / f"{module}.lean"
+                config.append(f'[[lean_exe]]\nname = "{target}"\nroot = "{module}"')
+            else:
+                module, boundary = target, ()
+                source = ROOT / "examples/downstream" / f"{module}.lean"
+                config.append(f'[[lean_lib]]\nname = "{module}"')
+            shutil.copy2(source, consumer)
+            nodes = _scan(consumer / source.name, package, client_module=module)
+            if nodes[module]["source_sha256"] != _hash(source):
+                raise ValueError(f"installed client source differs from selected example: {module}")
+            if boundary:
+                _check_focused(nodes, boundary)
+            if target == "pallas_client":
+                for name in nodes:
+                    if name.startswith(("Zcash.Validation.", "Zcash.Chain.", "Zcash.Experimental.")):
+                        raise ValueError(f"primitive Pallas imported validation orchestration: {name}")
+            sources[target] = (module, nodes)
+        (consumer / "lakefile.toml").write_text("\n\n".join(config) + "\n")
+
+        # Use the actual Lake provisioning route with the pinned Git objects
+        # already present. The sandbox denies the original checkout and network.
         _verify_network_isolation(consumer)
         print("network sandbox: verified; original checkout and sibling reads denied", flush=True)
-        targets = ["public_client"]
+        _run([LAKE, "update"], consumer, offline=True)
+        provisioned = local_dependency(consumer, package, git_url=git_url, revision=revision)
+        inputs, package_inputs = _consumer_inputs(consumer, package)
+        manifest = json.loads((consumer / "lake-manifest.json").read_text())
+
+        observations = []
+        for target, (module, nodes) in sources.items():
+            _run([LAKE, "build", target], consumer, offline=True)
+            bindings = check_resolved_imports(consumer, package, nodes, offline=True)
+            if _consumer_inputs(consumer, package) != (inputs, package_inputs):
+                raise ValueError("consumer or dependency inputs changed during build")
+            observation = {"schema": "zpoon.public-consumer.closure.v3", "toolchain": TOOLCHAIN,
+                           "target": target, "client": module, "package": str(package),
+                           "sources": nodes, "bindings": bindings, "manifest": manifest,
+                           "package_inputs": package_inputs, "inputs": inputs}
+            if target in _PUBLIC_TARGETS:
+                binary = consumer / ".lake/build/bin" / target
+                observation["executable_sha256"] = _hash(binary)
+                _run([LAKE, "env", "lean", "--run", f"{module}.lean"], consumer, offline=True)
+                _run([str(binary)], consumer, offline=True)
+                if _hash(binary) != observation["executable_sha256"]:
+                    raise ValueError(f"client executable changed during execution: {target}")
+            else:
+                compiled = consumer / ".lake/build/lib/lean" / f"{module}.olean"
+                observation["olean_sha256"] = _hash(compiled)
+            observations.append(observation)
+
         if visibility:
-            targets.append("Zcash")
-        _run([LAKE, "build", *targets], consumer, offline=True)
-        bindings = check_resolved_imports(consumer, package, nodes, offline=True)
-        if _hash(consumer / "lake-manifest.json") != provisioned:
-            raise ValueError("consumer dependency changed after provisioning")
-        require_standalone(package)
-        observation = {"schema": "zpoon.public-consumer.closure.v2", "toolchain": TOOLCHAIN,
-                       "package": str(package.resolve()), "sources": nodes, "bindings": bindings,
-                       "manifest": json.loads((consumer / "lake-manifest.json").read_text()),
-                       "package_inputs": package_inputs,
-                       "inputs": {name: _hash(consumer / name) for name in
-                                  ("PublicClient.lean", "lean-toolchain", "lakefile.toml", "lake-manifest.json")},
-                       "executable_sha256": _hash(consumer / ".lake/build/bin/public_client")}
-        print("public-consumer-observation " + json.dumps(observation, sort_keys=True), flush=True)
-        _run([LAKE, "env", "lean", "--run", "PublicClient.lean"], consumer, offline=True)
-        _run([str(consumer / ".lake/build/bin/public_client")], consumer, offline=True)
-        if visibility:
-            check_visibility(consumer, experimental=(package / "Zcash/Experimental/NU8.lean").is_file(), offline=True)
-        run_leaf_client(root, package, "Blake2bClient")
-        run_leaf_client(root, package, "Blake2sClient")
-        run_leaf_client(root, package, "Sha256Client", allowed=(
-            "Zcash.Primitives.Sha256.", "Zcash.Accounting.", "Zcash.Encoding.",
-            "Zcash.Pools.", "Zcash.Transaction.", "Zcash.Types"))
-        require_standalone(package)
-        if package_inputs != {name: _hash(package / name) for name in
-                              ("lakefile.toml", "lakefile.lean", "lean-toolchain", "lake-manifest.json")
-                              if (package / name).is_file()}:
-            raise ValueError("package inputs changed during consumer execution")
-        if _hash(consumer / "lake-manifest.json") != provisioned:
-            raise ValueError("consumer dependency changed during execution")
+            _run([LAKE, "build", "Zcash"], consumer, offline=True)
+            check_visibility(consumer, experimental=(package / "Zcash/Experimental/NU8.lean").is_file(),
+                             offline=True)
+        if (local_dependency(consumer, package, git_url=git_url, revision=revision) != provisioned or
+                _consumer_inputs(consumer, package) != (inputs, package_inputs)):
+            raise ValueError("consumer or dependency inputs changed during execution")
         if git_url:
             check_git_checkout(package, revision)
-        for name, node in nodes.items():
-            if _hash(Path(node["source"])) != node["source_sha256"]:
-                raise ValueError(f"source changed during consumer execution: {name}")
+        for name, entry in expected_git_packages().items():
+            pinned_git_checkout(package_source_root(consumer, name), entry["rev"], untracked=True)
+        for observation in observations:
+            for name, node in observation["sources"].items():
+                if _hash(Path(node["source"])) != node["source_sha256"]:
+                    raise ValueError(f"source changed during consumer execution: {name}")
+            print("public-consumer-observation " + json.dumps(observation, sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":
@@ -414,5 +474,8 @@ if __name__ == "__main__":
     parser.add_argument("--revision")
     parser.add_argument("--visibility", action="store_true",
                         help="also build the stable umbrella and check its ordinary import boundary")
+    parser.add_argument("--target", action="append", choices=_available_targets(),
+                        help="build only the selected target(s); can be repeated")
     options = parser.parse_args()
-    run_consumer(git_url=options.git_url, revision=options.revision, visibility=options.visibility)
+    run_consumer(git_url=options.git_url, revision=options.revision, visibility=options.visibility,
+                 targets=tuple(options.target or ()))

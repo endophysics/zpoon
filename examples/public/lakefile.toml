@@ -1,5 +1,5 @@
 name = "zpoonPublicClient"
-defaultTargets = ["public_client"]
+defaultTargets = ["public_client", "focused_client", "pallas_client"]
 
 [[require]]
 name = "zcashLean"
@@ -8,3 +8,11 @@ path = "../../lean"
 [[lean_exe]]
 name = "public_client"
 root = "PublicClient"
+
+[[lean_exe]]
+name = "focused_client"
+root = "FocusedClient"
+
+[[lean_exe]]
+name = "pallas_client"
+root = "PallasClient"

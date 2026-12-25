@@ -4,8 +4,10 @@ ZPOON is an executable formal library of Zcash consensus rules in Lean.
 
 ## Try the public library
 
-With Lean 4.37.1 installed, run `python3 -B tools/zpoon.py consumer` from
-the repository root. It runs the [public client](examples/public/PublicClient.lean)
+First [prepare the checkout](docs/development.md#prepare-a-git-checkout),
+including Lean 4.37.1 and the pinned Lake dependencies. Then run
+`python3 -B tools/zpoon.py consumer` from the repository root.
+It runs the [public client](examples/public/PublicClient.lean)
 interpreted and compiled, without native providers, proving parameters,
 a database or a block corpus.
 For your own Lake package, use the [consumer guide](docs/public-api.md):
@@ -17,6 +19,12 @@ import Zcash.Spec    -- predicates, data, and primitive contracts
 import Zcash.Exec    -- pure executable checks
 import Zcash.Proofs  -- kernel-checked claims
 ```
+
+`zcashLean` also provides `Zcash.Primitives.Pallas` for canonical point
+encoding and the binding-key fold. `Zcash.Validation.Historical.Pallas`
+checks the original Action inputs against the selected native calls. This
+is an explicit route, not a change to the default verifier. The package
+pins Mathlib; a focused hash import need not elaborate curve code.
 
 See [development setup](docs/development.md), [test obligations](docs/test-obligations.md),
 [historical validation](docs/historical-validation.md) and
@@ -38,6 +46,9 @@ The SHA-256 implementation, model and proofs include an extraction from
 `pure-algebra/lean4-hash` at `ab7eda433f0390fde7aa240189761540c9744c79`
 ([MIT, The Fold Lab](lean/Zcash/Primitives/Sha256/Fips/LICENSE-MIT);
 [provenance and changes](docs/concrete-sha.md#reuse-decision)).
+
+The [CompElliptic and CompPoly source port](lean/vendor/NOTICE) uses the
+[Apache-2.0 option](lean/vendor/LICENSE-APACHE).
 
 See also [Zebra](vendor/zebra),
 the [copied fixture provenance](fixtures/upstream/manifest.toml) and its

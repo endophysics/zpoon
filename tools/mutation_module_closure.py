@@ -16,8 +16,8 @@ import stat
 import subprocess
 import tomllib
 
-from lean_artifacts import module_files, require_standalone
-from lean_header import read_header
+from lean_artifacts import module_files, source_workspace
+from lean_header import imports_from, read_header
 
 
 def _file_hash(path):
@@ -103,18 +103,20 @@ def _imports(text, module):
     header = read_header(text)
     if not header.is_module:
         raise ValueError('module header required: ' + module)
-    for imp in header.imports:
-        root = imp.module.split('.')[0]
+    for dependency in imports_from(header, module):
+        root = dependency.partition('.')[0]
         if root in ('Zcash', 'Tests'):
-            yield imp.module
+            yield dependency
         elif root not in ('Init', 'Lean', 'Std'):
-            raise ValueError('unapproved import root: ' + imp.module)
+            # This harness promises an independently source-built cone, with
+            # no Lake artifacts. Use a package-backed overlay for other roots.
+            raise ValueError('unapproved import root for source-built mutation: ' + dependency)
 
 
 class Closure:
-    def __init__(self, root, roots, directory):
+    def __init__(self, root, roots, directory, *, source_only=False):
         self.root = _direct_root(Path(root) / 'lean')
-        require_standalone(self.root)
+        source_workspace(self.root, source_only=source_only)
         self.directory = None if directory is None else _direct_root(directory)
         self.graph = {}
         self.order = []

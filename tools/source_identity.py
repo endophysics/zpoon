@@ -58,8 +58,10 @@ def qualification_files(root: Path, *, legacy: bool = False):
                 path = directory / basename
                 if not legacy and basename == 'lake-manifest.json' and path.relative_to(root).as_posix() in EXAMPLE_MANIFESTS:
                     continue
+                port_metadata = (not legacy and directory.is_relative_to(root / 'lean/vendor')
+                                 and (basename == 'NOTICE' or path.suffix in ('.diff', '.patch')))
                 if path.is_symlink() or tree == 'fixtures' or path.suffix in suffixes or basename in (
-                        'lean-toolchain', 'Makefile', 'Dockerfile') or (not legacy and basename.startswith('LICENSE')):
+                        'lean-toolchain', 'Makefile', 'Dockerfile') or (not legacy and basename.startswith('LICENSE')) or port_metadata:
                     if not legacy and path.is_symlink():
                         raise ValueError(f'indirect qualification source: {path}')
                     if not path.is_symlink() and not path.is_file():

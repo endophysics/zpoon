@@ -11,17 +11,22 @@ from dataclasses import dataclass
 from hashlib import sha256
 from itertools import pairwise
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
 from typing import Any, Iterable, Mapping, Sequence
 
 if __package__:
-    from .lean_artifacts import module_files, require_standalone
+    from .lean_artifacts import (CORE_MODULES, PACKAGE_MODULES, module_files, package_artifact_roots,
+                                 require_fixture_package, require_package)
+    from .lean_owners import OWNED_PREFIXES, PORT_PREFIXES, module_source
     from .lean_header import read_header
     from .offline_config import strict_json
 else:
-    from lean_artifacts import module_files, require_standalone
+    from lean_artifacts import (CORE_MODULES, PACKAGE_MODULES, module_files, package_artifact_roots,
+                                require_fixture_package, require_package)
+    from lean_owners import OWNED_PREFIXES, PORT_PREFIXES, module_source
     from lean_header import read_header
     from offline_config import strict_json
 
@@ -42,6 +47,16 @@ _PRIMITIVE_DEPENDENCY_RULES = (
         "id": "primitive:no-chain-acceptance",
         "from_prefix": "Zcash.Primitives",
         "to_prefix": "Zcash.Chain",
+    },
+    {
+        "id": "primitive:no-experimental-validation",
+        "from_prefix": "Zcash.Primitives",
+        "to_prefix": "Zcash.Experimental",
+    },
+    {
+        "id": "primitive:no-runtime",
+        "from_prefix": "Zcash.Primitives",
+        "to_prefix": "Zcash.Runtime",
     },
 )
 
@@ -466,6 +481,16 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
     return {"forbidden": sorted(rows, key=lambda row: row["id"])}
 
 
+# These concrete APIs package computation with correctness proofs. Only paths
+# through the indicated pure entry points may carry proofs into their workers.
+_PALLAS_PROOF_CONSUMERS = {
+    "Zcash.Runtime.Pallas.Arithmetic": {"Zcash.Validation.Historical.Pallas.Realization"},
+    "Zcash.Runtime.Historical.Pallas.Main": {
+        "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
+    },
+}
+
+
 def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) -> dict[str, Any]:
     """Describe the public pure surface and the owned executable layers."""
     execs = sorted(set(applications) | {name for name in modules
@@ -475,7 +500,9 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
     pairs = {(name, "Zcash.Runtime") for name in pure}
     pairs |= {(name, theorem) for name in execs for theorem in proofs
               # Constructive termination/arithmetic helpers are below the checkers.
-              if theorem != "Zcash.Accounting.ArithmeticProofs"}
+              if theorem != "Zcash.Accounting.ArithmeticProofs" and name not in _PALLAS_PROOF_CONSUMERS}
+    pairs.update((name, "Tests") for name in OWNED_PREFIXES)
+    pairs.update((name, "Zcash") for name in PORT_PREFIXES)
     return {
         "forbidden": [
             *primitive_dependency_policy()["forbidden"],
@@ -566,24 +593,53 @@ def check_import_graph(export: Mapping[str, Any], policy: Mapping[str, Any]) -> 
     """Return forbidden *real import paths*, using direct imports from Lean's .olean data."""
     graph = _module_graph(export)
     normalised = _normalise_import_policy({"import_policy": policy})
-    violations: list[str] = []
+    by_source: dict[str, list[dict[str, str]]] = {}
+    prefixes = {}
+    for module in graph.keys() | {child for edges in graph.values() for child in edges}:
+        prefix, matches = module, []
+        while prefix:
+            matches.append(prefix)
+            prefix = prefix.rpartition(".")[0]
+        prefixes[module] = matches
     for rule in normalised["forbidden"]:
-        starts = sorted(module for module in graph if _matches_prefix(rule["from_prefix"], module))
-        for start in starts:
-            queue: deque[tuple[str, list[str]]] = deque((target, [start, target]) for target in graph[start])
-            seen = {start}
-            while queue:
-                module, path = queue.popleft()
-                if module in seen:
+        by_source.setdefault(rule["from_prefix"], []).append(rule)
+    violations = []
+    for start in graph:
+        pending_rules: dict[str, list[str]] = {}
+        for prefix in prefixes[start]:
+            for rule in by_source.get(prefix, ()):
+                pending_rules.setdefault(rule["to_prefix"], []).append(rule["id"])
+        # One traversal per source, not per source/target rule. A pinned
+        # dependency can add many transitive modules common to all targets.
+        if start in _PALLAS_PROOF_CONSUMERS:
+            # Traverse again without the approved entries: an allowed first
+            # path must not hide a second, private path to the same theorem.
+            seen = set(_PALLAS_PROOF_CONSUMERS[start])
+            work = [start]
+            while work:
+                for target in graph.get(work.pop(), ()):
+                    if target in seen:
+                        continue
+                    seen.add(target)
+                    if target.startswith("Zcash.") and target.endswith("Proofs"):
+                        violations.append(f"{start} imports {target} outside its concrete entry points")
+                    work.append(target)
+        queue = deque([start])
+        parents: dict[str, str | None] = {start: None}
+        while pending_rules and queue:
+            parent = queue.popleft()
+            for child in graph.get(parent, ()):
+                if child in parents:
                     continue
-                seen.add(module)
-                if _matches_prefix(rule["to_prefix"], module):
-                    violations.append(
-                        f"import policy {rule['id']} forbids {' -> '.join(path)}"
-                    )
-                    break
-                for target in graph.get(module, []):
-                    queue.append((target, path + [target]))
+                parents[child] = parent
+                queue.append(child)
+                for prefix in prefixes[child]:
+                    if ids := pending_rules.pop(prefix, ()):
+                        path = [child]
+                        while (ancestor := parents[path[-1]]) is not None:
+                            path.append(ancestor)
+                        text = " -> ".join(reversed(path))
+                        violations.extend(f"import policy {rule_id} forbids {text}" for rule_id in ids)
     return sorted(violations)
 
 
@@ -1019,15 +1075,19 @@ def apply(path: Path, candidate: Mapping[str, Any]) -> None:
     temporary.replace(path)
 
 
-def _check_source_headers(package: Path, export: Mapping[str, Any]) -> None:
-    """Cross-check compiled direct edges against the selected source headers."""
+def _check_source_headers(package: Path, export: Mapping[str, Any], *,
+                          external: frozenset[str] = frozenset(),
+                          builtin: frozenset[str] = frozenset()) -> None:
+    """Cross-check compiled edges for owned modules, keeping actual external edges."""
     graph = _module_graph(export)
     for row in export["modules"]:
         module = row["module"]
-        parts = module.split(".")
-        if not all(re.fullmatch(r"[A-Za-z_][\w'!?]*", part) for part in parts):
-            raise IntegrityError(f"unsafe source module name {module!r}")
-        path = package.joinpath(*parts).with_suffix(".lean")
+        if module in external or module in builtin:
+            continue
+        _module_path(module)
+        path = module_source(package, module)
+        if path.resolve() != path.absolute():
+            raise IntegrityError(f"indirect Lean module source: {path}")
         try:
             header = read_header(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError) as error:
@@ -1048,11 +1108,12 @@ def _check_source_headers(package: Path, export: Mapping[str, Any]) -> None:
                                  f"source-only {sorted(source - compiled)}, "
                                  f"compiled-only {sorted(compiled - source - implicit)}")
         for edge in header.imports:
-            if edge.module.partition('.')[0] not in ('Init', 'Std', 'Lean') and edge.module not in graph:
+            if edge.module.partition('.')[0] not in ('Init', 'Std', 'Lean', 'Lake') and edge.module not in graph:
                 raise IntegrityError(f"missing imported module in private export: {edge.module}")
 
 
-def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "lake") -> None:
+def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "lake",
+                           isolated_fixture: bool = False) -> None:
     """Compare every selected Lake module artifact with its recorded build trace.
 
     This detects stale or substituted companions, not a forged trace. The caller
@@ -1064,17 +1125,13 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
     if not names or len(set(names)) != len(names):
         raise IntegrityError("artifact verification requires distinct selected modules")
     package = root / "lean"
-    require_standalone(package)
+    (require_fixture_package if isolated_fixture else require_package)(package)
     paths: list[Path] = []
     expected: list[str] = []
     sources: list[Path] = []
     source_hashes: list[str] = []
     for name in names:
-        if not isinstance(name, str) or not all(
-            re.fullmatch(r"[A-Za-z_][\w'!?]*", part) for part in name.split(".")
-        ):
-            raise IntegrityError(f"unsafe artifact module name {name!r}")
-        olean = (package / ".lake/build/lib/lean").joinpath(*name.split(".")).with_suffix(".olean")
+        olean = package / ".lake/build/lib/lean" / _module_path(name)
         if olean.resolve() != package.resolve() / olean.relative_to(package):
             raise IntegrityError(f"indirect module artifact: {olean}")
         trace = olean.with_suffix(".trace")
@@ -1086,7 +1143,7 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
             if (record["schemaVersion"] != "2025-09-10" or record["synthetic"] is not False
                     or type(outputs["m"]) is not bool):
                 raise ValueError("unsupported or synthetic Lake trace")
-            source = package.joinpath(*name.split(".")).with_suffix(".lean")
+            source = module_source(package, name)
             if source.resolve() != package.resolve() / source.relative_to(package):
                 raise ValueError("indirect module source")
             if read_header(source.read_text(encoding="utf-8")).is_module != outputs["m"]:
@@ -1137,25 +1194,79 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
             raise IntegrityError(f"Lake artifact differs from build trace: {path}")
 
 
+def _module_path(name: str) -> Path:
+    if not isinstance(name, str) or not all(
+        re.fullmatch(r"[A-Za-z_][\w'!?]*", part) for part in name.split(".")
+    ):
+        raise IntegrityError(f"unsafe Lean module name {name!r}")
+    return Path(*name.split(".")).with_suffix(".olean")
+
+
+def _resolved_module_owners(package: Path, export: dict[str, Any], prefixes: Sequence[str],
+                            dependency_roots: Mapping[str, Path], *,
+                            recorded_toolchain_lib: Path | None = None) -> tuple[frozenset[str], frozenset[str]]:
+    """Bind the compiled graph to the resolving compiler's actual artifact roots."""
+    graph = _module_graph(export)
+    artifacts = export.pop("resolved_artifacts", None)
+    if not isinstance(artifacts, dict) or artifacts.keys() != graph.keys():
+        raise IntegrityError("incomplete Lean resolved artifact inventory")
+    toolchain = Path(_required_string(export.pop("toolchain_lib", None), "Lean toolchain library"))
+    if not toolchain.is_absolute() or (recorded_toolchain_lib is not None and toolchain != recorded_toolchain_lib):
+        raise IntegrityError(f"unapproved Lean toolchain library: {toolchain}")
+    local = package / ".lake/build/lib/lean"
+    builtin, external = set(), set()
+    for module, raw in artifacts.items():
+        relative = _module_path(module)
+        path = Path(os.path.abspath(package / _required_string(raw, f"{module} artifact")))
+        if recorded_toolchain_lib is None and (path.resolve() != path or not path.is_file()):
+            raise IntegrityError(f"missing or indirect resolved Lean artifact for {module}: {path}")
+        owned = any(_matches_prefix(prefix, module) for prefix in prefixes)
+        if owned and path == local / relative:
+            continue
+        top = module.partition(".")[0]
+        dependency = dependency_roots.get(PACKAGE_MODULES.get(top, ""))
+        if not owned and top in CORE_MODULES and path == toolchain / relative:
+            builtin.add(module)
+        elif not owned and dependency is not None and path == dependency / relative:
+            external.add(module)
+        else:
+            raise IntegrityError(f"unapproved resolved Lean artifact owner for {module}: {path}")
+    for source, targets in graph.items():
+        for target in targets:
+            if target not in graph:
+                raise IntegrityError(f"missing imported module in private export: {source} -> {target}")
+            if source in builtin and target not in builtin:
+                raise IntegrityError(f"Lean toolchain module imports a package module: {source} -> {target}")
+    return frozenset(external), frozenset(builtin)
+
+
 def export_environment(
     root: Path,
     modules: Iterable[str],
     *,
-    owned_prefixes: Iterable[str] = ("Zcash",),
+    owned_prefixes: Iterable[str] = OWNED_PREFIXES,
     lake: str = "lake",
+    isolated_fixture: bool = False,
 ) -> dict[str, Any]:
     """Run the pinned Lean environment exporter and decode its single JSON response."""
     module_names = list(modules)
     if not module_names:
         raise IntegrityError("at least one Lean module is required for integrity export")
-    command = [lake, "env", "lean", "--run", "Zcash/Meta/IntegrityExport.lean", "--"]
+    package = (root / "lean").resolve()
+    if isolated_fixture:
+        require_fixture_package(root / "lean")
+        dependencies = {}
+    else:
+        dependencies = {path.parents[3].name: path for path in package_artifact_roots(root / "lean")}
+    prefixes = list(owned_prefixes)
+    command = [lake, "env", "lean", "--run", "Zcash/Meta/IntegrityExport.lean", "--", "--check-closure"]
     for module in module_names:
         command.extend(("--module", _required_string(module, "Lean module")))
-    for prefix in owned_prefixes:
+    for prefix in prefixes:
         command.extend(("--owned-prefix", _required_string(prefix, "owned module prefix")))
     result = subprocess.run(
         command,
-        cwd=root / "lean",
+        cwd=package,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1171,5 +1282,13 @@ def export_environment(
         raise IntegrityError(f"Lean integrity export did not emit JSON: {error}") from error
     if not isinstance(value, dict):
         raise IntegrityError("Lean integrity export must emit one object")
-    _check_source_headers(root / "lean", value)
+    if value.get("requested_modules") != module_names or value.get("owned_prefixes") != prefixes:
+        raise IntegrityError("Lean integrity export selection differs")
+    external, builtin = _resolved_module_owners(package, value, prefixes, dependencies)
+    if set(module_names) - {row["module"] for row in value["modules"]}:
+        raise IntegrityError("Lean integrity export is missing requested modules")
+    _check_source_headers(package, value, external=external, builtin=builtin)
+    # The compiler pin owns the isolated toolchain graph. Keep the resolved
+    # package graph (owned and locked third-party) in the contract.
+    value["modules"] = [row for row in value["modules"] if row["module"] not in builtin]
     return value

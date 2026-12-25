@@ -7,6 +7,8 @@ Only the common intersection of the historical tests is factored out.
 """
 from pathlib import Path
 import argparse
+import os
+from lean_artifacts import require_package
 from lean_header import private_imports, read_header
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,13 +19,16 @@ COMMON = 'Tests.PrivateHistory'
 
 def current_sources(root):
     for sub in ('lean', 'examples/downstream'):
-        for path in (root / sub).rglob('*.lean'):
-            if '.lake' not in path.relative_to(root).parts:
-                yield path
+        for parent, directories, files in os.walk(root / sub):
+            directories[:] = [name for name in directories if name != '.lake']
+            for name in files:
+                if name.endswith('.lean'):
+                    yield Path(parent) / name
 
 
 def expected(root):
     package = root / 'lean'
+    require_package(package)
     shared = package / 'Tests/PrivateHistory.lean'
     audits = {}
     for path in current_sources(root):

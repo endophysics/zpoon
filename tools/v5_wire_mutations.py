@@ -10,8 +10,8 @@ import shutil
 import subprocess
 from collections.abc import Callable
 
-from lean_artifacts import module_files, require_standalone, search_path
-from lean_header import read_header
+from lean_artifacts import module_files, require_package, search_path
+from lean_header import ModuleSources, imports_from, read_header
 from observations import identity
 from qualification import require, run_process
 
@@ -104,42 +104,34 @@ def compilation_order(lean: Path, modules: set[Path]) -> list[Path]:
     return order
 
 
-def mutation_closure(lean: Path, changed: set[Path], roots: set[Path]) -> set[Path]:
+def mutation_closure(lean: Path, changed: set[Path], roots: set[Path], *,
+                     source_only: bool = False) -> set[Path]:
     """Rebuild affected dependencies of the selected experiment roots, not unrelated modules."""
-    graph: dict[Path, set[Path]] = {}
-    require_standalone(lean)
+    sources = ModuleSources(lean, source_only=source_only)
+    graph: dict[str, set[str]] = {}
 
-    def visit(path: Path) -> None:
-        namespace = path.parts[0] if len(path.parts) > 1 else path.stem
-        if (path.is_absolute() or '..' in path.parts or path.suffix != '.lean'
-                or namespace not in ('Zcash', 'Tests')):
+    def visit(module: str) -> None:
+        if module not in graph:
+            source = sources.locate(module)
+            graph[module] = set() if source is None else set(imports_from(read_header(source.read_text()), module))
+            for dependency in graph[module]:
+                visit(dependency)
+
+    def name(path: Path) -> str:
+        if path.is_absolute() or '..' in path.parts or path.suffix != '.lean':
             raise ValueError('unapproved project module path: ' + str(path))
-        if path in graph:
-            return
-        source = lean / path
-        if not source.is_file() or source.resolve() != source.absolute():
-            raise ValueError('missing or indirect module: ' + str(path))
-        graph[path] = set()
-        for imported in read_header((lean / path).read_text()).imports:
-            prefix = imported.module.partition('.')[0]
-            if prefix in ('Init', 'Lean', 'Std'):
-                continue
-            if prefix in ('Zcash', 'Tests'):
-                target = Path(imported.module.replace(".", "/") + ".lean")
-            else:
-                raise ValueError('unapproved import root: ' + imported.module)
-            if not (lean / target).is_file() or (lean / target).resolve() != (lean / target).absolute():
-                raise ValueError('missing or indirect module: ' + imported.module)
-            graph[path].add(target)
-            visit(target)
+        parts = path.with_suffix('').parts
+        if parts[0] not in ('Zcash', 'Tests') or any('.' in part for part in parts):
+            raise ValueError('unapproved project module path: ' + str(path))
+        return '.'.join(parts)
 
     for path in roots | changed:
-        visit(path)
-    affected = set(changed)
+        visit(name(path))
+    affected = {name(path) for path in changed}
     while True:
-        expanded = affected | {path for path, imports in graph.items() if imports & affected}
+        expanded = affected | {module for module, imports in graph.items() if imports & affected}
         if expanded == affected:
-            return affected
+            return {Path(module.replace('.', '/') + '.lean') for module in affected}
         affected = expanded
 
 
@@ -179,6 +171,9 @@ def check_experiment(lean: Path, case: Path, compiler: dict, build: Path, witnes
         candidate = mutated[relative](original) if relative in mutated else original
         if relative in mutated:
             require(candidate != original, f"{case.name}: mutation did not change {relative}")
+            head = read_header(original)
+            require(candidate[:head.end] == original[:head.end] and read_header(candidate) == head,
+                    f"{case.name}: mutation changed module header: {relative}")
             diff.extend(difflib.unified_diff(original.splitlines(keepends=True), candidate.splitlines(keepends=True),
                                             f"a/lean/{relative}", f"b/lean/{relative}"))
         target = source / relative
@@ -186,7 +181,7 @@ def check_experiment(lean: Path, case: Path, compiler: dict, build: Path, witnes
         target.write_text(candidate)
     patch = case / "mutation.diff"
     patch.write_text("".join(diff))
-    env = os.environ | {"LEAN_PATH": search_path(lean, overlay)}
+    env = _compiler_env() | {"LEAN_PATH": search_path(lean, overlay)}
     build_command = [compiler["path"], "--json"] if json_build_diagnostics else [compiler["path"]]
     for relative in order:
         dest = (overlay / relative).with_suffix(".olean")
@@ -230,21 +225,28 @@ def substitute(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
+def _compiler_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items()
+            if key not in ("LEAN_PATH", "LEAN_SRC_PATH", "LEAN_SYSROOT")}
+
+
 def run(root: Path, output: Path) -> tuple[list[dict], list[dict]]:
     """Verify connecting elaboration and the fixed literals before running mutants."""
     lean = root / "lean"
+    require_package(lean)
+    env = _compiler_env()
     baseline = output / "baseline"
     baseline.mkdir(parents=True)
     lake = os.environ.get("ZPOON_LAKE", "lake")
-    prefix = subprocess.check_output([lake, "env", "lean", "--print-prefix"], cwd=lean, text=True).strip()
+    prefix = subprocess.check_output([lake, "env", "lean", "--print-prefix"], cwd=lean, text=True, env=env).strip()
     compiler = identity(Path(prefix) / "bin/lean", executable=True)
     witnesses = {path: identity(lean / path) for path in (WITNESS, IDENTITY_WITNESS)}
     baseline_commands: list[dict] = []
     run_process(lean, baseline, "proof-build", [lake, "build", "Zcash.Transaction.V5.LayoutProofs",
                 "Zcash.Transaction.V5.LocalityProofs", "Tests.WireV5Coupled",
-                "Tests.WirePreV5IdentityDomain"], baseline_commands, timeout=90)
+                "Tests.WirePreV5IdentityDomain"], baseline_commands, timeout=90, env=env)
     build = lean / ".lake/build/lib/lean"
-    env = os.environ | {"LEAN_PATH": search_path(lean, build)}
+    env["LEAN_PATH"] = search_path(lean, build)
     for witness in witnesses:
         run_process(lean, baseline, witness.stem, [compiler["path"], "--json", str(witness)],
                     baseline_commands, timeout=20, env=env)

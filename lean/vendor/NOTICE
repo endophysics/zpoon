@@ -1,0 +1,41 @@
+ZPOON Pallas: selected source and changes
+
+These files are a modified subset, not the upstream packages. The original
+copyright and author notices are retained. The Apache-2.0 option is selected
+for both dependencies; see LICENSE-APACHE. No Ironwood source or Vesta fast
+coordinate implementation is imported here.
+
+Source selection: https://github.com/zcash/ironwood
+6ea8611d82582c0a4666332b7dd0c83f9e31642b, lake-manifest.json. That workspace
+pins Lean and Mathlib 4.30.0. ZPOON and its consumers use 4.37.1. Importing
+the Ironwood workspace would also bring another Zcash module root. The
+upstream curve modules use native certificates; the port replaces those
+needed here. Only this package depends on the port. No module name changes.
+
+https://github.com/daira/CompElliptic
+2c0444035a84db957f27f06433715058d1e890ad (Apache-2.0 OR MIT)
+Every retained file below has the same path under CompElliptic/ at that
+revision. All have been ported to module/public import and exposed public
+sections. Additional changes:
+
+  CoordinateSystem, ScalarMul, CurveOrder, Encodings/{Common,Pasta},
+  Fields/Residue: module port only.
+  CurveForms/ShortWeierstrass: updated conditional rewrite names.
+  Fields/Sqrt: updated conditional rewrites; require the root-order proof
+    explicitly, instead of a native-evaluation default.
+  Fields/Pasta: use norm_num for small prime leaves, share pallasBasePart,
+    increase kernel recursion depth locally, check the two roots by modular
+    reduction, omit native examples.
+  Curves/Pasta: omit compiler-only examples. Mark the closed Pallas and
+    Vesta fintypePoints aliases noncomputable to avoid enumerating the
+    fields at native startup. The generic instance and proofs are unchanged.
+
+https://github.com/Verified-zkEVM/CompPoly
+d458e5cebd364b15660ff8de20ec964dcd52c120 (Apache-2.0)
+  CompPoly/Fields/PrattCertificate: only the list certificate and its proof
+    (section New). Module port and import Mathlib.Tactic.NormNum.Prime.
+
+The included files are the complete port. To reconstruct a per-file unified
+diff, compare each vendor/**/*.lean against the same relative path under its
+pinned repository (diff -u ORIGINAL PORT). Upstream Curves/PastaOrder and
+its native order witness are not part of this source set.

@@ -17,6 +17,7 @@ namespace Zcash.Meta.IntegrityExport
 private structure Arguments where
   modules : Array Name
   ownedPrefixes : Array String
+  checkClosure : Bool
 
 private def moduleName (text : String) : Except String Name :=
   if text.isEmpty then
@@ -25,26 +26,28 @@ private def moduleName (text : String) : Except String Name :=
     .ok text.toName
 
 private partial def parseArguments (arguments : List String) : Except String Arguments :=
-  go arguments #[] #[]
+  go arguments #[] #[] false
 where
-  go : List String → Array Name → Array String → Except String Arguments
-    | [], modules, prefixes =>
+  go : List String → Array Name → Array String → Bool → Except String Arguments
+    | [], modules, prefixes, checkClosure =>
         if modules.isEmpty then
           .error "at least one --module MODULE is required"
         else
           let ownedPrefixes := if prefixes.isEmpty then #["Zcash"] else prefixes
-          .ok { modules, ownedPrefixes }
-    | "--" :: rest, modules, prefixes =>
-        go rest modules prefixes
-    | "--module" :: module :: rest, modules, prefixes => do
-        go rest (modules.push (← moduleName module)) prefixes
-    | "--owned-prefix" :: ownedPrefix :: rest, modules, prefixes =>
+          .ok { modules, ownedPrefixes, checkClosure }
+    | "--" :: rest, modules, prefixes, checkClosure =>
+        go rest modules prefixes checkClosure
+    | "--check-closure" :: rest, modules, prefixes, _ =>
+        go rest modules prefixes true
+    | "--module" :: module :: rest, modules, prefixes, checkClosure => do
+        go rest (modules.push (← moduleName module)) prefixes checkClosure
+    | "--owned-prefix" :: ownedPrefix :: rest, modules, prefixes, checkClosure =>
         if ownedPrefix.isEmpty then
           .error "--owned-prefix must not be empty"
         else
-          go rest modules (prefixes.push ownedPrefix)
-    | flag :: _, _, _ =>
-        .error s!"unknown or incomplete argument {flag}; expected --module MODULE or --owned-prefix PREFIX"
+          go rest modules (prefixes.push ownedPrefix) checkClosure
+    | flag :: _, _, _, _ =>
+        .error s!"unknown or incomplete argument {flag}; expected --module MODULE, --owned-prefix PREFIX or --check-closure"
 
 private def matchesPrefix (head value : String) : Bool :=
   value == head || value.startsWith (head ++ ".")
@@ -198,6 +201,8 @@ private def runtimeViolations
         violations := violations.push <| violationJson "implemented_by" implementation.toString
     if (Lean.getExternAttrData? environment name).isSome then
       violations := violations.push <| violationJson "extern" name.toString
+    if let some rule := (Lean.Compiler.CSimp.ext.getState environment).map.find? name then
+      violations := violations.push <| violationJson "csimp" rule.thmName.toString
     if information.type.hasSorry || (allBody? information).any Expr.hasSorry then
       violations := violations.push <| violationJson "sorry_or_admit" name.toString
     if axioms.contains ``sorryAx then
@@ -287,11 +292,11 @@ private def importJson (imported : Import) : Json :=
     ("meta", toJson imported.isMeta)
   ]
 
-private def modulesJson (environment : Environment) (prefixes : Array String) : Json := Id.run do
+private def modulesJson (environment : Environment) (arguments : Arguments) : Json := Id.run do
   let mut entries : Array (String × Json) := #[]
   for index in [0:environment.header.moduleNames.size] do
     let moduleName := environment.header.moduleNames[index]!
-    if isOwnedModule prefixes moduleName then
+    if arguments.checkClosure || isOwnedModule arguments.ownedPrefixes moduleName then
       let imports := environment.header.moduleData[index]?.map (fun data => data.imports) |>.getD #[]
       let moduleMode := environment.header.moduleData[index]?.map (·.isModule) |>.getD false
       let modeFields := if moduleMode then [("is_module", toJson true)] else []
@@ -332,15 +337,22 @@ private unsafe def exportInventory (arguments : Arguments) : IO Json := do
         ("declaration", name),
         ("violation", entry)
       ]
-  pure <| .mkObj [
+  let closureFields ← if arguments.checkClosure then do
+    let library ← Lean.realPathNormalized (← Lean.getLibDir (← Lean.getBuildDir))
+    let artifacts ← environment.header.moduleNames.mapM fun name => do
+      let path ← Lean.findOLean name
+      pure (name.toString, Json.str path.toString)
+    pure [("toolchain_lib", Json.str library.toString), ("resolved_artifacts", Json.mkObj artifacts.toList)]
+  else pure []
+  pure <| .mkObj <| [
     ("schema", .str "zpoon.integrity.lean-export.v1"),
     ("toolchain", .mkObj [("lean", .str Lean.versionString)]),
     ("requested_modules", .arr <| arguments.modules.map (fun name => .str name.toString)),
     ("owned_prefixes", .arr <| arguments.ownedPrefixes.map .str),
-    ("modules", modulesJson environment arguments.ownedPrefixes),
+    ("modules", modulesJson environment arguments),
     ("declarations", .arr declarations),
     ("integrity_violations", .arr violations)
-  ]
+  ] ++ closureFields
 
 unsafe def main (arguments : List String) : IO Unit := do
   let parsed ← match parseArguments arguments with

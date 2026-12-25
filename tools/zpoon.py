@@ -17,7 +17,9 @@ from urllib.parse import quote
 sys.dont_write_bytecode = True
 import catalog
 import integrity
-from lean_artifacts import checked_lean_toolchain, require_standalone, selected_lake
+from lean_artifacts import (checked_lean_toolchain, expected_git_packages, package_source_root,
+                            pinned_git_checkout, require_package, selected_lake)
+from lean_owners import PORT_PREFIXES, module_source
 import module_audits
 import native_semantics
 import offline_config
@@ -48,14 +50,19 @@ def current_model(plain: dict) -> tuple[dict, dict]:
     modules, applications = selected_modules()
     reported = subprocess.check_output([LAKE, "env", "lean", "--version"], cwd=ROOT / "lean", text=True).strip()
     lean = checked_lean_toolchain(ROOT, reported)
-    run_checked([LAKE, "build", *("+" + m for m in modules), *applications,
-                 "Zcash.Meta.IntegrityExport", "Tests"], ROOT / "lean")
-    integrity.verify_artifact_groups(ROOT, [*modules, *applications, "Zcash.Meta.CompilerLowering", "Zcash.Meta.IntegrityExport"], lake=LAKE)
+    audited = [*modules, *applications, "Zcash.Meta.CompilerLowering", "Zcash.Meta.IntegrityExport"]
+    run_checked([LAKE, "build", *("+" + module for module in audited), "Tests"], ROOT / "lean")
+    for name, pin in expected_git_packages().items():
+        pinned_git_checkout(package_source_root(ROOT / "lean", name), pin["rev"], untracked=True)
+    integrity.verify_artifact_groups(ROOT, audited, lake=LAKE)
     upgrade_identities.verify_lean(ROOT, lake=LAKE)
     native_semantics.verify_elaborated(ROOT, plain["historical_primitives"], lake=shlex.quote(LAKE))
     bindings = dict(plain.get("configuration_inputs", {}))
-    for relative in ("lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain"):
-        bindings[relative] = identity(ROOT / relative)["sha256"]
+    port = [module_source(ROOT / "lean", module) for module in modules
+            if module.partition(".")[0] in PORT_PREFIXES]
+    for path in (ROOT / "lean/lakefile.toml", ROOT / "lean/lake-manifest.json", ROOT / "lean/lean-toolchain",
+                 ROOT / "lean/vendor/NOTICE", ROOT / "lean/vendor/LICENSE-APACHE", *port):
+        bindings[path.relative_to(ROOT).as_posix()] = identity(path)["sha256"]
     model = {**plain, "configuration_inputs": bindings,
              "import_policy": integrity.selected_import_policy(modules, applications),
              "allowed_axioms": {"global": lean["checking"]["permitted_axioms"], "claims": {}},
@@ -131,13 +138,14 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         raise ValueError("selected integrity contract failed; use `contract diff` to inspect (checking never updates it)")
     # Use a disposable Lake project that imports the actual public package.
     with tempfile.TemporaryDirectory(prefix="zpoon-consumer-") as temporary:
-        consumer = Path(temporary)
+        consumer = Path(temporary).resolve()
         original = ROOT / "examples/downstream"
         config = (original / "lakefile.toml").read_text().replace('"../../lean"', json.dumps(str(ROOT / "lean")))
         (consumer / "lakefile.toml").write_text(config)
         for source in (original / "lean-toolchain", *sorted(original.glob("*.lean"))):
             (consumer / source.name).write_bytes(source.read_bytes())
         targets = tomllib.loads(config)
+        public_consumer.provision_dependencies(ROOT / "lean", consumer)
         run_checked([LAKE, "build", *targets["defaultTargets"],
                      *(exe["name"] for exe in targets.get("lean_exe", []))], consumer)
         print("downstream manifest", public_consumer.local_dependency(consumer, ROOT / "lean"))
@@ -152,6 +160,9 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
                      "--output", str(evidence), sha.FAST])
         print(sha.FAST, sha.verify_fast(evidence), "native campaign not selected")
     if scripted_controls:
+        with tempfile.TemporaryDirectory(prefix="zpoon-pallas-audit-") as temporary:
+            audit = [LAKE, "env", sys.executable, "-B", "../tools/pallas/inventory.py"]
+            run_checked([*audit, str(Path(temporary) / "main")], ROOT / "lean")
         run_checked([LAKE, "build", "historical_worker", "historical_policy_observer",
                      "offline_context_probe"], ROOT / "lean")
         # Share the qualification loader: a zero exit without any tests is not a pass.
@@ -347,7 +358,8 @@ def main() -> int:
         if args.command == "consumer":
             client = ROOT / "examples/public"
             package = ROOT / "lean"
-            require_standalone(package)
+            require_package(package)
+            public_consumer.provision_dependencies(package, client)
             manifest = client / "lake-manifest.json"
             before = None
             if manifest.exists() or manifest.is_symlink():
@@ -363,7 +375,7 @@ def main() -> int:
             run_checked([str(binary)], client)
             if public_consumer.local_dependency(client, package) != selected:
                 raise ValueError("client dependency changed during execution")
-            require_standalone(package)
+            require_package(package)
             print("consumer binding", json.dumps({"manifest": selected, "executable": identity(binary),
                   "resolvedImports": len(bindings), "importsSha256": canonical_hash(bindings)}, sort_keys=True))
             return 0

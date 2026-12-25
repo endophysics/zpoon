@@ -36,7 +36,8 @@ class ModuleClosureControls(unittest.TestCase):
         lean = ROOT / 'lean'
         module = 'Zcash.Primitives.Blake2b.CompressionProofs'
         terminal = 'Zcash.Primitives.Blake2b.Proofs'
-        self.assertEqual(search_path(lean, lean / '.lake/build/lib/lean'), str(lean / '.lake/build/lib/lean'))
+        build = lean / '.lake/build/lib/lean'
+        self.assertEqual(search_path(lean, build), str(build))
         self.assertIn('import all ' + module, private_imports(lean, [terminal]))
         source_path = Path(module.replace('.', '/') + '.lean')
         terminal_path = Path(terminal.replace('.', '/') + '.lean')
@@ -92,7 +93,8 @@ class ModuleClosureControls(unittest.TestCase):
             lean.mkdir(parents=True)
             shutil.copyfile(ROOT / 'lean/lean-toolchain', lean / 'lean-toolchain')
             shutil.copyfile(ROOT / 'toolchains.lock.toml', lean.parent / 'toolchains.lock.toml')
-            (lean / 'lakefile.toml').write_text('name = "Fixture"\n')
+            for name in ('lakefile.toml', 'lake-manifest.json'):
+                shutil.copyfile(ROOT / 'lean' / name, lean / name)
             def put(name, text):
                 path = lean / name
                 path.parent.mkdir(parents=True, exist_ok=True)
