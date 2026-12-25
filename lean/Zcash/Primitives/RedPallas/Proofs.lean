@@ -30,7 +30,7 @@ theorem challenge_lt_order (r key message : ByteArray) : challenge r key message
 
 theorem Encoded.key_width {key signature : ByteArray} {vk nonce : Point} {s : Nat}
     (h : Encoded key signature vk nonce s) : key.size = 32 := by
-  rw [← h.keyCanonical, Pallas.encode, Zcash.Types.Hash32.toWireBytes_size]
+  rw [← h.keyCanonical, Zcash.Types.Hash32.toWireBytes_size]
 
 theorem Encoded.signature_extents {key signature : ByteArray} {vk nonce : Point} {s : Nat}
     (h : Encoded key signature vk nonce s) :
@@ -50,7 +50,7 @@ original signature without clipping, padding or reducing the input integer. -/
 theorem Encoded.signature_bytes {key signature : ByteArray} {vk nonce : Point} {s : Nat}
     (h : Encoded key signature vk nonce s) :
     Pallas.encode nonce ++ appendLE ByteArray.empty 32 s = signature := by
-  rw [h.nonceCanonical, h.scalar_bytes,
+  rw [Pallas.encode, h.nonceCanonical, h.scalar_bytes,
     ← ByteArray.extract_eq_extract_append_extract 32 (by decide : 0 ≤ 32) (by decide : 32 ≤ 64),
     ← h.signatureWidth, ByteArray.extract_zero_size]
 
@@ -111,7 +111,7 @@ theorem challenge_of_decoded {key signature message : ByteArray} {d : DecodedInp
     challenge d.nonceBytes key message =
       challengeSpec (signature.extract 0 32) (Pallas.encode d.key) message := by
   obtain ⟨readback, bytes⟩ := (decodeInputs_iff _ _ _).mp decoded
-  rw [bytes, readback.keyCanonical, challenge_eq_spec]
+  rw [bytes, Pallas.encode, readback.keyCanonical, challenge_eq_spec]
 
 private theorem equation_iff {role : Role} {key message signature : ByteArray} {d : DecodedInputs}
     (decoded : decodeInputs key signature = some d) :

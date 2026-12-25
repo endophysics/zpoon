@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / 'lean'
 PRIM = Path('Zcash/Primitives/RedPallas')
 ADOPT = Path('Zcash/Validation/Historical/RedPallas')
-SPEC, EXEC, PROOFS = [PRIM / f'{module}.lean' for module in ('Spec', 'Exec', 'Proofs')]
+SPEC, RELATION, EXEC, PROOFS = [PRIM / f'{module}.lean' for module in ('Spec', 'Relation', 'Exec', 'Proofs')]
 BUNDLE, ROUTE = [ADOPT / f'{module}.lean' for module in ('Bundle', 'Route')]
 VECTORS = LEAN / 'Tests/RedPallas.lean'
 DRIVER = Path(__file__).with_name('Controls.lean')
@@ -124,11 +124,11 @@ def sources(name):
         paths = [BUNDLE, ROUTE] if name.startswith('omit-') else [ROUTE] if name == 'bypass-local' else []
         driver = DRIVER.read_text()
     else:
-        paths = [SPEC, EXEC, PROOFS] if name == 'coupled-domain' else [EXEC]
+        paths = [SPEC, RELATION, EXEC, PROOFS] if name == 'coupled-domain' else [EXEC]
         driver = VECTORS.read_text().replace('import Zcash.Primitives.RedPallas\n',
                                             'import Zcash.Primitives.RedPallas.Exec\n')
         if name in SPEC_CASES:
-            paths = [SPEC, EXEC]
+            paths = [SPEC, RELATION, EXEC]
             driver = patch(driver, 'toString (challenge ', 'toString (challengeSpec ')
     modules = {path: (LEAN / path).read_text() for path in paths}
     if name == 'wrong-binding-base':

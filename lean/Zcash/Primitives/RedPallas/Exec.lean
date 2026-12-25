@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Primitives.RedPallas.Spec
+public import Zcash.Primitives.RedPallas.Relation
 public import Zcash.Primitives.Blake2b512.Exec
 
 @[expose] public section

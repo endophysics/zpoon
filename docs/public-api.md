@@ -100,6 +100,9 @@ target, not a verifier. Neither is imported by the public library.
 
 ## Deterministic RedPallas
 
+`Zcash.Spec` exports the wire admission, role selection and challenge model.
+The focused entry adds the curve equation and its refinement.
+
 Import `Zcash.Primitives.RedPallas`. `verify role key message signature`
 takes the 32-byte key, arbitrary message and 64-byte signature. Use `.spendAuth`
 or `.binding`. `verify_iff` covers both outcomes against `Valid` for the
