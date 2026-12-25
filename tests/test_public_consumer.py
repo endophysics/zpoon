@@ -388,6 +388,16 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
                     source.write_text("def changed := 9\n")
                 elif case == "normalized":
                     source.write_bytes(b"module\r\n")
+                    self.git(checkout, "add", "--", "lean/Zcash.lean")
+                    selected = self.git(checkout, "rev-parse", f"{head}:lean/Zcash.lean")
+                    self.assertEqual(self.git(checkout, "rev-parse", ":lean/Zcash.lean"), selected)
+                    selected_bytes = subprocess.run(
+                        ["git", "-C", str(checkout), "cat-file", "blob", selected],
+                        check=True, capture_output=True).stdout
+                    self.assertEqual(selected_bytes, b"module\n")
+                    raw_bytes = source.read_bytes()
+                    self.assertEqual(raw_bytes, b"module\r\n")
+                    self.assertNotEqual(raw_bytes, selected_bytes)
                 elif case == "replaced-commit":
                     source.write_text("def changed := 9\n")
                     self.git(checkout, "add", "lean/Zcash.lean")
