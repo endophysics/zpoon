@@ -219,18 +219,14 @@ def _check_shadowing(root: Path, reserved) -> None:
 
 
 def search_path(lean: Path, *roots: Path, source_only: bool = False) -> str:
-    """Combine the selected project artifact roots with pinned dependency caches."""
+    """Keep raw mutation cones isolated. Package-backed audits use Lake's environment."""
     paths = [str(root.absolute()) for root in roots]
     if len(set(paths)) != len(paths) or any(os.pathsep in p or root.resolve() != root.absolute()
                                            for p, root in zip(paths, roots)):
         raise ValueError('multiple or invalid Lean artifact roots')
-    if source_workspace(lean, source_only=source_only):
-        for root in roots:
-            _check_shadowing(root, PACKAGE_MODULES.keys() | CORE_MODULES)
-        paths.extend(map(str, package_artifact_roots(lean)))
-    else:
-        for root in roots:
-            _check_shadowing(root, CORE_MODULES)
+    source_workspace(lean, source_only=source_only)
+    for root in roots:
+        _check_shadowing(root, PACKAGE_MODULES.keys() | CORE_MODULES)
     return os.pathsep.join(paths)
 
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from mutation_module_closure import Closure, _paths
-from lean_artifacts import expected_git_packages, search_path
+from lean_artifacts import search_path
 from lean_header import private_imports
 from historical_mutation import lean_inventory
 import seed_qualification
@@ -37,10 +37,7 @@ class ModuleClosureControls(unittest.TestCase):
         module = 'Zcash.Primitives.Blake2b.CompressionProofs'
         terminal = 'Zcash.Primitives.Blake2b.Proofs'
         build = lean / '.lake/build/lib/lean'
-        roots = search_path(lean, build).split(os.pathsep)
-        self.assertEqual(roots[0], str(build))
-        self.assertCountEqual(roots[1:], [str(path) for name in expected_git_packages()
-                                         if (path := lean / '.lake/packages' / name / '.lake/build/lib/lean').is_dir()])
+        self.assertEqual(search_path(lean, build), str(build))
         self.assertIn('import all ' + module, private_imports(lean, [terminal]))
         source_path = Path(module.replace('.', '/') + '.lean')
         terminal_path = Path(terminal.replace('.', '/') + '.lean')

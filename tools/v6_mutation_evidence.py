@@ -285,7 +285,7 @@ def _recompile_overlay(root: Path, case: Path, output: Path, compiler: dict,
                        modules: list[Path], artifacts: list[dict]) -> None:
     """Bind every output part to a fresh compilation of the prescribed source graph."""
     with tempfile.TemporaryDirectory(prefix="v6-recompile-") as directory:
-        overlay = Path(directory) / "oleans"
+        overlay = Path(directory).resolve() / "oleans"
         overlay.mkdir()
         seed_overlay(root / "lean/.lake/build/lib/lean", overlay,
                      {path.with_suffix(".olean") for path in modules})
