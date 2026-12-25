@@ -486,6 +486,8 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
 # These concrete APIs package computation with correctness proofs. Only paths
 # through the indicated pure entry points may carry proofs into their workers.
 _PALLAS_PROOF_CONSUMERS = {
+    # The canonical point codec carries its word and field readback proofs.
+    "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     # Replay decodes compressed points via the proved Pallas wire codec.
     "Zcash.Runtime.Ironwood.Main": {"Zcash.Primitives.Pallas.Decode"},
     "Zcash.Runtime.Pallas.Arithmetic": {"Zcash.Validation.Historical.Pallas.Realization"},

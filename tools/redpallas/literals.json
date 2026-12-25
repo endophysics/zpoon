@@ -1,0 +1,23 @@
+{
+  "origin": "configured-regtest-nu7/H413/tx1/orchard; tools/pallas/history_cases.py ORIGIN; first Action then Binding",
+  "message": "68be3d20b0aed58114544819a928d49f7a30abb9336ef844ed2dbbad191393ae",
+  "changedMessage": "69be3d20b0aed58114544819a928d49f7a30abb9336ef844ed2dbbad191393ae",
+  "vectors": [
+    {
+      "role": "spendAuth",
+      "verificationPoint": "511b0c22aa4131ad92acdab7b55411591fd8020ecfb1e3e704bb1c690e00d802",
+      "signature": "acd90ccb2067ed75627edf47fe7007a647fb9a606e5ecf0858274d52f745be8865c8ffa2e42306154c5c26fec2f7736b71413d1d6ab9662a2502ce589b46c735",
+      "blake512": "a5156c833d1a1bfe80ede8c99de7bb9afeaf3e9dfc9aa35919fcc6fbb56b5be07d70b829f06eaaadf7b4f6fcb9ae63a1055d38509ea357bbd731b07437c64336",
+      "challengeHex": "36f73a3f1c99371267e038ef1cb16e9cc1a5bb11ccf233d6aa8bac8b4efd6c48"
+    },
+    {
+      "role": "binding",
+      "verificationPoint": "f3a01cbc1e66cf60c1f6f163411fdf0f63918f9031d43f3c466299b2439713a2",
+      "signature": "7d7f5aae963a4b7cdc22b3746464d092ca27ea33176e2a6c972654b019d35d30f680e1f0d89c9719c73193bd67ebf0db0f060ad3b38266c827fbae2fb4464331",
+      "blake512": "74252aad7391b99440e18da2ab7bc62d4126a5be5f70e3f0ad46f77bbb9582429eb348e99ed1b8200105aa6149194678964b362915bd3b0b923b1f4a851aa025",
+      "challengeHex": "0483c0db5481dc9ca47fc4eef85504fdb5a8de32f1f2254edeeb2d0f0ae9d98a"
+    }
+  ],
+  "expected": {"original": true, "changedMessage": false, "oppositeRole": false},
+  "identity": {"verificationPoint": "0000000000000000000000000000000000000000000000000000000000000000", "R": "0000000000000000000000000000000000000000000000000000000000000000", "S_LE": {"0000000000000000000000000000000000000000000000000000000000000000": true, "0100000021eb468cdda89409fc98462200000000000000000000000000000040": false}, "actionKeyAdmitted": false}
+}

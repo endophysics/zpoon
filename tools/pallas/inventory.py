@@ -25,6 +25,8 @@ from offline_config import keys, strict_json
 PRIMITIVES = 'Zcash.Primitives.Pallas'
 HISTORICAL = 'Zcash.Validation.Historical.Pallas'
 EXPERIMENTAL = 'Zcash.Experimental.NU8.Acceptance.Pallas'
+SIGNATURE = 'Zcash.Primitives.RedPallas'
+ADOPTION = 'Zcash.Validation.Historical.RedPallas'
 HISTORICAL_BUILD_PLAN = 'Zcash.Validation.Historical.ActionAuthorization.buildPlan'
 MAIN = {
     'public-primitives': [PRIMITIVES, '--primitives'],
@@ -38,6 +40,25 @@ MAIN = {
                           *(PRIMITIVES + '.' + name for name in ('decodeBytes', 'decodeField', 'addBytes',
                                                                  'scaleBytes', 'bindingKeyBytes')),
                           HISTORICAL + '.decoder', HISTORICAL_BUILD_PLAN],
+}
+REDPALLAS = {
+    'redpallas-byte': [SIGNATURE, '--primitives', *(SIGNATURE + '.' + name for name in (
+        'decodeInputs_iff', 'decodeInputs_none_iff', 'Encoded.signature_bytes', 'verify_scalar_eq_order',
+        'challengeDigest_eq_model', 'challenge_eq_spec', 'challenge_of_decoded', 'verify', 'verify_iff',
+        'verify_false_iff', 'roleBaseAgreement_of_fixed', 'verify_iff_protocolValid'))],
+    'redpallas-acceptance': [ADOPTION, '--public', *(ADOPTION + '.' + name for name in (
+        'verifyBundle', 'CheckedBundle.spendAt', 'CheckedBundle.binding', 'verifyInputs_iff_inventory',
+        'inventoryCount', 'verifyReadback_iff', 'checkedAt', 'validateExact', 'validateExactM', 'finishM_of_steps',
+        'validateExact_installed', 'validateExactM_installed', 'Installed.inventory',
+        'Installed.localAuthorization', 'Authorized.signatures', 'Authorized.acceptedUse',
+        'Installed.actionInstalledDeltas'))],
+    'redpallas-actor': ['Zcash.Runtime.Historical.RedPallas.Main', '--worker',
+        HISTORICAL_BUILD_PLAN, HISTORICAL + '.readback',
+        *(ADOPTION + '.' + name for name in ('inspect', 'derive', 'checkItems', 'verifyInputs')),
+        *(SIGNATURE + '.' + name for name in ('verify', 'decodeInputs', 'challengeDigest')),
+        'Zcash.Primitives.Blake2b512.hash',
+        *('Zcash.Validation.Historical.MixedBlockValidation.' + name for name in
+          ('prepareExactM', 'finishM', 'publishState'))],
 }
 NU8 = {
     'public-nu8': [EXPERIMENTAL, '--public', *(EXPERIMENTAL + '.' + name for name in (
@@ -285,7 +306,7 @@ def _check_audit_log(where, text, record, arguments, policy):
 
 def verify_audit(branch, directory, source_root, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
-    routes = {'main': MAIN, 'nu8': NU8}.get(branch)
+    routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS}.get(branch)
     where = f'audit {branch}'
     _require(routes is not None, where, 'unknown branch')
     manifest = directory / 'inventory.json'
@@ -295,7 +316,7 @@ def verify_audit(branch, directory, source_root, compiler):
         _identity(selected, compiler_where, extra=('version',))
         _require(isinstance(selected['version'], str), compiler_where, 'invalid version')
     _require(record['compiler'] == compiler, compiler_where, 'does not match selected compiler')
-    checkout = source_root / branch
+    checkout = source_root / ('main' if branch == 'redpallas' else branch)
     try:
         checked_lean_toolchain(checkout, compiler['version'])
     except (OSError, KeyError, ValueError) as error:
@@ -351,12 +372,14 @@ def verify_audit(branch, directory, source_root, compiler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--nu8', action='store_true')
+    route = parser.add_mutually_exclusive_group()
+    route.add_argument('--nu8', action='store_true')
+    route.add_argument('--redpallas', action='store_true')
     args = parser.parse_args()
     if Path.cwd() != ROOT / 'lean':
         parser.error('run from the unified lean/ Lake package')
     args.output.mkdir(parents=True, exist_ok=True)
-    result = inventory(NU8 if args.nu8 else MAIN, args.output)
+    result = inventory(REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN, args.output)
     (args.output / 'inventory.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     print(json.dumps({'moduleGroups': len(result['modules']), 'routes': list(result['audits'])}))
 

@@ -2,6 +2,7 @@ module
 
 public import Zcash.Primitives.RedPallas
 public import Zcash.Validation.Historical.Pallas
+import all Zcash.Validation.Historical.Pallas.Proofs
 import Zcash.Transaction.V5.LayoutProofs
 
 @[expose] public section
@@ -85,21 +86,13 @@ private theorem readbackCallAt {source : Occurrence} {plan : Plan} {index : Nat}
   | none => simp [Pallas.readback, List.getElem?_zipIdx, atUse] at selected
   | some use => exact ⟨use, rfl, Option.some.inj (selected.symm.trans (Pallas.readbackAt atUse))⟩
 
-private theorem instances_readback (source : Occurrence) (plan : Plan) :
-    (Pallas.readback source plan).instances = plan.instances.map (·.map encodeBase) := by
-  apply List.ext_getElem?
-  intro index
-  simp only [Pallas.SdkInputs.instances, Pallas.readback, Pallas.ActionCall.ofUse, Plan.instances,
-    List.getElem?_map, List.getElem?_zipIdx]
-  cases plan.actions[index]? <;> rfl
-
 /-- Exact correspondence in both directions, with the original revision,
 encoded instances and proof bytes left visible at the aggregate boundary. -/
 theorem verified_iff {proof : Aggregate} {source : Occurrence} {plan : Plan} :
     Verification (algorithms proof) source plan ↔
       verifyInputs (Pallas.readback source plan) = .ok () ∧
       proof source.revision (Pallas.readback source plan).instances source.proofBytes := by
-  rw [verifyInputs_iff, instances_readback]
+  rw [verifyInputs_iff, Pallas.instances_readback]
   constructor
   · intro facts
     refine ⟨⟨?_, facts.binding⟩, facts.aggregate⟩

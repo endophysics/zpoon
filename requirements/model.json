@@ -4295,10 +4295,15 @@
         "Zcash.Validation.Historical.ActionAuthorization.PlanDomain",
         "Zcash.Validation.Historical.ActionAuthorization.FaithfulPointDecoder",
         "Zcash.Validation.Historical.ActionAuthorization.Verification",
+        "Zcash.Primitives.RedPallas.Valid",
+        "Zcash.Primitives.RedPallas.ProtocolValid",
+        "Zcash.Validation.Historical.RedPallas.Installed",
+        "Zcash.Validation.Historical.RedPallas.Authorized",
+        "Zcash.Validation.Historical.RedPallas.AggregateMeaning",
         "Zcash.Validation.Historical.ActionAuthorization.FiniteExtraction",
         "Zcash.Validation.Historical.ActionAuthorization.PoolNet"
       ],
-      "exec": ["Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues","Zcash.Pools.Orchard.Statement.decodeBase","Zcash.Validation.Historical.ActionAuthorization.buildPlan","Zcash.Validation.Historical.ActionAuthorization.Pool.revision","Zcash.Validation.Historical.ActionAuthorization.Pool.crossAddress","Zcash.Validation.Historical.ActionAuthorization.Plan.instances","Zcash.Validation.Historical.MixedBlockValidation.validateExact","Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM"],
+      "exec": ["Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues","Zcash.Pools.Orchard.Statement.decodeBase","Zcash.Validation.Historical.ActionAuthorization.buildPlan","Zcash.Validation.Historical.ActionAuthorization.Pool.revision","Zcash.Validation.Historical.ActionAuthorization.Pool.crossAddress","Zcash.Validation.Historical.ActionAuthorization.Plan.instances","Zcash.Validation.Historical.MixedBlockValidation.validateExact","Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM","Zcash.Primitives.RedPallas.verify","Zcash.Validation.Historical.RedPallas.verifyBundle","Zcash.Validation.Historical.RedPallas.validateExact","Zcash.Validation.Historical.RedPallas.validateExactM"],
       "claims": [
         {"id":"claim:orchard:action-field-readback","declaration":"Zcash.Pools.Orchard.Statement.decodeBase_eq_some_iff","kind":"property","properties":["field-readback"],"subject":"A decoded base-field element is the canonical integer of the original word.","scope":"Base field only; being a field element does not imply being a curve coordinate."},
         {"id":"claim:orchard:action-point-readback","declaration":"Zcash.Pools.Orchard.Statement.Point.decodes_affine_iff","kind":"property","properties":["point-readback"],"subject":"An affine point decodes exactly when the original x and sign bits agree.","scope":"The point is on Pallas with canonical coordinates; identity is treated separately."},
@@ -4341,7 +4346,8 @@
         "Formalization states the intended Action relation independently of verifier acceptance, including typed domains, canonical scalar uses, and the specified exceptional branches. Cryptographic operations and protocol bases are interpreted, not implemented proofs.",
         "Executable refinement carries SourcePlan in each successful typed build and provides the converse under PlanDomain and FaithfulPointDecoder. Exact original ownership and receipt shape are separate from verification semantics.",
         "Native comparison is scoped to the pinned Zebra/SDK production API inputs actually passed to verification and independent reference readback, not observed private Halo2 arrays. Historical key dispatch, native-positive and associated rejection/continuation are observations, not proof-system theorems.",
-        "HistoricalProviderContract and AdapterMeaning are assumptions for verification meaning. FiniteExtraction separately assumes a supported knowledge revision, exact Action and binding-signature extraction, protocol bases, and no equivocation for the two obtained openings at the exact transcript, key and digest. InsecurePreNu6_2 acceptance is compatibility only."
+        "Default authorization assumes HistoricalProviderContract and AdapterMeaning. The opt-in RedPallas route instead checks signature validity locally and retains an associated affirmative native Item; only AggregateMeaning is needed for the remaining proof call. Protocol specialization requires agreement for the selected signature base.",
+        "FiniteExtraction separately assumes a supported knowledge revision, exact Action and binding-signature extraction, protocol bases, and no equivocation for the two obtained openings at the exact transcript, key and digest. InsecurePreNu6_2 acceptance is compatibility only."
       ],
       "scenarios": ["scenario:orchard-ironwood-action-statement"],
       "incomplete_reason": "The opt-in deterministic RedPallas route does not establish GroupHash derivation, native batch or Halo2 correctness, provider truth, unscoped knowledge soundness, public ancestry, anchor lineage or hidden value relations for other pools."
