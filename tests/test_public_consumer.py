@@ -336,26 +336,33 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaisesRegex(ValueError, "Tests.Hidden"):
             public_consumer._scan(client, package)
 
+    @staticmethod
+    def git(path, *args):
+        return subprocess.run(["git", "-C", str(path), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
     def checkout(self, path):
         path.mkdir(parents=True)
         (path / ".gitignore").write_text(".lake/\n")
+        (path / ".gitattributes").write_text("*.lean text eol=lf\n")
         (path / "lean").mkdir()
         (path / "lean/Zcash.lean").write_text("module\n")
-        def git(*args):
-            return subprocess.run(["git", "-C", str(path), *args], check=True,
-                                  capture_output=True, text=True).stdout.strip()
-        git("init", "-q")
-        git("add", ".")
-        git("-c", "user.name=Client control", "-c", "user.email=client@example.invalid",
-            "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture")
-        return git("rev-parse", "HEAD")
+        self.git(path, "init", "-q")
+        (path / ".git/info").mkdir(exist_ok=True)
+        self.git(path, "add", ".")
+        self.commit_fixture(path)
+        return self.git(path, "rev-parse", "HEAD")
+
+    def commit_fixture(self, path):
+        self.git(path, "-c", "user.name=Client control", "-c", "user.email=client@example.invalid",
+                 "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture")
 
     def test_git_checkout_rejects_wrong_commit_and_dirty_tree(self):
         checkout = self.consumer / "checkout"
         head = self.checkout(checkout)
         package = checkout / "lean"
-        (package / ".lake").mkdir()
-        (package / ".lake/cache").write_text("ignored")
+        (package / ".lake/build").mkdir(parents=True)
+        (package / ".lake/build/artifact").write_text("ignored")
         public_consumer.check_git_checkout(package, head)
         with self.assertRaisesRegex(ValueError, "differs from the requested commit"):
             public_consumer.check_git_checkout(package, "b" * 40)
@@ -368,6 +375,65 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
             else:
                 dirty.unlink()
 
+    def test_git_pin_checks_raw_source_despite_clean_status(self):
+        for case in ("assume-unchanged", "skip-worktree", "normalized", "ignored-source", "ignored-config",
+                     "lake-override", "replaced-commit"):
+            with self.subTest(case=case):
+                checkout = self.consumer / case
+                head = self.checkout(checkout)
+                package = checkout / "lean"
+                source = package / "Zcash.lean"
+                if case in ("assume-unchanged", "skip-worktree"):
+                    self.git(checkout, "update-index", "--" + case, "lean/Zcash.lean")
+                    source.write_text("def changed := 9\n")
+                elif case == "normalized":
+                    source.write_bytes(b"module\r\n")
+                elif case == "replaced-commit":
+                    source.write_text("def changed := 9\n")
+                    self.git(checkout, "add", "lean/Zcash.lean")
+                    self.commit_fixture(checkout)
+                    replacement = self.git(checkout, "rev-parse", "HEAD")
+                    self.git(checkout, "replace", head, replacement)
+                    self.git(checkout, "checkout", "--detach", head)
+                elif case == "lake-override":
+                    (package / ".lake").mkdir()
+                    (package / ".lake/package-overrides.json").write_text("{}")
+                else:
+                    extra = "Injected.lean" if case == "ignored-source" else "lakefile.lean"
+                    with (checkout / ".git/info/exclude").open("a") as out:
+                        out.write(f"\n{extra}\n")
+                    (package / extra).write_text("module\n")
+                self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), head)
+                self.assertEqual(self.git(checkout, "status", "--porcelain", "--untracked-files=all"), "")
+                with self.assertRaises(ValueError):
+                    public_consumer.check_git_checkout(package, head)
+
+    def test_provisioning_rejects_hidden_source_in_origin_and_existing_stage(self):
+        for case in ("assume-unchanged", "skip-worktree", "ignored"):
+            with self.subTest(case=case):
+                source, client = self.consumer / case / "source", self.consumer / case / "client"
+                relative = Path(".lake/packages/mathlib")
+                original, clone = source / relative, client / relative
+                head = self.checkout(original)
+                with patch.object(lean_artifacts, "expected_git_packages", return_value={"mathlib": {"rev": head}}), \
+                     patch.object(lean_artifacts, "require_package"):
+                    public_consumer.provision_dependencies(source, client)
+                    self.assertEqual((clone / "lean/Zcash.lean").read_bytes(), b"module\n")
+                    for repo in (clone, original):
+                        if case == "ignored":
+                            with (repo / ".git/info/exclude").open("a") as out:
+                                out.write("\nInjected.lean\n")
+                            changed = repo / "lean/Injected.lean"
+                        else:
+                            self.git(repo, "update-index", "--" + case, "lean/Zcash.lean")
+                            changed = repo / "lean/Zcash.lean"
+                        changed.write_text("def changed := 9\n")
+                        self.assertEqual(self.git(repo, "status", "--porcelain"), "")
+                        destination = client if repo == clone else client / "new"
+                        with self.assertRaises(ValueError):
+                            public_consumer.provision_dependencies(source, destination)
+                        self.assertEqual(changed.read_text(), "def changed := 9\n")
+                    self.assertFalse((client / "new" / relative).exists())
     def test_upstream_cache_provisioning_is_independent_and_pinned(self):
         source, client = self.consumer / "source", self.consumer / "client"
         original = source / ".lake/packages/mathlib"

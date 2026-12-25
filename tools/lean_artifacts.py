@@ -7,8 +7,11 @@ assert that any of the paths exists or that the remaining cache is valid.
 """
 from hashlib import sha256
 from pathlib import Path
+import hashlib
+import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tomllib
@@ -159,22 +162,103 @@ def package_source_root(lean: Path, name: str) -> Path:
     return lean / _PACKAGES / name
 
 
-def git_checkout_command(checkout: Path, *args: str) -> str:
+def _git_bytes(checkout: Path, *args: str) -> bytes:
     env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-    return subprocess.run(['git', '--no-optional-locks', '-C', str(checkout), '-c', 'core.fsmonitor=false',
-                           '-c', 'core.hooksPath=/dev/null', *args], check=True, capture_output=True,
-                          text=True, env=env | {'GIT_TERMINAL_PROMPT': '0'}).stdout.strip()
+    return subprocess.run(['git', '--no-replace-objects', '--no-optional-locks', '-C', str(checkout),
+                           '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', *args],
+                          check=True, capture_output=True, env=env | {'GIT_TERMINAL_PROMPT': '0'}).stdout
+
+
+def git_checkout_command(checkout: Path, *args: str) -> str:
+    return _git_bytes(checkout, *args).decode().strip()
+
+
+def _object_id(kind: bytes, data: bytes) -> bytes:
+    digest = hashlib.sha1(kind + b' ' + str(len(data)).encode() + b'\0')
+    digest.update(data)
+    return digest.digest()
+
+
+def _lake_outputs(directory: Path) -> None:
+    # Only build/ is staged. Lake's compiled configuration and a dependency's
+    # own nested workspace are local to the producer, never client inputs.
+    for child in directory.iterdir():
+        if child.name not in ('build', 'config', 'packages') or child.is_symlink() or not child.is_dir():
+            raise ValueError(f'unexpected Lake input: {child}')
+
+
+def _worktree_id(directory: Path, relative: str, links: dict[str, bytes]) -> bytes:
+    """Recreate the Git tree from disk, not the index, attributes or ignore rules."""
+    entries = []
+    with os.scandir(directory) as children:
+        for child in children:
+            if not relative and child.name == '.git':
+                continue
+            name = relative + child.name
+            info = child.stat(follow_symlinks=False)
+            mode = info.st_mode
+            if name in ('.lake', 'lean/.lake'):
+                if not stat.S_ISDIR(mode):
+                    raise ValueError(f'indirect Lake directory: {child.path}')
+                _lake_outputs(Path(child.path))
+                continue
+            if name in links:
+                if not stat.S_ISDIR(mode) or any(Path(child.path).iterdir()):
+                    raise ValueError(f'expected unpopulated submodule: {child.path}')
+                tag, oid = b'160000', links[name]
+            elif stat.S_ISDIR(mode):
+                tag, oid = b'40000', _worktree_id(Path(child.path), name + '/', links)
+            elif stat.S_ISLNK(mode):
+                tag, oid = b'120000', _object_id(b'blob', os.readlink(os.fsencode(child.path)))
+            elif stat.S_ISREG(mode):
+                # ProofWidgets writes this sidecar for the tracked npm lock.
+                if name == 'widget/package-lock.json.hash' and info.st_size == 16:
+                    trace = directory / 'package-lock.json.trace'
+                    if trace.is_file() and not trace.is_symlink():
+                        output = json.loads(trace.read_bytes())['outputs']
+                        if Path(child.path).read_text() + '.art' == output:
+                            continue
+                tag = b'100755' if mode & stat.S_IXUSR else b'100644'
+                with open(child.path, 'rb') as source:
+                    if info.st_size < 128 * 1024:
+                        oid = _object_id(b'blob', source.read())
+                    else:
+                        digest = hashlib.sha1(b'blob ' + str(info.st_size).encode() + b'\0')
+                        oid = hashlib.file_digest(source, lambda: digest).digest()
+            else:
+                raise ValueError(f'unsupported Git checkout entry: {child.path}')
+            raw = os.fsencode(child.name)
+            # Git sorts directories as if their names ended with a slash.
+            entries.append((raw + (b'/' if tag == b'40000' else b''), tag + b' ' + raw + b'\0' + oid))
+    entries.sort()
+    return _object_id(b'tree', b''.join(record for _, record in entries))
+
+
+def _matches_commit(checkout: Path, revision: str) -> bool:
+    commit = _git_bytes(checkout, 'cat-file', 'commit', revision)
+    if _object_id(b'commit', commit).hex() != revision:
+        return False
+    links = {}
+    if (checkout / '.gitmodules').is_file():
+        for row in _git_bytes(checkout, 'ls-tree', '-rz', '--full-tree', revision).split(b'\0'):
+            if row.startswith(b'160000 commit '):
+                header, path = row.split(b'\t', 1)
+                links[os.fsdecode(path)] = bytes.fromhex(header.split()[2].decode())
+    return commit.startswith(b'tree ' + _worktree_id(checkout, '', links).hex().encode() + b'\n')
 
 
 def pinned_git_checkout(checkout: Path, revision: str, *, untracked: bool) -> None:
     git_dir = checkout / '.git'
     alternates = git_dir / 'objects/info/alternates'
     if (checkout != checkout.resolve() or git_dir.is_symlink() or not git_dir.is_dir() or
+            (git_dir / 'commondir').exists() or alternates.resolve() != alternates or
             alternates.exists() or alternates.is_symlink()):
         raise ValueError(f'expected a self-contained Git checkout: {checkout}')
-    if (git_checkout_command(checkout, 'rev-parse', '--show-toplevel') != str(checkout) or
+    if (not re.fullmatch('[0-9a-f]{40}', revision) or
+            git_checkout_command(checkout, 'rev-parse', '--show-toplevel') != str(checkout) or
             git_checkout_command(checkout, 'rev-parse', 'HEAD') != revision or
-            git_checkout_command(checkout, 'status', '--porcelain', f'--untracked-files={"all" if untracked else "no"}')):
+            git_checkout_command(checkout, 'status', '--porcelain', f'--untracked-files={"all" if untracked else "no"}') or
+            not _matches_commit(checkout, revision)):
         raise ValueError(f'installed Git checkout differs from the requested commit: {checkout}')
 
 
@@ -192,11 +276,9 @@ def provision_dependencies(source_lean: Path, client: Path) -> None:
     copy = ['cp', '-cRp'] if sys.platform == 'darwin' else ['cp', '-a', '--reflink=auto']
     for name, entry in expected_git_packages().items():
         original, clone = source / name, destination / name
+        pinned_git_checkout(original, entry['rev'], untracked=True)
         if not clone.exists() and not clone.is_symlink():
-            pinned_git_checkout(original, entry['rev'], untracked=True)
             cache = original / '.lake/build'
-            if cache.resolve() != cache:
-                raise ValueError(f'indirect upstream build cache: {cache}')
             clone.mkdir()
             members = [str(path) for path in original.iterdir() if path.name != '.lake']
             subprocess.run([*copy, *members, str(clone)], check=True)
@@ -204,6 +286,8 @@ def provision_dependencies(source_lean: Path, client: Path) -> None:
                 (clone / '.lake').mkdir()
                 subprocess.run([*copy, str(cache), str(clone / '.lake/build')], check=True)
         pinned_git_checkout(clone, entry['rev'], untracked=True)
+        if (clone / '.lake/packages').exists():
+            raise ValueError(f'nested client dependency workspace: {clone}')
 
 
 def package_artifact_roots(lean: Path) -> tuple[Path, ...]:

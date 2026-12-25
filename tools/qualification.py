@@ -305,6 +305,8 @@ MANDATORY_CASES = {
         'BoundaryControls.test_resolver_checks_each_transitive_edge_and_hash',
         'BoundaryControls.test_resolver_refuses_changed_source',
         'BoundaryControls.test_git_pin_must_be_full_commit',
+        'BoundaryControls.test_git_pin_checks_raw_source_despite_clean_status',
+        'BoundaryControls.test_provisioning_rejects_hidden_source_in_origin_and_existing_stage',
     },
     'test_lean_json_transport.py': {
         'Transport.test_worker_malformed_frame_never_dispatches_close',
