@@ -555,7 +555,8 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (job : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Zcash.Primitives.Historical.Receipt)
     (challenge : Option String := none) (scriptReport : Option (IO.Ref Json) := none)
     (replay : Option SaplingTreePureReplay.Recorder := none) (concrete : Bool := false)
-    (localSha : Bool := false) :
+    (localSha : Bool := false)
+    (authorization : Option (List Zcash.Primitives.Historical.Receipt → Transport Unit) := none) :
     Transport MixedBlockValidation.Accepted := do
   let selectedHistory := if concrete then History.concreteExchange else backend.exchange
   let historyCall := fun call request => ExceptT.mk do
@@ -595,6 +596,9 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
         pure (run, ← liftM (challengeOld noteBackend.note.path job name run.receipts))
       else
         pure (run, ← liftM (ScriptTrace.challenge name run.receipts))
+  -- The opt-in actor checks exactly the rows passed on to finishM, after
+  -- Script enrichment but before header, tree, history or publication work.
+  if let some check := authorization then check checked
   let recordedBlake := fun batch => do
     let replies ← run.exchange blake batch
     if !concrete then
@@ -1161,10 +1165,15 @@ private def completeTimed {α β : Type} (clock : IO Nat) (started : Nat)
   let stopped ← clock
   pure (checked, installed, stopped - started)
 
+-- Keep the concrete curve out of the default actor's import closure.
+private abbrev RedPallasCheck := Json → MixedBlockValidation.Prepared →
+  List Zcash.Primitives.Historical.Receipt → Json × Except Refusal Unit
+
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
-    (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool) : IO Unit := do
+    (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool)
+    (redPallas : Option RedPallasCheck := none) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
@@ -1226,17 +1235,27 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         liftRefusal (result.mapError validationFailure) : Transport _).run
     else (sessionPrepareWith (shaExchange sha trace) exchange before received source).run
     let scriptReport ← if script then some <$> IO.mkRef Json.null else pure none
-    let replay ← if localSha || (concrete && selected) || pureSelection == some "all" ||
+    let replay ← if redPallas.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
           (pureSelection.map (fun ids => (ids.splitOn ",").contains source.id)).getD false then
       some <$> SaplingTreePureReplay.create
     else pure none
+    let readback ← redPallas.mapM fun _ => IO.mkRef (Json.arr #[])
     let result ← match preparation with
-      | .ok scope => (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay concrete localSha).run
+      | .ok scope =>
+        let authorization := redPallas.map fun check rows => do
+          let (items, decision) := check finalize scope rows
+          if let some out := readback then liftM (out.set items : IO Unit)
+          liftRefusal decision
+        (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
+          concrete localSha authorization).run
       | .error refusal => pure (.error refusal)
     let elapsed := (← IO.monoNanosNow) - started
     let replayAction : IO (Option Json) := do
       match replay, preparation, result with
       | some recorder, .ok scope, .ok accepted =>
+        if let some check := redPallas then
+          let .ok () := (check finalize scope accepted.receipts).2
+            | throw (IO.userError "pure RedPallas authorization refused")
         let direct ← if localSha then
           SaplingTreePureReplay.shaExact recorder before source.cursor received accepted.receipts
         else if concrete then do
@@ -1297,6 +1316,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       ("noteTreeTrace", .arr (← noteRounds.get))] ++ policyFields before
     let fields ← if tree then pure (("saplingTreeTrace", .arr (← notes.saplingTrace.get)) :: fields)
       else pure fields
+    let fields ← match readback with
+      | some out => pure (("redPallas", ← out.get) :: fields)
+      | none => pure fields
     let fields ← match scriptReport with
       | some report => pure (("scriptCheck", ← report.get) :: fields)
       | none => pure fields
@@ -1313,7 +1335,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             Protocol.recoveredJson))] else []) ++ resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure <| [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))] ++
-          (if ironwood || recovery then [("detail", refusal.detail.getD .null)]
+          (if ironwood || recovery || redPallas.isSome then [("detail", refusal.detail.getD .null)]
            else if scriptReport.isSome then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
            else [])
     writeSessionResponse output (Json.mkObj (fields ++ verdict))
