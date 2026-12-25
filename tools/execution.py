@@ -336,6 +336,8 @@ CONTROL_SCRIPTS = {
                    "Cargo.lock", "atlas/source/source.lock.json"),
     "catalog-integrity": (*(f"tests/{name}" for name in CATALOG_TESTS), "tools/historical_review_capsule.py",
                           "tools/qualification.py", "tools/source_inventory.py", "tools/native_semantics.py",
+                          "tools/shielded_witness_history.py", "tools/shielded_witness_reference.py",
+                          "tools/shielded_witness_controls.py", "profiles/configured-regtest-nu63.json",
                           "tools/concrete_sha_qualification.py", "tools/concrete_sha_vectors.py",
                           "tools/concrete_sha_script.py", "tools/concrete_sha_history.py", "tools/sha_review.py",
                           "fixtures/sha256/SHA256ShortMsg.rsp", "fixtures/sha256/openssl-reference.json", "toolchains.lock.toml",

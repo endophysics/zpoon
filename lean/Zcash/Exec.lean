@@ -97,6 +97,7 @@ public import Zcash.Validation.Historical.MixedBlockValidationExec
 public import Zcash.Validation.Historical.ConcreteBlakeExec
 public import Zcash.Validation.Historical.ConcreteShaExec
 public import Zcash.Chain.Historical.BranchExec
+public import Zcash.Chain.Historical.Witness.Retained
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Chain.Historical.SelectionExec
 public import Zcash.Validation.Historical.SupportedIdentityExec

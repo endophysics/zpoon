@@ -32,7 +32,8 @@ that imports no algebra modules. Lake may clone the whole repository;
 that is not permission to import its verification harness.
 
 From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
-against the working copy. For a fresh, isolated installation on macOS with
+of `public_client` and `witness_client` against the working copy, checking the
+resolved imports of each. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
 `python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision "$(git rev-parse HEAD)"`.
 The latter checks Lake's resolved revision and subdirectory. Both check imports
@@ -107,6 +108,126 @@ The selected upstream verifier still uses the pre-module format. The
 build, separate from `import Zcash`. A parser or hash client need not load
 the verifier. The formal route strengthens a specific use; it does not
 replace the independent native acceptance and signature checks.
+
+## Retained Orchard and Ironwood witnesses
+
+Import `Zcash.Chain.Historical.Witness.Proofs`. The
+[dependency-only client](../examples/public/WitnessClient.lean) runs with
+`python3 -B tools/public_consumer.py --target witness_client`. Its small
+projection and compression function exercise the API, **not** authorization.
+
+* Use `retain` once per pool on the same certified controller, then `view store k`.
+  Cut zero is prescribed genesis; cut `k` includes exactly the first `k` accepted
+  positive-height records. Record `j` has height `j+1`. The logical scope fixes
+  the deployment, interpretation, pool and exact original bytes, projections,
+  heights and installed roots, including quiet blocks. A root, height, TxID,
+  imported frontier or supplied map does not authenticate that scope.
+* `View.atPosition i` selects by **global position in this pool**; it returns
+  the event and path with the selected scope and cached tree. A missing view
+  is unavailable, not absence. With `Branch.Certified`, the fixed primitive
+  interpretations, checked-transition resource/truth premises and
+  `InitialRootAgreement`, `retain_available`, `view_at_cut`, `Accepted.track_iff`
+  and `Accepted.inclusion` give completeness for strict positions, original
+  attribution and agreement with the installed, registered root. For supplied
+  projections use `track` and `recheck` conditionally: validation of the originals,
+  canonical commitment decoding and the capacity bound are separate issues.
+  `action_path` connects the actual authorized row, append position and anchor.
+* Siblings run leaf to root. The position bits choose sides, level 0 combines
+  leaves, and the 32 canonical nodes use the existing padding, domain and
+  exceptional result. `recheck_iff` compares the original event and independent
+  sibling intervals. `Path.recomputeRoot` checks only geometry and an equation.
+  Even padding can satisfy that equation. No injectivity, private ownership,
+  spendability or circuit-membership extraction follows. The Action circuit's
+  noncanonical/exceptional intermediates and zero-old-value waiver are unchanged.
+* `Tracked.update` appends the **actual** new source segment; `Tracked.added`
+  addresses offsets in it. `update_checked`, `update_split`, `added_eq_track`
+  and `update_no_events` distinguish refresh, composition, new positions and
+  no-change tree data. An old registered anchor can remain valid
+  (`Accepted.historicalAnchor`). It never selects an earlier freshness cut.
+* `View.interval a b n` scans original Actions at indices `[a,b)`, including
+  disabled spends/outputs and zero balances. Invalid bounds are distinct from
+  absence and a `Counterexample` with exact coordinates. `Certificate.join`
+  requires the same source, pool, key and meeting endpoint. `recheckJoin`
+  revalidates untrusted requests. `candidateFreshFromHistory` needs the complete
+  parent prefix plus absence in the actual preceding candidate Actions and
+  their ordered insertions. `candidateFresh` keeps supplied-map exactness as
+  a premise. No discarded prefix, private note or nullifier derivation is inferred.
+* Follow the controller's actual outcome and handle list with `Observer.follow`.
+  Only the published suffix is applied, starting at its retained ancestor.
+  A failed switch keeps the old snapshots, not the private attempt. Use
+  `Observer.liveHandle` and `liveView` for the local owner and current generation;
+  even a repeated tip retires old handles. A logical certificate can still describe
+  its original branch. `shared_after_switch` justifies `transport` through the
+  common prefix. Recheck a changed suffix. No observer result affects admission,
+  branch eligibility or selection.
+
+**Retention and work.** A frontier alone cannot recover old siblings. Keep the
+original records and persistent sparse nodes, a shared table of 33 empty roots
+and one checkpoint per cut per pool. The algorithm builds the table with 32
+merges and copies one spine (32 merges plus a leaf) per insertion; unaffected
+subtrees are shared. Lookup traverses 32 levels without hashing. These are
+algorithm counts, not timings. Single-position refresh also copies the old
+source list spine; it does not rehash the old leaves. The observer instead
+drops one checkpoint per undo and pushes the published records only. Selecting
+a checkpoint walks back from the tip. Constructing the chronological scope
+traverses the retained branch; locating the original event materializes that
+pool's event list. Interval checks walk at most `b` list cells for bounds,
+skip `a` cells and scan the selected transactions/Actions until a hit. Unavailable
+data, malformed commitments or overcapacity do not partially commit an update.
+
+**Evidence.** `python3 -B tools/zpoon.py check` runs the bounded driver, checks
+every result and the compression trace, and requires the witness, publication
+and reference-reader regression cases. Use `--witness-output DIR` to retain
+`bounded.jsonl` and `merges.log` in a fresh directory. To run only the driver
+and oracle, from `lean/` with `OUT` set to a directory outside the checkout:
+
+```sh
+lake build +Zcash.Chain.Historical.Witness.Proofs +Tests.HistoricalGenesisFixtures
+lake env lean --run Tests/ShieldedWitness.lean > "$OUT/witness.jsonl" 2> "$OUT/merges.log"
+python3 -B ../tools/shielded_witness_controls.py "$OUT/witness.jsonl" "$OUT/merges.log"
+```
+
+The last case traces actual test-interpretation calls per level for initial
+construction, a three-leaf refresh, retained lookup, interval lookup, a fresh
+six-leaf build and a path equation. It is not a native throughput measurement.
+
+The separate `tools/shielded_witness_history.py` stage/run/verify commands use
+configured NU6.3 originals, retained receipts and reference snapshots, fresh
+selected native checks, mined alternative headers and the locked
+`shielded_witness` Cargo example. Both streams use Orchard Merkle CRH, not
+a shared leaf index. The read-only branch probe rebuilds the previous store
+per comparison batch, follows the actual publication and compares against fresh
+reconstruction. It allows up to 1,024 requests and 8,192 table rows. A separate
+native session checks reached compression calls; missing or inconsistent data
+refuse observation. SDK `IncrementalWitness` comparisons are bounded execution,
+not a proof of Sinsemilla, circuit security or collision resistance.
+
+At each observed cut, the history checker derives activation from the frozen
+deployment and reconstructs both pools from the selected originals and checked
+SDK prefix roots. It checks signed bundle flows, encoded frontiers, counts,
+roots and exact maps, including the initial anchor and distinct block-end roots.
+A refusal must preserve the preceding verified publication, independently of
+generation or progress. Retained reference comparisons require the pinned
+actors for the era, matching component declarations, counts, scalar identities
+and completion records. `fullRawSnapshots` describes the original run; the
+compact delivery does not include the raw reference component files. Comparing
+their declared hashes is not recomputation of withheld data.
+
+For a detached review, use an independently trusted reader from the same
+source revision. Keep `index.json` and the four `.tar.xz` files together.
+Run `python3 -B tools/shielded_witness_review.py verify DIR --index-sha256 DIGEST`
+with the index digest supplied separately. The reader needs Python 3.11+
+but no Git checkout, compiler, native binaries or network. It extracts fresh
+regular files; checks source, contract, dependency and actor identities; and
+recomputes bounded cases, genuine transcript comparisons and rebound negative
+controls. It does not rerun Lean, the miners or the omitted native executables.
+The selected SDK versions are `incrementalmerkletree` 0.9.0 and `orchard` 0.16.0.
+The model's fixed hash is deliberately not their production implementation.
+
+These source-history certificates are not compact exclusion proofs. A future
+Tachyon experiment could compare inclusion, interval composition and reorg
+semantics against this baseline. It would still need its own evolving-nullifier,
+succinct exclusion, privacy and service-availability arguments.
 
 ## Source and build identity
 

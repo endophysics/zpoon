@@ -352,6 +352,7 @@ _PUBLIC_TARGETS = {
     "blake2s_client": ("Blake2sClient", ("Zcash.Primitives.",)),
     "sha256_client": ("Sha256Client", _LEAF_BOUNDARY),
     "public_client": ("PublicClient", ()),
+    "witness_client": ("WitnessClient", ()),
     "pallas_client": ("PallasClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }

@@ -24,6 +24,7 @@ import all Zcash.Chain.Historical.SaplingReadbackProofs
 import all Zcash.Chain.Historical.SaplingTreeProofs
 import all Zcash.Chain.Historical.SaplingTreeSpec
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression

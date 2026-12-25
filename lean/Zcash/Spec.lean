@@ -129,6 +129,8 @@ public import Zcash.Validation.Historical.PoolEffectsSpec
 public import Zcash.Validation.Historical.PoolStateEffectsSpec
 public import Zcash.Chain.Historical.Spec
 public import Zcash.Chain.Historical.BranchJournal
+public import Zcash.Chain.Historical.Witness.Spec
+public import Zcash.Chain.Historical.Witness.ObserverSpec
 public import Zcash.Chain.Historical.SeedCheckpointSpec
 public import Zcash.Chain.Historical.SeedIssuanceSpec
 public import Zcash.Chain.Historical.SelectionSpec
