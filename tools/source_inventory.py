@@ -11,7 +11,8 @@ import tomllib
 import unicodedata
 
 import review_transport as transport
-from lean_artifacts import require_standalone
+from lean_artifacts import require_package
+from lean_owners import OWNED_PREFIXES, module_source
 from source_identity import EXAMPLE_MANIFESTS, metadata, qualification_files
 
 INVENTORY = 'source-inventory.json'
@@ -161,7 +162,7 @@ def selected_modules(root, *, source_names=None):
     """Select registered modules; source_names must come from an independently bound inventory."""
     root = root.resolve()
     package = root / 'lean'
-    require_standalone(package)
+    require_package(package)
     contract_only = False
     if source_names is not None:
         names = set(source_names)
@@ -173,41 +174,52 @@ def selected_modules(root, *, source_names=None):
         # Legacy detached source bundles have no Git index. Their selected
         # contract already inventories every audited non-Meta module.
         contract = transport.load(root / 'requirements/current-contract.json')
-        names = {'lean/' + row['module'].replace('.', '/') + '.lean'
-                 for row in contract['import_graph']
-                 if row['module'] == 'Zcash' or row['module'].startswith('Zcash.')}
+        names = {module_source(package, row['module']).relative_to(root).as_posix()
+                 for row in contract['import_graph'] if row['module'].split('.')[0] in OWNED_PREFIXES}
         contract_only = True
-    expected = {name for name in names if name.startswith('lean/Zcash/') and
-                name.endswith('.lean') and not metadata(name)}
+    owners = {module_source(package, prefix).relative_to(root).with_suffix('').as_posix(): prefix
+              for prefix in OWNED_PREFIXES}
+    expected = {name for name in names if name.endswith('.lean') and not metadata(name)
+                and any(name == owner + '.lean' or name.startswith(owner + '/') for owner in owners)}
     for name in expected:
         check_source_name(name)
-    found = set()
-    for directory, dirs, files in os.walk(package / 'Zcash', followlinks=False):
-        base = Path(directory)
-        for entry in dirs:
-            path = base / entry
-            transport.require(not path.is_symlink(), f'indirect source directory: {path}')
-        for entry in files:
-            path = base / entry
-            if metadata(path.relative_to(root).as_posix()):
-                continue
-            if entry.endswith('.lean'):
-                name = path.relative_to(root).as_posix()
-                check_source_name(name)
-                transport.regular(path)
-                found.add(name)
-    checked = {name for name in found if not (contract_only and name.startswith('lean/Zcash/Meta/'))}
-    transport.require(checked == expected, f'Lean source membership mismatch: missing={sorted(expected - checked)}, unexpected={sorted(checked - expected)}')
-    transport.require('lean/Zcash.lean' in names, 'missing registered Zcash umbrella')
-    transport.regular(package / 'Zcash.lean')
+    found = {}
+
+    def record(path, owner):
+        name = path.relative_to(root).as_posix()
+        if path.suffix == '.lean' and not metadata(name):
+            check_source_name(name)
+            transport.regular(path)
+            found[name] = '.'.join(path.relative_to(owner).with_suffix('').parts)
+
+    for name, prefix in owners.items():
+        directory = root / name
+        alternate = (package / 'vendor' if directory.parent == package else package) / prefix
+        for path in (alternate, alternate.with_suffix('.lean')):
+            transport.require(not path.exists() and not path.is_symlink(), f'competing Lean source owner: {path}')
+        source = directory.with_suffix('.lean')
+        if source.exists() or source.is_symlink():
+            record(source, directory.parent)
+        transport.require(directory.absolute() == directory.resolve(), f'indirect source directory: {directory}')
+        for base, dirs, files in os.walk(directory, followlinks=False):
+            base = Path(base)
+            for entry in dirs:
+                path = base / entry
+                transport.require(not path.is_symlink(), f'indirect source directory: {path}')
+            for entry in files:
+                record(base / entry, directory.parent)
+    if contract_only:
+        found = {name: module for name, module in found.items() if not module.startswith('Zcash.Meta.')}
+    transport.require(found.keys() == expected,
+                      f'Lean source membership mismatch: missing={sorted(expected - found.keys())}, '
+                      f'unexpected={sorted(found.keys() - expected)}')
+    transport.require('lean/Zcash.lean' in found, 'missing registered Zcash umbrella')
     config = tomllib.loads((package / 'lakefile.toml').read_text())
     roots = {exe['root'] for exe in config.get('lean_exe', [])}
-    modules, applications = ['Zcash'], []
-    for name in sorted(checked):
-        module = '.'.join(Path(name).relative_to('lean').with_suffix('').parts)
-        if module.startswith('Zcash.Meta.'):
-            continue
-        (applications if module in roots else modules).append(module)
+    modules, applications = [], []
+    for module in ('Zcash', *(found[name] for name in sorted(found) if name != 'lean/Zcash.lean')):
+        if not module.startswith('Zcash.Meta.'):
+            (applications if module in roots else modules).append(module)
     return modules, applications
 
 

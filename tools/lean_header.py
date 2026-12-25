@@ -8,9 +8,9 @@ from pathlib import Path
 import re
 
 if __package__:
-    from .lean_artifacts import require_standalone
+    from .lean_artifacts import CORE_MODULES, PACKAGE_MODULES, PROJECT_MODULES, package_source_root, source_workspace
 else:
-    from lean_artifacts import require_standalone
+    from lean_artifacts import CORE_MODULES, PACKAGE_MODULES, PROJECT_MODULES, package_source_root, source_workspace
 
 
 @dataclass(frozen=True)
@@ -107,28 +107,66 @@ def read_header(text: str) -> Header:
         imports.append(Import(name[0], public or not module, meta, all_, start, pos))
 
 
-def private_imports(package: Path, roots) -> list[str]:
-    """Only for kernel audits. Lean 'import all A' does not follow A's public
-    imports with private access. Declare every project edge the audit needs so
-    Lake also tracks changes to private proofs and implementations.
-    """
-    require_standalone(package)
+class ModuleSources:
+    """Resolve source edges from their designated owner, never from ambient Lake roots."""
+
+    def __init__(self, package: Path, *, source_only: bool = False):
+        self.package = package
+        self.locked = source_workspace(package, source_only=source_only)
+
+    def locate(self, module: str) -> Path | None:
+        if not _WORD.fullmatch(module):
+            raise ValueError('invalid Lean module name: ' + module)
+        prefix = module.partition('.')[0]
+        relative = Path(*module.split('.')).with_suffix('.lean')
+        if prefix in PROJECT_MODULES:
+            base = self.package / PROJECT_MODULES[prefix]
+        elif prefix in CORE_MODULES:
+            base = None
+        elif self.locked and prefix in PACKAGE_MODULES:
+            base = package_source_root(self.package, PACKAGE_MODULES[prefix])
+        else:
+            raise ValueError('unapproved import root: ' + module)
+
+        for root in (self.package, self.package / 'vendor'):
+            shadow = root / relative
+            if root != base and (shadow.exists() or shadow.is_symlink()):
+                raise ValueError('shadowing module source: ' + str(shadow))
+        if base is None:
+            return None
+        path = base / relative
+        if not path.is_file() or path.absolute() != path.resolve():
+            raise ValueError('missing or indirect module source: ' + module)
+        return path
+
+
+def imports_from(header: Header, module: str):
+    """Apply the no-test-import and one-way vendor/dependency boundaries."""
+    prefix = module.partition('.')[0]
+    for edge in header.imports:
+        target = edge.module.partition('.')[0]
+        if target == 'Tests' and prefix != 'Tests':
+            raise ValueError(f'test dependency: {module} imports {edge.module}')
+        if ((prefix in PACKAGE_MODULES and target in PROJECT_MODULES) or
+                (prefix in ('CompElliptic', 'CompPoly') and target == 'Zcash')):
+            raise ValueError(f'upward Lean source dependency: {module} imports {edge.module}')
+        yield edge.module
+
+
+def private_imports(package: Path, roots, *, source_only: bool = False) -> list[str]:
+    """Declare the transitive private import edges needed by kernel audits."""
+    sources = ModuleSources(package, source_only=source_only)
     seen = set()
 
     def visit(module):
-        prefix = module.partition('.')[0]
-        if prefix in ('Init', 'Lean', 'Std'):
-            return
-        if prefix not in ('Tests', 'Zcash'):
-            raise ValueError('unapproved import root: ' + module)
         if module in seen:
             return
+        path = sources.locate(module)
+        if path is None:
+            return
         seen.add(module)
-        path = package.joinpath(*module.split('.')).with_suffix('.lean')
-        if path.is_symlink() or not path.is_file() or path.absolute() != path.resolve():
-            raise ValueError('missing or indirect module source: ' + module)
-        for edge in read_header(path.read_text(encoding="utf-8")).imports:
-            visit(edge.module)
+        for dependency in imports_from(read_header(path.read_text(encoding='utf-8')), module):
+            visit(dependency)
 
     for root in roots:
         visit(root)
