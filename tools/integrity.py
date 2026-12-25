@@ -481,15 +481,17 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
     return {"forbidden": sorted(rows, key=lambda row: row["id"])}
 
 
-# These opt-in workers consume APIs whose executable definitions and
-# correctness theorems share modules. Their complete private and executable
-# closures are audited separately; the ordinary checker rules still apply
-# to every other executable, and no public/runtime path may import Tests.
+# These concrete APIs package computation with correctness proofs. Only paths
+# through the indicated pure entry points may carry proofs into their workers.
 _PALLAS_PROOF_CONSUMERS = {
-    "Zcash.Runtime.Historical.Pallas.Main",
-    "Zcash.Runtime.NU8Pallas.Transition",
-    "Zcash.Runtime.NU8Pallas.Qualify",
+    "Zcash.Runtime.Pallas.Arithmetic": {"Zcash.Validation.Historical.Pallas.Realization"},
+    "Zcash.Runtime.Historical.Pallas.Main": {
+        "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
+    },
+    "Zcash.Runtime.NU8Pallas.Transition": {"Zcash.Experimental.NU8.Acceptance.Pallas"},
+    "Zcash.Runtime.NU8Pallas.Qualify": {"Zcash.Experimental.NU8.Acceptance.Pallas"},
 }
+
 
 def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) -> dict[str, Any]:
     """Describe the public pure surface and the owned executable layers."""
@@ -638,6 +640,19 @@ def check_import_graph(export: Mapping[str, Any], policy: Mapping[str, Any]) -> 
                 pending_rules.setdefault(rule["to_prefix"], []).append(rule["id"])
         # One traversal per source, not per source/target rule. A pinned
         # dependency can add many transitive modules common to all targets.
+        if start in _PALLAS_PROOF_CONSUMERS:
+            # Traverse again without the approved entries: an allowed first
+            # path must not hide a second, private path to the same theorem.
+            seen = set(_PALLAS_PROOF_CONSUMERS[start])
+            work = [start]
+            while work:
+                for target in graph.get(work.pop(), ()):
+                    if target in seen:
+                        continue
+                    seen.add(target)
+                    if target.startswith("Zcash.") and target.endswith("Proofs"):
+                        violations.append(f"{start} imports {target} outside its concrete entry points")
+                    work.append(target)
         queue = deque([start])
         parents: dict[str, str | None] = {start: None}
         while pending_rules and queue:
