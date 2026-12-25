@@ -13,6 +13,7 @@ import nu8_generated_acceptance as acceptance
 import nu8_generated_controls as controls
 import nu8_generated_curated as curated
 import nu8_generated_evidence as evidence
+import nu8_generated_matrix as matrix
 import nu8_generated_recipe as grammar
 import nu8_generated_reduction as reduction
 import nu8_generated_reference as reference
@@ -112,7 +113,7 @@ class Campaign:
     def __init__(self, inputs, out, record, programs=None, *, generation=None, challenge=None):
         self.inputs, self.out, self.record, self.programs = inputs, out, record, programs
         self.ids = record['programs']
-        self.owner = reduction.identity(record)
+        self.owner = reduction.identity(record, challenge)
         self.generation = generation or load(out / 'products/generation.json')
         self.challenge = challenge
 
@@ -233,6 +234,10 @@ class Campaign:
             return {name: task.result() for name, task in tasks.items()}
 
     def evaluate(self, plan, operation, budget, *, initial=None):
+        if plan.get('grammar') == matrix.REVISION:
+            import nu8_generated_execution as execution
+            return execution.evaluate(self, plan, operation, budget, initial)
+        require(self.challenge not in matrix.TARGETS, 'broader challenge requires broader products')
         if operation == 'reduce':
             result = reduction.reduce(plan, initial, lambda name, lane: self.lane(name, lane, challenge=self.challenge),
                                       budget, progress=self.out / 'report.json' if self.programs else None)
@@ -306,8 +311,51 @@ def _initial(folder, manifest, owner):
 
 
 def issue(args):
-    inputs, out = args.inputs.resolve(strict=True), args.output.resolve()
+    out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
+    stage = 'inputs'
+    try:
+        inputs = args.inputs.resolve(strict=True)
+        plan, initial, challenge, products = _prepare(args, inputs, out)
+        stage = 'build'
+        programs, record = evidence.build(args, inputs, out)
+        if initial:
+            exact(initial, _reduction_input(out, record, challenge), 'failed session changed before reproduction')
+        budget = getattr(args, 'budget', 0)
+        stage = 'evaluation'
+        run = Campaign(inputs, out, record, programs, challenge=challenge)
+        result = run.evaluate(plan, args.operation, budget, initial=initial)
+        # No outcome, even an already-classified failure, authorizes a seal
+        # under changed identities or a different set of supplied originals.
+        stage = 'integrity'
+        exact(evidence.programs(programs), record['programs'], 'producer changed during campaign')
+        exact(load(out / 'producer.json'), record, 'changed producer receipt')
+        exact(load(out / 'plan.json'), plan, 'changed issued plan')
+        exact(evidence.inventory(out / 'products'), products, 'changed generation inputs')
+        evidence.validate(inputs, out, record)
+        answer = summary(result, args.operation, None)
+        reduction.checkpoint(out / 'report.json', result)
+        answer['manifest'] = evidence.seal(out, args.operation, budget, challenge=challenge)
+        return answer
+    except Exception as error:
+        # Preserve internal reducer checkpoints, including the last witness.
+        # This boundary records an *unsealed* diagnostic and always propagates
+        # the exception; it cannot turn a programming error into a verdict.
+        path = out / 'report.json'
+        report = load(path) if path.is_file() else {}
+        report.pop('running', None)
+        if isinstance(error, reduction.ObservationFailure):
+            detail = error.detail
+        else:
+            internal = stage == 'evaluation' and not isinstance(error, evidence.ProducerChanged)
+            detail = {'classification':'internal' if internal else 'integrity', 'stage':stage,
+                      'type':type(error).__name__, 'reason':str(error)[:1024]}
+        report.update(status='failed', sealed=False, failure=dict(detail, reduction='unsupported'))
+        reduction.checkpoint(path, report)
+        raise
+
+
+def _prepare(args, inputs, out):
     initial = None
     if args.operation == 'reduce':
         source = args.failure.resolve(strict=True)
@@ -322,17 +370,10 @@ def issue(args):
         products = args.generated.resolve(strict=True)
         challenge = args.challenge
     shutil.copytree(products, out / 'products', symlinks=True)
+    inventory = evidence.inventory(out / 'products')
     plan = grammar.plan(inputs, out / 'products')
     identity.dump(out / 'plan.json', plan)
-    programs, record = evidence.build(args, inputs, out)
-    if initial:
-        exact(initial, _reduction_input(out, record, challenge), 'failed session changed before reproduction')
-    budget = getattr(args, 'budget', 0)
-    result = Campaign(inputs, out, record, programs, challenge=challenge).evaluate(plan, args.operation, budget, initial=initial)
-    exact(evidence.programs(programs), record['programs'], 'producer changed during campaign')
-    evidence.validate(inputs, out, record)
-    reduction.checkpoint(out / 'report.json', result)
-    return summary(result, args.operation, evidence.seal(out, args.operation, budget, challenge=challenge))
+    return plan, initial, challenge, inventory
 
 
 def _reduction_input(out, record, challenge):
@@ -341,7 +382,7 @@ def _reduction_input(out, record, challenge):
     manifest = load(folder / 'manifest.json')
     exact([manifest['challenge'], manifest['reader'], manifest['files']['plan.json']],
           [challenge, canonical_hash(record['source']), identity.info(out / 'plan.json')], 'failure plan and source')
-    return _initial(folder, manifest, reduction.identity(record))
+    return _initial(folder, manifest, reduction.identity(record, challenge))
 
 
 def _reviewed(campaign, plan, pin, original, budget):
@@ -391,7 +432,7 @@ def _readback(inputs, out, expected):
     prior = out if pinned or not pin else out / evidence.PINNED[pin]
     original = manifest if prior == out else load(prior / 'manifest.json')
     record = load(out / 'producer.json')
-    evidence.validate(inputs, out, record, reviewed=bool(pin))
+    evidence.validate(inputs, out, record, reviewed=pin)
     plan = grammar.plan(inputs, out / 'products')
     exact(load(out / 'plan.json'), plan, 'frozen obligations or original choices')
     campaign = Campaign(inputs, out, record, challenge=original.get('challenge'))
@@ -415,14 +456,18 @@ def _readback(inputs, out, expected):
             'previousReader': original['reader'], 'reader': canonical_hash(evidence.source()),
             'scope': 'reader-only reconsumption of retained execution; no new native run, signing or mining'}
     if not pinned:
-        exact(canonical_hash(load(out / 'report.json')), canonical_hash(result), 'retained semantic report')
+        retained = load(out / 'report.json')
+        if result['status'] == 'failed' and retained['status'] != 'failed':
+            detail = result['failure']['observations']
+            raise ValueError(detail.get('reason', 'retained semantic report'))
+        exact(canonical_hash(retained), canonical_hash(result), 'retained semantic report')
     return manifest, result, pin
 
 
 def _load_failure(inputs, source, pin):
     """Authenticate and semantically read back a current sealed failed run."""
     manifest, _, _ = _readback(inputs, source, pin)
-    failure = _initial(source, manifest, reduction.identity(load(source / 'producer.json')))
+    failure = _initial(source, manifest, reduction.identity(load(source / 'producer.json'), manifest['challenge']))
     return manifest, failure
 
 
@@ -443,6 +488,8 @@ def replay(inputs, out, expected, archive, reissued=None):
         out = dest
     answer = summary(result, manifest['operation'], expected)
     answer.update(mode='detached readback, not native execution', reviewed=pin)
+    if 'readback' in result:
+        answer['readback'] = result['readback']
     if archive:
         require(expected not in evidence.PINNED, 'reissue corrected report with --output before packing')
         answer['archive'] = evidence.pack(out, archive.resolve(), expected)

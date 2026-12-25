@@ -91,7 +91,8 @@ fn dispatch(line: &str) -> Result<Value> {
             | "orchard-positive-balance"
             | "orchard-negative-balance"
             | "ironwood-positive-balance"
-            | "ironwood-negative-balance" => protocol_fixture::fixture(&q.fixture, &q.messages),
+            | "ironwood-negative-balance"
+            | "nu8-ironwood-transfer" => protocol_fixture::fixture(&q.fixture, &q.messages),
             _ => Err("unrecognized fixture".into()),
         };
     }

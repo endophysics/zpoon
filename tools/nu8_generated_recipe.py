@@ -103,6 +103,19 @@ def mixed(inputs, originals, *, distractors=True, repair=False):
 
 
 def plan(inputs, products):
+    import nu8_generated_matrix as matrix
+    if load(products / 'generation.json')['revision'] == matrix.REVISION:
+        import nu8_generated_branches as branches
+        result = branches.plan(inputs, products)
+        # construct() has rederived each H426:1:0 from that network's originals.
+        # The same recipient on the two prefixes has different TxIDs and amounts.
+        origins = load(products / 'deployments' / branches.deployments.RECORD)['lanes']
+        for route in result['lanes']:
+            if route['prefix'].startswith('Deployment/'):
+                route['donor'] = origins[route['prefix'].split('/')[1]]['historicalCut']['donor']
+        receipts = load(products / 'mixed/mixed.json')['products']
+        result['signed'] = {name: row['signing']['fresh'] for name, row in receipts.items()}
+        return result
     data, originals = consume(inputs, products)
 
     def scenario(name, sequence, **kwargs):

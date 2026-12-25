@@ -14,6 +14,7 @@ import nu8_acceptance_audit as acceptance_audit
 import nu8_acceptance_identity as identity
 import nu8_generated_blocks as blocks
 import nu8_generated_curated as curated
+import nu8_generated_matrix as matrix
 import nu8_selection_audit as audit
 from nu8_selection_capsule import LIMIT, encoded
 import nu8_transition as t
@@ -53,8 +54,18 @@ REVIEWED_ORDINARY = {
     '9466e5e9ce7de8ad19338d7eba4fc18f9dba6f69297283b3e54fb53ad23068ba': 'reduce',
 }
 ORDINARY_READER = '160e69d31d4af5bbf3e53ae11edacc8c9a94a6e361630d78710faf6516460981'
+BRANCH_SOURCE = '4656e7ec965d3193ba9855de1bf19341a55517ecbe20a60617aa915fbcab7a12'
+REVIEWED_BRANCHES = {
+    'c204ba3311e1b49c5951923102daa7814e1316798b97ede24a626a51e1c2fc6c': ('run', None),
+    '17774cb08fcd6360a7a70a91ca85a2b882c6d37254ef35b6e4603c6708a48fdc': ('run', 'shielded'),
+    'b3303929d8b5407ac1b80c989c25aab4dba7e9414571385dd92a4c890bb2739d': ('run', 'publication'),
+    '93dbdc0518ac09258a686d00e684a6dfb0af58f3df295b5d5e0d0c957e9a0a2d': ('reduce', 'shielded'),
+    '9f85f2c31198fcf5f64c3d20e050ee5dc053c471ad90dd15b5d89b51c65d0093': ('reduce', 'publication'),
+}
+BRANCH_DRIVERS = {'tools/nu8_generated_' + name + '.py' for name in (
+    'acceptance', 'reference', 'forks', 'execution', 'campaign', 'challenges', 'reduction', 'evidence')}
 PINNED = {**dict.fromkeys(REVIEWED, 'reviewed'), **dict.fromkeys(REVIEWED_V2, 'reviewed-v2'),
-          **dict.fromkeys(REVIEWED_ORDINARY, 'reviewed-ordinary')}
+          **dict.fromkeys(REVIEWED_ORDINARY, 'reviewed-ordinary'), **dict.fromkeys(REVIEWED_BRANCHES, 'reviewed-branches')}
 V2_CHANGES = {'tools/nu8_' + name + '.py' for name in (
     'generated_acceptance', 'generated_reference', 'generated_reduction', 'generated_campaign',
     'generated_evidence', 'conformance', 'acceptance_projection', 'transition_compare',
@@ -84,6 +95,17 @@ def external(inputs):
     # substituted by a supplied H599 snapshot or an issuer-selected file list.
     curated._groups(inputs)
     return {'worker': inventory(inputs), 'maintained': identity.source_inventory(inputs.parent / 'maintained', t.BASE)}
+
+
+class ProducerChanged(RuntimeError):
+    """An executable changed mid-capture. Never admit this as an observation."""
+
+
+def unchanged(actual, expected, label):
+    try:
+        exact(actual, expected, label)
+    except ValueError as error:
+        raise ProducerChanged(label) from error
 
 
 def programs(paths):
@@ -119,7 +141,8 @@ def build(args, inputs, out):
         logs.append(identity.info(path))
     paths = {k: ((t.ROOT if k in LEAN else args.providers) / name).resolve(strict=True) for k, name in ROLES.items()}
     paths['zebra'] = modern / 'modern-transition'
-    record = {'base': BASE, 'source': before, 'external': external(inputs), 'programs': programs(paths),
+    base = matrix.BASE if load(out / 'plan.json')['grammar'] == matrix.REVISION else BASE
+    record = {'base': base, 'source': before, 'external': external(inputs), 'programs': programs(paths),
               'architecture': {k: subprocess.check_output(['file', '-b', path], text=True).strip() for k, path in paths.items()},
               'host': platform.platform(), 'python': sys.version, 'argv': sys.argv, 'build': BUILD,
               'lean': subprocess.check_output(['lean', '--version'], cwd=t.ROOT / 'lean', text=True).strip(),
@@ -140,19 +163,32 @@ def validate(inputs, out, record, *, reviewed=False):
     closure = load(folder / 'closure.json')
     modern_build.validate(t.ROOT, folder, closure)
     current = source()
-    if reviewed:
+    if reviewed in REVIEWED_BRANCHES:
+        # Only the five byte-identical prior capsules can take this path.
+        # Current issuances (including failed ones) still require exact source.
+        exact(canonical_hash(record['source']), BRANCH_SOURCE, 'reviewed branch producer')
+        exact(set(record['source']), set(current), 'reviewed branch source inventory')
+        require(all(current[k] == info for k, info in record['source'].items() if k not in BRANCH_DRIVERS),
+                'changed non-driver branch source')
+    elif reviewed:
         producer = canonical_hash(record['source'])
         require(producer in (REVIEWED_SOURCE, REVIEWED_V2_SOURCE), 'reviewed producer identity')
-        changes = READER_CHANGES if producer == REVIEWED_SOURCE else V2_CHANGES
-        exact(set(record['source']), set(current), 'reviewed source roster')
-        require(all(current[k] == info for k, info in record['source'].items() if k not in changes),
+        # The exact historical manifest and source digest above authenticate
+        # the old producer. New reader modules and the test-only factory route
+        # are not retroactively part of its build.
+        changes = (READER_CHANGES if producer == REVIEWED_SOURCE else V2_CHANGES) | {
+            'tools/nu8_generated_recipe.py', 'tools/nu8_generated_controls.py',
+            'tools/nu8_acceptance_scripts.py', 'tools/nu8_acceptance_stages.py',
+            'crates/shielded-native/src/main.rs', 'crates/shielded-native/src/protocol_fixture.rs'}
+        require(all(current.get(k) == info for k, info in record['source'].items() if k not in changes),
                 'changed native, contract, profile or fixture sources')
         # grammar.consume also checks every generation source against the original receipt.
     else:
         exact(record['source'], current, 'issuer source')
+    base = matrix.BASE if load(out / 'plan.json')['grammar'] == matrix.REVISION else BASE
     exact([record['base'], record['build'], record['authority'], record['decision'],
            record['lake'], record['reference'], record['contract'], record['providers']],
-          [BASE, BUILD, modern_build.selection(t.ROOT), modern_build.DECISION,
+          [base, BUILD, modern_build.selection(t.ROOT), modern_build.DECISION,
            identity.info(out / 'lake.log'), identity.info(folder / 'closure.json'),
            digest(t.ROOT / 'requirements/current-contract.json'), curated.PINS['Proofs/Build.json']], 'issuer source or build')
     require(record['lean'].startswith('Lean (version 4.37.1,') and 'Build completed successfully' in (out / 'lake.log').read_text(),
@@ -193,9 +229,13 @@ def _scope(manifest, pin):
         exact([manifest['operation'], manifest['reader']], [REVIEWED_V2[pin], REVIEWED_V2_SOURCE], 'reviewed v2 scope')
     elif pin in REVIEWED_ORDINARY:
         exact([manifest['operation'], manifest['reader']], [REVIEWED_ORDINARY[pin], ORDINARY_READER], 'ordinary scope')
+    elif pin in REVIEWED_BRANCHES:
+        operation, challenge = REVIEWED_BRANCHES[pin]
+        exact([manifest['operation'], manifest['challenge'], manifest['reader'], manifest['reviewed']],
+              [operation, challenge, BRANCH_SOURCE, None], 'reviewed branch scope')
     else:
         exact(manifest['reader'], canonical_hash(source()), 'reader identity')
-    require(manifest['challenge'] in (None, 'continuation', 'authorization'), 'unknown challenge')
+    require(manifest['challenge'] in (None, 'continuation', 'authorization', *matrix.TARGETS), 'unknown challenge')
 
 
 def verify(out, expected):

@@ -75,6 +75,96 @@ def controls(inputs, out, record, plan, sessions, distribution):
     return seen
 
 
+def broader(run, plan, sessions, selector, transcript):
+    """Use the ordinary comparators on intact counterparts and one-change adversaries."""
+    import tempfile
+    from pathlib import Path
+    import nu8_generated_execution as execution
+    import nu8_generated_state as source
+    from nu8_parallel_schedule import check_schedule
+
+    rejected = []
+
+    def reject(name, reason, action):
+        try:
+            action()
+        except ValueError as exc:
+            if not str(exc).startswith(reason):
+                raise
+            rejected.append({'mutation': name, 'diagnostic': reason})
+            return
+        raise ValueError('false pass: ' + name)
+
+    lanes = {lane['id']: lane for lane in plan['lanes']}
+    lane = lanes['notes']
+    root = run.out / 'sessions/notes'
+    native = root / 'native'
+    previous, clean = (load(native / f'{i}.json') for i in (4, 5))
+    parent = previous['observed']
+    installed = clean['observed']
+    last = lane['steps'][-1]
+    reference_state = load(root / 'zebra/5.json')['observed']
+    duplicate = dict(sessions['notes'], native=sessions['small']['native'])
+    reject('duplicated-valid-case', 'equal-count substitution',
+           lambda: execution.distribution(plan, dict(sessions, notes=duplicate), selector))
+    shortened = dict(sessions['notes']['native'], steps=sessions['notes']['native']['steps'][:-1])
+    reject('omitted-post-failure-continuation', 'equal-count substitution',
+           lambda: execution.distribution(plan, dict(sessions, notes=dict(sessions['notes'], native=shortened)), selector))
+    reject('omitted-branch', 'required broader family roster',
+           lambda: execution.distribution(plan, {k:v for k,v in sessions.items() if k != 'chain'}, selector))
+    missing = dict(sessions['notes'])
+    del missing['zebra']
+    reject('missing-native-result', 'unexecuted broader mode',
+           lambda: execution.distribution(plan, dict(sessions, notes=missing), selector))
+    reject('substituted-parent', 'h603-notes frozen original',
+           lambda: source._source(dict(last, parent=lane['steps'][0]['parent'])))
+    reject('substituted-original', 'h603-notes frozen original',
+           lambda: source._source(dict(last, frame=lanes['small']['steps'][-1]['frame'])))
+    reject('wrong-effective-deployment', 'boot deployment profile bytes',
+           lambda: source.check_boot(run.inputs, dict(lanes['deployment-a500'], profile=lane['profile']), installed))
+    reject('native-labeled-local', 'acceptance command',
+           lambda: acceptance.check(run.inputs, lane, run.ids, 'local', native, transcript=transcript))
+    reject('serial-labeled-parallel', 'missing collector or invalid capacity',
+           lambda: check_schedule(clean['attempts'][0], 2))
+    reject('previous-program-identity', 'acceptance command',
+           lambda: acceptance.check(run.inputs, lane, dict(run.ids, worker=run.ids['controls']), 'native', native))
+    reject('copied-parent-inventory', 'typed UTXOs',
+           lambda: state.compare(dict(installed, entries=parent['entries']), reference_state))
+    negative = load(root/'zebra/4.json')
+    reject('operational-as-rule-failure', 'h603-notes-bad reference attribution',
+           lambda: compare.refusal('h603-notes-bad', lane['steps'][-2]['frame'],
+                                   load(root/'zebra/3.json')['observed'], dict(negative, status='operational')))
+    wrong = deepcopy(clean)
+    target = next(j for j in wrong['attempts'][0]['shielded'] if j['request']['pool'] == 'orchard')
+    target['request']['scope']['ordinal'] = '0'
+    target['response']['request']['scope']['ordinal'] = '0'
+    reject('reassociated-binding', 'h603-notes orchard request',
+           lambda: source.check_step(run.inputs, lane, last, previous, wrong, transcript, lane['steps'][:3]))
+    rebound = deepcopy(plan)
+    rebound['lanes'][0]['steps'][-2]['expect'] = dict(last['expect'])
+    reject('expectation-from-candidate', 'frozen obligations or original choices',
+           lambda: exact(rebound, grammar.plan(run.inputs, run.out/'products'), 'frozen obligations or original choices'))
+    # Reissue the constituent process receipt and raw stream: the semantic
+    # projector, not a stale file hash, must reject the new installed image.
+    with tempfile.TemporaryDirectory() as temp:
+        dest = Path(temp)
+        for p in native.iterdir():
+            if p.name not in ('stdout.jsonl', 'result.json', '5.json'):
+                (dest/p.name).write_bytes(p.read_bytes())
+        changed = deepcopy(clean)
+        changed['observed']['fdldf'] += 1
+        (dest/'5.json').write_bytes(acceptance.wire(changed))
+        with (dest/'stdout.jsonl').open('wb') as stream:
+            for i in range(6):
+                stream.write((dest/f'{i}.json').read_bytes())
+        receipt = load(native/'result.json')
+        receipt['stdout'] = acceptance.identity.info(dest/'stdout.jsonl')
+        acceptance.identity.dump(dest/'result.json', receipt)
+        reject('reissued-wrong-installed-state', 'FDLDF',
+               lambda: acceptance.check(run.inputs, lane, run.ids, 'native', dest, transcript=transcript))
+    return rejected
+
+
 def _arrival(out, recipe):
     with (out / 'selection/forward/native/requests.jsonl').open('rb') as requests:
         next(requests)  # initial retention policy

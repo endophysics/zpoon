@@ -56,7 +56,7 @@ def expected(attempt, transactions, frames):
         i = site['transaction']
         key = i, 'Legacy', site['input']
         require(key not in sites, 'duplicate legacy site')
-        sites[key] = context(transactions[i], 'Legacy', frames[i][1]), [], []
+        sites[key] = context(transactions[i], 'Legacy', frames[i][1]), callbacks('Legacy', site), []
     for item in attempt.get('shielded', []):
         req = item['request']
         i, pool = int(req['scope']['ordinal']), req['pool'].title()
@@ -127,10 +127,12 @@ def verify(row, attempt, transactions, frames, prior):
 
 def script_callback(q, source, version, detail, spent, pool, index):
     if version != 7:
-        coin = [c for c in spent if c['kind'] == 'legacy'][index]
-        exact(coin['script'], '51', 'refusal old script')
-        exact(detail['transparent']['inputs'][index]['scriptSig']['wireHex'], '', 'refusal old script')
-        return [], 'ok'
+        from nu8_resource_old import jobs
+        frame = projection.coins._frame(q, source)
+        row = dict(ordinal='0', version=str(version), txid=frame[1], coinbase=False, spent=spent)
+        traces = jobs([{'rawHex': source['source']['bytes']}], [frame], [row])
+        site = traces[index]
+        return callbacks('Legacy', site), site['outcome']
     result = signing.expected(projection.coins._digest_request(q,source,'all',spent))
     require(result['status'] == 'ok', 'refusal source signing')
     kind = pool.lower()
@@ -312,6 +314,9 @@ def refusal_sites(row, decoded, attempt, prior, predecessor, coin_history=None):
 
 def target(case, groups):
     targets = {'h602-bad-pq-signature':(1,'Pq',0),
+               'h603-notes-bad':(1,'Orchard',0),
+               'h603-small-bad':(1,'Orchard',0),
+               'h603-chain-bad':(5,'Pq',1),
                'h601-bad-legacy-auth':(1,'Legacy',0),
                'live-h602-bad-binding':(0,'Ironwood',0),
                'h603-bad-old-binding':(1,'Orchard',0),

@@ -71,17 +71,18 @@ fn create(name: &str) -> Result<(Proven, SpendingKey)> {
                 35
             },
         ),
-        "ironwood-positive-balance" | "ironwood-negative-balance" => (
+        "ironwood-positive-balance" | "ironwood-negative-balance" | "nu8-ironwood-transfer" => (
             BundleVersion::ironwood_v3(),
             Flags::ENABLED,
             BundleType::Transactional {
                 bundle_required: true,
                 pad_to_minimum: Some(2),
             },
-            if name == "ironwood-positive-balance" {
-                36
-            } else {
-                37
+            match name {
+                "ironwood-positive-balance" => 36,
+                "ironwood-negative-balance" => 37,
+                // Seed 37's dummy nullifiers were already consumed by H601.
+                _ => 93,
             },
         ),
         "coinbase" | "recoverable-coinbase" | "nu8-v6-valid" | "nu8-v6-invalid-note" => (
@@ -150,7 +151,7 @@ fn create(name: &str) -> Result<(Proven, SpendingKey)> {
             )
             .map_err(|e| format!("fixture output: {e:?}"))?;
     }
-    if name == "ironwood-negative-balance" {
+    if matches!(name, "ironwood-negative-balance" | "nu8-ironwood-transfer") {
         builder
             .add_output(None, recipient, NoteValue::from_raw(3), [0; 512])
             .map_err(|e| format!("fixture output: {e:?}"))?;
@@ -186,6 +187,7 @@ pub fn fixture(name: &str, messages: &[String]) -> Result<Value> {
         "orchard-negative-balance" => "orchard-negative-balance",
         "ironwood-positive-balance" => "ironwood-positive-balance",
         "ironwood-negative-balance" => "ironwood-negative-balance",
+        "nu8-ironwood-transfer" => "nu8-ironwood-transfer",
         _ => return Err("unknown protocol fixture".into()),
     };
     let mut cache = CACHE.lock().map_err(|_| "fixture cache poisoned")?;

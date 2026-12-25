@@ -88,20 +88,12 @@ def _args(inputs, ids, mode):
             ['@sha', '@blake', '@native', '@pq', ids['pq']['sha256'], lock, '@shielded', '599'])
 
 
-def run(inputs, recipe, programs, mode, out):
-    script = _script(recipe)
-    out = Path(out)
-    cases.require(out.is_dir() and not any(out.iterdir()), 'selection output must be an empty directory')
-    ids = _ids(programs)
-    args = _args(inputs, ids, mode)
-    profile, initialize, advance = cases.genesis(Path(inputs).resolve(strict=True), NAME,
-                                                 profile=ROOT / 'profiles/configured-regtest-nu7.json')
-    paths = {**{k: row['path'] for k, row in ids.items()},
-             'profile': str(profile), 'initialize': str(initialize), 'advance': str(advance)}
-    actual = [paths[x[1:]] if x.startswith('@') else x for x in args]
+def capture_session(out, script, actual, *, step_timeout=300):
+    """Drive the public controller, preserving all duplex frames and provider output."""
     rows = []
     with (out / 'requests.jsonl').open('xb') as requests, Session(
-            actual, cwd=ROOT, stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log') as worker:
+            actual, cwd=ROOT, step_timeout=step_timeout,
+            stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log') as worker:
         reply = worker.receive()
         rows.append(['genesis-replay', sha256(b'').hexdigest()])
         tickets = {}
@@ -115,7 +107,6 @@ def run(inputs, recipe, programs, mode, out):
             if step.request['op'] == 'plan' and reply['ticket']:
                 tickets[step.label] = reply['ticket']['owner']
         worker.finish()
-    exact(_ids(programs), ids, 'selection executable identities changed during execution')
     # Bind the original response bytes as well as each command.
     with (out / 'replies.jsonl').open('rb') as replies:
         for row in rows:
@@ -123,6 +114,22 @@ def run(inputs, recipe, programs, mode, out):
             cases.require(reply.endswith(b'\n'), row[0] + ' missing retained reply')
             row.append(sha256(reply).hexdigest())
         cases.require(not replies.read(), 'extra retained replies')
+    return rows
+
+
+def run(inputs, recipe, programs, mode, out):
+    script = _script(recipe)
+    out = Path(out)
+    cases.require(out.is_dir() and not any(out.iterdir()), 'selection output must be an empty directory')
+    ids = _ids(programs)
+    args = _args(inputs, ids, mode)
+    profile, initialize, advance = cases.genesis(Path(inputs).resolve(strict=True), NAME,
+                                                 profile=ROOT / 'profiles/configured-regtest-nu7.json')
+    paths = {**{k: row['path'] for k, row in ids.items()},
+             'profile': str(profile), 'initialize': str(initialize), 'advance': str(advance)}
+    actual = [paths[x[1:]] if x.startswith('@') else x for x in args]
+    rows = capture_session(out, script, actual)
+    exact(_ids(programs), ids, 'selection executable identities changed during execution')
     # The receipt is written only after the actual process exited successfully.
     (out / 'receipt.json').write_bytes(cases.wire({'command': args, 'mode': mode, 'programs': ids,
                                                    'exit': 0, 'rows': rows}))

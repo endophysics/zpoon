@@ -115,12 +115,17 @@ def modern_scope(raw, occ, q, row, cut, pool):
             'records': [[s['info'][:2], s['signature'][:2]] for s in part['signatures'] + [part['binding']]]}
 
 
-def check_jobs(name, case, a, raw, occurrences, q, rows, cut):
-    expected_jobs = JOBS.get(case, [])
-    need(type(a['shielded']) is list and len(a['shielded']) == len(expected_jobs), name + ' shielded job count')
+def check_jobs(name, case, a, raw, occurrences, q, rows, cut, *, jobs=None, false_site=None):
+    if jobs is None:
+        jobs = JOBS.get(case, [])
+        if name in FALSE:
+            tag, role, index = FALSE[name]
+            false_site = next((i, tag, role, index) for i, pool, roles in jobs
+                              if pool == tag and (role, index) in roles)
+    need(type(a['shielded']) is list and len(a['shielded']) == len(jobs), name + ' shielded job count')
     plans = {}
     bad = []
-    for observation, (i, pool, roles) in zip(a['shielded'], expected_jobs, strict=True):
+    for observation, (i, pool, roles) in zip(a['shielded'], jobs, strict=True):
         row, occ = rows[i], occurrences[i]
         start, stop = map(int, occ['span'])
         tx = raw[start:stop]
@@ -141,8 +146,8 @@ def check_jobs(name, case, a, raw, occurrences, q, rows, cut):
         calls = plan['calls']
         need([(c['role'], c['index']) for c in calls] == roles, name + ' original proof and signature inventory')
         for call in calls:
-            site = pool, call['role'], call['index']
-            if site == FALSE.get(name):
+            site = i, pool, call['role'], call['index']
+            if site == false_site:
                 call['accepted'] = False
                 bad.append(site)
         req = {'scope': scope, 'pool': plan['pool'], 'revision': plan['revision'], 'bundle': plan['bundle']}
@@ -150,7 +155,7 @@ def check_jobs(name, case, a, raw, occurrences, q, rows, cut):
         need(type(observation) is dict and set(observation) == {'request', 'response'}, name + ' shielded fields')
         exact(observation['request'], req, name + ' ' + pool + ' request')
         exact(observation['response'], reply, name + ' ' + pool + ' response')
-    need(bad == ([FALSE[name]] if name in FALSE else []), name + ' native false site')
+    need(bad == ([false_site] if false_site is not None else []), name + ' native false site')
 
 
 def check_recovery(name, case, a, raw, occurrences):
@@ -215,6 +220,7 @@ def check_resolution(name, resolution, parent, context, occurrences, frames, raw
     exact(len(resolution['rows']), len(occurrences), name + ' resolution rows')
     current = {(c['hash'], int(c['index'])): c for c in parent_coins}
     physical = initial[:5]
+    checked = []
     for ordinal, (occ, resolved, row) in enumerate(zip(occurrences, frames, resolution['rows'], strict=True)):
         cb, spent, outputs, balances, fee, removal = resolved
         body = original_tx(occ, ordinal)
@@ -252,31 +258,19 @@ def check_resolution(name, resolution, parent, context, occurrences, frames, raw
                         'grossIn': str(sum(a for a, _ in flows)), 'grossOut': str(sum(b for _, b in flows)),
                         'after': list(map(str, physical))}
         exact(row, expected_row, name + ' resolution row ' + str(ordinal))
+        checked.append(expected_row)
     inventory = sorted(current.values(), key=lambda c: (int.from_bytes(bytes.fromhex(c['hash']), 'little'), int(c['index'])))
     exact(resolution['inventory'], inventory, name + ' resolution inventory')
     gross = sum(f[4] for f in frames)
     voluntary = sum(f[5] for f in frames)
     reserve = state['nsmValueBalance']
     height = int(context['height'])
-    scheduled = (1_250_000_000 // 2 // 3) // (1 << ((1458 + height - 480) // 864))
-    additional = (reserve * (6_931_680_000 // 864) + 9_999_999_999) // 10_000_000_000
+    consensus = parent['historical']['profile']['consensus']
+    scheduled, additional = projection.economics.issuance(consensus, height, reserve)
     mandatory = 6 * gross // 10
     child = reserve - additional + mandatory + voluntary
     final = physical + [initial[5] + locks[0], initial[6] + locks[1]]
-    cb = frames[0]
-    minted = sum(int(c['value']) for c in cb[2]) - sum(cb[3])
-    source = projection._source(bytes.fromhex(occurrences[0]['rawHex']))
-    if occurrences[0]['format'] == 'v7':
-        declared = fees.declared(source)
-        fields = fees.coinbase(declared['effects'][1])
-        deposits = [(kind, value) for kind, value in enumerate(locks) if value]
-        exact((fields['height'], fields['subsidy'], fields['deposits'], declared['feeDelta']),
-              (height, scheduled + additional, deposits, gross), name + ' coinbase economic claim')
-        exact(minted + cb[5], scheduled + additional - sum(locks) + gross - mandatory,
-              name + ' coinbase payout')
-    else:
-        projection.legacy_claim(parent['historical']['profile']['consensus'], height, minted, *locks,
-                                scheduled + additional, gross - mandatory)
+    projection.check_coinbase(consensus, height, occurrences[0], frames[0], scheduled + additional, locks, gross)
     summary = {'id': q['id'], 'scope': 'conditional-coins', 'grossFees': gross,
                'voluntary': voluntary, 'coinbaseVoluntary': frames[0][5], 'mandatory': mandatory,
                'miner': gross - mandatory, 'scheduled': scheduled, 'additional': additional,
@@ -288,8 +282,9 @@ def check_resolution(name, resolution, parent, context, occurrences, frames, raw
         exact(resolution[key], value if key in ('id', 'scope') else str(value), name + ' resolution ' + key)
     exact(resolution['balances'], list(map(str, final)), name + ' resolution balances')
     exact(set(resolution), set(summary) | {'parent', 'rows', 'inventory', 'balances'}, name + ' resolution fields')
- 
- 
+    return checked
+
+
 def operation_check(name, a, original, session, generation, success, *, root, profile, fault='',
                     parent=None, transcript=None, history=None):
     fields, stages = expected(name, success, fault, generation, root)
