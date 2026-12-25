@@ -9,7 +9,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       ZPOON_EXPECTED_CONTRACT_SHA256: ${{ vars.ZPOON_EXPECTED_CONTRACT_SHA256 }}
     steps:
@@ -24,9 +24,12 @@ jobs:
           "$HOME/.elan/bin/elan" toolchain install "$(cat lean/lean-toolchain)"
       - name: Provision the pinned mathematical dependencies
         working-directory: lean
-        run: lake exe cache get $(grep -hrE '^(public )?import Mathlib\.' vendor | awk '{print $NF}' | sort -u)
+        run: |
+          modules=$(python3 -B ../tools/module_audits.py --mathlib-cache)
+          lake exe cache get $modules
       - run: python3 -B tools/zpoon.py consumer
-      - run: python3 tools/zpoon.py check
+      - name: Check consensus contracts and the Ironwood endpoint and runtime audits
+        run: python3 -B tools/zpoon.py check
       - run: python3 tools/zpoon.py docs --check
       - name: Run required adversarial cases and semantic mutants
         run: python3 -B tools/zpoon.py adversarial --tier fast --run-dir "$RUNNER_TEMP/zpoon-fast"

@@ -98,6 +98,16 @@ Set `OUT` to an absolute scratch directory. `pallas_historical` is the
 explicit original-input worker. `pallas_arithmetic` is a qualification
 target, not a verifier. Neither is imported by the public library.
 
+## Ironwood formal route
+
+Use the [Ironwood client](../examples/public/IronwoodClient.lean) with the
+same `zcashLean` dependency and an ordinary, **non-`module`** Lean file.
+The selected upstream verifier still uses the pre-module format. The
+[public entries](ironwood.md) are explicit targets of the normal library
+build, separate from `import Zcash`. A parser or hash client need not load
+the verifier. The formal route strengthens a specific use; it does not
+replace the independent native acceptance and signature checks.
+
 ## Source and build identity
 
 The quick command and the isolated clients read Lean module headers from the

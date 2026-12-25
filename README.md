@@ -26,6 +26,11 @@ checks the original Action inputs against the selected native calls. This
 is an explicit route, not a change to the default verifier. The package
 pins Mathlib; a focused hash import need not elaborate curve code.
 
+The same package includes the [Ironwood formal checker](docs/ironwood.md).
+Use `Zcash.Primitives.Ironwood` for typed verification or
+`Zcash.Chain.Historical.Ironwood` for the conditional installed contribution.
+Neither replaces native consensus dispatch or signature checks.
+
 See [development setup](docs/development.md), [test obligations](docs/test-obligations.md),
 [historical validation](docs/historical-validation.md) and
 [native check setup](docs/native-checks.md) for deeper checks.
@@ -47,8 +52,10 @@ The SHA-256 implementation, model and proofs include an extraction from
 ([MIT, The Fold Lab](lean/Zcash/Primitives/Sha256/Fips/LICENSE-MIT);
 [provenance and changes](docs/concrete-sha.md#reuse-decision)).
 
-The [CompElliptic and CompPoly source port](lean/vendor/NOTICE) uses the
-[Apache-2.0 option](lean/vendor/LICENSE-APACHE).
+The [selected dependency port](lean/vendor/NOTICE) includes
+[Ironwood](lean/vendor/Ironwood/COPYING.md), [Clean](lean/vendor/Clean/LICENSE)
+and the shared [CompElliptic](lean/vendor/LICENSE-APACHE) and
+[CompPoly](lean/vendor/CompPoly/LICENSE) sources under their original terms.
 
 See also [Zebra](vendor/zebra),
 the [copied fixture provenance](fixtures/upstream/manifest.toml) and its

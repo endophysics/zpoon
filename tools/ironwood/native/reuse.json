@@ -1,0 +1,216 @@
+{
+  "schema": "zcash.ironwood.native-reuse.v2",
+  "verify": "python3 source/main/tools/ironwood/native/reuse.py MAIN_WORKTREE NU8_WORKTREE native source/source-identities.json --show-delta",
+  "requirements": "Python 3.11+, Git, both actual unified worktrees at their selected base pins, and the corresponding captured commit objects and trees; no native executable, registry cache, build or chain replay is needed. Add --show-delta to print the complete old-to-base Git change inventory with modes and blob IDs, followed by each tracked overlay path.",
+  "identities": "sameObjects lists mode/type/Git object IDs equal at both pins. adjacentTrees identifies the changed surrounding trees at both pins; the exact deltas and their impact are separately recorded. A directory tree ID commits to all its entries recursively. Delta SHA-256 covers stdout from git --no-replace-objects diff-tree --no-commit-id -r --raw --no-abbrev --no-renames -z CAPTURED SELECTED. Input SHA-256 covers the concatenation of sorted capsule-relative UTF-8 paths, each followed by NUL and the 32 raw bytes of that file's SHA-256. The bounded input inventory includes every retained raw block, worker request, and original acceptance request/response present in the listed cases, plus the historical profile and indexes.",
+  "disposition": {
+    "boundedLeafReuse": "Rust crate trees, native lockfiles, toolchain selection, Zebra gitlink, retained patches and actual request inputs are unchanged. The configured-regtest-nu63 profile supplied to historical --primitives is byte-identical across its Git pins and the retained input. Changed profiles outside those requests include some compile-time embeds in other routes, so this is not an all-build-input or bit-identical selected-base build claim.",
+    "overlay": "The check rejects tracked modifications within the recorded footprint and untracked additions there other than the named new opt-in Lean Ironwood modules. A changed requirements/current-contract.json qualifies the package and is outside the Rust recipe, native launcher and original-input footprint. Changes to package owners, Pallas integration and the opt-in formal/native exchange still require the separate affected unified gates.",
+    "semanticReuse": "Release/capture agreement on the recorded requests is observational evidence only. For the split/V7 positives the replies also agree with the retained producer's exact requests and replies. Historical h424 mixed-repair is independently retained block acceptance lineage; the six historical leaf positives are not six fresh full-block acceptances.",
+    "freshSelectedSourceNativeExecution": false,
+    "unestablished": "No selected-source full acceptance replay or binary reproduction, universal Rust/Lean refinement, build-environment equivalence, deployed-key identification or chain reachability is inferred. The retained executions remain at their original provenance, and changed unified exchanges require bounded paired execution. This record checks source/material identity, not semantic consistency of a newly sealed native campaign; use the native auditor for that."
+  },
+  "lanes": {
+    "main": {
+      "capturedPin": "263d702bd70f771e94743c01ce158a497ca38b37",
+      "selectedPin": "8bbd0b10b6306acd339d7c80324dc86c6b41a440",
+      "crate": "offline-native",
+      "target": "historical-canopy-reference",
+      "invocation": "historical-canopy-reference --primitives --profile evidence/historical-profile.json --prefix-index evidence/historical-prefix.index.jsonl",
+      "delta": {
+        "paths": 89,
+        "sha256": "b1710b3c123202d5e10463cf140396fe2c99ae5b668ba9b93aac7b36203c0977",
+        "impact": "Historical validation adds only the opt-in Pallas realization; existing source/projection/receipt modules are unchanged. Profiles change only the lean/lake-manifest.json provenance row in configured-offline-nu7, configured-seeded-nu5, offline-provenance, standalone-context, standalone-layout and test-maturity101-at-200; the supplied configured-regtest-nu63 profile is unchanged. No Rust crate, lock, Zebra, historical instrumentation, or primitive request changed."
+      },
+      "sameObjects": {
+        ".cargo/config.toml": "100644 blob 7db9a609253d364eb8f29a08bd3dc2a91f9c4bf7",
+        "Cargo.lock": "100644 blob 44d249fe106a6755f2a9d378c707b008a955b33b",
+        "Cargo.toml": "100644 blob 97b698bfa33dd51f45c06a67d7b89361db8b72ab",
+        "crates/offline-native": "040000 tree cf41e923f526c5ed23cd3d9db510147ad8289670",
+        "crates/validation-core": "040000 tree 8272f4c4b746e08d3ea93d6c01fc3c5e2d8a79dd",
+        "crates/validation-runner": "040000 tree 46d435ce019eb979151fa313a4e60a4bc5873b42",
+        "crates/zebra-oracle": "040000 tree 8305765fa5c0090d5ff342a19588de8ffa9bf1d5",
+        "requirements/historical-primitives.json": "100644 blob 1ad5b89ba809b47a4c893dd9118fc39dbed8f6ac",
+        "requirements/vendor-zebra.json": "100644 blob 2a8e3b5e960c0ca3b6e1217fa800186320a9fdc6",
+        "rust-toolchain.toml": "100644 blob 5197ddcab70a2f46f6dbf747488edb02beec71c7",
+        "tools/historical_nu63_evidence.py": "100644 blob f937150ac5822fdd7f4b96aea284a1c1f830aef5",
+        "vendor/zebra": "160000 commit 534549fe6b4c851b4785515fd03380cbea9e1a23",
+        "xtask": "040000 tree b27fddf24a88c1ea8028ca6d321a627d803459dd"
+      },
+      "adjacentTrees": {
+        "lean/Zcash/Validation/Historical": {
+          "captured": "040000 tree d0d136a24a1be6b93ecfbef218af50865adcc8fd",
+          "selected": "040000 tree 948251e28aa24358bb1874f0d004fcb60d2662a4"
+        },
+        "profiles": {
+          "captured": "040000 tree eed0b67bdf2ba04bd4972a56b9c381eb3faef5e4",
+          "selected": "040000 tree 1d5bb8b8851d38af306aa0157ee007e4b984893b"
+        }
+      },
+      "addedBridgeModules": ["lean/Zcash/Validation/Historical/Ironwood"],
+      "callChain": [
+        "crates/offline-native/src/historical/main.rs --primitives dispatches project/execute. nu5_primitives.rs binds work to the projected raw candidate, profile, parent, height and transaction ordinal, then selects the upgrade under the configured network at the bound height. Orchard accepts V5/V6, Ironwood V6; the parsed pool/version and branch are checked against the selected upgrade.",
+        "verify_action_bundle -> original_action_component -> check_action_source / PreparedActionVerification: verifies Action bytes, original CompactSize-framed proof and authorization, canonical fields/points and Action-major ten-cell rows (anchor, cv X/Y, nf, rk X/Y, cmx, spends/outputs/cross-address restriction). The job also binds the ordered previous outputs; observed cases need no external transparent prevouts.",
+        "PreparedActionVerification::verify selects the Zebra key from the bundle circuit revision (PostNu6_3 on these positive inputs); Zebra's singleton batch receives the same typed bundle and common transaction HashType::ALL sighash for each Action and binding signature. Signature batch failure stops before proof verification; job-bound receipt records the pool/format, proof and input/signature association."
+      ],
+      "inputs": {
+        "sourceOccurrences": ["h420-ironwood-one-coinbase", "h421-ironwood-one", "h422-v5-orchard-multi", "h424-v6-orchard-multi", "h424-v6-ironwood-one", "h428-v6-ironwood-multi"],
+        "controls": ["h422-wrong-pool", "h424-bad-binding", "nu63-fixed-circuit-v5-orchard", "nu63-ironwood-proof-long", "nu63-ironwood-proof-short", "nu63-mixed-ironwood-proof-invalid"],
+        "shared": ["evidence/historical-acceptance.json", "evidence/historical-controls.index.jsonl", "evidence/historical-manifest.json", "evidence/historical-prefix.index.jsonl", "evidence/historical-profile.json"],
+        "origins": "NU6.3 corpus and configured-regtest-nu63 profile at Zebra pin below; historical acceptance is the mixed-repair observation from the NU6.3 qualification follow-up capsule, not a reconstruction from the matrix. Two h424 bundle leaves share one original block and transaction but have different pools.",
+        "files": 51,
+        "sha256": "8b5f0f002f25e9d0b6a73d08a48eac8821f269b419e4ac5624051fa15b1e1ad8"
+      }
+    },
+    "nu8": {
+      "capturedPin": "3fa275b55c0324022045ff5bb9ee131e4d5020a3",
+      "selectedPin": "359b533a94abf4c6bb195589e32b0122fa77ed4b",
+      "crate": "shielded-native",
+      "target": "shielded-native",
+      "invocation": "shielded-native reads one request per JSONL line; scope is echoed, not independently authenticated by this Rust worker",
+      "delta": {
+        "paths": 231,
+        "sha256": "c1c9bfd7b84247f3b93ddc9513eaad7a9e0e002d9261db648e83190908f6eb40",
+        "impact": "The enclosing SHA/history and instrumentation differ, and Shielded adds opt-in Pallas/Plan. NU8Acceptance now selects serial or parallel collection. NU8MixedShieldedWire separates process, framing and evidence checks, adds an output cap after decoding, and uses the changed transport helper. Request encoding, receipt decoding, V7 per-site messages, split legacy common messages and the Rust worker remain unchanged. The same six non-request profiles as main changed only their Lean manifest provenance. Reuse is limited to the exact shielded-native requests and replies, not scheduling, transport, full parent preparation or installation."
+      },
+      "sameObjects": {
+        ".cargo/config.toml": "100644 blob 7db9a609253d364eb8f29a08bd3dc2a91f9c4bf7",
+        "Cargo.lock": "100644 blob 44d249fe106a6755f2a9d378c707b008a955b33b",
+        "Cargo.toml": "100644 blob 97b698bfa33dd51f45c06a67d7b89361db8b72ab",
+        "crates/offline-native": "040000 tree 86e2e775e39ed4132bff4851f1f98e5df45d96d2",
+        "crates/shielded-native": "040000 tree 269e20d6678e1480cebdf86ddb16c6291fea75e2",
+        "lean/Zcash/Experimental/NU8/Acceptance/MixedShielded.lean": "100644 blob 6fc3269d887582db89e427862ab29d321d41bb75",
+        "lean/Zcash/Experimental/NU8/Acceptance/MixedShieldedAction.lean": "100644 blob 02cf7df7069a376157bd010a76c5ef87546b9e40",
+        "lean/Zcash/Experimental/NU8/Acceptance/MixedShieldedFinish.lean": "100644 blob e77c3e35f78be55287dbcdd399de5139517f4de8",
+        "lean/Zcash/Experimental/NU8/Acceptance/MixedShieldedSource.lean": "100644 blob 6a274d63e3e16754c6a43b95cbef87ba30fe5a87",
+        "lean/Zcash/Experimental/NU8/Acceptance/Retained.lean": "100644 blob 5fd172650e78ba61e4b6964e0c1b901ec151580e",
+        "lean/Zcash/Experimental/NU8/Acceptance/Source.lean": "100644 blob ad149512d57d0b4e155166e9fbf90f4947fd8cb6",
+        "lean/Zcash/Experimental/NU8/Policy": "040000 tree 0cf3f2c157ea7bfdede80236ee9e66087f34fe56",
+        "lean/Zcash/Runtime/WireV7/AuthorizationWire.lean": "100644 blob 4126be96841b59daf2b86dc4896e9ce733644167",
+        "lean/Zcash/Transaction/Digest/V7": "040000 tree 8a21dabe52d68edb836421635731b9e43c478637",
+        "lean/Zcash/Transaction/V7/Shielded": "040000 tree b0087f638c29fe7e7ed10fbc14ca3bf65741df46",
+        "rust-toolchain.toml": "100644 blob 5197ddcab70a2f46f6dbf747488edb02beec71c7",
+        "tools/nu8_transition.py": "100755 blob ad6b966ab879e076f192f4032a022feff5240887",
+        "tools/nu8_transition_queries.py": "100644 blob af9ed44ee4bec308c3ec1fab74ad3e63b29dda28",
+        "vendor/zebra": "160000 commit 534549fe6b4c851b4785515fd03380cbea9e1a23"
+      },
+      "adjacentTrees": {
+        "lean/Zcash/Experimental/NU8/Authorization/Shielded": {
+          "captured": "040000 tree ca0a81e4679ebf1e3c6565189137cdc9cd9d98c1",
+          "selected": "040000 tree 46cd4c0da39940dab45730849883f38a16d2949d"
+        },
+        "lean/Zcash/Runtime/NU8Acceptance.lean": {
+          "captured": "100644 blob eee03985210ec1c9681ffcce42706deda54c1bcc",
+          "selected": "100644 blob 5523f6013075d2d9e068f5da260da76763155fdc"
+        },
+        "lean/Zcash/Runtime/NU8MixedShieldedWire.lean": {
+          "captured": "100644 blob 6b4136b85a242fbc3e1aeecd0bb9fb25a0abc560",
+          "selected": "100644 blob c4d700a07f3f987382f7135d8bb61c0dbc8ad44d"
+        },
+        "tools/nu8_transport_exchange.py": {
+          "captured": "100644 blob 94416fd2d981eb4a2682a1339c2526b7cccd88c8",
+          "selected": "100644 blob 935f9d77e6972ffa3dd1ac6f94f533adf87e24be"
+        },
+        "profiles": {
+          "captured": "040000 tree eed0b67bdf2ba04bd4972a56b9c381eb3faef5e4",
+          "selected": "040000 tree 1d5bb8b8851d38af306aa0157ee007e4b984893b"
+        }
+      },
+      "addedBridgeModules": ["lean/Zcash/Experimental/NU8/Authorization/Shielded/Ironwood"],
+      "callChain": [
+        "NU8Acceptance and Policy prepare parent-scoped work, then NU8MixedShieldedWire requests the original split legacy/V7 shielded occurrence. MixedShielded / Transaction.Digest.V7 derive the legacy common message or resolved V7 per-site messages respectively; Authorization.Shielded and WireV7.AuthorizationWire carry the original occurrence and frame, pool, proof and separate signature sites.",
+        "crates/shielded-native/src/main.rs dispatches Orchard/Ironwood only with PostNu6_3. protocol.rs selects the SDK pool v3 flag interpretation and PostNu6_3 key, checks Action count, point/field encoding and proof length, builds the ordered ten-cell instances and verifies the exact supplied proof using the single verifier.",
+        "Native receipts are ordered aggregate proof, every Action signature, binding. The worker verifies the supplied per-call message/signature under each Action rk or commitment-derived binding key. MixedShieldedFinish checks exact receipt association plus all-positive verdicts before accepting; proof success alone is not transaction acceptance."
+      ],
+      "inputs": {
+        "sourceOccurrences": ["v7-h601-ironwood", "v7-h602-ironwood-disabled-spends", "split-h603-v5-orchard", "v7-h603-orchard"],
+        "controls": ["equal-columns-distinct-ordinals", "noncanonical-field", "raw-trailing", "raw-truncated", "signature-only-failure", "substituted-valid-proof", "swapped-columns", "tampered-column", "trailing", "truncated", "wrong-count", "wrong-count-with-valid-length-proof", "wrong-pool", "wrong-pool-with-legal-flags", "wrong-selected-key"],
+        "origins": "Transition query worker Campaign pairs expired-09-h601, expired-14-h602, expired-16-h603, modern-spends-05-h603-v7 and their matching MixedFixtures blocks. These four retained original requests, replies and bytes were matched against their origin copies. Controls are separate modified leaf requests; alternative key/raw-length probes run only on the control build.",
+        "files": 47,
+        "sha256": "985551e740afd150e95866f586493053b73e4a87fe307476bfb6c534f02c1dc3"
+      }
+    }
+  },
+  "build": {
+    "command": "cargo build -j 4 --release --locked --offline --manifest-path MANIFEST --no-default-features --bin TARGET",
+    "reconstruct": "bash source/main/tools/ironwood/native/build.sh MAIN_WORKTREE NU8_WORKTREE PINNED_ZEBRA_CHECKOUT CARGO_REGISTRY_CACHE NEW_SCRATCH_DIR (builds the original captured pins, not the unified bases)",
+    "toolchain": "Rust and Cargo 1.100.0; rustc commit 0ef1bc386059596dada8fb65b50425aab2ea637a, Cargo 3acc79c0c",
+    "featureScope": "No top-level defaults or fixture-factory; transitive features are fixed by the compared crate manifests, lockfiles and Zebra pin. Historical uses pinned Zebra and libzcash_script, and the retained build log also records librocksdb-sys. The V7 worker uses the independent shielded-native lock. The recipe archives Cargo.toml, profiles, xtask and four historical crates for main and offline-native/shielded-native for NU8; the parent root Cargo locks/configs are not substituted for the nested locks.",
+    "zebra": {
+      "revision": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+      "record": "requirements/vendor-zebra.json",
+      "recordedFileCount": 1642,
+      "recordedContentSha256": "54298fbdcc7923954d28ff78a3d29dfbd85c8b365d090d7c5285997c5490b44c",
+      "scope": "Same historical path dependency archive selected by the unchanged gitlink and release recipe; the external Zebra tree is reconstructible, not contained in this record."
+    },
+    "runtime": "RAYON_NUM_THREADS=3; ZPOON_NATIVE_CAPTURE=1 only on instrumented observation runs; ZPOON_NATIVE_CONTROL is set only for the isolated wrong-key and raw-length controls.",
+    "boundaries": {
+      "historical.patch": "Original block/parent/height/transaction and proof-span metadata immediately before PreparedActionVerification::verify.",
+      "orchard-0.16.0.patch": "Circuit revision at key selection; single proof invocation/read result and the historical signature batch's exact inputs and verdict, before its proof gate.",
+      "halo2_proofs-0.4.1.patch": "At native verifier call: exact proof/ordered scalar encodings, pinned key description, transcript representative and parameter fingerprint; records supplied/read/remaining, and the singleton final batch verdict separately. Reader is wrapped to observe the remaining slice; not an algebra work census.",
+      "v7-controls.patch": "Only separate v7_control executable: alternate FixedPostNu6_2 key or raw length bypass. The latter preserves the SDK observation of a trailing byte left unread; source dispatch still requires canonical proof length."
+    },
+    "override": "Only instrumented builds apply Cargo paths overrides for the two authenticated registry archives below; no dependency graph/lock substitution. Qualification compares release and capture replies for ordinary cases; isolated control builds are never treated as release executions.",
+    "selectedKey": {
+      "revision": "PostNu6_3",
+      "k": 11,
+      "vkTranscript": "99b4fa5429bf1f72bbba9c1620e201206287d2cc6373012d5bb99fedb7f72205",
+      "paramsBytes": 131140,
+      "paramsBlake2b256": "773ee1d3dcc65a13e97e4d88119d1d20fb12a8db4443361f370c75bdc2c91382"
+    }
+  },
+  "registry": {
+    "orchard": {"version": "0.16.0", "archiveSha256": "4ae7ceb7b5387bd76cf3c0712f57708795c925cecf097036cedb60b5c3706e8f", "vcs": "8190e4d9b7e9c0140964e88b71f95276d2b50470"},
+    "halo2_proofs": {"version": "0.4.1", "archiveSha256": "d886268046f1ceedd464c95382a64c7e86520b029b18e02ee92bf94f5120817d", "vcs": "8fa89d972dab7ee7314b5e1564e35edb5086f955"}
+  },
+  "executables": {
+    "historical_capture": "8534aee5a725eee7f7014746e3906902a91a73b54d006076234f1098f2e2e2e6",
+    "historical_original": "19ce53fb9e8aa4de4d407b954d5e3aaca03ec11b8ab43ee164b6f4be9e666be6",
+    "v7_capture": "235bd342f1f0f277bcad42214a6d925230ec875467481c8d3c2629e3d9036dc9",
+    "v7_control": "9fc90f2272fa81af8180f1d96adb7000c79845a8eabf5b2b523dd046b26ab9b3",
+    "v7_original": "53373e3b6dcba883478818f96f942da9633cb453be2afca971c51892956082a5"
+  },
+  "releaseProvenance": {
+    "historical_original": {
+      "record": "NU8 transition query review delivery scope.json, excluded roles historical-replay-historical-canopy-reference and fixture-tree",
+      "recordSha256": "66842d7e4d9450ff714e113df669edcf3a3d803228840c0010581f3506cc8b20",
+      "confidence": "Exact SHA-256 match to retained replay/fixture executable and independent transition delivery metadata. No exact source/build command is established for this binary; do not assign it the historical capture pin or assume it uses the capsule's build flags."
+    },
+    "v7_original": {
+      "record": "nu8-parallel-authorization.tar.xz member evidence/build-roles.json, binaries.shielded and releaseShielded",
+      "recordSha256": "4af5b751425913e134a0a798958dd538d3debc1e37fa0c938bfdfa89ae13e8c4",
+      "bytes": 55262576,
+      "command": "cargo build --release --locked --offline --manifest-path crates/shielded-native/Cargo.toml --no-default-features",
+      "issuedBase": "6617945266887580917613cf1d52c0e00ff2f4db",
+      "confidence": "Exact executable SHA-256 match to the independently retained NU8 parallel issuance build record. Its declared issued base has the same shielded-native crate tree and root Cargo/toolchain inputs as the captured and selected pins. This is recorded build/source association, not a bit-for-bit independent rebuild nor proof that the original transition acceptance producer used this particular executable."
+    }
+  },
+  "retainedFiles": {
+    "build/compiler.txt": "36c7a22522420f65e0dc9e15621a3034c10c77130e6a7fcb81078bf326147adf",
+    "build/halo2_proofs-0.4.1.vcs.json": "de02abba360fd378f63df5374c40c60b9f91c424e26fc31cd094e7b71c0575c7",
+    "build/locks/offline-native.Cargo.lock": "12784d378a1a5a1a45d18e67ab4c229e5add9c26e8bfcfc1d230a93ae3775e0d",
+    "build/locks/shielded-native.Cargo.lock": "1ca7c7adb25ba2be9ba9556d31de8a56cffeaa78e5b3a92bc9db5eda1a58aa2f",
+    "build/logs/control.log": "dafc1df2fc7dacf7e3979f3055399e3a294175ded9aad3236be643c9b1f2b8ff",
+    "build/logs/historical-finish.log": "9a75b2203c84cbea21ce7ebb44fda1d2d40d10eec712e87118e8d9d353c88feb",
+    "build/logs/v7.log": "5cfd699f18ae2a16dbead317a9b0ed743595d573165a34a3c4db88ed89c9fd21",
+    "build/orchard-0.16.0.vcs.json": "199cadbcaaca6bd1403b2c453992670d23c3ac9ad181d4e9ebd5b4ea68bb3377",
+    "build/provenance.json": "2775a9ba16f41d235e3e15c322038dfc36313bca0456b246848e4cfa00041cba",
+    "native/build.sh": "8d1d89f5095e9d4e7a95067ec90b18f82ce5065085b9de41cfed1e7779fed98a",
+    "native/patches/halo2_proofs-0.4.1.patch": "c07697e9a04aa66f4e58221f70f20c2b1f4dbadf15053b593de9816de32af191",
+    "native/patches/historical.patch": "c366b3374a830f3986761b8af27d78d78a95f9f49fe801b999ad945447ffa720",
+    "native/patches/orchard-0.16.0.patch": "2ebe1afd3ef2873b05a8c8c9406c1d48925deeffef9b7cd818dcbb8cc26edaac",
+    "native/patches/v7-controls.patch": "8c42f2281f83e7b77a97763418f22108727a9d4eaaf676d176640025a1fae41e"
+  },
+  "reviewedNativeTools": {
+    "native/replay.sh": "317d2fd17bbf84add92521c6bc297b095d4041462732593571be37fdd31325c8",
+    "native/qualify.py": "b0aa1cc58b320e52e8ce3b2297055099b44faa0f7e1ec3c7a4eff9635b42bd64",
+    "native/campaign.py": "8c9134e97843d21e294a2fb528c33743449695b5567a1096b2f003bf21811042",
+    "native/audit.py": "2109765807fd4e51ceed03415f3945214316b06c909a478be823ec5c867f6a17"
+  },
+  "availability": {
+    "present": "Retained native build records, original input slice, worker observations and exact file identities; evidence/executables.json names the excluded binaries.",
+    "reconstructible": "Git delta, bounded footprint and manifest/lock/dependency inputs from the cited Git objects, registry archive checksums, pinned Zebra archive and included build recipe/overlays.",
+    "retainedElsewhere": "Five excluded executables and original release provenance records cited above. This check compares only the recorded executable identities; it does not read or execute the excluded binaries.",
+    "notExecuted": "No native rebuild, verification, or chain replay during the old-to-new comparison."
+  }
+}

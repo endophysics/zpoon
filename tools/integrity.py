@@ -20,13 +20,15 @@ from typing import Any, Iterable, Mapping, Sequence
 if __package__:
     from .lean_artifacts import (CORE_MODULES, PACKAGE_MODULES, module_files, package_artifact_roots,
                                  require_fixture_package, require_package)
-    from .lean_owners import OWNED_PREFIXES, PORT_PREFIXES, module_source
+    from .lean_owners import (IRONWOOD_LEGACY, NU8_IRONWOOD_LEGACY, OWNED_PREFIXES, PHYSICAL_PREFIXES,
+                              PORT_PREFIXES, declaration_exclusions, locked_vendor_files, module_source)
     from .lean_header import read_header
     from .offline_config import strict_json
 else:
     from lean_artifacts import (CORE_MODULES, PACKAGE_MODULES, module_files, package_artifact_roots,
                                 require_fixture_package, require_package)
-    from lean_owners import OWNED_PREFIXES, PORT_PREFIXES, module_source
+    from lean_owners import (IRONWOOD_LEGACY, NU8_IRONWOOD_LEGACY, OWNED_PREFIXES, PHYSICAL_PREFIXES,
+                             PORT_PREFIXES, declaration_exclusions, locked_vendor_files, module_source)
     from lean_header import read_header
     from offline_config import strict_json
 
@@ -484,6 +486,8 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
 # These concrete APIs package computation with correctness proofs. Only paths
 # through the indicated pure entry points may carry proofs into their workers.
 _PALLAS_PROOF_CONSUMERS = {
+    # Replay decodes compressed points via the proved Pallas wire codec.
+    "Zcash.Runtime.Ironwood.Main": {"Zcash.Primitives.Pallas.Decode"},
     "Zcash.Runtime.Pallas.Arithmetic": {"Zcash.Validation.Historical.Pallas.Realization"},
     "Zcash.Runtime.Historical.Pallas.Main": {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
@@ -501,8 +505,23 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
     pairs |= {(name, theorem) for name in execs for theorem in proofs
               # Constructive termination/arithmetic helpers are below the checkers.
               if theorem != "Zcash.Accounting.ArithmeticProofs" and name not in _PALLAS_PROOF_CONSUMERS}
-    pairs.update((name, "Tests") for name in OWNED_PREFIXES)
+    pairs.update((name, "Tests") for name in PHYSICAL_PREFIXES)
     pairs.update((name, "Zcash") for name in PORT_PREFIXES)
+    if "Zcash.Primitives.Ironwood" in modules:
+        # Keep the existing umbrella and focused wire/hash surfaces independent
+        # of the formal verifier, its certificates and the imported proof port.
+        pairs.update((source, target)
+                     for source in ("Zcash.Spec", "Zcash.Exec", "Zcash.Proofs",
+                                    "Zcash.Hash", "Zcash.Bytes", "Zcash.Transaction")
+                     for target in ("Ironwood", "Clean", "Zcash.Primitives.Ironwood",
+                                    "Zcash.Validation.Historical.Ironwood", "Zcash.Chain.Historical.Ironwood"))
+        # The comparator's only historical Ironwood dependency is the pure
+        # Replay adapter, never original-source adoption or installation.
+        pairs.update(("Zcash.Runtime.Ironwood.Main", target) for target in (
+            "Zcash.Chain.Historical.Ironwood", "Zcash.Validation.Historical.Ironwood.Acceptance",
+            "Zcash.Validation.Historical.Ironwood.Formal", "Zcash.Validation.Historical.Ironwood.Observed",
+            "Zcash.Validation.Historical.Ironwood.Selected",
+            "Zcash.Experimental.NU8.Acceptance.Ironwood"))
     return {
         "forbidden": [
             *primitive_dependency_policy()["forbidden"],
@@ -712,6 +731,48 @@ def _export_integrity_violations(export: Mapping[str, Any], declarations: Mappin
     return sorted(result), sorted(permitted)
 
 
+# These certificate declarations are justified separately at the bridge
+# endpoints, including origin and the actual native evaluation closure.
+_NATIVE_CERTIFICATES = {
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1": "CompElliptic.Curves.PastaOrder",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1": "CompElliptic.Curves.PastaOrder",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1": "Ironwood.Snark.Keygen.Certificate",
+}
+
+
+def ironwood_certificate_axioms(declarations: Iterable[Mapping[str, Any]], ordinary: Iterable[str]) -> dict:
+    """Candidate exact per-declaration allowances; never select or write them here."""
+    allowed = set(ordinary)
+    owners = IRONWOOD_LEGACY | NU8_IRONWOOD_LEGACY
+    result = {}
+    for row in declarations:
+        if row["home_module"] not in owners:
+            continue
+        if extra := sorted(set(row["axioms"]) - allowed):
+            result[row["name_text"]] = extra
+    return result
+
+
+def _check_certificate_axioms(selected, declarations, axiom_modules, ordinary, violations) -> dict:
+    if not isinstance(selected, dict):
+        raise IntegrityError("native certificate allowances must map exact declarations to axiom lists")
+    for name, axioms in selected.items():
+        if (not isinstance(name, str) or not name or not isinstance(axioms, list) or not axioms
+                or any(not isinstance(axiom, str) or axiom not in _NATIVE_CERTIFICATES for axiom in axioms)
+                or axioms != sorted(set(axioms))):
+            raise IntegrityError(f"invalid Ironwood native certificate allowance: {name}")
+    actual = ironwood_certificate_axioms(declarations.values(), ordinary)
+    for name, axioms in actual.items():
+        for axiom in axioms:
+            if axiom in _NATIVE_CERTIFICATES and axiom_modules.get(axiom) != _NATIVE_CERTIFICATES[axiom]:
+                violations.append(f"declaration {name} has a native certificate axiom from an unapproved module: {axiom}")
+    for name in sorted(selected.keys() | actual.keys()):
+        if selected.get(name) != actual.get(name):
+            violations.append(f"Ironwood native certificate allowance differs for {name}: "
+                              f"selected={selected.get(name)}, actual={actual.get(name)}")
+    return selected
+
+
 def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:
     """Build a replacement candidate from validated catalog data and Lean environment data.
 
@@ -742,11 +803,13 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
     violations.extend(check_import_graph(export, policy))
 
     all_axioms = set(allowed_axioms["global"])
+    certificate_axioms = _check_certificate_axioms(catalog.get("ironwood_certificate_axioms", {}), declarations,
+                                                 export.get("axiom_modules", {}), all_axioms, violations)
     for declaration in declarations.values():
         for axiom in declaration["axioms"]:
             if not isinstance(axiom, str) or not axiom:
                 raise IntegrityError(f"declaration {declaration['name_text']} has malformed axiom data")
-            if axiom not in all_axioms:
+            if axiom not in all_axioms and axiom not in certificate_axioms.get(declaration["name_text"], ()):
                 violations.append(
                     f"declaration {declaration['name_text']} uses unallowed axiom {axiom}"
                 )
@@ -801,6 +864,8 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
         "import_graph": import_graph,
         "integrity": {"violations": sorted(set(violations))},
     }
+    if certificate_axioms:
+        core["ironwood_certificate_axioms"] = certificate_axioms
     for key in ("source_snapshot", "historical_primitives", "semantics_backlog", "semantics_deployments"):
         if key in catalog:
             core["requirements"][key] = _json_copy(catalog[key], f"catalog {key}")
@@ -907,7 +972,8 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
         ):
             result.append(f"definition {identifier}: semantic body or owned dependency changed")
 
-    for label in ("allowed_axioms", "runtime_partial_loops", "import_policy", "import_graph"):
+    for label in ("allowed_axioms", "runtime_partial_loops", "import_policy", "import_graph",
+                  "ironwood_certificate_axioms"):
         if canonical_json(before.get(label)) != canonical_json(after.get(label)):
             result.append(f"{label.replace('_', ' ')} changed")
     if canonical_json(before.get("configuration")) != canonical_json(after.get("configuration")):
@@ -1214,13 +1280,14 @@ def _resolved_module_owners(package: Path, export: dict[str, Any], prefixes: Seq
     if not toolchain.is_absolute() or (recorded_toolchain_lib is not None and toolchain != recorded_toolchain_lib):
         raise IntegrityError(f"unapproved Lean toolchain library: {toolchain}")
     local = package / ".lake/build/lib/lean"
+    physical_prefixes = (*prefixes, *PHYSICAL_PREFIXES)
     builtin, external = set(), set()
     for module, raw in artifacts.items():
         relative = _module_path(module)
         path = Path(os.path.abspath(package / _required_string(raw, f"{module} artifact")))
         if recorded_toolchain_lib is None and (path.resolve() != path or not path.is_file()):
             raise IntegrityError(f"missing or indirect resolved Lean artifact for {module}: {path}")
-        owned = any(_matches_prefix(prefix, module) for prefix in prefixes)
+        owned = any(_matches_prefix(prefix, module) for prefix in physical_prefixes)
         if owned and path == local / relative:
             continue
         top = module.partition(".")[0]
@@ -1245,6 +1312,7 @@ def export_environment(
     modules: Iterable[str],
     *,
     owned_prefixes: Iterable[str] = OWNED_PREFIXES,
+    reviewed_vendor: Mapping[str, str] | None = None,
     lake: str = "lake",
     isolated_fixture: bool = False,
 ) -> dict[str, Any]:
@@ -1259,11 +1327,15 @@ def export_environment(
     else:
         dependencies = {path.parents[3].name: path for path in package_artifact_roots(root / "lean")}
     prefixes = list(owned_prefixes)
+    excluded = [] if isolated_fixture else declaration_exclusions(
+        locked_vendor_files(root) if reviewed_vendor is None else reviewed_vendor)
     command = [lake, "env", "lean", "--run", "Zcash/Meta/IntegrityExport.lean", "--", "--check-closure"]
     for module in module_names:
         command.extend(("--module", _required_string(module, "Lean module")))
     for prefix in prefixes:
         command.extend(("--owned-prefix", _required_string(prefix, "owned module prefix")))
+    for module in excluded:
+        command.extend(("--dependency-module", module))
     result = subprocess.run(
         command,
         cwd=package,
@@ -1282,7 +1354,8 @@ def export_environment(
         raise IntegrityError(f"Lean integrity export did not emit JSON: {error}") from error
     if not isinstance(value, dict):
         raise IntegrityError("Lean integrity export must emit one object")
-    if value.get("requested_modules") != module_names or value.get("owned_prefixes") != prefixes:
+    if (value.get("requested_modules") != module_names or value.get("owned_prefixes") != prefixes
+            or value.get("dependency_modules", []) != excluded):
         raise IntegrityError("Lean integrity export selection differs")
     external, builtin = _resolved_module_owners(package, value, prefixes, dependencies)
     if set(module_names) - {row["module"] for row in value["modules"]}:

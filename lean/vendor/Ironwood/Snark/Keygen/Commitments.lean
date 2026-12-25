@@ -1,0 +1,114 @@
+import CompElliptic.Curves.Pasta
+import CompElliptic.Curves.Pasta.Fast.Msm
+import Clean.Halo2.Keygen.Layout
+import Clean.Halo2.Compiler.PermutationRows
+import Ironwood.Arithmetic
+import Ironwood.Arithmetic.Domain
+import Ironwood.Arithmetic.Fft
+import Ironwood.Common.ParMap
+
+/-!
+# Key-generation commitments
+
+Commitment helpers for circuit-derived fixed columns and permutation
+polynomials.
+-/
+
+namespace Zcash.Snark.Keygen
+
+open Zcash.Snark
+open Zcash.Arithmetic (deltaFp omegaOf)
+open Halo2 Halo2.Layout
+-- The concrete fast MSM lives in the CompElliptic pin; opening `Curves.Pasta` is what makes its
+-- `Fast.Msm.*` spellings resolve here.
+open CompElliptic.Curves.Pasta
+
+variable {G : Type} [AddCommGroup G] [Inhabited G]
+
+/-! ## Generalized Lagrange commitment (`poly/commitment.rs:212-216`) -/
+
+/-- Commit to a zero-padded Lagrange-coefficient column against an arbitrary basis with
+`Blind::default () = Blind(F::ONE)` (`poly/commitment.rs:212-216`):
+`(∑ᵢ coeffsᵢ • basisᵢ) + w` — the same `+ w` blind convention the existing
+`commitLagrange` uses, generalized to an arbitrary basis and coefficient list (the
+instance-commitment path through `commitLagrange` is deliberately left untouched). -/
+def commitLagrangeWith (blind : G) (basis : List G) (coeffs : List Fp) : G :=
+  ((List.range coeffs.length).map
+    (fun i => (coeffs.getD i 0).val • basis.getD i 0)).sum + blind
+
+/-! ## Commitment helpers over Clean-compiled fixed rows -/
+
+/-- Commit Clean-compiled fixed rows with one task per column. -/
+def fixedCommitmentsWith (commit : List Fp → G)
+    (rows : List (List Fp)) : List G :=
+  rows.parMap commit
+
+/-- Sequential fixed-row commitment variant used by the concrete certificate. -/
+def fixedCommitmentsSeqWith (commit : List Fp → G)
+    (rows : List (List Fp)) : List G :=
+  rows.map commit
+
+omit [AddCommGroup G] [Inhabited G] in
+/-- Sequential and parallel fixed-row commitment helpers return the same list. -/
+theorem fixedCommitmentsSeqWith_eq (commit : List Fp → G)
+    (rows : List (List Fp)) :
+    fixedCommitmentsSeqWith commit rows = fixedCommitmentsWith commit rows := by
+  simp only [fixedCommitmentsSeqWith, fixedCommitmentsWith, List.parMap_eq_map]
+
+omit [AddCommGroup G] [Inhabited G] in
+/-- Pointwise-equal committers give equal sequential fixed commitments. -/
+theorem fixedCommitmentsSeqWith_congr {f g : List Fp → G}
+    (rows : List (List Fp))
+    (h : ∀ row ∈ rows, f row = g row) :
+    fixedCommitmentsSeqWith f rows = fixedCommitmentsSeqWith g rows := by
+  simp only [fixedCommitmentsSeqWith]
+  exact List.map_congr_left h
+
+/-- Commit Clean-compiled fixed rows against a Lagrange basis. -/
+def fixedCommitmentsOf (blind : G) (lagrange : List G)
+    (rows : List (List Fp)) : List G :=
+  fixedCommitmentsWith
+    (Fast.Msm.commitLagrangeFastWith Fast.Msm.defaultWindow blind lagrange) rows
+
+/-! ## Derived permutation commitments (`plonk/permutation/keygen.rs:102-152`) -/
+
+/-- The derived permutation common commitments at an explicit per-column committer
+(see `fixedCommitmentsWith`). -/
+def permutationCommitmentsWith (commit : List Fp → G) (k : ℕ)
+    (cs : ConstraintSystem Fp) (ops : Operations Fp) : List G :=
+  -- `parMap`: one task per column (`parMap_eq_map` — evaluation strategy only)
+  (permutationRows k cs ops).parMap commit
+
+/-- Sequential variant of `permutationCommitmentsWith` (see `fixedCommitmentsSeqWith`). -/
+def permutationCommitmentsSeqWith (commit : List Fp → G) (k : ℕ)
+    (cs : ConstraintSystem Fp) (ops : Operations Fp) : List G :=
+  (permutationRows k cs ops).map commit
+
+omit [AddCommGroup G] [Inhabited G] in
+/-- Sequential and parallel permutation commitment helpers return the same list. -/
+theorem permutationCommitmentsSeqWith_eq (commit : List Fp → G) (k : ℕ)
+    (cs : ConstraintSystem Fp) (ops : Operations Fp) :
+    permutationCommitmentsSeqWith commit k cs ops
+      = permutationCommitmentsWith commit k cs ops := by
+  simp only [permutationCommitmentsSeqWith, permutationCommitmentsWith,
+    List.parMap_eq_map]
+
+omit [AddCommGroup G] [Inhabited G] in
+/-- The permutation twin of `fixedCommitmentsSeqWith_congr`. -/
+theorem permutationCommitmentsSeqWith_congr {f g : List Fp → G} (k : ℕ)
+    (cs : ConstraintSystem Fp) (ops : Operations Fp)
+    (h : ∀ l : List Fp, l.length = 2 ^ k → f l = g l) :
+    permutationCommitmentsSeqWith f k cs ops = permutationCommitmentsSeqWith g k cs ops := by
+  simp only [permutationCommitmentsSeqWith]
+  exact List.map_congr_left fun c hc => h c (permutationRows_mem_length k cs ops c hc)
+
+/-- The derived permutation common commitments — `commit_lagrange` of each permutation
+polynomial with the default blind (`build_vk`, `permutation/keygen.rs:147-151`;
+Pippenger per MSM, `commitLagrangeFastWith_eq` — evaluation strategy only). -/
+def permutationCommitmentsOf (blind : G) (lagrange : List G) (k : ℕ)
+    (cs : ConstraintSystem Fp) (ops : Operations Fp) : List G :=
+  permutationCommitmentsWith
+    (Fast.Msm.commitLagrangeFastWith Fast.Msm.defaultWindow blind lagrange)
+    k cs ops
+
+end Zcash.Snark.Keygen

@@ -1,0 +1,25 @@
+--- a/crates/offline-native/src/historical/nu5_primitives.rs
++++ b/crates/offline-native/src/historical/nu5_primitives.rs
+@@ -762,8 +762,20 @@
+         let sighash = transaction
+             .sighash(upgrade, HashType::ALL, previous, None)
+             .map_err(|error| format!("computing {} sighash: {error}", pool.name()))?;
+-        PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)
+-            .map(PreparedActionVerification::verify)
++        let prepared = PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)?;
++        if std::env::var_os("ZPOON_NATIVE_CAPTURE").is_some() {
++            let pool_start = source.as_ptr() as usize - candidate.raw.as_ptr() as usize;
++            let proof_start = prepared.source_proof.as_ptr() as usize - candidate.raw.as_ptr() as usize;
++            eprintln!("IRONWOOD_BOUNDARY {}", json!({
++                "event": "occurrence", "pool": pool.invalid_code(), "format": transaction.version(),
++                "rawSha256": candidate.raw_sha256, "blockHash": candidate.block_hash,
++                "parentHash": candidate.parent_hash, "height": job.height, "txIndex": job.tx_index,
++                "transaction": [span.start, span.end], "bundle": [pool_start, pool_start + source.len()],
++                "proof": [proof_start, proof_start + prepared.source_proof.len()],
++                "flags": bundle.flag_byte(), "upgrade": format!("{upgrade:?}"),
++            }));
++        }
++        Ok(prepared.verify())
+     }
+ 
+     fn orchard_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {

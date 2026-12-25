@@ -8,9 +8,9 @@ from pathlib import Path
 import re
 
 if __package__:
-    from .lean_artifacts import CORE_MODULES, PACKAGE_MODULES, PROJECT_MODULES, package_source_root, source_workspace
+    from .lean_artifacts import CORE_MODULES, PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, package_source_root, source_workspace
 else:
-    from lean_artifacts import CORE_MODULES, PACKAGE_MODULES, PROJECT_MODULES, package_source_root, source_workspace
+    from lean_artifacts import CORE_MODULES, PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, package_source_root, source_workspace
 
 
 @dataclass(frozen=True)
@@ -147,8 +147,10 @@ def imports_from(header: Header, module: str):
         target = edge.module.partition('.')[0]
         if target == 'Tests' and prefix != 'Tests':
             raise ValueError(f'test dependency: {module} imports {edge.module}')
+        if target in RETIRED_MODULES:
+            raise ValueError(f'retired Lean source dependency: {module} imports {edge.module}')
         if ((prefix in PACKAGE_MODULES and target in PROJECT_MODULES) or
-                (prefix in ('CompElliptic', 'CompPoly') and target == 'Zcash')):
+                (PROJECT_MODULES.get(prefix) == 'vendor' and target == 'Zcash')):
             raise ValueError(f'upward Lean source dependency: {module} imports {edge.module}')
         yield edge.module
 
