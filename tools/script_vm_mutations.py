@@ -332,7 +332,7 @@ def run(root: Path, output: Path) -> list[str]:
         baseline_command = _command(lean_dir, env, [lean, *([] if guard else ['--run']),
                                                     str(lean_dir / witness)], case, 'baseline')
         with tempfile.TemporaryDirectory(prefix='script-vm-mutant-') as temp:
-            sandbox = Path(temp)
+            sandbox = Path(temp).resolve()
             overlay = sandbox / 'lib'
             overlay.mkdir()
             seed_overlay(cache, overlay, {p.with_suffix('.olean') for p in paths} |

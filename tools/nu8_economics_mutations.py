@@ -127,7 +127,7 @@ def run(root, directory):
     source_hashes = {m: _hash(leanroot / _path(m)) for m in (EXEC, STREAMS, BATCH, RECOVERY, RECOVERY_PROOFS, PROBE)}
     metadata['sourceSha256'] = source_hashes
     with tempfile.TemporaryDirectory(prefix='nu8-economics-mutants-') as tmp:
-        temp = Path(tmp)
+        temp = Path(tmp).resolve()
         overlay = temp / 'lean'
         shutil.copytree(leanroot / '.lake/build/lib/lean', overlay, copy_function=os.link)
         for profile in (root / 'fixtures/nu8-economics').glob('configured-regtest-nu8-*.json'):
