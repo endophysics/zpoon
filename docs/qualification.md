@@ -3265,6 +3265,126 @@ it. Both stop this dependent sequence. `report.json` checkpoints `last`
 before the next attempt, accounts for unattempted proposals and distinguishes
 unstable reproduction (no new witness) from successful shrinkage.
 
+### Generated NU8 branches, deployments and private replacement
+
+`nu8-branches-v1` extends `nu8-conformance` on the experimental line. The
+default generator remains `nu8-leaf-v1`. The recipe fixes a six-lane
+matrix, not a random pass threshold. Choose a seed **before** validation
+(the bounded campaign uses `20261225`); a different seed and fresh output
+directories give an additional experiment, not a replacement for a missing
+lane. Keep `generation.json`, all factory replies and the mined bytes.
+The seed is not a replay token.
+
+| Obligation | Retained coverage | New original or execution; required observation |
+|---|---|---|
+| Shielded | Leaf reuses proofs; curated recovery and refusal controls | H426 Sapling and H483 Orchard notes spent at H603, internal Orchard change, permitted Ironwood output, per-site V7 messages; wrong binding and installed retry |
+| Dependencies | Up to four transactions, generated PQ pair | V6/V7/V5/V6/V5/V7, H601 across H602, same-block split and merge, legacy indices 0–1 and PQ 2–3; refuse the second PQ site |
+| Schedule | Curated alternate deployments, not generated rewards on them | H500 and H642 replay their own configured genesis; shifted shares, exclusive end H502, wrong target and missing reserve reissuance, mixed continuations |
+| Publication | Two arrival orders at H600 | H506 historical divergence, H601 versus heavier H600; H603 shielded versus typed state, 7,201-second deferral, tie, detach, private revalidation, stale tickets and retry |
+| Limits | Curated negatives and late operational failure | 20,000 versus 20,001 sigops with both PQ sites and legacy checks; separately block private replay at one step and complete it at two |
+| Modes | Serial leaf; separate parallel corpus | Six serial/Commit pairs, isolated widths 1/2/8 on notes and chain, width 2 on limits, local Bonsai width 2 on notes and chain and serial on chain, serial/width 2 publication |
+
+**Build and run.** Use the absolute `W`, `REF`, `OUT`, `PROVIDERS`, `GEN`,
+`nu8` and `fresh` from the generated-history example, including the same
+audits, historical vendor, pinned Cargo caches, miner and Bonsai factory.
+Keep the historical prover dependencies in a dedicated release directory;
+`RAND_010` must name its `rand` **0.10.3** rlib (check the matching `.d`
+source path), not another release in that directory. The two fixture
+factories use only the public test material. The acceptance provider is
+built without `fixture-factory`.
+
+```sh
+cargo build --manifest-path crates/offline-native/Cargo.toml --release --locked --offline \
+  --no-default-features --bin historical-canopy-reference --target-dir "$OUT/prover"
+DEPS="$OUT/prover/release/deps"
+RAND_010=$(grep -l '/rand-0\.10\.3/src/' "$DEPS"/rand-*.d)
+RAND_010="$DEPS/lib$(basename "$RAND_010" .d).rlib"
+sh tools/nu8_suffix_spends_build.sh "$DEPS" "$RAND_010" "$GEN/release"
+cargo build --manifest-path crates/shielded-native/Cargo.toml --release --locked --offline \
+  --features fixture-factory --target-dir "$GEN"
+nu8 generate --broader --inputs "$W/worker" --seed 20261225 --workers 3 --parallel 2 \
+  --miner "$GEN/release/nu8-suffix-miner" --factory "$GEN/release/bonsai-native" \
+  --shielded-factory "$GEN/release/nu8-suffix-spends-factory" \
+  --ironwood-factory "$GEN/release/shielded-native" --output "$OUT/signed"
+# Smallest controlled example: clean serial acceptance + Commit, fault, retry.
+fresh run --generated "$OUT/signed" --challenge shielded --output "$OUT/shielded"
+PIN=$(shasum -a 256 "$OUT/shielded/manifest.json" | cut -d' ' -f1)
+fresh reduce --failure "$OUT/shielded" --digest "$PIN" --budget 1 --output "$OUT/shielded-reduced"
+# Repeat this pair with publication in place of shielded for private replacement.
+# Only this separate run exercises the full matrix:
+fresh run --generated "$OUT/signed" --jobs 3 --output "$OUT/core"
+```
+
+The four note siblings consume five fresh proof objects (three Sapling,
+one Orchard and one Ironwood). The fee and shielded effects stay fixed.
+Collapsing the transparent split changes all eight signing messages:
+the smaller payment is constructed, signed at every site and mined up
+front. Each negative swaps only the Orchard binding, retaining the TxID
+but not the authorization root or proof of work. Counts include prescribed
+dummy sites; no Sapling coinbase, new Orchard deposit or fresh coinbase
+recovery is claimed. The mixed siblings share the unchanged signed
+transactions; static sigops padding changes the coinbase, not the inputs.
+
+`--challenge shielded` and `--challenge publication` each forward actual
+native verification and reverse a single otherwise successful Orchard
+binding verdict **before** the candidate collector. They require a clean
+production positive, intact incumbent and successful retry. The former
+shrinks the signed payment; the latter drops unrelated announcements,
+not any block, ancestor, failed private step or retry. A budget of one
+counts one proposal **after** fresh reproduction. Neither experiment
+proves a defect or global minimality.
+
+**Reader only.** Extract the trusted source, histories (sibling `worker`
+and `maintained`) and selected run directories into empty locations.
+Authenticate the archive and manifest digests from the independent index.
+From the matching source root, with Python 3.11+ and no producer binaries:
+
+```sh
+python3 -B tools/zpoon.py nu8-conformance replay --inputs "$W/worker" \
+  --evidence "$RUN" --digest "$MANIFEST_SHA256"
+```
+
+The reader reconstructs dependencies, messages, profiles, reached checks,
+state and continuation from retained records. It does not re-prove, mine
+or rerun native verification. Producer identity is distinct from reader
+identity. Candidate genesis replay uses retained historical primitives;
+production checkpoints H0–105 with proof of work and uses full Commit
+afterwards. Query coverage is finite. The preactivation alternative
+re-mines identical bodies on another clock: history and work diverge
+before activation, coins and balances differ at the published tips.
+Production checks branches, not fork choice, tickets or provider faults.
+SDK, proving, verifier and primitive implementations are shared boundaries.
+There is no full-history local Pallas or aggregate-only publication mode.
+`timing.jsonl` and the task schedules measure these runs and speculation,
+not a consensus rule, throughput result or universal latency bound.
+
+**Broader regression gate.** With the reviewed bundle extracted into
+`$BUNDLE` (`histories/worker`, `histories/maintained`, `core`, `shielded`,
+`publication` and both `-reduced` siblings), use a shielded run issued by
+the matching current source as `$SMOKE`. No executable from a capsule is
+used. From the current source root, on a host supporting Python `fork`:
+
+```sh
+env -u PYTHONPATH python3 -B tests/nu8_broader_gate.py \
+  --bundle-root "$BUNDLE" --challenge "$SMOKE"
+```
+
+This runs the branch, mixed, shielded, fork and five deployment controls
+(`NU8_DEPLOYMENT_INPUTS` is `histories/worker`), then the recorded-capture
+driver regressions. Missing fixtures and skips fail the gate. The original
+five manifest pins admit only detached comparison against the prior source;
+they do not authorize a fresh reduction under different producer sources.
+
+Independent acceptance modes and Commit are captured before comparison.
+A failed capture is never resumed. A failed baseline leaves paired checks
+unavailable, not passed. A sealed `failed` result can be read back; an
+ordinary discrepancy has no controlled reduction predicate. Producer drift
+or corrupt generation instead stops issuance without a qualification seal.
+A changed, well-bound target is nonmatching; malformed or unassociated
+evidence blocks reduction. Neither replaces the last reproduced witness.
+`replay` success means the recorded result was reconstructed, not that the
+experiment passed.
+
 ### Experimental NU8 parallel authorization and SpendAuth
 
 Use the configured NU8 profiles and `products` directory from **Generated

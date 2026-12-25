@@ -1,6 +1,7 @@
-"""Classify one checked mixed-lane violation and reduce only that property."""
+"""Reduce only a checked violation with an invariant origin and failure site."""
 from dataclasses import dataclass
 import os
+from pathlib import Path
 import subprocess
 from typing import Literal
 
@@ -9,16 +10,28 @@ from nu8_acceptance_exact import exact
 import nu8_acceptance_identity as files
 import nu8_acceptance_projection as projection
 import nu8_generated_recipe as grammar
+import nu8_generated_matrix as matrix
 import nu8_transition_operations as operations
 from observations import canonical_hash
 from review_transport import archive_files, load, require
 
-TARGETS = {'continuation': 'typed UTXOs', 'authorization': 'refusal callback binding'}
+TARGETS = {'continuation': 'typed UTXOs', 'authorization': 'refusal callback binding', **matrix.TARGETS}
 PROPOSALS = ('prune-actions', 'repair-payment')
 
 
 class JointInventory(ValueError):
     """Candidate and reference disputes together are not a reducible property."""
+
+
+class ObservationFailure(ValueError):
+    """A supported failure of capture, evidence association or comparison."""
+
+    def __init__(self, detail):
+        super().__init__(detail)
+        self.detail = detail
+
+    def __str__(self):
+        return self.detail['reason']
 
 
 OPERATIONAL = (ProtocolError, OSError, subprocess.SubprocessError)
@@ -41,10 +54,11 @@ class Failure:
     witness: dict | None = None
 
 
-def identity(record):
+def identity(record, challenge=None):
     # Exclude run-local paths, timings, concurrency and argv, not the binaries.
+    backends = ['native'] if challenge in matrix.TARGETS else ['native', 'local']
     return {'programs': {k: v['sha256'] for k, v in record['programs'].items()},
-            'backends': ['native', 'local'], 'source': canonical_hash(record['source']),
+            'backends': backends, 'source': canonical_hash(record['source']),
             'external': canonical_hash(record['external']), 'reference': record['reference']['sha256'],
             'decision': record['decision'], 'contract': record['contract'], 'lean': record['lean'], 'rust': record['rust']}
 
@@ -58,13 +72,16 @@ def failure(lane, owner, category, observations, *, family=None, artificial=Fals
 def diagnostic(side, exc):
     category = ('unsupported' if isinstance(exc, UNSUPPORTED) else
                 'operational' if isinstance(exc, OPERATIONAL) else 'harness')
-    return {'side': side, 'classification': category, 'type': type(exc).__name__, 'reason': str(exc)}
+    reason = str(exc)
+    if isinstance(exc, FileNotFoundError) and exc.filename is not None:
+        reason = f'{Path(exc.filename).name}: {exc.strerror}'
+    return {'side': side, 'classification': category, 'type': type(exc).__name__, 'reason': reason[:512]}
 
 
-def available(folder, lane, stopped=None):
+def available(folder, lane, stopped=None, *, sides=('native', 'local', 'zebra')):
     """Count captured frames, not planned requests or guessed worker progress."""
     result = {}
-    for side in ('native', 'local', 'zebra'):
+    for side in sides:
         path = folder / side
         members = sorted(archive_files(path)) if path.is_dir() else []
         receipt = 'run.json' if side == 'zebra' else 'result.json'
@@ -295,6 +312,15 @@ def disposition(initial, previous, current, reproduction):
         return 'reproduced', 'same original distinction'
     if after['size'] >= before['size']:
         return 'rejected', 'nondecreasing proposal'
+    if initial['obligation'] in matrix.TARGETS:
+        if any(before[k] != after[k] for k in ('parent', 'published', 'key')):
+            return 'rejected', 'changed target ownership or publication'
+        if initial['obligation'] == 'publication':
+            if any(before[k] != after[k] for k in ('replacement', 'negative', 'message', 'signature', 'continuation')):
+                return 'rejected', 'lost private fault or retry'
+        elif any(before[k] == after[k] for k in ('negative', 'message', 'signature', 'continuation')):
+            return 'rejected', 'stale signed payment repair'
+        return 'accepted', 'same associated provider failure and healthy retry, strictly smaller'
     if after['negative'] != before['negative']:
         # The reported message can be consistently wrong. Freshness concerns
         # the signed pair and the required message, never that disputed output.
@@ -308,6 +334,16 @@ def disposition(initial, previous, current, reproduction):
     return 'accepted', 'same target, strictly smaller'
 
 
+def _experiment(lane, owner, invoke, name):
+    try:
+        return invoke(name, lane)
+    except ObservationFailure as exc:
+        error = exc.detail
+    except OPERATIONAL as exc:
+        error = dict(diagnostic('session', exc), stage='capture')
+    return {'failure': failure(lane, owner, error['classification'], error), 'comparisons': {}}
+
+
 def checkpoint(path, report):
     pending = path.with_suffix('.pending')
     files.dump(pending, report)
@@ -316,15 +352,22 @@ def checkpoint(path, report):
 
 def reduce(plan, initial, invoke, budget, *, progress=None):
     """A budget counts proposed changes, never the required fresh reproduction."""
-    original, = [lane for lane in plan['lanes'] if lane['id'] == 'mixed']
+    broad = initial['obligation'] in matrix.TARGETS
+    if broad:
+        original, = plan['lanes']
+        transformations = (matrix.REPAIRS[initial['obligation']],)
+    else:
+        original, = [lane for lane in plan['lanes'] if lane['id'] == 'mixed']
+        transformations = PROPOSALS
     exact(canonical_hash(original), initial['lane'], 'failure lane identity')
     require(initial['classification'] == 'semantic' and initial['predicate'] == TARGETS[initial['obligation']],
             'not a supported semantic failure')
-    proposals = list(zip(PROPOSALS, plan['reduction'], strict=True))
+    proposals = list(zip(transformations, plan['reduction'], strict=True))
     report = {'status': 'pending', 'initial': initial, 'experiments': {}, 'last': None,
               'attempted': 0, 'accepted': 0, 'rejected': 0, 'blocked': 0, 'budget': budget,
-              'unattempted': list(PROPOSALS), 'order': ['commands', 'transaction occurrences', 'original bytes', 'header seconds'],
-              'limit': 'fixed H0-599; H600, H601, failed H602, healthy H602 required; no global minimum'}
+              'unattempted': list(transformations), 'order': ['commands', 'transaction occurrences', 'original bytes', 'header seconds'],
+              'limit': ('fixed H0-602, H603 intervention and healthy retry; one bounded proposal, no global minimum'
+                        if broad else 'fixed H0-599; H600, H601, failed H602, healthy H602 required; no global minimum')}
     previous = initial
     for name, lane in [('reproduce', original), *proposals[:budget]]:
         reproduction = name == 'reproduce'
@@ -335,12 +378,22 @@ def reduce(plan, initial, invoke, budget, *, progress=None):
         if progress:
             checkpoint(progress, report)
         try:
-            experiment = invoke(name, lane)
-        except OPERATIONAL as exc:
-            error = diagnostic('session', exc)
-            experiment = {'failure': failure(lane, initial['identity'], error['classification'], error), 'comparisons': {}}
-        current = experiment['failure']
-        decision, reason = disposition(initial, previous, current, reproduction)
+            experiment = _experiment(lane, initial['identity'], invoke, name)
+            current = experiment['failure']
+            decision, reason = disposition(initial, previous, current, reproduction)
+            if current is None and 'nonmatching' in experiment:
+                reason = experiment['nonmatching']['reason']
+        except Exception as exc:
+            # A programming fault is not an experiment outcome. Clear the
+            # running claim before propagating it, without superseding last.
+            error = dict(diagnostic('reducer', exc), classification='internal', stage='experiment')
+            report['experiments'][name] = {'failure': None, 'comparisons': {}, 'internal': error,
+                                           'disposition': 'internal-error', 'reason': error['reason']}
+            del report['running']
+            report['status'] = 'internal-error'
+            if progress:
+                checkpoint(progress, report)
+            raise
         report['experiments'][name] = dict(experiment, disposition=decision, reason=reason)
         del report['running']
         if not reproduction:

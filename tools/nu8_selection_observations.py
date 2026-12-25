@@ -40,8 +40,9 @@ def entry(block, h):
     return [h, {'height': h, 'blockHash': header_hash(block), 'rawSha256': sha256(block).hexdigest()}]
 
 
-def prefix(root, name, *, profile=None):
-    profile_path, init_path, advances = genesis(root, name, profile=profile)
+def prefix(root, name, *, profile=None, advance=None):
+    profile_path, init_path, default_advance = genesis(root, name, profile=profile)
+    advances = default_advance if advance is None else advance
     init = data(init_path)
     profile = data(profile_path)
     require(init['profileSha256'] == sha256(profile_path.read_bytes()).hexdigest() and
@@ -59,7 +60,7 @@ def prefix(root, name, *, profile=None):
         require(block[4:36][::-1].hex() == blocks[-1][1]['blockHash'], 'broken prefix H' + str(h))
         blocks.append(entry(block, h))
         total += compact_work(word(block, 104))
-    recorded = data(advances.parent / f'h{height}.json')['state']
+    recorded = data(default_advance.parent / f'h{height}.json')['state']
     if name in cases.LEGACY_SESSIONS:
         profile['consensus']['activations']['nu8'] = 600
         recorded['profile']['consensus'] = profile['consensus']
@@ -245,13 +246,14 @@ def common(a, b):
 
 
 class Observation:
-    def __init__(self, source, root, name, first, records, *, blocks=None, script=None, curated=True, profile=None):
+    def __init__(self, source, root, name, first, records, *, blocks=None, script=None, curated=True, profile=None,
+                 advance=None):
         self.records = records
         self.name, self.root = name, root
         self.blocks = originals(source, root, name) if blocks is None else blocks
         self.script = scenario(self.blocks, name) if script is None else script
         self.curated = curated
-        self.base, self.work = prefix(root, name, profile=profile)
+        self.base, self.work = prefix(root, name, profile=profile, advance=advance)
         self.h = cases.ROOTS[name]
         self.profile = self.base['profile']['profileSha256']
         self.session = first['owner'][0]
@@ -431,6 +433,8 @@ class Observation:
                         require(progress == 0 and attempted == 1 and status == 'blocked', label + ' first edge')
                     elif step.reason in ENTERED_FAULTS:
                         require(0 < progress < attempted and status == 'blocked', label + ' reached later edge')
+                    elif step.reason == 'shielded authorization':
+                        require(0 < progress < attempted and status == 'rejected', label + ' reached late authorization')
                     else:
                         require(progress + int(bool(step.reason)) == attempted, label + ' replay length')
                     attempts = [(x, self.g+j, 'checked', '') for j, x in enumerate(suffix[:progress])]
@@ -462,8 +466,7 @@ class Observation:
         require(len(attempts) == len(result['attempts']), label + ' attempted edge count')
         for (x, gen, outcome, reason), trace in zip(attempts, result['attempts'], strict=True):
             height = self.h + len(self.paths[self.script.parents[x]]) + 1
-            attempt(trace, raw(self.blocks[x]), self.times[x], self.session, gen, height, self.profile,
-                    outcome, reason, x, self.pq, self.states.get(self.script.parents[x]), self.records)
+            self.validate_attempt(trace, x, gen, height, outcome, reason)
             if height < 600:
                 self.old_jobs += 1
                 if outcome == 'checked' or reason in TREE_FAULTS:
@@ -483,6 +486,10 @@ class Observation:
                 if reason in ENTERED_FAULTS:
                     self.faults.append([reason, event['request']])
         self.envelope(result, label, req['observe'], status, rank, step.progress)
+
+    def validate_attempt(self, trace, name, generation, height, status, reason):
+        attempt(trace, raw(self.blocks[name]), self.times[name], self.session, generation, height, self.profile,
+                status, reason, name, self.pq, self.states.get(self.script.parents[name]), self.records)
 
 
 def association(row, label, request, reply):

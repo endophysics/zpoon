@@ -1,6 +1,9 @@
 //! Source-bound historical test-note proof factory. Public keys only.
 //! JSONL protocol: {"fixture":"sapling-historical"|"orchard-historical","messages":[hex32,...]}.
-use std::{env,fs,io::{self,BufRead,Write},path::Path};
+//! CORPUS alone selects the frozen withdrawal fixtures. CORPUS SEED32 CHANGE
+//! generates the broader proofs once, then signs each supplied site's message
+//! against those same proven bundles. Empty messages emit unsigned proof material.
+use std::{collections::BTreeSet,env,fs,io::{self,BufRead,Write},path::Path};
 use incrementalmerkletree::{frontier::CommitmentTree,witness::IncrementalWitness};
 use rand::{rngs::StdRng,SeedableRng};
 use sapling_crypto::{note_encryption::{try_sapling_note_decryption,Zip212Enforcement},Node as SaplingNode};
@@ -8,7 +11,21 @@ use zcash_note_encryption::try_note_decryption;
 use zebra_chain::{block::Block,serialization::ZcashDeserialize};
 use serde_json::{json,Value};
 
-fn recover(root:&Path)->Result<(sapling_crypto::Note,sapling_crypto::MerklePath,orchard::Note,orchard::tree::MerklePath),String>{
+type Recovered = (
+    sapling_crypto::Note, sapling_crypto::MerklePath,
+    orchard::Note, orchard::tree::MerklePath, [Value;2],
+);
+
+fn orchard_note(note: &orchard::Note) -> Value {
+    json!({
+        "version":format!("{:?}", note.version()), "value":note.value().inner(),
+        "recipient":hex::encode(note.recipient().to_raw_address_bytes()),
+        "rho":hex::encode(note.rho().to_bytes()), "rseed":hex::encode(note.rseed().as_bytes()),
+        "commitmentWire":hex::encode(orchard::note::ExtractedNoteCommitment::from(note.commitment()).to_bytes()),
+    })
+}
+
+fn recover(root:&Path)->Result<Recovered,String>{
     let sx=sapling_crypto::zip32::ExtendedSpendingKey::master(&[0xf4;32]).ok_or("sapling key")?;
     let sk=sx.to_diversifiable_full_viewing_key();
     let si=sapling_crypto::note_encryption::PreparedIncomingViewingKey::new(&sk.fvk().vk.ivk());
@@ -18,35 +35,63 @@ fn recover(root:&Path)->Result<(sapling_crypto::Note,sapling_crypto::MerklePath,
     let mut st=CommitmentTree::<SaplingNode,32>::empty();
     let mut ot=CommitmentTree::<orchard::tree::MerkleHashOrchard,32>::empty();
     let mut sn=None; let mut on=None;
+    let mut spent_sapling = BTreeSet::new();
+    let mut spent_orchard = BTreeSet::new();
     for h in 0..=599u32 {
         let raw=fs::read(root.join(format!("blocks/{h:010}.raw"))).map_err(|e|e.to_string())?;
         let block=Block::zcash_deserialize(raw.as_slice()).map_err(|e|e.to_string())?;
-        for tx in &block.transactions {
-            for output in tx.sapling_outputs(){
+        for (ordinal,tx) in block.transactions.iter().enumerate() {
+            spent_sapling.extend(tx.sapling_spends().map(|s| s.nullifier().0));
+            for (index,output) in tx.sapling_outputs().enumerate(){
                 let node=SaplingNode::from_cmu(output.cmu());
-                if let Some((_,w))=&mut sn { let w:&mut IncrementalWitness<SaplingNode,32>=w; w.append(node).map_err(|_|"sapling witness full")?; }
+                if let Some((_,w,_))=&mut sn { let w:&mut IncrementalWitness<SaplingNode,32>=w; w.append(node).map_err(|_|"sapling witness full")?; }
                 let pos=st.size(); st.append(node).map_err(|_|"sapling tree full")?;
                 if h==426 && pos==120 {
                     let (note,_,_)=try_sapling_note_decryption(&si,output,Zip212Enforcement::On).ok_or("sapling note decryption")?;
-                    sn=Some((note,IncrementalWitness::from_tree(st.clone()).ok_or("sapling witness")?));
+                    let origin = (ordinal,index,hex::encode(tx.hash().0));
+                    sn=Some((note,IncrementalWitness::from_tree(st.clone()).ok_or("sapling witness")?,origin));
                 }
             }
-            for action in tx.orchard_actions(){
+            for (index,action) in tx.orchard_actions().enumerate(){
+                spent_orchard.insert(action.nullifier().to_bytes());
                 let node=orchard::tree::MerkleHashOrchard::from_cmx(action.cmx());
-                if let Some((_,w))=&mut on { let w:&mut IncrementalWitness<orchard::tree::MerkleHashOrchard,32>=w; w.append(node).map_err(|_|"orchard witness full")?; }
+                if let Some((_,w,_))=&mut on { let w:&mut IncrementalWitness<orchard::tree::MerkleHashOrchard,32>=w; w.append(node).map_err(|_|"orchard witness full")?; }
                 let pos=ot.size();ot.append(node).map_err(|_|"orchard tree full")?;
                 if h==483 && pos==21 {
                     let (note,_,_)=try_note_decryption(&orchard::note_encryption::OrchardDomain::for_action(action),&oi,action).ok_or("orchard note decryption")?;
-                    on=Some((note,IncrementalWitness::from_tree(ot.clone()).ok_or("orchard witness")?));
+                    let origin = (ordinal,index,hex::encode(tx.hash().0));
+                    on=Some((note,IncrementalWitness::from_tree(ot.clone()).ok_or("orchard witness")?,origin));
                 }
             }
         }
     }
-    let (sap,sw)=sn.ok_or("missing historical sapling note")?;
-    let (orch,ow)=on.ok_or("missing historical orchard note")?;
+    let (sap,sw,(si,sj,stid))=sn.ok_or("missing historical sapling note")?;
+    let (orch,ow,(oi,oj,otid))=on.ok_or("missing historical orchard note")?;
     if sap.value().inner()!=50000 || orch.value().inner()!=723380 {return Err("historical note value mismatch".into());}
     if hex::encode(sw.root().to_bytes())!="36accd3d23e9aa4d746216175ced024ce1fc909ebe55bead7e5030443ab8762f" || hex::encode(ow.root().to_bytes())!="e8e1083d6b67d3192e6b60ee0d75946164e430f220d159909acba362cd7b181f" {return Err("historical anchor mismatch".into());}
-    Ok((sap,sw.path().ok_or("sapling path")?,orch,ow.path().ok_or("orchard path")?.into()))
+    let sp=sw.path().ok_or("sapling path")?;
+    let op=ow.path().ok_or("orchard path")?;
+    let nf_s = sap.nf(sk.fvk().vk.nk(), u64::from(sp.position())).0;
+    let nf_o = orch.nullifier(&of).to_bytes();
+    if spent_sapling.contains(&nf_s) || spent_orchard.contains(&nf_o) {
+        return Err("historical test note already spent".into());
+    }
+    let seed = match sap.rseed() {
+        sapling_crypto::Rseed::AfterZip212(seed) => hex::encode(seed),
+        _ => return Err("expected ZIP-212 note seed".into()),
+    };
+    let origins = [
+        json!({"height":426,"ordinal":si,"index":sj,"txidWire":stid,"keySeed":244,
+            "position":u64::from(sp.position()),"value":sap.value().inner(),"rseed":seed,
+            "recipient":hex::encode(sap.recipient().to_bytes()),"nullifierWire":hex::encode(nf_s),
+            "commitmentWire":hex::encode(sap.cmu().to_bytes()),"anchorWire":hex::encode(sw.root().to_bytes()),
+            "pathWire":sp.path_elems().iter().map(|n| hex::encode(n.to_bytes())).collect::<Vec<_>>()}),
+        json!({"height":483,"ordinal":oi,"index":oj,"txidWire":otid,"keySeed":208,"scope":"internal",
+            "position":u64::from(op.position()),"note":orchard_note(&orch),"nullifierWire":hex::encode(nf_o),
+            "anchorWire":hex::encode(ow.root().to_bytes()),
+            "pathWire":op.path_elems().iter().map(|n| hex::encode(n.to_bytes())).collect::<Vec<_>>()}),
+    ];
+    Ok((sap,sp,orch,op.into(),origins))
 }
 
 type SBundle=sapling_crypto::Bundle<sapling_crypto::builder::InProgress<sapling_crypto::builder::Proven,sapling_crypto::builder::Unsigned>,i64>;
@@ -90,22 +135,67 @@ fn orchard(bundle:&OBundle,key:&orchard::keys::SpendingKey,v:&Value)->Result<Val
     Ok(json!({"effect":hex::encode(effect),"auth":hex::encode(auth),"balance":*bundle.value_balance()}))
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
-    let args:Vec<_>=env::args().collect();if args.len()!=2{return Err("usage: nu8-suffix-spends-factory CORPUS".into());}
-    let (sn,sp,on,op)=recover(Path::new(&args[1]))?;
+    let args:Vec<_>=env::args().collect();
+    let broad = match args.as_slice() {
+        [_,_] => None,
+        [_,_,seed,change] => {
+            let seed:[u8;32] = hex::decode(seed)?.try_into().map_err(|_|"proof seed width")?;
+            let change:u64 = change.parse()?;
+            if !(1..723380).contains(&change) {return Err("Orchard change must leave a net withdrawal".into());}
+            Some((seed,change))
+        }
+        _ => return Err("usage: nu8-suffix-spends-factory CORPUS [SEED32 CHANGE]".into()),
+    };
+    let (sn,sp,on,op,origins)=recover(Path::new(&args[1]))?;
     let sk=sapling_crypto::zip32::ExtendedSpendingKey::master(&[0xf4;32]).ok_or("sapling key")?;
     let sa=sapling_crypto::Anchor::from(sp.root(SaplingNode::from_cmu(&sn.cmu())));
     let mut sb=sapling_crypto::builder::Builder::new(Zip212Enforcement::On,sapling_crypto::builder::BundleType::Transactional{bundle_required:false},sa);
     sb.add_spend(sk.to_diversifiable_full_viewing_key().fvk().clone(),sn,sp).map_err(|e|e.to_string())?;
-    let mut rng=StdRng::from_seed([0x81;32]);
+    let mut rng=StdRng::from_seed(broad.map_or([0x81;32], |(seed,_)| seed));
     let (sb,_)=sb.build::<zcash_proofs::prover::LocalTxProver,zcash_proofs::prover::LocalTxProver,_,i64>(&[sk.clone()],&mut rng).map_err(|e|e.to_string())?.ok_or("sapling bundle")?;
     let prover=zcash_proofs::prover::LocalTxProver::bundled();let sb=sb.create_proofs(&prover,&prover,&mut rng,());
     let ok=Option::<orchard::keys::SpendingKey>::from(orchard::keys::SpendingKey::from_bytes([0xd0;32])).ok_or("orchard key")?;let of=orchard::keys::FullViewingKey::from(&ok);
     let oa=op.root(on.commitment().into());
     let mut ob=orchard::builder::Builder::new(orchard::builder::BundleType::Transactional{bundle_required:true,pad_to_minimum:Some(2)},orchard::bundle::BundleVersion::orchard_v3(),orchard::bundle::Flags::CROSS_ADDRESS_DISABLED,oa).map_err(|e|format!("{e:?}"))?;
-    ob.add_spend(of,on,op).map_err(|e|format!("{e:?}"))?;
-    let (ob,_)=ob.build::<i64>(&mut rng).map_err(|e|format!("{e:?}"))?.ok_or("orchard bundle")?;
+    let owner = orchard::keys::Scope::Internal;
+    let change_recipient = of.address_at(0u32,owner);
+    ob.add_spend(of.clone(),on,op).map_err(|e|format!("{e:?}"))?;
+    if let Some((_,change)) = broad {
+        ob.add_change_output(of.clone(),None,change_recipient,orchard::value::NoteValue::from_raw(change),[0;512])
+            .map_err(|e|format!("{e:?}"))?;
+    }
+    let (ob,meta)=ob.build::<i64>(&mut rng).map_err(|e|format!("{e:?}"))?.ok_or("orchard bundle")?;
+    let metadata = if let Some((_,change)) = broad {
+        let spend = meta.spend_action_index(0).ok_or("historical Orchard input index")?;
+        let index = meta.output_action_index(0).ok_or("Orchard change output index")?;
+        let ivk = orchard::keys::PreparedIncomingViewingKey::new(&of.to_ivk(owner));
+        let action = ob.actions().iter().nth(index).ok_or("Orchard change action")?;
+        let (note,recipient,_) = try_note_decryption(
+            &orchard::note_encryption::OrchardDomain::for_action(action),&ivk,action,
+        ).ok_or("cannot recover internal change")?;
+        if note.value().inner()!=change || recipient!=change_recipient {
+            return Err("restricted Orchard change disagrees with selection".into());
+        }
+        Some(json!({
+            "sapling":{"origin":origins[0],"realSpend":0,"circuit":"Sapling/Groth16"},
+            "orchard":{"origin":origins[1],"realSpend":spend,"changeOutput":index,
+                "change":orchard_note(&note),"circuit":"Orchard-v3/PostNu6_3"}
+        }))
+    } else {None};
     let pk=orchard::circuit::ProvingKey::build(orchard::circuit::OrchardCircuitVersion::PostNu6_3);let ob=ob.create_proof(&pk,&mut rng).map_err(|e|format!("{e:?}"))?;
     let stdin=io::stdin();let mut out=io::BufWriter::new(io::stdout().lock());
-    for line in stdin.lock().lines(){let v:Value=serde_json::from_str(&line?)?;let result=match v["fixture"].as_str(){Some("sapling-historical")=>sapling(&sb,&sk,sa,&v),Some("orchard-historical")=>orchard(&ob,&ok,&v),_=>Err("unknown fixture".into())};let value=match result{Ok(x)=>x,Err(e)=>json!({"error":e})};serde_json::to_writer(&mut out,&value)?;writeln!(out)?;out.flush()?;}
+    for line in stdin.lock().lines() {
+        let v:Value=serde_json::from_str(&line?)?;
+        let result=match v["fixture"].as_str() {
+            Some("sapling-historical")=>sapling(&sb,&sk,sa,&v),
+            Some("orchard-historical")=>orchard(&ob,&ok,&v),
+            Some("note-provenance")=>metadata.clone().ok_or_else(||"requires broad proof mode".into()),
+            _=>Err("unknown fixture".into()),
+        };
+        let value=match result{Ok(x)=>x,Err(e)=>json!({"error":e})};
+        serde_json::to_writer(&mut out,&value)?;
+        writeln!(out)?;
+        out.flush()?;
+    }
     Ok(())
 }

@@ -6,6 +6,7 @@ The original corpus uses OP_TRUE; measured V5/V6 multisig uses the independently
 derived original-input sighash and the same legacy VM reference.
 The caller independently binds spent coins and signing digests to the source.
 """
+import script_sigops_reference as sigops
 import v7_legacy_reference as legacy
 import v7_pq_reference as pq
 import nu8_acceptance_projection as projection
@@ -19,7 +20,7 @@ def _digest(row, kind, index, label):
     return sites[0]['digest']
 
 
-def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False):
+def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False, broad=False, pq_false=None):
     legacy_label = name + ' legacy trace'
     pq_label = name + ' PQ trace'
     old_label = name + ' old script trace'
@@ -71,7 +72,9 @@ def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False)
             budget = min(len(script) // 7812, 20)
             static = sum(op in (0xba, 0xbb, 0xbc) for _, _, op, _ in legacy.instructions(body))
             dynamic = sum(e['operation'] == 'verify' for e in events)
-            expected = 'rejected' if name in ('h602-bad-pq-signature', 'pq20-late-invalid') else 'ok'
+            reject = ((ordinal, index) == pq_false if broad else
+                      name in ('h602-bad-pq-signature', 'pq20-late-invalid'))
+            expected = 'rejected' if reject else 'ok'
             trials = 20 if name in ('pq20', 'pq20-late-invalid') else 1
             exact([outcome, static, dynamic], [expected, trials, trials], pq_label)
             if trials == 20:
@@ -82,7 +85,12 @@ def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False)
                                'commitment': coin['commitment'], 'outcome': outcome, 'failure': failure,
                                'budget': budget, 'static': static, 'sigops': min(static, budget),
                                'dynamic': dynamic, 'events': events})
-    if deployment:
+    if broad:
+        exact([r['outcome'] for r in legacy_records], ['ok'] * len(legacy_records), legacy_label)
+        exact([r['outcome'] for r in old], ['ok'] * len(old), old_label)
+        exact([(r['occurrence'], r['index']) for r in pq_records if r['outcome'] != 'ok'],
+              [pq_false] if pq_false is not None else [], pq_label + ' false site')
+    elif deployment:
         exact([r['outcome'] for r in legacy_records], ['ok'] * len(legacy_records), legacy_label)
         exact(pq_records, [], pq_label)
     elif name in ('h601-old-good', 'h601-old-bad', 'pq20', 'pq20-late-invalid'):
@@ -114,3 +122,25 @@ def check_scripts(name, case, a, occurrences, frames, rows, *, deployment=False)
     exact(a['transparent']['legacy'], legacy_records, legacy_label)
     exact(a['transparent']['pq'], pq_records, pq_label)
     return old
+
+
+def charges(frames, rows, pq):
+    """Static charges from originals; dynamic charges from already checked PQ traces."""
+    static = p2sh = 0
+    for frame, row in zip(frames, rows, strict=True):
+        version, _, _, _, outputs, detail = frame
+        if version == 7:
+            unlocks = [] if detail is None else [x['auth']['scriptSig'][2] for x in detail['inputs']]
+        else:
+            unlocks = [x['scriptSig']['wireHex'] for x in detail['transparent']['inputs']]
+        static += sum(sigops.count(bytes.fromhex(script), False) for script in unlocks)
+        static += sum(sigops.count(bytes.fromhex(c['script']), False) for c in outputs if c['kind'] == 'legacy')
+        if not row['coinbase']:
+            for unlock, coin in zip(unlocks, (c for c in row['spent'] if c['kind'] == 'legacy'), strict=True):
+                redeem = sigops.redeem(bytes.fromhex(unlock), bytes.fromhex(coin['script']))
+                if redeem is not None:
+                    p2sh += redeem['count']
+    checks = sum(site['sigops'] for site in pq)
+    return {'total': static + p2sh + checks, 'pq': checks, 'p2sh': p2sh,
+            'dynamic': sum(site['dynamic'] for site in pq),
+            'covered': sum(site['stop'] - site['start'] for site in pq)}

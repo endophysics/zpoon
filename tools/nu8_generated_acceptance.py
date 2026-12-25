@@ -39,11 +39,12 @@ def _command(inputs, lane, ids, mode, *, source_root=ROOT, workers=None):
         command += ['--parallel', str(workers)]
     if mode == 'local':
         command += ['--local-bonsai']
-    if not lane['funded']:
+    variable = lane.get('prefix', '').startswith('Deployment/')
+    if not lane['funded'] and not variable:
         command += ['--legacy-h600']
-    profile = (source_root / 'fixtures/nu8-acceptance/configured-regtest-nu8-history.json' if lane['funded']
-               else source_root / 'profiles/configured-regtest-nu7.json')
-    prefix = inputs / ('LivePrefix' if lane['funded'] else 'Prefix-complete')
+    prefix = inputs / (lane['prefix'] if variable else 'LivePrefix' if lane['funded'] else 'Prefix-complete')
+    profile = prefix / 'profile.json' if variable else source_root / (
+        transition.HISTORY if lane['funded'] else transition.CONFIGURED)
     command += [str(profile), str(prefix / 'initialize.jsonl'), str(prefix / 'advance.jsonl')]
     command += [ids[k]['path'] for k in ('sha', 'blake', 'native', 'pq')]
     command += [ids['pq']['sha256'], identity.info(ROOT / 'crates/bonsai-native/Cargo.lock')['sha256'],
@@ -110,9 +111,10 @@ def run(inputs, lane, programs, mode, out, *, workers=None, timing=None):
                 chain.append(detached if step['case'] == 'reconsider' else step)
             previous = now
         child.finish()
+    from nu8_generated_evidence import unchanged
     for role, record in ids.items():
-        exact(identity.info(record['path']), {k: record[k] for k in ('sha256', 'bytes')},
-              'program changed during acceptance: ' + role)
+        unchanged(identity.info(record['path']), {k: record[k] for k in ('sha256', 'bytes')},
+                  'program changed during acceptance: ' + role)
     identity.dump(out / 'result.json', {'exit': 0, 'stdout': identity.info(stream),
                                         'stderr': identity.info(out / 'stderr')})
 
@@ -134,7 +136,7 @@ def _site_counts(attempt):
             for family in ('old', 'legacy', 'pq', 'sapling', 'orchard', 'ironwood')}
 
 
-def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None):
+def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None, transcript=None, at_frame=None):
     inputs, out = Path(inputs), Path(out)
     command = load(out / 'command.json')
     recorded_root, recorded_inputs = Path(command['cwd']), Path(command['inputs'])
@@ -147,28 +149,43 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None):
                                      'stderr': identity.info(out / 'stderr')}, 'acceptance process result')
     with (out / 'stdout.jsonl').open('rb') as raw:
         for index in range(len(lane['steps']) + 1):
+            if at_frame:
+                at_frame(index)
             exact(raw.readline(), (out / (str(index) + '.json')).read_bytes(), 'captured stdout frame')
+        if at_frame:
+            at_frame(0)
         exact(raw.read(), b'', 'extra captured stdout')
     previous = load(out / '0.json')
     exact(set(previous), FIELDS, 'acceptance boot fields')
     basis = 'funded-history' if lane['funded'] else 'historical'
+    cut = lane.get('activation', 600) - 1
+    broad = lane.get('broad', False)
     exact([previous[k] for k in ('status', 'reason', 'basis', 'generation', 'height', 'issued',
                                   'phase', 'attempts', 'progress', 'announced')],
-          ['initialized', '', basis, 0, 599, [], 'historical', [], 0, None], 'acceptance boot')
-    projection.check_initial(inputs, previous['observed'], 'live-h599' if lane['funded'] else 'h599')
+          ['initialized', '', basis, 0, cut, [], 'historical', [], 0, None], 'acceptance boot')
+    if broad:
+        import nu8_generated_state as state
+        state.check_boot(inputs, lane, previous['observed'])
+    else:
+        projection.check_initial(inputs, previous['observed'], 'live-h599' if lane['funded'] else 'h599')
     session = previous['session']
     if type(session) is not int or session < 0:
         raise ValueError('invalid session nonce')
-    transcript = trees.transcript(inputs)
+    if transcript is None:
+        transcript = trees.transcript(inputs)
     chain, detached, handles, tree_job = [], None, [], 0
     states = {previous['observed']['historical']['snapshot'][0]['state']['tip']: 0}
     summaries, packets = [], []
     for index, step in enumerate(lane['steps'], 1):
+        if at_frame:
+            at_frame(index)
         case = step['case']
         exact((out / (str(index) + '.request.json')).read_bytes(), wire(_request(step, previous, detached)), case + ' request')
         now = load(out / (str(index) + '.json'))
         exact(set(now), FIELDS, case + ' response fields')
         expected_status, reason = ('rejected', transition.REFUSALS[case]) if case in transition.REFUSALS else ('ok', '')
+        if broad:
+            expected_status, reason = step['expect']['status'], step['expect']['reason']
         if case == 'h600-local-future':
             expected_status, reason = 'timeDeferred', 'local-future'
         if case == 'stale':
@@ -191,7 +208,7 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None):
         exact([now[k] for k in ('status', 'reason', 'session', 'basis', 'generation', 'issued', 'height',
                                 'progress', 'phase', 'announced')],
               [expected_status, reason, session, basis, generation + int(case != 'stale'), handles,
-               599 + len(handles), int(install), 'modern' if handles else 'historical', None], case + ' lifecycle')
+               cut + len(handles), int(install), 'modern' if handles else 'historical', None], case + ' lifecycle')
         frame = detached['frame'] if case == 'reconsider' else step['frame']
         name = detached['case'] if case == 'reconsider' else case
         attempts = now['attempts']
@@ -208,7 +225,11 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None):
             exact([attempt['status'], attempt.get('reason', ''), attempt['treeJob']],
                   [expected_status, reason, tree_job], case + ' attempt result')
             profile = previous['observed']['historical']['profile']['profileSha256']
-            if case in ('h600-local-future', 'h600-median'):
+            if broad:
+                reached = state.check_step(inputs, lane, step, previous, now, transcript, chain)
+                candidate = step
+                packets.extend(reader.pq_packets(attempt, frame, ids))
+            elif case in ('h600-local-future', 'h600-median'):
                 reader.early(case, frame, attempt, profile, generation,
                              previous['observed']['historical']['snapshot'][0]['state'])
             else:
@@ -258,12 +279,22 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None):
                           'stateSha256': canonical_hash(now['observed']),
                           'stages': attempts[0]['stages'] if attempts else [],
                           'counts': _site_counts(attempts[0]) if attempts else _site_counts({})})
+        if broad:
+            summaries[-1]['reached'] = reached
         previous = now
+    if at_frame:
+        at_frame(None)
     diagnostic = out / 'stderr'
     if mode == 'local':
         exact(diagnostic.read_bytes(), b'', 'local PQ backend diagnostic')
     else:
-        exact(pq.read_frames(diagnostic) if diagnostic.stat().st_size else [], packets, 'native PQ exchanges')
+        actual = pq.read_frames(diagnostic) if diagnostic.stat().st_size else []
+        if workers is not None and broad:
+            # Concurrent processes can complete in either order. The complete
+            # packet binds job, occurrence, input, event ordinal and verdict.
+            exact(sorted(map(wire, actual)), sorted(map(wire, packets)), 'parallel native PQ exchanges')
+        else:
+            exact(actual, packets, 'native PQ exchanges')
     result = {'steps': summaries}
     if adjudicate and mode in adjudicate.disputed:
         result['inventoryDisagreement'] = adjudicate.good

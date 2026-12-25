@@ -131,6 +131,16 @@ def transition(frame, before, candidate, reference, trace, prior=()):
 # A rejection must actually reach the named production check. In particular
 # these older multi-invalid variants do not isolate anchor or freshness checks.
 REFUSALS = {
+    'h603-notes-bad': ('transaction', 'Halo2VerificationFailed'),
+    'h603-small-bad': ('transaction', 'Halo2VerificationFailed'),
+    'h603-chain-bad': ('transaction', 'PqNullFail'),
+    'h603-chain-excess': ('block', 'TooManyTransparentSignatureOperations'),
+    # Unlike the unbalanced H602 negatives, each coinbase is internally
+    # balanced. The selected nsm_subsidy_is_valid needs the installed parent.
+    'a501-wrong-deposit': ('context', 'CoinbaseLockboxDepositsMismatch'),
+    'a502-late-deposit': ('context', 'CoinbaseLockboxDepositsMismatch'),
+    'a642-wrong-bits': ('context', 'InvalidDifficultyThreshold'),
+    'a642-wrong-subsidy': ('context', 'CoinbaseSubsidyMismatch'),
     extras.STRUCTURE:('codec','non-canonical CompactSize'),
     'h600-invalid-equihash':('equihash','Equihash'),
     'h600-over-target':('block','DifficultyFilter'),
@@ -186,10 +196,10 @@ def inspect_refusal(case, frame, parent, row, trace=True):
     if not trace:
         exact([row['events'],row['operations']], [[],[]], 'disabled refusal trace')
     else:
-        if stage not in ('block','equihash') or case == extras.EXCESS:
+        if stage not in ('block','equihash') or case in (extras.EXCESS, 'h603-chain-excess'):
             exact(row['events'][:5], ['target','equihash','merkle','limits','clock '+str(frame['receivedAt'])],
                   case+' full semantic route')
-        if case == extras.EXCESS:
+        if case in (extras.EXCESS, 'h603-chain-excess'):
             require('sigops 20001 20000' in row['events'], 'missing excess sigop count')
         if stage == 'context':
             require(any(e.startswith('verified ') for e in row['events']), 'context before semantic verification')

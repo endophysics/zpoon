@@ -18,6 +18,10 @@ from review_transport import load, require
 
 
 def _lane(lane):
+    if lane.get('prefix', '').startswith('Deployment/'):
+        selected, = [l for l in t.VARIABLE if l.prefix == lane['prefix']]
+        exact([selected.activation, selected.funded], [lane['activation'], lane['funded']], 'reference deployment')
+        return selected
     return t.Lane('funded' if lane['funded'] else 'expired', (), funded=lane['funded'])
 
 
@@ -43,10 +47,10 @@ def _hash(data):
     return sha256(data).hexdigest()
 
 
-def run(inputs, lane, programs, out):
+def run(inputs, lane, programs, out, *, transcript=None):
     inputs, out = Path(inputs), Path(out)
     boot = _boot(inputs, lane)
-    plan = _plan(inputs, lane, boot)
+    plan = _plan(inputs, lane, boot, transcript)
     identity.dump(out/'domain.json', plan.summary)
     requests = [boot, *(_request(s) for s in lane['steps'])]
     command = [str(programs['zebra'])]
@@ -63,7 +67,8 @@ def run(inputs, lane, programs, out):
             if request is not None:
                 session.exchange(wire(request))
         session.finish()
-    exact(identity.info(command[0]), binary, 'reference binary changed during execution')
+    from nu8_generated_evidence import unchanged
+    unchanged(identity.info(command[0]), binary, 'reference binary changed during execution')
     records = []
     with (out/'stdout.jsonl').open('rb') as stream:
         previous = None
@@ -79,7 +84,10 @@ def run(inputs, lane, programs, out):
                                     'stdout':identity.info(out/'stdout.jsonl')})
 
 
-def _plan(inputs, lane, boot):
+def _plan(inputs, lane, boot, transcript=None):
+    if transcript is not None:
+        with queries.trees.Trees(transcript=transcript) as oracle:
+            return queries.Plan(inputs, _lane(lane), oracle, boot=boot)
     transcript = runtime.transcript(inputs)
     # The sealed curated dependencies are checked before any lane. Validate
     # the primitive binding here too, without deriving every unrelated plan.
@@ -90,10 +98,11 @@ def _plan(inputs, lane, boot):
         return queries.Plan(inputs, _lane(lane), oracle, boot=boot)
 
 
-def check(inputs, lane, ids, out, candidate_out, *, observe=None, adjudicate=None):
+def check(inputs, lane, ids, out, candidate_out, *, observe=None, adjudicate=None, transcript=None, at_frame=None):
     inputs, out, candidate_out = map(Path, (inputs, out, candidate_out))
     boot = _boot(inputs, lane)
-    plan = _plan(inputs, lane, boot)  # Deliberately before reading either side's answers.
+    plan = _plan(inputs, lane, boot, transcript)  # Before reading either side's answers.
+    activation = _lane(lane).activation
     exact(canonical_hash(load(out/'domain.json')), canonical_hash(plan.summary), 'precommitted query footprint')
     requests = [boot, *(_request(s) for s in lane['steps'])]
     bad = next((n for n, step in enumerate(lane['steps'], 1)
@@ -113,6 +122,8 @@ def check(inputs, lane, ids, out, candidate_out, *, observe=None, adjudicate=Non
     command_index = 0
     with (out/'stdout.jsonl').open('rb') as stream:
         for i, request in enumerate(requests):
+            if at_frame:
+                at_frame(i)
             if request is not None:
                 exact((out/f'{i}.request.json').read_bytes(), wire(request), 'reference original request '+str(i))
                 raw = stream.readline()
@@ -126,6 +137,8 @@ def check(inputs, lane, ids, out, candidate_out, *, observe=None, adjudicate=Non
         # Authenticate the whole stream before a semantic failure can stop
         # comparison partway through it (including the healthy continuation).
         for i, request in enumerate(requests):
+            if at_frame:
+                at_frame(i)
             candidate = load(candidate_out/f'{i}.json')
             reference = load(out/f'{i}.json')
             plan.check(reference['observed'])
@@ -143,7 +156,7 @@ def check(inputs, lane, ids, out, candidate_out, *, observe=None, adjudicate=Non
             if i == 0:
                 compare.prefix(boot, reference)
                 exact(candidate['status'], 'initialized', 'candidate boot')
-                row['route'] = {'checkpoint':[0,105], 'fullCommit':[106,599], 'trace':True}
+                row['route'] = {'checkpoint':[0,105], 'fullCommit':[106,activation-1], 'trace':True}
             else:
                 step = lane['steps'][i-1]
                 case, frame = step['case'], step['frame']
@@ -158,7 +171,7 @@ def check(inputs, lane, ids, out, candidate_out, *, observe=None, adjudicate=Non
                     require('operations' not in reference and 'events' not in reference, 'restoration is not verification')
                 else:
                     digest = _hash(bytes.fromhex(frame['sourceHex']))
-                    exact(reference['requestId'], f'{600+command_index}:{digest}:{frame["receivedAt"]}', case+' request scope')
+                    exact(reference['requestId'], f'{activation+command_index}:{digest}:{frame["receivedAt"]}', case+' request scope')
                     row.update(rawSha256=digest, receivedAt=frame['receivedAt'])
                     if case in compare.REFUSALS:
                         expected = 'timeDeferred' if case == t.CLOCK else 'rejected'

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 import fees_reference as fees
+import nu8_deployment_reference as economics
 import typed_coin_reference as coins
 import v7_block_reference as block
 import v7_shielded_reference as shielded
@@ -177,6 +178,55 @@ def _modern_event(p):
             'leaves': [item[1][1 if sapling else 3][2] for item in outputs]}
 
 
+def _modern_pools(source):
+    budget = dict.fromkeys(('perMap', 'entries', 'payload', 'totalPayload', 'items'), '2000000')
+    decoded = shielded.observe({**source, 'budget': budget})
+    if 'error' in decoded:
+        raise ValueError('shielded source parse')
+    return decoded['pools']
+
+
+def _note_effects(parsed):
+    """Project ordered effects and per-pool transaction counts without resolving coins."""
+    counts = [0] * len(POOLS)
+    effects = {pool: {'leaves': [], 'nullifiers': []} for pool in POOLS}
+    for occurrence in parsed['occurrences']:
+        tx = bytes.fromhex(occurrence['rawHex'])
+        version = occurrence['format']
+        if version == 'v7':
+            items = (_modern_event(pool) for pool in _modern_pools(_source(tx)))
+        elif version in ('v5', 'v6'):
+            parser = v5_cases.parse_v5 if version == 'v5' else v6_reference.parse_v6
+            items = _legacy_events(parser(tx, 0, len(tx)), int(version[1])).values()
+        else:
+            raise ValueError('unsupported history transaction format')
+        for i, (pool, event) in enumerate(zip(POOLS, items, strict=True)):
+            counts[i] += bool(event['leaves'] or event['nullifiers'])
+            for k, stream in effects[pool].items():
+                stream.extend(event[k])
+    return effects, counts
+
+
+def _pool_trees(state):
+    return {p: {'root': _display(state[p + 'Root']), 'frontier': state[p + 'Frontier'],
+                'count': state[p + 'LeafCount']} for p in POOLS}
+
+
+def _anchor_sets(historical):
+    return {p: {k for k, _ in historical['maps'][p + 'Anchors']} for p in POOLS}
+
+
+def _next_nullifiers(rows, wires, pool):
+    seen = _mapping(rows)
+    for wire in wires:
+        key = _display(wire)
+        encoded = json.dumps(key)
+        if encoded in seen:
+            raise ValueError('duplicate ' + pool + ' nullifier')
+        seen[encoded] = key
+    return seen
+
+
 def _project_transactions(parent, parsed, height, anchor_sets=None):
     converted = [_coin(c) for c in parent]
     inventory = {(c['hash'], int(c['index'])): c for c in converted}
@@ -210,12 +260,9 @@ def _project_transactions(parent, parsed, height, anchor_sets=None):
                 inventory[key] = c
         if version == 7:
             declared = fees.declared(tx['source'])
-            budget = {k: '2000000' for k in ('perMap', 'entries', 'payload', 'totalPayload', 'items')}
-            sh = shielded.observe({**tx['source'], 'budget': budget})
-            if 'error' in sh:
-                raise ValueError('shielded source parse')
-            balances = [int(p.get('balance', '0')) for p in sh['pools']]
-            extracted = {pool: _modern_event(p) for pool, p in zip(POOLS, sh['pools'], strict=True)}
+            pools = _modern_pools(tx['source'])
+            balances = [int(p.get('balance', '0')) for p in pools]
+            extracted = {pool: _modern_event(p) for pool, p in zip(POOLS, pools, strict=True)}
             fee, removal = declared['fee'], declared['removal']
             _eq('declared transparent delta', declared['deltas'].get(0, 0),
                 sum(int(c['value']) for c in spent) - sum(int(c['value']) for c in outputs))
@@ -281,9 +328,7 @@ def _history(root, name, *, challenge=None, lineage_frames=None):
     """Rebuild the NU8 epoch MMR from original blocks, never a candidate MMR."""
     names = lineage(name) if lineage_frames is None else [item['case'] for item in lineage_frames]
     initial = json.loads((root / prefix(name) / 'h599.json').read_text())['state']['snapshot'][0]['state']
-    pools = {p: {'root': _display(initial[p + 'Root']), 'frontier': initial[p + 'Frontier'],
-                 'count': initial[p + 'LeafCount']}
-             for p in ('sapling', 'orchard', 'ironwood')}
+    pools = _pool_trees(initial)
     epoch = HistoryEpoch(3, BRANCH)
     frontier = HistoryFrontier(epoch)
     previous = initial['tip']
@@ -295,37 +340,12 @@ def _history(root, name, *, challenge=None, lineage_frames=None):
         header = bytes.fromhex(parsed['headerRawHex'])
         _eq('history parent', header[4:36][::-1].hex(), previous)
         previous = sha256(sha256(header).digest()).digest()[::-1].hex()
-        counts = [0, 0, 0]
-        leaves = {p: [] for p in pools}
-        nullifiers = {p: [] for p in pools}
-        for occurrence in parsed['occurrences']:
-            tx = bytes.fromhex(occurrence['rawHex'])
-            if occurrence['format'] in ('v5', 'v6'):
-                version = int(occurrence['format'][1:])
-                detail = (v5_cases.parse_v5 if version == 5 else v6_reference.parse_v6)(tx, 0, len(tx))
-                extracted = _legacy_events(detail, version)
-                for i, pool in enumerate(pools):
-                    event = extracted[pool]
-                    counts[i] += bool(event['leaves'] or event['nullifiers'])
-                    leaves[pool].extend(event['leaves'])
-                    nullifiers[pool].extend(event['nullifiers'])
-            elif occurrence['format'] == 'v7':
-                budget = {k: '2000000' for k in ('perMap', 'entries', 'payload', 'totalPayload', 'items')}
-                result = shielded.observe({**_source(tx), 'budget': budget})
-                if 'error' in result:
-                    raise ValueError('history shielded parsing')
-                for i, pool in enumerate(result['pools']):
-                    event = _modern_event(pool)
-                    counts[i] += bool(event['leaves'] or event['nullifiers'])
-                    leaves[POOLS[i]].extend(event['leaves'])
-                    nullifiers[POOLS[i]].extend(event['nullifiers'])
-            else:
-                raise ValueError('unsupported history transaction format')
+        effects, counts = _note_effects(parsed)
         prior_ironwood = pools['ironwood']['root']
-        for pool in pools:
-            pools[pool] = _tree(root, item, raw, pools[pool], leaves[pool],
-                                nullifiers[pool] if frame is not None and frame['role'] == 'generated' else None,
-                                pool=pool, generated=frame is not None and frame['role'] == 'generated')
+        generated = frame is not None and frame['role'] == 'generated'
+        for pool, event in effects.items():
+            pools[pool] = _tree(root, item, raw, pools[pool], event['leaves'],
+                                event['nullifiers'] if generated else None, pool=pool, generated=generated)
         roots = tuple(bytes.fromhex(pools[p]['root']) for p in pools)
         if item == name and challenge is not None:
             if challenge == 'root':
@@ -436,6 +456,40 @@ def legacy_claim(consensus, height, minted, deferred, fdldf, subsidy, miner):
     _eq('legacy implicit claim', terms[-1], subsidy + miner)
 
 
+def subsidy_terms(consensus, height, reserve):
+    """Selected modern subsidy and the independently interpreted funding shares."""
+    scheduled, additional = economics.issuance(consensus, height, reserve)
+    if height < consensus['activations']['nu8']:
+        raise ValueError('outside modern subsidy domain')
+    deferred = fdldf = 0
+    for stream in consensus['subsidy']['fundingStreams']:
+        if not stream['startHeight'] <= height < stream['endHeight']:
+            continue
+        kinds = {recipient['kind'] for recipient in stream['recipients']}
+        share = (scheduled + additional) * stream['numerator'] // stream['denominator']
+        if kinds == {'deferred'}:
+            deferred += share
+        elif stream['id'] == 2 and kinds == {'transparent'}:
+            fdldf += share
+        else:
+            raise ValueError('unsupported direct funding stream')
+    return scheduled, additional, (deferred, fdldf)
+
+
+def check_coinbase(consensus, height, occurrence, cb, subsidy, locks, gross):
+    minted = sum(int(c['value']) for c in cb[2]) - sum(cb[3])
+    miner = gross - 6 * gross // 10
+    if occurrence['format'] == 'v7':
+        coinbase = fees.declared(_source(bytes.fromhex(occurrence['rawHex'])))
+        fields = fees.coinbase(coinbase['effects'][1])
+        deposits = [(kind, value) for kind, value in enumerate(locks) if value]
+        _eq('coinbase economic fields', (fields['height'], fields['subsidy'], fields['deposits'], coinbase['feeDelta']),
+            (height, subsidy, deposits, gross))
+        _eq('coinbase payout', minted + cb[5], subsidy - sum(locks) + miner)
+    else:
+        legacy_claim(consensus, height, minted, *locks, subsidy, miner)
+
+
 def check(root: Path, previous: dict, after: dict, name: str):
     """Check one original block against its previously checked parent observation.
 
@@ -454,8 +508,9 @@ class InventoryMismatch(ValueError):
         self.projected = projected
 
 
-def check_child(root, previous, after, name, raw, height, history, *, generated=False, activation=600, stop=None):
-    """The compared schedules share NU7, halving intervals and NSM rates."""
+def check_child(root, previous, after, name, raw, height, history, *, generated=False, activation=600, stop=None,
+                parsed=None, projected=None, child_trees=None):
+    """Check all coordinates, reusing original-derived projections when supplied."""
     for key, value in (('decision', DECISION), ('nu8Activation', activation), ('stop', stop)):
         _eq('before ' + key, previous[key], value)
         _eq('after ' + key, after[key], value)
@@ -464,7 +519,8 @@ def check_child(root, previous, after, name, raw, height, history, *, generated=
     _eq('historical fields', set(new), set(old))
     before = old['snapshot'][0]['state']
     _eq('height sequence', before['height'], height - 1)
-    parsed = _parsed(raw)
+    if parsed is None:
+        parsed = _parsed(raw)
     header = bytes.fromhex(parsed['headerRawHex'])
     _eq('parent hash', header[4:36][::-1].hex(), before['tip'])
     digest = sha256(sha256(header).digest()).digest()[::-1].hex()
@@ -475,29 +531,15 @@ def check_child(root, previous, after, name, raw, height, history, *, generated=
     if bits & 0x800000 or not 0 < target < (1 << 256):
         raise ValueError('invalid compact target')
     work = (1 << 256) // (target + 1)
-    anchors = {pool: {k for k, _ in old['maps'][pool + 'Anchors']}
-               for pool in ('sapling', 'orchard', 'ironwood')}
-    entries, frames, effects, _ = _project_transactions(previous['entries'], parsed, height, anchors)
+    if projected is None:
+        projected = _project_transactions(previous['entries'], parsed, height, _anchor_sets(old))
+    entries, frames, effects, _ = projected
     reserve = before['nsmValueBalance']
     gross = sum(frame[4] for frame in frames)
     voluntary = sum(frame[5] for frame in frames)
-    scheduled = (1_250_000_000 // 2 // 3) // (1 << ((1458 + height - 480) // 864))
-    additional = (reserve * (6_931_680_000 // 864) + 9_999_999_999) // 10_000_000_000
+    consensus = old['profile']['consensus']
+    scheduled, additional, (deferred, fdldf) = subsidy_terms(consensus, height, reserve)
     next_reserve = reserve - additional + 6 * gross // 10 + voluntary
-    subsidy = scheduled + additional
-    deferred = fdldf = 0
-    streams = old['profile']['consensus']['subsidy']['fundingStreams']
-    for stream in streams:
-        if not stream['startHeight'] <= height < stream['endHeight']:
-            continue
-        kinds = {recipient['kind'] for recipient in stream['recipients']}
-        share = subsidy * stream['numerator'] // stream['denominator']
-        if kinds == {'deferred'}:
-            deferred += share
-        elif stream['id'] == 2 and kinds == {'transparent'} and height >= previous['nu8Activation']:
-            fdldf += share
-        else:
-            raise ValueError('unsupported direct funding stream')
     _eq('FDLDF', after['fdldf'], previous['fdldf'] + fdldf)
     meta = deepcopy(before)
     meta.update(height=height, tip=digest, era='unsupported',
@@ -509,23 +551,12 @@ def check_child(root, previous, after, name, raw, height, history, *, generated=
             meta[pool + 'ValueBalance'] -= balance
     if frames[0][0] is not True:
         raise ValueError('missing coinbase')
-    cb = frames[0]
-    minted = sum(int(c['value']) for c in cb[2]) - sum(cb[3])
-    first = bytes.fromhex(parsed['occurrences'][0]['rawHex'])
-    if parsed['occurrences'][0]['format'] == 'v7':
-        _eq('coinbase payout', minted + cb[5], subsidy - deferred - fdldf + gross - 6 * gross // 10)
-        coinbase = fees.declared(_source(first))
-        fields = fees.coinbase(coinbase['effects'][1])
-        deposits = [(kind, value) for kind, value in ((0, deferred), (1, fdldf)) if value]
-        _eq('coinbase economic fields', (fields['height'], fields['subsidy'], fields['deposits'], coinbase['feeDelta']),
-            (height, subsidy, deposits, gross))
-    else:
-        legacy_claim(old['profile']['consensus'], height, minted, deferred, fdldf, subsidy, gross - 6 * gross // 10)
+    check_coinbase(consensus, height, parsed['occurrences'][0], frames[0], scheduled + additional,
+                   (deferred, fdldf), gross)
+    parents = _pool_trees(before) if child_trees is None else None
     for pool, event in effects.items():
-        parent_tree = {'root': _display(before[pool + 'Root']), 'frontier': before[pool + 'Frontier'],
-                       'count': before[pool + 'LeafCount']}
-        child = _tree(root, name, raw, parent_tree, event['leaves'], event['nullifiers'], pool,
-                      generated=generated)
+        child = (_tree(root, name, raw, parents[pool], event['leaves'], event['nullifiers'], pool, generated=generated)
+                 if child_trees is None else child_trees[pool])
         meta[pool + 'Root'] = _display(child['root'])
         meta[pool + 'Frontier'] = child['frontier']
         meta[pool + 'LeafCount'] = child['count']
@@ -556,12 +587,7 @@ def check_child(root, previous, after, name, raw, height, history, *, generated=
     expected_maps['sproutAnchors'] = [[json.loads(k), v] for k, v in anchors.items()]
     for pool, event in effects.items():
         component = pool + 'Nullifiers'
-        seen = _mapping(expected_maps[component])
-        for wire in event['nullifiers']:
-            key = json.dumps(_display(wire))
-            if key in seen:
-                raise ValueError('duplicate ' + pool + ' nullifier')
-            seen[key] = _display(wire)
+        seen = _next_nullifiers(expected_maps[component], event['nullifiers'], pool)
         expected_maps[component] = [[json.loads(k), v] for k, v in seen.items()]
     _eq('map names', set(new['maps']), set(expected_maps))
     for component in expected_maps:

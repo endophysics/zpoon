@@ -13,6 +13,9 @@ def register(commands):
             sub.add_argument('--output', type=Path, required=True, help='fresh output directory')
         if name == 'generate':
             sub.add_argument('--seed', type=int, required=True)
+            sub.add_argument('--broader', action='store_true', help='generate signed branches and variable deployments')
+            sub.add_argument('--shielded-factory', type=Path, help='historical test-note prover')
+            sub.add_argument('--ironwood-factory', type=Path, help='shielded-native with fixture-factory')
             sub.add_argument('--miner', type=Path, required=True)
             sub.add_argument('--factory', type=Path, required=True)
             sub.add_argument('--workers', type=int, default=4, choices=range(1, 7))
@@ -24,8 +27,8 @@ def register(commands):
         if name == 'run':
             sub.add_argument('--generated', type=Path, required=True)
             sub.add_argument('--jobs', type=int, default=1, choices=range(1, 5), help='independent campaign lanes')
-            sub.add_argument('--challenge', choices=('continuation', 'authorization'),
-                             help='execute only mixed; challenge one observer after clean checks')
+            sub.add_argument('--challenge', choices=('continuation', 'authorization', 'shielded', 'publication'),
+                             help='leaf observer control or broader associated-provider control')
         if name == 'reduce':
             sub.add_argument('--failure', type=Path, required=True, help='failed run capsule, not a seed')
             sub.add_argument('--digest', required=True, help='authenticated failed run manifest SHA-256')
@@ -40,6 +43,12 @@ def register(commands):
 
 def execute(args):
     if args.operation == 'generate':
+        if args.broader:
+            import nu8_generated_branches as branches
+            branches.generate(args)
+            return 0
+        if args.shielded_factory or args.ironwood_factory:
+            raise ValueError('shielded factories require --broader')
         import nu8_generated_blocks as blocks
         blocks.generate(args.inputs.resolve(strict=True), args.output.resolve(), args.seed,
                         args.miner.resolve(strict=True), args.factory.resolve(strict=True), args.workers, args.parallel)
