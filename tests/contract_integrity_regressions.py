@@ -240,6 +240,31 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.assertIn("scenario removed: scenario.reject", differences)
         self.assertIn("claim removed: claim.acceptance", differences)
 
+    def test_ironwood_certificate_trust_is_exact_and_owned(self):
+        axiom = 'CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1'
+        endpoint = 'Zcash.Primitives.Ironwood.Input.check_iff'
+        environment = export()
+        theorem = declaration(endpoint, 'thm', constant('Prop'), axioms=(axiom,))
+        theorem['home_module'] = 'Zcash.Primitives.Ironwood.Invocation'
+        environment['declarations'].append(theorem)
+        environment['axiom_modules'] = {axiom: 'CompElliptic.Curves.PastaOrder'}
+        selected = {**catalog(), 'ironwood_certificate_axioms': {endpoint: [axiom]}}
+        self.assertEqual(self.proposed(selected, environment)['integrity']['violations'], [])
+        environment['axiom_modules'][axiom] = 'Zcash.Other'
+        self.assertTrue(any('unapproved module' in problem
+                            for problem in self.proposed(selected, environment)['integrity']['violations']))
+        environment['axiom_modules'][axiom] = 'CompElliptic.Curves.PastaOrder'
+        theorem['axioms'] = []
+        self.assertTrue(any('allowance differs' in problem
+                            for problem in self.proposed(selected, environment)['integrity']['violations']))
+        theorem['axioms'] = [axiom, 'sorryAx']
+        self.assertTrue(any('unallowed axiom sorryAx' in problem
+                            for problem in self.proposed(selected, environment)['integrity']['violations']))
+        theorem['axioms'] = [axiom]
+        theorem['home_module'] = 'Zcash.Other'
+        self.assertTrue(any('allowance differs' in problem
+                            for problem in self.proposed(selected, environment)['integrity']['violations']))
+
     def test_real_forbidden_import_path_is_rejected(self):
         policy = {
             "forbidden": [
@@ -349,8 +374,12 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
                 integrity._check_source_headers(package, environment)
 
     def test_concrete_worker_cannot_bypass_realization_for_proofs(self):
-        worker = "Zcash.Runtime.Pallas.Arithmetic"
-        api = "Zcash.Validation.Historical.Pallas.Realization"
+        self.check_proof_path("Zcash.Runtime.Pallas.Arithmetic", "Zcash.Validation.Historical.Pallas.Realization")
+
+    def test_comparator_cannot_bypass_pallas_decoder_for_proofs(self):
+        self.check_proof_path("Zcash.Runtime.Ironwood.Main", "Zcash.Primitives.Pallas.Decode")
+
+    def check_proof_path(self, worker, api):
         proof = "Zcash.Encoding.Words.Proofs"
         modules = [{"module": worker, "imports": [{"module": api}]},
                    {"module": api, "imports": [{"module": proof}]},

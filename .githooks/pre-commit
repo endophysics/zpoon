@@ -6,7 +6,20 @@ if ! command -v betterleaks >/dev/null; then
     exit 1
 fi
 
+# Betterleaks flags these public SHA-256 values next to Key/Auth filenames
+# in the vendor lock and integrity contract. Pin only their value fingerprints.
+vendor_fingerprints=(
+    f680b45650a81951c442cf2162b33be05f08112a30db88e07c4afa443fee50c5  # Clean/Halo2/Keygen.lean
+    fa7decd9e07b564b8a23ae5db4d5fd22f54d140fd6def13c504ffc8ee1670e2f  # Clean/Halo2/KeygenAttr.lean
+    ea36bb8c4f305595f985838d620b02d2bf0b851e60c41b9d28962f7dddd3b021  # Clean/Halo2/Operations/Keygen.lean
+    a0d395ded902fde80f1bd2b81efd2c9d7289bec68c29b30dd5924a105bdca162  # Clean/Halo2/Tactics/Keygen.lean
+    b1cff44e6f63c0bbc12cf98de187e08166cf28be08e26b6f244bf95a49ba1051  # Ironwood/Circuits/Ecc/MulFixed/Certs/SpendAuthG.lean
+    6b5f6f6553cf2952cddf7aa7aa1ab80b6dcc89dc57928e91f441b0f7f9df239f  # Ironwood/Snark/Verifier/Key.lean
+    939fe0ef9c6172f740d774c1c7b495702174715ff91cd1345d2a45fe540f1b6c  # Ironwood/Snark/Verifier/KeyDigest.lean
+)
+
 # Scan the index Git selected for this commit, not the working tree.
 git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ |
     betterleaks stdin --git-diff --redact --no-banner --log-level warn \
+        --ignore-file <(printf '%s\n' "${vendor_fingerprints[@]}") \
         --validate=false --analyze=false

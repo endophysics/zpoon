@@ -1,0 +1,367 @@
+import Ironwood.Circuits.Integration.PolynomialEnvironment
+import Ironwood.Common.ListChunks
+import Ironwood.Snark.Keygen.Pipeline
+
+/-!
+# Permutation compiler round trips
+
+The keygen compiler turns equality-enabled Clean columns into verifier query
+references, attaches their global σ-column indices, and splits the result into
+permutation chunks. This module proves that the transformation loses no column
+information: flattening the chunks and decoding coherent query references
+recovers the original permutation-column order.
+
+The result follows from the compiler pipeline itself. It does not inspect a
+concrete circuit or use a full-circuit computation certificate.
+-/
+
+namespace Zcash.Snark
+
+open Halo2
+
+set_option maxHeartbeats 20000
+
+/-- The verifier query reference assigned by the permutation compiler to one
+concrete column. -/
+def permutationQueryReference
+    (adviceQueryLayout fixedQueryLayout instanceQueryLayout :
+      List (ℕ × ℤ)) :
+    AnyColumn → ColumnRef
+  | ⟨.advice, index⟩ =>
+      .advice (adviceQueryLayout.findIdx (· = (index, 0)))
+  | ⟨.fixed, index⟩ =>
+      .fixed (fixedQueryLayout.findIdx (· = (index, 0)))
+  | ⟨.instance, index⟩ =>
+      .instance (instanceQueryLayout.findIdx (· = (index, 0)))
+
+/-- The verifier CS's variable-width chunking preserves its indexed reference
+stream exactly. -/
+theorem verifierCS_permutationChunks_flatten
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput) [TopLevelShape top] :
+    top.verifierCS.permutationChunks.flatten =
+      (top.permutationColumns.map
+        (permutationQueryReference top.adviceQueryLayout
+          top.fixedQueryLayout top.instanceQueryLayout)).zipIdx := by
+  unfold TopLevelCircuit.verifierCS
+  rw [List.toChunks_flatten]
+  congr 2
+  funext column
+  rcases column with ⟨kind, index⟩
+  cases kind <;> rfl
+
+/-- The query reference compiled from an equality-enabled column is in range and
+selects that column at rotation zero. -/
+theorem permutationQueryReference_coherent
+    {G : Type} [AddCommGroup G] [Inhabited G]
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput)
+    [TopLevelShape top]
+    (urs : URS G) {column : AnyColumn}
+    (hcolumn : column ∈ top.permutationColumns) :
+    PermutationColumnRef.Coherent (top.toVerifierKey urs)
+      (permutationQueryReference top.adviceQueryLayout
+        top.fixedQueryLayout top.instanceQueryLayout column) := by
+  have hquery := top.permutationColumn_mem_queryLayout hcolumn
+  have hIndex (layout : List (ℕ × ℤ)) (count index : ℕ)
+      (hCount : count = layout.length) (h : (index, 0) ∈ layout) :
+      layout.findIdx (· = (index, 0)) < count ∧
+        layout.findIdx (· = (index, 0)) < layout.length ∧
+        (layout.getD (layout.findIdx (· = (index, 0))) (0, 0)).2 = 0 := by
+    have hlt : layout.findIdx (· = (index, 0)) < layout.length :=
+      List.findIdx_lt_length_of_exists ⟨(index, 0), h, by simp⟩
+    exact ⟨hCount.symm ▸ hlt, hlt,
+      by rw [List.getD_findIdx_eq_target layout (index, 0) (0, 0) hlt]⟩
+  rcases column with ⟨kind, index⟩
+  cases kind with
+  | advice =>
+      simpa only [permutationQueryReference, PermutationColumnRef.Coherent,
+        top.toVerifierKey_adviceQueryLayout, TopLevelCircuit.adviceQueryCount] using
+        hIndex _ _ index top.adviceQueryCount_eq_adviceQueryLayout_length hquery
+  | fixed =>
+      simpa only [permutationQueryReference, PermutationColumnRef.Coherent,
+        top.toVerifierKey_fixedQueryLayout, TopLevelCircuit.fixedQueryCount] using
+        hIndex _ _ index top.fixedQueryCount_eq_fixedQueryLayout_length hquery
+  | «instance» =>
+      simpa only [permutationQueryReference, PermutationColumnRef.Coherent,
+        top.toVerifierKey_instanceQueryLayout, TopLevelCircuit.instanceQueryCount] using
+        hIndex _ _ index top.instanceQueryCount_eq_instanceQueryLayout_length hquery
+
+/-- Every permutation reference produced by a top-level circuit's compiler is
+well-routed. No concrete-circuit certificate is required. -/
+theorem _root_.Halo2.TopLevelCircuit.permutationChunkRoutingCoherent
+    {G : Type} [AddCommGroup G] [Inhabited G]
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput)
+    [TopLevelShape top]
+    (urs : URS G) :
+    PermutationChunkRoutingCoherent (top.toVerifierKey urs) := by
+  intro chunk hchunk ref href
+  have hchunkCS : chunk ∈ top.verifierCS.permutationChunks := by
+    simpa only [top.toVerifierKey_permutationChunks] using hchunk
+  have hflat : ref ∈ top.verifierCS.permutationChunks.flatten :=
+    List.mem_flatten.mpr ⟨chunk, hchunkCS, href⟩
+  rw [verifierCS_permutationChunks_flatten] at hflat
+  obtain ⟨i, hi, hreference⟩ := List.mem_iff_getElem.mp hflat
+  have hcolumnIndex : i < top.permutationColumns.length := by
+    simpa only [List.length_zipIdx, List.length_map] using hi
+  rw [← hreference]
+  simp only [List.getElem_zipIdx, Nat.zero_add, List.getElem_map]
+  constructor
+  · exact permutationQueryReference_coherent top urs
+      (List.getElem_mem hcolumnIndex)
+  · rw [← top.permutationColumnCount_eq_permutationColumns_length]
+      at hcolumnIndex
+    exact hcolumnIndex
+
+/-- Halo2's permutation chunk width is positive for every constraint system:
+`csDegree` is at least the permutation argument's baseline degree three. -/
+theorem constraintSystem_chunkLen_pos (cs : ConstraintSystem Fp) :
+    0 < cs.chunkLen := by
+  have hdegree : 3 ≤ csDegree cs :=
+    three_le_constraintDegree cs.gates cs.lookups
+  simp only [ConstraintSystem.chunkLen]
+  omega
+
+/-- The verifier CS emits exactly the circuit-owned ceiling number of chunks. -/
+theorem verifierCS_permutationChunks_length
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput) [TopLevelShape top] :
+    top.verifierCS.permutationChunks.length =
+      top.permutationSetCount := by
+  simp only [TopLevelCircuit.verifierCS]
+  have hchunkLen : 0 < top.chunkLen :=
+    constraintSystem_chunkLen_pos top.constraintSystem
+  rw [List.toChunks_length _ _
+    hchunkLen]
+  simp only [List.length_zipIdx, List.length_map]
+  rw [top.permutationSetCount_eq,
+    top.permutationColumnCount_eq_permutationColumns_length]
+
+/-- A circuit-derived verifying key has exactly the circuit-owned number of
+permutation sets. -/
+@[simp] theorem _root_.Halo2.TopLevelCircuit.toVerifierKey_permutationChunks_length
+    {G : Type} [AddCommGroup G] [Inhabited G]
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput)
+    [TopLevelShape top]
+    (urs : URS G) :
+    (top.toVerifierKey urs).permutationChunks.length =
+      top.permutationSetCount := by
+  rw [top.toVerifierKey_permutationChunks]
+  exact verifierCS_permutationChunks_length top
+
+/-- Each compiler chunk has the standard full-or-final-remainder width. -/
+theorem verifierCS_permutationChunks_getD_length
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput)
+    [TopLevelShape top]
+    (i : ℕ) (hi : i < top.verifierCS.permutationChunks.length) :
+    (top.verifierCS.permutationChunks.getD i []).length =
+      min top.chunkLen
+        (top.permutationColumnCount - i * top.chunkLen) := by
+  simp only [TopLevelCircuit.verifierCS] at hi ⊢
+  have hchunkLen : 0 < top.chunkLen := by
+    exact constraintSystem_chunkLen_pos top.constraintSystem
+  rw [List.toChunks_getD_length top.chunkLen _ hchunkLen i hi]
+  simp only [List.length_zipIdx, List.length_map]
+  rw [top.permutationColumnCount_eq_permutationColumns_length]
+
+/-- Every circuit-derived verifier chunk has the compiler-prescribed width. -/
+theorem _root_.Halo2.TopLevelCircuit.toVerifierKey_permutationChunks_getD_length
+    {G : Type} [AddCommGroup G] [Inhabited G]
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput)
+    [TopLevelShape top]
+    (urs : URS G) (i : ℕ)
+    (hi : i < (top.toVerifierKey urs).permutationChunks.length) :
+    ((top.toVerifierKey urs).permutationChunks.getD i []).length =
+      min top.chunkLen
+        (top.permutationColumnCount - i * top.chunkLen) := by
+  rw [top.toVerifierKey_permutationChunks] at hi ⊢
+  exact verifierCS_permutationChunks_getD_length top i hi
+
+namespace _root_.Halo2.TopLevelCircuit
+
+/-- A closed circuit's compiler supplies all structural verifying-key laws;
+neither field compatibility nor a particular URS is needed for these facts. -/
+instance toVerifierKeyWellFormed
+    {G : Type} [AddCommGroup G] [Inhabited G]
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput) [TopLevelShape top]
+    (urs : URS G) : VerifyingKey.WellFormed (top.toVerifierKey urs) where
+  adviceQueryLayout_length := top.toVerifierKey_adviceQueryCount urs
+  instanceQueryLayout_length := top.toVerifierKey_instanceQueryCount urs
+  fixedQueryLayout_length := top.toVerifierKey_fixedQueryCount urs
+  blindingFactors_add_one_lt_n := by
+    rw [top.toVerifierKey_blindingFactors, top.toVerifierKey_n]
+    have h := top.blindingFactors_add_three_le_domainSize
+    omega
+  chunkLen_pos := by
+    rw [top.toVerifierKey_chunkLen]
+    exact constraintSystem_chunkLen_pos top.constraintSystem
+  permutationChunks_length := top.toVerifierKey_permutationChunks_length urs
+  permutationChunks_getD_length i hi := by
+    rw [top.toVerifierKey_chunkLen]
+    exact top.toVerifierKey_permutationChunks_getD_length urs i hi
+  permutationChunkRoutingCoherent := top.permutationChunkRoutingCoherent urs
+
+end _root_.Halo2.TopLevelCircuit
+
+/-- Every prefix ending before a valid compiler chunk contains `i * chunkLen`
+permutation columns. -/
+theorem verifierCS_permutationChunks_take_flatten_length
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput)
+    [TopLevelShape top]
+    (i : ℕ) (hi : i < top.verifierCS.permutationChunks.length) :
+    (top.verifierCS.permutationChunks.take i).flatten.length =
+      i * top.chunkLen := by
+  unfold TopLevelCircuit.verifierCS at hi ⊢
+  apply List.take_flatten_length_of_dropLast_full
+  · exact List.toChunks_dropLast_full _ _
+      (constraintSystem_chunkLen_pos top.constraintSystem)
+  · exact hi
+
+/-- A local chunk entry is the globally indexed compiler reference at its flat offset. -/
+theorem verifierCS_permutationChunks_getD
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput) [TopLevelShape top]
+    (chunk column : ℕ)
+    (hChunk : chunk < top.verifierCS.permutationChunks.length)
+    (hColumn : column < (top.verifierCS.permutationChunks.getD chunk []).length) :
+    (top.verifierCS.permutationChunks.getD chunk []).getD column ((.advice 0), 0) =
+      (top.permutationColumns.map (permutationQueryReference top.adviceQueryLayout
+        top.fixedQueryLayout top.instanceQueryLayout)).zipIdx.getD
+          (chunk * top.chunkLen + column) ((.advice 0), 0) := by
+  have h := List.flatten_getD_at_chunk ((ColumnRef.advice 0), 0)
+    top.verifierCS.permutationChunks chunk column hChunk hColumn
+  rw [verifierCS_permutationChunks_take_flatten_length top chunk hChunk,
+    verifierCS_permutationChunks_flatten] at h
+  exact h.symm
+
+/-- Top-level keygen exposes the compiler prefix law without requiring downstream
+proofs to unfold a concrete circuit or verifying-key constructor. -/
+theorem _root_.Halo2.TopLevelCircuit.toVerifierKey_permutationChunks_take_flatten_length
+    {G : Type} [AddCommGroup G] [Inhabited G]
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput)
+    [TopLevelShape top]
+    (urs : URS G)
+    (i : ℕ) (hi : i < (top.toVerifierKey urs).permutationChunks.length) :
+    (((top.toVerifierKey urs).permutationChunks.take i).flatten.length) =
+      i * (top.toVerifierKey urs).chunkLen := by
+  rw [top.toVerifierKey_permutationChunks] at hi ⊢
+  rw [top.toVerifierKey_chunkLen]
+  exact verifierCS_permutationChunks_take_flatten_length top i hi
+
+/-- The compiler's chunk family has enough total slots for every permutation
+column, without requiring the family itself to be nonempty. -/
+theorem permutationColumns_length_le_chunks_mul
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput) [TopLevelShape top] :
+    top.permutationColumnCount ≤
+      top.verifierCS.permutationChunks.length * top.chunkLen := by
+  let source :=
+    (top.permutationColumns.map
+      (permutationQueryReference top.adviceQueryLayout
+        top.fixedQueryLayout top.instanceQueryLayout)).zipIdx
+  have hall :
+      (source.toChunks top.chunkLen).Forall
+        fun chunk => chunk.length ≤ top.chunkLen :=
+    List.toChunks_all_le top.chunkLen source
+      (constraintSystem_chunkLen_pos top.constraintSystem)
+  have hbound :=
+    List.flatten_length_le_mul_of_forall
+      (source.toChunks top.chunkLen) top.chunkLen hall
+  rw [List.toChunks_flatten] at hbound
+  have hchunks :
+      top.verifierCS.permutationChunks =
+        source.toChunks top.chunkLen := by
+    unfold TopLevelCircuit.verifierCS
+    dsimp only
+    apply congrArg (List.toChunks top.chunkLen)
+    congr 2
+    funext column
+    rcases column with ⟨kind, index⟩
+    cases kind <;> rfl
+  rw [hchunks]
+  rw [top.permutationColumnCount_eq_permutationColumns_length]
+  simpa only [source, List.length_zipIdx, List.length_map] using hbound
+
+/-- A coherent compiled query reference decodes to the concrete column from
+which the compiler created it. -/
+theorem permutationColumnAddress_queryReference
+    {shape : CircuitShape} {F G : Type}
+    (vk : VerifyingKey shape F G)
+    (adviceQueryLayout fixedQueryLayout instanceQueryLayout :
+      List (ℕ × ℤ))
+    (hadvice : vk.adviceQueryLayout = adviceQueryLayout)
+    (hfixed : vk.fixedQueryLayout = fixedQueryLayout)
+    (hinstance : vk.instanceQueryLayout = instanceQueryLayout)
+    (column : AnyColumn)
+    (hcoherent :
+      PermutationColumnRef.Coherent vk
+        (permutationQueryReference adviceQueryLayout fixedQueryLayout
+          instanceQueryLayout column)) :
+    permutationColumnAddress vk
+        (permutationQueryReference adviceQueryLayout fixedQueryLayout
+          instanceQueryLayout column) = column := by
+  rcases column with ⟨kind, index⟩
+  cases kind with
+  | advice =>
+      rcases hcoherent with ⟨-, hin, -⟩
+      simp only [permutationQueryReference, permutationColumnAddress]
+      rw [hadvice] at hin ⊢
+      rw [List.getD_findIdx_eq_target adviceQueryLayout
+        (index, 0) (0, 0) hin]
+  | fixed =>
+      rcases hcoherent with ⟨-, hin, -⟩
+      simp only [permutationQueryReference, permutationColumnAddress]
+      rw [hfixed] at hin ⊢
+      rw [List.getD_findIdx_eq_target fixedQueryLayout
+        (index, 0) (0, 0) hin]
+  | «instance» =>
+      rcases hcoherent with ⟨-, hin, -⟩
+      simp only [permutationQueryReference, permutationColumnAddress]
+      rw [hinstance] at hin ⊢
+      rw [List.getD_findIdx_eq_target instanceQueryLayout
+        (index, 0) (0, 0) hin]
+
+/--
+For every closed top-level circuit, the permutation compiler's column encoding
+is a round trip.
+-/
+theorem topLevelPermutationColumnAddresses_eq
+    {G : Type} [AddCommGroup G] [Inhabited G]
+    {Config : Type} {PublicInput : TypeMap} [ProvableType PublicInput]
+    (top : TopLevelCircuit Fp Config PublicInput)
+    [TopLevelShape top]
+    (urs : URS G) :
+    top.verifierCS.permutationChunks.flatten.map
+          (fun reference =>
+            permutationColumnAddress (top.toVerifierKey urs) reference.1) =
+      (Halo2.Layout.permColsOf top.constraintSystem).map
+        Halo2.Layout.ColRef.toAny := by
+  rw [verifierCS_permutationChunks_flatten]
+  change
+    List.map
+        (permutationColumnAddress (top.toVerifierKey urs) ∘ Prod.fst)
+        _ =
+      _
+  rw [← List.map_map, List.zipIdx_map_fst]
+  simp only [Halo2.Layout.permColsOf, List.map_map]
+  apply List.map_congr_left
+  intro column hcolumn
+  simp only [Function.comp_apply]
+  have hdecoded := permutationColumnAddress_queryReference
+    (top.toVerifierKey urs)
+    top.adviceQueryLayout top.fixedQueryLayout top.instanceQueryLayout
+    (top.toVerifierKey_adviceQueryLayout urs)
+    (top.toVerifierKey_fixedQueryLayout urs)
+    (top.toVerifierKey_instanceQueryLayout urs)
+    column (permutationQueryReference_coherent top urs hcolumn)
+  rcases column with ⟨kind, index⟩
+  cases kind <;> simpa [permutationQueryReference, Halo2.Layout.ColRef.toAny] using hdecoded
+
+end Zcash.Snark

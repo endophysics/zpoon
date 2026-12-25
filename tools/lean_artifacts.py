@@ -49,7 +49,9 @@ _GIT_PINS = (
     ('Cli', 'leanprover', 'lean4-cli', '34f029c3662d55f9d83b8231c636030769aaa555', 'v4.37.0', 'toml'),
 )
 CORE_MODULES = frozenset({'Init', 'Lean', 'Std', 'Lake'})
-PROJECT_MODULES = {'Zcash': '', 'Tests': '', 'CompElliptic': 'vendor', 'CompPoly': 'vendor'}
+PROJECT_MODULES = {'Zcash': '', 'Tests': '', 'CompElliptic': 'vendor', 'CompPoly': 'vendor',
+                   'Clean': 'vendor', 'Ironwood': 'vendor'}
+RETIRED_MODULES = frozenset({'ZpoonPallas', 'ZpoonIronwood'})
 PACKAGE_MODULES = {
     'Mathlib': 'mathlib', 'Cache': 'mathlib', 'Plausible': 'plausible',
     'LeanSearchClient': 'LeanSearchClient', 'ImportGraph': 'importGraph',
@@ -300,7 +302,7 @@ def package_artifact_roots(lean: Path) -> tuple[Path, ...]:
             raise ValueError(f'indirect Lean package artifact root: {root}')
         if root.is_dir():
             _check_shadowing(root, {prefix for prefix, owner in PACKAGE_MODULES.items() if owner != name}
-                             | PROJECT_MODULES.keys() | CORE_MODULES)
+                             | PROJECT_MODULES.keys() | CORE_MODULES | RETIRED_MODULES)
             roots.append(root)
     return tuple(roots)
 
@@ -308,9 +310,36 @@ def package_artifact_roots(lean: Path) -> tuple[Path, ...]:
 def _check_shadowing(root: Path, reserved) -> None:
     for prefix in reserved:
         # Lean chooses the search root by the first module component.
-        for path in (root / prefix, root / (prefix + '.olean')):
+        for path in (root / prefix, *(root / (prefix + suffix)
+                      for suffix in ('.lean', '.olean', '.olean.private', '.olean.server', '.ir', '.ir.sig'))):
             if path.exists() or path.is_symlink():
                 raise ValueError(f'Lean artifact root shadows a reserved module: {path}')
+
+
+def guard_project_roots(lean: Path) -> None:
+    """Reject conflicting sources and stale or competing compiled module roots before building."""
+    lean = lean.resolve()
+    local = lean / _ARTIFACTS
+    if local.resolve() != local:
+        raise ValueError(f'indirect Lean project artifact root: {local}')
+    owners = {prefix: lean / root for prefix, root in PROJECT_MODULES.items()}
+    dependencies = {prefix: package_source_root(lean, name) for prefix, name in PACKAGE_MODULES.items()}
+    _check_shadowing(local, CORE_MODULES | RETIRED_MODULES | PACKAGE_MODULES.keys())
+    for root in (lean, lean / 'vendor'):
+        _check_shadowing(root, {name for name, owner in owners.items() if root != owner}
+                         | CORE_MODULES | RETIRED_MODULES | PACKAGE_MODULES.keys())
+    for key in ('LEAN_PATH', 'LEAN_SRC_PATH'):
+        if (value := os.environ.get(key)) is None:
+            continue
+        compiled = key == 'LEAN_PATH'
+        expected = ({name: local for name in owners} if compiled else owners) | {
+            name: root / _ARTIFACTS if compiled else root for name, root in dependencies.items()
+        }
+        for item in value.split(os.pathsep):
+            root = Path(os.path.abspath(item))
+            if root.resolve() != root:
+                raise ValueError(f'indirect ambient Lean root: {root}')
+            _check_shadowing(root, {name for name, owner in expected.items() if root != owner} | RETIRED_MODULES)
 
 
 def search_path(lean: Path, *roots: Path, source_only: bool = False) -> str:
@@ -321,7 +350,7 @@ def search_path(lean: Path, *roots: Path, source_only: bool = False) -> str:
         raise ValueError('multiple or invalid Lean artifact roots')
     source_workspace(lean, source_only=source_only)
     for root in roots:
-        _check_shadowing(root, PACKAGE_MODULES.keys() | CORE_MODULES)
+        _check_shadowing(root, PACKAGE_MODULES.keys() | CORE_MODULES | RETIRED_MODULES)
     return os.pathsep.join(paths)
 
 

@@ -17,9 +17,9 @@ from urllib.parse import quote
 sys.dont_write_bytecode = True
 import catalog
 import integrity
-from lean_artifacts import (checked_lean_toolchain, expected_git_packages, package_source_root,
-                            pinned_git_checkout, require_package, selected_lake)
-from lean_owners import PORT_PREFIXES, module_source
+from lean_artifacts import (checked_lean_toolchain, expected_git_packages, guard_project_roots, package_artifact_roots,
+                            package_source_root, pinned_git_checkout, require_package, selected_lake)
+from lean_owners import IRONWOOD_LEGACY, NU8_IRONWOOD_LEGACY, VENDOR_LOCK, locked_vendor_files
 import module_audits
 import native_semantics
 import offline_config
@@ -35,6 +35,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / "requirements/current-contract.json"
 DOC = ROOT / "docs/consensus-coverage.md"
 LAKE = selected_lake()
+IRONWOOD_COMPARE = "Zcash.Runtime.Ironwood.Main"
+IRONWOOD_AXIOMS = Path("tools/ironwood/locks/first-party-axioms.json")
 
 
 def selected_modules(root: Path = ROOT, *, source_names=None) -> tuple[list[str], list[str]]:
@@ -45,29 +47,100 @@ def run_checked(argv: list[str], cwd: Path = ROOT) -> None:
     subprocess.run(argv, cwd=cwd, check=True)
 
 
+def ironwood_axiom_candidate() -> dict:
+    """Inspect already-built bridge declarations before choosing exact native allowances."""
+    package = ROOT / "lean"
+    module_audits.check(ROOT)
+    modules = IRONWOOD_LEGACY - {IRONWOOD_COMPARE}
+    if (package / "Zcash/Experimental/NU8.lean").is_file():
+        modules |= NU8_IRONWOOD_LEGACY
+    ordinary = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())["lean"]["checking"]["permitted_axioms"]
+    candidate = {}
+    for roots in (sorted(modules), [IRONWOOD_COMPARE]):
+        result = integrity.export_environment(ROOT, roots, owned_prefixes=roots, lake=LAKE)
+        candidate.update(integrity.ironwood_certificate_axioms(result["declarations"], ordinary))
+    return candidate
+
+
+def _check_linked_comparator(audit: Path) -> None:
+    """Exercise the audited executable's startup and typed JSON boundary without a proof fixture."""
+    checker = ROOT / "lean/.lake/build/bin/ironwood_compare"
+    runtime = audit / "Comparator.runtime.json"
+    receipt = offline_config.strict_json(runtime.read_text(encoding="utf-8"), runtime)
+    expected = receipt["checkerSha256"]
+    if identity(checker, executable=True)["sha256"] != expected:
+        raise ValueError("linked comparator differs from the runtime audit")
+    job = {
+        "name": "linked-unsupported",
+        "source": {"pool": "ironwood", "revision": "FixedPostNu6_2", "anchor": "", "flags": 3,
+                   "actions": [], "proof": ""},
+        "boundary": {"proof": "", "count": 0, "instances": [], "description": "", "vkTranscript": ""},
+    }
+    probe = audit / "linked-probe.json"
+
+    def run():
+        probe.write_text(json.dumps(job), encoding="utf-8")
+        try:
+            return subprocess.run([str(checker), str(probe)], cwd=ROOT, timeout=20,
+                                  capture_output=True, text=True)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("linked Ironwood comparator exceeded its startup bound") from error
+
+    good = run()
+    if good.returncode:
+        raise ValueError("linked comparator failed on a well-typed unsupported job: " + good.stderr)
+    record = offline_config.strict_json(good.stdout, "linked comparator row")
+    elapsed = record.pop("elapsedMs", None) if isinstance(record, dict) else None
+    if type(elapsed) is not int or elapsed < 0 or record != {
+        "schema": "zcash.ironwood.comparison.v1", "name": job["name"],
+        "result": "unsupported", "acceptedWork": None,
+    }:
+        raise ValueError("linked comparator did not return the expected unsupported row")
+    job["boundary"]["count"] = True
+    bad = run()
+    if bad.returncode == 0 or bad.stdout or "count" not in bad.stderr or "Natural number expected" not in bad.stderr:
+        raise ValueError("linked comparator did not reject Boolean boundary.count before emitting a verdict")
+    if identity(checker, executable=True)["sha256"] != expected:
+        raise ValueError("linked comparator changed during the runtime check")
+    print("linked Ironwood comparator: unsupported job recognized; Boolean count rejected at decoding")
+
+
 def current_model(plain: dict) -> tuple[dict, dict]:
     module_audits.check(ROOT)
+    vendor = locked_vendor_files(ROOT, required=True)
     modules, applications = selected_modules()
+    package_artifact_roots(ROOT / "lean")
     reported = subprocess.check_output([LAKE, "env", "lean", "--version"], cwd=ROOT / "lean", text=True).strip()
     lean = checked_lean_toolchain(ROOT, reported)
-    audited = [*modules, *applications, "Zcash.Meta.CompilerLowering", "Zcash.Meta.IntegrityExport"]
-    run_checked([LAKE, "build", *("+" + module for module in audited), "Tests"], ROOT / "lean")
+    audited = [*modules, *applications, "Zcash.Meta.CompilerLowering", "Zcash.Meta.IntegrityExport",
+               "Zcash.Meta.IronwoodAudit"]
+    run_checked([LAKE, "build", *("+" + module for module in audited), "Tests", "ironwood_compare"], ROOT / "lean")
     for name, pin in expected_git_packages().items():
         pinned_git_checkout(package_source_root(ROOT / "lean", name), pin["rev"], untracked=True)
     integrity.verify_artifact_groups(ROOT, audited, lake=LAKE)
     upgrade_identities.verify_lean(ROOT, lake=LAKE)
     native_semantics.verify_elaborated(ROOT, plain["historical_primitives"], lake=shlex.quote(LAKE))
+    with tempfile.TemporaryDirectory(prefix="zpoon-ironwood-audit-") as temporary:
+        audit = Path(temporary).resolve() / "public"
+        run_checked([sys.executable, "-B", "tools/ironwood/audit.py", "--all-public", str(audit)])
+        _check_linked_comparator(audit)
+    endpoints = ["Verifier", "Installed", "Comparator"]
+    if (ROOT / "lean/Zcash/Experimental/NU8.lean").is_file():
+        endpoints.append("Modern")
     bindings = dict(plain.get("configuration_inputs", {}))
-    port = [module_source(ROOT / "lean", module) for module in modules
-            if module.partition(".")[0] in PORT_PREFIXES]
-    for path in (ROOT / "lean/lakefile.toml", ROOT / "lean/lake-manifest.json", ROOT / "lean/lean-toolchain",
-                 ROOT / "lean/vendor/NOTICE", ROOT / "lean/vendor/LICENSE-APACHE", *port):
-        bindings[path.relative_to(ROOT).as_posix()] = identity(path)["sha256"]
+    bindings.update({"lean/vendor/" + name: sha for name, sha in vendor.items()})
+    for path in ("lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain",
+                 "lean/Zcash/Meta/IronwoodAudit.lean", "tools/ironwood/audit.py", "tools/ironwood/check.py",
+                 "tools/ironwood/prepare.py", VENDOR_LOCK.as_posix(),
+                 IRONWOOD_AXIOMS.as_posix(), *(f"tools/ironwood/locks/{name}.json" for name in endpoints)):
+        bindings[path] = identity(ROOT / path)["sha256"]
+    certificate_axioms = offline_config.strict_json((ROOT / IRONWOOD_AXIOMS).read_text(encoding="utf-8"), IRONWOOD_AXIOMS)
     model = {**plain, "configuration_inputs": bindings,
              "import_policy": integrity.selected_import_policy(modules, applications),
              "allowed_axioms": {"global": lean["checking"]["permitted_axioms"], "claims": {}},
+             "ironwood_certificate_axioms": certificate_axioms,
              "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
-    result = integrity.export_environment(ROOT, modules, lake=LAKE)
+    result = integrity.export_environment(ROOT, modules, lake=LAKE, reviewed_vendor=vendor)
     missing = set(modules) - {row["module"] for row in result["modules"]}
     if missing:
         raise ValueError(f"private export missing selected modules: {sorted(missing)}")
@@ -77,8 +150,12 @@ def current_model(plain: dict) -> tuple[dict, dict]:
     declared = {row["name_text"]: row for row in result["declarations"]}
     imported = {row["module"]: row for row in result["modules"]}
     violations = {json.dumps(row, sort_keys=True) for row in result["integrity_violations"]}
+
+    def export_actor(child):
+        return integrity.export_environment(ROOT, [child], lake=LAKE, reviewed_vendor=vendor)
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for module, env in zip(applications, pool.map(lambda child: integrity.export_environment(ROOT, [child], lake=LAKE), applications), strict=True):
+        for module, env in zip(applications, pool.map(export_actor, applications), strict=True):
             for row in env["declarations"]:
                 name = row["name_text"]
                 if row["home_module"] == module and name == "main":
@@ -87,6 +164,9 @@ def current_model(plain: dict) -> tuple[dict, dict]:
                 declared.setdefault(name, row)
             for row in env["modules"]:
                 imported.setdefault(row["module"], row)
+            for axiom, owner in env["axiom_modules"].items():
+                if result["axiom_modules"].setdefault(axiom, owner) != owner:
+                    raise ValueError(f"conflicting axiom owner: {axiom}")
             for row in env["integrity_violations"]:
                 violations.add(json.dumps(row, sort_keys=True))
     result["declarations"] = [declared[name] for name in sorted(declared)]
@@ -315,7 +395,7 @@ def main() -> int:
     config.add_argument("action", choices=("generate", "check"))
     config.add_argument("--refresh-upgrades", action="store_true", help="regenerate the identity projection using Lean")
     contract = sub.add_parser("contract", help="inspect or explicitly replace the selected integrity contract")
-    contract.add_argument("action", choices=("diff", "update"))
+    contract.add_argument("action", choices=("diff", "update", "ironwood-axioms"))
     contract.add_argument("--apply", action="store_true")
     docs = sub.add_parser("docs", help="generate or check the requirements coverage view")
     docs.add_argument("--check", action="store_true")
@@ -366,6 +446,8 @@ def main() -> int:
             client = ROOT / "examples/public"
             package = ROOT / "lean"
             require_package(package)
+            guard_project_roots(package)
+            locked_vendor_files(ROOT, required=True)
             public_consumer.provision_dependencies(package, client)
             manifest = client / "lake-manifest.json"
             before = None
@@ -428,6 +510,9 @@ def main() -> int:
         if args.command == "contract":
             if args.apply != (args.action == "update"):
                 parser.error("contract replacement requires exactly `contract update --apply`")
+            if args.action == "ironwood-axioms":
+                print(json.dumps(ironwood_axiom_candidate(), indent=2, sort_keys=True))
+                return 0
             current, exported = current_model(model)
             candidate = integrity.propose(ROOT, current, exported)
             if CONTRACT.exists():
