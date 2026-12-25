@@ -6,6 +6,10 @@ claims, and required scenarios. The [coverage view](consensus-coverage.md)
 is generated from it; neither this guide nor a passing receipt changes what
 the catalog requires.
 
+For the optional [Ironwood formal route](ironwood.md), qualify the single
+library's public and linked roots before interpreting any comparison. The
+bounded comparison and its input lineage do not qualify a network upgrade.
+
 ## 1. Define the boundary
 
 Set `UPGRADE` to the catalog label being qualified, for example `NU7`.

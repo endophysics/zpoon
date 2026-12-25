@@ -357,6 +357,10 @@ def check_actual_production_alias() -> None:
         workspace = Path(temporary).resolve()
         package = workspace / "lean"
         shutil.copytree(ROOT / "lean", package, ignore=shutil.ignore_patterns(".lake"))
+        vendor_lock = Path("tools/ironwood/locks/sources.json")
+        if (ROOT / vendor_lock).is_file():
+            (workspace / vendor_lock).parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / vendor_lock, workspace / vendor_lock)
         provision_dependencies(ROOT / "lean", package)
         source = package / "Zcash/IntegrityControlAlias.lean"
         imports = ("Zcash.Chain.Historical.Spec", "Zcash.Validation.Historical.Exec")

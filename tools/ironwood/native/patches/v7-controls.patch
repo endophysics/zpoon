@@ -1,0 +1,32 @@
+--- a/crates/shielded-native/src/protocol.rs
++++ b/crates/shielded-native/src/protocol.rs
+@@ -19,6 +19,8 @@
+ 
+ static VK: LazyLock<VerifyingKey> =
+     LazyLock::new(|| VerifyingKey::build(OrchardCircuitVersion::PostNu6_3));
++static WRONG_VK: LazyLock<VerifyingKey> =
++    LazyLock::new(|| VerifyingKey::build(OrchardCircuitVersion::FixedPostNu6_2));
+ static VALUE_BASE: LazyLock<pallas::Point> =
+     LazyLock::new(|| pallas::Point::hash_to_curve("z.cash:Orchard-cv")(b"v"));
+ 
+@@ -109,12 +111,18 @@
+         sum += cv_point;
+         keys.push((rk, rk_raw));
+     }
++    let control = std::env::var("ZPOON_NATIVE_CONTROL").expect("qualification control required");
++    let vk = match control.as_str() {
++        "wrong-key" => &*WRONG_VK,
++        "raw-length" => &*VK,
++        _ => panic!("unknown qualification control"),
++    };
+     let proof = hex::decode(&bundle.proof).map_err(|_| "invalid proof hex")?;
+-    if proof.len() != Proof::expected_proof_size(bundle.actions.len()) {
++    if control != "raw-length" && proof.len() != Proof::expected_proof_size(bundle.actions.len()) {
+         return Err(invalid(InvalidCode::ProofLength, "proof", None));
+     }
+     let proof = Proof::new(proof);
+-    let accepted = proof.verify(&VK, &instances).is_ok();
++    let accepted = proof.verify(vk, &instances).is_ok();
+     let mut receipts = Vec::with_capacity(keys.len() + 2);
+     receipts.push(Receipt {
+         role: "aggregateProof",

@@ -17,6 +17,7 @@ namespace Zcash.Meta.IntegrityExport
 private structure Arguments where
   modules : Array Name
   ownedPrefixes : Array String
+  dependencyModules : NameSet
   checkClosure : Bool
 
 private def moduleName (text : String) : Except String Name :=
@@ -26,28 +27,28 @@ private def moduleName (text : String) : Except String Name :=
     .ok text.toName
 
 private partial def parseArguments (arguments : List String) : Except String Arguments :=
-  go arguments #[] #[] false
+  go arguments { modules := #[], ownedPrefixes := #[], dependencyModules := {}, checkClosure := false }
 where
-  go : List String → Array Name → Array String → Bool → Except String Arguments
-    | [], modules, prefixes, checkClosure =>
-        if modules.isEmpty then
+  go : List String → Arguments → Except String Arguments
+    | [], args =>
+        if args.modules.isEmpty then
           .error "at least one --module MODULE is required"
         else
-          let ownedPrefixes := if prefixes.isEmpty then #["Zcash"] else prefixes
-          .ok { modules, ownedPrefixes, checkClosure }
-    | "--" :: rest, modules, prefixes, checkClosure =>
-        go rest modules prefixes checkClosure
-    | "--check-closure" :: rest, modules, prefixes, _ =>
-        go rest modules prefixes true
-    | "--module" :: module :: rest, modules, prefixes, checkClosure => do
-        go rest (modules.push (← moduleName module)) prefixes checkClosure
-    | "--owned-prefix" :: ownedPrefix :: rest, modules, prefixes, checkClosure =>
+          .ok { args with ownedPrefixes := if args.ownedPrefixes.isEmpty then #["Zcash"] else args.ownedPrefixes }
+    | "--" :: rest, args => go rest args
+    | "--check-closure" :: rest, args => go rest { args with checkClosure := true }
+    | "--module" :: module :: rest, args => do
+        go rest { args with modules := args.modules.push (← moduleName module) }
+    | "--owned-prefix" :: ownedPrefix :: rest, args =>
         if ownedPrefix.isEmpty then
           .error "--owned-prefix must not be empty"
         else
-          go rest modules (prefixes.push ownedPrefix) checkClosure
-    | flag :: _, _, _, _ =>
-        .error s!"unknown or incomplete argument {flag}; expected --module MODULE, --owned-prefix PREFIX or --check-closure"
+          go rest { args with ownedPrefixes := args.ownedPrefixes.push ownedPrefix }
+    | "--dependency-module" :: module :: rest, args => do
+        let name ← moduleName module
+        go rest { args with dependencyModules := args.dependencyModules.insert name }
+    | flag :: _, _ =>
+        .error s!"unknown or incomplete argument {flag}"
 
 private def matchesPrefix (head value : String) : Bool :=
   value == head || value.startsWith (head ++ ".")
@@ -59,8 +60,11 @@ private def homeModule? (environment : Environment) (name : Name) : Option Name 
   let index ← environment.getModuleIdxFor? name
   environment.header.moduleNames[index]?
 
-private def isOwnedDeclaration (environment : Environment) (prefixes : Array String) (name : Name) : Bool :=
-  (homeModule? environment name).any (isOwnedModule prefixes)
+private def inventoriesDeclarations (args : Arguments) (name : Name) : Bool :=
+  !args.dependencyModules.contains name && isOwnedModule args.ownedPrefixes name
+
+private def isOwnedDeclaration (environment : Environment) (args : Arguments) (name : Name) : Bool :=
+  (homeModule? environment name).any (inventoriesDeclarations args)
 
 private partial def nameJson : Name → Json
   | .anonymous => .null
@@ -225,7 +229,7 @@ private def visibility (name : Name) : String :=
 
 private def declarationJson
     (environment : Environment) (publicEnvironment : Option Environment)
-    (prefixes : Array String) (name : Name) (information : ConstantInfo) : IO Json := do
+    (args : Arguments) (name : Name) (information : ConstantInfo) : IO Json := do
   wellFormedExpression name "type" information.type
   if let some body := semanticBody? information then
     wellFormedExpression name "definition body" body
@@ -235,7 +239,7 @@ private def declarationJson
   let typeDependencies := directDependencies information.type
   let bodyDependencies := (semanticBody? information).map directDependencies |>.getD #[]
   let semanticDependencies := sortedDistinct (typeDependencies ++ bodyDependencies)
-  let ownedDependencies := semanticDependencies.filter (isOwnedDeclaration environment prefixes)
+  let ownedDependencies := semanticDependencies.filter (isOwnedDeclaration environment args)
   let violations := runtimeViolations environment name information axioms
   let implementedBy := (Lean.Compiler.getImplementedBy? environment name).map (fun n => .str n.toString) |>.getD .null
   let loweringOf := (compilerLoweringOf? environment name).map (fun n => .str n.toString) |>.getD .null
@@ -318,18 +322,27 @@ private unsafe def exportInventory (arguments : Arguments) : IO Json := do
   let publicModules := (Array.range environment.header.moduleNames.size).filterMap fun index => do
     let name ← environment.header.moduleNames[index]?
     let data ← environment.header.moduleData[index]?
-    if data.isModule && isOwnedModule arguments.ownedPrefixes name then some name else none
+    if data.isModule && inventoriesDeclarations arguments name then some name else none
   let publicEnvironment ← if publicModules.isEmpty then pure none else
     some <$> Lean.importModules (level := .exported)
       (publicModules.map fun module => ({ module, isExported := true } : Import)) {}
-  let constants :=
-    (environment.toKernelEnv.constants.toList.toArray
-      |>.filter fun (name, _) => isOwnedDeclaration environment arguments.ownedPrefixes name)
-      |>.qsort fun (left, _) (right, _) => Name.lt left right
+  let constants : Array (Name × ConstantInfo) :=
+    (environment.toKernelEnv.constants.fold (init := #[]) fun selected name info =>
+      if isOwnedDeclaration environment arguments name then selected.push (name, info) else selected
+    ).qsort fun (left, _) (right, _) => Name.lt left right
   let declarations ← constants.mapM fun (name, information) =>
-    declarationJson environment publicEnvironment arguments.ownedPrefixes name information
+    declarationJson environment publicEnvironment arguments name information
   let mut violations := #[]
+  let mut seenAxioms : NameSet := {}
+  let mut axiomModules := []
   for declaration in declarations do
+    for item in (declaration.getObjValD "axioms").getArr?.toOption.getD #[] do
+      let .str text := item | continue
+      let name := text.toName
+      unless seenAxioms.contains name do
+        seenAxioms := seenAxioms.insert name
+        if let some home := homeModule? environment name then
+          axiomModules := (text, Json.str home.toString) :: axiomModules
     let name := Json.getObjValD declaration "name_text"
     let entries := Json.getObjValD declaration "integrity_violations"
     for entry in (Json.getArr? entries).toOption.getD #[] do
@@ -349,8 +362,10 @@ private unsafe def exportInventory (arguments : Arguments) : IO Json := do
     ("toolchain", .mkObj [("lean", .str Lean.versionString)]),
     ("requested_modules", .arr <| arguments.modules.map (fun name => .str name.toString)),
     ("owned_prefixes", .arr <| arguments.ownedPrefixes.map .str),
+    ("dependency_modules", .arr <| (arguments.dependencyModules.toArray.map Name.toString).qsort (· < ·) |>.map .str),
     ("modules", modulesJson environment arguments),
     ("declarations", .arr declarations),
+    ("axiom_modules", Json.mkObj axiomModules),
     ("integrity_violations", .arr violations)
   ] ++ closureFields
 

@@ -1,41 +1,50 @@
-ZPOON Pallas: selected source and changes
+ZPOON: selected source and changes
 
-These files are a modified subset, not the upstream packages. The original
-copyright and author notices are retained. The Apache-2.0 option is selected
-for both dependencies; see LICENSE-APACHE. No Ironwood source or Vesta fast
-coordinate implementation is imported here.
+These are modified subsets, not the upstream packages. Original copyright
+and author notices are retained. The vendored files themselves are the
+complete port. tools/ironwood/locks/sources.json selects their bytes;
+tools/ironwood/prepare.py --check checks membership and hashes. For a
+per-file patch compare with the paths below at the pinned revisions. No
+second Zcash module root, curve implementation or certificate checker is
+installed. The upstream lock is tools/ironwood/locks/ironwood.json. The
+package uses Lean 4.37.1 and the Mathlib revision in lean/lake-manifest.json
+instead of the upstream 4.30.0 environment.
 
-Source selection: https://github.com/zcash/ironwood
-6ea8611d82582c0a4666332b7dd0c83f9e31642b, lake-manifest.json. That workspace
-pins Lean and Mathlib 4.30.0. ZPOON and its consumers use 4.37.1. Importing
-the Ironwood workspace would also bring another Zcash module root. The
-upstream curve modules use native certificates; the port replaces those
-needed here. Only this package depends on the port. No module name changes.
+https://github.com/zcash/ironwood
+6ea8611d82582c0a4666332b7dd0c83f9e31642b (MIT OR Apache-2.0)
+See Ironwood/{COPYING.md,LICENSE-MIT,LICENSE-APACHE}. Ironwood/**/*.lean
+corresponds to Zcash/**/*.lean; only module names change, not the defining
+namespaces. Adapted imports and census, proof tactics, API compatibility,
+resource settings and readCons (with equality proof). Common/UniformPMF.lean
+supplies the former finite uniform distribution interface. Includes the
+selected key, circuit, transcript and honest byte fixtures. The deployment
+identification is a separate premise, not a consequence of import.
+
+https://github.com/Verified-zkEVM/clean
+e4f973bf3aed32673cdb9c381ec5671535bae051 (MIT; Clean/LICENSE)
+Same source paths. Circuit elaboration and proof compatibility changes.
 
 https://github.com/daira/CompElliptic
-2c0444035a84db957f27f06433715058d1e890ad (Apache-2.0 OR MIT)
-Every retained file below has the same path under CompElliptic/ at that
-revision. All have been ported to module/public import and exposed public
-sections. Additional changes:
-
+2c0444035a84db957f27f06433715058d1e890ad (Apache-2.0 option; LICENSE-APACHE)
+Same source paths. Shared Pallas files use module/public import and exposed
+public sections. Additional changes:
   CoordinateSystem, ScalarMul, CurveOrder, Encodings/{Common,Pasta},
   Fields/Residue: module port only.
   CurveForms/ShortWeierstrass: updated conditional rewrite names.
-  Fields/Sqrt: updated conditional rewrites; require the root-order proof
-    explicitly, instead of a native-evaluation default.
+  Fields/Sqrt: conditional rewrites; require the root-order proof explicitly.
   Fields/Pasta: use norm_num for small prime leaves, share pallasBasePart,
     increase kernel recursion depth locally, check the two roots by modular
     reduction, omit native examples.
-  Curves/Pasta: omit compiler-only examples. Mark the closed Pallas and
+  Curves/Pasta: omit compiler-only examples. Keep both closed Pallas and
     Vesta fintypePoints aliases noncomputable to avoid enumerating the
     fields at native startup. The generic instance and proofs are unchanged.
+The downstream verifier also uses PastaOrder, projective, scalar/MSM and
+encoding support. Proof/API and compiler compatibility changes for those
+leaves are separate from the shared Pallas order proof.
 
 https://github.com/Verified-zkEVM/CompPoly
-d458e5cebd364b15660ff8de20ec964dcd52c120 (Apache-2.0)
-  CompPoly/Fields/PrattCertificate: only the list certificate and its proof
-    (section New). Module port and import Mathlib.Tactic.NormNum.Prime.
-
-The included files are the complete port. To reconstruct a per-file unified
-diff, compare each vendor/**/*.lean against the same relative path under its
-pinned repository (diff -u ORIGINAL PORT). Upstream Curves/PastaOrder and
-its native order witness are not part of this source set.
+d458e5cebd364b15660ff8de20ec964dcd52c120 (Apache-2.0; CompPoly/LICENSE)
+Same source paths. Polynomial support ported to the selected Mathlib API.
+Fields/PrattCertificate retains the shared list certificate and its proof
+(section New), not the generator. Module port and import
+Mathlib.Tactic.NormNum.Prime.

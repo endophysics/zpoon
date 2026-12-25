@@ -12,15 +12,15 @@ the Lean version selected by [`lean/lean-toolchain`](../lean/lean-toolchain):
 ```sh
 git submodule update --init --recursive
 elan toolchain install "$(cat lean/lean-toolchain)"
-(cd lean && lake exe cache get $(grep -hrE '^(public )?import Mathlib\.' vendor | awk '{print $NF}' | sort -u))
+(cd lean && lake exe cache get $(python3 -B ../tools/module_audits.py --mathlib-cache))
 (cd lean && lake build)
 ```
 
 The cache command fetches artifacts for the locked mathematical imports.
 An uncached build can instead compile those modules locally. Do not update
-the lock to obtain a cache hit. `lake build` includes the Pallas public
-entries, not their JSON workers. See [concrete checks](public-api.md#concrete-pallas)
-for the external client, audit and native boundaries.
+the lock to obtain a cache hit. `lake build` includes the Pallas and
+Ironwood public entries, not their JSON workers. See [Pallas](public-api.md#concrete-pallas)
+and [Ironwood](ironwood.md) for external clients, audits and native boundaries.
 
 For Rust and native provider work, use the toolchain in
 [`rust-toolchain.toml`](../rust-toolchain.toml) and follow the
@@ -41,6 +41,12 @@ install -m 755 .githooks/pre-commit "$hooks/pre-commit"
 
 The installed copy covers all linked worktrees. It scans staged text additions
 locally, redacts findings, and blocks commits on findings or scan errors.
+Seven public vendor checksums trigger the generic API key rule because their
+filenames contain `Key` or `Auth`. The hook ignores only those exact values,
+not paths or rules. Before replacing a fingerprint, verify the checksum in
+`tools/ironwood/locks/sources.json` and `requirements/current-contract.json`
+against the file in `lean/vendor/`. Run `printf %s "$checksum" | betterleaks
+fingerprint` with the lowercase hexadecimal checksum and reinstall the hook.
 
 ## Check the setup
 
