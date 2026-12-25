@@ -15,11 +15,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 import integrity
+import public_consumer
 import review_transport as transport
 import source_inventory
-from lean_owners import module_source
+from lean_artifacts import checked_lean_toolchain
+from offline_config import keys
 from pallas import inventory
 
+import client_artifacts
+import client_controls
 import controls
 import history
 import history_reader
@@ -28,6 +32,10 @@ import primitive
 from history_source import identity, require, same, wire
 
 MANIFEST = 'redpallas-evidence.json'
+CLIENT_FIELDS = ('schema', 'client', 'target', 'toolchain', 'toolchain_version', 'package_inputs', 'inputs',
+                 'build_ms', 'linked', 'executable_sha256', 'sources', 'bindings')
+CONFIG_FILES = {'lakefile.toml', 'lake-manifest.json', 'lean-toolchain'}
+ARTIFACT_FIELDS = {'artifact', 'artifact_root', 'artifact_sha256', 'available_regions'}
 LIMIT = 200_000_000
 CLAIMS = {
     'bytes': 'Zcash.Primitives.RedPallas.verify_iff',
@@ -54,9 +62,7 @@ def expected_files():
 def client_projection(path):
     """Keep the fresh client and all bindings, not temporary host paths."""
     record, = transport.load(path)
-    keep = ('schema', 'client', 'target', 'toolchain', 'toolchain_version', 'package_inputs', 'inputs',
-            'build_ms', 'linked', 'executable_sha256', 'sources', 'bindings')
-    data = {key: record[key] for key in keep}
+    data = {key: record[key] for key in CLIENT_FIELDS}
     for row in data['sources'].values():
         del row['source']
     for edge in data['bindings']:
@@ -66,25 +72,71 @@ def client_projection(path):
     return {'original': identity(path), 'observation': data}
 
 
-def check_client(data, compiler):
-    client = transport.load(data / 'client-portable.json')['observation']
-    same([client['target'], client['client'], client['toolchain_version']],
-         ['redpallas_client', 'RedPallasClient', compiler['version']], 'public consumer selection')
-    require(client['linked']['elapsed_ms'] <= 1000 * client['linked']['timeout_seconds'], 'public client startup')
-    for name, digest in client['package_inputs'].items():
-        same(transport.digest(ROOT / 'lean' / transport.relative(name)), digest, f'client package {name}')
-    sources = client['sources']
-    require({'RedPallasClient', 'Zcash.Primitives.RedPallas', 'Zcash.Primitives.RedPallas.Proofs'} <= sources.keys(),
-            'client source closure')
-    for name, row in sources.items():
-        require(not name.startswith(('Zcash.Runtime', 'Zcash.Validation', 'Tests')), f'foreign client module {name}')
-        path = ROOT / 'examples/public/RedPallasClient.lean' if name == 'RedPallasClient' else module_source(ROOT / 'lean', name)
-        same(transport.digest(path), row['source_sha256'], f'client source {name}')
-    fields = ('module', 'phase', 'implicit', 'exported', 'import_all')
-    expected = [(owner, *(edge[k] for k in fields)) for owner, row in sources.items() for edge in row['imports']]
-    actual = [(edge['importer'], *(edge[k] for k in fields)) for edge in client['bindings']]
-    same(sorted(actual), sorted(expected), 'client import bindings')
-    return {'modules': len(sources), 'bindings': len(actual), 'executable': client['executable_sha256']}
+def _client_metadata(report, version, package_inputs, consumer_toolchain):
+    keys(report, {'original', 'observation'}, 'portable client')
+    original = keys(report['original'], {'bytes', 'sha256'}, 'original client report')
+    require(type(original['bytes']) is int and original['bytes'] > 0 and
+            client_artifacts.valid_digest(original['sha256']), 'original client identity')
+    client = keys(report['observation'], CLIENT_FIELDS, 'client observation')
+    same([client['schema'], client['target'], client['client'], client['toolchain'], client['toolchain_version']],
+         ['zpoon.public-consumer.closure.v3', 'redpallas_client', 'RedPallasClient', public_consumer.TOOLCHAIN,
+          version], 'client selection')
+    same(client['package_inputs'], package_inputs, 'client package inputs')
+    # Only the consumer's toolchain file was copied verbatim. Its Lake config
+    # and manifest contained temporary paths; their digests are observations.
+    inputs = client['inputs']
+    require(isinstance(inputs, dict) and inputs.keys() == CONFIG_FILES and
+            inputs['lean-toolchain'] == consumer_toolchain and
+            all(client_artifacts.valid_digest(value) for value in inputs.values()), 'client consumer inputs')
+    require(client_artifacts.valid_digest(client['executable_sha256']), 'client executable digest')
+    linked = keys(client['linked'], {'elapsed_ms', 'timeout_seconds'}, 'linked client')
+    require(type(client['build_ms']) is int and client['build_ms'] >= 0 and
+            type(linked['elapsed_ms']) is int and type(linked['timeout_seconds']) is int and
+            linked['timeout_seconds'] == public_consumer._LINKED_STARTUP_TIMEOUT and
+            0 <= linked['elapsed_ms'] <= 1000 * linked['timeout_seconds'], 'public client startup')
+    return client
+
+
+def check_client(data, compiler, *, challenge=False):
+    """Derive one expectation from selected files, never from reported imports."""
+    package = ROOT / 'lean'
+    example = ROOT / 'examples/public'
+    version = compiler['version']
+    toolchain = checked_lean_toolchain(ROOT, version)['toolchain']
+    require(toolchain == public_consumer.TOOLCHAIN == (package / 'lean-toolchain').read_text().strip()
+            == (example / 'lean-toolchain').read_text().strip(), 'selected client toolchain')
+    package_inputs = {name: transport.digest(package / name) for name in CONFIG_FILES}
+    consumer_toolchain = transport.digest(example / 'lean-toolchain')
+    sources = public_consumer._scan(example / 'RedPallasClient.lean', package, client_module='RedPallasClient')
+    require({'Zcash.Primitives.RedPallas', 'Zcash.Primitives.RedPallas.Proofs'} <= sources.keys(),
+            'missing public RedPallas refinement')
+    for name, node in sources.items():
+        require(not (name + '.').startswith(('Zcash.Validation.', 'Zcash.Chain.', 'Zcash.Experimental.')),
+                f'primitive client imported orchestration: {name}')
+        del node['source']
+    # The producer queries importers in sorted order and preserves --deps order
+    # within each header, including the two implicit Init phases.
+    expected = [{'importer': name, **edge} for name in sorted(sources) for edge in sources[name]['imports']]
+
+    def check(report):
+        client = _client_metadata(report, version, package_inputs, consumer_toolchain)
+        observed = client['sources']
+        require(isinstance(observed, dict) and observed.keys() == sources.keys(), 'client source closure')
+        same(observed, sources, 'client source header')
+        bindings = client['bindings']
+        require(isinstance(bindings, list) and len(bindings) == len(expected), 'client import bindings')
+        for row, edge in zip(bindings, expected, strict=True):
+            require(isinstance(row, dict) and row.keys() == edge.keys() | ARTIFACT_FIELDS and
+                    all(type(row[k]) is type(v) and row[k] == v for k, v in edge.items()), 'client import bindings')
+        groups = client_artifacts.check(bindings)
+        return {'modules': len(sources), 'bindings': len(bindings), 'artifactGroups': groups,
+                'executable': client['executable_sha256']}
+
+    report = transport.load(data / 'client-portable.json')
+    result = check(report)
+    if challenge:
+        result['controls'] = client_controls.run(report, check)
+    return result
 
 
 def contract_selection():
@@ -125,7 +177,7 @@ def verify(data, args):
     same(transport.load(data / MANIFEST), seal(data, args.source_inventory, args.revision), 'evidence selection')
     compiler = transport.load(data / 'audit/inventory.json')['compiler']
     audit = inventory.verify_audit('redpallas', data / 'audit', ROOT.parent, compiler)
-    client = check_client(data, compiler)
+    client = check_client(data, compiler, challenge=True)
     mutations = controls.campaign(data)
     vectors = primitive.controls(data / 'primitive')
     same(vectors, transport.load(data / 'primitive-controls.json'), 'primitive reader attack outcomes')
@@ -133,7 +185,7 @@ def verify(data, args):
     same(attacks, transport.load(data / 'history-controls.json'), 'history reader attack outcomes')
     outcomes = transport.load(data / 'history' / history_reader.REPORT)['outcomes']
     return {'client': client, 'audit': audit, 'primitive': vectors['pristine'], 'controls': mutations,
-            'readerRefusals': len(vectors['controls']) + len(attacks['resealedAttacksRejected']),
+            'readerRefusals': len(client['controls']) + len(vectors['controls']) + len(attacks['resealedAttacksRejected']),
             'history': {actor: {k: outcomes[actor][k] for k in ('acceptedOriginals', 'attempts', 'tip')}
                         for actor in ('default', 'local')}}
 
