@@ -217,6 +217,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
 an actual replay, never a caller-provided inventory, score, or tip. -/
 def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     (tree : TreeControl := fun _ => none) : IO Unit := do
+  let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
   let maxFrame := 32 * 1024 * 1024
   let (limit,args) := match args with
     | "--frame-bytes" :: n :: rest => (n.toNat?.getD 0,rest)
@@ -237,7 +238,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
-    ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes⟩
+    ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,workers⟩
   try
     report replay state .checked (some 0) 0 true #[]
     -- The wire limit includes LF. Frames strips that byte and discards an

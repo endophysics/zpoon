@@ -271,7 +271,7 @@ def production (p : NU8Acceptance.Providers) (session : Nat) (log : Log) (c : Ec
 
 theorem collect_erases (p session log c plan) :
     (collect prim p session log c plan).code = production p session log c plan := by
-  simp only [collect,production,NU8Acceptance.collect]
+  simp only [collect,production,NU8Acceptance.collect,NU8Acceptance.collectWith]
   cases TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent c.prepared.proposal with
   | error => rfl
   | ok =>

@@ -227,6 +227,14 @@ name = "nu8_acceptance_controls"
 root = "Tests.NU8AcceptanceControls"
 
 [[lean_exe]]
+name = "nu8_parallel_faults"
+root = "Tests.NU8ParallelFaults"
+
+[[lean_exe]]
+name = "nu8_parallel_scripts"
+root = "Tests.NU8ParallelScripts"
+
+[[lean_exe]]
 name = "nu8_selection"
 root = "Zcash.Runtime.NU8SelectionMain"
 

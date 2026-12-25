@@ -3261,6 +3261,177 @@ it. Both stop this dependent sequence. `report.json` checkpoints `last`
 before the next attempt, accounts for unattempted proposals and distinguishes
 unstable reproduction (no new witness) from successful shrinkage.
 
+### Experimental NU8 parallel authorization and SpendAuth
+
+Use the configured NU8 profiles and `products` directory from **Generated
+NU8 histories** above. Use absolute paths to the five source-matched runtime
+roles, not the fixture factory. Build outside the source tree where indicated.
+The acceptance and selection workers are still serial by default. Put
+`--parallel N` **before** the ordinary worker options (`N` from 1 to 8).
+Width one still isolates workers; it is not the reference implementation.
+
+```bash
+(cd lean && lake build nu8_acceptance nu8_acceptance_controls nu8_selection \
+  nu8_transport_worker nu8_parallel_faults nu8_parallel_scripts \
+  Zcash.Runtime.NU8ParallelCost Tests.NU8ParallelClosure Tests.NU8ParallelPlan Tests.NU8SpendBatch \
+  Zcash.Meta.CompilerLowering)
+bin=$PWD/lean/.lake/build/bin
+providers=(--sha "$SHA" --blake "$BLAKE" --native "$NATIVE" --pq "$PQ" --shielded "$SHIELDED")
+originals=(--inputs "$W/worker" --products "$OUT/products")
+python3 -B tools/nu8_parallel_audit.py --output "$OUT/audit"
+python3 -B tools/nu8_parallel_history.py run "${originals[@]}" --out "$OUT/exact" \
+  --worker "$bin/nu8_acceptance" --controls "$bin/nu8_acceptance_controls" "${providers[@]}"
+python3 -B tools/nu8_parallel_selection.py run --inputs "$W/worker" --out "$OUT/selection" \
+  --selection "$bin/nu8_selection" --workers 4 "${providers[@]}"
+python3 -B tools/nu8_transport_integration.py --evidence "$W/worker" --out "$OUT/transport" \
+  --parallel 2 --worker "$bin/nu8_acceptance" --test-worker "$bin/nu8_transport_worker" "${providers[@]}"
+"$bin/nu8_parallel_faults" --model
+python3 -B tests/test_nu8_parallel_faults.py "$W/worker" "$SHA" "$BLAKE" "$NATIVE" "$PQ" "$SHIELDED" "$OUT/faults"
+python3 -B tools/nu8_parallel_scripts.py vectors --legacy-requests "$LEGACY_REQUESTS" \
+  --legacy-native "$NATIVE" --pq-native "$PQ" --out "$OUT/scripts"
+```
+
+For the no-native public client, take a block and its actual installed
+predecessor, not an after-image or an arbitrary transaction list:
+
+```sh
+PYTHONPATH=tools python3 -B - "$OUT/exact/older-native-serial" <<'PY'
+from pathlib import Path
+from sys import argv
+from nu8_parallel_model import plan
+from review_transport import load
+r = Path(argv[1])
+p = plan(load(r/'2.request.json')['blocks'][0], load(r/'1.json')['observed'])
+print(p['status'], p['binding']['sourceSha256'], {f: len(xs) for f,xs in p['jobs'].items()})
+PY
+```
+
+`plan` is conditional demand, not preflight or a validation result. The
+paired reader also runs `project` on the checked trace. Compare
+`models.models.individualIllustration` with
+`futureLowerActionProofCoefficientOnly` in `comparison.json` **per attempt**:
+both price the same original jobs. Work, critical path and bounded waves
+are illustrative units, not clocks. A changed format or circuit requires
+new supported-source claims and regenerated inputs.
+
+The plan in Lean retains the entire owner and dependent job. Coin and
+nullifier resolution, effects, roots and publication keep their existing
+order. Within a family, each VM executes its own continuations; each bundle
+has a separate exchange. Recovery waits for successful bundle decoding,
+not authorization. The owner joins in source order, drains the last wave,
+and stops further dispatch at the logical cut. No pending queue or in-attempt
+retry. The prepared source, admitted request buffers and per-site metadata
+remain live; allow up to a wave of isolated workers and response buffers
+in addition to the logical retention cap. An abandoned external session
+must be reaped by its supervisor. Deadlines, request/response caps and
+worker counts are operational, not deployment limits.
+
+The serial shielded process must finish before the collector checks the
+whole response inventory, framing and request echoes, then decodes evidence.
+Authorization is a separate check. An isolated bad echo or malformed line
+does not end dispatch: the combined process can still fail. A process
+refusal or aggregate byte overflow can close the cut. In contrast, a VM
+negative closes that input prefix even if a speculative provider fails.
+
+The one-shot and historical script supervisors retire their private process
+groups before releasing the leader PID, including after a valid response.
+This requires same-credential descendants that stay in the group. It does
+not contain session escape or forcible destruction of the supervisor.
+Use `python3 -I -S -B tests/nu8-acceptance/Transport.py -v` on the target host.
+
+`NU8ParallelIO.reconstruction` derives the reached stores and public result
+from entered IO calls. `NU8ParallelIO.accepted` additionally needs the
+original fidelity and provider truth assumptions. The comparison fixes
+owner, source, realizations, operational quotas and coin reporting. It
+assumes authentic task handles, per-input VM outcomes and counter readings,
+line-independent raw shielded process behavior and a fixed recovery exchange.
+It does not assume equality of collected families. Caught failures are
+values. A client that cannot return an IO result needs separate availability
+and supervision; the theorem does not prove OS progress, native cryptography
+or equality of contention-dependent timeouts.
+
+`NU8ParallelCost.physical` accounts for the joined wave, including retired
+and suspended tasks. A lost prefix reserves its full input allowance;
+reported events need not equal issued requests. The output bound counts
+shielded response bytes, not total memory. `private_prefix` follows the
+selected ticket and successful rewind through the failing edge. Run
+`(cd lean && lake env lean Tests/NU8ParallelClosure.lean)` for the public
+types, consumer and axiom lists.
+
+Use separate extracted directories for the original selection (`$PRIOR`)
+and the closure capsule (`$FIXED`). Run from the **separately authenticated
+reader source**. Do not overwrite the issued sources in either extraction.
+Select the closure manifest hash independently. Readback does not launch a
+native process or rerun the kernel audit.
+
+```sh
+python3 -B tools/nu8_parallel_closure.py "$FIXED" \
+  --prior "$PRIOR" --manifest-sha256 "$CLOSURE_MANIFEST"
+NU8_PARALLEL_REVIEW_BUNDLE="$PRIOR" NU8_PARALLEL_CLOSURE_BUNDLE="$FIXED" \
+  python3 -B tests/test_nu8_parallel_closure.py -v
+NU8_PARALLEL_REVIEW_BUNDLE="$PRIOR" python3 -B tests/test_nu8_parallel_fault_review.py -v
+python3 -B tools/nu8_parallel_precedence.py check --prior "$PRIOR" --out "$FIXED/evidence/precedence"
+```
+
+The precedence reader checks reached events against the original block and
+predecessor, including zero-call inputs and the PQ and recovery paths. A
+matching published state does not establish that the work was done. Issued
+tasks must also match the source sites, byte and operation counts, barriers
+and drained waves. The interrupted VM probe counts events **before** the
+unanswered invocation, not a successful receipt. The closure controls select
+new seals for contradictory records on ordinary copies. They require a
+semantic refusal at the `accounting`, `lifecycle` or `inventory` stage, not
+an archive or source mismatch.
+
+For fresh runs, `nu8_parallel_precedence.py run` takes the same `--prior`,
+a new `--out`, `--identity` pointing to an original unprojected execution
+identity with reachable release providers, `--worker "$bin/nu8_acceptance"`
+and `--vm-worker "$bin/nu8_parallel_faults"`. For the distinguishing control,
+build `nu8_acceptance` in a separate copy of the original source and use
+`nu8_parallel_counterexample.py --source "$COPY" --prior "$PRIOR" --identity "$IDENTITY" --out "$OUT/reviewed"`.
+Never build in a sealed selection.
+
+Selection records encoding, send, replay/read and per-command wait/decode times;
+a publish round trip includes private revalidation. Task intervals show
+overlap, not simultaneous CPU use. No network throughput follows.
+
+Only after the individual comparisons pass, run the separate primitive client:
+
+```bash
+cargo build --manifest-path tools/nu8_spend_batch/Cargo.toml --release --locked --offline --target-dir "$GEN"
+python3 -B tools/nu8_parallel_batch.py run "${originals[@]}" --paired "$OUT/exact" \
+  --out "$OUT/spend" --binary "$GEN/release/nu8-spend-batch" --individual "$SHIELDED"
+python3 -B tools/nu8_parallel_batch.py check "${originals[@]}" --paired "$OUT/exact" --out "$OUT/spend"
+python3 -B tools/nu8_parallel_selection.py check --inputs "$W/worker" --out "$OUT/selection"
+```
+
+This consumer selects one V7 Ironwood `PostNu6_3` job at a time. It
+compares original `actionSignature` arguments and independently checked
+wrong-message **primitive** controls, not mined invalid blocks. The reader
+joins the full original request and ordered members to the checked history;
+a digest or an untrusted JSON echo alone cannot establish that association.
+Proof and binding remain individual. The locked `halo2_proofs` 0.4.1 outer
+batch takes nested instances per proof and a common parameter/key pair at
+finalization. Neither that separate randomized statement nor a single-bundle
+proof bridge justifies batching here.
+
+`audit` runs the real `reddsa` 0.6.1 RedPallas aggregate **and** every
+individual check. Individual results decide; disagreements are diagnostics.
+`conditional` can omit individual calls only on a positive aggregate.
+`SpendBatch.Execution.accepted_v7_member` requires authentic native
+evaluation, correct encodings, key/domain, message and equation correspondence,
+and no erroneous aggregate acceptance for every certified chunk. Its result
+is conditional, not a per-member execution receipt. Frozen inputs precede
+fresh OS randomness. The pinned sampler consumes two 64-bit words per
+encoding-valid member; the adapter refuses zero or repeated draws within
+the group. It trusts OS freshness across groups; the recording exposes
+neither random coins nor a numeric security guarantee. The integer
+cancellation examples in `Tests.NU8SpendBatch` are bookkeeping models,
+not cryptographic forgeries. A failed chunk requires one ordered individual
+pass, or an operational refusal if quota is insufficient. At most one
+aggregate inclusion and one individual visit per member, never cross-group
+fallback. No randomized result enters block publication.
+
 ### Experimental NU8 economics
 
 `Zcash.Experimental.NU8.Economics.prepare` and `staged` take the parent,

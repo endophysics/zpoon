@@ -8,10 +8,11 @@ public def main (args : List String) : IO Unit := do
   let limits := match mode with
     | "request" => { defaults with requestBytes := 1 }
     | "output" => { defaults with outputBytes := 1 }
-    | "timeout" => { defaults with deadlineMs := 2000 }
+    | "timeout" => { defaults with deadlineMs := 10000 }
     | "unsupported" => { defaults with itemBound := 1 }
     | _ => defaults
-  -- Allow process startup under concurrent builds before timing out the sleeping test provider.
-  let headerDeadline := if mode == "header-timeout" then 2000 else 60000
+  -- Leave enough time for a cold interpreter to record the dispatch before
+  -- timing out the deliberately sleeping (120 s) test provider.
+  let headerDeadline := if mode == "header-timeout" then 10000 else 60000
   let oldLimit := if mode == "old-transcript" then 2 else Zcash.Runtime.NU8OldScript.maxTranscriptBytes
   Zcash.Runtime.NU8Acceptance.runWithProviders rest id .historical #[header] headerDeadline limits oldLimit

@@ -1,0 +1,25 @@
+[package]
+name = "nu8-spend-batch"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+getrandom = "=0.4.3"
+group = "=0.14.0"
+hex = "=0.4.3"
+pasta_curves = "=0.6.1"
+rand_core = "=0.10.1"
+reddsa = "=0.6.1"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.149", features = ["raw_value"] }
+
+[profile.dev]
+debug = 0
+
+[lints.rust]
+unused_must_use = "deny"
