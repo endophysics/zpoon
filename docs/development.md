@@ -12,7 +12,15 @@ the Lean version selected by [`lean/lean-toolchain`](../lean/lean-toolchain):
 ```sh
 git submodule update --init --recursive
 elan toolchain install "$(cat lean/lean-toolchain)"
+(cd lean && lake exe cache get $(grep -hrE '^(public )?import Mathlib\.' vendor | awk '{print $NF}' | sort -u))
+(cd lean && lake build)
 ```
+
+The cache command fetches artifacts for the locked mathematical imports.
+An uncached build can instead compile those modules locally. Do not update
+the lock to obtain a cache hit. `lake build` includes the Pallas public
+entries, not their JSON workers. See [concrete checks](public-api.md#concrete-pallas)
+for the external client, audit and native boundaries.
 
 For Rust and native provider work, use the toolchain in
 [`rust-toolchain.toml`](../rust-toolchain.toml) and follow the

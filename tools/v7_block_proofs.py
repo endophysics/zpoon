@@ -11,8 +11,7 @@ from mutation_module_closure import Closure
 from observations import sha256
 from v7_digest_json import encoded, equal, load
 from v7_module_units import add_import
-from zpoon import selected_modules
-from v7_legacy_proofs import _require, _selection, _command, _execute
+from v7_legacy_proofs import _require, _selection, _command, _execute, _registered_proof_roots
 from v7_legacy_proofs import _validate_export as _validate_selected_export
 from v7_legacy_proofs import _sentinel_diagnostic as _check_sentinel_diagnostic
 
@@ -25,11 +24,7 @@ SENTINEL = 'v7BlockFreshnessSentinelMissing'
 
 
 def _modules(root):
-    # Lean can emit the same equation theorem in several modules. Its owner
-    # and body exposure depend on import order. Use the contract's library
-    # order, then load the block probe and its dependency audit.
-    library, _ = selected_modules(root)
-    return [*library, *([] if PROBE in library else [PROBE]), AUDIT]
+    return _registered_proof_roots(root, AUDIT, PROBE)
 
 
 def _export_args(root):

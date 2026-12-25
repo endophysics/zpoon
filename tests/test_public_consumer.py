@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import public_consumer
+import lean_artifacts
 
 
 def diagnostic(*, kind="lean.unknownIdentifier._namedError", line=4, column=7, text="changed wording"):
@@ -23,7 +25,7 @@ class BoundaryControls(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.consumer = Path(self.temporary.name)
+        self.consumer = Path(self.temporary.name).resolve()
 
     def check(self, results):
         with patch.object(public_consumer, "_run") as positive, patch.object(
@@ -239,35 +241,67 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
                 public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
             run.assert_not_called()
 
-    def test_single_package_inventory_and_git_revision(self):
+    def test_single_direct_dependency_inventory_and_git_revision(self):
         package = self.consumer / "dependency"
         package.mkdir()
-        common = {"configFile": "lakefile.toml", "manifestFile": "lake-manifest.json"}
+        for name in ("lakefile.toml", "lake-manifest.json", "lean-toolchain"):
+            shutil.copy2(public_consumer.ROOT / "lean" / name, package)
+        common = {"configFile": "lakefile.toml", "manifestFile": "lake-manifest.json", "scope": ""}
         direct = {**common, "name": "zcashLean", "type": "path", "dir": "../dependency",
                   "inherited": False, "copy": False}
-        inherited = {**common, "name": "Foreign", "type": "path", "dir": "../dependency",
-                     "inherited": True, "copy": False}
+        inherited = lean_artifacts.expected_git_packages(inherited=True)
+        pinned = list(inherited.values())
         client = self.consumer / "client"
         client.mkdir()
-        manifest = {"lakeDir": ".lake", "packagesDir": ".lake/packages",
-                    "packages": [direct]}
+        manifest = {"version": "1.3.0", "name": "zpoonPublicClient", "lakeDir": ".lake",
+                    "packagesDir": ".lake/packages", "fixedToolchain": False}
         path = client / "lake-manifest.json"
-        def check(entries):
+
+        def write(entries):
             path.write_text(json.dumps({**manifest, "packages": entries}))
-            return public_consumer.local_dependency(client, package)
-        self.assertEqual(len(check([direct])), 64)
+
+        write([direct, *pinned])
+        self.assertEqual(public_consumer.local_dependency(client, package), public_consumer._hash(path))
         (self.consumer / "alias").symlink_to(package, target_is_directory=True)
-        for entries in ([], [direct, inherited], [direct, direct],
-                        [{**direct, "dir": "../alias"}], [{**direct, "name": "Alias"}],
-                        [{**direct, "dir": ".."}], [{**direct, "inherited": True}]):
+        for entries in (pinned, [direct, *pinned, direct], [direct, *pinned[1:]], [direct],
+                        [{**direct, "dir": "../alias"}, *pinned], [{**direct, "name": "Alias"}, *pinned],
+                        [{**direct, "dir": ".."}, *pinned], [{**direct, "inherited": 0}, *pinned]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
-                check(entries)
+                write(entries)
+                public_consumer.local_dependency(client, package)
+
+        mathlib = inherited["mathlib"]
+        rest = [row for row in pinned if row["name"] != "mathlib"]
+        for field, altered in (("rev", "a" * 40), ("inputRev", "master"), ("subDir", "lean"),
+                               ("url", "file:///replacement"), ("configFile", "lakefile.toml"),
+                               ("inherited", 1), ("inherited", False), ("type", "path")):
+            write([direct, *rest, {**mathlib, field: altered}])
+            with self.subTest(field=field, altered=altered), self.assertRaisesRegex(ValueError, "inherited"):
+                public_consumer.local_dependency(client, package)
+        write([direct, *pinned])
+        overrides = client / ".lake/package-overrides.json"
+        overrides.parent.mkdir()
+        overrides.write_text("[]")
+        with self.assertRaisesRegex(ValueError, "alternate client dependencies"):
+            public_consumer.local_dependency(client, package)
+        overrides.unlink()
+
+        installed = client / ".lake/packages/zcashLean/lean"
+        installed.parent.mkdir(parents=True)
+        shutil.copytree(package, installed)
         git = {**common, "name": "zcashLean", "type": "git", "inherited": False,
-               "url": "file:///repo", "rev": "a" * 40, "subDir": "lean"}
-        path.write_text(json.dumps({**manifest, "packages": [git]}))
-        public_consumer.local_dependency(client, package, git_url="file:///repo", revision="a" * 40)
+               "url": "file:///repo", "rev": "a" * 40, "inputRev": "a" * 40, "subDir": "lean"}
+        write([git, *pinned])
+        self.assertEqual(public_consumer.local_dependency(
+            client, installed, git_url="file:///repo", revision="a" * 40), public_consumer._hash(path))
         with self.assertRaises(ValueError):
-            public_consumer.local_dependency(client, package, git_url="file:///repo", revision="b" * 40)
+            public_consumer.local_dependency(client, package, git_url="file:///repo", revision="a" * 40)
+        with self.assertRaises(ValueError):
+            public_consumer.local_dependency(client, installed, git_url="file:///repo", revision="b" * 40)
+        for field, altered in (("inputRev", "main"), ("subDir", ".")):
+            write([{**git, field: altered}, *pinned])
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                public_consumer.local_dependency(client, installed, git_url="file:///repo", revision="a" * 40)
 
     def test_primitive_transitive_source_and_artifact_are_bound(self):
         package = self.consumer / "dependency"
@@ -302,19 +336,167 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaisesRegex(ValueError, "Tests.Hidden"):
             public_consumer._scan(client, package)
 
+    @staticmethod
+    def git(path, *args):
+        return subprocess.run(["git", "-C", str(path), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def checkout(self, path):
+        path.mkdir(parents=True)
+        (path / ".gitignore").write_text(".lake/\n")
+        (path / ".gitattributes").write_text("*.lean text eol=lf\n")
+        (path / "lean").mkdir()
+        (path / "lean/Zcash.lean").write_text("module\n")
+        self.git(path, "init", "-q")
+        (path / ".git/info").mkdir(exist_ok=True)
+        self.git(path, "add", ".")
+        self.commit_fixture(path)
+        return self.git(path, "rev-parse", "HEAD")
+
+    def commit_fixture(self, path):
+        self.git(path, "-c", "user.name=Client control", "-c", "user.email=client@example.invalid",
+                 "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture")
+
     def test_git_checkout_rejects_wrong_commit_and_dirty_tree(self):
-        package = self.consumer / "checkout/lean"
-        for head, dirty, valid in (("a" * 40, "", True), ("b" * 40, "", False),
-                                   ("a" * 40, " M lean/Zcash.lean", False)):
-            replies = [subprocess.CompletedProcess([], 0, head, ""),
-                       subprocess.CompletedProcess([], 0, dirty, "")]
-            with self.subTest(head=head, dirty=dirty), patch.object(
-                    public_consumer.subprocess, "run", side_effect=replies):
-                if valid:
-                    public_consumer.check_git_checkout(package, "a" * 40)
+        checkout = self.consumer / "checkout"
+        head = self.checkout(checkout)
+        package = checkout / "lean"
+        (package / ".lake/build").mkdir(parents=True)
+        (package / ".lake/build/artifact").write_text("ignored")
+        public_consumer.check_git_checkout(package, head)
+        with self.assertRaisesRegex(ValueError, "differs from the requested commit"):
+            public_consumer.check_git_checkout(package, "b" * 40)
+        for dirty in (package / "Zcash.lean", package / "Extra.lean"):
+            dirty.write_text("unexpected source")
+            with self.subTest(dirty=dirty), self.assertRaisesRegex(ValueError, "differs from the requested commit"):
+                public_consumer.check_git_checkout(package, head)
+            if dirty.name == "Zcash.lean":
+                dirty.write_text("module\n")
+            else:
+                dirty.unlink()
+
+    def test_git_pin_checks_raw_source_despite_clean_status(self):
+        for case in ("assume-unchanged", "skip-worktree", "normalized", "ignored-source", "ignored-config",
+                     "lake-override", "replaced-commit"):
+            with self.subTest(case=case):
+                checkout = self.consumer / case
+                head = self.checkout(checkout)
+                package = checkout / "lean"
+                source = package / "Zcash.lean"
+                if case in ("assume-unchanged", "skip-worktree"):
+                    self.git(checkout, "update-index", "--" + case, "lean/Zcash.lean")
+                    source.write_text("def changed := 9\n")
+                elif case == "normalized":
+                    source.write_bytes(b"module\r\n")
+                    self.git(checkout, "add", "--", "lean/Zcash.lean")
+                    selected = self.git(checkout, "rev-parse", f"{head}:lean/Zcash.lean")
+                    self.assertEqual(self.git(checkout, "rev-parse", ":lean/Zcash.lean"), selected)
+                    selected_bytes = subprocess.run(
+                        ["git", "-C", str(checkout), "cat-file", "blob", selected],
+                        check=True, capture_output=True).stdout
+                    self.assertEqual(selected_bytes, b"module\n")
+                    raw_bytes = source.read_bytes()
+                    self.assertEqual(raw_bytes, b"module\r\n")
+                    self.assertNotEqual(raw_bytes, selected_bytes)
+                elif case == "replaced-commit":
+                    source.write_text("def changed := 9\n")
+                    self.git(checkout, "add", "lean/Zcash.lean")
+                    self.commit_fixture(checkout)
+                    replacement = self.git(checkout, "rev-parse", "HEAD")
+                    self.git(checkout, "replace", head, replacement)
+                    self.git(checkout, "checkout", "--detach", head)
+                elif case == "lake-override":
+                    (package / ".lake").mkdir()
+                    (package / ".lake/package-overrides.json").write_text("{}")
                 else:
-                    with self.assertRaises(ValueError):
-                        public_consumer.check_git_checkout(package, "a" * 40)
+                    extra = "Injected.lean" if case == "ignored-source" else "lakefile.lean"
+                    with (checkout / ".git/info/exclude").open("a") as out:
+                        out.write(f"\n{extra}\n")
+                    (package / extra).write_text("module\n")
+                self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), head)
+                self.assertEqual(self.git(checkout, "status", "--porcelain", "--untracked-files=all"), "")
+                with self.assertRaises(ValueError):
+                    public_consumer.check_git_checkout(package, head)
+
+    def test_provisioning_rejects_hidden_source_in_origin_and_existing_stage(self):
+        for case in ("assume-unchanged", "skip-worktree", "ignored"):
+            with self.subTest(case=case):
+                source, client = self.consumer / case / "source", self.consumer / case / "client"
+                relative = Path(".lake/packages/mathlib")
+                original, clone = source / relative, client / relative
+                head = self.checkout(original)
+                with patch.object(lean_artifacts, "expected_git_packages", return_value={"mathlib": {"rev": head}}), \
+                     patch.object(lean_artifacts, "require_package"):
+                    public_consumer.provision_dependencies(source, client)
+                    self.assertEqual((clone / "lean/Zcash.lean").read_bytes(), b"module\n")
+                    for repo in (clone, original):
+                        if case == "ignored":
+                            with (repo / ".git/info/exclude").open("a") as out:
+                                out.write("\nInjected.lean\n")
+                            changed = repo / "lean/Injected.lean"
+                        else:
+                            self.git(repo, "update-index", "--" + case, "lean/Zcash.lean")
+                            changed = repo / "lean/Zcash.lean"
+                        changed.write_text("def changed := 9\n")
+                        self.assertEqual(self.git(repo, "status", "--porcelain"), "")
+                        destination = client if repo == clone else client / "new"
+                        with self.assertRaises(ValueError):
+                            public_consumer.provision_dependencies(source, destination)
+                        self.assertEqual(changed.read_text(), "def changed := 9\n")
+                    self.assertFalse((client / "new" / relative).exists())
+    def test_upstream_cache_provisioning_is_independent_and_pinned(self):
+        source, client = self.consumer / "source", self.consumer / "client"
+        original = source / ".lake/packages/mathlib"
+        head = self.checkout(original)
+        (original / ".lake/build").mkdir(parents=True)
+        (original / ".lake/build/artifact").write_text("cached")
+        (original / ".lake/packages").mkdir()
+        (original / ".lake/packages/foreign").write_text("nested")
+        with patch.object(lean_artifacts, "expected_git_packages", return_value={"mathlib": {"rev": head}}), \
+             patch.object(lean_artifacts, "require_package"):
+            public_consumer.provision_dependencies(source, client)
+            clone = client / ".lake/packages/mathlib"
+            self.assertFalse((clone / ".lake/packages").exists())
+            artifact = clone / ".lake/build/artifact"
+            self.assertEqual(artifact.read_text(), "cached")
+            artifact.write_text("changed")
+            self.assertEqual((original / ".lake/build/artifact").read_text(), "cached")
+            (clone / "lean/Zcash.lean").write_text("modified")
+            with self.assertRaisesRegex(ValueError, "differs from the requested commit"):
+                public_consumer.provision_dependencies(source, client)
+
+    def test_vendored_edges_bind_to_pinned_upstream_artifacts(self):
+        package = self.consumer / "dependency"
+        (package / "Zcash").mkdir(parents=True)
+        vendor = package / "vendor/CompElliptic"
+        vendor.mkdir(parents=True)
+        client = self.consumer / "Client.lean"
+        client.write_text("module\nprelude\nimport Zcash.Primitives\n")
+        (package / "Zcash/Primitives.lean").write_text("module\nprelude\nimport CompElliptic.Pasta\n")
+        (vendor / "Pasta.lean").write_text("module\nprelude\nimport Mathlib.Algebra\n")
+        nodes = public_consumer._scan(client, package)
+        with self.assertRaisesRegex(ValueError, "CompElliptic.Pasta"):
+            public_consumer._check_focused(nodes, ("Zcash.Primitives",))
+        toolchain = self.consumer / "toolchain"
+        library = package / ".lake/build/lib/lean"
+        upstream = self.consumer / ".lake/packages/mathlib/.lake/build/lib/lean"
+        module = library / "Zcash/Primitives.olean"
+        port = library / "CompElliptic/Pasta.olean"
+        for artifact in (module, port, upstream / "Mathlib/Algebra.olean", toolchain / "lib/lean/Mathlib/Algebra.olean"):
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            artifact.write_text(str(artifact))
+
+        def resolver(artifact):
+            return subprocess.CompletedProcess([], 0, json.dumps({
+                "prefix": str(toolchain), "deps": {"PublicClient": [str(module)],
+                    "Zcash.Primitives": [str(port)], "CompElliptic.Pasta": [str(artifact)]}}), "")
+
+        with patch.object(public_consumer.subprocess, "run", return_value=resolver(upstream / "Mathlib/Algebra.olean")):
+            rows = public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
+            self.assertEqual(next(row for row in rows if row["module"] == "Mathlib.Algebra")["artifact_root"], "mathlib")
+        with patch.object(public_consumer.subprocess, "run", return_value=resolver(toolchain / "lib/lean/Mathlib/Algebra.olean")):
+            with self.assertRaisesRegex(ValueError, "CompElliptic.Pasta -> Mathlib.Algebra"):
+                public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=False)
 
     def test_git_pin_must_be_full_commit(self):
         with self.assertRaises(ValueError):

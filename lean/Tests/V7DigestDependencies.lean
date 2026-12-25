@@ -2,7 +2,8 @@ module
 
 import Lean
 import Lean.Util.CollectAxioms
-import Zcash
+-- The private stableRoots traversal below loads the full umbrella directly.
+-- Keep the digest declaration environment independent of concrete Pallas.
 import Zcash.Spec
 import Zcash.Exec
 import Zcash.Proofs
@@ -15,7 +16,6 @@ import Zcash.Runtime.WireV7.DigestProbe
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
 import all Tests.PrivateHistory
-import all Zcash
 import all Zcash.Accounting.Exec
 import all Zcash.Accounting.Historical.PublicReserve
 import all Zcash.Accounting.Offline

@@ -20,12 +20,17 @@ EXAMPLE = 'examples/downstream/V7Legacy.lean'
 SENTINEL = 'v7LegacyFreshnessSentinelMissing'
 
 
-def _modules(root):
-    # Lean can emit the same equation theorem in several modules. Its owner
-    # and body exposure depend on import order. Use the contract's library
-    # order, then load the audit (which brings in exactly one executable main).
+def _registered_proof_roots(root, audit, *probes):
+    # Preserve the library's order within the audit's actual import cone.
+    # This source-built receipt does not provision unrelated package targets.
     library, _ = selected_modules(root)
-    return [*library, AUDIT]
+    cone = Closure(root, [*probes, audit], None)
+    owned = [module for module in library if module in cone.graph]
+    return [*owned, *(module for module in probes if module not in owned), audit]
+
+
+def _modules(root):
+    return _registered_proof_roots(root, AUDIT)
 
 
 def _export_args(root):

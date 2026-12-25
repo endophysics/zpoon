@@ -12,7 +12,7 @@ import uuid
 REVIEWED = frozenset({
     "V7Envelope", "V7Shielded", "V7Transparent", "V7Digests", "TypedCoins",
     "V7Legacy", "V7PQ", "V7Block", "NU8Policy", "NU8Acceptance", "V7State",
-    "Zip219", "FeesNsm", "NU8DeploymentSelection",
+    "Zip219", "FeesNsm", "NU8DeploymentSelection", "NU8PallasComposition",
 })
 
 

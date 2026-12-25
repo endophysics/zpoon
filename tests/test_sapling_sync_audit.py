@@ -8,6 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+from lean_artifacts import provision_dependencies
 import review_transport as transport
 import sapling_sync_audit as audit
 import sapling_sync_review as review
@@ -44,13 +45,14 @@ class AuditControls(unittest.TestCase):
         def plan(root):
             return audit.Audit(root, selected, tools, {'Tests.Audit': b'audited\n'}, ('Tests.Audit',))
 
+        provision_dependencies(ROOT / 'lean', source / 'lean')
         cls.original = plan(source)
         cls.pin = review._seal_audit(source, cls.base, cls.original)
         cls.lib = cls.base / 'retained'
         transport.unpack(cls.base / review.MODULES, cls.lib, review.MANIFEST, cls.pin)
         cls.record = load(cls.lib / review.MANIFEST)
         cls.receipt = cls.record['build']
-        cls.relocated = plan(shutil.copytree(source, cls.base / 'relocated'))
+        cls.relocated = plan(shutil.copytree(source, cls.base / 'relocated', ignore=shutil.ignore_patterns('.lake')))
         dep.write_text('module\npublic def answer : Nat := 43\n')
         cls.changed = plan(source)
         # Same module names, guards and success message, different dependency.
@@ -110,6 +112,12 @@ class AuditControls(unittest.TestCase):
         path.write_bytes(encoded(dict(trace, synthetic=True)))
         with self.assertRaisesRegex(ValueError, 'unbound audit trace'):
             self.relocated.check(lib, self.receipt, historical=False)
+        launch = trace['log'][0]['message']
+        trace['log'][0]['message'] = launch.replace('LEAN_PATH=', 'LEAN_PATH=/foreign:')
+        path.write_bytes(encoded(trace))
+        with self.assertRaisesRegex(ValueError, 'unbound audit trace'):
+            self.relocated.check(lib, self.receipt, historical=False)
+        trace['log'][0]['message'] = launch
         trace['log'][-1]['message'] = trace['log'][-1]['message'].replace('audited', 'foreign')
         path.write_bytes(encoded(trace))
         with self.assertRaisesRegex(ValueError, 'different audit result'):

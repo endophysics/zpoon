@@ -1,5 +1,5 @@
 name = "consensusDownstream"
-defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest", "V4SignatureDigest", "Nu5Block", "Blake2b256", "Zip244", "MixedBlockCommitments", "V6OriginalBytes", "Zip229", "HistoryMmr", "UtxoProvenance", "CrossPoolComposition", "NoteTrees", "SaplingTree", "SaplingProvenance", "SaplingInputs", "SaplingBalance", "IronwoodRecovery", "SaplingRecovery", "ScriptSigops", "ScriptExecution", "Branch"]
+defaultTargets = ["Consumer", "HistoricalSpec", "DifficultyExec", "LegacyV1", "LegacyV1Block", "LegacySproutBlock", "OverwinterBlock", "SaplingBlock", "V3SignatureDigest", "V4SignatureDigest", "Nu5Block", "Blake2b256", "Zip244", "MixedBlockCommitments", "V6OriginalBytes", "Zip229", "HistoryMmr", "UtxoProvenance", "CrossPoolComposition", "PallasComposition", "NoteTrees", "SaplingTree", "SaplingProvenance", "SaplingInputs", "SaplingBalance", "IronwoodRecovery", "SaplingRecovery", "ScriptSigops", "ScriptExecution", "Branch"]
 
 [[require]]
 name = "zcashLean"
@@ -70,6 +70,9 @@ name = "UtxoProvenance"
 name = "CrossPoolComposition"
 
 [[lean_lib]]
+name = "PallasComposition"
+
+[[lean_lib]]
 name = "NoteTrees"
 
 [[lean_lib]]
@@ -101,6 +104,9 @@ name = "NU8Policy"
 
 [[lean_lib]]
 name = "NU8Acceptance"
+
+[[lean_lib]]
+name = "NU8PallasComposition"
 
 # Explicit opt-in; its root imports the reviewed experimental consumer set.
 [[lean_lib]]

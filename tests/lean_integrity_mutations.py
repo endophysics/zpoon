@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import integrity
+from lean_artifacts import provision_dependencies
 
 # Deliberately legacy tiny fixture: verifies the pre-module integrity contract.
 BASE = """namespace Guarded
@@ -36,7 +37,7 @@ CATALOG = {
 
 def check_isolated() -> None:
     with tempfile.TemporaryDirectory(prefix="zpoon-lean-integrity-") as temporary:
-        root = Path(temporary)
+        root = Path(temporary).resolve()
         package = root / "lean"
         (package / "Zcash/Meta").mkdir(parents=True)
         shutil.copyfile(ROOT / "lean/lean-toolchain", package / "lean-toolchain")
@@ -52,7 +53,7 @@ def check_isolated() -> None:
                                     stderr=subprocess.STDOUT, text=True, check=False)
             if result.returncode:
                 raise AssertionError("control did not reach integrity; Lean failed to build:\n" + result.stdout)
-            return integrity.export_environment(root, ["Guarded"], owned_prefixes=["Guarded"])
+            return integrity.export_environment(root, ["Guarded"], owned_prefixes=["Guarded"], isolated_fixture=True)
 
         integrity.apply(selected, integrity.propose(root, CATALOG, build(BASE)))
         before = selected.read_bytes()
@@ -64,6 +65,10 @@ def check_isolated() -> None:
             ("admitted proof", BASE.replace("  exact of_decide_eq_true accept", "  sorry"), "sorry_or_admit"),
             ("compiler substitution", BASE.replace("def allowed", "def replacement (_ : Nat) : Bool := true\n\n@[implemented_by replacement] def allowed"),
              "implemented_by"),
+            ("compiler simplification", BASE.replace("theorem sound",
+             "def lowering (amount : Nat) : Bool := decide (0 < amount)\n"
+             "@[csimp] theorem allowed_csimp : allowed = lowering := rfl\n\ntheorem sound"),
+             "csimp"),
         ):
             result = integrity.check(root, CATALOG, build(text), selected)
             if result.ok or not any(expected in item for item in result.differences + result.violations):
@@ -81,7 +86,7 @@ def check_isolated() -> None:
         (package / "Zcash/Relations.lean").write_text("import Zcash.Control.Exec\n\n" + BASE)
         subprocess.run(["lake", "build", "Zcash.Spec", "Zcash.Relations"], cwd=package, check=True,
                        stdout=subprocess.DEVNULL)
-        exported = integrity.export_environment(root, modules)
+        exported = integrity.export_environment(root, modules, isolated_fixture=True)
         candidate = integrity.propose(root, {**CATALOG, "import_policy": integrity.selected_import_policy(modules, [])},
                                       exported)
         violations = candidate["integrity"]["violations"]
@@ -119,7 +124,7 @@ def check_isolated() -> None:
         )
         if result.returncode:
             raise AssertionError("primitive dependency control did not build:\n" + result.stdout)
-        exported = integrity.export_environment(root, ["Zcash.Primitives.Offline.Contracts"])
+        exported = integrity.export_environment(root, ["Zcash.Primitives.Offline.Contracts"], isolated_fixture=True)
         owners = {row["name_text"]: row["home_module"] for row in exported["declarations"]}
         if owners.get("Zcash.Primitives.Offline.ReceiptFor") != "Zcash.Primitives.Offline.Contracts":
             raise AssertionError(f"primitive interface did not retain its actual owner: {owners}")
@@ -142,7 +147,7 @@ def check_isolated() -> None:
 def check_module_private_closure() -> None:
     """Exercise the real --run exporter on a module graph and its private companions."""
     with tempfile.TemporaryDirectory(prefix="zpoon-module-integrity-") as temporary:
-        root = Path(temporary)
+        root = Path(temporary).resolve()
         package = root / "lean"
         (package / "Zcash/Meta").mkdir(parents=True)
         (root / "tools").mkdir()
@@ -179,12 +184,12 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
         def build(text: str):
             core.write_text(text)
             run("lake", "build", "Zcash.Spec", "Zcash.Meta.CompilerLowering")
-            return integrity.export_environment(root, ["Zcash.Spec"])
+            return integrity.export_environment(root, ["Zcash.Spec"], isolated_fixture=True)
 
         policy = integrity.selected_import_policy(["Zcash.Spec", "Zcash.Core"], [])
         document = {**CATALOG, "import_policy": policy}
         baseline_export = build(core_text)
-        integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+        integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"], isolated_fixture=True)
         from lean_artifacts import module_files
         artifacts = module_files(package / ".lake/build/lib/lean/Zcash/Core.olean")
         for suffix, artifact in artifacts.items():
@@ -192,7 +197,7 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
             try:
                 artifact.write_bytes(original + b"stale")
                 try:
-                    integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+                    integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"], isolated_fixture=True)
                 except integrity.IntegrityError as error:
                     if "differs from build trace" not in str(error):
                         raise
@@ -205,7 +210,7 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
         try:
             private.unlink()
             try:
-                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"], isolated_fixture=True)
             except integrity.IntegrityError as error:
                 if "missing or indirect artifact" not in str(error):
                     raise
@@ -216,7 +221,7 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
         try:
             core.write_text(core_text + "\n-- stale source\n")
             try:
-                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"], isolated_fixture=True)
             except integrity.IntegrityError as error:
                 if "differs from build trace" not in str(error):
                     raise
@@ -229,7 +234,7 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
         try:
             trace.write_text(original_trace.replace("Lean 4.37.1", "Lean 4.35.0"))
             try:
-                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"])
+                integrity.verify_artifact_groups(root, ["Zcash.Core", "Zcash.Spec"], isolated_fixture=True)
             except integrity.IntegrityError as error:
                 if "compiler identity" not in str(error):
                     raise
@@ -302,7 +307,7 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
         facade.write_text("module\nimport Zcash.Core\n")
         run("lake", "build", "Zcash.Spec", "Zcash.Meta.CompilerLowering")
         run("lake", "env", "lean", "Consumer.lean", ok=False)
-        private_facade = integrity.export_environment(root, ["Zcash.Spec"])
+        private_facade = integrity.export_environment(root, ["Zcash.Spec"], isolated_fixture=True)
         violations = integrity.propose(root, document, private_facade)["integrity"]["violations"]
         if not any("Guarded.Guard" in v and "not reachable" in v for v in violations):
             raise AssertionError(f"private facade import was accepted: {violations}")
@@ -313,14 +318,14 @@ public theorem Guarded.sound (amount : Nat) (accept : Guarded.allowed amount = t
         (package / "Zcash/Middle.lean").write_text("module\nmeta import Zcash.Runtime.Bad\n")
         facade.write_text("module\nimport Zcash.Middle\npublic import Zcash.Core\n")
         run("lake", "build", "Zcash.Spec", "Zcash.Meta.CompilerLowering")
-        exported = integrity.export_environment(root, ["Zcash.Spec"])
+        exported = integrity.export_environment(root, ["Zcash.Spec"], isolated_fixture=True)
         violations = integrity.propose(root, document, exported)["integrity"]["violations"]
         if not any("Zcash.Spec -> Zcash.Middle -> Zcash.Runtime.Bad" in v for v in violations):
             raise AssertionError(f"private/meta runtime path was missed: {violations}")
 
         (package / ".lake/build/lib/lean/Zcash/Core.olean.private").unlink()
         try:
-            integrity.export_environment(root, ["Zcash.Spec"])
+            integrity.export_environment(root, ["Zcash.Spec"], isolated_fixture=True)
         except integrity.IntegrityError:
             pass
         else:
@@ -349,9 +354,10 @@ def check_actual_production_alias() -> None:
         raise AssertionError(f"actual production entry is no longer registered: {production_entry}")
 
     with tempfile.TemporaryDirectory(prefix="zpoon-production-alias-") as temporary:
-        workspace = Path(temporary)
+        workspace = Path(temporary).resolve()
         package = workspace / "lean"
         shutil.copytree(ROOT / "lean", package, ignore=shutil.ignore_patterns(".lake"))
+        provision_dependencies(ROOT / "lean", package)
         source = package / "Zcash/IntegrityControlAlias.lean"
         imports = ("Zcash.Chain.Historical.Spec", "Zcash.Validation.Historical.Exec")
         source.write_text(

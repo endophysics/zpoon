@@ -16,8 +16,8 @@ import stat
 import subprocess
 import tomllib
 
-from lean_artifacts import module_files, require_standalone
-from lean_header import read_header
+from lean_artifacts import module_files, require_package, source_workspace
+from lean_header import imports_from, read_header
 from v7_digest_json import load
 
 
@@ -104,20 +104,25 @@ def _imports(text, module):
     header = read_header(text)
     if not header.is_module:
         raise ValueError('module header required: ' + module)
-    for imp in header.imports:
-        root = imp.module.split('.')[0]
+    for dependency in imports_from(header, module):
+        root = dependency.partition('.')[0]
         if root in ('Zcash', 'Tests'):
-            yield imp.module
+            yield dependency
         elif root not in ('Init', 'Lean', 'Std'):
-            raise ValueError('unapproved import root: ' + imp.module)
+            # This harness promises an independently source-built cone, with
+            # no Lake artifacts. Use a package-backed overlay for other roots.
+            raise ValueError('unapproved import root for source-built mutation: ' + dependency)
 
 
 class Closure:
-    def __init__(self, root, roots, directory, *, retained_435=False):
+    def __init__(self, root, roots, directory, *, retained_435=False, source_only=False):
         self.root = _direct_root(Path(root) / 'lean')
-        if retained_435 and directory is not None:
-            raise ValueError('historical closure is read-only')
-        require_standalone(self.root, retained_435=retained_435)
+        if retained_435:
+            if directory is not None:
+                raise ValueError('historical closure is read-only')
+            require_package(self.root, retained_435=True)
+        else:
+            source_workspace(self.root, source_only=source_only)
         self.directory = None if directory is None else _direct_root(directory)
         self.graph = {}
         self.order = []

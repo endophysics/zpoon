@@ -213,9 +213,9 @@ def isolated_dependency(output: Path, registry: Path, crate: str, version: str, 
         shutil.rmtree(candidate)
 
 
-def lean_inventory(root: Path) -> dict[str, str]:
-    from lean_artifacts import require_standalone
-    require_standalone(root)
+def lean_inventory(root: Path, *, source_only: bool = False) -> dict[str, str]:
+    from lean_artifacts import source_workspace
+    source_workspace(root, source_only=source_only)
     result = {}
     for base, directories, files in os.walk(root):
         directories[:] = sorted(set(directories) - {".lake", ".git"})
@@ -256,11 +256,13 @@ def unchanged(records: list[dict]) -> bool:
 @contextmanager
 def isolated_lean(root: Path, output: Path, edits: tuple[Edit, ...], receipt: dict):
     """Yield an independent source and Lake build tree. No hard-linked caches."""
-    live = root / "lean"
+    from lean_artifacts import provision_dependencies
+    live = root.resolve() / "lean"
     original = lean_inventory(live)
     with tempfile.TemporaryDirectory(prefix="zpoon-semantic-") as directory:
-        candidate = Path(directory) / "lean"
+        candidate = Path(directory).resolve() / "lean"
         shutil.copytree(live, candidate, ignore=shutil.ignore_patterns(".git", ".lake"))
+        provision_dependencies(live, candidate)
         if lean_inventory(candidate) != original:
             raise InvalidMutation("candidate import closure differs before editing")
         selected = {}

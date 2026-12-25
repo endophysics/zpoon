@@ -141,7 +141,7 @@ def run(output, provider, experiments=MUTANTS):
             execute(LEAN, CACHE, 'baseline', [LEAN/PROOF])
         modules = []
         with tempfile.TemporaryDirectory(prefix='historical-mutant-') as tmp:
-            sandbox = Path(tmp)
+            sandbox = Path(tmp).resolve()
             overlay = sandbox/'lib'
             overlay.mkdir()
             seed_overlay(CACHE, overlay, {p.with_suffix('.olean') for p in paths+[PROBE]})

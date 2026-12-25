@@ -2,10 +2,68 @@ module
 
 import all Zcash.Runtime.NU8ParallelVM
 import all Zcash.Runtime.NU8LegacyWork
+import all Zcash.Runtime.V7PQDriver
 import all Init.System.IO
 import all Init.System.ST
+public import Zcash.Runtime.NU8LegacyWork
 public import Zcash.Runtime.NU8ParallelResults
 public import Zcash.Runtime.NU8PQDrive
+
+-- Keep resource proofs in the visits layer, outside the executable import graph.
+public section
+namespace Zcash.Runtime.NU8ParallelVM
+
+open Zcash.Experimental.NU8 Acceptance Authorization
+open Zcash.Pools.Transparent.Script Zcash.Runtime.Historical
+
+private theorem tracked_associated (observed : IO.Ref Nat) {answer}
+    (assoc : NU8ScriptDrive.Associated answer) : NU8ScriptDrive.Associated (tracked observed answer) := by
+  constructor
+  · intro n s a input world reply after ran
+    obtain ⟨entered, read⟩ := tracked_reply ran
+    exact assoc.1 n s a input entered reply after read
+  · intro n trial world reply after ran
+    obtain ⟨entered, read⟩ := tracked_reply ran
+    exact assoc.2 n trial entered reply after read
+
+private theorem script_continuation {answer program world events verdict after}
+    (assoc : NU8ScriptDrive.Associated answer)
+    (ran : ScriptTrace.drive answer program #[] world = .ok (events, verdict) after) :
+    VM.Runs program events verdict := by
+  obtain ⟨_, trace⟩ := NU8ScriptDrive.trace answer program #[] world
+  rw [ran] at trace
+  have outcome := trace.outcome assoc
+  cases outcome with
+  | finished run => simpa only [Array.toList_empty, List.nil_append] using run
+
+/-- The maintained IO driver follows each actual reply, also on the
+completed path of a negative legacy VM. Association is a provider premise,
+not a premise that the driver picked any given continuation. -/
+theorem legacyContinuation {backend id job input observed world events verdict after}
+    (assoc : NU8LegacyWork.Associated backend)
+    (ran : driveLegacy backend id job input observed world = .ok (events, verdict) after) :
+    VM.Runs (Legacy.program input) events verdict :=
+  script_continuation (tracked_associated observed (NU8LegacyWork.legacy_associated backend assoc id job input)) ran
+
+theorem oldContinuation {backend identity job input observed world events verdict after}
+    (assoc : NU8LegacyWork.Associated backend)
+    (ran : driveOld backend identity job input observed world = .ok (events, verdict) after) :
+    VM.Runs (OldScript.program input) events verdict :=
+  script_continuation (tracked_associated observed (NU8LegacyWork.old_associated backend assoc identity job input)) ran
+
+/-- A completed PQ run is the receipt-indexed path of the actual job
+program. In particular a nonempty invalid signature selects the real
+negative continuation, not a preselected verification inventory. -/
+theorem pqContinuation {backend id session input opened world calls verdict after}
+    (ran : drivePQ backend id session input opened world = .ok (.ok (calls, verdict)) after) :
+    PQ.VM.Runs (PQ.program input opened) (calls.map PQ.Receipt.event) verdict := by
+  obtain ⟨events, stop, trace⟩ := NU8PQDrive.driveRun_exists backend id
+    (PQ.header session input opened.body.data) (PQ.program input opened) #[] world
+  have ⟨path, receipts, _⟩ := NU8PQDrive.driveRun_success trace ran
+  simpa [receipts, V7PQ.receipt, Function.comp_def] using path
+
+end Zcash.Runtime.NU8ParallelVM
+end
 
 @[expose] public section
 namespace Zcash.Runtime.NU8ParallelVisits

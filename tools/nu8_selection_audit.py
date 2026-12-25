@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 import nu8_acceptance_audit as base
-from lean_artifacts import module_files, require_standalone
+from lean_artifacts import module_files, require_package
 from mutation_module_closure import Closure
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,7 +72,7 @@ def digest(path):
 
 
 def inventory(root):
-    require_standalone(root / 'lean')
+    require_package(root / 'lean')
     closure = Closure(root, MODULES, None)
     return {m: {'source': closure.sources[m], 'artifacts': {
         role: digest(root / 'lean/.lake/build/lib/lean' / path) for role, path in

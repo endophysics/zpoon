@@ -7,6 +7,7 @@ import all Zcash.Runtime.NU8ParallelVM
 import all Zcash.Runtime.NU8PolicyProviders
 import all Zcash.Runtime.NU8Transparent
 import all Zcash.Runtime.V7PQDriver
+public import Zcash.Runtime.NU8LegacyWork
 public import Zcash.Runtime.NU8ParallelVM
 
 @[expose] public section

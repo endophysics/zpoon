@@ -57,8 +57,8 @@ def controls(root):
 
 def seal(root):
     source = reader.ROOT
-    from lean_artifacts import require_standalone
-    require_standalone(source / 'lean')
+    from lean_artifacts import require_package
+    require_package(source / 'lean')
     modules = reader.read(root / 'producer.json')['sources']['lean']
     companions = {m: {role: file_info(source / 'lean/.lake/build/lib/lean' / p)['sha256'] for role, p in
                     reader.audit.module_files(Path(m.replace('.', '/') + '.olean')).items()} for m in modules}

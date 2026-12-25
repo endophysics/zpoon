@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from lean_artifacts import module_files, require_standalone
+from lean_artifacts import module_files, require_package
 from mutation_module_closure import Closure
 from nu8_header_provider import verify as equihash
 
@@ -350,7 +350,7 @@ end AcceptanceAudit
 
 
 def inventory(modules):
-    require_standalone(ROOT / 'lean')
+    require_package(ROOT / 'lean')
     closure = Closure(ROOT, modules, None)
     result = {}
     for module in closure.order:

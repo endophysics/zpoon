@@ -273,8 +273,8 @@ def sources():
 
 
 def dependencies():
-    from lean_artifacts import module_files, require_standalone
-    require_standalone(ROOT / 'lean')
+    from lean_artifacts import module_files, require_package
+    require_package(ROOT / 'lean')
     from mutation_module_closure import Closure
     from nu8_economics_review import object_id, tree_id, forbidden
     closure = Closure(ROOT,['Tests.NU8EconomicsDependencies','Tests.NU8EconomicsPayouts'],None)

@@ -65,8 +65,8 @@
     },
     {
       "path": "lean/lake-manifest.json",
-      "sha256": "7ab59de256a76057bce786090b613fddbc8eababef27188b9019c58b2351cfaf",
-      "scope": "Lean standalone package selection"
+      "sha256": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
+      "scope": "zcashLean and pinned Mathlib dependency selection"
     }
   ],
   "build": {

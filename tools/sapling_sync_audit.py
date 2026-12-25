@@ -8,7 +8,8 @@ import tarfile
 import tomllib
 
 from historical_mutation import lean_inventory
-from lean_artifacts import module_files
+from lean_artifacts import (expected_git_packages, module_files, package_artifact_roots,
+                            package_source_root, pinned_git_checkout)
 from lean_header import private_imports
 from mutation_module_closure import sysroot_digest
 from observations import canonical_hash
@@ -91,7 +92,11 @@ class Audit:
 
     def _trace(self, path, module, cwd, prefix, build, stdout):
         stem = module.replace('.', '/')
-        search = str(build / 'lib/lean')
+        # Lake lists all locked libraries in dependency order, even those the
+        # audit never imports. Detached paths are labels, not filesystem roots.
+        packages = (package_source_root(cwd, name) / '.lake/build/lib/lean'
+                    for name in reversed(expected_git_packages()))
+        search = ':'.join(map(str, (*packages, build / 'lib/lean')))
         src = cwd / (stem + '.lean')
         lib = build / 'lib/lean'
         ir = build / 'ir'
@@ -139,6 +144,9 @@ class Audit:
     def issue(self, checkout, work):
         cwd = checkout / 'lean'
         require(self.inputs == _inputs(checkout), 'different audit build inputs')
+        for name, entry in expected_git_packages().items():
+            pinned_git_checkout(package_source_root(cwd, name), entry['rev'], untracked=True)
+        package_artifact_roots(cwd)  # Reject any dependency shadowing a project or core module.
         prefix = Path(subprocess.check_output(['lean', '--print-prefix'], cwd=cwd, text=True).strip()).resolve(strict=True)
         work.mkdir()
         (work / 'lakefile.toml').write_bytes(self._config(work))
