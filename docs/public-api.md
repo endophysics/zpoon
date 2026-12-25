@@ -4,7 +4,8 @@ The Lake package is `zcashLean` under `lean/`. Pin the dependency and use
 `leanprover/lean4:v4.37.1` in the client's `lean-toolchain`. For example,
 start with [PublicClient.lean](../examples/public/PublicClient.lean) and
 this `lakefile.toml`. Replace the URL with a repository containing the commit;
-a local `file:///` remote works without any hosting service.
+a local `file:///` remote works without any hosting service. Replace the
+revision below with the full commit ID from that checkout (`git rev-parse HEAD`).
 
 ```toml
 name = "zpoonPublicClient"
@@ -13,7 +14,7 @@ defaultTargets = ["public_client"]
 [[require]]
 name = "zcashLean"
 git = "file:///absolute/path/to/zpoon"
-rev = "263d702bd70f771e94743c01ce158a497ca38b37"
+rev = "<full commit ID>"
 subDir = "lean"
 
 [[lean_exe]]
@@ -26,13 +27,14 @@ For local development replace **all three** Git fields with
 then `lake build public_client`, `lake env lean --run PublicClient.lean`
 and `.lake/build/bin/public_client`. Commit the resolved client manifest.
 No ZPOON runtime, tests, native provider, Zebra or parameters are needed.
-The project dependency closure is pure. Lake may clone the whole repository;
+The package pins Mathlib and its complete Lake closure, even for a client
+that imports no algebra modules. Lake may clone the whole repository;
 that is not permission to import its verification harness.
 
 From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
 against the working copy. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
-`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision 263d702bd70f771e94743c01ce158a497ca38b37`.
+`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision "$(git rev-parse HEAD)"`.
 The latter checks Lake's resolved revision and subdirectory. Both check imports
 and deny network and original checkout reads after provisioning. The portable
 quick command does not claim sandbox isolation. The separate
@@ -41,7 +43,7 @@ runtime backends and external vectors; these are not pure install prerequisites.
 
 ## Reusable hashes
 
-The first-party `zcashLean` package has no Lake dependencies. Import
+Import
 `Zcash.Primitives.Blake2b.Digest` for
 [standalone BLAKE2b](../examples/public/Blake2bClient.lean), or use
 [the BLAKE2s leaf](../examples/public/Blake2sClient.lean). Neither leaf imports
@@ -60,6 +62,41 @@ For SHA-256 and SHA256d, import `Zcash.Primitives.Sha256.Proofs`. `hash`
 and `double` consume bytes, not hex strings. The [SHA client](../examples/public/Sha256Client.lean)
 also uses `Transaction.Identity.PreV5.Concrete` to bind a V1 identity to an
 interval inside a larger buffer. See [SHA refinement and limits](concrete-sha.md).
+
+## Concrete Pallas
+
+Import `Zcash.Primitives.Pallas`. `decodeBytes_iff` equates success with
+the original 32 little-endian bytes. `decodeBytes` rejects noncanonical
+inputs; zero denotes the identity. `addBytes`, `scaleBytes` and
+`bindingKeyBytes` propagate refusal. `bindingKeyBytes_encode` and
+`bindingKey_spec` account for every commitment and subtract the signed
+balance multiple of the value base. Algebraic permutation invariance
+does not allow reordering Action occurrences.
+
+Import `Zcash.Validation.Historical.Pallas` to use `realization`, `preflight`,
+`acceptedUse` and `actionInstalledDeltas`. They retain the original block,
+era, resolved job, occurrence, native meanings, receipts and state premises.
+An inconsistent provider response fails correspondence, not consensus.
+`protocolBases_iff` isolates `FixedBaseAgreement` at three sites; it does not
+verify hash-to-curve, native cryptography or security. The selected
+[Mathlib revision](../toolchains.lock.toml) and [curve port](../lean/vendor/NOTICE)
+supply proof dependencies. The axiom and executable-substitution audits
+are separate from dependency admission.
+
+```sh
+cd examples/public
+lake build focused_client pallas_client
+lake env lean --run PallasClient.lean
+.lake/build/bin/pallas_client
+(cd ../downstream && lake build PallasComposition)
+cd ../../lean
+lake build +Zcash.Runtime.Historical.Pallas.Main +Zcash.Runtime.Pallas.Arithmetic
+lake env python3 -B ../tools/pallas/inventory.py "$OUT/main-audit"
+```
+
+Set `OUT` to an absolute scratch directory. `pallas_historical` is the
+explicit original-input worker. `pallas_arithmetic` is a qualification
+target, not a verifier. Neither is imported by the public library.
 
 ## Source and build identity
 
@@ -98,7 +135,8 @@ fresh execution, contract check or verification of absent binaries.
 
 ## Imports and promises
 
-`Zcash` combines `Zcash.Spec`, `Zcash.Exec` and `Zcash.Proofs`. Import only
+`Zcash` combines `Zcash.Spec`, `Zcash.Exec`, `Zcash.Proofs` and the
+primitive and historical Pallas entries described above. Import only
 what you need. Use ordinary imports; `meta import` additionally loads code for
 interpretation. Do not rely on `import all`, implementation bodies hidden by
 the module system, equation lemmas, private constructors or the shape of
