@@ -4,8 +4,10 @@ ZPOON is an executable formal library of Zcash consensus rules in Lean.
 
 ## Try the public library
 
-With Lean 4.37.1 installed, run `python3 -B tools/zpoon.py consumer` from
-the repository root. It runs the [public client](examples/public/PublicClient.lean)
+First [prepare the checkout](docs/development.md#prepare-a-git-checkout),
+including Lean 4.37.1 and the pinned Lake dependencies. Then run
+`python3 -B tools/zpoon.py consumer` from the repository root.
+It runs the [public client](examples/public/PublicClient.lean)
 interpreted and compiled, without native providers, proving parameters,
 a database or a block corpus.
 For your own Lake package, use the [consumer guide](docs/public-api.md):
