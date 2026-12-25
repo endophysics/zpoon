@@ -10,7 +10,8 @@ open Zcash.Primitives.Blake2b256 (Interpretation)
 open Zcash.Primitives.Historical Zcash.Pools.Orchard.Statement
 open Zcash.Validation.Historical Zcash.Validation.Historical.ActionAuthorization
 open Zcash.Validation.Historical.UtxoProvenance Zcash.Chain.Historical Zcash.Chain.Historical.PoolLedger
-open Zcash.Validation.Historical.Pallas (Reports ConcreteExecutedAt ConcreteReceiptCoverage ExtractionPremises)
+open Zcash.Validation.Historical.Pallas
+  (EncodedAlgorithms Reports ConcreteExecutedAt ConcreteReceiptCoverage ExtractionPremises)
 open Zcash.Primitives.Pallas (FixedBaseAgreement)
 
 /-- A receipt supplies an accepted plan for its exact original occurrence only
