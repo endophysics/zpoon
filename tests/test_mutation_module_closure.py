@@ -10,7 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from mutation_module_closure import Closure, _paths
-from lean_artifacts import search_path
+from lean_artifacts import expected_git_packages, search_path
 from lean_header import private_imports
 from historical_mutation import lean_inventory
 import seed_qualification
@@ -36,7 +36,11 @@ class ModuleClosureControls(unittest.TestCase):
         lean = ROOT / 'lean'
         module = 'Zcash.Primitives.Blake2b.CompressionProofs'
         terminal = 'Zcash.Primitives.Blake2b.Proofs'
-        self.assertEqual(search_path(lean, lean / '.lake/build/lib/lean'), str(lean / '.lake/build/lib/lean'))
+        build = lean / '.lake/build/lib/lean'
+        roots = search_path(lean, build).split(os.pathsep)
+        self.assertEqual(roots[0], str(build))
+        self.assertCountEqual(roots[1:], [str(path) for name in expected_git_packages()
+                                         if (path := lean / '.lake/packages' / name / '.lake/build/lib/lean').is_dir()])
         self.assertIn('import all ' + module, private_imports(lean, [terminal]))
         source_path = Path(module.replace('.', '/') + '.lean')
         terminal_path = Path(terminal.replace('.', '/') + '.lean')
@@ -92,7 +96,8 @@ class ModuleClosureControls(unittest.TestCase):
             lean.mkdir(parents=True)
             shutil.copyfile(ROOT / 'lean/lean-toolchain', lean / 'lean-toolchain')
             shutil.copyfile(ROOT / 'toolchains.lock.toml', lean.parent / 'toolchains.lock.toml')
-            (lean / 'lakefile.toml').write_text('name = "Fixture"\n')
+            for name in ('lakefile.toml', 'lake-manifest.json'):
+                shutil.copyfile(ROOT / 'lean' / name, lean / name)
             def put(name, text):
                 path = lean / name
                 path.parent.mkdir(parents=True, exist_ok=True)

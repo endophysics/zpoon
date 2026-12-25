@@ -75,8 +75,8 @@ def source_inventory(root, revision_id=None):
                    ('xtask', {'.rs', '.toml'}), ('profiles', {'.json'}), ('decisions', {'.json'}),
                    ('fixtures/nu8-acceptance', {'.json'}), ('fixtures/nu8-economics', {'.json'}),
                    ('tests/nu8-acceptance', {'.py', '.lean'})]
-    from lean_artifacts import require_standalone
-    require_standalone(root / 'lean', retained_435=revision_id in _HISTORICAL_AUDITS)
+    from lean_artifacts import require_package
+    require_package(root / 'lean', retained_435=revision_id in _HISTORICAL_AUDITS)
     # The pinned producers predate the external witness in the audit closure.
     if revision_id not in _HISTORICAL_AUDITS:
         directories.append(('tests/nu8-deployment', {'.lean'}))

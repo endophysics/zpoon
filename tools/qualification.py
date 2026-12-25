@@ -118,6 +118,7 @@ MUTATION_CONTROLS = {
     "extra acceptance premise",
     "admitted proof",
     "compiler substitution",
+    "compiler simplification",
     "executable import from registered specification",
     "registered source predicate alias through acceptPrepared",
     "primitive-to-composed-validation through intermediate",
@@ -330,6 +331,7 @@ MANDATORY_CASES = {
         'SourceInventoryControls.test_archive_rejects_symlink_and_unexpected_member',
         'SourceInventoryControls.test_external_inventory_and_bytes_are_required',
         'SourceInventoryControls.test_legacy_contract_and_explicit_inventory',
+        'SourceInventoryControls.test_selected_modules_rejects_foreign_lake_dependencies',
         'SourceInventoryControls.test_build_order_and_metadata_survive_export',
         'SourceInventoryControls.test_source_substitution_and_selected_inputs_invalidate',
         'SourceInventoryControls.test_untracked_semantic_files_cannot_disappear_in_export',
@@ -397,6 +399,7 @@ MANDATORY_CASES = {
     "test_concrete_blake_build_artifacts.py": {
         'ArtifactInventoryTests.test_role_coverage_and_no_raw_trace_in_group', 'ArtifactInventoryTests.test_missing_and_substituted_companions',
         'ArtifactInventoryTests.test_detached_receipt_binds_roles_source_and_toolchain',
+        'ArtifactInventoryTests.test_export_environment_rejects_inherited_import_roots',
         'ArtifactInventoryTests.test_legacy_or_synthetic_build_cannot_replace_a_fresh_module', 'ArtifactInventoryTests.test_foreign_module',
     },
     "test_sapling_sync_audit.py": {
@@ -436,6 +439,7 @@ MANDATORY_CASES = {
         'ElaboratedIntegrityContractRegression.test_module_labels_and_public_metadata_cannot_be_omitted',
         'ElaboratedIntegrityContractRegression.test_missing_private_theorem_body_is_incomplete',
         'ElaboratedIntegrityContractRegression.test_source_header_disagrees_with_compiled_imports',
+        'ElaboratedIntegrityContractRegression.test_locked_external_bridge_does_not_hide_forbidden_imports',
         'ElaboratedIntegrityContractRegression.test_public_body_exposure_and_phase_are_contract_evidence',
         'ElaboratedIntegrityContractRegression.test_scope_rejects_nonexistent_lean_operation_owner',
         'ElaboratedIntegrityContractRegression.test_privileged_export_cannot_supply_a_hidden_or_meta_only_claim',

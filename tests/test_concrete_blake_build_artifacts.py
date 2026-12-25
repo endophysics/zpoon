@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -84,11 +85,18 @@ class ArtifactInventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not a fresh module build'):
                 self.inventory()
 
-    def test_import_environment_selects_only_workspace_library(self):
+    def test_export_environment_rejects_inherited_import_roots(self):
         programs = {'lean': {'path': '/toolchain/bin/lean'}}
-        env = build.environment(programs, self.work, imports=True)
-        self.assertEqual(env['LEAN_PATH'], str(self.work / 'build' / build.LIB))
-        self.assertNotIn('LEAN_PATH', build.environment(programs, self.work, imports=False))
+        work = self.work / 'build'
+        roots = build._dependency_roots(work)
+        with patch.dict(os.environ, {'LEAN_PATH': '/unrelated/artifacts'}):
+            env = build.environment(programs, self.work, imports=True, dependency_roots=roots.values())
+            paths = [Path(path) for path in env['LEAN_PATH'].split(os.pathsep)]
+            self.assertEqual(paths[0], work / build.LIB)
+            self.assertIn(work / 'lean/.lake/packages/mathlib/.lake/build/lib/lean', paths[1:])
+            self.assertTrue(all(path.is_relative_to(work / 'lean/.lake/packages') for path in paths[1:]))
+            self.assertNotIn('LEAN_PATH', build.environment(programs, self.work, imports=False,
+                                                            dependency_roots=roots.values()))
 
     def test_foreign_module(self):
         (self.module.parent / 'Foreign.ir').write_text('foreign')

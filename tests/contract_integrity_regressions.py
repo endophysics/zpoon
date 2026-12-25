@@ -330,7 +330,7 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
 
     def test_source_header_disagrees_with_compiled_imports(self):
         with tempfile.TemporaryDirectory(prefix="zpoon-header-control-") as directory:
-            package = Path(directory)
+            package = Path(directory).resolve()
             (package / "Zcash").mkdir()
             source = package / "Zcash/Spec.lean"
             source.write_text("module\npublic import Zcash.Relation\n")
@@ -347,6 +347,53 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             source.write_text("module\n")
             with self.assertRaisesRegex(integrity.IntegrityError, "compiled-only"):
                 integrity._check_source_headers(package, environment)
+
+    def test_locked_external_bridge_does_not_hide_forbidden_imports(self):
+        with tempfile.TemporaryDirectory(prefix="zpoon-external-graph-") as directory:
+            package = Path(directory).resolve()
+            local = package / ".lake/build/lib/lean"
+            roots = {name: package / ".lake/packages" / name / ".lake/build/lib/lean"
+                     for name in ("mathlib", "batteries")}
+            primitive, port, external = ("Zcash.Primitives.Pallas", "CompElliptic.Curve",
+                                         "Mathlib.Algebra.Group.Defs")
+            policy = integrity.selected_import_policy([primitive, port], [])
+            modules = [
+                {"module": primitive, "imports": [{"module": port}]},
+                {"module": port, "imports": [{"module": external}]},
+                {"module": external, "imports": []},
+            ]
+            selection = {"modules": modules, "toolchain_lib": str(package / "toolchain")}
+            artifacts = {}
+            for module, owner in ((primitive, local), (port, local), (external, roots["mathlib"])):
+                path = owner / integrity._module_path(module)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+                artifacts[module] = str(path)
+            prefixes = ("Zcash", "CompElliptic")
+            self.assertEqual(integrity._resolved_module_owners(
+                package, dict(selection, resolved_artifacts=artifacts), prefixes, roots),
+                ({external}, set()))
+            self.assertEqual(integrity.check_import_graph(selection, {"forbidden": policy["forbidden"]}), [])
+
+            shadow = roots["batteries"] / integrity._module_path(external)
+            shadow.parent.mkdir(parents=True)
+            shadow.touch()
+            with self.assertRaisesRegex(integrity.IntegrityError, "unapproved resolved Lean artifact owner"):
+                integrity._resolved_module_owners(package, dict(selection, resolved_artifacts={
+                    **artifacts, external: str(shadow)}), prefixes, roots)
+
+            modules[-1]["imports"] = [
+                {"module": "Zcash.Validation.Hidden", "meta": True, "exported": False, "import_all": False},
+                {"module": "Tests.Hidden"},
+            ]
+            with self.assertRaisesRegex(integrity.IntegrityError, "missing imported module"):
+                integrity._resolved_module_owners(
+                    package, dict(selection, resolved_artifacts=artifacts), prefixes, roots)
+            violations = integrity.check_import_graph(selection, {"forbidden": policy["forbidden"]})
+            self.assertIn(f"import policy primitive:no-composed-validation forbids {primitive} -> "
+                          f"{port} -> {external} -> Zcash.Validation.Hidden", violations)
+            self.assertIn(f"import policy layer:Zcash->Tests forbids {primitive} -> "
+                          f"{port} -> {external} -> Tests.Hidden", violations)
 
     def test_public_body_exposure_and_phase_are_contract_evidence(self):
         environment = export()

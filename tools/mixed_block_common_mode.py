@@ -12,8 +12,8 @@ from mixed_block_cases import cases
 from mixed_block_reference import evaluate, expected_trace
 from observations import canonical_hash, identity
 from qualification import require, run_process
-from v5_wire_mutations import seed_overlay, substitute
-from lean_artifacts import search_path
+from v5_wire_mutations import substitute
+from lean_artifacts import provision_dependencies, search_path
 
 Json = dict[str, Any]
 
@@ -83,13 +83,8 @@ def _v6_source_leaf_proofs_as_txids(text: str) -> str:
         "        some (Zcash.Validation.Historical.V6ComputedProjection.hash32 authorization.raw) ∧",
         "projection.authorizationLeaves[ordinal]? = some transaction.hash ∧", 2)
 def _prepare_project(lean: Path, project: Path, mutations: dict[Path, Any]) -> None:
-    project.mkdir(parents=True)
-    seed_overlay(lean, project, set(mutations))
-    inherited = project / ".lake"
-    if inherited.is_symlink():
-        inherited.unlink()
-    elif inherited.exists():
-        shutil.rmtree(inherited)
+    shutil.copytree(lean, project, ignore=shutil.ignore_patterns(".git", ".lake"))
+    provision_dependencies(lean, project)
     for relative, transform in mutations.items():
         original = (lean / relative).read_text()
         mutated = transform(original)

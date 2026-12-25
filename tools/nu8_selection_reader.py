@@ -47,8 +47,8 @@ def read(path):
 
 def pins(source):
     roles = list(PINS)
-    from lean_artifacts import require_standalone
-    require_standalone(source / 'lean')
+    from lean_artifacts import require_package
+    require_package(source / 'lean')
     roles.append('lean/lake-manifest.json')
     for pattern in ('tools/*.py', 'tests/test_nu8_selection_*.py', 'crates/**/Cargo.toml',
                     'crates/**/Cargo.lock', 'crates/**/*.rs'):
