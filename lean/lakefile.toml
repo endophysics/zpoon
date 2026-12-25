@@ -220,3 +220,11 @@ root = "Zcash.Runtime.Historical.Pallas.Main"
 [[lean_exe]]
 name = "pallas_arithmetic"
 root = "Zcash.Runtime.Pallas.Arithmetic"
+
+[[lean_exe]]
+name = "redpallas_history"
+root = "Zcash.Runtime.Historical.RedPallas.Main"
+
+[[lean_exe]]
+name = "redpallas_vectors"
+root = "Tests.RedPallas"

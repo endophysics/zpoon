@@ -98,6 +98,44 @@ Set `OUT` to an absolute scratch directory. `pallas_historical` is the
 explicit original-input worker. `pallas_arithmetic` is a qualification
 target, not a verifier. Neither is imported by the public library.
 
+## Deterministic RedPallas
+
+`Zcash.Spec` exports the wire admission, role selection and challenge model.
+The focused entry adds the curve equation and its refinement.
+
+Import `Zcash.Primitives.RedPallas`. `verify role key message signature`
+takes the 32-byte key, arbitrary message and 64-byte signature. Use `.spendAuth`
+or `.binding`. `verify_iff` covers both outcomes against `Valid` for the
+named points. `verify_iff_protocolValid` requires `RoleBaseAgreement` for
+just that role. The raw algorithm allows identity points and zero S; the
+Action rules separately prohibit identity `rk`. See the [executable
+client](../examples/public/RedPallasClient.lean).
+
+Import `Zcash.Validation.Historical.RedPallas` for `verifyBundle` (original
+block, era and resolved job) or the opt-in `validateExact` and `validateExactM`.
+Pass the SDK `Attachments` in receipt order, with `none` on unrelated jobs.
+`Installed.localAuthorization` and `Authorized.signatures` recover the
+original SpendAuth and Binding equations at each present V5/V6 bundle.
+`Authorized.acceptedUse` additionally requires `AggregateMeaning` on the
+same proof inputs. The installed-balance theorem still requires fixed bases,
+extraction for a supported revision and commitment security. In particular,
+compatibility with the pre-NU6.2 circuit does not establish its soundness.
+
+```sh
+python3 -B tools/public_consumer.py --target redpallas_client
+cd lean
+lake build redpallas_history redpallas_vectors +Zcash.Validation.Historical.RedPallas
+lake env python3 -B ../tools/pallas/inventory.py --redpallas "$OUT/redpallas-audit"
+.lake/build/bin/redpallas_history "$SHA_BATCH" "$BLAKE_BATCH" --redpallas-history "$INITIALIZE" --note-tree "$NATIVE"
+```
+
+The history actor takes the existing checked-history frames with a full
+`actionAuthorization` on each Action receipt. It still requires the native
+Item. Local failure against an affirmative Item is `disagreement`; local
+success against a negative Item cannot distinguish a bad proof from a native
+signature failure. No refusal publishes a new parent. The default actor
+and the randomized pilot have no new publication authority.
+
 ## Ironwood formal route
 
 Use the [Ironwood client](../examples/public/IronwoodClient.lean) with the
@@ -146,7 +184,7 @@ fresh execution, contract check or verification of absent binaries.
 ## Imports and promises
 
 `Zcash` combines `Zcash.Spec`, `Zcash.Exec`, `Zcash.Proofs` and the
-primitive and historical Pallas entries described above. Import only
+primitive and historical Pallas and RedPallas entries described above. Import only
 what you need. Use ordinary imports; `meta import` additionally loads code for
 interpretation. Do not rely on `import all`, implementation bodies hidden by
 the module system, equation lemmas, private constructors or the shape of
