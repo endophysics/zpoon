@@ -1,0 +1,19 @@
+name = "zpoonPallasNU8"
+version = "0.1.0"
+defaultTargets = ["ZpoonPallasNU8"]
+
+[[require]]
+name = "zpoonPallas"
+path = "../pallas"
+
+[[lean_lib]]
+name = "ZpoonPallasNU8"
+roots = ["ZpoonPallasNU8"]
+
+[[lean_exe]]
+name = "pallas_nu8_transition"
+root = "ZpoonPallasNU8.Transition"
+
+[[lean_exe]]
+name = "pallas_nu8_qualify"
+root = "ZpoonPallasNU8.Qualify"

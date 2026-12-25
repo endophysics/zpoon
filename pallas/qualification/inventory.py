@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Run the Lean private-body audit from the selected package's `lake env`.
+
+The seal covers project and port sources and all five artifacts per module.
+Other libraries are listed by module and pinned in the compiler and package
+locks; they are not represented as a second independent implementation.
+"""
+
+import argparse
+from collections import Counter
+from hashlib import file_digest, sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+from lean_artifacts import checked_lean_toolchain, module_files, require_standalone
+from offline_config import keys, strict_json
+
+
+MAIN = {
+    'public-main': ['ZpoonPallas', *('ZpoonPallas.Historical.' + name for name in (
+        'preflight', 'bundleBindingKeyBytes', 'bundleBindingKey', 'bundleBindingKeyMath',
+        'ExecutedAt.ofConfirmed', 'sourceActionReadback', 'acceptedUse', 'actionAuthorization',
+        'actionInstalledDeltas'))],
+    'historical-worker': ['HistoricalWorker', '--worker', 'ZpoonPallas.Historical.preflight',
+                          'ZpoonPallas.Historical.compareReport', 'Zcash.Validation.Historical.ActionAuthorization.buildPlan'],
+}
+NU8 = {
+    'public-nu8': ['ZpoonPallasNU8', *('ZpoonPallasNU8.' + name for name in (
+        'resolvedBindingFold_at', 'coverage_of_checked', 'validateConcrete_sound', 'withConcrete',
+        'prepareResolved', 'finish', 'finish_verified'))],
+    'nu8-qualifier': ['ZpoonPallasNU8.Qualify', '--worker', 'ZpoonPallasNU8.prepare',
+                      'ZpoonPallasNU8.PreparedJobs.check', 'ZpoonPallasNU8.finish'],
+    'nu8-transition': ['ZpoonPallasNU8.Transition', '--worker', 'ZpoonPallasNU8.withConcrete',
+                       'ZpoonPallasNU8.prepare', 'ZpoonPallasNU8.PreparedJobs.check'],
+}
+OWNERS = {'Zcash': 'lean', 'ZpoonPallas': 'pallas', 'HistoricalWorker': 'pallas',
+          'CompElliptic': 'pallas', 'CompPoly': 'pallas', 'ZpoonPallasNU8': 'pallas-nu8'}
+
+
+def identify(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f'missing or indirect file: {path}')
+    with path.open('rb') as stream:
+        return {'bytes': path.stat().st_size, 'sha256': file_digest(stream, 'sha256').hexdigest()}
+
+
+def inventory(routes, output):
+    require_standalone(ROOT / 'lean')
+    version = subprocess.check_output(['lean', '--version'], text=True).strip()
+    checked_lean_toolchain(ROOT, version)
+    prefix = Path(subprocess.check_output(['lean', '--print-prefix'], text=True).strip())
+    paths = [Path(p).resolve() for p in os.environ['LEAN_PATH'].split(os.pathsep) if p]
+    result = {'compiler': {'version': version, **identify(prefix / 'bin/lean')}, 'audits': {}, 'modules': {}}
+    owned = result['modules']
+    search = {}
+    for tag, args in routes.items():
+        log = output / f'{tag}.log'
+        with log.open('wb') as stream:
+            subprocess.run(['lean', '--run', str(ROOT / 'pallas/qualification/Audit.lean'), *args],
+                           stdout=stream, check=True)
+        rows = [line.split('\t') for line in log.read_text().splitlines()]
+        if rows[-1][:2] != ['DONE', args[0]]:
+            raise ValueError(f'incomplete audit: {tag}')
+        imports = [row[1] for row in rows if row[0] == 'MODULE']
+        result['audits'][tag] = {'arguments': args, **identify(log), 'visited': int(rows[-1][2]),
+                                 'declarations': Counter(row[0] for row in rows),
+                                 'imports': Counter(m.split('.')[0] for m in imports)}
+        for name in imports:
+            top = name.split('.')[0]
+            if top not in OWNERS or name in owned:
+                continue
+            package = ROOT / OWNERS[top]
+            built = package / '.lake/build/lib/lean'
+            if top not in search:
+                search[top] = [p for p in paths if (p / top).is_dir() or (p / f'{top}.olean').is_file()]
+                if search[top] != [built]:
+                    raise ValueError(f'indirect or ambiguous import root {top}: {search[top]}')
+            rel = Path(*name.split('.'))
+            source = (package / 'vendor' if top in ('CompPoly', 'CompElliptic') else package) / rel.with_suffix('.lean')
+            group = module_files(built / rel.with_suffix('.olean'))
+            owned[name] = {'source': source.relative_to(ROOT).as_posix(), **identify(source),
+                           'compiled': {suffix: identify(part) for suffix, part in group.items()}}
+    return result
+
+
+_WIDTHS = {'MODULE': 2, 'ROOT': 5, 'LOWERING': 6, 'BODY': 5, 'DONE': 3}
+_COMPILED = frozenset(module_files(Path('module.olean')))
+_ALLOWED_AXIOMS = {'propext', 'Classical.choice', 'Quot.sound'}
+_MODULE = re.compile(r"[\w']+(?:\.[\w']+)*")
+_NAME_PART = r"(?:[\w!?@']+|«[^«»\t\r\n]+»)"
+_NAME = re.compile(rf'{_NAME_PART}(?:\.{_NAME_PART})*')
+_DECIMAL = re.compile(r'0|[1-9][0-9]*')
+_SHA256 = re.compile(r'[0-9a-f]{64}')
+
+
+def _require(ok, where, reason):
+    if not ok:
+        raise ValueError(f'{where}: {reason}')
+
+
+def _read_bytes(path, where):
+    try:
+        _require(not path.is_symlink(), where, f'indirect file: {path.name}')
+        return path.read_bytes()
+    except OSError as error:
+        raise ValueError(f'{where}: cannot read {path.name}: {error}') from error
+
+
+def _utf8(data, where):
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise ValueError(f'{where}: invalid UTF-8') from error
+
+
+def _identity(record, where, *, extra=(), min_bytes=1):
+    keys(record, {'bytes', 'sha256', *extra}, where)
+    size, digest = record['bytes'], record['sha256']
+    _require(type(size) is int and size >= min_bytes and
+             isinstance(digest, str) and _SHA256.fullmatch(digest), where, 'invalid byte/hash identity')
+
+
+def _audit_roots(source_root):
+    # The reviewed exporter owns both literal name lists. Read just these
+    # clauses, not Lean source in general or any runtime data from the logs.
+    where = 'audit root policy'
+    path = source_root / 'main/pallas/qualification/Audit.lean'
+    source = _utf8(_read_bytes(path, where), where)
+    result = []
+    for pattern in (r'(?m)^private def roots := \[([^\]]*)\]',
+                    r'(?m)^  for n in required \+\+ \[([^\]]*)\] do$'):
+        matches = re.findall(pattern, source)
+        _require(len(matches) == 1, where, 'expected one literal root list in Audit.lean')
+        entries = [part.strip() for part in matches[0].split(',')]
+        _require(all(part.startswith('`') and _NAME.fullmatch(part[1:]) for part in entries),
+                 where, 'invalid root list in Audit.lean')
+        result.append([part[1:] for part in entries])
+    return result
+
+
+def _option(value, field, where):
+    _require(value.startswith(field + '='), where, f'missing {field} field')
+    value = value[len(field) + 1:]
+    if value == 'none':
+        return None
+    _require(value.startswith('(some ') and value.endswith(')') and _NAME.fullmatch(value[6:-1]),
+             where, f'invalid {field} target')
+    return value[6:-1]
+
+
+def _check_audit_log(where, text, record, arguments, proof_roots, runtime_roots):
+    entry = arguments[0]
+    worker = arguments[1:2] == ['--worker']
+    principal = [] if worker else [*proof_roots, *arguments[1:]]
+    _require(text.endswith('\n'), where, 'audit terminal record is not newline-terminated')
+    rows = [line.split('\t') for line in text.splitlines()]
+    counts = Counter()
+    for line, row in enumerate(rows, 1):
+        kind = row[0]
+        _require(_WIDTHS.get(kind) == len(row), where, f'audit transcript row {line}: malformed or unknown {kind!r}')
+        counts[kind] += 1
+    _require(counts['DONE'] <= 1, where, 'audit duplicate DONE')
+    _require(record['declarations'] == dict(counts), where, 'audit declaration counters disagree with transcript')
+    visited = record['visited']
+    _require(rows[-1] == ['DONE', entry, str(visited)] and counts['DONE'] == 1,
+             where, 'audit visited count or terminal entry disagrees with transcript')
+
+    imports = set()
+    for i in range(counts['MODULE']):
+        kind, name = rows[i][:2]
+        _require(kind == 'MODULE' and _MODULE.fullmatch(name) and name.split('.')[0] != 'Tests',
+                 where, 'audit module prefix contains an invalid import record')
+        _require(name not in imports, where, f'audit duplicate MODULE: {name}')
+        imports.add(name)
+    _require(entry in imports, where, f'audit entry module not imported: {entry}')
+    _require(record['imports'] == dict(Counter(name.split('.')[0] for name in imports)),
+             where, 'audit import counters disagree with transcript')
+
+    # Principal ROOTs are emitted in argument order, before runtime records.
+    # Runtime ROOTs are emitted once per csimp occurrence, immediately after
+    # its LOWERING. The same proof may be checked more than once.
+    proof_end = counts['MODULE'] + len(principal)
+    _require(proof_end < len(rows), where, 'audit proof roots missing from transcript')
+    homes, types, bodies, roots, local_redirects = {}, {}, {}, {}, {}
+    lowerings, targets = set(), set()
+    pending = None
+    for i in range(counts['MODULE'], len(rows) - 1):
+        kind, name = rows[i][:2]
+        if i < proof_end:
+            expected = principal[i - counts['MODULE']]
+            _require(kind == 'ROOT' and name == expected, where, f'audit proof roots: expected {expected}')
+        elif pending is not None:
+            _require(kind == 'ROOT', where, f'audit substitution proof missing for {pending}')
+            pending = None
+        else:
+            _require(kind != 'ROOT', where, f'audit substitution proof without csimp lowering: {name}')
+        _require(kind != 'MODULE', where, 'audit import record after module prefix')
+        module, *payload = rows[i][2:]
+        _require(_NAME.fullmatch(name) and module in imports, where, f'audit declaration name or module: {name} ({module})')
+        _require(homes.setdefault(name, module) == module, where, f'audit inconsistent declaration module: {name}')
+        top = module.split('.')[0]
+        local = module == entry or (top in OWNERS and top != 'HistoricalWorker')
+        if kind in ('ROOT', 'BODY'):
+            _require(_DECIMAL.fullmatch(payload[0]), where, f'audit invalid type hash: {name}')
+            _require(types.setdefault(name, payload[0]) == payload[0], where, f'audit inconsistent type hash: {name}')
+        if kind == 'ROOT':
+            policy = payload[1]
+            _require(policy.startswith('#[') and policy.endswith(']'), where, f'audit root axiom syntax: {name}')
+            axioms = policy[2:-1].split(', ') if policy != '#[]' else []
+            unique = set(axioms)
+            _require(unique <= _ALLOWED_AXIOMS and len(axioms) == len(unique),
+                     where, f'audit root axiom policy: {name}')
+            _require(roots.setdefault(name, policy) == policy, where, f'audit inconsistent repeated ROOT: {name}')
+        elif kind == 'BODY':
+            _require(name not in bodies, where, f'audit duplicate BODY: {name}')
+            _require(local and _DECIMAL.fullmatch(payload[1]), where, f'audit body module or hash: {name}')
+            bodies[name] = module
+        else:
+            _require(name not in lowerings, where, f'audit duplicate LOWERING: {name}')
+            _require(payload[0] in ('extern=true', 'extern=false'), where, f'audit lowering extern flag: {name}')
+            extern = payload[0] == 'extern=true'
+            redirect = _option(payload[1], 'implemented_by', f'{where}: audit lowering {name}')
+            csimp = _option(payload[2], 'csimp', f'{where}: audit lowering {name}')
+            _require(extern or redirect or csimp, where, f'audit lowering has no substitution: {name}')
+            lowerings.add(name)
+            targets.update(target for target in (redirect, csimp) if target is not None)
+            if local:
+                # The only local override exported by Audit.lean is the
+                # reviewed generated constructor-tag implementation.
+                _require(not extern and csimp is None and name.endswith('.ctorIdx') and redirect == name + '._impl',
+                         where, f'audit local substitution is not a constructor tag: {name}')
+                _require(rows[i + 1][:2] == ['BODY', name], where, f'audit local substitution missing original body: {name}')
+                local_redirects[name] = redirect
+            pending = name if csimp else None
+    _require(pending is None, where, f'audit substitution proof missing for {pending}')
+    for name, target in local_redirects.items():
+        _require(bodies.get(target) == bodies[name] and types[target] == types[name],
+                 where, f'audit local substitution target body or type disagrees: {name}')
+    if worker:
+        missing = set(arguments[2:]) - bodies.keys()
+        _require(bodies.get('main') == entry and not missing,
+                 where, f'audit worker reachability: entry or required bodies missing ({sorted(missing)})')
+    missing = set(runtime_roots) - bodies.keys()
+    _require(not missing, where, f'audit runtime reachability: missing bodies {sorted(missing)}')
+    _require(any(name.startswith('_private.') and name.endswith('.ZpoonPallas.recover') for name in bodies),
+             where, 'audit runtime reachability: private decoder dependency missing')
+    # DONE counts the traversal's seen set, including unprinted external and
+    # body-less declarations, not the number of BODY or ROOT rows.
+    _require(visited >= len(targets.union(bodies, lowerings, principal)),
+             where, 'audit visited count is below the visible traversal lower bound')
+    return imports
+
+
+def verify_audit(branch, directory, source_root, compiler):
+    """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
+    routes = {'main': MAIN, 'nu8': NU8}.get(branch)
+    where = f'audit {branch}'
+    _require(routes is not None, where, 'unknown branch')
+    manifest = directory / 'inventory.json'
+    record = keys(strict_json(_read_bytes(manifest, where), manifest), {'compiler', 'audits', 'modules'}, where)
+    compiler_where = f'{where}: audit compiler identity'
+    for selected in (compiler, record['compiler']):
+        _identity(selected, compiler_where, extra=('version',))
+        _require(isinstance(selected['version'], str), compiler_where, 'invalid version')
+    _require(record['compiler'] == compiler, compiler_where, 'does not match selected compiler')
+    try:
+        checked_lean_toolchain(source_root / branch, compiler['version'])
+    except (OSError, KeyError, ValueError) as error:
+        raise ValueError(f'{compiler_where}: {error}') from error
+
+    routes_where = f'{where}: audit route set'
+    keys(record['audits'], routes, routes_where)
+    keys({path.stem: None for path in directory.glob('*.log')}, routes, routes_where)
+    proof_roots, runtime_roots = _audit_roots(source_root)
+    owned = set()
+    for tag, arguments in routes.items():
+        route_where = f'{where}/{tag}'
+        audit = record['audits'][tag]
+        _identity(audit, route_where, extra=('arguments', 'visited', 'declarations', 'imports'))
+        _require(audit['arguments'] == arguments, route_where, 'audit route arguments disagree with selected route')
+        _require(type(audit['visited']) is int and audit['visited'] > 0, route_where, 'audit visited count must be a positive integer')
+        for field, role in (('declarations', 'declaration'), ('imports', 'import')):
+            counts = audit[field]
+            _require(isinstance(counts, dict) and all(type(n) is int and n > 0 for n in counts.values()),
+                     route_where, f'audit {role} counters must be positive integers')
+        data = _read_bytes(directory / f'{tag}.log', route_where)
+        _require(len(data) == audit['bytes'] and sha256(data).hexdigest() == audit['sha256'],
+                 route_where, 'audit log identity disagrees with inventory')
+        imported = _check_audit_log(route_where, _utf8(data, route_where), audit, arguments, proof_roots, runtime_roots)
+        owned.update(name for name in imported if name.split('.')[0] in OWNERS)
+
+    modules = keys(record['modules'], owned, f'{where}: audit owned import coverage')
+    for name, row in modules.items():
+        top = name.split('.')[0]
+        package = OWNERS[top]
+        rel = Path(package)
+        if top in ('CompPoly', 'CompElliptic'):
+            rel /= 'vendor'
+        rel = (rel / Path(*name.split('.'))).with_suffix('.lean')
+        source_where = f'{where}: audit source identity {name}'
+        _identity(row, source_where, extra=('source', 'compiled'), min_bytes=0)
+        _require(row['source'] == rel.as_posix() and (package != 'pallas-nu8' or branch == 'nu8'),
+                 source_where, 'wrong owner source path')
+        source = source_root / ('main' if package == 'pallas' else branch) / rel
+        try:
+            actual = identify(source)
+        except (OSError, ValueError) as error:
+            raise ValueError(f'{source_where}: {error}') from error
+        _require(actual == {key: row[key] for key in ('sha256', 'bytes')}, source_where, 'source bytes disagree')
+        compiled_where = f'{where}: audit compiled identity {name}'
+        for suffix, identity in keys(row['compiled'], _COMPILED, compiled_where).items():
+            _identity(identity, f'{compiled_where}{suffix}')
+
+    return {'privateGroups': len(modules), 'routes': sorted(routes),
+            'compiledArtifacts': 'retained identities; bytes excluded',
+            'compiler': 'retained identity; executable excluded',
+            'coverage': 'retained transcript; no fresh environment traversal'}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--nu8', action='store_true')
+    args = parser.parse_args()
+    if Path.cwd() != ROOT / ('pallas-nu8' if args.nu8 else 'pallas'):
+        parser.error('run from the selected Lake package')
+    args.output.mkdir(parents=True, exist_ok=True)
+    result = inventory(NU8 if args.nu8 else MAIN, args.output)
+    (args.output / 'inventory.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
+    print(json.dumps({'moduleGroups': len(result['modules']), 'routes': list(result['audits'])}))
+
+
+if __name__ == '__main__':
+    main()
