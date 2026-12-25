@@ -348,6 +348,20 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             with self.assertRaisesRegex(integrity.IntegrityError, "compiled-only"):
                 integrity._check_source_headers(package, environment)
 
+    def test_concrete_worker_cannot_bypass_realization_for_proofs(self):
+        worker = "Zcash.Runtime.Pallas.Arithmetic"
+        api = "Zcash.Validation.Historical.Pallas.Realization"
+        proof = "Zcash.Encoding.Words.Proofs"
+        modules = [{"module": worker, "imports": [{"module": api}]},
+                   {"module": api, "imports": [{"module": proof}]},
+                   {"module": proof, "imports": []}]
+        policy = integrity.selected_import_policy([api, proof], [worker])
+        rules = {"forbidden": policy["forbidden"]}
+        self.assertEqual(integrity.check_import_graph({"modules": modules}, rules), [])
+        modules[0]["imports"].append({"module": proof, "exported": False, "meta": True})
+        self.assertIn(f"{worker} imports {proof} outside its concrete entry points",
+                      integrity.check_import_graph({"modules": modules}, rules))
+
     def test_locked_external_bridge_does_not_hide_forbidden_imports(self):
         with tempfile.TemporaryDirectory(prefix="zpoon-external-graph-") as directory:
             package = Path(directory).resolve()
