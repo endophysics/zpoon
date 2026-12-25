@@ -1,0 +1,446 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8ParallelPool
+import all Zcash.Runtime.NU8DriverWork
+import all Zcash.Runtime.NU8DriverReplies
+public import Zcash.Runtime.NU8ParallelRefinement
+public import Zcash.Runtime.NU8ParallelScriptIO
+public import Zcash.Runtime.NU8ParallelRecoveryIO
+
+public section
+namespace Zcash.Runtime.NU8ParallelIO
+open Lean Zcash.Experimental.NU8 Acceptance NU8ParallelRefinement NU8CostIO
+open NU8DriverReplies (Returns ret bindIO)
+
+/-- The actual code between plan allocation and diagnostic publication.
+The serial case reduces to `NU8DriverWork.production`. -/
+private def engines : Option NU8ParallelPool.Pool → NU8Acceptance.Engines
+  | none => ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.collect⟩
+  | some pool => ⟨NU8ParallelVM.collect pool,NU8ParallelWire.shielded pool,NU8ParallelWire.recovery pool⟩
+
+abbrev Result := Except Failure Answers
+abbrev Scripts := Except NU8Transparent.CollectFailure NU8Transparent.Collected
+abbrev Bundles := Except String (List MixedShielded.Evidence × List Json)
+
+structure Context where
+  providers : NU8Acceptance.Providers
+  session : Nat
+  log : NU8DriverWork.Log
+  pool : Option NU8ParallelPool.Pool
+
+def execute (u : Context) (c : Economics.Candidate) (plan : MixedShielded.Plan) : IO Result :=
+  NU8Acceptance.collectWith (engines u.pool) u.providers u.session u.log c plan
+
+theorem serial_execution (p session log c plan) :
+    execute ⟨p,session,log,none⟩ c plan = NU8DriverWork.production p session log c plan := by
+  unfold execute NU8DriverWork.production NU8Acceptance.collect
+  rfl
+
+def original (u : Context) (c : Economics.Candidate) := Json.mkObj [
+  ("session",toJson u.session),("generation",toJson c.original.input.job),
+  ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
+
+def scripts (u : Context) (c : Economics.Candidate) (cap : Nat) :=
+  (engines u.pool).scripts u.providers.scripts s!"{u.session}:{c.original.input.job}" (original u c) c.prepared cap
+
+def bundles (u : Context) (p : MixedShielded.Plan) (k : NU8MixedShieldedWire.Limits) (log : IO.Ref (List Json)) :=
+  (engines u.pool).bundles k u.providers.shielded p log
+
+def recover (u : Context) (c : Economics.Candidate) (log : IO.Ref (List Json)) :=
+  (engines u.pool).recovery u.providers.shielded c.job log
+
+def Emitted (x : IO α) (a : α) : Prop := ∃ before after, x before = .ok a after
+
+def strip (r : Scripts) := r.map fun t => (t.answers,t.old)
+
+def gate (u : Context) (c : Economics.Candidate) (a : Scripts) : Except Failure Unit := do
+  let t ← a.mapError scriptError
+  let _ ← (Transparent.check c.prepared u.providers.scripts.pq.identity t.answers t.old).mapError transparentError
+  return ()
+
+/-- A trace consists only of actually reached IO calls. In particular a
+negative at the transparent gate needs neither bundles nor recovery. -/
+inductive Captured (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) :
+    Nat → Option NU8MixedShieldedWire.Limits → Observations → Prop where
+  | stopped {cap a e} (sa : Emitted (scripts u c cap) a) (stop : gate u c a = .error e) :
+    Captured u c p cap none ⟨strip a,.error "unreached",.error e⟩
+  | refused {cap a k log e} (sa : Emitted (scripts u c cap) a) (next : gate u c a = .ok ())
+      (sb : Emitted (bundles u p k log) (.error e)) :
+    Captured u c p cap (some k) ⟨strip a,.error e,.error (bundleError e)⟩
+  | complete {cap a k log es rows trace r} (sa : Emitted (scripts u c cap) a) (next : gate u c a = .ok ())
+      (sb : Emitted (bundles u p k log) (.ok (es,rows))) (sr : Emitted (recover u c trace) r) :
+    Captured u c p cap (some k) ⟨strip a,.ok es,r⟩
+
+private theorem enter {x : IO α} {s : World} {f : α → IO β} {P : β → Prop}
+    (next : ∀ a w, Emitted x a → Returns (f a) w P) : Returns (x >>= f) s P := by
+  intro v t eq
+  change EST.bind x f s = _ at eq
+  cases h : x s with
+  | error => simp [EST.bind,h] at eq
+  | ok a w => exact next a w ⟨s,w,h⟩ v t (by simpa only [EST.bind,h] using eq)
+
+private theorem pureIO {v : α} {s : World} {f : α → IO β} {P : β → Prop}
+    (next : Returns (f v) s P) : Returns (pure v >>= f) s P := next
+
+private def Explained (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) (out : Result) :=
+  ∃ cap k x, Captured u c p cap k x ∧ replay u.providers.scripts.pq.identity c x = out
+
+private theorem stopped {u c p cap a e} (sa : Emitted (scripts u c cap) a) (stop : gate u c a = .error e) :
+    Explained u c p (.error e) := by
+  refine ⟨_,_,_,.stopped sa stop,?_⟩
+  cases a with
+  | error cause => cases stop; rfl
+  | ok t =>
+    simp only [gate,replay,strip,Except.map,Except.mapError,bind,Except.bind] at stop ⊢
+    split at stop <;> simp_all [pure,Except.pure]
+
+private theorem refuse {u c p cap t k log e} (sa : Emitted (scripts u c cap) (.ok t))
+    (next : gate u c (.ok t) = .ok ()) (sb : Emitted (bundles u p k log) (.error e)) :
+    Explained u c p (.error (bundleError e)) := by
+  refine ⟨_,_,_,.refused sa next sb,?_⟩
+  simp only [gate,replay,strip,Except.map,Except.mapError,bind,Except.bind] at next ⊢
+  split at next <;> simp_all [pure,Except.pure]
+
+private theorem finish {u c p cap t k log es rows trace r} (sa : Emitted (scripts u c cap) (.ok t))
+    (next : gate u c (.ok t) = .ok ()) (sb : Emitted (bundles u p k log) (.ok (es,rows)))
+    (sr : Emitted (recover u c trace) r) :
+    Explained u c p (r.map fun replies => ⟨t.answers,t.old,es,replies⟩) := by
+  refine ⟨_,_,_,.complete sa next sb sr,?_⟩
+  simp only [gate,replay,strip,Except.map,Except.mapError,bind,Except.bind] at next ⊢
+  split at next <;> cases r <;> simp_all [pure,Except.pure]
+
+private theorem factor (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) (s : World)
+    (coins : (TypedCoinReport.report s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
+      c.prepared.proposal).isOk) : Returns (execute u c p) s (Explained u c p) := by
+  unfold execute NU8Acceptance.collectWith
+  dsimp only
+  cases h : TypedCoinReport.report s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
+      c.prepared.proposal
+  case error => rw [h] at coins; contradiction
+  dsimp only
+  refine bindIO ?_; intro _ _
+  refine bindIO ?_; intro cap _
+  refine enter (x := scripts u c cap) ?_; intro a _ sa
+  cases a with
+  | error e =>
+    cases e
+    case' oldResource => refine bindIO ?_; intro _ _
+    all_goals exact ret (stopped sa rfl)
+  | ok t =>
+    dsimp only
+    split
+    case' isFalse => refine bindIO ?_; intro _ _
+    all_goals
+      refine pureIO ?_
+      refine bindIO ?_; intro _ _
+      split
+      · rename_i ht
+        apply ret
+        apply stopped sa
+        simp only [gate,Except.mapError,bind,Except.bind] at ht ⊢
+        rw [ht]
+      rename_i ht
+      have next : gate u c (.ok t) = .ok () := by
+        simp only [gate,Except.mapError,bind,Except.bind] at ht ⊢
+        rw [ht]; rfl
+      refine bindIO ?_; intro trace _
+      refine bindIO ?_; intro limits _
+      split
+      case' isFalse => refine bindIO ?_; intro _ _
+    all_goals
+      refine enter (x := bundles u p limits trace) ?_; intro b _ sb
+      refine bindIO ?_; intro rows _
+      by_cases empty : rows.isEmpty = true <;> simp only [empty,↓reduceIte]
+      case' neg => refine bindIO ?_; intro _ _
+    all_goals
+      cases b with
+      | error e =>
+        have fail := refuse sa next sb
+        simp only [bundleError] at fail
+        split at fail <;> try exact ret fail
+        split <;> simp_all <;> exact ret fail
+      | ok pair =>
+        obtain ⟨es,rs⟩ := pair
+        refine pureIO ?_
+        by_cases noRows : rs.isEmpty = true <;> simp only [noRows,↓reduceIte]
+        case' pos => refine bindIO ?_; intro _ _
+        all_goals
+          refine bindIO ?_; intro recLog _
+          refine enter (x := recover u c recLog) ?_; intro r _ sr
+          refine bindIO ?_; intro _ _
+          refine bindIO ?_; intro _ _
+          apply ret
+          exact finish sa next sb sr
+
+/-- Factor the *actual* selected collector at its actual world token. No
+success of cryptography or availability of a later family is assumed. -/
+theorem captured {u c p s out w}
+    (coins : (TypedCoinReport.report s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
+      c.prepared.proposal).isOk) (ran : execute u c p s = .ok out w) :
+    ∃ cap k x, Captured u c p cap k x ∧ replay u.providers.scripts.pq.identity c x = out :=
+  factor u c p s coins out w ran
+
+structure Run (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) where
+  before : World
+  after : World
+  result : Result
+  coins : (TypedCoinReport.report s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
+            c.prepared.proposal).isOk
+  ran : execute u c p before = .ok result after
+
+/-- Only the quotas read by the entered engines, not an outcome, are
+synchronized with the plan. A transparent refusal reads no bundle quota. -/
+def Run.configured (r : Run u c p) (cap : Nat) (k : NU8MixedShieldedWire.Limits) : Prop :=
+  let observed := captured r.coins r.ran
+  observed.choose = cap ∧ ∀ l, observed.choose_spec.choose = some l → l = k
+
+open NU8ParallelPool
+
+def limits (pool : Pool) : NU8MixedShieldedWire.Limits :=
+  let k := pool.plan.owner.limits.shielded
+  ⟨k.requestBytes,k.outputBytes,k.stderrBytes,k.deadlineMs,k.itemBound⟩
+
+def ctx (pool : Pool) (v : NU8Acceptance.Providers) (scheduled : Bool) (log : NU8DriverWork.Log) : Context :=
+  ⟨v,pool.plan.owner.session,log,if scheduled then some pool else none⟩
+
+def identity (pool : Pool) (c : Economics.Candidate) := s!"{pool.plan.owner.session}:{c.original.input.job}"
+
+def realization (p : NU8Acceptance.Providers) : Parallel.Realization :=
+  let pq := p.scripts.pq
+  let mode := match pq.mode with
+    | .native => Parallel.PQRealization.native
+    | .localBonsai identity => .localBonsai identity
+  ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded⟩
+
+def scheduledCall (v : NU8Acceptance.Providers) (session workers : Nat)
+    (log : NU8DriverWork.Log) (c : Economics.Candidate) (p : MixedShielded.Plan) :=
+  NU8Acceptance.schedule v session workers log c p
+
+private theorem after_cleanup {x : IO α} {cleanup : IO Unit} {s out t}
+    (h : tryFinally x cleanup s = .ok out t) : ∃ w, x s = .ok out w ∧ cleanup w = .ok () t := by
+  change EST.bind (tryFinally' x (fun _ => cleanup)) (EST.pure ∘ Prod.fst) s = _ at h
+  simp only [EST.bind,tryFinally',Function.comp_apply,EST.pure] at h
+  cases hx : x s with
+  | error e w => cases hc : cleanup w <;> simp only [hx,hc] at h <;> cases h
+  | ok a w =>
+    cases hc : cleanup w <;> simp only [hx,hc] at h <;> cases h
+    exact ⟨w,rfl,hc⟩
+
+private theorem created {plan pool s t} (h : create plan s = .ok pool t) :
+    pool.plan = plan ∧ 0 < plan.owner.limits.workers ∧ plan.owner.limits.workers ≤ 8 := by
+  unfold create at h
+  split at h
+  · rename_i ok
+    obtain ⟨_,_,_,h⟩ := NU8ParallelWireIO.thenIO h
+    obtain ⟨_,_,_,h⟩ := NU8ParallelWireIO.thenIO h
+    obtain ⟨_,_,_,h⟩ := NU8ParallelWireIO.thenIO h
+    cases h
+    simp at ok
+    exact ⟨rfl,ok⟩
+  · cases h
+
+/-- Eliminate the real scheduled wrapper, including its report finalizer,
+not just a hypothetical invocation of the selected engines. -/
+theorem schedule_execution {v session width log c p s out t}
+    (coins : (TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent
+      c.prepared.proposal).isOk)
+    (ran : scheduledCall v session width log c p s = .ok out t) :
+    ∃ pool : Pool, pool.plan.owner.session = session ∧ pool.plan.owner.candidate = c ∧
+      pool.plan.mixed = p ∧ pool.plan.owner.realization = realization v ∧
+      pool.plan.owner.limits.workers = width ∧ 0 < width ∧ width ≤ 8 ∧
+      ∃ r : Run (ctx pool v true log) c p, r.result = out := by
+  unfold scheduledCall NU8Acceptance.schedule at ran
+  obtain ⟨k,_,_,ran⟩ := NU8ParallelWireIO.thenIO ran
+  obtain ⟨cap,_,_,ran⟩ := NU8ParallelWireIO.thenIO ran
+  obtain ⟨pool,u,launched,ran⟩ := NU8ParallelWireIO.thenIO ran
+  obtain ⟨plan,positive,bounded⟩ := created launched
+  obtain ⟨w,body,_⟩ := after_cleanup ran
+  have session_eq : pool.plan.owner.session = session := by rw [plan]; rfl
+  refine ⟨pool,session_eq,by rw [plan]; rfl,by rw [plan]; rfl,by rw [plan]; rfl,by rw [plan]; rfl,
+    positive,bounded,⟨u,w,out,?_,?_⟩,rfl⟩
+  · simpa only [ctx,session_eq] using coins
+  · unfold execute ctx; simp only [session_eq]; exact body
+
+/-- Per-input VM behavior and raw process observations. No receipt list,
+result store, logical cut, family equality, or physical debit is supplied. -/
+structure Environment (c : Economics.Candidate) (p : MixedShielded.Plan) where
+  pool : Pool
+  providers : NU8Acceptance.Providers
+  owner : pool.plan.owner.candidate = c
+  source : pool.plan.mixed = p
+  realized : pool.plan.owner.realization = realization providers
+  workers : 0 < pool.plan.owner.limits.workers ∧ pool.plan.owner.limits.workers ≤ 8
+  handles : Handles
+  inputs : NU8ParallelScriptIO.Inputs
+  packet : Json → NU8MixedShieldedWire.Packet
+  raw : NU8ParallelRecoveryIO.Raw
+  serialJobs : ∀ log, NU8ParallelSerial.Fixed providers.scripts (identity pool c)
+    (original (ctx pool providers false log) c) c.prepared inputs.leaves
+  tasks : ∀ log, NU8ParallelScriptIO.Native providers.scripts (identity pool c)
+    (original (ctx pool providers true log) c) c.prepared inputs
+  transport : NU8ParallelWireIO.Transport (limits pool) providers.shielded packet
+  oneShot : NU8ParallelRecoveryIO.Native providers.shielded c.job raw
+
+def Environment.build (e : Environment c p) := e.providers.scripts.pq.identity
+def Environment.cap (e : Environment c p) := e.pool.plan.owner.limits.oldTranscriptBytes
+def Environment.model (e : Environment c p) : Observations :=
+  ⟨NU8ParallelSerial.interpret c.prepared e.build e.cap e.inputs.leaves,
+    NU8ParallelWireIO.interpret (limits e.pool) p e.packet,
+    NU8ParallelRecoveryIO.interpret c.job e.raw⟩
+
+structure Execution (b : Backend Id) (other : Collect) (c : Economics.Candidate) (p : MixedShielded.Plan)
+    extends Environment c p where
+  beforeLog : NU8DriverWork.Log
+  afterLog : NU8DriverWork.Log
+  reference : Run (ctx pool providers false beforeLog) c p
+  scheduled : Run (ctx pool providers true afterLog) c p
+  referenceLimits : reference.configured toEnvironment.cap (limits pool)
+  scheduledLimits : scheduled.configured toEnvironment.cap (limits pool)
+  builds : providers.scripts.pq.identity = b.build ∧ pool.plan.owner.realization.build = b.build
+  referenceAt : b.collect c p = reference.result
+  scheduledAt : other c p = scheduled.result
+
+structure Rows where
+  scripts : NU8ParallelScriptIO.Physical
+  bundles : List (Entry NU8MixedShieldedWire.Packet)
+  recovery : List NU8ParallelRecoveryIO.Row
+
+abbrev VMRows (e : Environment c p) (log : NU8DriverWork.Log) (x : NU8ParallelScriptIO.Physical) :=
+  NU8ParallelScriptIO.Entered e.pool e.providers.scripts (identity e.pool c)
+    (original (ctx e.pool e.providers true log) c) c.prepared e.cap e.inputs x
+
+def cleared (build : Authorization.PQ.Build) (c : Economics.Candidate)
+    (a : Except NU8Transparent.CollectFailure (Policy.Answers × OldScript.Transcript)) : Except Failure Unit := do
+  let (answers,old) ← a.mapError scriptError
+  let _ ← (Transparent.check c.prepared build answers old).mapError transparentError
+  return ()
+
+structure Entered (e : Environment c p) (log : NU8DriverWork.Log) (rows : Rows) : Prop where
+  vm : VMRows e log rows.scripts
+  wire : if (cleared e.build c e.model.scripts).isOk then
+      NU8ParallelWireIO.Entered e.pool (limits e.pool) e.providers.shielded p e.packet rows.bundles
+    else rows.bundles = []
+  recovery : if (cleared e.build c e.model.scripts).isOk && e.model.bundles.isOk then
+      NU8ParallelRecoveryIO.Entered e.pool e.providers.shielded c.job e.raw rows.recovery
+    else rows.recovery = []
+
+private theorem script {e : Environment c p} {mode log a}
+    (sa : Emitted (scripts (ctx e.pool e.providers mode log) c e.cap) a) :
+    strip a = e.model.scripts ∧ (mode = true → ∃ xs, VMRows e log xs) := by
+  obtain ⟨s,t,ran⟩ := sa
+  cases mode with
+  | false => exact ⟨NU8ParallelSerial.serial (e.serialJobs log) ran,by simp⟩
+  | true =>
+    obtain ⟨eq,rows⟩ := NU8ParallelScriptIO.collect e.handles e.workers.1 (e.tasks log) ran
+    exact ⟨eq,fun _ => rows⟩
+
+private theorem bundle {e : Environment c p} {mode log trace a}
+    (sb : Emitted (bundles (ctx e.pool e.providers mode log) p (limits e.pool) trace) a) :
+    a.map Prod.fst = e.model.bundles ∧ (mode = true → ∃ rows,
+      NU8ParallelWireIO.Entered e.pool (limits e.pool) e.providers.shielded p e.packet rows) := by
+  obtain ⟨s,t,ran⟩ := sb
+  cases mode with
+  | false => exact ⟨NU8ParallelWireIO.reference e.transport ran,by simp⟩
+  | true =>
+    obtain ⟨eq,rows⟩ := NU8ParallelWireIO.scheduled e.handles e.workers.1 e.transport ran
+    exact ⟨eq,fun _ => rows⟩
+
+private theorem single {e : Environment c p} {mode log trace r}
+    (sr : Emitted (recover (ctx e.pool e.providers mode log) c trace) r) :
+    r = e.model.recovery ∧ (mode = true → ∃ rows,
+      NU8ParallelRecoveryIO.Entered e.pool e.providers.shielded c.job e.raw rows) := by
+  obtain ⟨s,t,ran⟩ := sr
+  cases mode with
+  | false => exact ⟨NU8ParallelRecoveryIO.reference e.oneShot ran,by simp⟩
+  | true =>
+    obtain ⟨eq,rows⟩ := NU8ParallelRecoveryIO.scheduled e.oneShot e.handles e.workers.1 ran
+    exact ⟨eq,fun _ => rows⟩
+
+private theorem check_gate {e : Environment c p} {mode log a}
+    (same : strip a = e.model.scripts) :
+    cleared e.build c e.model.scripts = gate (ctx e.pool e.providers mode log) c a := by
+  rw [← same]
+  cases a <;> rfl
+
+private theorem blocked {x : Observations} {build c failure}
+    (stop : cleared build c x.scripts = .error failure) : replay build c x = .error failure := by
+  unfold cleared at stop
+  unfold replay
+  cases h : x.scripts with
+  | error e => rw [h] at stop; cases stop; rfl
+  | ok pair =>
+    obtain ⟨answers,old⟩ := pair
+    simp only [h,bind,Except.bind,Except.mapError] at stop ⊢
+    split at stop <;> simp_all [pure,Except.pure]
+
+set_option maxHeartbeats 1000000 in
+private theorem interpret_trace {e : Environment c p} {mode log cap l x}
+    (trace : Captured (ctx e.pool e.providers mode log) c p cap l x)
+    (readCap : cap = e.cap) (quota : ∀ k, l = some k → k = limits e.pool) :
+    replay e.build c x = replay e.build c e.model ∧ (mode = true → ∃ rows, Entered e log rows) := by
+  subst cap
+  cases trace with
+  | stopped sa stop =>
+    obtain ⟨a,rows⟩ := script (e := e) sa
+    have denied := (check_gate a).trans stop
+    refine ⟨?_,fun on => ?_⟩
+    · rw [blocked denied]
+      apply blocked
+      simp only [a]; exact denied
+    · obtain ⟨xs,v⟩ := rows on
+      exact ⟨⟨xs,[],[]⟩,v,by rw [denied]; rfl,by rw [denied]; rfl⟩
+  | refused sa next sb =>
+    obtain ⟨a,rows⟩ := script (e := e) sa
+    have passed := (check_gate a).trans next
+    cases quota _ rfl
+    obtain ⟨w,issued⟩ := bundle (e := e) sb
+    change Except.error _ = e.model.bundles at w
+    refine ⟨?_,fun on => ?_⟩
+    · simp only [replay,a,← w]; rfl
+    · obtain ⟨xs,v⟩ := rows on
+      obtain ⟨ys,b⟩ := issued on
+      exact ⟨⟨xs,ys,[]⟩,v,by rw [passed]; exact b,by rw [passed,← w]; rfl⟩
+  | complete sa next sb sr =>
+    obtain ⟨a,rows⟩ := script (e := e) sa
+    have passed := (check_gate a).trans next
+    cases quota _ rfl
+    obtain ⟨w,issued⟩ := bundle (e := e) sb
+    change Except.ok _ = e.model.bundles at w
+    obtain ⟨o,finished⟩ := single (e := e) sr
+    refine ⟨?_,fun on => ?_⟩
+    · simp only [replay,a,← w,← o]
+    · obtain ⟨xs,v⟩ := rows on
+      obtain ⟨ys,b⟩ := issued on
+      obtain ⟨zs,recov⟩ := finished on
+      exact ⟨⟨xs,ys,zs⟩,v,by rw [passed]; exact b,by rw [passed,← w]; exact recov⟩
+
+private theorem reconstruct {e : Environment c p} {mode log}
+    (r : Run (ctx e.pool e.providers mode log) c p) (config : r.configured e.cap (limits e.pool)) :
+    r.result = replay e.build c e.model ∧ (mode = true → ∃ rows, Entered e log rows) := by
+  obtain ⟨trace,eq⟩ := (captured r.coins r.ran).choose_spec.choose_spec.choose_spec
+  rw [← eq]
+  exact interpret_trace (e := e) trace config.1 config.2
+
+theorem reconstruction (r : Execution b other c p) :
+    other c p = b.collect c p ∧ ∃ rows, Entered r.toEnvironment r.afterLog rows := by
+  have ref := reconstruct (e := r.toEnvironment) r.reference r.referenceLimits
+  have par := reconstruct (e := r.toEnvironment) r.scheduled r.scheduledLimits
+  exact ⟨r.scheduledAt.trans (par.1.trans (ref.1.symm.trans r.referenceAt.symm)),par.2 rfl⟩
+
+theorem run_view {b q other} (h : ∀ c w, AtDemand q b c w → Nonempty (Execution b other c w.plan)) :
+    RunView b q other := by
+  constructor
+  intro c w atCut
+  obtain ⟨r⟩ := h c w atCut
+  exact (reconstruction r).1
+
+theorem accepted {m q b other out}
+    (calls : ∀ c w, AtDemand q b c w → Nonempty (Execution b other c w.plan))
+    (prior : Fidelity m q.before) (truth : Faithful m q b)
+    (ok : validateM (m := Id) {b with collect := other} q = .ok out) :
+    Source m q out.after := accepted_source (run_view calls) prior truth ok
+
+end Zcash.Runtime.NU8ParallelIO

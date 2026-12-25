@@ -105,13 +105,11 @@ def requestJob (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) (j
 def requests (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Except String (List Json) :=
   r.pools.mapM fun pool => requestJob productionLimits p (.old r pool)
 
-/-- Bounded JSONL exchange. Echoes associate observations with exact requests;
-they do not by themselves establish the correctness of native verification. -/
-def collectWithTrace (limits : Limits) (native : String) (jobs : List Json) (trace : IO.Ref (List Json)) :
-    IO (Except String (List Json)) := do
-  if jobs.isEmpty then return .ok []
-  let .ready input := NU8Framing.pack limits.requestBytes 0 [] jobs
-    | return .error "limit"
+/-- Only the process may decide this phase. Even a foreign echo from an
+earlier line is unobservable if the process exits unsuccessfully. -/
+abbrev Packet := Except String String
+
+def process (limits : Limits) (native input : String) : IO Packet := do
   let args := #["-I", "-S", "-B", "tools/nu8_transport_exchange.py", "--limits",
     toString limits.deadlineMs, toString limits.outputBytes, toString limits.stderrBytes, native]
   let result ← (IO.Process.output {cmd := "python3", args} (some input)).toBaseIO
@@ -119,15 +117,41 @@ def collectWithTrace (limits : Limits) (native : String) (jobs : List Json) (tra
   if response.exitCode != 0 || !response.stderr.isEmpty then
     return .error (match response.exitCode.toNat with
       | 11 => "capability" | 12 => "timeout" | 14 => "limit" | _ => "provider")
-  let lines := response.stdout.splitOn "\n"
-  let replies := (jobs.zip lines).map fun (job, line) => (job, line, (Json.parse line).toOption.getD (.str line))
-  trace.set (replies.map fun (request, _, reply) => Json.mkObj [("request",request),("response",reply)])
-  return do
-    if lines.getLast? != some "" || lines.length != jobs.length + 1 then throw "cardinality"
-    for (job,line,reply) in replies do
-      if line != reply.compress then throw "malformed"
-      if (← reply.getObjVal? "request") != job then throw "foreign"
-    return replies.map (·.2.2)
+  -- Apply the same cap to the UTF-8 bytes retained by Lean after decoding.
+  if response.stdout.utf8ByteSize > limits.outputBytes then return .error "limit"
+  return .ok response.stdout
+
+structure Frames where
+  result : Except String (List Json)
+  rows : List Json
+
+/-- One complete byte stream, one cardinality check, then line/echo checks
+in source order. The diagnostic rows are recorded even on framing failure. -/
+def frames (jobs : List Json) : Packet → Frames
+  | .error e => ⟨.error e, []⟩
+  | .ok stdout =>
+    if jobs.isEmpty then ⟨.ok [], []⟩ else
+    let lines := stdout.splitOn "\n"
+    let replies := (jobs.zip lines).map fun (job, line) => (job, line, (Json.parse line).toOption.getD (.str line))
+    let check : Except String (List Json) := do
+      if lines.getLast? != some "" || lines.length != jobs.length + 1 then throw "cardinality"
+      for (job,line,reply) in replies do
+        if line != reply.compress then throw "malformed"
+        if (← reply.getObjVal? "request") != job then throw "foreign"
+      return replies.map (·.2.2)
+    ⟨check, replies.map fun (request, _, reply) => Json.mkObj [("request",request),("response",reply)]⟩
+
+def exchange (limits : Limits) (native : String) (jobs : List Json) : IO Packet := do
+  if jobs.isEmpty then return .ok ""
+  let .ready input := NU8Framing.pack limits.requestBytes 0 [] jobs
+    | return .error "limit"
+  process limits native input
+
+def collectWithTrace (limits : Limits) (native : String) (jobs : List Json) (trace : IO.Ref (List Json)) :
+    IO (Except String (List Json)) := do
+  let result := frames jobs (← exchange limits native jobs)
+  unless result.rows.isEmpty do trace.set result.rows
+  return result.result
 
 def collect (native : String) (jobs : List Json) : IO (Except String (List Json)) := do
   let trace ← IO.mkRef []
@@ -180,21 +204,28 @@ def decodeEvidence (j : Json) : Except String Evidence := do
   return ⟨← readWord (← j.getObjVal? "derived"),
     ← (← (← j.getObjVal? "calls").getArr?).toList.mapM receipt⟩
 
-/-- Collect all old and V7 jobs in source order. The caller must pass the
-decoded evidence to the mixed finisher; collection is not authorization. -/
+def encode (limits : Limits) (p : Plan) : Except String (List Json) :=
+  ((jobs p).mapM (requestJob limits p.prepared)).mapError
+    fun e => if e == "unsupported" then "unsupported" else "provider"
+
+/-- Evidence is decoded only after every line has passed association.
+Even successful decoding is not authorization. -/
+def evidence (replies : Except String (List Json)) : Except String (List Evidence) := do
+  let responses ← replies.mapError fun e =>
+    if e == "limit" || e == "timeout" || e == "capability" || e == "foreign" then e else "provider"
+  (responses.mapM decodeEvidence).mapError fun e =>
+    if e == "invalid" || e == "unsupported" || e == "operational" then e else "provider"
+
+/-- Collect all old and V7 jobs in source order. -/
 def runWithTrace (limits : Limits) (native : String) (p : Plan) (trace : IO.Ref (List Json)) :
     IO (Except String (List Evidence × List Json)) := do
-  let requests ← match (jobs p).mapM (requestJob limits p.prepared) with
-    | .error e => return .error (if e == "unsupported" then "unsupported" else "provider")
-    | .ok requests => pure requests
-  let responses ← match ← collectWithTrace limits native requests trace with
-    | .error e =>
-      return .error (if e == "limit" || e == "timeout" || e == "capability" || e == "foreign" then e else "provider")
-    | .ok responses => pure responses
-  let es ← match responses.mapM decodeEvidence with
-    | .error e => return .error (if e == "invalid" || e == "unsupported" || e == "operational" then e else "provider")
-    | .ok es => pure es
-  return .ok (es, ← trace.get)
+  match encode limits p with
+  | .error e => return .error e
+  | .ok requests =>
+    let responses ← collectWithTrace limits native requests trace
+    match evidence responses with
+    | .error e => return .error e
+    | .ok es => return .ok (es, ← trace.get)
 
 def run (native : String) (p : Plan) : IO (Except String (List Evidence × List Json)) := do
   let trace ← IO.mkRef []

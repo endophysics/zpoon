@@ -5,6 +5,8 @@ public import Zcash.Runtime.NU8Prefix
 public import Zcash.Runtime.NU8Recovery
 public import Zcash.Runtime.NU8MixedShieldedWire
 public import Zcash.Runtime.NU8Transparent
+public import Zcash.Runtime.NU8ParallelVM
+public import Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.TypedCoinReport
 import Zcash.Runtime.FeesProfile
 
@@ -25,6 +27,7 @@ structure Providers where
   headerDeadline : IO.Ref Nat
   shieldedLimits : IO.Ref NU8MixedShieldedWire.Limits
   oldTranscriptLimit : IO.Ref Nat
+  workers : Option Nat := none
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -62,7 +65,16 @@ private def oldRecord (r : OldScript.Record) : Json :=
   .mkObj [("transaction",toJson r.occurrence),("input",toJson r.input),
     ("events",.arr (r.events.toArray.map ScriptBackend.eventJson))]
 
-private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
+/-- Scheduling may change how a family obtains its typed transcript, not the
+barriers, one-shot debits, error precedence or the private issuance path. -/
+private structure Engines where
+  scripts : NU8PolicyProviders.Backends → String → Json → Policy.Prepared → Nat →
+    IO (Except NU8Transparent.CollectFailure NU8Transparent.Collected)
+  bundles : NU8MixedShieldedWire.Limits → String → MixedShielded.Plan → IO.Ref (List Json) →
+    IO (Except String (List MixedShielded.Evidence × List Json))
+  recovery : String → Economics.RecoveryJob → IO.Ref (List Json) → IO (Except Failure Economics.Replies)
+
+private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
     (plan : MixedShielded.Plan) : IO (Except Failure Answers) := do
   let job := c.original.input.job
   let id := s!"{session}:{job}"
@@ -73,7 +85,7 @@ private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.C
   log.modify ([("resolution",coins),("scope",original),("deferred",toJson c.schedule.deferred),
     ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)
   let oldLimit ← p.oldTranscriptLimit.get
-  let collected ← NU8Transparent.collect p.scripts id original c.prepared oldLimit
+  let collected ← run.scripts p.scripts id original c.prepared oldLimit
   match collected with
   | .error (.oldResource _) => p.oldTranscriptLimit.set NU8OldScript.maxTranscriptBytes
   | .ok t => unless t.old.records.isEmpty do p.oldTranscriptLimit.set NU8OldScript.maxTranscriptBytes
@@ -92,7 +104,7 @@ private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.C
   let shieldedTrace ← IO.mkRef []
   let limits ← p.shieldedLimits.get
   unless (MixedShielded.jobs plan).isEmpty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
-  let shieldedResult ← NU8MixedShieldedWire.runWithTrace limits p.shielded plan shieldedTrace
+  let shieldedResult ← run.bundles limits p.shielded plan shieldedTrace
   let rows ← shieldedTrace.get
   unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
   let (shielded,rows) ← match shieldedResult with
@@ -107,10 +119,30 @@ private def collect (p : Providers) (session : Nat) (log : Log) (c : Economics.C
     | .ok pair => pure pair
   if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
   let trace ← IO.mkRef []
-  let recovery ← NU8Recovery.collect p.shielded c.job trace
+  let recovery ← run.recovery p.shielded c.job trace
   let exchanges ← trace.get
   log.modify (("recovery",toJson exchanges) :: ·)
   return recovery.map fun replies => ⟨t.answers,t.old,shielded,replies⟩
+
+private def collect := collectWith ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.collect⟩
+
+private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Economics.Candidate)
+    (plan : MixedShielded.Plan) : IO (Except Failure Answers) := do
+  let pq := p.scripts.pq
+  let mode : Parallel.PQRealization := match pq.mode with
+    | .native => .native
+    | .localBonsai identity => .localBonsai identity
+  let impl : Parallel.Realization := ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded⟩
+  let k ← p.shieldedLimits.get
+  let limits : Parallel.Limits := {
+    workers, oldTranscriptBytes := ← p.oldTranscriptLimit.get
+    shielded := ⟨k.requestBytes,k.outputBytes,k.stderrBytes,k.deadlineMs,k.itemBound⟩ }
+  let pool ← NU8ParallelPool.create (Parallel.Plan.ofPrepared session impl limits c plan)
+  let run : Engines := ⟨NU8ParallelVM.collect pool,NU8ParallelWire.shielded pool,NU8ParallelWire.recovery pool⟩
+  try collectWith run p session log c plan
+  finally
+    let report ← pool.report
+    log.modify (("parallel",report) :: ·)
 
 private def charges (v : Policy.Charges) : Json := .mkObj [
   ("total",toJson v.total),("p2sh",toJson v.p2sh),("pq",toJson v.pq),
@@ -141,7 +173,10 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
     ("height",toJson (q.before.height + 1)),("parent",.str q.before.tip.displayHex)]
   let backend : Backend IO := {
     send := Digest.send Digest.sha, header := equihash p.headerCommand p.headerDeadline log, build := p.scripts.pq.identity,
-    collect := collect p session log, sapling := SaplingTree.exchange p.sapling (some s),
+    collect := match p.workers with
+      | none => collect p session log
+      | some workers => schedule p session workers log
+    sapling := SaplingTree.exchange p.sapling (some s),
     action := p.action.exchange (some a), treeJob := job,
     milestone := fun step => stages.modify (·.push step),
     compare := fun h => do log.modify (("history",mmrWire h) :: ·); return .ok none }
@@ -280,6 +315,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     (headerCommand : Array String) (headerDeadlineMs : Nat)
     (shieldedLimits : NU8MixedShieldedWire.Limits)
     (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes) : IO Unit := do
+  let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
   if let ["--deployment",profile,height] := args then
     let some h := height.toNat? | throw (IO.userError "expected candidate height")
     return ← report profile h
@@ -305,7 +341,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let deadline ← IO.mkRef headerDeadlineMs
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
-    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits,oldLimit⟩
+    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits,oldLimit,workers⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin

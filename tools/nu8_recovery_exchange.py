@@ -1,41 +1,46 @@
 """One bounded native frame. Preserve failure class; never invent invalidity."""
-import json
+from pathlib import Path
 import resource
-import subprocess
+import runpy
 import sys
 import tempfile
+import time
 
+# The recovery entrypoint runs from a selected tools directory, including
+# under Python isolated mode where sibling imports are not on sys.path.
+supervisor = runpy.run_path(str(Path(__file__).with_name('nu8_transport_exchange.py')))
 LIMIT = 64 * 1024 * 1024
 
 
-def unique(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError('duplicate provider field')
-    return obj
-
-
 def exchange(path, timeout=60):
+    peer = supervisor['Peer']()
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
         resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT + 1, LIMIT + 1))
         try:
-            child = subprocess.run([path], stdin=sys.stdin.buffer, stdout=output, stderr=error,
-                                   timeout=timeout)
+            child = supervisor['spawn']([path], stdin=sys.stdin.buffer, stdout=output, stderr=error)
         except OSError:
             return 11
-        except subprocess.TimeoutExpired:
-            return 12
+        code = 0
+        try:
+            supervisor['wait_exited'](child, time.monotonic() + timeout, peer.cancelled)
+        except TimeoutError:
+            code = 12
+        except supervisor['Cancelled']:
+            code = supervisor['CANCELLED']
+        except OSError:
+            code = 13
+        finally:
+            if not supervisor['retire'](child):
+                code = supervisor['RETIREMENT_FAILED']
+        if code:
+            return code
         if output.tell() > LIMIT or error.tell() > LIMIT:
             return 14
         if child.returncode or error.tell():
             return 13
         output.seek(0)
         data = output.read()
-        if data.count(b'\n') != 1 or not data.endswith(b'\n'):
-            return 16
-        try:
-            json.loads(data.decode('utf-8'), object_pairs_hook=unique)
-        except (ValueError, RecursionError):
+        if not supervisor['json_line'](data):
             return 16
         sys.stdout.buffer.write(data)
     return 0

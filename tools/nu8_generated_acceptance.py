@@ -2,6 +2,7 @@
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
+from time import monotonic_ns
 
 from bonsai_session import ProtocolError, Session
 from bonsai_state import compare as compare_nonce
@@ -23,7 +24,7 @@ class ContinuationInventory(ValueError):
     """The independently projected inventory disagreed at the mixed continuation."""
 
 
-def _command(inputs, lane, ids, mode, *, source_root=ROOT):
+def _command(inputs, lane, ids, mode, *, source_root=ROOT, workers=None):
     if mode not in ('native', 'local'):
         raise ValueError('unknown acceptance mode: ' + str(mode))
     late = lane.get('control') == 'late'
@@ -32,6 +33,10 @@ def _command(inputs, lane, ids, mode, *, source_root=ROOT):
     command = [ids['controls' if late else 'worker']['path']]
     if late:
         command += ['historical', '2:late']
+    if workers is not None:
+        if type(workers) is not int or not 1 <= workers <= 8:
+            raise ValueError('parallel worker capacity')
+        command += ['--parallel', str(workers)]
     if mode == 'local':
         command += ['--local-bonsai']
     if not lane['funded']:
@@ -58,18 +63,22 @@ def _request(step, previous, detached):
     return Step(case, (case,)).request({case: frame}, previous)
 
 
-def run(inputs, lane, programs, mode, out):
+def run(inputs, lane, programs, mode, out, *, workers=None, timing=None):
     inputs, out = Path(inputs).resolve(), Path(out)
     ids = {k: {'path': str(Path(v).resolve()), **identity.info(v)} for k, v in programs.items()}
-    command = _command(inputs, lane, ids, mode)
+    command = _command(inputs, lane, ids, mode, workers=workers)
     identity.dump(out / 'command.json', {'argv': command, 'mode': mode, 'programs': ids,
                                          'cwd': str(ROOT), 'inputs': str(inputs)})
     stream = out / 'stdout.jsonl'
+    if timing is not None:
+        start = monotonic_ns()
     with Session(command, cwd=ROOT, stdout_path=stream, stderr_path=out / 'stderr') as child:
         offset = 0
         def receive():
             nonlocal offset
             result = child.receive()
+            if timing is not None:
+                timing.append(monotonic_ns() - start)
             child.files[0].flush()
             with stream.open('rb') as raw:
                 raw.seek(offset)
@@ -86,6 +95,8 @@ def run(inputs, lane, programs, mode, out):
             request = _request(step, previous, detached)
             encoded = wire(request)
             (out / (str(index) + '.request.json')).write_bytes(encoded)
+            if timing is not None:
+                start = monotonic_ns()
             child.send(encoded)
             now = receive()
             if now['status'] == 'operational' and not (lane['control'] == 'late' and
@@ -123,13 +134,13 @@ def _site_counts(attempt):
             for family in ('old', 'legacy', 'pq', 'sapling', 'orchard', 'ironwood')}
 
 
-def check(inputs, lane, ids, mode, out, *, adjudicate=None):
+def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None):
     inputs, out = Path(inputs), Path(out)
     command = load(out / 'command.json')
     recorded_root, recorded_inputs = Path(command['cwd']), Path(command['inputs'])
     if not recorded_root.is_absolute() or not recorded_inputs.is_absolute():
         raise ValueError('acceptance command roots must be absolute')
-    exact(command, {'argv': _command(recorded_inputs, lane, ids, mode, source_root=recorded_root),
+    exact(command, {'argv': _command(recorded_inputs, lane, ids, mode, source_root=recorded_root, workers=workers),
                     'mode': mode, 'programs': ids, 'cwd': str(recorded_root), 'inputs': str(recorded_inputs)},
           'acceptance command')
     exact(load(out / 'result.json'), {'exit': 0, 'stdout': identity.info(out / 'stdout.jsonl'),
@@ -189,6 +200,10 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None):
         else:
             exact(len(attempts), 1, case + ' attempt count')
             attempt = attempts[0]
+            if workers is not None and 'scope' in attempt:
+                from nu8_parallel_schedule import check_schedule
+                check_schedule(attempt, workers)
+                del attempt['parallel']
             tree_job += 1
             exact([attempt['status'], attempt.get('reason', ''), attempt['treeJob']],
                   [expected_status, reason, tree_job], case + ' attempt result')

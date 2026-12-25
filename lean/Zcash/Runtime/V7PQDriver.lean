@@ -84,67 +84,13 @@ def binding (id : String) (h : Header) (site : VM.Site) : Except String Json := 
 extra result, duplicate field, contradictory status, timeout or failing exit
 can select a VM continuation. A missing provider is distinct from rejection.
 Only qualification requests the exact consumed request/reply on stderr. -/
-private def supervisor : String := r#"
-import hashlib,json,os,selectors,signal,subprocess,sys,time
-path,binary,lock,lockfile=sys.argv[1:]
-def fingerprint(path):
-    with open(path,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
-try:
-    if fingerprint(path)!=binary or fingerprint(lockfile)!=lock: sys.exit(10)
-    p=subprocess.Popen([path],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
-except OSError: sys.exit(11)
-data=memoryview(sys.stdin.buffer.read())
-deadline=time.monotonic()+5
-out=bytearray()
-ok=False
-try:
-    with selectors.DefaultSelector() as sel:
-        for stream in (p.stdin,p.stdout,p.stderr):
-            os.set_blocking(stream.fileno(),False)
-            sel.register(stream,selectors.EVENT_WRITE if stream is p.stdin else selectors.EVENT_READ)
-        while sel.get_map():
-            remaining=deadline-time.monotonic()
-            if remaining<=0: sys.exit(12)
-            for k,_ in sel.select(remaining):
-                f=k.fileobj
-                if f is p.stdin:
-                    data=data[os.write(f.fileno(),data[:65536]):]
-                    if data: continue
-                else:
-                    part=os.read(f.fileno(),65536)
-                    if part:
-                        if f is p.stderr: sys.exit(13)
-                        if len(out)+len(part)>33554432: sys.exit(14)
-                        out.extend(part)
-                        continue
-                sel.unregister(f)
-                f.close()
-    status=p.wait(timeout=max(0,deadline-time.monotonic()))
-    if status in (-signal.SIGINT,-signal.SIGTERM,-signal.SIGKILL): sys.exit(15)
-    if status: sys.exit(13)
-    ok=True
-except subprocess.TimeoutExpired: sys.exit(12)
-except OSError: sys.exit(13)
-finally:
-    if not ok:
-        try: os.killpg(p.pid,signal.SIGKILL)
-        except ProcessLookupError: pass
-        p.wait()
-def unique(items):
-    d=dict(items)
-    if len(d)!=len(items): raise ValueError()
-    return d
-if not out.endswith(b'\n') or out.count(b'\n')!=1: sys.exit(16)
-try: json.loads(out.decode('utf-8'),object_pairs_hook=unique)
-except (ValueError,RecursionError): sys.exit(16)
-sys.stdout.buffer.write(out)
-"#
+private def supervisor : String := include_str "../../../tools/nu8_transport_exchange.py"
 
 private def exchange (backend : Backend) (request : Json) (field : String) : Driver Json := do
   let data := request.compress ++ "\n"
   if data.utf8ByteSize > 32 * 1024 * 1024 then throw "limit"
   let process ← liftM (IO.Process.output {cmd := "python3", args := #["-I", "-S", "-c", supervisor,
-    backend.native, backend.build.binarySha256, backend.build.lockSha256, backend.lockFile]} (some data)).toBaseIO
+    "--pq", backend.native, backend.build.binarySha256, backend.build.lockSha256, backend.lockFile]} (some data)).toBaseIO
   let .ok run := process | throw "capability"
   if run.exitCode != 0 then
     throw (match run.exitCode.toNat with
