@@ -46,17 +46,24 @@ def Backend.takeFailure (backend : Backend) : IO (Option Failure) :=
 
 def Backend.stop (backend : Backend) : IO Unit := do
   if let some session ← backend.session.swap none then
-    if (← session.child.tryWait).isNone then
-      session.child.kill
-      let _ ← session.child.wait
-      pure ()
+    -- The supervisor translates SIGTERM to bounded worker-group retirement.
+    -- Do not SIGKILL it or signal a numeric group ID after it has exited.
+    session.child.kill false
+    if (← session.child.wait) == 17 then
+      throw (IO.userError "script-backend worker retirement failed")
+
+private def supervisor : String := include_str "../../../../tools/nu8_transport_exchange.py"
 
 private def openSession (backend : Backend) : IO Session := do
   if let some session ← backend.session.get then return session
   let child ← IO.Process.spawn {
-    toStdioConfig := childConfig, cmd := backend.path, args := #["--script-primitive-lines"] }
+    toStdioConfig := childConfig, cmd := "python3",
+    args := #["-I", "-S", "-c", supervisor, "--legacy", "60000", toString maxFrame,
+      backend.path, "--script-primitive-lines"] }
   let session := ⟨child, ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle child.stdout) (maxFrame - 1)⟩
   backend.session.set (some session)
+  unless (← child.stdout.getLine) == "READY\n" do
+    throw (IO.userError "historical script supervisor did not start")
   return session
 
 private def phaseName : VM.Phase → String
@@ -164,10 +171,13 @@ private def exchange (backend : Backend) (requests : Array Json) : IO (Array Jso
     let body ← match frame with
       | .error e => failure backend .protocol e
       | .ok none =>
-        if (← session.child.tryWait) == some 2 then
-          failure backend .provider "worker refused request"
-        else
-          failure backend .transport "worker closed stdout"
+        match ← session.child.wait with
+        | 2 => failure backend .provider "worker refused request"
+        | 12 => failure backend .timeout "worker reply"
+        | 14 => failure backend .protocol "frame exceeds operational limit"
+        | 16 => failure backend .protocol "truncated request frame"
+        | 17 => failure backend .transport "worker retirement failed"
+        | _ => failure backend .transport "worker closed stdout"
       | .ok (some body) => pure body
     let rows ← match parseRows body with
       | .error e => failure backend .protocol e

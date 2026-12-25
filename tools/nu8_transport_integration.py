@@ -15,6 +15,7 @@ import sys
 import nu8_acceptance_campaign as campaign
 from nu8_acceptance_exact import exact
 from nu8_deployment_regressions import originals
+from nu8_parallel_fault_review import ONE_SHOT, PROVIDER_FAULTS, check_transport
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,6 +44,7 @@ def continued(name, failed, healthy, control):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--parallel', type=int, choices=range(1, 9))
     for arg in ('evidence', 'out', 'worker', 'test-worker', 'sha', 'blake', 'native', 'pq', 'shielded'):
         parser.add_argument('--' + arg, required=True, type=Path)
     a = parser.parse_args()
@@ -93,7 +95,8 @@ for line in sys.stdin:
 ''')
     provider.chmod(0o700)
     blocks = originals(a.evidence)
-    command = [str(a.worker), '--legacy-h600', str(ROOT / 'profiles/configured-regtest-nu7.json'),
+    strategy = ['--parallel', str(a.parallel)] if a.parallel else []
+    command = [str(a.worker), *strategy, '--legacy-h600', str(ROOT / 'profiles/configured-regtest-nu7.json'),
                str(a.evidence / 'Prefix-complete/initialize.jsonl'),
                str(a.evidence / 'Prefix-complete/advance.jsonl'), str(a.sha), str(a.blake),
                str(a.native), str(a.pq), digest(a.pq),
@@ -128,18 +131,8 @@ for line in sys.stdin:
         a600 = step('h600', 'h600')
         if a600['status'] != 'ok':
             raise AssertionError('h600: ' + str((a600['status'], a600['reason'])))
-        control = None
-        malformed = ('process', 'malformed', 'cardinality', 'unknown', 'unknown-code', 'provider',
-                     'outside', 'wrong-site', 'empty', 'extra', 'legacy', 'contradictory',
-                     'duplicate', 'truncated', 'surplus')
-        for fault, status, reason in [
-                *((name, 'provider', 'shielded: provider') for name in malformed),
-                ('capability', 'operational', 'shielded capability'),
-                ('foreign', 'stale', 'shielded association'),
-                ('operational', 'operational', 'shielded provider'),
-                ('unsupported', 'unsupported', 'shielded request'),
-                ('rejected', 'rejected', 'shielded input'),
-                ('false-receipt', 'rejected', 'shielded authorization')]:
+        native_request = None
+        for fault in PROVIDER_FAULTS:
             mode.write_text(fault)
             before = previous
             parked = a.out / 'provider-parked'
@@ -150,37 +143,17 @@ for line in sys.stdin:
             finally:
                 if fault == 'capability':
                     parked.rename(provider)
-            exact([result['status'], result['reason']], [status, reason], fault + ': classification')
-            unpublished(fault, before, result)
-            if fault in ('foreign', 'malformed', 'rejected', 'false-receipt') and not result['attempts'][0].get('shielded'):
-                raise AssertionError(fault + ': missing shielded response trace')
-            if fault == 'false-receipt':
-                rows = result['attempts'][0]['shielded']
-                if not any(call.get('accepted') is False for row in rows
-                           for call in row['response'].get('calls', [])):
-                    raise AssertionError('missing mutated false receipt')
             mode.write_text('healthy')
             healed = step('healthy-' + fault, 'h601', detach=1 if result['height'] == 601 else 0)
-            continued(fault, result, healed, control)
-            if control is None:
-                control = healed
+            if fault == 'process':
+                native_request = healed['attempts'][0]['shielded'][0]['request']
         # The adapter injections above are not native truth. Submit a separate
         # malformed field to the real producer, without relabelling its echo.
-        request = control['attempts'][0]['shielded'][0]['request']
-        request['bundle']['actions'][0]['nf'] = 'ff' * 32
-        response = json.loads(subprocess.check_output([a.shielded], input=campaign.wire(request)))
-        (a.out / 'native-invalid.json').write_bytes(campaign.wire(dict(request=request, response=response)))
-        failure = response['failure']
-        exact(response['request'], request, 'native refusal request')
-        exact([failure[k] for k in ('kind', 'code', 'site', 'index')],
-              ['invalid', 'field-encoding', 'actions.nf', 0], 'native refusal source')
-        before = previous
+        native_request['bundle']['actions'][0]['nf'] = 'ff' * 32
+        response = json.loads(subprocess.check_output([a.shielded], input=campaign.wire(native_request)))
+        (a.out / 'native-invalid.json').write_bytes(campaign.wire(dict(request=native_request, response=response)))
         bad = step('bad-legacy-auth', 'h601-bad-legacy-auth', detach=1)
-        unpublished('bad-legacy-auth', before, bad)
-        if bad['status'] != 'rejected' or any('shielded' in x or 'recovery' in x for x in bad['attempts']):
-            raise AssertionError('transparent prerequisite ordering')
-        good = step('healthy-after-legacy', 'h601', detach=1 if bad['height'] == 601 else 0)
-        continued('bad-legacy-auth', bad, good, control)
+        step('healthy-after-legacy', 'h601', detach=1 if bad['height'] == 601 else 0)
         child.stdin.close()
         if child.stdout.read() or child.wait() != 0:
             raise RuntimeError('worker exit')
@@ -223,30 +196,17 @@ os.execvp("python3", ["python3", "-I", "-S", "-B", "tools/nu8_header_provider.py
         raw = bytearray.fromhex(blocks['h600']['sourceHex'])
         raw[100:104] = bytes(4)
         cheap = dict(blocks['h600'], sourceHex=raw.hex())
-        initial = current
-        result = header_step('header-cheap', cheap)
-        if (result['status'], result['reason']) != ('rejected', 'header context') or counter.exists() or result['observed'] != initial['observed']:
-            raise AssertionError('cheap header dispatched or published')
-        unpublished('header-cheap', initial, result)
-        before = result
+        header_step('header-cheap', cheap)
+        if counter.exists():
+            raise AssertionError('cheap header dispatched')
         header_mode.write_text('timeout')
-        result = header_step('header-timeout', blocks['h600'])
-        unpublished('header-timeout', before, result)
-        if (result['status'], result['reason']) != ('operational', 'Equihash timeout'):
-            raise AssertionError('header timeout classification')
-        if result['observed'] != initial['observed']:
-            raise AssertionError('header timeout published state')
+        header_step('header-timeout', blocks['h600'])
         header_mode.write_text('healthy')
-        result = header_step('header-healthy', blocks['h600'])
-        if result['status'] != 'ok' or counter.read_text().splitlines() != ['call', 'call']:
-            raise AssertionError('header healthy continuation or dispatch count')
+        header_step('header-healthy', blocks['h600'])
         child.stdin.close()
         if child.stdout.read() or child.wait() != 0:
             raise RuntimeError('header worker exit')
-    for bounded, expected in [('request', ('operational', 'shielded representation')),
-                              ('output', ('operational', 'shielded representation')),
-                              ('timeout', ('operational', 'shielded timeout')),
-                              ('unsupported', ('unsupported', 'shielded request'))]:
+    for bounded in ONE_SHOT:
         # A reduced item bound is a representation-capability test, not a consensus rule.
         mode.write_text('healthy')
         bounded_command = [str(a.test_worker), str(header), bounded, *command[1:]]
@@ -278,16 +238,13 @@ os.execvp("python3", ["python3", "-I", "-S", "-B", "tools/nu8_header_provider.py
                 raise AssertionError('bounded setup: ' + bounded)
             if bounded == 'timeout':
                 mode.write_text('timeout')
-            failed = send_bounded('bounded-' + bounded + '-failure', 'h601')
-            unpublished('bounded-' + bounded, before, failed)
-            if (failed['status'], failed['reason']) != expected or failed['observed'] != before['observed']:
-                raise AssertionError('bounded classification or state: ' + bounded)
+            send_bounded('bounded-' + bounded + '-failure', 'h601')
             mode.write_text('healthy')
-            healed = send_bounded('bounded-' + bounded + '-healthy', 'h601')
-            continued('bounded-' + bounded, failed, healed, control)
+            send_bounded('bounded-' + bounded + '-healthy', 'h601')
             child.stdin.close()
             if child.stdout.read() or child.wait() != 0:
                 raise RuntimeError('bounded worker exit: ' + bounded)
+    check_transport(a.out, a.evidence, a.parallel)
     print(a.out)
 
 
