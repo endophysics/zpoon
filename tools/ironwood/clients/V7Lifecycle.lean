@@ -8,4 +8,5 @@ run_cmd Zcash.Meta.IronwoodAudit.report #[
   ``ScopeAt.relation, ``ScopeAt.alternatives, ``ScopeAt.excluded, ``ScopeAt.installed_balance,
   ``OriginFailure, ``origin_or_failure, ``Creation.source, ``historical_opening, ``CreationRow.modern_opening,
   ``InsertedAt.extend, ``exclude_repeat, ``exclude_same_note,
-  ``AnchorCut.transport, ``currentTipHandle, ``retiredHandle, ``publishedParent]
+  ``AnchorCut.transport, ``currentTipHandle, ``retiredHandle, ``publishedParent,
+  ``publishedInstalled, ``CreationRow.old_opening, ``ScopeAt.protocol_accounting]
