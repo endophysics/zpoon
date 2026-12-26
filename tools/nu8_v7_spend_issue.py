@@ -155,11 +155,118 @@ def execute(args, names=NAMES, historical=False):
         child.finish()
 
 
+def positive_execution(out, names, expected_jobs, pools):
+    """Match the recorded checks to each actual issue, not just a count of successful observations."""
+    frames=read_json(out/'suffix.json')
+    tape=lines(out/'requests.jsonl')
+    replies=lines(out/'stdout.jsonl')
+    all_rows=lines(out/'observer.jsonl')
+    raw=bytes.fromhex(frames[names[-1]]['sourceHex'])
+    height=599+len(names)
+    historical=names==LEGACY_NAMES
+    schedule=['policy']+['receive','check']*(len(names)-1)+['inspect','receive','check','plan','publish']
+    if historical:
+        schedule += ['detach','publish','plan','publish']
+    require([q['op'] for q in tape]==schedule and len(replies)==len(tape)+1 and
+            replies[0]['height']==599 and replies[0]['status']=='checked', 'wrong positive execution tape')
+    attempts=[]
+    parent=None
+    checked=0
+    for i,request in enumerate(tape):
+        before,after=replies[i:i+2]
+        op=request['op']
+        if after['status']=='stale':
+            require(historical and op=='publish' and request['owner']==replies[i-1]['owner']!=before['owner']
+                    and after['owner']==before['owner'] and not after['attempts'], 'stale ticket executed')
+            continue
+        require(request['owner']==before['owner'] and
+                after['status']=={'receive':'pending','publish':'published'}.get(op,'checked'), 'wrong issued owner or status')
+        if op=='receive':
+            require(request['parent']==checked and request['notice']==frames[names[checked]] and
+                    after['rank']==checked+1, 'wrong parent or candidate notice')
+        elif op=='check':
+            require(request['rank']==checked+1 and request['block']==frames[names[checked]] and
+                    len(after['attempts'])==1 and after['attempts'][0]['height']==600+checked, 'foreign check request')
+            checked+=1
+        elif op=='inspect':
+            parent=after['detail']
+        elif op=='publish':
+            require(request['ticket']==before['ticket']['owner'] and after['height']==height and
+                    [a['height'] for a in after['attempts']]==list(range(height-request['budget']+1,height+1)),
+                    'wrong publication ticket or replay length')
+        elif op=='detach':
+            require(after['state']==parent and after['owner'][1]>before['owner'][1] and request['rank']==len(names)-1,
+                    'detached image differs from checked parent')
+        for attempt in after['attempts']:
+            if attempt['height']==height:
+                attempts.append(attempt)
+    require([a['generation'] for a in attempts]==expected_jobs and
+            [(o['job'],o['pool']) for o in all_rows]==[(g,p) for g in expected_jobs for p in pools],
+            'missing check or replay generation')
+    historical_parent=parent['historical']
+    old=historical_parent['snapshot'][0]['state']
+    child=replies[-1]['state']['historical']
+    after=child['snapshot'][0]['state']
+    require(raw[4:36].hex()==reverse(old['tip']) and after['height']==height and
+            after['tip']==replies[-1]['tip'], 'foreign selected parent or child')
+    for attempt in attempts:
+        require(attempt['status']=='ok' and attempt['parent']==old['tip'] and
+                attempt['receivedAt']==frames[names[-1]]['receivedAt'] and
+                attempt['actionMode']=='local-sinsemilla', 'wrong checked occurrence')
+        for row in (o for o in all_rows if o['job']==attempt['generation']):
+            src=row['source']; owner=src['scope']; bundle=src['bundle']
+            pool={3:'orchard',4:'ironwood'}[row['pool']]
+            require(row['candidate']==reverse(after['tip']) and row['original']==reverse(digest(raw)) and
+                    src['revision']=='PostNu6_3' and owner['ordinal']=='1' and owner['job']==str(row['job']) and
+                    owner['cut']['parentId']==raw[4:36].hex() and int(owner['cut']['height'])==height and
+                    owner['cut']['profile']==old['profileSha256']==attempt['profile'] and pool==src['pool'],
+                    'foreign Action execution context')
+            response=attempt['shielded'][row['index']]
+            answer=response['response']; calls=answer['calls']
+            require(response['request']==answer['request']==src and row['native']==[True]*4 and row['formal'] is True
+                    and [(x['role'],x['index'],x['accepted']) for x in calls]==
+                    [('aggregateProof',None,True),('actionSignature',0,True),('actionSignature',1,True),('binding',None,True)]
+                    and calls[0]['args']==dict(kind='proof',instances=row['matrix'],proof=bundle['proof']),
+                    'wrong native/formal proof invocation or role')
+            require(row['controls']=={k:True for k in ('distinguishable','swappedRowsRejected','swappedSignaturesRejected',
+                    'swappedMessagesRejected','spendInsteadOfBindingMessageRejected')}, 'missing association controls')
+            start,end=map(int,owner['source']); es,ee=map(int,owner['effect'][1]); ps,pe=map(int,owner['proofs'][0])
+            require(1487<start<es<ee<=ps<pe<=end==len(raw) and raw[es]==len(row['matrix'])==2 and ee-es==1642
+                    and raw[ps:pe].hex()==bundle['proof'] and digest(raw[ps:pe])==row['proofSha256'],
+                    'wrong original transaction, effect or proof span')
+            require(reverse(bundle['anchor']) in dict(historical_parent['maps'][pool+'Anchors']) and
+                    after[pool+'ValueBalance']==old[pool+'ValueBalance']-bundle['balance'] and
+                    after[pool+'LeafCount']==old[pool+'LeafCount']+2, 'wrong owning-pool installation')
+            keys=dict(historical_parent['maps'][pool+'Nullifiers'])
+            for j,(act,matrix) in enumerate(zip(bundle['actions'],row['matrix'],strict=True)):
+                off=es+1+820*j
+                require(''.join(act[k] for k in ('cv','nf','rk','cmx','epk'))==raw[off:off+160].hex()
+                        and (matrix[0],matrix[3],matrix[6])==(bundle['anchor'],act['nf'],act['cmx']),
+                        'physical Action/instance mismatch')
+                key=reverse(act['nf']); require(key not in keys,'nullifier not fresh at actual insertion'); keys[key]=key
+            require(keys==dict(child['maps'][pool+'Nullifiers']),'wrong installed pool namespace')
+            sites=[a['auth'] for a in bundle['actions']]+[bundle['binding']]
+            local=[o for o in attempt['redpallas'] if o['job']==row['index']]
+            require(len({s['message'] for s in sites})==3, 'binding and Action messages not separated')
+            for n,(site,call,record,result) in enumerate(zip(sites,calls[1:],owner['records'],local,strict=True)):
+                lo,hi=map(int,record[1]); key=bundle['actions'][n]['rk'] if n<2 else answer['derived']
+                require(pe<=lo<hi<=end and raw[lo:hi].hex()==site['signature'] and
+                        call['args']==dict(kind='signature',key=key,**site) and
+                        {k:result[k] for k in ('role','index','pool','transaction','accepted','native','key','message','signature')}==
+                        dict(role=call['role'],index=call['index'],pool=pool,transaction=1,accepted=True,native=True,key=key,**site),
+                        'original signature, role or deterministic verification mismatch')
+
+
 def read(out):
     result = read_json(out/'issued.json')
     frame = read_json(out/'suffix.json')[NAMES[-1]]
     original = bytes.fromhex(frame['sourceHex'])
     known = result['fixture']
+    positive_execution(out,NAMES,[603,608],[4])
+    require((known['position'],known['creatorAction'],known['spendAction'],known['oldValue'],known['nullifier'])==
+            (11,1,1,3,'4ec56e4a91801264c2c4e137fb0db8fa5e022eabc74a10d962d682e8f07f4f3c') and
+            result['sourceSha256']=='620a52d8531d242af43dcf2401d864cd584fb9fe902135dcb7c1bb21eda7821a',
+            'changed Ironwood fixture identity')
     require(digest(original) == result['sourceSha256'] and original[4:36].hex() == reverse(result['creator']), 'wrong signed spender original')
     rows = lines(out/'stdout.jsonl')
     observed = lines(out/'observer.jsonl')
@@ -177,6 +284,20 @@ def read(out):
             'inadmissible anchor')
     fixture = read_json(out/'fixture.json')
     indexed = fixture['actions'][known['creatorAction']]
+    creator=bytes.fromhex(read_json(out/'suffix.json')[NAMES[-2]]['sourceHex'])
+    require(digest(creator)==result['original']=='80eedf7ff874baae6363f808e6a41654813dcec71e70f9980d76273eb2bf58c1'
+            and result['originalOrdinal']==1 and creator[3351]==2 and
+            all(creator[3352+820*j:4172+820*j].hex()==a['effect'] and a['position']==old['ironwoodLeafCount']-2+j
+                for j,a in enumerate(fixture['actions'])), 'foreign indexed Ironwood creation')
+    signing=lines(out/'signing.jsonl')
+    require(len(signing)==2 and signing[0]['request']=={'messages':[]},'absent signing exchange')
+    first,final=(s['response'] for s in signing)
+    owner=observed[0]['source']['scope']; bundle=observed[0]['source']['bundle']
+    effect_span=map(int,owner['effect'][1]); auth_span=map(int,owner['authorization'][1])
+    messages=[a['auth']['message'] for a in bundle['actions']]+[bundle['binding']['message']]
+    require(signing[1]['request']=={'messages':messages} and first['known']==final['known']==known and
+            first['effect']==final['effect']==original[slice(*effect_span)].hex() and first['balance']==final['balance']==3
+            and final['auth']==original[slice(*auth_span)].hex(), 'unsigned/signed fixture source mismatch')
     require(indexed['position'] == known['position'] and bytes.fromhex(indexed['effect'])[96:128].hex() == known['commitment'],
             'wrong original note creator')
     for r in observed:
@@ -226,6 +347,14 @@ def read_historical(out):
     original = bytes.fromhex(read_json(out/'suffix.json')[LEGACY_NAMES[-1]]['sourceHex'])
     fields = read_json(out/'historical-link.json')
     creator = (out/'historical-creator.raw').read_bytes()
+    positive_execution(out,LEGACY_NAMES,[602,606,608],[3,4])
+    require((fields['height'],fields['ordinal'],fields['index'],fields['position'],fields['oldValue'],fields['spenderAction'])==
+            (483,1,1,21,723380,1) and fields['nullifierWire']=='6338ec31035e8ffd13eb06b06b6ee539ff33ef758f7486303b713590ce849f3b',
+            'wrong original historical fixture coordinates or value')
+    require(creator[1487]==2 and creator[1488:1496]==creator[1592:1600]==bytes.fromhex('0600008098b684d8')
+            and creator[1612:1617]==bytes.fromhex('0000000002') and
+            creator[1617+820*fields['index']+96:1617+820*fields['index']+128].hex()==fields['commitmentWire'],
+            'wrong decoded historical creator Action')
     require(digest(original) == fields['spenderSha256'] == HISTORICAL_ORCHARD and
             digest(creator) == fields['creatorSha256'] and creator.count(bytes.fromhex(fields['commitmentWire'])) == 1,
             'historical source or creator commitment')
