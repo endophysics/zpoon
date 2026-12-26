@@ -35,7 +35,8 @@ FORKS = ('v5', 'v6')
 ROLES = ('spend', 'binding')
 HINTS = ('copied-binding-key', 'spend-coordinate', 'output-coordinates', 'output-proof',
          'spend-signature', 'binding-signature', 'count-only')
-ASSOCIATION = ('wrong-tx-index', 'omitted-receipt', 'reordered-receipts')
+SCHEDULE = ('wrong-tx-index', 'omitted-receipt', 'reordered-receipts')
+ASSOCIATION = (*SCHEDULE, 'failed-surplus', 'success-amount', 'success-order', 'failed-amount', 'failed-order')
 
 
 def require(value, message):
@@ -193,7 +194,7 @@ def attempts(key, tips, profile, native):
     """All attempts extend the same H428 until the one final publication."""
     tip = tips[key]
     other = tips['v6' if key == 'v5' else 'v5']
-    for fault in (*HINTS, *ASSOCIATION):
+    for fault in (*HINTS, *SCHEDULE):
         yield fault, alter(tip, other, fault)
     for role in ROLES:
         wrong = changed(tip, profile, role)
@@ -208,7 +209,23 @@ def attempts(key, tips, profile, native):
             refused = sapling(receipts(negative))
             target.update(refused, job=target['job'])
             del target['saplingAuthorization']
+            yield 'failed-surplus', deepcopy(false_failure)
+            # A real failed group terminates the native vector at this job.
+            rows = receipts(false_failure)
+            del rows[rows.index(target)+1:]
             yield 'false-refusal', false_failure
+            if key == 'v5':
+                for status, candidate in (('success',tip),('failed',false_failure)):
+                    for fault in ('amount','order'):
+                        forged = deepcopy(candidate)
+                        previous = sapling(receipts(forged))['job']['previousOutputs']
+                        require(len(previous)==2 and previous[0]['value']==94000 and
+                                previous[0]!=previous[1], 'expected two distinguishable V5 inputs')
+                        if fault=='amount':
+                            previous[0]['value'] += 1
+                        else:
+                            previous.reverse()
+                        yield status+'-'+fault, forged
         yield f'invalid-{role}', negative
     yield 'continue', {**tip, 'finalize': {**tip['finalize'], 'receipts': native[key]}}
 

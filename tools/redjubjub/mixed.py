@@ -8,12 +8,13 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mixed_plan as p
+import mixed_trace
 from mixed_plan import require, same, wire, identity, frame, rows, receipts, sapling
 
 NATIVE = ['native', '--primitives', '--profile', 'profile.json', '--prefix-index', 'checkpoint-index.jsonl']
 ACTOR = ['redjubjub_history', 'sha', 'blake', '--local-redjubjub', 'initialize.jsonl', '--note-tree', 'native']
 DEFAULT = '9d1ed339e79670afb13d8b95b6b85fd75715f2f48ba446ef331180c64dbcfce8'
-WORKER = '03954475d31aeb743c2a0a4ac0a181a628c343a16ea4938f81dbd816805a7308'
+WORKER = '9ed5eae4888baea0fbb5346e3c9debb959855d403fe313f628f74e42ca71d6b5'
 ZEBRA = '534549fe6b4c851b4785515fd03380cbea9e1a23'
 AGREED = dict(status='ok', completionEqual=True, headerEqual=True, stateEqual=True)
 
@@ -113,7 +114,7 @@ def expected_failure(label, ordinal):
     if label in p.HINTS:
         return 'provider','redjubjub-discrepancy',dict(txIndex=ordinal)
     if label in p.ASSOCIATION:
-        return 'provider','receipt-association',None
+        return 'association','redjubjub',None
     if label == 'false-refusal':
         return 'provider','redjubjub-native-item',dict(txIndex=ordinal)
     kind = 'signature-invalid' if label.startswith('invalid-') else 'disagreement'
@@ -191,6 +192,7 @@ def read(data):
                             modern=baseline['modern'],preparedJobs=[r['job'] for r in receipts(item)],
                             redJubjub=checks,pureFinish=AGREED,saplingSignatureMode='local-redjubjub',block=baseline['block'])
             same(project(got,expected),expected,f'H{h}: original projection, signature rows or publication')
+            mixed_trace.check(got,item,checks)
         state,modern = child,baseline['modern']
     require(state['height']==428,'wrong fork height')
     results = {}
@@ -211,6 +213,7 @@ def read(data):
                           if label.startswith(('invalid-','false-success-')) else tip)])
             same(project(got,common),common,f'{key}-{label}: prepared context or parent')
             if label == 'continue':
+                mixed_trace.check(got,dict(item,request=request),[expected])
                 verdict = dict(status='ok',installed=child,modern=child_modern,pureFinish=AGREED,redJubjub=[expected],
                                **project(baseline,('block','combined','occurrences','authorizationRoot','transactionRoot')))
             else:
@@ -218,8 +221,7 @@ def read(data):
                 verdict = dict(status='refused',installed=state,modern=modern,retained=True,kind=kind,code=code,detail=detail,
                                pureFinish=dict(status='staged-refused'))
                 require('block' not in got and 'occurrences' not in got,key+': refusal published success')
-                if label not in p.ASSOCIATION:
-                    verdict.update(redJubjub=[],noteTreeTrace=[],historyTrace=[],saplingTreeTrace=[])
+                verdict.update(redJubjub=[],saplingTrace=[],noteTreeTrace=[],historyTrace=[],saplingTreeTrace=[])
             same(project(got,verdict),verdict,f'{key}-{label}: wrong decision, signature site or publication')
             outcomes.append([label,got['status'],got.get('kind'),got.get('code')])
         results[key]=dict(parent=state['tip'],tip=child['tip'],outcomes=outcomes)
