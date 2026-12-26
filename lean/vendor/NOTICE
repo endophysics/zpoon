@@ -38,6 +38,16 @@ public sections. Additional changes:
   Curves/Pasta: omit compiler-only examples. Keep both closed Pallas and
     Vesta fintypePoints aliases noncomputable to avoid enumerating the
     fields at native startup. The generic instance and proofs are unchanged.
+  Curves/IsoPasta, Isogenies/{ThreeIsogeny,Homomorphism,VeluCertificates}:
+    module port. IsoPasta exposes the Pallas rational-map denominator and
+    affine-coordinate equations and the exclusion of zero affine ordinates.
+  Hashing/{SimplifiedSWU,PastaSSWU}: deterministic mapping and Pallas
+    parameters only. Canonical parity is from Hashing/SignedLift; its
+    character-sum and repair machinery is not selected. The port exposes
+    intermediate equations, proves total square-ratio access, and accepts
+    arbitrary lawful root choices in the final stages. The unused RFC
+    parameter criteria, Vesta SWU instantiation and security modules are
+    not selected.
 The downstream verifier also uses PastaOrder, projective, scalar/MSM and
 encoding support. Proof/API and compiler compatibility changes for those
 leaves are separate from the shared Pallas order proof.

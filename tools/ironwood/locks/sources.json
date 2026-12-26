@@ -135,7 +135,7 @@
   "CompElliptic/CoordinateSystem.lean": "6cb603979c177ce9cac099eeb9e12e8e3e32e0b96b1357506a377b823555c76c",
   "CompElliptic/CurveForms/ShortWeierstrass.lean": "ddfa19cce60afd3eb704342a23e2d6b461c646415b69e381a1912476fdc04c2d",
   "CompElliptic/CurveOrder.lean": "896520d16306c8d1e0c76fcec21956aec248531d2e0ddd7cb9fc5fef47d0e9d1",
-  "CompElliptic/Curves/IsoPasta.lean": "f6511feb99722669510b6d18bd33eb744a30ac0346e075f61004c6c8fc8a9a55",
+  "CompElliptic/Curves/IsoPasta.lean": "5b7e8bdb0b066d4ea336de62462f219245012e93aeeb1d50af34c783a25769d1",
   "CompElliptic/Curves/Pasta.lean": "b9eb9cc633afd83df126ebd8d1ad93c1005056358dfbdeef627dfe0583df3ca5",
   "CompElliptic/Curves/Pasta/Fast/Msm.lean": "f63483098b999f88311a74b8abb9a3c49f60ac212a5bcf9b59f12fde5857d2a3",
   "CompElliptic/Curves/Pasta/Fast/MsmProj.lean": "3000637fc11776a39f7382e7231183104a98cac8d3f17e02a9770b357039c303",
@@ -146,9 +146,11 @@
   "CompElliptic/Fields/Pasta.lean": "12da3a2f450a07e99e4e7620fa1b67b1be25f1dced73a165902d1160e6c65a9b",
   "CompElliptic/Fields/Residue.lean": "f952be8c4c0251698c12c967e3fe075a685797f9014ff4dcea116560671df09a",
   "CompElliptic/Fields/Sqrt.lean": "4c0b530772205e8af23166c4a373884499300b72734d18bcba01300db598931b",
-  "CompElliptic/Isogenies/Homomorphism.lean": "8a8627358af751cab118db418c54c5a74c6dd8fe3641994ecc959db3c8cedcf4",
-  "CompElliptic/Isogenies/ThreeIsogeny.lean": "e132f96d0c59014553b1768907000377cb62f9f2261ba5da37d962ddfc18413b",
-  "CompElliptic/Isogenies/VeluCertificates.lean": "b4b1714dcfd77a47e087445004c383b98d8af1c1cbf0f3a10e4d063b91a62475",
+  "CompElliptic/Hashing/PastaSSWU.lean": "0ec4775f6bef28d7a55c8cec9abf00d3804edf8482048c5ab0b91ca77dc1c5a9",
+  "CompElliptic/Hashing/SimplifiedSWU.lean": "316f16c7f02d709d2ba12f71cb4f0ae555e3d3c1401bd0cf3730392485075439",
+  "CompElliptic/Isogenies/Homomorphism.lean": "7016ff53e8841c02d2d89a3df5cf939f82168410323f08065d1aaa7454ae873b",
+  "CompElliptic/Isogenies/ThreeIsogeny.lean": "1686aa2fbd19fc5ec7dc97470eef6525bad73e2ad6bd14737ffa4c5835c6c478",
+  "CompElliptic/Isogenies/VeluCertificates.lean": "b754a78e3b6c0e43085ef90056632c8ff03ae8e16368e65ecdc4c352be251fc2",
   "CompElliptic/ScalarMul.lean": "ede815b5f7f8d05da31585c98160ffdfe9d1fa8bf4d86248379d80642d76cf91",
   "CompPoly/Bivariate/Basic.lean": "6e147fade76d8b2956a42b94a40de4221b740a1e3d04074e04b1c202f9a26d90",
   "CompPoly/Bivariate/ToPoly.lean": "117868c8b12beaa2c603999827f9e7a71302b9d6e7f775a58ca7b8e42a0fc82c",
@@ -546,5 +548,5 @@
   "Ironwood/Snark/Verifier/Transcript.lean": "05964138c8c37daa9abe94bb127c74120d518a64e3caedcdc3a35fed2a412606",
   "Ironwood/Snark/Verifier/WellFormed.lean": "12426287c8b9e6ac54b339b6fc00b190f2f09a487b90633fa3cc40b4d6f63813",
   "LICENSE-APACHE": "15f3d48bd4232ae162271987a5e5619da100689990e1b1b5de3b0412262ffeca",
-  "NOTICE": "e4a1cfc0a96e70ead9ab92712bdfbc21bf281a4e9b82e44b6beca68ab94e01d1"
+  "NOTICE": "ea9dd65f6c11912c56e2cf2c015b46fccc7f2ce276e3fd7cb42f7b0c00276e50"
 }
