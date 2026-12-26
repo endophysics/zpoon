@@ -2184,6 +2184,7 @@ import all Zcash.Chain.Historical.Witness.Proofs
 import all Zcash.Chain.Historical.Witness.Retained
 import all Zcash.Chain.Historical.Witness.Spec
 import all Zcash.Chain.Historical.WorkSpec
+import all Zcash.Chain.Retained
 import all Zcash.Pools.Orchard.NoteTree.Witness.Exec
 import all Zcash.Pools.Orchard.NoteTree.Witness.Proofs
 import all Zcash.Pools.Orchard.NoteTree.Witness.Spec

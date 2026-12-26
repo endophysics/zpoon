@@ -48,6 +48,7 @@ import all Zcash.Chain.Historical.SeedProofs
 import all Zcash.Chain.Historical.SeedSpec
 import all Zcash.Chain.Historical.SeedTraceProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.Spec
 import all Zcash.Chain.Historical.UtxoBytesProofs
 import all Zcash.Chain.Historical.UtxoBytesSpec

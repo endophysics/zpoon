@@ -46,9 +46,19 @@ import all Zcash.Chain.Historical.SelectionExec
 import all Zcash.Chain.Historical.SelectionSpec
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Chain.Historical.Witness.Exec
+import all Zcash.Chain.Historical.Witness.IntervalExec
+import all Zcash.Chain.Historical.Witness.IntervalSpec
+import all Zcash.Chain.Historical.Witness.ObserverExec
+import all Zcash.Chain.Historical.Witness.ObserverSpec
+import all Zcash.Chain.Historical.Witness.Retained
+import all Zcash.Chain.Historical.Witness.Spec
 import all Zcash.Chain.Historical.WorkSpec
 import all Zcash.Chain.Retained
+import all Zcash.Pools.Orchard.NoteTree.Witness.Exec
+import all Zcash.Pools.Orchard.NoteTree.Witness.Spec
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
@@ -74,6 +84,7 @@ import all Zcash.Runtime.Historical.SaplingTree
 import all Zcash.Runtime.Historical.ScriptBackend
 import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.Historical.SelectionProbe
+import all Zcash.Runtime.Historical.WitnessProbe
 import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Validation.Historical.ActionAuthorizationExec

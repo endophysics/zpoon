@@ -21,6 +21,7 @@ import all Zcash.Chain.Historical.PoolCompositionProofs
 import all Zcash.Chain.Historical.PoolLedgerSpec
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
