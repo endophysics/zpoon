@@ -342,7 +342,10 @@ transaction, pool and Action ordinals. `ScopeAt.relation` takes an explicit
 witness; it does not extract one from an accepted signature. `consume`
 requires a matching formal producer and can return a classified failure.
 `ScopeAt.excluded` needs the corresponding exclusions. An anchor can be
-older than the nullifier set against which the spend is checked.
+older than the nullifier set against which the spend is checked. For a
+replacement, `publishedInstalled` recovers the selected edge and child,
+not just its parent. `ScopeAt.protocol_accounting` uses the selected
+signature and commitment bases; security assumptions remain conditional.
 
 ```sh
 python3 -B tools/public_consumer.py --git-url "file://$PWD" \

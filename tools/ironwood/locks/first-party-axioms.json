@@ -24,6 +24,11 @@
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
+  "Zcash.Experimental.NU8.Acceptance.Lifecycle.ScopeAt.protocol_accounting": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
   "Zcash.Experimental.NU8.Acceptance.Lifecycle.consume": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",

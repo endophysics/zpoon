@@ -56,7 +56,8 @@ _NATIVE_SETS = [
         'adaptiveStatementKnowledgeExtractor adaptiveStatementKnowledgeFailureEvent_subset '
         'adaptiveStatementKnowledgeOutcomeV adaptiveStatementKnowledgeOutcome')),
     ({PALLAS, VESTA, KEY}, [CHAIN + '.contribution', NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
-        *(_names('Zcash.Experimental.NU8.Acceptance.Lifecycle', 'consume ScopeAt.alternatives ScopeAt.excluded')),
+        *_names('Zcash.Experimental.NU8.Acceptance.Lifecycle',
+                'consume ScopeAt.alternatives ScopeAt.excluded ScopeAt.protocol_accounting'),
         *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed FormalUse.poseidonAlternatives')),
         'Zcash.Chain.Historical.Lifecycle.composePoseidon',
         *(_names(PRIMITIVE + '.Deployment', 'columns key commit Matches.bytes Matches.accepts '
