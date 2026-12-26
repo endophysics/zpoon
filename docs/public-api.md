@@ -148,6 +148,48 @@ only the untrusted proof hints, run `lake env lean --run
 ../tools/grouphash/Certificates.lean Zcash/Primitives/Pallas/GroupHash 4`
 from `lean/` after building the byte API and `Generators`.
 
+### Reading a GroupHash review slice
+
+`tools/grouphash/review.py issue` and `verify` apply the same checks to the
+selected revision, source inventory, contract, audit compiler, public client,
+gate exit codes and native receipts. A successful retained gate is not a
+fresh run. `execution.reuse` names the earlier revision, evidence manifest
+and observations reused, when applicable. The recorded H424 fixture is
+selected but not executed. `claims.log` must be supplied and nonempty; it is
+ancillary pretty-printed text, **not** a checked statement export. The
+registered declarations and private audit roots are checked separately.
+
+The public reader checks the parsed Lake selection and package inputs without
+opening the original sandbox. The client-local raw manifest digest is a
+recorded observation: the original Lake JSON bytes are not retained.
+For this Lean 4.37.1 full public build, ordinary and meta edges to split
+`module` sources in the package and vendored ports, and to the pinned
+`Init`, `Lean`, `Std` and `Mathlib` imports, require `.olean`, `.olean.private`,
+`.olean.server`, `.ir` and `.ir.sig`. Legacy package sources without a
+`module` header require only `.olean`. Other external namespaces get partial
+coverage. These records describe availability, not which regions Lean loaded.
+
+The native reader checks the selected Lean release and source commit,
+the observer manifest and lock, Cargo invocation, SDK source routing and
+build/run identities. Only the combined review compares the worker's reported
+Lean version to the audit account. An explicit worker override does not
+establish execution of the selected build. Neither reader authenticates
+excluded binaries, their derivation from source, or execution itself.
+
+From a verified source export relocated to `main/`, with the independently
+selected revision, source inventory and evidence manifest digest:
+
+```sh
+python3 -B tools/grouphash/review.py verify --revision "$REV" \
+  --source-inventory "$INVENTORY" --archive "$ARCHIVE" \
+  --manifest-sha256 "$PIN" --data "$OUT/evidence"
+python3 -B tests/grouphash_review_controls.py --revision "$REV" \
+  --source-inventory "$INVENTORY" --manifest-sha256 "$PIN" --data "$OUT/evidence"
+```
+
+The controls use disposable archives and newly selected hashes for semantic
+faults. The separate original-pin control checks only transport integrity.
+
 ## Deterministic RedPallas
 
 `Zcash.Spec` exports the wire admission, role selection and challenge model.

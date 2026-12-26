@@ -335,6 +335,12 @@ def _check_audit_log(where, text, record, arguments, policy):
 
 
 def verify_audit(branch, directory, source_root, compiler):
+    """Locate a branch in the detached multi-checkout layout."""
+    checkout = source_root / ('main' if branch in ('redpallas', 'grouphash') else branch)
+    return verify_checkout_audit(branch, directory, checkout, compiler)
+
+
+def verify_checkout_audit(branch, directory, checkout, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
     routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS, 'grouphash': GROUPHASH_ROUTES}.get(branch)
     where = f'audit {branch}'
@@ -346,7 +352,6 @@ def verify_audit(branch, directory, source_root, compiler):
         _identity(selected, compiler_where, extra=('version',))
         _require(isinstance(selected['version'], str), compiler_where, 'invalid version')
     _require(record['compiler'] == compiler, compiler_where, 'does not match selected compiler')
-    checkout = source_root / ('main' if branch in ('redpallas', 'grouphash') else branch)
     try:
         checked_lean_toolchain(checkout, compiler['version'])
     except (OSError, KeyError, ValueError) as error:

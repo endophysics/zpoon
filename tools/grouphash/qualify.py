@@ -1,11 +1,12 @@
 """Qualify byte-level Pallas GroupHash through the Lean worker and locked SDKs."""
 
 import argparse
+import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
+import posixpath
 import re
-import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -13,20 +14,25 @@ import tempfile
 from . import cases as plan, compare as check, controls, reference as ref, sdk
 
 if __package__ == 'tools.grouphash':
-    from ..lean_artifacts import PACKAGE_MODULES
+    from ..lean_artifacts import PACKAGE_MODULES, checked_lean_toolchain
     from ..lean_header import ModuleSources, imports_from, read_header
 else:
-    from lean_artifacts import PACKAGE_MODULES
+    from lean_artifacts import PACKAGE_MODULES, checked_lean_toolchain
     from lean_header import ModuleSources, imports_from, read_header
 
 PROTOCOL_LOCK = 'atlas/source/source.lock.json'
 PROTOCOL_COMMIT = 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'
 PROTOCOL_SHA = 'a38687446ed5be85e54d82e8879fc8137e45546dfe96dea33b48290c76cac3a8'
 CONTRACT = 'requirements/current-contract.json'
+OBSERVER_MANIFEST = 'tools/grouphash/native/Cargo.toml'
 OBSERVER_LOCK = 'tools/grouphash/native/Cargo.lock'
+OBSERVER_BINARY = 'target/debug/grouphash-observer'
 LEAN_EXE = 'lean/.lake/build/bin/grouphash_vectors'
 LEAN_WORKER = 'Zcash.Runtime.Pallas.GroupHash'
+# Observer launcher default, distinct from the project-wide Rust selection.
+OBSERVER_RUST = '1.100.0'
 SCHEMA = 'zpoon.grouphash.qualification.v1'
+EXCLUDED = 'excluded; recorded by exact hash, size, file format and toolchain'
 LANES = ('lean', 'sdk-tap', 'sdk-public')
 SOURCE_FILES = (PROTOCOL_LOCK, CONTRACT, sdk.PRODUCTION_LOCK, '.cargo/config.toml',
                 'rust-toolchain.toml', 'toolchains.lock.toml', 'lean/lean-toolchain', 'lean/lakefile.toml',
@@ -85,19 +91,26 @@ def run_worker(lane, binary, root, evidence, requests, timeout, toolchain):
     ref.require(receipt['exitCode'] == 0, f'{lane} did not complete; see {lane}.stderr (not a semantic rejection)')
 
 
-def build_observer(lane, paths, args, root, evidence, work, rust):
-    argv = ['cargo', '+' + args.rust_toolchain, 'build', '--offline', '--locked', '-j2',
-            '--manifest-path', root / 'tools/grouphash/native/Cargo.toml', '--target-dir', work / 'target',
-            '--config', 'paths=' + check.wire(list(map(str, paths))).decode().strip()]
+def _observer_command(lane, root, work, selector):
+    paths = [str(work / ('tap' if lane == 'sdk-tap' and name == 'pasta_curves' else 'original')
+                 / sdk.package_stem(name)) for name in sdk.PACKAGES]
+    argv = ['cargo', '+' + selector, 'build', '--offline', '--locked', '-j2',
+            '--manifest-path', str(root / OBSERVER_MANIFEST), '--target-dir', str(work / 'target'),
+            '--config', 'paths=' + check.wire(paths).decode().strip()]
     if lane == 'sdk-tap':
         argv.extend(('--features', 'sdk-tap'))
+    return argv
+
+
+def build_observer(lane, args, root, evidence, work, rust):
+    argv = _observer_command(lane, root, work, args.rust_toolchain)
     env = dict(os.environ, CARGO_HOME=str(sdk.cargo_home(args.cargo_home)))
     receipt = command(argv, root, evidence / f'{lane}.build.stdout', evidence / f'{lane}.build.stderr',
                       timeout=args.timeout, env=env)
     receipt.update(toolchain=rust, cargoHome=env['CARGO_HOME'], lock=identity(root / OBSERVER_LOCK),
                    crateInputs={name: identity(evidence / 'sdk' / sdk.package_file(name)) for name in sdk.PACKAGES},
                    overlay=identity(evidence / 'sdk-overlay.diff') if lane == 'sdk-tap' else None)
-    binary = work / 'target/debug/grouphash-observer'
+    binary = work / OBSERVER_BINARY
     if receipt['exitCode'] == 0:
         receipt['executable'] = binary_identity(binary, root)
     (evidence / f'{lane}.build.json').write_bytes(check.wire(receipt))
@@ -180,19 +193,18 @@ def run(args, root):
         work = Path(name)
         (evidence / 'sdk-overlay.diff').write_bytes(sdk.overlay(sdk_archives, work / 'tap'))
         original = work / 'original'
-        paths = []
         for package in sdk.PACKAGES:
             with sdk.Archive(sdk_archives, package) as archive:
                 archive.tar.extractall(original, filter='data')
-                paths.append(original / archive.stem)
         toolkit = '+' + args.rust_toolchain
         rust = {'cargo': host_command(['cargo', toolkit, '--version'], root),
                 'rustc': host_command(['rustc', toolkit, '-vV'], root)}
         lean_toolchain = {'lean': host_command(['lean', '--version'], root / 'lean')}
-        public_binary = build_observer('sdk-public', paths, args, root, evidence, work, rust)
+        _lean_version(root, lean_toolchain)
+        _rust_versions(rust, args.rust_toolchain)
+        public_binary = build_observer('sdk-public', args, root, evidence, work, rust)
         run_worker('sdk-public', public_binary, root, evidence, public_requests, args.timeout, rust)
-        paths[0] = work / 'tap' / sdk.package_stem('pasta_curves')
-        tap_binary = build_observer('sdk-tap', paths, args, root, evidence, work, rust)
+        tap_binary = build_observer('sdk-tap', args, root, evidence, work, rust)
         run_worker('sdk-tap', tap_binary, root, evidence, requests, args.timeout, rust)
         run_worker('lean', lean, root, evidence, requests, args.timeout, lean_toolchain)
     result = comparison(evidence, vectors, ledger, cases, public)
@@ -202,74 +214,229 @@ def run(args, root):
     manifest = {'schema': SCHEMA, 'source': sources, 'files': actual_inventory,
                 'host': {'platform': platform.system(), 'machine': platform.machine()},
                 'launcher': [sys.executable, *sys.argv],
-                'executables': 'excluded; recorded by exact hash, size, file format and toolchain'}
+                'executables': EXCLUDED}
     (evidence / 'evidence.json').write_bytes(check.wire(manifest))
     print(f"matched: {evidence / 'evidence.json'}")
 
 
-def validate_record(evidence, lane, files):
-    run = check.decode((evidence / f'{lane}.run.json').read_bytes())
+def _keys(record, fields, label):
+    ref.require(type(record) is dict and record.keys() == fields, f'{label}: malformed receipt')
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip()) and '\0' not in value
+
+
+def _absolute(value, label):
+    ref.require(_text(value), f'{label}: missing path')
+    path = PurePosixPath(value)
+    ref.require(path.anchor == '/' and str(path) == value and '..' not in path.parts,
+                f'{label}: expected an absolute recorded path')
+    return path
+
+
+def _argv(value):
+    return isinstance(value, list) and bool(value) and all(map(_text, value))
+
+
+def _same_identity(actual, expected):
+    return type(actual) is dict and type(actual.get('bytes')) is int and actual == expected
+
+
+def _same_inventory(actual, expected):
+    return (type(actual) is dict and actual.keys() == expected.keys() and
+            all(_same_identity(actual[name], item) for name, item in expected.items()))
+
+
+def _launcher(argv, cwd):
+    where = 'native launcher'
+    ref.require(_argv(argv) and len(argv) >= 4 and
+                posixpath.normpath(cwd / argv[1]) == str(cwd / 'tools/zpoon.py'), f'{where}: wrong caller')
+    options = argv[2:]
+    if options[0] == '--expected-contract-digest':
+        options = options[2:]
+    elif options[0].startswith('--expected-contract-digest='):
+        options = options[1:]
+    ref.require(options[:2] == ['grouphash', 'run'], f'{where}: wrong action')
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    parser.add_argument('--out')
+    parser.add_argument('--timeout', type=int)
+    parser.add_argument('--cargo-home')
+    parser.add_argument('--lean')
+    parser.add_argument('--rust-toolchain', default=OBSERVER_RUST)
+    try:
+        args, extra = parser.parse_known_args(options[2:])
+    except argparse.ArgumentError as error:
+        raise ValueError(f'{where}: {error}') from error
+    ref.require(not extra and args.out is not None and
+                re.fullmatch(r'[A-Za-z0-9_.-]+', args.rust_toolchain), f'{where}: invalid run options')
+    return args
+
+
+def _lean_version(root, toolchain, compiler=None):
+    _keys(toolchain, {'lean'}, 'Lean toolchain')
+    version = toolchain['lean']
+    ref.require(isinstance(version, str) and
+                re.fullmatch(r'Lean \(version [^,\s]+, [^,\s]+, commit [0-9a-f]{40}, [^,\s)]+\)', version),
+                'Lean toolchain: invalid version record')
+    pin = checked_lean_toolchain(root, version)
+    ref.require((root / 'lean/lean-toolchain').read_text().strip() == pin['toolchain'],
+                'Lean toolchain: inconsistent source selections')
+    if compiler is not None:
+        ref.require(isinstance(compiler, dict) and compiler.get('version') == version,
+                    'Lean toolchain: differs from audit compiler version')
+    return version
+
+
+def _rust_versions(toolchain, selector):
+    _keys(toolchain, {'cargo', 'rustc'}, 'SDK toolchain')
+    ref.require(all(map(_text, toolchain.values())), 'SDK toolchain: missing Cargo or rustc version')
+    lines = toolchain['rustc'].splitlines()
+    pairs = [line.split(': ', 1) for line in lines[1:]]
+    ref.require(all(len(pair) == 2 for pair in pairs), 'SDK toolchain: malformed rustc -vV')
+    fields = dict(pairs)
+    release = r'(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)'
+    cargo = re.fullmatch(rf'cargo {release}(?: \([^\r\n]+\))?', toolchain['cargo'])
+    rustc = re.fullmatch(rf'rustc {release}(?: \(([0-9a-f]{{7,40}}) (\d{{4}}-\d{{2}}-\d{{2}})\))?', lines[0])
+    host, commit = fields.get('host', ''), fields.get('commit-hash', '')
+    ref.require(cargo and rustc and len(fields) == len(pairs) and fields.get('binary') == 'rustc' and
+                fields.get('release') == rustc[1] and re.fullmatch(r'[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_.]+)+', host) and
+                re.fullmatch(r'(?:[0-9a-f]{40}|unknown)', commit) and
+                (rustc[2] is None or (commit.startswith(rustc[2]) and fields.get('commit-date') == rustc[3])),
+                'SDK toolchain: inconsistent Cargo or rustc -vV')
+    numeric = re.fullmatch(r'(\d+(?:\.\d+){0,2})(?:-(.+))?', selector)
+    if numeric:
+        pinned = numeric[1].split('.')
+        ref.require(all(reported[1].split('.')[:len(pinned)] == pinned for reported in (cargo, rustc)),
+                    'SDK toolchain: Cargo or rustc release differs from selected rustup toolchain')
+        if numeric[2] and numeric[2].count('-') >= 2:
+            ref.require(host == numeric[2], 'SDK toolchain: rustc host differs from rustup selection')
+
+
+def _successful(record, files, label, stdout, stderr):
+    ref.require(type(record['exitCode']) is int and record['exitCode'] == 0 and
+                _same_identity(record['stdout'], files[stdout]) and _same_identity(record['stderr'], files[stderr]),
+                f'{label}: raw execution receipt mismatch')
+
+
+def _run_record(evidence, lane, files):
+    record = check.decode((evidence / f'{lane}.run.json').read_bytes())
+    _keys(record, {'command', 'cwd', 'exitCode', 'stdin', 'stdout', 'stderr', 'executable', 'toolchain'},
+          lane + ' run')
+    _successful(record, files, lane, f'{lane}.stdout.jsonl', f'{lane}.stderr')
     stdin = 'sdk-public.requests.jsonl' if lane == 'sdk-public' else 'requests.jsonl'
-    ref.require(type(run['exitCode']) is int and run['exitCode'] == 0 and run['stdin'] == files[stdin] and
-                run['stdout'] == files[f'{lane}.stdout.jsonl'] and run['stderr'] == files[f'{lane}.stderr'],
-                f'{lane}: raw execution receipt mismatch')
-    binary = run['executable']
-    ref.require(run['command'] == [binary['path']] and all(binary[k] for k in ('path', 'format')) and
+    ref.require(_same_identity(record['stdin'], files[stdin]), f'{lane}: run stdin identity mismatch')
+    binary = record['executable']
+    _keys(binary, {'bytes', 'sha256', 'path', 'format'}, lane + ' executable')
+    _absolute(binary['path'], lane + ' executable')
+    ref.require(record['command'] == [binary['path']] and _text(binary['format']) and
                 type(binary['bytes']) is int and binary['bytes'] > 0 and
-                re.fullmatch(r'[0-9a-f]{64}', binary['sha256']) and run['toolchain'],
+                isinstance(binary['sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', binary['sha256']),
                 f'{lane}: incomplete execution identity')
-    if lane == 'lean':
-        return
+    return record
+
+
+def _sdk_build(evidence, lane, files, lock, cwd, run, selector):
     build = check.decode((evidence / f'{lane}.build.json').read_bytes())
+    _keys(build, {'command', 'cwd', 'exitCode', 'stdout', 'stderr', 'toolchain', 'cargoHome', 'lock',
+                  'crateInputs', 'overlay', 'executable'}, lane + ' build')
+    _successful(build, files, lane + ' build', f'{lane}.build.stdout', f'{lane}.build.stderr')
+    ref.require(build['cwd'] == run['cwd'] == str(cwd), f'{lane}: observer caller cwd differs')
+    ref.require(build['toolchain'] == run['toolchain'], f'{lane}: build/run toolchain differs')
+    ref.require(_same_identity(build['executable'], run['executable']), f'{lane}: build/run executable differs')
+    ref.require(_same_identity(build['lock'], lock), f'{lane}: wrong observer lock')
+    ref.require(_same_inventory(build['crateInputs'], {n: files[f'sdk/{sdk.package_file(n)}'] for n in sdk.PACKAGES}),
+                f'{lane}: wrong observer crate inputs')
+    overlay = files['sdk-overlay.diff']
+    ref.require(_same_identity(build['overlay'], overlay) if lane == 'sdk-tap' else build['overlay'] is None,
+                f'{lane}: wrong observer overlay')
     argv = build['command']
-    config = argv[argv.index('--config') + 1]
-    ref.require(config.startswith('paths='), f'{lane}: missing SDK source routing')
-    paths = check.decode(config.removeprefix('paths=').encode())
-    ref.require(type(build['exitCode']) is int and build['exitCode'] == 0 and build['executable'] == binary and
-                build['toolchain'] == run['toolchain'] and
-                build['stdout'] == files[f'{lane}.build.stdout'] and build['stderr'] == files[f'{lane}.build.stderr'] and
-                build['crateInputs'] == {n: files[f'sdk/{sdk.package_file(n)}'] for n in sdk.PACKAGES} and
-                argv[:1] == ['cargo'] and '--locked' in argv and '--offline' in argv and
-                [Path(path).name for path in paths] == [sdk.package_stem(name) for name in sdk.PACKAGES] and
-                [Path(path).parent.name for path in paths] ==
-                ['tap' if lane == 'sdk-tap' else 'original', 'original', 'original'] and
-                (lane == 'sdk-tap') == ('sdk-tap' in argv) and
-                build['overlay'] == (files['sdk-overlay.diff'] if lane == 'sdk-tap' else None),
-                f'{lane}: native build receipt mismatch')
-    return build['lock']
+    ref.require(_argv(argv) and '--target-dir' in argv[:-1], f'{lane}: missing observer target directory')
+    target = _absolute(argv[argv.index('--target-dir') + 1], lane + ' target directory')
+    ref.require(argv == _observer_command(lane, cwd, target.parent, selector),
+                f'{lane}: wrong observer command (manifest, toolchain, target, features or SDK routing)')
+    ref.require(run['executable']['path'] == str(target.parent / OBSERVER_BINARY),
+                f'{lane}: wrong observer binary for target directory')
+    return _absolute(build['cargoHome'], lane + ' cargo home')
 
 
-def read(args, root):
+def _native_provenance(root, evidence, manifest, files, *, compiler):
+    lean = _run_record(evidence, 'lean', files)
+    cwd = _absolute(lean['cwd'], 'Lean worker cwd')
+    args = _launcher(manifest['launcher'], cwd)
+    version = _lean_version(root, lean['toolchain'], compiler)
+    worker = lean['executable']
+    if args.lean is None:
+        ref.require(worker['path'] == str(cwd / LEAN_EXE), 'Lean worker: wrong selected caller executable')
+    rust, cargo_home = None, None
+    for lane in LANES[1:]:
+        sdk_run = _run_record(evidence, lane, files)
+        home = _sdk_build(evidence, lane, files, manifest['source'][OBSERVER_LOCK], cwd,
+                          sdk_run, args.rust_toolchain)
+        if rust is None:
+            rust, cargo_home = sdk_run['toolchain'], home
+            _rust_versions(rust, args.rust_toolchain)
+        else:
+            ref.require(rust == sdk_run['toolchain'] and cargo_home == home,
+                        'SDK lanes: different compiler or Cargo cache accounts')
+    return {
+        'lean': {'version': version, 'executable': worker, 'requestedWorker': args.lean,
+                 'workerSelection': 'selected' if args.lean is None else 'explicit-override'},
+        'rust': {'selector': args.rust_toolchain, **rust,
+                 'toolchainSelection': 'selected' if args.rust_toolchain == OBSERVER_RUST else 'explicit-override'},
+        'scope': {
+            'leanCompiler': ('selected release and source commit; version matches audit account' if compiler is not None
+                             else 'selected release and source commit; no audit account compared') +
+                            '; native compiler binary identity not recorded',
+            'leanWorker': ('selected worker path' if args.lean is None else
+                           'explicit alternate worker; override path resolution and selected build not verified'),
+            'sdkCompiler': ('selected observer Rust release' if args.rust_toolchain == OBSERVER_RUST else
+                            'explicit Rust toolchain override; alias resolution not independently verified') +
+                           '; retained compiler versions, not compiler binary identities',
+            'execution': 'retained caller, build and run accounts; compiler host, executable target and execution '
+                         'host are distinct; omitted binary correspondence and execution are not attested',
+        },
+    }
+
+
+def read(args, root, *, compiler=None):
+    """Recompare retained observations and return their checked provenance scope."""
     evidence = args.evidence.resolve()
-    header = evidence / 'evidence.json'
+    header = (evidence / 'evidence.json').read_bytes()
+    pin = hashlib.sha256(header).hexdigest()
     if args.manifest_sha256 is not None:
-        ref.require(sdk.digest(header) == args.manifest_sha256, 'wrong independently selected evidence manifest')
-    manifest = check.decode(header.read_bytes())
-    ref.require(manifest['schema'] == SCHEMA and manifest['source'] == inventory(root),
-                'evidence selection/source/contract mismatch')
+        ref.require(pin == args.manifest_sha256, 'wrong independently selected evidence manifest')
+    manifest = check.decode(header)
+    _keys(manifest, {'schema', 'source', 'files', 'host', 'launcher', 'executables'}, 'native manifest')
+    ref.require(manifest['schema'] == SCHEMA and manifest['executables'] == EXCLUDED and
+                _same_inventory(manifest['source'], inventory(root)), 'evidence selection/source/contract mismatch')
+    _keys(manifest['host'], {'platform', 'machine'}, 'native host')
+    ref.require(all(map(_text, manifest['host'].values())), 'native host: incomplete execution host')
     present = {p.relative_to(evidence).as_posix() for p in evidence.rglob('*') if p.is_file() or p.is_symlink()}
     ref.require(present == {*EVIDENCE_FILES, 'evidence.json'}, 'evidence inventory mismatch')
     for name in present:
         path = evidence / name
         ref.require(path.resolve() == path, f'indirect evidence item: {name}')
     files = {name: identity(evidence / name) for name in EVIDENCE_FILES}
-    ref.require(files == manifest['files'], 'retained evidence identity mismatch')
-    for lane in LANES:
-        lock = validate_record(evidence, lane, files)
-        if lane != 'lean':
-            ref.require(lock == manifest['source'][OBSERVER_LOCK], f'{lane}: build used wrong observer lock')
+    ref.require(_same_inventory(manifest['files'], files), 'retained evidence identity mismatch')
+    native = _native_provenance(root, evidence, manifest, files, compiler=compiler)
     archives = evidence / 'sdk'
     ref.require(sdk.overlay(archives) == (evidence / 'sdk-overlay.diff').read_bytes(), 'wrong SDK tap overlay')
     result = comparison(evidence, *suite(archives))
     ref.require(result == check.decode((evidence / 'comparison.json').read_bytes()), 'retained result mismatch')
-    print('matched retained GroupHash bytes, identities and controls; excluded executables not re-run')
+    return {**native, 'manifestSha256': pin, 'launcher': manifest['launcher'], 'host': manifest['host'],
+            'observations': result['observations'],
+            'sdkArchives': {sdk.package_file(n): {**files[f'sdk/{sdk.package_file(n)}'], 'revision': p[2]}
+                            for n, p in sdk.PACKAGES.items()}}
 
 
 def execute(args: argparse.Namespace, root: Path):
     if args.grouphash_command == 'run':
         run(args, root.resolve())
     elif args.grouphash_command == 'read':
-        read(args, root.resolve())
+        result = read(args, root.resolve())
+        print('matched retained GroupHash bytes, identities and controls; excluded executables not re-run')
+        print(check.wire(result['scope']).decode().strip())
     else:
         raise ValueError(f'unknown GroupHash command {args.grouphash_command}')
     return 0
