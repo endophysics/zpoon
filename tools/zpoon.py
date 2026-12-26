@@ -255,6 +255,8 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         with tempfile.TemporaryDirectory(prefix="zpoon-pallas-audit-") as temporary:
             audit = [LAKE, "env", sys.executable, "-B", "../tools/pallas/inventory.py"]
             run_checked([*audit, str(Path(temporary) / "main")], ROOT / "lean")
+            run_checked([*audit, "--grouphash", str(Path(temporary) / "grouphash")], ROOT / "lean")
+            run_checked([*audit, "--sinsemilla", str(Path(temporary) / "sinsemilla")], ROOT / "lean")
         run_checked([LAKE, "build", "historical_worker", "historical_policy_observer",
                      "offline_context_probe"], ROOT / "lean")
         # Share the qualification loader: a zero exit without any tests is not a pass.

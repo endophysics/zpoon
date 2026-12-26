@@ -257,6 +257,26 @@ success against a negative Item cannot distinguish a bad proof from a native
 signature failure. No refusal publishes a new parent. The default actor
 and the randomized pilot have no new publication authority.
 
+## Local historical Sinsemilla
+
+Import `Zcash.Primitives.Sinsemilla` for `hash`, `hashToPoint`, `commit`
+and `shortCommit`; malformed labels and lengths above 2,530 bits are distinct
+from a well-formed computation returning `ok none`. `tree` is the canonical
+tree adapter, not an unrestricted decoder. Import `Zcash.Primitives.Sinsemilla.Protocol`
+for `protocolHash` and `protocol.compression`, and
+`Zcash.Chain.Historical.SinsemillaConsumer` for original Action position,
+installed leaf/root and witness update results.
+
+Use `redpallas_history "$SHA_BATCH" "$BLAKE_BATCH" --sinsemilla-history "$INITIALIZE" --note-tree "$NATIVE"`
+on the historical checked-history frames. `finishMConcreteSinsemilla`
+computes the reply from the actual checked tree request; its observer only
+records the reply. The corresponding pure finisher uses the same tree
+interpretation. Orchard and Ironwood append and install separately, and
+their installed roots feed history construction. Native Sapling, other
+successful receipt meanings and redundant whole-tree comparisons remain.
+`tools/sinsemilla/acceptance.py verify` reads its selected historical
+campaign; this does not assert universal agreement with native code.
+
 ## Ironwood formal route
 
 Use the [Ironwood client](../examples/public/IronwoodClient.lean) with the
