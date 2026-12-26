@@ -22,11 +22,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # Import the same independent RedPallas source/message/receipt checker as the
 # individual-signature lane, not the worker's local verifier.
 sys.path.insert(0, str(ROOT / 'tools' / 'redpallas'))
-from nu8_route_compare import compare_attempt, header, wire
+from nu8_route_compare import compare_attempt, header, nat, wire
 from nu8_route_inputs import ROLE_LAYOUT, file_info, new_cases, program
 
 RETAINED = ('h600', 'h601', 'h602', 'h603-v7')
 FUNDED = ('live-h600', 'live-h601', 'live-h602', 'live-h603')
+DISABLED = ('live-h603-mixed', 'live-h604-continuation')
 POSITIVE = ['admitted', 'prepared', 'planned', 'collected', 'authorized', 'built', 'constructed']
 FORMAT = 'nu8-protocol-sinsemilla-v1'
 
@@ -63,21 +64,50 @@ def independent_receipts(attempt, expected):
     exact(sorted(operands(row['response']) for row in attempt['shielded']),
           sorted(map(operands, expected)), 'independently issued proof and signature operands')
 
+def source_inventory(parsed, attempt):
+    """Match every collector job to the original complete bundle inventory."""
+    expected = []
+    for tx in parsed['occurrences']:
+        version = int(tx['format'][1:])
+        raw = bytes.fromhex(tx['rawHex'])
+        if version == 7:
+            pools = projection._modern_pools(projection._source(raw))
+            for pool, row in zip(projection.POOLS, pools, strict=True):
+                if row['status'] == 'projected':
+                    expected.append((tx['ordinal'], pool, version, tx['span']))
+                else:
+                    require(row['status'] == 'absent', 'unsupported original shielded role')
+        else:
+            require(version in (5, 6), 'unsupported original transaction inventory')
+            parse = projection.v5_cases.parse_v5 if version == 5 else projection.v6_reference.parse_v6
+            view = parse(raw, 0, len(raw))
+            present = (view['sapling']['bindingSig'] is not None, bool(view['orchard']['actions']),
+                       version == 6 and bool(view['ironwood']['actions']))
+            expected.extend((tx['ordinal'], pool, version, tx['span'])
+                            for pool, yes in zip(projection.POOLS, present, strict=True) if yes)
+    actual = []
+    for row in attempt['shielded']:
+        r = row['request']
+        s = r['scope']
+        modern = 'key' in s
+        start, stop = map(nat, s['source'] if modern else (s['start'], s['stop']))
+        tx = parsed['occurrences'][nat(s['ordinal'])]
+        actual.append((nat(s['ordinal']), r['pool'], 7 if modern else int(tx['format'][1:]), [start, stop]))
+    exact(actual, expected, 'complete original shielded receipt inventory')
+
+
 def tree_and_cache(oracle, before, raw, attempt, prior, parallel=None, *, late=False):
     """Use independently parsed original commitments and the retained frontier."""
     parsed = projection._parsed(raw)
+    source_inventory(parsed, attempt)
     effects, counts = projection._note_effects(parsed)
     current = meta(before)
     prior_trees = projection._pool_trees(current)
     child = {p: oracle.append(p, prior_trees[p], effects[p]['leaves']) for p in projection.POOLS}
     expected = [(p, prior_trees[p], effects[p]['leaves'], child[p]) for p in projection.POOLS]
     local = selected_trace(attempt)
-    if oracle.executable is not None:
-        # The bounded staged plan walks all shared padding levels, including
-        # levels not needed by a nonempty parent's independent interval model.
-        oracle.record_runtime_inputs(attempt['sapling'] + local)
     context = dict(job=attempt['treeJob'], candidate=header(raw), parent=current['tip'],
-                   raw_sha256=sha256(raw).hexdigest(), transcript=oracle.export())
+                   raw_sha256=sha256(raw).hexdigest(), transcript=oracle)
     verify_runtime_trace(attempt['sapling'], expected[:1], **context)
     verify_runtime_trace(local, expected[1:], **context)
     epoch = HistoryEpoch(3, projection.BRANCH)
@@ -100,7 +130,7 @@ def tree_and_cache(oracle, before, raw, attempt, prior, parallel=None, *, late=F
 
 
 def cases(inputs, mode, fresh, pin):
-    prefix = FUNDED if mode == 'funded' else RETAINED[:3]
+    prefix = FUNDED if mode == 'funded' else FUNDED[:3] if mode == 'disabled' else RETAINED[:3]
     more = ('h603-v7',) if mode == 'retained' else ()
     result = {}
     for height, name in enumerate((*prefix, *more), 600):
@@ -113,11 +143,23 @@ def cases(inputs, mode, fresh, pin):
         wanted = (*prefix, 'mixed', 'successor', 'replacement', 'replacement-successor', 'action-repeated')
         result = {name: {k: v for k, v in result[name].items() if k in ('frame', 'native', 'history', 'failure')}
                   for name in wanted}
+    if mode == 'disabled':
+        require(fresh is not None and pin is not None and digest(fresh / 'manifest.json') == pin,
+                'bind the genuine disabled-output manifest')
+        fixture = load(fresh / 'manifest.json')
+        exact(file_info(fresh / 'native.json'), fixture['evidence']['native.json'], 'disabled native issuer')
+        for name in DISABLED:
+            witness = fixture['cases'][name]
+            raw = (fresh / witness['file']).read_bytes()
+            exact((header(raw), sha256(raw).hexdigest()), (witness['tip'], witness['sha256']), 'disabled original')
+            result[name] = {'frame': {'sourceHex': raw.hex(), 'receivedAt': witness['receivedAt']},
+                            'tip': witness['tip'], 'height': witness['height'], 'history': witness['historyChild']}
+        result[DISABLED[0]]['native'] = load(fresh / 'native.json')
     return result
 
 
 def setup(out, args):
-    funded = args.mode == 'funded'
+    funded = args.mode in ('funded', 'disabled')
     basis = 'LivePrefix' if funded else 'Prefix-complete'
     profile = projection.LIVE_PROFILE if funded else ROOT / 'profiles/configured-regtest-nu7.json'
     prefix = args.inputs / basis
@@ -140,6 +182,8 @@ def setup(out, args):
                     'advance': prefix / 'advance.jsonl', 'parent': prefix / 'h599.json', 'bonsaiLock': lock}.items()},
                 'fixtureManifest': args.manifest_sha256}
     save(out / 'identity.json', identity)
+    if args.mode == 'disabled':
+        (out / 'disabled.json').write_bytes((args.fresh / 'manifest.json').read_bytes())
     save(out / 'cases.json', frames)
     (out / 'parent.json').write_bytes((prefix / 'h599.json').read_bytes())
     return identity, providers, frames, cmd
@@ -147,7 +191,20 @@ def setup(out, args):
 
 def checks(out, attempt, oracle, identity, cases):
     """Single causal script for a running worker and a detached tape."""
-    funded = identity['mode'] == 'funded'
+    disabled = identity['mode'] == 'disabled'
+    funded = identity['mode'] in ('funded', 'disabled')
+    witness = None
+    if disabled:
+        manifest = out / 'disabled.json'
+        exact(digest(manifest), identity['fixtureManifest'], 'disabled-output issuer identity')
+        witness = load(manifest)
+        native = cases[DISABLED[0]]['native']
+        exact(sha256(wire(native)).hexdigest(), witness['evidence']['native.json']['sha256'], 'disabled native observations')
+        for name in DISABLED:
+            frame = cases[name]['frame']
+            w = witness['cases'][name]
+            exact((sha256(bytes.fromhex(frame['sourceHex'])).hexdigest(), frame['receivedAt']),
+                  (w['sha256'], w['receivedAt']), 'disabled signed original and reception clock')
     before = attempt()
     require(before['status'] == 'initialized' and before['height'] == 599, 'missing replayed prefix')
     head = deepcopy(load(out / 'parent.json')['state'])
@@ -177,6 +234,8 @@ def checks(out, attempt, oracle, identity, cases):
         work_before, work_frontier = ((installed[len(installed) - 1 - detach][1:]) if detach else
                                        (before['observed'], frontier))
         if negative:
+            source_inventory(projection._parsed(raw), a)
+            exact((next_['status'], next_['reason']), ('rejected', 'RedPallas signature'), 'outer signature refusal')
             require(a['status'] == 'rejected' and not a['action'] and 'authorized' not in a['stages'],
                     'source-negative Action advanced to compression')
             compare_attempt(a, raw, frame['receivedAt'], req['generation'], enabled=True, expected='rejected',
@@ -191,6 +250,22 @@ def checks(out, attempt, oracle, identity, cases):
                                        parsed=parsed, child_trees=trees)
                 if 'history' in cases[name] and cases[name]['history'] is not None:
                     exact(cache.cache()['root'], cases[name]['history'], 'independently issued source root')
+                if disabled and name in DISABLED:
+                    w = witness['cases'][name]
+                    exact((a['height'],a['parent'],header(raw),events,{p: r['root'] for p,r in trees.items()}),
+                          (w['height'],w['parent'],w['tip'],w['effects'],w['treeRoots']), 'disabled issuance readback')
+                    if name == DISABLED[0]:
+                        donor = parsed['occurrences'][1]
+                        orchard = projection._modern_pools(projection._source(bytes.fromhex(donor['rawHex'])))[1]
+                        exact(orchard['flags'][2], '01', 'original spends-enabled outputs-disabled flags')
+                        cmx = events['orchard']['leaves']
+                        require(len(set(cmx)) == len(cmx) == 2, 'distinct disabled-output commitments')
+                        roots = projection._pool_trees(meta(work_before))
+                        exact(trees['orchard']['count'], roots['orchard']['count'] + 2, 'disabled leaves installed')
+                        require(trees['orchard']['root'] != roots['orchard']['root'], 'disabled root unchanged')
+                        selected = [r for r in roles['redpallas'] if r['pool'] == 'orchard']
+                        exact([(r['transaction'],r['index'],r['accepted']) for r in selected],
+                              [(1,0,True),(1,1,True),(1,None,True)], 'disabled original signature and binding')
                 if detach:
                     del installed[-detach:]
                 installed.append((name,next_['observed'],cache))
@@ -203,10 +278,12 @@ def checks(out, attempt, oracle, identity, cases):
             exact((next_['observed'], next_['issued'], next_['progress']),
                   (before['observed'], before['issued'], 0), 'failed attempt mutated published state or history')
         if late:
-            require(a['status'] == 'operational' and a['stages'][-1] == 'comparison:late', 'late failure did not enter')
+            exact((next_['status'], next_['reason'], a['status'], a['reason'], a['stages'][-1]),
+                  ('operational','late comparison unavailable','operational','late comparison unavailable','comparison:late'),
+                  'late outer and inner refusal after construction')
         before = next_
 
-    for name in FUNDED if funded else RETAINED[:3]:
+    for name in FUNDED[:3] if disabled else FUNDED if funded else RETAINED[:3]:
         if identity['late'] and name == 'h602':
             step(name, compare=False, late=True)
             stale = attempt(dict(op='switch', session=before['session'], generation=before['generation'] - 1,
@@ -220,6 +297,9 @@ def checks(out, attempt, oracle, identity, cases):
         step('successor')
         step('replacement', detach=2)
         step('replacement-successor')
+    elif disabled:
+        for name in DISABLED:
+            step(name)
     elif not funded:
         step('h603-v7')
     return records
@@ -271,7 +351,7 @@ def main():
     runner = actions.add_parser('run')
     for path in ('out', 'inputs', 'providers', 'worker'):
         runner.add_argument('--' + path, type=Path, required=True)
-    runner.add_argument('--mode', choices=('retained', 'mixed', 'funded'), required=True)
+    runner.add_argument('--mode', choices=('retained', 'mixed', 'funded', 'disabled'), required=True)
     runner.add_argument('--revision', required=True)
     runner.add_argument('--width', type=int, choices=range(1,9))
     runner.add_argument('--bonsai', action='store_true')
@@ -283,7 +363,7 @@ def main():
     reader.add_argument('out', type=Path)
     args = parser.parse_args()
     if args.operation == 'run':
-        require(not args.late or args.mode != 'funded', 'late control needs the retained H602 case')
+        require(not args.late or args.mode == 'retained', 'late control needs the retained H602 case')
         issue(args)
     else:
         read(args.out)
