@@ -5,7 +5,7 @@ public import Zcash.Experimental.NU8.Acceptance.RedPallas
 public section
 
 namespace Downstream.NU8RedPallas
-open Zcash.Experimental.NU8.Acceptance
+open Zcash.Experimental.NU8.Acceptance (Transition)
 open Zcash.Experimental.NU8.Acceptance.RedPallas
 
 /-- Read the invocation for one original effect and the separate binding
