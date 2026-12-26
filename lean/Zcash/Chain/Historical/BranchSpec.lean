@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Validation.Historical.MixedBlockValidationSpec
+public import Zcash.Validation.Historical.HistoryChainSpec
 
 @[expose] public section
 
@@ -37,6 +38,13 @@ def Edge.after (e : Edge) : State := e.result.after
 structure Path where
   state : State
   records : List Edge
+
+open CheckedHistory (AcceptedOccurrence PoolRoots)
+
+def occurrence (e : Edge) : AcceptedOccurrence :=
+  ⟨e.source.raw, e.result.commitments.projection.block, e.before.height + 1, PoolRoots.ofState e.after⟩
+
+def occurrences (path : Path) : List AcceptedOccurrence := path.records.reverse.map occurrence
 
 structure Controller where
   active : Path

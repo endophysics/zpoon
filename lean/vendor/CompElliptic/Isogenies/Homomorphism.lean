@@ -4,9 +4,13 @@ Released under the Apache License, Version 2.0, or the MIT license, at your opti
 as described in the files LICENSE-APACHE and LICENSE-MIT.
 Authors: Daira-Emma Hopwood
 -/
+module
+
+public import CompElliptic.Isogenies.ThreeIsogeny
 import CompElliptic.CurveOrder
-import CompElliptic.Isogenies.ThreeIsogeny
 import CompElliptic.Isogenies.VeluCertificates
+
+@[expose] public section
 
 /-!
 # The homomorphism property of the 3-isogeny

@@ -73,6 +73,7 @@ public import Zcash.Primitives.Blake2b256.Spec
 public import Zcash.Primitives.Blake2b256.Model
 public import Zcash.Primitives.Blake2b256.Batch.Spec
 public import Zcash.Primitives.Blake2b512.Model
+public import Zcash.Primitives.Pallas.GroupHash.Spec
 public import Zcash.Primitives.RedPallas.Spec
 public import Zcash.Primitives.Blake2s256.Model
 public import Zcash.Primitives.Offline.Contracts
@@ -130,6 +131,8 @@ public import Zcash.Validation.Historical.PoolEffectsSpec
 public import Zcash.Validation.Historical.PoolStateEffectsSpec
 public import Zcash.Chain.Historical.Spec
 public import Zcash.Chain.Historical.BranchJournal
+public import Zcash.Chain.Historical.Witness.Spec
+public import Zcash.Chain.Historical.Witness.ObserverSpec
 public import Zcash.Chain.Historical.SeedCheckpointSpec
 public import Zcash.Chain.Historical.SeedIssuanceSpec
 public import Zcash.Chain.Historical.SelectionSpec

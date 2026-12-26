@@ -2,6 +2,7 @@ module
 
 public import Zcash.Runtime.Historical.BranchRuntime
 import Zcash.Runtime.Historical.SelectionProbe
+import Zcash.Runtime.Historical.WitnessProbe
 
 namespace Zcash.Runtime.Historical.BranchProbe
 open Lean Zcash.Types Zcash.Validation.Historical Zcash.Chain.Historical.Branch
@@ -139,6 +140,7 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
   let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
   let mut plan := none
   let mut selection : Option SelectionProbe.Session := none
+  let mut publication : Option WitnessProbe.Publication := none
   let capture ← IO.mkRef ({} : Capture)
   reply initial consensus ⟨c, none, 0⟩ true none true
   let reader ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
@@ -147,6 +149,12 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
     if let .ok none := incoming then return
     let json := incoming.bind fun line => Json.parse (line.getD "")
     let op := (json.bind (·.getObjValAs? String "op")).toOption
+    if op == some "witnessSource" || op == some "witness" then
+      let out ← IO.getStdout
+      let observation ← WitnessProbe.observe p.note.path c publication (json.toOption.getD .null)
+      out.putStrLn observation.compress
+      out.flush
+      continue
     if op == some "seedAudit" then
       let out ← IO.getStdout
       if let .ok k := json.bind (·.getObjValAs? Nat "checkpoint") then
@@ -164,12 +172,14 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
       selection ← SelectionProbe.operate candidate (attempt p) (observe initial consensus)
         c selection (json.toOption.getD .null)
       if let some run := selection then c := run.book.current
+      publication := none
       continue
     let trial := op == some "trial"
     if trial then capture.set {}
     let (result, next) ← match json with
       | .ok frame => operate p c plan capture frame
       | .error _ => pure (⟨retire c, some .resource, 0⟩, none)
+    publication := some ⟨c, result⟩
     c := result.published
     plan := next
     let log ← if trial then capture.get else pure {}
