@@ -105,7 +105,7 @@ def create(original, source, observations, output):
 
 
 def verify(directory, work, expected, require_full):
-    need(Path(__file__).absolute().parent == directory, 'use the distribution-local reader')
+    need(Path(__file__).resolve().parent == directory, 'use the distribution-local reader')
     path = directory/'index.json'
     index = authenticated(path, expected)
     need(index['schema'] == SCOPE and not require_full, 'partial distribution is not full selected-pair qualification')
