@@ -15,7 +15,8 @@ import review_transport as transport
 INDEX = 'index.json'
 CORE = '3315984a7c3233ed4f718bf81af986952aeb04d9'
 PROOF = 'ce0504e98da4d901d3d1a1d5326a2a0f3d488781'
-PROOF_IDENTITY = '08705d91d0dfb0d06a7b9597ef17102d4536a841a66612a5c82657473a76a299'
+# Portable Lake traces retain the original message digests, not host paths.
+PROOF_IDENTITY = 'fef890c4f0a35b0c4fb3506a6d833e0d193ed3b668e3f981aa8a055d414ac05d'
 OBSERVATION_IDENTITY = '07aeccd7c09bc622c9020374154d871e2f06e12a66732f57f14742cd506ae6ce'
 PRODUCER = 'ad547f0e72d01fb56545478a0847ce02e4970a8e'
 RUNTIME = 'e894e00bec63b1a3a257a6ae52f6a500bb888ab7b8556dd7366b795ab2ec6f12'
@@ -185,6 +186,8 @@ def semantic(root):
         'inventory and permissive-path model controls passed' in (root/'proof/model-controls.log').read_text(), 'missing Lean check results')
     for group, artifacts in GROUPS.items():
         trace=transport.load(root/f'artifacts/{PREFIX}{group}.trace.json')
+        transport.require(all('message' not in row and 'messageSha256' in row for row in trace['log']),
+                          f'nonportable compiler diagnostics: {group}')
         outputs=trace['outputs']
         descriptors=outputs['o']+([outputs['r'],outputs['rs']] if group else [])
         transport.require(trace['schemaVersion']=='2025-09-10' and trace['synthetic'] is False and
