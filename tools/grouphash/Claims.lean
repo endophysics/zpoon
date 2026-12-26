@@ -2,10 +2,16 @@ module
 
 import all Zcash.Primitives.Pallas.GroupHash.Map
 import Zcash.Validation.Historical.GroupHash
-import Zcash.Primitives.Pallas.GroupHash.Ledger
+import Zcash.Primitives.Pallas.GroupHash.Profile
 
 open Zcash.Primitives.Pallas.GroupHash
 
+#print Input.Frames
+#print Input.Fits
+#print Input.Registered
+#check @frames
+#check @fits_iff
+#check @registered_iff
 #print Admitted
 #print Expands
 #print Maps
@@ -33,6 +39,7 @@ open Zcash.Primitives.Pallas.GroupHash
 #check @Certificate.chunks
 #check @ledger
 #check @fixed
+#check @protocolBases
 #check @fixedBaseAgreement
 #check @roleBaseAgreement
 #check @bindingKey_spec

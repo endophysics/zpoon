@@ -35,6 +35,14 @@ def selection(data, args):
     require(not contract['integrity']['violations'], 'invalid selected contract')
     by_id = {row['id']: row['declaration'] for row in contract['claims']}
     for key, name in {
+        'frames': inventory.GROUPHASH + '.frames',
+        'fits': inventory.GROUPHASH + '.fits_iff',
+        'registry': inventory.GROUPHASH + '.registered_iff',
+        'protocol': inventory.GROUPHASH + '.protocolBases',
+        'xmd': inventory.GROUPHASH + '.expands_iff',
+        'map': inventory.GROUPHASH + '.maps_iff',
+        'rejection': inventory.GROUPHASH + '.hash_eq_none_iff',
+        'binding': inventory.GROUPHASH + '.bindingKey_spec',
         'statement': inventory.GROUPHASH + '.exists_unique',
         'refinement': inventory.GROUPHASH + '.hash_eq_some_iff',
         'fixed': inventory.GROUPHASH + '.fixed',

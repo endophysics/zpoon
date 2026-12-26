@@ -31,7 +31,8 @@ HISTORICAL_BUILD_PLAN = 'Zcash.Validation.Historical.ActionAuthorization.buildPl
 GROUPHASH = PRIMITIVES + '.GroupHash'
 GROUPHASH_WORKER = 'Zcash.Runtime.Pallas.GroupHash'
 GROUPHASH_ROUTES = {
-    'grouphash-stages': [GROUPHASH + '.Ledger', '--primitives', *(GROUPHASH + '.' + name for name in (
+    'grouphash-stages': [GROUPHASH + '.Profile', '--primitives', *(GROUPHASH + '.' + name for name in (
+        'Input.Frames', 'Input.Fits', 'Input.Registered', 'frames', 'fits_iff', 'registered_iff',
         'Admitted', 'Expands', 'expands_iff', 'expand_eq_model', 'digestToBase_val', 'Maps', 'maps_iff',
         'mapToIso_finish_independent', 'mapToIso_x_of_ta_zero', 'mapToIso_parity', 'xDiv_ne_zero',
         'combine_eq_map_add', 'combine_eq_zero_iff', 'Derives', 'hash', 'hash_eq_some_iff', 'hash_eq_none_iff',

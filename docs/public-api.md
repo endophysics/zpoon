@@ -101,6 +101,11 @@ target, not a verifier. Neither is imported by the public library.
 
 ## Pallas GroupHash
 
+`Zcash.Spec` exports `GroupHash.Input.Frames`, `Fits` and `Registered` without
+curve or execution imports. `Zcash.Primitives.Pallas.GroupHash.Profile`
+connects those bytes to the actual frame builders, exact API acceptance and
+bidirectional coverage of the fixed-point registry.
+
 Import `Zcash.Primitives.Pallas.GroupHash`. `hash domain message` takes two
 `List UInt8` values, including embedded zeroes and non-UTF-8 data. `none`
 means the domain exceeds 227 bytes or the first BLAKE2b byte count
@@ -127,7 +132,7 @@ not the aggregate-proof, extraction or non-equivocation premises.
 From the repository root, with `OUT` an absolute scratch directory:
 
 ```sh
-(cd lean && lake build grouphash_vectors +Zcash.Primitives.Pallas.GroupHash.Ledger +Zcash.Validation.Historical.GroupHash)
+(cd lean && lake build grouphash_vectors +Zcash.Primitives.Pallas.GroupHash.Profile +Zcash.Validation.Historical.GroupHash)
 (cd lean && lake env lean ../tools/grouphash/Claims.lean)
 (cd lean && lake env python3 -B ../tools/pallas/inventory.py --grouphash "$OUT/audit")
 python3 -B tools/public_consumer.py --target grouphash_client --report "$OUT/client.json"
