@@ -228,3 +228,7 @@ root = "Zcash.Runtime.Historical.RedPallas.Main"
 [[lean_exe]]
 name = "redpallas_vectors"
 root = "Tests.RedPallas"
+
+[[lean_exe]]
+name = "grouphash_vectors"
+root = "Zcash.Runtime.Pallas.GroupHash"
