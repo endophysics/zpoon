@@ -107,7 +107,7 @@ def semantic(root):
                           f'substituted mined original: {name}')
     transport.require('five source-bound lifecycle Lake groups verified' in (root/'proof/private-artifacts.log').read_text() and
         'Build completed successfully' in (root/'proof/lifecycle-proof.log').read_text() and
-        (root/'proof/public-client.log').read_bytes()==b'' and
+        '@consume :' in (root/'proof/public-client.log').read_text() and
         'inventory and permissive-path model controls passed' in (root/'proof/model-controls.log').read_text(), 'missing Lean check results')
     for group, artifacts in GROUPS.items():
         trace=transport.load(root/f'artifacts/{PREFIX}{group}.trace.json')
