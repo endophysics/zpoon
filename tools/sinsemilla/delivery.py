@@ -81,14 +81,20 @@ def check(data):
     primitive = vectors.verify(data / 'primitive')
     producer = transport.load(data / 'primitive/identity.json')
     same(producer['lean_interpreter']['sha256'], compiler['sha256'], 'different Lean compiler')
+    programs = transport.load(data / 'history' / acceptance.baseline.REPORT)['programs']
+    binaries = transport.load(data / 'architecture.log')
+    same(sorted(row['role'] for row in binaries), sorted([*programs, 'vectors', 'lean']), 'binary inventory')
+    targets = {**programs, 'vectors': producer['native_binary'], 'lean': compiler}
+    for row in binaries:
+        role = row['role']
+        require(row['architecture'] == 'Mach-O 64-bit executable arm64' and
+                row['sha256'] == targets[role]['sha256'] and type(row['bytes']) is int and row['bytes'] > 0 and
+                ('bytes' not in targets[role] or row['bytes'] == targets[role]['bytes']), f'binary identity: {role}')
     modules = transport.load(data / 'audit/inventory.json')['modules']
-    for module, record in modules.items():
-        if not module.startswith(('Zcash.Primitives.Sinsemilla.', 'Zcash.Primitives.Pallas.')):
-            continue
-        for suffix, obj in record['compiled'].items():
-            part = 'lean/.lake/build/lib/lean/' + module.replace('.', '/') + suffix
-            if part in producer['lean_companions']:
-                same(producer['lean_companions'][part], obj['sha256'], 'different primitive artifact: ' + part)
+    artifacts = {'lean/.lake/build/lib/lean/' + module.replace('.', '/') + suffix: obj['sha256']
+                 for module, record in modules.items() for suffix, obj in record['compiled'].items()}
+    for part, digest in producer['lean_companions'].items():
+        same(artifacts.get(part), digest, 'missing or different primitive artifact: ' + part)
     prefixes = frontier.verify(data / 'frontier')
     require((data / 'frontier/custody.stdout').read_text().strip() == 'constructed: true, substituted: false'
             and not (data / 'frontier/custody.stderr').read_bytes(), 'wrong installation custody observation')

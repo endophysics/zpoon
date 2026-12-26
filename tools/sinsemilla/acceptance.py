@@ -24,6 +24,7 @@ from history_plan import attempts, variants
 from history_source import INITIALIZE, LAST, block_coordinates, frame, identity, load, raw_block, require, same, wire
 from history_cases import CampaignError
 from mixed_block_context import _assert_note_installation
+from historical_script_reference import compact
 from qualification import QualificationError
 
 MODE = '--sinsemilla-history'
@@ -99,6 +100,44 @@ def check_mmr(records, installed, height, job):
          f'H{height}: MMR root not installed')
 
 
+def check_leaf(row, after, height):
+    """Read the actual MMR hash preimage, independently of the paired actor.
+
+    A reset hashes the leaf alone. Otherwise it is the right child of
+    the first carry, or of the last left-to-right bag if no carry occurs.
+    """
+    active = [p for p in POOLS if after['pools'][p]['active']]
+    if not active:
+        return
+    records = row['historyTrace']
+    require(records, f'H{height}: missing modern history')
+    leaves = row['installed']['historyLeaves']
+    phase = records[-1]['request']['occurrence']
+    current = [r for r in records if r['request']['occurrence'] == phase]
+    if leaves == 1:
+        target, stage = current[-1], 'historyRoot'
+    elif leaves % 2 == 0:
+        target, stage = current[0], 'historyCarry'
+    else:
+        require(len(current) >= 2, f'H{height}: missing peak bag')
+        target, stage = current[-2], 'historyBag'
+    same([target['format'], target['request']['stage']], [1 + len(active), stage], f'H{height}: leaf hash site')
+    block = row['block']
+    txs = block['transactions']
+    sapling = sum(bool(tx['saplingSpends'] or tx['saplingCommitments']) for tx in txs)
+    suffix = compact(height) * 2 + compact(sapling)
+    for pool in active:
+        count = sum(pool in tx and bool(tx[pool]['actions']) for tx in txs)
+        suffix += bytes.fromhex(after['pools'][pool]['root'])[::-1] * 2 + compact(count)
+    # 32-byte subtree hash, four u32s, two Sapling roots, 32-byte work.
+    width = 144 + len(suffix)
+    raw = bytes.fromhex(target['request']['input'])
+    require(len(raw) == width if leaves == 1 else len(raw) > width, f'H{height}: history node width')
+    leaf = raw[-width:]
+    same(leaf[:32].hex(), bytes.fromhex(block['hash'])[::-1].hex(), f'H{height}: wrong history leaf')
+    same(leaf[144:].hex(), suffix.hex(), f'H{height}: history leaf heights, installed roots or pool counts')
+
+
 def check_rounds(attempt, row, reference, before, after):
     label = attempt.label
     job = attempt.message['request']['job']
@@ -161,6 +200,11 @@ def controls(attempt, row, reference, before, after, report):
             challenge(row, mutate(name), check, report)
         challenge(after, lambda state: state['pools']['orchard'].update(root=before['pools']['orchard']['root']),
                   lambda changed: check_rounds(attempt, row, reference, before, changed), report)
+        # The dual-pool H424 has a tested transaction with two Orchard Actions.
+        # Test the pool association directly, before any digest comparison.
+        def foreign_root(state):
+            state['pools']['orchard']['root'] = state['pools']['ironwood']['root']
+        challenge(after, foreign_root, lambda state: check_leaf(row, state, attempt.height), report)
         challenge(row, lambda rec: rec['historyTrace'][-1]['replies'][0].update(digest='00' * 32),
                   lambda changed: check_mmr(changed['historyTrace'], changed['installed'], attempt.height,
                                             attempt.message['request']['job']), report)
@@ -209,6 +253,7 @@ def reconsume(directory):
                         reply['job'] = index
                 same(row['historyTrace'], expected, f'{label}: complete MMR input sequence')
                 check_mmr(row['historyTrace'], row['installed'], height, index)
+                check_leaf(row, after, height)
                 if height in FAULTS:
                     controls(attempt, row, reference, previous, after, reports)
                 for pair in row['noteTreeTrace']:

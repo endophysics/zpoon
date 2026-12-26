@@ -39,6 +39,7 @@ set_option pp.width 120
 #check @ofLedger
 #check @protocol
 #check @protocolExchange
+#check @preparedRun
 #check @finishConcreteSinsemilla_source
 #check @finishMConcreteSinsemilla_success
 #check @Observed.installed
