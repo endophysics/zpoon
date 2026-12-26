@@ -175,4 +175,218 @@ theorem verifyProfile_iff (p : Profile) (budget : Nat) (header solution : ByteAr
       omega
   · simp [hh]
 
+/-! ### Counted refinement
+
+The proof-only interpreter charges the operations named by `WorkBound`. Erasure is proved
+against the executable equations, including the two `Option` exits and short-circuiting of
+the order and disjointness checks. These are algorithmic counts, not a time model. -/
+namespace Counted
+
+def zero : WorkBound := ⟨0, 0, 0, 0, 0, 0, 0⟩
+
+def add (a b : WorkBound) : WorkBound :=
+  ⟨a.decodedIndices + b.decodedIndices, a.decodedBits + b.decodedBits,
+   a.leafHashes + b.leafHashes, a.compressions + b.compressions, a.xorBits + b.xorBits,
+   a.duplicateComparisons + b.duplicateComparisons, a.orderComparisons + b.orderComparisons⟩
+
+def Within (a b : WorkBound) : Prop :=
+  a.decodedIndices ≤ b.decodedIndices ∧ a.decodedBits ≤ b.decodedBits ∧
+  a.leafHashes ≤ b.leafHashes ∧ a.compressions ≤ b.compressions ∧ a.xorBits ≤ b.xorBits ∧
+  a.duplicateComparisons ≤ b.duplicateComparisons ∧ a.orderComparisons ≤ b.orderComparisons
+
+private theorem Within.plus {a b c d : WorkBound} (h : Within a c) (k : Within b d) :
+    Within (add a b) (add c d) := by
+  unfold Within at *
+  simp only [add]
+  omega
+
+private theorem Within.more {a b : WorkBound} (h : Within a b) (c : WorkBound) :
+    Within a (add b c) := by
+  unfold Within at *
+  simp only [add]
+  omega
+
+def decode (w : Nat) : Nat → Bits → List Nat × WorkBound
+  | 0, _ => ([], zero)
+  | m + 1, bits =>
+    let field := bits.take w
+    let tail := decode w m (bits.drop w)
+    (bitsVal field :: tail.1, add ⟨1, field.length, 0, 0, 0, 0, 0⟩ tail.2)
+
+theorem decode_eq (w m : Nat) (bits : Bits) (len : bits.length = m * w) :
+    decode w m bits = (chunks w m bits, ⟨m, m * w, 0, 0, 0, 0, 0⟩) := by
+  induction m generalizing bits with
+  | zero => simp [decode, zero, chunks]
+  | succ m ih =>
+    have head : (bits.take w).length = w := by simp [len, Nat.succ_mul]
+    have tail : (bits.drop w).length = m * w := by simp [len, Nat.succ_mul]
+    rw [decode, ih _ tail, chunks]
+    simp [add, head, Nat.succ_mul, Nat.add_comm]
+
+/-- Count the actual comparisons up to the first match, not a traversal of every pair. -/
+def contains (j : Nat) : List Nat → Bool × Nat
+  | [] => (false, 0)
+  | i :: rest =>
+    if j == i then (true, 1)
+    else let tail := contains j rest; (tail.1, 1 + tail.2)
+
+private theorem contains_eq (j : Nat) (xs : List Nat) :
+    (contains j xs).1 = xs.contains j ∧ (contains j xs).2 ≤ xs.length := by
+  induction xs with
+  | nil => simp [contains]
+  | cons i rest ih =>
+    rw [contains, List.contains_cons]
+    split <;> simp_all
+    omega
+
+def disjoint : List Nat → List Nat → Bool × Nat
+  | [], _ => (true, 0)
+  | j :: rest, right =>
+    let first := contains j right
+    if first.1 then (false, first.2)
+    else let tail := disjoint rest right; (tail.1, first.2 + tail.2)
+
+theorem disjoint_eq (left right : List Nat) :
+    (disjoint left right).1 = left.all (fun j => !(right.contains j)) ∧
+    (disjoint left right).2 ≤ left.length * right.length := by
+  induction left with
+  | nil => simp [disjoint]
+  | cons j rest ih =>
+    obtain ⟨value, bound⟩ := contains_eq j right
+    simp only [disjoint, List.all_cons, ← value, List.length_cons, Nat.succ_mul]
+    split <;> simp_all <;> omega
+
+def mergeRow (digit r : Nat) (left right : List Nat) (x y : Bits) : Option Bits × WorkBound :=
+  if (x.drop (r * digit)).take digit == (y.drop (r * digit)).take digit then
+    if left.headD 0 ≤ right.headD 0 then
+      let check := disjoint left right
+      if check.1 then
+        let z := xor x y
+        (some z, ⟨0, 0, 0, 0, z.length, check.2, 1⟩)
+      else (none, ⟨0, 0, 0, 0, 0, check.2, 1⟩)
+    else (none, ⟨0, 0, 0, 0, 0, 0, 1⟩)
+  else (none, zero)
+
+def rowCap (n r : Nat) : WorkBound := ⟨0, 0, 0, 0, n, 2 ^ r * 2 ^ r, 1⟩
+
+theorem mergeRow_eq (digit n r : Nat) (left right : List Nat) (x y : Bits)
+    (hl : left.length = 2 ^ r) (hr : right.length = 2 ^ r) (hx : x.length = n) :
+    (mergeRow digit r left right x y).1 = merge digit r left right x y ∧
+    Within (mergeRow digit r left right x y).2 (rowCap n r) := by
+  obtain ⟨value, bound⟩ := disjoint_eq left right
+  rw [hl, hr] at bound
+  simp only [mergeRow, merge, ← value, Bool.and_eq_true, decide_eq_true_eq]
+  split_ifs <;> simp_all [Within, rowCap, zero, Spec.xor]
+  omega
+
+def treeCap (n r : Nat) : WorkBound :=
+  let (leaves, rows, pairs) := treeCapacity r
+  ⟨0, 0, leaves, 2 * leaves, rows * n, pairs, rows⟩
+
+private theorem treeCap_succ (n r : Nat) :
+    treeCap n (r + 1) = add (add (treeCap n r) (treeCap n r)) (rowCap n r) := by
+  have leaves := (treeCapacity_closed r).1
+  simp only [treeCap, treeCapacity, add, rowCap, leaves, Nat.add_mul, Nat.one_mul,
+    Nat.two_mul, Nat.add_zero]
+
+/-- The measured leaf invokes `X0` once and charges the number of BLAKE blocks at its actual
+    input extent. Failed subtrees do not visit the skipped sibling or charge its parent merge. -/
+def tree (p : Spec.Params) (S : List Byte) : Nat → List Nat → Option Bits × WorkBound
+  | 0, [j] =>
+    let g : Fin (2 ^ 32) := ⟨j / p.m % 2 ^ 32, Nat.mod_lt _ (Nat.two_pow_pos _)⟩
+    (some (X0 execHash p S j),
+      ⟨0, 0, 1, Blake2b.Spec.blockCount (S ++ powcount g).length, 0, 0, 0⟩)
+  | 0, _ => (none, zero)
+  | r + 1, indices =>
+    let left := indices.take (2 ^ r)
+    let right := indices.drop (2 ^ r)
+    let a := tree p S r left
+    match a.1 with
+    | none => (none, a.2)
+    | some x =>
+      let b := tree p S r right
+      match b.1 with
+      | none => (none, add a.2 b.2)
+      | some y =>
+        let z := mergeRow p.digitBits r left right x y
+        (z.1, add (add a.2 b.2) z.2)
+
+theorem tree_eq (p : Spec.Params) (S : List Byte) (hs : S.length = 140) (r : Nat)
+    (indices : List Nat) (len : indices.length = 2 ^ r) :
+    (tree p S r indices).1 = reduce p.digitBits (X0 execHash p S) r indices ∧
+    Within (tree p S r indices).2 (treeCap p.n r) := by
+  induction r generalizing indices with
+  | zero =>
+    obtain ⟨j, rfl⟩ := List.length_eq_one_iff.mp len
+    simp only [tree, reduce, (hash_extent S hs _).2]
+    simp [Within, treeCap, treeCapacity]
+  | succ r ih =>
+    have hl := length_take_half len
+    have hr := length_drop_half len
+    obtain ⟨vl, cl⟩ := ih _ hl
+    obtain ⟨vr, cr⟩ := ih _ hr
+    rw [tree, reduce, treeCap_succ]
+    simp only [Option.bind_eq_bind, ← vl, ← vr]
+    cases lx : (tree p S r (indices.take (2 ^ r))).1 with
+    | none => exact ⟨rfl, (cl.more _).more _⟩
+    | some x =>
+      cases ry : (tree p S r (indices.drop (2 ^ r))).1 with
+      | none => exact ⟨rfl, (cl.plus cr).more _⟩
+      | some y =>
+        rw [vl] at lx
+        have hx := ((reduce_spec execHash p S r _ hl x).mp lx).2
+        have width : x.length = p.n := hx ▸ length_blockXor execHash p S _
+        obtain ⟨result, cost⟩ := mergeRow_eq p.digitBits p.n r _ _ x y hl hr width
+        exact ⟨result, (cl.plus cr).plus cost⟩
+
+def profile (p : Profile) (budget : Nat) (header solution : ByteArray) :
+    Except Refusal Bool × WorkBound :=
+  if budget < p.count then (.error .budget, zero)
+  else if header.size ≠ 140 then (.error .fixedHeaderLength, zero)
+  else if solution.size ≠ p.solutionBytes then (.ok false, zero)
+  else
+    let fields := decode p.indexWidth p.count (bitsOfBytes (bytes solution))
+    let result := tree p.params (bytes header) p.params.k fields.1
+    (.ok (result.1.any (rootZero p.params.digitBits p.params.k)), add fields.2 result.2)
+
+theorem profile_eq (p : Profile) (budget : Nat) (header solution : ByteArray) :
+    (profile p budget header solution).1 = verifyProfile p budget header solution ∧
+    Within (profile p budget header solution).2 p.bounds := by
+  unfold profile verifyProfile
+  split_ifs with hb hh hs
+  · simp [Within, zero]
+  · simp [Within, zero]
+  · simp [Within, zero]
+  · have length : (bitsOfBytes (bytes solution)).length = p.count * p.indexWidth := by
+      rw [length_bitsOfBytes, bytes_length, not_ne_iff.mp hs, p.exact_bits]
+    have hS : (bytes header).length = 140 := by rw [bytes_length, not_ne_iff.mp hh]
+    have len : (chunks p.indexWidth p.count (bitsOfBytes (bytes solution))).length =
+        2 ^ p.params.k := chunks_length _ _ _
+    obtain ⟨result, cost⟩ := tree_eq p.params _ hS _ _ len
+    simp only [decode_eq _ _ _ length, result, true_and]
+    have cap : add ⟨p.count, p.count * p.indexWidth, 0, 0, 0, 0, 0⟩
+        (treeCap p.params.n p.params.k) = p.bounds := by
+      cases p <;> rfl
+    rw [← cap]
+    exact Within.plus (by simp [Within]) cost
+
+def run (n k budget : Nat) (header solution : ByteArray) : Except Refusal Bool × WorkBound :=
+  match Profile.select n k with
+  | none => (.error .unsupportedProfile, zero)
+  | some p => profile p budget header solution
+
+/-- All input sizes and budgets, including unsupported parameters and all early exits.
+    For supported inputs the measured computation erases to the public API and consumes
+    at most the advertised work; unsupported shapes charge no work. -/
+theorem verify_work (n k budget : Nat) (header solution : ByteArray) :
+    (run n k budget header solution).1 = verify n k budget header solution ∧
+    Within (run n k budget header solution).2
+      ((Profile.select n k).elim zero Profile.bounds) := by
+  unfold run verify
+  cases Profile.select n k with
+  | none => simp [Within, Option.elim]
+  | some p => exact profile_eq p budget header solution
+
+end Counted
+
 end Zcash.Primitives.Equihash
