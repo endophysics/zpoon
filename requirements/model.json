@@ -5524,7 +5524,7 @@
       ],
       "native_premises": [],
       "scenarios": ["scenario:nu8-capability-boundary"],
-      "incomplete_reason": "NU7 is the last modeled execution era. The historical route refuses at a configured NU8 cutoff. Experimental V7 framing, payloads, transaction digests and conditional accounting are separate. Registry enforcement, deployment and NU8 consensus acceptance remain unavailable."
+      "incomplete_reason": "NU7 is the last execution era of the historical route, which refuses at a configured NU8 cutoff. Experimental V7 framing, conditions and configured acceptance are separate opt-in operations; this registry is not a verifier and does not establish a public deployment."
     },
     {
       "id": "rule:accounting:nu61-funding-and-deferred",
