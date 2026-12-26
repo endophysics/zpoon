@@ -10,6 +10,10 @@ name = "public_client"
 root = "PublicClient"
 
 [[lean_exe]]
+name = "witness_client"
+root = "WitnessClient"
+
+[[lean_exe]]
 name = "focused_client"
 root = "FocusedClient"
 

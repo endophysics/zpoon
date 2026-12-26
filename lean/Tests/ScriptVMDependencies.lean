@@ -30,6 +30,7 @@ import all Zcash.Chain.Historical.SaplingTreeSpec
 import all Zcash.Chain.Historical.ScriptExecutionProofs
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Chain.Historical.SigopsProofs
 import all Zcash.Chain.Historical.SigopsSpec

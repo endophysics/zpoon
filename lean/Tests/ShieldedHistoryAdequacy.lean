@@ -17,6 +17,7 @@ import all Zcash.Chain.Historical.PoolCompositionProofs
 import all Zcash.Chain.Historical.PoolLedgerSpec
 import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
+import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership

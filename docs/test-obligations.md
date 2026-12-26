@@ -1,7 +1,8 @@
 # Test obligations
 
 Run commands from the repository root. `python3 -B tools/zpoon.py consumer`
-executes the four public workflows through the interpreter and compiled program.
+executes the public workflows and retained witness client through both the
+interpreter and compiled programs.
 It needs no native corpus and is not release qualification. Use `python3 tools/zpoon.py
 check` for the maintained pure build and integrity checks, and consult
 [qualification](qualification.md) and [native checks](native-checks.md) for

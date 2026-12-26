@@ -77,11 +77,6 @@ theorem Observed.concrete {sha : Sha256.Interpretation} {sinsemilla : Sinsemilla
   .staged se ConcreteBlake.exchange st ConcreteBlake.exchange_truth ConcreteBlake.historyExchange
     ConcreteBlake.history_truth ne nt pe pt job noteJob planned count bound ready done
 
-def occurrence (e : Edge) : AcceptedOccurrence :=
-  ⟨e.source.raw, e.result.commitments.projection.block, e.before.height + 1, PoolRoots.ofState e.after⟩
-
-def occurrences (path : Path) : List AcceptedOccurrence := path.records.reverse.map occurrence
-
 /-- A path is certified only by genesis and actual checked, fixed-interpretation
 steps. Records are operationally newest first; occurrences are chronological. -/
 inductive BranchHistory (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
