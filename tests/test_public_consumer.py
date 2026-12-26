@@ -537,6 +537,39 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         self.assertNotIn("ironwood_client", public_consumer._select_targets(
             (), git_url=git["git_url"], ironwood_job=None))
 
+    def test_selected_ironwood_client_scans_its_real_nu8_bridge(self):
+        repo = public_consumer.ROOT
+        example = repo / "examples/public/IronwoodClient.lean"
+        job = self.consumer / "job.json"
+        job.touch()
+        targets = public_consumer._select_targets(
+            ("ironwood_client",), git_url="file:///repo", ironwood_job=job)
+        target, = targets
+        closure = public_consumer.scan_target(example, repo / "lean", target)
+        self.assertIn("Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge", closure)
+
+    def test_ordinary_client_cannot_access_nu8_ironwood_bridge(self):
+        repo = public_consumer.ROOT
+        example = repo / "examples/public/PublicClient.lean"
+        client = self.consumer / example.name
+        client.write_text(example.read_text().replace(
+            "module\n", "module\nimport Zcash.Experimental.NU8.Acceptance.Ironwood\n", 1))
+        with self.assertRaisesRegex(ValueError, "stable client imported experimental modules: public_client"):
+            public_consumer.scan_target(client, repo / "lean", "public_client")
+
+    def test_ironwood_client_cannot_enter_experimental_graph_through_second_root(self):
+        repo = public_consumer.ROOT
+        example = repo / "examples/public/IronwoodClient.lean"
+        client = self.consumer / example.name
+        # Source is already in the allowed transitive closure. The independent
+        # edge, not its presence in the closure, is the boundary violation.
+        client.write_text(example.read_text().replace(
+            "import Zcash.Experimental.NU8.Acceptance.Ironwood\n",
+            "import Zcash.Experimental.NU8.Acceptance.Ironwood\n"
+            "import Zcash.Experimental.NU8.Acceptance.Source\n", 1))
+        with self.assertRaisesRegex(ValueError, r"IronwoodClient -> Zcash\.Experimental\.NU8\.Acceptance\.Source"):
+            public_consumer.scan_target(client, repo / "lean", "ironwood_client")
+
     def test_linked_ironwood_requires_formal_accept_not_just_successful_exit(self):
         startup = subprocess.CompletedProcess([], 0, "ok: linked Pallas/Ironwood startup\n")
         for answer in ("", "formalReject\n", "formalAccept\nformalAccept\n"):
