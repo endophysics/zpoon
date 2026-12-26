@@ -104,7 +104,7 @@ def check_inputs(source, root, name):
 
 
 def sources(source):
-    modules = Closure(source, list(MODULES.values()), None).sources
+    modules = Closure(source, list(MODULES.values()), None, package_audit=True).sources
     return {'lean': modules, 'scripts': {k: info(source / k) for k in (
         'tools/nu8_selection_scenarios.py', 'tools/nu8_selection_campaign.py', 'tools/nu8_selection_boundary.py',
         'tools/nu8_header_provider.py', 'tools/nu8_transport_exchange.py',

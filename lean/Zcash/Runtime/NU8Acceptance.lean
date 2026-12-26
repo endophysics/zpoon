@@ -18,6 +18,13 @@ open Zcash.Runtime.Historical Zcash.Runtime.WireV7.Transport
 private abbrev Fields := List (String × Json)
 private abbrev Log := IO.Ref Fields
 
+/-- Fixed by the worker executable, never supplied on the provider wire. -/
+abbrev LocalCheck := IO.Ref Json → Backend IO → Backend IO
+
+def localOption : Option LocalCheck → List String → Option LocalCheck × List String
+  | some check, "--local-redpallas" :: rest => (some check,rest)
+  | _, args => (none,args)
+
 structure Providers where
   scripts : NU8PolicyProviders.Backends
   sapling : NoteTree.Backend
@@ -28,6 +35,7 @@ structure Providers where
   shieldedLimits : IO.Ref NU8MixedShieldedWire.Limits
   oldTranscriptLimit : IO.Ref Nat
   workers : Option Nat := none
+  redpallas : Option LocalCheck := none
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -180,7 +188,16 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
     action := p.action.exchange (some a), treeJob := job,
     milestone := fun step => stages.modify (·.push step),
     compare := fun h => do log.modify (("history",mmrWire h) :: ·); return .ok none }
-  let result ← try validateM (exchange backend) q catch _ => pure (.error (.operational "native exchange"))
+  let run := fun (b : Backend IO) => do
+    try validateM b q catch _ => pure (.error (.operational "native exchange"))
+  let result ← match p.redpallas with
+    | none => run (exchange backend)
+    | some check => do
+      let observations ← IO.mkRef (Json.arr #[])
+      let result ← run (check observations (exchange backend))
+      let rows ← observations.get
+      log.modify (("redpallas",rows) :: ·)
+      pure result
   let logged ← log.get
   let origin : Fields := if logged.any (fun field => field.1 == "scope") then [] else
     [("earlySource", .str (encodeHex (Digest.sha q.input.cursor.bytes).val))]
@@ -314,8 +331,10 @@ point always uses the fixed Equihash provider below. -/
 def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basis)
     (headerCommand : Array String) (headerDeadlineMs : Nat)
     (shieldedLimits : NU8MixedShieldedWire.Limits)
-    (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes) : IO Unit := do
+    (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes)
+    (localCheck : Option LocalCheck := none) : IO Unit := do
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
+  let (redpallas,args) := localOption localCheck args
   if let ["--deployment",profile,height] := args then
     let some h := height.toNat? | throw (IO.userError "expected candidate height")
     return ← report profile h
@@ -341,7 +360,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let deadline ← IO.mkRef headerDeadlineMs
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
-    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits,oldLimit,workers⟩
+    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,headerCommand,deadline,limits,oldLimit,workers,redpallas⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin
@@ -355,10 +374,12 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
       reply label replay outcome "ok" (← traces.get) job
   finally close p
 
-def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis) : IO Unit :=
+def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis)
+    (localCheck : Option LocalCheck := none) : IO Unit :=
   runWithProviders args exchange basis #["python3","-I","-S","-B","tools/nu8_header_provider.py"]
-    60000 NU8MixedShieldedWire.productionLimits
+    60000 NU8MixedShieldedWire.productionLimits (localCheck := localCheck)
 
-def run (args : List String) : IO Unit := runWith args id .historical
+def run (args : List String) (localCheck : Option LocalCheck := none) : IO Unit :=
+  runWith args id .historical localCheck
 
 end Zcash.Runtime.NU8Acceptance

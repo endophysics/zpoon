@@ -140,7 +140,7 @@ def mutation():
     source = (src / rel).read_text()
     if source.count(old) != 1:
         raise ValueError('mutation anchor drift')
-    cone = Closure(ROOT, ['Zcash.Runtime.NU8AcceptanceProbe'], None)
+    cone = Closure(ROOT, ['Zcash.Runtime.NU8AcceptanceProbe'], None, package_audit=True)
     altered = source.replace(old, new)
     return rel, altered, dict(module=module, before=sha(source.encode()), after=sha(altered.encode()),
         original=old, replacement=new, embedded=cone.inputs, sources=cone.sources,

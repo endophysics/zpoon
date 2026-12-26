@@ -5038,7 +5038,7 @@
     "count": 239,
     "sha256": "a9cdd31b2c5ce43ca72841df26c7f9fbac42d07b86de9a976c601870c16ee438"
   },
-  "packageConfig": "87044a82f58f799c5ec1779c657837ad79d5aa40f68dc731f0932fe687c735dc",
+  "packageConfig": "cf37da02a8415ffa6cee9285504ec65e8d13b5f32e8cc962b347006e9be787f5",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
     "count": 8588,
@@ -5047,7 +5047,7 @@
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
     "count": 1273,
-    "sha256": "8e2ca0049555b3169082b2dc678239014c6b0ab59e21e09b355bb4e3b08feb11"
+    "sha256": "1545c8b4c7efcbd7eee23d201d2ea40fe8d81b7280ae1cfbd344dde256c21968"
   },
   "statements": {
     "count": 11,

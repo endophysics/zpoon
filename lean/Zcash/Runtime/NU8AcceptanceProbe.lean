@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.NU8Acceptance
+import Zcash.Runtime.NU8RedPallas
 
 open Lean Zcash.Runtime Zcash.Experimental.NU8
 
@@ -26,4 +27,4 @@ private def rewards (path height reserve : String) : IO Unit := do
 public def main (args : List String) : IO Unit :=
   match args with
   | ["--economics",profile,height,reserve] => rewards profile height reserve
-  | _ => NU8Acceptance.run args
+  | _ => NU8Acceptance.run args (some NU8RedPallas.observed)

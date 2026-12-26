@@ -146,7 +146,7 @@ theorem issue_progress {m q x plan r b c e a}
   have staged : Trees.run (m := Id) b.sapling b.action (saplingContext q b.treeJob c)
       (actionContext q b.treeJob c) w.effects.inputs = .ok x.trees := ran
   refine ⟨ticket,?_,?_,post⟩
-  · simp only [validate,admitted,bind,Except.bind,pureOk,first,authorized,built,
+  · simp only [validate,validateGuarded,admitted,bind,Except.bind,pureOk,first,authorized,built,
       Except.mapError,historyOk,issueOk]
   · simp only [validateM,admitted,bind,pure,real.send,stageOk,second,opened,collected,
       authorized,staged,historyOk,real.compare,comparison,issueOk]

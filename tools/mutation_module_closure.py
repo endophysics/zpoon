@@ -17,7 +17,8 @@ import subprocess
 import tomllib
 
 from lean_artifacts import module_files, require_package, source_workspace
-from lean_header import imports_from, read_header
+from lean_header import ModuleSources, imports_from, read_header
+from lean_owners import PALLAS_PORT, locked_vendor_files
 from v7_digest_json import load
 
 
@@ -100,14 +101,18 @@ def _roles(directory, module):
     return {role: _file_hash(directory / path) for role, path in _paths(module).items()}
 
 
-def _imports(text, module):
+def _imports(text, module, *, package_audit=False):
     header = read_header(text)
     if not header.is_module:
         raise ValueError('module header required: ' + module)
     for dependency in imports_from(header, module):
         root = dependency.partition('.')[0]
-        if root in ('Zcash', 'Tests'):
+        if root in ('Zcash', 'Tests') or (package_audit and dependency in PALLAS_PORT):
             yield dependency
+        elif package_audit and module in PALLAS_PORT and root == 'Mathlib':
+            # External imports are pinned by the package, not project-owned
+            # artifacts. This mode is never used to build a standalone mutant.
+            continue
         elif root not in ('Init', 'Lean', 'Std'):
             # This harness promises an independently source-built cone, with
             # no Lake artifacts. Use a package-backed overlay for other roots.
@@ -115,8 +120,10 @@ def _imports(text, module):
 
 
 class Closure:
-    def __init__(self, root, roots, directory, *, retained_435=False, source_only=False):
+    def __init__(self, root, roots, directory, *, retained_435=False, source_only=False, package_audit=False):
         self.root = _direct_root(Path(root) / 'lean')
+        if package_audit and (directory is not None or retained_435 or source_only):
+            raise ValueError('package audit is a read-only inventory of the current package')
         if retained_435:
             if directory is not None:
                 raise ValueError('historical closure is read-only')
@@ -124,6 +131,9 @@ class Closure:
         else:
             source_workspace(self.root, source_only=source_only)
         self.directory = None if directory is None else _direct_root(directory)
+        if package_audit:
+            locked_vendor_files(self.root.parent, required=True)
+            owners = ModuleSources(self.root)
         self.graph = {}
         self.order = []
         self.sources = {}
@@ -131,7 +141,8 @@ class Closure:
         active = set()
 
         def visit(module):
-            if not re.fullmatch(r"(?:Zcash|Tests)(?:\.[A-Za-z_][\w!?']*)*", module):
+            if not (package_audit and module in PALLAS_PORT) and not re.fullmatch(
+                    r"(?:Zcash|Tests)(?:\.[A-Za-z_][\w!?']*)*", module):
                 raise ValueError('unapproved project module: ' + module)
             if module in self.graph:
                 return
@@ -139,13 +150,13 @@ class Closure:
                 raise ValueError('cyclic source imports: ' + module)
             active.add(module)
             relative = module.replace('.', '/') + '.lean'
-            source = self.root / relative
+            source = owners.locate(module) if package_audit else self.root / relative
             if source.is_symlink() or not source.is_file() or source.absolute() != source.resolve() or source.stat().st_nlink != 1:
                 raise ValueError('missing or indirect project module source: ' + module)
             content = source.read_bytes()
             self.sources[module] = sha256(content).hexdigest()
             self.source_files[module] = source
-            deps = list(dict.fromkeys(_imports(content.decode(), module)))
+            deps = list(dict.fromkeys(_imports(content.decode(), module, package_audit=package_audit)))
             for dep in deps:
                 visit(dep)
             active.remove(module)

@@ -108,6 +108,9 @@ name = "NU8Acceptance"
 [[lean_lib]]
 name = "NU8PallasComposition"
 
+[[lean_lib]]
+name = "NU8RedPallasComposition"
+
 # Explicit opt-in; its root imports the reviewed experimental consumer set.
 [[lean_lib]]
 name = "NU8Consumer"

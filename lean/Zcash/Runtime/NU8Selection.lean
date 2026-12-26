@@ -216,13 +216,15 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
 /-- Both production and the separate damaged-exchange control start with
 an actual replay, never a caller-provided inventory, score, or tip. -/
 def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
-    (tree : TreeControl := fun _ => none) : IO Unit := do
+    (tree : TreeControl := fun _ => none)
+    (localCheck : Option NU8Acceptance.LocalCheck := none) : IO Unit := do
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
   let maxFrame := 32 * 1024 * 1024
   let (limit,args) := match args with
     | "--frame-bytes" :: n :: rest => (n.toNat?.getD 0,rest)
     | _ => (maxFrame,args)
   unless 1 ≤ limit && limit ≤ maxFrame do throw (IO.userError "invalid frame byte limit")
+  let (redpallas,args) := NU8Acceptance.localOption localCheck args
   let (localBonsai,args) := match args with | "--local-bonsai" :: rest => (true,rest) | _ => (false,args)
   let (legacy,args) := match args with | "--legacy-h600" :: rest => (true,rest) | _ => (false,args)
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded,root] := args
@@ -238,7 +240,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
-    ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,workers⟩
+    ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,workers,redpallas⟩
   try
     report replay state .checked (some 0) 0 true #[]
     -- The wire limit includes LF. Frames strips that byte and discards an
@@ -254,6 +256,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
       try old.history.stop finally
         try old.note.stop finally old.sapling.stop
 
-def run (args : List String) : IO Unit := runWith args id
+def run (args : List String) (localCheck : Option NU8Acceptance.LocalCheck := none) : IO Unit :=
+  runWith args id (localCheck := localCheck)
 
 end Zcash.Runtime.NU8Selection

@@ -152,6 +152,7 @@ import all Zcash.Primitives.Blake2s256.Proofs
 import all Zcash.Primitives.Blake2s256.Spec
 import all Zcash.Primitives.Offline.Contracts
 import all Zcash.Primitives.Offline.Types
+import all Zcash.Primitives.RedPallas.Spec
 import all Zcash.Primitives.Sha256.Batch.Concrete
 import all Zcash.Primitives.Sha256.Batch.Local
 import all Zcash.Primitives.Sha256.Exec

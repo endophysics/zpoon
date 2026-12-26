@@ -73,6 +73,7 @@ public import Zcash.Primitives.Blake2b256.Spec
 public import Zcash.Primitives.Blake2b256.Model
 public import Zcash.Primitives.Blake2b256.Batch.Spec
 public import Zcash.Primitives.Blake2b512.Model
+public import Zcash.Primitives.RedPallas.Spec
 public import Zcash.Primitives.Blake2s256.Model
 public import Zcash.Primitives.Offline.Contracts
 public import Zcash.Primitives.Transparent

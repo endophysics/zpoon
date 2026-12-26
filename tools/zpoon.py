@@ -246,6 +246,8 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
             audit = [LAKE, "env", sys.executable, "-B", "../tools/pallas/inventory.py"]
             run_checked([*audit, str(Path(temporary) / "main")], ROOT / "lean")
             run_checked([*audit, "--nu8", str(Path(temporary) / "nu8")], ROOT / "lean")
+            run_checked([*audit, "--redpallas", str(Path(temporary) / "redpallas")], ROOT / "lean")
+            run_checked([*audit, "--nu8-redpallas", str(Path(temporary) / "nu8-redpallas")], ROOT / "lean")
         run_checked([LAKE, "build", "historical_worker", "historical_policy_observer",
                      "offline_context_probe"], ROOT / "lean")
         # Share the qualification loader: a zero exit without any tests is not a pass.
