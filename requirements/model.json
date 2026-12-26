@@ -1170,6 +1170,14 @@
     {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-disabled-spend","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation"],"executable_predicates":[]},
     {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-disabled-output","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation"],"executable_predicates":[]},
     {"operation":"operation:orchard:action-intended-statement","claim":"claim:orchard:action-restricted-receiver","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.ActionRelation","Zcash.Pools.Orchard.Statement.AuxiliaryInputs.SameReceiver"],"executable_predicates":[]},
+    {"operation":"operation:orchard:poseidon-prf-component","claim":"claim:orchard:poseidon-schedule","role":"schedule_selection_property","direction":"none","source_predicates":["Zcash.Primitives.Poseidon.scheduledPermutation"],"executable_predicates":["Zcash.Primitives.Poseidon.hash"]},
+    {"operation":"operation:orchard:poseidon-prf-component","claim":"claim:orchard:poseidon-field-bytes","role":"representation_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.encodeBase"],"executable_predicates":["Zcash.Primitives.Poseidon.hashBytes","Zcash.Primitives.Poseidon.hash"]},
+    {"operation":"operation:orchard:concrete-nullifier-component","claim":"claim:orchard:concrete-nullifier-bytes","role":"representation_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.encodeBase","Zcash.Primitives.Pallas.encode"],"executable_predicates":["Zcash.Pools.Orchard.Nullifier.deriveBytes","Zcash.Pools.Orchard.Nullifier.derive"]},
+    {"operation":"operation:orchard:concrete-nullifier-component","claim":"claim:orchard:concrete-nullifier-statement","role":"representation_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.Primitives.deriveNullifier"],"executable_predicates":["Zcash.Pools.Orchard.Nullifier.primitives","Zcash.Pools.Orchard.Nullifier.derive"]},
+    {"operation":"operation:orchard:action-concrete-nullifier-use","claim":"claim:orchard:poseidon-compatible","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.Ironwood.Compatible","Zcash.Pools.Orchard.Nullifier.primitives"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-concrete-nullifier-use","claim":"claim:orchard:concrete-nullifier-action","role":"representation_property","direction":"none","source_predicates":["Zcash.Circuits.Poseidon.Hash.ConstantLength.value"],"executable_predicates":["Zcash.Pools.Orchard.Nullifier.derive"]},
+    {"operation":"operation:orchard:action-concrete-nullifier-use","claim":"claim:orchard:accepted-concrete-nullifier","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.Ironwood.FormalUse","Zcash.Primitives.Ironwood.Deployment.Matches","Zcash.Primitives.Ironwood.Deployment.Extracted","Zcash.Primitives.Ironwood.Deployment.Failure","Zcash.Pools.Orchard.Nullifier.derive"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-concrete-nullifier-use","claim":"claim:orchard:installed-concrete-nullifier","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Lifecycle.AcceptedLifecycle","Zcash.Chain.Historical.Lifecycle.Insertion","Zcash.Primitives.Ironwood.Deployment.Exclusions","Zcash.Pools.Orchard.Nullifier.derive"],"executable_predicates":[]},
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-plan-sound","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.TxView.Wire","Zcash.Validation.Historical.ActionAuthorization.SourcePlan"],"executable_predicates":["Zcash.Validation.Historical.ActionAuthorization.buildPlan"]},
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:redpallas-bytes","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.RedPallas.Valid"],"executable_predicates":["Zcash.Primitives.RedPallas.verify"]},
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:redpallas-bytes","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.RedPallas.Valid"],"executable_predicates":["Zcash.Primitives.RedPallas.verify"]},
@@ -4309,6 +4317,9 @@
       "source_refs": [
         "source:protocol:actionstatement",
         "source:protocol:concretepairing",
+        "source:protocol:concretehashes",
+        "source:protocol:concreteprfs",
+        "source:protocol:rhoandnullifiers",
         "source:protocol:merklepath",
         "source:protocol:actiondesc",
         "source:zip:zip-0257-md",
@@ -6513,7 +6524,11 @@
       "support": "partial",
       "unknown_gaps": ["The original accepted-use conclusion is conditional on the matched producer family and witness branch. Native verifier meaning, key/transcript identification, event exclusions and lifecycle residuals are separate; validators do not receive private preimages."],
       "provisions": [
-        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8367,"line_end":8368,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8367-8368","digest":"468e8a8866d2a059fab2ad0d1d25cbd5166622809de9ba471e91be77175cb391"}
+        {"container":"source:protocol:actionstatement","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":8367,"line_end":8368,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8367-8368","digest":"468e8a8866d2a059fab2ad0d1d25cbd5166622809de9ba471e91be77175cb391"},
+        {"container":"source:protocol:rhoandnullifiers","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7782,"line_end":7812,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7782-7812","digest":"c00567f79270d6e718dad0701ffb1c3977cba78054d9eec466e8e9b95aac90b3"},
+        {"container":"source:protocol:concretehashes","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":10341,"line_end":10375,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:10341-10375","digest":"52c9b62ac27d76c9d996c166365716d0aaa701ec6d79ff748a90d826038a6e8b"},
+        {"container":"source:protocol:concreteprfs","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":10694,"line_end":10703,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:10694-10703","digest":"13441a61b1463a00a919b0f20303ecbf65fa38d9a9911090a801e472faa2a993"},
+        {"container":"source:protocol:concretepairing","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":12373,"line_end":12410,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12373-12410","digest":"fec1a06c8aac5f7744d56d3db2755f2a8f5efb968c74eefee449d0c03b821ef1"}
       ],
       "rules": ["rule:orchard:action-statement-semantics"]
     },
@@ -10633,7 +10648,61 @@
         {"obligation":"obligation:orchard:action-scalar-and-extraction","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8430-8464"},
         {"obligation":"obligation:orchard:action-exceptional-branches","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8477-8491"}
       ],
-      "unknown_gaps": ["Does not prove native decoders, concrete cryptographic primitives, or Halo2 circuit correctness."]
+      "unknown_gaps": ["The generic statement takes primitives as parameters. The separate concrete component and conditional consumer operations do not prove native decoder or Halo2 correctness for arbitrary deployments."]
+    },
+    {
+      "id": "operation:orchard:poseidon-prf-component",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Concrete two-word Orchard nullifier PRF",
+      "revision": "orchard-p128pow5t3-component",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "definition_scope": "The fixed Pallas base-field profile absorbs the canonical key and rho, in that order, with capacity 2^65, no padding, and 4/56/4 full/partial/full rounds. Return the first coordinate in canonical 32-byte little-endian form.",
+      "application_conditions": "Component only, with the two explicit field inputs. The byte adapter rejects wrong widths and noncanonical representatives.",
+      "definition": {"kind":"lean","declaration":"Zcash.Primitives.Poseidon.scheduledPermutation"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Primitives.Poseidon.hash"},{"kind":"lean","declaration":"Zcash.Primitives.Poseidon.hashBytes"},{"kind":"native","path":"tools/poseidon/native/src/main.rs","symbol":"fn arithmetic("}],
+      "claims": ["claim:orchard:poseidon-schedule","claim:orchard:poseidon-field-bytes"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:orchard:action-nullifier","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:10341-10375"},
+        {"obligation":"obligation:orchard:action-nullifier","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:10694-10703"}
+      ],
+      "unknown_gaps": ["Native results are sampled qualification, not universal SDK equivalence or PRF security."]
+    },
+    {
+      "id": "operation:orchard:concrete-nullifier-component",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Concrete nullifier derivation on explicit preimage data",
+      "revision": "orchard-nullifier-component",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "definition_scope": "Reduce the PRF result plus psi in the base field; canonically lift, multiply the derived K, add the full old commitment with complete addition and return the canonical x-coordinate, including zero for identity.",
+      "application_conditions": "Pure component on canonical fields and represented points or exact canonical byte encodings. The private opening and spend authorization are not tested by this API.",
+      "definition": {"kind":"lean","declaration":"Zcash.Pools.Orchard.Statement.Primitives.deriveNullifier"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Pools.Orchard.Nullifier.derive"},{"kind":"lean","declaration":"Zcash.Pools.Orchard.Nullifier.deriveBytes"},{"kind":"native","path":"tools/poseidon/native/src/main.rs","symbol":"fn arithmetic("}],
+      "claims": ["claim:orchard:concrete-nullifier-bytes","claim:orchard:concrete-nullifier-statement"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:orchard:action-nullifier","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7782-7812"},
+        {"obligation":"obligation:orchard:action-nullifier","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12373-12410"}
+      ],
+      "unknown_gaps": ["A matching field value does not authenticate an opening, establish injectivity or provide a public-validator preimage check."]
+    },
+    {
+      "id": "operation:orchard:action-concrete-nullifier-use",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Conditional concrete nullifier at the original accepted Action and its insertion",
+      "revision": "post-nu63-orchard-ironwood-action-statement",
+      "upgrades": ["NU6.3","NU7"],
+      "transaction_formats": [5,6],
+      "definition_scope": "The selected GroupHash, Sinsemilla and Poseidon operations satisfy the imported Action statement. Attach the concrete result to the original Action and this producer's indexed returned witness; the lifecycle conclusion uses the insertion for that very owner.",
+      "application_conditions": "Post-NU6.3 formal use of original V5 Orchard or V6 Orchard/Ironwood and a matching producer family. Preserve classified failure. The insertion route also needs event exclusions, certified parent and observed edge, initial-root agreement, exact authorized site and returned rows, and transcript-specific binding residuals. The executors check the public formal input or compute on separately supplied private inputs; the native executor is a proof and authorization observer, not a witness extractor or new consensus check.",
+      "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.Ironwood.FormalUse","meaning":"abstract-contract"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Validation.Historical.Ironwood.input"},{"kind":"lean","declaration":"Zcash.Primitives.Ironwood.Input.check"},{"kind":"lean","declaration":"Zcash.Pools.Orchard.Nullifier.derive"},{"kind":"native","path":"tools/poseidon/native/src/main.rs","symbol":"fn verify("}],
+      "claims": ["claim:orchard:poseidon-compatible","claim:orchard:concrete-nullifier-action","claim:orchard:accepted-concrete-nullifier","claim:orchard:installed-concrete-nullifier"],
+      "support": "partial",
+      "provisions": [
+        {"obligation":"obligation:orchard:action-nullifier","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:8367-8368"}
+      ],
+      "unknown_gaps": ["This does not derive private witnesses from verifier success, certify arbitrary deployments or discharge ancestry, note-opening exceptions, or the remaining transcript and verification premises."]
     },
     {
       "id": "operation:orchard:action-source-authorization",
