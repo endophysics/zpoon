@@ -1,3 +1,4 @@
+import Zcash.Primitives.Sinsemilla.Path
 import Zcash.Chain.Historical.SinsemillaProtocol
 import Zcash.Pools.Orchard.Statement.Ironwood.Sinsemilla
 

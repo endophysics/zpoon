@@ -347,6 +347,38 @@ the two complete issued trees, including raw sessions and mutation inputs, are
 in `$FRESH/historical-seed-backing` and `$FRESH/historical-branch`. Reconsumption
 does not reissue the original executions under the transport's source identity.
 
+## Local Orchard and Ironwood compression
+
+Build `redpallas_history` from `lean/`. With the same initialization and
+ordered JSON lines as the RedPallas history actor, select:
+
+```sh
+lean/.lake/build/bin/redpallas_history "$SHA_BATCH" "$BLAKE_BATCH" \
+  --sinsemilla-history "$INITIALIZE" --note-tree "$NATIVE" < "$REQUESTS"
+```
+
+The opt-in route uses the original commitments and checked parent frontiers.
+It computes every internal node locally in both the pure and staged finishers.
+The trace records those replies; it is not a second source of roots. Complete
+native tree receipts must still agree. The native executable is also needed
+for other operations, including Sapling compression. `--redpallas-history`
+retains the original per-node native route.
+
+`Zcash.Primitives.Sinsemilla` accepts bounded bit vectors for the selected
+domains. Invalid calls are errors, not exceptional sums. Only the Merkle
+consumer substitutes zero for an undefined hash. `Zcash.Primitives.Sinsemilla.Protocol`
+connects these calls to the byte-level Pallas GroupHash definitions.
+`Zcash.Chain.Historical.SinsemillaProtocol` gives the local exchange,
+prepared-plan bound and certified history cut. The [public client](../examples/public/SinsemillaClient.lean)
+selects an installed witness by transaction and Action index, not by searching
+for a commitment value. This does not establish hidden note ownership,
+external verifier correctness or the ancestry of a supplied snapshot.
+
+Run the external example with
+`python3 -B tools/public_consumer.py --target sinsemilla_client`.
+The [qualification reader](../tools/sinsemilla/delivery.py) checks issued
+comparisons and request histories without running captured binaries.
+
 ## Historical adversarial checks
 
 Every PR and push runs `adversarial --tier fast`: all declared curated cases,
