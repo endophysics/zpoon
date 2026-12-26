@@ -103,8 +103,8 @@ structure Checked (source : Occurrence) where
   spends : Spends source plan
   binding : Binding source plan
 
-private def invalid (r : Receipt) (i : Option Nat) : Error :=
-  if r.ok then .disagreement r.job i else .invalid r.job i
+private def invalid (job : Job) (nativeOK : Bool) (i : Option Nat) : Error :=
+  if nativeOK then .disagreement job i else .invalid job i
 
 /-- Calculate the local verdict first, including on an actually refused
 native signature. A failed native proof alone is not a local signature failure.
@@ -112,41 +112,55 @@ The provider input and successful markers are still compared exactly. -/
 @[no_expose]
 def checkBundle (source : Occurrence) (r : Receipt) :
     Except Error {out : Checked source // r.saplingAuthorization = some (out.plan.batch source)} := do
-  let b ← (build source).mapError (.fields r.job)
+  if r.job ≠ source.job then throw .association
+  let b ← (build source).mapError (.fields source.job)
   let p := b.val
   let spent ← (checkSpends source.transaction.bytes p.message 0 p.spends source.component.spendAuthSigs)
-    |>.mapError (fun i => match i with | none => .association | some n => invalid r (some n))
+    |>.mapError (fun i => match i with | none => .association | some n => invalid source.job r.ok (some n))
   if h : Primitives.RedJubjub.verifyPoint group.randomnessBase p.bindingKey p.message.val source.bindingSignature = true then
-    if !r.ok then throw (.nativeItem r.job)
+    if !r.ok then throw (.nativeItem source.job)
     if compared : r.saplingAuthorization = some (p.batch source) then
       return ⟨⟨p, b.property.1, b.property.2, spent.down, (Primitives.RedJubjub.tx_iff _ _ _ _).mp h⟩, compared⟩
-    else throw (.discrepancy r.job)
-  else throw (invalid r none)
+    else throw (.discrepancy source.job)
+  else throw (invalid source.job r.ok none)
+
+/-- Authenticate the entire response before attributing any local failure.
+Only the final failed job may terminate a prefix early. Full job equality
+includes every ordered previous output as well as the original locator. -/
+private def scheduled : List Job → List Receipt → Bool
+  | [], [] => true
+  | job :: jobs, r :: rs =>
+    decide (r.job = job) &&
+      (if r.ok then decide (r.code = .ok) && scheduled jobs rs
+       else rs.isEmpty && failedReceiptFor job r)
+  | _, _ => false
 
 /-- Original selection is owned by the parsed block and the already prepared
 job, including the complete signing context. V4 deliberately stays on the
 existing path, with no attempt to canonicalize its signature. -/
-@[no_expose]
-def checkOne (projection : MixedBlockProjection.Projection) (r : Receipt) :
+private def checkOne (projection : MixedBlockProjection.Projection) (job : Job) (r : Receipt) :
     Except Error (Option (Sigma Checked)) := do
-  match select projection r.job with
+  match select projection job with
   | none => return none
   | some source => return some ⟨source, (← checkBundle source r).val⟩
 
 private def checkList (projection : MixedBlockProjection.Projection) :
-    List Receipt → Except Error (List (Sigma Checked))
-  | [] => .ok []
-  | r :: rs => do
-    let x ← checkOne projection r
-    let xs ← checkList projection rs
+    List Job → List Receipt → Except Error (List (Sigma Checked))
+  | _, [] => .ok []
+  | [], _ :: _ => .error .association
+  | job :: jobs, r :: rs => do
+    let x ← checkOne projection job r
+    let xs ← checkList projection jobs rs
     return match x with | none => xs | some site => site :: xs
 
-/-- Record only local successful evidence; a verdict never consults this
-record. Subsequent receipt cardinality and all other policy belong to finish. -/
+/-- Verify original bundles using the prepared jobs, never a receipt's
+signing context. The shared finisher still enforces all receipt policy. -/
 @[no_expose]
 def check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) :
     Except Error (List (Sigma Checked)) :=
-  checkList scope.commitments.projection receipts
+  if scheduled scope.prepared.jobs receipts then
+    checkList scope.commitments.projection scope.prepared.jobs receipts
+  else .error .association
 
 /-- Opt-in pure finisher. Exact source preparation and all usual checks are
 still available through the shared validation functions. -/
