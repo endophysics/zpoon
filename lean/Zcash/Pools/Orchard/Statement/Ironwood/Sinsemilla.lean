@@ -1,6 +1,7 @@
 import Zcash.Pools.Orchard.Statement.Ironwood.Primitives
 import Zcash.Pools.Orchard.Statement.Ironwood.SinsemillaTransport
 import Zcash.Primitives.Sinsemilla.Concrete
+import Zcash.Primitives.Pallas.GroupHash.Bases
 import Ironwood.Circuits.Action.RealBases
 
 namespace Zcash.Pools.Orchard.Statement.Ironwood.ConcreteSinsemilla
@@ -31,6 +32,13 @@ theorem point_S (j : Word) :
   rw [← Zcash.Primitives.Pallas.Generators.S_coordinates j]
   apply Zcash.Circuits.Point.ext_coords
   exact Prod.ext (ZMod.natCast_zmod_val _).symm (ZMod.natCast_zmod_val _).symm
+
+theorem hashToPoint_eq (d : Zcash.Primitives.Sinsemilla.Domain) (msg : BitVec n)
+    (bound : n ≤ Zcash.Primitives.Sinsemilla.maxBits) :
+    (Zcash.Primitives.Sinsemilla.hashToPoint d.label msg).map (Option.map point) =
+      .ok (hashToPoint orchardGenerators.S (point d.initial) ((chunks msg).map Fin.val)) := by
+  rw [Zcash.Primitives.Sinsemilla.hashToPoint_eq d msg bound]
+  exact congrArg Except.ok (fold_point point_S d.initial (chunks msg))
 
 theorem point_noteQ : point Zcash.Primitives.Pallas.Generators.noteQ =
     Zcash.Circuits.Action.noteQ := rfl
@@ -191,5 +199,14 @@ theorem agreement (p : Primitives) (poseidon : Fp → Fp → Fp)
     simpa only [bits, ZMod.natCast_zmod_val] using noteCommit_agreement p (bits r) gd pk v rho psi
   · intro r ak nk
     simpa only [bits, ZMod.natCast_zmod_val] using commitIvk_agreement p (bits r) ak nk
+
+/-- Derive the remaining fixed bases and K from their exact GroupHash calls.
+Only the Poseidon relation is needed by the resulting Agreement. -/
+theorem protocolAgreement (p : Primitives) (poseidon : Fp → Fp → Fp)
+    (poseidonHash : ∀ a b, toField (p.poseidon a b) = poseidon (toField a) (toField b)) :
+    Agreement (specialize (Zcash.Primitives.Pallas.GroupHash.specialize p))
+      Zcash.Circuits.Action.noteQ Zcash.Circuits.Action.ivkQ Zcash.Circuits.Action.merkleQ poseidon :=
+  agreement _ poseidon (Zcash.Primitives.Pallas.GroupHash.protocolBases p)
+    (Zcash.Primitives.Pallas.GroupHash.nullifierK p) poseidonHash
 
 end Zcash.Pools.Orchard.Statement.Ironwood.ConcreteSinsemilla

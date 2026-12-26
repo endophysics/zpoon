@@ -9,7 +9,6 @@ open Zcash.Chain.Historical.Sinsemilla
 set_option pp.fullNames true
 set_option pp.proofs false
 set_option pp.explicit true
-set_option pp.width 120
 
 #check @chunks_readback
 #check @padding_zero
@@ -38,10 +37,14 @@ set_option pp.width 120
 #check @initialRoot
 #check @ofLedger
 #check @protocol
+#check @protocolHash
+#check @protocolShortCommit
 #check @protocolExchange
 #check @preparedRun
 #check @finishConcreteSinsemilla_source
 #check @finishMConcreteSinsemilla_success
+#print Zcash.Chain.Historical.Sinsemilla.Observed
+#print Zcash.Chain.Historical.Sinsemilla.History
 #check @Observed.installed
 #check @Observed.nonTreeNativeMeanings
 #check @History.protocolCut
