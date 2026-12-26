@@ -92,7 +92,8 @@ def source_authorization(before, raw, received_at, attempt, *, session, generati
     return summary
 
 
-def tree_and_cache(oracle, before, raw, received_at, attempt, prior, *, session, generation, job, width, late=False):
+def tree_and_cache(oracle, before, raw, received_at, attempt, prior, *, session, generation, job, width,
+                   late=False, exchanges=None):
     """Use independently parsed original authorization, commitments and retained frontier."""
     source_authorization(before,raw,received_at,attempt,session=session,generation=generation,job=job,width=width)
     parsed = projection._parsed(raw)
@@ -114,7 +115,7 @@ def tree_and_cache(oracle, before, raw, received_at, attempt, prior, *, session,
     exact(attempt['history'], {'root': cache['root'], 'branch': cache['branchId'],
                                'nodes': cache['nodeCount'], 'leaves': cache['leafCount']}, 'local roots in MMR')
     require(attempt['stages'][:len(POSITIVE)] == POSITIVE, 'wrong construction barrier')
-    roles = compare_attempt(attempt, raw, received_at, generation, enabled=True,
+    roles = compare_attempt(attempt, raw, received_at, generation, exchanges, enabled=True,
                             expected='operational' if late else 'ok', postconstruction=late)
     return parsed, effects, child, frontier, roles
 
