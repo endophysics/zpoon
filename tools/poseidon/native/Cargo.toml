@@ -1,0 +1,19 @@
+[package]
+name = "poseidon-qualification"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+ff = "=0.14.0"
+group = "=0.14.0"
+halo2_poseidon = "=0.2.0"
+hex = "=0.4.3"
+nonempty = "=0.11.0"
+orchard = { version = "=0.16.0", features = ["unstable-voting-circuits"] }
+pasta_curves = "=0.6.1"
+serde_json = "=1.0.149"
+zcash_note_encryption = "=0.5.1"
