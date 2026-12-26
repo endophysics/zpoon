@@ -50,15 +50,16 @@ def genesisBinding (raw : ByteArray) (view : Zcash.Header.Wire.View) (block : Bl
 instance (raw : ByteArray) (view : Zcash.Header.Wire.View) (block : Block) :
     Decidable (genesisBinding raw view block) := by unfold genesisBinding; infer_instance
 
-/-- The opt-in genesis initializes the existing state, but it does not publish that state
-    until both the original-byte binding and the local solution check hold. -/
+/-- Check the original solution before the general genesis receipt gate collapses
+    an unsupported profile, a foreign job or an Equihash disagreement into a
+    generic rejection. Only the ordinary genesis initializer can produce a state. -/
 def initializeRaw (profile : Zcash.Network.Historical.Profile) (raw : ByteArray) (block : Block)
     (receipt : Receipt) : Except Refusal State := do
-  let initial ← (initializeGenesis profile block receipt).mapError .genesis
   let (view, _) ← (Zcash.Header.Wire.decodePrefix ⟨raw, 0, raw.size⟩).mapError
     (fun e => .header (.framing e))
-  unless genesisBinding raw view block do throw .association
+  unless receipt.job = genesisJob profile block ∧ genesisBinding raw view block do throw .association
   let _ ← checkView profile view
-  pure initial
+  if !receipt.ok && receipt.code == .equihash then throw .nativeDisagreement
+  (initializeGenesis profile block receipt).mapError .genesis
 
 end Zcash.Validation.Historical.ConcreteEquihash

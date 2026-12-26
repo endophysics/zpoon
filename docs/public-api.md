@@ -100,7 +100,10 @@ For the historical mixed actor, add `--local-equihash GENESIS_RAW` after
 the ordinary initialization and receipt frames. The original genesis and
 each prepared candidate must pass the local check before publication. A valid
 local solution paired with a native Equihash rejection is a provider
-disagreement. `localEquihashInstalled` and `localEquihashGreatest` retain
+disagreement, including at genesis. A foreign genesis job is an association
+failure and unsupported parameters are a capability failure. Recovery replay
+reports `staged-refused` for a preflight refusal; no finisher ran to replay.
+`localEquihashInstalled` and `localEquihashGreatest` retain
 unrelated target, Merkle, sigop, transaction and state obligations. The opt-in
 does not alter default validation or the experimental NU8 route.
 

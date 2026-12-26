@@ -1292,11 +1292,12 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let equihashCheck := if localEquihash.isSome && finalizeDecode.isOk then
         preparation.toOption.map (fun scope => ConcreteEquihash.checkCandidate scope receipts)
       else none
+    let preflightFailure := if !finalizeDecode.isOk then some (plain ("provider", "equihash-receipt"))
+      else if let some (.error error) := equihashCheck then some (equihashFailure error)
+      else none
     let result ← match preparation with
       | .ok scope =>
-        if !finalizeDecode.isOk then pure (.error (plain ("provider", "equihash-receipt")))
-        else if let some (.error error) := equihashCheck then
-          pure (.error (equihashFailure error))
+        if let some error := preflightFailure then pure (.error error)
         else
           let authorization := if redPallas.isSome || redJubjub.isSome then
             some fun rows => do
@@ -1339,7 +1340,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
           pure <| some (Json.mkObj [("status", toJson "ok"), ("completionEqual", toJson completion),
             ("stateEqual", toJson after), ("headerEqual", toJson header)])
       | some recorder, .ok scope, .error refusal =>
-        if !recovery then pure <| some (Json.mkObj [("status", toJson "staged-refused")])
+        -- A failed preflight never entered the finisher or recorded its inputs.
+        if !recovery || preflightFailure.isSome then
+          pure <| some (Json.mkObj [("status", toJson "staged-refused")])
         else do
           -- Recovery failures precede Script evaluation. Use the same input
           -- receipts and require the exact pure failure, not just any refusal.

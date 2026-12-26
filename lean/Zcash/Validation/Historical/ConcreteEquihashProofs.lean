@@ -102,23 +102,23 @@ theorem initializeRaw_success {profile raw block receipt state}
       ∃ (view : Zcash.Header.Wire.View) (next : Cursor),
         Zcash.Header.Wire.RawHeaderWireSpec ⟨raw, 0, raw.size⟩ view next ∧ genesisBinding raw view block := by
   unfold initializeRaw at ok
-  cases init : initializeGenesis profile block receipt with
-  | error e => simp [init, Except.mapError, bind, Except.bind] at ok
-  | ok initial =>
-    cases framed : Zcash.Header.Wire.decodePrefix ⟨raw, 0, raw.size⟩ with
-    | error e => simp [init, framed, Except.mapError, bind, Except.bind] at ok
-    | ok record =>
-      obtain ⟨view, next⟩ := record
-      have wire := (Zcash.Header.Wire.decodePrefix_view_iff _ _ _).mp framed
-      by_cases bound : genesisBinding raw view block
-      · cases checked : checkView profile view with
-        | error e => simp [init, framed, bound, checked, Except.mapError, bind, Except.bind, pure, Except.pure] at ok
-        | ok p =>
-          have h := checkView_success checked
-          have eq : initial = state := by
-            simpa [init, framed, bound, checked, Except.mapError, bind, Except.bind, pure, Except.pure] using ok
-          exact ⟨congrArg Except.ok eq, ⟨p, view, next, h.1, (verifyView_iff (Nat.le_refl _) wire).mp h.2⟩,
-            ⟨view, next, wire, bound⟩⟩
-      · simp [init, framed, bound, Except.mapError, bind, Except.bind, throw] at ok
+  cases framed : Zcash.Header.Wire.decodePrefix ⟨raw, 0, raw.size⟩ with
+  | error e => simp [framed, Except.mapError, bind, Except.bind] at ok
+  | ok record =>
+    obtain ⟨view, next⟩ := record
+    have wire := (Zcash.Header.Wire.decodePrefix_view_iff _ _ _).mp framed
+    by_cases bound : receipt.job = genesisJob profile block ∧ genesisBinding raw view block
+    · cases checked : checkView profile view with
+      | error e => simp [framed, bound.1, bound.2, checked, Except.mapError, bind, Except.bind] at ok
+      | ok p =>
+        have h := checkView_success checked
+        refine ⟨?_, ⟨p, view, next, h.1, (verifyView_iff (Nat.le_refl _) wire).mp h.2⟩,
+          ⟨view, next, wire, bound.2⟩⟩
+        simp [framed, bound.1, bound.2, checked, Except.mapError, bind, Except.bind] at ok
+        split at ok
+        · contradiction
+        · cases init : initializeGenesis profile block receipt <;> simp [init] at ok ⊢
+          exact ok
+    · simp [framed, bound, Except.mapError, bind, Except.bind, throw] at ok
 
 end Zcash.Validation.Historical.ConcreteEquihash
