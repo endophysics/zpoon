@@ -378,6 +378,12 @@ Run the external example with
 `python3 -B tools/public_consumer.py --target sinsemilla_client`.
 The [qualification reader](../tools/sinsemilla/delivery.py) checks issued
 comparisons and request histories without running captured binaries.
+Empty updates must preserve each pool's frontier, count and root. Repeated
+SDK inputs must agree even across pools. The reader also checks the selected
+build target, manifest, compiler versions and vector binary architecture
+against the recorded commands and identities. These are consistency checks,
+not proof that an excluded binary ran. The separate `Representatives.lean`
+observations exercise raw Action inputs, not the canonical validator parser.
 
 ## Historical adversarial checks
 

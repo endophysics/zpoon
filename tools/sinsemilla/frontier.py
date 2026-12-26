@@ -39,7 +39,13 @@ def verify(data):
         require(not (data / (engine + '.stderr')).read_bytes(), f'{engine} component diagnostics')
     sent, local, native = [(data / p).read_bytes().splitlines(keepends=True)
                            for p in ('native.stdin', 'lean.stdout', 'native.stdout')]
-    for (pool, batch, req), original, row, answer in zip(cases(), sent, local, native, strict=True):
+    return check_prefixes(cases(), sent, local, native)
+
+
+def check_prefixes(schedule, sent, local, native):
+    previous = {}
+    observed = {}
+    for (pool, batch, req), original, row, answer in zip(schedule, sent, local, native, strict=True):
         label = f"{pool} update to {len(req['leaves'])} leaves"
         require(original == wire(req), label + ' source')
         whole = json.loads(answer, object_pairs_hook=unique)
@@ -51,6 +57,13 @@ def verify(data):
             require([whole['root'], whole['frontier']] == [EMPTY_ROOT, '00'], label + ' empty root')
         require(wire(json.loads(row, object_pairs_hook=unique)) == wire({'pool': pool, 'batch': batch, **whole}),
                 label + ' local construction differs')
+        state = (size, whole['frontier'], whole['root'])
+        if not batch and pool in previous:
+            require(state == previous[pool], label + ' empty batch changed state')
+        # Both pools use the same SDK operation. Its input, not a row number
+        # or a pool label, determines the result even across separate runs.
+        require(observed.setdefault(original, state) == state, label + ' inconsistent repeated input')
+        previous[pool] = state
     return len(local)
 
 

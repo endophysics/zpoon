@@ -13,6 +13,7 @@ import sys
 
 import acceptance
 import frontier
+import representatives
 import vectors
 import history_source
 from history_source import identity, same, wire
@@ -45,6 +46,7 @@ def expected_files():
     names = {'selection.md', 'claims.log', 'architecture.log', 'client-portable.json', 'audit/inventory.json',
              'check.log', 'contract.log', 'client.log'}
     names.update(f'audit/{name}.log' for name in inventory.SINSEMILLA)
+    names.update(('representatives/lean.stdout', 'representatives/lean.stderr'))
     names.update(f'history/{name}' for name in (*history_source.SOURCE_FILES, *acceptance.baseline.ARTIFACTS,
                  acceptance.baseline.REPORT, *acceptance.CHANNELS, acceptance.REPORT))
     names.update(f'frontier/{name}' for name in ('lean.stdout', 'lean.stderr', 'custody.stdout', 'custody.stderr',
@@ -71,6 +73,17 @@ def selection(data, args):
             'contract': contract['digest'], 'files': {k: identity(data / k) for k in sorted(expected_files())}}
 
 
+def check_binary(row, target):
+    role = row['role']
+    require(row['sha256'] == target['sha256'] and type(row['bytes']) is int and row['bytes'] > 0 and
+            ('bytes' not in target or row['bytes'] == target['bytes']), f'binary identity: {role}')
+    if role == 'vectors':
+        require(row['filename'] == Path(target['path']).name and
+                vectors.architecture(row['architecture']) == target['architecture'], 'vector architecture record')
+    else:
+        require(row['architecture'] == 'Mach-O 64-bit executable arm64', f'binary architecture: {role}')
+
+
 def check(data):
     compiler = transport.load(data / 'audit/inventory.json')['compiler']
     audit = inventory.verify_audit('sinsemilla', data / 'audit', ROOT.parent, compiler)
@@ -86,10 +99,7 @@ def check(data):
     same(sorted(row['role'] for row in binaries), sorted([*programs, 'vectors', 'lean']), 'binary inventory')
     targets = {**programs, 'vectors': producer['native_binary'], 'lean': compiler}
     for row in binaries:
-        role = row['role']
-        require(row['architecture'] == 'Mach-O 64-bit executable arm64' and
-                row['sha256'] == targets[role]['sha256'] and type(row['bytes']) is int and row['bytes'] > 0 and
-                ('bytes' not in targets[role] or row['bytes'] == targets[role]['bytes']), f'binary identity: {role}')
+        check_binary(row, targets[row['role']])
     modules = transport.load(data / 'audit/inventory.json')['modules']
     artifacts = {'lean/.lake/build/lib/lean/' + module.replace('.', '/') + suffix: obj['sha256']
                  for module, record in modules.items() for suffix, obj in record['compiled'].items()}
@@ -100,6 +110,7 @@ def check(data):
             and not (data / 'frontier/custody.stderr').read_bytes(), 'wrong installation custody observation')
     observed = acceptance.verify(data / 'history')
     return {'claims': CLAIMS, 'audit': audit, 'client': client, 'primitive': primitive, 'prefixes': prefixes,
+            'representatives': representatives.verify(data / 'representatives', data / 'primitive'),
             'history': {key: observed[key] for key in ('accepted', 'attempts', 'tip', 'observed', 'children')},
             'readerRefusals': len(observed['readerRefusals']),
             'limits': 'Reconsumed issued observations and source. No executable, private artifact or proof rerun.'}

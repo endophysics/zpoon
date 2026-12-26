@@ -11,8 +11,9 @@ import argparse
 from copy import deepcopy
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,9 @@ import vectors_reference as ref
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
+from lean_artifacts import checked_lean_toolchain
+
 ENGINES = ('native', 'lean')
 FROZEN = HERE / 'vectors_frozen.json'
 DRIVER = ROOT / 'lean/Tests/SinsemillaVectors.lean'
@@ -29,7 +33,7 @@ MANIFEST = HERE / 'native/Cargo.toml'
 NATIVE_LOCK = MANIFEST.with_name('Cargo.lock')
 OFFLINE_LOCK = ROOT / 'crates/offline-native/Cargo.lock'
 SOURCE_FILES = (
-    FROZEN, Path(__file__), HERE / 'vectors_reference.py', DRIVER, MANIFEST, NATIVE_LOCK,
+    FROZEN, Path(__file__), HERE / 'vectors_reference.py', HERE.parent / 'lean_artifacts.py', DRIVER, MANIFEST, NATIVE_LOCK,
     HERE / 'native/src/main.rs', OFFLINE_LOCK, ROOT / 'lean/lake-manifest.json',
     ROOT / 'lean/lean-toolchain', ROOT / 'rust-toolchain.toml', ROOT / 'toolchains.lock.toml',
     ROOT / 'lean/Zcash/Primitives/Pallas/Concrete.lean', ROOT / 'lean/Zcash/Primitives/Pallas/Generators.lean',
@@ -237,20 +241,143 @@ def lean_companions():
                 yield compiled.with_suffix(ext)
 
 
+def recorded_path(value, cwd=None):
+    """Compare paths on the producer, never resolve them on the reviewer's machine."""
+    path = PurePosixPath(value)
+    projected = path.parts and path.parts[0] in ('$SOURCE', '$OUTPUT', '$HOME', '$TEMP')
+    ref.require('..' not in path.parts and (projected or path.is_absolute() or cwd is not None),
+                f'invalid producer path: {value}')
+    return path if projected or path.is_absolute() else cwd / path
+
+
+def architecture(description):
+    # `file` reports additional loader, ABI and debug details on some systems.
+    match = re.match(r'(Mach-O|ELF) (32|64)-bit (?:[LM]SB )?(?:pie )?executable,? (?:ARM )?([\w-]+)', description)
+    ref.require(match, 'unrecognized vector architecture')
+    fmt, bits, cpu = match.groups()
+    cpu = {'aarch64': 'arm64', 'x86-64': 'x86_64'}.get(cpu, cpu)
+    return f'{fmt}/{bits}/{cpu}'
+
+
+def observed_architecture(evidence, target):
+    path, sep, description = (evidence / 'native-architecture.stdout').read_text().strip().partition(': ')
+    ref.require(sep and '\n' not in description and recorded_path(path) == target, 'wrong architecture target')
+    return architecture(description)
+
+
+def cargo_options(args):
+    # Parse the selected package/profile, not a bag of flags. Selection options
+    # are singletons; an unrelated or repeated selector cannot shadow one.
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    for flag in ('--manifest-path', '--target-dir', '--target', '--bin', '--profile'):
+        parser.add_argument(flag, action='append', default=[])
+    parser.add_argument('-p', '--package', action='append', default=[])
+    parser.add_argument('-r', '--release', action='store_true')
+    for flag in ('--locked', '--offline', '--frozen', '--timings'):
+        parser.add_argument(flag, action='store_true')
+    parser.add_argument('-e', '--edges')
+    parser.add_argument('-j', '--jobs')
+    parser.add_argument('-q', '--quiet', action='store_true')
+    parser.add_argument('-v', '--verbose', action='count')
+    parser.add_argument('--color')
+    parser.add_argument('--message-format')
+    try:
+        options, unknown = parser.parse_known_args(args)
+    except argparse.ArgumentError as exc:
+        raise ValueError(f'bad cargo arguments: {exc}') from exc
+    ref.require(not unknown, f'unexpected cargo arguments: {unknown}')
+    ref.require(options.frozen or (options.locked and options.offline), 'native command is not locked/offline')
+    return options
+
+
+def check_invocations(evidence, commands, identity):
+    rows = {r['label']: r for r in commands}
+    argv = {k: row['argv'] for k, row in rows.items()}
+    source = recorded_path(rows['native-build']['cwd'])
+    ref.require(source.is_absolute() or source == PurePosixPath('$SOURCE'), 'wrong projected source root')
+    for label, row in rows.items():
+        cwd = source / 'lean' if 'lean' in label else source
+        ref.require(recorded_path(row['cwd']) == cwd, f'wrong working directory: {label}')
+
+    project = tomllib.loads((ROOT / 'toolchains.lock.toml').read_text())['project']
+    rust = project['rust']
+    ref.require(tomllib.loads((ROOT / 'rust-toolchain.toml').read_text())['toolchain']['channel'] == rust,
+                'inconsistent Rust selection')
+    for label, tool in [('cargo-version', 'cargo'), ('rust-version', 'rustc')]:
+        args = argv[label]
+        ref.require(args[:2] == [tool, '+' + rust] and
+                    (args[2:] in (['--version'], ['-V'], ['-vV']) or sorted(args[2:]) == ['--verbose', '--version']),
+                    f'wrong {tool} version command')
+        text = (evidence / f'{label}.stdout').read_text()
+        ref.require(text.split()[:2] == [tool, rust], f'wrong {tool} version')
+        if tool == 'rustc':
+            short = re.match(r'rustc \S+ \(([0-9a-f]+)\b', text)
+            ref.require(re.findall(r'^release: (\S+)$', text, re.M) == [rust] and
+                        re.findall(r'^commit-hash: (\S+)$', text, re.M) == [project['rust_commit']] and
+                        (not short or project['rust_commit'].startswith(short[1])), 'wrong rustc revision')
+
+    binary = identity['native_binary']
+    target = recorded_path(binary['path'])
+    build = recorded_path(binary['retained_under'])
+    name = tomllib.loads(MANIFEST.read_text())['package']['name']
+    for label, action in [('native-build', 'build'), ('native-features', 'tree')]:
+        args = argv[label]
+        ref.require(args[:3] == ['cargo', '+' + rust, action], f'wrong cargo command: {label}')
+        opts = cargo_options(args[3:])
+        ref.require(len(opts.manifest_path) == 1 and
+                    recorded_path(opts.manifest_path[0], source) == source / MANIFEST.relative_to(ROOT) and
+                    opts.package in ([], [name]), f'wrong manifest or package: {label}')
+        if action == 'build':
+            ref.require(len(opts.target_dir) == 1 and recorded_path(opts.target_dir[0], source) == build and
+                        opts.bin in ([], [name]) and len(opts.target) <= 1 and
+                        all(re.fullmatch(r'[\w-]+', triple) for triple in opts.target) and
+                        (opts.profile + (['release'] if opts.release else [])) == ['release'] and
+                        target == build.joinpath(*opts.target, 'release', name), 'wrong native build target')
+        else:
+            ref.require(opts.edges == 'features', 'wrong cargo feature observation')
+    for label in ('native', 'coupled-native'):
+        ref.require(argv[label] == [binary['path']], f'wrong binary: {label}')
+    ref.require(argv['native-architecture'] == ['file', binary['path']] and
+                observed_architecture(evidence, target) == binary['architecture'], 'vector architecture differs')
+
+    lean = checked_lean_toolchain(ROOT, (evidence / 'lean-version.stdout').read_text())
+    prefix = recorded_path((evidence / 'lean-prefix.stdout').read_text().strip())
+    interpreter = recorded_path(identity['lean_interpreter']['path'])
+    ref.require((ROOT / 'lean/lean-toolchain').read_text().strip() == lean['toolchain'] and
+                interpreter == prefix / 'bin/lean', 'wrong Lean interpreter prefix')
+    for label in ('lean-version', 'lean-prefix', 'lean', 'coupled-lean'):
+        args = argv[label]
+        if args[0] == 'env':
+            args = args[1:]
+            while args and re.fullmatch(r'LEAN_(NUM_THREADS|STACK_SIZE_KB)=\d+', args[0]):
+                args = args[1:]
+        ref.require(len(args) >= 4 and args[:2] == ['lake', 'env'] and args[2] in ('lean', str(interpreter)),
+                    f'wrong Lean interpreter: {label}')
+        if label in ('lean-version', 'lean-prefix'):
+            expected = '--version' if label == 'lean-version' else '--print-prefix'
+            ref.require(args[3:] == [expected], f'wrong Lean observation: {label}')
+        else:
+            driver = (source / DRIVER.relative_to(ROOT) if label == 'lean' else
+                      recorded_path(identity['output']) / 'SinsemillaReversedDriver.lean')
+            ref.require(len(args) == 5 and args[3] == '--run' and recorded_path(args[4], source / 'lean') == driver,
+                        f'wrong Lean driver: {label}')
+
+
 def producer_receipts(evidence):
+    ref.require(read_json(evidence / 'inventory.json') == inventory(evidence), 'retained evidence inventory differs')
     locked_projection()
     commands = read_json(evidence / 'commands.json')
     ref.require([row['label'] for row in commands] == list(COMMAND_INPUTS), 'recorded command inventory')
     for row in commands:
         label = row['label']
         ref.require(type(row['exit']) is int and row['exit'] == 0 and
-                    row['stdin'] == COMMAND_INPUTS[label] and row['argv'],
+                    row['stdin'] == COMMAND_INPUTS[label] and isinstance(row['argv'], list) and row['argv'] and
+                    all(isinstance(arg, str) and arg for arg in row['argv']),
                     f'recorded command receipt: {label}')
         for stream in ('stdout', 'stderr'):
             ref.require((evidence / f'{label}.{stream}').is_file(), f'missing recorded {label} {stream}')
-    build = commands[list(COMMAND_INPUTS).index('native-build')]['argv']
-    ref.require({'--locked', '--offline'} <= set(build), 'native command is not locked/offline')
     identity = read_json(evidence / 'identity.json')
+    check_invocations(evidence, commands, identity)
     ref.require(identity['source_sha256'] == digests(SOURCE_FILES, ROOT), 'captured source identity differs')
     ref.require(identity['locked_sources'] == ref.SOURCES, 'SDK source map differs')
     ref.require(set(identity['lean_companions']) == {str(p.relative_to(ROOT)) for p in lean_companions()} and
@@ -258,20 +385,12 @@ def producer_receipts(evidence):
                     for d in identity['lean_companions'].values()), 'captured Lean companion inventory differs')
     ref.require((evidence / 'SinsemillaReversedDriver.lean').read_text() == reversed_driver(),
                 'changed source-order control driver')
-    invocations = {c['label']: c['argv'] for c in commands}
-    for key in ('native', 'coupled-native'):
-        ref.require(invocations[key] == [identity['native_binary']['path']], f'wrong binary: {key}')
-    ref.require(invocations['lean'][-2:] == ['--run', 'Tests/SinsemillaVectors.lean'] and
-                invocations['coupled-lean'][:-1] == invocations['lean'][:-1] and
-                Path(invocations['coupled-lean'][-1]).name == 'SinsemillaReversedDriver.lean',
-                'wrong Lean driver')
     for executable in ('native_binary', 'lean_interpreter'):
         sha = identity[executable]['sha256']
         ref.require(len(sha) == 64 and bytes.fromhex(sha).hex() == sha, f'invalid {executable} digest')
 
 
 def verify(evidence):
-    ref.require(read_json(evidence / 'inventory.json') == inventory(evidence), 'retained evidence inventory differs')
     producer_receipts(evidence)
     lit, req, expected = baseline(evidence)
     ref.require((evidence / 'requests.json').read_bytes() == canonical(req), 'request bytes differ')
@@ -337,7 +456,9 @@ def capture(evidence, build, registry, toolchain):
     run('native-architecture', ['file', target])
     put(evidence / 'identity.json', {
         'host': platform.platform(), 'machine': platform.machine(),
-        'native_binary': {'path': str(target), 'sha256': digest(target.read_bytes()), 'retained_under': str(build)},
+        'output': str(evidence),
+        'native_binary': {'path': str(target), 'sha256': digest(target.read_bytes()), 'retained_under': str(build),
+                          'bytes': target.stat().st_size, 'architecture': observed_architecture(evidence, target)},
         'lean_interpreter': {'path': str(lean_binary), 'sha256': digest(lean_binary.read_bytes())},
         'lean_companions': digests(lean_companions(), ROOT),
         'source_sha256': digests(SOURCE_FILES, ROOT),
