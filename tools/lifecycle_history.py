@@ -13,7 +13,6 @@ from hashlib import sha256
 from pathlib import Path
 import os
 import platform
-import re
 import shlex
 import subprocess
 import sys
@@ -23,11 +22,12 @@ from branch_sessions import encode, read_rows
 from historical_capture import require
 from historical_note_tree_reference import DOMAIN, compression_message, read_node
 from historical_v5_bytes import QualificationError, _strict_equal as equal
+from lifecycle_actors import check_actors
 from offline_config import strict_json
 from review_transport import load
 from shielded_witness_history import (
     LAST, PIN, POOLS, ZERO, Campaign, Inputs, Live, Replay, binary_identity,
-    check_published, check_summary, compare_sdk, displayed, expected_state, put,
+    check_published, check_summary, compare_sdk, displayed, expected_state, put, table_map,
 )
 from utxo_provenance_reference import replay_component
 
@@ -405,35 +405,70 @@ def tap(binary, output):
         return child.wait(timeout=30)
 
 
-def check_note_tree(output, inputs, scope_labels):
-    """Associate raw native exchanges with the SDK and source block, not a hash."""
-    sdk_labels = [r['label'] for r in read_rows(output/'steps.jsonl') if r['actor'] == 'sdk']
-    tables = {label: {(n, l, r): value for n, l, r, value in row['table']}
-              for label, row in zip(sdk_labels, read_rows(output/'sdk.output.jsonl'), strict=True)}
-    equal(set(tables), scope_labels, 'SDK step coverage of actual observer')
-    checked = {label: {} for label in scope_labels}
+class CompressionError(ValueError):
+    def __init__(self, stage, label, key):
+        self.stage, self.label, self.key = stage, label, key
+        super().__init__(f'{label}: native/SDK compression {stage}: {key}')
+
+
+def check_note_tree(output, inputs, scope_labels, *, coverage=None):
+    """Check every raw result against one finite SDK interpretation across both forks."""
+    steps = read_rows(output/'steps.jsonl')
+    branch = {r['label'] for r in steps if r['actor'] == 'branch'}
+    sdk_labels = (r['label'] for r in steps if r['actor'] == 'sdk')
+    # Replay already bound these SDK inputs to original commitments and checkpoints.
+    # Per-observer coverage is a separate obligation from comparing every call.
+    expected, pending = {}, {}
+    for label, row in zip(sdk_labels, read_rows(output/'sdk.output.jsonl'), strict=True):
+        require(label not in pending, 'repeated SDK step')
+        table = pending[label] = table_map(row['table'])
+        for key, result in table.items():
+            if expected.setdefault(key, result) != result:
+                raise CompressionError('conflict', label, key)
+    equal(set(pending), scope_labels, 'SDK step coverage of actual observer')
     blocks = {b.block_hash: b for b in [*inputs.originals, *inputs.forks.values()]}
-    count = 0
-    for row in read_rows(output/'note-tree.jsonl'):
-        asked = strict_json(row['request'].encode(), 'tapped native request')
-        received = strict_json(row['reply'].encode(), 'tapped native reply')
-        require(isinstance(asked, list) and asked and isinstance(received, list), 'native compression frame')
-        for q, reply in zip(asked, received, strict=True):
-            equal(reply['request'], q, 'native compression occurrence echo')
-            block = blocks[q['candidate']]
-            equal([q['parent'], q['rawSha256']], [block.parent_hash, block.raw_sha256], 'native compression source')
-            equal([q['domain'], q['message']], [DOMAIN, compression_message(31-q['level'],
-                  read_node(bytes.fromhex(q['left'])), read_node(bytes.fromhex(q['right']))).hex()],
-                  'native compression statement')
+    count = observer = totalized = 0
+    with (output/'note-tree.jsonl').open('rb') as stream:
+        for line in stream:
+            row = strict_json(line, 'tapped native frame')
             label = row['step']
-            if label in checked:
-                require(q['phase'] in ('append', 'empty'), label + ' non-observer compression')
-                key = q['level'], q['left'], q['right']
-                value = reply['result'] if reply['result'] is not None else ZERO
-                equal(checked[label].setdefault(key, value), value, label + ' native compression disagreement')
-            count += 1
-    for label, table in tables.items():
-        equal({key: checked[label].get(key) for key in table}, table, label + ' native/SDK compression coverage')
+            require(label in branch, 'unbound native compression step')
+            asked = strict_json(row['request'], 'tapped native request')
+            received = strict_json(row['reply'], 'tapped native reply')
+            require(isinstance(asked, list) and asked and isinstance(received, list), 'native compression frame')
+            for q, reply in zip(asked, received, strict=True):
+                equal(reply['request'], q, 'native compression occurrence echo')
+                block = blocks[q['candidate']]
+                equal([q['parent'], q['rawSha256']], [block.parent_hash, block.raw_sha256], 'native compression source')
+                level = q['level']
+                require(type(level) is int and 0 <= level < 32, 'native compression level')
+                equal([q['domain'], q['message']], [DOMAIN, compression_message(31-level,
+                      read_node(bytes.fromhex(q['left'])), read_node(bytes.fromhex(q['right']))).hex()],
+                      'native compression statement')
+                key = level, q['left'], q['right']
+                if key not in expected:
+                    raise CompressionError('uncompared', label, key)
+                # Native null denotes a mathematical exception. The tree and SDK
+                # totalize it to zero; an absent field is not that exception.
+                if 'result' not in reply:
+                    raise CompressionError('missing result', label, key)
+                result = reply['result']
+                if result is None:
+                    result = ZERO
+                    totalized += 1
+                if result != expected[key]:
+                    raise CompressionError('result', label, key)
+                if label in pending:
+                    require(q['phase'] in ('append', 'empty'), label + ' non-observer compression')
+                    pending[label].pop(key, None)
+                    observer += 1
+                count += 1
+    for label, missing in pending.items():
+        if missing:
+            raise CompressionError('coverage', label, next(iter(missing)))
+    if coverage is not None:
+        coverage.update(compared=count, observer=observer, other=count-observer,
+                        sdkKeys=len(expected), totalizedNulls=totalized)
     return count
 
 
@@ -472,16 +507,17 @@ def detached(inputs, output, *, actor_override=(), journal_override=None):
         counts, labels = schedule(inputs, replay, journal)
         journal.finish()
     replay.finish()
-    counts['nativeCompressionCalls'] = check_note_tree(output, inputs, labels)
+    coverage = {}
+    counts['nativeCompressionCalls'] = check_note_tree(output, inputs, labels, coverage=coverage)
     launch = load(output/'launch.json')
     equal([launch['schema'], launch['profile'], launch['sourcePin']], [CASE, inputs.digest, PIN], 'route launch binding')
     equal(launch['exits'], dict(branch=0, native=0), 'completed actors')
     equal(launch['counts'], counts, 'route comparison inventory')
-    equal(set(launch['executables']), {'branch', 'sha', 'blake', 'native', 'sdk'}, 'actor identity inventory')
-    for name, identity in launch['executables'].items():
-        require(type(identity['bytes']) is int and identity['bytes'] > 0 and
-                re.fullmatch('[0-9a-f]{64}', identity['sha256']), name + ' executable identity')
-    return counts
+    # A standalone observed/ directory has the command slots but no build
+    # or checksum log. Full review always requires the enclosing route records.
+    run = output.parent
+    check_actors(launch, run if (run/'identities.log').is_file() else None)
+    return dict(counts, compressionCoverage=coverage)
 
 
 def verify(args):
@@ -490,7 +526,7 @@ def verify(args):
 
 def challenge(args):
     inputs, output = Inputs(args.inputs), args.output
-    detached(inputs, output)
+    comparison = detached(inputs, output)
     branch_labels = [r['label'] for r in read_rows(output/'steps.jsonl') if r['actor'] == 'branch']
     branch = dict(zip(branch_labels, read_rows(output/'output.jsonl'), strict=True))
 
@@ -586,6 +622,7 @@ def challenge(args):
     if args.report:
         put(args.report, results)
     print(f'{len(results)} targeted behavioral changes refused')
+    return comparison
 
 
 def main():

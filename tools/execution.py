@@ -340,7 +340,7 @@ CONTROL_SCRIPTS = {
                           "tools/shielded_witness_controls.py", "profiles/configured-regtest-nu63.json",
                           "tools/lifecycle_controls.py", "tools/lifecycle_history.py", "tools/lifecycle_notes.py",
                           "crates/offline-native/examples/lifecycle_notes.rs", "examples/public/LifecycleClient.lean",
-                          "examples/public/LifecycleFormal.lean", "tools/lifecycle_review.py",
+                          "examples/public/LifecycleFormal.lean", "tools/lifecycle_review.py", "tools/lifecycle_actors.py",
                           "tools/concrete_sha_qualification.py", "tools/concrete_sha_vectors.py",
                           "tools/concrete_sha_script.py", "tools/concrete_sha_history.py", "tools/sha_review.py",
                           "fixtures/sha256/SHA256ShortMsg.rsp", "fixtures/sha256/openssl-reference.json", "toolchains.lock.toml",

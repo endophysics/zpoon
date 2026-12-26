@@ -346,6 +346,15 @@ combines both lanes with the H422 ordered amount check, bounded models,
 selected contract and installed client. Use an independently trusted reader
 and digest. It does not execute programs from the delivery.
 
+The detached reader checks each theorem's recorded dependency graph and
+compiler substitutions against the selected metadata. Only a provisioned
+Lean export checks private bodies. The reader also binds each recorded
+actor to its launch slot, build and checksum, without opening omitted
+binaries. `compressionCoverage` counts every tapped result compared with
+the source-bound SDK tables, including installation and restoration.
+A native null is totalized to zero; an unsupported query is not counted
+as a match. These are finite consistency checks, not new verifier runs.
+
 These source-history certificates are not compact exclusion proofs. A future
 Tachyon experiment could compare inclusion, interval composition and reorg
 semantics against this baseline. It would still need its own evolving-nullifier,
