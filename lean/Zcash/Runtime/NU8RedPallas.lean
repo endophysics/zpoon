@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.RedPallas.Check
-public import Zcash.Runtime.NU8Acceptance
+public import Zcash.Runtime.WireV7.Transport
 
 public section
 namespace Zcash.Runtime.NU8RedPallas
@@ -22,7 +22,9 @@ def render (row : RedPallas.Observation) : Json :=
 
 /-- The output sink belongs to one attempt. No retained ticket, provider reply
 or worker completion can inject a local decision into a later generation. -/
-def observed : NU8Acceptance.LocalCheck := fun log =>
-  RedPallas.withObserver (fun rows => log.set (.arr (rows.toArray.map render)))
+def observe (log : IO.Ref Json) (rows : List RedPallas.Observation) : IO Unit :=
+  log.set (.arr (rows.toArray.map render))
+
+def observed (log : IO.Ref Json) : Backend IO → Backend IO := RedPallas.withObserver (observe log)
 
 end Zcash.Runtime.NU8RedPallas

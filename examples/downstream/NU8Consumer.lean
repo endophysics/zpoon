@@ -13,6 +13,7 @@ import NU8Policy
 import NU8Acceptance
 import NU8PallasComposition
 import NU8RedPallasComposition
+import NU8ProtocolSinsemilla
 import V7State
 import Zip219
 import FeesNsm

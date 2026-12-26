@@ -60,6 +60,32 @@ backend still runs; neither validation nor the verdict is overridden. -/
 public def main (args : List String) : IO Unit := do
   if let ["--tree-lifecycle",channel,provider,marker] := args then
     return ← lifecycle channel provider marker
+  if let "--late-recheck" :: height :: rest := args then
+    let some h := height.toNat? | throw (IO.userError "expected height")
+    unless 600 ≤ h do throw (IO.userError "expected active height")
+    let owner ← IO.mkRef (none : Option Header.Request)
+    let current ← IO.mkRef (none : Option Header.Request)
+    let used ← IO.mkRef false
+    Zcash.Runtime.NU8Selection.runWith rest fun b => {b with
+      header := fun req => do
+        current.set (some req)
+        b.header req
+      compare := fun mmr => do
+        let actual ← b.compare mmr
+        if mmr.leafCount != h - 599 then return actual
+        let some now ← current.get | throw (IO.userError "missing checked owner")
+        match ← owner.get with
+        | none =>
+          owner.set (some now)
+          return actual
+        | some prior =>
+          if !(← used.get) && prior.raw == now.raw && prior.job != now.job then
+            used.set true
+            b.milestone "comparison:late"
+            return .error (.operational "late comparison unavailable")
+          return actual}
+    unless ← used.get do throw (IO.userError "no rechecked late comparison")
+    return
   if let "--tree-idle" :: rest := args then
     return ← IO.FS.withTempDir fun dir => do
       let marker := dir / "exit"

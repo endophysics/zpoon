@@ -250,6 +250,10 @@ name = "nu8_acceptance_controls"
 root = "Tests.NU8AcceptanceControls"
 
 [[lean_exe]]
+name = "nu8_protocol_sinsemilla_controls"
+root = "Tests.NU8ProtocolSinsemilla"
+
+[[lean_exe]]
 name = "nu8_parallel_faults"
 root = "Tests.NU8ParallelFaults"
 

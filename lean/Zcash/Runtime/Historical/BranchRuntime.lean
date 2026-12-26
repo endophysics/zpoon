@@ -61,10 +61,13 @@ public def backend (p : Providers) : IO (Backend Transport) := do
       noteJob, script.receipts, inspect⟩ : Exchanges Transport)
   return ⟨sha, blake, authorize, job⟩
 
-public def attempt (p : Providers) (limit : Nat) : Checker IO := fun c input => do
+/-- Apply an opt-in checked exchange realization without replacing the live
+provider, authorizer, job allocation or historical issuance path. -/
+public def attemptWith (p : Providers) (limit : Nat)
+    (realize : Backend Transport → Backend Transport) : Checker IO := fun c input => do
   if c.generation ≥ limit then return .error .resource
   try
-    match ← (validateM (← backend p) c input).run with
+    match ← (validateM (realize (← backend p)) c input).run with
     | .error e => return .error e
     | .ok result => return result
   catch _ =>
@@ -72,6 +75,8 @@ public def attempt (p : Providers) (limit : Nat) : Checker IO := fun c input => 
     p.note.retire
     p.sapling.retire
     return .error .provider
+
+public def attempt (p : Providers) (limit : Nat) : Checker IO := attemptWith p limit id
 
 /-- The legacy request tag identifies a captured input, not a branch owner.
 Advance/switch deliberately reuse observations: `validateM` freshly prepares

@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Runtime.Historical.BranchRuntime
+public import Zcash.Runtime.NU8ProtocolSinsemilla
 public import Zcash.Experimental.NU8.Acceptance.Domain
 public import Zcash.Experimental.NU8.Acceptance.Digest
 import Zcash.Runtime.FeesProfile
@@ -38,7 +38,7 @@ def decodeProfile (bytes : ByteArray) : Except String Zcash.Network.Historical.P
 /-- Only the explicitly selected, byte-pinned original regression has an
 external schedule. Never overlay a generic or already scheduled profile. -/
 def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
-    (supervision : Option NoteTree.Supervision := none) : IO Replay := do
+    (supervision : Option NoteTree.Supervision := none) (localSinsemilla := false) : IO Replay := do
   let bytes ← IO.FS.readBinFile input.profile
   let profile ← IO.ofExcept (decodeProfile bytes)
   let line ← IO.FS.readFile input.initPath
@@ -78,6 +78,7 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
   try
     let file ← IO.FS.Handle.mk input.advance .read
     let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
+    let use ← if localSinsemilla then pure (NU8ProtocolSinsemilla.historical (← IO.mkRef .empty)) else pure id
     for h in [1:last + 1] do
       let row ← file.getLine
       let frame ← IO.ofExcept (Json.parse row)
@@ -89,7 +90,7 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
       let rows ← IO.ofExcept (frame.getObjValAs? (List Json) "blocks")
       let [row] := rows | throw (IO.userError s!"invalid block count at height {h}")
       let block ← IO.ofExcept (BranchProbe.candidate row)
-      let result ← switchM (BranchProbe.attempt p (c.generation + 1)) c [] [block]
+      let result ← switchM (BranchProbe.attemptWith p (c.generation + 1) use) c [] [block]
       if let some failure := result.failure then
         throw (IO.userError s!"historical replay refused height {h}: {BranchProbe.code failure}")
       c := result.published
@@ -104,7 +105,8 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
     if let some s := supervision then s.confirm
 
 /-- The modern-only worker cannot opt into a partial prefix. -/
-def replay (input : Inputs) (legacyH600 := false) : IO Replay := replayTo input legacyH600 none
+def replay (input : Inputs) (legacyH600 := false) (localSinsemilla := false) : IO Replay :=
+  replayTo input legacyH600 none (localSinsemilla := localSinsemilla)
 
 private def typedEntry (entry : OutPoint × Coins.Coin) : Json :=
   let (point, coin) := entry

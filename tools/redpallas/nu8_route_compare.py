@@ -138,7 +138,7 @@ def fully_shielded(attempt, signatures):
 
 
 def compare_attempt(attempt, raw, received_at, generation, exchanges=None, *, enabled,
-                    expected='ok', fault=None, failed_site=None):
+                    expected='ok', fault=None, failed_site=None, postconstruction=False):
     """Bind one attempt to candidate bytes, process exchanges and verifier invocations.
 
     Offline prerequisite readback passes exchanges=None and enabled=False; it
@@ -154,7 +154,10 @@ def compare_attempt(attempt, raw, received_at, generation, exchanges=None, *, en
         require(not attempt.get('shielded'), 'shielded evidence without prepared scope')
     stages = attempt['stages']
     require(attempt['status'] == expected, f"attempt status {attempt['status']} != {expected}: {attempt.get('reason')}")
-    if expected == 'ok':
+    if postconstruction:
+        require(expected != 'ok' and 'authorized' in stages and 'constructed' in stages and
+                stages.index('authorized') < stages.index('constructed'), 'late failure did not cross construction')
+    elif expected == 'ok':
         require('authorized' in stages and stages[-1] == 'constructed', 'no authorization before construction')
     else:
         require('authorized' not in stages and 'constructed' not in stages, 'failed candidate crossed authorization')

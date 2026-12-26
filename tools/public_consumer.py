@@ -376,7 +376,7 @@ _PUBLIC_TARGETS = {
     "sinsemilla_client": ("SinsemillaClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
-_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition")
+_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition", "NU8ProtocolSinsemilla")
 
 
 def local_targets(client: Path) -> tuple[str, ...]:

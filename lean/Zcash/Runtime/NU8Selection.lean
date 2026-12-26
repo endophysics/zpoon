@@ -122,16 +122,21 @@ private def report (r : NU8Prefix.Replay) (s : Session) (status : Status) (rank 
 scratch, checking every retained observation against the new contextual jobs. -/
 private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (traces : IO.Ref (Array Json)) (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
+    (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
     (budget : Nat) : Validators IO :=
   { historical := fun session c x =>
       withTree old.sapling tree c.generation traces fun sapling => do
-      let outcome ← BranchProbe.attempt {old with sapling} budget c x
+      let action ← if memo.isSome then some <$> IO.mkRef #[] else pure none
+      let use := (memo.map fun ref => NU8ProtocolSinsemilla.historical ref action).getD id
+      let outcome ← BranchProbe.attemptWith {old with sapling} budget use c x
       let code := match outcome with | .ok _ => "ok" | .error e => BranchProbe.code e
-      traces.modify (·.push (.mkObj [("session",toJson session),("generation",toJson c.generation),
+      let exchange ← if let some action := action then
+        pure [("actionMode", .str "local-sinsemilla"), ("action", .arr (← action.get))] else pure []
+      traces.modify (·.push (.mkObj ([("session",toJson session),("generation",toJson c.generation),
         ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
         ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
         ("raw",.str (LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha x.source.raw).val)),
-        ("status",.str code)]))
+        ("status",.str code)] ++ exchange)))
       return outcome
     modern := fun session q => do
       if q.input.job ≥ budget then return .error (.operational "attempt budget")
@@ -140,7 +145,8 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
 
 private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
-    (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl) : IO Session := do
+    (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
+    (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo)) : IO Session := do
   let s := session.book
   let traces ← IO.mkRef #[]
   let immediate := fun (e : Status) => do
@@ -194,7 +200,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     | .error e => return ← refuse e
     | .ok next => return ← reply {session with book := next} .checked (some rank) 0 .null
   let .ok budget := j.getObjValAs? Nat "budget" | return ← refuse .blocked
-  let v := validators old modern traces exchange tree (s.current.generation + budget)
+  let v := validators old modern traces exchange tree memo (s.current.generation + budget)
   if op == "check" && obj.size == 6 then
     let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
     let .ok x := j.getObjVal? "block" >>= candidate | return ← refuse .blocked
@@ -224,6 +230,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     | "--frame-bytes" :: n :: rest => (n.toNat?.getD 0,rest)
     | _ => (maxFrame,args)
   unless 1 ≤ limit && limit ≤ maxFrame do throw (IO.userError "invalid frame byte limit")
+  let (localSinsemilla,args) := NU8Acceptance.sinsemillaOption args
   let (redpallas,args) := NU8Acceptance.localOption localCheck args
   let (localBonsai,args) := match args with | "--local-bonsai" :: rest => (true,rest) | _ => (false,args)
   let (legacy,args) := match args with | "--legacy-h600" :: rest => (true,rest) | _ => (false,args)
@@ -231,7 +238,8 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native root-height")
   let some height := root.toNat? | throw (IO.userError "expected historical observation height")
   let monitor : NoteTree.Supervision := {broken := ← IO.mkRef false}
-  let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩ legacy (some height) (some monitor)
+  let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩
+    legacy (some height) (some monitor) localSinsemilla
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
   let mut state : Session := {book := start replay.controller session ⟨.missing,0,none⟩}
   let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
@@ -240,7 +248,9 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
-    ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,workers,redpallas⟩
+    ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,
+    workers,redpallas,localSinsemilla⟩
+  let memo ← if localSinsemilla then some <$> IO.mkRef .empty else pure none
   try
     report replay state .checked (some 0) 0 true #[]
     -- The wire limit includes LF. Frames strips that byte and discards an
@@ -250,7 +260,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
       match ← reader.readFrame with
       | .ok none => break
       | .error _ => report replay state .blocked none 0 false #[]
-      | .ok (some body) => state ← operate replay state body old p exchange tree
+      | .ok (some body) => state ← operate replay state body old p exchange tree memo
   finally
     try NU8Acceptance.close p finally
       try old.history.stop finally

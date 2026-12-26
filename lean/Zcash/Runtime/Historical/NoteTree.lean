@@ -139,7 +139,8 @@ def Backend.allocateJob (backend : Backend) : IO (Except Error Nat) := do
   backend.activeJob.set (some job)
   return .ok job
 
-private def requestJson (request : Request) : Except Error Json := do
+/-- Canonical trace of a checked request, shared by native and local channels. -/
+def requestJson (request : Request) : Except Error Json := do
   let ctx := request.context
   let call := request.call
   let (owner, phase, position) := match call.role with

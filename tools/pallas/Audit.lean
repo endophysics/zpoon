@@ -108,7 +108,8 @@ public unsafe def main (args : List String) : IO Unit := do
   let entry := moduleName.toName
   unless mode == "--worker" || mode == "--public" || mode == "--primitives" ||
       (mode == "--chain" && !extra.isEmpty) ||
-      (mode == "--refinement" && entry == `Zcash.Runtime.NU8RedPallasProofs) do
+      (mode == "--refinement" &&
+        [`Zcash.Runtime.NU8RedPallasProofs, `Zcash.Runtime.NU8ProtocolSinsemillaProofs].contains entry) do
     throw (IO.userError s!"invalid audit mode or roots: {mode}")
   Lean.enableInitializersExecution
   let env ← importModules (loadExts := true) (level := .private)

@@ -249,12 +249,18 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
                      "--output", str(evidence), sha.FAST])
         print(sha.FAST, sha.verify_fast(evidence), "native campaign not selected")
     if scripted_controls:
+        run_checked([LAKE, "build", "nu8_acceptance", "nu8_selection", "nu8_protocol_sinsemilla_controls",
+                     "+Zcash.Experimental.NU8.Acceptance.ProtocolSinsemillaAuthorization",
+                     "+Zcash.Experimental.NU8.Acceptance.ProtocolSinsemillaProgress",
+                     "+Zcash.Runtime.NU8ProtocolSinsemillaProofs"], ROOT / "lean")
+        run_checked([str(ROOT / "lean/.lake/build/bin/nu8_protocol_sinsemilla_controls")], ROOT)
         with tempfile.TemporaryDirectory(prefix="zpoon-pallas-audit-") as temporary:
             audit = [LAKE, "env", sys.executable, "-B", "../tools/pallas/inventory.py"]
             run_checked([*audit, str(Path(temporary) / "main")], ROOT / "lean")
             run_checked([*audit, "--nu8", str(Path(temporary) / "nu8")], ROOT / "lean")
             run_checked([*audit, "--redpallas", str(Path(temporary) / "redpallas")], ROOT / "lean")
             run_checked([*audit, "--nu8-redpallas", str(Path(temporary) / "nu8-redpallas")], ROOT / "lean")
+            run_checked([*audit, "--nu8-protocol-sinsemilla", str(Path(temporary) / "nu8-protocol-sinsemilla")], ROOT / "lean")
             run_checked([*audit, "--grouphash", str(Path(temporary) / "grouphash")], ROOT / "lean")
             run_checked([*audit, "--sinsemilla", str(Path(temporary) / "sinsemilla")], ROOT / "lean")
         run_checked([LAKE, "build", "historical_worker", "historical_policy_observer",

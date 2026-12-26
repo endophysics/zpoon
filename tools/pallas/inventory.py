@@ -150,6 +150,26 @@ NU8_REDPALLAS = {
     'nu8-local-selection': ['Zcash.Runtime.NU8SelectionMain', '--worker', *LOCAL_ROUTE,
                             'Zcash.Experimental.NU8.Selection.publishM'],
 }
+PROTOCOL = 'Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla'
+PROTOCOL_IO = 'Zcash.Runtime.NU8ProtocolSinsemilla'
+PROTOCOL_EXEC = [PROTOCOL + '.validateM', PROTOCOL + '.withLocalTree', PROTOCOL + '.withHistoricalExchange',
+                 PROTOCOL + '.Memo.exchange', 'Zcash.Validation.Historical.ConcreteSinsemilla.exchange',
+                 PROTOCOL_IO + '.historical', PROTOCOL_IO + '.observe',
+                 LOCAL + '.inspect', SIGNATURE + '.verify', 'Zcash.Experimental.NU8.ShieldedState.Trees.run']
+NU8_PROTOCOL = {
+    'nu8-protocol-authorization': [PROTOCOL + 'Authorization', '--public', *(PROTOCOL + '.' + name for name in (
+        'Memo.exchange_eq', 'preserved', 'backend_commutes', 'tree_meaning', 'initial_root', 'protocol_bases',
+        'exchange_protocol', 'Providers.faithful', 'validate_installed', 'validateM_installed', 'installed_trees',
+        'action_at', 'prepared_run', 'operation_protocol', 'fold_protocol', 'installed_old', 'installed_v7'))],
+    'nu8-protocol-history': [PROTOCOL + 'History', '--public', *(PROTOCOL + '.' + name for name in (
+        'HistoricalProviders.refines', 'origin', 'switch_history', 'across', 'publication', 'publication_refused'))],
+    'nu8-protocol-progress': [PROTOCOL + 'Progress', '--public', PROTOCOL + '.complete'],
+    'nu8-protocol-scheduling': [PROTOCOL_IO + 'Proofs', '--refinement', *(PROTOCOL_IO + '.' + name for name in (
+        'action_io', 'validation', 'installed', 'branch', 'publication'))],
+    'nu8-protocol-runtime': ['Zcash.Runtime.NU8AcceptanceProbe', '--worker', *PROTOCOL_EXEC],
+    'nu8-protocol-selection': ['Zcash.Runtime.NU8SelectionMain', '--worker', *PROTOCOL_EXEC,
+                               'Zcash.Experimental.NU8.Selection.publishM'],
+}
 OWNERS = {'Zcash': Path('lean'), 'CompElliptic': Path('lean/vendor'), 'CompPoly': Path('lean/vendor')}
 AUDIT_SOURCE = Path('tools/pallas/Audit.lean')
 
@@ -401,7 +421,7 @@ def verify_checkout_audit(branch, directory, checkout, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
     routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS, 'sinsemilla': SINSEMILLA,
               'grouphash': GROUPHASH_ROUTES, 'nu8-historical': REDPALLAS,
-              'nu8-redpallas': NU8_REDPALLAS}.get(branch)
+              'nu8-redpallas': NU8_REDPALLAS, 'nu8-protocol-sinsemilla': NU8_PROTOCOL}.get(branch)
     where = f'audit {branch}'
     _require(routes is not None, where, 'unknown branch')
     manifest = directory / 'inventory.json'
@@ -470,13 +490,15 @@ def main():
     route.add_argument('--nu8', action='store_true')
     route.add_argument('--redpallas', action='store_true')
     route.add_argument('--nu8-redpallas', action='store_true')
+    route.add_argument('--nu8-protocol-sinsemilla', action='store_true')
     route.add_argument('--sinsemilla', action='store_true')
     route.add_argument('--grouphash', action='store_true')
     args = parser.parse_args()
     if Path.cwd() != ROOT / 'lean':
         parser.error('run from the unified lean/ Lake package')
     args.output.mkdir(parents=True, exist_ok=True)
-    routes = (NU8_REDPALLAS if args.nu8_redpallas else SINSEMILLA if args.sinsemilla else GROUPHASH_ROUTES if args.grouphash else
+    routes = (NU8_PROTOCOL if args.nu8_protocol_sinsemilla else NU8_REDPALLAS if args.nu8_redpallas else
+              SINSEMILLA if args.sinsemilla else GROUPHASH_ROUTES if args.grouphash else
               REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN)
     result = inventory(routes, args.output)
     (args.output / 'inventory.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')

@@ -36,11 +36,56 @@ local checks, including a failed last call, independently of native receipts.
 meanings; header, hash, tree and predecessor obligations remain. The local
 Bonsai specialization shares the SHA interpretation. Formal Ironwood checking
 is a separate, additional proof check, not a way to skip the native proof.
-Fixed-base equation validity is unconditional on native signature truth;
-protocol identification requires `FixedBaseAgreement`. Neither key
-extraction nor batch soundness follows. Parallel equivalence requires
-compatible entered runs, not identical timeouts. The native work bound
-does not include local curve arithmetic.
+For this RedPallas-only interpretation the equations do not require native
+signature truth, but protocol identification takes `FixedBaseAgreement`.
+Neither key extraction nor batch soundness follows. Parallel equivalence
+requires compatible entered runs, not identical timeouts. The native work
+bound does not include local curve arithmetic.
+
+## Protocol-derived Action trees and RedPallas
+
+Choose `--local-sinsemilla` on `nu8_acceptance` or `nu8_selection` after any
+parallel/frame options and before `--local-bonsai` or `--legacy-h600`.
+This opt-in includes the local RedPallas gate; `--local-redpallas` is not
+needed. The default route is unchanged. For example, the option prefix
+`--parallel 4 --local-sinsemilla --local-bonsai` uses an isolated scheduler,
+local Action compression and per-site RedPallas, and local Bonsai. Without
+`--local-bonsai`, the PQ verifier is still the selected native worker.
+
+The historical replay and any historical part of a replacement use the same
+local Action compression as modern acceptance. Historical Script, Sapling
+and compared native append receipts stay independent. After activation,
+the local exchange supplies Orchard and Ironwood compression to the existing
+checked runner. The roots installed in those pools are used to construct the
+MMR; an empty append keeps the tree bytes but still has its ordinary anchor
+registration. A mathematical undefined compression result is not a provider
+timeout. The attempt trace marks entered local Action rounds and records
+their original pool, height within the tree, children, request, and result.
+Neither observation nor native comparison provides a replacement tree.
+The historical actor can reuse bounded, locally computed compression values
+by exact level and children; it always returns the current request, never a
+cached job, result envelope, or tree state.
+Modern SHA/BLAKE, Sapling, Equihash, Script, native proof and signature
+comparisons, recovery, funding and capability checks keep their separate
+roles. This option does not enable the formal Ironwood proof checker.
+
+Import `Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla` for `validate`
+and `validateM`, `ProtocolSinsemillaAuthorization` for original installed
+old-format and V7 signatures, and `ProtocolSinsemillaHistory` for the
+cross-activation retained and publication theorems. `ProtocolSinsemillaProgress`
+states sufficient admitted budgets with the real local exchange; runtime
+scheduling refinements are in `Zcash.Runtime.NU8ProtocolSinsemillaProofs`.
+The downstream `NU8ProtocolSinsemilla` example reads a SpendAuth and Binding
+pair from their original V7 use sites.
+
+There is no Action-exchange truth, Action empty-root, or role/base-agreement
+premise on the selected route. SpendAuth uses the spending base, Binding
+verification the randomness base, and the binding-key subtraction the value
+base. Parent representation, authorized historical execution, other
+provider and build meanings, native comparison, deployment and registry
+conditions remain wherever used. Neither these facts nor the runtime trace
+prove signature security, proof-key authenticity, native proof refinement,
+public ancestry or liveness.
 
 From `examples/downstream`, check and build the opt-in aggregate separately:
 
