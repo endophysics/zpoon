@@ -62,7 +62,8 @@ FULL_ROOTS = [PREFIX + x for x in ('validate', 'validateM', 'validate_sound', 'v
 # Direct and transitive paths are distinguished. These are executable stages,
 # not mere occurrences in the type of the corresponding declaration.
 CORE_PATHS = {
-    PREFIX + 'validate': [PREFIX + 'beginChecks', PREFIX + 'authorize', PREFIX + 'historyFor'],
+    PREFIX + 'validate': [PREFIX + 'validateGuarded'],
+    PREFIX + 'validateGuarded': [PREFIX + 'beginChecks', PREFIX + 'authorize', PREFIX + 'historyFor'],
     PREFIX + 'validateM': [PREFIX + 'Header.checkM', PREFIX + 'beginWithHeader',
                            PREFIX + 'authorize', PREFIX + 'historyFor'],
     PREFIX + 'Header.checkM': [PREFIX + 'Header.prepare', PREFIX + 'Header.complete'],
@@ -99,7 +100,7 @@ def source_controls():
 
 
 def audit_source(modules, roots, full):
-    closure = Closure(ROOT, modules, None)
+    closure = Closure(ROOT, modules, None, package_audit=True)
     mutants, pairs = source_controls() if full else ('', '')
     imports = ''.join('import all ' + m + '\n' for m in closure.order)
     audit_roots = ', '.join(map(lean_name, roots + (WIRE_ROOTS + WITNESS_ROOTS if full else [])))
@@ -108,7 +109,7 @@ def audit_source(modules, roots, full):
                      for root, deps in CORE_PATHS.items())
     checks += ''.join('  requireDirect env ' + lean_name(PREFIX + root) + ' [' +
                       ', '.join(map(lean_name, CORE_PATHS[PREFIX + root])) + ']\n'
-                      for root in ('validate', 'validateM', 'Header.checkM'))
+                      for root in ('validate', 'validateGuarded', 'validateM', 'Header.checkM'))
     if full:
         for root, deps in {
                 'validateM_local_sound': ['validateM_sound', 'LocalEvidence.toEvidence'],
@@ -351,7 +352,7 @@ end AcceptanceAudit
 
 def inventory(modules):
     require_package(ROOT / 'lean')
-    closure = Closure(ROOT, modules, None)
+    closure = Closure(ROOT, modules, None, package_audit=True)
     result = {}
     for module in closure.order:
         library = ROOT / 'lean/.lake/build/lib/lean'

@@ -34,7 +34,8 @@ def capture(controller, programs):
     from lean_artifacts import module_files, require_package
     require_package(controller / 'lean')
     modules = load(LIVE/'integration/inventory.json')
-    closure = Closure(controller,['Zcash.Experimental.NU8.Acceptance','Zcash.Runtime.NU8AcceptanceProbe'],None)
+    closure = Closure(controller, ['Zcash.Experimental.NU8.Acceptance', 'Zcash.Runtime.NU8AcceptanceProbe'],
+                      None, package_audit=True)
     require(modules.keys() == closure.sources.keys(),'incorrect combined audit roots')
     sources = {PROFILE, 'lean/lakefile.toml','lean/lean-toolchain','lean/lake-manifest.json',
                'decisions/modern-conformance.json','profiles/configured-regtest-nu7.json',

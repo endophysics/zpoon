@@ -5,3 +5,5 @@ public import Zcash.Exec
 public import Zcash.Proofs
 public import Zcash.Primitives.Pallas
 public import Zcash.Validation.Historical.Pallas
+public import Zcash.Primitives.RedPallas
+public import Zcash.Validation.Historical.RedPallas

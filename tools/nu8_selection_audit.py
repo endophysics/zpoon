@@ -73,7 +73,7 @@ def digest(path):
 
 def inventory(root):
     require_package(root / 'lean')
-    closure = Closure(root, MODULES, None)
+    closure = Closure(root, MODULES, None, package_audit=True)
     return {m: {'source': closure.sources[m], 'artifacts': {
         role: digest(root / 'lean/.lake/build/lib/lean' / path) for role, path in
         module_files(Path(m.replace('.', '/') + '.olean')).items()}}
@@ -155,7 +155,7 @@ def verify(root: Path, evidence: Path):
         if (evidence / name).read_text() != expected:
             raise ValueError('changed generated audit: ' + name)
     recorded = json.loads((evidence / 'inventory.json').read_text())
-    closure = Closure(root, MODULES, None)
+    closure = Closure(root, MODULES, None, package_audit=True)
     if set(recorded) != set(closure.order):
         raise ValueError('module inventory mismatch')
     roles = set(module_files(Path('X.olean')))

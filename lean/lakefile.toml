@@ -38,7 +38,7 @@ name = "Zcash"
 roots = ["Zcash"]
 # The upstream verifier uses Lean's pre-module format. Keep the existing
 # module-system umbrella usable independently of the certificate leaves.
-globs = ["Zcash", "Zcash.Experimental.NU8.Acceptance.Pallas", "Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood", "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental.NU8.Acceptance.Ironwood"]
+globs = ["Zcash", "Zcash.Experimental.NU8.Acceptance.Pallas", "Zcash.Experimental.NU8.Acceptance.RedPallas", "Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood", "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental.NU8.Acceptance.Ironwood"]
 allowNonModules = true
 
 [[lean_lib]]
@@ -328,3 +328,11 @@ root = "Zcash.Runtime.NU8Pallas.Transition"
 [[lean_exe]]
 name = "pallas_nu8_qualify"
 root = "Zcash.Runtime.NU8Pallas.Qualify"
+
+[[lean_exe]]
+name = "redpallas_history"
+root = "Zcash.Runtime.Historical.RedPallas.Main"
+
+[[lean_exe]]
+name = "redpallas_vectors"
+root = "Tests.RedPallas"

@@ -353,9 +353,10 @@ _PUBLIC_TARGETS = {
     "sha256_client": ("Sha256Client", _LEAF_BOUNDARY),
     "public_client": ("PublicClient", ()),
     "pallas_client": ("PallasClient", ()),
+    "redpallas_client": ("RedPallasClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
-_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
+_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition")
 
 
 def _available_targets() -> tuple[str, ...]:
@@ -467,7 +468,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                 raise ValueError(f"installed client source differs from selected example: {module}")
             if boundary:
                 _check_focused(nodes, boundary)
-            if target == "pallas_client":
+            if target in ("pallas_client", "redpallas_client"):
                 for name in nodes:
                     if name.startswith(("Zcash.Validation.", "Zcash.Chain.", "Zcash.Experimental.")):
                         raise ValueError(f"primitive Pallas imported validation orchestration: {name}")

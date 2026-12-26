@@ -103,14 +103,15 @@ private def runtime (env : Environment) (entry : Name) (starts required : List N
 public unsafe def main (args : List String) : IO Unit := do
   let moduleName :: mode :: extra := args | throw (IO.userError "expected MODULE MODE [ROOT ...]")
   let entry := moduleName.toName
-  unless mode == "--worker" || mode == "--public" || (mode == "--primitives" && extra.isEmpty) do
+  unless mode == "--worker" || mode == "--public" || mode == "--primitives" ||
+      (mode == "--refinement" && entry == `Zcash.Runtime.NU8RedPallasProofs) do
     throw (IO.userError s!"invalid audit mode or roots: {mode}")
   Lean.enableInitializersExecution
   let env ← importModules (loadExts := true) (level := .private)
     #[{module := entry, importAll := true}] {}
   for m in env.header.moduleNames do
     if (`Tests).isPrefixOf m then throw (IO.userError s!"test dependency: {m}")
-    if mode != "--worker" && (`Zcash.Runtime).isPrefixOf m then
+    if mode != "--worker" && mode != "--refinement" && (`Zcash.Runtime).isPrefixOf m then
       throw (IO.userError s!"public runtime dependency: {m}")
     if mode == "--primitives" && (`Zcash.Validation.Historical).isPrefixOf m then
       throw (IO.userError s!"primitive historical validation dependency: {m}")

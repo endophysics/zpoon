@@ -58,14 +58,21 @@ private theorem issue_exact {q c w a trees mmr out} (ok : issue q c w a trees mm
 private theorem admitted {q u} (ok : admit q = .ok u) : Supported q := by
   unfold admit at ok; split at ok <;> first | assumption | contradiction
 
+theorem validateGuarded_steps {gate sha pedersen sinsemilla build q header r out}
+    (ok : validateGuarded gate sha pedersen sinsemilla build q header r = .ok out) :
+    ∃ c w a trees mmr, gate w.plan = .ok () ∧
+      Execution sha pedersen sinsemilla build q header r out c w a trees mmr := by
+  simp only [validateGuarded, bind_ok, map_ok] at ok
+  obtain ⟨_,domain,c,prepared,w,checked,⟨⟩,passed,a,auth,trees,built,mmr,history,issued⟩ := ok
+  obtain ⟨same,result,charges⟩ := issue_exact issued
+  exact ⟨c,w,a,trees,mmr,passed,admitted domain,Economics.prepare_sound prepared,checked,auth,built,
+    history,same,result,charges⟩
+
 theorem validate_steps {sha pedersen sinsemilla build q header r out}
     (ok : validate sha pedersen sinsemilla build q header r = .ok out) :
     ∃ c w a trees mmr, Execution sha pedersen sinsemilla build q header r out c w a trees mmr := by
-  simp only [validate, bind_ok, map_ok] at ok
-  obtain ⟨_,domain,c,prepared,w,checked,a,auth,trees,built,mmr,history,issued⟩ := ok
-  obtain ⟨same,result,charges⟩ := issue_exact issued
-  exact ⟨c,w,a,trees,mmr,admitted domain,Economics.prepare_sound prepared,checked,auth,built,
-    history,same,result,charges⟩
+  obtain ⟨c,w,a,trees,mmr,_,ran⟩ := validateGuarded_steps (gate := fun _ => .ok ()) ok
+  exact ⟨c,w,a,trees,mmr,ran⟩
 
 theorem validateM_steps {sha pedersen sinsemilla q out} {b : Backend Id}
     (hashes : Block.Batch.ShaSuccess sha (Block.Staged.shaChannel q.input.job b.send))

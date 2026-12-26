@@ -97,16 +97,25 @@ private def issue (q : Scope) (c : Economics.Candidate) (w : Work) (a : Authoriz
 private def admit (q : Scope) : Except Failure Unit :=
   if Supported q then .ok () else .error (domainFailure q)
 
-@[no_expose] def validate (sha : Sha256.Interpretation) (pedersen : Pedersen) (sinsemilla : Sinsemilla)
+/-- Additional local checks can withhold authorization but cannot alter the
+resolved work, replace any native answer or circumvent `authorize` or `issue`. -/
+@[no_expose] def validateGuarded (gate : MixedShielded.Plan → Except Failure Unit)
+    (sha : Sha256.Interpretation) (pedersen : Pedersen) (sinsemilla : Sinsemilla)
     (build : Authorization.PQ.Build) (q : Scope) (header : Header.Reply) (r : Answers) :
     Except Failure (Ready q) := do
   let _ ← admit q
   let c ← Economics.prepare sha q
   let w ← beginChecks q c header
+  let _ ← gate w.plan
   let a ← authorize build c w r
   let trees ← (Trees.construct pedersen sinsemilla w.effects.inputs).mapError treeFailure
   let mmr ← historyFor q c w trees
   issue q c w a trees mmr
+
+@[no_expose] def validate (sha : Sha256.Interpretation) (pedersen : Pedersen) (sinsemilla : Sinsemilla)
+    (build : Authorization.PQ.Build) (q : Scope) (header : Header.Reply) (r : Answers) :
+    Except Failure (Ready q) :=
+  validateGuarded (fun _ => .ok ()) sha pedersen sinsemilla build q header r
 
 def saplingContext (q : Scope) (job : Nat) (c : Economics.Candidate) : SaplingTreeStaged.Context :=
   ⟨job,c.prepared.block.headerId,q.before.tip,c.prepared.block.fingerprint⟩

@@ -141,7 +141,7 @@ def audit(root, evidence, revision_id):
     modules = FULL_MODULES if historical is None else _HISTORICAL_MODULES
     folder = evidence / 'Audits/Full'
     inv = load(folder / 'inventory.json')
-    closure = Closure(root, modules, None, retained_435=historical is not None)
+    closure = Closure(root, modules, None, retained_435=historical is not None, package_audit=historical is None)
     require(set(inv) == set(closure.sources), 'audit module closure mismatch')
     for module, source in closure.sources.items():
         require(inv[module].get('source') == source, 'audit source mismatch: ' + module)

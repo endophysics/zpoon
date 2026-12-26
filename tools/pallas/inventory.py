@@ -25,6 +25,8 @@ from offline_config import keys, strict_json
 PRIMITIVES = 'Zcash.Primitives.Pallas'
 HISTORICAL = 'Zcash.Validation.Historical.Pallas'
 EXPERIMENTAL = 'Zcash.Experimental.NU8.Acceptance.Pallas'
+SIGNATURE = 'Zcash.Primitives.RedPallas'
+ADOPTION = 'Zcash.Validation.Historical.RedPallas'
 HISTORICAL_BUILD_PLAN = 'Zcash.Validation.Historical.ActionAuthorization.buildPlan'
 MAIN = {
     'public-primitives': [PRIMITIVES, '--primitives'],
@@ -39,6 +41,25 @@ MAIN = {
                                                                  'scaleBytes', 'bindingKeyBytes')),
                           HISTORICAL + '.decoder', HISTORICAL_BUILD_PLAN],
 }
+REDPALLAS = {
+    'redpallas-byte': [SIGNATURE, '--primitives', *(SIGNATURE + '.' + name for name in (
+        'decodeInputs_iff', 'decodeInputs_none_iff', 'Encoded.signature_bytes', 'verify_scalar_eq_order',
+        'challengeDigest_eq_model', 'challenge_eq_spec', 'challenge_of_decoded', 'verify', 'verify_iff',
+        'verify_false_iff', 'roleBaseAgreement_of_fixed', 'verify_iff_protocolValid'))],
+    'redpallas-acceptance': [ADOPTION, '--public', *(ADOPTION + '.' + name for name in (
+        'verifyBundle', 'CheckedBundle.spendAt', 'CheckedBundle.binding', 'verifyInputs_iff_inventory',
+        'inventoryCount', 'verifyReadback_iff', 'checkedAt', 'validateExact', 'validateExactM', 'finishM_of_steps',
+        'validateExact_installed', 'validateExactM_installed', 'Installed.inventory',
+        'Installed.localAuthorization', 'Authorized.signatures', 'Authorized.acceptedUse',
+        'Installed.actionInstalledDeltas'))],
+    'redpallas-actor': ['Zcash.Runtime.Historical.RedPallas.Main', '--worker',
+        HISTORICAL_BUILD_PLAN, HISTORICAL + '.readback',
+        *(ADOPTION + '.' + name for name in ('inspect', 'derive', 'checkItems', 'verifyInputs')),
+        *(SIGNATURE + '.' + name for name in ('verify', 'decodeInputs', 'challengeDigest')),
+        'Zcash.Primitives.Blake2b512.hash',
+        *('Zcash.Validation.Historical.MixedBlockValidation.' + name for name in
+          ('prepareExactM', 'finishM', 'publishState'))],
+}
 NU8 = {
     'public-nu8': [EXPERIMENTAL, '--public', *(EXPERIMENTAL + '.' + name for name in (
         'resolvedBindingFold_at', 'coverage_of_checked', 'validateConcrete_sound', 'withConcrete',
@@ -48,6 +69,35 @@ NU8 = {
                       *(EXPERIMENTAL + '.' + name for name in ('prepare', 'PreparedJobs.check', 'finish'))],
     'nu8-transition': ['Zcash.Runtime.NU8Pallas.Transition', '--worker',
                        *(EXPERIMENTAL + '.' + name for name in ('withConcrete', 'prepare', 'PreparedJobs.check'))],
+}
+LOCAL = 'Zcash.Experimental.NU8.Acceptance.RedPallas'
+OBSERVER = 'Zcash.Runtime.NU8RedPallas'
+LOCAL_ROUTE = [
+    OBSERVER + '.observed', *(LOCAL + '.' + name for name in (
+        'withObserver', 'collect', 'inspect', 'scan', 'checkJob', 'checkCalls', 'operation', 'Operation.verify')),
+    EXPERIMENTAL + '.prepareJob', EXPERIMENTAL + '.prepareModern',
+    *(SIGNATURE + '.' + name for name in ('verify', 'decodeInputs', 'challengeDigest')),
+    'Zcash.Primitives.Blake2b512.hash', 'Zcash.Experimental.NU8.Acceptance.validateM',
+    'Zcash.Experimental.NU8.Acceptance.authorize',
+]
+NU8_REDPALLAS = {
+    'nu8-signature-sites': [LOCAL, '--public', *(LOCAL + '.' + name for name in (
+        'Operation.verify_iff', 'Operation.reject_iff', 'Operation.protocol_iff', 'Checked.expected',
+        'Checked.encoding', 'Checked.fold', 'calls_prefix', 'local_negative', 'first_failure',
+        'scan_sound', 'checked_at', 'job_origin', 'job_index_unique', 'OrdinalInventory.unique',
+        'OrdinalInventory.owner', 'operations_sapling', 'ModernSource.absent', 'ModernSource.poolAt',
+        'prepared_modern_source', 'ModernSource.local_inventory_at', 'original_old_pool_inventory',
+        'OldInventory.actionAt', 'OldInventory.bindingAt', 'verified_pool', 'Executed.at'))],
+    'nu8-signature-meaning': [LOCAL, '--public', *(LOCAL + '.' + name for name in (
+        'inspect', 'remaining', 'meaning', 'Residual', 'Providers', 'verifierMeaning', 'checked_actions',
+        'Residual.checked', 'Residual.localBonsai', 'Providers.faithful', 'collect_iff',
+        'validate', 'withConcrete', 'validate_installed', 'validateM_installed', 'Installed.authorization',
+        'validate_recorded', 'validateM_recorded', 'switch_history', 'publication'))],
+    'nu8-signature-scheduling': [OBSERVER + 'Proofs', '--refinement', *(OBSERVER + '.' + name for name in (
+        'observed_success', 'local_view', 'validation', 'installed', 'accounted', 'branch', 'selection'))],
+    'nu8-local-acceptance': ['Zcash.Runtime.NU8AcceptanceProbe', '--worker', *LOCAL_ROUTE],
+    'nu8-local-selection': ['Zcash.Runtime.NU8SelectionMain', '--worker', *LOCAL_ROUTE,
+                            'Zcash.Experimental.NU8.Selection.publishM'],
 }
 OWNERS = {'Zcash': Path('lean'), 'CompElliptic': Path('lean/vendor'), 'CompPoly': Path('lean/vendor')}
 AUDIT_SOURCE = Path('tools/pallas/Audit.lean')
@@ -190,7 +240,7 @@ def _check_audit_log(where, text, record, arguments, policy):
         kind, name = rows[i][:2]
         _require(kind == 'MODULE' and _MODULE.fullmatch(name) and name.split('.')[0] != 'Tests',
                  where, 'audit module prefix contains an invalid import record')
-        if not worker:
+        if not worker and mode != '--refinement':
             _require(not (name == 'Zcash.Runtime' or name.startswith('Zcash.Runtime.')), where,
                      f'audit public runtime dependency: {name}')
         if mode == '--primitives':
@@ -285,7 +335,8 @@ def _check_audit_log(where, text, record, arguments, policy):
 
 def verify_audit(branch, directory, source_root, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
-    routes = {'main': MAIN, 'nu8': NU8}.get(branch)
+    routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS,
+              'nu8-historical': REDPALLAS, 'nu8-redpallas': NU8_REDPALLAS}.get(branch)
     where = f'audit {branch}'
     _require(routes is not None, where, 'unknown branch')
     manifest = directory / 'inventory.json'
@@ -295,7 +346,7 @@ def verify_audit(branch, directory, source_root, compiler):
         _identity(selected, compiler_where, extra=('version',))
         _require(isinstance(selected['version'], str), compiler_where, 'invalid version')
     _require(record['compiler'] == compiler, compiler_where, 'does not match selected compiler')
-    checkout = source_root / branch
+    checkout = source_root / ('main' if branch in ('main', 'redpallas') else 'nu8')
     try:
         checked_lean_toolchain(checkout, compiler['version'])
     except (OSError, KeyError, ValueError) as error:
@@ -351,12 +402,16 @@ def verify_audit(branch, directory, source_root, compiler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--nu8', action='store_true')
+    route = parser.add_mutually_exclusive_group()
+    route.add_argument('--nu8', action='store_true')
+    route.add_argument('--redpallas', action='store_true')
+    route.add_argument('--nu8-redpallas', action='store_true')
     args = parser.parse_args()
     if Path.cwd() != ROOT / 'lean':
         parser.error('run from the unified lean/ Lake package')
     args.output.mkdir(parents=True, exist_ok=True)
-    result = inventory(NU8 if args.nu8 else MAIN, args.output)
+    routes = NU8_REDPALLAS if args.nu8_redpallas else REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN
+    result = inventory(routes, args.output)
     (args.output / 'inventory.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     print(json.dumps({'moduleGroups': len(result['modules']), 'routes': list(result['audits'])}))
 
