@@ -24,3 +24,7 @@ root = "PallasClient"
 [[lean_exe]]
 name = "redpallas_client"
 root = "RedPallasClient"
+
+[[lean_exe]]
+name = "sinsemilla_client"
+root = "SinsemillaClient"

@@ -103,7 +103,8 @@ private def runtime (env : Environment) (entry : Name) (starts required : List N
 public unsafe def main (args : List String) : IO Unit := do
   let moduleName :: mode :: extra := args | throw (IO.userError "expected MODULE MODE [ROOT ...]")
   let entry := moduleName.toName
-  unless mode == "--worker" || mode == "--public" || mode == "--primitives" do
+  unless mode == "--worker" || mode == "--public" || mode == "--primitives" ||
+      (mode == "--chain" && !extra.isEmpty) do
     throw (IO.userError s!"invalid audit mode or roots: {mode}")
   Lean.enableInitializersExecution
   let env ← importModules (loadExts := true) (level := .private)

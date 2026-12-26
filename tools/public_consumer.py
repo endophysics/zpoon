@@ -355,6 +355,7 @@ _PUBLIC_TARGETS = {
     "witness_client": ("WitnessClient", ()),
     "pallas_client": ("PallasClient", ()),
     "redpallas_client": ("RedPallasClient", ()),
+    "sinsemilla_client": ("SinsemillaClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")

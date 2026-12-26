@@ -60,6 +60,33 @@ REDPALLAS = {
         *('Zcash.Validation.Historical.MixedBlockValidation.' + name for name in
           ('prepareExactM', 'finishM', 'publishState'))],
 }
+SINSEMILLA = {
+    'sinsemilla-kernel': ['Zcash.Primitives.Sinsemilla', '--primitives',
+        *('Zcash.Primitives.Sinsemilla.' + name for name in (
+            'chunk_bit', 'chunks_readback', 'padding_zero', 'steps_bound', 'incomplete_failure',
+            'incomplete_defined', 'step_rule', 'fold_append', 'fold_nonidentity', 'blind_bits',
+            'blind_identity', 'hashToPoint', 'hashToPoint_eq', 'commit', 'commit_eq', 'shortCommit_eq',
+            'derivedPoint_eq', 'derivedCommit_eq', 'ofLedger', 'tree', 'tree_readback', 'note_eq',
+            'ivk_eq', 'merkle_eq', 'canonical', 'inclusion_walk'))],
+    'sinsemilla-protocol': ['Zcash.Primitives.Sinsemilla.Protocol', '--primitives',
+        'Zcash.Primitives.Pallas.GroupHash.hash_eq_some_iff', 'Zcash.Primitives.Pallas.GroupHash.ledger',
+        'Zcash.Primitives.Sinsemilla.protocol', 'Zcash.Primitives.Sinsemilla.protocolHash',
+        'Zcash.Primitives.Sinsemilla.protocolShortCommit'],
+    'sinsemilla-history': ['Zcash.Chain.Historical.SinsemillaProtocol', '--chain',
+        'Zcash.Chain.Historical.Sinsemilla.protocolExchange', 'Zcash.Chain.Historical.Sinsemilla.History.protocolCut',
+        'Zcash.Primitives.Sinsemilla.initialRoot', 'Zcash.Validation.Historical.ConcreteSinsemilla.truthful',
+        *('Zcash.Validation.Historical.MixedBlockValidation.' + name for name in (
+            'finishConcreteSinsemilla', 'finishMConcreteSinsemilla',
+            'finishConcreteSinsemilla_source', 'finishMConcreteSinsemilla_success')),
+        *('Zcash.Chain.Historical.Sinsemilla.' + name for name in (
+            'Observed.ofPure', 'Observed.ofStaged', 'Observed.installed', 'Observed.nonTreeNativeMeanings',
+            'History.step', 'History.acceptedCut', 'actionPath', 'indexedLeafAtInstalledAnchor', 'updateWitness'))],
+    'sinsemilla-actor': [*REDPALLAS['redpallas-actor'],
+        'Zcash.Validation.Historical.MixedBlockValidation.finishConcreteSinsemilla',
+        'Zcash.Validation.Historical.MixedBlockValidation.finishMConcreteSinsemilla',
+        'Zcash.Validation.Historical.ConcreteSinsemilla.exchange', 'Zcash.Primitives.Pallas.Generators.S',
+        *('Zcash.Primitives.Sinsemilla.' + name for name in ('tree', 'chunks', 'fold', 'step', 'incomplete'))],
+}
 NU8 = {
     'public-nu8': [EXPERIMENTAL, '--public', *(EXPERIMENTAL + '.' + name for name in (
         'resolvedBindingFold_at', 'coverage_of_checked', 'validateConcrete_sound', 'withConcrete',
@@ -306,7 +333,7 @@ def _check_audit_log(where, text, record, arguments, policy):
 
 def verify_audit(branch, directory, source_root, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
-    routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS}.get(branch)
+    routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS, 'sinsemilla': SINSEMILLA}.get(branch)
     where = f'audit {branch}'
     _require(routes is not None, where, 'unknown branch')
     manifest = directory / 'inventory.json'
@@ -316,7 +343,7 @@ def verify_audit(branch, directory, source_root, compiler):
         _identity(selected, compiler_where, extra=('version',))
         _require(isinstance(selected['version'], str), compiler_where, 'invalid version')
     _require(record['compiler'] == compiler, compiler_where, 'does not match selected compiler')
-    checkout = source_root / ('main' if branch == 'redpallas' else branch)
+    checkout = source_root / ('main' if branch in ('redpallas', 'sinsemilla') else branch)
     try:
         checked_lean_toolchain(checkout, compiler['version'])
     except (OSError, KeyError, ValueError) as error:
@@ -375,11 +402,13 @@ def main():
     route = parser.add_mutually_exclusive_group()
     route.add_argument('--nu8', action='store_true')
     route.add_argument('--redpallas', action='store_true')
+    route.add_argument('--sinsemilla', action='store_true')
     args = parser.parse_args()
     if Path.cwd() != ROOT / 'lean':
         parser.error('run from the unified lean/ Lake package')
     args.output.mkdir(parents=True, exist_ok=True)
-    result = inventory(REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN, args.output)
+    routes = SINSEMILLA if args.sinsemilla else REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN
+    result = inventory(routes, args.output)
     (args.output / 'inventory.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     print(json.dumps({'moduleGroups': len(result['modules']), 'routes': list(result['audits'])}))
 
