@@ -31,9 +31,10 @@ The package pins Mathlib and its complete Lake closure, even for a client
 that imports no algebra modules. Lake may clone the whole repository;
 that is not permission to import its verification harness.
 
-From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
-of `public_client`, `witness_client` and `lifecycle_client` against the working copy, checking the
-resolved imports of each. For a fresh, isolated installation on macOS with
+From the ZPOON root, `python3 -B tools/zpoon.py consumer` checks the ordinary
+public target inventory in `examples/public/lakefile.toml`, builds every
+target, checks each resolved import closure, and runs each interpreted and
+compiled against the working copy. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
 `python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision "$(git rev-parse HEAD)"`.
 The latter checks Lake's resolved revision and subdirectory. Both check imports
@@ -41,6 +42,33 @@ and deny network and original checkout reads after provisioning. The portable
 quick command does not claim sandbox isolation. The separate
 [downstream suite](../examples/downstream) includes integration examples with
 runtime backends and external vectors; these are not pure install prerequisites.
+
+## Route assurance
+
+Read each row as a conditional claim about the named route, not a claim
+about every consumer of a primitive. This checkout targets historical
+V1–V6 through NU7. The related NU8 track is an opt-in deployment experiment.
+Exact proof declarations and requirement IDs are in the
+[coverage catalog](consensus-coverage.md); execution and its applicability
+are tracked separately in [qualification](qualification.md).
+
+| Route and entrypoint | Domain and local work | Checked conclusion and what remains | Consumer and evidence scope |
+| --- | --- | --- | --- |
+| `mixed_block_commitments_probe --checked-history`; `MixedBlockValidation.validateExact` | Historical V1–V6. Exact original spans, resolved context, header policy, state effects and checked append; native primitive exchanges. | `validateExact_success_source` and `validateExact_success_admission` attach source and time eligibility. Need truthful primitive/authorization exchanges, parent fidelity and admitted deployment. A supplied prefix is not authenticated ancestry. | `PublicClient.lean` / `public_client` is a pure boundary smoke, not a history run. Historical worker and comparison evidence are distinct. |
+| `mixed_block_commitments_probe --concrete-blake-history`, `--concrete-sha-history`, `--sapling-recovery-history` | Historical opt-ins: BLAKE2b-256 batch and MMR; additionally block SHA-256/SHA256d on the SHA route; Sapling recovery only on its separate route. | `ConcreteBlake.staged_success_pure`, `ConcreteSha.validateExactM_installed`, `finishMConcreteRecovery_success_truthful`. Reached Script/signature/proof, header and other tree meanings and parent representation remain. SHA here is not a claim about all SHA in Script or providers. | `Blake2bClient.lean` / `blake2b_client`, `Sha256Client.lean` / `sha256_client`; the recovery actor is separate. Older receipts apply only to their selected mode and build. |
+| `redpallas_history --redpallas-history`; `--sinsemilla-history` | Historical V5/V6 Action sites; local deterministic signatures with original common message per bundle. Sinsemilla option computes separately owned Orchard and Ironwood trees. | `Installed.protocolSignatures` derives role bases through GroupHash; `finishMConcreteSinsemilla_success` and `History.protocolCut` connect the actual request and installed history to the protocol tree and empty root. Native proof/receipt meaning, redundant root checks, Sapling and other provider truth, bounds and predecessor fidelity remain. | `RedPallasClient.lean`, `GroupHashClient.lean`, `SinsemillaClient.lean` and matching `*_client` executables; see historical actor and scoped Sinsemilla readers below. |
+| `Zcash.Chain.Historical.Ironwood.contribution` | Additional single-bundle formal check, supported post-NU6.3 inputs only. | `Input.check_iff` relates the typed decision to the formal verifier. The contribution needs exact accepted source rows, selected deployment and proof/transcript, represented primitive compatibility, fixed bases, extraction and residual binding/opening conditions. | Legacy-format `IronwoodClient.lean` and `ironwood_compare`; [audits and recorded H424 fixture](ironwood.md). No formal result replaces the native verdict. |
+| `Witness.retain` / `view`; `Lifecycle.checked` / `AcceptedLifecycle.consume` | Historical original Orchard/Ironwood occurrences and retained cuts; indexed inclusion, interval answers, updates and conditional spend/accounting composition. | `view_at_cut`, `update_checked`, `consume`. Certified history and initial-root premises; private extraction for supported circuits, positive old value, canonical compression compatibility, exclusion of exceptional paths and padded leaves, note/key consistency and commitment/opening conditions for stronger conclusions. | `WitnessClient.lean` / `witness_client`, `LifecycleClient.lean` / `lifecycle_client`; pure examples use projections, not a live-chain proof. See bounded driver and retained readers below. |
+| `nu8_acceptance` / `nu8_selection` with `--local-redpallas` or `--local-bonsai` | Experimental branch only. Indexed V7 messages; local individual checks and reached Bonsai sites. | Installed/source and greatest-work results are conditional on deployment, provider, admitted history and publication premises. No V7 claim for this checkout. | Experimental `NU8Consumer` and its own evidence must be selected on that branch. |
+| Post-activation local Action compression; concrete Poseidon/nullifier accepted-use bridge | Separate feature checkpoints. | Not claimed by the synchronization baseline. | Pending accepted implementation and source-bound evidence. |
+
+Deterministic signature correctness is not unforgeability, and derived bases
+do not establish generator independence. A successful formal check does not
+manufacture an extracted witness; named upstream native-evaluation roots are
+recorded separately from ordinary logical axioms. Exact historical inventories
+do not authenticate the live public chain. The old `maintenance/index.json`
+capsules retain their original identities (including `no_mathlib` where
+recorded) and are not current qualification.
 
 ## Reusable hashes
 

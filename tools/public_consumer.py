@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 from lean_artifacts import (
     PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
@@ -378,6 +379,33 @@ _PUBLIC_TARGETS = {
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
 
 
+def local_targets(client: Path) -> tuple[str, ...]:
+    """The local aggregate must select precisely the ordinary executable clients."""
+    targets = tuple(name for name in _PUBLIC_TARGETS if name != _IRONWOOD_TARGET)
+    config = tomllib.loads((client / "lakefile.toml").read_text())
+    defaults = config.get("defaultTargets", [])
+    executables = config.get("lean_exe", [])
+    roots = {target: _PUBLIC_TARGETS[target][0] for target in targets}
+    if (len(defaults) != len(targets) or set(defaults) != set(targets) or
+            len(executables) != len(targets) or
+            {entry["name"]: entry["root"] for entry in executables} != roots):
+        raise ValueError("local public client Lake targets differ from the supported inventory")
+    return targets
+
+
+def scan_target(source: Path, package: Path, target: str) -> dict:
+    module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
+    nodes = _scan(source, package, client_module=module)
+    if boundary:
+        _check_focused(nodes, boundary)
+    if target in _PUBLIC_TARGETS and any(name.startswith("Zcash.Experimental.") for name in nodes):
+        raise ValueError(f"stable client imported experimental modules: {target}")
+    if target in ("pallas_client", "redpallas_client", "grouphash_client") and any(
+            name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
+        raise ValueError(f"primitive client imported validation orchestration: {target}")
+    return nodes
+
+
 def _available_targets() -> tuple[str, ...]:
     return (*_PUBLIC_TARGETS, *(name for name in _COMPOSITION_TARGETS
                                 if (ROOT / "examples/downstream" / f"{name}.lean").is_file()))
@@ -490,21 +518,15 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         sources = {}
         for target in selected:
             if target in _PUBLIC_TARGETS:
-                module, boundary = _PUBLIC_TARGETS[target]
+                module, _ = _PUBLIC_TARGETS[target]
                 source = example / f"{module}.lean"
             else:
-                module, boundary = target, ()
+                module = target
                 source = ROOT / "examples/downstream" / f"{module}.lean"
             shutil.copy2(source, consumer)
-            nodes = _scan(consumer / source.name, package, client_module=module)
+            nodes = scan_target(consumer / source.name, package, target)
             if nodes[module]["source_sha256"] != _hash(source):
                 raise ValueError(f"installed client source differs from selected example: {module}")
-            if boundary:
-                _check_focused(nodes, boundary)
-            if target in ("pallas_client", "redpallas_client", "grouphash_client"):
-                for name in nodes:
-                    if name.startswith(("Zcash.Validation.", "Zcash.Chain.", "Zcash.Experimental.")):
-                        raise ValueError(f"primitive Pallas imported validation orchestration: {name}")
             sources[target] = (module, nodes)
         (consumer / "lakefile.toml").write_text(_client_config(requirement, selected))
 

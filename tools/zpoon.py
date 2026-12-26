@@ -471,12 +471,12 @@ def main() -> int:
             before = None
             if manifest.exists() or manifest.is_symlink():
                 before = public_consumer.local_dependency(client, package)
-            targets = ("public_client", "witness_client", "lifecycle_client")
+            targets = public_consumer.local_targets(client)
             clients = {}
             for target in targets:
                 module, _ = public_consumer._PUBLIC_TARGETS[target]
                 source = client / f"{module}.lean"
-                clients[target] = source, public_consumer._scan(source, package, client_module=module)
+                clients[target] = source, public_consumer.scan_target(source, package, target)
             run_checked([LAKE, "build", *targets], client)
             selected = public_consumer.local_dependency(client, package)
             if before is not None and before != selected:

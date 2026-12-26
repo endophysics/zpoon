@@ -1,5 +1,5 @@
 name = "zpoonPublicClient"
-defaultTargets = ["public_client", "focused_client", "pallas_client", "redpallas_client", "grouphash_client"]
+defaultTargets = ["focused_client", "blake2b_client", "blake2s_client", "sha256_client", "public_client", "witness_client", "lifecycle_client", "pallas_client", "redpallas_client", "grouphash_client", "sinsemilla_client"]
 
 [[require]]
 name = "zcashLean"
@@ -20,6 +20,18 @@ root = "LifecycleClient"
 [[lean_exe]]
 name = "focused_client"
 root = "FocusedClient"
+
+[[lean_exe]]
+name = "blake2b_client"
+root = "Blake2bClient"
+
+[[lean_exe]]
+name = "blake2s_client"
+root = "Blake2sClient"
+
+[[lean_exe]]
+name = "sha256_client"
+root = "Sha256Client"
 
 [[lean_exe]]
 name = "pallas_client"

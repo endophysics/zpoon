@@ -1,15 +1,28 @@
 # ZPOON: Lean Zcash consensus core
 
-ZPOON is an executable formal library of Zcash consensus rules in Lean.
+## Overview
+
+ZPOON is an executable Lean specification and library for Zcash consensus,
+not a production node. It starts with original block and transaction bytes,
+resolves the selected era and parent context, checks authorization, constructs
+state effects, and publishes only a checked result. A failed check does not
+publish its candidate state.
+
+Main covers active and historically required rules within its documented
+scope. Configured NU8/V7 acceptance is opt-in on the separate experimental
+branch. The [route assurance table](docs/public-api.md#route-assurance)
+distinguishes the mathematical model, its Lean realization, the workers
+that actually use it, and the remaining native and security premises.
+The goal is to make future specification changes sound to test and
+comparable; faster Lean execution is not evidence of network throughput.
 
 ## Try the public library
 
 First [prepare the checkout](docs/development.md#prepare-a-git-checkout),
 including Lean 4.37.1 and the pinned Lake dependencies. Then run
 `python3 -B tools/zpoon.py consumer` from the repository root.
-It runs the [public client](examples/public/PublicClient.lean)
-interpreted and compiled, without native providers, proving parameters,
-a database or a block corpus.
+It runs the [public examples](docs/public-api.md) interpreted and compiled,
+without native providers, proving parameters, a database or a block corpus.
 For your own Lake package, use the [consumer guide](docs/public-api.md):
 
 ```lean
@@ -20,23 +33,9 @@ import Zcash.Exec    -- pure executable checks
 import Zcash.Proofs  -- kernel-checked claims
 ```
 
-`zcashLean` also provides `Zcash.Primitives.Pallas` for canonical point
-encoding and the binding-key fold. `Zcash.Validation.Historical.Pallas`
-checks the original Action inputs against the selected native calls. This
-is an explicit route, not a change to the default verifier. The package
-pins Mathlib; a focused hash import need not elaborate curve code.
-
-`Zcash.Primitives.Sinsemilla` provides bounded Pallas hash and commitment
-calls. `Zcash.Chain.Historical.SinsemillaConsumer` connects an original
-Action index to the installed Orchard or Ironwood anchor. The opt-in
-`redpallas_history --sinsemilla-history` mode computes both trees locally;
-native proof checks and redundant tree comparisons still gate acceptance.
-See the [indexed client](examples/public/SinsemillaClient.lean).
-
-The same package includes the [Ironwood formal checker](docs/ironwood.md).
-Use `Zcash.Primitives.Ironwood` for typed verification or
-`Zcash.Chain.Historical.Ironwood` for the conditional installed contribution.
-Neither replaces native consensus dispatch or signature checks.
+Use focused imports for parsers and hashes. The [Ironwood formal bridge](docs/ironwood.md)
+has separate opt-in imports for a legacy-format Lean client; it is not part
+of the ordinary umbrella or a replacement for consensus checks.
 
 See [development setup](docs/development.md), [test obligations](docs/test-obligations.md),
 [historical validation](docs/historical-validation.md) and
