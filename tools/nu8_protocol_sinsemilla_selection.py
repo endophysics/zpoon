@@ -121,7 +121,7 @@ def evaluate(out, event, oracle, identity, inputs):
         exact(reply['owner'][2],before['owner'][2] + int(op in ('receive','policy','check')), 'journal revision')
         return before,reply
 
-    def verify(attempt, name, parent, *, late=False):
+    def verify(attempt, name, parent, generation, *, late=False):
         frame = frames[name]
         number = CUT + len(path_to[name])
         exact((attempt['parent'],attempt['receivedAt'],attempt['height'],attempt['profile']),
@@ -138,10 +138,11 @@ def evaluate(out, event, oracle, identity, inputs):
                 historical_trees[name] = child
             attempts_checked['rounds'] += count
             return
-        exact(attempt['scope']['session'],session,'modern checker session')
         prev = caches[parent] if parent in caches else HistoryFrontier(epochs)
-        parsed, effects, child, cache, roles = tree_and_cache(oracle,states[parent],data,attempt,prev,widths,late=late)
         attempts_checked['new'] += 1
+        parsed, effects, child, cache, roles = tree_and_cache(
+            oracle,states[parent],data,frame['receivedAt'],attempt,prev,
+            session=session,generation=generation,job=attempts_checked['new'],width=widths,late=late)
         attempts_checked['rounds'] += len(attempt['action'])
         continuation = cache.cache()
         for field in ('height','historyChild','effects','treeRoots'):
@@ -178,7 +179,7 @@ def evaluate(out, event, oracle, identity, inputs):
         exact(rx['owner'][1],start['owner'][1]+1,'read-only check consumed exact generation')
         a, = rx['attempts']
         exact((a['generation'],a['status']), (start['owner'][1],'ok'), 'new checked generation')
-        expectation = verify(a,name,parent)
+        expectation = verify(a,name,parent,start['owner'][1])
         if inspect:
             _,snapshot = send('inspect','checked',rank=ranks[name])
             states[name] = s = snapshot['detail']
@@ -221,7 +222,7 @@ def evaluate(out, event, oracle, identity, inputs):
         for i, ((item,parent), a) in enumerate(zip(path,result['attempts'],strict=True)):
             failed = late and i == len(path)-1
             exact(a['generation'],start['owner'][1]+i,'fresh replay generation')
-            verify(a,item,parent,late=failed)
+            verify(a,item,parent,start['owner'][1]+i,late=failed)
             if failed:
                 exact((a['reason'], a['stages'][-1]), ('late comparison unavailable','comparison:late'),
                       'late failure missing after action tree work')

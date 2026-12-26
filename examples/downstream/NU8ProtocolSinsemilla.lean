@@ -13,14 +13,6 @@ open Zcash.Primitives.Historical
 open Zcash.Pools.Orchard.Statement
 open Zcash.Validation.Historical
 
-/-- At the installed scope there is no native tree-truth, table-agreement,
-or empty-Action-root premise. The Sapling and other environment conditions
-are unchanged; supplying an opaque snapshot does not establish fidelity. -/
-theorem checked {m q b out} (prior : Fidelity (meaning m) q.before) (providers : Providers m q b)
-    (ok : ProtocolSinsemilla.validateM b q = .ok out) :
-    Source (meaning m) q out.after ∧ NoteTreeValidation.InitialRootAgreement (meaning m).sinsemilla :=
-  ⟨(validateM_installed prior providers ok).source,initial_root m⟩
-
 /-- The selected inventory supplies both invocations for an original
 V7 Action and its binding, with the original enclosing scope and site. -/
 theorem signaturePair (other : Primitives) {i tx row v s n j b x e} {k : Nat}
