@@ -208,7 +208,7 @@ def check_rust_layers(root: Path) -> None:
 
 
 def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = True,
-               sha_output: Path | None = None) -> str:
+               sha_output: Path | None = None, witness_output: Path | None = None) -> str:
     check_rust_layers(ROOT)
     current, exported = current_model(model)
     result = integrity.check(ROOT, current, exported, CONTRACT, expected)
@@ -233,7 +233,14 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         print("downstream manifest", public_consumer.local_dependency(consumer, ROOT / "lean"))
         public_consumer.check_visibility(
             consumer, experimental=(ROOT / "lean/Zcash/Experimental/NU8.lean").is_file())
+    run_checked([LAKE, "env", "lean", "../examples/public/LifecycleFormal.lean"], ROOT / "lean")
     run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
+    import shielded_witness_controls
+    with tempfile.TemporaryDirectory(prefix="zpoon-witness-") as temporary:
+        evidence = witness_output.resolve() if witness_output else Path(temporary) / "bounded"
+        evidence.mkdir(parents=True)
+        counts = shielded_witness_controls.run(ROOT, evidence, lake=LAKE)
+        print("Tests.ShieldedWitness / shielded_witness_controls", json.dumps(counts, sort_keys=True))
     # Bounded verification delegates catalog controls, never the compiled SHA witnesses.
     import concrete_sha_qualification as sha
     with tempfile.TemporaryDirectory(prefix="zpoon-sha-") as temporary:
@@ -248,6 +255,8 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
             run_checked([*audit, "--nu8", str(Path(temporary) / "nu8")], ROOT / "lean")
             run_checked([*audit, "--redpallas", str(Path(temporary) / "redpallas")], ROOT / "lean")
             run_checked([*audit, "--nu8-redpallas", str(Path(temporary) / "nu8-redpallas")], ROOT / "lean")
+            run_checked([*audit, "--grouphash", str(Path(temporary) / "grouphash")], ROOT / "lean")
+            run_checked([*audit, "--sinsemilla", str(Path(temporary) / "sinsemilla")], ROOT / "lean")
         run_checked([LAKE, "build", "historical_worker", "historical_policy_observer",
                      "offline_context_probe"], ROOT / "lean")
         # Share the qualification loader: a zero exit without any tests is not a pass.
@@ -386,9 +395,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256") or None)
     sub = parser.add_subparsers(dest="command", required=True)
+    grouphash = sub.add_parser("grouphash", help="qualify byte-level Pallas GroupHash through Lean and the locked SDKs")
+    commands = grouphash.add_subparsers(dest="grouphash_command", required=True)
+    live = commands.add_parser("run", help="run the full Lean and locked SDK roster into a fresh directory")
+    live.add_argument("--out", required=True, type=Path)
+    live.add_argument("--lean", type=Path, help="override the built grouphash_vectors worker")
+    live.add_argument("--cargo-home", type=Path, help="existing locked crate archive cache (default CARGO_HOME)")
+    live.add_argument("--rust-toolchain", default="1.100.0", help="installed rustup toolchain")
+    live.add_argument("--timeout", type=int, default=240, help="seconds per subprocess")
+    retained = commands.add_parser("read", help="recompare the exact retained observation slice")
+    retained.add_argument("--evidence", required=True, type=Path)
+    retained.add_argument("--manifest-sha256", help="independently selected evidence.json SHA-256")
     sub.add_parser("consumer", help="run the pure public workflows, without vendor or corpus provisioning")
     check = sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
     check.add_argument("--sha-output", type=Path, help="retain the mandatory fast SHA receipt in a fresh directory")
+    check.add_argument("--witness-output", type=Path, help="retain bounded witness observations and merge trace in a fresh directory")
     vendor = sub.add_parser("vendor", help="provision exact vendored sources into a Gitless package")
     vendor.add_argument("dependency", choices=("zebra",))
     vendor.add_argument("--repository", default=ZEBRA_UPSTREAM,
@@ -444,6 +465,9 @@ def main() -> int:
     try:
         if args.command == "nu8-conformance":
             return nu8_conformance.execute(args)
+        if args.command == "grouphash":
+            from grouphash import qualify
+            return qualify.execute(args, ROOT)
         if args.command == "consumer":
             client = ROOT / "examples/public"
             package = ROOT / "lean"
@@ -455,20 +479,26 @@ def main() -> int:
             before = None
             if manifest.exists() or manifest.is_symlink():
                 before = public_consumer.local_dependency(client, package)
-            nodes = public_consumer._scan(client / "PublicClient.lean", package)
-            run_checked([LAKE, "build", "public_client"], client)
+            targets = public_consumer.local_targets(client)
+            clients = {}
+            for target in targets:
+                module, _ = public_consumer._PUBLIC_TARGETS[target]
+                source = client / f"{module}.lean"
+                clients[target] = source, public_consumer.scan_target(source, package, target)
+            run_checked([LAKE, "build", *targets], client)
             selected = public_consumer.local_dependency(client, package)
             if before is not None and before != selected:
                 raise ValueError("client dependency changed during build")
-            bindings = public_consumer.check_resolved_imports(client, package, nodes, offline=False)
-            run_checked([LAKE, "env", "lean", "--run", "PublicClient.lean"], client)
-            binary = client / ".lake/build/bin/public_client"
-            run_checked([str(binary)], client)
-            if public_consumer.local_dependency(client, package) != selected:
-                raise ValueError("client dependency changed during execution")
-            require_package(package)
-            print("consumer binding", json.dumps({"manifest": selected, "executable": identity(binary),
-                  "resolvedImports": len(bindings), "importsSha256": canonical_hash(bindings)}, sort_keys=True))
+            for target, (source, nodes) in clients.items():
+                bindings = public_consumer.check_resolved_imports(client, package, nodes, offline=False)
+                run_checked([LAKE, "env", "lean", "--run", source.name], client)
+                binary = client / ".lake/build/bin" / target
+                run_checked([str(binary)], client)
+                if public_consumer.local_dependency(client, package) != selected:
+                    raise ValueError("client dependency changed during execution")
+                require_package(package)
+                print("consumer binding", json.dumps({"target": target, "manifest": selected, "executable": identity(binary),
+                      "resolvedImports": len(bindings), "importsSha256": canonical_hash(bindings)}, sort_keys=True))
             return 0
         if args.command == "vendor":
             print(json.dumps(provision_vendor(ROOT, args.repository), sort_keys=True))
@@ -535,7 +565,7 @@ def main() -> int:
                 integrity.apply(CONTRACT, candidate)
             return 0
         if args.command == "check":
-            pure_check(model, args.expected_contract_digest, sha_output=args.sha_output)
+            pure_check(model, args.expected_contract_digest, sha_output=args.sha_output, witness_output=args.witness_output)
             return 0
         if args.command == "adversarial":
             import historical_adversarial

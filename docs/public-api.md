@@ -31,8 +31,10 @@ The package pins Mathlib and its complete Lake closure, even for a client
 that imports no algebra modules. Lake may clone the whole repository;
 that is not permission to import its verification harness.
 
-From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
-against the working copy. For a fresh, isolated installation on macOS with
+From the ZPOON root, `python3 -B tools/zpoon.py consumer` checks the ordinary
+public target inventory in `examples/public/lakefile.toml`, builds every
+target, checks each resolved import closure, and runs each interpreted and
+compiled against the working copy. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
 `python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision "$(git rev-parse HEAD)"`.
 The latter checks Lake's resolved revision and subdirectory. Both check imports
@@ -40,6 +42,35 @@ and deny network and original checkout reads after provisioning. The portable
 quick command does not claim sandbox isolation. The separate
 [downstream suite](../examples/downstream) includes integration examples with
 runtime backends and external vectors; these are not pure install prerequisites.
+
+## Route assurance
+
+Read each row as a conditional claim about the named route, not a claim
+about every consumer of a primitive. This checkout targets historical
+V1–V6 through its configured cutoff and opt-in V7 after NU8 activation.
+Exact proof declarations and requirement IDs are in the
+[coverage catalog](consensus-coverage.md); execution and its applicability
+are tracked separately in [qualification](qualification.md).
+
+| Route and entrypoint | Domain and local work | Checked conclusion and what remains | Consumer and evidence scope |
+| --- | --- | --- | --- |
+| `mixed_block_commitments_probe --checked-history`; `MixedBlockValidation.validateExact` | Historical V1–V6. Exact original spans, resolved context, header policy, state effects and checked append; native primitive exchanges. | `validateExact_success_source` and `validateExact_success_admission` attach source and time eligibility. Need truthful primitive/authorization exchanges, parent fidelity and admitted deployment. A supplied prefix is not authenticated ancestry. | `PublicClient.lean` / `public_client` is a pure boundary smoke, not a history run. Historical worker and comparison evidence are distinct. |
+| `mixed_block_commitments_probe --concrete-blake-history`, `--concrete-sha-history`, `--sapling-recovery-history` | Historical opt-ins: BLAKE2b-256 batch and MMR; additionally block SHA-256/SHA256d on the SHA route; Sapling recovery only on its separate route. | `ConcreteBlake.staged_success_pure`, `ConcreteSha.validateExactM_installed`, `finishMConcreteRecovery_success_truthful`. Reached Script/signature/proof, header and other tree meanings and parent representation remain. SHA here is not a claim about all SHA in Script or providers. | `Blake2bClient.lean` / `blake2b_client`, `Sha256Client.lean` / `sha256_client`; the recovery actor is separate. Older receipts apply only to their selected mode and build. |
+| `redpallas_history --redpallas-history`; `--sinsemilla-history` | Historical V5/V6 Action sites; local deterministic signatures with original common message per bundle. Sinsemilla option computes separately owned Orchard and Ironwood trees. | `Installed.protocolSignatures` derives role bases through GroupHash; `finishMConcreteSinsemilla_success` and `History.protocolCut` connect the actual request and installed history to the protocol tree and empty root. Native proof/receipt meaning, redundant root checks, Sapling and other provider truth, bounds and predecessor fidelity remain. | `RedPallasClient.lean`, `GroupHashClient.lean`, `SinsemillaClient.lean` and matching `*_client` executables; see historical actor and scoped Sinsemilla readers below. |
+| `Zcash.Chain.Historical.Ironwood.contribution` | Additional single-bundle formal check, supported post-NU6.3 inputs only. | `Input.check_iff` relates the typed decision to the formal verifier. The contribution needs exact accepted source rows, selected deployment and proof/transcript, represented primitive compatibility, fixed bases, extraction and residual binding/opening conditions. | Legacy-format `IronwoodClient.lean` and `ironwood_compare`; [audits and recorded H424 fixture](ironwood.md). No formal result replaces the native verdict. |
+| `Witness.retain` / `view`; `Lifecycle.checked` / `AcceptedLifecycle.consume` | Historical original Orchard/Ironwood occurrences and retained cuts; indexed inclusion, interval answers, updates and conditional spend/accounting composition. | `view_at_cut`, `update_checked`, `consume`. Certified history and initial-root premises; private extraction for supported circuits, positive old value, canonical compression compatibility, exclusion of exceptional paths and padded leaves, note/key consistency and commitment/opening conditions for stronger conclusions. | `WitnessClient.lean` / `witness_client`, `LifecycleClient.lean` / `lifecycle_client`; pure examples use projections, not a live-chain proof. See bounded driver and retained readers below. |
+| `nu8_acceptance` / `nu8_selection` (without local signature options) | Configured NU8. Local block SHA, exact typed resolution, fees and both lockboxes, native Script/PQ and shielded jobs, interpreted Action exchange. | `Acceptance.validateM_concreteSha_sound` and `Selection.source_greatest` require parent, deployment, authorization, header/time and tree meanings. Retryable future time is not a permanent verdict; publication compares known eligible checked histories only. | Opt-in `lake build NU8Consumer` after `nu8_inventory.py`; runtime evidence is separate. |
+| `nu8_acceptance` / `nu8_selection --local-redpallas` | V7 original per-site messages, including binding; local deterministic checks in serial or bounded parallel authorization, with native verdicts still required. | `RedPallas.validateM_installed`, `Installed.authorization` and `RedPallas.publication`; fixed role bases are used, but the generic protocol theorem still requires `FixedBaseAgreement`. Header, Action/Sapling exchanges, aggregate proof, remaining receipts and predecessor truth stay explicit. Batch aggregate alone cannot publish. | `NU8RedPallasComposition` in the opt-in aggregate checks original-site and installed-state readback. See [runtime scope](nu8-consumers.md). |
+| `nu8_acceptance` / `nu8_selection --local-bonsai` | Reached PQ Script sites in the configured NU8 route, sharing the selected SHA. | `Acceptance.validateM_local_sound` derives verifier refinement, not provider truth, SHA implementation, signature security or public ancestry. Native SHA remains in this route. | `V7PQ` in the aggregate; use separate acceptance/selection observations for actual adoption. |
+| Post-activation local Action compression; concrete Poseidon/nullifier accepted-use bridge | Separate feature checkpoints. | Not claimed by the synchronization baseline. | Pending accepted implementation and source-bound evidence. The historical local tree route is available here, but post-activation Action still uses its interpreted exchange. |
+
+Deterministic signature correctness is not unforgeability, and derived bases
+do not establish generator independence. A successful formal check does not
+manufacture an extracted witness; named upstream native-evaluation roots are
+recorded separately from ordinary logical axioms. Exact historical inventories
+do not authenticate the live public chain. The old `maintenance/index.json`
+capsules retain their original identities (including `no_mathlib` where
+recorded) and are not current qualification.
 
 ## Reusable hashes
 
@@ -100,6 +131,97 @@ Set `OUT` to an absolute scratch directory. `pallas_historical` is the
 explicit original-input worker. `pallas_arithmetic` is a qualification
 target, not a verifier. Neither is imported by the public library.
 
+## Pallas GroupHash
+
+`Zcash.Spec` exports `GroupHash.Input.Frames`, `Fits` and `Registered` without
+curve or execution imports. `Zcash.Primitives.Pallas.GroupHash.Profile`
+connects those bytes to the actual frame builders, exact API acceptance and
+bidirectional coverage of the fixed-point registry.
+
+Import `Zcash.Primitives.Pallas.GroupHash`. `hash domain message` takes two
+`List UInt8` values, including embedded zeroes and non-UTF-8 data. `none`
+means the domain exceeds 227 bytes or the first BLAKE2b byte count
+`160 + message.length + domain.length` does not fit in 128 bits. The group
+identity is a valid `some` result. `hash_eq_some_iff` and `exists_unique`
+relate it to the selected XMD, signed SWU and isogeny equations. Use `text`
+only for textual sites; `specialize` keeps the supplied interpreter outside
+the byte API's domain.
+
+`Zcash.Primitives.Pallas.GroupHash.Bases` derives `fixedBaseAgreement`,
+`bindingKey_spec` and `verify_iff` for that specialization. Import
+`Zcash.Primitives.Pallas.GroupHash.Ledger` for the whole generator registry:
+`ledger.s j` uses exactly four little-endian bytes for `j : Fin 1024`.
+`fixed` also proves the canonical encoding and nonidentity at those sites.
+The [external client](../examples/public/GroupHashClient.lean) checks a
+non-registry input. Calculating public constants proves neither generator
+independence nor random-oracle security.
+
+Import `Zcash.Validation.Historical.GroupHash` for
+`RedPallas.Installed.protocolSignatures` and the provider and local
+`actionInstalledDeltasGroupHash` theorems. They discharge the named bases,
+not the aggregate-proof, extraction or non-equivocation premises.
+
+From the repository root, with `OUT` an absolute scratch directory:
+
+```sh
+(cd lean && lake build grouphash_vectors +Zcash.Primitives.Pallas.GroupHash.Profile +Zcash.Validation.Historical.GroupHash)
+(cd lean && lake env lean ../tools/grouphash/Claims.lean)
+(cd lean && lake env python3 -B ../tools/pallas/inventory.py --grouphash "$OUT/audit")
+python3 -B tools/public_consumer.py --target grouphash_client --report "$OUT/client.json"
+python3 -B tools/zpoon.py grouphash run --out "$OUT/native"
+python3 -B tools/zpoon.py grouphash read --evidence "$OUT/native"
+```
+
+The live comparison needs the locked Cargo archives locally. The public
+Pasta API accepts UTF-8 domains; a separately recorded SDK overlay exposes
+binary domains and intermediate stages. The reader recomputes expectations
+and compares retained observations, not the excluded executables. To regenerate
+only the untrusted proof hints, run `lake env lean --run
+../tools/grouphash/Certificates.lean Zcash/Primitives/Pallas/GroupHash 4`
+from `lean/` after building the byte API and `Generators`.
+
+### Reading a GroupHash review slice
+
+`tools/grouphash/review.py issue` and `verify` apply the same checks to the
+selected revision, source inventory, contract, audit compiler, public client,
+gate exit codes and native receipts. A successful retained gate is not a
+fresh run. `execution.reuse` names the earlier revision, evidence manifest
+and observations reused, when applicable. The recorded H424 fixture is
+selected but not executed. `claims.log` must be supplied and nonempty; it is
+ancillary pretty-printed text, **not** a checked statement export. The
+registered declarations and private audit roots are checked separately.
+
+The public reader checks the parsed Lake selection and package inputs without
+opening the original sandbox. The client-local raw manifest digest is a
+recorded observation: the original Lake JSON bytes are not retained.
+For this Lean 4.37.1 full public build, ordinary and meta edges to split
+`module` sources in the package and vendored ports, and to the pinned
+`Init`, `Lean`, `Std` and `Mathlib` imports, require `.olean`, `.olean.private`,
+`.olean.server`, `.ir` and `.ir.sig`. Legacy package sources without a
+`module` header require only `.olean`. Other external namespaces get partial
+coverage. These records describe availability, not which regions Lean loaded.
+
+The native reader checks the selected Lean release and source commit,
+the observer manifest and lock, Cargo invocation, SDK source routing and
+build/run identities. Only the combined review compares the worker's reported
+Lean version to the audit account. An explicit worker override does not
+establish execution of the selected build. Neither reader authenticates
+excluded binaries, their derivation from source, or execution itself.
+
+From a verified source export relocated to `main/`, with the independently
+selected revision, source inventory and evidence manifest digest:
+
+```sh
+python3 -B tools/grouphash/review.py verify --revision "$REV" \
+  --source-inventory "$INVENTORY" --archive "$ARCHIVE" \
+  --manifest-sha256 "$PIN" --data "$OUT/evidence"
+python3 -B tests/grouphash_review_controls.py --revision "$REV" \
+  --source-inventory "$INVENTORY" --manifest-sha256 "$PIN" --data "$OUT/evidence"
+```
+
+The controls use disposable archives and newly selected hashes for semantic
+faults. The separate original-pin control checks only transport integrity.
+
 ## Deterministic RedPallas
 
 `Zcash.Spec` exports the wire admission, role selection and challenge model.
@@ -138,6 +260,27 @@ success against a negative Item cannot distinguish a bad proof from a native
 signature failure. No refusal publishes a new parent. The default actor
 and the randomized pilot have no new publication authority.
 
+## Local historical Sinsemilla
+
+Import `Zcash.Primitives.Sinsemilla` for `hash`, `hashToPoint`, `commit`
+and `shortCommit`; malformed labels and lengths above 2,530 bits are distinct
+from a well-formed computation returning `ok none`. `tree` is the canonical
+tree adapter, not an unrestricted decoder. Import `Zcash.Primitives.Sinsemilla.Protocol`
+for `protocolHash` and `protocol.compression`, and
+`Zcash.Chain.Historical.SinsemillaConsumer` for original Action position,
+installed leaf/root and witness update results.
+
+Use `redpallas_history "$SHA_BATCH" "$BLAKE_BATCH" --sinsemilla-history "$INITIALIZE" --note-tree "$NATIVE"`
+on the historical checked-history frames. `finishMConcreteSinsemilla`
+computes the reply from the actual checked tree request; its observer only
+records the reply. The corresponding pure finisher uses the same tree
+interpretation. Orchard and Ironwood append and install separately, and
+their installed roots feed history construction. Native Sapling, other
+successful receipt meanings and redundant whole-tree comparisons remain.
+`tools/sinsemilla/acceptance.py verify` reads its selected historical
+campaign; this does not assert universal agreement with native code.
+Importing these modules does not select a post-activation local Action provider.
+
 ## Ironwood formal route
 
 Use the [Ironwood client](../examples/public/IronwoodClient.lean) with the
@@ -148,6 +291,219 @@ build, separate from `import Zcash`. A parser or hash client need not load
 the verifier. `Zcash.Experimental.NU8.Acceptance.Ironwood.consume` also
 requires the accepted resolved frame and the separately indexed signature
 sites. No formal check replaces native acceptance or signature checks.
+
+## Retained Orchard and Ironwood witnesses
+
+Import `Zcash.Chain.Historical.Witness.Proofs`. The
+[dependency-only client](../examples/public/WitnessClient.lean) runs with
+`python3 -B tools/public_consumer.py --target witness_client`. Its small
+projection and compression function exercise the API, **not** authorization.
+
+* Use `retain` once per pool on the same certified controller, then `view store k`.
+  Cut zero is prescribed genesis; cut `k` includes exactly the first `k` accepted
+  positive-height records. Record `j` has height `j+1`. The logical scope fixes
+  the deployment, interpretation, pool and exact original bytes, projections,
+  heights and installed roots, including quiet blocks. A root, height, TxID,
+  imported frontier or supplied map does not authenticate that scope.
+* `View.atPosition i` selects by **global position in this pool**; it returns
+  the event and path with the selected scope and cached tree. A missing view
+  is unavailable, not absence. With `Branch.Certified`, the fixed primitive
+  interpretations, checked-transition resource/truth premises and
+  `InitialRootAgreement`, `retain_available`, `view_at_cut`, `Accepted.track_iff`
+  and `Accepted.inclusion` give completeness for strict positions, original
+  attribution and agreement with the installed, registered root. For supplied
+  projections use `track` and `recheck` conditionally: validation of the originals,
+  canonical commitment decoding and the capacity bound are separate issues.
+  `action_path` connects the actual authorized row, append position and anchor.
+* Siblings run leaf to root. The position bits choose sides, level 0 combines
+  leaves, and the 32 canonical nodes use the existing padding, domain and
+  exceptional result. `recheck_iff` compares the original event and independent
+  sibling intervals. `Path.recomputeRoot` checks only geometry and an equation.
+  Even padding can satisfy that equation. No injectivity, private ownership,
+  spendability or circuit-membership extraction follows. The Action circuit's
+  noncanonical/exceptional intermediates and zero-old-value waiver are unchanged.
+* `Tracked.update` appends the **actual** new source segment; `Tracked.added`
+  addresses offsets in it. `update_checked`, `update_split`, `added_eq_track`
+  and `update_no_events` distinguish refresh, composition, new positions and
+  no-change tree data. An old registered anchor can remain valid
+  (`Accepted.historicalAnchor`). It never selects an earlier freshness cut.
+* `View.interval a b n` scans original Actions at indices `[a,b)`, including
+  disabled spends/outputs and zero balances. Invalid bounds are distinct from
+  absence and a `Counterexample` with exact coordinates. `Certificate.join`
+  requires the same source, pool, key and meeting endpoint. `recheckJoin`
+  revalidates untrusted requests. `candidateFreshFromHistory` needs the complete
+  parent prefix plus absence in the actual preceding candidate Actions and
+  their ordered insertions. `candidateFresh` keeps supplied-map exactness as
+  a premise. No discarded prefix, private note or nullifier derivation is inferred.
+* Follow the controller's actual outcome and handle list with `Observer.follow`.
+  Only the published suffix is applied, starting at its retained ancestor.
+  A failed switch keeps the old snapshots, not the private attempt. Use
+  `Observer.liveHandle` and `liveView` for the local owner and current generation;
+  even a repeated tip retires old handles. A logical certificate can still describe
+  its original branch. `shared_after_switch` justifies `transport` through the
+  common prefix. Recheck a changed suffix. No observer result affects admission,
+  branch eligibility or selection.
+
+**Retention and work.** A frontier alone cannot recover old siblings. Keep the
+original records and persistent sparse nodes, a shared table of 33 empty roots
+and one checkpoint per cut per pool. The algorithm builds the table with 32
+merges and copies one spine (32 merges plus a leaf) per insertion; unaffected
+subtrees are shared. Lookup traverses 32 levels without hashing. These are
+algorithm counts, not timings. Single-position refresh also copies the old
+source list spine; it does not rehash the old leaves. The observer instead
+drops one checkpoint per undo and pushes the published records only. Selecting
+a checkpoint walks back from the tip. Constructing the chronological scope
+traverses the retained branch; locating the original event materializes that
+pool's event list. Interval checks walk at most `b` list cells for bounds,
+skip `a` cells and scan the selected transactions/Actions until a hit. Unavailable
+data, malformed commitments or overcapacity do not partially commit an update.
+
+**Evidence.** `python3 -B tools/zpoon.py check` runs the bounded driver, checks
+every result and the compression trace, and requires the witness, publication
+and reference-reader regression cases. Use `--witness-output DIR` to retain
+`bounded.jsonl` and `merges.log` in a fresh directory. To run only the driver
+and oracle, from `lean/` with `OUT` set to a directory outside the checkout:
+
+```sh
+lake build +Zcash.Chain.Historical.Witness.Proofs +Tests.HistoricalGenesisFixtures
+lake env lean --run Tests/ShieldedWitness.lean > "$OUT/witness.jsonl" 2> "$OUT/merges.log"
+python3 -B ../tools/shielded_witness_controls.py "$OUT/witness.jsonl" "$OUT/merges.log"
+```
+
+The last case traces actual test-interpretation calls per level for initial
+construction, a three-leaf refresh, retained lookup, interval lookup, a fresh
+six-leaf build and a path equation. It is not a native throughput measurement.
+
+The separate `tools/shielded_witness_history.py` stage/run/verify commands use
+configured NU6.3 originals, retained receipts and reference snapshots, fresh
+selected native checks, mined alternative headers and the locked
+`shielded_witness` Cargo example. Both streams use Orchard Merkle CRH, not
+a shared leaf index. The read-only branch probe rebuilds the previous store
+per comparison batch, follows the actual publication and compares against fresh
+reconstruction. It allows up to 1,024 requests and 8,192 table rows. A separate
+native session checks reached compression calls; missing or inconsistent data
+refuse observation. SDK `IncrementalWitness` comparisons are bounded execution,
+not a proof of Sinsemilla, circuit security or collision resistance.
+
+At each observed cut, the history checker derives activation from the frozen
+deployment and reconstructs both pools from the selected originals and checked
+SDK prefix roots. It checks signed bundle flows, encoded frontiers, counts,
+roots and exact maps, including the initial anchor and distinct block-end roots.
+A refusal must preserve the preceding verified publication, independently of
+generation or progress. Retained reference comparisons require the pinned
+actors for the era, matching component declarations, counts, scalar identities
+and completion records. `fullRawSnapshots` describes the original run; the
+compact delivery does not include the raw reference component files. Comparing
+their declared hashes is not recomputation of withheld data.
+
+For a detached review, use an independently trusted reader from the same
+source revision. Keep `index.json` and the four `.tar.xz` files together.
+Run `python3 -B tools/shielded_witness_review.py verify DIR --index-sha256 DIGEST`
+with the index digest supplied separately. The reader needs Python 3.11+
+but no Git checkout, compiler, native binaries or network. It extracts fresh
+regular files; checks source, contract, dependency and actor identities; and
+recomputes bounded cases, genuine transcript comparisons and rebound negative
+controls. It does not rerun Lean, the miners or the omitted native executables.
+The selected SDK versions are `incrementalmerkletree` 0.9.0 and `orchard` 0.16.0.
+The model's fixed hash is deliberately not their production implementation.
+
+### Conditional Orchard and Ironwood spend lifecycle
+
+Import `Zcash.Chain.Historical.Lifecycle`. The [external
+client](../examples/public/LifecycleClient.lean) consumes `Lifecycle.checked`
+from a successful refining controller call; its executable uses a projection
+model to distinguish interval, pool and Action order. Run it in isolation
+with `python3 -B tools/public_consumer.py --target lifecycle_client`.
+
+| Pool and selected era | Original bytes and installed state | Private assignment |
+|---|---|---|
+| Orchard NU5 through NU6.1 | `structural`, insecure pre-NU6.2 | No extraction. Supply a separate ordered creator relation to `Earlier.opening` or stop at the public output. |
+| Orchard NU6.2 | `structural`, fixed | Conditional `FiniteExtraction` for this plan; no post-NU6.3 adapter. |
+| Orchard NU6.3 and NU7 | `structural`, post-NU6.3 | Conditional extraction; restricted receiver. |
+| Ironwood before NU6.3 | No admitted Actions | None |
+| Ironwood NU6.3 and NU7 | `structural`, post-NU6.3, independent pool | Conditional extraction; cross-address permission uses the original flags. |
+
+`structural` uses a certified parent, an observed edge, initial-root agreement
+and the three indexed projections in `Site`. It gives the parent anchor
+alternatives, full-prefix and earlier-candidate freshness, insertion and
+**new** output. No secret, extraction or hash binding is needed. A cut counts
+positive-height accepted blocks from genesis, not MMR leaves. A root is not
+a branch, cut or pool identifier. `Structural.live_anchor` and
+`follow_parent_anchors` use exact retained observers. After a switch,
+`follow_shared_parent_cut` transports a common original prefix under a fresh
+handle; a displaced certificate still describes only its retained source.
+
+`checked` selects the original plan under the selected receipt and adapter
+meanings. `Authorized.extract` obtains rows under finite extraction, not
+from public bytes. `AcceptedLifecycle` is indexed by edge, pool, transaction,
+Action, plan and witness. Its `accounted` result substitutes that returned
+list's `totalNet` into the installed ledger, keeping the other transactions.
+`zero_or_path` preserves the old-value-zero waiver. Neither a disabled flag
+nor zero public balance deletes an Action or its signature.
+
+For nonzero spends `AcceptedLifecycle.origin` derives `Earlier` at the
+**old** path position or `OriginFailure`. Use `atCut` for a particular backed
+cut. `CompressionAgreement` identifies canonical source calls with the fixed
+statement interpretation. Failure includes exceptional old commitment, a
+padding opening outside the inserted prefix, or a zero, noncanonical or
+conflicting ordered query on a valid derivation of this path against that
+prefix. Excluding these finite alternatives is sufficient, not necessary;
+`Ordinary` alone does not exclude them. `matchCreator` uses the creator's
+own revision and the same assignment. Its remaining alternatives are
+exceptional openings, distinct points with the same x, or different openings
+of one point. On success old rho decodes the **creator's** public nullifier.
+
+`connected` requires two forward extensions to one accepted tip in one pool.
+Identical nullifier preimages imply identical insertion positions. For equal
+openings one also needs a defined commitment and equal `nk`; neither follows
+from x, receipt success or a recovery key theorem. No link across forks,
+knowledge of signing keys, hidden supply before the fix, or game bound follows.
+
+Import `Zcash.Chain.Historical.Lifecycle.Adapters` separately for the installed
+local signature path (`localAuthorization`, `redPallas`) and the successful
+post-NU6.3 ordered extraction branch (`postNu63`). The former still needs
+aggregate meaning; the latter still needs protocol bases, ordered relations
+and the binding residual conditions. Neither treats a compatibility or
+security failure as an ordinary consensus error.
+The separate [formal client](../examples/public/LifecycleFormal.lean) consumes
+`FormalUse.alternatives`. It keeps the deployment's classified failure, or
+uses its exact extracted list under fixed bases and residual conditions.
+Like the Ironwood client it uses a non-`module` file. After building the
+dependencies, run `lake env lean ../examples/public/LifecycleFormal.lean`
+from `lean/`; `zpoon.py check` also elaborates it.
+
+The configured route is a separate qualification, not a way to ask a
+validator for a note. With the retained H0–428 inputs and outputs, run:
+
+```sh
+python3 -B tools/lifecycle_history.py verify --inputs "$INPUTS" --output "$OBSERVED"
+python3 -B tools/lifecycle_history.py challenge --inputs "$INPUTS" --output "$OBSERVED"
+```
+
+`lifecycle_notes` (the locked `offline-native` example) decrypts controlled
+fixtures and checks their actual commitments, nullifiers, roots and witness
+updates. `tools/lifecycle_notes.py` compares that report to original wire
+fields. `lifecycle_history.py` rechecks the supplied original branch, live
+witness and native actor observations. The same-transaction candidate prefix
+is reconstructed from original order; the live observer answers block
+intervals. `tools/lifecycle_review.py verify DIR --index-sha256 DIGEST`
+combines both lanes with the H422 ordered amount check, bounded models,
+selected contract and installed client. Use an independently trusted reader
+and digest. It does not execute programs from the delivery.
+
+The detached reader checks each theorem's recorded dependency graph and
+compiler substitutions against the selected metadata. Only a provisioned
+Lean export checks private bodies. The reader also binds each recorded
+actor to its launch slot, build and checksum, without opening omitted
+binaries. `compressionCoverage` counts every tapped result compared with
+the source-bound SDK tables, including installation and restoration.
+A native null is totalized to zero; an unsupported query is not counted
+as a match. These are finite consistency checks, not new verifier runs.
+
+These source-history certificates are not compact exclusion proofs. A future
+Tachyon experiment could compare inclusion, interval composition and reorg
+semantics against this baseline. It would still need its own evolving-nullifier,
+succinct exclusion, privacy and service-availability arguments.
 
 ## Source and build identity
 
@@ -191,7 +547,8 @@ fresh execution, contract check or verification of absent binaries.
 ## Imports and promises
 
 `Zcash` combines `Zcash.Spec`, `Zcash.Exec`, `Zcash.Proofs` and the
-primitive and historical Pallas and RedPallas entries described above. Import only
+primitive and historical Pallas, GroupHash, RedPallas, Sinsemilla, witness and
+lifecycle entries described above. Import only
 what you need. Use ordinary imports; `meta import` additionally loads code for
 interpretation. Do not rely on `import all`, implementation bodies hidden by
 the module system, equation lemmas, private constructors or the shape of

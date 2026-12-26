@@ -1,5 +1,6 @@
 """Check retained artifact groups after binding their edges to selected source."""
 
+from collections.abc import Iterable
 from pathlib import Path
 import re
 
@@ -26,8 +27,8 @@ def _regions(rows, allowed):
     return regions
 
 
-def check(bindings: list[dict]) -> int:
-    """Count resolved modules with coherent artifact records within this observation."""
+def check(bindings: Iterable[dict], *, module_modes: dict[str, bool] | None = None) -> int:
+    """Check coherent records; selected split/legacy modes require exact coverage."""
     groups = {}
     for edge in bindings:
         module = edge['module']
@@ -46,6 +47,9 @@ def check(bindings: list[dict]) -> int:
             prior_digest, prior_regions, allowed = prior
         regions = _regions(edge['available_regions'], allowed)
         if prior is None:
+            if module_modes is not None and module in module_modes:
+                required = allowed if module_modes[module] else set()
+                require(regions.keys() == required, f'client required artifact regions: {module}')
             groups[module] = digest, regions, allowed
         else:
             require(digest == prior_digest, 'client artifact identity')

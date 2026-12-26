@@ -23,6 +23,9 @@ PALLAS_PORT = frozenset({
     'CompElliptic.CurveOrder', 'CompElliptic.Curves.Pasta', 'CompElliptic.Encodings.Common',
     'CompElliptic.Encodings.Pasta', 'CompElliptic.Fields.Pasta', 'CompElliptic.Fields.Residue',
     'CompElliptic.Fields.Sqrt', 'CompElliptic.ScalarMul', 'CompPoly.Fields.PrattCertificate',
+    'CompElliptic.Curves.IsoPasta', 'CompElliptic.Hashing.PastaSSWU',
+    'CompElliptic.Hashing.SimplifiedSWU', 'CompElliptic.Isogenies.ThreeIsogeny',
+    'CompElliptic.Isogenies.Homomorphism', 'CompElliptic.Isogenies.VeluCertificates',
 })
 IRONWOOD_LEGACY = frozenset({
     'Zcash.Primitives.Ironwood', 'Zcash.Primitives.Ironwood.Verifier',
@@ -35,6 +38,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Chain.Historical.Ironwood', 'Zcash.Chain.Historical.Ironwood.Installed',
     'Zcash.Pools.Orchard.Statement.Ironwood', 'Zcash.Pools.Orchard.Statement.Ironwood.Correspondence',
     'Zcash.Pools.Orchard.Statement.Ironwood.Primitives',
+    'Zcash.Pools.Orchard.Statement.Ironwood.SinsemillaTransport',
+    'Zcash.Pools.Orchard.Statement.Ironwood.Sinsemilla',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
@@ -92,7 +97,7 @@ def vendor_modules(files: dict[str, str]) -> set[str]:
 
 
 def declaration_exclusions(files: dict[str, str]) -> list[str]:
-    """Keep the original Pallas declaration audit; added external modules use focused audits."""
+    """Audit the deterministic Pallas port directly; verifier modules use focused audits."""
     return sorted(vendor_modules(files) - PALLAS_PORT)
 
 

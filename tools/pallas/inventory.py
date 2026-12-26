@@ -28,6 +28,29 @@ EXPERIMENTAL = 'Zcash.Experimental.NU8.Acceptance.Pallas'
 SIGNATURE = 'Zcash.Primitives.RedPallas'
 ADOPTION = 'Zcash.Validation.Historical.RedPallas'
 HISTORICAL_BUILD_PLAN = 'Zcash.Validation.Historical.ActionAuthorization.buildPlan'
+GROUPHASH = PRIMITIVES + '.GroupHash'
+GROUPHASH_WORKER = 'Zcash.Runtime.Pallas.GroupHash'
+GROUPHASH_ROUTES = {
+    'grouphash-stages': [GROUPHASH + '.Profile', '--primitives', *(GROUPHASH + '.' + name for name in (
+        'Input.Frames', 'Input.Fits', 'Input.Registered', 'frames', 'fits_iff', 'registered_iff',
+        'Admitted', 'Expands', 'expands_iff', 'expand_eq_model', 'digestToBase_val', 'Maps', 'maps_iff',
+        'mapToIso_finish_independent', 'mapToIso_x_of_ta_zero', 'mapToIso_parity', 'xDiv_ne_zero',
+        'combine_eq_map_add', 'combine_eq_zero_iff', 'Derives', 'hash', 'hash_eq_some_iff', 'hash_eq_none_iff',
+        'exists_unique', 'encoding', 'kernelHash_eq', 'Certificate.check_sound', 'Certificate.chunks',
+        'Certificate.Verified.sound', 'ledger', 'fixed')),
+        'CompElliptic.Isogenies.ThreeIsogeny.map_add', 'CompElliptic.Curves.Pasta.Pallas.iso_map_coordinates',
+        'Zcash.Primitives.Blake2b512.hash_eq_model'],
+    'grouphash-bases': [GROUPHASH + '.Bases', '--primitives', *(GROUPHASH + '.' + name for name in (
+        'specialize', 'specialize_eq', 'protocolBases', 'fixedBaseAgreement', 'roleBaseAgreement',
+        'bindingKey_spec', 'nullifierK', 'verify_iff'))],
+    'grouphash-installed': ['Zcash.Validation.Historical.GroupHash', '--public',
+        HISTORICAL + '.actionInstalledDeltasGroupHash', ADOPTION + '.Installed.protocolSignatures',
+        ADOPTION + '.Installed.actionInstalledDeltasGroupHash'],
+    'grouphash-worker': [GROUPHASH_WORKER, '--worker', f'_private.{GROUPHASH_WORKER}.0.{GROUPHASH_WORKER}.observe',
+        *(GROUPHASH + '.' + name for name in ('hash', 'expand', 'combine', 'mapToIso', 'digestToBase')),
+        'Zcash.Primitives.Blake2b512.unpersonalized', PRIMITIVES + '.encode', PRIMITIVES + '.Generators.S',
+        'CompElliptic.Isogenies.ThreeIsogeny.map', 'CompElliptic.Fields.TonelliShanks.sqrt?'],
+}
 MAIN = {
     'public-primitives': [PRIMITIVES, '--primitives'],
     'public-main': [HISTORICAL, '--public', *(HISTORICAL + '.' + name for name in (
@@ -59,6 +82,34 @@ REDPALLAS = {
         'Zcash.Primitives.Blake2b512.hash',
         *('Zcash.Validation.Historical.MixedBlockValidation.' + name for name in
           ('prepareExactM', 'finishM', 'publishState'))],
+}
+SINSEMILLA = {
+    'sinsemilla-kernel': ['Zcash.Primitives.Sinsemilla', '--primitives',
+        *('Zcash.Primitives.Sinsemilla.' + name for name in (
+            'chunk_bit', 'chunks_readback', 'padding_zero', 'steps_bound', 'incomplete_failure',
+            'incomplete_defined', 'step_rule', 'fold_append', 'fold_nonidentity', 'blind_bits',
+            'blind_identity', 'hashToPoint', 'hashToPoint_eq', 'commit', 'commit_eq', 'shortCommit_eq',
+            'derivedPoint_eq', 'derivedCommit_eq', 'ofLedger', 'tree', 'tree_readback', 'note_eq',
+            'ivk_eq', 'merkle_eq', 'canonical', 'inclusion_walk'))],
+    'sinsemilla-protocol': ['Zcash.Primitives.Sinsemilla.Protocol', '--primitives',
+        'Zcash.Primitives.Pallas.GroupHash.hash_eq_some_iff', 'Zcash.Primitives.Pallas.GroupHash.ledger',
+        'Zcash.Primitives.Sinsemilla.protocol', 'Zcash.Primitives.Sinsemilla.protocolHash',
+        'Zcash.Primitives.Sinsemilla.protocolShortCommit'],
+    'sinsemilla-history': ['Zcash.Chain.Historical.SinsemillaProtocol', '--chain',
+        'Zcash.Chain.Historical.Sinsemilla.protocolExchange', 'Zcash.Chain.Historical.Sinsemilla.History.protocolCut',
+        'Zcash.Chain.Historical.Sinsemilla.preparedRun',
+        'Zcash.Primitives.Sinsemilla.initialRoot', 'Zcash.Validation.Historical.ConcreteSinsemilla.truthful',
+        *('Zcash.Validation.Historical.MixedBlockValidation.' + name for name in (
+            'finishConcreteSinsemilla', 'finishMConcreteSinsemilla',
+            'finishConcreteSinsemilla_source', 'finishMConcreteSinsemilla_success')),
+        *('Zcash.Chain.Historical.Sinsemilla.' + name for name in (
+            'Observed.ofPure', 'Observed.ofStaged', 'Observed.installed', 'Observed.nonTreeNativeMeanings',
+            'History.step', 'History.acceptedCut', 'actionPath', 'indexedLeafAtInstalledAnchor', 'updateWitness'))],
+    'sinsemilla-actor': [*REDPALLAS['redpallas-actor'],
+        'Zcash.Validation.Historical.MixedBlockValidation.finishConcreteSinsemilla',
+        'Zcash.Validation.Historical.MixedBlockValidation.finishMConcreteSinsemilla',
+        'Zcash.Validation.Historical.ConcreteSinsemilla.exchange', 'Zcash.Primitives.Pallas.Generators.S',
+        *('Zcash.Primitives.Sinsemilla.' + name for name in ('tree', 'chunks', 'fold', 'step', 'incomplete'))],
 }
 NU8 = {
     'public-nu8': [EXPERIMENTAL, '--public', *(EXPERIMENTAL + '.' + name for name in (
@@ -320,12 +371,19 @@ def _check_audit_log(where, text, record, arguments, policy):
         missing = set(extra) - bodies.keys()
         _require(bodies.get('main') == entry and not missing,
                  where, f'audit worker reachability: entry or required bodies missing ({sorted(missing)})')
-    missing = set(policy['runtimeRoots']) - bodies.keys()
-    _require(not missing, where, f'audit runtime reachability: missing bodies {sorted(missing)}')
-    decoder_module = PRIMITIVES + '.Decode'
-    decoder = f'_private.{decoder_module}.0.{PRIMITIVES}.recover'
-    _require(bodies.get(decoder) == decoder_module, where,
-             'audit runtime reachability: private decoder dependency missing')
+    if entry == GROUPHASH_WORKER:
+        _require(worker and arguments == GROUPHASH_ROUTES['grouphash-worker'], where,
+                 'unexpected GroupHash worker roots')
+    else:
+        missing = set(policy['runtimeRoots']) - bodies.keys()
+        _require(not missing, where, f'audit runtime reachability: missing bodies {sorted(missing)}')
+        decoder_module = PRIMITIVES + '.Decode'
+        decoder = f'_private.{decoder_module}.0.{PRIMITIVES}.recover'
+        _require(bodies.get(decoder) == decoder_module, where,
+                 'audit runtime reachability: private decoder dependency missing')
+    if arguments in GROUPHASH_ROUTES.values():
+        _require(not any(m.startswith(('Clean.', 'Ironwood.', 'Zcash.Primitives.Ironwood')) for m in imports),
+                 where, 'unexpected verifier dependency in GroupHash')
     # DONE counts the traversal's seen set, including unprinted external and
     # body-less declarations, not the number of BODY or ROOT rows.
     _require(visited >= len(targets.union(bodies, lowerings, principal)),
@@ -334,9 +392,16 @@ def _check_audit_log(where, text, record, arguments, policy):
 
 
 def verify_audit(branch, directory, source_root, compiler):
+    """Locate a branch in the detached multi-checkout layout."""
+    checkout = source_root / ('main' if branch in ('redpallas', 'sinsemilla', 'grouphash') else branch)
+    return verify_checkout_audit(branch, directory, checkout, compiler)
+
+
+def verify_checkout_audit(branch, directory, checkout, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
-    routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS,
-              'nu8-historical': REDPALLAS, 'nu8-redpallas': NU8_REDPALLAS}.get(branch)
+    routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS, 'sinsemilla': SINSEMILLA,
+              'grouphash': GROUPHASH_ROUTES, 'nu8-historical': REDPALLAS,
+              'nu8-redpallas': NU8_REDPALLAS}.get(branch)
     where = f'audit {branch}'
     _require(routes is not None, where, 'unknown branch')
     manifest = directory / 'inventory.json'
@@ -346,7 +411,6 @@ def verify_audit(branch, directory, source_root, compiler):
         _identity(selected, compiler_where, extra=('version',))
         _require(isinstance(selected['version'], str), compiler_where, 'invalid version')
     _require(record['compiler'] == compiler, compiler_where, 'does not match selected compiler')
-    checkout = source_root / ('main' if branch in ('main', 'redpallas') else 'nu8')
     try:
         checked_lean_toolchain(checkout, compiler['version'])
     except (OSError, KeyError, ValueError) as error:
@@ -406,11 +470,14 @@ def main():
     route.add_argument('--nu8', action='store_true')
     route.add_argument('--redpallas', action='store_true')
     route.add_argument('--nu8-redpallas', action='store_true')
+    route.add_argument('--sinsemilla', action='store_true')
+    route.add_argument('--grouphash', action='store_true')
     args = parser.parse_args()
     if Path.cwd() != ROOT / 'lean':
         parser.error('run from the unified lean/ Lake package')
     args.output.mkdir(parents=True, exist_ok=True)
-    routes = NU8_REDPALLAS if args.nu8_redpallas else REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN
+    routes = (NU8_REDPALLAS if args.nu8_redpallas else SINSEMILLA if args.sinsemilla else GROUPHASH_ROUTES if args.grouphash else
+              REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN)
     result = inventory(routes, args.output)
     (args.output / 'inventory.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     print(json.dumps({'moduleGroups': len(result['modules']), 'routes': list(result['audits'])}))

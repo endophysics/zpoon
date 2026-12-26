@@ -93,17 +93,21 @@ private def runtime (env : Environment) (entry : Name) (starts required : List N
         bodies := bodies.insert n
         IO.println s!"BODY\t{n}\t{source}\t{info.type.hash}\t{body.hash}"
       pending := pending ++ body.getUsedConstants
-  for n in required ++ runtimeRoots do
+  -- The byte-to-point worker is not a point decoder or scalar multiplier.
+  let generator := entry == `Zcash.Runtime.Pallas.GroupHash
+  for n in required ++ (if generator then [] else runtimeRoots) do
     unless bodies.contains n do throw (IO.userError s!"unreachable body from {entry}: {n}")
-  let recover := mkPrivateNameCore `Zcash.Primitives.Pallas.Decode `Zcash.Primitives.Pallas.recover
-  unless bodies.contains recover do
-    throw (IO.userError s!"private decoder dependency missing from {entry}: {recover}")
+  unless generator do
+    let recover := mkPrivateNameCore `Zcash.Primitives.Pallas.Decode `Zcash.Primitives.Pallas.recover
+    unless bodies.contains recover do
+      throw (IO.userError s!"private decoder dependency missing from {entry}: {recover}")
   IO.println s!"DONE\t{entry}\t{seen.toArray.size}"
 
 public unsafe def main (args : List String) : IO Unit := do
   let moduleName :: mode :: extra := args | throw (IO.userError "expected MODULE MODE [ROOT ...]")
   let entry := moduleName.toName
   unless mode == "--worker" || mode == "--public" || mode == "--primitives" ||
+      (mode == "--chain" && !extra.isEmpty) ||
       (mode == "--refinement" && entry == `Zcash.Runtime.NU8RedPallasProofs) do
     throw (IO.userError s!"invalid audit mode or roots: {mode}")
   Lean.enableInitializersExecution

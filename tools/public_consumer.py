@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 from lean_artifacts import (
     PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
@@ -27,6 +28,8 @@ from review_transport import unique
 ROOT = Path(__file__).resolve().parents[1]
 LAKE = os.environ.get("ZPOON_LAKE", "lake")
 TOOLCHAIN = "leanprover/lean4:v4.37.1"
+CLOSURE_SCHEMA = "zpoon.public-consumer.closure.v3"
+_CONFIG_INPUTS = ("lakefile.toml", "lean-toolchain", "lake-manifest.json")
 
 VENDOR_ROOTS = {name for name, source in PROJECT_MODULES.items() if source == "vendor"}
 
@@ -104,10 +107,47 @@ def _validate_git_pin(git_url: str | None, revision: str | None) -> None:
         raise ValueError("revision must be a full lowercase 40-hex commit")
 
 
+def dependency_directory(manifest: object, *, git_url: str | None = None,
+                         revision: str | None = None) -> str:
+    """Check all Lake package selections and return the root path to bind separately."""
+    _validate_git_pin(git_url, revision)
+    entries = manifest.get("packages") if isinstance(manifest, dict) else None
+    if (not isinstance(entries, list) or any(
+            not isinstance(entry, dict) or not isinstance(entry.get("name"), str)
+            for entry in entries) or manifest.get("version") != "1.3.0" or
+            manifest.get("lakeDir") != ".lake" or manifest.get("packagesDir") != ".lake/packages" or
+            manifest.get("fixedToolchain") is not False or
+            not isinstance(manifest.get("name"), str) or not manifest["name"]):
+        raise ValueError("unexpected client dependency inventory")
+    by_name = {entry["name"]: entry for entry in entries}
+    if len(by_name) != len(entries):
+        raise ValueError("duplicate client dependency inventory")
+    inherited = expected_git_packages(inherited=True)
+    if by_name.keys() != inherited.keys() | {"zcashLean"}:
+        raise ValueError("unexpected client dependency names")
+    entry = by_name.pop("zcashLean")
+    expected = {"name": "zcashLean", "scope": "", "configFile": "lakefile.toml",
+                "manifestFile": "lake-manifest.json", "inherited": False}
+    if git_url:
+        directory = ".lake/packages/zcashLean/lean"
+        expected |= {"type": "git", "url": git_url, "rev": revision, "inputRev": revision,
+                     "subDir": "lean"}
+    else:
+        directory = entry.get("dir")
+        if not isinstance(directory, str) or not directory or "\0" in directory:
+            raise ValueError("foreign client dependency")
+        expected |= {"type": "path", "dir": directory, "copy": False}
+    if (entry != expected or entry["inherited"] is not False or
+            (not git_url and entry["copy"] is not False)):
+        raise ValueError("foreign client dependency")
+    if by_name != inherited or any(row["inherited"] is not True for row in by_name.values()):
+        raise ValueError("unexpected inherited client dependency inventory")
+    return directory
+
+
 def local_dependency(client: Path, package: Path, *, git_url: str | None = None,
                      revision: str | None = None) -> str:
     """Validate the complete provisioned package graph, not just its direct root."""
-    _validate_git_pin(git_url, revision)
     path = client / "lake-manifest.json"
     if path.is_symlink():
         raise ValueError(f"indirect client manifest: {path}")
@@ -116,37 +156,13 @@ def local_dependency(client: Path, package: Path, *, git_url: str | None = None,
         raise ValueError(f"alternate client dependencies: {overrides}")
     require_package(package)
     data = path.read_bytes()
-    manifest = json.loads(data, object_pairs_hook=unique)
-    entries = manifest.get("packages") if isinstance(manifest, dict) else None
-    if (not isinstance(entries, list) or any(
-            not isinstance(entry, dict) or not isinstance(entry.get("name"), str)
-            for entry in entries) or manifest.get("version") != "1.3.0" or
-            manifest.get("lakeDir") != ".lake" or manifest.get("packagesDir") != ".lake/packages" or
-            manifest.get("fixedToolchain") is not False or
-            not isinstance(manifest.get("name"), str) or not manifest["name"]):
-        raise ValueError(f"unexpected client dependency inventory: {path}")
-    by_name = {entry["name"]: entry for entry in entries}
-    if len(by_name) != len(entries):
-        raise ValueError(f"duplicate client dependency inventory: {path}")
-    inherited = expected_git_packages(inherited=True)
-    if by_name.keys() != inherited.keys() | {"zcashLean"}:
-        raise ValueError(f"unexpected client dependency names: {path}")
-    entry = by_name.pop("zcashLean")
-    expected = {"name": "zcashLean", "scope": "", "configFile": "lakefile.toml",
-                "manifestFile": "lake-manifest.json", "inherited": False}
-    if git_url:
-        valid = _bound_path(client, ".lake/packages/zcashLean/lean", package)
-        expected |= {"type": "git", "url": git_url, "rev": revision, "inputRev": revision,
-                     "subDir": "lean"}
-    else:
-        directory = entry.get("dir")
-        valid = isinstance(directory, str) and _bound_path(client, directory, package)
-        expected |= {"type": "path", "dir": directory, "copy": False}
-    if (not valid or entry != expected or entry["inherited"] is not False or
-            (not git_url and entry["copy"] is not False)):
-        raise ValueError(f"foreign client dependency: {path}")
-    if by_name != inherited or any(row["inherited"] is not True for row in by_name.values()):
-        raise ValueError(f"unexpected inherited client dependency inventory: {path}")
+    try:
+        directory = dependency_directory(json.loads(data, object_pairs_hook=unique),
+                                         git_url=git_url, revision=revision)
+        if not _bound_path(client, directory, package):
+            raise ValueError("foreign client dependency")
+    except ValueError as error:
+        raise ValueError(f"{error}: {path}") from error
     return hashlib.sha256(data).hexdigest()
 
 
@@ -352,11 +368,42 @@ _PUBLIC_TARGETS = {
     "blake2s_client": ("Blake2sClient", ("Zcash.Primitives.",)),
     "sha256_client": ("Sha256Client", _LEAF_BOUNDARY),
     "public_client": ("PublicClient", ()),
+    "witness_client": ("WitnessClient", ()),
+    "lifecycle_client": ("LifecycleClient", ()),
     "pallas_client": ("PallasClient", ()),
     "redpallas_client": ("RedPallasClient", ()),
+    "grouphash_client": ("GroupHashClient", ()),
+    "sinsemilla_client": ("SinsemillaClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition")
+
+
+def local_targets(client: Path) -> tuple[str, ...]:
+    """The local aggregate must select precisely the ordinary executable clients."""
+    targets = tuple(name for name in _PUBLIC_TARGETS if name != _IRONWOOD_TARGET)
+    config = tomllib.loads((client / "lakefile.toml").read_text())
+    defaults = config.get("defaultTargets", [])
+    executables = config.get("lean_exe", [])
+    roots = {target: _PUBLIC_TARGETS[target][0] for target in targets}
+    if (len(defaults) != len(targets) or set(defaults) != set(targets) or
+            len(executables) != len(targets) or
+            {entry["name"]: entry["root"] for entry in executables} != roots):
+        raise ValueError("local public client Lake targets differ from the supported inventory")
+    return targets
+
+
+def scan_target(source: Path, package: Path, target: str) -> dict:
+    module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
+    nodes = _scan(source, package, client_module=module)
+    if boundary:
+        _check_focused(nodes, boundary)
+    if target in _PUBLIC_TARGETS and any(name.startswith("Zcash.Experimental.") for name in nodes):
+        raise ValueError(f"stable client imported experimental modules: {target}")
+    if target in ("pallas_client", "redpallas_client", "grouphash_client") and any(
+            name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
+        raise ValueError(f"primitive client imported validation orchestration: {target}")
+    return nodes
 
 
 def _available_targets() -> tuple[str, ...]:
@@ -405,10 +452,28 @@ def _copy_sources(package: Path) -> None:
         shutil.copy2(original / name, package)
 
 
+def _input_hashes(directory: Path) -> dict[str, str]:
+    return {name: _hash(directory / name) for name in _CONFIG_INPUTS}
+
+
 def _consumer_inputs(consumer: Path, package: Path) -> tuple[dict, dict]:
-    config_inputs = ("lakefile.toml", "lean-toolchain", "lake-manifest.json")
-    return ({name: _hash(consumer / name) for name in config_inputs},
-            {name: _hash(package / name) for name in config_inputs})
+    return _input_hashes(consumer), _input_hashes(package)
+
+
+def _path_requirement(package: str) -> str:
+    return f'path = {json.dumps(package)}'
+
+
+def _client_config(requirement: str, targets: list[str]) -> str:
+    config = ['name = "zpoonPublicClient"',
+              f'[[require]]\nname = "zcashLean"\n{requirement}']
+    for target in targets:
+        if target in _PUBLIC_TARGETS:
+            module, _ = _PUBLIC_TARGETS[target]
+            config.append(f'[[lean_exe]]\nname = "{target}"\nroot = "{module}"')
+        else:
+            config.append(f'[[lean_lib]]\nname = "{target}"')
+    return "\n\n".join(config) + "\n"
 
 
 def run_consumer(*, git_url: str | None = None, revision: str | None = None,
@@ -438,7 +503,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         else:
             package = root / "dependency"
             _copy_sources(package)
-            requirement = f'path = {json.dumps(str(package))}'
+            requirement = _path_requirement(str(package))
         require_package(package)
         if (package / ".lake").exists():
             raise ValueError(f"unexpected project build state in external dependency: {package}")
@@ -450,30 +515,20 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
 
         example = ROOT / "examples/public"
         shutil.copy2(example / "lean-toolchain", consumer)
-        config = ['name = "zpoonPublicClient"',
-                  f'[[require]]\nname = "zcashLean"\n{requirement}']
         sources = {}
         for target in selected:
             if target in _PUBLIC_TARGETS:
-                module, boundary = _PUBLIC_TARGETS[target]
+                module, _ = _PUBLIC_TARGETS[target]
                 source = example / f"{module}.lean"
-                config.append(f'[[lean_exe]]\nname = "{target}"\nroot = "{module}"')
             else:
-                module, boundary = target, ()
+                module = target
                 source = ROOT / "examples/downstream" / f"{module}.lean"
-                config.append(f'[[lean_lib]]\nname = "{module}"')
             shutil.copy2(source, consumer)
-            nodes = _scan(consumer / source.name, package, client_module=module)
+            nodes = scan_target(consumer / source.name, package, target)
             if nodes[module]["source_sha256"] != _hash(source):
                 raise ValueError(f"installed client source differs from selected example: {module}")
-            if boundary:
-                _check_focused(nodes, boundary)
-            if target in ("pallas_client", "redpallas_client"):
-                for name in nodes:
-                    if name.startswith(("Zcash.Validation.", "Zcash.Chain.", "Zcash.Experimental.")):
-                        raise ValueError(f"primitive Pallas imported validation orchestration: {name}")
             sources[target] = (module, nodes)
-        (consumer / "lakefile.toml").write_text("\n\n".join(config) + "\n")
+        (consumer / "lakefile.toml").write_text(_client_config(requirement, selected))
 
         # Use the actual Lake provisioning route with the pinned Git objects
         # already present. The sandbox denies the original checkout and network.
@@ -497,7 +552,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             bindings = check_resolved_imports(consumer, package, nodes, offline=True)
             if _consumer_inputs(consumer, package) != (inputs, package_inputs):
                 raise ValueError("consumer or dependency inputs changed during build")
-            observation = {"schema": "zpoon.public-consumer.closure.v3", "toolchain": TOOLCHAIN,
+            observation = {"schema": CLOSURE_SCHEMA, "toolchain": TOOLCHAIN,
                            "target": target, "client": module, "package": str(package),
                            "sources": nodes, "bindings": bindings, "manifest": manifest,
                            "package_inputs": package_inputs, "inputs": inputs,

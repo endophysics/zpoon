@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,12 +7,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import public_consumer
 import lean_artifacts
+from grouphash import client as retained_client
 
 
 def diagnostic(*, kind="lean.unknownIdentifier._namedError", line=4, column=7, text="changed wording"):
@@ -545,6 +548,205 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
     def test_git_pin_must_be_full_commit(self):
         with self.assertRaises(ValueError):
             public_consumer.run_consumer(git_url="https://example.invalid/repo", revision="main")
+
+
+class RetainedGroupHashClientTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.package = self.root / "lean"
+        (self.package / "Zcash").mkdir(parents=True)
+        self.example = self.root / "examples/public"
+        self.example.mkdir(parents=True)
+        selected = public_consumer.ROOT
+        shutil.copyfile(selected / "toolchains.lock.toml", self.root / "toolchains.lock.toml")
+        for name in ("lakefile.toml", "lean-toolchain", "lake-manifest.json"):
+            shutil.copyfile(selected / "lean" / name, self.package / name)
+        shutil.copyfile(selected / "examples/public/lean-toolchain", self.example / "lean-toolchain")
+        pin = tomllib.loads((self.root / "toolchains.lock.toml").read_text())["lean"]
+        self.version = f"Lean (version {pin['release'][1:]}, other-host, commit {pin['source_commit']}, Release)"
+
+    def receipt(self, location="author", *, relative=False, legacy=False, unscoped=False):
+        client_dir = self.root / location / "client"
+        package_dir = client_dir.with_name("dependency")
+        core_dir = self.root / location / "distribution/lib/lean"
+        source = self.example / "GroupHashClient.lean"
+        body = "import Zcash.Split\nimport Mathlib.Edge\n"
+        if legacy:
+            body += "import Zcash.Legacy\n"
+            (self.package / "Zcash/Legacy.lean").write_text("prelude\n")
+        else:
+            body = "module\n" + body + "meta import Zcash.Split\n"
+        if unscoped:
+            body += "import Aesop.Edge\n"
+        source.write_text(body)
+        (self.package / "Zcash/Split.lean").write_text("module\nprelude\n")
+        nodes = public_consumer._scan(source, self.package, client_module="GroupHashClient")
+        sources = {}
+        for module, node in nodes.items():
+            path = client_dir / source.name if module == "GroupHashClient" else (
+                package_dir / Path(node["source"]).relative_to(self.package))
+            sources[module] = node | {"source": str(path)}
+        roots = {"package": package_dir, "mathlib": client_dir / ".lake/packages/mathlib",
+                 "aesop": client_dir / ".lake/packages/aesop"}
+        bindings = []
+        for importer in sorted(nodes):
+            for edge in nodes[importer]["imports"]:
+                module = edge["module"]
+                prefix = module.partition(".")[0]
+                owner = {"Zcash": "package", "Mathlib": "mathlib", "Aesop": "aesop"}.get(prefix, "toolchain")
+                root = core_dir if owner == "toolchain" else roots[owner] / ".lake/build/lib/lean"
+                artifact = root.joinpath(*module.split(".")).with_suffix(".olean")
+                regions = () if module in {"Zcash.Legacy", "Aesop.Edge"} else (
+                    "olean.private", "olean.server", "ir", "ir.sig")
+                bindings.append({"importer": importer, **edge, "artifact": str(artifact), "artifact_root": owner,
+                                 "artifact_sha256": "ab" * 32,
+                                 "available_regions": [{"path": str(artifact.with_suffix("." + suffix)),
+                                                        "sha256": "de" * 32} for suffix in regions]})
+        dependency = {"type": "path", "name": "zcashLean", "scope": "", "inherited": False, "copy": False,
+                      "dir": "../dependency" if relative else str(package_dir),
+                      "configFile": "lakefile.toml", "manifestFile": "lake-manifest.json"}
+        manifest = {"version": "1.3.0", "name": "zpoonPublicClient", "lakeDir": ".lake",
+                    "packagesDir": ".lake/packages", "fixedToolchain": False,
+                    "packages": [dependency, *lean_artifacts.expected_git_packages(inherited=True).values()]}
+        config = ('name = "zpoonPublicClient"\n\n[[require]]\nname = "zcashLean"\n'
+                  f'path = {json.dumps(str(package_dir))}\n\n[[lean_exe]]\n'
+                  'name = "grouphash_client"\nroot = "GroupHashClient"\n')
+        return {"schema": "zpoon.public-consumer.closure.v3", "client": "GroupHashClient",
+                "target": "grouphash_client", "package": str(package_dir), "toolchain": public_consumer.TOOLCHAIN,
+                "toolchain_version": self.version, "sources": sources, "bindings": bindings, "manifest": manifest,
+                "package_inputs": {name: hashlib.sha256((self.package / name).read_bytes()).hexdigest()
+                                   for name in ("lakefile.toml", "lean-toolchain", "lake-manifest.json")},
+                "inputs": {"lakefile.toml": hashlib.sha256(config.encode()).hexdigest(),
+                           "lean-toolchain": hashlib.sha256((self.example / "lean-toolchain").read_bytes()).hexdigest(),
+                           "lake-manifest.json": hashlib.sha256(json.dumps(manifest, indent=3).encode()).hexdigest()},
+                "executable": str(client_dir / ".lake/build/bin/grouphash_client"), "executable_sha256": "34" * 32}
+
+    def validate(self, receipt):
+        return retained_client.validate(receipt, root=self.root, compiler_version=self.version)
+
+    def test_selected_receipt_is_portable_and_discloses_unavailable_bytes(self):
+        for location, relative in (("original", False), ("relocated abroad", True)):
+            with self.subTest(location=location):
+                record = self.receipt(location, relative=relative)
+                report = self.validate(record)
+                self.assertEqual(report["artifactCoverage"], "complete recorded availability")
+                self.assertEqual(report["artifactLoading"], "not verified")
+                self.assertEqual(report["manifestSelection"], "checked")
+                self.assertIn("unverified", report["inputHashes"]["client"]["lake-manifest.json"])
+                self.assertNotEqual(record["package_inputs"]["lake-manifest.json"], record["inputs"]["lake-manifest.json"])
+
+    def test_foreign_inherited_mathlib_selection_is_not_a_manifest_hash_check(self):
+        for field, altered in (("rev", "0" * 40), ("inputRev", "0" * 40), ("url", "file:///foreign"),
+                               ("subDir", "lean"), ("inherited", 1), ("inherited", False), ("type", "path")):
+            with self.subTest(field=field, altered=altered):
+                record = self.receipt()
+                entries = record["manifest"]["packages"]
+                next(entry for entry in entries if entry["name"] == "mathlib")[field] = altered
+                record["inputs"]["lake-manifest.json"] = hashlib.sha256(
+                    json.dumps(record["manifest"], indent=3).encode()).hexdigest()
+                with self.assertRaisesRegex(ValueError, "unexpected inherited client dependency inventory"):
+                    self.validate(record)
+
+    def test_manifest_requires_exact_unique_inventory_and_selected_root_role(self):
+        for change, category in (("missing", "dependency names"), ("duplicate", "duplicate .* dependency inventory"),
+                                 ("extra", "dependency names"), ("root", "foreign client dependency"),
+                                 ("kind", "foreign client dependency"), ("copy", "foreign client dependency"),
+                                 ("flag", "foreign client dependency"), ("schema", "unexpected client dependency inventory")):
+            with self.subTest(change=change):
+                record = self.receipt()
+                manifest = record["manifest"]
+                root, *inherited = manifest["packages"]
+                if change == "missing":
+                    manifest["packages"].pop()
+                elif change == "duplicate":
+                    manifest["packages"].append(inherited[0])
+                elif change == "extra":
+                    manifest["packages"].append(inherited[0] | {"name": "Other"})
+                elif change == "root":
+                    root["dir"] = "../../foreign/dependency"
+                elif change == "kind":
+                    root["type"] = "git"
+                elif change == "copy":
+                    root["copy"] = 0
+                elif change == "flag":
+                    root["inherited"] = 0
+                else:
+                    manifest["version"] = "1.2.0"
+                with self.assertRaisesRegex(ValueError, category):
+                    self.validate(record)
+
+    def test_client_and_package_inputs_are_checked_in_their_own_roles(self):
+        for role, name, category in (
+                ("package_inputs", "lakefile.toml", "client package inputs"),
+                ("package_inputs", "lean-toolchain", "client package inputs"),
+                ("package_inputs", "lake-manifest.json", "client package inputs"),
+                ("inputs", "lakefile.toml", "client lakefile.toml input"),
+                ("inputs", "lean-toolchain", "client lean-toolchain input"),
+                ("inputs", "lake-manifest.json", "client lake-manifest.json input digest")):
+            with self.subTest(role=role, name=name):
+                record = self.receipt()
+                record[role][name] = "malformed" if role == "inputs" and name == "lake-manifest.json" else "0" * 64
+                with self.assertRaisesRegex(ValueError, category):
+                    self.validate(record)
+        record = self.receipt()
+        record["inputs"] = record["package_inputs"]
+        with self.assertRaisesRegex(ValueError, "client lakefile.toml input"):
+            self.validate(record)
+        record = self.receipt()
+        del record["inputs"]["lake-manifest.json"]
+        with self.assertRaisesRegex(ValueError, "client input inventory"):
+            self.validate(record)
+        record = self.receipt()
+        del record["schema"]
+        with self.assertRaisesRegex(ValueError, "client schema"):
+            self.validate(record)
+
+    def test_all_occurrences_of_a_required_companion_are_checked(self):
+        for module in ("Zcash.Split", "Init", "Mathlib.Edge"):
+            for suffix in (".olean.private", ".olean.server", ".ir", ".ir.sig", ""):
+                with self.subTest(module=module, suffix=suffix):
+                    record = self.receipt()
+                    for binding in record["bindings"]:
+                        if binding["module"] == module:
+                            binding["available_regions"] = [part for part in binding["available_regions"]
+                                                            if not part["path"].endswith(suffix)]
+                    with self.assertRaisesRegex(ValueError, "client required artifact regions"):
+                        self.validate(record)
+
+    def test_genuine_legacy_absence_and_unscoped_external_availability(self):
+        legacy = self.validate(self.receipt(legacy=True))
+        self.assertEqual(legacy["artifactCoverage"], "complete recorded availability")
+        partial = self.validate(self.receipt(unscoped=True))
+        self.assertEqual(partial["artifactCoverage"], "partial recorded availability")
+        self.assertEqual(partial["unscopedArtifactModules"], ["Aesop.Edge"])
+
+    def test_repeated_edges_and_artifact_source_roles_cannot_drift(self):
+        for field, category in (("artifact_sha256", "client artifact identity"),
+                                ("available_regions", "client region inventory"),
+                                ("artifact", "client artifact path"),
+                                ("companion", "client artifact region path"),
+                                ("source", "public source/import mismatch"),
+                                ("phase", "public import binding")):
+            with self.subTest(field=field):
+                record = self.receipt()
+                edge = next(row for row in record["bindings"]
+                            if row["module"] == "Zcash.Split" and row["phase"] == "meta")
+                if field == "available_regions":
+                    edge[field][0]["sha256"] = "90" * 32
+                elif field == "source":
+                    record["sources"]["Zcash.Split"]["source"] = "/foreign/Zcash/Split.lean"
+                elif field == "artifact":
+                    edge[field] = "/foreign/Zcash/Split.olean"
+                elif field == "companion":
+                    edge["available_regions"][0]["path"] = "/foreign/Zcash/Split.olean.private"
+                elif field == "phase":
+                    edge[field] = "ordinary"
+                else:
+                    edge[field] = "90" * 32
+                with self.assertRaisesRegex(ValueError, category):
+                    self.validate(record)
 
 
 if __name__ == "__main__":
