@@ -708,6 +708,10 @@ class CatalogRequirements(unittest.TestCase):
                                    "reviewed obligation inventory must exactly enumerate")
 
     def test_shielded_provenance_exact_catalog_registration(self) -> None:
+        chain = "Zcash.Chain.Historical."
+        lifecycle = chain + "Lifecycle."
+        relation = "Zcash.Pools.Orchard.Statement.ActionRelation"
+        events = "Zcash.Validation.Historical.ShieldedEvents.blockEvents"
         expected = {
             "operation:validation:shielded-source-history": {
                 "claim:shielded-history:original": ("source_property", ("Zcash.Chain.Historical.ShieldedHistory.SourceHistory", "Zcash.Validation.Historical.MixedBlockProjection.Source"), ()),
@@ -729,6 +733,26 @@ class CatalogRequirements(unittest.TestCase):
             "operation:validation:shielded-publication": {
                 "claim:shielded-history:publication": ("executable_property", (), ("Zcash.Runtime.Historical.History.publish", "Zcash.Validation.Historical.UtxoProvenance.FixedNoteHistory")),
             },
+            "operation:validation:lifecycle-statement": {
+                "claim:lifecycle:path": ("source_property", ("Zcash.Pools.Orchard.Statement.MerklePath.Valid", lifecycle + "PathFailure"), ()),
+                "claim:lifecycle:opening": ("source_property", (relation, lifecycle + "OpeningFailure"), ()),
+                "claim:lifecycle:identity": ("source_property", (relation, lifecycle + "preimage"), ()),
+            },
+            "operation:validation:lifecycle-refinement": {
+                "claim:lifecycle:structural": ("representation_property", (lifecycle + "Structural",), (chain + "Branch.Observed",)),
+                "claim:lifecycle:origin": ("representation_property", (lifecycle + "Earlier", lifecycle + "OriginFailure"), (lifecycle + "ParentCut",)),
+                "claim:lifecycle:account": ("representation_property", (lifecycle + "Accounted",), (lifecycle + "Returned",)),
+            },
+            "operation:validation:lifecycle-consumer": {
+                "claim:lifecycle:consume": ("representation_property", (lifecycle + "Earlier", chain + "Witness.Absent"),
+                                            (lifecycle + "AcceptedLifecycle", lifecycle + "Installed")),
+                "claim:lifecycle:creator": ("representation_property", (lifecycle + "OpeningFailure", lifecycle + "created"), (lifecycle + "Returned",)),
+                "claim:lifecycle:connected": ("source_property", (lifecycle + "AcceptedLifecycle", chain + "Branch.Extension", lifecycle + "preimage"), ()),
+            },
+            "operation:validation:lifecycle-route": {
+                "claim:lifecycle:checked": ("representation_property", (lifecycle + "Structural", lifecycle + "AcceptedLifecycle"), (chain + "Branch.Refines",)),
+                "claim:lifecycle:follow": ("representation_property", (lifecycle + "ParentCut",), (chain + "Witness.liveView", chain + "Witness.Observer.follow")),
+            },
         }
         obligation = "obligation:validation:shielded-history-provenance"
         definitions = {
@@ -737,6 +761,10 @@ class CatalogRequirements(unittest.TestCase):
             "operation:validation:shielded-verified-action": "Zcash.Validation.Historical.MixedBlockProjection.Source",
             "operation:validation:shielded-action-contribution": "Zcash.Pools.Orchard.Statement.ActionRelation",
             "operation:validation:shielded-publication": "Zcash.Validation.Historical.ShieldedInventory.Exact",
+            "operation:validation:lifecycle-statement": relation,
+            "operation:validation:lifecycle-refinement": events,
+            "operation:validation:lifecycle-consumer": relation,
+            "operation:validation:lifecycle-route": events,
         }
         def check(model):
             operations = [row for row in model["operations"] if row["rule"] == "rule:validation:shielded-state-provenance"]
@@ -774,6 +802,10 @@ class CatalogRequirements(unittest.TestCase):
         substitute_role = copy.deepcopy(model)
         next(row for row in substitute_role["theorem_roles"] if row["claim"] == "claim:shielded-history:original")["source_predicates"][1] = "Zcash.Validation.Historical.MixedBlockProjection.Projection"
         mutations.append(substitute_role)
+        wrong_membership = copy.deepcopy(model)
+        origin = next(row for row in wrong_membership["theorem_roles"] if row["claim"] == "claim:lifecycle:origin")
+        origin["executable_predicates"] = [lifecycle + "Insertion"]
+        mutations.append(wrong_membership)
         missing_obligation = copy.deepcopy(model)
         missing_obligation["reviewed_obligations"].remove(obligation)
         mutations.append(missing_obligation)

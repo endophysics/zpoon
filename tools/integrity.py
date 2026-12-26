@@ -485,6 +485,10 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
 
 # These concrete APIs package computation with correctness proofs. Only paths
 # through the indicated pure entry points may carry proofs into their workers.
+_NU8_LOCAL_OPERATIONS = frozenset({
+    "Zcash.Experimental.NU8.Acceptance.RedPallas.Check",
+    "Zcash.Validation.Historical.SinsemillaExchange",
+})
 _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     "Zcash.Runtime.Historical.RedPallas.Main": {
@@ -498,10 +502,10 @@ _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Runtime.Historical.Pallas.Main": {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
-    "Zcash.Runtime.NU8AcceptanceProbe": {"Zcash.Experimental.NU8.Acceptance.RedPallas.Check"},
-    "Zcash.Runtime.NU8SelectionMain": {"Zcash.Experimental.NU8.Acceptance.RedPallas.Check"},
-    "Zcash.Runtime.NU8Pallas.Transition": {"Zcash.Experimental.NU8.Acceptance.Pallas"},
-    "Zcash.Runtime.NU8Pallas.Qualify": {"Zcash.Experimental.NU8.Acceptance.Pallas"},
+    "Zcash.Runtime.NU8AcceptanceProbe": _NU8_LOCAL_OPERATIONS,
+    "Zcash.Runtime.NU8SelectionMain": _NU8_LOCAL_OPERATIONS,
+    "Zcash.Runtime.NU8Pallas.Transition": _NU8_LOCAL_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
+    "Zcash.Runtime.NU8Pallas.Qualify": _NU8_LOCAL_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
 }
 
 

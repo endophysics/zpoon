@@ -381,6 +381,15 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.check_proof_path("Zcash.Runtime.Historical.RedPallas.Main", "Zcash.Validation.Historical.RedPallas.Route")
         self.check_proof_path("Zcash.Runtime.Historical.RedPallas.Main", "Zcash.Validation.Historical.Pallas.Plan")
 
+    def test_local_tree_workers_cannot_bypass_their_proved_entry_points(self):
+        for root in ("NU8AcceptanceProbe", "NU8SelectionMain", "NU8Pallas.Transition", "NU8Pallas.Qualify"):
+            with self.subTest(root=root):
+                self.check_proof_path("Zcash.Runtime." + root, "Zcash.Validation.Historical.SinsemillaExchange")
+                self.check_proof_path("Zcash.Runtime." + root, "Zcash.Experimental.NU8.Acceptance.RedPallas.Check")
+        self.check_proof_path("Zcash.Runtime.Historical.RedPallas.Main", "Zcash.Validation.Historical.ConcreteSinsemilla")
+        for entry in ("GroupHash", "Generators"):
+            self.check_proof_path("Zcash.Runtime.Pallas.GroupHash", "Zcash.Primitives.Pallas." + entry)
+
     def test_comparator_cannot_bypass_pallas_decoder_for_proofs(self):
         self.check_proof_path("Zcash.Runtime.Ironwood.Main", "Zcash.Primitives.Pallas.Decode")
 
