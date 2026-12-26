@@ -34,10 +34,6 @@ name = "sha256_client"
 root = "Sha256Client"
 
 [[lean_exe]]
-name = "equihash_client"
-root = "EquihashClient"
-
-[[lean_exe]]
 name = "pallas_client"
 root = "PallasClient"
 

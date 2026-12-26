@@ -79,6 +79,31 @@ do not authenticate the live public chain. The old `maintenance/index.json`
 capsules retain their original identities (including `no_mathlib` where
 recorded) and are not current qualification.
 
+## Historical Equihash
+
+Import `Zcash.Header.Equihash` to verify the original fixed header and
+solution from a bounded source cursor, with explicit `(200,9)` or `(48,5)`
+parameters and a leaf budget. A supported false verdict concerns the solution
+only, not target difficulty or other block checks. Try the
+[fixture-driven client](../examples/public/EquihashClient.lean) separately from
+the argument-free consumer inventory:
+
+```sh
+cd lean
+lake env lean --run ../examples/public/EquihashClient.lean \
+  ../fixtures/historical/short-canopy/blocks/0000000000.raw \
+  ../fixtures/historical/sprout/blocks/0000000000.raw
+```
+
+For the historical mixed actor, add `--local-equihash GENESIS_RAW` after
+`--note-tree NATIVE` and before any audit flags. Its input still includes
+the ordinary initialization and receipt frames. The original genesis and
+each prepared candidate must pass the local check before publication. A valid
+local solution paired with a native Equihash rejection is a provider
+disagreement. `localEquihashInstalled` and `localEquihashGreatest` retain
+unrelated target, Merkle, sigop, transaction and state obligations. The opt-in
+does not alter default validation or the experimental NU8 route.
+
 ## Reusable hashes
 
 Import
