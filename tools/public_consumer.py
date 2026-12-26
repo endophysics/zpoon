@@ -23,6 +23,7 @@ from lean_artifacts import (
     provision_dependencies, require_package,
 )
 from lean_header import read_header
+from lean_owners import LEGACY_PROOF_CLIENTS, check_legacy_proof_client
 from review_transport import unique
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -191,6 +192,8 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient") -
             header = read_header(data.decode("utf-8"))
         except (UnicodeError, ValueError) as error:
             raise ValueError(f"unsupported header in {name}: {error}") from error
+        if name == client_module and name in LEGACY_PROOF_CLIENTS:
+            check_legacy_proof_client(name, header)
         edges = []
         if not header.prelude:
             edges.extend({"module": "Init", "phase": phase, "exported": True,
@@ -379,7 +382,6 @@ _PUBLIC_TARGETS = {
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition", "NU8ProtocolSinsemilla")
-_LEGACY_PROOF_TARGET = "HistoricalPoseidon"
 
 
 def local_targets(client: Path) -> tuple[str, ...]:
@@ -402,7 +404,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     if boundary:
         _check_focused(nodes, boundary)
     experimental = "Zcash.Experimental."
-    if target == _IRONWOOD_TARGET:
+    if target in (_IRONWOOD_TARGET, "V7Lifecycle"):
+        bridge = _IRONWOOD_BRIDGE if target == _IRONWOOD_TARGET else LEGACY_PROOF_CLIENTS[target]
         # Only the legacy client's explicit bridge may enter the experimental
         # graph. Its transitive dependencies are selected by the pinned checkout.
         for parent, node in nodes.items():
@@ -410,9 +413,9 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 continue
             for edge in node["imports"]:
                 imported = edge["module"]
-                if imported.startswith(experimental) and (parent, imported) != (module, _IRONWOOD_BRIDGE):
-                    raise ValueError(f"Ironwood client imported outside its experimental bridge: {parent} -> {imported}")
-    elif (target in _PUBLIC_TARGETS or target == _LEGACY_PROOF_TARGET) and any(
+                if imported.startswith(experimental) and (parent, imported) != (module, bridge):
+                    raise ValueError(f"{module} imported outside its experimental bridge: {parent} -> {imported}")
+    elif (target in _PUBLIC_TARGETS or target in LEGACY_PROOF_CLIENTS) and any(
             name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "grouphash_client", "poseidon_client") and any(
@@ -422,7 +425,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
 
 
 def _available_targets() -> tuple[str, ...]:
-    return (*_PUBLIC_TARGETS, *(name for name in (*_COMPOSITION_TARGETS, _LEGACY_PROOF_TARGET)
+    return (*_PUBLIC_TARGETS, *(name for name in (*_COMPOSITION_TARGETS, *LEGACY_PROOF_CLIENTS)
                                 if (ROOT / "examples/downstream" / f"{name}.lean").is_file()))
 
 
@@ -439,7 +442,7 @@ def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
     elif ironwood_job is not None:
         raise ValueError("--ironwood-job requires explicit --target ironwood_client")
     return [target for target in available if target in targets or
-            (not targets and target not in (_IRONWOOD_TARGET, _LEGACY_PROOF_TARGET))]
+            (not targets and target != _IRONWOOD_TARGET and target not in LEGACY_PROOF_CLIENTS)]
 
 
 def _run_ironwood(binary: Path, job: Path, consumer: Path) -> dict:
@@ -489,7 +492,7 @@ def _client_config(requirement: str, targets: list[str]) -> str:
             config.append(f'[[lean_exe]]\nname = "{target}"\nroot = "{module}"')
         else:
             config.append(f'[[lean_lib]]\nname = "{target}"' +
-                          ('\nallowNonModules = true' if target == _LEGACY_PROOF_TARGET else ''))
+                          ('\nallowNonModules = true' if target in LEGACY_PROOF_CLIENTS else ''))
     return "\n\n".join(config) + "\n"
 
 

@@ -74,6 +74,7 @@ these records from the integrated NU8 execution at `f4ccafc4de8b`.
 | `nu8_acceptance` / `nu8_selection --local-sinsemilla` | Opt-in historical replay and replacement through configured NU8: separate local Orchard and Ironwood compression, with mandatory deterministic original-site RedPallas after activation. Local Bonsai is a separate option; Sapling and redundant native append checks remain. | `ProtocolSinsemilla.validateM_installed`, `installed_v7` and `publication_without_action_appends` link local trees and installed use sites to publication. No Action-exchange truth, Action empty-root, or role/base-agreement premise; `HistoricalSource` and `Residual` still require an authorized original prefix and other native meanings. Exact checked publication, deployment, local time, native proof/signature comparisons and remaining providers are still required; no formal Ironwood or security claim. | Opt-in `NU8ProtocolSinsemilla` proof client and private audits. N recorded mixed serial, width-one and isolated width-four lanes, including combined Bonsai; funded cross-activation replacement changed both local roots after a late refusal and published the checked successor. See [mode and proof scope](nu8-consumers.md#protocol-derived-action-trees-and-redpallas). |
 | `Zcash.Primitives.Poseidon`; `Zcash.Pools.Orchard.Nullifier` | Pure explicit inputs. Ordered canonical 32-byte field words and a full represented Pallas point; base-field reduction before scalar interpretation. | `hash_schedule` and `deriveBytes_readback` give the selected arithmetic and exact encodings, not a valid-note certificate, an injectivity claim, or PRF security. | `PoseidonClient.lean` / `poseidon_client` is a legacy-format value client. Original P arithmetic and SDK observations belong to Main `67fe160f5cae`; a current external run is separate evidence. |
 | `Zcash.Chain.Historical.Ironwood.Poseidon` | Historical post-NU6.3 V5/V6, selected original Action and common bundle message. `poseidonCompatible` supplies the used primitive profile; `poseidonAlternatives` retains classified extraction failure. | `composePoseidon` associates the exact returned witness and insertion with that Action. Requires a matched producer, event exclusions for the insertion branch, certified and observed history, root agreement, authorized site, returned rows and binding residuals. Note/path exceptions remain. | Opt-in `HistoricalPoseidon` legacy proof client and `PoseidonBridge` private audit. Original P native inputs, state and healthy continuation are reconsumed under their original identities. No new historical worker result, runtime preimage checker, or post-activation V7 adoption is implied by these imports. |
+| `Zcash.Experimental.NU8.Acceptance.Lifecycle` | V7 Orchard and Ironwood Actions selected from an installed transition with connected historical and modern ancestry. | `consume` yields the matched producer's failure alternative or its indexed witness, canonical original nullifier bytes, insertion and conditional anchor origin. Opening, no-repeat and balance consequences retain their security, path and accounting premises. | Opt-in `V7Lifecycle` proof client and private audit. `nu8_v7_lifecycle` observes actual native and formal decisions, not extracted private notes. |
 
 Deterministic signature correctness is not unforgeability, and derived bases
 do not establish generator independence. A successful formal check does not
@@ -331,6 +332,23 @@ The private `Poseidon` and `PoseidonBridge` audits in
 from the pinned upstream Pallas/Vesta order and keygen certificates.
 Ordinary validation still verifies an authorization proof without receiving
 private preimages.
+
+### V7 Action lifecycle
+
+In a non-`module` file, import `Zcash.Experimental.NU8.Acceptance.Lifecycle`.
+The [V7 client](../examples/downstream/V7Lifecycle.lean) is separate from
+`NU8Consumer` and the historical bridge. Use `select` with the original
+transaction, pool and Action ordinals. `ScopeAt.relation` takes an explicit
+witness; it does not extract one from an accepted signature. `consume`
+requires a matching formal producer and can return a classified failure.
+`ScopeAt.excluded` needs the corresponding exclusions. An anchor can be
+older than the nullifier set against which the spend is checked.
+
+```sh
+python3 -B tools/public_consumer.py --git-url "file://$PWD" \
+  --revision "$(git rev-parse HEAD)" --target V7Lifecycle
+python3 -B tools/nu8_v7_lifecycle.py read "$OBSERVATIONS"
+```
 
 ## Retained Orchard and Ironwood witnesses
 

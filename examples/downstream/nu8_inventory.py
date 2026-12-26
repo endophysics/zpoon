@@ -17,7 +17,7 @@ REVIEWED = frozenset({
 })
 
 
-def _header_parser():
+def _review_tools():
     # A private package makes both the parser and its relative dependencies come
     # from this checkout, regardless of cwd, PYTHONPATH, or loaded modules.
     tools = Path(__file__).resolve().parents[2] / "tools"
@@ -26,14 +26,14 @@ def _header_parser():
     module.__path__ = [str(tools)]
     sys.modules[package] = module
     try:
-        return import_module(".lean_header", package)
+        return import_module(".lean_header", package), import_module(".lean_owners", package)
     finally:
         for name in tuple(sys.modules):
             if name == package or name.startswith(package + "."):
                 del sys.modules[name]
 
 
-lean_header = _header_parser()
+lean_header, lean_owners = _review_tools()
 
 
 def check(directory: Path) -> None:
@@ -41,14 +41,14 @@ def check(directory: Path) -> None:
     if config.get("srcDir", ".") != ".":
         raise ValueError("unexpected Lake source directory")
     libraries = config.get("lean_lib", [])
-    legacy = "HistoricalPoseidon"
-    opt_in = REVIEWED | {"NU8Consumer", legacy}
+    legacy = lean_owners.LEGACY_PROOF_CLIENTS
+    opt_in = REVIEWED | {"NU8Consumer", *legacy}
     for name in opt_in:
         matches = [entry for entry in libraries if entry.get("name") == name]
         if len(matches) != 1:
             raise ValueError(f"expected exactly one Lake library: {name}")
         # Default Lake roots/globs bind the library to its namesake source.
-        expected = {"name": name, "allowNonModules": True} if name == legacy else {"name": name}
+        expected = {"name": name, "allowNonModules": True} if name in legacy else {"name": name}
         if matches[0] != expected:
             raise ValueError(f"unexpected Lake library configuration: {name}")
         source = directory / f"{name}.lean"
@@ -57,11 +57,9 @@ def check(directory: Path) -> None:
     defaults = set(config.get("defaultTargets", []))
     if defaults & opt_in:
         raise ValueError("experimental and legacy consumers must remain opt-in")
-    legacy_header = lean_header.read_header((directory / f"{legacy}.lean").read_text())
-    if (legacy_header.is_module or legacy_header.prelude or
-            [edge.module for edge in legacy_header.imports] != ["Zcash.Chain.Historical.Ironwood.Poseidon"] or
-            any(edge.meta or edge.import_all for edge in legacy_header.imports)):
-        raise ValueError("unexpected historical Poseidon client import")
+    for name in legacy:
+        header = lean_header.read_header((directory / f"{name}.lean").read_text())
+        lean_owners.check_legacy_proof_client(name, header)
     source = (directory / "NU8Consumer.lean").read_text()
     header = lean_header.read_header(source)
     # Header.end is the end of the last import, before trailing trivia.

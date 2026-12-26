@@ -48,8 +48,20 @@ IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
 NU8_IRONWOOD_LEGACY = frozenset({
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Formal',
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge',
+    'Zcash.Experimental.NU8.Acceptance.Lifecycle',
     'Zcash.Experimental.NU8.Acceptance.Ironwood',
 })
+LEGACY_PROOF_CLIENTS = {
+    'HistoricalPoseidon': 'Zcash.Chain.Historical.Ironwood.Poseidon',
+    'V7Lifecycle': 'Zcash.Experimental.NU8.Acceptance.Lifecycle',
+}
+
+
+def check_legacy_proof_client(name, header):
+    if (header.is_module or header.prelude or
+            [edge.module for edge in header.imports] != [LEGACY_PROOF_CLIENTS[name]] or
+            any(edge.meta or edge.import_all for edge in header.imports)):
+        raise ValueError(f'unexpected legacy proof client import: {name}')
 
 
 def locked_vendor_files(root: Path, *, required: bool = False) -> dict[str, str]:
@@ -111,6 +123,7 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
         legacy.add('Tests.PoseidonProbe')
         if (package / 'Zcash/Experimental/NU8.lean').is_file():
             legacy.update(NU8_IRONWOOD_LEGACY)
+            legacy.add('Tests.NU8V7Lifecycle')
     return legacy
 
 

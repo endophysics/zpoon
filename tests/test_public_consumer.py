@@ -548,6 +548,20 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         closure = public_consumer.scan_target(example, repo / "lean", target)
         self.assertIn("Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge", closure)
 
+    def test_v7_proof_client_requires_explicit_selection_and_exact_bridge(self):
+        repo = public_consumer.ROOT
+        example = repo / "examples/downstream/V7Lifecycle.lean"
+        self.assertNotIn("V7Lifecycle", public_consumer._select_targets(
+            (), git_url="file:///repo", ironwood_job=None))
+        target, = public_consumer._select_targets(
+            ("V7Lifecycle",), git_url="file:///repo", ironwood_job=None)
+        closure = public_consumer.scan_target(example, repo / "lean", target)
+        self.assertIn("Zcash.Experimental.NU8.Acceptance.Lifecycle", closure)
+        client = self.consumer / example.name
+        client.write_text("import Zcash.Experimental.NU8.Acceptance.Source\n" + example.read_text())
+        with self.assertRaisesRegex(ValueError, "unexpected legacy proof client import"):
+            public_consumer.scan_target(client, repo / "lean", target)
+
     def test_ordinary_client_cannot_access_nu8_ironwood_bridge(self):
         repo = public_consumer.ROOT
         example = repo / "examples/public/PublicClient.lean"

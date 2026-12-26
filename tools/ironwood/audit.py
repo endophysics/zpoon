@@ -56,6 +56,7 @@ _NATIVE_SETS = [
         'adaptiveStatementKnowledgeExtractor adaptiveStatementKnowledgeFailureEvent_subset '
         'adaptiveStatementKnowledgeOutcomeV adaptiveStatementKnowledgeOutcome')),
     ({PALLAS, VESTA, KEY}, [CHAIN + '.contribution', NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
+        *(_names('Zcash.Experimental.NU8.Acceptance.Lifecycle', 'consume ScopeAt.alternatives ScopeAt.excluded')),
         *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed FormalUse.poseidonAlternatives')),
         'Zcash.Chain.Historical.Lifecycle.composePoseidon',
         *(_names(PRIMITIVE + '.Deployment', 'columns key commit Matches.bytes Matches.accepts '
@@ -278,7 +279,8 @@ def main():
     parser.add_argument('--candidate', action='store_true', help='emit review candidates without selecting locks')
     args = parser.parse_args()
     nu8 = module_source(LEAN, NU8_ENTRY).is_file()
-    public = ('Verifier', 'Installed', 'Comparator', 'Poseidon', 'PoseidonBridge', *(('Modern',) if nu8 else ()))
+    public = ('Verifier', 'Installed', 'Comparator', 'Poseidon', 'PoseidonBridge',
+              *(('Modern', 'V7Lifecycle') if nu8 else ()))
     if args.all_public:
         if args.output is not None:
             parser.error('--all-public expects only an output directory')

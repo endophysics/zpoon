@@ -139,7 +139,7 @@ def current_model(plain: dict) -> tuple[dict, dict]:
         _check_linked_comparator(audit)
     endpoints = ["Verifier", "Installed", "Comparator", "Poseidon", "PoseidonBridge"]
     if (ROOT / "lean/Zcash/Experimental/NU8.lean").is_file():
-        endpoints.append("Modern")
+        endpoints.extend(("Modern", "V7Lifecycle"))
     bindings = dict(plain.get("configuration_inputs", {}))
     bindings.update({"lean/vendor/" + name: sha for name, sha in vendor.items()})
     for path in ("lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain",

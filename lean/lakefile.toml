@@ -37,7 +37,7 @@ allowNonModules = true
 name = "Zcash"
 roots = ["Zcash"]
 # Keep the module-system umbrella independent of the legacy-format leaves.
-globs = ["Zcash", "Zcash.Experimental.NU8.Acceptance.Pallas", "Zcash.Experimental.NU8.Acceptance.RedPallas", "Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood", "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental.NU8.Acceptance.Ironwood", "Zcash.Primitives.Poseidon", "Zcash.Pools.Orchard.Nullifier", "Zcash.Chain.Historical.Ironwood.Poseidon"]
+globs = ["Zcash", "Zcash.Experimental.NU8.Acceptance.Pallas", "Zcash.Experimental.NU8.Acceptance.RedPallas", "Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood", "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental.NU8.Acceptance.Ironwood", "Zcash.Primitives.Poseidon", "Zcash.Pools.Orchard.Nullifier", "Zcash.Chain.Historical.Ironwood.Poseidon", "Zcash.Experimental.NU8.Acceptance.Lifecycle"]
 allowNonModules = true
 
 [[lean_lib]]
