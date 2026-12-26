@@ -107,6 +107,50 @@ reports `staged-refused` for a preflight refusal; no finisher ran to replay.
 unrelated target, Merkle, sigop, transaction and state obligations. The opt-in
 does not alter default validation or the experimental NU8 route.
 
+## Jubjub and local Sapling signatures
+
+Import `Zcash.Pools.Sapling.Statement.JubjubOrder` for `Jubjub.laws`,
+`Jubjub.card_affine` and the canonical `Jubjub.decode` / `encode` pair.
+The 32-byte little-endian decoder returns a validated **full-group** point:
+the high bit selects the parity of `u`, the other bits encode `v`. It rejects
+out-of-field values, missing roots and both sign-one encodings of `u = 0`.
+Signed scaling preserves torsion. Only `Jubjub.SubgroupPoint` licenses
+reduction modulo the prime order; `Jubjub.clear` explicitly multiplies by eight.
+
+For public messages import `Zcash.Primitives.RedJubjub`. `verify` takes the
+role (`.spendAuth` or `.binding`), encoded key, message and 64-byte signature.
+`verify_iff` and `tx_iff` cover the raw and transaction APIs. They require a
+canonical R and `s < r`, hash the original R, canonical key and message with
+BLAKE2b-512 personalization `Zcash_RedJubjubH`, and check the cofactored
+equation. Neither R nor a raw key must pass Sapling's separate non-small-order
+test for `rk`, `cv` and applicable ephemeral keys. A binding key may be the
+identity. SpendAuth uses the spending base; Binding uses the randomness base.
+The literal bases are checked nonzero subgroup points. `Use.protocol` alone
+asks for their identification with Sapling `FindGroupHash` via `ProtocolBases`.
+This variable-time code is not for signing and proves no unforgeability claim.
+
+Import `Zcash.Validation.Historical.RedJubjub.Balance` for the opt-in mixed
+route. `Scope.pure` and `Scope.staged` couple original preparation to the
+successful local `finish` or `finishM`. `Use.originalSpend`, `originalOutput`,
+`bindingKey` and `originalBinding` retain ordered source occurrences, the
+resolved signing context and the signed balance. Native combined validation
+and exact batch comparison remain required; disagreement is not a consensus
+verdict. The route covers **V5/V6 after ZIP 216**, not V4. The protocol notes
+that canonical R rejection is retrospectively valid on Mainnet and Testnet;
+that is not equivalence for arbitrary pre-NU5 inputs. V4 stays on its old route.
+
+`Scope.balance` and `Scope.installed` derive the per-transaction and whole-block
+installed value results. The latter requires modern coverage for every present
+bundle, including zero-net and output-only cases. `ResidualAt` retains the
+adapter, Groth16 batch soundness and circuit interpretation, paired extraction
+and commitment non-equivocation, **not** native signature truth. The wire bounds
+justify no-wrap. A fixed Pedersen history from genesis remains necessary;
+`Scope.spendAt` also requires the initial-root agreement for anchor provenance.
+Staged exchange truth and resource bounds, the surrounding deployment, other
+native checks and parent fidelity are separate from signature verification.
+See the [arithmetic client](../examples/public/RedJubjubClient.lean) and
+[installed-use client](../examples/public/RedJubjubBalance.lean).
+
 ## Reusable hashes
 
 Import
