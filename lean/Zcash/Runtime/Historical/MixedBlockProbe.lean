@@ -1208,15 +1208,15 @@ private def completeTimed {α β : Type} (clock : IO Nat) (started : Nat)
   pure (checked, installed, stopped - started)
 
 -- Keep both concrete curves out of the default actor's import closure.
-private abbrev RedPallasCheck := Json → MixedBlockValidation.Prepared →
+private abbrev SignatureCheck := Json → MixedBlockValidation.Prepared →
   List Zcash.Primitives.Historical.Receipt → Json × Except Refusal Unit
 
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
     (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool)
-    (redPallas : Option RedPallasCheck := none) (localNotes : Option LocalNotes := none)
-    (redJubjub : Option RedPallasCheck := none) (localEquihash : Option System.FilePath := none) : IO Unit := do
+    (redPallas : Option SignatureCheck := none) (localNotes : Option LocalNotes := none)
+    (redJubjub : Option SignatureCheck := none) (localEquihash : Option System.FilePath := none) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty

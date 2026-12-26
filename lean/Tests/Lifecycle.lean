@@ -2184,6 +2184,7 @@ import all Zcash.Chain.Historical.Witness.Proofs
 import all Zcash.Chain.Historical.Witness.Retained
 import all Zcash.Chain.Historical.Witness.Spec
 import all Zcash.Chain.Historical.WorkSpec
+import all Zcash.Header.Equihash
 import all Zcash.Pools.Orchard.NoteTree.Witness.Exec
 import all Zcash.Pools.Orchard.NoteTree.Witness.Proofs
 import all Zcash.Pools.Orchard.NoteTree.Witness.Spec
@@ -2200,6 +2201,11 @@ import all Zcash.Primitives.Blake2b512.Exec
 import all Zcash.Primitives.Blake2b512.Model
 import all Zcash.Primitives.Blake2b512.Proofs
 import all Zcash.Primitives.Blake2b512.Spec
+import all Zcash.Primitives.Equihash.Bits
+import all Zcash.Primitives.Equihash.Blocks
+import all Zcash.Primitives.Equihash.Codec
+import all Zcash.Primitives.Equihash.Exec
+import all Zcash.Primitives.Equihash.Spec
 import all Zcash.Primitives.Ironwood.Input
 import all Zcash.Primitives.Pallas
 import all Zcash.Primitives.Pallas.Concrete
@@ -2224,6 +2230,7 @@ import all Zcash.Validation.Historical.ActionAuthorizationOwnership
 import all Zcash.Validation.Historical.ActionAuthorizationProofs
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs
+import all Zcash.Validation.Historical.ConcreteEquihash
 import all Zcash.Validation.Historical.Ironwood.Selected
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs

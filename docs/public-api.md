@@ -291,6 +291,30 @@ success against a negative Item cannot distinguish a bad proof from a native
 signature failure. No refusal publishes a new parent. The default actor
 and the randomized pilot have no new publication authority.
 
+### Combining checks on a single historical candidate
+
+`redjubjub_history` adds Sapling V5/V6 signature checks to the same checked
+history session. For local RedPallas and Orchard/Ironwood tree compression
+as well, select `--sinsemilla-history`. Pass the original genesis block,
+not just its initialization frame, for local Equihash:
+
+```sh
+cd lean
+lake build redjubjub_history
+.lake/build/bin/redjubjub_history "$SHA_BATCH" "$BLAKE_BATCH" \
+  --local-redjubjub --sinsemilla-history "$INITIALIZE" --note-tree "$NATIVE" \
+  --local-equihash "$GENESIS_RAW"
+```
+
+Omit the history mode for RedJubjub alone, or select `--redpallas-history`,
+`--concrete-blake-history` or `--concrete-sha-history` instead. The two
+concrete hash modes retain their existing audit options. The Equihash
+suffix also works without RedJubjub on `redpallas_history` and on the
+mixed probe's history modes, before any `--blake-audit` suffix. Each
+candidate has one ordered native receipt vector and one publication
+decision. A contradictory native binding key is a provider discrepancy,
+not a consensus signature failure. Refusal leaves the parent installed.
+
 ## Local historical Sinsemilla
 
 Import `Zcash.Primitives.Sinsemilla` for `hash`, `hashToPoint`, `commit`

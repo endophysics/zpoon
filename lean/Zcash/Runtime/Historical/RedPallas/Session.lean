@@ -44,7 +44,7 @@ private def failure : RedPallas.Error → Refusal
   | .nativeItem _ => plain ("provider", "redpallas-item")
   | .validation e => validationFailure e
 
-private def authorize : RedPallasCheck := fun finalize scope receipts =>
+private def authorize : SignatureCheck := fun finalize scope receipts =>
   match attachments finalize receipts with
   | .error error => (.arr #[], .error error)
   | .ok reports =>
@@ -77,10 +77,11 @@ private def sinsemilla : LocalNotes where
 /-- Each mode keeps its own hash/tree choices. A signature check is an
 additional gate on the prepared receipts, never a replacement finisher. -/
 private def run (sha blake : String) (args : List String) (usage : IO UInt32)
-    (redJubjub : Option RedPallasCheck := none) : IO UInt32 := do
+    (redJubjub : Option SignatureCheck := none) : IO UInt32 := do
   let (mode, rest) := match args with
-    | mode :: tail => if mode == "--redpallas-history" || mode == "--sinsemilla-history" ||
-        mode == "--concrete-sha-history" || mode == "--concrete-blake-history" then (mode, tail)
+    | mode :: tail =>
+      if mode == "--redpallas-history" || mode == "--sinsemilla-history" ||
+          mode == "--concrete-sha-history" || mode == "--concrete-blake-history" then (mode, tail)
       else ("--checked-history", args)
     | [] => ("--checked-history", [])
   let pallas := mode == "--redpallas-history" || mode == "--sinsemilla-history"

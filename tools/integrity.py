@@ -485,6 +485,10 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
 
 # These concrete APIs package computation with correctness proofs. Only paths
 # through the indicated pure entry points may carry proofs into their workers.
+_HISTORY_SIGNATURE_APIS = {
+    "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
+    "Zcash.Validation.Historical.ConcreteSinsemilla",
+}
 _PALLAS_PROOF_CONSUMERS = {
     # The canonical point codec carries its word and field readback proofs.
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
@@ -495,9 +499,9 @@ _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Runtime.Historical.Pallas.Main": {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
-    "Zcash.Runtime.Historical.RedPallas.Main": {
-        "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
-        "Zcash.Validation.Historical.ConcreteSinsemilla",
+    "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
+    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | {
+        "Zcash.Validation.Historical.RedJubjub.Route",
     },
 }
 

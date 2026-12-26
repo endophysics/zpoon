@@ -1,7 +1,7 @@
 module
 
 import all Zcash.Runtime.Historical.MixedBlockProbe
-import all Zcash.Runtime.Historical.NoteTree
+import all Zcash.Runtime.Historical.RedPallas.Session
 import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Validation.Historical.RedJubjub.Route
 
@@ -38,23 +38,14 @@ private def observation (item : Sigma Checked) : Json :=
       ("index", toJson index), ("rk", hex row.rk.toWireBytes), ("signature", hex row.signature)])),
     ("bindingSignature", hex source.bindingSignature)]
 
-private def authorize : RedPallasCheck := fun _ scope rows =>
+private def authorize : SignatureCheck := fun _ scope rows =>
   match RedJubjub.check scope rows with
   | .error e => (.arr #[], .error (failure e))
   | .ok items => (.arr (items.toArray.map observation), .ok ())
 
 public def main (args : List String) : IO UInt32 := do
-  let [sha, blake, "--local-redjubjub", genesis, "--note-tree", native] := args | do
-    IO.eprintln "usage: redjubjub_history SHA_BATCH BLAKE_BATCH --local-redjubjub INITIALIZE --note-tree NATIVE"
-    return 2
-  let history ← History.Backend.create blake
-  try
-    let notes ← TreeBackends.create native
-    try
-      serveCheckedHistory sha blake history notes genesis "--local-redjubjub" [] false
-        (redJubjub := some authorize)
-      return 0
-    finally
-      notes.stop
-  finally
-    history.stop
+  let usage := do
+    IO.eprintln "usage: redjubjub_history SHA_BATCH BLAKE_BATCH --local-redjubjub [--redpallas-history|--sinsemilla-history|--concrete-sha-history|--concrete-blake-history] INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]"
+    pure (2 : UInt32)
+  let sha :: blake :: "--local-redjubjub" :: rest := args | return ← usage
+  LocalSignatures.run sha blake rest usage (some authorize)
