@@ -11,10 +11,14 @@ sys.path[:0] = [str(ROOT/'tools'), str(ROOT/'tools/ironwood')]
 
 from ironwood.audit import ORDINARY, inventory
 from lean_artifacts import PACKAGE_MODULES, PROJECT_MODULES, checked_lean_toolchain, module_files, require_package
-from poseidon import controls, evidence
+from poseidon import capture, controls, evidence
+from poseidon.capture import info
 from public_consumer import dependency_directory, scan_target
 from review_transport import digest, load, require
 
+# This is the frozen pre-port NU8 baseline, not a selection of the integrated contract.
+BASELINE = 'fa97e859d4383cb6e1e4a7f68f99288509a9c383'
+BASELINE_BYTES = '3a7f460de0a88988a22fd80be29b5bcd25ac3500170b378292cf27c8647a20a1'
 CORE = ('Zcash.Primitives.Poseidon', 'Zcash.Pools.Orchard.Nullifier', 'Zcash.Pools.Orchard.Statement.Ironwood.Poseidon',
         'Zcash.Chain.Historical.Ironwood.Poseidon', 'Tests.PoseidonProbe')
 CLAIMS = {
@@ -36,10 +40,6 @@ PORTS = {
     'tools/ironwood/locks/first-party-axioms.json', 'tools/poseidon/native/Cargo.toml',
     'tools/poseidon/native/Cargo.lock', 'tools/poseidon/native/src/main.rs',
 }
-
-
-def info(path):
-    return {'sha256': digest(path), 'bytes': path.stat().st_size}
 
 
 def artifact(row):
@@ -74,7 +74,49 @@ def audits(receipts):
     return summary
 
 
-def runs(receipts, original):
+def launches(arithmetic, original, provenance, actors):
+    ledger = arithmetic/'launches.json'
+    data = load(ledger)
+    inputs = info(original/'arithmetic-input.json')
+    require(info(arithmetic/capture.INPUT) == inputs, 'wrong dependent native input')
+    require(data['schema'] == 'zpoon.poseidon.launches.v1' and data['compiler'] == provenance['compiler'] and
+            data['captureSource'] == info(ROOT/'tools/poseidon/capture.py'), 'foreign capture or compiler')
+    require(data['actors'] == {name: {'identity': actors[name]['identity'], 'architecture': actors[name]['architecture']}
+                               for name in ('native', 'probe', 'lean')}, 'launch actor differs from excluded executable')
+    for path in (capture.PROBE, capture.MUTATION):
+        require(info(ROOT/path) == info(original/'source'/path), 'foreign arithmetic producer source: ' + path)
+    require(data['sources'] == capture.producer_sources(ROOT), 'incomplete arithmetic producer source closure')
+    require(data['runs'].keys() == capture.LANES.keys(), 'missing or unknown arithmetic launch')
+    for name, (actor, args, stdin) in capture.LANES.items():
+        stderr = arithmetic/(name+'.stderr')
+        require(not stderr.stat().st_size and type(data['runs'][name]['exit']) is int and data['runs'][name] == {
+            'actor': actor, 'argv': args, 'viaLakeEnv': actor == 'lean', 'exit': 0,
+            'stdin': inputs if stdin else None, 'argumentInput': inputs if '$INPUT' in args else None,
+            'stdout': info(arithmetic/(name+'.json')), 'stderr': info(stderr)},
+            'wrong actor, invocation, input, status or output: ' + name)
+    require(info(ledger) == provenance['actorLaunchLog'], 'launch ledger not bound to provenance')
+    return {'actors': sorted(data['actors']), 'invocations': sorted(data['runs']), 'producerSources': len(data['sources'])}
+
+
+def compiler_controls(changed, arithmetic, proofs):
+    bridge = (ROOT/'lean/Zcash/Pools/Orchard/Statement/Ironwood/Poseidon.lean').read_text(encoding='utf-8')
+    results = {}
+    for name, source in controls.proof_sources(arithmetic, bridge).items():
+        case = changed/(name+'.lean')
+        diagnostics = changed/(name+'.diagnostics.json')
+        require(case.read_text(encoding='utf-8') == source, 'foreign compiler control: ' + name)
+        execution = load(changed/(name+'.execution.json'))
+        status, stderr = execution['exit'], execution['stderr']
+        require(type(status) is int and stderr == '', 'invalid compiler status or stderr: ' + name)
+        outcome = controls.compiler_outcome(source, load(diagnostics), status, stderr, name == 'poseidonCompatible')
+        require(execution == controls.compiler_receipt(case, diagnostics, status, stderr, outcome),
+                'unbound compiler receipt: ' + name)
+        results[name] = outcome
+    require(proofs == results, 'incomplete compiler control positives or selected refusal')
+    return len(results)-1
+
+
+def runs(receipts, original, provenance, actors):
     expected = load(original/'sdk-arithmetic.json')
     arithmetic = receipts/'arithmetic'
     for variant in ('lean-interpreted', 'lean-compiled', 'native'):
@@ -82,8 +124,7 @@ def runs(receipts, original):
     for variant in ('lean-rounds', 'lean-rounds-compiled'):
         require(load(arithmetic/(variant+'.json')) == load(original/'lean-rounds.json'), f'{variant}: exact round cuts')
     require(load(arithmetic/'native-parameters.json') == load(original/'sdk-parameters.json'), 'native parameter profile')
-    inputs = load(original/'arithmetic-input.json')
-    require(load(arithmetic/'input.json') == inputs, 'wrong dependent native input')
+    executions = launches(arithmetic, original, provenance, actors)
     changed = receipts/'controls'
     record = load(changed/'controls.json')
     contexts, _, openings = evidence.source_material(original)
@@ -91,40 +132,33 @@ def runs(receipts, original):
     require(record['source'] == controls.source_controls(original, contexts, openings, observed),
             'indexed lifecycle source challenges')
     positives = {row['case']: row['value'] for row in expected}
-    profiles = controls.profile_controls(load(changed/'altered-arithmetic.json'), positives, load(original/'controls.json'))
+    altered = changed/'altered-arithmetic.json'
+    profiles = controls.profile_controls(load(altered), positives, load(original/'controls.json'))
+    require(load(changed/'MutationValues.execution.json') == {
+            'argv': ['lake', 'env', 'lean', '--run', capture.MUTATION], 'sourceSha256': digest(ROOT/capture.MUTATION),
+            'exit': 0, 'stderr': '', 'outputSha256': digest(altered)}, 'unbound altered profile execution')
+    pristine = (ROOT/'lean/Zcash/Primitives/Poseidon.lean').read_text(encoding='utf-8')
+    case = changed/'Swapped.lean'
+    require(case.is_file() and case.read_text(encoding='utf-8') == controls.swapped_source(pristine),
+            'missing or incorrect swapped implementation')
+    execution = load(changed/'Swapped.execution.json')
+    swapped = int(execution['stdout'])
+    require(execution == {'argv': ['lake', 'env', 'lean', '--root=$CONTROLS', '--run', '$CONTROLS/Swapped.lean'],
+                          'sourceSha256': digest(case), 'exit': 0, 'stderr': '', 'stdout': f'{swapped}\n'} and
+            evidence.ref.encode(swapped) == positives['swapped'] != positives['key-first'],
+            'unbound swapped implementation or wrong execution result')
     require(record['implementation'] == profiles | {'swapped-key-input': {
         'result': 'behavioral mismatch', 'original': positives['key-first'], 'swapped': positives['swapped']}},
         'changed profile roster or unchanged reference case')
-    bridge = (ROOT/'lean/Zcash/Pools/Orchard/Statement/Ironwood/Poseidon.lean').read_text(encoding='utf-8')
-    closed, unagreed = controls.compatibility_clients(bridge)
-    without, caller = unagreed.rsplit('\nexample ', 1)
-    repaired = without + '\nexample ' + caller.replace('(other : Primitives) :',
-                 f'(other : Primitives) (agree : {controls.PROFILE}) :').replace(
-                 ':= poseidonCompatible other', ':= poseidonCompatible other agree')
-    good = ('unchanged-arithmetic', 'unchanged-bridge', 'closed-client', 'explicit-agreement-client')
-    for name, source in [('closed-client', closed), ('poseidonCompatible', unagreed), ('explicit-agreement-client', repaired)]:
-        require((changed/(name+'.lean')).read_text(encoding='utf-8') == source, 'foreign compiler control: ' + name)
-    for name in good:
-        require(not any(row['severity'] == 'error' for row in load(changed/(name+'.diagnostics.json'))),
-                'missing successful compiler control: ' + name)
-    diagnostics = load(changed/'poseidonCompatible.diagnostics.json')
-    line = len(unagreed.splitlines())
-    require(record['proofs'] == {key: {'result': 'elaborated'} for key in
-            ('arithmetic', 'bridge', 'closed-client', 'explicit-agreement-client')} | {
-            'reintroduced-agreement-premise': {'result': 'proof rejection', 'theorem': 'poseidonCompatible', 'line': line}},
-            'incomplete compiler control positives or selected refusal')
-    require(len(diagnostics) == 1 and diagnostics[0]['severity'] == 'error' and diagnostics[0]['kind'] == '[anonymous]' and
-            diagnostics[0]['pos'] == {'line': line, 'column': unagreed.splitlines()[-1].index('poseidonCompatible other')},
-            'missing-premise compiler rejection did not reach the caller')
+    good = compiler_controls(changed, pristine, record['proofs'])
     return {'caseCount': len(expected), 'roundCuts': len(load(original/'lean-rounds.json')), 'implementationControls': len(profiles)+1,
-            'compilerPositives': len(good), 'compilerNegatives': 1, 'sourceControls': len(record['source'])}
+            'compilerPositives': good, 'compilerNegatives': 1, 'sourceControls': len(record['source']), 'launches': executions}
 
 
-def consumers(receipts, source_selection):
-    rows = load(receipts/'clients.json')
+def consumers(rows, source_selection, groups, external):
     require(len(rows) == len(CLIENTS) and {row['target'] for row in rows} == CLIENTS.keys(), 'exact external client roster')
     library = ROOT/'lean'
-    response = {}
+    response, shared = {}, {}
     for row in rows:
         name, module = row['target'], row['client']
         path = ROOT/CLIENTS[name]
@@ -140,7 +174,7 @@ def consumers(receipts, source_selection):
         expected = [(importer, edge) for importer, node in sorted(graph.items()) for edge in node['imports']]
         bindings = row['bindings']
         require(len(bindings) == len(expected), 'external client complete resolved import inventory')
-        seen = {}
+        seen = set()
         for (importer, edge), binding in zip(expected, bindings, strict=True):
             require(binding['importer'] == importer and all(binding[k] == v for k,v in edge.items()), 'foreign import binding')
             dependency = edge['module']; prefix = dependency.partition('.')[0]
@@ -152,8 +186,11 @@ def consumers(receipts, source_selection):
                 own_regions = set(module_files(Path('Module.olean'))) - {'.olean'} if graph[dependency]['module_header'] else set()
                 require(regions.keys() == own_regions, 'missing private import companions: ' + dependency)
             observed = binding['artifact_sha256'], regions
-            require(seen.setdefault(dependency, observed) == observed, 'inconsistent artifact/companions: ' + dependency)
+            require(shared.setdefault(dependency, observed) == observed, 'inconsistent artifact/companions: ' + dependency)
+            seen.add(dependency)
         if name == 'poseidon_client':
+            require(row['actor'] == external['identity'] and row['executable_sha256'] == row['actor']['sha256'] and
+                    row['architecture'] == external['architecture'], 'foreign external client executable')
             require(row['interpreted']['output'] == row['linked']['output'] ==
                     'ok: Orchard Poseidon, base-field wrap, and canonical byte rejection\n' and
                     artifact(row['actor']) and row['architecture'] == 'Mach-O 64-bit executable arm64',
@@ -164,6 +201,10 @@ def consumers(receipts, source_selection):
             require(HEX.fullmatch(row['executable_sha256']) and row['linked']['elapsed_ms'] >= 0 and graph[module]['module_header'],
                     'external module-system client')
         response[name] = {'sourceModules': len(graph), 'resolvedEdges': len(bindings), 'artifactGroups': len(seen)}
+    for module in CORE:
+        if module != 'Tests.PoseidonProbe':
+            require(module in shared and shared[module][0] == groups[module]['artifacts']['.olean']['sha256'],
+                    'external import does not match the port build: ' + module)
     return response
 
 
@@ -171,6 +212,9 @@ def check(receipts, original):
     selection = load(ROOT/'selection.json')
     require(set(selection['sourceInputs']) == PORTS and
             all(info(ROOT/k) == v for k,v in selection['sourceInputs'].items()), 'foreign scoped source/contract pins')
+    require(selection['baselineRevision'] == BASELINE and
+            selection['sourceInputs']['requirements/current-contract.json']['sha256'] == BASELINE_BYTES,
+            'corrupt accepted baseline contract bytes')
     require(load(ROOT/'requirements/current-contract.json')['digest'] == selection['baselineContract'], 'foreign baseline contract')
     require_package(ROOT/'lean')
     provenance = load(receipts/'provenance.json')
@@ -178,7 +222,7 @@ def check(receipts, original):
     p = load(original/'manifest.json')
     excluded = load(receipts/'excluded-executables.json')
     require(excluded == load(receipts/'membership.json')['exclusions'] and
-            {x['name'] for x in excluded} == {'probe', 'native', 'external'} and len(excluded) == 3,
+            {x['name'] for x in excluded} == {'probe', 'native', 'lean', 'external'} and len(excluded) == 4,
             'missing or inconsistent excluded executable inventory')
     actors = {x['name']: x for x in excluded}
     require(all(row['architecture'] == 'Mach-O 64-bit executable arm64' and artifact(row['identity']) for row in excluded),
@@ -186,12 +230,13 @@ def check(receipts, original):
     require(provenance['lineage'] == {
             'originalExecution': p['source']['executionRevision'], 'originalReader': p['source']['revision'],
             'nativeRuntime': p['source']['executionRevision'], 'portRuntime': selection['checkpoint'],
-            'portProof': selection['proofRevision'], 'portControls': selection['catalogRevision'],
-            'externalClient': selection['consumerRevision']} and
+            'portProof': selection['proofRevision'], 'portControls': selection['captureRevision'],
+            'launchRecorder': selection['captureRevision'], 'externalClient': selection['consumerRevision']} and
             len({p['source']['executionRevision'], p['source']['revision'], selection['checkpoint'],
-                 selection['proofRevision'], selection['catalogRevision']}) == 5,
+                 selection['proofRevision'], selection['catalogRevision'], selection['captureRevision']}) == 6,
             'foreign build or collapsed proof/runtime lineage')
     require(actors['native']['identity'] == p['executablesExcluded']['sdkObserver'], 'wrong retained SDK executable')
+    require(actors['probe']['identity'] == p['executablesExcluded']['arithmeticProbe'], 'wrong linked port probe')
     # A fresh execution can use byte-identical linked arithmetic code.
     for key in ('Cargo.toml', 'Cargo.lock', 'src/main.rs'):
         path = Path('tools/poseidon/native')/key
@@ -203,14 +248,13 @@ def check(receipts, original):
         require(group['source'] == info(ROOT/path) and artifact(group['trace']) and
                 group['artifacts'].keys() == {'.olean'} and all(artifact(p) for p in group['artifacts'].values()),
                 'foreign source, trace or private artifacts: ' + m)
+        require(group['artifacts'] == p['moduleArtifactsExcluded'][m], 'port build disagrees with original P artifact: ' + m)
     require(all(artifact(provenance[k]) for k in ('externalClientRawReport', 'externalLaunchLog',
-                                                  'nativeLaunchLog', 'artifactValidationLog')),
+                                                  'actorLaunchLog', 'artifactValidationLog')),
             'missing raw producer-log lineage')
-    client_report = load(receipts/'clients.json')
-    arithmetic_client = next(row for row in client_report if row['target'] == 'poseidon_client')
-    require(arithmetic_client['actor'] == actors['external']['identity'], 'foreign external client executable')
     return {'source': selection['catalogRevision'], 'lineage': provenance['lineage'], 'privateAudit': audits(receipts),
-            'arithmeticAndControls': runs(receipts, original), 'externalClients': consumers(receipts, selection),
+            'arithmeticAndControls': runs(receipts, original, provenance, actors),
+            'externalClients': consumers(load(receipts/'clients.json'), selection, groups, actors['external']),
             'scope': 'fresh port and external captures; original native actor with fresh arithmetic input replay; private logs/code are reconsumed, not rebuilt'}
 
 

@@ -9,7 +9,7 @@ import subprocess
 
 from lean_artifacts import selected_lake
 from poseidon import evidence
-from review_transport import load
+from review_transport import digest, load
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / 'lean'
@@ -24,26 +24,46 @@ def change(source, before, after):
     return source.replace(before, after)
 
 
-def compiler_control(out, label, source, expected=None):
+def compiler_outcome(source, log, status, stderr, negative):
+    if not negative:
+        evidence.need(status == 0 and not stderr and not log, 'unchanged proof positive')
+        return {'result': 'elaborated'}
+    term = 'poseidonCompatible other'
+    lines = source.splitlines()
+    position = {'line': len(lines), 'column': lines[-1].index(term)}
+    evidence.need(status == 1 and not stderr and len(log) == 1 and log[0]['severity'] == 'error' and
+                  log[0]['pos'] == position and log[0]['kind'] == '[anonymous]',
+                  'missing-premise compiler rejection did not reach the caller')
+    # Check the displayed Lean expression, inferred function type and expected
+    # proposition, without selecting the compiler's surrounding English text.
+    data = log[0]['data']
+    fragments = [' '.join(line.split()) for line in data.splitlines() if line.startswith(' ') and line.strip()]
+    evidence.need(fragments == [term, f'{PROFILE} → {PROFILE}', PROFILE] and
+                  not any(x in data.lower() for x in ('timeout', 'heartbeat', 'maximum recursion',
+                          'unknown module', 'unknown identifier', 'failed to import', 'out of memory')),
+                  'not the missing agreement premise type conflict')
+    return {'result': 'proof rejection', 'theorem': 'poseidonCompatible', 'line': position['line']}
+
+
+def compiler_receipt(case, diagnostics, status, stderr, outcome):
+    return {'argv': ['lake', 'env', 'lean', '--json', '--root=$CONTROLS', '$CONTROLS/' + case.name],
+            'sourceSha256': digest(case), 'diagnosticsSha256': digest(diagnostics),
+            'exit': status, 'stderr': stderr, 'outcome': outcome}
+
+
+def compiler_control(out, label, source):
     case = out / (label + '.lean')
     case.write_text(source)
     compiled = subprocess.run([selected_lake(), 'env', 'lean', '--json', f'--root={out}', case],
                               cwd=LEAN, capture_output=True, text=True, timeout=120)
     rows = [json.loads(line) for line in compiled.stdout.splitlines()]
     log = [{key: row.get(key) for key in ('severity', 'pos', 'data', 'kind')} for row in rows]
-    evidence.put(out / (label + '.diagnostics.json'), log)
-    errors = [row for row in log if row['severity'] == 'error']
-    if expected is None:
-        evidence.need(compiled.returncode == 0 and not errors, 'unchanged proof positive')
-        return {'result': 'elaborated'}
-    evidence.need(compiled.returncode != 0 and errors, 'incorrect implementation unexpectedly proved')
-    first = errors[0]
-    evidence.need(compiled.returncode == 1 and len(errors) == 1 and not compiled.stderr and
-                  first['pos'] == expected and first['kind'] == '[anonymous]' and
-                  not any(x in first['data'].lower() for x in
-                          ('timeout', 'unknown module', 'maximum recursion', 'unknown identifier', 'heartbeat')),
-                  'unexpected failure outside the premise-use expression: ' + first['data'])
-    return {'result': 'proof rejection', 'theorem': label, 'line': first['pos']['line']}
+    diagnostics = out / (label + '.diagnostics.json')
+    evidence.put(diagnostics, log)
+    outcome = compiler_outcome(source, log, compiled.returncode, compiled.stderr, label == 'poseidonCompatible')
+    evidence.put(out / (label + '.execution.json'),
+                 compiler_receipt(case, diagnostics, compiled.returncode, compiled.stderr, outcome))
+    return outcome
 
 
 def compatibility_clients(bridge):
@@ -64,36 +84,41 @@ def compatibility_diagnostic(source):
                     f'but is expected to have type\n  {PROFILE}'}
 
 
-def proof_controls(out):
-    arithmetic = (LEAN / 'Zcash/Primitives/Poseidon.lean').read_text()
-    bridge = (LEAN / 'Zcash/Pools/Orchard/Statement/Ironwood/Poseidon.lean').read_text()
-    normal = compiler_control(out, 'unchanged-arithmetic', arithmetic)
-    normal_bridge = compiler_control(out, 'unchanged-bridge', bridge)
+def proof_sources(arithmetic, bridge):
     closed, unagreed = compatibility_clients(bridge)
-    positive = compiler_control(out, 'closed-client', closed)
     # Only the arity of the changed endpoint and which hypothesis the caller
     # supplies differ. Demonstrate that this same candidate builds with it.
     without, caller = unagreed.rsplit('\nexample ', 1)
     repaired = without + '\nexample ' + caller.replace(
         '(other : Primitives) :', f'(other : Primitives) (agree : {PROFILE}) :').replace(
         ':= poseidonCompatible other', ':= poseidonCompatible other agree')
-    supplied = compiler_control(out, 'explicit-agreement-client', repaired)
-    line = unagreed.splitlines()[-1]
-    position = {'line': len(unagreed.splitlines()), 'column': line.index('poseidonCompatible other')}
-    compatibility = compiler_control(out, 'poseidonCompatible', unagreed, position)
-    return {'arithmetic': normal, 'bridge': normal_bridge, 'closed-client': positive,
-            'explicit-agreement-client': supplied, 'reintroduced-agreement-premise': compatibility}
+    return {'unchanged-arithmetic': arithmetic, 'unchanged-bridge': bridge, 'closed-client': closed,
+            'explicit-agreement-client': repaired, 'poseidonCompatible': unagreed}
+
+
+def proof_controls(out):
+    arithmetic = (LEAN / 'Zcash/Primitives/Poseidon.lean').read_text()
+    bridge = (LEAN / 'Zcash/Pools/Orchard/Statement/Ironwood/Poseidon.lean').read_text()
+    return {name: compiler_control(out, name, source) for name, source in proof_sources(arithmetic, bridge).items()}
+
+
+def swapped_source(arithmetic):
+    source = arithmetic.split('@[simp] theorem hash_ironwood')[0]
+    source = change(source, 'ofField (Hash.ConstantLength.value #v[toField nk, toField rho])',
+                    'ofField (Hash.ConstantLength.value #v[toField rho, toField nk])')
+    return (source + 'end Zcash.Primitives.Poseidon\n\n'
+            'def main : IO Unit := IO.println (Zcash.Primitives.Poseidon.hash 1 2).val\n')
 
 
 def swapped_hash(out, evidence_root):
-    source = (LEAN / 'Zcash/Primitives/Poseidon.lean').read_text().split('@[simp] theorem hash_ironwood')[0]
-    source = change(source, 'ofField (Hash.ConstantLength.value #v[toField nk, toField rho])',
-                    'ofField (Hash.ConstantLength.value #v[toField rho, toField nk])')
     case = out / 'Swapped.lean'
-    case.write_text(source + 'end Zcash.Primitives.Poseidon\n\n'
-                    'def main : IO Unit := IO.println (Zcash.Primitives.Poseidon.hash 1 2).val\n')
+    case.write_text(swapped_source((LEAN / 'Zcash/Primitives/Poseidon.lean').read_text()))
     run = subprocess.run([selected_lake(), 'env', 'lean', f'--root={out}', '--run', case],
                          cwd=LEAN, capture_output=True, text=True, timeout=120, check=True)
+    evidence.need(not run.stderr, 'swapped implementation emitted compiler diagnostics')
+    evidence.put(out / 'Swapped.execution.json',
+                 {'argv': ['lake', 'env', 'lean', '--root=$CONTROLS', '--run', '$CONTROLS/' + case.name],
+                  'sourceSha256': digest(case), 'exit': run.returncode, 'stderr': run.stderr, 'stdout': run.stdout})
     observed = evidence.ref.encode(int(run.stdout.strip()))
     tables = evidence.ref.table(evidence_root / 'poseidonperm_x5_pallas_3.sage')
     want = evidence.ref.encode(evidence.ref.hash_words(1, 2, tables))
@@ -121,7 +146,12 @@ def altered_arithmetic(evidence_root, out):
     expected = load(evidence_root / 'controls.json')
     probe = {row['case']: row['value'] for row in load(evidence_root / 'lean-compiled.json')}
     result = profile_controls(observed, probe, expected)
+    evidence.need(not run.stderr, 'altered implementation emitted compiler diagnostics')
     evidence.put(out / 'altered-arithmetic.json', observed)
+    evidence.put(out / 'MutationValues.execution.json',
+                 {'argv': ['lake', 'env', 'lean', '--run', source.relative_to(ROOT).as_posix()],
+                  'sourceSha256': digest(source), 'exit': run.returncode, 'stderr': run.stderr,
+                  'outputSha256': digest(out / 'altered-arithmetic.json')})
     return result
 
 
