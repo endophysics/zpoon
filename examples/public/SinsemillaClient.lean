@@ -1,6 +1,7 @@
 module
 
 import Zcash.Chain.Historical.SinsemillaConsumer
+import Zcash.Primitives.Sinsemilla.Protocol
 meta import Zcash.Primitives.Sinsemilla.Concrete
 
 open Zcash.Chain.Historical Zcash.Chain.Historical.Sinsemilla
