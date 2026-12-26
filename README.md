@@ -26,6 +26,13 @@ checks the original Action inputs against the selected native calls. This
 is an explicit route, not a change to the default verifier. The package
 pins Mathlib; a focused hash import need not elaborate curve code.
 
+`Zcash.Primitives.Sinsemilla` provides bounded Pallas hash and commitment
+calls. `Zcash.Chain.Historical.SinsemillaConsumer` connects an original
+Action index to the installed Orchard or Ironwood anchor. The opt-in
+`redpallas_history --sinsemilla-history` mode computes both trees locally;
+native proof checks and redundant tree comparisons still gate acceptance.
+See the [indexed client](examples/public/SinsemillaClient.lean).
+
 The same package includes the [Ironwood formal checker](docs/ironwood.md).
 Use `Zcash.Primitives.Ironwood` for typed verification or
 `Zcash.Chain.Historical.Ironwood` for the conditional installed contribution.

@@ -72,14 +72,14 @@ def client_projection(path):
     return {'original': identity(path), 'observation': data}
 
 
-def _client_metadata(report, version, package_inputs, consumer_toolchain):
+def _client_metadata(report, version, package_inputs, consumer_toolchain, target):
     keys(report, {'original', 'observation'}, 'portable client')
     original = keys(report['original'], {'bytes', 'sha256'}, 'original client report')
     require(type(original['bytes']) is int and original['bytes'] > 0 and
             client_artifacts.valid_digest(original['sha256']), 'original client identity')
     client = keys(report['observation'], CLIENT_FIELDS, 'client observation')
     same([client['schema'], client['target'], client['client'], client['toolchain'], client['toolchain_version']],
-         ['zpoon.public-consumer.closure.v3', 'redpallas_client', 'RedPallasClient', public_consumer.TOOLCHAIN,
+         ['zpoon.public-consumer.closure.v3', target, public_consumer._PUBLIC_TARGETS[target][0], public_consumer.TOOLCHAIN,
           version], 'client selection')
     same(client['package_inputs'], package_inputs, 'client package inputs')
     # Only the consumer's toolchain file was copied verbatim. Its Lake config
@@ -97,7 +97,7 @@ def _client_metadata(report, version, package_inputs, consumer_toolchain):
     return client
 
 
-def check_client(data, compiler, *, challenge=False):
+def client_checker(compiler, target, required, forbidden):
     """Derive one expectation from selected files, never from reported imports."""
     package = ROOT / 'lean'
     example = ROOT / 'examples/public'
@@ -107,19 +107,18 @@ def check_client(data, compiler, *, challenge=False):
             == (example / 'lean-toolchain').read_text().strip(), 'selected client toolchain')
     package_inputs = {name: transport.digest(package / name) for name in CONFIG_FILES}
     consumer_toolchain = transport.digest(example / 'lean-toolchain')
-    sources = public_consumer._scan(example / 'RedPallasClient.lean', package, client_module='RedPallasClient')
-    require({'Zcash.Primitives.RedPallas', 'Zcash.Primitives.RedPallas.Proofs'} <= sources.keys(),
-            'missing public RedPallas refinement')
+    module = public_consumer._PUBLIC_TARGETS[target][0]
+    sources = public_consumer._scan(example / f'{module}.lean', package, client_module=module)
+    require(required <= sources.keys(), f'missing public refinement for {module}')
     for name, node in sources.items():
-        require(not (name + '.').startswith(('Zcash.Validation.', 'Zcash.Chain.', 'Zcash.Experimental.')),
-                f'primitive client imported orchestration: {name}')
+        require(not (name + '.').startswith(forbidden), f'forbidden {module} dependency: {name}')
         del node['source']
     # The producer queries importers in sorted order and preserves --deps order
     # within each header, including the two implicit Init phases.
     expected = [{'importer': name, **edge} for name in sorted(sources) for edge in sources[name]['imports']]
 
     def check(report):
-        client = _client_metadata(report, version, package_inputs, consumer_toolchain)
+        client = _client_metadata(report, version, package_inputs, consumer_toolchain, target)
         observed = client['sources']
         require(isinstance(observed, dict) and observed.keys() == sources.keys(), 'client source closure')
         same(observed, sources, 'client source header')
@@ -132,6 +131,13 @@ def check_client(data, compiler, *, challenge=False):
         return {'modules': len(sources), 'bindings': len(bindings), 'artifactGroups': groups,
                 'executable': client['executable_sha256']}
 
+    return check
+
+
+def check_client(data, compiler, *, challenge=False):
+    check = client_checker(compiler, 'redpallas_client',
+                           {'Zcash.Primitives.RedPallas', 'Zcash.Primitives.RedPallas.Proofs'},
+                           ('Zcash.Validation.', 'Zcash.Chain.', 'Zcash.Experimental.'))
     report = transport.load(data / 'client-portable.json')
     result = check(report)
     if challenge:

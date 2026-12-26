@@ -94,6 +94,7 @@ CATALOG_TESTS = (
     "test_sapling_recovery_mutations.py",
     "test_sapling_recovery_source.py",
     "note_tree_trace_regressions.py",
+    "test_sinsemilla_readers.py",
     "test_script_sigops_reference.py",
     "test_script_vm_reference.py",
     "test_script_vm_capsule.py",
@@ -393,6 +394,13 @@ MANDATORY_CASES = {
         'EvidenceControls.test_frozen_compression_nodes', 'EvidenceControls.test_metadata_only_current_stage',
         'EvidenceControls.test_missing_and_foreign_authority', 'EvidenceControls.test_payload_substitution_under_unchanged_jobs',
         'EvidenceControls.test_launch_omissions_and_substitutions',
+    },
+    "test_sinsemilla_readers.py": {
+        'FrontierReader.test_empty_batches_in_both_pools', 'FrontierReader.test_single_engine_substitution',
+        'FrontierReader.test_repeated_request_across_pools',
+        'ProducerReader.test_relocated_invocations', 'ProducerReader.test_native_selection',
+        'ProducerReader.test_pinned_observations', 'ProducerReader.test_lean_invocations',
+        'ProducerReader.test_vector_architecture',
     },
     "test_sapling_tree_reference.py": {
         'SaplingTreeReference.test_compression_boundaries', 'SaplingTreeReference.test_independent_interval_order_and_batch',

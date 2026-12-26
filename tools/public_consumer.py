@@ -372,6 +372,7 @@ _PUBLIC_TARGETS = {
     "pallas_client": ("PallasClient", ()),
     "redpallas_client": ("RedPallasClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
+    "sinsemilla_client": ("SinsemillaClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
