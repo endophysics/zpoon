@@ -1,0 +1,21 @@
+[package]
+name = "grouphash-observer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[features]
+sdk-tap = []
+
+[dependencies]
+ff = "=0.14.0"
+group = "=0.14.0"
+hex = "=0.4.3"
+num-bigint = "=0.4.8"
+orchard = { version = "=0.16.0", default-features = false, features = ["unstable-voting-circuits"] }
+pasta_curves = "=0.6.1"
+serde_json = "=1.0.149"
+sinsemilla = "=0.2.0"

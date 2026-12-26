@@ -389,6 +389,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256") or None)
     sub = parser.add_subparsers(dest="command", required=True)
+    from grouphash import qualify as group_hash
+    group_hash.register(sub)
     sub.add_parser("consumer", help="run the pure public workflows, without vendor or corpus provisioning")
     check = sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
     check.add_argument("--sha-output", type=Path, help="retain the mandatory fast SHA receipt in a fresh directory")
@@ -444,6 +446,8 @@ def main() -> int:
         replay.add_argument("--" + option, required=True, type=int)
     args = parser.parse_args()
     try:
+        if args.command == "grouphash":
+            return group_hash.execute(args, ROOT)
         if args.command == "consumer":
             client = ROOT / "examples/public"
             package = ROOT / "lean"

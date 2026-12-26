@@ -1,5 +1,5 @@
 name = "zpoonPublicClient"
-defaultTargets = ["public_client", "focused_client", "pallas_client", "redpallas_client"]
+defaultTargets = ["public_client", "focused_client", "pallas_client", "redpallas_client", "grouphash_client"]
 
 [[require]]
 name = "zcashLean"
@@ -24,3 +24,7 @@ root = "PallasClient"
 [[lean_exe]]
 name = "redpallas_client"
 root = "RedPallasClient"
+
+[[lean_exe]]
+name = "grouphash_client"
+root = "GroupHashClient"

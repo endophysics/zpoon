@@ -1,0 +1,46 @@
+{
+  "source": {
+    "package": "pasta_curves@0.6.1",
+    "archiveSha256": "a0ed53ba43531a06e1f82020907cf192fc3c25d7c0baf5c49c547b74e7103b62",
+    "revision": "674bf82910d19fefdcad323d7dd05e8c77baa0bd",
+    "path": "src/pallas.rs",
+    "license": "MIT OR Apache-2.0",
+    "url": "https://github.com/zcash/pasta_curves/blob/674bf82910d19fefdcad323d7dd05e8c77baa0bd/src/pallas.rs"
+  },
+  "hash": {
+    "test": "test_hash_to_curve",
+    "domain": "7a2e636173683a74657374",
+    "message": "5472616e7320726967687473206e6f7721",
+    "jacobian": [
+      "36a6e3a9c50b7b6540cb002c977c82f37f8a875fb51eb35327ee1452e6ce7947",
+      "01da3b4403d73252f2d7e9c19bc23dc6a080f2d02f8262fca4f7e3d756ac6a7c",
+      "1d48103df8fcbb70d1809c1806c95651dd884a559fec0549658537ce9d94bed9"
+    ]
+  },
+  "map": {
+    "test": "test_map_to_curve_simple_swu",
+    "0": [
+      "28c1a6a534f56c52e25295b339129a8af5f42525dea727f485ca3433519b096e",
+      "3bfc658bee6653c63c7d7f0927083fd315d29c270207b7c7084fa1ee6ac5ae8d",
+      "054b3ba10416dc104157b1318534a19d5d115472da7d746f8a5f250cd8cdef36"
+    ],
+    "1": [
+      "010cba5957e876534af5e967c026a1856d64b071068280837913b9a5a3561505",
+      "062fc61f9cd3118e7d6e65a065ebf46a547514d6b08078e976fa6d515dcc9c81",
+      "3f86cb8c311250c3101c4e523e7793605ccff5623de1753a7c75bc9a29a73688"
+    ]
+  },
+  "isogeny": {
+    "test": "test_iso_map",
+    "inputJacobian": [
+      "0a881e4d556945aa9c6cfc47bce1aba6593c053e5e2337adc37f111df5c4419e",
+      "035e5c8a06d5cfb4a62eec46f662cb4e6979f7f2b0acf188f234e04434502b47",
+      "3af37975b09331256ac4e343558dcbf3575baa717958ef1f11ab791d4fb6f6b4"
+    ],
+    "jacobian": [
+      "318cc15f281662b3f26d0175cab97b924870c837879cac647e877be51a85e898",
+      "1e91e2fa2a5a6a5bc86ff9564ae9336084470e7119dffcb85ae8c1383a3defd7",
+      "1e049436efa754f5f189aec69c2c3a4a559eca6a12b45c3f2e4a769deeca6187"
+    ]
+  }
+}

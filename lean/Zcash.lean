@@ -7,3 +7,5 @@ public import Zcash.Primitives.Pallas
 public import Zcash.Validation.Historical.Pallas
 public import Zcash.Primitives.RedPallas
 public import Zcash.Validation.Historical.RedPallas
+public import Zcash.Primitives.Pallas.GroupHash.Ledger
+public import Zcash.Validation.Historical.GroupHash
