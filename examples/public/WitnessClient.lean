@@ -28,7 +28,7 @@ private def profile : Profile :=
   ⟨"example", "local", ⟨⟨0, 0, "", 0, .empty, 0, .empty⟩,
     ⟨some 1, some 2, some 3, some 4, some 5, none, none, none, none, none, none, none⟩,
     ⟨200, 9, 1, 17, 0, 0, 1, 1, false, none⟩,
-    ⟨1, 1, 0, 1, 1, 1, false, #[], 1, #[], #[]⟩, ⟨0, none, 0, false, none⟩, none, none⟩, false⟩
+    ⟨1, 1, 0, 1, 1, 1, false, #[], 1, #[], #[]⟩, ⟨0, none, 0, false, none⟩, none, none, none⟩, false⟩
 
 private def model : NoteTree.Sinsemilla := fun _ bits =>
   some (Statement.baseOfNat (bits.foldl (fun n bit => (31 * n + bit.toNat) % 65521) 1))
