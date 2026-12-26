@@ -1,0 +1,15 @@
+[package]
+name = "redjubjub-observe"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+blake2b_simd = "=1.0.5"
+hex = "=0.4.3"
+jubjub = "=0.11.1"
+redjubjub = "=0.9.0"
+reddsa = "=0.6.1"

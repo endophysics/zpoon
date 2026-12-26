@@ -1190,21 +1190,23 @@ private abbrev RedPallasCheck := Json → MixedBlockValidation.Prepared →
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
     (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool)
-    (redPallas : Option RedPallasCheck := none) (localNotes : Option LocalNotes := none) : IO Unit := do
+    (redPallas : Option RedPallasCheck := none) (localNotes : Option LocalNotes := none)
+    (redJubjub : Option RedPallasCheck := none) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
   let script := mode == "--script-history" || (concrete && paired)
   let ironwood := mode == "--ironwood-history"
   let recovery := mode == "--sapling-recovery-history"
-  let tree := mode == "--sapling-tree-history" || concrete || paired
+  let tree := mode == "--sapling-tree-history" || concrete || paired || redJubjub.isSome
   let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree inventory
   let pureSelection ← if mode == "--sapling-tree-history" || recovery then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
-  let selection := if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")]
+  let selection := (if redJubjub.isSome then [("saplingSignatureMode", toJson "local-redjubjub")] else []) ++
+    (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")]
     else if concrete || paired then
       [("blakeMode", toJson (if concrete then "local" else "native")), ("auditHeights", toJson audit)] ++
         (if localSha then [("shaMode", toJson "local")] else [])
-    else []
+    else [])
   let reader ← Frames.Reader.ofStream (← IO.getStdin) (maxLineBytes + Protocol.maxFrameBytes)
   let output ← IO.getStdout
   let (initial, reply) ← readCheckedGenesis genesis
@@ -1253,17 +1255,22 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         liftRefusal (result.mapError validationFailure) : Transport _).run
     else (sessionPrepareWith (shaExchange sha trace) exchange before received source).run
     let scriptReport ← if script then some <$> IO.mkRef Json.null else pure none
-    let replay ← if localNotes.isSome || redPallas.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
+    let replay ← if localNotes.isSome || redPallas.isSome || redJubjub.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
           (pureSelection.map (fun ids => (ids.splitOn ",").contains source.id)).getD false then
       some <$> SaplingTreePureReplay.create
     else pure none
     let readback ← redPallas.mapM fun _ => IO.mkRef (Json.arr #[])
+    let jubjubReadback ← redJubjub.mapM fun _ => IO.mkRef (Json.arr #[])
     let result ← match preparation with
       | .ok scope =>
-        let authorization := redPallas.map fun check rows => do
-          let (items, decision) := check finalize scope rows
-          if let some out := readback then liftM (out.set items : IO Unit)
-          liftRefusal decision
+        let authorization := if redPallas.isSome || redJubjub.isSome then
+          some fun rows => do
+            for (check, out) in [(redPallas, readback), (redJubjub, jubjubReadback)] do
+              if let (some check, some out) := (check, out) then
+                let (items, decision) := check finalize scope rows
+                liftM (out.set items : IO Unit)
+                liftRefusal decision
+        else none
         (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
           concrete localSha authorization localNotes).run
       | .error refusal => pure (.error refusal)
@@ -1271,9 +1278,10 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let replayAction : IO (Option Json) := do
       match replay, preparation, result with
       | some recorder, .ok scope, .ok accepted =>
-        if let some check := redPallas then
-          let .ok () := (check finalize scope accepted.receipts).2
-            | throw (IO.userError "pure RedPallas authorization refused")
+        for (check, name) in [(redPallas, "RedPallas"), (redJubjub, "RedJubjub")] do
+          if let some check := check then
+            let .ok () := (check finalize scope accepted.receipts).2
+              | throw (IO.userError s!"pure {name} authorization refused")
         let direct ← if let some route := localNotes then do
           let (hash, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.otherInputs recorder)
           pure ((route.direct hash pedersen scope accepted.receipts).mapError fun _ => "local-note finisher refused")
@@ -1340,6 +1348,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let fields ← match readback with
       | some out => pure (("redPallas", ← out.get) :: fields)
       | none => pure fields
+    let fields ← match jubjubReadback with
+      | some out => pure (("redJubjub", ← out.get) :: fields)
+      | none => pure fields
     let fields ← match scriptReport with
       | some report => pure (("scriptCheck", ← report.get) :: fields)
       | none => pure fields
@@ -1356,7 +1367,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             Protocol.recoveredJson))] else []) ++ resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure <| [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))] ++
-          (if ironwood || recovery || redPallas.isSome then [("detail", refusal.detail.getD .null)]
+          (if ironwood || recovery || redPallas.isSome || redJubjub.isSome then [("detail", refusal.detail.getD .null)]
            else if scriptReport.isSome then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
            else [])
     writeSessionResponse output (Json.mkObj (fields ++ verdict))
