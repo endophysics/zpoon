@@ -74,6 +74,7 @@ SINSEMILLA = {
         'Zcash.Primitives.Sinsemilla.protocolShortCommit'],
     'sinsemilla-history': ['Zcash.Chain.Historical.SinsemillaProtocol', '--chain',
         'Zcash.Chain.Historical.Sinsemilla.protocolExchange', 'Zcash.Chain.Historical.Sinsemilla.History.protocolCut',
+        'Zcash.Chain.Historical.Sinsemilla.preparedRun',
         'Zcash.Primitives.Sinsemilla.initialRoot', 'Zcash.Validation.Historical.ConcreteSinsemilla.truthful',
         *('Zcash.Validation.Historical.MixedBlockValidation.' + name for name in (
             'finishConcreteSinsemilla', 'finishMConcreteSinsemilla',
@@ -333,7 +334,8 @@ def _check_audit_log(where, text, record, arguments, policy):
 
 def verify_audit(branch, directory, source_root, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
-    routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS, 'sinsemilla': SINSEMILLA}.get(branch)
+    routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS, 'sinsemilla': SINSEMILLA,
+              'grouphash': GROUPHASH_ROUTES}.get(branch)
     where = f'audit {branch}'
     _require(routes is not None, where, 'unknown branch')
     manifest = directory / 'inventory.json'
@@ -343,7 +345,7 @@ def verify_audit(branch, directory, source_root, compiler):
         _identity(selected, compiler_where, extra=('version',))
         _require(isinstance(selected['version'], str), compiler_where, 'invalid version')
     _require(record['compiler'] == compiler, compiler_where, 'does not match selected compiler')
-    checkout = source_root / ('main' if branch in ('redpallas', 'sinsemilla') else branch)
+    checkout = source_root / ('main' if branch in ('redpallas', 'sinsemilla', 'grouphash') else branch)
     try:
         checked_lean_toolchain(checkout, compiler['version'])
     except (OSError, KeyError, ValueError) as error:
@@ -403,11 +405,13 @@ def main():
     route.add_argument('--nu8', action='store_true')
     route.add_argument('--redpallas', action='store_true')
     route.add_argument('--sinsemilla', action='store_true')
+    route.add_argument('--grouphash', action='store_true')
     args = parser.parse_args()
     if Path.cwd() != ROOT / 'lean':
         parser.error('run from the unified lean/ Lake package')
     args.output.mkdir(parents=True, exist_ok=True)
-    routes = SINSEMILLA if args.sinsemilla else REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN
+    routes = (SINSEMILLA if args.sinsemilla else GROUPHASH_ROUTES if args.grouphash else
+              REDPALLAS if args.redpallas else NU8 if args.nu8 else MAIN)
     result = inventory(routes, args.output)
     (args.output / 'inventory.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     print(json.dumps({'moduleGroups': len(result['modules']), 'routes': list(result['audits'])}))
