@@ -265,20 +265,6 @@ def read(args, root):
     print('matched retained GroupHash bytes, identities and controls; excluded executables not re-run')
 
 
-def register(subparsers):
-    parser = subparsers.add_parser('grouphash', help=__doc__)
-    commands = parser.add_subparsers(dest='grouphash_command', required=True)
-    live = commands.add_parser('run', help='run the full Lean and locked SDK roster into a fresh directory')
-    live.add_argument('--out', required=True, type=Path)
-    live.add_argument('--lean', type=Path, help=f'prepared Lean worker (default {LEAN_EXE})')
-    live.add_argument('--cargo-home', type=Path, help='existing locked crate archive cache (default CARGO_HOME)')
-    live.add_argument('--rust-toolchain', default='1.100.0', help='installed rustup toolchain')
-    live.add_argument('--timeout', type=int, default=240, help='seconds per subprocess')
-    retained = commands.add_parser('read', help='recompare the exact retained observation slice')
-    retained.add_argument('--evidence', required=True, type=Path)
-    retained.add_argument('--manifest-sha256', help='independently selected evidence.json SHA-256')
-
-
 def execute(args: argparse.Namespace, root: Path):
     if args.grouphash_command == 'run':
         run(args, root.resolve())

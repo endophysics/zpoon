@@ -389,8 +389,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256") or None)
     sub = parser.add_subparsers(dest="command", required=True)
-    from grouphash import qualify as group_hash
-    group_hash.register(sub)
+    grouphash = sub.add_parser("grouphash", help="qualify byte-level Pallas GroupHash through Lean and the locked SDKs")
+    commands = grouphash.add_subparsers(dest="grouphash_command", required=True)
+    live = commands.add_parser("run", help="run the full Lean and locked SDK roster into a fresh directory")
+    live.add_argument("--out", required=True, type=Path)
+    live.add_argument("--lean", type=Path, help="override the built grouphash_vectors worker")
+    live.add_argument("--cargo-home", type=Path, help="existing locked crate archive cache (default CARGO_HOME)")
+    live.add_argument("--rust-toolchain", default="1.100.0", help="installed rustup toolchain")
+    live.add_argument("--timeout", type=int, default=240, help="seconds per subprocess")
+    retained = commands.add_parser("read", help="recompare the exact retained observation slice")
+    retained.add_argument("--evidence", required=True, type=Path)
+    retained.add_argument("--manifest-sha256", help="independently selected evidence.json SHA-256")
     sub.add_parser("consumer", help="run the pure public workflows, without vendor or corpus provisioning")
     check = sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
     check.add_argument("--sha-output", type=Path, help="retain the mandatory fast SHA receipt in a fresh directory")
@@ -447,7 +456,8 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command == "grouphash":
-            return group_hash.execute(args, ROOT)
+            from grouphash import qualify
+            return qualify.execute(args, ROOT)
         if args.command == "consumer":
             client = ROOT / "examples/public"
             package = ROOT / "lean"
