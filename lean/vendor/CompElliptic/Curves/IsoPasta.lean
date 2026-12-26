@@ -4,8 +4,12 @@ Released under the Apache License, Version 2.0, or the MIT license, at your opti
 as described in the files LICENSE-APACHE and LICENSE-MIT.
 Authors: Daira-Emma Hopwood
 -/
-import CompElliptic.Curves.Pasta
-import CompElliptic.Isogenies.ThreeIsogeny
+module
+
+public import CompElliptic.Curves.Pasta
+public import CompElliptic.Isogenies.ThreeIsogeny
+
+@[expose] public section
 
 /-!
 # The iso-Pasta curves and their isogenies to Pallas and Vesta
@@ -92,6 +96,26 @@ def iso_map (x y : PallasBaseField) : PallasBaseField × PallasBaseField :=
   ((CP_1 * x^3 + CP_2 * x^2 + CP_3 * x + CP_4) / (x^2 + CP_5 * x + CP_6),
    (CP_7 * x^3 + CP_8 * x^2 + CP_9 * x + CP_10) * y / (x^3 + CP_11 * x^2 + CP_12 * x + CP_13))
 
+/-- The specified denominators are the second and third powers of the distance
+to the kernel abscissa. -/
+theorem iso_map_denominators (x : PallasBaseField) :
+    x^2 + CP_5 * x + CP_6 = (x - iso.x₀)^2 ∧
+      x^3 + CP_11 * x^2 + CP_12 * x + CP_13 = (x - iso.x₀)^3 := by
+  have f1 : CP_5 = -2 * iso.x₀ := by decide
+  have f0 : CP_6 = iso.x₀^2 := by decide
+  have k2 : CP_11 = -3 * iso.x₀ := by decide
+  have k1 : CP_12 = 3 * iso.x₀^2 := by decide
+  have k0 : CP_13 = -iso.x₀^3 := by decide
+  exact ⟨by linear_combination x * f1 + f0, by linear_combination x^2 * k2 + x * k1 + k0⟩
+
+theorem iso_map_denominators_ne_zero {x y : PallasBaseField}
+    (h : OnCurve isoCurve.A isoCurve.B (x, y)) :
+    x^2 + CP_5 * x + CP_6 ≠ 0 ∧ x^3 + CP_11 * x^2 + CP_12 * x + CP_13 ≠ 0 := by
+  obtain ⟨h₂, h₃⟩ := iso_map_denominators x
+  rw [h₂, h₃]
+  have hD := sub_ne_zero.mpr (iso.ne_x₀ h)
+  exact ⟨pow_ne_zero _ hD, pow_ne_zero _ hD⟩
+
 /-- The specified coefficients are exactly what the Vélu derivation yields: each
 coefficient is a numeral identity (`decide`), and the four polynomial identities
 assemble by `linear_combination`. -/
@@ -121,10 +145,7 @@ theorem iso_map_eq (x y : PallasBaseField) : iso_map x y = iso.mapXY x y := by
       rw [hsdef, hx0def, hAdef]; decide
     have e0 : CP_4 = s^2 * (4 * (x₀^3 + A * x₀ + 1265) - 2 * (3 * x₀^2 + A) * x₀) := by
       rw [hsdef, hx0def, hAdef]; decide
-    have f1 : CP_5 = -2 * x₀ := by rw [hx0def]; decide
-    have f0 : CP_6 = x₀^2 := by rw [hx0def]; decide
-    rw [show (x^2 + CP_5 * x + CP_6 : PallasBaseField) = (x - x₀)^2
-        from by linear_combination x * f1 + f0,
+    rw [(iso_map_denominators x).1, hx0,
       show (CP_1 * x^3 + CP_2 * x^2 + CP_3 * x + CP_4 : PallasBaseField)
           = s^2 * (x * (x - x₀)^2 + 2 * (3 * x₀^2 + A) * (x - x₀)
             + 4 * (x₀^3 + A * x₀ + 1265))
@@ -136,11 +157,7 @@ theorem iso_map_eq (x y : PallasBaseField) : iso_map x y = iso.mapXY x y := by
     have g0 : CP_10
         = s^3 * (-x₀^3 + 2 * (3 * x₀^2 + A) * x₀ - 2 * (4 * (x₀^3 + A * x₀ + 1265))) := by
       rw [hsdef, hx0def, hAdef]; decide
-    have k2 : CP_11 = -3 * x₀ := by rw [hx0def]; decide
-    have k1 : CP_12 = 3 * x₀^2 := by rw [hx0def]; decide
-    have k0 : CP_13 = -x₀^3 := by rw [hx0def]; decide
-    rw [show (x^3 + CP_11 * x^2 + CP_12 * x + CP_13 : PallasBaseField) = (x - x₀)^3
-        from by linear_combination x^2 * k2 + x * k1 + k0,
+    rw [(iso_map_denominators x).2, hx0,
       show (CP_7 * x^3 + CP_8 * x^2 + CP_9 * x + CP_10 : PallasBaseField)
           = s^3 * ((x - x₀)^3 - 2 * (3 * x₀^2 + A) * (x - x₀)
             - 2 * (4 * (x₀^3 + A * x₀ + 1265)))
@@ -152,6 +169,20 @@ theorem onCurve_iso_map {x y : PallasBaseField}
     (h : OnCurve isoCurve.A isoCurve.B (x, y)) : OnCurve a b (iso_map x y) := by
   rw [iso_map_eq]
   exact iso.onCurve_mapXY h
+
+/-- On affine IsoPallas points the bundled isogeny is exactly the specified pair
+of rational functions. The identity is handled separately by `ThreeIsogeny.map_zero`. -/
+theorem iso_map_coordinates (P : SWPoint isoCurve)
+    (h : OnCurve isoCurve.A isoCurve.B (P.x, P.y)) :
+    ((iso.map P).x, (iso.map P).y) = iso_map P.x P.y := by
+  have hc : OnCurve iso.domain.A iso.domain.B (P.x, P.y) := h
+  simp only [ThreeIsogeny.map, dite_eq_left hc, iso_map_eq, Prod.mk.eta]
+
+/-- IsoPallas has no affine point of ordinate zero, as one would map to such a
+point on Pallas. This also distinguishes the two signs of every affine root. -/
+theorem no_onIsoCurve_y_zero (x : PallasBaseField) :
+    ¬ OnCurve isoCurve.A isoCurve.B (x, 0) :=
+  iso.no_y_zero_of_codomain no_onCurve_y_zero x
 
 end Pallas
 

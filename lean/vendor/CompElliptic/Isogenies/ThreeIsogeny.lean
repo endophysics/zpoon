@@ -4,9 +4,13 @@ Released under the Apache License, Version 2.0, or the MIT license, at your opti
 as described in the files LICENSE-APACHE and LICENSE-MIT.
 Authors: Daira-Emma Hopwood
 -/
-import CompElliptic.CurveForms.ShortWeierstrass
+module
+
+public import CompElliptic.CurveForms.ShortWeierstrass
 import Mathlib.Tactic.LinearCombination
 import Mathlib.Tactic.FieldSimp
+
+@[expose] public section
 
 /-!
 # Degree-3 isogenies from Vélu's formulae

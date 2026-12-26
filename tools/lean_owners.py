@@ -23,6 +23,9 @@ PALLAS_PORT = frozenset({
     'CompElliptic.CurveOrder', 'CompElliptic.Curves.Pasta', 'CompElliptic.Encodings.Common',
     'CompElliptic.Encodings.Pasta', 'CompElliptic.Fields.Pasta', 'CompElliptic.Fields.Residue',
     'CompElliptic.Fields.Sqrt', 'CompElliptic.ScalarMul', 'CompPoly.Fields.PrattCertificate',
+    'CompElliptic.Curves.IsoPasta', 'CompElliptic.Hashing.PastaSSWU',
+    'CompElliptic.Hashing.SimplifiedSWU', 'CompElliptic.Isogenies.ThreeIsogeny',
+    'CompElliptic.Isogenies.Homomorphism', 'CompElliptic.Isogenies.VeluCertificates',
 })
 IRONWOOD_LEGACY = frozenset({
     'Zcash.Primitives.Ironwood', 'Zcash.Primitives.Ironwood.Verifier',
@@ -92,7 +95,7 @@ def vendor_modules(files: dict[str, str]) -> set[str]:
 
 
 def declaration_exclusions(files: dict[str, str]) -> list[str]:
-    """Keep the original Pallas declaration audit; added external modules use focused audits."""
+    """Audit the deterministic Pallas port directly; verifier modules use focused audits."""
     return sorted(vendor_modules(files) - PALLAS_PORT)
 
 
