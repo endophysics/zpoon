@@ -9,6 +9,8 @@ from pathlib import Path
 from poseidon import lifecycle, reference as ref
 from review_transport import digest, load
 from utxo_provenance_reference import read_original
+from v5_cases import parse_v5
+from v6_reference import parse_v6
 import zip244_reference as v5
 import zip229_reference as v6
 
@@ -18,6 +20,9 @@ OWNERS = ((422, 'orchard'), (424, 'orchard'), (424, 'ironwood'), (426, 'ironwood
 LINKS = (('orchard', 422, 0, 424, 0, 26041667), ('ironwood', 424, 0, 426, 0, 17351111))
 STEPS = (*(f'candidate-{height}' for height in HEIGHTS), *lifecycle.FORK,
          'orchard-funded-fork', 'ironwood-funded-fork')
+ACTION_FIELDS = {'nullifier': 'nullifier', 'rk': 'rk', 'cv': 'cv', 'cmx': 'cmx',
+                 'ephemeralKey': 'ephemeral_key', 'spendAuthSig': 'spend_auth_sig'}
+CIPHERTEXT_FIELDS = {'encryptedCiphertext': 'encrypted_ciphertext', 'outCiphertext': 'out_ciphertext'}
 
 
 def put(path, data):
@@ -82,23 +87,32 @@ def checked_source(route, slice_, contexts, openings, results):
         route.candidate(height, slice_[f'candidate-{height}'])
     for step in lifecycle.FORK:
         route.fork(step, slice_[step], slice_['candidate-424']['actions'])
+    locations = {}
     for (height, pool), (block, raw, request) in contexts.items():
         evidence = slice_[f'candidate-{height}']
         rows_ = [item for item in evidence['actions'] if item['pool'] == pool]
         component = request['component']
         need(len(rows_) == len(component['actions']), 'accepted indexed bundle count')
         balance = int.from_bytes(bytes.fromhex(component['value_balance']), 'little', signed=True)
-        for i, (row, action) in enumerate(zip(rows_, component['actions'], strict=True)):
+        start, stop = block['transactionInterval']
+        if height not in locations:
+            version = int.from_bytes(raw[start:start+4], 'little') & 0x7fffffff
+            positions = (parse_v5 if version == 5 else parse_v6)(raw, start, stop)
+            need(positions['stop'] == stop, 'original positioned transaction span')
+            locations[height] = positions
+        positioned = locations[height][pool]['actions']
+        for i, (row, action, original) in enumerate(zip(rows_, component['actions'], positioned, strict=True)):
             source = block | dict(transactionIndex=1, actionIndex=i, nullifier=action['nullifier'],
                                   commitment=action['cmx'])
             need(row['source'] == source and row['revision'] == 'postNu63', 'original Action source association')
-            spans = row['sourceSpans']
-            for k, field in [('nullifier', 'nullifier'), ('rk', 'rk'), ('cv', 'cv'), ('cmx', 'cmx'),
-                             ('ephemeralKey', 'ephemeral_key'), ('signature', 'spend_auth_sig')]:
-                lo, hi = spans[k]
-                start, stop = block['transactionInterval']
-                need(start <= lo <= hi <= stop and raw[lo:hi].hex() == action[field], 'original field span: ' + k)
-            need(spans['ordinal'] == i and row['anchor'] == component['anchor'] and
+            spans = {key: original[key]['location'] for key in ACTION_FIELDS if key != 'spendAuthSig'}
+            spans.update(ordinal=original['index'], action=original['location'],
+                         signature=original['spendAuthSig']['location'])
+            need(row['sourceSpans'] == spans and spans['ordinal'] == i and
+                 all(original[key]['wireHex'] == action[field]
+                     for fields in (ACTION_FIELDS, CIPHERTEXT_FIELDS) for key, field in fields.items()),
+                 'exact original Action span, fields and separate authorization signature')
+            need(row['anchor'] == component['anchor'] and
                  row['flags'] == int(component['flags'], 16) and row['bundleBalance'] == balance,
                  'original bundle ordinal, anchor, flags or signed value')
             need(row['spendAuth'] == dict(message=request['message'], rk=action['rk'],
