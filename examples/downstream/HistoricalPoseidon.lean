@@ -13,7 +13,7 @@ example {h : Branch.Interpreters} {parent : Branch.Path} {issued : Nat} {input :
     {s : Site (Step parent issued input result) pool} {call : Call} {w : AuxiliaryInputs} {a : Assignment}
     (accepted : AcceptedLifecycle h (localModel (Nullifier.primitives other) proof) a s call w)
     (compression : CompressionAgreement h.sinsemilla (Nullifier.primitives other)) (positive : w.oldValue ≠ 0) :
-    ∃ (action : Action) k, s.bundle.actions[s.index]? = some action ∧
+    ∃ (action : Action) (k : Nat), s.bundle.actions[s.index]? = some action ∧
       action.nullifier = encodeBase (Nullifier.derive w.nk w.rhoOld w.psiOld w.cmOld) ∧
       ParentCut h parent pool s.bundle.anchor k ∧
       ((∃ c, Earlier h parent pool k w c) ∨ OriginFailure h (Nullifier.primitives other) parent pool k w) ∧

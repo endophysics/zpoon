@@ -38,10 +38,11 @@ def compiler_control(out, label, source, expected=None):
         return {'result': 'elaborated'}
     evidence.need(compiled.returncode != 0 and errors, 'incorrect implementation unexpectedly proved')
     first = errors[0]
-    error_text = first['data']
-    evidence.need(first['pos']['line'] in expected[0] and expected[1] in error_text and not
-                  any(x in error_text.lower() for x in ('timeout', 'unknown module', 'maximum recursion', 'unknown identifier')),
-                  'unexpected first proof failure: ' + error_text)
+    evidence.need(compiled.returncode == 1 and len(errors) == 1 and not compiled.stderr and
+                  first['pos'] == expected and first['kind'] == '[anonymous]' and
+                  not any(x in first['data'].lower() for x in
+                          ('timeout', 'unknown module', 'maximum recursion', 'unknown identifier', 'heartbeat')),
+                  'unexpected failure outside the premise-use expression: ' + first['data'])
     return {'result': 'proof rejection', 'theorem': label, 'line': first['pos']['line']}
 
 
@@ -70,11 +71,18 @@ def proof_controls(out):
     normal_bridge = compiler_control(out, 'unchanged-bridge', bridge)
     closed, unagreed = compatibility_clients(bridge)
     positive = compiler_control(out, 'closed-client', closed)
-    diagnostic = compatibility_diagnostic(unagreed)
-    line = diagnostic['pos']['line']
-    compatibility = compiler_control(out, 'poseidonCompatible', unagreed, (range(line, line + 1), diagnostic['data']))
+    # Only the arity of the changed endpoint and which hypothesis the caller
+    # supplies differ. Demonstrate that this same candidate builds with it.
+    without, caller = unagreed.rsplit('\nexample ', 1)
+    repaired = without + '\nexample ' + caller.replace(
+        '(other : Primitives) :', f'(other : Primitives) (agree : {PROFILE}) :').replace(
+        ':= poseidonCompatible other', ':= poseidonCompatible other agree')
+    supplied = compiler_control(out, 'explicit-agreement-client', repaired)
+    line = unagreed.splitlines()[-1]
+    position = {'line': len(unagreed.splitlines()), 'column': line.index('poseidonCompatible other')}
+    compatibility = compiler_control(out, 'poseidonCompatible', unagreed, position)
     return {'arithmetic': normal, 'bridge': normal_bridge, 'closed-client': positive,
-            'reintroduced-agreement-premise': compatibility}
+            'explicit-agreement-client': supplied, 'reintroduced-agreement-premise': compatibility}
 
 
 def swapped_hash(out, evidence_root):

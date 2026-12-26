@@ -265,6 +265,22 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.assertTrue(any('allowance differs' in problem
                             for problem in self.proposed(selected, environment)['integrity']['violations']))
 
+    def test_certificate_trust_cannot_follow_reassigned_claims(self):
+        from zpoon import _certificate_claims
+
+        claim_id = 'claim:orchard:poseidon-compatible'
+        owner = 'Zcash.Pools.Orchard.Statement.Ironwood'
+        endpoint = owner + '.poseidonCompatible'
+        neighbor = owner + '.concreteNullifier'
+        axiom = 'CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1'
+        certificates = {endpoint: [axiom], neighbor: [axiom]}
+        rules = [{'claims': [{'id': claim_id, 'declaration': endpoint}]}]
+        self.assertEqual(_certificate_claims(rules, certificates), {claim_id: [axiom]})
+        rules[0]['claims'][0]['declaration'] = neighbor
+        self.assertEqual(_certificate_claims(rules, certificates), {})
+        rules[0]['claims'][0] = {'id': 'claim:orchard:poseidon-schedule', 'declaration': endpoint}
+        self.assertEqual(_certificate_claims(rules, certificates), {})
+
     def test_real_forbidden_import_path_is_rejected(self):
         policy = {
             "forbidden": [

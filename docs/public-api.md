@@ -72,7 +72,8 @@ these records from the integrated NU8 execution at `f4ccafc4de8b`.
 | `nu8_acceptance` / `nu8_selection --local-redpallas` | V7 original per-site messages, including binding; local deterministic checks in serial or bounded parallel authorization, with native verdicts still required. | `RedPallas.validateM_installed`, `Installed.authorization` and `RedPallas.publication`; fixed role bases are used, but the generic protocol theorem still requires `FixedBaseAgreement`. Header, Action/Sapling exchanges, aggregate proof, remaining receipts and predecessor truth stay explicit. Batch aggregate alone cannot publish. | `NU8RedPallasComposition` in the opt-in aggregate. S-NU8 `nu8_acceptance` ran serial and parallel-width-two modes: three distinct original Orchard H603 sites, unchanged state on bad Orchard and Sapling signatures, healthy successor; no generic local-RedPallas selection campaign in that slice. |
 | `nu8_acceptance` / `nu8_selection --local-bonsai` | Reached PQ Script sites in the configured NU8 route, sharing the selected SHA. | `Acceptance.validateM_local_sound` derives verifier refinement, not provider truth, SHA implementation, signature security or public ancestry. Native SHA remains in this route. | `V7PQ` in the aggregate. S-NU8 did not run this option; N exercised it together with local Sinsemilla, not as a standalone S-NU8 route. |
 | `nu8_acceptance` / `nu8_selection --local-sinsemilla` | Opt-in historical replay and replacement through configured NU8: separate local Orchard and Ironwood compression, with mandatory deterministic original-site RedPallas after activation. Local Bonsai is a separate option; Sapling and redundant native append checks remain. | `ProtocolSinsemilla.validateM_installed`, `installed_v7` and `publication_without_action_appends` link local trees and installed use sites to publication. No Action-exchange truth, Action empty-root, or role/base-agreement premise; `HistoricalSource` and `Residual` still require an authorized original prefix and other native meanings. Exact checked publication, deployment, local time, native proof/signature comparisons and remaining providers are still required; no formal Ironwood or security claim. | Opt-in `NU8ProtocolSinsemilla` proof client and private audits. N recorded mixed serial, width-one and isolated width-four lanes, including combined Bonsai; funded cross-activation replacement changed both local roots after a late refusal and published the checked successor. See [mode and proof scope](nu8-consumers.md#protocol-derived-action-trees-and-redpallas). |
-| Concrete Poseidon/nullifier accepted-use bridge | Separate mainline feature. | Not claimed by this NU8 route. | No post-activation Poseidon adoption claim. |
+| `Zcash.Primitives.Poseidon`; `Zcash.Pools.Orchard.Nullifier` | Pure explicit inputs. Ordered canonical 32-byte field words and a full represented Pallas point; base-field reduction before scalar interpretation. | `hash_schedule` and `deriveBytes_readback` give the selected arithmetic and exact encodings, not a valid-note certificate, an injectivity claim, or PRF security. | `PoseidonClient.lean` / `poseidon_client` is a legacy-format value client. Original P arithmetic and SDK observations belong to Main `67fe160f5cae`; a current external run is separate evidence. |
+| `Zcash.Chain.Historical.Ironwood.Poseidon` | Historical post-NU6.3 V5/V6, selected original Action and common bundle message. `poseidonCompatible` supplies the used primitive profile; `poseidonAlternatives` retains classified extraction failure. | `composePoseidon` associates the exact returned witness and insertion with that Action. Requires a matched producer, event exclusions for the insertion branch, certified and observed history, root agreement, authorized site, returned rows and binding residuals. Note/path exceptions remain. | Opt-in `HistoricalPoseidon` legacy proof client and `PoseidonBridge` private audit. Original P native inputs, state and healthy continuation are reconsumed under their original identities. No new historical worker result, runtime preimage checker, or post-activation V7 adoption is implied by these imports. |
 
 Deterministic signature correctness is not unforgeability, and derived bases
 do not establish generator independence. A successful formal check does not
@@ -301,6 +302,35 @@ build, separate from `import Zcash`. A parser or hash client need not load
 the verifier. `Zcash.Experimental.NU8.Acceptance.Ironwood.consume` also
 requires the accepted resolved frame and the separately indexed signature
 sites. No formal check replaces native acceptance or signature checks.
+
+### Orchard Poseidon and nullifier derivation
+
+In a non-`module` file, import `Zcash.Primitives.Poseidon` for `hash` and
+`hashBytes`, or `Zcash.Pools.Orchard.Nullifier` for `derive` and `deriveBytes`.
+The [value client](../examples/public/PoseidonClient.lean) checks ordered
+fields including an independent pair, canonical-byte refusal and a
+base-field wrap. Its readback theorem uses no Action verifier or witness.
+
+For the conditional historical result, import
+`Zcash.Chain.Historical.Ironwood.Poseidon` separately. The
+[historical proof client](../examples/downstream/HistoricalPoseidon.lean)
+consumes the original indexed Action, the origin-or-failure branch and the
+concrete insertion. It is not imported by the module-system `NU8Consumer`
+or stable `Zcash` façade. To check the reviewed opt-in inventory, run
+`python3 -B examples/downstream/nu8_inventory.py`. To check the two named
+clients from a fresh dependency checkout on macOS, use:
+
+```sh
+python3 -B tools/public_consumer.py --git-url "file://$PWD" \
+  --revision "$(git rev-parse HEAD)" --target poseidon_client \
+  --target HistoricalPoseidon
+```
+
+The private `Poseidon` and `PoseidonBridge` audits in
+[Ironwood](ironwood.md#build-and-check) distinguish ordinary Lean axioms
+from the pinned upstream Pallas/Vesta order and keygen certificates.
+Ordinary validation still verifies an authorization proof without receiving
+private preimages.
 
 ## Retained Orchard and Ironwood witnesses
 
