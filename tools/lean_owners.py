@@ -40,6 +40,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Pools.Orchard.Statement.Ironwood.Primitives',
     'Zcash.Pools.Orchard.Statement.Ironwood.SinsemillaTransport',
     'Zcash.Pools.Orchard.Statement.Ironwood.Sinsemilla',
+    'Zcash.Primitives.Poseidon', 'Zcash.Pools.Orchard.Nullifier',
+    'Zcash.Pools.Orchard.Statement.Ironwood.Poseidon', 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
@@ -106,6 +108,7 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
     if vendor:
         legacy.update(IRONWOOD_LEGACY)
         legacy.add(IRONWOOD_META)
+        legacy.add('Tests.PoseidonProbe')
         if (package / 'Zcash/Experimental/NU8.lean').is_file():
             legacy.update(NU8_IRONWOOD_LEGACY)
     return legacy

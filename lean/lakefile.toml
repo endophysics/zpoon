@@ -36,9 +36,8 @@ allowNonModules = true
 [[lean_lib]]
 name = "Zcash"
 roots = ["Zcash"]
-# The upstream verifier uses Lean's pre-module format. Keep the existing
-# module-system umbrella usable independently of the certificate leaves.
-globs = ["Zcash", "Zcash.Experimental.NU8.Acceptance.Pallas", "Zcash.Experimental.NU8.Acceptance.RedPallas", "Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood", "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental.NU8.Acceptance.Ironwood"]
+# Keep the module-system umbrella independent of the legacy-format leaves.
+globs = ["Zcash", "Zcash.Experimental.NU8.Acceptance.Pallas", "Zcash.Experimental.NU8.Acceptance.RedPallas", "Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood", "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental.NU8.Acceptance.Ironwood", "Zcash.Primitives.Poseidon", "Zcash.Pools.Orchard.Nullifier", "Zcash.Chain.Historical.Ironwood.Poseidon"]
 allowNonModules = true
 
 [[lean_lib]]
@@ -344,3 +343,7 @@ root = "Tests.RedPallas"
 [[lean_exe]]
 name = "grouphash_vectors"
 root = "Zcash.Runtime.Pallas.GroupHash"
+
+[[lean_exe]]
+name = "poseidon_probe"
+root = "Tests.PoseidonProbe"
