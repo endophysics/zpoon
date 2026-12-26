@@ -41,19 +41,27 @@ def check(directory: Path) -> None:
     if config.get("srcDir", ".") != ".":
         raise ValueError("unexpected Lake source directory")
     libraries = config.get("lean_lib", [])
-    for name in REVIEWED | {"NU8Consumer"}:
+    legacy = "HistoricalPoseidon"
+    opt_in = REVIEWED | {"NU8Consumer", legacy}
+    for name in opt_in:
         matches = [entry for entry in libraries if entry.get("name") == name]
         if len(matches) != 1:
             raise ValueError(f"expected exactly one Lake library: {name}")
         # Default Lake roots/globs bind the library to its namesake source.
-        if matches[0] != {"name": name}:
+        expected = {"name": name, "allowNonModules": True} if name == legacy else {"name": name}
+        if matches[0] != expected:
             raise ValueError(f"unexpected Lake library configuration: {name}")
         source = directory / f"{name}.lean"
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"missing consumer source: {name}")
     defaults = set(config.get("defaultTargets", []))
-    if defaults & (REVIEWED | {"NU8Consumer"}):
-        raise ValueError("experimental consumers must remain opt-in")
+    if defaults & opt_in:
+        raise ValueError("experimental and legacy consumers must remain opt-in")
+    legacy_header = lean_header.read_header((directory / f"{legacy}.lean").read_text())
+    if (legacy_header.is_module or legacy_header.prelude or
+            [edge.module for edge in legacy_header.imports] != ["Zcash.Chain.Historical.Ironwood.Poseidon"] or
+            any(edge.meta or edge.import_all for edge in legacy_header.imports)):
+        raise ValueError("unexpected historical Poseidon client import")
     source = (directory / "NU8Consumer.lean").read_text()
     header = lean_header.read_header(source)
     # Header.end is the end of the last import, before trailing trivia.

@@ -379,6 +379,7 @@ _PUBLIC_TARGETS = {
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition", "NU8ProtocolSinsemilla")
+_LEGACY_PROOF_TARGET = "HistoricalPoseidon"
 
 
 def local_targets(client: Path) -> tuple[str, ...]:
@@ -411,7 +412,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 imported = edge["module"]
                 if imported.startswith(experimental) and (parent, imported) != (module, _IRONWOOD_BRIDGE):
                     raise ValueError(f"Ironwood client imported outside its experimental bridge: {parent} -> {imported}")
-    elif target in _PUBLIC_TARGETS and any(name.startswith(experimental) for name in nodes):
+    elif (target in _PUBLIC_TARGETS or target == _LEGACY_PROOF_TARGET) and any(
+            name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "grouphash_client", "poseidon_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
@@ -420,7 +422,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
 
 
 def _available_targets() -> tuple[str, ...]:
-    return (*_PUBLIC_TARGETS, *(name for name in _COMPOSITION_TARGETS
+    return (*_PUBLIC_TARGETS, *(name for name in (*_COMPOSITION_TARGETS, _LEGACY_PROOF_TARGET)
                                 if (ROOT / "examples/downstream" / f"{name}.lean").is_file()))
 
 
@@ -436,7 +438,8 @@ def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
             raise ValueError(f"missing Ironwood job: {ironwood_job}")
     elif ironwood_job is not None:
         raise ValueError("--ironwood-job requires explicit --target ironwood_client")
-    return [target for target in available if target in targets or (not targets and target != _IRONWOOD_TARGET)]
+    return [target for target in available if target in targets or
+            (not targets and target not in (_IRONWOOD_TARGET, _LEGACY_PROOF_TARGET))]
 
 
 def _run_ironwood(binary: Path, job: Path, consumer: Path) -> dict:
@@ -485,7 +488,8 @@ def _client_config(requirement: str, targets: list[str]) -> str:
             module, _ = _PUBLIC_TARGETS[target]
             config.append(f'[[lean_exe]]\nname = "{target}"\nroot = "{module}"')
         else:
-            config.append(f'[[lean_lib]]\nname = "{target}"')
+            config.append(f'[[lean_lib]]\nname = "{target}"' +
+                          ('\nallowNonModules = true' if target == _LEGACY_PROOF_TARGET else ''))
     return "\n\n".join(config) + "\n"
 
 
@@ -587,6 +591,21 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     observation["linked"] = _run_ironwood(binary, job, consumer)
                     if _hash(job) != job_identity["sha256"]:
                         raise ValueError("Ironwood job changed during consumer execution")
+                elif target == "poseidon_client":
+                    interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean"],
+                                       consumer, offline=True, capture_stdout=True).stdout
+                    start = time.monotonic()
+                    linked = _run([str(binary)], consumer, offline=True, timeout=_LINKED_STARTUP_TIMEOUT,
+                                  capture_stdout=True).stdout
+                    if not interpreted.strip() or interpreted != linked:
+                        raise ValueError("Poseidon client interpreted and linked outputs disagree")
+                    observation["interpreted"] = {"output": interpreted}
+                    observation["linked"] = {"output": linked, "elapsed_ms": _elapsed_ms(start),
+                                             "timeout_seconds": _LINKED_STARTUP_TIMEOUT}
+                    observation["executable_architecture"] = subprocess.check_output(
+                        ["file", "-b", binary], text=True).strip()
+                    observation["executable_bytes"] = binary.stat().st_size
+                    print(linked, end="", flush=True)
                 else:
                     _run([LAKE, "env", "lean", "--run", f"{module}.lean"], consumer, offline=True)
                     start = time.monotonic()

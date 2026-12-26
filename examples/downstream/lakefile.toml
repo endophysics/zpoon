@@ -118,6 +118,11 @@ name = "NU8ProtocolSinsemilla"
 [[lean_lib]]
 name = "NU8Consumer"
 
+# Explicit opt-in; this historical proof uses the legacy verifier import.
+[[lean_lib]]
+name = "HistoricalPoseidon"
+allowNonModules = true
+
 [[lean_lib]]
 name = "NU8DeploymentSelection"
 

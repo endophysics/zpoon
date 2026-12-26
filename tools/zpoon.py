@@ -105,6 +105,19 @@ def _check_linked_comparator(audit: Path) -> None:
     print("linked Ironwood comparator: unsupported job recognized; Boolean count rejected at decoding")
 
 
+def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
+    # Select both the claim and the endpoint, not all exports of a native root.
+    bridges = {
+        "claim:orchard:poseidon-compatible": "Zcash.Pools.Orchard.Statement.Ironwood.poseidonCompatible",
+        "claim:orchard:concrete-nullifier-action": "Zcash.Pools.Orchard.Statement.Ironwood.concreteNullifier",
+        "claim:orchard:accepted-concrete-nullifier": "Zcash.Validation.Historical.Ironwood.FormalUse.poseidonAlternatives",
+        "claim:orchard:installed-concrete-nullifier": "Zcash.Chain.Historical.Lifecycle.composePoseidon",
+    }
+    return {claim["id"]: certificates[claim["declaration"]]
+            for rule in rules for claim in rule["claims"]
+            if bridges.get(claim["id"]) == claim["declaration"] and claim["declaration"] in certificates}
+
+
 def current_model(plain: dict) -> tuple[dict, dict]:
     module_audits.check(ROOT)
     vendor = locked_vendor_files(ROOT, required=True)
@@ -124,7 +137,7 @@ def current_model(plain: dict) -> tuple[dict, dict]:
         audit = Path(temporary).resolve() / "public"
         run_checked([sys.executable, "-B", "tools/ironwood/audit.py", "--all-public", str(audit)])
         _check_linked_comparator(audit)
-    endpoints = ["Verifier", "Installed", "Comparator"]
+    endpoints = ["Verifier", "Installed", "Comparator", "Poseidon", "PoseidonBridge"]
     if (ROOT / "lean/Zcash/Experimental/NU8.lean").is_file():
         endpoints.append("Modern")
     bindings = dict(plain.get("configuration_inputs", {}))
@@ -137,7 +150,8 @@ def current_model(plain: dict) -> tuple[dict, dict]:
     certificate_axioms = offline_config.strict_json((ROOT / IRONWOOD_AXIOMS).read_text(encoding="utf-8"), IRONWOOD_AXIOMS)
     model = {**plain, "configuration_inputs": bindings,
              "import_policy": integrity.selected_import_policy(modules, applications),
-             "allowed_axioms": {"global": lean["checking"]["permitted_axioms"], "claims": {}},
+             "allowed_axioms": {"global": lean["checking"]["permitted_axioms"],
+                                "claims": _certificate_claims(plain["rules"], certificate_axioms)},
              "ironwood_certificate_axioms": certificate_axioms,
              "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
     result = integrity.export_environment(ROOT, modules, lake=LAKE, reviewed_vendor=vendor)

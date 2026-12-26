@@ -27,7 +27,7 @@ class InventoryControls(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for name in ("lakefile.toml", "NU8Consumer.lean"):
+        for name in ("lakefile.toml", "NU8Consumer.lean", "HistoricalPoseidon.lean"):
             shutil.copyfile(HERE / name, self.root / name)
         for name in inventory.REVIEWED:
             (self.root / f"{name}.lean").touch()
@@ -45,6 +45,16 @@ class InventoryControls(unittest.TestCase):
         self.aggregate("import V7Envelope\n", "  import /- ordinary -/ V7Envelope -- end\n")
         self.aggregate("import FeesNsm\n", "import FeesNsm /- trailing /- note -/ -/\n")
         inventory.check(self.root)
+
+    def test_legacy_consumer_import_identity(self):
+        path = self.root / "HistoricalPoseidon.lean"
+        source = path.read_text()
+        path.write_text("/- nested /- import NotARealModule -/ comment -/\n" + source)
+        inventory.check(self.root)
+        path.write_text(source.replace("import Zcash.Chain.Historical.Ironwood.Poseidon",
+                                       "import Zcash.Experimental.NU8.Acceptance.Ironwood"))
+        with self.assertRaises(ValueError):
+            inventory.check(self.root)
 
     def test_omission(self):
         self.aggregate("import V7Envelope\n", "")
