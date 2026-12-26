@@ -27,7 +27,7 @@ example (s : State) (b : Block) (now : Nat) (parent : b.parentHash = s.tip) (ver
     (bad : 2^32 ≤ b.time ∨ b.time ≤ medianTimePast s.headers) :
     headerChecks s b now = .error (.rejected .prepare .headerTime) := by
   rcases bad with bad | bad <;>
-    simp [headerChecks, require, parent, version, Nat.not_lt_of_ge bad, bind, Except.bind]
+    simp [headerChecks, require, parent, version, Nat.not_lt_of_ge bad, bind, Except.bind, -Nat.reducePow]
 
 example (s : State) (b : Block) (now first : Nat) (parent : b.parentHash = s.tip) (version : b.version ≥ 4)
     (range : b.time < 2^32) (lower : medianTimePast s.headers < b.time)
@@ -35,6 +35,6 @@ example (s : State) (b : Block) (now first : Nat) (parent : b.parentHash = s.tip
     (high : medianTimePast s.headers + s.profile.consensus.exceptions.mtpFutureSeconds < b.time) :
     headerChecks s b now = .error (.rejected .prepare .headerTime) := by
   simp [headerChecks, require, parent, version, range, lower, active, Nat.not_lt_of_ge applies,
-    Nat.not_le_of_lt high, bind, Except.bind]
+    Nat.not_le_of_lt high, bind, Except.bind, -Nat.reducePow]
 
 end Tests.SelectionTiming
