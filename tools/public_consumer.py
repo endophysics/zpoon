@@ -374,6 +374,7 @@ _PUBLIC_TARGETS = {
     "redpallas_client": ("RedPallasClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
+    "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
@@ -400,7 +401,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
         _check_focused(nodes, boundary)
     if target in _PUBLIC_TARGETS and any(name.startswith("Zcash.Experimental.") for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
-    if target in ("pallas_client", "redpallas_client", "grouphash_client") and any(
+    if target in ("pallas_client", "redpallas_client", "grouphash_client", "poseidon_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes

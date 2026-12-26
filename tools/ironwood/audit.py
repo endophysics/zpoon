@@ -27,6 +27,7 @@ NU8_ENTRY = 'Zcash.Experimental.NU8.Acceptance.Ironwood'
 CHAIN = 'Zcash.Chain.Historical.Ironwood'
 COMPARATOR = 'Zcash.Runtime.Ironwood.Main'
 CHECKS = ('Verifier', 'Installed', 'Recorded', 'Modern', 'Comparator')
+POSEIDON = ('Poseidon', 'PoseidonBridge')
 CHECKER = Path('.lake/build/bin/ironwood_compare')
 LOG_PREFIX = 'IRONWOOD-AUDIT '
 ORDINARY = frozenset({'propext', 'Classical.choice', 'Quot.sound'})
@@ -49,14 +50,15 @@ _NATIVE_SETS = [
         *(_names(REPLAY, 'runInput_sound run_sound')),
         *(_names(MODERN, 'AcceptedUse.check_iff FormalUse.consumed')),
         'Zcash.Snark.deployedAcceptsRawBytes_canonical']),
-    ({PALLAS}, [*(_names(STATEMENT, 'action inventory')),
+    ({PALLAS}, [*(_names(STATEMENT, 'action inventory poseidonCompatible concreteNullifier')),
         *(_names('Zcash.Circuits.Action', 'ActionSpec actionCircuit_spec_iff'))]),
     ({PALLAS, VESTA}, _names('Zcash.Snark.ComputedAdaptiveActionStatementFSFamily',
         'accepts_of_acceptsBytes adaptiveStatementKnowledgeExtractor_isSome_of_no_events '
         'adaptiveStatementKnowledgeExtractor adaptiveStatementKnowledgeFailureEvent_subset '
         'adaptiveStatementKnowledgeOutcomeV adaptiveStatementKnowledgeOutcome')),
     ({PALLAS, VESTA, KEY}, [CHAIN + '.contribution', NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
-        *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed')),
+        *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed FormalUse.poseidonAlternatives')),
+        'Zcash.Chain.Historical.Lifecycle.composePoseidon',
         *(_names(PRIMITIVE + '.Deployment', 'columns key commit Matches.bytes Matches.accepts '
                  'Matches.alternatives Matches.extract')),
         *(_names('Zcash.Snark.Keygen', 'commitLagrange_eq_commitInstance vk_eq_toVerifierKey'))]),
@@ -277,7 +279,8 @@ def main():
     parser.add_argument('--candidate', action='store_true', help='emit review candidates without selecting locks')
     args = parser.parse_args()
     nu8 = module_source(LEAN, NU8_ENTRY).is_file()
-    public = ('Verifier', 'Installed', 'Comparator', *(('Modern',) if nu8 else ()))
+    public = ('Verifier', 'Installed', 'Comparator', *(('Modern',) if nu8 else ()),
+              *(POSEIDON if module_source(LEAN, CHAIN + '.Poseidon').is_file() else ()))
     if args.all_public:
         if args.output is not None:
             parser.error('--all-public expects only an output directory')

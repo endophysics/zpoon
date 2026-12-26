@@ -4,6 +4,11 @@
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
+  "Zcash.Chain.Historical.Lifecycle.composePoseidon": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
   "Zcash.Pools.Orchard.Statement.Ironwood.Agreement": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
@@ -73,10 +78,16 @@
   "Zcash.Pools.Orchard.Statement.Ironwood.commitment_guard": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
+  "Zcash.Pools.Orchard.Statement.Ironwood.concreteNullifier": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Pools.Orchard.Statement.Ironwood.inventory": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Pools.Orchard.Statement.Ironwood.opening": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Pools.Orchard.Statement.Ironwood.poseidonCompatible": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Pools.Orchard.Statement.Ironwood.random_base": [
@@ -375,6 +386,11 @@
   ],
   "Zcash.Validation.Historical.Ironwood.FormalUse.mk._flat_ctor": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.FormalUse.poseidonAlternatives": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.FormalUse.rec": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"

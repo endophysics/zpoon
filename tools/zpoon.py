@@ -126,6 +126,8 @@ def current_model(plain: dict) -> tuple[dict, dict]:
         run_checked([sys.executable, "-B", "tools/ironwood/audit.py", "--all-public", str(audit)])
         _check_linked_comparator(audit)
     endpoints = ["Verifier", "Installed", "Comparator"]
+    if (ROOT / "lean/Zcash/Chain/Historical/Ironwood/Poseidon.lean").is_file():
+        endpoints.extend(("Poseidon", "PoseidonBridge"))
     if (ROOT / "lean/Zcash/Experimental/NU8.lean").is_file():
         endpoints.append("Modern")
     bindings = dict(plain.get("configuration_inputs", {}))

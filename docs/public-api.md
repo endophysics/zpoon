@@ -267,6 +267,32 @@ build, separate from `import Zcash`. A parser or hash client need not load
 the verifier. The formal route strengthens a specific use; it does not
 replace the independent native acceptance and signature checks.
 
+### Orchard Poseidon and nullifier derivation
+
+In a non-`module` file, import `Zcash.Primitives.Poseidon` for `hash` and
+`hashBytes`, or `Zcash.Pools.Orchard.Nullifier` for `derive` and `deriveBytes`.
+The [ordinary client](../examples/public/PoseidonClient.lean) checks an
+ordered two-field hash, a rejected encoding, and the nullifier at a
+base-field wrap. These imports use the legacy value-level port, but do
+not import the Action verifier or require a private circuit witness type.
+
+The byte adapters take exactly 32-byte canonical little-endian field
+encodings (key first) and, for derivation, a full canonical Pallas point.
+`hash_schedule` relates the hash to the 4/56/4 ordinary rounds and
+`deriveBytes_readback` gives exact input and output encodings. An identity
+commitment is a mathematical input, not a valid-note certificate.
+
+The separate legacy import `Zcash.Chain.Historical.Ironwood.Poseidon`
+provides `FormalUse.poseidonAlternatives` and `Lifecycle.composePoseidon`.
+The selected profile satisfies `Statement.Ironwood.Compatible` without a
+primitive agreement premise. The bridge preserves the actual indexed
+witness branch, matching proof producer and deployment, classified
+failures (or event exclusions), binding residuals and accepted history.
+The resulting insertion is about the same original Action; ordinary
+validators still verify a proof and do not receive private preimages.
+The [bridge client](../tools/ironwood/clients/PoseidonBridge.lean) applies
+the original lifecycle origin-or-failure theorem to that concrete profile.
+
 ## Retained Orchard and Ironwood witnesses
 
 Import `Zcash.Chain.Historical.Witness.Proofs`. The
