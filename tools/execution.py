@@ -150,6 +150,15 @@ SAPLING_RECOVERY_FAMILIES = {
     "sapling-recovery-downstream", "sapling-recovery-build-provenance",
 }
 
+INVESTIGATIVE_GATES = {
+    nu8_protocol.GATE: {"families": nu8_protocol.FAMILIES, "sources": nu8_protocol.SOURCES,
+        "assessment": {"roles": ["feature behavior", "formal contract/integrity", "native boundary/conformance",
+                                 "harness/evidence reliability"],
+                       "prerequisites": "sealed genuine original lanes, downstream client and selected Lean dependencies",
+                       "domain": "opt-in experimental NU8 original-byte acceptance and cross-activation publication",
+                       "observation": "exact Action schedules, site decisions, installed state/MMR/issuance, and source and execution controls"}},
+}
+
 CONTROL_GATES = {
     SAPLING_RECOVERY_GATE: {"families": SAPLING_RECOVERY_FAMILIES,
         "assessment": {"roles": ["feature behavior", "formal contract/integrity", "native boundary/conformance", "harness/evidence reliability"],
@@ -185,12 +194,6 @@ CONTROL_GATES = {
     UTXO_GATE: {"families": UTXO_FAMILIES},
     utxo_history.GATE: {"families": utxo_history.FAMILIES},
     nu8.GATE: {"families": nu8.FAMILIES},
-    nu8_protocol.GATE: {"families": nu8_protocol.FAMILIES,
-        "assessment": {"roles": ["feature behavior", "formal contract/integrity", "native boundary/conformance",
-                                 "harness/evidence reliability"],
-                       "prerequisites": "sealed genuine original lanes, downstream client and selected Lean dependencies",
-                       "domain": "opt-in experimental NU8 original-byte acceptance and cross-activation publication",
-                       "observation": "exact Action schedules, site decisions, installed state/MMR/issuance, and source and execution controls"}},
     "catalog-integrity": {"families": {"catalog-structural"},
         "assessment": {"roles": ["feature behavior", "formal contract/integrity", "harness/evidence reliability"],
                        "prerequisites": "selected Python and dependencies used by registered control scripts",
@@ -255,7 +258,6 @@ CONTROL_SCRIPTS = {
     sigops.GATE: sigops.SOURCES,
     script_vm.GATE: script_vm.SOURCES,
     sapling_tree.GATE: sapling_tree.SOURCES,
-    nu8_protocol.GATE: nu8_protocol.SOURCES,
     nu8.GATE: ("tools/nu8_capability_qualification.py", "tools/nu8_native_controls.py", "tools/native_session_review.py",
                nu8.PROFILE,
                "crates/validation-runner/src/historical_replay/nu8_qualification.rs",
@@ -1337,9 +1339,6 @@ def build_native(root: Path, work: Path, selected: dict, replay: Replay | None,
             gates.append(({nu8.GATE}, root, [cargo, "build", "--offline", "--locked", "--release",
                                            "-p", "zebra-oracle", "--bin", HISTORY_BACKEND], "nu8-history-blake2b"))
     if control_scenarios is not None:
-        if nu8_protocol.GATE in control_scenarios:
-            gates.append(({nu8_protocol.GATE}, root / "lean", [lake, "build", *nu8_protocol.TARGETS],
-                          nu8_protocol.GATE))
         # The recovery gate owns one receipt-bearing build for both standalone
         # and suite invocation. Shared historical builds below remain independent.
         if branch.GATE in control_scenarios:
@@ -1907,11 +1906,6 @@ def historical_control_inputs(root: Path, assets: Path | None, archives: Path | 
 def control_inputs(root: Path, gate: str, assets: Path | None, archives: Path | None) -> list[dict]:
     inputs = [identity(root / "tools/qualification.py")]
     inputs.extend(identity(root / path) for path in CONTROL_SCRIPTS[gate] if path != "tools/qualification.py")
-    if gate == nu8_protocol.GATE:
-        if assets is None:
-            raise FileNotFoundError(f"{gate} requires sealed feature lanes under --inputs/{gate}/")
-        inputs.extend(identity(assets / gate / lane / ("receipt.json" if role == "controls" else "seal.json"))
-                      for role,lane in nu8_protocol.LANES)
     if gate in {branch.GATE, seed.GATE, work_selection.GATE, SAPLING_RECOVERY_GATE}:
         if assets is None:
             raise FileNotFoundError(f"{gate} requires the configured NU7 corpus and Script authority")
@@ -1951,11 +1945,6 @@ def control_command(root: Path, work: Path, gate: str, *, runner: Path, assets: 
     runtime = work / "runtime"
     command = [sys.executable, "-B", str(root / "tools/qualification.py"), "--root", str(root),
                "--output", str(runtime), gate]
-    if gate == nu8_protocol.GATE:
-        if assets is None:
-            raise FileNotFoundError(f"{gate} requires sealed feature lanes under --inputs/{gate}/")
-        for role,lane in nu8_protocol.LANES:
-            command.extend(("--" + role, str(assets / gate / lane)))
     if gate == sigops.GATE:
         command += ["--inputs", str(assets), "--source-archives", str(archives), "--native-dir", str(canopy.parent)]
     if gate == script_vm.GATE:

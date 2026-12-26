@@ -27,13 +27,6 @@ SOURCES = (
     "lean/Zcash/Experimental/NU8/Acceptance/ProtocolSinsemillaHistory.lean",
     "lean/Zcash/Runtime/NU8ProtocolSinsemillaProofs.lean", "atlas/source/source.lock.json", "toolchains.lock.toml",
 )
-TARGETS = ("nu8_acceptance", "nu8_selection", "+Zcash.Experimental.NU8.Acceptance.ProtocolSinsemillaAuthorization",
-           "+Zcash.Experimental.NU8.Acceptance.ProtocolSinsemillaProgress", "+Zcash.Runtime.NU8ProtocolSinsemillaProofs")
-LANES = (
-    ('acceptance','N-mixed-serial'), ('acceptance','N-mixed-1'), ('acceptance','N-mixed-4'),
-    ('acceptance','N-retained-late'), ('acceptance','N-disabled'),
-    ('selection','N-cross'), ('controls','N-controls'), ('faults','N-faults'),
-)
 
 
 def route_controls(lane):
