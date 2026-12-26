@@ -7,12 +7,12 @@ from itertools import islice
 from pathlib import Path
 
 from nu8_protocol_sinsemilla import (
-    ROLE_LAYOUT, ROOT, Session, Trees, digest, exact, file_info, header, load, meta, program,
+    ROLE_LAYOUT, ROOT, Session, Trees, digest, exact, file_info, header, historical_state, load, meta, program,
     projection, require, save, selected_trace, tree_and_cache, verify_tree_trace, wire,
 )
 from nu8_funded_prefix_mine import decode
 from nu8_selection_scenarios import block_frame, historical, raw
-from historical_nu63_evidence import HistoryEpoch, HistoryFrontier
+from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, history_source
 
 FORMAT = 'nu8-protocol-sinsemilla-selection-v1'
 LIGHT = ('live-h600','live-h601','live-h602','live-h603-mixed','live-h604-continuation')
@@ -54,40 +54,119 @@ def issue_inputs(out, args):
     return picked, p / 'initialize.jsonl', advance, {k: file_info(v) for k,v in fixed.items()}
 
 
-def old_rounds(oracle, attempt, frame, parent, trees, job):
+def _receipts(frame, data, height, parent, profile):
+    """Bind the finalization inventory to the original header and retained predecessor."""
+    final = frame['finalize']
+    exact((final['command'],final['schemaVersion']), ('finalize',2), 'historical finalize envelope')
+    rows = final['receipts']
+    kinds = [r['job']['kind'] for r in rows]
+    if height > CUT:
+        # Both registered forks have only the coinbase in their historical suffix.
+        exact(kinds,[0,1,4,7,12,16,13,9],'historical finalize inventory')
+    else:
+        exact([k for k in kinds if k in (0,4,7,12,16,13,9)],[0,4,7,12,16,13,9],'prefix tree inventory')
+    context = dict(blockHash=header(data),parentHash=parent,rawSha256=sha256(data).hexdigest(),
+                   height=height,profileSha256=profile)
+    exact(data[4:36][::-1].hex(),parent,'historical raw parent')
+    for row in rows:
+        job = row['job']
+        exact((row['ok'],row['code']), (True,'ok'), 'historical receipt success')
+        exact({k:job[k] for k in context},context,'historical receipt owner')
+        if height > CUT or job['kind'] in (0,4,7,12,16,13,9):
+            exact((job['txIndex'],job['joinSplitIndex'],job['previousOutputs'],job['sproutAnchorTrees']),
+                  (0,0,[],[]),'historical receipt scope')
+    jobs = {row['job']['kind']:row for row in rows}
+    exact((jobs[0]['merkleRoot'],jobs[0]['mutated'],jobs[13]['blockCommitment']),
+          (data[36:68][::-1].hex(),False,data[68:100][::-1].hex()),'historical header commitments')
+    return jobs
+
+
+def _append_history(frontier, data, height, jobs, previous):
+    exact(jobs[13]['job']['history'],previous,'historical header predecessor')
+    history = jobs[9]
+    exact(history['job']['history'],previous if frontier.leaf_count else None,'historical MMR predecessor')
+    roots = []
+    for pool, kind in zip(projection.POOLS,(7,12,16),strict=True):
+        field = pool + 'Frontier'
+        exact(history['job'][field],jobs[kind]['job'][field],'historical MMR append frontier')
+        roots.append(bytes.fromhex(jobs[kind][pool + 'Root'])[::-1])
+    leaf = history_source(data).leaf(height,tuple(roots),frontier.epoch)
+    child = frontier.append(leaf)
+    exact(history['history'],child.cache(),'historical source-derived MMR')
+    return child
+
+
+def _installed_history(state, frontier):
+    expected = frontier.cache()
+    peaks = projection._page_contents(state['snapshot'])['historyPeaks']
+    exact({**state['snapshot'][0]['state']['history'],'peaks':peaks},expected,'installed historical MMR')
+
+
+def _cut_history(out, root):
+    """Replay the active NU7 epoch, including its reset and the prior header input."""
+    rows = historical(out / 'through505.jsonl',1,CUT)
+    start = root['profile']['consensus']['activations']['nu7']
+    prefix = root['maps']['prefix']
+    prior, = (r['history'] for r in rows[start-1]['finalize']['receipts'] if r['job']['kind'] == 9)
+    frontier = HistoryFrontier(HistoryEpoch(3,0x77190ad9))
+    for height in range(start,CUT+1):
+        frame = rows[height]
+        data = raw(frame)
+        jobs = _receipts(frame,data,height,prefix[height-1][1]['blockHash'],root['profile']['profileSha256'])
+        exact(prefix[height],[height,dict(height=height,blockHash=header(data),rawSha256=sha256(data).hexdigest())],
+              'retained historical source')
+        frontier = _append_history(frontier,data,height,jobs,prior)
+        prior = jobs[9]['history']
+    _installed_history(root,frontier)
+    return frontier
+
+
+def old_rounds(oracle, attempt, frame, parent, trees, frontier, job):
     """Reconstruct the original schedule from the retained frontier and raw leaves."""
     data = raw(frame)
-    block, checksum = header(data), sha256(data).hexdigest()
-    effects, _ = projection._note_effects(projection._parsed(data))
+    height = attempt['height']
+    jobs = _receipts(frame,data,height,parent,attempt['profile'])
+    parsed = projection._parsed(data)
+    effects, _ = projection._note_effects(parsed)
+    require(len(parsed['occurrences']) == 1 and not effects['sapling']['leaves'],'historical coinbase-only suffix')
+    for pool,kind in (('sprout',4),('sapling',7),('orchard',12),('ironwood',16)):
+        field = pool + 'Frontier'
+        exact(jobs[kind]['job'][field],trees[pool]['frontier'],'historical append predecessor')
     operations = []
-    child = {}
-    for pool, kind in (('orchard',12),('ironwood',16)):
+    child = dict(trees)
+    for pool,kind in (('orchard',12),('ironwood',16)):
         leaves = effects[pool]['leaves']
         prior = trees[pool]
-        next_ = oracle.append(pool, prior, leaves)
-        receipt, = (r for r in frame['finalize']['receipts'] if r['job']['kind'] == kind)
-        owner = receipt['job']
-        exact((owner['blockHash'],owner['parentHash'],owner['rawSha256'],owner['height'],owner['profileSha256']),
-              (block,parent,checksum,attempt['height'],attempt['profile']), 'historical append receipt owner')
-        exact((receipt['code'],owner[pool + 'Frontier'],receipt[pool + 'Frontier'],receipt[pool + 'Root']),
-              ('ok',prior['frontier'],next_['frontier'],projection._display(next_['root'])), 'historical compared frontier and root')
-        child[pool] = next_
-        operations.append((pool,prior,leaves,next_))
+        child[pool] = oracle.append(pool,prior,leaves)
+        operations.append((pool,prior,leaves,child[pool]))
+    for pool,kind in (('sprout',4),('sapling',7),('orchard',12),('ironwood',16)):
+        exact((jobs[kind][pool+'Frontier'],jobs[kind][pool+'Root']),
+              (child[pool]['frontier'],projection._display(child[pool]['root'])), 'historical compared frontier and root')
     trace = selected_trace(attempt)
-    verify_tree_trace(oracle, trace, operations, job=job, candidate=block, parent=parent, raw_sha256=checksum)
-    return child,len(trace)
+    verify_tree_trace(oracle,trace,operations,job=job,candidate=header(data),parent=parent,raw_sha256=sha256(data).hexdigest())
+    return child,len(trace),_append_history(frontier,data,height,jobs,frontier.cache())
+
+
+def _trees(state):
+    return {**projection._pool_trees(state),
+            'sprout':dict(root=projection._display(state['sproutRoot']),frontier=state['sproutFrontier'])}
 
 
 def evaluate(out, event, oracle, identity, inputs):
     reply = event()
     root = load(out / 'root.json')['state']
-    exact((reply['height'],reply['status'],reply['rank'],reply['state']['historical'],reply['issued']),
-          (CUT,'checked',0,root,[]), 'common cut and empty publication spine')
+    exact((reply['height'],reply['status'],reply['rank'],reply['issued'],reply['phase'],reply['notices'],
+           reply['progress'],reply['attempts'],reply['ticket'],reply['detail']),
+          (CUT,'checked',0,[],'historical',0,0,[],None,None), 'common cut and empty publication spine')
+    historical_state(reply['state'],root)
+    exact(identity['profile'],file_info(projection.LIVE_PROFILE),'configured selection deployment')
+    exact(root['profile']['consensus'],load(projection.LIVE_PROFILE)['consensus'],'retained consensus')
     session = reply['owner'][0]
     exact(reply['owner'],[session,CUT,0],'initial session owner')
     exact((reply['tip'],reply['work']), (meta(reply['state'])['tip'],str(meta(reply['state'])['chainWork'])), 'root reporting')
     issued = []
-    historical_trees = {'root': {p: v for p,v in projection._pool_trees(meta(reply['state'])).items() if p != 'sapling'}}
+    historical_trees = {'root': _trees(meta(reply['state']))}
+    histories = {'root': _cut_history(out,root)}
     ranks = {'root': 0}
     states = {'root': reply['state']}
     base_score = int(reply['work'])
@@ -126,11 +205,23 @@ def evaluate(out, event, oracle, identity, inputs):
         if reply['status'] != status:
             raise ValueError(f'{op}: got {reply["status"]}, expected {status}: {reply["detail"]}')
         require(reply['owner'][0] == session, 'session replaced')
+        notices = len(ranks) - 1 + int(op == 'receive')
+        rank = notices if op == 'receive' else fields.get('rank')
+        if op == 'publish' and status != 'stale':
+            rank = before['ticket']['rank']
+        elif op == 'plan':
+            rank = reply['ticket']['rank']
+        exact((reply['rank'],reply['notices']),(rank,notices),'selection command rank and notices')
         if not full:
-            exact((reply['issued'],reply['checked']),(None,None),'compact report must not fabricate issuance or roster')
-        if op != 'publish' or status == 'stale':
-            exact((reply['height'],reply['tip'],reply['work']),
-                  (before['height'],before['tip'],before['work']), 'nonpublication changed active branch')
+            exact((reply['issued'],reply['checked'],reply['state'],reply['progress']),(None,None,None,0),
+                  'compact selection report')
+        if op != 'plan':
+            exact(reply['ticket'],None,'unexpected live publication ticket')
+        if op not in ('plan','inspect'):
+            exact(reply['detail'],None,'unexpected selection detail')
+        if status != 'published':
+            exact((reply['height'],reply['tip'],reply['work'],reply['phase']),
+                  (before['height'],before['tip'],before['work'],before['phase']), 'nonpublication changed active branch')
         if op in ('receive', 'plan', 'inspect', 'policy'):
             require(not reply['attempts'] and reply['owner'][1] == before['owner'][1], 'non-validation command entered checker')
         exact(reply['owner'][2],before['owner'][2] + int(op in ('receive','policy','check')), 'journal revision')
@@ -146,11 +237,14 @@ def evaluate(out, event, oracle, identity, inputs):
             exact((attempt['status'],attempt['session'],attempt['raw']),
                   ('ok',session,sha256(data).hexdigest()), 'historical authorization and original owner')
             attempts_checked['old'] += 1
-            child,count = old_rounds(oracle,attempt,frame,hashes[parent],historical_trees[parent],attempts_checked['old'])
+            child,count,history = old_rounds(oracle,attempt,frame,hashes[parent],historical_trees[parent],
+                                             histories[parent],attempts_checked['old'])
             if name in historical_trees:
                 exact(child,historical_trees[name],'replacement historical frontier')
+                exact(history,histories[name],'replacement historical MMR')
             else:
                 historical_trees[name] = child
+                histories[name] = history
             attempts_checked['rounds'] += count
             return
         prev = caches[parent] if parent in caches else HistoryFrontier(epochs)
@@ -200,11 +294,13 @@ def evaluate(out, event, oracle, identity, inputs):
             exact((meta(s)['tip'],int(meta(s)['chainWork'])), (hashes[name],scores[name]), 'checked path exact work/state')
             if inspect != 'modern':
                 prior = load(out / (inspect + '.json'))
-                exact(s['historical'] if 'state' in prior else s, prior.get('state',prior.get('observed')), 'retained independent state')
+                if 'state' in prior:
+                    historical_state(s,prior['state'])
+                else:
+                    exact(s,prior['observed'],'retained independent state')
             if name in historical_trees:
-                exact(historical_trees[name],
-                      {p: t for p,t in projection._pool_trees(meta(s)).items() if p != 'sapling'},
-                      'independently observed historical named frontier state')
+                exact(historical_trees[name],_trees(meta(s)),'independently observed historical named frontier state')
+                _installed_history(s['historical'],histories[name])
             if expectation:
                 parsed, child, cache = expectation
                 projection.check_child(out, states[parent],s,name,original,a['height'],cache,parsed=parsed,child_trees=child)
@@ -232,7 +328,10 @@ def evaluate(out, event, oracle, identity, inputs):
         exact(owner,plan['owner'],'published ticket owner')
         selected = [ranks[n] for n in path_to[name]]
         common = common_prefix(active,name)
-        exact(plan['ticket']['cut'], CUT+common, 'placed common retained cut')
+        exact(plan['ticket'],dict(rank=ranks[name],owner=owner,cut=CUT+common,length=common,modern=True),
+              'placed common retained cut')
+        exact(plan['detail'],dict(capacity=1024,required=len(selected)-common,withinCapacity=True),
+              'eligible suffix capacity')
         exact([ranks[item] for item,_ in path],selected[common:][:len(path)],'publication targets original suffix')
         start, result = send('publish','blocked' if late else 'published',full=True,ticket=owner,budget=len(path)+int(late))
         exact(result['progress'], len(path) - int(late), 'atomic cross-activation replay progress')
@@ -249,8 +348,8 @@ def evaluate(out, event, oracle, identity, inputs):
             issued = issued[:common] + [[ranks[n],session,start['owner'][1]+i,frames[n]['receivedAt']]
                                          for i,(n,_) in enumerate(path)]
             active = name
-            exact((result['tip'],result['height'],result['work']),
-                  (hashes[name],CUT+len(selected),str(scores[name])),'published winning tip')
+            exact((result['tip'],result['height'],result['work'],result['phase']),
+                  (hashes[name],CUT+len(selected),str(scores[name]),'modern'),'published winning tip')
         exact(result['issued'],issued,'complete chronological published issuance spine')
         check_roster(result,'checked')
         label = 'late' if late else name

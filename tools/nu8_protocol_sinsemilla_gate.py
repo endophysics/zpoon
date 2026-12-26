@@ -22,7 +22,8 @@ FAMILIES = frozenset(('retained-local-compression', 'mixed-site-order-and-role-b
 SOURCES = (
     "tools/nu8_protocol_sinsemilla_gate.py", "tools/nu8_protocol_sinsemilla.py",
     "tools/nu8_protocol_sinsemilla_selection.py", "tools/nu8_acceptance_projection.py",
-    "tools/nu8_parallel_model.py", "tools/nu8_parallel_schedule.py",
+    "tools/nu8_parallel_model.py", "tools/nu8_parallel_schedule.py", "tools/historical_nu63_evidence.py",
+    "fixtures/nu8-acceptance/configured-regtest-nu8-history.json",
     "tools/v7_state_tree_reference.py", "tools/redpallas/nu8_route_compare.py",
     "tools/redpallas/nu8_route_proxy.py", "tools/pallas/inventory.py", "tools/pallas/Audit.lean",
     "examples/downstream/NU8ProtocolSinsemilla.lean", "examples/downstream/NU8ProtocolSinsemillaPremises.lean",
@@ -121,6 +122,7 @@ def read_faults(base, directory):
     with (directory / 'requests.jsonl').open('rb') as qs, (directory / 'stdout.jsonl').open('rb') as rs, \
          acceptance.Trees(transcript=tree_inputs) as oracle:
         previous = acceptance.json.loads(next(rs))
+        acceptance.active_report(previous)
         session, job, issued = previous['session'], 0, []
         acceptance.exact((previous['status'],previous['generation'],previous['observed'],previous['issued']),
                          ('initialized',0,prefix[0],issued),'native intervention starting predecessor')
@@ -129,6 +131,7 @@ def read_faults(base, directory):
                            blocks=[frames[key]['frame'] for key in names])
             acceptance.exact(next(qs),acceptance.wire(request),'native intervention original request')
             reply = acceptance.json.loads(next(rs))
+            acceptance.active_report(reply)
             acceptance.exact((reply['status'],reply['session'],reply['generation'],reply['progress'],len(reply['attempts'])),
                              (status,request['session'],request['generation']+len(names),
                               len(names) if status == 'ok' else 0,len(names)), 'native intervention outcome')
@@ -156,8 +159,11 @@ def read_faults(base, directory):
                     issued.insert(0,generation)
                     continue
                 original = [{'request':p['request'],'response':p['original']} for p in physical]
+                reason = {'messages':'shielded concrete correspondence','disagreement':'RedPallas disagreement',
+                          'foreign':'shielded association'}[label]
                 acceptance.source_authorization(parent,raw,at,a,session=session,generation=generation,
-                                                job=job,width=None,original=original)
+                                                job=job,width=None,original=original,refusal=reason)
+                acceptance.exact(reply['reason'],reason,'physical delivery refusal')
                 if label == 'messages':
                     acceptance.exact((a['status'],a['reason'],a['stages'][-1],a['redpallas']),
                                      ('provider','shielded concrete correspondence','injected:messages',[]),
@@ -165,7 +171,6 @@ def read_faults(base, directory):
                     acceptance.exact(original,a['shielded'],'in-process messages fault did not change native packets')
                 else:
                     acceptance.compare_attempt(a,raw,at,generation,physical,enabled=True,expected=status,fault=fault)
-                acceptance.require(not a['action'], 'provider fault entered note work')
             acceptance.require(not keyed,'unexpected native packets outside original jobs')
             acceptance.exact(reply['issued'],issued,'native intervention publication issuance')
             if status != 'ok':
@@ -189,6 +194,31 @@ def semantic_controls(branch, retained, parallel, base, faults, output):
                     responseBytes=len(acceptance.wire(row['response'])),retainedBytes=len(acceptance.wire(row['response'])))
 
     def edit_row(case, row, retired):
+        if case == 'erase-typed-cut':
+            acceptance.require(row['state']['entries'],'absent initial typed entries')
+            row['state']['entries'] = []
+            return True
+        if case == 'losing-rank' and row['status'] == 'published' and row['height'] == 600:
+            loser, = [c for c in row['checked'] if c['height']==604]
+            row['rank'] = loser['rank']
+            return True
+        if case == 'historical-phase' and row['status']=='ok' and row['height']==603:
+            row['phase'] = 'historical'
+            return True
+        if case in ('invalid-header','premature-sapling','premature-history'):
+            if row['status']=='ok':
+                a, = row['attempts']
+                retired.update(a)
+            if row['status']=='rejected':
+                a, = row['attempts']
+                if case == 'invalid-header':
+                    a['equihash']['valid'] = False
+                elif case == 'premature-history':
+                    a['history'] = retired['history']
+                else:
+                    acceptance.require(retired['sapling'],'no prior Sapling evidence')
+                    a['sapling'] = retired['sapling']
+                return True
         if case in ('historical-pool-substitution','compression-result'):
             for attempt in row['attempts']:
                 if attempt['height'] == 506:
@@ -233,14 +263,17 @@ def semantic_controls(branch, retained, parallel, base, faults, output):
             a['redpallas'] = [r for r in a['redpallas'] if not (r['pool']=='ironwood' and r['index']==1)]
             coherent_authorization_sizes(a,position)
             return True
-        if case in ('retired-branch-tree-job','retired-acceptance-tree-job','retired-acceptance-issuance'):
+        if case in ('retired-branch-tree-job','retired-acceptance-tree-job','retired-acceptance-issuance',
+                    'retired-branch-header','retired-acceptance-header'):
             for a in row['attempts']:
                 if row['status'] in ('blocked','operational') and a['status']=='operational':
                     retired.update(a)
                 if retired and a['status']=='ok' and a['height']==retired['height']:
                     acceptance.require(a['generation']>retired['generation'] and a['treeJob']>retired['treeJob'],
                                        'no independently retired tree job')
-                    if case == 'retired-acceptance-issuance':
+                    if case in ('retired-branch-header','retired-acceptance-header'):
+                        a['equihash'] = retired['equihash']
+                    elif case == 'retired-acceptance-issuance':
                         acceptance.exact(row['issued'][0],a['generation'],'issued fresh acceptance generation')
                         row['issued'][0] = retired['generation']
                     else:
@@ -286,7 +319,46 @@ def semantic_controls(branch, retained, parallel, base, faults, output):
             return True
         return False
 
+    def edit_frame(case,dest):
+        # The same immutable frame must change in both the source and its exact request.
+        originals = acceptance.load(branch / 'originals.json')
+        frame = originals['light'][0]
+        rows = frame['finalize']['receipts']
+        if case == 'historical-foreign-mmr':
+            other = originals['heavy'][0]['finalize']['receipts'][-1]['history']['root']
+            acceptance.require(other != rows[-1]['history']['root'],'nonseparating fork histories')
+            rows[-1]['history']['root'] = other
+        elif case == 'historical-missing-mmr':
+            rows.pop()
+        else:
+            receipt, = [r for r in rows if r['job']['kind']==12]
+            receipt['ok'] = False
+        acceptance.save(dest / 'originals.json',originals)
+        with (branch / 'requests.jsonl').open('rb') as qs, (dest / 'requests.jsonl').open('xb') as mutated:
+            for line in qs:
+                request = acceptance.json.loads(line)
+                if request['op']=='check' and request['rank']==1:
+                    request['block'] = frame
+                    mutated.write(acceptance.wire(request))
+                    for line in qs:
+                        mutated.write(line)
+                    return
+                mutated.write(line)
+        raise ValueError('missing first historical check')
+
+    frame_cases = ('historical-foreign-mmr','historical-missing-mmr','historical-failed-append')
     trials = (
+        ('historical-foreign-mmr',branch,selection.read,'historical source-derived MMR'),
+        ('historical-missing-mmr',branch,selection.read,'historical finalize inventory'),
+        ('historical-failed-append',branch,selection.read,'historical receipt success'),
+        ('retired-branch-header',branch,selection.read,'Equihash request and verdict'),
+        ('retired-acceptance-header',retained,acceptance.read,'Equihash request and verdict'),
+        ('invalid-header',parallel,acceptance.read,'Equihash request and verdict'),
+        ('premature-sapling',parallel,acceptance.read,'preauthorization refusal entered note work'),
+        ('premature-history',parallel,acceptance.read,'authorization stage fields'),
+        ('erase-typed-cut',branch,selection.read,'initial typed inventory'),
+        ('losing-rank',branch,selection.read,'selection command rank and notices'),
+        ('historical-phase',parallel,acceptance.read,'active acceptance report'),
         ('historical-pool-substitution',branch,selection.read,'trace request'),
         ('compression-result',branch,selection.read,'trace primitive'),
         ('omit-v6-authorization',branch,selection.read,'complete original shielded receipt inventory'),
@@ -310,21 +382,25 @@ def semantic_controls(branch, retained, parallel, base, faults, output):
         for name, lane, reader, error in trials:
             dest = Path(temp) / name
             dest.mkdir()
+            replace = ('originals.json','requests.jsonl') if name in frame_cases else ('stdout.jsonl',)
             for p in lane.rglob('*'):
-                if p.is_file() and p not in (lane/'seal.json',lane/'stdout.jsonl'):
+                if p.is_file() and p.relative_to(lane).as_posix() not in ('seal.json',*replace):
                     target = dest / p.relative_to(lane)
                     target.parent.mkdir(parents=True,exist_ok=True)
                     target.symlink_to(p.resolve())
-            edited, retired = False, {}
-            with (lane / 'stdout.jsonl').open('rb') as before, (dest / 'stdout.jsonl').open('xb') as mutated:
-                for line in before:
-                    if not edited:
-                        row = acceptance.json.loads(line)
-                        if edit_row(name,row,retired):
-                            edited = True
-                            line = acceptance.wire(row)
-                    mutated.write(line)
-            acceptance.require(edited, 'semantic control never reached: ' + name)
+            if name in frame_cases:
+                edit_frame(name,dest)
+            else:
+                edited, retired = False, {}
+                with (lane / 'stdout.jsonl').open('rb') as before, (dest / 'stdout.jsonl').open('xb') as mutated:
+                    for line in before:
+                        if not edited:
+                            row = acceptance.json.loads(line)
+                            if edit_row(name,row,retired):
+                                edited = True
+                                line = acceptance.wire(row)
+                        mutated.write(line)
+                acceptance.require(edited, 'semantic control never reached: ' + name)
             seal = {p.relative_to(dest).as_posix():acceptance.file_info(p) for p in dest.rglob('*') if p.is_file()}
             acceptance.save(dest / 'seal.json',seal)
             try:
