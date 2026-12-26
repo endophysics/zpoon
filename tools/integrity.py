@@ -489,10 +489,12 @@ _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     "Zcash.Runtime.Historical.RedPallas.Main": {
         "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
+        "Zcash.Validation.Historical.ConcreteSinsemilla",
     },
     # Replay decodes compressed points via the proved Pallas wire codec.
     "Zcash.Runtime.Ironwood.Main": {"Zcash.Primitives.Pallas.Decode"},
     "Zcash.Runtime.Pallas.Arithmetic": {"Zcash.Validation.Historical.Pallas.Realization"},
+    "Zcash.Runtime.Pallas.GroupHash": {"Zcash.Primitives.Pallas.GroupHash", "Zcash.Primitives.Pallas.Generators"},
     "Zcash.Runtime.Historical.Pallas.Main": {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
