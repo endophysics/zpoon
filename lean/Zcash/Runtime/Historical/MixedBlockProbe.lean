@@ -1207,7 +1207,7 @@ private def completeTimed {α β : Type} (clock : IO Nat) (started : Nat)
   let stopped ← clock
   pure (checked, installed, stopped - started)
 
--- Keep the concrete curve out of the default actor's import closure.
+-- Keep both concrete curves out of the default actor's import closure.
 private abbrev RedPallasCheck := Json → MixedBlockValidation.Prepared →
   List Zcash.Primitives.Historical.Receipt → Json × Except Refusal Unit
 
@@ -1216,17 +1216,18 @@ state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
     (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool)
     (redPallas : Option RedPallasCheck := none) (localNotes : Option LocalNotes := none)
-    (localEquihash : Option System.FilePath := none) : IO Unit := do
+    (redJubjub : Option RedPallasCheck := none) (localEquihash : Option System.FilePath := none) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
   let script := mode == "--script-history" || (concrete && paired)
   let ironwood := mode == "--ironwood-history"
   let recovery := mode == "--sapling-recovery-history"
-  let tree := mode == "--sapling-tree-history" || concrete || paired
+  let tree := mode == "--sapling-tree-history" || concrete || paired || redJubjub.isSome
   let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree inventory
   let pureSelection ← if mode == "--sapling-tree-history" || recovery then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
   let selection := (if localEquihash.isSome then [("equihashMode", toJson "local")] else []) ++
+    (if redJubjub.isSome then [("saplingSignatureMode", toJson "local-redjubjub")] else []) ++
     (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")]
     else if concrete || paired then
       [("blakeMode", toJson (if concrete then "local" else "native")), ("auditHeights", toJson audit)] ++
@@ -1282,11 +1283,12 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         liftRefusal (result.mapError validationFailure) : Transport _).run
     else (sessionPrepareWith (shaExchange sha trace) exchange before received source).run
     let scriptReport ← if script then some <$> IO.mkRef Json.null else pure none
-    let replay ← if localNotes.isSome || redPallas.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
+    let replay ← if localNotes.isSome || redPallas.isSome || redJubjub.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
           (pureSelection.map (fun ids => (ids.splitOn ",").contains source.id)).getD false then
       some <$> SaplingTreePureReplay.create
     else pure none
     let readback ← redPallas.mapM fun _ => IO.mkRef (Json.arr #[])
+    let jubjubReadback ← redJubjub.mapM fun _ => IO.mkRef (Json.arr #[])
     let equihashCheck := if localEquihash.isSome && finalizeDecode.isOk then
         preparation.toOption.map (fun scope => ConcreteEquihash.checkCandidate scope receipts)
       else none
@@ -1296,10 +1298,14 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         else if let some (.error error) := equihashCheck then
           pure (.error (equihashFailure error))
         else
-          let authorization := redPallas.map fun check rows => do
-            let (items, decision) := check finalize scope rows
-            if let some out := readback then liftM (out.set items : IO Unit)
-            liftRefusal decision
+          let authorization := if redPallas.isSome || redJubjub.isSome then
+            some fun rows => do
+              for (check, out) in [(redPallas, readback), (redJubjub, jubjubReadback)] do
+                if let (some check, some out) := (check, out) then
+                  let (items, decision) := check finalize scope rows
+                  liftM (out.set items : IO Unit)
+                  liftRefusal decision
+          else none
           (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
             concrete localSha authorization localNotes).run
       | .error refusal => pure (.error refusal)
@@ -1307,9 +1313,10 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let replayAction : IO (Option Json) := do
       match replay, preparation, result with
       | some recorder, .ok scope, .ok accepted =>
-        if let some check := redPallas then
-          let .ok () := (check finalize scope accepted.receipts).2
-            | throw (IO.userError "pure RedPallas authorization refused")
+        for (check, name) in [(redPallas, "RedPallas"), (redJubjub, "RedJubjub")] do
+          if let some check := check then
+            let .ok () := (check finalize scope accepted.receipts).2
+              | throw (IO.userError s!"pure {name} authorization refused")
         let direct ← if let some route := localNotes then do
           let (hash, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.otherInputs recorder)
           pure ((route.direct hash pedersen scope accepted.receipts).mapError fun _ => "local-note finisher refused")
@@ -1376,6 +1383,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let fields ← match readback with
       | some out => pure (("redPallas", ← out.get) :: fields)
       | none => pure fields
+    let fields ← match jubjubReadback with
+      | some out => pure (("redJubjub", ← out.get) :: fields)
+      | none => pure fields
     let fields ← match scriptReport with
       | some report => pure (("scriptCheck", ← report.get) :: fields)
       | none => pure fields
@@ -1396,7 +1406,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             Protocol.recoveredJson))] else []) ++ resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure <| [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))] ++
-          (if ironwood || recovery || redPallas.isSome then [("detail", refusal.detail.getD .null)]
+          (if ironwood || recovery || redPallas.isSome || redJubjub.isSome then [("detail", refusal.detail.getD .null)]
            else if scriptReport.isSome then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
            else [])
     writeSessionResponse output (Json.mkObj (fields ++ verdict))
@@ -1405,6 +1415,19 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
 private def usage : IO UInt32 := do
   IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--sapling-recovery-history|--ironwood-history|--concrete-blake-history|--concrete-sha-history) INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]]"
   return 2
+
+private def checkedHistoryOptions (mode : String) (extra : List String) :
+    Option (Option System.FilePath × List Nat × Bool) := do
+  let (equihash, extra) := match extra with
+    | "--local-equihash" :: raw :: rest => (some (System.FilePath.mk raw), rest)
+    | _ => (none, extra)
+  match extra with
+  | [] => return (equihash, [], false)
+  | "--blake-audit" :: heights :: tail =>
+    guard (mode == "--script-history" || mode == "--concrete-blake-history" || mode == "--concrete-sha-history")
+    guard (tail.isEmpty || (mode == "--concrete-blake-history" && tail == ["--sapling-inventory"]))
+    return (equihash, ← (heights.splitOn ",").mapM String.toNat?, !tail.isEmpty)
+  | _ => none
 
 def run (args : List String) : IO UInt32 := do
   match args with
@@ -1418,19 +1441,7 @@ def run (args : List String) : IO UInt32 := do
               mode == "--ironwood-history" || mode == "--sapling-tree-history" || mode == "--script-history" ||
               mode == "--sapling-recovery-history" || mode == "--concrete-blake-history" ||
               mode == "--concrete-sha-history" do return ← usage
-          let (localEquihash, extra) := match extra with
-            | "--local-equihash" :: raw :: rest => (some (System.FilePath.mk raw), rest)
-            | _ => (none, extra)
-          let (audit, inventory) ← match extra with
-            | [] => pure ([], false)
-            | "--blake-audit" :: heights :: tail =>
-              unless mode == "--script-history" || mode == "--concrete-blake-history" ||
-                  mode == "--concrete-sha-history" do return ← usage
-              unless tail.isEmpty || (mode == "--concrete-blake-history" && tail == ["--sapling-inventory"]) do
-                return ← usage
-              let some picked := (heights.splitOn ",").mapM String.toNat? | return ← usage
-              pure (picked, !tail.isEmpty)
-            | _ => return ← usage
+          let some (localEquihash, audit, inventory) := checkedHistoryOptions mode extra | return ← usage
           let notes ← TreeBackends.create notePath
           try
             serveCheckedHistory sha blake history notes genesis mode audit inventory (localEquihash := localEquihash)
