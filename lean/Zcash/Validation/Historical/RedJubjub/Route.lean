@@ -110,15 +110,17 @@ private def invalid (r : Receipt) (i : Option Nat) : Error :=
 native signature. A failed native proof alone is not a local signature failure.
 The provider input and successful markers are still compared exactly. -/
 @[no_expose]
-def checkBundle (source : Occurrence) (r : Receipt) : Except Error (Checked source) := do
+def checkBundle (source : Occurrence) (r : Receipt) :
+    Except Error {out : Checked source // r.saplingAuthorization = some (out.plan.batch source)} := do
   let b ← (build source).mapError (.fields r.job)
   let p := b.val
   let spent ← (checkSpends source.transaction.bytes p.message 0 p.spends source.component.spendAuthSigs)
     |>.mapError (fun i => match i with | none => .association | some n => invalid r (some n))
   if h : Primitives.RedJubjub.verifyPoint group.randomnessBase p.bindingKey p.message.val source.bindingSignature = true then
     if !r.ok then throw (.nativeItem r.job)
-    if r.saplingAuthorization ≠ some (p.batch source) then throw (.discrepancy r.job)
-    return ⟨p, b.property.1, b.property.2, spent.down, (Primitives.RedJubjub.tx_iff _ _ _ _).mp h⟩
+    if compared : r.saplingAuthorization = some (p.batch source) then
+      return ⟨⟨p, b.property.1, b.property.2, spent.down, (Primitives.RedJubjub.tx_iff _ _ _ _).mp h⟩, compared⟩
+    else throw (.discrepancy r.job)
   else throw (invalid r none)
 
 /-- Original selection is owned by the parsed block and the already prepared
@@ -129,14 +131,22 @@ def checkOne (projection : MixedBlockProjection.Projection) (r : Receipt) :
     Except Error (Option (Sigma Checked)) := do
   match select projection r.job with
   | none => return none
-  | some source => return some ⟨source, ← checkBundle source r⟩
+  | some source => return some ⟨source, (← checkBundle source r).val⟩
+
+private def checkList (projection : MixedBlockProjection.Projection) :
+    List Receipt → Except Error (List (Sigma Checked))
+  | [] => .ok []
+  | r :: rs => do
+    let x ← checkOne projection r
+    let xs ← checkList projection rs
+    return match x with | none => xs | some site => site :: xs
 
 /-- Record only local successful evidence; a verdict never consults this
 record. Subsequent receipt cardinality and all other policy belong to finish. -/
 @[no_expose]
 def check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) :
     Except Error (List (Sigma Checked)) :=
-  receipts.filterMapM (checkOne scope.commitments.projection)
+  checkList scope.commitments.projection receipts
 
 /-- Opt-in pure finisher. Exact source preparation and all usual checks are
 still available through the shared validation functions. -/
