@@ -376,6 +376,10 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
     def test_concrete_worker_cannot_bypass_realization_for_proofs(self):
         self.check_proof_path("Zcash.Runtime.Pallas.Arithmetic", "Zcash.Validation.Historical.Pallas.Realization")
 
+    def test_grouphash_worker_cannot_bypass_the_byte_api_or_generator_ledger(self):
+        for entry in ("GroupHash", "Generators"):
+            self.check_proof_path("Zcash.Runtime.Pallas.GroupHash", "Zcash.Primitives.Pallas." + entry)
+
     def test_redpallas_cannot_bypass_reviewed_entry_points_for_proofs(self):
         self.check_proof_path("Zcash.Primitives.RedPallas.Exec", "Zcash.Primitives.Pallas.Concrete")
         self.check_proof_path("Zcash.Runtime.Historical.RedPallas.Main", "Zcash.Validation.Historical.RedPallas.Route")
