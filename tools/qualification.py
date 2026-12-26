@@ -1697,8 +1697,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
 
 def gate_assessment(gate: str) -> dict[str, Any]:
     """Use the existing gate/source registration, not a second gate inventory."""
-    from execution import CONTROL_GATES, CONTROL_SCRIPTS
-    registered = CONTROL_GATES.get(gate, {})
+    from execution import CONTROL_GATES, CONTROL_SCRIPTS, INVESTIGATIVE_GATES
+    registered = CONTROL_GATES.get(gate) or INVESTIGATIVE_GATES.get(gate, {})
     # Component gates carry their exact observed families and caller on the
     # receipt. Only the common obligations are shared across domains here.
     if gate == "linux-supervisor":
@@ -1717,7 +1717,7 @@ def gate_assessment(gate: str) -> dict[str, Any]:
         }))
     assessment["target"] = gate
     assessment["registeredFamilies"] = sorted(registered.get("families", ()))
-    assessment["registeredSources"] = list(CONTROL_SCRIPTS.get(gate, ()))
+    assessment["registeredSources"] = list(CONTROL_SCRIPTS.get(gate, registered.get("sources", ())))
     return assessment
 
 
