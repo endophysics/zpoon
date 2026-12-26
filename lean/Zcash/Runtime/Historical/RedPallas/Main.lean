@@ -1,6 +1,8 @@
 module
 
 import all Zcash.Runtime.Historical.MixedBlockProbe
+import all Zcash.Runtime.Historical.NoteTree
+import Zcash.Validation.Historical.ConcreteSinsemilla
 import all Zcash.Runtime.Historical.Pallas.Transport
 import Zcash.Validation.Historical.RedPallas.Route
 
@@ -50,15 +52,40 @@ private def authorize : RedPallasCheck := fun finalize scope receipts =>
       ("actionAuthorization", Pallas.Transport.sdkJson item.inputs)]
     (.arr rows, checked.verdict.mapError failure)
 
+/-- Serialize the observed local pair, including the actual echoed request.
+No backend is opened and nothing is parsed back into the validator. -/
+private def observe (rounds : IO.Ref (Array Json)) (request : NoteTreeStaged.Request)
+    (response : Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)) : Transport Unit := do
+  let .ok replies := response | return ()
+  let render := fun req => liftRefusal <| (NoteTree.requestJson req).mapError fun e =>
+    validationFailure (.noteTreeTransport e)
+  let call ← render request
+  let records ← replies.mapM fun reply => do
+    let echo ← render reply.echo
+    let value := reply.result.map fun node =>
+      Lean.Json.str (Zcash.Runtime.LegacyIdentity.encodeHex (Zcash.Pools.Orchard.NoteTree.nodeBytes node))
+    pure (Json.mkObj [("request", echo), ("result", value.getD .null)])
+  liftM (rounds.modify (·.push (Json.mkObj [("request", call), ("replies", .arr records.toArray)])) : IO Unit)
+
+private def sinsemilla : LocalNotes where
+  staged blake history sapling job noteJob scope receipts rounds :=
+    MixedBlockValidation.finishMConcreteSinsemilla blake history sapling job noteJob scope receipts (observe rounds)
+  direct := MixedBlockValidation.finishConcreteSinsemilla
+
 public def main (args : List String) : IO UInt32 := do
-  let [sha, blake, "--redpallas-history", genesis, "--note-tree", native] := args
-    | IO.eprintln "usage: redpallas_history SHA_BATCH BLAKE_BATCH --redpallas-history INITIALIZE --note-tree NATIVE"
-      return 2
+  let usage := do
+    IO.eprintln "usage: redpallas_history SHA_BATCH BLAKE_BATCH (--redpallas-history|--sinsemilla-history) INITIALIZE --note-tree NATIVE"
+    pure (2 : UInt32)
+  let [sha, blake, mode, genesis, "--note-tree", native] := args | return ← usage
+  let localNotes ← match mode with
+    | "--redpallas-history" => pure none
+    | "--sinsemilla-history" => pure (some sinsemilla)
+    | _ => return ← usage
   let history ← History.Backend.create blake
   try
     let notes ← TreeBackends.create native
     try
-      serveCheckedHistory sha blake history notes genesis "--redpallas-history" [] false (some authorize)
+      serveCheckedHistory sha blake history notes genesis mode [] false (some authorize) localNotes
       return 0
     finally
       notes.stop

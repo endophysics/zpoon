@@ -35,6 +35,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Chain.Historical.Ironwood', 'Zcash.Chain.Historical.Ironwood.Installed',
     'Zcash.Pools.Orchard.Statement.Ironwood', 'Zcash.Pools.Orchard.Statement.Ironwood.Correspondence',
     'Zcash.Pools.Orchard.Statement.Ironwood.Primitives',
+    'Zcash.Pools.Orchard.Statement.Ironwood.SinsemillaTransport',
+    'Zcash.Pools.Orchard.Statement.Ironwood.Sinsemilla',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'

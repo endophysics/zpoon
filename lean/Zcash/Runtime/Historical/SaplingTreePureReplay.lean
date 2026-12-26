@@ -111,19 +111,25 @@ def shaExact (recorder : Recorder) (before : State) (cursor : Zcash.Encoding.Fie
   treeReplay recorder fun sinsemilla pedersen =>
     ConcreteSha.validateExact sinsemilla pedersen before cursor receivedAt (fun _ => receipts)
 
+/-- Only the other providers' observations, for replay with local note
+compression. The mixed finisher still checks their association. -/
+def otherInputs (recorder : Recorder) :
+    IO (Except String (Interpretation × Zcash.Pools.Sapling.NoteTree.Pedersen)) := do
+  let .ok pedersen ← interpretation recorder | return .error "inconsistent recorded Pedersen response"
+  let blake ← recorder.blake.get
+  unless consistent blake Zcash.Primitives.Blake2b256.zero do return .error "conflicting BLAKE replies"
+  let hash : Interpretation := fun personal input =>
+    lookup blake (personal.val, input) Zcash.Primitives.Blake2b256.zero
+  return .ok (hash, pedersen)
+
 /-- Evaluate the real pure finisher on the staged preparation and native
 receipts. Every recorded primitive response is checked against the selected
 total interpretations. This is execution evidence, not provider truth. -/
 def replay (recorder : Recorder) (scope : MixedBlockValidation.Prepared)
     (receipts : List Receipt) : IO (Except String (Except MixedBlockValidation.Error MixedBlockValidation.Accepted)) := do
-  let .ok pedersen ← interpretation recorder | return .error "inconsistent recorded primitive response"
-  let blake ← recorder.blake.get
+  let .ok (hash, pedersen) ← otherInputs recorder | return .error "conflicting primitive replay inputs"
   let note ← recorder.note.get
-  unless consistent blake Zcash.Primitives.Blake2b256.zero &&
-      consistent note none do
-    return .error "conflicting primitive replay inputs"
-  let hash : Interpretation := fun personal input =>
-    lookup blake (personal.val, input) Zcash.Primitives.Blake2b256.zero
+  unless consistent note none do return .error "conflicting primitive replay inputs"
   let sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla := fun domain message =>
     lookup note (domain, message) none
   return .ok (MixedBlockValidation.finish hash sinsemilla pedersen scope receipts)
