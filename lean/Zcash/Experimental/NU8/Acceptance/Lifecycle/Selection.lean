@@ -105,4 +105,52 @@ theorem publishedParent {m pr root} {s : Selection.Book} {key : Selection.Ticket
     registry current residual ok fresh
   exact ⟨fun _ _ => retiredHandle generation, fun _ _ hit => parentOf across hit⟩
 
+private theorem issuedAt {v root session path} (valid : Selection.Valid v root session path)
+    {edge : RetainedCore.Edge} (member : edge ∈ path.image.recent) :
+    v.modern session (scope edge.before.view edge.issued edge.source) = .ok edge.checked := by
+  induction valid with
+  | start => simp at member
+  | next prior result checked ih =>
+    change edge ∈ result.image.recent at member
+    have issued := Selection.issued checked
+    generalize result.image = image at issued member
+    cases issued with
+    | historical => simp at member
+    | modern _ _ _ success =>
+      rcases List.mem_cons.mp member with rfl | earlier
+      · exact success
+      · exact ih earlier
+
+/-- Select the actual installed child, including non-tip positions in the
+published suffix. The successful validator call comes from the issued edge of
+the new live path, not the contender's earlier ticket or a separate replay. -/
+theorem publishedInstalled {m pr root} {s : Selection.Book} {key : Selection.Ticket}
+    (old : Nat → Branch.Controller → Branch.Candidate → Branch.Backend Id)
+    (new : Nat → Scope → Backend Id) (a : ProtocolSinsemilla.Authority m pr root)
+    (oldProviders : ∀ session, ProtocolSinsemilla.HistoricalProviders m (old session))
+    (newProviders : ∀ session q, ProtocolSinsemilla.Providers m q (new session q))
+    (registry : Selection.Registry.Sound (ProtocolSinsemilla.validators old new)
+      (Selection.primitives (ProtocolSinsemilla.meaning m)) root s)
+    (current : Selection.Valid (ProtocolSinsemilla.validators old new) root s.current.session s.current.active)
+    (residual : ∀ u ∈ Selection.eligible s, ProtocolSinsemilla.Residual pr root u.path.image)
+    (ok : (Selection.publishM (ProtocolSinsemilla.validators old new) s key).status = .published)
+    (fresh : ProtocolSinsemilla.Residual pr root
+      (Selection.publishM (ProtocolSinsemilla.validators old new) s key).book.current.active.image) :
+    let next := (Selection.publishM (ProtocolSinsemilla.validators old new) s key).book
+    ∀ (n : Nat) edge, next.current.active.image.recent[n]? = some edge →
+      ProtocolSinsemilla.Installed m (scope edge.before.view edge.issued edge.source) edge.checked.after ∧
+      ∃ recent, Parent (ProtocolSinsemilla.meaning m) next.current.active.image.past recent edge.before.view ∧
+        recent.map Occurrence.request = (next.current.active.image.recent.drop (n+1)).map
+          (fun e => scope e.before.view e.issued e.source) := by
+  let laws : Selection.Refines (ProtocolSinsemilla.meaning m) (ProtocolSinsemilla.validators old new) :=
+    ⟨fun session => (oldProviders session).refines,
+      fun session q _ h => Selection.staged_step (newProviders session q).faithful h⟩
+  obtain ⟨_,_,_,_,valid,_⟩ := Selection.publication registry laws current ok
+  intro next n edge hit
+  obtain ⟨recent,parent,tail⟩ := (publishedParent old new a oldProviders newProviders
+    registry current residual ok fresh).2 n edge hit
+  have ran := issuedAt valid (List.mem_of_getElem? hit)
+  exact ⟨ProtocolSinsemilla.validateM_installed (parent.chain.fidelity parent.start)
+    (newProviders next.current.session _) ran, recent, parent, tail⟩
+
 end Zcash.Experimental.NU8.Acceptance.Lifecycle

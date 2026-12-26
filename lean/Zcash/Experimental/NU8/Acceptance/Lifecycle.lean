@@ -346,6 +346,83 @@ theorem CreationRow.modern_opening
   rw [cmx, decodeBase_encodeBase, Option.some.injEq] at field
   exact opening_or_failure creator spender field.symm
 
+private theorem old_cmx {ironwood tail effect} {input : PublicInputs}
+    (row : MixedShielded.oldActionRow ironwood tail effect (input.instanceValues.map encodeBase) = true) :
+    encodeBase input.cmx = effect.cmx := by
+  cases cross : input.disableCrossAddress with
+  | none => simp [PublicInputs.instanceValues,cross,MixedShielded.oldActionRow] at row
+  | some flag =>
+    simp [PublicInputs.instanceValues,cross,MixedShielded.oldActionRow] at row
+    exact row.1.1.1.2.2.1
+
+/-- V5/V6 creators *inside* the modern suffix have an old-format mixed job.
+Its actual aggregate matrix, signature site and common message are recovered
+at the original row, before conditioning on an ordered post-NU6.3 relation.
+This is not a historical intended-statement extraction assumption. -/
+theorem CreationRow.old_opening
+    {e : Acceptance.Occurrence} {index site i j effect resolved m build c work replies authorized trees mmr}
+    {v : MixedShielded.OldView} {body : Fees.LegacyBody} {ironwood : Bool} {component tail}
+    {spendInput w other}
+    (creation : CreationRow (RedPallas.historicalPool ironwood) e index site i j effect resolved)
+    (step : Transition (ProtocolSinsemilla.meaning m) e.request e.child build c work replies authorized trees mmr)
+    (original : e.rows = c.prepared.proposal.rows)
+    (planned : MixedShielded.prepare c.prepared = .ok work.plan)
+    (checked : (RedPallas.inspect work.plan replies.shielded).result = .ok ())
+    (wire : c.prepared.block.view.transactions[i]? = some (.old v.supported))
+    (oldBody : resolved.frame.body = .old body)
+    (region : v.region (RedPallas.historicalPool ironwood) = some component)
+    (atTail : component.tail = some tail)
+    (atAction : component.actions[j]? = some effect)
+    (oldLeaf : site.field.value = encodeBase w.cmOld.extract)
+    (spender : ActionRelation Pallas.group (Nullifier.primitives other) .postNu63 spendInput w) :
+    ∃ outputs message k evidence x rows sig,
+      let jobIndex := RedPallas.jobIndex work.plan i k
+      let oldRow : MixedShielded.OldRow := ⟨i,resolved,v,outputs,message,MixedShielded.pools v⟩
+      let job := MixedShielded.Job.old oldRow (RedPallas.oldActionPool ironwood)
+      MixedShielded.LegacyPrevious resolved.spent outputs ∧ v.CommonMessage Blake2b256.Model.hash outputs message ∧
+      (MixedShielded.jobs work.plan)[jobIndex]? = some job ∧ replies.shielded[jobIndex]? = some evidence ∧
+      RedPallas.Matched job evidence x ∧ tail.actionSigs[j]? = some sig ∧
+      (RedPallas.operations jobIndex job x.calls)[j]? = some
+        ⟨jobIndex,job,some j,effect.rk,message,sig.extract v.bytes⟩ ∧
+      (evidence.receipts.map Authorization.Shielded.Receipt.call)[0]? = some
+        ⟨.aggregateProof,.proof rows (tail.proof.extract v.bytes)⟩ ∧
+      MixedShielded.oldActionRows ironwood tail component.actions rows = true ∧
+      ∀ inputs ws, encodedRows inputs = rows →
+        OrderedActions (ActionRelation Pallas.group (Nullifier.primitives other) .postNu63) inputs ws →
+        ∃ input aux, inputs[j]? = some input ∧ ws[j]? = some aux ∧
+          ((created input aux = old w ∧ w.oldCommitment (Nullifier.primitives other) = some w.cmOld ∧
+            w.rhoOld = input.nullifier) ∨ OpeningFailure (Nullifier.primitives other) input aux w) := by
+  have resolvedAt := creation.transaction
+  rw [original] at resolvedAt
+  obtain ⟨outputs,message,k,ev,x,comp,t,_,previous,common,_,_,jobAt,evAt,matched,inventory⟩ :=
+    RedPallas.original_old_pool_inventory step.transparent.prepared planned wire resolvedAt oldBody ironwood
+      ⟨component,tail,region,atTail⟩ (RedPallas.matched checked)
+  have region' : v.region (RedPallas.historicalPool ironwood) = some comp := inventory.region
+  cases Option.some.inj (region'.symm.trans region)
+  cases Option.some.inj (inventory.tailAt.symm.trans atTail)
+  obtain ⟨sig,record,op⟩ := inventory.actionAt atAction
+  have associated : MixedShielded.checkOldAction
+      ⟨i,resolved,v,outputs,message,MixedShielded.pools v⟩ ironwood ev.derived ev.receipts = true := by
+    cases ironwood <;> exact matched.associated
+  obtain ⟨bundle,auth,rows,rb,rt,_,matrix,_,calls⟩ := MixedShielded.checkOldAction_source associated
+  have region'' : v.region (RedPallas.historicalPool ironwood) = some bundle := rb
+  cases Option.some.inj (region''.symm.trans region)
+  cases Option.some.inj (rt.symm.trans atTail)
+  refine ⟨outputs,message,k,ev,x,rows,sig,previous,common,jobAt,evAt,matched,record,op,by rw [calls]; rfl,matrix,?_⟩
+  intro inputs ws encoded ordered
+  have bound := (List.getElem?_eq_some_iff.mp atAction).1
+  rw [MixedShielded.oldActionRows_length matrix, ← encoded, encodedRows, List.length_map] at bound
+  have inputAt : inputs[j]? = some inputs[j] := List.getElem?_eq_some_iff.mpr ⟨bound,rfl⟩
+  obtain ⟨aux,atAux,creator⟩ := ordered_at ordered inputAt
+  have rowAt : rows[j]? = some ((inputs[j]).instanceValues.map encodeBase) := by
+    rw [← encoded,encodedRows,List.getElem?_map,inputAt,Option.map_some]
+  have cmx := old_cmx (input := inputs[j]) (MixedShielded.oldActionRows_at matrix atAction rowAt)
+  have same : effect.cmx = encodeBase w.cmOld.extract := by
+    simpa only [creation.interval,commitmentSite,ShieldedState.fieldAt] using oldLeaf
+  have equal := congrArg decodeBase (cmx.trans same)
+  simp only [decodeBase_encodeBase,Option.some.injEq] at equal
+  exact ⟨_,aux,inputAt,atAux,opening_or_failure creator spender equal⟩
+
 /-- A historical creator must be the same indexed original accepted Action
 and have its own revision's intended ordered relation. This theorem does not
 offer extraction for the insecure historical circuit. -/
@@ -401,5 +478,69 @@ theorem ScopeAt.excluded (selected : ScopeAt parent step use j effect action row
   obtain ⟨w, atWitness, rel⟩ := ordered_at extracted.ordered selected.selection.publicAt
   exact ⟨ws,extracted,⟨w,atWitness,rel,selected.selection.concreteNullifier rel⟩,
     fun t binding conditions => selected.balance.trans (fee t binding conditions)⟩
+
+private theorem fold_inputs {p flags acts inputs points}
+    (rows : OrderedActions (RowSource p flags) acts inputs)
+    (decoded : MixedShielded.ActionCommitments (acts.map (fun a => a.effect.cv)) points) :
+    inputs.map PublicInputs.cv = points := by
+  induction rows generalizing points with
+  | nil => cases points <;> simp_all [MixedShielded.ActionCommitments]
+  | cons head _ ih =>
+    cases points with
+    | nil => simp [MixedShielded.ActionCommitments] at decoded
+    | cons h t =>
+      simp only [List.map_cons,MixedShielded.ActionCommitments] at decoded
+      exact congrArg₂ List.cons (Pallas.representation_injective (head.cv.trans decoded.1.symm)) (ih decoded.2)
+
+/-- Only binding-key extraction, transcript association and commitment
+security remain. The exact ordered fold, Pallas bases, signature semantics
+and group laws are recovered from the selected protocol route. -/
+theorem ScopeAt.protocol_accounting
+    {protocol : Meaning} {q child build c work replies auth trees mmr past recent u j effect action row}
+    {prior : Parent (ProtocolSinsemilla.meaning protocol) past recent q.before}
+    {step : Transition (ProtocolSinsemilla.meaning protocol) q child build c work replies auth trees mmr}
+    {use : AcceptedUse (ProtocolSinsemilla.meaning protocol) c.prepared work.plan replies.shielded u}
+    (selected : ScopeAt prior step use j effect action row) (ok : FormalUse use)
+    {f : Family use.input} {other : Primitives} (linked : Matches use.supported f) (events : Exclusions f) :
+    let key := bindingKey Pallas.group u.action use.input.actions
+    let pool := statePool (historicalPool u.action.pool)
+    key.representation = u.evidence.derived ∧
+    ∃ ws, Extracted use.input f (Nullifier.primitives other) ws ∧
+      (∃ w, ws[j]? = some w ∧ ActionRelation Pallas.group (Nullifier.primitives other) .postNu63 row w ∧
+        effect.nullifier = concreteKey w) ∧
+      ∀ {T : Type} (t : T) (returned : ZeroOpening Pallas.group key → Prop)
+        (paired : T → Point → Hash32 → CommitmentOpening → CommitmentOpening → Prop),
+        (Zcash.Primitives.RedPallas.Valid .binding key.representation.toWireBytes
+          u.action.binding.message.val u.action.binding.signature → ∃ zero, returned zero) →
+        (∀ zero, returned zero → paired t key (bindingMessage u.action)
+          (residualOpening ws u.action.source.owner.balance) zero.opening) →
+        TranscriptNoEquivocation Pallas.group paired t key (bindingMessage u.action) →
+        Fees.delta u.view.envelope u.action.pool.typeId = totalNet ws ∧
+        (notePool (historicalPool u.action.pool) child).valueBalance =
+          (notePool (historicalPool u.action.pool) q.before).valueBalance -
+          (((work.effects.rows.take u.ordinal).map (fun e => e.balance pool)).sum + totalNet ws +
+           ((work.effects.rows.drop (u.ordinal+1)).map (fun e => e.balance pool)).sum) := by
+  intro key pool
+  have fold : MixedShielded.ActionFold Pallas.group (u.action.actions.map (fun a => a.effect.cv))
+      u.action.source.owner.balance u.evidence.derived := use.fold
+  obtain ⟨points,decoded,derived⟩ := fold
+  have keyEq : key.representation = u.evidence.derived := by
+    unfold key bindingKey
+    rw [show use.input.actions.map PublicInputs.cv = points from fold_inputs use.rows.matrix.source decoded]
+    exact derived
+  obtain ⟨ws,extracted,atSite,fee⟩ := selected.excluded (other := other) ok linked events rfl
+  refine ⟨keyEq,ws,extracted,atSite,?_⟩
+  intro T t returned paired extract associate secure
+  have binding : (RedPallas.semantic protocol.shielded).bindingSignature u.action.pool key
+      u.action.binding.message u.action.binding.signature := by
+    change Zcash.Primitives.RedPallas.Valid .binding key.representation.toWireBytes _ _
+    rw [keyEq]
+    have signed := use.bindingSite.2
+    cases poolAt : u.action.pool <;>
+      simpa [Authorization.Shielded.Ironwood.Occurrence.job,Authorization.Shielded.job,MixedShielded.Job.pool,
+        MixedShielded.Primitives.meaning,ProtocolSinsemilla.meaning,RedPallas.meaning,RedPallas.primitives,poolAt] using signed
+  have delta := selected.balance.symm.trans (fee (sem := RedPallas.semantic protocol.shielded) t
+    (fun _ => binding) ⟨Nullifier.baseAgreement other,returned,paired,extract,associate,secure⟩)
+  exact ⟨delta,by rw [← delta]; exact selected.installed_balance⟩
 
 end Zcash.Experimental.NU8.Acceptance.Lifecycle
