@@ -108,21 +108,77 @@ theorem Scope.staged {sha before raw receivedAt scope receipts result plan sinse
   exact ⟨.staged shaExchange exchange shaTruth truth history historyTruth notes notesTruth trees treeTruth
     job noteJob planned count bound prepared done, gate.scope_eq.symm ▸ gate⟩
 
-private theorem checked_member {scope receipts xs r} (h : check scope receipts = .ok xs)
-    (hr : r ∈ receipts) : ∃ out, checkOne scope.commitments.projection r = .ok out := by
-  unfold check at h
-  induction receipts generalizing xs with
-  | nil => simp at hr
+private theorem scheduled_at {jobs receipts} {index : Nat} {r : Receipt}
+    (ok : scheduled jobs receipts = true) (found : receipts[index]? = some r) :
+    jobs[index]? = some r.job := by
+  induction receipts generalizing jobs index with
+  | nil => simp at found
   | cons head tail ih =>
-    simp only [List.mem_cons] at hr
-    cases e : checkOne scope.commitments.projection head with
-    | error err => simp [checkList, e, bind, Except.bind] at h
-    | ok v =>
-      rcases hr with rfl | mem
-      · exact ⟨v, e⟩
-      · cases htail : checkList scope.commitments.projection tail with
-        | error err => cases v <;> simp [checkList, e, htail, bind, Except.bind] at h
-        | ok ys => exact ih htail mem
+    cases jobs with
+    | nil => simp [scheduled] at ok
+    | cons job jobs =>
+      simp only [scheduled, Bool.and_eq_true, decide_eq_true_eq] at ok
+      cases index with
+      | zero =>
+        have same : head = r := Option.some.inj found
+        subst r
+        exact congrArg some ok.1.symm
+      | succ i =>
+        cases h : head.ok with
+        | false =>
+          cases tail with
+          | nil => simp at found
+          | cons => simp [h] at ok
+        | true =>
+          simp [h] at ok
+          exact ih (jobs := jobs) (index := i) ok.2.2 found
+
+/-- Even on a failed or truncated prefix, any foreign row preempts signature
+attribution. In particular a different spent-coin vector is not evidence
+against a signature on the prepared signing context. -/
+theorem check_rejects_foreign {scope : MixedBlockValidation.Prepared} {receipts : List Receipt}
+    {index : Nat} {r : Receipt} (found : receipts[index]? = some r)
+    (foreign : scope.prepared.jobs[index]? ≠ some r.job) :
+    check scope receipts = .error .association := by
+  unfold check
+  split
+  · rename_i ok
+    exact (foreign (scheduled_at ok found)).elim
+  · rfl
+
+/-- The pure and staged finishers share this refusal with the actor gate.
+No exchange truth or native interpretation is needed to classify it. -/
+theorem finishers_reject_foreign {m : Type → Type} [Monad m]
+    (hash : Blake2b256.Interpretation) (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla)
+    (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (exchange : List Request → m (List Reply))
+    (history : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
+    (notes : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
+    (trees : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
+    (job noteJob : Nat) {scope : MixedBlockValidation.Prepared} {receipts : List Receipt}
+    {index : Nat} {r : Receipt} (found : receipts[index]? = some r)
+    (foreign : scope.prepared.jobs[index]? ≠ some r.job) :
+    finish hash sinsemilla pedersen scope receipts = .error .association ∧
+    finishM exchange history notes trees job noteJob scope receipts = pure (.error .association) := by
+  simp [finish, finishM, check_rejects_foreign found foreign, bind, Except.bind]
+
+private theorem checked_member {projection jobs receipts xs job r}
+    (h : checkList projection jobs receipts = .ok xs) (paired : (job, r) ∈ jobs.zip receipts) :
+    ∃ out, checkOne projection job r = .ok out := by
+  induction jobs generalizing receipts xs with
+  | nil => simp at paired
+  | cons first jobs ih =>
+    cases receipts with
+    | nil => simp at paired
+    | cons head tail =>
+      simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at paired
+      cases e : checkOne projection first head with
+      | error err => simp [checkList, e, bind, Except.bind] at h
+      | ok v =>
+        rcases paired with ⟨rfl, rfl⟩ | mem
+        · exact ⟨v, e⟩
+        · cases htail : checkList projection jobs tail with
+          | error err => simp [checkList, e, htail, bind, Except.bind] at h
+          | ok ys => exact ih htail mem
 
 /-- The successful local execution owns the exact receipt and original
 source occurrence. All signature conclusions are contained in `checked`;
@@ -140,13 +196,15 @@ theorem Finished.useAt {scope result raw source receipt}
     (paired : (source.job, receipt) ∈ result.prepared.jobs.zip result.receipts)
     (shape : SourceReceiptShape result.prepared source.job receipt) :
     ∃ checked, Use result raw source receipt checked := by
-  have atReceipt := (List.of_mem_zip paired).2
+  have scheduledPair : (source.job, receipt) ∈ scope.prepared.jobs.zip result.receipts := by
+    simpa only [MixedBlockValidation.Accepted.prepared, done.scope_eq] using paired
   obtain ⟨xs, hx⟩ := done.checked
-  obtain ⟨out, checked⟩ := checked_member hx atReceipt
-  have selected := sourceAt.selected
-  rw [← shape.1.1] at selected
-  have sel : select scope.commitments.projection receipt.job = some source := by
-    simpa [MixedBlockValidation.Accepted.commitments, done.scope_eq] using selected
+  unfold check at hx
+  split at hx
+  case isFalse => contradiction
+  obtain ⟨out, checked⟩ := checked_member hx scheduledPair
+  have sel : select scope.commitments.projection source.job = some source := by
+    simpa only [MixedBlockValidation.Accepted.commitments, done.scope_eq] using sourceAt.selected
   cases hb : checkBundle source receipt with
   | error err => simp [checkOne, sel, hb, bind, Except.bind] at checked
   | ok b => exact ⟨b.val, sourceAt, paired, shape, b.property⟩
