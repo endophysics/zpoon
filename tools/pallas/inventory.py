@@ -162,7 +162,9 @@ NU8_PROTOCOL = {
         'exchange_protocol', 'Providers.faithful', 'validate_installed', 'validateM_installed', 'installed_trees',
         'action_at', 'prepared_run', 'operation_protocol', 'fold_protocol', 'installed_old', 'installed_v7'))],
     'nu8-protocol-history': [PROTOCOL + 'History', '--public', *(PROTOCOL + '.' + name for name in (
-        'HistoricalProviders.refines', 'origin', 'switch_history', 'across', 'publication', 'publication_refused'))],
+        'HistoricalProviders.refines', 'origin', 'switch_history', 'forward_source', 'across', 'Across.readback',
+        'publication', 'publication_without_action_appends', 'publication_fullSource',
+        'publication_refused', 'publication_refused_source'))],
     'nu8-protocol-progress': [PROTOCOL + 'Progress', '--public', PROTOCOL + '.complete'],
     'nu8-protocol-scheduling': [PROTOCOL_IO + 'Proofs', '--refinement', *(PROTOCOL_IO + '.' + name for name in (
         'action_io', 'validation', 'installed', 'branch', 'publication'))],

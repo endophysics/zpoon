@@ -1521,6 +1521,10 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     boundary = subcommands.add_parser(nu8.GATE)
     boundary.set_defaults(run_component=nu8.run)
     nu8.arguments(boundary)
+    import nu8_protocol_sinsemilla_gate as protocol
+    local_tree = subcommands.add_parser(protocol.GATE)
+    local_tree.set_defaults(run_component=protocol.run)
+    protocol.arguments(local_tree)
     import v7_qualification
     v7 = subcommands.add_parser("v7-envelope")
     v7.set_defaults(run_component=v7_qualification.run)

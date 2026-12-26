@@ -36,15 +36,22 @@ structure Origin (m : Meaning) (pr : HistoricalPrimitives) (path : Branch.Path) 
   initialS : SaplingTreeValidation.InitialRootAgreement m.pedersen path.state.profile
   initialM : NoteTreeValidation.InitialRootAgreement m.sinsemilla
 
-theorem Origin.fidelity {m pr path} (o : Origin m pr path) : Fidelity m (embed path.state) := by
-  obtain ⟨⟨sapling,_,hs⟩,modern⟩ := o.execution.checkedTrees o.initialS o.initialM
+theorem embedding_fidelity {m path}
+    (execution : Branch.BranchHistory m.sha Blake2b256.Model.hash m.sinsemilla m.pedersen path)
+    (cut : ActivationCut (embed path.state)) (configuration : Configured (embed path.state))
+    (initialS : SaplingTreeValidation.InitialRootAgreement m.pedersen path.state.profile)
+    (initialM : NoteTreeValidation.InitialRootAgreement m.sinsemilla) : Fidelity m (embed path.state) := by
+  obtain ⟨⟨sapling,_,hs⟩,modern⟩ := execution.checkedTrees initialS initialM
   obtain ⟨orchard,_,ho⟩ := modern .orchard
   obtain ⟨ironwood,_,hi⟩ := modern .ironwood
   refine ⟨⟨sapling,orchard,ironwood⟩,hs,ho,hi,?_⟩
-  have recorded := o.execution.ledgerEpoch.2.1
-  obtain ⟨_,window⟩ := o.cut.historicalWindow o.configuration
+  have recorded := execution.ledgerEpoch.2.1
+  obtain ⟨_,window⟩ := cut.historicalWindow configuration
   exact History.historical_prefix_represented (s := embed path.state) (blocks := Branch.occurrences path)
-    o.cut (Nat.succ_pos _) (Nat.lt_succ_self _) (Nat.le_refl _) window recorded
+    cut (Nat.succ_pos _) (Nat.lt_succ_self _) (Nat.le_refl _) window recorded
+
+theorem Origin.fidelity {m pr path} (o : Origin m pr path) : Fidelity m (embed path.state) :=
+  embedding_fidelity o.execution o.cut o.configuration o.initialS o.initialM
 
 theorem Origin.lift {m pr path} (o : Origin m pr path) :
     Embedding path.state (embed path.state) ∧
@@ -170,7 +177,7 @@ def Preserves (m : Meaning) (q : Scope) (s : State) := Fidelity m q.before → S
 def Active (m : Meaning) (path : Branch.Path) (tip : Retained.Path) : Prop :=
   RetainedCore.History (Root path) (Preserves m) tip
 
-theorem accept_history {m pr path tip} (o : Origin m pr path) (h : Active m path tip) :
+theorem accept_history_of_fidelity {m path tip} (start : Fidelity m (embed path.state)) (h : Active m path tip) :
     ∃ xs, Chain m (embed path.state) xs tip.state.view ∧
       xs.map Occurrence.request = tip.records.map (fun edge => scope edge.before.view edge.issued edge.source) := by
   induction h with
@@ -180,8 +187,13 @@ theorem accept_history {m pr path tip} (o : Origin m pr path) (h : Active m path
     exact ⟨[],.origin,rfl⟩
   | next prior ok sound ih =>
     obtain ⟨xs,chain,order⟩ := ih
-    obtain ⟨_,_,_,_,_,_,_,step⟩ := sound (chain.fidelity o.fidelity)
+    obtain ⟨_,_,_,_,_,_,_,step⟩ := sound (chain.fidelity start)
     exact ⟨_ , .next chain step,by simp only [List.map_cons,order]⟩
+
+theorem accept_history {m pr path tip} (o : Origin m pr path) (h : Active m path tip) :
+    ∃ xs, Chain m (embed path.state) xs tip.state.view ∧
+      xs.map Occurrence.request = tip.records.map (fun edge => scope edge.before.view edge.issued edge.source) :=
+  accept_history_of_fidelity o.fidelity h
 
 theorem switch_active {m path c keys blocks} {b : Scope → Backend Id}
     (truth : ∀ q, Faithful m q (b q)) (active : Active m path c.active) :
