@@ -8,12 +8,11 @@ from pathlib import Path
 
 from nu8_protocol_sinsemilla import (
     ROLE_LAYOUT, ROOT, Session, Trees, digest, exact, file_info, header, load, meta, program,
-    projection, require, save, selected_trace, tree_and_cache, wire,
+    projection, require, save, selected_trace, tree_and_cache, verify_tree_trace, wire,
 )
 from nu8_funded_prefix_mine import decode
 from nu8_selection_scenarios import block_frame, historical, raw
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier
-from v7_state_tree_reference import verify_runtime_trace
 
 FORMAT = 'nu8-protocol-sinsemilla-selection-v1'
 LIGHT = ('live-h600','live-h601','live-h602','live-h603-mixed','live-h604-continuation')
@@ -75,8 +74,7 @@ def old_rounds(oracle, attempt, frame, parent, trees, job):
         child[pool] = next_
         operations.append((pool,prior,leaves,next_))
     trace = selected_trace(attempt)
-    verify_runtime_trace(trace, operations, job=job, candidate=block, parent=parent, raw_sha256=checksum,
-                         transcript=oracle)
+    verify_tree_trace(oracle, trace, operations, job=job, candidate=block, parent=parent, raw_sha256=checksum)
     return child,len(trace)
 
 

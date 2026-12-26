@@ -201,7 +201,7 @@ def verify_detached(transcript, executable):
 
 
 def verify_runtime_trace(trace, operations, *, job, candidate, parent, raw_sha256, transcript, failure=None):
-    """Verify a complete one-family runtime schedule against primitive records or Trees.
+    """Verify a complete one-family runtime schedule against primitive records.
 
     operations is an ordered list of (pool, parent_tree, leaves, expected_tree).
     It must contain Sapling only or Orchard/Ironwood only. The caller supplies
@@ -225,8 +225,7 @@ def verify_runtime_trace(trace, operations, *, job, candidate, parent, raw_sha25
         raise ValueError("pool order")
     mod = _module(pools[0])
     kind = "sapling" if pools[0] == "sapling" else "sinsemilla"
-    oracle = transcript if isinstance(transcript, Trees) else None
-    primitives = None if oracle is not None else _records(transcript)
+    primitives = _records(transcript)
     cursor = 0
 
     def call(pool, phase, position, level, left, right):
@@ -250,17 +249,13 @@ def verify_runtime_trace(trace, operations, *, job, candidate, parent, raw_sha25
         echo = replies[0]["request"]
         if type(echo) is not dict or set(echo) != set(req) or any(type(echo[k]) is not type(v) or echo[k] != v for k, v in req.items()):
             raise ValueError("trace echo")
-        if oracle is not None:
-            node = oracle._compress(pools[0], level, left, right)
-            value = None if node is None else mod.raw_node(node).hex()
-        else:
-            key = (kind, level, left, right)
-            if key not in primitives:
-                raise ValueError("missing primitive input")
-            value = primitives[key]
-        if replies[0]["result"] != value or type(replies[0]["result"]) is not type(value):
+        key = (kind, level, left, right)
+        if key not in primitives:
+            raise ValueError("missing primitive input")
+        if replies[0]["result"] != primitives[key] or type(replies[0]["result"]) is not type(primitives[key]):
             raise ValueError("trace primitive")
         cursor += 1
+        value = primitives[key]
         return 0 if value is None else mod.read_node(_hex(value))
 
     empties = [mod.UNCOMMITTED]

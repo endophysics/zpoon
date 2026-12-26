@@ -18,7 +18,7 @@ from nu8_parallel_schedule import MARKS, check_schedule
 from bonsai_session import Session
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySource
 from review_transport import digest, require
-from v7_state_tree_reference import Trees, verify_runtime_trace
+from v7_state_tree_reference import Trees, _hex, _module, verify_runtime_trace
 
 ROOT = Path(__file__).resolve().parents[1]
 # Import the same independent RedPallas source/message/receipt checker as the
@@ -57,6 +57,37 @@ def selected_trace(attempt):
     require(local and all(row.get('source') == 'local-sinsemilla' for row in local),
             'local compression not observed')
     return [{k: v for k, v in row.items() if k != 'source'} for row in local]
+
+
+def verify_tree_trace(oracle, trace, operations, **owner):
+    """Supply only this attempt's independent primitive inputs to the retained reader."""
+    pool = operations[0][0]
+    mod = _module(pool)
+    kind = 'sapling' if pool == 'sapling' else 'sinsemilla'
+    records = {}
+    if isinstance(trace, list):
+        for row in trace:
+            request = row.get('request') if isinstance(row, dict) else None
+            if not isinstance(request, dict):
+                continue
+            level = request.get('level')
+            if type(level) is not int or not 0 <= level < 32:
+                continue
+            left, right = request.get('left'), request.get('right')
+            try:
+                key = kind, level, mod.read_node(_hex(left)), mod.read_node(_hex(right))
+            except (TypeError, ValueError):
+                # The retained schedule reader owns the request diagnostic.
+                continue
+            if key in records:
+                continue
+            if key not in oracle._values:
+                if oracle.executable is None:
+                    continue
+                oracle._compress(pool, level, key[2], key[3])
+            records[key] = dict(primitive=kind, level=level, left=left, right=right,
+                                result=oracle._values[key])
+    verify_runtime_trace(trace, operations, transcript=list(records.values()), **owner)
 
 
 def independent_receipts(attempt, expected):
@@ -103,10 +134,9 @@ def tree_and_cache(oracle, before, raw, received_at, attempt, prior, *, session,
     child = {p: oracle.append(p, prior_trees[p], effects[p]['leaves']) for p in projection.POOLS}
     expected = [(p, prior_trees[p], effects[p]['leaves'], child[p]) for p in projection.POOLS]
     local = selected_trace(attempt)
-    context = dict(job=job, candidate=header(raw), parent=current['tip'],
-                   raw_sha256=sha256(raw).hexdigest(), transcript=oracle)
-    verify_runtime_trace(attempt['sapling'], expected[:1], **context)
-    verify_runtime_trace(local, expected[1:], **context)
+    context = dict(job=job, candidate=header(raw), parent=current['tip'], raw_sha256=sha256(raw).hexdigest())
+    verify_tree_trace(oracle, attempt['sapling'], expected[:1], **context)
+    verify_tree_trace(oracle, local, expected[1:], **context)
     epoch = HistoryEpoch(3, projection.BRANCH)
     source = HistorySource(bytes.fromhex(header(raw))[::-1], raw[100:108], tuple(counts), (0, 0))
     frontier = prior.append(source.leaf(current['height'] + 1,
