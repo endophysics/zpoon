@@ -368,6 +368,7 @@ _PUBLIC_TARGETS = {
     "sha256_client": ("Sha256Client", _LEAF_BOUNDARY),
     "public_client": ("PublicClient", ()),
     "witness_client": ("WitnessClient", ()),
+    "lifecycle_client": ("LifecycleClient", ()),
     "pallas_client": ("PallasClient", ()),
     "redpallas_client": ("RedPallasClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
