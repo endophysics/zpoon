@@ -1,0 +1,11 @@
+import Zcash.Experimental.NU8.Acceptance.Lifecycle
+import Zcash.Meta.IronwoodAudit
+
+open Zcash.Experimental.NU8.Acceptance.Lifecycle
+
+run_cmd Zcash.Meta.IronwoodAudit.report #[
+  ``direct, ``select, ``localSites, ``RowAt.concreteBytes, ``consume,
+  ``ScopeAt.relation, ``ScopeAt.alternatives, ``ScopeAt.excluded, ``ScopeAt.installed_balance,
+  ``OriginFailure, ``origin_or_failure, ``Creation.source, ``historical_opening, ``CreationRow.modern_opening,
+  ``InsertedAt.extend, ``exclude_repeat, ``exclude_same_note,
+  ``AnchorCut.transport, ``currentTipHandle, ``retiredHandle, ``publishedParent]
