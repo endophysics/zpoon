@@ -21,6 +21,10 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def reverse(word):
+    return bytes.fromhex(word)[::-1].hex()
+
+
 def read_json(path):
     return json.loads(path.read_bytes())
 
@@ -116,6 +120,29 @@ def read(out):
     published = replies[-2]
     require(published['height'] == 604 and published['tip'] == continuation['tip'] and published['progress'] == 5,
             'wrong published path')
+    def state(row, field):
+        hist = row[field]['historical']
+        return hist['snapshot'][0]['state'], hist['maps']
+    parent_state, parent_maps = state(replies[8], 'detail')
+    spend_state, spend_maps = state(replies[11], 'detail')
+    next_state, next_maps = state(published, 'state')
+    for s, case in ((spend_state, spend), (next_state, continuation)):
+        require(s['tip'] == case['tip'] and s['history']['root'] == case['historyChild']
+                and s['nsmValueBalance'] == case['economics']['reserve'], 'installed original ledger/MMR')
+    require(parent_state['history']['root'] == spend['historyParent'], 'wrong retained predecessor MMR')
+    for name in ('orchard', 'ironwood', 'sapling'):
+        root_key = name + 'Root'
+        require((reverse(parent_state[root_key]), reverse(spend_state[root_key]), reverse(next_state[root_key])) ==
+                (spend['before'][name], spend['treeRoots'][name], continuation['treeRoots'][name]), 'wrong owning tree')
+        # All prior keys and all original physical effects survive the continuation.
+        map_key = name + 'Nullifiers'
+        earlier = dict(parent_maps[map_key])
+        original = {reverse(k): reverse(k) for k in spend['effects'][name]['nullifiers']}
+        require(not earlier.keys() & original.keys()
+                and earlier | original == dict(spend_maps[map_key]) == dict(next_maps[map_key]), 'wrong nullifier writes')
+        leaf_key = name + 'LeafCount'
+        require(parent_state[leaf_key] + len(spend['effects'][name]['leaves']) ==
+                spend_state[leaf_key] == next_state[leaf_key], 'wrong commitment positions')
     candidate = bytes.fromhex(scope[NAMES[-2]]['sourceHex'])
     require(digest(candidate) == spend['sha256'] and scope[NAMES[-2]]['receivedAt'] == spend['receivedAt'],
             'foreign original funded block')
@@ -134,7 +161,7 @@ def read(out):
             source = o['source']
             bundle = source['bundle']
             owner = source['scope']
-            require(o['height'] == 603 and o['original'] == spend['sha256'] and o['candidate'] == bytes.fromhex(spend['tip'])[::-1].hex(),
+            require(o['height'] == 603 and o['original'] == reverse(spend['sha256']) and o['candidate'] == reverse(spend['tip']),
                     'observer scope not the accepted original')
             require(source['pool'] == name and source['revision'] == 'PostNu6_3', 'wrong circuit or pool')
             require(o['native'] == [True]*4 and o['formal'] is True, 'native/formal verifier execution missing')
@@ -148,8 +175,39 @@ def read(out):
             for i, (action, matrix) in enumerate(zip(bundle['actions'], o['matrix'], strict=True)):
                 require(len(matrix) == 10 and (matrix[0], matrix[3], matrix[6]) ==
                         (bundle['anchor'], action['nf'], action['cmx']), ('misassociated proof row', name, i))
-            require(owner['ordinal'] > 0 and candidate[owner['start']:owner['stop']].hex() == owner['source'],
-                    'typed owner not the original block interval')
+            start, stop = map(int, owner['source'])
+            proof_start, proof_stop = map(int, owner['proofs'][0])
+            require(owner['ordinal'] == '1' and owner['cut']['parentId'] == reverse(spend['parent'])
+                    and owner['cut']['profile'] == PROFILE and owner['cut']['height'] == '603'
+                    and owner['cut']['revision'] == 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'
+                    and 1487 < start <= proof_start < proof_stop <= stop == len(candidate)
+                    and candidate[proof_start:proof_stop].hex() == bundle['proof'], 'foreign original proof span or transaction context')
+            require(len(owner['records']) == 3, 'missing original authorization spans')
+            messages = [a['auth'] for a in bundle['actions']] + [bundle['binding']]
+            for record, signature in zip(owner['records'], messages, strict=True):
+                istart, istop = map(int, record[0])
+                sigstart, sigstop = map(int, record[1])
+                require(proof_stop <= istart < istop == sigstart < sigstop <= stop
+                        and candidate[istart:istop] == bytes(1)
+                        and candidate[sigstart:sigstop].hex() == signature['signature'], 'wrong original signature span')
+            response = attempt['shielded'][o['index']]
+            require(response['request'] == response['response']['request'] == source, 'foreign native evidence owner')
+            calls = response['response']['calls']
+            require([(x['role'],x['index'],x['accepted']) for x in calls] ==
+                    [('aggregateProof',None,True),('actionSignature',0,True),('actionSignature',1,True),('binding',None,True)]
+                    and calls[0]['args'] == {'kind':'proof','instances':o['matrix'],'proof':bundle['proof']},
+                    'wrong native proof matrix, role or verdict')
+            local = [r for r in attempt['redpallas'] if r['job'] == o['index']]
+            require(len(local) == 3, 'missing deterministic local evidence')
+            for n, (sig, native, observation) in enumerate(zip(messages, calls[1:], local, strict=True)):
+                key = bundle['actions'][n]['rk'] if n < 2 else response['response']['derived']
+                require(native['args'] == {'kind':'signature','key':key,**sig} and
+                        {r: observation[r] for r in ('key','message','signature','index','role','transaction','pool','accepted','native')} ==
+                        {'key':key,**sig,'index':native['index'],'role':native['role'],'transaction':1,
+                         'pool':name,'accepted':True,'native':True}, 'native/local site scope disagreement')
+            require(reverse(bundle['anchor']) in dict(parent_maps[name + 'Anchors']), 'not a parent anchor')
+            require(spend_state[name + 'ValueBalance'] == parent_state[name + 'ValueBalance'] - bundle['balance'] ==
+                    next_state[name + 'ValueBalance'], 'wrong installed pool contribution')
     print(json.dumps({'pools': ['orchard','ironwood'], 'observations': len(obs), 'published': continuation['tip'],
                       'nativeAndFormal': True, 'separateScopeAndReceipt': True, 'stale': True}, sort_keys=True))
 
