@@ -13,22 +13,37 @@ open Zcash.Primitives.Historical
 open Zcash.Pools.Orchard.Statement
 open Zcash.Validation.Historical
 
-/-- The selected inventory supplies both invocations for an original
-V7 Action and its binding, with the original enclosing scope and site. -/
-theorem signaturePair (other : Primitives) {i tx row v s n j b x e} {k : Nat}
-    {effect : Zcash.Pools.Orchard.WireV5.Action.View}
-    (sites : RedPallas.ModernUses i tx row v s n j b x) (ran : RedPallas.Executed n j e x)
-    (selected : b.source.body.effects.actions[k]? = some effect) :
-    ∃ action record, b.actions[k]? = some action ∧ b.source.body.auth.actionSigs[k]? = some record ∧
-      RedPallas.SiteMessage i row v s action.auth ∧ RedPallas.SiteMessage i row v s b.binding ∧
-      Zcash.Primitives.RedPallas.ProtocolValid (primitives other) .spendAuth effect.rk.toWireBytes
-        action.auth.message.val (record.signature.extract tx.cursor.bytes) ∧
-      Zcash.Primitives.RedPallas.ProtocolValid (primitives other) .binding x.derived.toWireBytes
-        b.binding.message.val (b.source.body.auth.binding.signature.extract tx.cursor.bytes) := by
+/-- Starting with the actual installed block, read an original Action and
+its matching binding at their original sites. No supplied execution witness,
+key interpretation, fixed-base agreement or digest association is needed. -/
+theorem signaturePair {m q child} (installed : ProtocolSinsemilla.Installed m q child) (other : Primitives) :
+    ∃ build c w r a trees mmr, Transition (meaning m) q child build c w r a trees mmr ∧
+      ∀ i tx, c.prepared.block.view.transactions[i]? = some (.v7 tx) →
+        ∃ row v roots s bs, c.prepared.proposal.rows[i]? = some row ∧ row.frame.body = .modern v roots ∧
+          RedPallas.ModernSource c.prepared w.plan i tx row v s bs ∧
+          ∀ (k : Nat) (b : Authorization.Shielded.ActionPlan),
+            bs[k]? = some (Authorization.Shielded.Bundle.protocol b) →
+            ∃ (x : Zcash.Experimental.NU8.Acceptance.Pallas.Expected),
+              ∀ (l : Nat) (effect : Zcash.Pools.Orchard.WireV5.Action.View),
+              b.source.body.effects.actions[l]? = some effect →
+              ∃ action record, b.actions[l]? = some action ∧ b.source.body.auth.actionSigs[l]? = some record ∧
+                RedPallas.SiteMessage i row v s action.auth ∧ RedPallas.SiteMessage i row v s b.binding ∧
+                Zcash.Primitives.RedPallas.ProtocolValid (primitives other) .spendAuth effect.rk.toWireBytes
+                  action.auth.message.val (record.signature.extract tx.cursor.bytes) ∧
+                Zcash.Primitives.RedPallas.ProtocolValid (primitives other) .binding x.derived.toWireBytes
+                  b.binding.message.val (b.source.body.auth.binding.signature.extract tx.cursor.bytes) := by
+  obtain ⟨build,c,w,r,a,trees,mmr,step,inventory⟩ := installed_v7 installed other
+  refine ⟨build,c,w,r,a,trees,mmr,step,?_⟩
+  intro i tx hit
+  obtain ⟨row,v,roots,s,bs,atRow,body,source,bundles⟩ := inventory i tx hit
+  refine ⟨row,v,roots,s,bs,atRow,body,source,?_⟩
+  intro k b slot
+  obtain ⟨_,x,_,_,sites,_,accepted⟩ := bundles k b slot
+  refine ⟨x,?_⟩
+  intro l effect selected
   obtain ⟨action,record,atAction,_,atSig,_,_,ctx,_,spend⟩ := sites.actionAt selected
   obtain ⟨_,_,bindCtx,_,binding⟩ := sites.bindingAt
-  exact ⟨action,record,atAction,atSig,ctx,bindCtx,
-    (executed_at_protocol other ran spend).2,(executed_at_protocol other ran binding).2⟩
+  exact ⟨action,record,atAction,atSig,ctx,bindCtx,(accepted _ _ spend).2,(accepted _ _ binding).2⟩
 
 /-- Use the actual greatest-work publication with both whole Action appends
 disabled as semantic premises. A genuine successful compared receipt makes

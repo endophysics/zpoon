@@ -102,6 +102,23 @@ def evaluate(out, event, oracle, identity, inputs):
     widths = identity['width']
     funded = load(out / 'funded.json')['cases']
     attempts_checked = {'old': 0, 'new': 0, 'rounds': 0}
+    path_to = {'root': []}
+    originals = {}
+    contenders = ['root']
+    active = 'root'
+
+    def common_prefix(left, right):
+        a,b = path_to[left],path_to[right]
+        return next((i for i,(l,r) in enumerate(zip(a,b)) if originals[l] != originals[r]),min(len(a),len(b)))
+
+    def check_roster(row, status):
+        expected = [dict(rank=ranks[name],height=CUT+len(path_to[name]),tip=hashes[name],
+                         phase='modern' if CUT+len(path_to[name]) >= 600 else 'historical',
+                         work=str(scores[name]),cut=CUT+common_prefix(active,name),status=status)
+                    for name in reversed(contenders)]
+        exact(row['checked'],expected,'complete checked contender roster')
+
+    check_roster(reply,'missingAnchor')
 
     def send(op, status, *, full=False, **fields):
         nonlocal reply
@@ -112,7 +129,7 @@ def evaluate(out, event, oracle, identity, inputs):
             raise ValueError(f'{op}: got {reply["status"]}, expected {status}: {reply["detail"]}')
         require(reply['owner'][0] == session, 'session replaced')
         if not full:
-            exact(reply['issued'],None,'compact report must not fabricate issuance')
+            exact((reply['issued'],reply['checked']),(None,None),'compact report must not fabricate issuance or roster')
         if op != 'publish' or status == 'stale':
             exact((reply['height'],reply['tip'],reply['work']),
                   (before['height'],before['tip'],before['work']), 'nonpublication changed active branch')
@@ -126,7 +143,7 @@ def evaluate(out, event, oracle, identity, inputs):
         number = CUT + len(path_to[name])
         exact((attempt['parent'],attempt['receivedAt'],attempt['height'],attempt['profile']),
               (hashes[parent],frame['receivedAt'],number,meta(states['root'])['profileSha256']), 'selected original parent/clock')
-        data = raw(frame)
+        data = originals[name]
         if number < 600:
             exact((attempt['status'],attempt['session'],attempt['raw']),
                   ('ok',session,sha256(data).hexdigest()), 'historical authorization and original owner')
@@ -163,12 +180,11 @@ def evaluate(out, event, oracle, identity, inputs):
         caches[name] = cache
         return parsed, child, continuation
 
-    path_to = {'root': []}
-
     def admit(name,parent,frame, inspect=None):
         original = raw(frame)
         notice = frame if 'request' not in frame else block_frame(original,frame['receivedAt'])
         frames[name] = frame
+        originals[name] = original
         path_to[name] = [*path_to[parent],name]
         hashes[name] = header(original)
         scores[name] = scores[parent] + (1 << 256) // (decode(int.from_bytes(original[104:108],'little')) + 1)
@@ -194,6 +210,7 @@ def evaluate(out, event, oracle, identity, inputs):
             if expectation:
                 parsed, child, cache = expectation
                 projection.check_child(out, states[parent],s,name,original,a['height'],cache,parsed=parsed,child_trees=child)
+        contenders.append(name)
 
     def historical_lane(which):
         parent = 'root'
@@ -206,14 +223,17 @@ def evaluate(out, event, oracle, identity, inputs):
         return track
 
     def publish(name, path, *, late=False):
-        nonlocal issued
+        nonlocal issued,active
+        # The selected research policy retains every observed branch at or
+        # above CUT without a rollback limit. Equal work prefers first receipt.
+        winner = max(contenders,key=lambda n: (scores[n],-ranks[n]))
+        exact(name,winner,'greatest reconstructed contender')
         _, plan = send('plan','checked')
-        exact(plan['ticket']['rank'],ranks[name],'greatest eligible path')
+        exact(plan['ticket']['rank'],ranks[winner],'greatest eligible path')
         owner = plan['ticket']['owner']
         exact(owner,plan['owner'],'published ticket owner')
         selected = [ranks[n] for n in path_to[name]]
-        common = next((i for i,(r,f) in enumerate(zip(selected,issued)) if r != f[0]),
-                      min(len(selected),len(issued)))
+        common = common_prefix(active,name)
         exact(plan['ticket']['cut'], CUT+common, 'placed common retained cut')
         exact([ranks[item] for item,_ in path],selected[common:][:len(path)],'publication targets original suffix')
         start, result = send('publish','blocked' if late else 'published',full=True,ticket=owner,budget=len(path)+int(late))
@@ -230,9 +250,11 @@ def evaluate(out, event, oracle, identity, inputs):
             exact(len(path),len(selected)-common,'complete successful replacement suffix')
             issued = issued[:common] + [[ranks[n],session,start['owner'][1]+i,frames[n]['receivedAt']]
                                          for i,(n,_) in enumerate(path)]
+            active = name
             exact((result['tip'],result['height'],result['work']),
                   (hashes[name],CUT+len(selected),str(scores[name])),'published winning tip')
         exact(result['issued'],issued,'complete chronological published issuance spine')
+        check_roster(result,'checked')
         label = 'late' if late else name
         snapshots[label] = sha256(wire(result['state'])).hexdigest()
         return owner,result['state']
