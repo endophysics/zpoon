@@ -109,6 +109,10 @@ def runs(receipts, original):
                 'missing successful compiler control: ' + name)
     diagnostics = load(changed/'poseidonCompatible.diagnostics.json')
     line = len(unagreed.splitlines())
+    require(record['proofs'] == {key: {'result': 'elaborated'} for key in
+            ('arithmetic', 'bridge', 'closed-client', 'explicit-agreement-client')} | {
+            'reintroduced-agreement-premise': {'result': 'proof rejection', 'theorem': 'poseidonCompatible', 'line': line}},
+            'incomplete compiler control positives or selected refusal')
     require(len(diagnostics) == 1 and diagnostics[0]['severity'] == 'error' and diagnostics[0]['kind'] == '[anonymous]' and
             diagnostics[0]['pos'] == {'line': line, 'column': unagreed.splitlines()[-1].index('poseidonCompatible other')},
             'missing-premise compiler rejection did not reach the caller')
@@ -199,6 +203,9 @@ def check(receipts, original):
         require(group['source'] == info(ROOT/path) and artifact(group['trace']) and
                 group['artifacts'].keys() == {'.olean'} and all(artifact(p) for p in group['artifacts'].values()),
                 'foreign source, trace or private artifacts: ' + m)
+    require(all(artifact(provenance[k]) for k in ('externalClientRawReport', 'externalLaunchLog',
+                                                  'nativeLaunchLog', 'artifactValidationLog')),
+            'missing raw producer-log lineage')
     client_report = load(receipts/'clients.json')
     arithmetic_client = next(row for row in client_report if row['target'] == 'poseidon_client')
     require(arithmetic_client['actor'] == actors['external']['identity'], 'foreign external client executable')

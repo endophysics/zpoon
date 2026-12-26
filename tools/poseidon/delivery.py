@@ -115,6 +115,8 @@ def verify(directory, work, expected, require_full):
     index, parent = transport.load(path), transport.load(parent_path)
     need(index['parent'] == PARENT and index['claims'] == CLAIMS and index['roles'] == statuses(parent),
          'unapproved qualification scope or role status')
+    need(index['portSelection']['baselineContract'] == parent['selected']['nu8']['contract'],
+         'foreign baseline contract selection')
     need(set(index['archives']) == set(ROLES), 'missing required archive role')
     need(index['archives']['poseidon'] == parent['archives']['poseidon'], 'different original P archive identity')
     sidecars = {'original-index.json', 'delivery.py', *BOOTSTRAP, *P_SIDECARS}
