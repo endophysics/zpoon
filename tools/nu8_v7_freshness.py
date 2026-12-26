@@ -39,7 +39,12 @@ def issue(a):
         require(data[start:start+32].hex() == issued['fixture']['nullifier'], 'wrong retained nullifier')
         return data[:other]+data[start:start+32]+data[other+32:]
     intra = mutate_map(valid,'effects',4,duplicate)
-    second = valid[:12] + (605).to_bytes(4,'little') + valid[16:]
+    # Change only the preceding key. The only possible duplicate at the
+    # inventory gate must then be the genuine funded Action at index 1.
+    require(selected == 1, 'positive fixture no longer selects the second Action')
+    separation = bytes.fromhex(digest(b'Ironwood inventory control, fresh Action 0')[:62]+'00')
+    second = mutate_map(valid,'effects',4,lambda body: body[:33]+separation+body[65:])
+    require(second != valid, 'separating key did not change')
     source = bytes.fromhex(original[NAMES[-1]]['sourceHex'])
     require(valid in source, 'unqualified transaction bytes')
     a.out.mkdir()
@@ -48,7 +53,7 @@ def issue(a):
     limit=int(observed['profile']['consensus']['pow']['powLimit'],16)
     next_bits=live.retarget(window,limit)
     frames={}
-    for name, state, h, spends in zip(NAMES_NEGATIVE,(parent,parent,installed),(604,604,605),((intra,),(valid,second),(valid,)),strict=True):
+    for name, state, h, spends in zip(NAMES_NEGATIVE,(parent,parent,installed),(604,604,605),((intra,),(valid,second),(second,)),strict=True):
         t = int.from_bytes(source[100:104],'little')+75*(h-604)
         bits=next_bits.to_bytes(4,'little') if h==605 else source[104:108]
         header = source[:4] + bytes.fromhex(reverse(state['tip'])) + source[36:100] + t.to_bytes(4,'little') + bits + bytes(32) + source[140:1487]
@@ -117,9 +122,29 @@ def read(out):
     rows=lines(out/'stdout.jsonl'); requests=lines(out/'requests.jsonl')
     key=reverse(scope['key']); anchor=reverse(scope['anchor'])
     results={}
-    for name in NAMES_NEGATIVE:
+    positive=bytes.fromhex(frames[NAMES[-1]]['sourceHex'])
+    require(scope['selected']==1 and digest(positive)==scope['positive']=='620a52d8531d242af43dcf2401d864cd584fb9fe902135dcb7c1bb21eda7821a',
+            'changed positive transaction or selected Action')
+    observation,=lines(out/'observer.jsonl')
+    owner=observation['source']['scope']
+    base,stop=map(int,owner['source'])
+    start,_=map(int,owner['effect'][1])
+    offset=start+33-base
+    signed=positive[base:stop]
+    earlier=signed[offset:offset+32]
+    funded=signed[offset+820:offset+852]
+    separation=bytes.fromhex(digest(b'Ironwood inventory control, fresh Action 0')[:62]+'00')
+    require(funded.hex()==scope['key'] and len({earlier,funded,separation})==3 and
+            observation['source']['bundle']['anchor']==scope['anchor'], 'wrong selected prerequisite')
+    def replacing(before):
+        return signed[:offset]+before+signed[offset+32:]
+    repaired=replacing(separation)
+    expected=(replacing(funded),signed+repaired,repaired)
+    for name,txs,count in zip(NAMES_NEGATIVE,expected,(2,3,2),strict=True):
         source=frames[name]['sourceHex']
-        require(digest(bytes.fromhex(source))==scope['negatives'][name],f'wrong original: {name}')
+        original=bytes.fromhex(source)
+        require(digest(original)==scope['negatives'][name] and original[1487]==count and original.endswith(txs),
+                f'wrong original or duplicate identity: {name}')
         idx,= [i for i,r in enumerate(requests) if r['op']=='check' and r['block']['sourceHex']==source]
         row=rows[idx+1]
         require(row['status']==ok[name]['status'] and row['attempts']==ok[name]['attempts'],f'not actual scoped observation: {name}')
@@ -131,7 +156,9 @@ def read(out):
         results[name]=row['status']
     states=[r['detail']['historical'] for r in rows if r.get('detail') and r['detail']['historical']['snapshot'][0]['state']['height'] in (603,604)]
     old,new=states
-    require(anchor in dict(old['maps']['ironwoodAnchors']) and anchor in dict(new['maps']['ironwoodAnchors']) and
+    require(reverse(separation.hex()) not in dict(new['maps']['ironwoodNullifiers']) and
+            reverse(earlier.hex()) not in dict(old['maps']['ironwoodNullifiers']) and
+            anchor in dict(old['maps']['ironwoodAnchors']) and anchor in dict(new['maps']['ironwoodAnchors']) and
             key not in dict(old['maps']['ironwoodNullifiers']) and dict(new['maps']['ironwoodNullifiers']).get(key)==key,
             'anchor must remain eligible after use in current history')
     require(len(lines(out/'observer.jsonl'))==1, 'rejected candidates unexpectedly reached formal authorization')
