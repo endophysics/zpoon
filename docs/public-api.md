@@ -32,7 +32,7 @@ that imports no algebra modules. Lake may clone the whole repository;
 that is not permission to import its verification harness.
 
 From the ZPOON root, `python3 -B tools/zpoon.py consumer` runs both forms
-of `public_client` and `witness_client` against the working copy, checking the
+of `public_client`, `witness_client` and `lifecycle_client` against the working copy, checking the
 resolved imports of each. For a fresh, isolated installation on macOS with
 `sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
 `python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision "$(git rev-parse HEAD)"`.
@@ -261,6 +261,90 @@ recomputes bounded cases, genuine transcript comparisons and rebound negative
 controls. It does not rerun Lean, the miners or the omitted native executables.
 The selected SDK versions are `incrementalmerkletree` 0.9.0 and `orchard` 0.16.0.
 The model's fixed hash is deliberately not their production implementation.
+
+### Conditional Orchard and Ironwood spend lifecycle
+
+Import `Zcash.Chain.Historical.Lifecycle`. The [external
+client](../examples/public/LifecycleClient.lean) consumes `Lifecycle.checked`
+from a successful refining controller call; its executable uses a projection
+model to distinguish interval, pool and Action order. Run it in isolation
+with `python3 -B tools/public_consumer.py --target lifecycle_client`.
+
+| Pool and selected era | Original bytes and installed state | Private assignment |
+|---|---|---|
+| Orchard NU5 through NU6.1 | `structural`, insecure pre-NU6.2 | No extraction. Supply a separate ordered creator relation to `Earlier.opening` or stop at the public output. |
+| Orchard NU6.2 | `structural`, fixed | Conditional `FiniteExtraction` for this plan; no post-NU6.3 adapter. |
+| Orchard NU6.3 and NU7 | `structural`, post-NU6.3 | Conditional extraction; restricted receiver. |
+| Ironwood before NU6.3 | No admitted Actions | None |
+| Ironwood NU6.3 and NU7 | `structural`, post-NU6.3, independent pool | Conditional extraction; cross-address permission uses the original flags. |
+
+`structural` uses a certified parent, an observed edge, initial-root agreement
+and the three indexed projections in `Site`. It gives the parent anchor
+alternatives, full-prefix and earlier-candidate freshness, insertion and
+**new** output. No secret, extraction or hash binding is needed. A cut counts
+positive-height accepted blocks from genesis, not MMR leaves. A root is not
+a branch, cut or pool identifier. `Structural.live_anchor` and
+`follow_parent_anchors` use exact retained observers. After a switch,
+`follow_shared_parent_cut` transports a common original prefix under a fresh
+handle; a displaced certificate still describes only its retained source.
+
+`checked` selects the original plan under the selected receipt and adapter
+meanings. `Authorized.extract` obtains rows under finite extraction, not
+from public bytes. `AcceptedLifecycle` is indexed by edge, pool, transaction,
+Action, plan and witness. Its `accounted` result substitutes that returned
+list's `totalNet` into the installed ledger, keeping the other transactions.
+`zero_or_path` preserves the old-value-zero waiver. Neither a disabled flag
+nor zero public balance deletes an Action or its signature.
+
+For nonzero spends `AcceptedLifecycle.origin` derives `Earlier` at the
+**old** path position or `OriginFailure`. Use `atCut` for a particular backed
+cut. `CompressionAgreement` identifies canonical source calls with the fixed
+statement interpretation. Failure includes exceptional old commitment, a
+padding opening outside the inserted prefix, or a zero, noncanonical or
+conflicting ordered query on a valid derivation of this path against that
+prefix. Excluding these finite alternatives is sufficient, not necessary;
+`Ordinary` alone does not exclude them. `matchCreator` uses the creator's
+own revision and the same assignment. Its remaining alternatives are
+exceptional openings, distinct points with the same x, or different openings
+of one point. On success old rho decodes the **creator's** public nullifier.
+
+`connected` requires two forward extensions to one accepted tip in one pool.
+Identical nullifier preimages imply identical insertion positions. For equal
+openings one also needs a defined commitment and equal `nk`; neither follows
+from x, receipt success or a recovery key theorem. No link across forks,
+knowledge of signing keys, hidden supply before the fix, or game bound follows.
+
+Import `Zcash.Chain.Historical.Lifecycle.Adapters` separately for the installed
+local signature path (`localAuthorization`, `redPallas`) and the successful
+post-NU6.3 ordered extraction branch (`postNu63`). The former still needs
+aggregate meaning; the latter still needs protocol bases, ordered relations
+and the binding residual conditions. Neither treats a compatibility or
+security failure as an ordinary consensus error.
+The separate [formal client](../examples/public/LifecycleFormal.lean) consumes
+`FormalUse.alternatives`. It keeps the deployment's classified failure, or
+uses its exact extracted list under fixed bases and residual conditions.
+Like the Ironwood client it uses a non-`module` file. After building the
+dependencies, run `lake env lean ../examples/public/LifecycleFormal.lean`
+from `lean/`; `zpoon.py check` also elaborates it.
+
+The configured route is a separate qualification, not a way to ask a
+validator for a note. With the retained H0–428 inputs and outputs, run:
+
+```sh
+python3 -B tools/lifecycle_history.py verify --inputs "$INPUTS" --output "$OBSERVED"
+python3 -B tools/lifecycle_history.py challenge --inputs "$INPUTS" --output "$OBSERVED"
+```
+
+`lifecycle_notes` (the locked `offline-native` example) decrypts controlled
+fixtures and checks their actual commitments, nullifiers, roots and witness
+updates. `tools/lifecycle_notes.py` compares that report to original wire
+fields. `lifecycle_history.py` rechecks the supplied original branch, live
+witness and native actor observations. The same-transaction candidate prefix
+is reconstructed from original order; the live observer answers block
+intervals. `tools/lifecycle_review.py verify DIR --index-sha256 DIGEST`
+combines both lanes with the H422 ordered amount check, bounded models,
+selected contract and installed client. Use an independently trusted reader
+and digest. It does not execute programs from the delivery.
 
 These source-history certificates are not compact exclusion proofs. A future
 Tachyon experiment could compare inclusion, interval composition and reorg

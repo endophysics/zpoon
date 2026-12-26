@@ -232,6 +232,8 @@ def pure_check(model: dict, expected: str | None, *, scripted_controls: bool = T
         print("downstream manifest", public_consumer.local_dependency(consumer, ROOT / "lean"))
         public_consumer.check_visibility(
             consumer, experimental=(ROOT / "lean/Zcash/Experimental/NU8.lean").is_file())
+    # Keep the legacy verifier out of the ordinary module-mode client.
+    run_checked([LAKE, "env", "lean", "../examples/public/LifecycleFormal.lean"], ROOT / "lean")
     run_checked([LAKE, "env", "lean", "--run", "Tests/PureExample.lean"], ROOT / "lean")
     # --run elaborates the countermodels as well as running the driver. Never
     # delegate its observation/trace comparison to an optional native campaign.
@@ -455,7 +457,7 @@ def main() -> int:
             before = None
             if manifest.exists() or manifest.is_symlink():
                 before = public_consumer.local_dependency(client, package)
-            targets = ("public_client", "witness_client")
+            targets = ("public_client", "witness_client", "lifecycle_client")
             clients = {}
             for target in targets:
                 module, _ = public_consumer._PUBLIC_TARGETS[target]

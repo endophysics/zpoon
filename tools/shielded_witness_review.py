@@ -84,14 +84,14 @@ def public_record(report):
     return row
 
 
-def check_public(root, observed):
-    require(observed['schema'] == 'zpoon.public-consumer.closure.v3' and observed['target'] == 'witness_client'
-            and observed['client'] == 'WitnessClient' and hex_digest(observed['executable_sha256']), 'public client')
+def check_public(root, observed, *, target='witness_client', client='WitnessClient'):
+    require(observed['schema'] == 'zpoon.public-consumer.closure.v3' and observed['target'] == target
+            and observed['client'] == client and hex_digest(observed['executable_sha256']), 'public client')
     checked_lean_toolchain(root, observed['toolchain_version'])
     require(observed['toolchain'] == (root/'lean/lean-toolchain').read_text().strip(), 'consumer toolchain')
     require(observed['package_inputs'] == {n: digest(root/'lean'/n) for n in
             ('lean-toolchain', 'lakefile.toml', 'lake-manifest.json')}, 'dependency pins')
-    nodes = public_consumer._scan(root/'examples/public/WitnessClient.lean', root/'lean', client_module='WitnessClient')
+    nodes = public_consumer._scan(root/'examples/public'/f'{client}.lean', root/'lean', client_module=client)
     for node in nodes.values():
         del node['source']
     require(nodes == observed['sources'], 'consumer transitive source or import mismatch')

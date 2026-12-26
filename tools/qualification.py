@@ -64,6 +64,7 @@ CATALOG_TESTS = (
     "test_concrete_blake_build_artifacts.py",
     "test_branch_reference.py",
     "test_shielded_witness_history.py",
+    "test_lifecycle_controls.py",
     "test_shielded_witness_reference.py",
     "test_shielded_witness_controls.py",
     "test_seed_evidence.py",
@@ -277,6 +278,13 @@ MANDATORY_CASES = {
         'BranchReferenceTests.test_association_and_malformed_edits_refuse_without_publication',
         'BranchReferenceTests.test_failed_switch_progress_never_publishes_and_recovers', 'BranchReferenceTests.test_aba_and_records_from_same_height_other_fork',
         'BranchReferenceTests.test_seeded_supplied_controls', 'BranchReferenceTests.test_non_mutating_forward_and_comparison',
+    },
+    "test_lifecycle_controls.py": {
+        "LifecycleControls.test_ordered_waiver_and_spend",
+        "LifecycleControls.test_same_total_cannot_select_another_row",
+        "LifecycleControls.test_mutating_both_readbacks_still_requires_original",
+        "LifecycleControls.test_bundle_once_and_owning_coordinate",
+        "LifecycleControls.test_revision_and_pool_boundaries",
     },
     "test_shielded_witness_history.py": {
         "PublishedStateTests.test_failed_switch_frontier_and_activation",

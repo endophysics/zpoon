@@ -39,6 +39,7 @@ import Tests.Zip229Mutations
 import Tests.Zip229ModeApplications
 import Tests.MixedAuthorizationTrees
 import Tests.OrchardActionConsumers
+import Tests.Lifecycle
 import Tests.WirePreV5IdentityCoupled
 import Tests.WirePreV5IdentityDomain
 import Tests.WireTransactionMerkleCoupled

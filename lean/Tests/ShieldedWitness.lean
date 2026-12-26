@@ -236,6 +236,38 @@ private def counts : IO Unit := do
     pathRow last.witness ++ (result.toList.map Fin.val))
   IO.eprintln "done"
 
+-- Model only. The inputs below deliberately include impossible candidate
+-- duplicates. Mutate the projected source itself, then execute both the
+-- path/interval consumer and the independent ordered source queries.
+private def lifecycle : IO Unit := do
+  let first := populated 1
+  let parent : Scope mix := ⟨controlProfile, .orchard, [first, occurrence 2 []]⟩
+  let some anchor := parent.select 1 | throw (IO.userError "anchor")
+  let some old := track anchor 1 | throw (IO.userError "old")
+  let some equalX := track anchor 2 | throw (IO.userError "equal x")
+  let some quiet := track parent 1 | throw (IO.userError "quiet cut")
+  let foreign := { parent with pool := .ironwood }
+  let some other := track foreign 0 | throw (IO.userError "foreign")
+  let present := fun (s : Scope mix) a nf => match s.interval a s.cut nf with
+    | .present hit => eventRow hit.event
+    | .absent _ => []
+    | .invalidBounds => [99]
+  emit ([10, (decide (old.witness = quiet.witness)).toNat,
+    (decide (Shared parent anchor 2)).toNat, (parent.select 3).isSome.toNat,
+    (recheck anchor 1 old.witness).toNat, (recheck anchor 1 equalX.witness).toNat,
+    (recheck anchor 1 other.witness).toNat] ++ present parent 0 11 ++
+    [100] ++ present parent 1 11 ++ [100] ++ present foreign 0 11)
+  for nf in [word 40, word 11, word 39] do
+    let block := occurrence 3 [tx (bundle false [⟨37, 8⟩]) none,
+      tx (bundle true [⟨39, 8⟩, ⟨nf, 7⟩]) none]
+    let priorEvents := precedingCandidate .orchard 3 block.block 1 1
+    let some fresh := old.added [occurrence 2 [], block] 2 | throw (IO.userError "new")
+    let next : Scope mix := { parent with blocks := parent.blocks ++ [block] }
+    emit ([11, nf.toNat, priorEvents.length] ++ priorEvents.flatMap eventRow ++
+      [(!priorEvents.any (·.action.nullifier == nf)).toNat,
+       (recheck next 5 fresh.witness).toNat, (recheck anchor 1 fresh.witness).toNat] ++
+      present parent 0 nf ++ [100] ++ present parent 1 nf)
+
 end Tests.ShieldedWitness
 
 public def main : IO Unit := do
@@ -244,3 +276,4 @@ public def main : IO Unit := do
   Tests.ShieldedWitness.full
   Tests.ShieldedWitness.faults
   Tests.ShieldedWitness.counts
+  Tests.ShieldedWitness.lifecycle
