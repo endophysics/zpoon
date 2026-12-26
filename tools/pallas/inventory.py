@@ -19,6 +19,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from lean_artifacts import checked_lean_toolchain, module_files, require_package
+from lean_header import read_header
 from offline_config import keys, strict_json
 
 
@@ -333,6 +334,17 @@ def _check_audit_log(where, text, record, arguments, policy):
     return imports
 
 
+def _check_direct_imports(where, imports_by_route, source_imports):
+    # The binary transcript is evidence, not the import policy. Check each
+    # route independently: a different route may legitimately have the edge.
+    for tag, imported in imports_by_route.items():
+        for module, dependencies in source_imports.items():
+            if module in imported:
+                missing = dependencies - imported
+                _require(not missing, f'{where}/{tag}',
+                         f'audit source imports: {module} is missing {sorted(missing)}')
+
+
 def verify_audit(branch, directory, source_root, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
     routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS,
@@ -360,7 +372,7 @@ def verify_audit(branch, directory, source_root, compiler):
     keys(record['audits'], routes, routes_where)
     keys({path.stem: None for path in directory.glob('*.log')}, routes, routes_where)
     policy = _audit_roots(checkout)
-    owned = set()
+    owned, imports_by_route = set(), {}
     for tag, arguments in routes.items():
         route_where = f'{where}/{tag}'
         audit = record['audits'][tag]
@@ -375,24 +387,26 @@ def verify_audit(branch, directory, source_root, compiler):
         _require(len(data) == audit['bytes'] and sha256(data).hexdigest() == audit['sha256'],
                  route_where, 'audit log identity disagrees with inventory')
         imported = _check_audit_log(route_where, _utf8(data, route_where), audit, arguments, policy)
-        owned.update(name for name in imported if name.split('.')[0] in OWNERS)
+        imports_by_route[tag] = imported
+        owned.update(name for name in imported if name.partition('.')[0] in OWNERS)
 
     modules = keys(record['modules'], owned, f'{where}: audit owned import coverage')
+    source_imports = {}
     for name, row in modules.items():
         rel = _source_path(name)
         source_where = f'{where}: audit source identity {name}'
         _identity(row, source_where, extra=('source', 'compiled'), min_bytes=0)
         _require(row['source'] == rel.as_posix(), source_where, 'wrong owner source path')
-        source = checkout / rel
-        try:
-            actual = identify(source)
-        except (OSError, ValueError) as error:
-            raise ValueError(f'{source_where}: {error}') from error
-        _require(actual == {key: row[key] for key in ('sha256', 'bytes')}, source_where, 'source bytes disagree')
+        data = _read_bytes(checkout / rel, source_where)
+        _require(len(data) == row['bytes'] and sha256(data).hexdigest() == row['sha256'],
+                 source_where, 'source bytes disagree')
+        source_imports[name] = {edge.module for edge in read_header(_utf8(data, source_where)).imports
+                                if not edge.meta}
         compiled_where = f'{where}: audit compiled identity {name}'
         for suffix, identity in keys(row['compiled'], _COMPILED, compiled_where).items():
             _identity(identity, f'{compiled_where}{suffix}')
 
+    _check_direct_imports(where, imports_by_route, source_imports)
     return {'privateGroups': len(modules), 'routes': sorted(routes),
             'compiledArtifacts': 'retained identities; bytes excluded',
             'compiler': 'retained identity; executable excluded',
