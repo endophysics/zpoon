@@ -118,6 +118,15 @@ def controls():
     counted = events[:6]
     layers, root = layers32(counted)
     yield [9, 1, 1, *path32(counted, layers, root, 5), root]
+    # The repeated post-quiet root is not permission to select cut 2 from
+    # cut 1. Equal cmx=7 at position 2 and in Ironwood is not this output.
+    first = [0, 1, 0, 1, 11, 7]
+    yield [10, 1, 0, 0, 1, 0, 0, *first, 100, 100, 1, 1, 0, 0, 11, 7]
+    # Fresh, already in the first block, earlier in this same transaction.
+    # A query starting after the first block wrongly misses the second case.
+    for key in (40, 11, 39):
+        yield [11, key, 2, 0, 3, 0, 0, 37, 8, 0, 3, 1, 0, 39, 8,
+               int(key != 39), 1, 0, *(first if key == 11 else []), 100]
 
 
 def expected():

@@ -14,6 +14,10 @@ name = "witness_client"
 root = "WitnessClient"
 
 [[lean_exe]]
+name = "lifecycle_client"
+root = "LifecycleClient"
+
+[[lean_exe]]
 name = "focused_client"
 root = "FocusedClient"
 
