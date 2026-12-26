@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 import nu8_protocol_sinsemilla as acceptance
 import nu8_protocol_sinsemilla_selection as selection
+from nu8_route_compare import receipt_key
 from nu8_route_proxy import packets
 
 GATE = 'nu8-protocol-sinsemilla'
@@ -21,9 +22,11 @@ FAMILIES = frozenset(('retained-local-compression', 'mixed-site-order-and-role-b
 SOURCES = (
     "tools/nu8_protocol_sinsemilla_gate.py", "tools/nu8_protocol_sinsemilla.py",
     "tools/nu8_protocol_sinsemilla_selection.py", "tools/nu8_acceptance_projection.py",
+    "tools/nu8_parallel_model.py", "tools/nu8_parallel_schedule.py",
     "tools/v7_state_tree_reference.py", "tools/redpallas/nu8_route_compare.py",
     "tools/redpallas/nu8_route_proxy.py", "tools/pallas/inventory.py", "tools/pallas/Audit.lean",
-    "examples/downstream/NU8ProtocolSinsemilla.lean", "lean/Tests/NU8ProtocolSinsemilla.lean",
+    "examples/downstream/NU8ProtocolSinsemilla.lean", "examples/downstream/NU8ProtocolSinsemillaPremises.lean",
+    "lean/Tests/NU8ProtocolSinsemilla.lean",
     "lean/Zcash/Experimental/NU8/Acceptance/ProtocolSinsemillaHistory.lean",
     "lean/Zcash/Runtime/NU8ProtocolSinsemillaProofs.lean", "atlas/source/source.lock.json", "toolchains.lock.toml",
 )
@@ -103,6 +106,10 @@ def read_faults(base, directory):
                      (acceptance.file_info(base / 'seal.json'),owner['revision'],owner['programs']), 'fault lane ownership')
     positive = acceptance.load(base / 'readback.json')
     frames = acceptance.load(base / 'cases.json')
+    # This serial lane was itself fully checked before invoking read_faults.
+    # Its first three installed states are the private prefix of the batch.
+    with (base / 'stdout.jsonl').open('rb') as serial:
+        prefix = [acceptance.json.loads(next(serial))['observed'] for _ in range(3)]
     sequence = (('base',('h600','h601','h602'),'ok',None),
                 ('messages',('mixed',),'provider',None),
                 ('disagreement',('mixed',),'provider','true-to-false'),
@@ -111,28 +118,47 @@ def read_faults(base, directory):
     result = {}
     with (directory / 'requests.jsonl').open('rb') as qs, (directory / 'stdout.jsonl').open('rb') as rs:
         previous = acceptance.json.loads(next(rs))
+        session, job, issued = previous['session'], 0, []
+        acceptance.exact((previous['status'],previous['generation'],previous['observed'],previous['issued']),
+                         ('initialized',0,prefix[0],issued),'native intervention starting predecessor')
         for label,names,status,fault in sequence:
-            request = dict(op='switch',generation=previous['generation'],session=previous['session'],detach=[],
+            request = dict(op='switch',generation=previous['generation'],session=session,detach=[],
                            blocks=[frames[key]['frame'] for key in names])
             acceptance.exact(next(qs),acceptance.wire(request),'native intervention original request')
             reply = acceptance.json.loads(next(rs))
             acceptance.exact((reply['status'],reply['session'],reply['generation'],reply['progress'],len(reply['attempts'])),
                              (status,request['session'],request['generation']+len(names),
                               len(names) if status == 'ok' else 0,len(names)), 'native intervention outcome')
-            if status != 'ok':
-                a, = reply['attempts']
-                raw = bytes.fromhex(frames['mixed']['frame']['sourceHex'])
-                acceptance.source_inventory(acceptance.projection._parsed(raw),a)
-                acceptance.require(not a['action'], 'provider fault entered note work')
-                if fault is None:
-                    acceptance.require('injected:messages' in a['stages'] and
-                        a.get('reason') == 'shielded concrete correspondence' and not a['redpallas'],
-                        'per-site message swap did not reach local correspondence')
+            relay = packets(directory / 'native' / label)
+            keyed = {receipt_key(p['request']):p for p in relay}
+            acceptance.exact(len(keyed),len(relay),'duplicate native intervention packet')
+            for i,(name,a) in enumerate(zip(names,reply['attempts'],strict=True)):
+                job += 1
+                generation = request['generation'] + i
+                frame = frames[name]['frame']
+                raw, at = bytes.fromhex(frame['sourceHex']), frame['receivedAt']
+                parent = prefix[i] if label == 'base' else previous['observed']
+                physical = [keyed.pop(receipt_key(row['request'])) for row in a['shielded']]
+                acceptance.exact([(p['request'],p['delivered']) for p in physical],
+                                 [(r['request'],r['response']) for r in a['shielded']], 'native packet reached exact job')
+                original = [{'request':p['request'],'response':p['original']} for p in physical]
+                acceptance.source_authorization(parent,raw,at,a,session=session,generation=generation,
+                                                job=job,width=None,original=original)
+                if label == 'messages':
+                    acceptance.exact((a['status'],a['reason'],a['stages'][-1],a['redpallas']),
+                                     ('provider','shielded concrete correspondence','injected:messages',[]),
+                                     'per-site message swap did not reach local correspondence')
+                    acceptance.exact(original,a['shielded'],'in-process messages fault did not change native packets')
                 else:
-                    acceptance.compare_attempt(a,raw,frames['mixed']['frame']['receivedAt'],request['generation'],
-                        packets(directory / 'native' / label),enabled=True,expected=status,fault=fault)
-                acceptance.exact((reply['observed'],reply['issued']),(previous['observed'],previous['issued']),
-                                 'native fault changed published state or issued prefix')
+                    acceptance.compare_attempt(a,raw,at,generation,physical,enabled=True,expected=status,fault=fault)
+                if status != 'ok':
+                    acceptance.require(not a['action'], 'provider fault entered note work')
+                else:
+                    issued.insert(0,generation)
+            acceptance.require(not keyed,'unexpected native packets outside original jobs')
+            acceptance.exact(reply['issued'],issued,'native intervention publication issuance')
+            if status != 'ok':
+                acceptance.exact(reply['observed'],previous['observed'],'native fault changed published state')
             else:
                 acceptance.exact(sha256(acceptance.wire(reply['observed'])).hexdigest(),positive[names[-1]]['state'],
                                  'healthy continuation state after provider controls')
@@ -143,9 +169,15 @@ def read_faults(base, directory):
     return result
 
 
-def semantic_controls(branch, retained, output):
+def semantic_controls(branch, retained, parallel, output):
     """Exercise full detached readers after resealing the same artifact layout."""
-    def edit_row(case, row):
+    def coherent_authorization_sizes(attempt, position):
+        row = attempt['shielded'][position]
+        task = next(t for t in attempt['parallel']['tasks'] if t['family']=='shielded' and t['slot']==position)
+        task.update(operations=len(row['response']['calls']),requestBytes=len(acceptance.wire(row['request'])),
+                    responseBytes=len(acceptance.wire(row['response'])),retainedBytes=len(acceptance.wire(row['response'])))
+
+    def edit_row(case, row, retired):
         if case in ('historical-pool-substitution','compression-result'):
             for attempt in row['attempts']:
                 if attempt['height'] == 506:
@@ -165,6 +197,54 @@ def semantic_controls(branch, retained, output):
                     attempt['shielded'] = []
                     attempt['redpallas'] = []
                     return True
+        if case == 'swap-v7-site-messages' and row['status'] == 'published':
+            for a in row['attempts']:
+                if a['height'] == 603:
+                    position,auth = next((i,r) for i,r in enumerate(a['shielded']) if r['request']['pool']=='orchard')
+                    calls = auth['response']['calls'][1:3]
+                    local = [r for r in a['redpallas'] if r['pool']=='orchard' and r['role']=='actionSignature']
+                    left,right = [c['args']['message'] for c in calls]
+                    acceptance.require(left != right,'substitution needs distinct original Action messages')
+                    for i,message in enumerate((right,left)):
+                        auth['request']['bundle']['actions'][i]['auth']['message'] = message
+                        auth['response']['request']['bundle']['actions'][i]['auth']['message'] = message
+                        calls[i]['args']['message'] = message
+                        local[i]['message'] = message
+                    coherent_authorization_sizes(a,position)
+                    return True
+        if case == 'omit-v6-action-site' and row['status'] == 'blocked':
+            a, = [a for a in row['attempts'] if a['height'] == 602]
+            position,auth = next((i,r) for i,r in enumerate(a['shielded']) if r['request']['pool']=='ironwood')
+            acceptance.exact(auth['response']['calls'][2]['index'],1,'second original V6 Ironwood Action')
+            auth['request']['bundle']['actions'].pop(1)
+            auth['response']['request']['bundle']['actions'].pop(1)
+            auth['response']['calls'].pop(2)
+            a['redpallas'] = [r for r in a['redpallas'] if not (r['pool']=='ironwood' and r['index']==1)]
+            coherent_authorization_sizes(a,position)
+            return True
+        if case in ('retired-branch-tree-job','retired-acceptance-tree-job','retired-acceptance-issuance'):
+            for a in row['attempts']:
+                if row['status'] in ('blocked','operational') and a['status']=='operational':
+                    retired.update(a)
+                if retired and a['status']=='ok' and a['height']==retired['height']:
+                    acceptance.require(a['generation']>retired['generation'] and a['treeJob']>retired['treeJob'],
+                                       'no independently retired tree job')
+                    if case == 'retired-acceptance-issuance':
+                        acceptance.exact(row['issued'][0],a['generation'],'issued fresh acceptance generation')
+                        row['issued'][0] = retired['generation']
+                    else:
+                        a.update({k:retired[k] for k in ('treeJob','sapling','action')})
+                    return True
+        if case in ('foreign-collector-session','omitted-collector-tasks') and row['status']=='ok':
+            a, = row['attempts']
+            if a['height']==603:
+                acceptance.require(a['shielded'] and a['parallel']['tasks'],'no original parallel task obligations')
+                if case == 'foreign-collector-session':
+                    a['scope']['session'] = a['parallel']['session'] = 0
+                    a['resolution']['id'] = f"0:{a['generation']}"
+                else:
+                    del a['parallel']['tasks'], a['parallel']['stages']
+                return True
         if case == 'erase-retained-issuance' and row['status'] == 'blocked':
             acceptance.require(len(row['issued']) == 96,'control reached issued retained prefix')
             row['issued'] = []
@@ -180,6 +260,13 @@ def semantic_controls(branch, retained, output):
         ('omit-v6-authorization',branch,selection.read,'complete original shielded receipt inventory'),
         ('erase-retained-issuance',branch,selection.read,'complete chronological published issuance spine'),
         ('relabeled-late-refusal',retained,acceptance.read,'late outer and inner refusal after construction'),
+        ('swap-v7-site-messages',branch,selection.read,'shielded scoped request'),
+        ('omit-v6-action-site',branch,selection.read,'shielded scoped request'),
+        ('retired-branch-tree-job',branch,selection.read,'allocated modern generation and tree job'),
+        ('retired-acceptance-tree-job',retained,acceptance.read,'allocated modern generation and tree job'),
+        ('retired-acceptance-issuance',retained,acceptance.read,'complete successful issuance and retained ancestry'),
+        ('foreign-collector-session',parallel,acceptance.read,'outer checker session'),
+        ('omitted-collector-tasks',parallel,acceptance.read,'schedule fields'),
     )
     outcomes = {}
     with TemporaryDirectory(dir=output) as temp:
@@ -189,12 +276,12 @@ def semantic_controls(branch, retained, output):
             for p in lane.iterdir():
                 if p.name not in ('seal.json','stdout.jsonl'):
                     (dest / p.name).symlink_to(p.resolve())
-            edited = False
+            edited, retired = False, {}
             with (lane / 'stdout.jsonl').open('rb') as before, (dest / 'stdout.jsonl').open('xb') as mutated:
                 for line in before:
                     if not edited:
                         row = acceptance.json.loads(line)
-                        if edit_row(name,row):
+                        if edit_row(name,row,retired):
                             edited = True
                             line = acceptance.wire(row)
                     mutated.write(line)
@@ -261,7 +348,7 @@ def matrix(lanes, branch, controls, faults, output):
                      (branch_identity['revision'],branch_identity['programs']), 'acceptance and publication identities')
     read_controls(active[None][1], controls, shared['revision'])
     fault_observations = read_faults(active[None][1],faults)
-    mutations = semantic_controls(branch,retained,output)
+    mutations = semantic_controls(branch,retained,active[4][1],output)
     selected = acceptance.load(branch / 'readback.json')
     disabled_results = acceptance.load(disabled / 'readback.json')
     return {'gate': GATE,'runtimeRevision':shared['revision'],'strategyWidth':[None,1,4],
@@ -286,14 +373,78 @@ def arguments(parser):
         parser.add_argument('--'+name, type=Path, required=True)
 
 
+def source_premise_controls(root, output, lake):
+    """Compile real, narrowly changed provider APIs in two isolated Lean roots.
+
+    Only failure of the *unmodified* downstream premise consumer after each
+    mutated library module successfully elaborates establishes the regression.
+    """
+    lean = root / 'lean'
+    module = Path('Zcash/Experimental/NU8/Acceptance/ProtocolSinsemillaProofs.lean')
+    client = root / 'examples/downstream/NU8ProtocolSinsemillaPremises.lean'
+    source = (lean / module).read_text()
+    library_path = subprocess.check_output([lake,'env','printenv','LEAN_PATH'],cwd=lean,text=True,timeout=10).strip()
+    compiler = subprocess.check_output([lake,'env','which','lean'],cwd=lean,text=True,timeout=10).strip()
+
+    def insert(text, old, updated):
+        acceptance.exact(text.count(old),1,'premise control source anchor')
+        return text.replace(old,updated,1)
+
+    sapling = '  sapling : SaplingTreeStaged.Truthful m.pedersen b.sapling\n'
+    hidden = insert(source,sapling,sapling+'  externalAction : NoteTreeStaged.Truthful (meaning m).sinsemilla b.action\n')
+    declaration = 'theorem operation_protocol (other : Statement.Primitives) (op : RedPallas.Operation) :'
+    role = insert(source,declaration,declaration[:-1] + '\n    (_supplied : Pallas.FixedBaseAgreement (primitives other)) :')
+    role = insert(role,'(operation_protocol other op).mp',
+                  '(operation_protocol other op (GroupHash.fixedBaseAgreement _)).mp')
+    result = {}
+    for name,text,diagnostic in (('hidden-provider-field',hidden,'externalAction'),
+                                 ('caller-role-agreement',role,'FixedBaseAgreement')):
+        with TemporaryDirectory(dir=output) as temp:
+            temp = Path(temp)
+            changed = temp / module
+            # Lean selects a search root for the top-level namespace, not
+            # independently for every descendant module. Mirror untouched
+            # siblings without copying or writing to the original closure.
+            compiled = lean / '.lake/build/lib/lean'
+            overlay = temp
+            for part in module.parts[:-1]:
+                if overlay != temp:
+                    for sibling in compiled.iterdir():
+                        if sibling.name != part:
+                            (overlay / sibling.name).symlink_to(sibling)
+                compiled,overlay = compiled / part,overlay / part
+                overlay.mkdir()
+            for sibling in compiled.iterdir():
+                if not sibling.name.startswith(module.stem + '.'):
+                    (overlay / sibling.name).symlink_to(sibling)
+            changed.write_text(text)
+            (temp / client.name).write_bytes(client.read_bytes())
+            env = dict(os.environ,LEAN_PATH=os.pathsep.join((str(temp),library_path)))
+            build = subprocess.run([compiler,'--root=.','-o',str(module.with_suffix('.olean')),str(module)],
+                                   cwd=temp,env=env,capture_output=True,timeout=30)
+            (output / (name+'-library.log')).write_bytes(build.stdout+build.stderr)
+            acceptance.require(build.returncode == 0, f'{name}: altered library did not elaborate')
+            check = subprocess.run([compiler,'--root=.','--json',client.name],
+                                   cwd=temp,env=env,capture_output=True,timeout=20)
+            (output / (name+'-consumer.log')).write_bytes(check.stdout+check.stderr)
+            errors = [m for m in map(acceptance.json.loads,check.stdout.splitlines()) if m.get('severity') == 'error']
+            acceptance.require(check.returncode != 0 and not check.stderr and len(errors)==1 and
+                              diagnostic in errors[0]['data'], f'{name}: expected the unchanged consumer premise refusal')
+            result[name] = {'library':acceptance.file_info(changed),'consumer':acceptance.file_info(client),
+                            'diagnostic':errors[0]['data']}
+    return result
+
+
 def run(root, output, args):
     from qualification import identity
     summary = matrix(args.acceptance,args.selection,args.controls,args.faults,output)
     lean = root / 'lean'
     lake = os.environ.get('ZPOON_LAKE','lake')
     client = root / 'examples/downstream/NU8ProtocolSinsemilla.lean'
+    premise = client.with_name('NU8ProtocolSinsemillaPremises.lean')
     checks = (
         ('source-client', [lake,'env','lean',str(client)]),
+        ('source-premises', [lake,'env','lean',str(premise)]),
         ('source-audit', [lake,'env',sys.executable,'-B','../tools/pallas/inventory.py',
                           '--nu8-protocol-sinsemilla',str(output / 'audit')]),
     )
@@ -302,8 +453,10 @@ def run(root, output, args):
             result = subprocess.run(argv,cwd=lean,stdout=log,stderr=subprocess.STDOUT,timeout=60)
         acceptance.require(result.returncode == 0, f'{name} failed')
     summary['sourceClient'] = acceptance.file_info(client)
+    summary['premiseClient'] = acceptance.file_info(premise)
+    summary['sourcePremiseControls'] = source_premise_controls(root,output,lake)
     families = summary['familyCounts']
-    families['source-premise-controls'] = len(checks)
+    families['source-premise-controls'] = len(summary['sourcePremiseControls'])
     acceptance.exact(frozenset(families),FAMILIES,'complete experimental gate families')
     acceptance.save(output / 'observation.json',summary)
     cases = [{'case':family,'family':family,'executions':count} for family,count in sorted(families.items())]

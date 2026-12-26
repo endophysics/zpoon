@@ -13,6 +13,8 @@ from pathlib import Path
 import sys
 
 import nu8_acceptance_projection as projection
+import nu8_parallel_model as demand
+from nu8_parallel_schedule import MARKS, check_schedule
 from bonsai_session import Session
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySource
 from review_transport import digest, require
@@ -22,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Import the same independent RedPallas source/message/receipt checker as the
 # individual-signature lane, not the worker's local verifier.
 sys.path.insert(0, str(ROOT / 'tools' / 'redpallas'))
-from nu8_route_compare import compare_attempt, header, nat, wire
+from nu8_route_compare import compare_attempt, header, wire
 from nu8_route_inputs import ROLE_LAYOUT, file_info, new_cases, program
 
 RETAINED = ('h600', 'h601', 'h602', 'h603-v7')
@@ -64,49 +66,43 @@ def independent_receipts(attempt, expected):
     exact(sorted(operands(row['response']) for row in attempt['shielded']),
           sorted(map(operands, expected)), 'independently issued proof and signature operands')
 
-def source_inventory(parsed, attempt):
-    """Match every collector job to the original complete bundle inventory."""
-    expected = []
-    for tx in parsed['occurrences']:
-        version = int(tx['format'][1:])
-        raw = bytes.fromhex(tx['rawHex'])
-        if version == 7:
-            pools = projection._modern_pools(projection._source(raw))
-            for pool, row in zip(projection.POOLS, pools, strict=True):
-                if row['status'] == 'projected':
-                    expected.append((tx['ordinal'], pool, version, tx['span']))
-                else:
-                    require(row['status'] == 'absent', 'unsupported original shielded role')
-        else:
-            require(version in (5, 6), 'unsupported original transaction inventory')
-            parse = projection.v5_cases.parse_v5 if version == 5 else projection.v6_reference.parse_v6
-            view = parse(raw, 0, len(raw))
-            present = (view['sapling']['bindingSig'] is not None, bool(view['orchard']['actions']),
-                       version == 6 and bool(view['ironwood']['actions']))
-            expected.extend((tx['ordinal'], pool, version, tx['span'])
-                            for pool, yes in zip(projection.POOLS, present, strict=True) if yes)
-    actual = []
-    for row in attempt['shielded']:
-        r = row['request']
-        s = r['scope']
-        modern = 'key' in s
-        start, stop = map(nat, s['source'] if modern else (s['start'], s['stop']))
-        tx = parsed['occurrences'][nat(s['ordinal'])]
-        actual.append((nat(s['ordinal']), r['pool'], 7 if modern else int(tx['format'][1:]), [start, stop]))
-    exact(actual, expected, 'complete original shielded receipt inventory')
+def source_authorization(before, raw, received_at, attempt, *, session, generation, job, width, original=None):
+    """Reconstruct complete source demand at the actual predecessor.
+
+    The registered attempt lanes reach every collected job, even when the
+    later local signature or comparison gate refuses. For intercepted native
+    packets, ``original`` is the physically recorded reply before intervention.
+    """
+    exact((attempt['generation'],attempt['treeJob']), (generation,job), 'allocated modern generation and tree job')
+    exact(attempt['scope']['session'], session, 'outer checker session')
+    plan = demand.plan({'sourceHex': raw.hex(), 'receivedAt': received_at}, before)
+    require(plan['inventoryComplete'], f'incomplete original demand: {plan["sourceProblem"]}')
+    owner = demand._owner(plan, attempt)
+    rows = attempt['shielded'] if original is None else original
+    exact(len(rows), len(plan['jobs']['shielded']), 'complete original shielded receipt inventory')
+    source_attempt = attempt if original is None else {**attempt,'shielded':rows}
+    paths = demand._paths(plan, source_attempt, owner, raw, completed=True)
+    require(all(p['state'] == 'observed' for p in paths.values()), 'complete original native call observations')
+    if width is None:
+        require('parallel' not in attempt, 'serial attempt entered the isolated scheduler')
+        return
+    summary = check_schedule(attempt,width)
+    exact([mark for mark,_ in attempt['parallel']['stages']],MARKS,'complete entered collector stages')
+    require(not summary['speculativeTasks'], 'extra task outside the complete original jobs')
+    return summary
 
 
-def tree_and_cache(oracle, before, raw, attempt, prior, parallel=None, *, late=False):
-    """Use independently parsed original commitments and the retained frontier."""
+def tree_and_cache(oracle, before, raw, received_at, attempt, prior, *, session, generation, job, width, late=False):
+    """Use independently parsed original authorization, commitments and retained frontier."""
+    source_authorization(before,raw,received_at,attempt,session=session,generation=generation,job=job,width=width)
     parsed = projection._parsed(raw)
-    source_inventory(parsed, attempt)
     effects, counts = projection._note_effects(parsed)
     current = meta(before)
     prior_trees = projection._pool_trees(current)
     child = {p: oracle.append(p, prior_trees[p], effects[p]['leaves']) for p in projection.POOLS}
     expected = [(p, prior_trees[p], effects[p]['leaves'], child[p]) for p in projection.POOLS]
     local = selected_trace(attempt)
-    context = dict(job=attempt['treeJob'], candidate=header(raw), parent=current['tip'],
+    context = dict(job=job, candidate=header(raw), parent=current['tip'],
                    raw_sha256=sha256(raw).hexdigest(), transcript=oracle)
     verify_runtime_trace(attempt['sapling'], expected[:1], **context)
     verify_runtime_trace(local, expected[1:], **context)
@@ -118,14 +114,8 @@ def tree_and_cache(oracle, before, raw, attempt, prior, parallel=None, *, late=F
     exact(attempt['history'], {'root': cache['root'], 'branch': cache['branchId'],
                                'nodes': cache['nodeCount'], 'leaves': cache['leafCount']}, 'local roots in MMR')
     require(attempt['stages'][:len(POSITIVE)] == POSITIVE, 'wrong construction barrier')
-    roles = compare_attempt(attempt, raw, attempt['receivedAt'], attempt['generation'], enabled=True,
+    roles = compare_attempt(attempt, raw, received_at, generation, enabled=True,
                             expected='operational' if late else 'ok', postconstruction=late)
-    if parallel is None:
-        require('parallel' not in attempt, 'serial attempt entered the isolated scheduler')
-    else:
-        jobs = attempt['parallel']
-        exact((jobs['session'], jobs['generation'], jobs['workers']),
-              (attempt['scope']['session'], attempt['generation'], parallel), 'isolated worker ownership/width')
     return parsed, effects, child, frontier, roles
 
 
@@ -217,32 +207,38 @@ def checks(out, attempt, oracle, identity, cases):
     epoch = HistoryEpoch(3, projection.BRANCH)
     frontier = HistoryFrontier(epoch)
     installed, records = [], {}
+    session = before['session']
+    exact(before['generation'],0,'initial acceptance generation')
+    issued = []
+    tree_jobs = 0
     widths = identity['width']
 
     def step(name, compare=True, late=False, negative=False, detach=0):
-        nonlocal before, frontier
+        nonlocal before, frontier, issued, tree_jobs
         frame = cases[name]['frame']
         raw = bytes.fromhex(frame['sourceHex'])
-        req = dict(op='switch', session=before['session'], generation=before['generation'],
-                   detach=before['issued'][:detach], blocks=[frame])
+        generation = before['generation']
+        req = dict(op='switch', session=session, generation=generation,
+                   detach=issued[:detach], blocks=[frame])
         next_ = attempt(req)
-        exact((next_['session'], next_['generation']), (before['session'], before['generation'] + 1), 'new owner')
+        exact((next_['session'], next_['generation']), (session,generation + 1), 'new owner')
         a, = next_['attempts']
-        exact((a['generation'], a['receivedAt']), (req['generation'], frame['receivedAt']), 'source owner')
+        tree_jobs += 1
+        owner = dict(session=session,generation=generation,job=tree_jobs,width=widths)
         if 'native' in cases[name]:
             independent_receipts(a, cases[name]['native'])
         work_before, work_frontier = ((installed[len(installed) - 1 - detach][1:]) if detach else
                                        (before['observed'], frontier))
         if negative:
-            source_inventory(projection._parsed(raw), a)
+            source_authorization(work_before,raw,frame['receivedAt'],a,**owner)
             exact((next_['status'], next_['reason']), ('rejected', 'RedPallas signature'), 'outer signature refusal')
             require(a['status'] == 'rejected' and not a['action'] and 'authorized' not in a['stages'],
                     'source-negative Action advanced to compression')
             compare_attempt(a, raw, frame['receivedAt'], req['generation'], enabled=True, expected='rejected',
                             failed_site=cases[name]['failure'])
         else:
-            parsed, events, trees, cache, roles = tree_and_cache(oracle, work_before, raw, a, work_frontier, widths,
-                                                               late=late)
+            parsed, events, trees, cache, roles = tree_and_cache(oracle,work_before,raw,frame['receivedAt'],
+                                                               a,work_frontier,**owner,late=late)
             if compare:
                 require(a['status'] == 'ok' and next_['status'] == 'ok' and next_['progress'] == 1,
                         f'{name}: checked child not issued')
@@ -270,13 +266,14 @@ def checks(out, attempt, oracle, identity, cases):
                     del installed[-detach:]
                 installed.append((name,next_['observed'],cache))
                 frontier = cache
+                issued = [generation,*issued[detach:]]
             records[name + ('-late' if late else '')] = {'outcome': a['status'], 'height': a['height'],
                 'state': sha256(wire(next_['observed'])).hexdigest(), 'roles': roles,
                 'leaves': {k: len(v['leaves']) for k, v in events.items()},
                 'mmr': cache.cache()['root'], 'rounds': len(a['action'])}
+        exact(next_['issued'],issued,'complete successful issuance and retained ancestry')
         if late or negative:
-            exact((next_['observed'], next_['issued'], next_['progress']),
-                  (before['observed'], before['issued'], 0), 'failed attempt mutated published state or history')
+            exact((next_['observed'],next_['progress']),(before['observed'],0),'failed attempt changed published state')
         if late:
             exact((next_['status'], next_['reason'], a['status'], a['reason'], a['stages'][-1]),
                   ('operational','late comparison unavailable','operational','late comparison unavailable','comparison:late'),
@@ -288,8 +285,10 @@ def checks(out, attempt, oracle, identity, cases):
             step(name, compare=False, late=True)
             stale = attempt(dict(op='switch', session=before['session'], generation=before['generation'] - 1,
                                  detach=[], blocks=[cases[name]['frame']]))
-            exact((stale['status'], stale['attempts'], stale['observed'], stale['generation']),
-                  ('stale', [], before['observed'], before['generation']), 'retired generation went live')
+            exact((stale['status'],stale['reason'],stale['attempts'],stale['observed'],stale['generation'],
+                   stale['issued'],stale['session'],stale['progress']),
+                  ('stale','session/generation',[],before['observed'],before['generation'],issued,session,0),
+                  'retired generation went live')
         step(name)
     if identity['mode'] == 'mixed':
         step('action-repeated', negative=True)
