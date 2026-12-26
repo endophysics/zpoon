@@ -5,7 +5,6 @@ import argparse
 import copy
 import json
 from pathlib import Path
-import shutil
 import subprocess
 
 from lean_artifacts import selected_lake
@@ -96,14 +95,13 @@ def altered_arithmetic(evidence_root, out):
     return {k: {'result': 'behavioral mismatch', 'original': probe[positive[k]], 'altered': v} for k, v in observed.items()}
 
 
-def source_controls(evidence_root, out):
-    contexts, _, openings = evidence.source_material(evidence_root)
-    results = load(evidence_root / 'sdk-openings.json')
-    shutil.copyfile(evidence_root / 'producer.json', out / 'producer.json')
+def source_controls(evidence_root, contexts, openings, results):
+    route = evidence.lifecycle.Route(evidence_root)
     original = load(evidence_root / 'lifecycle-slice.json')
     result = {}
-    for case, expected in [('wrong-pool', 'indexed count'), ('wrong-action', 'source association'),
-                           ('stale-restore', 'stale publication identity')]:
+    for case, expected in [('wrong-pool', 'candidate original indexed occurrence'),
+                           ('wrong-action', 'candidate original indexed occurrence'),
+                           ('stale-restore', 'exact funded fork scope')]:
         sliced = copy.deepcopy(original)
         changed = sliced['candidate-424']['actions'][0]
         if case == 'wrong-pool':
@@ -112,9 +110,8 @@ def source_controls(evidence_root, out):
             changed['source']['actionIndex'] = 1
         else:
             sliced['funded-restored']['owner'] = sliced['funded-canonical']['owner']
-        evidence.put(out / 'lifecycle-slice.json', sliced)
         try:
-            evidence.checked_source(out, contexts, openings, results)
+            evidence.checked_source(route, sliced, contexts, openings, results)
         except ValueError as rejected:
             evidence.need(expected in str(rejected), 'wrong rejecting boundary: ' + str(rejected))
             result[case] = str(rejected)
@@ -130,7 +127,9 @@ def main():
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir()
-    results = dict(proofs=proof_controls(out), source=source_controls(args.evidence, out),
+    contexts, _, openings = evidence.source_material(args.evidence)
+    observations = load(args.evidence / 'sdk-openings.json')
+    results = dict(proofs=proof_controls(out), source=source_controls(args.evidence, contexts, openings, observations),
                    implementation=altered_arithmetic(args.evidence, out) |
                    {'swapped-key-input': swapped_hash(out, args.evidence)})
     evidence.put(out / 'controls.json', results)
