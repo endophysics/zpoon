@@ -99,6 +99,97 @@ Set `OUT` to an absolute scratch directory. `pallas_historical` is the
 explicit original-input worker. `pallas_arithmetic` is a qualification
 target, not a verifier. Neither is imported by the public library.
 
+## Pallas GroupHash
+
+`Zcash.Spec` exports `GroupHash.Input.Frames`, `Fits` and `Registered` without
+curve or execution imports. `Zcash.Primitives.Pallas.GroupHash.Profile`
+connects those bytes to the actual frame builders, exact API acceptance and
+bidirectional coverage of the fixed-point registry.
+
+Import `Zcash.Primitives.Pallas.GroupHash`. `hash domain message` takes two
+`List UInt8` values, including embedded zeroes and non-UTF-8 data. `none`
+means the domain exceeds 227 bytes or the first BLAKE2b byte count
+`160 + message.length + domain.length` does not fit in 128 bits. The group
+identity is a valid `some` result. `hash_eq_some_iff` and `exists_unique`
+relate it to the selected XMD, signed SWU and isogeny equations. Use `text`
+only for textual sites; `specialize` keeps the supplied interpreter outside
+the byte API's domain.
+
+`Zcash.Primitives.Pallas.GroupHash.Bases` derives `fixedBaseAgreement`,
+`bindingKey_spec` and `verify_iff` for that specialization. Import
+`Zcash.Primitives.Pallas.GroupHash.Ledger` for the whole generator registry:
+`ledger.s j` uses exactly four little-endian bytes for `j : Fin 1024`.
+`fixed` also proves the canonical encoding and nonidentity at those sites.
+The [external client](../examples/public/GroupHashClient.lean) checks a
+non-registry input. Calculating public constants proves neither generator
+independence nor random-oracle security.
+
+Import `Zcash.Validation.Historical.GroupHash` for
+`RedPallas.Installed.protocolSignatures` and the provider and local
+`actionInstalledDeltasGroupHash` theorems. They discharge the named bases,
+not the aggregate-proof, extraction or non-equivocation premises.
+
+From the repository root, with `OUT` an absolute scratch directory:
+
+```sh
+(cd lean && lake build grouphash_vectors +Zcash.Primitives.Pallas.GroupHash.Profile +Zcash.Validation.Historical.GroupHash)
+(cd lean && lake env lean ../tools/grouphash/Claims.lean)
+(cd lean && lake env python3 -B ../tools/pallas/inventory.py --grouphash "$OUT/audit")
+python3 -B tools/public_consumer.py --target grouphash_client --report "$OUT/client.json"
+python3 -B tools/zpoon.py grouphash run --out "$OUT/native"
+python3 -B tools/zpoon.py grouphash read --evidence "$OUT/native"
+```
+
+The live comparison needs the locked Cargo archives locally. The public
+Pasta API accepts UTF-8 domains; a separately recorded SDK overlay exposes
+binary domains and intermediate stages. The reader recomputes expectations
+and compares retained observations, not the excluded executables. To regenerate
+only the untrusted proof hints, run `lake env lean --run
+../tools/grouphash/Certificates.lean Zcash/Primitives/Pallas/GroupHash 4`
+from `lean/` after building the byte API and `Generators`.
+
+### Reading a GroupHash review slice
+
+`tools/grouphash/review.py issue` and `verify` apply the same checks to the
+selected revision, source inventory, contract, audit compiler, public client,
+gate exit codes and native receipts. A successful retained gate is not a
+fresh run. `execution.reuse` names the earlier revision, evidence manifest
+and observations reused, when applicable. The recorded H424 fixture is
+selected but not executed. `claims.log` must be supplied and nonempty; it is
+ancillary pretty-printed text, **not** a checked statement export. The
+registered declarations and private audit roots are checked separately.
+
+The public reader checks the parsed Lake selection and package inputs without
+opening the original sandbox. The client-local raw manifest digest is a
+recorded observation: the original Lake JSON bytes are not retained.
+For this Lean 4.37.1 full public build, ordinary and meta edges to split
+`module` sources in the package and vendored ports, and to the pinned
+`Init`, `Lean`, `Std` and `Mathlib` imports, require `.olean`, `.olean.private`,
+`.olean.server`, `.ir` and `.ir.sig`. Legacy package sources without a
+`module` header require only `.olean`. Other external namespaces get partial
+coverage. These records describe availability, not which regions Lean loaded.
+
+The native reader checks the selected Lean release and source commit,
+the observer manifest and lock, Cargo invocation, SDK source routing and
+build/run identities. Only the combined review compares the worker's reported
+Lean version to the audit account. An explicit worker override does not
+establish execution of the selected build. Neither reader authenticates
+excluded binaries, their derivation from source, or execution itself.
+
+From a verified source export relocated to `main/`, with the independently
+selected revision, source inventory and evidence manifest digest:
+
+```sh
+python3 -B tools/grouphash/review.py verify --revision "$REV" \
+  --source-inventory "$INVENTORY" --archive "$ARCHIVE" \
+  --manifest-sha256 "$PIN" --data "$OUT/evidence"
+python3 -B tests/grouphash_review_controls.py --revision "$REV" \
+  --source-inventory "$INVENTORY" --manifest-sha256 "$PIN" --data "$OUT/evidence"
+```
+
+The controls use disposable archives and newly selected hashes for semantic
+faults. The separate original-pin control checks only transport integrity.
+
 ## Deterministic RedPallas
 
 `Zcash.Spec` exports the wire admission, role selection and challenge model.
@@ -118,8 +209,9 @@ Pass the SDK `Attachments` in receipt order, with `none` on unrelated jobs.
 `Installed.localAuthorization` and `Authorized.signatures` recover the
 original SpendAuth and Binding equations at each present V5/V6 bundle.
 `Authorized.acceptedUse` additionally requires `AggregateMeaning` on the
-same proof inputs. The installed-balance theorem still requires fixed bases,
-extraction for a supported revision and commitment security. In particular,
+same proof inputs. The generic installed-balance theorem requires fixed bases;
+the GroupHash specialization still requires extraction for a supported
+revision and commitment security. In particular,
 compatibility with the pre-NU6.2 circuit does not establish its soundness.
 
 ```sh

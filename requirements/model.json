@@ -1166,6 +1166,28 @@
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:redpallas-staged","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.RedPallas.Installed"],"executable_predicates":["Zcash.Validation.Historical.RedPallas.validateExactM"]},
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:redpallas-authorization","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.RedPallas.Installed","Zcash.Chain.Historical.AcceptedHistory","Zcash.Validation.Historical.RedPallas.Authorized"],"executable_predicates":[]},
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:redpallas-signatures","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.RedPallas.Authorized","Zcash.Primitives.RedPallas.Valid","Zcash.Validation.Historical.ActionAuthorization.TxView.CommonMessage"],"executable_predicates":[]},
+    {"operation":"operation:orchard:grouphash-stages","claim":"claim:orchard:grouphash-frames","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Input.Frames"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.b0Message","Zcash.Primitives.Pallas.GroupHash.b1Message","Zcash.Primitives.Pallas.GroupHash.b2Message"]},
+    {"operation":"operation:orchard:grouphash-bytes","claim":"claim:orchard:grouphash-fits","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Input.Fits"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.hash"]},
+    {"operation":"operation:orchard:grouphash-bytes","claim":"claim:orchard:grouphash-fits","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Input.Fits"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.hash"]},
+    {"operation":"operation:orchard:grouphash-generators","claim":"claim:orchard:grouphash-registry","role":"source_property","direction":"none","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Input.Registered","Zcash.Primitives.Pallas.GroupHash.Site"],"executable_predicates":[]},
+    {"operation":"operation:orchard:grouphash-bases","claim":"claim:orchard:grouphash-protocol","role":"source_property","direction":"none","source_predicates":["Zcash.Pools.Orchard.Statement.Primitives.ProtocolBases","Zcash.Primitives.Pallas.GroupHash.specialize"],"executable_predicates":[]},
+    {"operation":"operation:orchard:grouphash-stages","claim":"claim:orchard:grouphash-xmd","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Expands","Zcash.Primitives.Pallas.GroupHash.Admitted"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.expand"]},
+    {"operation":"operation:orchard:grouphash-stages","claim":"claim:orchard:grouphash-xmd","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Expands","Zcash.Primitives.Pallas.GroupHash.Admitted"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.expand"]},
+    {"operation":"operation:orchard:grouphash-stages","claim":"claim:orchard:grouphash-map","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Maps"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.mapToIso"]},
+    {"operation":"operation:orchard:grouphash-stages","claim":"claim:orchard:grouphash-map","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Maps"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.mapToIso"]},
+    {"operation":"operation:orchard:grouphash-bytes","claim":"claim:orchard:grouphash-statement","role":"source_property","direction":"none","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Admitted","Zcash.Primitives.Pallas.GroupHash.Derives"],"executable_predicates":[]},
+    {"operation":"operation:orchard:grouphash-bytes","claim":"claim:orchard:grouphash-refinement","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Derives"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.hash"]},
+    {"operation":"operation:orchard:grouphash-bytes","claim":"claim:orchard:grouphash-refinement","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Derives"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.hash"]},
+    {"operation":"operation:orchard:grouphash-bytes","claim":"claim:orchard:grouphash-rejection","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Admitted"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.hash"]},
+    {"operation":"operation:orchard:grouphash-bytes","claim":"claim:orchard:grouphash-rejection","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Admitted"],"executable_predicates":["Zcash.Primitives.Pallas.GroupHash.hash"]},
+    {"operation":"operation:orchard:grouphash-generators","claim":"claim:orchard:grouphash-fixed","role":"source_property","direction":"none","source_predicates":["Zcash.Primitives.Pallas.GroupHash.Site","Zcash.Primitives.Pallas.GroupHash.Derives"],"executable_predicates":[]},
+    {"operation":"operation:orchard:grouphash-bases","claim":"claim:orchard:grouphash-bases","role":"source_property","direction":"none","source_predicates":["Zcash.Primitives.Pallas.FixedBaseAgreement","Zcash.Primitives.Pallas.GroupHash.specialize"],"executable_predicates":[]},
+    {"operation":"operation:orchard:grouphash-bases","claim":"claim:orchard:grouphash-binding","role":"source_property","direction":"none","source_predicates":["Zcash.Primitives.Pallas.bindingKey","Zcash.Primitives.Pallas.GroupHash.specialize"],"executable_predicates":[]},
+    {"operation":"operation:orchard:grouphash-bases","claim":"claim:orchard:grouphash-signatures","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.RedPallas.ProtocolValid","Zcash.Primitives.Pallas.GroupHash.specialize"],"executable_predicates":["Zcash.Primitives.RedPallas.verify"]},
+    {"operation":"operation:orchard:grouphash-bases","claim":"claim:orchard:grouphash-signatures","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Primitives.RedPallas.ProtocolValid","Zcash.Primitives.Pallas.GroupHash.specialize"],"executable_predicates":["Zcash.Primitives.RedPallas.verify"]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:grouphash-accepted","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.RedPallas.Installed","Zcash.Primitives.RedPallas.ProtocolValid","Zcash.Primitives.Pallas.GroupHash.specialize"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:grouphash-deltas","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.RedPallas.Installed","Zcash.Validation.Historical.ActionAuthorization.PoolNet","Zcash.Primitives.Pallas.GroupHash.specialize"],"executable_predicates":[]},
+    {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:grouphash-provider","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.PoolNet","Zcash.Primitives.Pallas.GroupHash.specialize"],"executable_predicates":[]},
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-plan-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.TxView.Wire","Zcash.Validation.Historical.ActionAuthorization.PlanDomain","Zcash.Validation.Historical.ActionAuthorization.FaithfulPointDecoder","Zcash.Validation.Historical.ActionAuthorization.SourcePlan"],"executable_predicates":["Zcash.Validation.Historical.ActionAuthorization.buildPlan"]},
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-signed-tail-inventory","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.Occurrence.Original","Zcash.Pools.Orchard.Statement.SignedBalance"],"executable_predicates":[]},
     {"operation":"operation:orchard:action-source-authorization","claim":"claim:orchard:action-plan-action-count","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ActionAuthorization.SourcePlan"],"executable_predicates":[]},
@@ -4323,13 +4345,17 @@
         "Zcash.Validation.Historical.ActionAuthorization.PlanDomain",
         "Zcash.Validation.Historical.ActionAuthorization.FaithfulPointDecoder",
         "Zcash.Validation.Historical.ActionAuthorization.Verification",
+        "Zcash.Primitives.Pallas.GroupHash.Input.Frames",
+        "Zcash.Primitives.Pallas.GroupHash.Input.Fits",
+        "Zcash.Primitives.Pallas.GroupHash.Input.Registered",
+        "Zcash.Pools.Orchard.Statement.Primitives.ProtocolBases",
         "Zcash.Primitives.RedPallas.Encoded",
         "Zcash.Primitives.RedPallas.Role.protocolBase",
         "Zcash.Primitives.RedPallas.challengeSpec",
         "Zcash.Validation.Historical.ActionAuthorization.FiniteExtraction",
         "Zcash.Validation.Historical.ActionAuthorization.PoolNet"
       ],
-      "exec": ["Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues","Zcash.Pools.Orchard.Statement.decodeBase","Zcash.Validation.Historical.ActionAuthorization.buildPlan","Zcash.Validation.Historical.ActionAuthorization.Pool.revision","Zcash.Validation.Historical.ActionAuthorization.Pool.crossAddress","Zcash.Validation.Historical.ActionAuthorization.Plan.instances","Zcash.Validation.Historical.MixedBlockValidation.validateExact","Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM","Zcash.Primitives.RedPallas.verify","Zcash.Validation.Historical.RedPallas.verifyBundle","Zcash.Validation.Historical.RedPallas.validateExact","Zcash.Validation.Historical.RedPallas.validateExactM"],
+      "exec": ["Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues","Zcash.Pools.Orchard.Statement.decodeBase","Zcash.Validation.Historical.ActionAuthorization.buildPlan","Zcash.Validation.Historical.ActionAuthorization.Pool.revision","Zcash.Validation.Historical.ActionAuthorization.Pool.crossAddress","Zcash.Validation.Historical.ActionAuthorization.Plan.instances","Zcash.Validation.Historical.MixedBlockValidation.validateExact","Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM","Zcash.Primitives.RedPallas.verify","Zcash.Validation.Historical.RedPallas.verifyBundle","Zcash.Validation.Historical.RedPallas.validateExact","Zcash.Validation.Historical.RedPallas.validateExactM","Zcash.Primitives.Pallas.GroupHash.expand","Zcash.Primitives.Pallas.GroupHash.mapToIso","Zcash.Primitives.Pallas.GroupHash.hash","Zcash.Primitives.Pallas.Generators.S","Zcash.Primitives.Pallas.GroupHash.specialize","Zcash.Primitives.Pallas.bindingKey"],
       "claims": [
         {"id":"claim:orchard:action-field-readback","declaration":"Zcash.Pools.Orchard.Statement.decodeBase_eq_some_iff","kind":"property","properties":["field-readback"],"subject":"A decoded base-field element is the canonical integer of the original word.","scope":"Base field only; being a field element does not imply being a curve coordinate."},
         {"id":"claim:orchard:action-point-readback","declaration":"Zcash.Pools.Orchard.Statement.Point.decodes_affine_iff","kind":"property","properties":["point-readback"],"subject":"An affine point decodes exactly when the original x and sign bits agree.","scope":"The point is on Pallas with canonical coordinates; identity is treated separately."},
@@ -4350,11 +4376,27 @@
         {"id":"claim:orchard:action-plan-action-ordinal","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan.actionAt","kind":"property","properties":["plan-action-ordinal"],"subject":"A plan row reads the original Action and signature at the same ordinal.","scope":"Includes point/field readback, bundle flags and the revision arity."},
         {"id":"claim:orchard:action-plan-instance-ordinal","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan.instanceAt","kind":"property","properties":["plan-instance-ordinal"],"subject":"An ordered aggregate-proof instance reads back to the original Action and signature at the same index.","scope":"SourceInstance independently specifies the logical coordinates and positions; instance width follows the selected revision."},
         {"id":"claim:orchard:action-verification-jobs","declaration":"Zcash.Validation.Historical.ActionAuthorization.canonical_verify_jobs","kind":"property","properties":["verification-jobs"],"subject":"The canonical prepared job order contains the exact modern Action verification inventory.","scope":"Pool and transaction index are preserved with the prepared previous outputs; absent bundles have no job."},
-        {"id":"claim:orchard:redpallas-bytes","declaration":"Zcash.Primitives.RedPallas.verify_iff","kind":"equivalence","subject":"Deterministic SpendAuth and Binding verification on the same encoded inputs agrees exactly with the RedPallas equation.","scope":"All byte arrays, canonical Pallas key and R, unreduced S below the group order and the full personalized BLAKE2b-512 model. Named concrete points; protocol specialization requires the selected role's base agreement."},
+        {"id":"claim:orchard:redpallas-bytes","declaration":"Zcash.Primitives.RedPallas.verify_iff","kind":"equivalence","subject":"Deterministic SpendAuth and Binding verification on the same encoded inputs agrees exactly with the RedPallas equation.","scope":"All byte arrays, canonical Pallas key and R, unreduced S below the group order and the full personalized BLAKE2b-512 model. The protocol equations for those points are derived separately for the concrete interpreter."},
         {"id":"claim:orchard:redpallas-pure","declaration":"Zcash.Validation.Historical.RedPallas.validateExact_installed","kind":"soundness","subject":"The opt-in pure mixed route checks signatures on the very scope and receipts passed to installation.","scope":"Exact original block and supplied parent, concrete hashes, interpreted tree compressions and redundant successful native Items. No provider signature meaning."},
         {"id":"claim:orchard:redpallas-staged","declaration":"Zcash.Validation.Historical.RedPallas.validateExactM_installed","kind":"soundness","subject":"The opt-in staged route preserves that same checked installation.","scope":"Exact planned block, count and resource domain; truthful SHA, BLAKE, history and tree exchanges. Local RedPallas is not an exchange."},
         {"id":"claim:orchard:redpallas-authorization","declaration":"Zcash.Validation.Historical.RedPallas.Installed.localAuthorization","kind":"property","properties":["local-authorization"],"subject":"Each present pool and transaction index owns a checked original signature inventory.","scope":"Accepted parent and opt-in installation. The local plan and the SDK attachment must agree at the owning receipt position. The signature conclusion needs neither aggregate-proof truth nor security."},
         {"id":"claim:orchard:redpallas-signatures","declaration":"Zcash.Validation.Historical.RedPallas.Authorized.signatures","kind":"property","properties":["local-signatures"],"subject":"Every original Action signature and the terminal binding signature satisfy their role-specific equations.","scope":"Original key and 64-byte spans, nonidentity rk, exact common message and signed commitment fold. Disabled, dummy, coinbase and zero-balance uses are not skipped."},
+        {"id":"claim:orchard:grouphash-frames","declaration":"Zcash.Primitives.Pallas.GroupHash.frames","kind":"soundness","subject":"The executable frame builders emit the three selected XMD input sequences.","scope":"All domain and message bytes; the preceding digest values are arbitrary."},
+        {"id":"claim:orchard:grouphash-fits","declaration":"Zcash.Primitives.Pallas.GroupHash.fits_iff","kind":"equivalence","subject":"Exactly those inputs fitting the source counters produce a represented point.","scope":"Tag and initial message sizes are measured on the source framing."},
+        {"id":"claim:orchard:grouphash-registry","declaration":"Zcash.Primitives.Pallas.GroupHash.registered_iff","kind":"equivalence","subject":"The expected points cover exactly the prescribed byte inputs.","scope":"No omitted or additional input, including every four-byte little-endian chunk index."},
+        {"id":"claim:orchard:grouphash-protocol","declaration":"Zcash.Primitives.Pallas.GroupHash.protocolBases","kind":"property","properties":["grouphash-protocol"],"subject":"The selected interpreter uses the three protocol generators.","scope":"No fixed-base premise on the selected interpreter."},
+        {"id":"claim:orchard:grouphash-xmd","declaration":"Zcash.Primitives.Pallas.GroupHash.expands_iff","kind":"equivalence","subject":"The selected source fields determine the full expansion.","scope":"Domain at most 227 bytes and first BLAKE byte count below 2^128; 64-byte zero-personalized digests, big-endian modulo q."},
+        {"id":"claim:orchard:grouphash-map","declaration":"Zcash.Primitives.Pallas.GroupHash.maps_iff","kind":"equivalence","subject":"The signed SWU equations uniquely specify the lifted point.","scope":"All Pallas base-field inputs including the exceptional denominator branch."},
+        {"id":"claim:orchard:grouphash-statement","declaration":"Zcash.Primitives.Pallas.GroupHash.exists_unique","kind":"property","properties":["grouphash-statement"],"subject":"Every legal byte pair has a unique represented point.","scope":"Existence and uniqueness under the mathematical length conditions; the result can be identity."},
+        {"id":"claim:orchard:grouphash-refinement","declaration":"Zcash.Primitives.Pallas.GroupHash.hash_eq_some_iff","kind":"equivalence","subject":"The byte implementation returns exactly the represented source result.","scope":"Both directions on arbitrary octets. No compatibility premise for BLAKE, field elements or helper choices."},
+        {"id":"claim:orchard:grouphash-rejection","declaration":"Zcash.Primitives.Pallas.GroupHash.hash_eq_none_iff","kind":"equivalence","subject":"Rejection is exactly failure of source lengths.","scope":"No oversized-DST fallback or silent domain truncation."},
+        {"id":"claim:orchard:grouphash-fixed","declaration":"Zcash.Primitives.Pallas.GroupHash.fixed","kind":"property","properties":["grouphash-fixed"],"subject":"Each finite site derives the existing nonidentity point and encoding.","scope":"Full represented-point and canonical-byte equality, including every Fin 1024 entry. No generator-independence conclusion."},
+        {"id":"claim:orchard:grouphash-bases","declaration":"Zcash.Primitives.Pallas.GroupHash.fixedBaseAgreement","kind":"property","properties":["grouphash-bases"],"subject":"The three protocol encodings are derived, not assumed.","scope":"Selected GroupHash specialization only; a foreign interpreter still needs an agreement."},
+        {"id":"claim:orchard:grouphash-binding","declaration":"Zcash.Primitives.Pallas.GroupHash.bindingKey_spec","kind":"property","properties":["grouphash-binding"],"subject":"The signed binding-key fold uses the derived value point.","scope":"Every list of represented points and every signed integer balance."},
+        {"id":"claim:orchard:grouphash-signatures","declaration":"Zcash.Primitives.Pallas.GroupHash.verify_iff","kind":"equivalence","subject":"Role-indexed verification agrees with the protocol equations.","scope":"All encoded inputs, SpendAuth and Binding, for the concrete GroupHash specialization."},
+        {"id":"claim:orchard:grouphash-accepted","declaration":"Zcash.Validation.Historical.RedPallas.Installed.protocolSignatures","kind":"property","properties":["grouphash-accepted"],"subject":"Both signature roles and the binding key use protocol bases on the installed local route.","scope":"Every present bundle at its original transaction and pool, exact spans, receipt and common digest. No aggregate-proof truth assumed."},
+        {"id":"claim:orchard:grouphash-deltas","declaration":"Zcash.Validation.Historical.RedPallas.Installed.actionInstalledDeltasGroupHash","kind":"property","properties":["grouphash-deltas"],"subject":"The installed RedPallas balance result requires no fixed-base agreement.","scope":"Retains aggregate-proof meaning, extraction, historical acceptance and non-equivocation for this transcript."},
+        {"id":"claim:orchard:grouphash-provider","declaration":"Zcash.Validation.Historical.Pallas.actionInstalledDeltasGroupHash","kind":"property","properties":["grouphash-provider"],"subject":"The installed provider route requires no fixed-base agreement.","scope":"Retains provider and exact-call coverage, extraction, historical acceptance and non-equivocation."},
         {"id":"claim:orchard:action-accepted-authorization-owner","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.actionAuthorizationOwner","kind":"property","properties":["accepted-authorization-owner"],"subject":"The accepted mixed observation selects the exact original pool, ordinal, bytes and shaped receipt.","scope":"Accepted parent and a present pool at the selected ordinal; receipt ownership alone does not assert verifier semantics."},
         {"id":"claim:orchard:action-accepted-authorization","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedStepObservation.actionAuthorization","kind":"property","properties":["accepted-authorization"],"subject":"The actual accepted mixed step gives the selected present pool an exact source plan and complete authorization.","scope":"Requires the accepted parent, provider contract and AdapterMeaning; the conclusion retains the owning receipt, ordered original rows, common digest, aggregate proof, every Action signature and binding signature. Acceptance is not extraction."},
         {"id":"claim:orchard:action-accepted-action-ordinal","declaration":"Zcash.Validation.Historical.ActionAuthorization.AcceptedUse.verifiedActionAt","kind":"property","properties":["accepted-action-ordinal"],"subject":"The exact original signature selected at an Action ordinal verifies with that row’s rk and common digest.","scope":"For any indexed row in the accepted plan, including dummy and admitted coinbase Actions; no caller-facing signing eligibility premise."},
@@ -4372,14 +4414,68 @@
         "Formalization states the intended Action relation independently of verifier acceptance, including typed domains, canonical scalar uses, and the specified exceptional branches. Cryptographic operations and protocol bases are interpreted, not implemented proofs.",
         "Executable refinement carries SourcePlan in each successful typed build and provides the converse under PlanDomain and FaithfulPointDecoder. Exact original ownership and receipt shape are separate from verification semantics.",
         "Native comparison is scoped to the pinned Zebra/SDK production API inputs actually passed to verification and independent reference readback, not observed private Halo2 arrays. Historical key dispatch, native-positive and associated rejection/continuation are observations, not proof-system theorems.",
-        "Default authorization assumes HistoricalProviderContract and AdapterMeaning. The opt-in RedPallas route instead checks signature validity locally and retains an associated affirmative native Item; only AggregateMeaning is needed for the remaining proof call. Protocol specialization requires agreement for the selected signature base.",
-        "FiniteExtraction separately assumes a supported knowledge revision, exact Action and binding-signature extraction, protocol bases, and no equivocation for the two obtained openings at the exact transcript, key and digest. InsecurePreNu6_2 acceptance is compatibility only."
+        "Default authorization assumes HistoricalProviderContract and AdapterMeaning. The opt-in RedPallas route instead checks signature validity locally and retains an associated affirmative native Item; only AggregateMeaning is needed for the remaining proof call. Concrete GroupHash supplies both signature bases and the value point; arbitrary interpreters still require agreement.",
+        "FiniteExtraction separately assumes a supported knowledge revision, exact Action and binding-signature extraction, protocol bases for foreign interpreters, and no equivocation for the two obtained openings at the exact transcript, key and digest. InsecurePreNu6_2 acceptance is compatibility only."
       ],
       "scenarios": ["scenario:orchard-ironwood-action-statement"],
-      "incomplete_reason": "The opt-in deterministic RedPallas route does not establish GroupHash derivation, native batch or Halo2 correctness, provider truth, unscoped knowledge soundness, public ancestry, anchor lineage or hidden value relations for other pools."
+      "incomplete_reason": "The opt-in deterministic RedPallas route does not establish random-oracle security, native batch or Halo2 correctness, provider truth, unscoped knowledge soundness, public ancestry, anchor lineage or hidden value relations for other pools."
     }
   ],
   "obligations": [
+    {
+      "id": "obligation:orchard:grouphash-stages",
+      "subject": "Pallas GroupHash source stages",
+      "scope": "Exact XMD octets and both signed IsoPallas lifts; no operational cap, retry or secret-input security claim.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container":"source:protocol:concretepairing","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":12415,"line_end":12639,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12415-12639","digest":"2a7e00f66c0ce4e6f6662147e16cbfcad8b33d2d174b1abe5f54f9c7c58c0c39"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:grouphash-bytes",
+      "subject": "Represented Pallas GroupHash from bytes",
+      "scope": "Independent source stages followed by one isogeny on the IsoPallas sum, retaining the group identity.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container":"source:protocol:concretepairing","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":12285,"line_end":12306,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12285-12306","digest":"21aec3dccd346d66944a2f28e37fbd945f6d1db073cc1ed6426dbc1a3e8c5bb9"},
+        {"container":"source:protocol:concretepairing","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":12415,"line_end":12639,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12415-12639","digest":"2a7e00f66c0ce4e6f6662147e16cbfcad8b33d2d174b1abe5f54f9c7c58c0c39"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:grouphash-generators",
+      "subject": "Fixed protocol points and encodings",
+      "scope": "Nine named sites and the complete 10-bit Sinsemilla generator table with four-byte little-endian indices.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container":"source:protocol:rhoandnullifiers","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7788,"line_end":7791,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7788-7791","digest":"09903ead87cd34d6b3f49ed50d1de4455aad7f01fbedb9da8793d27e5d9173f4"},
+        {"container":"source:protocol:concretehashes","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":9647,"line_end":9652,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:9647-9652","digest":"70334ed25c2dd9db0f22193a3e643999dc57b3bbb355c6b49b2f7103d1b04a2c"},
+        {"container":"source:protocol:concretehashes","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":10084,"line_end":10108,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:10084-10108","digest":"e7dc5a84d67756c7214e9162227ed10a81948d92012ae537aed05c7f1a745425"},
+        {"container":"source:protocol:concretereddsa","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":11351,"line_end":11354,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11351-11354","digest":"c042087383fac4df39c1282108bf348295e01b72ea0b0f89a20cc3f4e0c1deeb"},
+        {"container":"source:protocol:concretecommit","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":11558,"line_end":11563,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11558-11563","digest":"e742e4b8d8216f69845ad922ee40430c50301ad6b51600daa6a09aab8131c11c"},
+        {"container":"source:protocol:concretecommit","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":11632,"line_end":11640,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11632-11640","digest":"f221ca0d11c891473c9221507fbed341e5272b6eed71b139b795eb58afa7260f"},
+        {"container":"source:protocol:concretecommit","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":11669,"line_end":11694,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11669-11694","digest":"011c0dc174d9890147dba81636c68ee1a215164afc1605d378c3b85496cdc6ab"},
+        {"container":"source:protocol:concretepairing","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":12415,"line_end":12639,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12415-12639","digest":"2a7e00f66c0ce4e6f6662147e16cbfcad8b33d2d174b1abe5f54f9c7c58c0c39"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
+    {
+      "id": "obligation:orchard:grouphash-bases",
+      "subject": "Concrete value and authorization bases",
+      "scope": "Specialize only the selected legal textual sites. Unrelated primitive interpretations are not certified.",
+      "support": "implemented",
+      "unknown_gaps": [],
+      "provisions": [
+        {"container":"source:protocol:concretereddsa","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":11351,"line_end":11354,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11351-11354","digest":"c042087383fac4df39c1282108bf348295e01b72ea0b0f89a20cc3f4e0c1deeb"},
+        {"container":"source:protocol:concretecommit","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":11558,"line_end":11563,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11558-11563","digest":"e742e4b8d8216f69845ad922ee40430c50301ad6b51600daa6a09aab8131c11c"},
+        {"container":"source:protocol:concretepairing","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":12415,"line_end":12639,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12415-12639","digest":"2a7e00f66c0ce4e6f6662147e16cbfcad8b33d2d174b1abe5f54f9c7c58c0c39"}
+      ],
+      "rules": ["rule:orchard:action-statement-semantics"]
+    },
     {
       "id":"obligation:validation:historical-work-selection",
       "subject":"Choose the valid chain with greatest total source work, preferring the first-received leaf on ties",
@@ -6537,7 +6633,7 @@
       "subject": "One pool-local aggregate proof, every Action signature, and one binding signature",
       "scope": "Verification keeps the same ordered instances and aggregate proof, each Action signature under its own rk, and the binding signature under the derived key, all using the common digest where applicable. Present zero-balance, disabled-spend and admitted coinbase bundles retain all verification roles; absence adds no verification job.",
       "support": "partial",
-      "unknown_gaps": ["The default route retains AdapterMeaning. Local RedPallas verification removes the signature-meaning premise only on the opt-in route; aggregate-proof truth and role-base agreement remain separate."],
+      "unknown_gaps": ["The default route retains AdapterMeaning. Local RedPallas verification removes the signature-meaning premise only on the opt-in route; aggregate-proof truth remains separate. Only concrete GroupHash discharges role-base agreement."],
       "provisions": [
         {"container":"source:protocol:actiondesc","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":6426,"line_end":6468,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6426-6468","digest":"b3950c97544dca40e3723e6d58a12f3e2f1c94586cd60574d35140f3a3ebff5d"},
         {"container":"source:protocol:orchardbalance","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":7509,"line_end":7538,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7509-7538","digest":"ceaeda6d29ef2f88f17764e43c22cfc48c91d0fb2a71388bf5e6581e41811b91"},
@@ -6586,6 +6682,10 @@
     }
   ],
   "reviewed_obligations": [
+    "obligation:orchard:grouphash-stages",
+    "obligation:orchard:grouphash-bytes",
+    "obligation:orchard:grouphash-generators",
+    "obligation:orchard:grouphash-bases",
     "obligation:validation:historical-work-selection",
     "obligation:sapling-tree:compression",
     "obligation:sapling-tree:geometry",
@@ -6792,6 +6892,88 @@
     "obligation:orchard:action-installed-consumer"
   ],
   "operations": [
+    {
+      "id": "operation:orchard:grouphash-stages",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Pallas GroupHash source stages",
+      "revision": "historical-pallas-group-hash",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "transaction_formats": [5,6],
+      "definition_scope": "Exact XMD octets and both signed IsoPallas lifts; no operational cap, retry or secret-input security claim.",
+      "application_conditions": "Selected Pallas byte suite for Orchard and Ironwood. Deterministic mathematics, not a random-oracle or native equivalence assertion.",
+      "definition": {"kind":"lean","declaration":"Zcash.Primitives.Pallas.GroupHash.Input.Frames","meaning":"concrete"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Primitives.Pallas.GroupHash.expand"},{"kind":"lean","declaration":"Zcash.Primitives.Pallas.GroupHash.mapToIso"}],
+      "claims": ["claim:orchard:grouphash-frames","claim:orchard:grouphash-xmd","claim:orchard:grouphash-map"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:orchard:grouphash-stages","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12415-12639"}
+      ],
+      "unknown_gaps": []
+    },
+    {
+      "id": "operation:orchard:grouphash-bytes",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Represented Pallas GroupHash from bytes",
+      "revision": "historical-pallas-group-hash",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "transaction_formats": [5,6],
+      "definition_scope": "Independent source stages followed by one isogeny on the IsoPallas sum, retaining the group identity.",
+      "application_conditions": "Selected Pallas byte suite for Orchard and Ironwood. Deterministic mathematics, not a random-oracle or native equivalence assertion.",
+      "definition": {"kind":"lean","declaration":"Zcash.Primitives.Pallas.GroupHash.Input.Fits","meaning":"concrete"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Primitives.Pallas.GroupHash.hash"}],
+      "claims": ["claim:orchard:grouphash-fits","claim:orchard:grouphash-statement","claim:orchard:grouphash-refinement","claim:orchard:grouphash-rejection"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:orchard:grouphash-bytes","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12285-12306"},
+        {"obligation":"obligation:orchard:grouphash-bytes","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12415-12639"}
+      ],
+      "unknown_gaps": []
+    },
+    {
+      "id": "operation:orchard:grouphash-generators",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Fixed protocol points and encodings",
+      "revision": "historical-pallas-group-hash",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "transaction_formats": [5,6],
+      "definition_scope": "Nine named sites and the complete 10-bit Sinsemilla generator table with four-byte little-endian indices.",
+      "application_conditions": "Selected Pallas byte suite for Orchard and Ironwood. Deterministic mathematics, not a random-oracle or native equivalence assertion.",
+      "definition": {"kind":"lean","declaration":"Zcash.Primitives.Pallas.GroupHash.Input.Registered","meaning":"concrete"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Primitives.Pallas.GroupHash.hash"},{"kind":"lean","declaration":"Zcash.Primitives.Pallas.Generators.S"}],
+      "claims": ["claim:orchard:grouphash-registry","claim:orchard:grouphash-fixed"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:orchard:grouphash-generators","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:7788-7791"},
+        {"obligation":"obligation:orchard:grouphash-generators","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:9647-9652"},
+        {"obligation":"obligation:orchard:grouphash-generators","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:10084-10108"},
+        {"obligation":"obligation:orchard:grouphash-generators","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11351-11354"},
+        {"obligation":"obligation:orchard:grouphash-generators","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11558-11563"},
+        {"obligation":"obligation:orchard:grouphash-generators","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11632-11640"},
+        {"obligation":"obligation:orchard:grouphash-generators","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11669-11694"},
+        {"obligation":"obligation:orchard:grouphash-generators","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12415-12639"}
+      ],
+      "unknown_gaps": []
+    },
+    {
+      "id": "operation:orchard:grouphash-bases",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Concrete value and authorization bases",
+      "revision": "historical-pallas-group-hash",
+      "upgrades": ["NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "transaction_formats": [5,6],
+      "definition_scope": "Specialize only the selected legal textual sites. Unrelated primitive interpretations are not certified.",
+      "application_conditions": "Selected Pallas byte suite for Orchard and Ironwood. Deterministic mathematics, not a random-oracle or native equivalence assertion.",
+      "definition": {"kind":"lean","declaration":"Zcash.Pools.Orchard.Statement.Primitives.ProtocolBases","meaning":"concrete"},
+      "executors": [{"kind":"lean","declaration":"Zcash.Primitives.Pallas.bindingKey"},{"kind":"lean","declaration":"Zcash.Primitives.RedPallas.verify"}],
+      "claims": ["claim:orchard:grouphash-protocol","claim:orchard:grouphash-bases","claim:orchard:grouphash-binding","claim:orchard:grouphash-signatures"],
+      "support": "implemented",
+      "provisions": [
+        {"obligation":"obligation:orchard:grouphash-bases","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11351-11354"},
+        {"obligation":"obligation:orchard:grouphash-bases","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:11558-11563"},
+        {"obligation":"obligation:orchard:grouphash-bases","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:12415-12639"}
+      ],
+      "unknown_gaps": []
+    },
     {
       "id":"operation:validation:historical-work-selection","rule":"rule:validation:historical-work-selection","subject":"Checked retained greatest-work selection and atomic publication","revision":"historical-nu7",
       "upgrades":["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
@@ -10406,7 +10588,7 @@
       "application_conditions": "V5 Orchard and V6 Orchard/Ironwood in their deployed eras. The typed builder consumes original wire framing, and its converse requires PlanDomain and a FaithfulPointDecoder. Default authorization assumes provider and adapter truth. The opt-in route checks signatures locally; full authorization also requires aggregate-proof meaning on the associated SDK inputs.",
       "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan","meaning":"concrete"},
       "executors": [{"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.buildPlan"},{"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.Pool.revision"},{"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.Pool.crossAddress"},{"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.Plan.instances"},{"kind":"lean","declaration":"Zcash.Primitives.RedPallas.verify"},{"kind":"lean","declaration":"Zcash.Validation.Historical.RedPallas.validateExact"},{"kind":"lean","declaration":"Zcash.Validation.Historical.RedPallas.validateExactM"},{"kind":"native","path":"crates/offline-native/src/historical/nu5_primitives.rs","symbol":"fn verify_action_bundle("}],
-      "claims": ["claim:orchard:action-plan-sound","claim:orchard:action-plan-complete","claim:orchard:action-signed-tail-inventory","claim:orchard:action-plan-action-count","claim:orchard:action-plan-action-ordinal","claim:orchard:action-plan-instance-ordinal","claim:orchard:action-verification-jobs","claim:orchard:action-accepted-authorization-owner","claim:orchard:action-accepted-authorization","claim:orchard:action-accepted-action-ordinal","claim:orchard:redpallas-bytes","claim:orchard:redpallas-pure","claim:orchard:redpallas-staged","claim:orchard:redpallas-authorization","claim:orchard:redpallas-signatures"],
+      "claims": ["claim:orchard:action-plan-sound","claim:orchard:action-plan-complete","claim:orchard:action-signed-tail-inventory","claim:orchard:action-plan-action-count","claim:orchard:action-plan-action-ordinal","claim:orchard:action-plan-instance-ordinal","claim:orchard:action-verification-jobs","claim:orchard:action-accepted-authorization-owner","claim:orchard:action-accepted-authorization","claim:orchard:action-accepted-action-ordinal","claim:orchard:redpallas-bytes","claim:orchard:redpallas-pure","claim:orchard:redpallas-staged","claim:orchard:redpallas-authorization","claim:orchard:redpallas-signatures","claim:orchard:grouphash-accepted","claim:orchard:grouphash-deltas","claim:orchard:grouphash-provider"],
       "support": "partial",
       "provisions": [
         {"obligation":"obligation:orchard:action-revision-policy","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:6426-6468"},

@@ -31,7 +31,8 @@ HISTORICAL_BUILD_PLAN = 'Zcash.Validation.Historical.ActionAuthorization.buildPl
 GROUPHASH = PRIMITIVES + '.GroupHash'
 GROUPHASH_WORKER = 'Zcash.Runtime.Pallas.GroupHash'
 GROUPHASH_ROUTES = {
-    'grouphash-stages': [GROUPHASH + '.Ledger', '--primitives', *(GROUPHASH + '.' + name for name in (
+    'grouphash-stages': [GROUPHASH + '.Profile', '--primitives', *(GROUPHASH + '.' + name for name in (
+        'Input.Frames', 'Input.Fits', 'Input.Registered', 'frames', 'fits_iff', 'registered_iff',
         'Admitted', 'Expands', 'expands_iff', 'expand_eq_model', 'digestToBase_val', 'Maps', 'maps_iff',
         'mapToIso_finish_independent', 'mapToIso_x_of_ta_zero', 'mapToIso_parity', 'xDiv_ne_zero',
         'combine_eq_map_add', 'combine_eq_zero_iff', 'Derives', 'hash', 'hash_eq_some_iff', 'hash_eq_none_iff',
@@ -362,6 +363,12 @@ def _check_audit_log(where, text, record, arguments, policy):
 
 
 def verify_audit(branch, directory, source_root, compiler):
+    """Locate a branch in the detached multi-checkout layout."""
+    checkout = source_root / ('main' if branch in ('redpallas', 'sinsemilla', 'grouphash') else branch)
+    return verify_checkout_audit(branch, directory, checkout, compiler)
+
+
+def verify_checkout_audit(branch, directory, checkout, compiler):
     """Check selected audit transcripts and source bytes, not a fresh Lean traversal."""
     routes = {'main': MAIN, 'nu8': NU8, 'redpallas': REDPALLAS, 'sinsemilla': SINSEMILLA,
               'grouphash': GROUPHASH_ROUTES}.get(branch)
@@ -374,7 +381,6 @@ def verify_audit(branch, directory, source_root, compiler):
         _identity(selected, compiler_where, extra=('version',))
         _require(isinstance(selected['version'], str), compiler_where, 'invalid version')
     _require(record['compiler'] == compiler, compiler_where, 'does not match selected compiler')
-    checkout = source_root / ('main' if branch in ('redpallas', 'sinsemilla', 'grouphash') else branch)
     try:
         checked_lean_toolchain(checkout, compiler['version'])
     except (OSError, KeyError, ValueError) as error:
