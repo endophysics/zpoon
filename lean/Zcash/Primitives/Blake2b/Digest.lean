@@ -65,6 +65,11 @@ def serialize (n : Nat) (hn : n ≤ 64) (h : Vector UInt64 8) : Vector UInt8 n :
   Vector.ofFn fun i =>
     UInt8.ofNat ((h[i.val / 8]'(by omega)).toNat / 2^(8 * (i.val % 8)))
 
+/-- BLAKE2b with the output length encoded in its parameter block. -/
+def hashSized (n : Nat) (_ : 0 < n) (hn : n ≤ 64)
+    (personal : Vector UInt8 16) (msg : ByteArray) : Vector UInt8 n :=
+  serialize n hn (finalState n personal msg)
+
 /-- BLAKE2b with a 32-byte digest and an exact 16-byte personalization. -/
 def hash256 (personal : Vector UInt8 16) (msg : ByteArray) : Vector UInt8 32 :=
   serialize 32 (by decide) (finalState 32 personal msg)

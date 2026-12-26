@@ -2,6 +2,7 @@ module
 
 public import Zcash.Chain.Historical.BranchJournal
 public import Zcash.Validation.Historical.ConcreteBlakeExec
+public import Zcash.Validation.Historical.ConcreteEquihash
 
 @[expose] public section
 
@@ -95,6 +96,50 @@ theorem validate_steps {p c candidate} {accepted : Checked c candidate}
     · rename_i result finished
       cases success
       exact ⟨scope, ready, finished⟩
+
+private def equihashFailure : ConcreteEquihash.Refusal → Failure
+  | .unsupportedProfile | .header (.verifier .unsupportedProfile) => .unavailable
+  | .header (.verifier .budget) => .resource
+  | .association => .record
+  | .invalidSolution => .finish (.completion .nativeInvalid)
+  | .nativeDisagreement | .header _ | .genesis _ => .provider
+
+/-- Selection can use the same local gate as the staged history actor. Preparation
+runs first so that the original parent, receipt time and local-future classification
+are unchanged. Successful results carry the very same controller generation. -/
+@[no_expose]
+def validateEquihash (p : Interpreters) (c : Controller) (candidate : Candidate) :
+    Except Failure (Checked c candidate) :=
+  let input := candidate.source
+  match MixedBlockValidation.prepare p.sha p.blake c.active.state ⟨input.raw, 0, input.raw.size⟩ input.receivedAt with
+  | .error e => .error (.prepare e)
+  | .ok scope =>
+    match ConcreteEquihash.checkCandidate scope candidate.receipts with
+    | .error e => .error (equihashFailure e)
+    | .ok () =>
+      match MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope candidate.receipts with
+      | .error e => .error (.finish e)
+      | .ok result => .ok (Checked.mk result)
+
+theorem validateEquihash_steps {p c candidate} {accepted : Checked c candidate}
+    (success : validateEquihash p c candidate = .ok accepted) :
+    ∃ scope, MixedBlockValidation.prepare p.sha p.blake c.active.state
+        ⟨candidate.source.raw, 0, candidate.source.raw.size⟩ candidate.source.receivedAt = .ok scope ∧
+      ConcreteEquihash.checkCandidate scope candidate.receipts = .ok () ∧
+      MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope candidate.receipts = .ok accepted.result := by
+  unfold validateEquihash at success
+  dsimp only at success
+  split at success
+  · contradiction
+  · rename_i scope ready
+    split at success
+    · contradiction
+    · rename_i checked
+      split at success
+      · contradiction
+      · rename_i result finished
+        cases success
+        exact ⟨scope, ready, checked, finished⟩
 
 /-- The transport may attach Script transcripts and veto publication after
 checking exhaustion. It cannot provide an accepted result. -/

@@ -58,6 +58,11 @@ def digestState (outBytes : Nat) (personal : Vector UInt8 16) (msg : ByteArray) 
   compress 12 h (block msg (count * 128))
     (BitVec.ofNat 128 msg.size) true
 
+/-- The model with the output length encoded in its parameter block. -/
+def hashSized (n : Nat) (_ : 0 < n) (hn : n ≤ 64)
+    (personal : Vector UInt8 16) (msg : ByteArray) : Vector UInt8 n :=
+  serialize n hn (digestState n personal msg)
+
 /-- The 32-byte model digest. -/
 def hash256 (personal : Vector UInt8 16) (msg : ByteArray) : Vector UInt8 32 :=
   serialize 32 (by decide) (digestState 32 personal msg)

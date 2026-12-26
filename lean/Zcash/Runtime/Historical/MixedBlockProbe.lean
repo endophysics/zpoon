@@ -10,6 +10,7 @@ public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.SignatureDigest.Blake2b
 public import Zcash.Validation.Historical.ConcreteRecovery
+import Zcash.Validation.Historical.ConcreteEquihash
 
 public section
 
@@ -1142,11 +1143,35 @@ private def serveContinuation (sha blake : String) (history : History.Backend) (
           ("installed", toJson (!(sameStateFields followupBefore followupAccepted.after)))])
       requireSessionEnd reader
 
-private def readCheckedGenesis (path : System.FilePath) : IO (State × Json) :=
+private def equihashFailure : ConcreteEquihash.Refusal → Refusal
+  | .unsupportedProfile | .header (.verifier .unsupportedProfile) => plain ("capability", "equihash-profile")
+  | .association => plain ("association", "equihash-header")
+  | .invalidSolution => plain ("header", "equihash-solution")
+  | .nativeDisagreement => plain ("provider", "equihash-disagreement")
+  | .header (.verifier .budget) => plain ("resource", "equihash-budget")
+  | .header (.framing _) | .header (.verifier .fixedHeaderLength) => plain ("source", "equihash-framing")
+  | .genesis _ => plain ("initialize", "genesis-receipt-or-profile")
+
+private def readCheckedGenesis (path : System.FilePath) (original : Option System.FilePath := none) :
+    IO (State × Json) :=
   IO.FS.withFile path .read fun handle => do
     let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle handle) Protocol.maxFrameBytes
     let some line ← ioResult (← reader.readFrame) | throw (IO.userError "missing initialization")
-    let (.ready state none, .single reply) := Protocol.processLine .cold line
+    let response ← match original with
+      | none => pure (Protocol.processLine .cold line)
+      | some rawPath => do
+        let (profile, block, receipt) ← match Protocol.decodeGenesisLine line with
+          | .ok row => pure row
+          | .error (.malformed detail) => throw (IO.userError detail)
+        let raw ← IO.FS.withFile rawPath .read (fun file => file.read (maxBackingBytes + 1).toUSize)
+        if raw.size > maxBackingBytes then throw (IO.userError "resource: equihash-genesis-size")
+        let initial ← match ConcreteEquihash.initializeRaw profile raw block receipt with
+          | .ok state => pure state
+          | .error error =>
+            let reason := (equihashFailure error).failure
+            throw (IO.userError (reason.1 ++ ": " ++ reason.2))
+        pure (Protocol.frameResponse (.ready initial none, .initialized initial.height initial.tip, none))
+    let (.ready state none, .single reply) := response
       | throw (IO.userError "expected successful initialization")
     unless (reply.getObjValAs? String "outcome").toOption == some "initialized" do
       throw (IO.userError "unexpected initialization reply")
@@ -1190,7 +1215,8 @@ private abbrev RedPallasCheck := Json → MixedBlockValidation.Prepared →
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
     (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool)
-    (redPallas : Option RedPallasCheck := none) (localNotes : Option LocalNotes := none) : IO Unit := do
+    (redPallas : Option RedPallasCheck := none) (localNotes : Option LocalNotes := none)
+    (localEquihash : Option System.FilePath := none) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
@@ -1200,14 +1226,15 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   let tree := mode == "--sapling-tree-history" || concrete || paired
   let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree inventory
   let pureSelection ← if mode == "--sapling-tree-history" || recovery then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
-  let selection := if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")]
+  let selection := (if localEquihash.isSome then [("equihashMode", toJson "local")] else []) ++
+    (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")]
     else if concrete || paired then
       [("blakeMode", toJson (if concrete then "local" else "native")), ("auditHeights", toJson audit)] ++
         (if localSha then [("shaMode", toJson "local")] else [])
-    else []
+    else [])
   let reader ← Frames.Reader.ofStream (← IO.getStdin) (maxLineBytes + Protocol.maxFrameBytes)
   let output ← IO.getStdout
-  let (initial, reply) ← readCheckedGenesis genesis
+  let (initial, reply) ← readCheckedGenesis genesis localEquihash
   let mut state := initial
   writeSessionResponse output (Json.mkObj <| selection ++ [
     ("initialization", reply), ("installed", observe state), ("modern", Protocol.modernSnapshot state)])
@@ -1233,9 +1260,11 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         source.cursor.position == 0 && source.cursor.limit == source.cursor.bytes.size do
       throw (IO.userError "raw history requires an exact original block and fresh sequential job")
     let finalize ← ioResult (frame.getObjVal? "finalize")
-    let receipts ← match Protocol.decodeFinalizeFrame finalize.compress with
+    let finalizeDecode := Protocol.decodeFinalizeFrame finalize.compress
+    let receipts ← match finalizeDecode with
       | .ok receipts => pure receipts
-      | .error (.malformed reason) => throw (IO.userError reason)
+      | .error (.malformed reason) =>
+        if localEquihash.isSome then pure [] else throw (IO.userError reason)
     let before := state
     let selected := audit.contains (before.height + 1)
     let started ← IO.monoNanosNow
@@ -1258,14 +1287,21 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       some <$> SaplingTreePureReplay.create
     else pure none
     let readback ← redPallas.mapM fun _ => IO.mkRef (Json.arr #[])
+    let equihashCheck := if localEquihash.isSome && finalizeDecode.isOk then
+        preparation.toOption.map (fun scope => ConcreteEquihash.checkCandidate scope receipts)
+      else none
     let result ← match preparation with
       | .ok scope =>
-        let authorization := redPallas.map fun check rows => do
-          let (items, decision) := check finalize scope rows
-          if let some out := readback then liftM (out.set items : IO Unit)
-          liftRefusal decision
-        (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
-          concrete localSha authorization localNotes).run
+        if !finalizeDecode.isOk then pure (.error (plain ("provider", "equihash-receipt")))
+        else if let some (.error error) := equihashCheck then
+          pure (.error (equihashFailure error))
+        else
+          let authorization := redPallas.map fun check rows => do
+            let (items, decision) := check finalize scope rows
+            if let some out := readback then liftM (out.set items : IO Unit)
+            liftRefusal decision
+          (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
+            concrete localSha authorization localNotes).run
       | .error refusal => pure (.error refusal)
     let elapsed := (← IO.monoNanosNow) - started
     let replayAction : IO (Option Json) := do
@@ -1343,6 +1379,10 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let fields ← match scriptReport with
       | some report => pure (("scriptCheck", ← report.get) :: fields)
       | none => pure fields
+    let fields := match equihashCheck with
+      | some (.ok ()) => ("equihashCheck", toJson "ok") :: fields
+      | some (.error e) => ("equihashCheck", toJson (equihashFailure e).failure.2) :: fields
+      | none => fields
     let fields := match pureResult with
       | some observation => ("pureFinish", observation) :: fields
       | none => fields
@@ -1363,7 +1403,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   requireSessionEnd reader
 
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--sapling-recovery-history|--ironwood-history|--concrete-blake-history|--concrete-sha-history) INITIALIZE --note-tree NATIVE [--blake-audit HEIGHTS [--sapling-inventory]]]"
+  IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--sapling-recovery-history|--ironwood-history|--concrete-blake-history|--concrete-sha-history) INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]]"
   return 2
 
 def run (args : List String) : IO UInt32 := do
@@ -1378,6 +1418,9 @@ def run (args : List String) : IO UInt32 := do
               mode == "--ironwood-history" || mode == "--sapling-tree-history" || mode == "--script-history" ||
               mode == "--sapling-recovery-history" || mode == "--concrete-blake-history" ||
               mode == "--concrete-sha-history" do return ← usage
+          let (localEquihash, extra) := match extra with
+            | "--local-equihash" :: raw :: rest => (some (System.FilePath.mk raw), rest)
+            | _ => (none, extra)
           let (audit, inventory) ← match extra with
             | [] => pure ([], false)
             | "--blake-audit" :: heights :: tail =>
@@ -1390,7 +1433,7 @@ def run (args : List String) : IO UInt32 := do
             | _ => return ← usage
           let notes ← TreeBackends.create notePath
           try
-            serveCheckedHistory sha blake history notes genesis mode audit inventory
+            serveCheckedHistory sha blake history notes genesis mode audit inventory (localEquihash := localEquihash)
             return 0
           finally
             notes.stop

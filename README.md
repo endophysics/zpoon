@@ -57,6 +57,10 @@ The SHA-256 implementation, model and proofs include an extraction from
 `pure-algebra/lean4-hash` at `ab7eda433f0390fde7aa240189761540c9744c79`
 ([MIT, The Fold Lab](lean/Zcash/Primitives/Sha256/Fips/LICENSE-MIT);
 [provenance and changes](docs/concrete-sha.md#reuse-decision)).
+The [Equihash source relation and reconstruction proofs](lean/Zcash/Primitives/Equihash)
+adapt `craftsoldier/equihash-lean` at `03511f58af476c15964e00328f849cc1f5dccdb1`
+under its [MIT](lean/Zcash/Primitives/Equihash/LICENSE-MIT) or
+[Apache-2.0](lean/Zcash/Primitives/Equihash/LICENSE-APACHE) license.
 
 The [selected dependency port](lean/vendor/NOTICE) includes
 [Ironwood](lean/vendor/Ironwood/COPYING.md), [Clean](lean/vendor/Clean/LICENSE)
