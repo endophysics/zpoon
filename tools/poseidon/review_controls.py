@@ -56,7 +56,51 @@ def changed_source(out, original, path):
     out.write_text((original / path).read_text() + '\n-- independently resealed, different audited source\n')
 
 
+def wrong_action_span(doc, field):
+    rows = doc['candidate-424']['actions']
+    for row in (rows[0], doc['orchard-funded-fork']['selected']):
+        row['sourceSpans'][field] = rows[1]['sourceSpans'][field]
+
+
+def reference_substitution(out, original, path):
+    control = load(original / 'controls.json')['28-partial-rows']['observed']
+    value = load(original / path)
+    if path == CHECKED:
+        scope = value['implementation']
+        scope['28-partial-rows'] = scope.pop('scalar-modulus-first') | {'altered': control}
+    else:
+        del value['scalar-modulus-first']
+        value['28-partial-rows'] = control
+    out.write_text(json.dumps(value, sort_keys=True, indent=2) + '\n')
+
+
+def unrelated_diagnostic(doc):
+    doc[0]['data'] = 'Type mismatch\n  0\nhas type\n  Nat\nbut is expected to have type\n  Bool'
+
+
+def strip_producer(doc):
+    for k in set(doc) - {'profile'}:
+        del doc[k]
+
+
+def changed_artifact(doc, *, all_edges=False):
+    target = 'Ironwood.Circuits.Specs.Pallas'
+    alias = next(row for row in doc['bindings'] if row['module'] == 'Zcash.Primitives.Poseidon')
+    rows = [row for row in doc['bindings'] if row['module'] == target and
+            (all_edges or row['phase'] == 'ordinary')]
+    require(len(rows) > 1, 'test needs repeated resolved Pallas imports')
+    for row in rows if all_edges else rows[:1]:
+        row['artifact_sha256'] = alias['artifact_sha256']
+
+
+def remove_companion(doc):
+    row = next(row for row in doc['bindings'] if row['module'] == 'Init' and row['phase'] == 'ordinary')
+    del row['regions']['.sig']
+
+
 LIFECYCLE = 'lifecycle-slice.json'
+CHECKED = 'controls-checked/controls.json'
+VARIANTS = 'controls-checked/altered-arithmetic.json'
 CASES = (
     ('same-status-other-action', LIFECYCLE, lambda d: wrong_occurrence(d, 1), 'exact fork interval occurrence'),
     ('same-status-other-pool', LIFECYCLE, lambda d: wrong_occurrence(d, 2), 'exact fork interval occurrence'),
@@ -76,6 +120,34 @@ CASES = (
     ('consumer-compiled-failure', CONSUMER, lambda d: d.__setitem__('compiled', 'failed'), 'detached consumer outcome'),
     ('consumer-missing-linked-result', CONSUMER_LOG, missing_outcome, 'detached consumer diagnostics or paired outcomes'),
     ('consumer-incomplete-source-graph', CONSUMER, lambda d: d['sources'].pop('PoseidonClient'), 'exact source graph'),
+    ('reference-only-profile-substitution', (CHECKED, VARIANTS), reference_substitution,
+     'executed altered profile inventory'),
+    ('wrong-unchanged-profile-case', CHECKED, lambda d: d['implementation']['scalar-modulus-first'].__setitem__(
+        'original', d['implementation']['constants-shifted']['original']),
+     'executed behavior controls and their unchanged cases'),
+    ('unrelated-type-mismatch', 'controls-checked/poseidonCompatible.diagnostics.json', unrelated_diagnostic,
+     'missing-compatibility premise diagnostic'),
+    ('remove-excluded-executables', MANIFEST, lambda d: d.pop('executablesExcluded'),
+     'complete original execution provenance'),
+    ('remove-lean-module-identities', MANIFEST, lambda d: d.pop('moduleArtifactsExcluded'),
+     'complete original execution provenance'),
+    ('rebind-excluded-sdk-identity', MANIFEST, lambda d: d['executablesExcluded']['sdkObserver'].__setitem__(
+        'sha256', d['executablesExcluded']['arithmeticProbe']['sha256']), 'complete original execution provenance'),
+    ('profile-only-lifecycle-producer', 'producer.json', strip_producer, 'complete original lifecycle producer provenance'),
+    ('remove-lifecycle-log-identity', 'lifecycle-state.json', lambda d: d['originalSha256'].pop('branchOutput'),
+     'immutable retained member identity: lifecycle-state.json'),
+    ('consumer-one-artifact-rebound', CONSUMER, changed_artifact,
+     'inconsistent resolved artifact and companions: Ironwood.Circuits.Specs.Pallas'),
+    ('consumer-one-companion-removed', CONSUMER, remove_companion,
+     'inconsistent resolved artifact and companions: Init'),
+    ('consumer-all-artifact-edges-rebound', CONSUMER, lambda d: changed_artifact(d, all_edges=True),
+     'immutable retained member identity: consumer-observation.json'),
+    ('wrong-enclosing-action-span', LIFECYCLE, lambda d: wrong_action_span(d, 'action'),
+     'exact original Action span, fields and separate authorization signature'),
+    ('wrong-action-field-span', LIFECYCLE, lambda d: wrong_action_span(d, 'nullifier'),
+     'exact original Action span, fields and separate authorization signature'),
+    ('wrong-separate-signature-span', LIFECYCLE, lambda d: wrong_action_span(d, 'signature'),
+     'exact original Action span, fields and separate authorization signature'),
 )
 
 
@@ -106,21 +178,27 @@ def challenge(archive, manifest_sha, scratch, denied):
         baseline = run(archive, manifest_sha)
         require(baseline.returncode == 0, 'authentic isolated reader: ' + baseline.stderr)
         cases = {}
-        for case, path, mutate, reason in CASES:
-            member = workspace / case
+        for case, target, mutate, reason in CASES:
             files = {k: root / k for k in original['members']}
             updated = copy.deepcopy(original)
-            if mutate is None:
-                del files[path], updated['members'][path]
+            if target == MANIFEST:
+                mutate(updated)
             else:
-                if path.endswith('.json'):
-                    changed_json(member, root, path, mutate)
-                else:
-                    mutate(member, root, path)
-                files[path], updated['members'][path] = member, identity(member)
+                paths = (target,) if isinstance(target, str) else target
+                for index, path in enumerate(paths):
+                    member = workspace / f'{case}-{index}'
+                    if mutate is None:
+                        del files[path], updated['members'][path]
+                    else:
+                        if len(paths) == 1 and path.endswith('.json'):
+                            changed_json(member, root, path, mutate)
+                        else:
+                            mutate(member, root, path)
+                        files[path], updated['members'][path] = member, identity(member)
             encoded = (json.dumps(updated, sort_keys=True, indent=2) + '\n').encode()
             variant = workspace / (case + '.tar.xz')
             sha = pack(variant, files, MANIFEST, encoded)
+            require(sha != manifest_sha, f'{case}: control made no change')
             result = run(variant, sha)
             require(result.returncode != 0 and not result.stdout and reason in result.stderr,
                     f'{case}: expected {reason!r}: {result.stdout} {result.stderr}')

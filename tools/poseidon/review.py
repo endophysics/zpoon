@@ -5,7 +5,7 @@ import argparse
 import json
 from pathlib import Path
 import re
-from shutil import copyfile, copyfileobj
+from shutil import copyfileobj
 import subprocess
 import sys
 import tarfile
@@ -25,7 +25,12 @@ MANIFEST = 'manifest.json'
 LIMIT = 200_000_000
 AUDITS = ('Poseidon', 'PoseidonBridge')
 EXECUTION = '67fe160f5cae41c7fab6d1daba54b0fe12e934e7'
-SCHEMA = 'zpoon.poseidon.qualification.v2'
+SCHEMA = 'zpoon.poseidon.qualification.v3'
+RETAINED_MANIFEST = 'retained-manifest.json'
+RETAINED_SHA = '5b2aa3f756fe5d0eb2e0315c13a96a0ae32088a280a78ff9f1e623bb247d1747'
+REVISED = {'tools/poseidon/controls.py', 'tools/poseidon/evidence.py',
+           'tools/poseidon/review.py', 'tools/poseidon/review_controls.py'}
+POSITIONAL_READER = ('tools/sprout_cases.py', 'tools/v5_cases.py', 'tools/v6_reference.py')
 HEX = re.compile(r'[0-9a-f]{64}')
 REVISION = re.compile(r'[0-9a-f]{40}')
 CLIENT = 'PoseidonClient'
@@ -36,7 +41,7 @@ SANDBOX = 'network sandbox: verified; original checkout and sibling reads denied
 CONSUMER = 'consumer-observation.json'
 CONSUMER_LOG = 'client-detached-standard.log'
 MEMBERS = (
-    *lifecycle.BLOCK_MEMBERS, 'lifecycle-state.json', 'lifecycle-slice.json', 'producer.json',
+    RETAINED_MANIFEST, *lifecycle.BLOCK_MEMBERS, 'lifecycle-state.json', 'lifecycle-slice.json', 'producer.json',
     'proof-input.json', 'opening-input.json', 'sdk-verified.json', 'sdk-openings.json',
     'sdk-parameters.json', 'sdk-arithmetic.json', 'arithmetic-input.json', 'lean-interpreted.json',
     'lean-compiled.json', 'lean-rounds.json', 'lean-rounds-compiled.json', 'controls.json', 'readback.json',
@@ -53,7 +58,7 @@ READER = (
     'tools/lean_artifacts.py', 'tools/lean_header.py', 'tools/lean_owners.py', 'tools/offline_config.py',
     'tools/source_identity.py', 'tools/upgrade_identities.py', 'tools/ironwood/audit.py', 'tools/ironwood/check.py',
     'tools/grouphash/reference.py', 'tools/mixed_block_reference.py', 'tools/utxo_provenance_reference.py',
-    'tools/zip229_reference.py', 'tools/zip244_reference.py', 'tools/public_consumer.py',
+    'tools/zip229_reference.py', 'tools/zip244_reference.py', 'tools/public_consumer.py', *POSITIONAL_READER,
 )
 SOURCES = (
     *READER, 'requirements/model.json', 'lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json',
@@ -108,15 +113,28 @@ def graph(sources):
     return {name: {k: v for k, v in node.items() if k != 'source'} for name, node in sources.items()}
 
 
-def portable_consumer(raw, log):
-    report, = load(raw)
-    return ({k: report[k] for k in ('schema', 'target', 'client', 'toolchain', 'toolchain_version', 'inputs',
-               'package_inputs', 'executable_sha256', 'linked', 'build_ms', 'dependency_stage_ms', 'lake_update_ms')}
-            | dict(interpreted='passed', compiled='passed', sources=graph(report['sources']),
-                   originalReport=identity(raw), executionLog=identity(log),
-                   bindings=[{k: v for k, v in item.items() if k not in ('artifact', 'available_regions')}
-                             | {'regions': {Path(r['path']).suffix: r['sha256'] for r in item['available_regions']}}
-                             for item in report['bindings']]))
+def delivery_manifest(retained, revision, members):
+    return retained | {'schema': SCHEMA, 'source': retained['source'] | {
+        'revision': revision, 'retainedReviewManifestSha256': RETAINED_SHA}, 'members': members}
+
+
+def retained_provenance(root, manifest):
+    path = root / RETAINED_MANIFEST
+    evidence.need(digest(path) == RETAINED_SHA, 'immutable retained provenance manifest')
+    retained = load(path)
+    evidence.need(manifest == delivery_manifest(retained, manifest['source']['revision'], manifest['members']),
+                  'complete original execution provenance')
+    evidence.need(manifest['members']['producer.json'] == retained['members']['producer.json'],
+                  'complete original lifecycle producer provenance')
+    return retained
+
+
+def retained_members(retained, members):
+    # The pinned v2 ledger binds every receipt and source except the four
+    # changed reader sources; semantics are checked separately before this join.
+    for path, expected in retained['members'].items():
+        if not (path.startswith('source/') and path[7:] in REVISED):
+            evidence.need(members.get(path) == expected, 'immutable retained member identity: ' + path)
 
 
 def consumer_readback(root, manifest):
@@ -161,12 +179,20 @@ def consumer_readback(root, manifest):
         set(row['regions']) <= {'.ir', '.private', '.server', '.sig'} and
         all(HEX.fullmatch(v) for v in row['regions'].values())
         for row in bindings), 'detached consumer resolved artifact edge inventory')
+    artifacts = {}
+    for row in bindings:
+        module = row['module']
+        artifact = (row['artifact_root'], row['artifact_sha256'], row['regions'])
+        evidence.need(artifacts.setdefault(module, artifact) == artifact,
+                      'inconsistent resolved artifact and companions: ' + module)
     paths = set(owned_paths(source, (m for m in actual if m != CLIENT)))
     return {'client': CLIENT, 'interpreted': 'passed', 'compiled': 'passed', 'ownedSources': len(actual),
-            'resolvedEdges': len(bindings), 'executableSha256': observed['executable_sha256']}, paths
+            'resolvedEdges': len(bindings), 'resolvedArtifacts': len(artifacts),
+            'executableSha256': observed['executable_sha256']}, paths
 
 
 def readback(root, manifest):
+    retained = retained_provenance(root, manifest)
     actual = evidence.check(root)
     evidence.need(actual == load(root / 'readback.json'), 'readback differs')
     adversarial = load(root / 'controls-checked/controls.json')
@@ -175,20 +201,25 @@ def readback(root, manifest):
     evidence.need(len(contexts) == 4 and len(openings) == len(observed) == 2, 'genuine source case families')
     source_controls = controls.source_controls(root, contexts, openings, observed)
     evidence.need(source_controls.keys() == adversarial['source'].keys(), 'retained source control census')
-    premise = adversarial['proofs']['reintroduced-agreement-premise']
-    messages = load(root / 'controls-checked/poseidonCompatible.diagnostics.json')
-    error = next(msg for msg in messages if msg['severity'] == 'error')
     actual_rows = {r['case']: r['value'] for r in load(root / 'lean-compiled.json')}
-    swap = adversarial['implementation']['swapped-key-input']
-    variants = load(root / 'controls-checked/altered-arithmetic.json')
-    countermodels = load(root / 'controls.json')
-    evidence.need(len(variants) == 5 and all(v == countermodels[k]['observed'] and
-                  adversarial['implementation'][k]['altered'] == v and
-                  adversarial['implementation'][k]['original'] != v for k, v in variants.items()),
-                  'altered executable profile evidence')
-    evidence.need(premise['line'] == error['pos']['line'] and 'Type mismatch' in error['data'] and
-                  swap['original'] == actual_rows['key-first'] and swap['swapped'] == actual_rows['swapped'] and
-                  swap['original'] != swap['swapped'], 'control outcome evidence')
+    profile = controls.profile_controls(load(root / 'controls-checked/altered-arithmetic.json'),
+                                       actual_rows, load(root / 'controls.json'))
+    original, swapped = actual_rows['key-first'], actual_rows['swapped']
+    evidence.need(original != swapped and adversarial['implementation'] == profile | {
+        'swapped-key-input': {'result': 'behavioral mismatch', 'original': original, 'swapped': swapped}},
+        'executed behavior controls and their unchanged cases')
+    bridge = (root / 'source/lean/Zcash/Pools/Orchard/Statement/Ironwood/Poseidon.lean').read_text()
+    closed, unagreed = controls.compatibility_clients(bridge)
+    for label, expected in [('closed-client', closed), ('poseidonCompatible', unagreed)]:
+        evidence.need((root / f'controls-checked/{label}.lean').read_text() == expected,
+                      'exact compatibility control source: ' + label)
+    diagnostic = controls.compatibility_diagnostic(unagreed)
+    messages = load(root / 'controls-checked/poseidonCompatible.diagnostics.json')
+    proof_outcomes = {name: {'result': 'elaborated'} for name in ('arithmetic', 'bridge', 'closed-client')}
+    proof_outcomes['reintroduced-agreement-premise'] = {
+        'result': 'proof rejection', 'theorem': 'poseidonCompatible', 'line': diagnostic['pos']['line']}
+    evidence.need(messages == [diagnostic] and adversarial['proofs'] == proof_outcomes,
+                  'missing-compatibility premise diagnostic')
     for key in ('unchanged-arithmetic', 'unchanged-bridge', 'closed-client'):
         diagnostics = load(root / f'controls-checked/{key}.diagnostics.json')
         evidence.need(all(msg['severity'] not in ('error', 'warning') for msg in diagnostics),
@@ -197,7 +228,16 @@ def readback(root, manifest):
     consumer, consumer_paths = consumer_readback(root, manifest)
     files = set(MEMBERS) | {f'source/{name}' for name in set(SOURCES) | audit_paths | consumer_paths}
     evidence.need(set(manifest['members']) == files, 'exact review capsule member inventory')
+    retained_members(retained, manifest['members'])
+    producer = load(root / 'producer.json')
     return {'review': actual, 'proofAudit': audits, 'consumer': consumer, 'sourceControlReadback': source_controls,
+            'executedAlteredProfiles': sorted(profile), 'compatibilityPremiseRejected': True,
+            'executionProvenance': {'excludedExecutables': len(manifest['executablesExcluded']),
+                                    'excludedModules': len(manifest['moduleArtifactsExcluded']),
+                                    'lifecycleSourcePin': producer['sourcePin'],
+                                    'lifecycleArchitecture': producer['architecture'],
+                                    'lifecycleExecutables': len(producer['executables']),
+                                    'retainedReviewManifestSha256': RETAINED_SHA},
             'executionRevision': manifest['source']['executionRevision'], 'deliveryRevision': manifest['source']['revision'],
             'scope': 'reconsumed present data and retained execution records; did not rerun Lean or SDK'}
 
@@ -234,53 +274,22 @@ def extract_revision(revision, names, out):
     evidence.need(archive_files(out) == names, 'immutable source revision inventory')
 
 
-def issue(out, archive, revision, prior, prior_sha, route, raw_consumer, consumer_log):
+def issue(out, archive, revision, prior):
     evidence.need(REVISION.fullmatch(revision), 'immutable delivery revision')
     with tempfile.TemporaryDirectory(dir=out) as name:
         temp = Path(name)
-        old, root = temp / 'prior', temp / 'delivery'
-        unpack(prior, old, MANIFEST, prior_sha)
-        prior_manifest = load(old / MANIFEST)
-        evidence.need(prior_manifest['source']['revision'] == EXECUTION, 'retained proof execution revision')
-        evidence.prepare(route, root)
-        rebuilt = ('lifecycle-slice.json', 'lifecycle-state.json', 'readback.json', CONSUMER, CONSUMER_LOG,
-                   *lifecycle.BLOCK_MEMBERS)
-        for k in MEMBERS:
-            if k not in rebuilt:
-                evidence.need(identity(old / k) == prior_manifest['members'][k], 'retained original member: ' + k)
-                if (root / k).is_file():
-                    evidence.need((root / k).read_bytes() == (old / k).read_bytes(), 'retained original input: ' + k)
-                else:
-                    dst = root / k
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    dst.hardlink_to(old / k)
-        for height in evidence.HEIGHTS:
-            k = f'{height:010}.raw'
-            evidence.need(identity(root / k) == prior_manifest['members'][k], 'original execution block: ' + k)
-        prior_slice, selected = load(old / 'lifecycle-slice.json'), load(root / 'lifecycle-slice.json')
-        evidence.need(identity(old / 'lifecycle-slice.json') == prior_manifest['members']['lifecycle-slice.json'] and
-                      all(selected[k] == v for k, v in prior_slice.items()), 'original published lifecycle rows changed')
-        observed = portable_consumer(raw_consumer, consumer_log)
-        evidence.put(root / CONSUMER, observed)
-        copyfile(consumer_log, root / CONSUMER_LOG)
-        modules = set(observed['sources']) - {CLIENT}
-        for client in AUDITS:
-            modules.update(load(root / f'audit/{client}.sources.json'))
-        sources = set(SOURCES) | set(owned_paths(ROOT, modules))
+        root = temp / 'delivery'
+        unpack(prior, root, MANIFEST, RETAINED_SHA)
+        (root / MANIFEST).rename(root / RETAINED_MANIFEST)
+        retained = load(root / RETAINED_MANIFEST)
+        (root / 'source').rename(temp / 'prior-source')
+        sources = set(SOURCES) | {k[7:] for k in retained['members'] if k.startswith('source/')}
         extract_revision(revision, sources, root / 'source')
-        for k, expected in prior_manifest['members'].items():
-            if k.startswith('source/') and k[7:] not in READER:
-                evidence.need(identity(root / k) == expected, 'changed execution source: ' + k)
-        evidence.put(root / 'readback.json', evidence.check(root))
+        for path in POSITIONAL_READER:
+            historical = subprocess.check_output(['git', 'show', f'{EXECUTION}:{path}'], cwd=ROOT)
+            evidence.need((root / 'source' / path).read_bytes() == historical, 'changed positional parser: ' + path)
         files = {k: root / k for k in MEMBERS} | {f'source/{key}': root / 'source' / key for key in sources}
-        manifest = prior_manifest | {
-            'schema': SCHEMA,
-            'source': prior_manifest['source'] | {'revision': revision, 'executionRevision': EXECUTION,
-                                                  'priorManifestSha256': prior_sha},
-            'consumerExecution': {'originalReport': observed['originalReport'], 'executionLog': observed['executionLog'],
-                                  'executableSha256': observed['executable_sha256']},
-            'members': member_identity(files),
-        }
+        manifest = delivery_manifest(retained, revision, member_identity(files))
         encoded = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
         report = readback(root, manifest)
         manifest_sha = pack(archive, files, MANIFEST, encoded)
@@ -296,18 +305,14 @@ def main():
     issuer.add_argument('out', type=Path)
     issuer.add_argument('archive', type=Path)
     issuer.add_argument('--revision', required=True)
-    for required in ('prior', 'route', 'consumer-report', 'consumer-log'):
-        issuer.add_argument('--' + required, type=Path, required=True)
-    issuer.add_argument('--prior-manifest-sha256', required=True)
+    issuer.add_argument('--prior', type=Path, required=True, help='immutable v2 capsule')
     reader = subs.add_parser('verify')
     reader.add_argument('archive', type=Path)
     reader.add_argument('--manifest-sha256', required=True)
     reader.add_argument('--scratch', type=Path, required=True)
     args = parser.parse_args()
     if args.mode == 'issue':
-        result = issue(args.out.resolve(), args.archive.resolve(), args.revision, args.prior.resolve(),
-                       args.prior_manifest_sha256, args.route.resolve(), args.consumer_report.resolve(),
-                       args.consumer_log.resolve())
+        result = issue(args.out.resolve(), args.archive.resolve(), args.revision, args.prior.resolve())
     else:
         result = verify(args.archive.resolve(), args.manifest_sha256, args.scratch.resolve())
     print(json.dumps(result, sort_keys=True))

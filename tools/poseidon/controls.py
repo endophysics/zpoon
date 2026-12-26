@@ -13,6 +13,10 @@ from review_transport import load
 
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / 'lean'
+PROFILE = 'Compatible (Nullifier.primitives other)'
+PROFILE_POSITIVES = {'constants-shifted': 'key-first', 'wrong-capacity': 'key-first',
+                     'scalar-modulus-first': 'at-q-zero', 'wrong-fixed-base': 'above-q',
+                     'ignore-commitment-sign': 'cancelling-commitment'}
 
 
 def change(source, before, after):
@@ -41,20 +45,34 @@ def compiler_control(out, label, source, expected=None):
     return {'result': 'proof rejection', 'theorem': label, 'line': first['pos']['line']}
 
 
+def compatibility_clients(bridge):
+    bridge = bridge.split('/-- The selected Action circuit')[0] + 'end Zcash.Pools.Orchard.Statement.Ironwood\n'
+    header = f'theorem poseidonCompatible (other : Primitives) : {PROFILE} :='
+    caller = ('\nopen Zcash.Pools.Orchard Zcash.Pools.Orchard.Statement Zcash.Pools.Orchard.Statement.Ironwood\n'
+              f'example (other : Primitives) : {PROFILE} := poseidonCompatible other\n')
+    unagreed = change(bridge, header, f'theorem poseidonCompatible (other : Primitives) (_agree : {PROFILE}) : {PROFILE} :=')
+    return bridge + caller, unagreed + caller
+
+
+def compatibility_diagnostic(source):
+    lines = source.splitlines()
+    term = 'poseidonCompatible other'
+    return {'severity': 'error', 'kind': '[anonymous]',
+            'pos': {'line': len(lines), 'column': lines[-1].index(term)},
+            'data': f'Type mismatch\n  {term}\nhas type\n  {PROFILE} → {PROFILE}\n'
+                    f'but is expected to have type\n  {PROFILE}'}
+
+
 def proof_controls(out):
     arithmetic = (LEAN / 'Zcash/Primitives/Poseidon.lean').read_text()
     bridge = (LEAN / 'Zcash/Pools/Orchard/Statement/Ironwood/Poseidon.lean').read_text()
     normal = compiler_control(out, 'unchanged-arithmetic', arithmetic)
     normal_bridge = compiler_control(out, 'unchanged-bridge', bridge)
-    bridge = bridge.split('/-- The selected Action circuit')[0] + 'end Zcash.Pools.Orchard.Statement.Ironwood\n'
-    profile = 'Compatible (Nullifier.primitives other)'
-    header = f'theorem poseidonCompatible (other : Primitives) : {profile} :='
-    caller = ('\nopen Zcash.Pools.Orchard Zcash.Pools.Orchard.Statement Zcash.Pools.Orchard.Statement.Ironwood\n'
-              f'example (other : Primitives) : {profile} := poseidonCompatible other\n')
-    positive = compiler_control(out, 'closed-client', bridge + caller)
-    unagreed = change(bridge, header, f'theorem poseidonCompatible (other : Primitives) (_agree : {profile}) : {profile} :=')
-    line = len((unagreed + caller).splitlines())
-    compatibility = compiler_control(out, 'poseidonCompatible', unagreed + caller, (range(line, line + 1), 'Type mismatch'))
+    closed, unagreed = compatibility_clients(bridge)
+    positive = compiler_control(out, 'closed-client', closed)
+    diagnostic = compatibility_diagnostic(unagreed)
+    line = diagnostic['pos']['line']
+    compatibility = compiler_control(out, 'poseidonCompatible', unagreed, (range(line, line + 1), diagnostic['data']))
     return {'arithmetic': normal, 'bridge': normal_bridge, 'closed-client': positive,
             'reintroduced-agreement-premise': compatibility}
 
@@ -76,23 +94,27 @@ def swapped_hash(out, evidence_root):
     return {'result': 'behavioral mismatch', 'original': want, 'swapped': observed}
 
 
+def profile_controls(observed, probe, reference):
+    evidence.need(observed.keys() == PROFILE_POSITIVES.keys(), 'executed altered profile inventory')
+    result = {}
+    for name, unchanged in PROFILE_POSITIVES.items():
+        altered, original = observed[name], probe[unchanged]
+        evidence.need(altered == reference[name]['observed'] and original != altered,
+                      'altered profile disagrees with reference or unchanged case: ' + name)
+        result[name] = {'result': 'behavioral mismatch', 'original': original, 'altered': altered}
+    return result
+
+
 def altered_arithmetic(evidence_root, out):
     source = ROOT / 'tools/poseidon/MutationValues.lean'
     run = subprocess.run([selected_lake(), 'env', 'lean', '--run', source], cwd=LEAN,
                          capture_output=True, text=True, timeout=120, check=True)
     observed = json.loads(run.stdout)
     expected = load(evidence_root / 'controls.json')
-    selected = {'constants-shifted', 'wrong-capacity', 'scalar-modulus-first', 'wrong-fixed-base',
-                'ignore-commitment-sign'}
-    evidence.need(set(observed) == selected and all(observed[k] == expected[k]['observed'] for k in selected),
-                  'altered executable profiles differ from independently computed controls')
     probe = {row['case']: row['value'] for row in load(evidence_root / 'lean-compiled.json')}
-    positive = {'constants-shifted': 'key-first', 'wrong-capacity': 'key-first',
-                'scalar-modulus-first': 'at-q-zero', 'wrong-fixed-base': 'above-q',
-                'ignore-commitment-sign': 'cancelling-commitment'}
-    evidence.need(all(v != probe[positive[k]] for k, v in observed.items()), 'altered profile escaped the oracle')
+    result = profile_controls(observed, probe, expected)
     evidence.put(out / 'altered-arithmetic.json', observed)
-    return {k: {'result': 'behavioral mismatch', 'original': probe[positive[k]], 'altered': v} for k, v in observed.items()}
+    return result
 
 
 def source_controls(evidence_root, contexts, openings, results):
