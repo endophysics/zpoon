@@ -360,6 +360,7 @@ _LEAF_BOUNDARY = ("Zcash.Primitives.", "Zcash.Accounting.", "Zcash.Encoding.",
 _FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
                        "Zcash.Pools.Orchard.Statement.Ironwood")
 _IRONWOOD_TARGET = "ironwood_client"
+_IRONWOOD_BRIDGE = "Zcash.Experimental.NU8.Acceptance.Ironwood"
 _LINKED_STARTUP_TIMEOUT = 30
 _IRONWOOD_CHECK_TIMEOUT = 600
 _PUBLIC_TARGETS = {
@@ -398,7 +399,18 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     nodes = _scan(source, package, client_module=module)
     if boundary:
         _check_focused(nodes, boundary)
-    if target in _PUBLIC_TARGETS and any(name.startswith("Zcash.Experimental.") for name in nodes):
+    experimental = "Zcash.Experimental."
+    if target == _IRONWOOD_TARGET:
+        # Only the legacy client's explicit bridge may enter the experimental
+        # graph. Its transitive dependencies are selected by the pinned checkout.
+        for parent, node in nodes.items():
+            if parent.startswith(experimental):
+                continue
+            for edge in node["imports"]:
+                imported = edge["module"]
+                if imported.startswith(experimental) and (parent, imported) != (module, _IRONWOOD_BRIDGE):
+                    raise ValueError(f"Ironwood client imported outside its experimental bridge: {parent} -> {imported}")
+    elif target in _PUBLIC_TARGETS and any(name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "grouphash_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
