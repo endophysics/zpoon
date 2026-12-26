@@ -265,6 +265,31 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.assertTrue(any('allowance differs' in problem
                             for problem in self.proposed(selected, environment)['integrity']['violations']))
 
+    def test_bridge_certificate_trust_does_not_follow_reassigned_claims(self):
+        from zpoon import _certificate_claims
+        axiom = 'CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1'
+        owner = 'Zcash.Pools.Orchard.Statement.Ironwood'
+        endpoints = [owner + '.poseidonCompatible', owner + '.concreteNullifier']
+        document, environment = catalog(), export()
+        certificates = {name: [axiom] for name in endpoints}
+        document['ironwood_certificate_axioms'] = certificates
+        environment['axiom_modules'] = {axiom: 'CompElliptic.Curves.PastaOrder'}
+        for name in endpoints:
+            theorem = declaration(name, 'thm', constant('Prop'), axioms=(axiom,))
+            theorem['home_module'] = owner + '.Poseidon'
+            environment['declarations'].append(theorem)
+        claim = document['rules'][0]['claims'][0]
+
+        def violations(identifier, endpoint):
+            claim.update(id=identifier, declaration=endpoint)
+            document['allowed_axioms']['claims'] = _certificate_claims(document['rules'], certificates)
+            return self.proposed(document, environment)['integrity']['violations']
+
+        bridge = 'claim:orchard:poseidon-compatible'
+        self.assertEqual(violations(bridge, endpoints[0]), [])
+        for identifier, endpoint in [(bridge, endpoints[1]), ('claim:orchard:poseidon-schedule', endpoints[0])]:
+            self.assertIn(f'claim {identifier} uses unallowed axioms: {axiom}', violations(identifier, endpoint))
+
     def test_real_forbidden_import_path_is_rejected(self):
         policy = {
             "forbidden": [
