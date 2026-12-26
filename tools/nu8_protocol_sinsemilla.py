@@ -260,7 +260,7 @@ def read(out):
             return json.loads(next(rs))
         result = checks(out, attempt, oracle, identity, load(out / 'cases.json'))
         require(not qs.read(1) and not rs.read(1), 'surplus end of causal tape')
-    exact(result, load(out / 'readback.json'), 'detached state and trace readback')
+    exact(wire(result), wire(load(out / 'readback.json')), 'detached state and trace readback')
     print(json.dumps({'entrypoint': 'acceptance', 'mode': identity['mode'], 'states': list(result),
                       'width': identity['width'], 'revision': identity['revision']}, sort_keys=True))
 
