@@ -5,9 +5,8 @@ import argparse
 from dataclasses import asdict
 import json
 from pathlib import Path
-import shutil
 
-from poseidon import reference as ref
+from poseidon import lifecycle, reference as ref
 from review_transport import digest, load
 from utxo_provenance_reference import read_original
 import zip244_reference as v5
@@ -17,8 +16,8 @@ need = ref.need
 HEIGHTS = (422, 424, 426)
 OWNERS = ((422, 'orchard'), (424, 'orchard'), (424, 'ironwood'), (426, 'ironwood'))
 LINKS = (('orchard', 422, 0, 424, 0, 26041667), ('ironwood', 424, 0, 426, 0, 17351111))
-STEPS = ('candidate-422', 'candidate-424', 'candidate-426', 'funded-canonical', 'funded-alternate',
-         'funded-restored', 'healthy-continuation', 'orchard-funded-fork', 'ironwood-funded-fork')
+STEPS = (*(f'candidate-{height}' for height in HEIGHTS), *lifecycle.FORK,
+         'orchard-funded-fork', 'ironwood-funded-fork')
 
 
 def put(path, data):
@@ -62,9 +61,7 @@ def source_material(root):
 
 def prepare(route, out):
     out.mkdir(exist_ok=True)
-    for h in HEIGHTS:
-        name = f'{h:010}.raw'
-        shutil.copyfile(route / 'inputs/blocks' / name, out / name)
+    put(out / 'lifecycle-state.json', lifecycle.retain(route, out))
     selected = {row['step']: row['evidence'] for row in rows(route / 'observed/lifecycle.jsonl')
                 if row['step'] in STEPS}
     need(set(selected) == set(STEPS), 'retained route slice coverage')
@@ -79,20 +76,18 @@ def prepare(route, out):
     put(out / 'opening-input.json', openings)
 
 
-def checked_source(root, contexts, openings, results):
-    slice_ = load(root / 'lifecycle-slice.json')
-    producer = load(root / 'producer.json')
+def checked_source(route, slice_, contexts, openings, results):
     need(set(slice_) == set(STEPS), 'original slice families')
+    for height in HEIGHTS:
+        route.candidate(height, slice_[f'candidate-{height}'])
+    for step in lifecycle.FORK:
+        route.fork(step, slice_[step], slice_['candidate-424']['actions'])
     for (height, pool), (block, raw, request) in contexts.items():
         evidence = slice_[f'candidate-{height}']
         rows_ = [item for item in evidence['actions'] if item['pool'] == pool]
         component = request['component']
-        need(len(rows_) == len(component['actions']) and evidence['scope']['tip'] == block['blockHash'] and
-             evidence['scope']['profileSha256'] == producer['profile'], 'accepted owning scope or indexed count')
+        need(len(rows_) == len(component['actions']), 'accepted indexed bundle count')
         balance = int.from_bytes(bytes.fromhex(component['value_balance']), 'little', signed=True)
-        money = evidence['monetary'][pool]
-        need(money['contribution'] == -balance and money['installed'] == money['parent'] - balance,
-             'installed signed pool contribution')
         for i, (row, action) in enumerate(zip(rows_, component['actions'], strict=True)):
             source = block | dict(transactionIndex=1, actionIndex=i, nullifier=action['nullifier'],
                                   commitment=action['cmx'])
@@ -103,25 +98,11 @@ def checked_source(root, contexts, openings, results):
                 lo, hi = spans[k]
                 start, stop = block['transactionInterval']
                 need(start <= lo <= hi <= stop and raw[lo:hi].hex() == action[field], 'original field span: ' + k)
-            need(spans['ordinal'] == i and row['fullParent']['result'] == {'status': 'absent'} and
-                 row['precedingCandidate']['result'] == {'status': 'absent'}, 'predecessor freshness / ordinal')
+            need(spans['ordinal'] == i and row['anchor'] == component['anchor'] and
+                 row['flags'] == int(component['flags'], 16) and row['bundleBalance'] == balance,
+                 'original bundle ordinal, anchor, flags or signed value')
             need(row['spendAuth'] == dict(message=request['message'], rk=action['rk'],
                  signature=action['spend_auth_sig']), 'original SpendAuth and common digest')
-            info = row['insertion']['result']
-            need(info['status'] == 'present' and info['occurrence'] == {key: source[key] for key in (
-                'actionIndex', 'transactionIndex', 'height', 'nullifier', 'commitment')}, 'original insertion')
-    first_owner = slice_['funded-canonical']['owner']
-    previous_owner = first_owner - 1
-    for step, present in [('funded-canonical', True), ('funded-alternate', False),
-                          ('funded-restored', True), ('healthy-continuation', True)]:
-        owner = slice_[step]['owner']
-        need(owner > previous_owner, 'restored original reused the stale publication identity')
-        previous_owner = owner
-        routes = slice_[step]['routes']
-        original = [row for row in slice_['candidate-424']['actions']]
-        need([(row['pool'], row['event']) for row in routes] == [(row['pool'], row['source']) for row in original]
-             and all(r['interval']['status'] == ('present' if present else 'absent') for r in routes),
-             'original fork scope, restoration and continuation')
     for link, request, observed in zip(LINKS, openings, results, strict=True):
         pool, ch, ci, sh, si, amount = link
         need(observed['case'] == request['case'] and observed['rho'] == request['creator']['nullifier'] and
@@ -133,8 +114,14 @@ def checked_source(root, contexts, openings, results):
         created = [row for row in slice_[f'candidate-{ch}']['actions'] if row['pool'] == pool][ci]
         selected = [row for row in slice_[f'candidate-{sh}']['actions'] if row['pool'] == pool][si]
         need(evidence['created']['creator'] == created['source'] and evidence['selected'] == selected and
-             evidence['created']['controlledValue'] == amount, 'same original creator/spend indices')
-    return {'originalBundles': len(contexts), 'realSpends': len(LINKS), 'forkEvidence': 'scoped retained control'}
+             evidence['created']['controlledValue'] == amount and evidence['created']['path'] == created['newPath']
+             and evidence['created']['creatorRevision'] == created['revision']
+             and evidence['created']['creatorBundleFlags'] == created['flags'], 'same original creator/spend indices')
+        route.link(pool, ch, sh, evidence)
+    return {'originalBundles': len(contexts), 'realSpends': len(LINKS), 'forkEvidence': 'scoped retained control',
+            'exactCandidateActions': sum(len(slice_[f'candidate-{h}']['actions']) for h in HEIGHTS),
+            'exactForkIntervals': sum(len(slice_[s]['routes']) for s in lifecycle.FORK),
+            'retiredPublicationRefusals': len(lifecycle.STALE)}
 
 
 def arithmetic(root, tables, k):
@@ -160,7 +147,8 @@ def check(root):
                 spends=[True] * len(s['component']['actions']), binding=True,
                 nullifiers=[a['nullifier'] for a in s['component']['actions']]) for s in proofs]
     need(load(root / 'sdk-verified.json') == verified, 'proof, exact public nullifiers or authorization')
-    source = checked_source(root, contexts, openings, load(root / 'sdk-openings.json'))
+    source = checked_source(lifecycle.Route(root), load(root / 'lifecycle-slice.json'),
+                            contexts, openings, load(root / 'sdk-openings.json'))
     operations = arithmetic(root, tables, k)
     need(operations == load(root / 'arithmetic-input.json'), 'independent arithmetic inventory')
     expected = [dict(case=s['case'], value=ref.expected(s, tables, k)) for s in operations]
