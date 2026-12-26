@@ -228,14 +228,22 @@ def verify(delivery, pin, out):
                            fixtures['manifest']['sha256'])
     require(ids == fixtures and fresh == cases, 'worker and independent input products disagree')
     sessions = [routes / name for name in LANES]
+    anchor = proofs / 'compiled-identities.json'
+    require(anchor.is_file(), 'compiled worker record')
+    compiled = transport.load(anchor)
+    require(isinstance(compiled, dict), 'compiled worker record')
+    ledgers, versions, workers = {}, {}, {}
     for session in sessions:
+        result = nu8_route.verify(session, cases, providers, fixtures, compiled=compiled)
+        require(session.name == result['entrypoint'] + '-' + result['mode'], 'substituted worker lane')
         identity = transport.load(session / 'identity.json')
         require(identity['tools']['lean'] == compiler['version'] and
                 identity['tools']['dependencies'] == file_info(source / 'lean/lake-manifest.json'), 'worker toolchain')
         require(identity['relaySource'] == file_info(ROOT / 'tools/redpallas/nu8_route_proxy.py'), 'relay mismatch')
-        result = nu8_route.verify(session, cases, providers, fixtures)
-        require(session.name == result['entrypoint'] + '-' + result['mode'], 'substituted worker lane')
-    summary = nu8_route.matrix(sessions)
+        ledgers[session.name] = result['ledger']
+        versions[session.name] = result['versions']
+        workers[result['entrypoint']] = result['worker']
+    summary = nu8_route.matrix(sessions, compiled=compiled)
     require(digest(summary) == digest(transport.load(routes / 'comparison.json')), 'mode comparison mismatch')
     primitive_dir = witnesses / 'primitive'
     controls = primitive.controls(primitive_dir / 'raw')
@@ -247,7 +255,8 @@ def verify(delivery, pin, out):
     v7 = nu8_primitive.readback(primitive_dir / 'v7', [traces], programs, {k: native[k] for k in ('sha256', 'bytes')})
     return {'revision': record['revision'], 'contract': record['contract'], 'scope': record['status'],
             'audits': audits, 'clients': api, 'raw': controls['pristine'], 'rawControls': len(controls['controls']),
-            'v7': v7, 'routes': summary['lanes'], 'published': summary['published']}
+            'v7': v7, 'routes': summary['lanes'], 'published': summary['published'],
+            'ledgers': ledgers, 'signatureVersions': versions, 'workers': workers, 'compiledIdentities': file_info(anchor)}
 
 
 def main():

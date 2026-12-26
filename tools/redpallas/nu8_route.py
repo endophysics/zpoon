@@ -7,19 +7,46 @@ from pathlib import Path
 import shlex
 import sys
 
-from nu8_route_compare import compare_attempt, digest, fully_shielded, require, wire
-from nu8_route_inputs import (BASE, FAILURES, ROOT, build_identity, capsule, file_info, load, new_cases,
+from nu8_route_compare import compare_attempt, digest, fully_shielded, hex_bytes, nat, require, wire
+from nu8_route_inputs import (BASE, FAILURES, ROOT, build_identity, capsule, file_info, new_cases,
                               program, save, setup, write_capsule)
 from nu8_route_proxy import packets, write
 
 sys.path.insert(0, str(ROOT / 'tools'))
 from bonsai_session import Session
-from v7_digest_json import loads
+from v7_digest_json import load, loads
+import nu8_ledger
+import nu8_worker
+
+
+def recovery_source(trace, raw):
+    """The one-shot recovery exchange belongs to the original coinbase, not another batch."""
+    coinbase = [row['request'] for row in trace.get('shielded', [])
+                if row['request']['pool'] == 'ironwood' and nat(row['request']['scope']['ordinal']) == 0]
+    recovery = trace.get('recovery', [])
+    require(len(recovery) == len(coinbase), 'native ledger: recovery ownership')
+    for job, row in zip(coinbase, recovery, strict=True):
+        request = row['request']
+        require(request['rawSha256'] == trace['scope']['fingerprint'] == sha256(raw).hexdigest(),
+                'native ledger: recovery block')
+        actions = job['bundle']['actions']
+        require(len(actions) == len(request['actions']), 'native ledger: recovery action inventory')
+        start, stop = map(nat, job['scope']['source'] if 'key' in job['scope']
+                          else (job['scope']['start'], job['scope']['stop']))
+        for action, encoded in zip(actions, request['actions'], strict=True):
+            payload = hex_bytes(encoded, 820)
+            at = raw.find(payload, start, stop)
+            require(at >= 0 and encoded.startswith(''.join(action[k] for k in ('cv', 'nf', 'rk', 'cmx', 'epk'))),
+                    'native ledger: recovery action source')
+            start = at + len(payload)
 
 
 class Lane:
-    def __init__(self, worker, out, cases, selection, enabled, width, *, capture=True):
+    def __init__(self, worker, out, cases, observations, selection, enabled, width, *, capture=True):
         self.capture = capture
+        self.observations = observations
+        self.ledger = Counter(processes=0, packets=0, recovery=0, emptySteps=0)
+        self.last_release_ns = 0
         self.worker = worker
         self.out = out
         self.cases = cases
@@ -83,7 +110,12 @@ class Lane:
         if self.selection:
             require(r['owner'][2] >= before['owner'][2], f'{label}: journal revision regressed')
         require(len(r['attempts']) == len(inputs), f'{label}: executed candidate inventory')
-        native = packets(folder)
+        ledger = nu8_ledger.validate(folder, r['attempts'], self.width, rendezvous=control['rendezvous'],
+                                     after_ns=self.last_release_ns)
+        native = ledger.packets
+        self.last_release_ns = ledger.end_ns
+        self.ledger.update(processes=ledger.processes, packets=len(native), emptySteps=int(not ledger.processes),
+                           recovery=sum(len(a.get('recovery', [])) for a in r['attempts']))
         rows = []
         used = 0
         for i, (name, trace) in enumerate(zip(inputs, r['attempts'], strict=True)):
@@ -102,6 +134,11 @@ class Lane:
             row = compare_attempt(trace, c['raw'], when, job, direct,
                                   enabled=self.enabled, expected=attempt if i == len(inputs) - 1 else 'ok',
                                   fault=fault if i == len(inputs) - 1 else None, failed_site=failed_site)
+            if name in self.observations:
+                prior = self.observations[name]
+                require(row['jobs'] == prior['jobs'] and digest(row['native']) == digest(prior['native']),
+                        f'{label}: retained shielded inventory')
+            recovery_source(trace, c['raw'])
             deferred = trace['status'] == 'timeDeferred'
             if deferred:
                 require(when + 7200 < int.from_bytes(c['raw'][100:104], 'little') and
@@ -127,10 +164,6 @@ class Lane:
                 row['fullyShielded'] = fully_shielded(trace, row['native'])
             rows.append(row)
         require(used == len(native), f'{label}: unowned physical native jobs')
-        if control['rendezvous']:
-            earlier, = [p for p in native if p['request']['pool'] == 'orchard' and int(p['request']['scope']['ordinal']) == 2]
-            later, = [p for p in native if p['fault'] == 'later-mismatch']
-            require(earlier['startedNs'] < later['releaseNs'] < earlier['releaseNs'], 'later speculative release not observed first')
         if fault == 'replay-labels':
             donor, = [p for p in packets(Path(control['previous'])) if p['request']['pool'] == 'orchard' and
                       int(p['request']['scope']['ordinal']) == 2]
@@ -329,34 +362,42 @@ class RecordedSession:
 def native_identity(root):
     root = root / 'native'
     require(root.is_dir(), 'physical native ledger is absent')
-    files = {path.relative_to(root).as_posix(): file_info(path) for directory in root.iterdir()
+    directories = list(root.iterdir())
+    require(all(p.is_dir() and not p.is_symlink() for p in directories), 'native ledger: unexpected step member')
+    files = {path.relative_to(root).as_posix(): file_info(path) for directory in directories
              for path in directory.iterdir() if path.name.startswith(('packet-', 'process-', 'stderr-'))}
     return {'sha256': digest(files), 'files': len(files), 'bytes': sum(f['bytes'] for f in files.values())}
 
 
-def verify(path, cases, prior, fixtures):
+def verify(path, cases, prior, fixtures, *, compiled=None):
     result = load(path / 'result.json')
     for key, name in (('request', 'requests.jsonl'), ('stdout', 'stdout.jsonl'),
                       ('stderr', 'stderr'), ('readback', 'readback.json'), ('identity', 'identity.json')):
         require(result[key] == file_info(path / name), f'{key}: saved frame identity')
-    require(result['exit'] == 0 and result['native'] == native_identity(path), 'saved process exit or physical ledger identity')
+    require(type(result['exit']) is int and result['exit'] == 0 and result['native'] == native_identity(path),
+            'saved process exit or physical ledger identity')
     identity = load(path / 'identity.json')
     require(digest(identity['provider']) == digest(prior) and identity['fixtures'] == fixtures,
             'detached prerequisite identity')
     report = load(path / 'readback.json')
     entry, mode = report['entrypoint'], report['mode']
     require(entry in ('acceptance', 'selection') and mode in ('default', 'serial', '1', '4'), 'saved route identity')
+    nu8_worker.validate(identity, entry, compiled)
     width = None if mode in ('serial', 'default') else int(mode)
     enabled = mode != 'default'
     require(identity['command'] == route_command(entry, enabled, width, prior), 'saved command')
     with (path / 'requests.jsonl').open('rb') as qs, (path / 'stdout.jsonl').open('rb') as rs:
         tape = RecordedSession(qs, rs)
-        lane = Lane(tape, path, cases, entry == 'selection', enabled, width, capture=False)
+        lane = Lane(tape, path, cases, prior['observations'], entry == 'selection', enabled, width, capture=False)
         (lane.selector if lane.selection else lane.acceptance)()
         tape.finish()
+    require({p.name for p in (path / 'native').iterdir()} == lane.steps.keys(), 'native ledger: unexpected step')
     require(digest(readback(lane, entry, mode)) == digest(report), 'detached comparison differs from recorded readback')
+    versions = {kind: sorted({s['version'] for step in lane.steps.values() for a in step['attempts'] for s in a[kind]})
+                for kind in ('native', 'redpallas')}
     return {'status': 'passed', 'scope': 'detached readback only; programs were not executed or re-identified',
-            'entrypoint': entry, 'mode': mode, 'inputReceipt': result['readback']}
+            'entrypoint': entry, 'mode': mode, 'inputReceipt': result['readback'], 'ledger': dict(lane.ledger),
+            'versions': versions, 'worker': identity['worker'], 'buildRecordCompared': compiled is not None}
 
 
 def route_command(entry, enabled, width, prior):
@@ -385,10 +426,11 @@ def run(args, prefix, providers, cases, prior, fixtures):
     identity = {'command': logical, 'worker': program(exe), 'tools': build_identity(),
                 'relaySource': file_info(Path(__file__).with_name('nu8_route_proxy.py')),
                 'provider': prior, 'fixtures': fixtures}
+    nu8_worker.validate(identity, args.entrypoint)
     save(out / 'identity.json', identity)
     with Session(actual, cwd=ROOT, timeout=args.timeout, step_timeout=args.step_timeout,
                  stdout_path=out / 'stdout.jsonl', stderr_path=out / 'stderr') as child:
-        lane = Lane(child, out, cases, selection, enabled, width)
+        lane = Lane(child, out, cases, prior['observations'], selection, enabled, width)
         try:
             (lane.selector if selection else lane.acceptance)()
             child.finish()
@@ -399,11 +441,11 @@ def run(args, prefix, providers, cases, prior, fixtures):
                                   identity=file_info(out / 'identity.json'), native=native_identity(out)))
 
 
-def matrix(paths):
+def matrix(paths, *, compiled=None):
     reports, identities = {}, {}
     for path in paths:
         result = load(path / 'result.json')
-        require(result['exit'] == 0 and result['readback'] == file_info(path / 'readback.json') and
+        require(type(result['exit']) is int and result['exit'] == 0 and result['readback'] == file_info(path / 'readback.json') and
                 result['identity'] == file_info(path / 'identity.json'), 'session receipt identity')
         report = load(path / 'readback.json')
         require(report['complete'], 'incomplete live qualification lane')
@@ -411,6 +453,7 @@ def matrix(paths):
         require(key not in reports, 'duplicate route lane')
         reports[key] = report
         identities[key] = load(path / 'identity.json')
+        nu8_worker.validate(identities[key], key[0], compiled)
     require(set(reports) == {(e, m) for e in ('acceptance', 'selection') for m in ('default', 'serial', '1', '4')},
             'missing mandatory production route modes')
     reference = identities['acceptance', 'default']
@@ -486,14 +529,21 @@ def main():
     p = sub.add_parser('compare')
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('runs', type=Path, nargs='+')
+    for operation in ('verify', 'compare'):
+        sub.choices[operation].add_argument('--compiled-identities', type=Path,
+                                            help='selected unchanged-build record (mandatory in release readback)')
     args = parser.parse_args()
+    compiled = None
+    if getattr(args, 'compiled_identities', None):
+        compiled = load(args.compiled_identities)
+        require(isinstance(compiled, dict), 'compiled worker record')
     if args.operation == 'compare':
-        save(args.out, matrix(args.runs))
+        save(args.out, matrix(args.runs, compiled=compiled))
     elif args.operation == 'verify' and args.capsule is not None:
         if not args.capsule_sha256 or args.broader or args.transition or args.fresh or args.manifest_sha256:
             parser.error('capsule verify requires its trusted SHA-256 and no external inputs')
         cases, prior, fixtures = capsule(args.capsule, args.capsule_sha256)
-        save(args.out, verify(args.session, cases, prior, fixtures))
+        save(args.out, verify(args.session, cases, prior, fixtures, compiled=compiled))
     else:
         if not args.broader or not args.transition:
             parser.error('provide --broader and --transition, or verify a pinned --capsule')
@@ -508,7 +558,7 @@ def main():
             if args.seal_inputs is not None:
                 write_capsule(args.seal_inputs, cases, prior, fixtures)
         elif args.operation == 'verify':
-            save(args.out, verify(args.session, cases, prior, fixtures))
+            save(args.out, verify(args.session, cases, prior, fixtures, compiled=compiled))
         else:
             run(args, prefix, providers, cases, prior, fixtures)
 
