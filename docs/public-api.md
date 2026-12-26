@@ -150,6 +150,11 @@ Staged exchange truth and resource bounds, the surrounding deployment, other
 native checks and parent fidelity are separate from signature verification.
 See the [arithmetic client](../examples/public/RedJubjubClient.lean) and
 [installed-use client](../examples/public/RedJubjubBalance.lean).
+Run both as external Lake consumers with `python3 -B tools/public_consumer.py
+--target redjubjub_client --target redjubjub_balance`. Only the latter
+imports historical validation. Before any local signature diagnosis, the
+receipt prefix must match the prepared jobs, including the complete ordered
+previous outputs; a foreign context is an association failure.
 
 ## Reusable hashes
 
