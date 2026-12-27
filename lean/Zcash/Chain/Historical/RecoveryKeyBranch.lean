@@ -2,6 +2,7 @@ module
 
 public import Zcash.Chain.Historical.RecoveryKeys
 public import Zcash.Chain.Historical.BranchSourceProofs
+import all Zcash.Chain.Historical.BranchExec
 import all Zcash.Validation.Historical.MixedBlockValidationExec
 
 @[expose] public section
@@ -22,10 +23,31 @@ def guardRecoveryKeys [Monad m] (check : Checker m) : Checker m := fun c x => do
     | .error e => return .error (.finish e)
     | .ok () => return .ok ok
 
-abbrev validateRecoveryKeys (p : Interpreters) : Checker Id := guardRecoveryKeys (validate p)
+/-- Check the prepared recovery claims before ordinary completion can mask
+a provider contradiction. Preparation failures retain their original meaning. -/
+@[no_expose]
+def validateRecoveryKeys (p : Interpreters) : Checker Id := fun c x =>
+  let input := x.source
+  match MixedBlockValidation.prepare p.sha p.blake c.active.state ⟨input.raw, 0, input.raw.size⟩ input.receivedAt with
+  | .error e => .error (.prepare e)
+  | .ok scope => match RecoveryKeys.finish p.blake p.sinsemilla p.pedersen scope x.receipts with
+    | .error e => .error (.finish e)
+    | .ok result => .ok (Checked.mk result)
 
-abbrev validateRecoveryKeysM [Monad m] (backend : Backend m) : Checker m :=
-  guardRecoveryKeys (validateM backend)
+/-- Check the authorized receipts, not the unaugmented candidate receipts.
+The inspector sees the selected finisher's verdict, including local refusals. -/
+@[no_expose]
+def validateRecoveryKeysM [Monad m] (backend : Backend m) : Checker m := fun c x => do
+  match ← prepareM backend c x.source with
+  | .error e => return .error (.prepare e)
+  | .ok scope =>
+    let calls ← backend.authorize scope x.receipts
+    let result ← RecoveryKeys.finishM calls.blake calls.history calls.note calls.sapling backend.job calls.noteJob
+      scope calls.receipts
+    calls.inspect result
+    match result with
+    | .error e => return .error (.finish e)
+    | .ok accepted => return .ok (Checked.mk accepted)
 
 def RecoveryKeyChecked (edge : Edge) : Prop :=
   RecoveryKeys.check edge.result.checked.scope edge.result.receipts = .ok ()
@@ -61,23 +83,43 @@ theorem guardRecoveryKeys_refines {p : Interpreters} {check : Checker Id} (sound
   ⟨fun c x ok success => sound c x ok (guardRecoveryKeys_success success).1,
     fun _ _ _ success => (guardRecoveryKeys_success success).2⟩
 
-theorem validateRecoveryKeys_refines (p : Interpreters) : RecoveryKeyRefines p (validateRecoveryKeys p) :=
-  guardRecoveryKeys_refines (validate_refines p)
-
-/-- The same scope used for preparation is used by the pure finisher. The
-ordinary finisher supplies that equality, not a separate postflight premise. -/
 theorem validateRecoveryKeys_steps {p c x} {ok : Checked c x}
     (success : validateRecoveryKeys p c x = .ok ok) :
     ∃ scope, MixedBlockValidation.prepare p.sha p.blake c.active.state
         ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok scope ∧
       RecoveryKeys.finish p.blake p.sinsemilla p.pedersen scope x.receipts = .ok ok.result := by
-  obtain ⟨ordinary, checked⟩ := guardRecoveryKeys_success success
-  obtain ⟨scope, ready, done⟩ := validate_steps ordinary
-  obtain ⟨_, _, _, _, binding, receipts, _⟩ :=
-    MixedBlockValidation.finish_success_plans p.blake scope x.receipts ok.result done
-  change RecoveryKeys.check ok.result.checked.scope ok.result.receipts = .ok () at checked
-  rw [binding, receipts] at checked
-  exact ⟨scope, ready, by simpa [RecoveryKeys.finish, checked, bind, Except.bind] using done⟩
+  unfold validateRecoveryKeys at success
+  dsimp only at success
+  split at success
+  · contradiction
+  · rename_i scope ready
+    split at success
+    · contradiction
+    · rename_i result finished
+      cases success
+      exact ⟨scope, ready, finished⟩
+
+theorem validateRecoveryKeys_refines (p : Interpreters) : RecoveryKeyRefines p (validateRecoveryKeys p) := by
+  constructor
+  · intro c x ok success
+    obtain ⟨_, ready, finished⟩ := validateRecoveryKeys_steps success
+    exact .pure ready (RecoveryKeys.finish_checked finished).2
+  · intro c x ok success
+    obtain ⟨_, _, finished⟩ := validateRecoveryKeys_steps success
+    exact RecoveryKeys.finish_success_gate finished
+
+theorem validateRecoveryKeys_decide {p c} {x : Candidate} {scope}
+    (ready : MixedBlockValidation.prepare p.sha p.blake c.active.state
+      ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok scope) :
+    validateRecoveryKeys p c x =
+      match RecoveryKeys.check scope x.receipts with
+      | .error e => .error (.finish e)
+      | .ok () => validate p c x := by
+  cases gate : RecoveryKeys.check scope x.receipts with
+  | error e => simp [validateRecoveryKeys, ready, RecoveryKeys.finish, gate, bind, Except.bind]
+  | ok u =>
+    cases u
+    simp [validateRecoveryKeys, validate, ready, RecoveryKeys.finish, gate, bind, Except.bind] <;> rfl
 
 private theorem staged_returned {exchange history note sapling job noteJob scope receipts result}
     (done : MixedBlockValidation.finishM (m := Id) exchange history note sapling job noteJob scope receipts = .ok result) :
@@ -97,22 +139,50 @@ private theorem staged_returned {exchange history note sapling job noteJob scope
     cases done
     exact ⟨bound, rfl⟩
 
-/-- On a staged success the guard is the postflight on the same prepared scope
-and receipts passed to the finisher. This association does not depend on the
-truthfulness of the transports. The ordinary refinement still does. -/
 theorem validateRecoveryKeysM_steps {backend : Backend Id} {c x} {ok : Checked c x}
     (success : validateRecoveryKeysM backend c x = .ok ok) :
     ∃ scope, prepareM backend c x.source = .ok scope ∧
       let calls : Exchanges Id := backend.authorize scope x.receipts
       RecoveryKeys.finishM (m := Id) calls.blake calls.history calls.note calls.sapling backend.job calls.noteJob
         scope calls.receipts = .ok ok.result := by
-  obtain ⟨ordinary, checked⟩ := guardRecoveryKeys_success success
-  obtain ⟨scope, ready, done⟩ := validateM_steps ordinary
-  dsimp only at done
-  obtain ⟨binding, receipts⟩ := staged_returned done
-  change RecoveryKeys.check ok.result.checked.scope ok.result.receipts = .ok () at checked
-  rw [binding, receipts] at checked
-  exact ⟨scope, ready, by simpa [RecoveryKeys.finishM, checked] using done⟩
+  simp only [validateRecoveryKeysM, bind, pure] at success
+  split at success
+  · contradiction
+  · rename_i scope ready
+    split at success
+    · contradiction
+    · rename_i result finished
+      cases success
+      exact ⟨scope, ready, finished⟩
+
+/-- On the exact authorized receipt vector a provider contradiction has
+precedence even if the ordinary finisher would also have rejected the block. -/
+theorem validateRecoveryKeysM_decide {backend : Backend Id} {c x scope}
+    (ready : prepareM backend c x.source = .ok scope) :
+    validateRecoveryKeysM backend c x =
+      match RecoveryKeys.check scope (backend.authorize scope x.receipts : Exchanges Id).receipts with
+      | .error e => .error (.finish e)
+      | .ok () => validateM backend c x := by
+  cases gate : RecoveryKeys.check scope (backend.authorize scope x.receipts : Exchanges Id).receipts with
+  | error e => simp [validateRecoveryKeysM, ready, RecoveryKeys.finishM, gate, bind, pure]
+  | ok u =>
+    cases u
+    simp [validateRecoveryKeysM, validateM, ready, RecoveryKeys.finishM, gate, bind, pure] <;> rfl
+
+theorem validateRecoveryKeysM_refines {p : Interpreters} {backend : Backend Id}
+    (sound : Refines p (validateM backend)) : RecoveryKeyRefines p (validateRecoveryKeysM backend) := by
+  have observed : ∀ c x ok, validateRecoveryKeysM backend c x = .ok ok →
+      validateM backend c x = .ok ok ∧ RecoveryKeyChecked (recorded ok) := by
+    intro c x ok success
+    obtain ⟨scope, ready, finished⟩ := validateRecoveryKeysM_steps success
+    dsimp only at finished
+    obtain ⟨checked, ordinary⟩ := RecoveryKeys.finishM_checked finished
+    have same := validateRecoveryKeysM_decide ready
+    rw [success, checked] at same
+    obtain ⟨binding, receipts⟩ := staged_returned ordinary
+    exact ⟨same.symm, by simpa only [RecoveryKeyChecked, recorded, binding, receipts] using checked⟩
+  exact ⟨fun c x ok success => sound c x ok (observed c x ok success).1,
+    fun c x ok success => (observed c x ok success).2⟩
 
 structure RecoveryKeyCertified (p : Interpreters) (path : Path) : Prop where
   history : Certified p path
@@ -151,15 +221,15 @@ private theorem rebuild_keys {p : Interpreters} {check : Checker Id} (sound : Re
 /-- The controller installs only newly guarded edges and reuses the actual
 retained cut of the already certified path. No recovery premise is needed
 for any edge of the replacement suffix. -/
-theorem switch_guardRecoveryKeys {p : Interpreters} {check : Checker Id} (sound : Refines p check)
+theorem RecoveryKeyRefines.switch_success {p : Interpreters} {check : Checker Id} (sound : RecoveryKeyRefines p check)
     {c : Controller} {keys blocks} (prior : RecoveryKeyCertified p c.active)
-    (success : (switchM (guardRecoveryKeys check) c keys blocks).failure = none) :
-    let next := (switchM (guardRecoveryKeys check) c keys blocks).published
+    (success : (switchM check c keys blocks).failure = none) :
+    let next := (switchM check c keys blocks).published
     RecoveryKeyCertified p next.active ∧ c.generation < next.generation ∧
       ∃ base old fresh, rewind c.generation c.active keys = .ok base ∧ RecoveryKeyCertified p base ∧
         Extension p base old c.active ∧ Extension p base fresh next.active ∧
         fresh.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ fresh, RecoveryKeyChecked edge := by
-  have advanced := switch_fresh (guardRecoveryKeys check) c keys blocks
+  have advanced := switch_fresh check c keys blocks
   cases cut : rewind c.generation c.active keys with
   | error e => simp [switchM, cut, pure] at success
   | ok base =>
@@ -170,13 +240,12 @@ theorem switch_guardRecoveryKeys {p : Interpreters} {check : Checker Id} (sound 
       apply prior.checked
       rw [discarded.records]
       exact List.mem_append_right old.reverse member
-    cases built : rebuildM (guardRecoveryKeys check) ⟨base, c.generation⟩ 0 blocks with
+    cases built : rebuildM check ⟨base, c.generation⟩ 0 blocks with
     | error stop => simp [switchM, cut, built, bind, pure, settle] at success
     | ok work =>
-      obtain ⟨fresh, replacement, sources, checked⟩ := rebuild_keys (guardRecoveryKeys_refines sound)
-        (base := base) .here built
+      obtain ⟨fresh, replacement, sources, checked⟩ := rebuild_keys sound (base := base) .here built
       simp only [List.nil_append] at replacement
-      have published : (switchM (guardRecoveryKeys check) c keys blocks).published.active = work.active := by
+      have published : (switchM check c keys blocks).published.active = work.active := by
         simp only [switchM, cut, built, bind, pure, settle]
         split <;> rfl
       have final : RecoveryKeyCertified p work.active := by
@@ -186,6 +255,16 @@ theorem switch_guardRecoveryKeys {p : Interpreters} {check : Checker Id} (sound 
         exact member.elim (checked edge) (fun earlier => retained.checked earlier)
       exact ⟨published ▸ final, advanced, base, old, fresh, rfl, retained, discarded,
         published ▸ replacement, sources, checked⟩
+
+theorem switch_guardRecoveryKeys {p : Interpreters} {check : Checker Id} (sound : Refines p check)
+    {c : Controller} {keys blocks} (prior : RecoveryKeyCertified p c.active)
+    (success : (switchM (guardRecoveryKeys check) c keys blocks).failure = none) :
+    let next := (switchM (guardRecoveryKeys check) c keys blocks).published
+    RecoveryKeyCertified p next.active ∧ c.generation < next.generation ∧
+      ∃ base old fresh, rewind c.generation c.active keys = .ok base ∧ RecoveryKeyCertified p base ∧
+        Extension p base old c.active ∧ Extension p base fresh next.active ∧
+        fresh.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ fresh, RecoveryKeyChecked edge :=
+  (guardRecoveryKeys_refines sound).switch_success prior success
 
 private theorem issued_stops {check : Checker Id} {work blocks scope x}
     (issued : Issued check work blocks scope x) {reason}
@@ -204,6 +283,15 @@ private theorem issued_stops {check : Checker Id} {work blocks scope x}
     simp only [install]
     omega
 
+private theorem switch_issued_refusal {check : Checker Id} {c : Controller} {keys blocks base scope x reason}
+    (cut : rewind c.generation c.active keys = .ok base)
+    (issued : Issued check ⟨base, c.generation⟩ blocks scope x)
+    (refused : check scope x = .error reason) :
+    switchM check c keys blocks =
+      ⟨⟨c.active, scope.generation + 1⟩, some reason, scope.generation - c.generation⟩ := by
+  obtain ⟨_, stopped⟩ := issued_stops issued refused 0
+  simp [switchM, cut, stopped, bind, pure, settle]
+
 /-- A local contradiction on the actual successful ordinary result is the
 reason the issued check stops. The whole private prefix is discarded, and the
 reported progress counts precisely the installations before that scope. -/
@@ -214,10 +302,45 @@ theorem switch_recoveryKey_veto {check : Checker Id} {c : Controller} {keys bloc
     (veto : RecoveryKeys.check ok.result.checked.scope ok.result.receipts = .error reason) :
     switchM (guardRecoveryKeys check) c keys blocks =
       ⟨⟨c.active, scope.generation + 1⟩, some (.finish reason), scope.generation - c.generation⟩ := by
-  have refused : guardRecoveryKeys check scope x = .error (.finish reason) := by
-    simp only [guardRecoveryKeys_decide ordinary, veto]
-  obtain ⟨_, stopped⟩ := issued_stops issued refused 0
-  simp [switchM, cut, stopped, bind, pure, settle]
+  apply switch_issued_refusal cut issued
+  simp only [guardRecoveryKeys_decide ordinary, veto]
+
+/-- A typed staged switch stops at the local veto even when ordinary
+completion would itself refuse. No private edge is published. -/
+theorem switch_validateRecoveryKeysM_veto {backend : Backend Id} {c : Controller} {keys blocks base scope x prepared reason}
+    (cut : rewind c.generation c.active keys = .ok base)
+    (issued : Issued (validateRecoveryKeysM backend) ⟨base, c.generation⟩ blocks scope x)
+    (ready : prepareM backend scope x.source = .ok prepared)
+    (veto : RecoveryKeys.check prepared (backend.authorize prepared x.receipts : Exchanges Id).receipts = .error reason) :
+    switchM (validateRecoveryKeysM backend) c keys blocks =
+      ⟨⟨c.active, scope.generation + 1⟩, some (.finish reason), scope.generation - c.generation⟩ := by
+  apply switch_issued_refusal cut issued
+  simp only [validateRecoveryKeysM_decide ready, veto]
+
+private theorem retry_after_stop {check : Checker Id} {c : Controller} {keys blocks scope y reason}
+    (failed : switchM check c keys blocks =
+      ⟨⟨c.active, scope + 1⟩, some (.finish reason), scope - c.generation⟩)
+    {retry : Checked ⟨c.active, scope + 1⟩ y}
+    (candidate : check ⟨c.active, scope + 1⟩ y =
+      match RecoveryKeys.check retry.result.checked.scope retry.result.receipts with
+      | .error e => .error (.finish e)
+      | .ok () => .ok retry) :
+    let stopped := switchM check c keys blocks
+    stopped.published.active = c.active ∧ c.generation < stopped.published.generation ∧
+      scope < stopped.published.generation ∧
+      switchM check stopped.published [] [y] =
+        match RecoveryKeys.check retry.result.checked.scope retry.result.receipts with
+        | .error e => ⟨retire stopped.published, some (.finish e), 0⟩
+        | .ok () => ⟨install retry, none, 1⟩ := by
+  have advanced := switch_fresh check c keys blocks
+  simp only [failed] at advanced ⊢
+  refine ⟨trivial, advanced, Nat.lt_succ_self _, ?_⟩
+  cases decision : RecoveryKeys.check retry.result.checked.scope retry.result.receipts with
+  | error e =>
+    simp [switchM, rewind, rebuildM, candidate, decision, bind, pure, settle, retire]
+  | ok u =>
+    cases u
+    simp [switchM, rewind, rebuildM, candidate, decision, bind, pure, settle]
 
 /-- Restart from the retained path in a strictly newer generation, even
 relative to the abandoned private scope. The retry's outcome is determined
@@ -236,15 +359,28 @@ theorem retry_after_recoveryKey_veto {check : Checker Id} {c : Controller} {keys
         match RecoveryKeys.check retry.result.checked.scope retry.result.receipts with
         | .error e => ⟨retire failed.published, some (.finish e), 0⟩
         | .ok () => ⟨install retry, none, 1⟩ := by
-  have failed := switch_recoveryKey_veto cut issued ordinary veto
-  have advanced := switch_fresh (guardRecoveryKeys check) c keys blocks
-  simp only [failed] at advanced ⊢
-  refine ⟨trivial, advanced, Nat.lt_succ_self _, ?_⟩
-  cases decision : RecoveryKeys.check retry.result.checked.scope retry.result.receipts with
-  | error e =>
-    simp [switchM, rewind, rebuildM, guardRecoveryKeys_decide candidate, decision, bind, pure, settle, retire]
-  | ok u =>
-    cases u
-    simp [switchM, rewind, rebuildM, guardRecoveryKeys_decide candidate, decision, bind, pure, settle]
+  exact retry_after_stop (switch_recoveryKey_veto cut issued ordinary veto) (guardRecoveryKeys_decide candidate)
+
+/-- Retry the typed staged checker from the retained path, using the new
+candidate's own recovery decision to determine whether it installs. -/
+theorem retry_after_validateRecoveryKeysM_veto {backend : Backend Id} {c : Controller} {keys blocks base scope x y prepared reason}
+    (cut : rewind c.generation c.active keys = .ok base)
+    (issued : Issued (validateRecoveryKeysM backend) ⟨base, c.generation⟩ blocks scope x)
+    (ready : prepareM backend scope x.source = .ok prepared)
+    (veto : RecoveryKeys.check prepared (backend.authorize prepared x.receipts : Exchanges Id).receipts = .error reason)
+    {retry : Checked ⟨c.active, scope.generation + 1⟩ y}
+    (candidate : validateM backend ⟨c.active, scope.generation + 1⟩ y = .ok retry) :
+    let failed := switchM (validateRecoveryKeysM backend) c keys blocks
+    failed.published.active = c.active ∧ c.generation < failed.published.generation ∧
+      scope.generation < failed.published.generation ∧
+      switchM (validateRecoveryKeysM backend) failed.published [] [y] =
+        match RecoveryKeys.check retry.result.checked.scope retry.result.receipts with
+        | .error e => ⟨retire failed.published, some (.finish e), 0⟩
+        | .ok () => ⟨install retry, none, 1⟩ := by
+  apply retry_after_stop (switch_validateRecoveryKeysM_veto cut issued ready veto) (retry := retry)
+  obtain ⟨newScope, newReady, finished⟩ := validateM_steps candidate
+  dsimp only at finished
+  obtain ⟨binding, receipts⟩ := staged_returned finished
+  rw [validateRecoveryKeysM_decide newReady, binding, receipts, candidate]
 
 end Zcash.Chain.Historical.Branch

@@ -137,9 +137,15 @@ signature adapter, a missing or misindexed recovery summary is an association
 failure, not evidence that the later transaction is invalid.
 A failed Sapling V5/V6 or Ironwood V6 recovery cannot return a successful
 summary or trace. The local key gate checks this on typed and decoded rows.
-On a retained branch, a later amount or funding refusal does not excuse a
-contradictory recovery, even when every native job reported success.
-Successful candidates still require the complete ordered inventory.
+On a retained branch, a later transparent Script, amount or funding
+rejection does not excuse a contradictory recovery, even when every
+native job reported success. Successful candidates still require the
+complete ordered inventory.
+
+Use `Branch.validateRecoveryKeys` or `Branch.validateRecoveryKeysM` for
+typed validation, including failure classification. The generic
+`Branch.guardRecoveryKeys` only vetoes ordinary successes: a checker that
+already failed cannot supply its prepared receipts to that adapter.
 
 ## Greatest-work selection
 
