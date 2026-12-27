@@ -124,6 +124,13 @@ theorem groupHashWith_refused {urs : Beacon} {d : Domain} {m : ByteArray} :
         ∃ p : Jubjub.Represented, Jubjub.encode p = digest ∧ group.scale 8 p.val = group.identity := by
   by_cases h : Fits m <;> simp [groupHashWith, h, Blake2s256.hash_eq_model, fromDigest_refused]
 
+theorem groupHash_refused {d : Domain} {m : ByteArray} :
+    groupHash d m = none ↔ ¬ Fits m ∨
+      let digest := (Blake2s256.Model.hash d (frame beacon m)).val
+      Jubjub.decode digest = none ∨
+        ∃ p : Jubjub.Represented, Jubjub.encode p = digest ∧ group.scale 8 p.val = group.identity :=
+  groupHashWith_refused
+
 theorem Derives.subgroup {urs : Beacon} {d : Domain} {m : ByteArray} {p : Point}
     (h : Derives urs d m p) : group.InSubgroup p := by
   obtain ⟨_, q, _, rfl, _⟩ := h
@@ -268,6 +275,21 @@ theorem findGroupHash_iff {d : Domain} {m : ByteArray} {p : Point} :
 theorem findGroupHash_exhausted {d : Domain} {m : ByteArray} (h : SearchFits m) :
     findGroupHash d m = none ↔ ∀ i : Counter, groupHash d (appendCounter m i) = none := by
   rw [findGroupHash, Option.map_eq_none_iff, findGroupHashAudited_eq_first h, first_none_iff]
+
+theorem findGroupHash_refused {d : Domain} {m : ByteArray} :
+    findGroupHash d m = none ↔ ¬ SearchFits m ∨
+      ∀ i : Counter, groupHash d (appendCounter m i) = none := by
+  by_cases h : SearchFits m
+  · simpa only [h, not_true_eq_false, false_or] using findGroupHash_exhausted (d := d) h
+  · simp [findGroupHash, findGroupHashAudited, h]
+
+theorem findGroupHash_subgroup {d : Domain} {m : ByteArray} {p : Point}
+    (h : findGroupHash d m = some p) : group.InSubgroup p :=
+  (findGroupHash_iff.mp h).choose_spec.1.subgroup
+
+theorem findGroupHash_nonzero {d : Domain} {m : ByteArray} {p : Point}
+    (h : findGroupHash d m = some p) : p ≠ group.identity :=
+  groupHash_nonzero (groupHash_iff.mpr (findGroupHash_iff.mp h).choose_spec.1)
 
 theorem findGroupHash_complete {d : Domain} {m : ByteArray} {i : Counter} {p : Point}
     (h : Derives beacon d (appendCounter m i) p) :

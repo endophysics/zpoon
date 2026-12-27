@@ -43,4 +43,15 @@ theorem protocolBases (p : Primitives) (other : String → String → Point) :
     (specializePosition p).ProtocolBases group (specializeFind other) :=
   protocolBases_of_position _ _ rfl
 
+theorem mix_protocol (p : Primitives) (commitment : Point) (position : UInt32) :
+    ∃ base, findGroupHash positionDomain ByteArray.empty = some base ∧
+      (specializePosition p).mix group commitment position =
+        group.add commitment (group.scale (Int.ofNat position.toNat) base) :=
+  ⟨positionBase, positionBase_derived, rfl⟩
+
+theorem domainLaws_of_noteCommit (p : Primitives)
+    (note : ∀ r base recipient value, group.InSubgroup (p.noteCommit r base recipient value)) :
+    (specializePosition p).DomainLaws group :=
+  ⟨positionBase_subgroup, positionBase_nonzero, note⟩
+
 end Zcash.Primitives.Jubjub.GroupHash

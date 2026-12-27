@@ -7,7 +7,7 @@ public import Zcash.Primitives.Jubjub.GroupHash.SignatureBases
 
 namespace Zcash.Primitives.RedJubjub
 
-open Zcash.Pools.Sapling.Statement (Point)
+open Zcash.Pools.Sapling.Statement (Point ScalarBits)
 open Zcash.Pools.Sapling.Statement.Coordinates (group)
 open Zcash.Primitives.Jubjub.GroupHash
 
@@ -47,6 +47,15 @@ theorem verify_protocol_iff (role : Role) (key message signature : ByteArray) :
       ∃ p : Zcash.Pools.Sapling.Statement.Jubjub.Represented,
         Zcash.Pools.Sapling.Statement.Jubjub.encode p = key ∧ ProtocolValid role p.val message signature := by
   simp only [verify_iff, protocolValid_iff]
+
+theorem valueCommit_protocol (value : UInt64) (randomness : ScalarBits) :
+    ∃ valueBase randomnessBase,
+      findGroupHash cvDomain "v".toUTF8 = some valueBase ∧
+      findGroupHash cvDomain "r".toUTF8 = some randomnessBase ∧
+      group.valueCommit value randomness = group.add
+        (group.scale (Int.ofNat value.toNat) valueBase)
+        (group.scale (Int.ofNat randomness.val) randomnessBase) :=
+  ⟨group.valueBase, group.randomnessBase, valueBase_derived, randomnessBase_derived, rfl⟩
 
 /-- The signed commitment sum uses the derived value base. This does not
 restrict the supplied commitments or the resulting key to the subgroup. -/
