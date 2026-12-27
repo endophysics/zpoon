@@ -489,9 +489,12 @@ _HISTORY_SIGNATURE_APIS = {
     "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
     "Zcash.Validation.Historical.ConcreteSinsemilla",
     "Zcash.Validation.Historical.ConcretePedersen",
+    "Zcash.Validation.Historical.RecoveryKeys",
 }
 _PALLAS_PROOF_CONSUMERS = {
-    "Zcash.Runtime.Historical.PedersenBranch": {"Zcash.Validation.Historical.ConcretePedersen"},
+    "Zcash.Runtime.Historical.PedersenBranch": {
+        "Zcash.Validation.Historical.ConcretePedersen", "Zcash.Validation.Historical.RecoveryKeys",
+    },
     # The canonical point codec carries its word and field readback proofs.
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     # Replay decodes compressed points via the proved Pallas wire codec.

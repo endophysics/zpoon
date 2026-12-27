@@ -9,8 +9,10 @@ state effects, and publishes only a checked result. A failed check does not
 publish its candidate state.
 
 Main covers active and historically required rules within its documented
-scope. Configured NU8/V7 acceptance is opt-in on the separate experimental
-branch. The [route assurance table](docs/public-api.md#route-assurance)
+scope. It has opt-in local historical Sapling tree and recovery-key checks
+and a separate conditional Sapling Spend-witness API. Configured NU8/V7
+acceptance is opt-in on the experimental branch. The
+[route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.
 The goal is to make future specification changes sound to test and

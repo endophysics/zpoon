@@ -107,6 +107,24 @@ ordered local rounds and recovery calls by allocated note job. `finished` is
 the mixed finisher's result **before** the recovery veto, not publication;
 only the controller response determines which state is live.
 
+### Local recovery keys
+
+Add `--local-recovery-keys` before the `redjubjub_history` initialization
+frame option, or immediately after the `pedersen_branch` hash mode, to
+check reached Sapling and Ironwood coinbase recovery keys locally.
+The option composes with the historical Pedersen
+route, which separately checks Sapling tree compression and the covered
+recovery diversify hash and note commitment. The new option checks
+recipient admission and the reached shared-secret and ephemeral-key
+multiplications against their associated provider responses. The Sapling V2
+plan computes the selected hashes, diversify hash and note commitment;
+authenticated decryption remains external. The Ironwood V3 plan also
+computes its selected hashes; it retains AEAD, diversify hash and commitment
+meaning. Neither check replaces ordinary authorization or turns provider
+disagreement into consensus rejection. A successful recovery must still
+pass the ordinary funding and completion gates before publication; on a
+retained branch a failed candidate does not replace the live parent.
+
 ## Greatest-work selection
 
 `historical_branch_probe` can take ownership of an already checked prefix and

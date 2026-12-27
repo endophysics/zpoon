@@ -369,6 +369,7 @@ MANDATORY_CASES = {
         'ElaboratedIntegrityContractRegression.test_extra_implicit_premise_changes_claim_statement',
         'ElaboratedIntegrityContractRegression.test_rule_and_its_scenario_cannot_disappear_from_selected_contract',
         'ElaboratedIntegrityContractRegression.test_real_forbidden_import_path_is_rejected',
+        'ElaboratedIntegrityContractRegression.test_recovery_proofs_must_enter_through_the_local_validation_api',
         'ElaboratedIntegrityContractRegression.test_ironwood_certificate_trust_is_exact_and_owned',
         'ElaboratedIntegrityContractRegression.test_registered_owner_is_checked_even_without_a_spec_suffix',
         'ElaboratedIntegrityContractRegression.test_module_public_reachability_does_not_hide_private_meta_dependencies',

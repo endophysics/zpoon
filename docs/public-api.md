@@ -74,6 +74,8 @@ combined H424 mixed-pool route. These results belong to the named revisions.
 | `Zcash.Primitives.Jubjub.GroupHash`; `Zcash.Primitives.RedJubjub.Protocol` | Exact personalization, 64 ASCII beacon bytes, cofactor clearing, bounded counter search, named generators and six segment bases. | `Generator.derived`, `Role.base_derived`, `verifyPoint_protocol_iff`, `Use.protocolDerived`. The fixed identities require no external base agreement. No independence, random-oracle or universal success claim. | `sapling_grouphash_client` and the comparisons at `4ea2c8109bd2` cover the protocol specializations. |
 | `redjubjub_history --local-redjubjub` | Historical V5/V6, exact prepared inputs, original shared signing message, SpendAuth and derived Binding. V4 stays on its previous route. | `finishM_sound`, `Use.statements`, `Scope.installed`. Proof-batch soundness, circuit meanings, extraction, commitment assumptions and other gates remain. | H428/H429 Spend observations at `419242bf5b38` apply to the unchanged signature logic, not the new dispatcher. H108 at `6b2e08f9b730` reached V5 Binding and Action checks. |
 | `redjubjub_history … --local-pedersen`; `pedersen_branch` | Historical depth-32 tree, covered V5/V6 coinbase recovery `Gd` and note commitment. Original native receipt must still agree. | `Protocol.combine_eq`, `noteCommit_refines`, `ConcretePedersen.truthful`. Supplied parent validity, remaining recovery calls, decryption, Groth16 and authorization are separate. | `6b2e08f9b730`: H0–H425 combined and retained histories, altered `Gd`, commitment and append-root refusals, restoration and healthy reapplication. Branch replay does not enable every joint signature gate. |
+| [`SaplingAuthorityProofs`](#concrete-sapling-prfs-and-spend-authority) | Historical V5/V6 original indexed Spend; concrete `PRF^nf`, `CRH^ivk`, position mixing and authority equations. | `FixedSaplingStep.concreteSpend` indexes the same accepted row, accounting, freshness and insertion. `ConcreteSpendAt.witness` derives the nullifier and key equations under adapter, batch and verifier meanings. Retained anchor eligibility is not note creation or unique private position. No runtime private preimages. | `sapling_prf_client` and the conditional `sapling_authority_client`; fixture witness comparison is distinct from extracting a witness from a network block. |
+| [`--local-recovery-keys`](historical-validation.md#local-recovery-keys) | Historical reached V5/V6 Sapling and V6 post-NU6.3 Ironwood coinbase recovery. Locally check recipient admission and the reached shared-secret/ephemeral-key multiplications. | `RecoveryKeys.saplingInstalled` and `ironwoodInstalled` bind completion to the same recovered note; the Sapling bundle can be used with `fundingAt` for a matched obligation. The Sapling plan still needs AEAD. Ironwood also needs `DiversifyHash` and commitment meanings. Other authorization, state and parent assumptions are separate. | `recovery_keys_client`, `recovery_keys_installed`; combined checked-history and retained-branch observations are distinct from earlier Pedersen-only observations. |
 | `mixed_block_commitments_probe` / `historical_branch_probe` with `--local-equihash GENESIS_RAW` | Original historical genesis and candidate headers, `(200,9)` or `(48,5)`, counted verification. | `checkCandidate_source`, `localEquihashInstalled`, `localEquihashGreatest`. Header receipts, target, time, difficulty, sigops, ancestor fidelity and other checks remain. | `equihash_client` consumes both profiles. Joint historical execution at `6b2e08f9b730` includes this gate. No post-activation solution claim. |
 | V7 per-site Sapling signatures | Experimental branch only. | Neither V7 envelopes nor post-activation header checks are mainline APIs. | Use the experimental branch's `nu8_redjubjub_client` and selection evidence. |
 
@@ -178,6 +180,36 @@ separate raw 255-bit path interface for circuit operands, not a reduction
 into canonical nodes. The output coordinate is `u`, not the sign encoding.
 Try `python3 -B tools/public_consumer.py --target sapling_grouphash_client
 --target pedersen_client`. Only the latter imports historical validation.
+
+## Concrete Sapling PRFs and Spend authority
+
+Use `Zcash.Primitives.SaplingPRF.Proofs` for the fixed-width byte PRFs, or
+`Zcash.Pools.Sapling.Statement.Concrete` to compose their outputs with the
+Sapling Spend and nullifier arithmetic. The Spend relation uses the full
+represented Jubjub group where the circuit does; coinbase recipient admission
+is not a stronger replacement for that witness domain.
+
+Import `Zcash.Chain.Historical.SaplingAuthorityProofs` for the indexed
+accepted-use consumer, with its explicit native proof/circuit and witness
+premises. Verifying a block does not compute a private note, key, or Spend
+witness; the executable worker does not ask a provider for one.
+
+```sh
+python3 -B tools/public_consumer.py --target sapling_prf_client --target sapling_authority_client
+```
+
+## Recovery-key operations
+
+Import `Zcash.Pools.Sapling.Recovery.KeyAgreement` and
+`Zcash.Pools.Orchard.Recovery.KeyAgreement` for the represented byte APIs.
+These are recovery-site policies, not general Jubjub or Pallas encoding
+rules. Use `Zcash.Chain.Historical.RecoveryKeys` for the checked history
+consequence and [local recovery keys](historical-validation.md#local-recovery-keys)
+for worker selection and scope.
+
+```sh
+python3 -B tools/public_consumer.py --target recovery_keys_client --target recovery_keys_installed
+```
 
 ## Reusable hashes
 

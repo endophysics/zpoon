@@ -1,5 +1,5 @@
 name = "zpoonPublicClient"
-defaultTargets = ["focused_client", "blake2b_client", "blake2s_client", "sha256_client", "public_client", "witness_client", "lifecycle_client", "pallas_client", "redpallas_client", "redjubjub_client", "redjubjub_balance", "grouphash_client", "sapling_grouphash_client", "pedersen_client", "sinsemilla_client", "poseidon_client"]
+defaultTargets = ["focused_client", "blake2b_client", "blake2s_client", "sha256_client", "public_client", "witness_client", "lifecycle_client", "pallas_client", "redpallas_client", "redjubjub_client", "redjubjub_balance", "grouphash_client", "sapling_grouphash_client", "pedersen_client", "sapling_prf_client", "sapling_authority_client", "recovery_keys_client", "recovery_keys_installed", "sinsemilla_client", "poseidon_client"]
 
 [[require]]
 name = "zcashLean"
@@ -60,6 +60,22 @@ root = "SaplingGroupHashClient"
 [[lean_exe]]
 name = "pedersen_client"
 root = "PedersenClient"
+
+[[lean_exe]]
+name = "sapling_prf_client"
+root = "SaplingPrfClient"
+
+[[lean_exe]]
+name = "sapling_authority_client"
+root = "SaplingAuthorityClient"
+
+[[lean_exe]]
+name = "recovery_keys_client"
+root = "RecoveryKeysClient"
+
+[[lean_exe]]
+name = "recovery_keys_installed"
+root = "RecoveryKeysInstalled"
 
 [[lean_exe]]
 name = "equihash_client"
