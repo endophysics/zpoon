@@ -9,7 +9,15 @@ import sys
 import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from nu8_redjubjub_read import exact, lines, load, seal, verify_run, verify_selected
+from nu8_redjubjub_read import (exact, frozen_issuer, info, lines, load, seal, verify_collected,
+                               verify_components, verify_run, verify_selected, verify_transplant)
+
+
+GATE = 'nu8-redjubjub-transcripts'
+FAMILIES = frozenset(('original-acceptance-and-publication','selected-attempt-and-packet-association',
+                      'source-bound-individual-components','live-corrected-ordinal-transplant',
+                      'fresh-serial-parallel-and-selection-collectors','sealed-omission-and-substitution'))
+SOURCES = tuple(f'tools/nu8_redjubjub_{name}.py' for name in ('read','run','components','select','challenge'))
 
 
 def replace(path,data):
@@ -94,14 +102,64 @@ def omit_authorizations(root, height, pool):
 def swap_selected_operands(root):
     folder = root/'selection'
     def edit(row):
-        pair, = row['attempts'][-1]['shielded']
+        target, = (a for a in row['attempts'] if a['generation']==611)
+        pair, = target['shielded']
         q,p = pair['request'],pair['response']
         a,b = (c for c in p['calls'] if c['role']=='spendSignature')
-        exact((a['index'],b['index']),(0,1),'must mutate distinct SpendAuth call slots')
-        exact(a['args']!=b['args'],True,'must swap distinct authorization operands')
-        a['args'],b['args'] = b['args'],a['args']
+        exact((a['index'],b['index'],a['accepted'],b['accepted']),(0,1,True,True),
+              'must substitute at distinct positive SpendAuth slots')
+        exact(all(a['args'][k]!=b['args'][k] for k in ('key','message','signature')),True,
+              'must substitute distinct key, message and signature')
+        a['args'] = b['args']  # Keep role, owner and corrected ordinal; repair the trace and packet.
         replace(native_reply(folder,q),as_json(p))
     edit_records(folder/'replies.jsonl',lambda r:r['status']=='published' and r['height']==604,edit)
+
+
+def omit_selected_refusal_job(root):
+    folder = root/'selection'
+    def edit(row):
+        attempt, = row['attempts']
+        target, = attempt['shielded']
+        response = native_reply(folder,target['request'])
+        for suffix in ('.request','.response','.stderr'):
+            response.with_suffix(suffix).unlink()
+        attempt['shielded'].clear()
+        attempt['parallel']['tasks'] = [t for t in attempt['parallel']['tasks'] if t['family']!='shielded']
+    edit_records(folder/'replies.jsonl',lambda r:r['status']=='rejected',edit)
+
+
+def relabel_scalar(root, target, donor, *, sdk=True, lean=True):
+    def altered(data, operand):
+        rows = [r.split('\t') for r in data.splitlines()]
+        a, = (r for r in rows if r[0]==target)
+        b, = (r for r in rows if r[0]==donor)
+        exact(a[operand][0:64],b[operand][0:64],'scalar cases must retain the same R')
+        exact(a[operand]!=b[operand],True,'scalar operands must be distinct')
+        a[operand] = b[operand]
+        return '\n'.join('\t'.join(r) for r in rows)+'\n'
+
+    if lean:
+        path = root/'lean.stdin'
+        replace(path,altered(path.read_text(),4))
+    if sdk:
+        for name,operand in (('sdk.stdin',4),('sdk.stdout',5)):
+            path = root/name
+            replace(path,altered(path.read_text(),operand))
+
+
+def omit_live_transplant_proof(root):
+    folder = root/'parallel'
+    def edit(row):
+        attempt, = row['attempts']
+        live, = attempt['shielded']
+        reply = native_reply(folder,live['request'])
+        pristine = load(reply)
+        changed = live['response']
+        exact(changed['calls'][0]!=pristine['calls'][0],True,'transplant has not changed the proof')
+        changed['calls'][0] = pristine['calls'][0]
+        replace(reply.with_suffix('.transmitted'),as_json(changed))
+    edit_records(folder/'stdout.jsonl',
+                 lambda r:r['status']=='provider' and r['reason']=='shielded: RedJubjub association',edit)
 
 
 def history_progress(root):
@@ -122,8 +180,19 @@ def challenge(label,verify,altered,cause):
     except ValueError as exc:
         exact(str(exc),cause,label+' missed the intended semantic gate')
         print(f'{label}: rejected ({cause})')
-    else:
-        raise ValueError(label+' was not detected')
+        return {'label':label,'outcome':'rejected','reason':cause}
+    raise ValueError(label+' was not detected')
+
+
+def challenge_copies(root, tmp, verify, cases):
+    for name,mutate,cause in cases:
+        altered = Path(tmp)/name
+        shutil.copytree(root,altered,copy_function=os.link)
+        mutate(altered)
+        yield challenge(name+' fixed',verify,altered,INDEX_MSG)
+        replace(altered/'index.json',as_json(seal(altered)))
+        yield challenge(name+' resealed',verify,altered,cause)
+        shutil.rmtree(altered)
 
 
 def challenge_selected(root,old,revision,baseline,raws):
@@ -132,8 +201,12 @@ def challenge_selected(root,old,revision,baseline,raws):
          'selected legacy authorization callbacks'),
         ('omitted-h602-bonsai',lambda c:omit_authorizations(c,602,'pq'),
          'selected Bonsai authorization callbacks'),
-        ('swapped-published-spend-operands',swap_selected_operands,
+        ('omitted-selected-native-directory',lambda c:shutil.rmtree(c/'selection/native'),
+         'missing native packet directory'),
+        ('rebased-published-spend-operands',swap_selected_operands,
          'actual native proof rows, keys or signature bits differ'),
+        ('omitted-selected-terminal-attempt-job',omit_selected_refusal_job,
+         'selected reached shielded receipt count'),
         ('disagreement-progress',lambda c:edit_runtime(c,-2,lambda row,_:row.update(progress=1),'parallel'),
          'selected acceptance progress late-disagreement'),
         ('retained-refusal-progress',history_progress,'selected history progress'),
@@ -146,14 +219,7 @@ def challenge_selected(root,old,revision,baseline,raws):
 
     verify(root)
     with tempfile.TemporaryDirectory(prefix='nu8-selected-challenge-',dir=root.parent) as tmp:
-        for name,mutate,cause in cases:
-            altered = Path(tmp)/name
-            shutil.copytree(root,altered,copy_function=os.link)
-            mutate(altered)
-            challenge(name+' fixed',verify,altered,INDEX_MSG)
-            replace(altered/'index.json',as_json(seal(altered)))
-            challenge(name+' resealed',verify,altered,cause)
-            shutil.rmtree(altered)
+        yield from challenge_copies(root,tmp,verify,cases)
         # The script interpreter is an independent gate even when the
         # comparison route and the selected route carry the same omission.
         reference = Path(tmp)/'reference'
@@ -166,16 +232,10 @@ def challenge_selected(root,old,revision,baseline,raws):
             original_raws,original_outcomes = verification(reference)
             verify_index(path)
             verify_selected(path,reference,revision,original_raws,original_outcomes)
-        challenge('joint-h601-legacy-omission resealed',verify_both,altered,'H601 original legacy trace')
+        yield challenge('joint-h601-legacy-omission resealed',verify_both,altered,'H601 original legacy trace')
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('capture',type=Path)
-    p.add_argument('--selected',nargs=2,metavar=('CAPTURE','REVISION'))
-    a = p.parse_args()
-    root = a.capture.resolve()
-    raws,baseline = verification(root)
+def challenge_original(root):
     cases = (
         ('fixed-index',False,lambda c: edit_runtime(c,-1,lambda row,_: row.update(reason='altered')),
          'capture has unsealed, missing or changed contents'),
@@ -193,11 +253,92 @@ def main():
             mutate(altered)
             if reseal:
                 replace(altered/'index.json',as_json(seal(altered)))
-            challenge(name,verification,altered,cause)
+            yield challenge(name,verification,altered,cause)
             shutil.rmtree(altered)
+
+
+def challenge_components(root, raws, frozen):
+    def verify(path):
+        verify_index(path)
+        verify_components(path,raws,frozen)
+    cases = (
+        ('scalar-at-r-relabeled-with-above-r',lambda c:relabel_scalar(c,'scalar-at-r','scalar-above-r'),
+         'Lean component operands differ from the originals'),
+        ('scalar-above-r-relabeled-with-at-r-sdk-only',
+         lambda c:relabel_scalar(c,'scalar-above-r','scalar-at-r',lean=False),
+         'SDK component operands differ from the originals'),
+    )
+    verify(root)
+    with tempfile.TemporaryDirectory(prefix='nu8-component-challenge-',dir=root.parent) as tmp:
+        yield from challenge_copies(root,tmp,verify,cases)
+
+
+def challenge_transplant(root, selected, raws, baseline):
+    def verify(path):
+        verify_index(path)
+        verify_transplant(path,selected,raws,baseline)
+    cases = (('omitted-live-donor-proof',omit_live_transplant_proof,
+              'corrected-ordinal transplant did not preserve the owner and move both donor calls'),)
+    verify(root)
+    with tempfile.TemporaryDirectory(prefix='nu8-transplant-challenge-',dir=root.parent) as tmp:
+        yield from challenge_copies(root,tmp,verify,cases)
+
+
+def component_arguments(p):
+    for name in ('capture','components','transplant','collected'):
+        p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--selected',nargs=2,metavar=('CAPTURE','REVISION'),required=True)
+    p.set_defaults(run_component=run_component)
+
+
+def run_component(_root, _out, args):
+    capture,components,transplant,collected = (getattr(args,n).resolve() for n in
+                                              ('capture','components','transplant','collected'))
+    selected,revision = args.selected
+    selected = Path(selected).resolve()
+    raws,baseline = verification(capture)
+    frozen = frozen_issuer(capture/'cases')
+    cases = list(challenge_original(capture))
+    cases.extend(challenge_selected(selected,capture,revision,baseline,raws))
+    cases.extend(challenge_components(components,raws,frozen))
+    cases.extend(challenge_transplant(transplant,selected,raws,baseline))
+    verify_index(collected)
+    verify_collected(collected,selected,raws,baseline)
+    counts = {'original-acceptance-and-publication':1,'selected-attempt-and-packet-association':1,
+              'source-bound-individual-components':1,'live-corrected-ordinal-transplant':1,
+              'fresh-serial-parallel-and-selection-collectors':1,'sealed-omission-and-substitution':len(cases)}
+    exact(set(counts),set(FAMILIES),'RedJubjub qualification family roster')
+    cases.extend({'label':f,'outcome':'verified'} for f in counts if f!='sealed-omission-and-substitution')
+    artifacts = [{'role':name,**info(path/'index.json')} for name,path in (
+        ('genuine',capture),('selected',selected),('components',components),('transplant',transplant),
+        ('collected',collected))]
+    return counts,cases,artifacts
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('capture',type=Path)
+    p.add_argument('--selected',nargs=2,metavar=('CAPTURE','REVISION'))
+    p.add_argument('--components',type=Path)
+    p.add_argument('--transplant',type=Path)
+    a = p.parse_args()
+    if a.transplant and not a.selected:
+        p.error('--transplant requires --selected')
+    root = a.capture.resolve()
+    raws,baseline = verification(root)
+    for _ in challenge_original(root):
+        pass
     if a.selected:
         selected,revision = a.selected
-        challenge_selected(Path(selected).resolve(),root,revision,baseline,raws)
+        selected = Path(selected).resolve()
+        for _ in challenge_selected(selected,root,revision,baseline,raws):
+            pass
+    if a.components:
+        for _ in challenge_components(a.components.resolve(),raws,frozen_issuer(root/'cases')):
+            pass
+    if a.transplant:
+        for _ in challenge_transplant(a.transplant.resolve(),selected,raws,baseline):
+            pass
 
 
 if __name__ == '__main__':

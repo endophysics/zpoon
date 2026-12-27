@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the captured NU8 Sapling authorization subset without native binaries."""
 import argparse
+from collections import Counter
 from copy import deepcopy
 from functools import lru_cache
 from hashlib import blake2b, file_digest, sha256
@@ -158,20 +159,38 @@ def sapling_calls(b):
     return key,calls
 
 
-def native_records(folder):
+def native_records(folder, recovery=None):
+    packets = folder/'native'
+    require(packets.is_dir(),'missing native packet directory')
+    paths = {p.name for p in packets.iterdir()}
+    requests = sorted(packets.glob('*.request'))
+    mandatory = {p.with_suffix(suffix).name for p in requests
+                 for suffix in ('.request','.response','.stderr')}
+    forwarded = {p.with_suffix('.transmitted').name for p in requests}
+    require(mandatory <= paths <= mandatory | forwarded,'incomplete or orphaned native packet')
     result = {}
-    for path in (folder/'native').glob('*.request'):
+    for path in requests:
         req = load(path)
         owner = req.get('scope',{}).get('owner')
-        if owner is None:  # Recovery has its own existing owner and source consumer.
-            continue
         response = load(path.with_suffix('.response'))
+        sent = path.with_suffix('.transmitted')
+        if owner is None:
+            if recovery is not None:
+                require(not sent.exists(),'unexpected altered recovery packet')
+                recovery.append({'request':req,'response':response,'exit':0})
+            continue
         exact(response['request'],req,'native pre-call request and owner echo')
         key = (owner['session'],owner['generation'],owner['jobIndex'])
         require(key not in result,'duplicate native job owner')
-        sent = path.with_suffix('.transmitted')
         result[key] = (req,response,load(sent) if sent.exists() else response)
     return result
+
+
+def verify_recovery_packets(attempts, actual):
+    def packets(rows):
+        return Counter(json.dumps(p,sort_keys=True) for p in rows)
+    exact(packets(actual),packets(p for a in attempts for p in a.get('recovery',[])),
+          'missing or unassociated native recovery packet')
 
 
 def source_reads(attempt, raw, native, expected_rows=None, fault=None, frozen=None):
@@ -183,6 +202,7 @@ def source_reads(attempt, raw, native, expected_rows=None, fault=None, frozen=No
     expected = []
     for n,pair in enumerate(attempt.get('shielded',[])):
         q,p = pair['request'],pair['response']
+        require((*prefix,n) in native,'missing reached native shielded packet')
         live,orig,forwarded = native[(*prefix,n)]
         exact((q,p),(live,forwarded),'trace is not the actual native exchange')
         owner = q['scope']['owner']
@@ -221,6 +241,20 @@ def source_reads(attempt, raw, native, expected_rows=None, fault=None, frozen=No
                 row[:2] = row[2:4]
             exact(p,altered,'control is not the intended association failure')
             continue
+        if fault == 'corrected-ordinal-transplant':
+            # Reconstruct the complete edited response from independent source
+            # rows, not from either packet supplied by the control.
+            proof0,sig0,proof1,sig1,*tail = calls
+            exact([(c['role'],c['index'],c['accepted']) for c in calls[:4]],
+                  [('spendProof',0,True),('spendSignature',0,True),
+                   ('spendProof',1,True),('spendSignature',1,True)],'positive transplant prerequisites')
+            require(proof0['args']['instances']!=proof1['args']['instances'] and
+                    proof0['args']['proof']!=proof1['args']['proof'] and
+                    all(sig0['args'][k]!=sig1['args'][k] for k in ('key','message','signature')),
+                    'non-distinguishable transplant operands')
+            exact(p,{**orig,'calls':[{**proof1,'index':0},{**sig1,'index':0},proof1,sig1,*tail]},
+                  'corrected-ordinal transplant did not preserve the owner and move both donor calls')
+            continue
         if fault == 'late-disagreement':
             changed = deepcopy(orig)
             changed['calls'][-1]['accepted'] = False
@@ -254,12 +288,20 @@ def selected_state(state,block_raw,expected):
         exact(h[pool+'LeafCount'],tree['count'],'changed installed '+pool+' count')
 
 
+def frozen_issuer(cases):
+    manifest = cases/'issuer-index.json'
+    exact(info(manifest)['sha256'],ISSUER,'foreign issuer manifest')
+    index = load(manifest)
+    for name in ('native.requests.jsonl','native.replies.jsonl'):
+        exact(info(cases/('issuer-'+name)),index[name],'foreign issuer '+name)
+    return {r['scope']['case']:r for r in lines(cases/'issuer-native.requests.jsonl')}
+
+
 def verify_run(root):
     raws = {f.stem:f.read_bytes() for f in (root/'cases').glob('*.raw')}
     for name,pin in PINS.items():
         exact(sha256(raws[name]).hexdigest(),pin,name+' original identity')
-    exact(info(root/'cases/issuer-index.json')['sha256'],ISSUER,'foreign issuer manifest')
-    frozen = {r['scope']['case']:r for r in lines(root/'cases/issuer-native.requests.jsonl')}
+    frozen = frozen_issuer(root/'cases')
     frozen_responses = {r['request']['scope']['case']:r for r in lines(root/'cases/issuer-native.replies.jsonl')}
     for name,q in frozen.items():
         exact(q['scope']['rawSha256'],PINS[name],'frozen issuer original identity')
@@ -406,7 +448,7 @@ def verify_original_context(attempt, raw, parent):
 
 
 def verify_selected_attempt(attempt, ref, raw, owner, received, parent, native, old_native, seen, *,
-                            count, fault=None, frozen=None):
+                            count, fault=None, frozen=None, serial=False):
     attempt_origin(attempt,raw,owner,received)
     scope = ref['scope']
     origin = (scope['session'],scope['generation'])
@@ -418,53 +460,66 @@ def verify_selected_attempt(attempt, ref, raw, owner, received, parent, native, 
           'selected header admission exchange')
     exact(attempt['resolution'],translate_resolution(ref['resolution'],origin,owner),
           'selected original resolved and signing context')
+    transplant = fault == 'corrected-ordinal-transplant'
+    overrides = {'reason':'shielded: RedJubjub association','redjubjub':[]} if transplant else {}
     for key in ('height','profile','revision','status','reason','stages','deferred','charges',
                 'old','fdldf','history','recovery','redjubjub','redpallas'):
-        exact(attempt.get(key),ref.get(key),'selected attempt '+key)
+        exact(attempt.get(key),overrides.get(key,ref.get(key)),'selected attempt '+key)
     exact(attempt['actionMode'],'local-sinsemilla','selected local tree mode')
     exact(attempt['treeJob']-owner[1],ref['treeJob']-origin[1],'selected tree job generation')
     exact(list(tree_trace(attempt,'action',local=True)),list(tree_trace(ref,'action')),'concrete Action compression')
     exact(list(tree_trace(attempt,'sapling')),list(tree_trace(ref,'sapling')),'selected Sapling tree operations')
+    exact(len(attempt['shielded']),len(ref['shielded']),'selected reached shielded receipt count')
     source_reads(attempt,raw,native,count,fault,frozen)
-    exact(attempt['shielded'],[
-        {'request':translate_request(pair['request'],origin,owner),
-         'response':translate_reply(pair['response'],origin,owner)}
-        for pair in ref['shielded']], 'selected full shielded receipt identity')
-    expected_tasks = [r for r in ref['parallel']['tasks'] if r['family']=='shielded']
-    actual_tasks = [r for r in attempt['parallel']['tasks'] if r['family']=='shielded']
-    task = lambda r: (r['slot'],r['occurrence'],r['input'],r['status'],r['operations'],r['speculative'])
-    exact(list(map(task,actual_tasks)),list(map(task,expected_tasks)),'selected shielded dispatch and join')
-    for r in expected_tasks:
-        slot = r['slot']
+    for pair,prev in zip(attempt['shielded'],ref['shielded']):
+        exact(pair['request'],translate_request(prev['request'],origin,owner),'selected full shielded request identity')
+        if not transplant:
+            exact(pair['response'],translate_reply(prev['response'],origin,owner),'selected full shielded receipt identity')
+    if serial:
+        require('parallel' not in attempt,'serial acceptance reported parallel dispatch')
+        slots = range(len(ref['shielded']))
+    else:
+        expected_tasks = [r for r in ref['parallel']['tasks'] if r['family']=='shielded']
+        actual_tasks = [r for r in attempt['parallel']['tasks'] if r['family']=='shielded']
+        task = lambda r: (r['slot'],r['occurrence'],r['input'],r['status'],r['operations'],r['speculative'])
+        exact(list(map(task,actual_tasks)),list(map(task,expected_tasks)),'selected shielded dispatch and join')
+        slots = [t['slot'] for t in expected_tasks]
+    for slot in slots:
         q,p,f = old_native[(*origin,slot)]
-        expected = (translate_request(q,origin,owner),translate_reply(p,origin,owner),
-                    translate_reply(f,origin,owner))
+        expected = (translate_request(q,origin,owner),translate_reply(p,origin,owner))
         key = (*owner,slot)
-        exact(native.get(key),expected,'selected full native exchange including speculation')
+        require(key in native,'missing selected dispatched native shielded packet')
+        exact(native[key][:2],expected,'selected full native exchange including speculation')
+        if not transplant:
+            exact(native[key][2],translate_reply(f,origin,owner),'selected exact forwarded shielded packet')
         require(key not in seen,'duplicate selected native job')
         seen.add(key)
 
 
 SELECTED_STEPS = ('h600','h601','h602','earlier-signature','h603-v7','replace-v6','late-disagreement','healthy')
 SELECTED_PUBLICATIONS = (('h603-v7',603,4),('h604-zero',604,2))
+TRANSPLANT_STEPS = ('h600','h601','h602','h603-v6','corrected-ordinal-transplant','healthy')
+SCENARIO_BY_NAME = {s[0]:s for s in SCENARIO}
 
 
-def verify_selected_acceptance(root, old, raws, baseline, frozen):
-    old_init,*existing = lines(old/'parallel/stdout.jsonl')
-    old_by_name = {s[0]:row for s,row in zip(SCENARIO,existing,strict=True)}
-    folder = root/'parallel'
+def verify_acceptance_session(folder, old, old_steps, steps, raws, baseline, frozen, *, serial=False):
+    old_init,*existing = lines(old/'stdout.jsonl')
+    old_by_name = dict(zip(old_steps,existing,strict=True))
     init,*current = lines(folder/'stdout.jsonl')
     session = init['session']
     exact(init,{**old_init,'session':session},'selected initial cut and full state')
-    specs = {s[0]:s for s in SCENARIO}
-    native = native_records(folder)
-    old_native = native_records(old/'parallel')
+    recovery = []
+    native = native_records(folder,recovery)
+    old_native = native_records(old)
     seen = set()
     prior = init
     parents = {init['observed']['historical']['snapshot'][0]['state']['tip']:init['observed']}
-    for name,q,row in zip(SELECTED_STEPS,lines(folder/'requests.jsonl'),current,strict=True):
-        _,original,status,reason,count = specs[name]
-        ref = old_by_name[name]
+    for name,q,row in zip(steps,lines(folder/'requests.jsonl'),current,strict=True):
+        ref_name = {'h603-v6':'replace-v6','corrected-ordinal-transplant':'late-disagreement'}.get(name,name)
+        _,original,status,reason,count = SCENARIO_BY_NAME[ref_name]
+        if name == 'corrected-ordinal-transplant':
+            reason,count = 'shielded: RedJubjub association',0
+        ref = old_by_name[ref_name]
         raw = raws[original]
         generation = prior['generation']
         detach = prior['issued'][:1] if name=='replace-v6' else []
@@ -486,11 +541,12 @@ def verify_selected_acceptance(root, old, raws, baseline, frozen):
         old_attempt, = ref['attempts']
         verify_selected_attempt(attempt,old_attempt,raw,(session,generation),original_block['receivedAt'],
                                 parents[raw[4:36][::-1].hex()],native,old_native,seen,
-                                count=count,fault=name,frozen=frozen.get(original))
+                                count=count,fault=name,frozen=frozen.get(original),serial=serial)
         if progress:
             parents[tip(raw)] = row['observed']
         prior = row
     exact(set(native),seen,'unassociated selected acceptance native jobs')
+    verify_recovery_packets((a for r in current for a in r['attempts']),recovery)
     exact(prior['observed'],baseline[-1][0],'selected healthy continuation')
     return parents
 
@@ -498,7 +554,8 @@ def verify_selected_acceptance(root, old, raws, baseline, frozen):
 def verify_selected_history(root, old, raws, parents, frozen):
     selected = root/'selection'
     original = old/'selection'
-    native = native_records(selected)
+    recovery = []
+    native = native_records(selected,recovery)
     old_native = native_records(original)
     seen = set()
     replies = lines(selected/'replies.jsonl')
@@ -563,16 +620,17 @@ def verify_selected_history(root, old, raws, parents, frozen):
         exact(r['owner'][1],generation,'selection did not carry forward the next generation')
         prior = r
     exact(set(native),seen,'unassociated selected history native jobs')
+    verify_recovery_packets((a for r in tail for a in r['attempts']),recovery)
     exact([(r['height'],r['progress'],r['state']) for r in published],
           [(height,progress,parents[tip(raws[name])]) for name,height,progress in SELECTED_PUBLICATIONS],
           'selected too few publications or wrong non-tip continuation')
 
 
 def verify_selected(root, old, revision, raws, baseline):
-    frozen = {r['scope']['case']:r for r in lines(root/'cases/issuer-native.requests.jsonl')}
-    exact(frozen,{r['scope']['case']:r for r in lines(old/'cases/issuer-native.requests.jsonl')},
-          'selected independent issuer inputs changed')
-    parents = verify_selected_acceptance(root,old,raws,baseline,frozen)
+    frozen = frozen_issuer(root/'cases')
+    exact(frozen,frozen_issuer(old/'cases'),'selected independent issuer inputs changed')
+    parents = verify_acceptance_session(root/'parallel',old/'parallel',tuple(SCENARIO_BY_NAME),SELECTED_STEPS,
+                                        raws,baseline,frozen)
     verify_selected_history(root,old,raws,parents,frozen)
     for p in (root/'parallel/identity.json', root/'selection/identity.json'):
         actor = load(p)
@@ -582,43 +640,128 @@ def verify_selected(root, old, revision, raws, baseline):
     print('Selected NU8: complete attempts, transparent callbacks, native receipts, refusal and publication effects agree with the original routes')
 
 
-def verify_components(root):
-    from nu8_redjubjub_components import compare_sdk
+COLLECTED_REVISION = '13301009b9aa812dbc3ae201faecde9fa36d09b3'
+COLLECTED_PROGRAMS = {
+    'worker':'08e4c20a993c1151358f4443e2326e62497574014189ad32159eab72fbbba738',
+    'selection':'12597d52abf97c36c8e1cdca97b5ad43a9d5b07f888ed7732fe02831a8799906',
+}
+
+
+def verify_collected(root, selected, raws, baseline):
+    for lane,role in (('serial','worker'),('parallel','worker'),('selection','selection')):
+        identity = load(root/lane/'identity.json')
+        retained = load(selected/('parallel' if lane=='serial' else lane)/'identity.json')
+        exact(identity['sourceRevision'],COLLECTED_REVISION,'changed collector producer revision')
+        exact(identity['programs'][role]['sha256'],COLLECTED_PROGRAMS[role],'changed collector linked executable')
+        exact({k:v for k,v in identity['programs'].items() if k!=role},
+              {k:v for k,v in retained['programs'].items() if k!=role},'changed collector native executable identities')
+        command = retained['command']
+        exact(identity['command'],command[:1]+command[3:] if lane=='serial' else command,'changed collector invocation')
+        exact(identity['inputs'],retained['inputs'],'changed collector original startup inputs')
+    frozen = frozen_issuer(selected/'cases')
+    args = (selected/'parallel',SELECTED_STEPS,SELECTED_STEPS,raws,baseline,frozen)
+    serial = verify_acceptance_session(root/'serial',*args,serial=True)
+    parallel = verify_acceptance_session(root/'parallel',*args)
+    exact(serial,parallel,'changed serial and parallel complete installed states')
+    verify_selected_history(root,selected,raws,parallel,frozen)
+    print('Fresh collectors: serial, parallel and off-tip selection preserve per-site native/local coverage and complete state')
+
+
+def verify_transplant(root, selected, raws, baseline):
+    folder,ref = root/'parallel',selected/'parallel'
+    identity = load(folder/'identity.json')
+    original = load(ref/'identity.json')
+    exact(identity['reusedIdentity'],info(ref/'identity.json'),'transplant linked executable reuse')
+    for key in ('sourceRevision','programs','inputs','command','bonsaiLock','leanToolchain'):
+        exact(identity[key],original[key],'transplant retained '+key)
+    expected_steps = [[n,'h604-zero' if n in TRANSPLANT_STEPS[-2:] else n,0,
+                       'provider' if n==TRANSPLANT_STEPS[-2] else 'ok',
+                       {'mode':'transplant','slot':0} if n==TRANSPLANT_STEPS[-2] else None]
+                      for n in TRANSPLANT_STEPS]
+    exact(load(folder/'steps.json'),expected_steps,'transplant bounded session plan')
+    verify_acceptance_session(folder,ref,SELECTED_STEPS,TRANSPLANT_STEPS,
+                              raws,baseline,frozen_issuer(selected/'cases'))
+    print('Live NU8 transplant: both corrected-ordinal donor rows refused at association, zero local verdicts, unchanged state and healthy H604')
+
+
+def issuer_bundle(raw, frozen):
+    scope = frozen['scope']
+    owner = {'original':scope['source'],'version':int.from_bytes(bytes.fromhex(scope['source'][:8]),'little') & 0x7fffffff,
+             'transaction':scope['ordinal'],'spent':scope['resolved'],'cut':scope['cut']}
+    bundle,_ = independent(owner,raw)
+    exact(bundle,frozen['bundle'],'issuer operands differ from the original occurrence')
+    return bundle
+
+
+def verify_component_output(root):
     import v7_digest_reference
-    inputs = [r.split('\t') for r in (root/'sdk.stdin').read_text().splitlines()]
-    expected = [[name, str(verify('spendSignature' if role=='spend' else role,key,msg,sig)).lower()]
-                for name,role,key,msg,sig in inputs]
-    positives = {'original-v7-spend0','original-v7-spend1','original-v7-bindingNone','binding-only-v7',
-                 'original/output-only/binding','spend/cofactored','binding/cofactored'}
-    negatives = {'foreign-site-message','scalar-at-r','scalar-above-r','wrong-spend-role','wrong-binding-role',
-                 'malformed-R','malformed-key','wrong-balance-sign','missing-output-cv'}
-    exact({name for name,bit in expected if bit=='true'},positives,'positive component roster')
-    exact({name for name,bit in expected if bit=='false'},negatives,'negative component roster')
-    exact(len(inputs),len(positives)+len(negatives),'unexpected component cardinality')
-    compare_sdk((root/'sdk.stdout').read_bytes(),inputs,expected)
-    output = [r.split('\t') for r in (root/'lean.stdout').read_text().splitlines()]
-    exact(output[:len(expected)],expected,'actual interpreted Lean component verdicts')
-    exact([r[0] for r in output[len(expected):]],
-          ['mutant/subgroup-only/mixed','mutant/uncofactored/spend/cofactored','mutant/value-base/binding/positive',
-           'mutant/uncofactored/binding/cofactored'], 'separating rule mutations')
-    require(all(actual!=mutant for _,actual,mutant in output[len(expected):]),'non-separating rule mutation')
+    import v7_shielded_reference
     component = load(root/'output-component.json')
     q,r = component['positive'],component['native']
     raw = bytes.fromhex(q['scope']['source'])
+    exact(sha256(raw).hexdigest(),'9eadf7fe5d672a450a76612326c76961df32d2bd52ceee5572354b652abaff8b',
+          'foreign output-only V7 original')
+    exact(lines(root/'output-factory')[-2:],[q,r],'output-only pre-call packet and reply')
     source = {'bytes':raw.hex(),'start':'0','limit':str(len(raw))}
     query = {'id':'output-only-zone','job':'1','budget':'2000000','epoch':str(0x42e13092),
              'context':{'height':'604'},'entries':[],
              'transactions':[{'ordinal':'0','source':source,'selection':None}]}
     plan, = v7.inventory(query,0)
-    exact(q['bundle'],plan['bundle'],'V7 component binding message or public input differs from its original')
+    exact(q,{'pool':'sapling','revision':'Sapling',
+             'scope':{'case':'v7-binding-only-component','source':raw.hex()},'bundle':plan['bundle']},
+          'V7 component binding message or public input differs from its original')
     key,calls = sapling_calls(q['bundle'])
     exact(r,{'request':q,'derived':key,'calls':calls},'binding-only native exact calls')
     exact([(c['role'],c['index'],c['accepted']) for c in calls],
           [('outputProof',0,True),('outputProof',1,True),('binding',None,True)],
           'genuine binding-only component shape')
-    metadata = v7_digest_reference.expected(component['negativeMetadata'])
+    parsed = v7_shielded_reference.observe({**source,'budget':{k:query['budget'] for k in
+                                          ('perMap','entries','payload','totalPayload','items')}})
+    pool, = (p for p in parsed['pools'] if p['status']=='projected')
+    start,end = map(int,pool['binding']['info'][:2])
+    exact(raw[start:end],b'\0','original binding variant-0 metadata')
+    metadata_query = coins._digest_request(query,query['transactions'][0],'all',[])
+    metadata_query['source'] = (raw[:start]+b'\x01'+raw[end:]).hex()
+    exact(component['negativeMetadata'],metadata_query,'metadata control changed more than the binding variant')
+    metadata = v7_digest_reference.expected(metadata_query)
     exact(metadata,component['referenceRefusal'],'changed metadata refusal')
     exact((metadata['status'],metadata['error']),('error','metadata'),'changed metadata reached authorization')
+    sig = calls[-1]['args']
+    return ['binding-only-v7','binding',sig['key'],sig['message'],sig['signature']]
+
+
+def verify_components(root, raws, frozen):
+    from nu8_redjubjub_components import compare_sdk, encode_inputs, site_inputs
+
+    inputs = site_inputs(*(issuer_bundle(raws[n],frozen[n]) for n in ('h604-zero','h603-v6')))
+    inputs.append(verify_component_output(root))
+    lean = (root/'lean.stdin').read_bytes().splitlines(keepends=True)
+    split = len(inputs)
+    # These three prior published vectors and four rule mutants have no
+    # original block occurrence in this capture; pin their exact input bytes.
+    tail = lean[split:]
+    exact(sha256(b''.join(tail)).hexdigest(),'f4b7ac72ee763d16d04a557fdd525eb6a94c5afaad6eb3436cadafd8fb929951',
+          'foreign retained Lean cofactor or mutation input')
+    historical = [r.decode().rstrip('\n').split('\t') for r in tail[:3]]
+    inputs.extend(historical)
+    exact(b''.join(lean[:split]),encode_inputs(inputs[:split]),'Lean component operands differ from the originals')
+    exact((root/'sdk.stdin').read_bytes(),encode_inputs(inputs),'SDK component operands differ from the originals')
+    expected = [[name, str(verify('spendSignature' if role=='spend' else role,key,msg,sig)).lower()]
+                for name,role,key,msg,sig in inputs]
+    positives = {'original-v7-spend0','original-v7-spend1','original-v7-bindingNone','binding-only-v7',
+                 'original/output-only/binding','spend/cofactored','binding/cofactored'}
+    exact({name for name,bit in expected if bit=='true'},positives,'positive component roster')
+    compare_sdk((root/'sdk.stdout').read_bytes(),inputs,expected)
+    output = [r.split('\t') for r in (root/'lean.stdout').read_text().splitlines()]
+    exact(output[:len(expected)],expected,'actual interpreted Lean component verdicts')
+    mutants = [r.decode().rstrip('\n').split('\t') for r in tail[3:]]
+    point_name,_,_,_,key = mutants[0]
+    u,v = sapling.point(bytes.fromhex(key))
+    require(sapling.scale((u,v),8)!=sapling.IDENTITY and sapling.scale((u,v),sapling.R)!=sapling.IDENTITY,
+            'retained mixed-order point prerequisite')
+    exact(output[len(expected):],[[point_name,f'{key}:{u}:{v}:false:false','invalid'],
+                                  *[[m[0],'true','false'] for m in mutants[1:]]],
+          'separating rule mutations')
     print('Component-only: 16 SDK/Lean individual calls, four separating rules, and genuine output-only V7 native proofs and Binding')
 
 
@@ -629,6 +772,8 @@ def main():
     p.add_argument('--unsealed',action='store_true',help='producer development only; never verifies an index')
     p.add_argument('--selected',nargs=2,metavar=('CAPTURE','REVISION'))
     p.add_argument('--components',type=Path)
+    p.add_argument('--transplant',type=Path,help='supplemental live role; requires its retained --selected capture')
+    p.add_argument('--collected',type=Path,help='fresh changed-collector roles; requires the retained --selected capture')
     a = p.parse_args()
     root = a.capture.resolve()
     roots = [root]
@@ -636,6 +781,12 @@ def main():
         roots.append(Path(a.selected[0]).resolve())
     if a.components:
         roots.append(a.components.resolve())
+    for extra in ('transplant','collected'):
+        path = getattr(a,extra)
+        if path:
+            if not a.selected:
+                p.error('--'+extra+' requires --selected')
+            roots.append(path.resolve())
     for directory in roots:
         if a.seal:
             (directory/'index.json').write_text(json.dumps(seal(directory),sort_keys=True,separators=(',',':'))+'\n')
@@ -646,7 +797,11 @@ def main():
         selected,revision = a.selected
         verify_selected(Path(selected),root,revision,raws,baseline)
     if a.components:
-        verify_components(a.components)
+        verify_components(a.components,raws,frozen_issuer(root/'cases'))
+    if a.transplant:
+        verify_transplant(a.transplant,Path(a.selected[0]),raws,baseline)
+    if a.collected:
+        verify_collected(a.collected,Path(a.selected[0]),raws,baseline)
 
 
 if __name__ == '__main__':

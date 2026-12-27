@@ -80,6 +80,16 @@ def proxy():
         elif mode == 'coordinate':
             row = body['calls'][0]['args']['instances'][0]
             row[:2] = row[2:4]  # Other genuine point, inconsistent with this original rk.
+        elif mode == 'transplant':
+            # Leave the full request/owner and call roster intact. Spend 1's
+            # already successful proof and signature are returned at Spend 0.
+            for role in ('spendProof', 'spendSignature'):
+                target, donor = (i for i,c in enumerate(body['calls']) if c['role'] == role)
+                a, b = body['calls'][target], body['calls'][donor]
+                check((a['index'], b['index'], a['accepted'], b['accepted']),
+                      (0, 1, True, True), 'positive donor and target prerequisites')
+                check(a['args'] != b['args'], True, 'distinct donor and target operands')
+                body['calls'][target] = {**b, 'index':a['index']}
         else:
             raise ValueError(mode)
         transmitted = wire(body)
@@ -132,7 +142,16 @@ PLAN = (
 )
 
 
-def capture(out, cases, parent, programs, mode, action, plan):
+REDUCED = frozenset(('h600','h601','h602','earlier-signature','h603-v7','replace-v6','late-disagreement','healthy'))
+TRANSPLANT_PLAN = (
+    *PLAN[:3],
+    ('h603-v6','h603-v6',0,'ok',None),
+    ('corrected-ordinal-transplant','h604-zero',0,'provider',{'mode':'transplant','slot':0}),
+    PLAN[-1],
+)
+
+
+def capture(out, cases, parent, programs, mode, action, plan, *, cwd=ROOT, reuse=None):
     folder = out / mode
     folder.mkdir()
     (folder / 'native').mkdir()
@@ -140,22 +159,30 @@ def capture(out, cases, parent, programs, mode, action, plan):
     env = os.environ | {'NU8_RED_JUBJUB_CAPTURE': str(folder), 'NU8_RED_JUBJUB_NATIVE': str(programs['shielded'])}
     opts = ((['--parallel','2'] if mode == 'parallel' else []) +
             ['--local-' + action,'--local-redjubjub','--local-bonsai','--legacy-h600'])
-    source = {'profile': ROOT / 'profiles/configured-regtest-nu7.json',
+    source = {'profile': cwd / 'profiles/configured-regtest-nu7.json',
               **{name: parent / 'Prefix-complete' / f'{name}.jsonl' for name in ('initialize','advance')}}
     ids = {key: binary(path) for key, path in programs.items()}
+    lock = info(cwd / LOCK.relative_to(ROOT))
     roles = ['@worker', *opts, '@profile', '@initialize', '@advance', '@sha', '@blake', '@native', '@pq',
-             ids['pq']['sha256'], info(LOCK)['sha256'], '@observationProxy']
+             ids['pq']['sha256'], lock['sha256'], '@observationProxy']
     paths = programs | source | {'observationProxy': Path(__file__).resolve()}
     args = [paths[r[1:]] if r.startswith('@') else r for r in roles]
     identity = {'command': roles, 'programs': ids, 'inputs': {k: info(path) for k,path in source.items()},
-                'observer': info(Path(__file__)), 'bonsaiLock': info(LOCK),
-                'leanToolchain': (ROOT / 'lean/lean-toolchain').read_text().strip(),
-                'contractBaseline': info(ROOT / 'requirements/current-contract.json'),
-                'sourceRevision': subprocess.check_output(['git','-C',ROOT,'rev-parse','HEAD'], text=True).strip()}
+                'observer': info(Path(__file__)), 'bonsaiLock': lock,
+                'leanToolchain': (cwd / 'lean/lean-toolchain').read_text().strip(),
+                'contractBaseline': info(cwd / 'requirements/current-contract.json')}
+    if reuse is None:
+        identity['sourceRevision'] = subprocess.check_output(['git','-C',cwd,'rev-parse','HEAD'], text=True).strip()
+    else:
+        original = read(reuse)
+        for key in ('command','programs','inputs','bonsaiLock','leanToolchain'):
+            check(identity[key],original[key],'retained ' + key)
+        identity['sourceRevision'] = original['sourceRevision']
+        identity['reusedIdentity'] = info(reuse)
     emit(folder / 'identity.json', identity)
     with (folder / 'stderr').open('wb') as err, (folder / 'requests.jsonl').open('wb') as sent, \
             (folder / 'stdout.jsonl').open('wb') as recv, \
-            subprocess.Popen(args, cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
+            subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
         def receive():
             line = child.stdout.readline()
             if not line.endswith(b'\n'):
@@ -177,6 +204,9 @@ def capture(out, cases, parent, programs, mode, action, plan):
             current = receive()
             print(mode, name, current['status'], current['reason'], current['height'], flush=True)
             check(current['status'], status, name)
+            if fault and fault['mode'] == 'transplant':
+                check(current['reason'], 'shielded: RedJubjub association', name + ' refusal boundary')
+                check(current['attempts'][0]['redjubjub'], [], name + ' did not attribute a local verdict')
             if status != 'ok':
                 check(current['observed'], previous['observed'], name + ' unchanged complete state')
             previous = current
@@ -188,6 +218,25 @@ def capture(out, cases, parent, programs, mode, action, plan):
         check(binary(path), ids[k], k + ' changed during execution')
 
 
+def retained_main(argv, *, transplant):
+    a = argparse.ArgumentParser(description=('Live same-owner, corrected-ordinal H604 response transplant' if transplant
+                                             else 'Reduced changed-collector replay on retained original inputs'))
+    for name in ('output','selected','runtime','parent','worker','sha','blake','native','pq','shielded'):
+        a.add_argument(name, type=lambda s: Path(s).resolve())
+    if not transplant:
+        a.add_argument('--mode',choices=('serial','parallel'),required=True)
+    o = a.parse_args(argv)
+    o.output.mkdir(exist_ok=not transplant)
+    programs = {k:getattr(o,k) for k in ('worker','sha','blake','native','pq','shielded')}
+    if transplant:
+        capture(o.output,o.selected/'cases',o.parent,programs,'parallel','sinsemilla',TRANSPLANT_PLAN,
+                cwd=o.runtime,reuse=o.selected/'parallel/identity.json')
+    else:
+        capture(o.output,o.selected/'cases',o.parent,programs,o.mode,'sinsemilla',
+                tuple(step for step in PLAN if step[0] in REDUCED),cwd=o.runtime)
+    return 0
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     for name in ('output','parent','siblings','worker','sha','blake','native','pq','shielded'):
@@ -196,8 +245,7 @@ def main():
     a.add_argument('--action', choices=('redpallas','sinsemilla'), default='redpallas')
     a.add_argument('--reduced', action='store_true', help='only changed callers and late disagreement plus retry')
     o = a.parse_args()
-    reduced = {'h600','h601','h602','earlier-signature','h603-v7','replace-v6','late-disagreement','healthy'}
-    plan = tuple(step for step in PLAN if step[0] in reduced) if o.reduced else PLAN
+    plan = tuple(step for step in PLAN if step[0] in REDUCED) if o.reduced else PLAN
     cases = setup(o.output,o.parent,o.siblings)
     programs = {k:getattr(o,k) for k in ('worker','sha','blake','native','pq','shielded')}
     for mode in ('serial','parallel') if o.mode == 'both' else (o.mode,):
@@ -206,4 +254,8 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(proxy() if 'NU8_RED_JUBJUB_CAPTURE' in os.environ else main())
+    if 'NU8_RED_JUBJUB_CAPTURE' in os.environ:
+        raise SystemExit(proxy())
+    if sys.argv[1:2] in (['transplant'],['collected']):
+        raise SystemExit(retained_main(sys.argv[2:],transplant=sys.argv[1]=='transplant'))
+    raise SystemExit(main())
