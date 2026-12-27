@@ -5,8 +5,10 @@ import all Init.System.ST
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8RedJubjubPublication
 public import Zcash.Runtime.NU8RedJubjubPublication
+public import Zcash.Runtime.NU8PedersenHistorical
 public import Zcash.Experimental.NU8.Acceptance.ProtocolPedersenIO
 public import Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory
+public import Zcash.Experimental.NU8.Acceptance.RedPallas.Meaning
 public import Zcash.Experimental.NU8.Selection.Registry
 public import Zcash.Experimental.NU8.Selection.Work
 import Zcash.Primitives.Sinsemilla.EmptyRoot
@@ -16,11 +18,12 @@ namespace Zcash.Runtime.NU8PedersenPublication
 
 open Lean Zcash.Experimental.NU8 Acceptance Selection
 open Zcash.Chain.Historical Zcash.Runtime.Historical
-open NU8RedJubjub (Admitted Modes productionAttempt productionValidators)
+open NU8RedJubjub (Admitted HeaderLaw Modes productionAttempt productionValidators)
 open Zcash.Primitives.Pedersen.Protocol (tree)
 open Zcash.Primitives Zcash.Experimental.NU8.Authorization
 
-@[expose] def meaning (m : Meaning) : Meaning := RedJubjub.meaning {m with sinsemilla := Sinsemilla.tree}
+@[expose] def meaning (m : Meaning) : Meaning :=
+  RedJubjub.meaning (RedPallas.meaning {m with sinsemilla := Sinsemilla.tree})
 
 /-- The selected serial/parallel signature collector and both local tree
 channels are indexed by the exact executed candidate, work and private ticket. -/
@@ -29,42 +32,58 @@ structure Checked (p : NU8Acceptance.Providers) (session : Nat) (q : Scope) (out
   localAction : p.localSinsemilla = true
   observed : ∃ a : Admitted q out, Modes p session a
 
-/-- Residual meanings only for the checked invocation. The selected build's
-refinement is passed once, independently of any particular transcript. Neither
-tree exchange nor the local Sapling signatures are provider assumptions. -/
+/-- Only per-call transparent, shielded proof and recovery meanings remain
+for the observed collection. Both signature families and the Action point
+encodings and binding folds are established by the actual local collector. -/
 structure Residual (m : Meaning) (p : NU8Acceptance.Providers) {q out}
     (a : Admitted q out) : Prop where
-  header : ∀ owner, a.reply = Header.Reply.result owner true → m.equihash owner
   legacy : Legacy.Truthful m.transparent.script a.answers.scripts.legacy.records
   historical : OldScript.Truthful m.transparent.script a.answers.old
   pq : ∀ r ∈ a.answers.scripts.pq.records, ∀ c ∈ r.calls,
     Transparent.CallMeaning m.transparent p.scripts.pq.identity r c
-  shielded : MixedShielded.NativeMeaning (RedJubjub.remaining m.shielded).meaning
+  shielded : MixedShielded.NativeMeaning
+    (RedPallas.remaining (RedJubjub.remaining m.shielded)).meaning
     (MixedShielded.jobs a.work.plan) a.answers.shielded
-  binding : MixedShielded.NativeFoldMeaning m.group (MixedShielded.jobs a.work.plan) a.answers.shielded
-  encoding : MixedShielded.NativeEncodingMeaning (MixedShielded.jobs a.work.plan) a.answers.shielded
   recovery : Economics.truthful m.recovery a.answers.recovery
+
+/-- Provider laws for the selected modern validator. Equihash is only a law
+of the configured external exchange. The PQ refinement is for the selected
+build, independently of whether a particular transcript has any PQ calls. -/
+structure Providers (m : Meaning) (p : NU8Acceptance.Providers) (session : Nat) : Prop where
+  sha : m.sha = Digest.sha
+  build : PQ.Refines m.transparent.pq p.scripts.pq.identity m.transparent.bonsai m.sha
+  header : HeaderLaw m.equihash p.headerCommand p.headerDeadline
+  collected : ∀ q (out : Ready q) (a : Admitted q out), Modes p session a → Residual m p a
 
 set_option maxHeartbeats 600000 in
 theorem Checked.installed {p session m q out} (checked : Checked p session q out)
-    (prior : Fidelity (ProtocolPedersen.meaning (meaning m)) q.before) (sha : m.sha = Digest.sha)
-    (build : PQ.Refines m.transparent.pq p.scripts.pq.identity m.transparent.bonsai m.sha)
-    (residual : ∀ a : Admitted q out, Modes p session a → Residual m p a) :
+    (prior : Fidelity (ProtocolPedersen.meaning (meaning m)) q.before)
+    (providers : Providers m p session) :
     ProtocolPedersen.Installed (meaning m) q out.after := by
   obtain ⟨a,actual⟩ := checked.observed
   obtain ⟨base,_,sapling⟩ := actual.sapling checked.localSapling
-  obtain ⟨actionLog,action⟩ := actual.action checked.localAction
-  let model : Meaning := {m with pedersen := tree, sinsemilla := Sinsemilla.tree}
-  have facts := residual a actual
+  obtain ⟨enabled,actionLog,action⟩ := actual.action checked.localAction
+  let model := RedPallas.meaning {m with pedersen := tree, sinsemilla := Sinsemilla.tree}
+  have facts := providers.collected q out a actual
   have built := a.execution.built
   rw [sapling,action] at built
   have trees := ProtocolPedersen.trees_returned
     (ProtocolPedersen.concreteAction (NU8ProtocolSinsemilla.observe actionLog)) built
+  have localJob {i j e} (job : (MixedShielded.jobs a.work.plan)[i]? = some j)
+      (answer : a.answers.shielded[i]? = some e) : RedPallas.Checked i j e :=
+    a.shielded.redPallas_at enabled a.execution.authorized job answer
   have observations : RedJubjub.Residual model a.backend.build a.work.plan a.answers := by
     rw [actual.build]
-    exact ⟨⟨facts.legacy,facts.historical,facts.pq,build⟩,
-      facts.shielded,facts.binding,facts.encoding,facts.recovery⟩
-  have other : NU8RedJubjub.Semantics model q out a := ⟨sha,facts.header,trees,observations⟩
+    refine ⟨⟨facts.legacy,facts.historical,facts.pq,providers.build⟩,?_,?_,?_,facts.recovery⟩
+    · intro i j e job reply r member accepted
+      exact RedPallas.Checked.meaning (p := RedJubjub.remaining m.shielded) (localJob job reply) member
+        (facts.shielded i j e job reply r member accepted)
+    · intro _ _ _ job reply
+      exact (localJob job reply).fold
+    · intro _ _ _ job reply _ _
+      exact (localJob job reply).encoding
+  have other : NU8RedJubjub.Semantics model q out a :=
+    ⟨providers.sha,actual.header_sound providers.header,trees,observations⟩
   exact ⟨(a.installed (m := model) prior other).source,ProtocolPedersen.profile base⟩
 
 /-- The public checker is the production attempt, not a pure simulation or a
@@ -203,25 +222,15 @@ private theorem cut_on_modern {m root c x}
     exact ⟨activation,config⟩
   · exact prior.cut nonempty
 
-/-- Only actually returned modern invocations are refined, and only at the
-configured build. The historical law concerns the actual successful historical
-checker; its execution premise is independent of historical authorization. -/
-structure ReplaySemantics (m : Meaning) (p : NU8Acceptance.Providers) (v : Validators IO)
-    (session : Nat) : Prop where
-  sha : m.sha = Digest.sha
-  build : PQ.Refines m.transparent.pq p.scripts.pq.identity m.transparent.bonsai m.sha
-  historical : ∀ c x (ok : Branch.Checked c x),
-    Returned (v.historical session c x) (.ok ok) →
-    let model := primitives (ProtocolPedersen.meaning (meaning m))
-    Branch.Observed model.sha model.blake model.sinsemilla model.pedersen (Branch.recorded ok)
-  modern : ∀ q (ok : Ready q) (a : Admitted q ok), Modes p session a → Residual m p a
-
-private theorem PublishedEdge.certify {m p v root c x i} (edge : PublishedEdge p v c x i)
-    (sem : ReplaySemantics m p v c.session) (prior : Certified (ProtocolPedersen.meaning (meaning m)) root c.active.image) :
+private theorem PublishedEdge.certify {m p old traces memo book budget root c x i}
+    (edge : PublishedEdge p (productionValidators old p traces (some memo) book budget) c x i)
+    (sapling : p.localPedersen = true) (providers : Providers m p c.session)
+    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (prior : Certified (ProtocolPedersen.meaning (meaning m)) root c.active.image) :
     Certified (ProtocolPedersen.meaning (meaning m)) root i := by
   cases edge with
   | historical ok _ entered =>
-    have obs := sem.historical _ _ ok entered
+    have obs := NU8PedersenHistorical.observed historical sapling rfl entered
     have past : Branch.Certified (primitives (ProtocolPedersen.meaning (meaning m))) (Branch.install ok).active :=
       .step prior.past obs
     obtain ⟨es,fwd⟩ := prior.forward
@@ -236,8 +245,7 @@ private theorem PublishedEdge.certify {m p v root c x i} (edge : PublishedEdge p
       (profile ▸ checked_profile checked)
     have initial := embedding_fidelity prior.past cut configured base Sinsemilla.initialRoot
     obtain ⟨_,chain,_⟩ := accept_history_of_fidelity initial prior.suffix
-    have installed := checked.installed (chain.fidelity initial) sem.sha sem.build
-      (sem.modern _ ok)
+    have installed := checked.installed (chain.fidelity initial) providers
     obtain ⟨_,cand,w,_,_,_,_,step⟩ := installed.source
     have compact := step.header.2.2.2.2.2.2.2
     rw [step.header.2.2.2.2.2.2.1] at compact
@@ -253,14 +261,16 @@ private theorem PublishedEdge.certify {m p v root c x i} (edge : PublishedEdge p
     rw [score]
     exact .step prior.total work
 
-private theorem replay_certified {m p v root c xs next}
-    (replayed : Replayed (@install) (fun c x ok => PublishedEdge p v c x ok.image) c xs next)
-    (sem : ReplaySemantics m p v c.session)
+private theorem replay_certified {m p old traces memo book budget root c xs next}
+    (replayed : Replayed (@install) (fun c x ok => PublishedEdge p
+      (productionValidators old p traces (some memo) book budget) c x ok.image) c xs next)
+    (sapling : p.localPedersen = true) (providers : Providers m p c.session)
+    (historical : NU8PedersenHistorical.Providers m.sha old)
     (retained : Certified (ProtocolPedersen.meaning (meaning m)) root c.active.image) :
     Certified (ProtocolPedersen.meaning (meaning m)) root next.active.image := by
   induction replayed with
   | nil => exact retained
-  | cons _ entered _ ih => exact ih sem (entered.certify sem retained)
+  | cons _ entered _ ih => exact ih providers (entered.certify sapling providers historical retained)
 
 /-- Certify the selected finite roster by source compact work, then reconstruct
 the final published image from a certified rewind and the actual fresh
@@ -268,20 +278,21 @@ production IO replay. A stored score or an already certified final image
 cannot replace either part of this argument. -/
 theorem publication_certified {m root old p traces memo book budget key result s t}
     (sapling : p.localPedersen = true) (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
-    (sem : ReplaySemantics m p (productionValidators old p traces memo book budget) book.current.session)
+    (providers : Providers m p book.current.session)
+    (historical : NU8PedersenHistorical.Providers m.sha old)
     (registry : ∀ tip ∈ eligible book, Certified (ProtocolPedersen.meaning (meaning m)) root tip.path.image)
     (retained : ∀ tip base, winner book = some tip →
       rewind book.current.session book.current.generation book.current.active
         (handles book.current.active tip.path) = .ok base →
       Certified (ProtocolPedersen.meaning (meaning m)) root base.image)
-    (ran : publishM (productionValidators old p traces memo book budget) book key s = .ok result t)
+    (ran : publishM (productionValidators old p traces (some memo) book budget) book key s = .ok result t)
     (success : result.status = .published) :
     ∃ tip, Greatest (roster book) tip ∧ key = ticket book tip ∧ Matches result.book.current.active tip.path ∧
       Certified (ProtocolPedersen.meaning (meaning m)) root result.book.current.active.image := by
   obtain ⟨tip,base,next,_,chosen,owner,cut,replayed,installed,matched,_⟩ :=
     publication_checked sapling action jubjub ran success
   refine ⟨tip,greatest_of_certified registry chosen,owner,matched,?_⟩
-  have fresh := replay_certified replayed sem (retained tip base chosen cut)
+  have fresh := replay_certified replayed sapling providers historical (retained tip base chosen cut)
   rw [installed]
   split <;> exact fresh
 
@@ -291,21 +302,27 @@ published image. Historical Sapling comparison receipts remain associated
 but their opaque whole-append callback is absent from the conclusion. -/
 theorem publication_source {m pr root old p traces memo book budget key result s t}
     (sapling : p.localPedersen = true) (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
-    (sem : ReplaySemantics m p (productionValidators old p traces memo book budget) book.current.session)
-    (authority : ProtocolPedersen.HistoricalAuthority (meaning m) pr root)
+    (providers : Providers m p book.current.session)
+    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (rootAuthorized : ProtocolPedersen.HistoricalSource pr root)
+    (deployment : ∃ a, Deployment.Admissible root.state.profile a ∧ root.state.height < a)
+    (rootProfile : Zcash.Validation.Historical.ConcretePedersen.checkProfile root.state.profile = true)
     (registry : ∀ tip ∈ eligible book, Certified (ProtocolPedersen.meaning (meaning m)) root tip.path.image)
     (retained : ∀ tip base, winner book = some tip →
       rewind book.current.session book.current.generation book.current.active
         (handles book.current.active tip.path) = .ok base →
       Certified (ProtocolPedersen.meaning (meaning m)) root base.image)
-    (ran : publishM (productionValidators old p traces memo book budget) book key s = .ok result t)
+    (ran : publishM (productionValidators old p traces (some memo) book budget) book key s = .ok result t)
     (success : result.status = .published)
-    (historical : ProtocolPedersen.HistoricalResidual pr root result.book.current.active.image) :
+    (authorization : ProtocolPedersen.HistoricalResidual pr root result.book.current.active.image) :
     ∃ tip, Greatest (roster book) tip ∧ key = ticket book tip ∧ Matches result.book.current.active tip.path ∧
       ProtocolPedersen.Across (meaning m) (ProtocolPedersen.withoutSaplingAppend pr) root
         result.book.current.active.image := by
   obtain ⟨tip,best,owner,matched,fresh⟩ :=
-    publication_certified sapling action jubjub sem registry retained ran success
-  exact ⟨tip,best,owner,matched,ProtocolPedersen.across fresh authority historical⟩
+    publication_certified sapling action jubjub providers historical registry retained ran success
+  obtain ⟨_,forward⟩ := fresh.forward
+  have rootExecution := (Branch.rewind_cut fresh.past (forward.suffix.restore_all book.current.generation)).1
+  exact ⟨tip,best,owner,matched,ProtocolPedersen.across fresh
+    ⟨rootExecution,rootAuthorized,deployment,rootProfile,Sinsemilla.initialRoot⟩ authorization⟩
 
 end Zcash.Runtime.NU8PedersenPublication

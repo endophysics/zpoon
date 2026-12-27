@@ -7,6 +7,8 @@ import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Check
 public import Zcash.Runtime.NU8RedJubjub
 public import Zcash.Experimental.NU8.Acceptance.RedJubjub.Coverage
 import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Plan
+import all Zcash.Experimental.NU8.Acceptance.RedPallas.Check
+import all Zcash.Experimental.NU8.Authorization.Shielded.Pallas.Plan
 public import Zcash.Experimental.NU8.Acceptance.RedPallas.Trace
 
 public section
@@ -56,6 +58,41 @@ private theorem skipped {j : MixedShielded.Job} (h : j.pool ≠ .sapling) :
     | sapling b => exact False.elim (h (by simp [MixedShielded.Job.pool,hb]))
     | protocol p => simp [RedJubjub.prepare,RedJubjub.wire,hb,bind,Except.bind,pure,Except.pure]
 
+private theorem checkedAction {observe i j e s t log}
+    (ok : check observe i j e s = .ok (.ok ()) t)
+    (pool : j.pool ≠ .sapling) (enabled : observe.action = some log) :
+    RedPallas.Checked i j e := by
+  have action : (j.pool != .sapling) = true := by simpa using pool
+  simp only [check,action,enabled,↓reduceIte] at ok
+  obtain ⟨⟨⟩,_,_,ret⟩ := entered ok
+  apply RedPallas.checkJob_sound
+  have h := (EST.Out.ok.inj ret).1
+  cases result : (RedPallas.checkJob i j e).result with
+  | error f => simp [result,Except.mapError] at h
+  | ok x => cases x; rfl
+
+-- The RedPallas interface has no signature operation on a Sapling job.
+-- Its association comes from the ordinary shielded finish, not from a
+-- fictitious invocation of the Action observer.
+private theorem saplingPallas {i j e} (pool : j.pool = .sapling)
+    (associated : MixedShielded.association j e = true)
+    (accepted : e.receipts.all Authorization.Shielded.Receipt.accepted = true) :
+    RedPallas.Checked i j e := by
+  apply RedPallas.checkJob_sound
+  cases j with
+  | old r q =>
+    cases q <;> try contradiction
+    simp [RedPallas.checkJob,RedPallas.supported,Pallas.prepareJob,Pallas.PreparedJob.check,
+      MixedShielded.Job.pool,associated,accepted]
+  | modern j =>
+    obtain ⟨cut,tag,ordinal,txid,auth,bundle⟩ := j
+    cases bundle with
+    | sapling b =>
+      simp [RedPallas.checkJob,RedPallas.supported,Pallas.prepareJob,Pallas.PreparedJob.check,
+        MixedShielded.Job.pool,associated,accepted]
+    | protocol b =>
+      cases h : b.pool <;> simp [MixedShielded.Job.pool,h] at pool
+
 /-- Every successful turn has consumed its genuine typed reply and made the
 local decision. Sapling observation effects are produced by this invocation of
 `check`, not reconstructed from the accepted native bits. -/
@@ -65,6 +102,22 @@ structure Turn (observe : Observers) (i : Nat) (j : MixedShielded.Job) (e : Mixe
   wrote : j.pool = .sapling → ∃ s t,
     observe.sapling (RedJubjub.checkJob i j e).observations s = .ok () t
 
+/-- An enabled observer exposes the local Action verdict from this very turn. -/
+theorem Turn.action_checked {observe i j e} (h : Turn observe i j e)
+    (enabled : observe.action.isSome = true) (pool : j.pool ≠ .sapling) :
+    RedPallas.Checked i j e := by
+  obtain ⟨_,_,ran⟩ := h.returned
+  cases ob : observe.action with
+  | none => simp [ob] at enabled
+  | some log => exact checkedAction ran pool ob
+
+private theorem Turn.redPallas_checked {observe i j e} (h : Turn observe i j e)
+    (enabled : observe.action.isSome = true) (associated : MixedShielded.association j e = true) :
+    RedPallas.Checked i j e := by
+  by_cases pool : j.pool = .sapling
+  · exact saplingPallas pool associated (RedJubjub.checkJob_sound h.passed).native
+  · exact h.action_checked enabled pool
+
 private theorem turn {observe i j e s t} (ok : check observe i j e s = .ok (.ok ()) t) :
     Turn observe i j e := by
   by_cases pool : j.pool = .sapling
@@ -72,23 +125,16 @@ private theorem turn {observe i j e s t} (ok : check observe i j e s = .ok (.ok 
     simp only [check,pool,bne_self_eq_false,Bool.false_eq_true,ite_false] at h
     obtain ⟨⟨⟩,u,wrote,ret⟩ := entered h
     exact ⟨⟨s,t,ok⟩,passed (EST.Out.ok.inj ret).1,fun _ => ⟨s,u,wrote⟩⟩
-  have action : (j.pool != .sapling) = true := by simpa using pool
-  have original := ok
   cases ob : observe.action with
   | none =>
-    simp only [check,action,ob,↓reduceIte] at ok
-    obtain ⟨⟨⟩,u,_,ret⟩ := entered ok
-    exact ⟨⟨s,t,original⟩,passed (EST.Out.ok.inj ret).1,fun h => False.elim (pool h)⟩
+    have action : (j.pool != .sapling) = true := by simpa using pool
+    have h := ok
+    simp only [check,action,ob,↓reduceIte] at h
+    obtain ⟨⟨⟩,_,_,ret⟩ := entered h
+    exact ⟨⟨s,t,ok⟩,passed (EST.Out.ok.inj ret).1,fun h => False.elim (pool h)⟩
   | some log =>
-    simp only [check,action,ob,↓reduceIte] at ok
-    obtain ⟨⟨⟩,u,_,ret⟩ := entered ok
-    have result : (RedPallas.checkJob i j e).result = .ok () := by
-      have h := (EST.Out.ok.inj ret).1
-      cases h₁ : (RedPallas.checkJob i j e).result with
-      | error f => simp [h₁,Except.mapError] at h
-      | ok x => cases x; rfl
-    have inspected := RedPallas.checkJob_sound result
-    exact ⟨⟨s,t,original⟩,by simp [RedJubjub.checkJob,skipped pool,RedJubjub.unrelated,
+    have inspected := checkedAction ok pool ob
+    exact ⟨⟨s,t,ok⟩,by simp [RedJubjub.checkJob,skipped pool,RedJubjub.unrelated,
       inspected.associated,inspected.accepted],fun h => False.elim (pool h)⟩
 
 /-- Position-preserving effect evidence of the reached prefix. A proof of one
@@ -104,6 +150,21 @@ theorem Writes.scan {observe i js es log} (h : Writes observe i js es log) :
   induction h with
   | nil => rfl
   | cons first _ ih => simp [RedJubjub.scan,RedJubjub.Report.before,first.passed,ih]
+
+/-- Index the actual turn by its position, even when jobs or replies repeat. -/
+theorem Writes.turn_at {observe start js es log} (h : Writes observe start js es log)
+    {i : Nat} {j : MixedShielded.Job} {e : MixedShielded.Evidence}
+    (job : js[i]? = some j) (answer : es[i]? = some e) : Turn observe (start + i) j e := by
+  induction h generalizing i j e with
+  | nil => simp at job
+  | cons first _ ih =>
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero,Option.some.injEq] at job answer
+      subst j e
+      exact first
+    | succ i =>
+      simpa only [Nat.succ_eq_add_one,Nat.add_assoc,Nat.add_comm 1 i] using ih (i := i) job answer
 
 private theorem join_success {limits native observe trace i used rows parallel jobs s es rs t}
     (ok : join limits native observe trace i used rows parallel jobs s = .ok (.ok (es,rs)) t) :

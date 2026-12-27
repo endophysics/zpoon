@@ -105,16 +105,35 @@ The pure opt-in is `Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory`.
 position in the installed tree, even when two commitment values coincide.
 `across` combines the checked tree history with the other historical
 authorizations, without requiring the Sapling whole-append callback.
-`Zcash.Runtime.NU8PedersenPublication.publication_source` relates the IO
-replacement to the greatest eligible work in the certified registry. It
-requires the selected PQ build, the actual collector's residual meanings
-and a certified retained prefix. It does not assume Sapling compression,
-whole-append truth or empty-root agreement. These results still depend
-on the authenticated parent representation, post-activation Equihash,
-remaining authorization and proof meanings, recovery, and scoped resource
-and provider availability for progress. Ordinary allowed Sapling transfers
-retain all outputs (including at zero public balance); Sapling coinbase and
-net-increasing transfers remain prohibited.
+`Zcash.Runtime.NU8PedersenPublication.publication_source` covers the combined
+local Pedersen, Sinsemilla and RedJubjub route. The historical replacement
+uses the local Action memo enabled by `--local-sinsemilla`. On a successful
+publication, the theorem certifies greatest work in the eligible registry
+and reconstructs the published image from a certified rewind and the fresh
+historical and modern checks. It does not certify the registry or retained
+prefix on its own.
+
+The modern proof uses the configured external Equihash verifier (command
+and deadline) on the invocation with that attempt's log. It also uses the
+selected PQ build and the remaining transparent, shielded proof and
+recovery meanings. The serial and bounded-parallel collectors establish
+RedPallas and RedJubjub signatures and the Action encodings and binding
+folds; they do not assume their truth from the native replies.
+Fresh historical replay uses the selected SHA batch exchange law and a
+resource bound for the actual preflight plan, with local BLAKE and history
+hashing. It does not assume that its checker already returns a
+source-certified edge.
+Historical authorization and provenance are still separate premises.
+Neither tree backend requires external compression truth or empty-root
+agreement: the Sapling result comes from the exact profile check, and the
+Action empty roots are proved from the local interpretation. Historical
+Sapling whole-append truth is not a premise.
+A native comparison can still veto a historical check. Success proofs do not
+guarantee provider availability or progress outside admitted resource bounds.
+
+Ordinary allowed Sapling transfers retain all outputs (including at zero
+public balance); Sapling coinbase and net-increasing transfers remain
+prohibited.
 
 For the pure client, run
 `python3 -B tools/public_consumer.py --target NU8ProtocolPedersen` from the
@@ -155,9 +174,9 @@ maps both provider and operational failures to `blocked` and preserves the
 other machine categories. Ownership and generation checks remain necessary
 before publishing asynchronous results.
 
-Completeness is scoped: `Admitted`, prior state fidelity, initial-root
-agreement, header-time eligibility and a realizing provider are premises of
-`scoped_complete`; the ideal-provider existence theorem is not a guarantee of
+Completeness is scoped: the generic `scoped_complete` assumes `Admitted`,
+prior state fidelity, initial-root agreement, header-time eligibility and a
+realizing provider. The ideal-provider existence theorem does not guarantee
 a real provider's availability or truth. Source and primitive assumptions,
 including historical authorization, remain explicit. Greatest-work selection
 is over the known eligible checked histories, not unknown network branches;

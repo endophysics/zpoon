@@ -1,0 +1,385 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Chain.Historical.BranchExec
+import all Zcash.Runtime.NU8Selection
+import all Zcash.Runtime.NU8RedJubjubPublication
+import all Zcash.Runtime.Historical.ScriptBackend
+import all Zcash.Runtime.Historical.BranchRuntime
+import all Zcash.Runtime.Historical.ScriptTrace
+import all Zcash.Runtime.Historical.History
+import all Zcash.Runtime.NU8ProtocolSinsemilla
+import all Zcash.Runtime.NU8ProtocolPedersen
+public import Zcash.Runtime.NU8RedJubjubPublication
+public import Zcash.Chain.Historical.BranchHistoryProofs
+import Zcash.Runtime.NU8HistoricalStagedIO
+
+public section
+namespace Zcash.Runtime.NU8PedersenHistorical
+
+open Lean Zcash.Chain.Historical Zcash.Runtime.Historical
+open Zcash.Experimental.NU8.Acceptance
+open Zcash.Runtime.NU8RedJubjub (productionValidators)
+open Zcash.Runtime.NU8HistoricalStagedIO
+open Zcash.Validation.Historical Zcash.Primitives
+
+/-- The selected historical runtime uses its local BLAKE and history
+realizations. Only the original external SHA batch operation needs a
+primitive assumption for this observation (not historical authorization). -/
+structure Providers (sha : Sha256.Interpretation) (old : BranchProbe.Providers) : Prop where
+  localHash : old.localHash = true
+  sha : ∀ trace req reply, Returned (LegacyIdentity.exchange old.sha trace req).run (.ok reply) →
+    Sha256.Batch.Truthful sha req reply
+  /-- The source resource predicate applies to the actual preflight plan,
+  independently of authorization, execution and the returned child. -/
+  resources : ∀ (source : Branch.Input) plan,
+    MixedBlockCommitments.Staged.preflight ⟨source.raw, 0, source.raw.size⟩ = .ok plan →
+    MixedBlockCommitments.Staged.ResourceBound plan
+
+private theorem transportBind {x : Transport α} {f : α → Transport β} {b}
+    (r : Returns (x >>= f) b) : ∃ a, Returns x a ∧ Returns (f a) b := by
+  obtain ⟨s,t,r⟩ := r
+  obtain ⟨a,w,first,rest⟩ := returned_bind (x := x.run) r
+  cases a with
+  | error => cases rest
+  | ok a => exact ⟨a,⟨s,w,first⟩,⟨w,t,rest⟩⟩
+
+private theorem pureReturn {a b : α} : Returns (pure a) b → a = b := by
+  rintro ⟨_,_,r⟩
+  exact Except.ok.inj (EST.Out.ok.inj r).1
+
+private theorem lifted {x : IO α} (r : Returns (liftM x) a) : Returned x a := by
+  obtain ⟨s,t,r⟩ := r
+  obtain ⟨a',u,ran,done⟩ := returned_bind (x := x) r
+  have same := Except.ok.inj (EST.Out.ok.inj done).1
+  exact ⟨s,u,same ▸ ran⟩
+
+private theorem truthfulSHA {sha : Sha256.Interpretation} {requests replies}
+    (h : Sha256.Batch.Truthful sha requests replies) : Sha256.Batch.ideal sha requests = replies := by
+  unfold Sha256.Batch.Truthful at h
+  induction requests generalizing replies with
+  | nil => cases h; rfl
+  | cons r rs ih =>
+    cases h with
+    | cons hReq hDigest hTail =>
+      rename_i reply rest
+      have head : (⟨r,(sha r.input).val⟩ : Sha256.Batch.Reply) = reply := by
+        cases reply
+        simp_all
+      exact congrArg₂ List.cons head (ih hTail)
+
+private abbrev BlakeSend := List Blake2b256.Batch.Request → Transport (List Blake2b256.Batch.Reply)
+
+private def BlakeValue (send : BlakeSend) : Prop :=
+  ∀ req reply, Returns (send req) reply → ConcreteBlake.exchange req = reply
+
+private theorem BlakeValue.checked {send} (h : BlakeValue send) : BlakeReplies send := by
+  intro req reply d ran check
+  simpa only [h _ _ ran] using check
+
+private theorem scriptLocal {req ans} (r : Returned (ScriptBackend.Backend.localBlake req) ans) :
+    ConcreteBlake.exchange req = ans := by
+  obtain ⟨s,t,r⟩ := r
+  unfold ScriptBackend.Backend.localBlake ScriptBackend.localBlakeWith at r
+  obtain ⟨⟨⟩,_,_,r⟩ := returned_bind r
+  split at r
+  · exact (EST.Out.ok.inj r).1
+  · dsimp only at r
+    split at r
+    · obtain ⟨_,_,failed,_⟩ := returned_bind r
+      unfold ScriptBackend.failure at failed
+      cases failed
+    · exact (EST.Out.ok.inj r).1
+
+private theorem captureBlake {capture : ScriptTrace.Capture} (concrete : capture.concrete = true)
+    {send : BlakeSend} (blake : BlakeValue send) : BlakeReplies (capture.exchange send) := by
+  intro req reply d ran checked
+  unfold ScriptTrace.Capture.exchange at ran
+  split at ran
+  · simpa only [blake _ _ ran] using checked
+  · obtain ⟨i,_,ran⟩ := transportBind ran
+    obtain ⟨⟨⟩,_,ran⟩ := transportBind ran
+    have ran := concrete ▸ ran
+    obtain ⟨expected,entered,ran⟩ := transportBind ran
+    have same := scriptLocal (lifted entered)
+    split at ran
+    · obtain ⟨⟨⟩,_,ran⟩ := transportBind ran
+      have empty := pureReturn ran
+      subst reply
+      cases req with
+      | nil => exact checked
+      | cons => cases checked
+    · rename_i agrees
+      have eq : capture.replies[i]?.getD [] = expected := by
+        exact Classical.not_not.mp (by simpa only [concrete,bne_iff_ne] using agrees)
+      rw [same, ← eq, pureReturn ran]
+      exact checked
+
+private theorem historyLocal (trace) :
+    HistoryReplies (fun c q => liftM (History.concreteExchange trace c q)) := by
+  intro c q r ran
+  obtain ⟨s,t,ran⟩ := lifted ran
+  unfold History.concreteExchange ConcreteBlake.historyExchange at ran
+  unfold ConcreteBlake.historyExchange
+  dsimp only at ran
+  split at ran
+  · cases ran
+  · split at ran
+    · cases ran
+    · obtain ⟨⟨⟩,_,_,done⟩ := returned_bind ran
+      exact (EST.Out.ok.inj done).1
+
+set_option linter.auxLemma false in
+private theorem finallyReturn {x : IO α} {cleanup : IO β}
+    (ran : Returned (tryFinally x cleanup) a) : Returned x a := by
+  obtain ⟨s,t,ran⟩ := ran
+  obtain ⟨result,_,ran,done⟩ := returned_bind
+    (x := MonadFinally.tryFinally' x (fun _ => cleanup)) (f := fun p => pure p.1) ran
+  have resultValue : result.1 = a := (EST.Out.ok.inj done).1
+  simp only [MonadFinally.tryFinally', instMonadFinallyEIO._aux_1] at ran
+  split at ran
+  · rename_i value w got
+    split at ran
+    · have valueEq : value = result.1 := congrArg Prod.fst (EST.Out.ok.inj ran).1
+      exact ⟨s,w,(valueEq.trans resultValue) ▸ got⟩
+    · cases ran
+  · split at ran <;> cases ran
+
+private theorem captureMode {old scriptJob proj prep rows capture}
+    (ran : Returned (ScriptTrace.capture old scriptJob proj prep rows true) capture) :
+    capture.concrete = true := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold ScriptTrace.capture at ran
+  obtain ⟨_,u,_,ran⟩ := returned_bind ran
+  obtain ⟨value,w,ran,done⟩ := returned_bind ran
+  obtain ⟨_,_,produced⟩ := finallyReturn ⟨u,w,ran⟩
+  repeat (obtain ⟨_,_,_,produced⟩ := returned_bind produced)
+  cases (EST.Out.ok.inj produced).1
+  cases (EST.Out.ok.inj done).1
+  rfl
+
+private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (BranchProbe.backend old) b) :
+    ShaReplies sha b.sha ∧ BlakeReplies b.blake ∧
+      ∀ scope rows e, Returns (b.authorize scope rows) e → BlakeReplies e.blake ∧ HistoryReplies e.history := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold BranchProbe.backend at ran
+  obtain ⟨job,u,_,ran⟩ := returned_bind ran
+  obtain ⟨trace,_,_,done⟩ := returned_bind ran
+  have entered := (EST.Out.ok.inj done).1
+  have blake : BlakeValue b.blake := by
+    intro req reply r
+    rw [← entered] at r
+    obtain ⟨_,_,r⟩ := r
+    dsimp only at r
+    simp only [p.localHash, ↓reduceIte] at r
+    split at r
+    · rename_i empty
+      have e := (EST.Out.ok.inj r).1
+      simpa only [List.isEmpty_iff.mp empty, ConcreteBlake.exchange, List.map_nil] using Except.ok.inj e
+    · split at r
+      · cases r
+      · obtain ⟨value,_,_,r⟩ := returned_bind r
+        cases value with
+        | error => cases r
+        | ok => exact Except.ok.inj (EST.Out.ok.inj r).1
+  cases entered
+  refine ⟨?_, blake.checked, ?_⟩
+  · intro req reply r
+    obtain ⟨s,t,r⟩ := r
+    obtain ⟨value,u,observed,result⟩ := returned_bind r
+    cases value with
+    | ok value =>
+      cases (EST.Out.ok.inj result).1
+      exact truthfulSHA (p.sha _ _ _ ⟨s,u,observed⟩)
+    | error e => cases e <;> cases result
+  · intro scope rows e ran
+    obtain ⟨result,_,ran⟩ := transportBind ran
+    cases result with
+    | error => obtain ⟨_,_,ran⟩ := ran; cases ran
+    | ok n =>
+      obtain ⟨result,_,ran⟩ := transportBind ran
+      cases result with
+      | error => obtain ⟨_,_,ran⟩ := ran; cases ran
+      | ok m =>
+        by_cases equal : (n == m) = true
+        · simp only [equal, ↓reduceIte] at ran
+          obtain ⟨capture,returned,ran⟩ := transportBind ran
+          obtain ⟨rounds,_,ran⟩ := transportBind ran
+          have mode := captureMode (by simpa only [p.localHash] using lifted returned)
+          have eq := pureReturn ran
+          subst e
+          exact ⟨captureBlake mode blake, by simpa only [p.localHash, ↓reduceIte] using historyLocal rounds⟩
+        · simp only [equal] at ran
+          obtain ⟨_,failed,_⟩ := transportBind ran
+          obtain ⟨_,_,failed⟩ := failed
+          cases failed
+
+private theorem memoAnswer {memo : IO.Ref ProtocolSinsemilla.Memo} {req r}
+    (ran : Returns (liftM (m := BaseIO) (memo.modifyGet (·.exchange req))) r) :
+    ConcreteSinsemilla.exchange req = r := by
+  let action : BaseIO _ := memo.modifyGet (·.exchange req)
+  obtain ⟨s,t,h⟩ := lifted (x := (liftM action : IO _)) ran
+  change BaseIO.toEIO action s = _ at h
+  have live : action s = .mk r t := by
+    unfold BaseIO.toEIO at h
+    split at h
+    cases h
+    assumption
+  have result := congrArg ST.Out.val live
+  unfold action ST.Ref.modifyGet ST.Prim.Ref.modifyGet at result
+  simp only [liftM, MonadLiftT.monadLift, MonadLift.monadLift, bind, ST.bind] at result
+  exact (ProtocolSinsemilla.Memo.exchange_eq (ST.Prim.Ref.get memo s).val req).symm.trans result
+
+private theorem wrapper {memo traceAction traceSapling b scope rows e}
+    (laws : ∀ e, Returns (b.authorize scope rows) e → BlakeReplies e.blake ∧ HistoryReplies e.history)
+    (ran : Returns ((NU8ProtocolPedersen.historical traceSapling
+      (NU8ProtocolSinsemilla.historical memo traceAction b)).authorize scope rows) e) :
+    BlakeReplies e.blake ∧ HistoryReplies e.history ∧
+      (∀ q r, Returns (e.note q) r → ConcreteSinsemilla.exchange q = r) ∧
+      (∀ q r, Returns (e.sapling q) r → ConcretePedersen.exchange q = r) := by
+  unfold NU8ProtocolPedersen.historical NU8ProtocolSinsemilla.historical ProtocolSinsemilla.withHistoricalExchange at ran
+  obtain ⟨a,ran,done⟩ := transportBind ran
+  obtain ⟨original,live,after⟩ := transportBind ran
+  cases pureReturn after
+  cases pureReturn done
+  obtain ⟨blake,history⟩ := laws _ live
+  refine ⟨blake,history,?_,?_⟩
+  · intro q r ran
+    obtain ⟨answer,whereFrom,reported⟩ := transportBind ran
+    have selected := memoAnswer whereFrom
+    cases traceAction with
+    | none => exact selected.trans (pureReturn reported)
+    | some trace =>
+      obtain ⟨⟨⟩,_,done⟩ := transportBind reported
+      exact selected.trans (pureReturn done)
+  · intro q r ran
+    dsimp only at ran
+    unfold ProtocolPedersen.sapling at ran
+    obtain ⟨⟨⟩,_,done⟩ := transportBind ran
+    exact pureReturn done
+
+private theorem branchReturned {b c x ok} (ran : Returns (Branch.validateM b c x) (.ok ok)) :
+    ∃ scope e, Returns (Branch.prepareM b c x.source) (.ok scope) ∧
+      Returns (b.authorize scope x.receipts) e ∧
+      Returns (MixedBlockValidation.finishM e.blake e.history e.note e.sapling b.job e.noteJob scope e.receipts)
+        (.ok ok.result) := by
+  unfold Branch.validateM at ran
+  obtain ⟨prep,prepared,ran⟩ := transportBind ran
+  cases prep with
+  | error => cases pureReturn ran
+  | ok scope =>
+    obtain ⟨e,auth,ran⟩ := transportBind ran
+    obtain ⟨result,finished,ran⟩ := transportBind ran
+    obtain ⟨⟨⟩,_,ran⟩ := transportBind ran
+    cases result with
+    | error => cases pureReturn ran
+    | ok result =>
+      cases pureReturn ran
+      exact ⟨scope,e,prepared,auth,finished⟩
+
+private theorem attemptReturned {old cap use c x ok}
+    (ran : Returned (BranchProbe.attemptWith old cap use c x) (.ok ok)) :
+    ∃ b, Returned (BranchProbe.backend old) b ∧ Returns (Branch.validateM (use b) c x) (.ok ok) := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold BranchProbe.attemptWith at ran
+  by_cases blocked : c.generation ≥ cap
+  · simp only [blocked, ↓reduceIte] at ran
+    cases ran
+  · simp only [blocked, ↓reduceIte] at ran
+    obtain ⟨ret,_,ran,done⟩ := returned_bind ran
+    have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
+      cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp
+    change EST.tryCatch _ _ s = _ at ran
+    unfold EST.tryCatch at ran
+    split at ran
+    · rename_i result w entered
+      cases ran
+      obtain ⟨b,u,host,after⟩ := returned_bind entered
+      obtain ⟨out,v,validate,done⟩ := returned_bind after
+      cases out with
+      | error => cases (EST.Out.ok.inj done).1; simp at eq
+      | ok result =>
+        have same := (EST.Out.ok.inj done).1
+        rcases eq with eq | eq
+        · cases eq; cases same; exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
+        · cases eq; cases same
+    · rename_i failure w halted
+      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
+      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
+      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
+      cases (EST.Out.ok.inj ran).1
+      simp at eq
+
+private theorem sourceResources {sha j before cursor time scope}
+    (bound : ∀ plan, MixedBlockCommitments.Staged.preflight cursor = .ok plan →
+      MixedBlockCommitments.Staged.ResourceBound plan)
+    (ready : ConcreteBlake.prepareExactM (m := Id) sha j before cursor time = .ok scope) :
+    ∃ plan, MixedBlockProjection.planExact cursor = .ok plan ∧
+      MixedBlockCommitments.checkCount plan.view.transactions.length = .ok () ∧
+      MixedBlockCommitments.Staged.ResourceBound plan := by
+  open MixedBlockCommitments.Staged in
+  cases checked : preflight cursor with
+  | error e =>
+    unfold ConcreteBlake.prepareExactM MixedBlockValidation.prepareExactM at ready
+    split at ready
+    · cases ready
+    · simp [decodeExactM, checked] at ready
+  | ok plan =>
+    have within := bound plan checked
+    unfold preflight at checked
+    cases planned : MixedBlockProjection.planExact cursor with
+    | error e => simp [planned, Except.mapError, bind, Except.bind] at checked
+    | ok plan' =>
+      cases count : MixedBlockCommitments.checkCount plan'.view.transactions.length with
+      | error e => simp [planned,count,Except.mapError,bind,Except.bind] at checked
+      | ok u =>
+        cases u
+        cases bounded : checkResources plan' with
+        | error e => simp [planned,count,bounded,Except.mapError,bind,Except.bind] at checked
+        | ok u =>
+          cases u
+          simp [planned,count,bounded,Except.mapError,bind,Except.bind,pure,Except.pure] at checked
+          have eq : plan' = plan := checked
+          subst plan
+          exact ⟨plan',rfl,count,within⟩
+
+/-- A fresh returned production edge is a staged historical observation at
+both protocol tree meanings. Prior path certification remains independent;
+this result is indexed by the very `Branch.Checked` returned during replay. -/
+theorem observed {sha old p traces memo book budget session c x ok}
+    (providers : Providers sha old) (localSapling : p.localPedersen = true) (localAction : memo.isSome = true)
+    (ran : Returned ((productionValidators old p traces memo book budget).historical session c x) (.ok ok)) :
+    Branch.Observed sha Blake2b256.Model.hash Zcash.Primitives.Sinsemilla.tree
+      Zcash.Primitives.Pedersen.Protocol.tree (Branch.recorded ok) := by
+  cases memo with
+  | none => cases localAction
+  | some memo =>
+    obtain ⟨s,t,ran⟩ := ran
+    unfold productionValidators NU8Selection.validators at ran
+    dsimp only at ran
+    obtain ⟨u,v,ran⟩ := Zcash.Runtime.NU8RedJubjub.default_tree ran
+    simp only [localSapling, Option.map_some, Option.getD_some, Option.isSome_some, ↓reduceIte] at ran
+    obtain ⟨action,_,_,ran⟩ := returned_bind ran
+    obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
+    obtain ⟨out,_,entered,ran⟩ := returned_bind ran
+    -- These are the output-only trace reads and final row for that invocation.
+    have same : out = .ok ok := by
+      cases action <;> cases sapling
+      all_goals
+        repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
+        exact (EST.Out.ok.inj ran).1
+    subst out
+    obtain ⟨b,ran,returned⟩ := attemptReturned ⟨_,_,entered⟩
+    obtain ⟨hs,hb,auth⟩ := backend providers ran
+    obtain ⟨scope,e,start,middle,done⟩ := branchReturned returned
+    obtain ⟨eb,ei,en,es⟩ := wrapper (auth _ _) middle
+    have prepared := NU8HistoricalStagedIO.prepare hb hs b.job c.active.state
+      ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope start
+    have finished := NU8HistoricalStagedIO.finish eb ei en es b.job e.noteJob scope e.receipts ok.result done
+    obtain ⟨_,planned,count,bound⟩ := sourceResources (providers.resources x.source) prepared
+    exact Branch.Observed.concrete (Sha256.Batch.ideal sha) (Sha256.Batch.ideal_truthful sha)
+      ConcreteSinsemilla.exchange ConcreteSinsemilla.truthful ConcretePedersen.exchange ConcretePedersen.truthful
+      b.job e.noteJob planned count bound prepared finished
+
+end Zcash.Runtime.NU8PedersenHistorical

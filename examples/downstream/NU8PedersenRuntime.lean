@@ -7,32 +7,56 @@ open Zcash.Experimental.NU8 Acceptance Selection Authorization
 open Zcash.Runtime Zcash.Primitives
 
 private def model (m : Meaning) : Meaning :=
-  {RedJubjub.meaning m with pedersen := Pedersen.Protocol.tree, sinsemilla := Sinsemilla.tree}
+  {RedJubjub.meaning (RedPallas.meaning m) with
+    pedersen := Pedersen.Protocol.tree, sinsemilla := Sinsemilla.tree}
 
 example (m : Meaning) :
-    (NU8PedersenPublication.meaning m).sha = m.sha ∧
-    (NU8PedersenPublication.meaning m).sinsemilla = Sinsemilla.tree ∧
-    (ProtocolPedersen.meaning (NU8PedersenPublication.meaning m)).pedersen = Pedersen.Protocol.tree :=
-  ⟨rfl,rfl,rfl⟩
+    let selected := ProtocolPedersen.meaning (NU8PedersenPublication.meaning m)
+    selected.sha = m.sha ∧ selected.group = Pallas.group ∧
+    selected.sinsemilla = Sinsemilla.tree ∧ selected.pedersen = Pedersen.Protocol.tree ∧
+    selected.shielded.actionSignature = (RedPallas.primitives m.shielded).actionSignature ∧
+    selected.shielded.saplingBinding = (RedJubjub.primitives m.shielded).saplingBinding :=
+  ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
 
--- Use the configured build alone, including when there are no PQ records.
--- The other assumptions are indexed by the selected session's real collector.
-example {m p session q out} (checked : NU8PedersenPublication.Checked p session q out)
+-- Use the configured verifier and build alone (even for an empty PQ schedule).
+-- Only proofs, transparent calls and recovery remain at collection.
+example {m p session traces q out} (sapling : p.localPedersen = true)
+    (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
+    (ran : Returned (NU8RedJubjub.productionAttempt p session traces q) (.ok out))
     (prior : Fidelity (model m) q.before)
     (sha : m.sha = Digest.sha)
     (selected : PQ.Refines m.transparent.pq p.scripts.pq.identity m.transparent.bonsai m.sha)
-    (other : ∀ a : NU8RedJubjub.Admitted q out, NU8RedJubjub.Modes p session a →
+    (header : NU8RedJubjub.HeaderLaw m.equihash p.headerCommand p.headerDeadline)
+    (other : ∀ q (out : Ready q) (a : NU8RedJubjub.Admitted q out), NU8RedJubjub.Modes p session a →
       NU8PedersenPublication.Residual m p a) :
-    Source (model m) q out.after :=
-  (checked.installed prior sha selected other).source
+    Source (model m) q out.after := by
+  obtain ⟨_,_,executed⟩ := ran
+  have checked := NU8PedersenPublication.attempt_checked sapling action jubjub executed
+  exact (checked.installed prior ⟨sha,selected,header,other⟩).source
 
 example {p session q out} (checked : NU8PedersenPublication.Checked p session q out) :
     ∃ a : NU8RedJubjub.Admitted q out, a.backend.build = p.scripts.pq.identity ∧
-      ∃ log, Returned (NU8RedJubjub.configuredCollect p session log a.observer a.candidate a.work.plan)
+      Returned (NU8RedJubjub.configuredHeader p.headerCommand p.headerDeadline a.log
+        (Header.request q a.candidate.prepared.block)) a.reply ∧
+      Returned (NU8RedJubjub.configuredCollect p session a.log a.observer a.candidate a.work.plan)
         (.ok a.answers) := by
   obtain ⟨a,actual⟩ := checked.observed
-  obtain ⟨log,_,returned⟩ := actual.collector
-  exact ⟨a,actual.build,log,returned⟩
+  exact ⟨a,actual.build,actual.header_returned,actual.collector.2⟩
+
+-- Changing only the command cannot relabel the actual invocation.
+example {p session q out command} {a : NU8RedJubjub.Admitted q out}
+    (actual : NU8RedJubjub.Modes p session a) (different : command ≠ p.headerCommand) :
+    ¬ NU8RedJubjub.Modes {p with headerCommand := command} session a :=
+  fun foreign => different (foreign.headerCommand.symm.trans actual.headerCommand)
+
+-- Even a successful invocation under the changed command needs its own law.
+example {p : NU8Acceptance.Providers} {session q out valid command owner} {a : NU8RedJubjub.Admitted q out}
+    (foreign : NU8RedJubjub.Modes {p with headerCommand := command} session a)
+    (_original : NU8RedJubjub.HeaderLaw valid p.headerCommand p.headerDeadline)
+    (selected : NU8RedJubjub.HeaderLaw valid command p.headerDeadline)
+    (positive : a.reply = .result owner true) : valid owner := by
+  fail_if_success exact foreign.header_sound _original owner positive
+  exact foreign.header_sound selected owner positive
 
 example {old p traces memo book budget key out} (sapling : p.localPedersen = true)
     (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
@@ -51,15 +75,18 @@ example {old p traces memo book budget key out} (sapling : p.localPedersen = tru
 production selector publishes—not an `Id` simulation—has the winning work. -/
 example {m pr root old p traces memo book budget key out} (sapling : p.localPedersen = true)
     (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
-    (sem : NU8PedersenPublication.ReplaySemantics m p
-      (NU8RedJubjub.productionValidators old p traces memo book budget) book.current.session)
-    (authority : ProtocolPedersen.HistoricalAuthority (NU8PedersenPublication.meaning m) pr root)
+    (providers : NU8PedersenPublication.Providers m p book.current.session)
+    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (rootAuthorized : ProtocolPedersen.HistoricalSource pr root)
+    (deployment : ∃ a, Deployment.Admissible root.state.profile a ∧ root.state.height < a)
+    (rootProfile : Zcash.Validation.Historical.ConcretePedersen.checkProfile root.state.profile = true)
     (registry : ∀ tip ∈ eligible book, Certified (model m) root tip.path.image)
     (retained : ∀ tip base, winner book = some tip →
       rewind book.current.session book.current.generation book.current.active
         (handles book.current.active tip.path) = .ok base →
       Certified (model m) root base.image)
-    (ran : Returned (publishM (NU8RedJubjub.productionValidators old p traces memo book budget) book key) out)
+    (ran : Returned
+      (publishM (NU8RedJubjub.productionValidators old p traces (some memo) book budget) book key) out)
     (success : out.status = .published)
     (history : ProtocolPedersen.HistoricalResidual pr root out.book.current.active.image) :
     let image := out.book.current.active.image
@@ -69,5 +96,6 @@ example {m pr root old p traces memo book budget key out} (sapling : p.localPede
         xs.map Occurrence.request = image.recent.map (fun e => scope e.before.view e.issued e.source) := by
   obtain ⟨_,_,executed⟩ := ran
   obtain ⟨tip,best,owner,matched,published⟩ := NU8PedersenPublication.publication_source
-    sapling action jubjub sem authority registry retained executed success history
+    sapling action jubjub providers historical rootAuthorized deployment rootProfile
+    registry retained executed success history
   exact ⟨tip,best,owner,matched,published.authorized,published.chain⟩

@@ -15,15 +15,32 @@ public section
 namespace Zcash.Runtime.NU8RedJubjub
 
 open Lean Zcash.Experimental.NU8 Acceptance Zcash.Experimental.NU8.ShieldedState
+open Zcash.Transaction.V7.Shielded.Laws (bind_ok map_ok pure_ok)
 
 /-- The production executor; the diagnostic exchange override is not part of
 this interface. It is the checker passed to the live retained command. -/
 def productionAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json)) :
     Retained.Checker IO := NU8Acceptance.attempt p session traces id
 
+/-- The external exchange selected by the production validator. The log is
+the attempt's actual log; the deadline is the configured reference read by
+the exchange, not a deadline supplied by the semantic proof. -/
+def configuredHeader (command : Array String) (deadline : IO.Ref Nat)
+    (log : IO.Ref (List (String × Json))) : Header.Request → IO Header.Reply :=
+  NU8Acceptance.equihash command deadline log
+
+@[expose] def HeaderLaw (valid : Header.Request → Prop) (command : Array String)
+    (deadline : IO.Ref Nat) : Prop :=
+  ∀ log request, Returned (configuredHeader command deadline log request) (.result request true) →
+    valid request
+
 structure Admitted (q : Scope) (out : Ready q) where
   backend : Backend IO
   observer : Observers
+  headerCommand : Array String
+  headerDeadline : IO.Ref Nat
+  log : IO.Ref (List (String × Json))
+  header : backend.header = configuredHeader headerCommand headerDeadline log
   candidate : Economics.Candidate
   work : Work
   answers : Answers
@@ -46,35 +63,53 @@ private theorem catch_success {v : IO (Except Failure (Ready q))} {s out t}
   | error e u => simp only [EST.tryCatch,h,EST.pure] at ok; cases ok
   | ok a u => simpa only [EST.tryCatch,h] using ok
 
-private theorem admitted_result {p session log observe} {b : Backend IO} {q out s t}
-    (hashes : b.send = Digest.send Digest.sha)
-    (collects : b.collect = configuredCollect p session log observe)
-    (ok : validateM b q s = .ok (.ok out) t) :
-    ∃ a : Admitted q out, a.backend = b ∧ a.observer = observe := by
-  obtain ⟨c,w,r,reply,a,trees,mmr,ran⟩ := validateIO_steps ok
-  obtain ⟨s,t,collection⟩ := ran.collected
-  rw [collects] at collection
-  exact ⟨⟨b,observe,c,w,r,reply,a,trees,mmr,ran,hashes,configured_answers collection⟩,rfl,rfl⟩
-
-/-- On success, bind the backend and its collector to the same configured
-build, session, candidate, ordered work and returned answers. In particular
-an empty PQ schedule cannot make an unrelated build admissible here. -/
+/-- On success, bind the verifier and collector to the attempt's selected
+command, deadline, log, build, session, candidate and returned answers.
+An empty PQ schedule cannot make an unrelated build admissible here. -/
 structure Modes (p : NU8Acceptance.Providers) (session : Nat) {q out}
     (a : Admitted q out) : Prop where private mk ::
   build : a.backend.build = p.scripts.pq.identity
-  collector : ∃ log, a.backend.collect = configuredCollect p session log a.observer ∧
-    Returned (configuredCollect p session log a.observer a.candidate a.work.plan) (.ok a.answers)
+  headerCommand : a.headerCommand = p.headerCommand
+  headerDeadline : a.headerDeadline = p.headerDeadline
+  collector : a.backend.collect = configuredCollect p session a.log a.observer ∧
+    Returned (configuredCollect p session a.log a.observer a.candidate a.work.plan) (.ok a.answers)
   validation : Returned (validateM a.backend q) (.ok out)
   sapling : p.localPedersen = true →
     Zcash.Validation.Historical.ConcretePedersen.checkProfile q.before.profile = true ∧
     ∃ log, a.backend.sapling = ProtocolPedersen.sapling (NU8ProtocolPedersen.observe log)
-  action : p.localSinsemilla = true →
+  action : p.localSinsemilla = true → a.observer.action.isSome = true ∧
     ∃ log, a.backend.action = ProtocolSinsemilla.action (NU8ProtocolSinsemilla.observe log)
+
+theorem Modes.header_returned {p session q out} {a : Admitted q out} (mode : Modes p session a) :
+    Returned (configuredHeader p.headerCommand p.headerDeadline a.log
+      (Header.request q a.candidate.prepared.block)) a.reply := by
+  have reached := a.execution.observedHeader
+  rwa [a.header,mode.headerCommand,mode.headerDeadline] at reached
+
+theorem Modes.header_sound {p session q out valid} {a : Admitted q out} (mode : Modes p session a)
+    (law : HeaderLaw valid p.headerCommand p.headerDeadline) :
+    ∀ owner, a.reply = .result owner true → valid owner := by
+  intro owner positive
+  have planned := a.execution.plan
+  simp only [beginChecks,beginWithHeader,bind_ok,map_ok,pure_ok] at planned
+  obtain ⟨h,checked,_⟩ := planned
+  have same : owner = Header.request q a.candidate.prepared.block := by
+    by_contra foreign
+    change (match Header.prepare q a.candidate.prepared.block with
+      | .error f => Except.error f
+      | .ok r => Header.complete (Header.request q a.candidate.prepared.block) r a.reply) = .ok h at checked
+    cases entered : Header.prepare q a.candidate.prepared.block with
+    | error _ => rw [entered] at checked; cases checked
+    | ok _ => simp [entered,positive,Header.complete,foreign] at checked
+  subst owner
+  exact law a.log _ (positive ▸ mode.header_returned)
 
 private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} {q out s t}
     (hashes : b.send = Digest.send Digest.sha)
     (build : b.build = p.scripts.pq.identity)
+    (header : b.header = configuredHeader p.headerCommand p.headerDeadline log)
     (collects : b.collect = configuredCollect p session log observe)
+    (observes : p.localSinsemilla = true → observe.action.isSome = true)
     (ran : (let selected := if p.localPedersen then
               ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
             let selected := if p.localSinsemilla then
@@ -97,20 +132,26 @@ private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} 
       · rename_i passed
         exact ⟨ran,fun _ => passed⟩
       · split at ran <;> cases ran
-  have fields : selected.send = b.send ∧ selected.collect = b.collect ∧ selected.build = b.build := by
-    refine ⟨?_,?_,?_⟩ <;> cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
+  have fields : selected.send = b.send ∧ selected.collect = b.collect ∧ selected.build = b.build ∧
+      selected.header = b.header := by
+    refine ⟨?_,?_,?_,?_⟩ <;> cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
       simp only [selected,sapling,hp,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
-  obtain ⟨a,associated,observer⟩ := admitted_result (p := p) (session := session) (log := log) (observe := observe)
-    (fields.1.trans hashes) (fields.2.1.trans collects) succeeded.1
-  have collector : a.backend.collect = configuredCollect p session log a.observer := by
-    rw [associated,observer,fields.2.1,collects]
-  refine ⟨a,⟨associated ▸ fields.2.2.trans build,⟨log,collector,collector ▸ a.execution.collected⟩,
-    associated ▸ (⟨s,t,succeeded.1⟩ : Returned (validateM selected q) (.ok out)),
-    fun h => ⟨succeeded.2 h,sLog,?_⟩,fun h => ⟨aLog,?_⟩⟩⟩
-  · rw [associated]
+  obtain ⟨c,w,r,reply,a,trees,mmr,ran⟩ := validateIO_steps succeeded.1
+  have collector := fields.2.1.trans collects
+  have collected : Returned (configuredCollect p session log observe c w.plan) (.ok r) :=
+    collector ▸ ran.collected
+  have evidence : CheckedAnswers observe w.plan r := by
+    obtain ⟨_,_,collection⟩ := collected
+    exact configured_answers collection
+  let admitted : Admitted q out :=
+    ⟨selected,observe,p.headerCommand,p.headerDeadline,log,fields.2.2.2.trans header,
+      c,w,r,reply,a,trees,mmr,ran,fields.1.trans hashes,evidence⟩
+  refine ⟨admitted,⟨fields.2.2.1.trans build,rfl,rfl,⟨collector,collected⟩,⟨s,t,succeeded.1⟩,
+    fun h => ⟨succeeded.2 h,sLog,?_⟩,fun h => ⟨observes h,aLog,?_⟩⟩⟩
+  · change selected.sapling = _
     simp only [selected,sapling,h,↓reduceIte]
     cases p.localSinsemilla <;> rfl
-  · rw [associated]
+  · change selected.action = _
     simp only [selected,h,↓reduceIte]
     rfl
 
@@ -170,10 +211,12 @@ theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub =
             cases rest
             simp only [id_eq] at ran
             refine modes_result (p := p) (session := session) (log := log) (observe := observe)
-              rfl rfl ?_ (catch_success ran)
-            unfold configuredCollect
-            simp only [observe]
-            cases p.workers <;> rfl
+              rfl rfl rfl ?_ ?_ (catch_success ran)
+            · unfold configuredCollect
+              simp only [observe]
+              cases p.workers <;> rfl
+            · intro localAction
+              simp [observe,localAction]
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done

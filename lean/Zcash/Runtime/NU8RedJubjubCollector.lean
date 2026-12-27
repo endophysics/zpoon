@@ -4,6 +4,7 @@ import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8RedJubjubProofs
+import Zcash.Transaction.V7.Shielded.ReaderProofs
 public import Zcash.Runtime.NU8RedJubjubProofs
 public import Zcash.Runtime.NU8Acceptance
 
@@ -11,6 +12,7 @@ public section
 namespace Zcash.Runtime.NU8RedJubjub
 
 open Lean Zcash.Experimental.NU8 Acceptance
+open Zcash.Transaction.V7.Shielded.Laws (bind_ok map_ok pure_ok)
 
 private abbrev World := ST.Internal.Void IO.RealWorld
 
@@ -114,6 +116,31 @@ parallel engine. No premise asserts local signature validity or presence. -/
 @[expose] def CheckedAnswers (observe : Observers) (plan : MixedShielded.Plan) (a : Answers) : Prop :=
   ∃ rows, Writes observe 0 (MixedShielded.jobs plan) a.shielded rows ∧
     RedJubjub.inspect plan a.shielded = ⟨.ok (),rows⟩
+
+/-- A non-Sapling job reached the local RedPallas gate when the observer was
+enabled, regardless of which worker mode supplied the associated reply. -/
+theorem CheckedAnswers.action_at {observe plan a} (h : CheckedAnswers observe plan a)
+    (enabled : observe.action.isSome = true) {i : Nat} {j : MixedShielded.Job} {e : MixedShielded.Evidence}
+    (job : (MixedShielded.jobs plan)[i]? = some j) (answer : a.shielded[i]? = some e)
+    (pool : j.pool ≠ .sapling) : RedPallas.Checked i j e := by
+  obtain ⟨_,writes,_⟩ := h
+  simpa only [Nat.zero_add] using (writes.turn_at job answer).action_checked enabled pool
+
+/-- Obtain per-job RedPallas evidence for the entire accepted mixed schedule.
+For Sapling, which has no Action operations, use the association established by
+that same validation's successful `authorize`. -/
+theorem CheckedAnswers.redPallas_at {observe a build c w auth} (h : CheckedAnswers observe w.plan a)
+    (enabled : observe.action.isSome = true) (authorized : authorize build c w a = .ok auth)
+    {i : Nat} {j : MixedShielded.Job} {e : MixedShielded.Evidence}
+    (job : (MixedShielded.jobs w.plan)[i]? = some j) (answer : a.shielded[i]? = some e) :
+    RedPallas.Checked i j e := by
+  simp only [authorize,bind_ok,map_ok,pure_ok] at authorized
+  obtain ⟨_,_,⟨⟩,finished,_,_,_⟩ := authorized
+  obtain ⟨e',atReply,associated,_⟩ := (MixedShielded.finish_sound finished).at job
+  rw [answer] at atReply
+  cases atReply
+  obtain ⟨_,writes,_⟩ := h
+  simpa only [Nat.zero_add] using (writes.turn_at job answer).redPallas_checked enabled associated
 
 private theorem serial_answers {p session log c plan observe s a t}
     (ran : NU8Acceptance.collectWith
