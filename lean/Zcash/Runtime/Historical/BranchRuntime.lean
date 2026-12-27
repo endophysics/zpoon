@@ -151,6 +151,7 @@ public def code : Failure → String
   | .finish (.completion .receipt) => "receipt"
   | .finish (.scriptExecution (.script ..)) => "script"
   | .finish (.saplingRecovery _) => "sapling-recovery-provider"
+  | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"
   | .finish _ => "finish"
 
