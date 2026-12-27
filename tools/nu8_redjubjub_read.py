@@ -426,7 +426,7 @@ def translate_resolution(resolution, origin, target):
 
 
 def verify_original_context(attempt, raw, parent):
-    from nu8_acceptance_scripts import check_scripts
+    from nu8_acceptance_scripts import charges, check_scripts
     from nu8_acceptance_stages import check_resolution, original_tx, projection
 
     a = attempt
@@ -445,6 +445,34 @@ def verify_original_context(attempt, raw, parent):
     rows = check_resolution(label,a['resolution'],parent,cut,original,resolved,raw,q,(0,0))
     frames = [coins._frame(q,original_tx(o,i)) for i,o in enumerate(original)]
     check_scripts(label,label,a,original,frames,rows,broad=True)
+    if a['status']=='ok':
+        exact(a['charges'],charges(frames,rows,a['transparent']['pq']),label+' signature charges')
+
+
+def verify_installed_accounting(state, attempt):
+    from nu8_acceptance_projection import _entry, _table
+
+    historical = state['historical']
+    snapshot = historical['snapshot'][0]
+    h = snapshot['state']
+    resolution = attempt['resolution']
+    # Convert the already checked resolution, not the observed JSON. Numeric
+    # strings in the installed state must not compare equal to integers.
+    balances = [h[p+'ValueBalance'] for p in ('transparent','sprout','sapling','orchard','ironwood','deferred')]
+    balances.append(state['fdldf'])
+    exact(balances,list(map(int,resolution['balances'])),
+          'installed balances differ from the resolved transition')
+    reserve = int(resolution['childReserve'])
+    exact((h['nsmValueBalance'],snapshot['storedNsmValueBalance'],historical['nsmRaw']),(reserve,)*3,
+          'installed reserve differs from the resolved transition')
+    # Only the resolver carries creating ordinals. Persisted entries must
+    # have a null creator, and each outpoint must occur exactly once.
+    exact(_table(state['entries']),_table(_entry(c) for c in resolution['inventory']),
+          'installed coin image differs from the resolved transition')
+    mmr = attempt['history']
+    exact(h['history'],{'branchId':mmr['branch'],'leafCount':mmr['leaves'],
+                        'nodeCount':mmr['nodes'],'root':mmr['root']},
+          'installed MMR differs from the reached append')
 
 
 def verify_selected_attempt(attempt, ref, raw, owner, received, parent, native, old_native, seen, *,
@@ -543,6 +571,7 @@ def verify_acceptance_session(folder, old, old_steps, steps, raws, baseline, fro
                                 parents[raw[4:36][::-1].hex()],native,old_native,seen,
                                 count=count,fault=name,frozen=frozen.get(original),serial=serial)
         if progress:
+            verify_installed_accounting(row['observed'],attempt)
             parents[tip(raw)] = row['observed']
         prior = row
     exact(set(native),seen,'unassociated selected acceptance native jobs')
@@ -617,6 +646,8 @@ def verify_selected_history(root, old, raws, parents, frozen):
             verify_selected_attempt(at,prev,raw,(session,generation),received,parents[raw[4:36][::-1].hex()],
                                     native,old_native,seen,count=count,frozen=frozen.get(block_name))
             generation += 1
+        if r['status']=='published':
+            verify_installed_accounting(r['state'],r['attempts'][-1])
         exact(r['owner'][1],generation,'selection did not carry forward the next generation')
         prior = r
     exact(set(native),seen,'unassociated selected history native jobs')

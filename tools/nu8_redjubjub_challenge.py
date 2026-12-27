@@ -195,6 +195,42 @@ def challenge_copies(root, tmp, verify, cases):
         shutil.rmtree(altered)
 
 
+def edit_installed(root, change):
+    # H601 is followed immediately by a successful child in both captures.
+    # The original capture also compares the serial and parallel state images.
+    for lane in ('parallel','serial'):
+        path = root/lane/'stdout.jsonl'
+        if path.is_file():
+            edit_records(path,lambda r:r['status']=='ok' and r['height']==601,
+                         lambda r:change(r['observed']))
+
+
+def undercharge(root):
+    edit_records(root/'parallel/stdout.jsonl',lambda r:r['status']=='ok' and r['height']==602,
+                 lambda r:r['attempts'][0]['charges'].update(pq=0,dynamic=0,total=0))
+
+
+def change_balance(state):
+    state['historical']['snapshot'][0]['state']['saplingValueBalance'] += 1
+
+
+def change_reserve(state):
+    historical = state['historical']
+    snapshot = historical['snapshot'][0]
+    snapshot['state']['nsmValueBalance'] += 1
+    snapshot['storedNsmValueBalance'] = historical['nsmRaw'] = snapshot['state']['nsmValueBalance']
+
+
+def change_coin(state):
+    coin = next(c for c in state['entries'] if c['created']==601)
+    coin['payload']['value'] += 1
+
+
+def change_published_append(root):
+    edit_records(root/'selection/replies.jsonl',lambda r:r['status']=='published' and r['height']==604,
+                 lambda r:r['attempts'][-1]['history'].update(root='00'*32))
+
+
 def challenge_selected(root,old,revision,baseline,raws):
     cases = (
         ('omitted-h601-legacy',lambda c:omit_authorizations(c,601,'legacy'),
@@ -220,19 +256,40 @@ def challenge_selected(root,old,revision,baseline,raws):
     verify(root)
     with tempfile.TemporaryDirectory(prefix='nu8-selected-challenge-',dir=root.parent) as tmp:
         yield from challenge_copies(root,tmp,verify,cases)
-        # The script interpreter is an independent gate even when the
-        # comparison route and the selected route carry the same omission.
+        # Mutate both sides identically so reference equality cannot detect
+        # the fault. The resealed control must reach the independent check.
+        paired = (
+            ('joint-h601-legacy-omission',lambda c:omit_authorizations(c,601,'legacy'),'H601 original legacy trace'),
+            ('joint-h602-undercharge',undercharge,'H602 original signature charges'),
+            ('joint-h601-balance',lambda c:edit_installed(c,change_balance),
+             'installed balances differ from the resolved transition'),
+            ('joint-h601-fdldf-type',lambda c:edit_installed(c,lambda s:s.update(fdldf=str(s['fdldf']))),
+             'installed balances differ from the resolved transition'),
+            ('joint-h601-reserve',lambda c:edit_installed(c,change_reserve),
+             'installed reserve differs from the resolved transition'),
+            ('joint-h601-raw-reserve',lambda c:edit_installed(c,lambda s:s['historical'].update(nsmRaw=0)),
+             'installed reserve differs from the resolved transition'),
+            ('joint-h601-coin',lambda c:edit_installed(c,change_coin),
+             'installed coin image differs from the resolved transition'),
+            ('joint-h604-published-append',change_published_append,'installed MMR differs from the reached append'),
+        )
         reference = Path(tmp)/'reference'
         altered = Path(tmp)/'selected'
-        for original,target in ((old,reference),(root,altered)):
-            shutil.copytree(original,target,copy_function=os.link)
-            omit_authorizations(target,601,'legacy')
-            replace(target/'index.json',as_json(seal(target)))
         def verify_both(path):
-            original_raws,original_outcomes = verification(reference)
             verify_index(path)
+            original_raws,original_outcomes = verification(reference)
             verify_selected(path,reference,revision,original_raws,original_outcomes)
-        yield challenge('joint-h601-legacy-omission resealed',verify_both,altered,'H601 original legacy trace')
+
+        for name,mutate,cause in paired:
+            for original,target in ((old,reference),(root,altered)):
+                shutil.copytree(original,target,copy_function=os.link)
+                mutate(target)
+            yield challenge(name+' fixed',verify_both,altered,INDEX_MSG)
+            for target in (reference,altered):
+                replace(target/'index.json',as_json(seal(target)))
+            yield challenge(name+' resealed',verify_both,altered,cause)
+            shutil.rmtree(reference)
+            shutil.rmtree(altered)
 
 
 def challenge_original(root):
