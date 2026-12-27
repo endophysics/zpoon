@@ -281,8 +281,8 @@
   "executable": [],
   "exporter": "de7112db5aaecac62ad45834643951bfb75cc0f337ff7e251ca802abe869a2c9",
   "loaded": {
-    "count": 7118,
-    "sha256": "15b16b82fa5d3fdee0e9cc38cc3aac8a379d35d8b63ab9e245cbc8ff9511211d"
+    "count": 7125,
+    "sha256": "9e10669708e798e851c1e6438c12cb5186cd8232782a6adf6f85f873a9a1f206"
   },
   "lowerings": [
     [
@@ -5169,10 +5169,10 @@
     ]
   ],
   "override": {
-    "count": 256,
-    "sha256": "5987b5424f36a2968d7cbc8842a6fe7da21628cd11ea5de03cb2337b1639780a"
+    "count": 260,
+    "sha256": "b209df7551ad26d2b22d4adab0a23b8ee6940bde845384b6be0ad81bdc32e184"
   },
-  "packageConfig": "86a1eb870b81a82c92312a31831c852803cb916e45fdc10777f1218c98d6348f",
+  "packageConfig": "c582101e326828e918252ebe88223070c4484a6cd5b53e0e00162d6a9bdd788f",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
     "count": 8588,
@@ -5180,8 +5180,8 @@
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
-    "count": 1454,
-    "sha256": "6f513591d9828cd9026f78f3514312f5a9edd0a8bee8d77a0fdbf7e38b6d17ed"
+    "count": 1461,
+    "sha256": "e7baee74a5ef5537abf1b7460c1febc923ca003b02ed217f75192eb1a30c2e2b"
   },
   "statements": {
     "count": 24,
