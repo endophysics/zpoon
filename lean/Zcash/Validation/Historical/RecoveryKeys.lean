@@ -70,7 +70,9 @@ def checkSaplingM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.
   let rows := SaplingRecovery.responses receipts
   if rows.isEmpty && exactFailedPrefix scope.prepared scope.prepared.jobs receipts then return .ok ()
   let [r] := rows | return .error .cardinality
-  unless r.ok do return .ok ()
+  unless r.ok do
+    unless r.recoveredOutputs.isEmpty && r.saplingRecovery.isEmpty do return .error .association
+    return .ok ()
   unless scope.prepared.effective.sapling.coinbaseNotes = true ∧
       scope.prepared.effective.sapling.plaintextVersion = 2 ∧ v.branch = branchId scope.prepared.era ∧
       SaplingRecovery.jobs scope.prepared = [r.job] ∧ r.job = SaplingRecovery.expected scope.prepared do
@@ -85,7 +87,9 @@ def checkIronwoodM [Monad m] (observe : Observe m) (scope : MixedBlockValidation
   let rows := IronwoodRecovery.responses receipts
   if rows.isEmpty && exactFailedPrefix scope.prepared scope.prepared.jobs receipts then return .ok ()
   let [r] := rows | return .error .cardinality
-  unless r.ok do return .ok ()
+  unless r.ok do
+    unless r.recoveredOutputs.isEmpty && r.ironwoodRecovery.isEmpty do return .error .association
+    return .ok ()
   unless scope.prepared.era.hasIronwood = true ∧ v.branchId.toNat = branchId scope.prepared.era ∧
       IronwoodRecovery.jobs scope.prepared = [r.job] ∧ r.job = IronwoodRecovery.expected scope.prepared do
     return .error .association
