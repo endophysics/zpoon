@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.NU8ProtocolSinsemilla
+import Zcash.Runtime.NU8ProtocolPedersen
 public import Zcash.Experimental.NU8.Acceptance.Domain
 public import Zcash.Experimental.NU8.Acceptance.Digest
 import Zcash.Runtime.FeesProfile
@@ -38,7 +39,8 @@ def decodeProfile (bytes : ByteArray) : Except String Zcash.Network.Historical.P
 /-- Only the explicitly selected, byte-pinned original regression has an
 external schedule. Never overlay a generic or already scheduled profile. -/
 def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
-    (supervision : Option NoteTree.Supervision := none) (localSinsemilla := false) : IO Replay := do
+    (supervision : Option NoteTree.Supervision := none) (localSinsemilla := false)
+    (localPedersen := false) : IO Replay := do
   let bytes ← IO.FS.readBinFile input.profile
   let profile ← IO.ofExcept (decodeProfile bytes)
   let line ← IO.FS.readFile input.initPath
@@ -63,6 +65,8 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
   | .ok (.modern _) => pure ()
   | .error (.unsupported reason) => throw (IO.userError ("unsupported: " ++ reason))
   | _ => throw (IO.userError "invalid deployment")
+  if localPedersen && !Zcash.Validation.Historical.ConcretePedersen.checkProfile deployment then
+    throw (IO.userError "Sapling profile")
   let last := cut.getD (activation - 1)
   unless last < activation do throw (IO.userError "not a historical cut")
   let changed := init.setObjVal! "consensus" consensus
@@ -78,7 +82,8 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
   try
     let file ← IO.FS.Handle.mk input.advance .read
     let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
-    let use ← if localSinsemilla then pure (NU8ProtocolSinsemilla.historical (← IO.mkRef .empty)) else pure id
+    let action ← if localSinsemilla then pure (NU8ProtocolSinsemilla.historical (← IO.mkRef .empty)) else pure id
+    let use := if localPedersen then NU8ProtocolPedersen.historical none ∘ action else action
     for h in [1:last + 1] do
       let row ← file.getLine
       let frame ← IO.ofExcept (Json.parse row)
@@ -105,8 +110,8 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
     if let some s := supervision then s.confirm
 
 /-- The modern-only worker cannot opt into a partial prefix. -/
-def replay (input : Inputs) (legacyH600 := false) (localSinsemilla := false) : IO Replay :=
-  replayTo input legacyH600 none (localSinsemilla := localSinsemilla)
+def replay (input : Inputs) (legacyH600 := false) (localSinsemilla := false) (localPedersen := false) : IO Replay :=
+  replayTo input legacyH600 none (localSinsemilla := localSinsemilla) (localPedersen := localPedersen)
 
 private def typedEntry (entry : OutPoint × Coins.Coin) : Json :=
   let (point, coin) := entry

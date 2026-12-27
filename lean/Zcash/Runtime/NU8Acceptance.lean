@@ -10,6 +10,7 @@ public import Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.TypedCoinReport
 import Zcash.Runtime.NU8RedPallas
 import Zcash.Runtime.NU8RedJubjub
+import Zcash.Runtime.NU8ProtocolPedersen
 import Zcash.Runtime.FeesProfile
 
 public section
@@ -35,6 +36,10 @@ def redjubjubOption : List String → Bool × List String
   | "--local-redjubjub" :: rest => (true,rest)
   | args => (false,args)
 
+def pedersenOption : List String → Bool × List String
+  | "--local-pedersen" :: rest => (true,rest)
+  | args => (false,args)
+
 structure Providers where
   scripts : NU8PolicyProviders.Backends
   sapling : NoteTree.Backend
@@ -48,6 +53,7 @@ structure Providers where
   redpallas : Option LocalCheck := none
   localSinsemilla : Bool := false
   localRedJubjub : Bool := false
+  localPedersen : Bool := false
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -186,6 +192,8 @@ abbrev ExchangeMap := Backend IO → Backend IO
 
 private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
     (exchange : ExchangeMap) : Retained.Checker IO := fun q => do
+  -- These allocations associate the round with the original attempt.
+  -- They update owners only: in local mode no Sapling stream is opened.
   let .ok job ← p.sapling.allocateJob | close p; return .error (.operational "Sapling round")
   let .ok paired ← p.action.allocateJob | close p; return .error (.operational "Action round")
   unless job == paired do
@@ -218,9 +226,12 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
     action := p.action.exchange (some a), treeJob := job,
     milestone := fun step => stages.modify (·.push step),
     compare := fun h => do log.modify (("history",mmrWire h) :: ·); return .ok none }
-  let selected := exchange backend
+  let selected := exchange (if p.localPedersen then
+    ProtocolPedersen.withLocalTree backend (NU8ProtocolPedersen.observe s) else backend)
   let run (validate : IO (Except Failure (Ready q))) : IO (Except Failure (Ready q)) := do
-    try validate catch _ => pure (.error (.operational "native exchange"))
+    try
+      if p.localPedersen then ProtocolPedersen.withProfile q validate else validate
+    catch _ => pure (.error (.operational "native exchange"))
   let observed (validate : IO.Ref Json → IO (Except Failure (Ready q))) := do
     let observations ← IO.mkRef (Json.arr #[])
     let result ← run (validate observations)
@@ -250,6 +261,7 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
   let fields := [("sapling",.arr (← s.get)),("action",.arr (← a.get)),
     ("stages",toJson (← stages.get))] ++ origin ++ logged
   let fields := if p.localSinsemilla then ("actionMode",.str "local-sinsemilla") :: fields else fields
+  let fields := if p.localPedersen then ("saplingTreeMode",.str "local-pedersen") :: fields else fields
   let details ← match result with
     | .ok verified => pure [("status",.str "ok"),("charges",charges verified.charges)]
     | .error e => do
@@ -384,6 +396,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let (localSinsemilla,args) := sinsemillaOption args
   let (redpallas,args) := localOption localCheck args
   let (localRedJubjub,args) := redjubjubOption args
+  let (localPedersen,args) := pedersenOption args
   if let ["--deployment",profile,height] := args then
     let some h := height.toNat? | throw (IO.userError "expected candidate height")
     return ← report profile h
@@ -396,7 +409,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
   let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩
-    legacyH600 localSinsemilla) basis
+    legacyH600 localSinsemilla localPedersen) basis
   let co := before.profile.consensus
   let label := match basis with
     | .suppliedFunded => "supplied-funded"
@@ -411,7 +424,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
-    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub⟩
+    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin

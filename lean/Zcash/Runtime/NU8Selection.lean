@@ -3,6 +3,7 @@ module
 import all Zcash.Runtime.NU8Acceptance
 public import Zcash.Runtime.NU8Acceptance
 public import Zcash.Experimental.NU8.Selection.Exec
+import Zcash.Runtime.NU8ProtocolPedersen
 
 public section
 namespace Zcash.Runtime.NU8Selection
@@ -127,11 +128,17 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
   { historical := fun session c x =>
       withTree old.sapling tree c.generation traces fun sapling => do
       let action ← if memo.isSome then some <$> IO.mkRef #[] else pure none
-      let use := (memo.map fun ref => NU8ProtocolSinsemilla.historical ref action).getD id
+      let saplingTrace ← if modern.localPedersen then some <$> IO.mkRef #[] else pure none
+      let actionBackend := (memo.map fun ref => NU8ProtocolSinsemilla.historical ref action).getD id
+      let use := if modern.localPedersen then NU8ProtocolPedersen.historical saplingTrace ∘ actionBackend
+        else actionBackend
       let outcome ← BranchProbe.attemptWith {old with sapling} budget use c x
       let code := match outcome with | .ok _ => "ok" | .error e => BranchProbe.code e
       let exchange ← if let some action := action then
         pure [("actionMode", .str "local-sinsemilla"), ("action", .arr (← action.get))] else pure []
+      let exchange ← if let some trace := saplingTrace then
+        pure ([("saplingTreeMode", .str "local-pedersen"), ("sapling", .arr (← trace.get))] ++ exchange)
+        else pure exchange
       traces.modify (·.push (.mkObj ([("session",toJson session),("generation",toJson c.generation),
         ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
         ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
@@ -233,6 +240,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let (localSinsemilla,args) := NU8Acceptance.sinsemillaOption args
   let (redpallas,args) := NU8Acceptance.localOption localCheck args
   let (localRedJubjub,args) := NU8Acceptance.redjubjubOption args
+  let (localPedersen,args) := NU8Acceptance.pedersenOption args
   let (localBonsai,args) := match args with | "--local-bonsai" :: rest => (true,rest) | _ => (false,args)
   let (legacy,args) := match args with | "--legacy-h600" :: rest => (true,rest) | _ => (false,args)
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded,root] := args
@@ -240,7 +248,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let some height := root.toNat? | throw (IO.userError "expected historical observation height")
   let monitor : NoteTree.Supervision := {broken := ← IO.mkRef false}
   let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩
-    legacy (some height) (some monitor) localSinsemilla
+    legacy (some height) (some monitor) localSinsemilla localPedersen
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
   let mut state : Session := {book := start replay.controller session ⟨.missing,0,none⟩}
   let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
@@ -250,7 +258,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
     ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,
-    workers,redpallas,localSinsemilla,localRedJubjub⟩
+    workers,redpallas,localSinsemilla,localRedJubjub,localPedersen⟩
   let memo ← if localSinsemilla then some <$> IO.mkRef .empty else pure none
   try
     report replay state .checked (some 0) 0 true #[]
