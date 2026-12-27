@@ -1,6 +1,6 @@
 module
 
-import Zcash.Validation.Historical.ConcretePedersen
+import Zcash.Chain.Historical.PedersenRecovery
 meta import Zcash.Pools.Sapling.Recovery.Pedersen
 
 open Lean Zcash.Types Zcash.Pools.Sapling Zcash.Pools.Sapling.Statement
@@ -19,6 +19,31 @@ example (r : ScalarBits) (gd pkd : Hash32) (value : UInt64) :
 
 example : Zcash.Validation.Historical.SaplingTreeStaged.Truthful Protocol.tree ConcretePedersen.exchange :=
   ConcretePedersen.truthful
+
+open Zcash.Primitives.Historical (Receipt)
+open UtxoProvenance (MixedExecutionHistory MixedStepObservation)
+
+/-- Use the installed funding list to recover the exact trace and note at
+the original output index of an accepted transaction. -/
+example {sha hash sinsemilla blocks before raw receivedAt result scope receipts v}
+    {r : Receipt} {p : Recovery.Primitives} {i : Nat} {output : WireV5.Output.View}
+    (prior : MixedExecutionHistory sha hash blocks before)
+    (step : MixedStepObservation sha hash before raw receivedAt result)
+    (accepted : ConcretePedersen.finish hash sinsemilla scope receipts = .ok result)
+    (selected : SaplingRecovery.selected scope.commitments.projection = some v)
+    (response : SaplingRecovery.responses receipts = [r])
+    (nonempty : (SaplingAuthorization.componentOf v).outputs ≠ [])
+    (residual : ∀ t ∈ r.saplingRecovery, Recovery.Residual p t.calls)
+    (found : (SaplingAuthorization.componentOf v).outputs[i]? = some output) :
+    (∃ t o n, r.saplingRecovery[i]? = some t ∧ result.completion.recovered[i]? = some o ∧
+      SaplingRecovery.Entry (Recovery.pedersenPrimitives p) v result.prepared.block.rawSha256 i output t o n) ∧
+    ∃ tx, result.prepared.block.transactions.head? = some tx ∧
+      SourceFundingSatisfied result.prepared.before.profile.consensus
+        (result.prepared.before.height + 1) result.prepared.totalSubsidy tx result.completion.recovered := by
+  obtain ⟨rows, _, paid⟩ :=
+    ConcretePedersen.funding prior step accepted selected response nonempty residual
+  obtain ⟨t, o, n, trace, installed, entry, _⟩ := rows found
+  exact ⟨⟨t, o, n, trace, installed, by simpa only [Nat.zero_add] using entry⟩, paid⟩
 
 private def emit (kind name : String) (fields : List (String × Json)) : IO Unit :=
   IO.println (Json.mkObj ([("kind", .str kind), ("name", .str name)] ++ fields)).compress
