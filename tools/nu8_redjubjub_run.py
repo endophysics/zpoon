@@ -132,7 +132,7 @@ PLAN = (
 )
 
 
-def capture(out, cases, parent, programs, mode, action):
+def capture(out, cases, parent, programs, mode, action, plan):
     folder = out / mode
     folder.mkdir()
     (folder / 'native').mkdir()
@@ -165,7 +165,7 @@ def capture(out, cases, parent, programs, mode, action):
             return json.loads(line)
         previous = receive()
         check((previous['status'],previous['height']), ('initialized',599), mode)
-        for name, block, detach, status, fault in PLAN:
+        for name, block, detach, status, fault in plan:
             emit(folder / 'fault.json', fault or {})
             req = {'session':previous['session'], 'generation':previous['generation'], 'op':'switch',
                    'detach':previous['issued'][:detach], 'blocks':[frame((cases / f'{block}.raw').read_bytes())]}
@@ -183,7 +183,7 @@ def capture(out, cases, parent, programs, mode, action):
         child.stdin.close()
         check(child.stdout.read(), b'', 'extra worker output')
         check(child.wait(), 0, 'worker exit')
-    emit(folder / 'steps.json', PLAN)
+    emit(folder / 'steps.json', plan)
     for k,path in programs.items():
         check(binary(path), ids[k], k + ' changed during execution')
 
@@ -194,11 +194,14 @@ def main():
         a.add_argument(name, type=lambda s: Path(s).resolve())
     a.add_argument('--mode', choices=('serial','parallel','both'), default='both')
     a.add_argument('--action', choices=('redpallas','sinsemilla'), default='redpallas')
+    a.add_argument('--reduced', action='store_true', help='only changed callers and late disagreement plus retry')
     o = a.parse_args()
+    reduced = {'h600','h601','h602','earlier-signature','h603-v7','replace-v6','late-disagreement','healthy'}
+    plan = tuple(step for step in PLAN if step[0] in reduced) if o.reduced else PLAN
     cases = setup(o.output,o.parent,o.siblings)
     programs = {k:getattr(o,k) for k in ('worker','sha','blake','native','pq','shielded')}
     for mode in ('serial','parallel') if o.mode == 'both' else (o.mode,):
-        capture(o.output,cases,o.parent,programs,mode,o.action)
+        capture(o.output,cases,o.parent,programs,mode,o.action,plan)
     return 0
 
 

@@ -30,6 +30,10 @@ name = "redjubjub_balance"
 root = "RedJubjubBalance"
 
 [[lean_exe]]
+name = "nu8_redjubjub_client"
+root = "NU8RedJubjubClient"
+
+[[lean_exe]]
 name = "equihash_client"
 root = "EquihashClient"
 
