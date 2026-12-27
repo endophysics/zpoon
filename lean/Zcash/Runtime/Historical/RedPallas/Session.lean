@@ -5,6 +5,7 @@ import all Zcash.Runtime.Historical.NoteTree
 import Zcash.Validation.Historical.ConcreteSinsemilla
 import all Zcash.Runtime.Historical.Pallas.Transport
 import Zcash.Validation.Historical.RedPallas.Route
+import Zcash.Runtime.Historical.Pedersen
 
 open Lean Zcash.Primitives.Historical Zcash.Runtime.Historical
 open Zcash.Validation.Historical Zcash.Validation.Historical.RedPallas
@@ -70,31 +71,42 @@ private def observe (rounds : IO.Ref (Array Json)) (request : NoteTreeStaged.Req
   liftM (rounds.modify (·.push (Json.mkObj [("request", call), ("replies", .arr records.toArray)])) : IO Unit)
 
 private def sinsemilla : LocalNotes where
-  staged blake history sapling job noteJob scope receipts rounds :=
-    MixedBlockValidation.finishMConcreteSinsemilla blake history sapling job noteJob scope receipts (observe rounds)
-  direct := MixedBlockValidation.finishConcreteSinsemilla
+  exchange rounds request := do
+    let response := ConcreteSinsemilla.exchange request
+    observe rounds request response
+    pure response
+  meaning := Zcash.Primitives.Sinsemilla.tree
+
+private def pedersen : LocalSapling where
+  exchange := Pedersen.exchange
+  meaning := Zcash.Primitives.Pedersen.Protocol.tree
+  recover := Pedersen.recover
 
 /-- Each mode keeps its own hash/tree choices. A signature check is an
 additional gate on the prepared receipts, never a replacement finisher. -/
 private def run (sha blake : String) (args : List String) (usage : IO UInt32)
     (redJubjub : Option SignatureCheck := none) : IO UInt32 := do
-  let (mode, rest) := match args with
-    | mode :: tail =>
-      if mode == "--redpallas-history" || mode == "--sinsemilla-history" ||
-          mode == "--concrete-sha-history" || mode == "--concrete-blake-history" then (mode, tail)
-      else ("--checked-history", args)
-    | [] => ("--checked-history", [])
-  let pallas := mode == "--redpallas-history" || mode == "--sinsemilla-history"
-  unless pallas || redJubjub.isSome do return ← usage
+  let (flags, rest) := args.span (·.startsWith "--")
+  unless flags.all (["--redpallas-history", "--sinsemilla-history",
+      "--concrete-sha-history", "--concrete-blake-history", "--local-pedersen"].contains) &&
+      flags.eraseDups.length == flags.length do return ← usage
+  let shaMode := flags.contains "--concrete-sha-history"
+  let blakeMode := flags.contains "--concrete-blake-history"
+  let orchard := flags.contains "--sinsemilla-history"
+  let sapling := flags.contains "--local-pedersen"
+  let pallas := flags.contains "--redpallas-history" || orchard
+  if shaMode && blakeMode then return ← usage
+  unless pallas || redJubjub.isSome || sapling do return ← usage
+  let mode := if shaMode then "--concrete-sha-history" else if blakeMode then "--concrete-blake-history" else "--checked-history"
   let genesis :: "--note-tree" :: native :: extra := rest | return ← usage
-  let some (equihash, audit, inventory) := checkedHistoryOptions mode extra | return ← usage
-  let localNotes := if mode == "--sinsemilla-history" then some sinsemilla else none
+  let some (equihash, audit, inventory) := checkedHistoryOptions mode extra sapling | return ← usage
+  let localNotes := if orchard then some sinsemilla else none
   let history ← History.Backend.create blake
   try
     let notes ← TreeBackends.create native
     try
       serveCheckedHistory sha blake history notes genesis mode audit inventory
-        (if pallas then some authorize else none) localNotes redJubjub equihash
+        (if pallas then some authorize else none) localNotes redJubjub equihash (if sapling then some pedersen else none)
       return 0
     finally
       notes.stop

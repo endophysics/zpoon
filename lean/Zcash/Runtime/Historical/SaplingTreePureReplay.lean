@@ -134,4 +134,28 @@ def replay (recorder : Recorder) (scope : MixedBlockValidation.Prepared)
     lookup note (domain, message) none
   return .ok (MixedBlockValidation.finish hash sinsemilla pedersen scope receipts)
 
+/-- Composed replay uses the selected local meaning directly, consulting a
+    recorded table only for a provider that actually supplied the exchanges. -/
+def selectedInputs (recorder : Recorder)
+    (localNote : Option Zcash.Pools.Orchard.NoteTree.Sinsemilla)
+    (localSapling : Option Zcash.Pools.Sapling.NoteTree.Pedersen) :
+    IO (Except String (Interpretation × Zcash.Pools.Orchard.NoteTree.Sinsemilla × Zcash.Pools.Sapling.NoteTree.Pedersen)) := do
+  if ← recorder.invalid.get then return .error "invalid recorded primitive response"
+  let pedersen ← match localSapling with
+    | some meaning => pure (.ok meaning)
+    | none => interpretation recorder
+  let .ok pedersen := pedersen | return .error "inconsistent recorded Pedersen response"
+  let sinsemilla : Except String Zcash.Pools.Orchard.NoteTree.Sinsemilla ← match localNote with
+    | some meaning => pure (.ok meaning)
+    | none => do
+      let note ← recorder.note.get
+      if consistent note none then pure (.ok fun domain message => lookup note (domain, message) none)
+      else pure (.error "conflicting Sinsemilla replies")
+  let .ok sinsemilla := sinsemilla | return .error "inconsistent recorded Sinsemilla response"
+  let blake ← recorder.blake.get
+  unless consistent blake Zcash.Primitives.Blake2b256.zero do return .error "conflicting BLAKE replies"
+  let hash : Interpretation := fun personal input =>
+    lookup blake (personal.val, input) Zcash.Primitives.Blake2b256.zero
+  return .ok (hash, sinsemilla, pedersen)
+
 end Zcash.Runtime.Historical.SaplingTreePureReplay
