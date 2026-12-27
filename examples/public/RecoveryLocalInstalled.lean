@@ -8,13 +8,19 @@ open Zcash.Chain.Historical.Branch
 
 namespace RecoveryLocalInstalled
 
+example (p : Interpreters) (c : Controller) (x : Candidate) :
+    validateRecoveryKeys p c x = (show Checker Id from validateRecoveryKeys p) c x := rfl
+
+example [Monad m] (backend : Backend m) (c : Controller) (x : Candidate) :
+    validateRecoveryKeysM backend c x = (show Checker m from validateRecoveryKeysM backend) c x := rfl
+
 open Zcash.Pools.Sapling in
 /-- The selected published output consumes its actual funding occurrence.
     No interpretation of the supplied AEAD output is an input. -/
 public theorem publishedFunding {interp c keys blocks} {edge : Edge} {v r i a}
     (prior : RecoveryKeyCertified interp c.active RecoveryLocal.profile)
-    (success : (switchM (validateRecoveryKeys interp RecoveryLocal.profile) c keys blocks).failure = none)
-    (member : edge ∈ (switchM (validateRecoveryKeys interp RecoveryLocal.profile) c keys blocks).published.active.records)
+    (success : (switchM (validateRecoveryWith interp RecoveryLocal.profile) c keys blocks).failure = none)
+    (member : edge ∈ (switchM (validateRecoveryWith interp RecoveryLocal.profile) c keys blocks).published.active.records)
     (selected : SaplingRecovery.selected edge.result.commitments.projection = some v)
     (present : (SaplingAuthorization.componentOf v).outputs ≠ [])
     (response : SaplingRecovery.responses edge.result.receipts = [r])
@@ -39,8 +45,8 @@ open Zcash.Pools.Orchard in
 public theorem publishedIronwood (p : Recovery.Primitives) {interp c keys blocks} {backend : Backend Id}
     {edge : Edge} {v r i a} (sound : Refines interp (validateM backend))
     (prior : RecoveryKeyCertified interp c.active RecoveryLocal.profile)
-    (success : (switchM (validateRecoveryKeysM backend RecoveryLocal.profile) c keys blocks).failure = none)
-    (member : edge ∈ (switchM (validateRecoveryKeysM backend RecoveryLocal.profile) c keys blocks).published.active.records)
+    (success : (switchM (validateRecoveryWithM backend RecoveryLocal.profile) c keys blocks).failure = none)
+    (member : edge ∈ (switchM (validateRecoveryWithM backend RecoveryLocal.profile) c keys blocks).published.active.records)
     (selected : IronwoodRecovery.selected edge.result.commitments.projection = some v)
     (response : IronwoodRecovery.responses edge.result.receipts = [r]) (found : v.ironwood.actions[i]? = some a) :
     Zcash.Chain.Historical.SourceLedgerDelta edge.before edge.result.commitments.projection.block
@@ -55,7 +61,7 @@ public theorem publishedIronwood (p : Recovery.Primitives) {interp c keys blocks
 
 public theorem lateVetoRetry {backend : Backend Id} {c : Controller} {keys blocks base scope x y prepared reason}
     (cut : rewind c.generation c.active keys = .ok base)
-    (issued : Issued (validateRecoveryKeysM backend RecoveryLocal.profile) ⟨base, c.generation⟩ blocks scope x)
+    (issued : Issued (validateRecoveryWithM backend RecoveryLocal.profile) ⟨base, c.generation⟩ blocks scope x)
     (progressed : c.generation < scope.generation)
     (ready : prepareM backend scope x.source = .ok prepared)
     (veto : RecoveryKeys.check prepared (backend.authorize prepared x.receipts : Exchanges Id).receipts
@@ -63,7 +69,7 @@ public theorem lateVetoRetry {backend : Backend Id} {c : Controller} {keys block
     {retry : Checked ⟨c.active, scope.generation + 1⟩ y}
     (candidate : validateM backend ⟨c.active, scope.generation + 1⟩ y = .ok retry)
     (healthy : RecoveryKeys.check retry.result.checked.scope retry.result.receipts RecoveryLocal.profile = .ok ()) :
-    let check := validateRecoveryKeysM backend RecoveryLocal.profile
+    let check := validateRecoveryWithM backend RecoveryLocal.profile
     let failed := switchM check c keys blocks
     failed.failure = some (.finish reason) ∧ 0 < failed.progress ∧ failed.published.active = c.active ∧
       scope.generation < failed.published.generation ∧

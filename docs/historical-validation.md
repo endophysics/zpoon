@@ -148,7 +148,11 @@ native job reported success. Successful candidates still require the
 complete ordered inventory.
 
 Use `Branch.validateRecoveryKeys` or `Branch.validateRecoveryKeysM` for
-typed validation, including failure classification. The generic
+typed key-only validation. For authenticated recovery use
+`Branch.validateRecoveryWith p RecoveryLocal.profile` or
+`Branch.validateRecoveryWithM backend RecoveryLocal.profile`. Both modes
+check reached rows before reporting a provider fault if a failed job also
+supplies recovered outputs, even for an unselected pool. The generic
 `Branch.guardRecoveryKeys` only vetoes ordinary successes: a checker that
 already failed cannot supply its prepared receipts to that adapter.
 

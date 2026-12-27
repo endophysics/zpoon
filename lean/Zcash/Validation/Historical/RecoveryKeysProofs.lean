@@ -199,17 +199,26 @@ private theorem jobs_refl (jobs : List Job) : (jobs == jobs) = true := by
     change ((j == j) && (js == js)) = true
     simp [job_refl, ih]
 
-/-- On a recognized failing prefix the key decision is still the composition
-    of both reached pool checks. In particular any earlier contradiction is
-    propagated rather than classified as the terminal native verdict. -/
+/-- Check the reached pools before the failed job's summary association. -/
 theorem failedPrefix {scope : MixedBlockValidation.Prepared} {receipts}
     (bound : exactFailedPrefix scope.prepared scope.prepared.jobs receipts = true) (profile : Profile := {}) :
     check scope receipts profile =
       match checkSaplingM silent scope receipts profile with
       | .error e => .error (.saplingRecovery e)
-      | .ok () => (checkIronwoodM silent scope receipts profile).mapError .ironwoodRecovery := by
+      | .ok () => checkTerminal receipts (checkIronwoodM silent scope receipts profile) := by
   simp only [check, checkM, bound, Bool.or_true, ite_true, bind, pure]
   rfl
+
+/-- A foreign summary is a provider fault, not the native job's negative verdict. -/
+theorem failedSummary {scope : MixedBlockValidation.Prepared} {receipts : List Receipt}
+    {r : Receipt} {profile : Profile}
+    (bound : exactFailedPrefix scope.prepared scope.prepared.jobs receipts = true)
+    (last : receipts.getLast? = some r) (negative : r.ok = false) (summary : r.recoveredOutputs ≠ [])
+    (sapling : checkSaplingM silent scope receipts profile = .ok ())
+    (ironwood : checkIronwoodM silent scope receipts profile = .ok ()) :
+    check scope receipts profile = .error (.completion .receipt) := by
+  rw [failedPrefix bound profile, sapling]
+  simp [checkTerminal, ironwood, last, negative, summary]
 
 /-- On the actual successful receipt sequence neither pool's check can be
     skipped. Receipt ordering and positivity come from the normal fold. -/
@@ -223,7 +232,7 @@ theorem checkedPools {scope : MixedBlockValidation.Prepared} {receipts profile}
   | ok u =>
     cases u
     cases i : checkIronwoodM silent scope receipts profile with
-    | error e => simp [check, checkM, binding, success, jobs_refl, s, i] at ok
+    | error e => simp [check, checkM, checkTerminal, binding, success, jobs_refl, s, i] at ok
     | ok u => cases u; exact ⟨rfl, rfl⟩
 
 /-- The normal finisher is not bypassed by the key profile. -/
