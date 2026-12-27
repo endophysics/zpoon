@@ -9,6 +9,7 @@ public import Zcash.Runtime.NU8RedJubjubCollector
 import all Zcash.Runtime.NU8RedJubjubCollector
 public import Zcash.Experimental.NU8.Acceptance.RedJubjub.Source
 public import Zcash.Experimental.NU8.Acceptance.RedJubjub.Meaning
+public import Zcash.Runtime.NU8ProtocolPedersen
 
 public section
 namespace Zcash.Runtime.NU8RedJubjub
@@ -48,18 +49,67 @@ private theorem catch_success {v : IO (Except Failure (Ready q))} {s out t}
 private theorem admitted_result {p session log observe} {b : Backend IO} {q out s t}
     (hashes : b.send = Digest.send Digest.sha)
     (collects : b.collect = configuredCollect p session log observe)
-    (ok : validateM b q s = .ok (.ok out) t) : Nonempty (Admitted q out) := by
+    (ok : validateM b q s = .ok (.ok out) t) : ∃ a : Admitted q out, a.backend = b := by
   obtain ⟨c,w,r,reply,a,trees,mmr,ran⟩ := validateIO_steps ok
   obtain ⟨s,t,collection⟩ := ran.collected
   rw [collects] at collection
-  exact ⟨⟨b,observe,c,w,r,reply,a,trees,mmr,ran,hashes,configured_answers collection⟩⟩
+  exact ⟨⟨b,observe,c,w,r,reply,a,trees,mmr,ran,hashes,configured_answers collection⟩,rfl⟩
+
+/-- On success, the actual collector uses the selected local exchanges and
+has entered the exact profile check. No assertion about a returned tree is
+part of this runtime dispatch witness. -/
+structure Modes (p : NU8Acceptance.Providers) {q out} (a : Admitted q out) : Prop where
+  sapling : p.localPedersen = true →
+    Zcash.Validation.Historical.ConcretePedersen.checkProfile q.before.profile = true ∧
+    ∃ log, a.backend.sapling = ProtocolPedersen.sapling (NU8ProtocolPedersen.observe log)
+  action : p.localSinsemilla = true →
+    ∃ log, a.backend.action = ProtocolSinsemilla.action (NU8ProtocolSinsemilla.observe log)
+
+private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} {q out s t}
+    (hashes : b.send = Digest.send Digest.sha)
+    (collects : b.collect = configuredCollect p session log observe)
+    (ran : (let selected := if p.localPedersen then
+              ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
+            let selected := if p.localSinsemilla then
+              ProtocolSinsemilla.withLocalTree selected (NU8ProtocolSinsemilla.observe aLog) else selected
+            let run := validateM selected q
+            if p.localPedersen then ProtocolPedersen.withProfile q run else run) s = .ok (.ok out) t) :
+    ∃ a : Admitted q out, Modes p a := by
+  let sapling := if p.localPedersen then ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
+  let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree sapling
+    (NU8ProtocolSinsemilla.observe aLog) else sapling
+  change (if p.localPedersen then ProtocolPedersen.withProfile q (validateM selected q)
+    else validateM selected q) s = .ok (.ok out) t at ran
+  have succeeded : validateM selected q s = .ok (.ok out) t ∧
+      (p.localPedersen = true → Zcash.Validation.Historical.ConcretePedersen.checkProfile q.before.profile = true) := by
+    cases h : p.localPedersen with
+    | false => exact ⟨by simpa only [h,Bool.false_eq_true,↓reduceIte] using ran, Bool.noConfusion⟩
+    | true =>
+      simp only [h,↓reduceIte,ProtocolPedersen.withProfile] at ran
+      split at ran
+      · rename_i passed
+        exact ⟨ran,fun _ => passed⟩
+      · split at ran <;> cases ran
+  have fields : selected.send = b.send ∧ selected.collect = b.collect := by
+    constructor <;> cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
+      simp only [selected,sapling,hp,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
+  obtain ⟨a,associated⟩ := admitted_result (p := p) (session := session) (log := log) (observe := observe)
+    (fields.1.trans hashes) (fields.2.trans collects) succeeded.1
+  refine ⟨a,⟨fun h => ⟨succeeded.2 h,sLog,?_⟩,fun h => ⟨aLog,?_⟩⟩⟩
+  · rw [associated]
+    simp only [selected,sapling,h,↓reduceIte]
+    cases p.localSinsemilla <;> rfl
+  · rw [associated]
+    simp only [selected,h,↓reduceIte]
+    rfl
 
 /-- Success at the configured production attempt implies local signature
 coverage on the exact candidate, work, returned answers and resulting child
 of the validation that was really entered. Both worker modes and the local
 Action-tree wrapper discharge collection obligations, not provider axioms. -/
-theorem attempt_checked {p session traces q out s t} (enabled : p.localRedJubjub = true)
-    (returned : productionAttempt p session traces q s = .ok (.ok out) t) : Nonempty (Admitted q out) := by
+theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub = true)
+    (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+    ∃ a : Admitted q out, Modes p a := by
   unfold productionAttempt NU8Acceptance.attempt at returned
   dsimp only at returned
   obtain ⟨job,_,_,go⟩ := returned_bind returned
@@ -107,17 +157,20 @@ theorem attempt_checked {p session traces q out s t} (enabled : p.localRedJubjub
             replace rest := skipPure rest
             obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
             cases rest
-            cases action : p.localSinsemilla <;>
-              simp only [action,Bool.false_eq_true,↓reduceIte,id_eq,ProtocolSinsemilla.withLocalTree] at ran
-            all_goals
-              refine admitted_result (p := p) (session := session) (log := log) (observe := observe)
-                rfl ?_ (catch_success ran)
-              unfold configuredCollect
-              simp only [observe,action]
-              cases p.workers <;> rfl
+            simp only [id_eq] at ran
+            refine modes_result (p := p) (session := session) (log := log) (observe := observe)
+              rfl ?_ (catch_success ran)
+            unfold configuredCollect
+            simp only [observe]
+            cases p.workers <;> rfl
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done
+
+theorem attempt_checked {p session traces q out s t} (enabled : p.localRedJubjub = true)
+    (returned : productionAttempt p session traces q s = .ok (.ok out) t) : Nonempty (Admitted q out) :=
+  let ⟨a,_⟩ := attempt_modes enabled returned
+  ⟨a⟩
 
 /-- Residual semantic assumptions for this particular observed execution.
 In particular nothing assumes coverage, binding coordinates or validity of

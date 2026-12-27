@@ -87,6 +87,32 @@ conditions remain wherever used. Neither these facts nor the runtime trace
 prove signature security, proof-key authenticity, native proof refinement,
 public ancestry or liveness.
 
+## Protocol-derived Sapling trees
+
+`nu8_acceptance` and `nu8_selection` accept `--local-pedersen` after
+`--local-redjubjub` and before `--local-bonsai` or the legacy fixture option,
+for example `--parallel 2 --local-sinsemilla --local-redjubjub --local-pedersen
+--local-bonsai`. Each option remains independent; omitting `--local-pedersen`
+keeps native Sapling compression. The opt-in checks the configured genesis
+Sapling root and frontier, then uses the existing local Sapling computation
+during historical replay and modern validation. Historical native full-append
+comparisons can still veto publication; the modern route opens no native
+Sapling compression stream. Its tree job still binds the original attempt.
+`saplingTreeMode` and the `sapling` rows identify the reached local calls.
+
+The pure opt-in is `Zcash.Experimental.NU8.Acceptance.ProtocolPedersenProofs`.
+Its source-indexed results include the installed frontier, count and root,
+exact per-output positions and the use of the installed root in the MMR.
+The IO publication client is `Zcash.Runtime.NU8PedersenPublication`; its
+combined-mode theorem links the real collector and selected replacement to
+those results without assuming Sapling-compression or whole-append truth
+or an externally asserted empty-root agreement. These results still depend
+on the authenticated parent representation, post-activation Equihash,
+remaining authorization and proof meanings, recovery, and scoped resource
+and provider availability for progress. Ordinary allowed Sapling transfers
+retain all outputs (including at zero public balance); Sapling coinbase and
+net-increasing transfers remain prohibited.
+
 From `examples/downstream`, check and build the opt-in aggregate separately:
 
 ```sh
