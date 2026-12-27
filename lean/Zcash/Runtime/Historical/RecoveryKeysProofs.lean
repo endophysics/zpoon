@@ -103,7 +103,7 @@ private theorem saplingGate (log : Observe (StateM σ)) (scope receipts) :
 
 private theorem ironwoodGate (log : Observe (StateM σ)) (scope receipts) :
     Keeps (checkIronwoodM log scope receipts) (checkIronwoodM silent scope receipts) := by
-  unfold checkIronwoodM
+  simp only [checkIronwoodM]
   repeat' first | exact keepPure | exact ironwoodRows _ _ _ _ _ _ _ _ | split
 
 /-- The stateful decision is independent of every log update. In particular

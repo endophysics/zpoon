@@ -195,6 +195,18 @@ private theorem jobs_refl (jobs : List Job) : (jobs == jobs) = true := by
     change ((j == j) && (js == js)) = true
     simp [job_refl, ih]
 
+/-- On a recognized failing prefix the key decision is still the composition
+    of both reached pool checks. In particular any earlier contradiction is
+    propagated rather than classified as the terminal native verdict. -/
+theorem failedPrefix {scope : MixedBlockValidation.Prepared} {receipts}
+    (bound : exactFailedPrefix scope.prepared scope.prepared.jobs receipts = true) :
+    check scope receipts =
+      match checkSaplingM silent scope receipts with
+      | .error e => .error (.saplingRecovery e)
+      | .ok () => (checkIronwoodM silent scope receipts).mapError .ironwoodRecovery := by
+  simp only [check, checkM, bound, Bool.or_true, ite_true, bind, pure, silent]
+  rfl
+
 /-- On the actual successful receipt sequence neither pool's check can be
     skipped. Receipt ordering and positivity come from the normal fold. -/
 theorem checkedPools {scope : MixedBlockValidation.Prepared} {receipts}

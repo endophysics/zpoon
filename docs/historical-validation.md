@@ -113,6 +113,10 @@ V3 plan leaves AEAD, diversify hash and commitment meaning external.
 An inconsistent returned operation remains provider disagreement, not a
 consensus verdict. Neither a recovery trace nor a checked recipient skips
 the ordinary authorization, funding, completion or publication barriers.
+If a native job fails, an earlier positive modern recovery in that exact
+receipt prefix must still pass its local checks. A forged positive is a
+provider failure. Missing future jobs are not demanded, and a genuine
+negative with consistent earlier replies retains its original classification.
 
 ## Seed backing on a retained branch
 
