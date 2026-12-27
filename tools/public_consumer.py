@@ -375,6 +375,7 @@ _PUBLIC_TARGETS = {
     "redjubjub_client": ("RedJubjubClient", ()),
     "redjubjub_balance": ("RedJubjubBalance", ()),
     "grouphash_client": ("GroupHashClient", ()),
+    "sapling_grouphash_client": ("SaplingGroupHashClient", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
@@ -403,7 +404,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
         _check_focused(nodes, boundary)
     if target in _PUBLIC_TARGETS and any(name.startswith("Zcash.Experimental.") for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
-    if target in ("pallas_client", "redpallas_client", "redjubjub_client", "grouphash_client", "poseidon_client") and any(
+    if target in ("pallas_client", "redpallas_client", "redjubjub_client", "grouphash_client",
+                  "sapling_grouphash_client", "poseidon_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes
@@ -567,6 +569,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     raise ValueError(f"indirect external executable: {binary}")
                 observation["executable"] = str(binary)
                 observation["executable_sha256"] = _hash(binary)
+                observation["executable_bytes"] = binary.stat().st_size
                 if target == _IRONWOOD_TARGET:
                     compiled = consumer / ".lake/build/lib/lean" / f"{module}.olean"
                     if compiled.resolve() != compiled:
@@ -578,11 +581,16 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     if _hash(job) != job_identity["sha256"]:
                         raise ValueError("Ironwood job changed during consumer execution")
                 else:
-                    _run([LAKE, "env", "lean", "--run", f"{module}.lean"], consumer, offline=True)
+                    interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean"],
+                                       consumer, offline=True, capture_stdout=True)
+                    print(interpreted.stdout, end="", flush=True)
+                    observation["interpreted"] = {"output": interpreted.stdout}
                     start = time.monotonic()
-                    _run([str(binary)], consumer, offline=True, timeout=_LINKED_STARTUP_TIMEOUT)
+                    linked = _run([str(binary)], consumer, offline=True, timeout=_LINKED_STARTUP_TIMEOUT,
+                                  capture_stdout=True)
                     observation["linked"] = {"elapsed_ms": _elapsed_ms(start),
-                                             "timeout_seconds": _LINKED_STARTUP_TIMEOUT}
+                                             "timeout_seconds": _LINKED_STARTUP_TIMEOUT, "output": linked.stdout}
+                    print(linked.stdout, end="", flush=True)
                 if _hash(binary) != observation["executable_sha256"]:
                     raise ValueError(f"client executable changed during execution: {target}")
             else:
