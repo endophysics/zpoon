@@ -1,6 +1,7 @@
 module
 
 import Zcash.Experimental.NU8.Acceptance.RedJubjub
+meta import Zcash.Experimental.NU8.Acceptance.RedJubjub
 
 open Zcash.Types Zcash.Pools.Sapling.Statement
 open Zcash.Experimental.NU8.Acceptance.RedJubjub
