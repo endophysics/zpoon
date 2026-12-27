@@ -97,9 +97,10 @@ the resulting tree with the append receipt and checks the covered recovery
 `Gd` and `Commit` operations before issuing a checked edge. The checks run
 again on reapplication. Decryption, other supplied primitive results and
 native proofs remain external. Standard error records the ordered rounds
-by note job; `finished` precedes the recovery veto. Read the controller's
-standard output for the actual publication. This is not a post-activation
-NU8 tree or recovery mode.
+by note job. `finished` reports whether the mixed finisher succeeded;
+without local keys the Pedersen-only check can still veto that success.
+Read the controller's standard output for the actual publication. This is
+not a post-activation NU8 tree or recovery mode.
 
 ### Local recovery keys
 
@@ -126,6 +127,10 @@ signature adapter, a missing or misindexed recovery summary is an association
 failure, not evidence that the later transaction is invalid.
 A failed Sapling V5/V6 or Ironwood V6 recovery cannot return a successful
 summary or trace. The local key gate checks this on typed and decoded rows.
+The retained key route checks the authorized receipts immediately after
+job allocation and Script enrichment. A local refusal goes to the same
+inspector and stops before ordinary replay, tree work or provisional
+completion: `finished` is false and no recovered summaries are reported.
 On a retained branch, a later transparent Script, amount or funding
 rejection does not excuse a contradictory recovery, even when every
 native job reported success. Successful candidates still require the
