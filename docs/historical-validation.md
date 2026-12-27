@@ -128,6 +128,9 @@ If a native job fails, an earlier positive modern recovery in that exact
 receipt prefix must still pass its local checks. A forged positive is a
 provider failure. Missing future jobs are not demanded, and a genuine
 negative with consistent earlier replies retains its original classification.
+This includes operational history-root failures. With local signatures,
+only the reached Action jobs in a recognized failing prefix require reports.
+Successful candidates still require the complete ordered inventory.
 
 ## Greatest-work selection
 

@@ -22,12 +22,12 @@ private def localSapling (keys : Bool) (base : Backend Transport) : Backend Tran
             else
               let (decision, reached) := Zcash.Runtime.Historical.Pedersen.recover scope accepted.receipts
               (decision, reached, #[])
-          | .error (.completion .nativeInvalid) =>
-            -- A recognized failing suffix can follow a forged positive.
-            -- Inspect the very receipts used by the failed finisher.
-            if keys then Zcash.Runtime.Historical.RecoveryKeys.recover scope calls.receipts
+          | .error _ =>
+            -- Native failure includes the operational history-root case.
+            -- A preceding positive transcript must not borrow its verdict.
+            if keys && exactFailedPrefix scope.prepared scope.prepared.jobs calls.receipts then
+              Zcash.Runtime.Historical.RecoveryKeys.recover scope calls.receipts
             else (.ok (), #[], #[])
-          | .error _ => (.ok (), #[], #[])
         let recovered := result.toOption.map (·.completion)
         let fields := if keys then [("recoveryKeyMode", toJson "local"), ("recoveryKeysLocal", .arr keyRows),
           ("saplingRecovered", .arr (((recovered.map (·.recovered)).getD []).toArray.map
