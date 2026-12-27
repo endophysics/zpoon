@@ -22,10 +22,14 @@ private def localSapling (keys : Bool) (base : Backend Transport) : Backend Tran
             else
               let (decision, reached) := Zcash.Runtime.Historical.Pedersen.recover scope accepted.receipts
               (decision, reached, #[])
-          | .error _ =>
-            -- Native failure includes the operational history-root case.
-            -- A preceding positive transcript must not borrow its verdict.
-            if keys && exactFailedPrefix scope.prepared scope.prepared.jobs calls.receipts then
+          | .error (.completion .receipt) => (.ok (), #[], #[])
+          | .error e =>
+            -- A full positive vector can still fail downstream funding or
+            -- amount checks. Do not assign that failure to the candidate
+            -- until the provider's recovery has been checked.
+            if keys && (match e with
+                | .completion _ => true
+                | _ => exactFailedPrefix scope.prepared scope.prepared.jobs calls.receipts) then
               Zcash.Runtime.Historical.RecoveryKeys.recover scope calls.receipts
             else (.ok (), #[], #[])
         let recovered := result.toOption.map (·.completion)

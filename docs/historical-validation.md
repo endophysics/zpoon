@@ -124,6 +124,10 @@ A signature or proof-item refusal in a later transaction is reported only
 after checking the earlier positive coinbase recovery. Even with only one
 signature adapter, a missing or misindexed recovery summary is an association
 failure, not evidence that the later transaction is invalid.
+A failed Sapling V5/V6 or Ironwood V6 recovery cannot return a successful
+summary or trace. The local key gate checks this on typed and decoded rows.
+On a retained branch, a later amount or funding refusal does not excuse a
+contradictory recovery, even when every native job reported success.
 Successful candidates still require the complete ordered inventory.
 
 ## Seed backing on a retained branch
