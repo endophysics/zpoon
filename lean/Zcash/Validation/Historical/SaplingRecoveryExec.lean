@@ -33,10 +33,14 @@ def responses (receipts : List Receipt) := receipts.filter fun r => r.job.kind =
 def expected (prepared : Prepared) : Job :=
   baseJob prepared.before prepared.block .coinbaseRecovery 0 0 [] .empty .empty [] none
 
+abbrev RowAssociated (v : TxView) (digest : Hash32) (i : Nat) (a : WireV5.Output.View)
+    (t : Recovery.Trace) : Prop :=
+  t.rawSha256 = digest ∧ t.branchId = v.branch ∧ t.format = format v ∧
+    t.outputIndex = i ∧ t.start = a.span.start ∧ t.output = a.span.extract v.bytes
+
 def checkRow (v : TxView) (digest : Hash32) (i : Nat) (a : WireV5.Output.View)
     (t : Recovery.Trace) (o : RecoveredOutput) : Except Error Unit :=
-  if t.rawSha256 = digest ∧ t.branchId = v.branch ∧ t.format = format v ∧
-      t.outputIndex = i ∧ t.start = a.span.start ∧ t.output = a.span.extract v.bytes then
+  if RowAssociated v digest i a t then
     match Recovery.check (a.materialize v.bytes) t.calls with
     | .error e => .error (.primitive e)
     | .ok n =>
