@@ -14,6 +14,34 @@ from aead_faults import FAULTS
 MANIFEST = 'manifest.json'
 PIN = 'f021f6b15d5730de7215e78652f6000f2efa8d66'
 ARCH = 'Mach-O 64-bit executable arm64'
+LEAN_ACTOR = {
+    'arch': 'arm64',
+    'argv': ['lake', 'env', 'lean', '--run', 'Tests/ChaCha20Poly1305Qualification.lean'],
+    'checkout': 'work/aei-aead',
+    'compiler': ('Lean (version 4.37.1, arm64-apple-darwin24.6.0, '
+                 'commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)'),
+    'compilerBinary': {'size': 49968, 'sha256': 'c7da4c1b7adf0834e19aff92bf06da80172405a93f54964b4abbe820366a96de'},
+    'env': {'LEAN_NUM_THREADS': '3'},
+    'lake': 'Lake version 5.0.0-src+6be762c (Lean version 4.37.1)',
+    'mode': 'lean --run',
+    'revision': '8041131d89e30ccad5e52dd3f8587c0ea5d2836e',
+}
+OPENSSL_ACTOR = {
+    'artifact': {'size': 7036160, 'sha256': 'f477f244377e345d788a7660e120b071e352c559580fa78a523b09f86064c90d'},
+    'backend': 'OpenSSL 4.1.1 1 Dec 2026',
+    'extension': '_rust.abi3t-darwin.so',
+    'frontend': '51.0.1',
+}
+OPENSSL_OUTPUT = '2b82ff808585d8234f3073cbff047aaedf5cd21fe0334d404cb90755279cd759'
+ROLES = (
+    'lean.identity.json', 'lean.stdin.jsonl', 'lean.stdout.jsonl', 'lean.stderr',
+    'openssl.identity.json', 'openssl.jsonl', 'proofs/claims.stdout', 'faults/faults.json',
+    'original/sapling/native.launch.json', 'original/sapling/comparison.stdin.raw',
+    'original/sapling/comparison.stdout.raw', 'original/sapling/comparison.stderr.raw',
+    'original/ironwood/sdk.json', 'original/ironwood/sdk-identity.log',
+    'original/ironwood/sdk-source/Cargo.lock', 'original/ironwood/sdk-source/src/main.rs',
+    'upstream/ethlib-commit.json', 'upstream/rfc8439.txt', 'source/crates/offline-native/Cargo.lock',
+)
 MACH = {b'\xfe\xed\xfa\xcf', b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'}
 ARTIFACTS = ('.olean', '.olean.private', '.olean.server', '.ilean', '.ir', '.ir.sig')
 PRIMITIVE = 'Zcash/Primitives/ChaCha20Poly1305'
@@ -25,7 +53,7 @@ MODULES += ['Tests/ChaCha20Poly1305Claims', 'Tests/ChaCha20Poly1305Qualification
 
 
 def load(path):
-    return json.loads(path.read_text())
+    return q.decode(path.read_text())
 
 
 def inventory(root):
@@ -46,15 +74,19 @@ def seal(root):
 
 def check(root):
     manifest = load(root / MANIFEST)
-    q.require(manifest == {'schemaVersion': 1, 'files': inventory(root)}, 'bundle seal mismatch')
+    q.require(q.equal(manifest, {'schemaVersion': 1, 'files': inventory(root)}), 'bundle seal mismatch')
+    files = manifest['files']
+    for role in ROLES:
+        q.require(role in files, 'missing required role: ' + role)
     actor = load(root / 'lean.identity.json')
-    q.require(re.fullmatch(r'[0-9a-f]{40}', actor['revision']) and actor['arch'] == 'arm64' and
-              '4.37.1' in actor['compiler'] and actor['mode'] == 'lean --run', 'Lean actor identity')
-    q.require(actor['stdin'] == q.fingerprint(root / 'lean.stdin.jsonl') and
-              actor['stdout'] == q.fingerprint(root / 'lean.stdout.jsonl') and
-              actor['stderr'] == q.fingerprint(root / 'lean.stderr'), 'Lean actor streams')
-    q.require(actor['source'] == q.fingerprint(root / 'source/lean/Tests/ChaCha20Poly1305Qualification.lean'),
+    q.require(q.equal(actor.get('exit'), 0), 'Lean actor exit')
+    q.require(q.equal({k: v for k, v in actor.items() if k not in {'exit', 'stdin', 'stdout', 'stderr', 'source'}},
+                      LEAN_ACTOR), 'Lean actor identity')
+    for role, name in (('stdin', 'lean.stdin.jsonl'), ('stdout', 'lean.stdout.jsonl'), ('stderr', 'lean.stderr')):
+        q.require(q.equal(actor.get(role), files[name]), 'Lean actor streams')
+    q.require(q.equal(actor.get('source'), files.get('source/lean/Tests/ChaCha20Poly1305Qualification.lean')),
               'Lean actor source')
+    q.require(q.equal(load(root / 'openssl.identity.json'), OPENSSL_ACTOR), 'OpenSSL actor identity')
     q.require((root / 'lean.stderr').read_bytes() == b'', 'Lean actor diagnostic stream')
     for module in MODULES:
         stem = 'artifacts/lib/lean/' + module
@@ -71,10 +103,14 @@ def check(root):
                   'locked native crate archive: ' + name)
     original = root / 'original/sapling'
     launch = load(original / 'native.launch.json')
-    q.require(launch['host'] == ARCH and launch['exit'] == [0, 0], 'Sapling actor identity')
+    q.require(launch['host'] == ARCH and q.equal(launch['exit'], [0, 0]) and
+              launch['revision'] == 'a135aa7cb36c6426bb6128e05da24d96e20b3dae' and
+              q.equal(launch['executable'], {'bytes': 78738672,
+                  'sha256': 'd35697b13fe9a8830e50a0d3ce4a80868496306c25972a53c4d64da3a347b488'}),
+              'Sapling actor identity')
     for member in ('comparison.stdin.raw', 'comparison.stdout.raw', 'comparison.stderr.raw'):
-        identity = q.fingerprint(original / member)
-        q.require(launch['streams'][member] == {'bytes': identity['size'], 'sha256': identity['sha256']},
+        identity = files['original/sapling/' + member]
+        q.require(q.equal(launch['streams'][member], {'bytes': identity['size'], 'sha256': identity['sha256']}),
                   'original Sapling stream: ' + member)
     iron = root / 'original/ironwood'
     sdk_identity = (iron / 'sdk-identity.log').read_text()
@@ -96,21 +132,25 @@ def check(root):
     for row in results:
         name = row['id']
         directory = fault / name
-        q.require(row['source'] == q.fingerprint(directory / 'Core.lean') and
-                  row['runtimeBuild']['exit'] == 0, 'fault compiled source identity: ' + name)
+        q.require(q.equal(row['source'], q.fingerprint(directory / 'Core.lean')) and
+                  q.equal(row['runtimeBuild']['exit'], 0), 'fault compiled source identity: ' + name)
         if name == 'baseline':
             q.require((directory / 'Core.lean').read_text() == pristine and
-                      row['outcome'] == 'unchanged-positive' and row['runtime']['exit'] == row['proof']['exit'] == 0,
+                      row['outcome'] == 'unchanged-positive' and
+                      all(q.equal(row[role]['exit'], 0) for role in ('runtime', 'proof')),
                       'fault baseline')
             continue
         before, after, wrong = FAULTS[name]
         q.require(pristine.count(before) == 1 and (directory / 'Core.lean').read_text() == pristine.replace(before, after),
                   'source mutation: ' + name)
-        q.require(row['outcome'] == 'behavioral-kill' and row['runtime']['exit'] != 0 and
+        q.require(row['outcome'] == 'behavioral-kill' and q.equal(row['runtime']['exit'], 1) and
                   wrong in (directory / 'runtime.stderr').read_text(), 'behavioral kill: ' + name)
-        q.require(row['proofOutcome'] == 'protected-refinement-failed' and row['proof']['exit'] != 0 and
+        q.require(row['proofOutcome'] == 'protected-refinement-failed' and q.equal(row['proof']['exit'], 1) and
                   'error: Zcash/Primitives/ChaCha20Poly1305/EthLib/Refinement.lean:' in
                   (directory / 'proof.stdout').read_text(), 'meaningful proof failure: ' + name)
+    # The original native producer recorded an identity and result stream, not a process exit field.
+    # Require its captured stream as well as independent expected results; do not invent a status.
+    q.require(files['openssl.jsonl']['sha256'] == OPENSSL_OUTPUT, 'original OpenSSL stream')
     q.read(root)
     print(f'{len(manifest["files"])} sealed files; {len(MODULES)} logical groups; {len(FAULTS)} behavioral and theorem-level separations')
 
@@ -120,34 +160,58 @@ def controls(root):
         relocated = Path(tmp) / 'relocated'
         shutil.copytree(root, relocated)
         check(relocated)
-        out = relocated / 'lean.stdout.jsonl'
-        baseline = q.records(out)
-        for name, reseal in [('stale-digest', False), ('resealed-memo', True), ('resealed-drop-row', True)]:
-            cases = q.records(root / 'lean.stdout.jsonl')
-            at = next(i for i, row in enumerate(cases) if row['id'] == 'sapling-native-output-1')
-            if name == 'resealed-drop-row':
-                del cases[at]
-            else:
-                for key in ('direct', 'replay'):
-                    p = cases[at]['result'][key]['plaintext']
-                    cases[at]['result'][key]['plaintext'] = q.flip(bytes.fromhex(p), 563).hex()
-            q.dump(out, cases)
-            if reseal:
-                actor = load(relocated / 'lean.identity.json')
+        paths = ('lean.stdin.jsonl', 'lean.stdout.jsonl', 'lean.identity.json', 'openssl.identity.json', MANIFEST)
+        for name, expected in (
+            ('stale-digest', 'bundle seal mismatch'),
+            ('resealed-memo', 'Lean values, reached operations or statuses'),
+            ('resealed-drop-row', 'Lean values, reached operations or statuses'),
+            ('resealed-lean-exit-1', 'Lean actor exit'),
+            ('resealed-lean-exit-false', 'Lean actor exit'),
+            ('resealed-missing-openssl-identity', 'missing required role: openssl.identity.json'),
+            ('resealed-substituted-openssl-identity', 'OpenSSL actor identity'),
+            ('resealed-limit-1-textLength-true', 'original Lean requests'),
+        ):
+            actor_path = relocated / 'lean.identity.json'
+            actor = load(actor_path)
+            if name in ('stale-digest', 'resealed-memo', 'resealed-drop-row'):
+                out = relocated / 'lean.stdout.jsonl'
+                cases = q.records(out)
+                at = next(i for i, row in enumerate(cases) if row['id'] == 'sapling-native-output-1')
+                if name == 'resealed-drop-row':
+                    del cases[at]
+                else:
+                    for key in ('direct', 'replay'):
+                        p = cases[at]['result'][key]['plaintext']
+                        cases[at]['result'][key]['plaintext'] = q.flip(bytes.fromhex(p), 563).hex()
+                q.dump(out, cases)
                 actor['stdout'] = q.fingerprint(out)
-                (relocated / 'lean.identity.json').write_text(json.dumps(actor))
+            elif name == 'resealed-limit-1-textLength-true':
+                stdin = relocated / 'lean.stdin.jsonl'
+                cases = q.records(stdin)
+                limit = next(row for row in cases if row['id'] == 'limit-1')
+                q.require(q.equal(limit['textLength'], 1), 'control requires original integer 1')
+                limit['textLength'] = True
+                q.dump(stdin, cases)
+                actor['stdin'] = q.fingerprint(stdin)
+            elif name.startswith('resealed-lean-exit-'):
+                actor['exit'] = 1 if name.endswith('-1') else False
+            elif name == 'resealed-missing-openssl-identity':
+                (relocated / 'openssl.identity.json').unlink()
+            else:
+                (relocated / 'openssl.identity.json').write_text(json.dumps(dict(OPENSSL_ACTOR, frontend='0.0')))
+            if name != 'stale-digest':
+                if name not in ('resealed-missing-openssl-identity', 'resealed-substituted-openssl-identity'):
+                    actor_path.write_text(json.dumps(actor))
                 seal(relocated)
             try:
                 check(relocated)
             except ValueError as e:
-                expected = 'Lean values, reached operations or statuses' if reseal else 'bundle seal mismatch'
                 q.require(str(e) == expected, 'control rejected at wrong stage: ' + str(e))
                 print(f'{name}: rejected at {expected}')
             else:
                 raise ValueError(f'undetected control: {name}')
-            q.dump(out, baseline)
-            shutil.copyfile(root / 'lean.identity.json', relocated / 'lean.identity.json')
-            seal(relocated)
+            for path in paths:
+                shutil.copyfile(root / path, relocated / path)
         check(relocated)
 
 
