@@ -522,7 +522,7 @@ def verify_acceptance_session(folder, old, old_steps, steps, raws, baseline, fro
         ref = old_by_name[ref_name]
         raw = raws[original]
         generation = prior['generation']
-        detach = prior['issued'][:1] if name=='replace-v6' else []
+        detach = prior['issued'][:1] if name in ('replace-v5','replace-v6') else []
         original_block, = q['blocks']
         exact(q,{'op':'switch','session':session,'generation':generation,'detach':detach,
                  'blocks':[{'receivedAt':ref['attempts'][0]['receivedAt'],'sourceHex':raw.hex()}]},
