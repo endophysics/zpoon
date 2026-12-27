@@ -84,6 +84,12 @@ replacement, as well as the separate transparent sibling at H478.
 
 ### Local Sapling on historical retained branches
 
+`redjubjub_history --local-pedersen` and `pedersen_branch` check the empty
+Sapling root and frontier **before** reporting an initialized state, even
+without local Equihash. A mismatched profile fails initialization. For local
+Pedersen without Action signatures use `redjubjub_history`; the separate
+`redpallas_history` always requires `--redpallas-history` or `--sinsemilla-history`.
+
 `pedersen_branch SHA BLAKE NATIVE INIT local [--local-equihash GENESIS_RAW]`
 takes the historical branch commands. `local` or `native` chooses the hash
 backend, not the Sapling backend. The target uses local compression, compares
