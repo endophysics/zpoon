@@ -97,7 +97,7 @@ theorem validate_steps {p c candidate} {accepted : Checked c candidate}
       cases success
       exact ⟨scope, ready, finished⟩
 
-private def equihashFailure : ConcreteEquihash.Refusal → Failure
+def equihashFailure : ConcreteEquihash.Refusal → Failure
   | .unsupportedProfile | .header (.verifier .unsupportedProfile) => .unavailable
   | .header (.verifier .budget) => .resource
   | .association => .record

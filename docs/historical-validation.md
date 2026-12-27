@@ -83,6 +83,24 @@ parent. Re-mining the header changes the occurrence, not the transaction's
 authorization context. The gate checks rollback, legal reuse and H110 on the
 replacement, as well as the separate transparent sibling at H478.
 
+### Local Sapling on retained branches
+
+`pedersen_branch SHA BLAKE NATIVE INIT local [--local-equihash GENESIS_RAW]`
+takes the same commands as `historical_branch_probe`. It checks the original
+genesis and prepared headers locally only with the Equihash option. In this
+target, `local` versus `native` chooses the existing hash backend, **not** the
+Sapling backend. Every attempt, including reapplication and selection, uses
+local Sapling compression. The usual append receipt must still match. Before a
+successful finish can become a checked edge, the checker recomputes the
+covered recovery `Gd` and `Commit` operations on that finish's own receipts.
+Decryption, other supplied primitive results and native proof checks remain
+external. Detaching an edge restores its checked parent; no tree is imported.
+
+Standard output remains the branch protocol. Standard error records the
+ordered local rounds and recovery calls by allocated note job. `finished` is
+the mixed finisher's result **before** the recovery veto, not publication;
+only the controller response determines which state is live.
+
 ## Greatest-work selection
 
 `historical_branch_probe` can take ownership of an already checked prefix and
