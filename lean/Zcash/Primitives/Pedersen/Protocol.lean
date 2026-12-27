@@ -3,6 +3,7 @@ module
 public import Zcash.Primitives.Pedersen.Proofs
 public import Zcash.Pools.Sapling.Statement.ProtocolBases
 public import Zcash.Pools.Sapling.NoteTree.CompressionProofs
+import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
 public import Zcash.Pools.Sapling.Statement.Balance
 import CompElliptic.Fields.Residue
 import Mathlib.Tactic.LinearCombination
@@ -161,6 +162,21 @@ theorem canonical_merkle (level : NoteTree.Level) (left right : NoteTree.Node) :
 def noteBits (gd pkd : Hash32) (value : UInt64) : BitVec 582 :=
   (((pkd ++ gd) ++ value.toBitVec) ++ (63 : BitVec 6))
 
+theorem noteBits_readback (gd pkd : Hash32) (value : UInt64) :
+    NoteTree.leBits 582 (noteBits gd pkd value).toNat = List.replicate 6 true ++
+      NoteTree.leBits 64 value.toNat ++ NoteTree.leBits 256 gd.toNat ++ NoteTree.leBits 256 pkd.toNat := by
+  unfold noteBits
+  rw [NoteTree.leBits_append ((pkd ++ gd) ++ value.toBitVec) (63 : BitVec 6),
+    NoteTree.leBits_append (pkd ++ gd) value.toBitVec, NoteTree.leBits_append pkd gd]
+  rw [show NoteTree.leBits 6 (63 : BitVec 6).toNat = List.replicate 6 true by decide]
+  simp only [List.append_assoc]
+  rfl
+
+theorem merkleCRH_refines (layer : Nat) (left right : MerkleBits) :
+    merkleCRH layer left right = Statement.Jubjub.ofField
+      (pointSpec (merkleBits layer left right) segmentMeaning).x :=
+  hash_refines _ _ _ (table_meaning _ _)
+
 def noteCommit (r : ScalarBits) (gd pkd : Hash32) (value : UInt64) : Point :=
   commit (noteBits gd pkd value) (table _ (by decide)) noteRandomness (Int.ofNat r.val)
 
@@ -196,8 +212,12 @@ theorem protocolBases (prfNf : Hash32 → Hash32 → Hash32) (crhIvk : Hash32 �
 
 /-- This base is a subgroup point, but the input commitment is not reduced or
     restricted. The existing complete full-group addition applies to it. -/
-def mix (cm : Point) (position : Nat) : Point :=
-  Coordinates.group.add cm (Coordinates.group.scale (Int.ofNat position) positionBase)
+def mix (cm : Point) (position : UInt32) : Point :=
+  Coordinates.group.add cm (Coordinates.group.scale (Int.ofNat position.toNat) positionBase)
+
+theorem mix_eq (prfNf : Hash32 → Hash32 → Hash32) (crhIvk : Hash32 → Hash32 → Fin (2^251))
+    (cm : Point) (position : UInt32) :
+    (primitives prfNf crhIvk).mix Coordinates.group cm position = mix cm position := rfl
 
 def valueCommit := Coordinates.group.valueCommit
 
@@ -229,5 +249,31 @@ theorem onCurve_ne_uncommitted {p : Point} (h : p.OnCurve) : p.u ≠ NoteTree.un
 theorem noteCommit_ne_uncommitted (r : ScalarBits) (gd pkd : Hash32) (v : UInt64) :
     (noteCommit r gd pkd v).u ≠ NoteTree.uncommitted :=
   onCurve_ne_uncommitted (noteCommit_subgroup r gd pkd v).1.1
+
+private theorem cachedInterval (n : Nat) (bound : n ≤ NoteTree.depth) :
+    Zcash.Pools.Orchard.NoteTree.interval (NoteTree.referenceMerge tree) NoteTree.uncommitted n [] =
+      emptyRoots[n] := by
+  induction n with
+  | zero =>
+    rw [emptyRoots, buildEmpty_prefix NoteTree.depth 0 _ (by omega)]
+    rfl
+  | succ n ih =>
+    have inside : n < NoteTree.depth := by omega
+    rw [Zcash.Pools.Orchard.NoteTree.interval]
+    simp only [List.take_nil, List.drop_nil, ih inside.le, NoteTree.referenceMerge, inside, dite_true,
+      combine_eq, compress_eq]
+    exact (emptyRoots_step ⟨n,inside⟩).symm
+
+theorem emptyRoots_reference :
+    emptyRoots[NoteTree.depth] = NoteTree.referenceRoot tree [] :=
+  (cachedInterval NoteTree.depth (by decide)).symm
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 4000000 in
+/-- The selected empty root, displayed as the number encoded by the
+    little-endian wire bytes. -/
+theorem emptyRoot_selected : emptyRoots[NoteTree.depth].val =
+    0x3e49b5f954aa9d3545bc6c37744661eea48d7c34e3000d82b7f0010c30f4c2fb := by
+  decide +kernel
 
 end Zcash.Primitives.Pedersen.Protocol
