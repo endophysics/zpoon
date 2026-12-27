@@ -59,13 +59,17 @@ private def inspectReached (scope : MixedBlockValidation.Prepared) (receipts : L
 
 private def authorize : SignatureCheck := fun finalize scope receipts =>
   match attachments finalize receipts with
-  | .error error => (.arr #[], .error error)
+  | .error error => (.arr #[], .error (none, error))
   | .ok reports =>
     let checked := inspectReached scope receipts reports
     let rows := checked.items.toArray.map fun item => Json.mkObj [
       ("job", ((Protocol.encodeJobs [item.job]).getArrVal? 0).toOption.getD .null),
       ("actionAuthorization", Pallas.Transport.sdkJson item.inputs)]
-    (.arr rows, checked.verdict.mapError failure)
+    (.arr rows, checked.verdict.mapError fun e =>
+      let owner := match e with
+        | .invalid job _ | .disagreement job _ | .nativeItem job => some job
+        | .association | .source _ | .validation _ => none
+      (owner, failure e))
 
 /-- Serialize the observed local pair, including the actual echoed request.
 No backend is opened and nothing is parsed back into the validator. -/
