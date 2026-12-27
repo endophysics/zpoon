@@ -885,6 +885,7 @@ import all Zcash.Primitives.Sha256.Fips.Lengths
 import all Zcash.Primitives.Sha256.Fips.Spec
 import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Runtime.Historical.BranchProbe
+import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.NoteTree
