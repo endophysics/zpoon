@@ -388,6 +388,8 @@ _PUBLIC_TARGETS = {
     _NU8_RED_JUBJUB_TARGET: ("NU8RedJubjubClient", ()),
     _EQUIHASH_TARGET: ("EquihashClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
+    "sapling_grouphash_client": ("SaplingGroupHashClient", ()),
+    "pedersen_client": ("PedersenClient", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
@@ -430,7 +432,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
             name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", _EQUIHASH_TARGET,
-                  "grouphash_client", "poseidon_client") and any(
+                  "grouphash_client", "sapling_grouphash_client", "poseidon_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes
@@ -618,7 +620,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     if _hash(job) != job_identity["sha256"]:
                         raise ValueError("Ironwood job changed during consumer execution")
                 elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance",
-                                _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET}:
+                                _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, "sapling_grouphash_client", "pedersen_client"}:
                     args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []
                     interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean", *args],
                                        consumer, offline=True, capture_stdout=True).stdout
