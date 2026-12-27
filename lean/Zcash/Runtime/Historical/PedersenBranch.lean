@@ -1,5 +1,6 @@
 module
 
+import Zcash.Chain.Historical.SelectionExec
 import all Zcash.Runtime.Historical.BranchProbe
 import Zcash.Runtime.Historical.Pedersen
 import Zcash.Runtime.Historical.RecoveryKeys
@@ -24,12 +25,10 @@ private def localSapling (keys : Bool) (base : Backend Transport) : Backend Tran
               (decision, reached, #[])
           | .error (.completion .receipt) => (.ok (), #[], #[])
           | .error e =>
-            -- A full positive vector can still fail downstream funding or
-            -- amount checks. Do not assign that failure to the candidate
-            -- until the provider's recovery has been checked.
-            if keys && (match e with
-                | .completion _ => true
-                | _ => exactFailedPrefix scope.prepared scope.prepared.jobs calls.receipts) then
+            -- No candidate rejection vouches for earlier positive recovery.
+            -- An operational failure can also end an exact native prefix.
+            let rejected := Zcash.Chain.Historical.Selection.classify (.finish e) matches .rejected
+            if keys && (rejected || exactFailedPrefix scope.prepared scope.prepared.jobs calls.receipts) then
               Zcash.Runtime.Historical.RecoveryKeys.recover scope calls.receipts
             else (.ok (), #[], #[])
         let recovered := result.toOption.map (·.completion)
