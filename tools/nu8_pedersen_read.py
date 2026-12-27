@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read frozen NU8 Pedersen attempts, exact states and selected originals."""
+from argparse import ArgumentParser
 from collections import Counter
 from copy import deepcopy
 from functools import lru_cache
@@ -9,12 +10,15 @@ from pathlib import Path
 import sys
 from typing import NamedTuple
 
+if __name__ == '__main__':
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+
 import nu8_acceptance_projection as projection
 import nu8_parallel_model as demand
-from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySource
+from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistoryNode, HistoryPeak, HistorySource, peak_layout
 from nu8_parallel_schedule import MARKS, check_schedule
 from nu8_pedersen_campaign import ACCEPT, LANES, NATIVE_SPY, PIN
-from nu8_protocol_sinsemilla import compare_attempt, exact, meta, verify_tree_trace
+from nu8_protocol_sinsemilla import POSITIVE, compare_attempt, exact, meta, verify_tree_trace
 from nu8_redjubjub_read import (PINS, attempt_origin, lines, native_records, source_reads, tip,
     verify_installed_accounting, verify_original_context, verify_recovery_packets)
 from nu8_redjubjub_run import emit, frame, info, read, wire
@@ -29,6 +33,35 @@ REVISION = 'a79ef3e7ce5d2a54e075d78e65c054a0d88f5b75'
 # implements this interface. The outer transport seal is independently replaceable.
 PROGRAMS = '8c761a9e921dbdc0043ff5a1a744725a1b3cf48512a636b34f04c1e881cd38a3'
 INPUTS = '5ff29b3483cfd934a46197b8aa93c034c5deb7a6ba437b7169cde570c4f19906'
+PROTOCOL = 'a2273ec795575a5d2e509fedec37b771c610b598'
+ACTIVATION = 600
+HISTORICAL_H599 = 'e982fadeba7629b7b13a4d9025eef8d95adec9b29b27ea683e573b5ecd82fe7c'
+# The independently retained producer cuts, not an inventory supplied by a
+# potentially resealed submission. Every original byte stream is a member.
+INTEGRATED_REVISION = 'b22db9f8e2e92e9d60e0a6cbee9a1b6221e3294c'
+TRANSCRIPTS = {
+    REVISION: 'c49edb1df5c3ae1933741b02adc61781b3d99a76d458e64836659408cfc99bdf',
+    INTEGRATED_REVISION: '9123f013ac38da3a372606895cbeaefea168fe4bb713612faac3736f6c6eb01e',
+}
+COMPARATORS = '89e8bc47138ea15e4b89bcdb729e6b11e76d6bcd7cf8b77ffbeeaddd4b13475d'
+
+
+def verify_original_streams(root, *, revision=None):
+    """Final identity check, separate from normal source and state semantics."""
+    reported = read(root/'producer.json')['revision']
+    if revision is not None:
+        exact(reported,revision,'selected observation actor revision')
+    require(reported in TRANSCRIPTS,'unrecognized observation actor')
+    members = {}
+    for p in root.rglob('*'):
+        require(not p.is_symlink(),'indirect observation member')
+        if p.is_file():
+            members[p.relative_to(root).as_posix()] = info(p)
+    exact(sha256(wire(members)).hexdigest(),TRANSCRIPTS[reported],
+          'authenticated original raw transcript and complete member inventory')
+    if reported==INTEGRATED_REVISION:
+        files = {f:info(root.parent/f) for f in ('previous-producer.json','previous-oracle.json','previous-result.json')}
+        exact(sha256(wire(files)).hexdigest(),COMPARATORS,'authenticated original comparator bytes')
 
 
 @lru_cache(maxsize=2048)
@@ -71,13 +104,16 @@ def trace(oracle, rows, operations, *, owner, local):
     verify_tree_trace(oracle,normalized,operations,**owner)
 
 
-def check_trees(oracle, attempt, raw, before, previous, local):
-    h = meta(before)
-    derived = parsed(raw)
-    parent_root = bytes.fromhex(h['history']['root'])[::-1]
-    auth_root = bytes.fromhex(derived['authorizationRoot'])[::-1]
+def check_header_commitment(raw, parent_history):
+    parent_root = bytes.fromhex(parent_history['root'])[::-1]
+    auth_root = bytes.fromhex(parsed(raw)['authorizationRoot'])[::-1]
     exact(blake2b(parent_root+auth_root+bytes(32),person=b'ZcashBlockCommit',digest_size=32).digest(),
           raw[68:100], 'header commitment uses retained epoch root')
+
+
+def check_trees(oracle, attempt, raw, before, previous, local):
+    h = meta(before)
+    check_header_commitment(raw,h['history'])
     p = projection._parsed(raw)
     effects, counts = projection._note_effects(p)
     parents = projection._pool_trees(h)
@@ -111,44 +147,65 @@ def verify_packets(attempts, native, recovery):
     verify_recovery_packets(attempts,recovery)
 
 
-def verify_failure(attempt, original, raw, before, width, native, *, outcome, fault, local):
-    reason = 'shielded: RedJubjub disagreement' if fault else 'shielded input'
-    exact((attempt['status'],attempt.get('reason'),attempt['stages']),
-          (outcome,reason,['admitted','prepared','planned']),'terminal authorization reason and stages')
-    exact((attempt['actionMode'],attempt.get('saplingTreeMode'),attempt['revision']),
-          ('local-sinsemilla','local-pedersen' if local else None,'a2273ec795575a5d2e509fedec37b771c610b598'),
-          'failed attempt selected tree modes and protocol')
-    exact((attempt['sapling'],attempt['action'],attempt['redpallas']),([],[],[]),
-          'failed Sapling authorization proceeded to later work')
-    require(not {'recovery','history','charges'} & attempt.keys(),'failed authorization produced later results')
-    exact((attempt['deferred'],attempt['fdldf']),(0,0),'failed attempt activated accounting')
-    if width is not None:
-        check_schedule(attempt,width)
-        exact([m for m,_ in attempt['parallel']['stages']],MARKS[:3],'failed attempt must join before decoding')
-    verify_original_context(attempt,raw,before)
+def verify_authorization(attempt, original, raw, before, native, *, outcome, fault):
     plan = demand.plan(original,before)
-    require(plan['inventoryComplete'],'incomplete original failed authorization plan')
-    exact({k:len(v) for k,v in plan['jobs'].items()},
-          dict(legacyV7=2,pqV7=0,oldScript=0,shielded=1,recovery=0),'failed original demand')
-    exact(len(attempt['shielded']),1,'failed shielded packet coverage')
-    pair, = attempt['shielded']
-    q = pair['request']
-    scope = q['scope']
+    require(plan['inventoryComplete'] and plan['sourceProblem'] is None,'incomplete original authorization plan')
     owner = demand._owner(plan,attempt)
-    job, = plan['jobs']['shielded']
-    signer = attempt['resolution']['rows'][job['occurrence']]
-    exact(scope['owner'],dict(**owner,jobIndex=0,block=tip(raw),fingerprint=sha256(raw).hexdigest(),
-          cut=plan['binding']['cut'],original=parsed(raw)['occurrences'][job['occurrence']]['rawHex'],
-          spent=signer['spent'],transaction=job['occurrence'],version=job['version']),
-          'failed native packet original owner')
-    canonical = dict(pair,request=dict(q,scope={k:v for k,v in scope.items() if k != 'owner'}))
-    paths = demand._paths(plan,dict(attempt,shielded=[canonical]),owner,raw,completed=True)
-    require(all(p['state']=='observed' for p in paths.values()),'failed original work not completely observed')
-    require(all(r['outcome']=='ok' for r in attempt['transparent']['legacy']),'failure did not reach shielded work')
-    source_reads(attempt,raw,native,expected_rows=3 if fault else 1,fault=fault)
-    exact([(r['role'],r['index'],r['accepted'],r['native']) for r in attempt['redjubjub']],
-          [('spendSignature',0,True,True),('spendSignature',1,True,True),('binding',None,True,False)]
-          if fault else [('spendSignature',0,False,False)],'first local Sapling refusal')
+    jobs = plan['jobs']['shielded']
+    exact(len(attempt['shielded']),len(jobs),
+          'complete original shielded packet coverage' if outcome=='ok' else 'failed shielded packet coverage')
+    canonical = []
+    binding = plan['binding']
+    for i,(pair,job) in enumerate(zip(attempt['shielded'],jobs,strict=True)):
+        q = pair['request']
+        scope = q['scope']
+        j = job['occurrence']
+        lo,hi = job['sourceSpan']
+        exact(scope['owner'],dict(**owner,jobIndex=i,block=binding['headerId'],fingerprint=binding['sourceSha256'],
+              cut=binding['cut'],original=raw[lo:hi].hex(),spent=plan['occurrences'][j]['spent'],
+              transaction=j,version=job['version']),'native packet complete original owner and cut')
+        canonical.append(dict(pair,request=dict(q,scope={k:v for k,v in scope.items() if k!='owner'})))
+    paths = demand._paths(plan,dict(attempt,shielded=canonical),owner,raw,completed=True)
+    require(all(p['state']=='observed' for p in paths.values()),'complete source authorization observations')
+    exact(set(attempt['transparent']),{'legacy','pq'},'transparent authorization families')
+    require(all(row['outcome']=='ok' for rows in attempt['transparent'].values() for row in rows),
+            'transparent authorization did not succeed')
+    source_reads(attempt,raw,native,expected_rows=None if outcome=='ok' else 3 if fault else 1,fault=fault)
+    if outcome=='ok':
+        require(all(paths[j['id']]['outcome']=='ok' for j in jobs),'successful attempt has a negative shielded verdict')
+    else:
+        exact([(r['role'],r['index'],r['accepted'],r['native']) for r in attempt['redjubjub']],
+              [('spendSignature',0,True,True),('spendSignature',1,True,True),('binding',None,True,False)]
+              if fault else [('spendSignature',0,False,False)],'first local Sapling refusal')
+
+
+def verify_attempt_envelope(attempt, before, *, outcome, fault, local, width):
+    h = meta(before)
+    consensus = before['historical']['profile']['consensus']
+    height = h['height']+1
+    _,_,funding = projection.subsidy_terms(consensus,height,h['nsmValueBalance'])
+    exact((attempt['height'],attempt['deferred'],attempt['fdldf']), (height,*funding),
+          'attempt independent deployment and funding coordinates')
+    exact((attempt['actionMode'],attempt.get('saplingTreeMode'),attempt['revision']),
+          ('local-sinsemilla','local-pedersen' if local else None,PROTOCOL),'attempt selected modes and protocol')
+    common = {'action','actionMode','deferred','equihash','fdldf','generation','height','old','parent','profile',
+              'receivedAt','redjubjub','redpallas','resolution','revision','sapling','scope','shielded','stages',
+              'status','transparent','treeJob'}
+    if local:
+        common.add('saplingTreeMode')
+    if width is not None:
+        require('parallel' in attempt,'missing collector or invalid capacity')
+        common.add('parallel')
+    if outcome=='ok':
+        exact(attempt['stages'],POSITIVE,'complete successful authorization and construction stages')
+        exact(set(attempt),common|{'charges','history','recovery'},'successful attempt envelope')
+    else:
+        exact((attempt.get('reason'),attempt['stages']),
+              ('shielded: RedJubjub disagreement' if fault else 'shielded input',POSITIVE[:3]),
+              'terminal authorization reason and stages')
+        exact((attempt['sapling'],attempt['action'],attempt['redpallas']),([],[],[]),
+              'failed Sapling authorization proceeded to later work')
+        exact(set(attempt),common|{'reason'},'failed attempt envelope')
 
 
 def verify_attempt(oracle, attempt, original, before, previous, *, session, generation, local, width,
@@ -158,15 +215,16 @@ def verify_attempt(oracle, attempt, original, before, previous, *, session, gene
     exact(attempt.get('equihash'),dict(request=dict(job=generation,n=200,k=9,raw=raw[:1487].hex()),valid=True),
           'original header verdict')
     exact(attempt['status'],outcome,'original attempt status')
-    if width is None:
-        require('parallel' not in attempt,'serial worker used the parallel scheduler')
-    if outcome != 'ok':
-        verify_failure(attempt,original,raw,before,width,native,outcome=outcome,fault=fault,local=local)
-        return None
-    source_reads(attempt,raw,native)
-    if width is not None:
-        check_schedule(attempt,width)
+    verify_attempt_envelope(attempt,before,outcome=outcome,fault=fault,local=local,width=width)
     verify_original_context(attempt,raw,before)
+    verify_authorization(attempt,original,raw,before,native,outcome=outcome,fault=fault)
+    if width is not None:
+        schedule = check_schedule(attempt,width)
+        exact([m for m,_ in attempt['parallel']['stages']],MARKS if outcome=='ok' else MARKS[:3],
+              'actual collector barrier coverage')
+        exact(schedule['speculativeTasks'],0,'unexpected speculative tasks in complete original plan')
+    if outcome != 'ok':
+        return None
     compare_attempt(attempt,raw,original['receivedAt'],generation,enabled=True)
     trees, history, effects = check_trees(oracle,attempt,raw,before,previous,local)
     if installed is not None:
@@ -217,8 +275,19 @@ def compare_commands(root, producer, raw):
         exact((root/lane/'stderr').stat().st_size,0,lane+' unexpected diagnostics')
 
 
-def acceptance(root, oracle, originals):
+def acceptance_envelope(row, *, height, session, generation, status, progress, issued, reason):
+    expected = dict(announced=None,basis='historical',generation=generation,height=height,
+                    phase='modern' if height>=ACTIVATION else 'historical',progress=progress,
+                    reason=reason,session=session,status=status,issued=issued)
+    exact({k:v for k,v in row.items() if k not in ('observed','attempts')},expected,
+          'acceptance envelope, phase, basis, outcome and issued owners')
+    exact(meta(row['observed'])['height'],height,'acceptance state at envelope height')
+    require(type(row['attempts']) is list,'acceptance attempt envelope')
+
+
+def acceptance(root, oracle, originals, *, checkpoint=None):
     states, histories, outputs = {}, {}, {}
+    seed = historical_seed(checkpoint)
     comparisons = {}
     for lane in LANES[:3]:
         folder = root/lane
@@ -228,8 +297,10 @@ def acceptance(root, oracle, originals):
         init,*replies = lines(folder/'stdout.jsonl')
         session = init['session']
         origin = meta(init['observed'])['tip']
-        exact((init['status'],init['phase'],init['height'],init['generation'],init['issued'],init['attempts']),
-              ('initialized','historical',599,0,[],[]),'successful checked H599 prefix')
+        require(type(session) is int and session>=0,'acceptance session')
+        acceptance_envelope(init,height=599,session=session,generation=0,status='initialized',progress=0,issued=[],reason='')
+        exact(init['attempts'],[],'historical initialization has no modern attempts')
+        check_seed(init['observed'],seed)
         if lane == 'native':
             states[origin] = init['observed']
             histories[origin] = HistoryFrontier(EPOCH)
@@ -246,14 +317,14 @@ def acceptance(root, oracle, originals):
             exact(step,dict(label=label,status=status),'recorded transition inventory')
             exact(q,dict(op='switch',session=session,generation=last['generation'],detach=last['issued'][:detach],
                          blocks=[frame(originals[name]) for name in names]),'exact command owner and source list')
-            exact((row['session'],row['status'],row['generation']),
-                  (session,status,last['generation']+len(names)),'generation retirement across the private attempt')
-            exact(row['progress'],len(names) if status == 'ok' else len(names)-1,'private/published edge count')
+            good_switch = status=='ok'
+            reason = {'ok':'','provider':'shielded: RedJubjub disagreement','rejected':'shielded input'}[status]
+            acceptance_envelope(row,height=last['height']+(len(names)-detach if good_switch else 0),session=session,
+                generation=q['generation']+len(names),status=status,progress=len(names)-(not good_switch),
+                issued=[q['generation'],*last['issued'][detach:]] if good_switch else last['issued'],reason=reason)
             exact(len(row['attempts']),len(names),'each private edge checked once')
-            if status != 'ok':
-                exact((row['issued'],row['observed']),(last['issued'],last['observed']),'late failure publishes no coordinate')
-            else:
-                exact(row['issued'],[q['generation'],*last['issued'][detach:]],'published occurrence owner')
+            if not good_switch:
+                exact(row['observed'],last['observed'],'late failure publishes no coordinate')
             private = {}
             for i,(name,block,attempt) in enumerate(zip(names,q['blocks'],row['attempts'],strict=True)):
                 tree_job += 1
@@ -315,28 +386,166 @@ def compact_work(raw):
     return (1 << 256)//(target+1)
 
 
-def selector_anchor(root, state):
-    historical = state['historical']
-    genesis = historical['profile']['consensus']['genesis']
+@lru_cache(maxsize=2)
+def historical_seed(checkpoint=None):
+    """The independently retained historical worker observation, with the campaign overlay."""
+    path = Path(checkpoint) if checkpoint is not None else Path(__file__).with_name('nu8-pedersen-h599.json')
+    exact(info(path)['sha256'],HISTORICAL_H599,'independent checked H599 predecessor bytes')
+    historical = read(path)['state']
+    historical['profile']['consensus']['activations']['nu8'] = ACTIVATION
+    return dict(historical=historical,decision=projection.DECISION,fdldf=0,nu8Activation=ACTIVATION,
+                stop=historical['profile']['consensus'].get('nu8Stop'),
+                entries=[projection._typed_legacy(c) for _,c in historical['maps']['utxos']])
+
+
+def check_seed(state, seed):
+    exact({k:v for k,v in state.items() if k!='entries'},{k:v for k,v in seed.items() if k!='entries'},
+          'independent checked H599 deployment and historical state')
+    exact(projection._table(state['entries']),projection._table(seed['entries']),
+          'independent checked H599 typed inventory')
+
+
+def historical_history(prior):
+    """Decode canonical v3 peak entries and recover the independent append frontier."""
+    epoch = HistoryEpoch(3,prior['branchId'])
+    peaks = []
+    for span,row in zip(peak_layout(prior['leafCount']),prior['peaks'],strict=True):
+        raw = bytes.fromhex(row['entry'])
+        at = 1 if span.leaves==1 else 9
+
+        def take(n):
+            nonlocal at
+            result = raw[at:at+n]
+            require(len(result)==n,'truncated historical MMR peak')
+            at += n
+            return result
+
+        def compact():
+            tag = take(1)[0]
+            return tag if tag<253 else int.from_bytes(take({253:2,254:4,255:8}[tag]),'little')
+
+        commitment = take(32)
+        t0,t1,n0,n1 = (take(4) for _ in range(4))
+        left,right,work = take(32),take(32),int.from_bytes(take(32),'little')
+        first,last,count = compact(),compact(),compact()
+        orchard0,orchard1,orchard_count = take(32),take(32),compact()
+        iron0,iron1,iron_count = take(32),take(32),compact()
+        node = HistoryNode(commitment,first,last,t0+n0,t1+n1,(left,orchard0,iron0),(right,orchard1,iron1),
+                           work,(count,orchard_count,iron_count))
+        peak = HistoryPeak(span,node)
+        exact((row['index'],row['entry']),(span.position,peak.entry(epoch).hex()),'canonical historical MMR peak')
+        peaks.append(peak)
+    frontier = HistoryFrontier(epoch,prior['leafCount'],tuple(peaks))
+    exact(frontier.cache(),prior,'historical MMR predecessor cache')
+    return frontier
+
+
+def historical_edge(historic, seed, parent, work, reference, headers, efforts):
+    """Reconstruct H598 to the independently observed H599 full image."""
+    p = projection
+    child = seed['historical']
+    ch = meta(seed)
+    consensus = child['profile']['consensus']
+    raw = bytes.fromhex(historic['request']['sourceHex'])
+    digest = tip(raw)
+    exact((raw[4:36][::-1].hex(),digest,ch['height'],ch['chainWork']),
+          (parent,ch['tip'],599,str(work+compact_work(raw))),'historical H599 original edge and compact work')
+    request = historic['request']
+    exact((request['job'],request['start'],request['limit']),(599,0,len(raw)),'historical H599 original framing')
+    identity = dict(blockHash=digest,height=599,parentHash=parent,profileSha256=ch['profileSha256'],
+                    rawSha256=sha256(raw).hexdigest(),txIndex=0,joinSplitIndex=0,previousOutputs=[])
+    receipts = historic['finalize']['receipts']
+    exact([r['job']['kind'] for r in receipts],[0,1,4,7,12,16,13,9],'historical H599 native job inventory')
+    for r in receipts:
+        exact({k:r['job'][k] for k in identity},identity,'historical H599 native job context')
+        exact((r['ok'],r['code'],r['proofs'],r['spendSignatures'],r['bindingSignatures'],r['recoveredOutputs']),
+              (True,'ok',0,0,0,[]),'historical H599 source authorization receipt')
+    prior = receipts[-1]['job']['history']
+    exact(receipts[-2]['job']['history'],prior,'historical H599 same parent MMR for header and append')
+    frontier = historical_history(prior)
+    check_header_commitment(raw,prior)
+    parsed = p._parsed(raw)
+    tx, = parsed['occurrences']
+    exact(tx['format'],'v6','historical H599 transaction format')
+    txraw = bytes.fromhex(tx['rawHex'])
+    q = dict(id='historical-h599',job='599',epoch=str(int.from_bytes(txraw[8:12],'little')),budget='2000000')
+    source = dict(ordinal='0',selection=None,source=p._source(txraw))
+    version,txid,coinbase,inputs,outputs,_ = p.coins._frame(q,source)
+    exact((version,coinbase,inputs),(6,True,[]),'historical H599 sole coinbase')
+    leaves, counts = p._note_effects(parsed)
+    exact((leaves,counts),({k:dict(leaves=[],nullifiers=[]) for k in p.POOLS},[0,0,0]),
+          'historical H599 has no shielded effects')
+    roots = tuple(bytes.fromhex(t['root']) for t in p._pool_trees(ch).values())
+    src = HistorySource(bytes.fromhex(digest)[::-1],raw[100:108],tuple(counts),(0,0))
+    cache = frontier.append(src.leaf(599,roots,frontier.epoch)).cache()
+    exact({k:receipts[-1]['history'][k] for k in cache},cache,'source-derived historical H599 native MMR')
+    exact((ch['history'],p._page_contents(child['snapshot'])['historyPeaks']),
+          ({k:v for k,v in cache.items() if k!='peaks'},cache['peaks']),'source-derived historical H599 installed MMR')
+    # This original is a single transparent coinbase with no fees or pools.
+    # Check its reward and reserve against the independently configured schedule.
+    reward = p.economics.historical_rewards(consensus,599,ch['nsmValueBalance'])
+    minted = sum(int(o['value']) for o in outputs)
+    exact((minted,reward['reserve'],reward['additional'],reward['direct']),
+          (reward['claim'],ch['nsmValueBalance'],0,[]),'historical H599 subsidy, funding and reserve')
+    p.legacy_claim(consensus,599,minted,reward['deferred'],0,reward['subsidy'],0)
+    parent_meta = dict(ch,height=598,tip=parent,chainWork=str(work),
+                       history={k:v for k,v in prior.items() if k!='peaks'},
+                       transparentValueBalance=ch['transparentValueBalance']-minted,
+                       deferredValueBalance=ch['deferredValueBalance']-reward['deferred'])
+    coins = p._table(seed['entries'])
+    for i,output in enumerate(outputs):
+        created = dict(output,hash=txid,index=str(i),created='599',coinbase=True,version='6',creator='0')
+        if p.coins._eligible(created):
+            entry = p._entry(created)
+            exact(coins.pop((entry['hash'],entry['index'])),entry,'original H599 coinbase outpoint')
+    maps = dict(child['maps'],prefix=reference,utxos=p._legacy_map(coins.values()))
+    exact(child['maps']['prefix'],[*reference,[599,dict(height=599,blockHash=digest,rawSha256=identity['rawSha256'])]],
+          'historical H599 full prefix handoff')
+    retained = len(child['headerWork'])
+    return parent_meta, coins, maps, prior, headers[-retained:], efforts[-retained:]
+
+
+def selector_anchor(root, state, historic, seed):
+    p = projection
+    h = state['historical']
+    expected = seed['historical']
+    exact({k:v for k,v in state.items() if k not in ('historical','entries')},
+          {k:v for k,v in seed.items() if k not in ('historical','entries')},
+          'historical H598 deployment, activation and FD-LDF')
+    exact(set(h),set(expected),'historical H598 state fields')
+    exact(h['profile'],expected['profile'],'historical H598 independently configured profile')
+    genesis = expected['profile']['consensus']['genesis']
     raw = bytes.fromhex(genesis['rawHex'])
-    work, parent = compact_work(raw), tip(raw)
+    parent = tip(raw)
     exact((parent,sha256(raw).hexdigest()),(genesis['blockHash'],genesis['rawSha256']),'configured genesis source')
-    reference = []
+    reference,headers,efforts = [],[],[]
+
     def add(height):
         reference.append([height,dict(height=height,blockHash=parent,rawSha256=sha256(raw).hexdigest())])
+        headers.append(dict(hash=parent,time=int.from_bytes(raw[100:104],'little'),nBits=int.from_bytes(raw[104:108],'little')))
+        efforts.append(compact_work(raw))
+
     add(0)
     with (root/'inputs/through598.jsonl').open('rb') as src:
         for height,line in enumerate(src,1):
             block, = json.loads(line)['blocks']
             raw = bytes.fromhex(block['request']['sourceHex'])
             exact(raw[4:36][::-1].hex(),parent,'original historical prefix parent')
-            work += compact_work(raw)
             parent = tip(raw)
             add(height)
     exact(len(reference),599,'598 original historical edges')
-    exact(historical['maps']['prefix'],reference,'historical selector prefix source map')
-    exact((meta(state)['height'],meta(state)['tip'],meta(state)['chainWork']),
-          (598,parent,str(work)),'historical cut and compact-header work')
+    work = sum(efforts)
+    parent_meta,coins,maps,prior,headers,efforts = historical_edge(historic,seed,parent,work,reference,headers,efforts)
+    exact(h['snapshot'][0],dict(schemaVersion=2,outcome='snapshot_begin',state=parent_meta,
+                               storedNsmValueBalance=parent_meta['nsmValueBalance']),
+          'historical H598 full predecessor coordinates through independently checked H599')
+    exact((h['nsmRaw'],h['saplingActive'],h['headerWork']),
+          (parent_meta['nsmValueBalance'],expected['saplingActive'],efforts),'historical H598 reserve, activation and work window')
+    exact(set(h['maps']),set(maps),'historical H598 map inventory')
+    for k in maps:
+        exact(p._mapping(h['maps'][k]),p._mapping(maps[k]),'historical H598 '+k+' map')
+    exact(p._table(state['entries']),coins,'historical H598 exact typed coins')
+    exact(p._snapshot_consistency(h,prior),headers,'historical H598 exact retained headers')
     return parent, work
 
 
@@ -401,7 +610,7 @@ def compare_selector_reply(row, expected, attempt_count):
         exact(row[key],value,'selector '+key)
 
 
-def selection(root, oracle, originals, states, histories, *, compare_reply=compare_selector_reply):
+def selection(root, oracle, originals, states, histories, *, compare_reply=compare_selector_reply, checkpoint=None):
     folder = root/'selection'
     init,*replies = lines(folder/'stdout.jsonl')
     historic = read(root/'inputs/h599.json')
@@ -409,9 +618,9 @@ def selection(root, oracle, originals, states, histories, *, compare_reply=compa
     originals = dict(originals,h599=h599)
     hstate = init['state']
     require(type(hstate) is dict,'mandatory initial selector state')
-    exact(hstate['historical']['profile'],states[tip(h599)]['historical']['profile'],
-          'selector and paired H599 checked configuration')
-    anchor, work = selector_anchor(root,hstate)
+    seed = historical_seed(checkpoint)
+    check_seed(states[tip(h599)],seed)
+    anchor, work = selector_anchor(root,hstate,historic,seed)
     active = SelectorEdge(0,598,anchor,work,(),b'',0)
     checked = [active]
     notices = {None:active}
@@ -543,13 +752,13 @@ def selection(root, oracle, originals, states, histories, *, compare_reply=compa
     return publications
 
 
-def verify(root, oracle):
+def verify(root, oracle, *, checkpoint=None):
     producer = read(root/'producer.json')
     expected = {name for _,names,_,_ in ACCEPT for name in names}
     originals = {name:(root/'inputs'/(name+'.raw')).read_bytes() for name in expected}
     compare_commands(root,producer,originals)
-    states,histories,outputs = acceptance(root,oracle,originals)
-    publications = selection(root,oracle,originals,states,histories)
+    states,histories,outputs = acceptance(root,oracle,originals,checkpoint=checkpoint)
+    publications = selection(root,oracle,originals,states,histories,checkpoint=checkpoint)
     return dict(outputs=outputs,publications=[list(p) for p in publications],states=sorted(states),producer=producer['revision'])
 
 
@@ -651,22 +860,36 @@ def controls(root):
     return out
 
 
-if __name__ == '__main__':
-    op, target, *args = sys.argv[1:]
-    root = Path(target).resolve()
-    if op == 'issue':
-        native, = args
-        with Oracle(executable=native) as oracle:
-            result = verify(root,oracle)
+def main():
+    parser = ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='op',required=True)
+    for name in ('read','issue','controls'):
+        command = commands.add_parser(name)
+        command.add_argument('target',type=Path)
+        if name != 'controls':
+            command.add_argument('--checkpoint',type=Path,
+                                 help='original H599 observation (defaults to adjacent nu8-pedersen-h599.json)')
+        if name == 'issue':
+            command.add_argument('native')
+        elif name == 'controls':
+            command.add_argument('output',type=Path)
+    args = parser.parse_args()
+    root = args.target.resolve()
+    if args.op == 'issue':
+        with Oracle(executable=args.native) as oracle:
+            result = verify(root,oracle,checkpoint=args.checkpoint)
             emit(root/'oracle.json',sorted(oracle.export(),key=lambda r:(r['primitive'],r['level'],r['left'],r['right'])))
         emit(root/'result.json',result)
-    elif op == 'controls':
-        path, = args
-        emit(Path(path), controls(root))
+    elif args.op == 'controls':
+        emit(args.output,controls(root))
         print('NU8 local Pedersen: separated mutated source, tree, MMR and authorization observations')
-        raise SystemExit(0)
+        return
     else:
-        exact((op,args),('read',[]),'reader command')
         with Oracle(transcript=read(root/'oracle.json')) as oracle:
-            exact(verify(root,oracle),read(root/'result.json'),'complete NU8 result inventory')
+            exact(verify(root,oracle,checkpoint=args.checkpoint),read(root/'result.json'),'complete NU8 result inventory')
+        verify_original_streams(root,revision=REVISION)
     print('NU8 local Pedersen: reconciled per-output source, complete installed state, old/header MMR and actual selection')
+
+
+if __name__ == '__main__':
+    main()
