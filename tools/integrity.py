@@ -485,16 +485,17 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
 
 # These concrete APIs package computation with correctness proofs. Only paths
 # through the indicated pure entry points may carry proofs into their workers.
-_HISTORY_SIGNATURE_APIS = {
-    "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
-    "Zcash.Validation.Historical.ConcreteSinsemilla",
+_HISTORY_RECOVERY_APIS = {
     "Zcash.Validation.Historical.ConcretePedersen",
     "Zcash.Validation.Historical.RecoveryKeys",
+    "Zcash.Validation.Historical.RecoveryLocal",
+}
+_HISTORY_SIGNATURE_APIS = _HISTORY_RECOVERY_APIS | {
+    "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
+    "Zcash.Validation.Historical.ConcreteSinsemilla",
 }
 _PALLAS_PROOF_CONSUMERS = {
-    "Zcash.Runtime.Historical.PedersenBranch": {
-        "Zcash.Validation.Historical.ConcretePedersen", "Zcash.Validation.Historical.RecoveryKeys",
-    },
+    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS,
     # The canonical point codec carries its word and field readback proofs.
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     # Replay decodes compressed points via the proved Pallas wire codec.

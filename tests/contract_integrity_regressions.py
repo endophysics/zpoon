@@ -424,6 +424,7 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for root in ("RedPallas.Main", "RedJubjub.Main", "PedersenBranch"):
             with self.subTest(root=root):
                 self.check_proof_path("Zcash.Runtime.Historical." + root, "Zcash.Validation.Historical.RecoveryKeys")
+                self.check_proof_path("Zcash.Runtime.Historical." + root, "Zcash.Validation.Historical.RecoveryLocal")
 
     def test_comparator_cannot_bypass_pallas_decoder_for_proofs(self):
         self.check_proof_path("Zcash.Runtime.Ironwood.Main", "Zcash.Primitives.Pallas.Decode")
