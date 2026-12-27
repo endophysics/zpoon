@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Read frozen NU8 Pedersen attempts, exact states and selected originals."""
+from collections import Counter
 from copy import deepcopy
 from functools import lru_cache
 from hashlib import blake2b, sha256
 import json
 from pathlib import Path
 import sys
+from typing import NamedTuple
 
 import nu8_acceptance_projection as projection
+import nu8_parallel_model as demand
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySource
-from nu8_parallel_schedule import check_schedule
+from nu8_parallel_schedule import MARKS, check_schedule
 from nu8_pedersen_campaign import ACCEPT, LANES, NATIVE_SPY, PIN
 from nu8_protocol_sinsemilla import compare_attempt, exact, meta, verify_tree_trace
 from nu8_redjubjub_read import (PINS, attempt_origin, lines, native_records, source_reads, tip,
@@ -92,20 +95,77 @@ def check_trees(oracle, attempt, raw, before, previous, local):
     return child, history, effects
 
 
+def read_native(folder, recovery):
+    native = native_records(folder,recovery)
+    packets = folder/'native'
+    require(all(p.stat().st_size == 0 for p in packets.glob('*.stderr')),'unexpected native packet diagnostics')
+    exact(len(list(packets.glob('*.transmitted'))),sum(origin != sent for _,origin,sent in native.values()),
+          'unused native transmission witness')
+    return native
+
+
+def verify_packets(attempts, native, recovery):
+    owners = Counter((a['scope']['session'],a['generation'],i)
+                     for a in attempts for i in range(len(a['shielded'])))
+    exact(owners,Counter(native.keys()),'unmatched or repeated native packet owner')
+    verify_recovery_packets(attempts,recovery)
+
+
+def verify_failure(attempt, original, raw, before, width, native, *, outcome, fault, local):
+    reason = 'shielded: RedJubjub disagreement' if fault else 'shielded input'
+    exact((attempt['status'],attempt.get('reason'),attempt['stages']),
+          (outcome,reason,['admitted','prepared','planned']),'terminal authorization reason and stages')
+    exact((attempt['actionMode'],attempt.get('saplingTreeMode'),attempt['revision']),
+          ('local-sinsemilla','local-pedersen' if local else None,'a2273ec795575a5d2e509fedec37b771c610b598'),
+          'failed attempt selected tree modes and protocol')
+    exact((attempt['sapling'],attempt['action'],attempt['redpallas']),([],[],[]),
+          'failed Sapling authorization proceeded to later work')
+    require(not {'recovery','history','charges'} & attempt.keys(),'failed authorization produced later results')
+    exact((attempt['deferred'],attempt['fdldf']),(0,0),'failed attempt activated accounting')
+    if width is not None:
+        check_schedule(attempt,width)
+        exact([m for m,_ in attempt['parallel']['stages']],MARKS[:3],'failed attempt must join before decoding')
+    verify_original_context(attempt,raw,before)
+    plan = demand.plan(original,before)
+    require(plan['inventoryComplete'],'incomplete original failed authorization plan')
+    exact({k:len(v) for k,v in plan['jobs'].items()},
+          dict(legacyV7=2,pqV7=0,oldScript=0,shielded=1,recovery=0),'failed original demand')
+    exact(len(attempt['shielded']),1,'failed shielded packet coverage')
+    pair, = attempt['shielded']
+    q = pair['request']
+    scope = q['scope']
+    owner = demand._owner(plan,attempt)
+    job, = plan['jobs']['shielded']
+    signer = attempt['resolution']['rows'][job['occurrence']]
+    exact(scope['owner'],dict(**owner,jobIndex=0,block=tip(raw),fingerprint=sha256(raw).hexdigest(),
+          cut=plan['binding']['cut'],original=parsed(raw)['occurrences'][job['occurrence']]['rawHex'],
+          spent=signer['spent'],transaction=job['occurrence'],version=job['version']),
+          'failed native packet original owner')
+    canonical = dict(pair,request=dict(q,scope={k:v for k,v in scope.items() if k != 'owner'}))
+    paths = demand._paths(plan,dict(attempt,shielded=[canonical]),owner,raw,completed=True)
+    require(all(p['state']=='observed' for p in paths.values()),'failed original work not completely observed')
+    require(all(r['outcome']=='ok' for r in attempt['transparent']['legacy']),'failure did not reach shielded work')
+    source_reads(attempt,raw,native,expected_rows=3 if fault else 1,fault=fault)
+    exact([(r['role'],r['index'],r['accepted'],r['native']) for r in attempt['redjubjub']],
+          [('spendSignature',0,True,True),('spendSignature',1,True,True),('binding',None,True,False)]
+          if fault else [('spendSignature',0,False,False)],'first local Sapling refusal')
+
+
 def verify_attempt(oracle, attempt, original, before, previous, *, session, generation, local, width,
-                   native, fault=None, installed=None):
+                   native, fault=None, installed=None, outcome='ok'):
     raw = bytes.fromhex(original['sourceHex'])
     attempt_origin(attempt,raw,(session,generation),original['receivedAt'])
     exact(attempt.get('equihash'),dict(request=dict(job=generation,n=200,k=9,raw=raw[:1487].hex()),valid=True),
           'original header verdict')
-    source_reads(attempt,raw,native,fault=fault)
+    exact(attempt['status'],outcome,'original attempt status')
     if width is None:
         require('parallel' not in attempt,'serial worker used the parallel scheduler')
-    elif attempt['status'] == 'ok':
-        check_schedule(attempt,width)
-    if attempt['status'] != 'ok':
-        exact((attempt['sapling'],attempt['action']),([],[]),'failed authorization entered tree work')
+    if outcome != 'ok':
+        verify_failure(attempt,original,raw,before,width,native,outcome=outcome,fault=fault,local=local)
         return None
+    source_reads(attempt,raw,native)
+    if width is not None:
+        check_schedule(attempt,width)
     verify_original_context(attempt,raw,before)
     compare_attempt(attempt,raw,original['receivedAt'],generation,enabled=True)
     trees, history, effects = check_trees(oracle,attempt,raw,before,previous,local)
@@ -164,16 +224,21 @@ def acceptance(root, oracle, originals):
         folder = root/lane
         local, width = lane != 'native', 2 if lane == 'parallel' else None
         packets = []
-        native = native_records(folder,packets)
+        native = read_native(folder,packets)
         init,*replies = lines(folder/'stdout.jsonl')
         session = init['session']
         origin = meta(init['observed'])['tip']
-        exact(init['status'],'initialized','successful checked H599 prefix')
+        exact((init['status'],init['phase'],init['height'],init['generation'],init['issued'],init['attempts']),
+              ('initialized','historical',599,0,[],[]),'successful checked H599 prefix')
         if lane == 'native':
             states[origin] = init['observed']
             histories[origin] = HistoryFrontier(EPOCH)
         exact(init['observed'],states[origin], 'paired complete H599 predecessor')
         last, tree_job = init, 0
+        # The failed switch has no published intermediate image. Its
+        # successful private edge must reproduce the later independently
+        # successful checkpoint before it can serve as the failed edge's parent.
+        checkpoints = {meta(r['observed'])['tip']:r['observed'] for r in replies if r['status']=='ok'}
         seen = []
         commands = lines(folder/'requests.jsonl')
         statuses = lines(folder/'steps.jsonl')
@@ -189,6 +254,7 @@ def acceptance(root, oracle, originals):
                 exact((row['issued'],row['observed']),(last['issued'],last['observed']),'late failure publishes no coordinate')
             else:
                 exact(row['issued'],[q['generation'],*last['issued'][detach:]],'published occurrence owner')
+            private = {}
             for i,(name,block,attempt) in enumerate(zip(names,q['blocks'],row['attempts'],strict=True)):
                 tree_job += 1
                 exact(attempt['treeJob'],tree_job,'allocated tree job is not reused')
@@ -196,19 +262,23 @@ def acceptance(root, oracle, originals):
                 good = i+1 < len(names) or status == 'ok'
                 exact(attempt['status'],'ok' if good else status,'source-order outcome')
                 fault = label if label == 'late-disagreement' else None
-                installed = row['observed'] if status == 'ok' else None
-                result = verify_attempt(oracle,attempt,block,states.get(parent),histories.get(parent),session=session,
-                    generation=q['generation']+i,local=local,width=width,native=native,fault=fault,installed=installed)
+                digest = tip(raw)
+                checkpoint = (row['observed'] if status == 'ok' else checkpoints[digest]) if good else None
+                before,previous = private[parent] if parent in private else (states[parent],histories[parent])
+                result = verify_attempt(oracle,attempt,block,before,previous,session=session,
+                    generation=q['generation']+i,local=local,width=width,native=native,fault=fault,installed=checkpoint,
+                    outcome='ok' if good else status)
                 seen.append(attempt)
                 if result is None:
                     continue
                 history,effects = result
-                digest = tip(raw)
-                if installed is not None:
+                if status == 'ok':
                     if lane == 'native':
-                        states[digest] = installed
+                        states[digest] = checkpoint
                         histories[digest] = history
-                    exact(installed,states[digest],'complete paired installed named state')
+                    exact(checkpoint,states[digest],'complete paired installed named state')
+                else:
+                    private[digest] = checkpoint,history
                 comparison = (attempt['history'],[{k:v for k,v in r.items() if k != 'source'} for r in attempt['sapling']])
                 if lane == 'native':
                     comparisons[label,i] = comparison
@@ -224,76 +294,252 @@ def acceptance(root, oracle, originals):
                         require(owner['transaction'] > 0 and bundle['balance'] >= 0,'not an ordinary non-increasing transfer')
                         for i,leaf in enumerate(bundle['outputs']):
                             occurrences.append(dict(version=owner['version'],transaction=owner['transaction'],output=i,
-                                position=meta(states[parent])['saplingLeafCount']+len(occurrences),cmu=leaf['cmu'],
+                                position=meta(before)['saplingLeafCount']+len(occurrences),cmu=leaf['cmu'],
                                 balance=bundle['balance']))
                     exact([o['cmu'] for o in occurrences],effects['sapling']['leaves'],'genuine proof sites equal original leaf order')
                     if name in outputs:
                         exact(outputs[name],occurrences,'source site is wrapper-independent')
                     outputs[name] = occurrences
             last = row
-        verify_recovery_packets(seen,packets)
+        verify_packets(seen,native,packets)
     require({o['version'] for values in outputs.values() for o in values} == {5,6,7},'missing Sapling transaction dialect')
     require(any(o['balance']==0 for o in outputs['h604-zero']),'missing zero-balance internal transfer')
     return states,histories,outputs
 
 
-def selection(root, oracle, originals, states, histories):
+def compact_work(raw):
+    bits = int.from_bytes(raw[104:108],'little')
+    mantissa, shift = bits & 0x7fffff, 8*((bits >> 24)-3)
+    target = mantissa << shift if shift >= 0 else mantissa >> -shift
+    require(not bits & 0x800000 and 0 < target < (1 << 256),'invalid original compact target')
+    return (1 << 256)//(target+1)
+
+
+def selector_anchor(root, state):
+    historical = state['historical']
+    genesis = historical['profile']['consensus']['genesis']
+    raw = bytes.fromhex(genesis['rawHex'])
+    work, parent = compact_work(raw), tip(raw)
+    exact((parent,sha256(raw).hexdigest()),(genesis['blockHash'],genesis['rawSha256']),'configured genesis source')
+    reference = []
+    def add(height):
+        reference.append([height,dict(height=height,blockHash=parent,rawSha256=sha256(raw).hexdigest())])
+    add(0)
+    with (root/'inputs/through598.jsonl').open('rb') as src:
+        for height,line in enumerate(src,1):
+            block, = json.loads(line)['blocks']
+            raw = bytes.fromhex(block['request']['sourceHex'])
+            exact(raw[4:36][::-1].hex(),parent,'original historical prefix parent')
+            work += compact_work(raw)
+            parent = tip(raw)
+            add(height)
+    exact(len(reference),599,'598 original historical edges')
+    exact(historical['maps']['prefix'],reference,'historical selector prefix source map')
+    exact((meta(state)['height'],meta(state)['tip'],meta(state)['chainWork']),
+          (598,parent,str(work)),'historical cut and compact-header work')
+    return parent, work
+
+
+class SelectorEdge(NamedTuple):
+    rank: int
+    height: int
+    tip: str
+    work: int
+    path: tuple
+    raw: bytes
+    received: int
+
+    @property
+    def phase(self):
+        return 'historical' if self.height < 600 else 'modern'
+
+    def sequence(self):
+        return (*self.path,self) if self.rank else ()
+
+
+def selector_steps():
+    yield 'settle','policy',None,None,'checked'
+    for name,parent in (('h599',None),('h600','h599'),('h601','h600'),('h602','h601'),('h603-v7','h602'),
+                        ('h603','h602'),('h603-v6','h602'),('h604-swapped','h603-v6'),('h604-zero','h603-v6')):
+        outcome = 'rejected' if name == 'h604-swapped' else 'checked'
+        yield 'receive-'+name,'receive',name,parent,'pending'
+        yield 'check-'+name,'check',name,parent,outcome
+        if name in ('h603-v7','h604-zero'):
+            yield 'plan-'+name,'plan',name,None,'checked'
+            yield 'publish-'+name,'publish',name,None,'published'
+    yield 'detach-h602','detach','h602',None,'checked'
+    yield 'plan-h604-zero','plan','h604-zero',None,'checked'
+    yield 'publish-h604-zero','publish','h604-zero',None,'published'
+
+
+def common_path(left, right):
+    a,b = left.sequence(),right.sequence()
+    for i,(l,r) in enumerate(zip(a,b)):
+        if l.raw != r.raw:
+            return i
+    return min(len(a),len(b))
+
+
+def selector_roster(active, checked, limits):
+    # Every registered path above descends from the exact H598 settled
+    # anchor. This campaign sets no undo horizon.
+    rows = []
+    for edge in reversed(checked):
+        shared = common_path(active,edge)
+        cut = 598 + shared
+        status = 'missingAnchor' if limits is None else 'pruned' if cut < limits['retainedFrom'] else 'checked'
+        rows.append(dict(rank=edge.rank,height=edge.height,tip=edge.tip,phase=edge.phase,work=str(edge.work),
+                         cut=cut,status=status))
+    return rows
+
+
+def compare_selector_reply(row, expected, attempt_count):
+    exact(set(row),set(expected)|{'attempts'},'selector report fields')
+    require(type(row['attempts']) is list and len(row['attempts'])==attempt_count,
+            'exact selector checked or fresh replay suffix')
+    for key,value in expected.items():
+        exact(row[key],value,'selector '+key)
+
+
+def selection(root, oracle, originals, states, histories, *, compare_reply=compare_selector_reply):
     folder = root/'selection'
     init,*replies = lines(folder/'stdout.jsonl')
     historic = read(root/'inputs/h599.json')
     h599 = bytes.fromhex(historic['request']['sourceHex'])
+    originals = dict(originals,h599=h599)
     hstate = init['state']
-    exact((init['height'],meta(hstate)['height']),(598,598),'historical cut of selector')
-    historic_tip = tip(h599)
-    before_state = projection._pool_trees(meta(hstate))['sapling']
-    old_leaves = projection._note_effects(projection._parsed(h599))[0]['sapling']['leaves']
-    expected_h599 = oracle.append('sapling',before_state,old_leaves)
-    exact(expected_h599,projection._pool_trees(meta(states[historic_tip]))['sapling'],'historical H599 local Sapling result')
-    by_tip = {tip(raw):frame(raw) for raw in originals.values()}
-    packets = []
-    native = native_records(folder,packets)
-    prior, known, seen, publications = init, {0:init['tip']}, [], []
-    jobs = {'historical':0,'modern':0}
-    for q,r,step in zip(lines(folder/'requests.jsonl'),replies,lines(folder/'steps.jsonl'),strict=True):
-        exact((q['owner'],r['status']),(prior['owner'],step['status']),'selector command owner and outcome')
-        if q['op'] == 'receive':
-            original = q['notice']
-            raw = bytes.fromhex(original['sourceHex'])
-            exact(raw[4:36][::-1].hex(),known[q['parent']],'retained candidate parent')
-            known[r['rank']] = tip(raw)
-        if q['op'] == 'check':
-            raw_hex = (q['block']['request'] if 'request' in q['block'] else q['block'])['sourceHex']
-            exact(tip(bytes.fromhex(raw_hex)),known[q['rank']],'checked original matches notice')
-        if q['op'] == 'publish':
-            exact(q['ticket'],prior['ticket']['owner'],'selected publication consumes the actual fresh ticket')
-            eligible = [entry for entry in prior['checked'] if entry['status']=='checked']
-            best = min(eligible,key=lambda entry:(-int(entry['work']),entry['rank']))
-            exact((r['rank'],r['tip']),(best['rank'],best['tip']),'greatest checked work, then rank')
-            publications.append((r['height'],r['progress'],r['tip']))
-        if r['state'] is not None:
-            exact(r['state'],states[r['tip']] if r['tip'] in states else hstate,'full selected state or exact rollback')
-        for i,attempt in enumerate(r['attempts']):
-            generation = q['owner'][1]+i
-            exact(attempt['generation'],generation,'selector original checked generation')
-            if attempt['height']==599:
-                jobs['historical'] += 1
-                exact(attempt['raw'],sha256(h599).hexdigest(),'historical candidate source')
-                trace(oracle,attempt['sapling'],[('sapling',before_state,old_leaves,expected_h599)],
-                    owner=dict(job=jobs['historical'],candidate=historic_tip,
-                               parent=meta(hstate)['tip'],raw_sha256=attempt['raw']),local='local-pedersen')
-                continue
-            jobs['modern'] += 1
-            exact(attempt['treeJob'],jobs['modern'],'selector allocated distinct modern tree owner')
-            scope = attempt['scope']
-            original, parent = by_tip[scope['block']],attempt['parent']
-            verify_attempt(oracle,attempt,original,states[parent],histories[parent],session=q['owner'][0],
-                generation=generation,local=True,width=2,native=native,
-                installed=states[scope['block']] if attempt['status']=='ok' else None)
-            seen.append(attempt)
-        prior = r
-    verify_recovery_packets(seen,packets)
-    exact(publications,[(603,5,tip(originals['h603-v7'])),(604,2,tip(originals['h604-zero'])),
-                        (604,2,tip(originals['h604-zero']))],'cross-activation selection and healthy republish')
+    require(type(hstate) is dict,'mandatory initial selector state')
+    exact(hstate['historical']['profile'],states[tip(h599)]['historical']['profile'],
+          'selector and paired H599 checked configuration')
+    anchor, work = selector_anchor(root,hstate)
+    active = SelectorEdge(0,598,anchor,work,(),b'',0)
+    checked = [active]
+    notices = {None:active}
+    images = {0:hstate}
+    # Derive history in selector order and check its receipts at the parent
+    # they establish. The format has no private image for each edge: the
+    # paired state checkpoints are verified against those selector receipts.
+    # A reported publication must itself supply its final image.
+    history = {}
+    session,generation,revision = init['owner']
+    require(type(session) is int and session >= 0,'selector session')
+    exact((generation,revision),(598,0),'initial selector owner')
+    limits, ticket, issued = None, None, []
+    packets, seen, publications = [], [], []
+    native = read_native(folder,packets)
+    historic_job = modern_job = 0
+
+    def report(status,rank,observe,progress,detail):
+        return dict(status=status,rank=rank,owner=[session,generation,revision],notices=len(notices)-1,
+                    height=active.height,phase=active.phase,tip=active.tip,work=str(active.work),progress=progress,
+                    checked=selector_roster(active,checked,limits) if observe else None,
+                    issued=issued if observe else None,state=images[active.rank] if observe else None,
+                    ticket=ticket,detail=detail)
+
+    compare_reply(init,report('checked',0,True,0,None),0)
+    for (label,op,name,parent_name,status),q,row,step in zip(
+            selector_steps(),lines(folder/'requests.jsonl'),replies,lines(folder/'steps.jsonl'),strict=True):
+        exact(step,dict(label=label,status=status),'selector command inventory')
+        observe = op in ('plan','publish','detach')
+        start = generation
+        key = [session,generation,revision]
+        command = dict(op=op,owner=key,observe=observe)
+        attempts, rank, detail = (), None, None
+        progress = 0
+        if op == 'policy':
+            limits = dict(anchor=dict(height=598,block=anchor),retainedFrom=598,maxUndo=None)
+            command['limits'] = limits
+            revision += 1
+        elif op == 'receive':
+            raw, parent = originals[name], notices[parent_name]
+            exact(raw[4:36][::-1].hex(),parent.tip,'selector notice retained parent')
+            received = historic['receivedAt'] if name=='h599' else frame(raw)['receivedAt']
+            notice = dict(sourceHex=raw.hex(),receivedAt=received)
+            rank = len(notices)
+            edge = SelectorEdge(rank,parent.height+1,tip(raw),parent.work+compact_work(raw),parent.sequence(),raw,received)
+            notices[name] = edge
+            command.update(parent=parent.rank,notice=notice)
+            revision += 1
+        elif op == 'check':
+            edge = notices[name]
+            rank = edge.rank
+            command.update(rank=rank,block=historic if name=='h599' else frame(edge.raw),budget=1)
+            attempts = (edge,)
+            generation += 1
+            revision += 1
+            if status == 'checked':
+                checked.append(edge)
+        elif op == 'detach':
+            edge = notices[name]
+            common = common_path(active,edge)
+            require(common == len(edge.sequence()),'selector detach is not a retained prefix')
+            rank, active = edge.rank, edge
+            issued = issued[:common]
+            command['rank'] = rank
+            generation += 1
+        else:
+            eligible = [r for r in selector_roster(active,checked,limits) if r['status']=='checked']
+            best = min(eligible,key=lambda r:(-int(r['work']),r['rank']))
+            edge = notices[name]
+            exact(best['rank'],edge.rank,'independent greatest eligible compact work and rank')
+            rank = edge.rank
+            common = common_path(active,edge)
+            suffix = edge.sequence()[common:]
+            planned = dict(owner=key,rank=rank,cut=598+common,length=common,modern=edge.phase=='modern')
+            if op == 'plan':
+                ticket = planned
+                detail = dict(capacity=1024,required=len(suffix),withinCapacity=len(suffix)<=1024)
+            else:
+                exact(ticket,planned,'selector publication consumes independently planned fresh ticket')
+                command.update(ticket=ticket['owner'],budget=1024)
+                attempts, progress = suffix, len(suffix)
+                issued = issued[:common]+[[f.rank,session,start+i,f.received] for i,f in enumerate(suffix)]
+                active, ticket = edge, None
+                generation += progress
+                publications.append((active.height,progress,active.tip))
+        exact(q,command,'selector exact command, owner and original bytes')
+        compare_reply(row,report(status,rank,observe,progress,detail),len(attempts))
+        for i,(attempt,edge) in enumerate(zip(row['attempts'],attempts,strict=True)):
+            parent = edge.path[-1] if edge.path else notices[None]
+            before = images[parent.rank]
+            checkpoint = states[edge.tip] if status != 'rejected' else None
+            if i+1 == len(attempts) and op == 'publish':
+                checkpoint = row['state']
+            owner = dict(session=session,generation=start+i)
+            if edge.height == 599:
+                historic_job += 1
+                h = meta(before)
+                exact({k:v for k,v in attempt.items() if k not in ('sapling','action')},
+                      dict(**owner,height=edge.height,parent=h['tip'],receivedAt=edge.received,status='ok',
+                           profile=before['historical']['profile']['profileSha256'],raw=sha256(edge.raw).hexdigest(),
+                           saplingTreeMode='local-pedersen',actionMode='local-sinsemilla'),'historical selector attempt')
+                parents = projection._pool_trees(h)
+                leaves = projection._note_effects(projection._parsed(edge.raw))[0]
+                ops = [(p,parents[p],leaves[p]['leaves'],oracle.append(p,parents[p],leaves[p]['leaves']))
+                       for p in projection.POOLS]
+                for pool,_,_,child in ops:
+                    exact(projection._pool_trees(meta(checkpoint))[pool],child,'historical selector installed '+pool)
+                binding = dict(job=historic_job,candidate=edge.tip,parent=h['tip'],raw_sha256=attempt['raw'])
+                trace(oracle,attempt['sapling'],ops[:1],owner=binding,local='local-pedersen')
+                trace(oracle,attempt['action'],ops[1:],owner=binding,local='local-sinsemilla')
+                history[edge.rank] = HistoryFrontier(EPOCH)
+            else:
+                modern_job += 1
+                exact(attempt['treeJob'],modern_job,'selector allocated distinct modern tree owner')
+                result = verify_attempt(oracle,attempt,frame(edge.raw),before,history[parent.rank],
+                    **owner,local=True,width=2,native=native,installed=checkpoint,
+                    outcome='rejected' if status=='rejected' else 'ok')
+                if result is not None:
+                    history[edge.rank] = result[0]
+                    exact(result[0].cache(),histories[edge.tip].cache(),'paired selector MMR')
+                seen.append(attempt)
+            if checkpoint is not None:
+                exact((meta(checkpoint)['height'],meta(checkpoint)['tip'],meta(checkpoint)['chainWork']),
+                      (edge.height,edge.tip,str(edge.work)),'selector checkpoint source and independent work')
+                images[edge.rank] = checkpoint
+        if observe:
+            images[active.rank] = row['state']
+    verify_packets(seen,native,packets)
     return publications
 
 
