@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Pools.Sapling.Statement.JubjubOrder
+public import Zcash.Pools.Sapling.Statement.JubjubGroup
 public import Zcash.Primitives.Blake2s256.Spec
 
 @[expose] public section
@@ -10,7 +10,7 @@ namespace Zcash.Primitives.Pedersen
 open Zcash.Pools.Sapling.Statement
 
 abbrev Domain := Blake2s256.Personalization
-abbrev Generator := Domain → Fin (2 ^ 32) → Option Jubjub.SubgroupPoint
+abbrev Generator := Domain → Fin (2 ^ 32) → Option {p : Point // Coordinates.group.InSubgroup p}
 
 /-- The caller bounds both storage and work. A base lookup is indexed by the
     exact domain and zero-based segment number (encoded by LE32 in the protocol). -/

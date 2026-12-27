@@ -8,8 +8,10 @@ public import Zcash.Pools.Sapling.Statement.JubjubCertificate
 namespace Zcash.Primitives.Pedersen
 
 open Zcash.Pools.Sapling.Statement
-open Jubjub (SubgroupPoint toAffine ofAffine)
 open Jubjub.Certificate
+
+-- The same subtype as Jubjub.SubgroupPoint, without the order proof's wire codec.
+local notation "SubgroupPoint" => {p : Point // Coordinates.group.InSubgroup p}
 
 /-- Read consecutive little-endian chunks using a Horner recurrence. Higher
     windows are evaluated first; no digit or intermediate point list is built. -/

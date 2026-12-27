@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Primitives.Pedersen.Exec
+public import Zcash.Pools.Sapling.Statement.JubjubOrder
 import Mathlib.Algebra.BigOperators.Ring.List
 import Mathlib.Tactic.Ring
 
