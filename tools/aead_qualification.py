@@ -35,8 +35,33 @@ def fingerprint(path):
     return fingerprint_bytes(path.read_bytes())
 
 
+def decode(text):
+    def unique(pairs):
+        obj = {}
+        for key, value in pairs:
+            require(key not in obj, 'duplicate JSON key: ' + key)
+            obj[key] = value
+        return obj
+
+    def invalid(value):
+        raise ValueError('invalid JSON constant: ' + value)
+
+    return json.loads(text, object_pairs_hook=unique, parse_constant=invalid)
+
+
+def equal(actual, expected):
+    """JSON structural equality without Python's bool/int/float coercion."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(equal(actual[k], v) for k, v in expected.items())
+    if isinstance(expected, list):
+        return len(actual) == len(expected) and all(equal(a, b) for a, b in zip(actual, expected))
+    return actual == expected
+
+
 def records(path):
-    return [json.loads(row) for row in path.read_text().splitlines()]
+    return [decode(row) for row in path.read_text().splitlines()]
 
 
 def dump(path, values):
@@ -178,16 +203,18 @@ def sapling_original(bundle):
     rows = source_outputs(raw)
     require(len(rows) == 3, 'independent Sapling source output count')
     [r] = [r for r in response[10]['receipts'] if r['job']['kind'] == 10]
-    require(r['ok'] and r['job']['height'] == 425 and r['job']['txIndex'] == 0 and
-            r['job']['rawSha256'] == digest and r['job'] in request[10]['jobs'], 'original recovery receipt')
+    require(r['ok'] is True and equal(r['job']['height'], 425) and equal(r['job']['txIndex'], 0) and
+            r['job']['rawSha256'] == digest and any(equal(r['job'], j) for j in request[10]['jobs']),
+            'original recovery receipt')
     traces = r['saplingRecovery']
     require(len(traces) == len(rows) == len(r['recoveredOutputs']), 'native Sapling row cardinality')
     for row, trace, projection in zip(rows, traces, r['recoveredOutputs']):
-        require(all(trace[k] == v for k, v in row.items()) and trace['format'] in (5, 6), 'original Sapling interval')
+        require(all(equal(trace[k], v) for k, v in row.items()) and
+                type(trace['format']) is int and trace['format'] in (5, 6), 'original Sapling interval')
         plaintext = bytes.fromhex(trace['sdkPlaintext'])
         pkd = bytes.fromhex(trace['calls'][1]['output'])[:32]
-        require(projection == dict(outputIndex=trace['outputIndex'], recipient=(plaintext[1:12] + pkd).hex(),
-                                   value=int.from_bytes(plaintext[12:20], 'little'), plaintextVersion=2),
+        require(equal(projection, dict(outputIndex=trace['outputIndex'], recipient=(plaintext[1:12] + pkd).hex(),
+                                       value=int.from_bytes(plaintext[12:20], 'little'), plaintextVersion=2)),
                 'original Sapling full projection')
     require(len({t['sdkPlaintext'] for t in traces}) == 3, 'three distinguishable SDK notes')
     return raw, traces
@@ -270,7 +297,7 @@ def recovery(bundle):
     put('control-skip-check-before-use', 'sapling', raw, start, bad, 'ok', real, 'skip-owned-answer')
     put('sapling-unmodified-after-controls', 'sapling', raw, start, a['calls'])
 
-    iron = json.loads((bundle / 'original/ironwood/sdk.json').read_text())
+    iron = decode((bundle / 'original/ironwood/sdk.json').read_text())
     raw = bytes.fromhex(iron['fixtureRaw'])
     require(sha256(raw).hexdigest() == iron['fixtureSha256'] and len(iron['positives']) == 2, 'original multi-Action input')
     for i, case in enumerate(iron['positives']):
@@ -322,12 +349,15 @@ def native(bundle):
 
 def read(bundle):
     suite = expected(bundle)
-    require(records(bundle / 'lean.stdin.jsonl') == [row for row, _ in suite], 'original Lean requests')
-    require(records(bundle / 'lean.stdout.jsonl') == [dict(id=row['id'], result=want) for row, want in suite],
+    require(equal(records(bundle / 'lean.stdin.jsonl'), [row for row, _ in suite]), 'original Lean requests')
+    require(equal(records(bundle / 'lean.stdout.jsonl'), [dict(id=row['id'], result=want) for row, want in suite]),
             'Lean values, reached operations or statuses')
     comparable = [dict(id=row['id'], result=want) for row, want in suite if row['op'] in ('open', 'seal', 'open-detached')]
-    require(records(bundle / 'openssl.jsonl') == comparable, 'OpenSSL byte comparison')
-    print(f'{len(suite)} Lean observations; {len(comparable)} OpenSSL observations; exact original source, plaintext, and reached stages')
+    require(equal(records(bundle / 'openssl.jsonl'), comparable), 'OpenSSL byte comparison')
+    refused = sum(item['result']['status'] in {'key-width', 'nonce-width', 'tag-width', 'truncated'}
+                  for item in comparable)
+    print(f'{len(suite)} Lean observations; {len(comparable) - refused} OpenSSL calls; '
+          f'{refused} Python width/truncation refusals; exact original source, plaintext, and reached stages')
 
 
 def main():
