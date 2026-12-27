@@ -69,14 +69,15 @@ replaying H0–H109, with the original H108 native inputs/receipts retained
 under their earlier producer identities. The joint historical run at
 `9b479746f845` adds local Pedersen, both signature families, original-header
 Equihash, concrete hashes and Sinsemilla, including the independent Script
-finisher. It is not a post-activation run.
+finisher. `ccc0b4936be0` repeats the H0–H109 cut with the empty Sapling
+tree checked before genesis publication. Neither is a post-activation run.
 
 | Route and entrypoint | Domain and local work | Checked conclusion and what remains | Consumer and evidence scope |
 | --- | --- | --- | --- |
 | `Zcash.Primitives.RedJubjub.verify`; `Jubjub.decode` | Explicit canonical encoding, cofactored role-specific equation and byte-level challenge. Raw decoding is not the contextual non-small-order check. | `verify_iff`, `challenge_eq`, `Jubjub.laws`. The literal bases are fixed; `Use.protocol` identifies them with a supplied FindGroupHash interpretation only under `ProtocolBases`. No signing, generator independence or hardness claim. | `redjubjub_client` exercises torsion-preserving signed scaling, original H429 V6 SpendAuth and Binding, and refusal on changed role or message. These are value inputs, not an installed H429 transition. |
 | `Zcash.Primitives.Jubjub.GroupHash`; `Zcash.Primitives.RedJubjub.Protocol` | Exact 64 ASCII beacon bytes and eight-byte domain, canonical decode, cofactor clearing and bounded first-success counter. | `Generator.derived`, `Role.base_derived`, `Use.protocolDerived` specialize the fixed bases without an external agreement premise. No independence, random-oracle or universal success claim. | Shared fixed-base and six-segment derivations from `4ea2c8109bd2`; `sapling_grouphash_client` executes a binary search input and checks literal outputs. |
 | `redjubjub_history … --local-pedersen`; `pedersen_branch` | Historical canonical depth-32 tree and V5/V6 funding `Gd` and note-commitment replay. | `Protocol.combine_eq`, `noteCommit_refines`, `ConcretePedersen.truthful`. The surrounding validator still needs the original receipt, decryption, other recovery calls and proof meanings. | `9b479746f845` reached a nonempty Sapling tree, H108 recovery and the funding gate, then H109. No local V7 tree claim. |
-| `nu8_acceptance` / `nu8_selection --local-redjubjub` | Configured V5/V6 shared and V7 per-site Sapling messages, exact spent contexts, ordered SpendAuth and recomputed Binding key. | `Installed.inventory`, `validateM_installed`, `publication`, `CheckedInputs.protocolSignature`. Native observations, Groth16, circuit semantics, other authorization, recovery, header, tree and certified-parent conditions remain. | `d67480abe422`: serial/parallel mixed legacy/PQ, V6 withdrawal and two-Spend zero-balance V7, including retained replacement. `5761577f5e6d`: reduced parallel and selection runs with local Sinsemilla, RedPallas and Bonsai. No post-activation Equihash or policy change. |
+| `nu8_acceptance` / `nu8_selection --local-redjubjub` | Configured V5/V6 shared and V7 per-site Sapling messages, exact spent contexts, ordered SpendAuth and recomputed Binding key. | `NU8RedJubjub.collected` relates the serial and parallel receipt collector to the ordered checks. `Installed.inventory`, `validateM_installed`, `publication` and `CheckedInputs.protocolSignature` cover validation and use. Native observations, Groth16, circuit semantics, other authorization, recovery, header, tree and certified-parent conditions remain. | `d67480abe422`: mixed legacy/PQ, V6 withdrawal and two-Spend zero-balance V7. `5761577f5e6d`: combined parallel and selection with local Sinsemilla, RedPallas and Bonsai. `13301009b9aa`: relinked collector, combined serial, parallel and replacement. No post-activation Equihash or policy change. |
 | `redjubjub_history SHA BLAKE --local-redjubjub …` | Historical V5/V6 original Spend and binding sites only; full prepared-job association before attribution. V4 stays on its prior route. | `finish_sound`, `finishM_sound`, `Use.statements` and `Scope.installed` derive the local signatures; native Groth16, circuit interpretation, extraction/security and commitment premises remain. | `redjubjub_balance` uses the indexed theorem. J-E locally checked a genuine V5 binding and Action sites; the wrong reported binding key retained H107 and the original H108 and H109 then installed. Prior V5/V6 Spend observations keep their original identities. |
 | `mixed_block_commitments_probe … --local-equihash GENESIS_RAW`; `historical_branch_probe … --local-equihash GENESIS_RAW` | Historical `(200,9)` or `(48,5)`. Exact genesis and candidate header bytes, checked solution and counted work. Omit the option for the native-only solution route. | `checkCandidate_source`, `localEquihashInstalled`, `localEquihashGreatest`. Header receipt and target, median time, difficulty, Merkle root, sigops, availability, accepted-origin and other provider premises remain. Neither a source-check failure nor a local-time deferral implies a bad Equihash solution. | `equihash_client` checks both original header profiles. J-E checks H0–H109 with an enabled original-header gate. Historical option does not compute post-activation Equihash. |
 | `Zcash.Experimental.NU8.Acceptance.Header` | Post-activation original header admission still uses the external Equihash result at the bound request. | The scoped source theorem retains the external solution meaning; a historical local check does not discharge it. | The NU8 modes below do not claim new post-activation Equihash or Pedersen tree adoption. |
@@ -111,7 +112,7 @@ a counter in 0–255. Exhaustion and unavailable segments are not successful
 identity outputs. `Zcash.Primitives.Pedersen.Protocol` keeps the canonical
 516-bit Merkle input separate from raw circuit operands and from the 582-bit
 note message. In the historical worker use `--local-pedersen` before
-the initialization frame; see [retained branches](historical-validation.md#local-sapling-on-retained-branches).
+the initialization frame; see [retained branches](historical-validation.md#local-sapling-on-historical-retained-branches).
 
 `python3 -B tools/public_consumer.py --target nu8_redjubjub_client` opts
 into `Zcash.Experimental.NU8.Acceptance.RedJubjub`. The historical clients
@@ -119,6 +120,9 @@ do not import this bridge. The local gate compares *individual* signature
 results only after associating the entire reached report. Provider
 disagreement is not a consensus signature rejection. The current native
 proof check and the ordinary publication barrier are still required.
+An unsupported Sapling signature variant at the typed checker is a
+capability refusal. Invalid metadata or an inactive bundle can instead fail
+consensus admission before the signature checker runs.
 
 ## Reusable hashes
 
