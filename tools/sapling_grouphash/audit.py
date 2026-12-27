@@ -10,6 +10,18 @@ MODULES = [PREFIX, PREFIX + '.SignatureBases', PREFIX + '.Generators',
            'Zcash.Primitives.RedJubjub.Protocol', 'Zcash.Pools.Sapling.Statement.ProtocolBases',
            'Zcash.Validation.Historical.RedJubjub.Protocol']
 ORDINARY = {'propext', 'Classical.choice', 'Quot.sound'}
+PROJECTION = ('axioms', 'home_module', 'compiler', 'kind', 'integrity_violations',
+              'exported', 'visibility', 'proof_term_hash')
+
+def first_party(name):
+    return name.startswith(('Zcash.', '_private.Zcash.'))
+
+def proof_edges(row):
+    return sorted({n for n in row.get('proof_dependencies', []) if first_party(n)})
+
+def project(row):
+    return {k: row[k] for k in PROJECTION if k in row} | {
+        'semantic_dependencies': row['dependencies']['owned'], 'proof_dependencies': proof_edges(row)}
 
 
 def focused_export(root):
@@ -25,7 +37,7 @@ def focused_export(root):
         row = declarations[name]
         v.require(set(row['axioms']) <= ORDINARY and not row['integrity_violations'],
                   'new trust in elaborated closure: ' + name)
-        for dependency in row['dependencies']['owned']:
+        for dependency in (*row['dependencies']['owned'], *proof_edges(row)):
             if dependency not in closure:
                 closure.add(dependency)
                 pending.append(dependency)
@@ -40,8 +52,7 @@ def focused_export(root):
     return {'toolchain': export['toolchain'], 'modules': export['modules'], 'roots': MODULES,
             'artifacts': artifacts,
             'roots_selected': {n: declarations[n] for n in sorted(selected)},
-            'closure': {n: {k: declarations[n][k] for k in ('axioms', 'home_module', 'compiler', 'kind')}
-                        for n in sorted(closure)}}
+            'closure': {n: project(declarations[n]) for n in sorted(closure)}}
 
 
 if __name__ == '__main__':
