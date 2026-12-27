@@ -27,4 +27,5 @@ private def localSapling (base : Backend Transport) : Backend Transport :=
         sapling := fun req => liftM (Zcash.Runtime.Historical.Pedersen.exchange rounds req)
         inspect := inspect } }
 
-public def main : List String → IO UInt32 := Zcash.Runtime.Historical.BranchProbe.runWith localSapling
+public def main : List String → IO UInt32 :=
+  Zcash.Runtime.Historical.BranchProbe.runWith localSapling (some ConcretePedersen.checkProfile)

@@ -558,6 +558,7 @@ private structure LocalNotes where
   meaning : Sinsemilla
 
 private structure LocalSapling where
+  checkProfile : Zcash.Network.Historical.Profile → Bool
   exchange : IO.Ref (Array Json) → SaplingTreeStaged.Request →
     IO (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
   meaning : Zcash.Pools.Sapling.NoteTree.Pedersen
@@ -1260,6 +1261,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   let reader ← Frames.Reader.ofStream (← IO.getStdin) (maxLineBytes + Protocol.maxFrameBytes)
   let output ← IO.getStdout
   let (initial, reply) ← readCheckedGenesis genesis localEquihash
+  if localSapling.any (fun route => !route.checkProfile initial.profile) then
+    throw (IO.userError "initialize: sapling-empty-tree")
   let mut state := initial
   writeSessionResponse output (Json.mkObj <| selection ++ [
     ("initialization", reply), ("installed", observe state), ("modern", Protocol.modernSnapshot state)])

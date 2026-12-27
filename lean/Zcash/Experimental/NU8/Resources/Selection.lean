@@ -21,7 +21,7 @@ storage. A handle is not an undo copy of the complete phase state. -/
 theorem geometry (a b : Path) :
     (handles a b).length ≤ a.frames.length ∧ (replacement a b).length ≤ b.frames.length ∧
     (sequence a).length + (sequence b).length = a.frames.length + b.frames.length := by
-  simp [handles,replacement,sequence]
+  simp [handles,replacement,Selection.sequence]
 
 /-- Meter the actual branch checker, including a failed last call. This
 instrumented interpreter does not change order, session or generation. -/
@@ -93,7 +93,7 @@ theorem publish_refines (v : Validators Id) (s : Book) (key : Ticket) :
           let width := fun f : Frame => f.request.block.source.raw.size
           have eq := congrArg (fun l : List Frame => (l.map width).sum) (List.take_append_drop n fs)
           simp only [List.map_append,List.sum_append] at eq
-          simp only [xs,bytes,replacement,ticket,sequence,List.map_map,Function.comp_def]
+          simp only [xs,bytes,replacement,ticket,Selection.sequence,List.map_map,Function.comp_def]
           exact Nat.le_trans (Nat.le_add_left _ _) (Nat.le_of_eq eq)
         simp only [publish,publishM,h,switchM,Zcash.Chain.Retained.switchM,r,bind,pure,
           ↓reduceIte,replacement_cost]

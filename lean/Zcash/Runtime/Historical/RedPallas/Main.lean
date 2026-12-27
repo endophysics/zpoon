@@ -7,4 +7,6 @@ public def main (args : List String) : IO UInt32 := do
     IO.eprintln "usage: redpallas_history SHA_BATCH BLAKE_BATCH (--redpallas-history|--sinsemilla-history) INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW]"
     pure (2 : UInt32)
   let sha :: blake :: rest := args | return ← usage
+  let flags := rest.takeWhile (·.startsWith "--")
+  unless flags.any (fun f => f == "--redpallas-history" || f == "--sinsemilla-history") do return ← usage
   Zcash.Runtime.Historical.LocalSignatures.run sha blake rest usage
