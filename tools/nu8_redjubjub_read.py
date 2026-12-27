@@ -385,6 +385,13 @@ def verify_components(root):
     require(all(actual!=mutant for _,actual,mutant in output[len(expected):]),'non-separating rule mutation')
     component = load(root/'output-component.json')
     q,r = component['positive'],component['native']
+    raw = bytes.fromhex(q['scope']['source'])
+    source = {'bytes':raw.hex(),'start':'0','limit':str(len(raw))}
+    query = {'id':'output-only-zone','job':'1','budget':'2000000','epoch':str(0x42e13092),
+             'context':{'height':'604'},'entries':[],
+             'transactions':[{'ordinal':'0','source':source,'selection':None}]}
+    plan, = v7.inventory(query,0)
+    exact(q['bundle'],plan['bundle'],'V7 component binding message or public input differs from its original')
     key,calls = sapling_calls(q['bundle'])
     exact(r,{'request':q,'derived':key,'calls':calls},'binding-only native exact calls')
     exact([(c['role'],c['index'],c['accepted']) for c in calls],

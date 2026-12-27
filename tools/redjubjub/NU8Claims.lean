@@ -17,10 +17,15 @@ open Zcash.Experimental.NU8.Acceptance.RedJubjub
 #check modern_balance
 #check replacement
 #check Residual.checked
+#check validate_installed
+#check validateM_installed
+#check switch_history
+#check publication
 #check Installed.inventory
 #check Installed.recorded
 #check checked_statements
 #check conditional_balance
+#check conditional_public_balance
 #check CheckedInputs.protocolSignature
 #check Inputs.protocolBinding
 #check Zcash.Runtime.NU8RedJubjub.checked_success
