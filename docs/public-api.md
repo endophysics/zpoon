@@ -70,6 +70,12 @@ combined H424 mixed-pool route. These results belong to the named revisions.
 | `nu8_acceptance` / `nu8_selection` with `--local-redpallas` or `--local-bonsai` | Experimental branch only. Indexed V7 messages; local individual checks and reached Bonsai sites. | Installed/source and greatest-work results are conditional on deployment, provider, admitted history and publication premises. No V7 claim for this checkout. | Experimental `NU8Consumer` and its own evidence must be selected on that branch. |
 | `Zcash.Primitives.Poseidon.hashBytes`; `Zcash.Pools.Orchard.Nullifier.deriveBytes`; `Zcash.Chain.Historical.Ironwood.Poseidon` | Main, ordered canonical two-field hash and represented nullifier derivation. The conditional accepted-use bridge selects the post-NU6.3 Action circuit; no new runtime validation call. | `poseidonCompatible` and `concreteNullifier` close primitive compatibility for the selected profile. `FormalUse.poseidonAlternatives` preserves the classified failure or same indexed witness; `Lifecycle.composePoseidon` still needs the certified observed edge, original authorized row, initial root, matching producer and deployment, event exclusions, ordered assignment and transcript-specific binding residuals. Origin, path and commitment conditions remain. | `PoseidonClient.lean` / `poseidon_client` and the separate formal bridge client. Feature evidence at `67fe160f5cae` records 28 arithmetic vectors, seven schedule states, four original V5/V6 bundle observations spanning both pools, and two controlled openings. It does not extract witnesses from proof bytes or add a runtime validation call. |
 | Post-activation local Action compression | Experimental track only. | Not a mainline runtime route. | Select the experimental branch and its own acceptance and evidence. |
+| `Jubjub.decode`; `Zcash.Primitives.RedJubjub.verify` | Canonical encodings, full-group signed scaling, role-specific BLAKE2b-512 challenge, cofactored equation with literal bases. | `Jubjub.laws`, `verify_iff`, `challenge_eq`. Raw decoding is not Sapling input admission. No signing or unforgeability claim. | `redjubjub_client` checks the H429 V6 SpendAuth and Binding inputs and rejects a different message or role. This is not a block transition. |
+| `Zcash.Primitives.Jubjub.GroupHash`; `Zcash.Primitives.RedJubjub.Protocol` | Exact personalization, 64 ASCII beacon bytes, cofactor clearing, bounded counter search, named generators and six segment bases. | `Generator.derived`, `Role.base_derived`, `verifyPoint_protocol_iff`, `Use.protocolDerived`. The fixed identities require no external base agreement. No independence, random-oracle or universal success claim. | `sapling_grouphash_client` and the comparisons at `4ea2c8109bd2` cover the protocol specializations. |
+| `redjubjub_history --local-redjubjub` | Historical V5/V6, exact prepared inputs, original shared signing message, SpendAuth and derived Binding. V4 stays on its previous route. | `finishM_sound`, `Use.statements`, `Scope.installed`. Proof-batch soundness, circuit meanings, extraction, commitment assumptions and other gates remain. | H428/H429 Spend observations at `419242bf5b38` apply to the unchanged signature logic, not the new dispatcher. H108 at `6b2e08f9b730` reached V5 Binding and Action checks. |
+| `redjubjub_history … --local-pedersen`; `pedersen_branch` | Historical depth-32 tree, covered V5/V6 coinbase recovery `Gd` and note commitment. Original native receipt must still agree. | `Protocol.combine_eq`, `noteCommit_refines`, `ConcretePedersen.truthful`. Supplied parent validity, remaining recovery calls, decryption, Groth16 and authorization are separate. | `6b2e08f9b730`: H0–H425 combined and retained histories, altered `Gd`, commitment and append-root refusals, restoration and healthy reapplication. Branch replay does not enable every joint signature gate. |
+| `mixed_block_commitments_probe` / `historical_branch_probe` with `--local-equihash GENESIS_RAW` | Original historical genesis and candidate headers, `(200,9)` or `(48,5)`, counted verification. | `checkCandidate_source`, `localEquihashInstalled`, `localEquihashGreatest`. Header receipts, target, time, difficulty, sigops, ancestor fidelity and other checks remain. | `equihash_client` consumes both profiles. Joint historical execution at `6b2e08f9b730` includes this gate. No post-activation solution claim. |
+| V7 per-site Sapling signatures | Experimental branch only. | Neither V7 envelopes nor post-activation header checks are mainline APIs. | Use the experimental branch's `nu8_redjubjub_client` and selection evidence. |
 
 Deterministic signature correctness is not unforgeability, and derived bases
 do not establish generator independence. A successful formal check does not
@@ -89,10 +95,9 @@ only, not target difficulty or other block checks. Try the
 the argument-free consumer inventory:
 
 ```sh
-cd lean
-lake env lean --run ../examples/public/EquihashClient.lean \
-  ../fixtures/historical/short-canopy/blocks/0000000000.raw \
-  ../fixtures/historical/sprout/blocks/0000000000.raw
+python3 -B tools/public_consumer.py --target equihash_client --equihash-headers \
+  fixtures/historical/short-canopy/blocks/0000000000.raw \
+  fixtures/historical/sprout/blocks/0000000000.raw
 ```
 
 For the historical mixed actor, add `--local-equihash GENESIS_RAW` after
@@ -125,8 +130,10 @@ BLAKE2b-512 personalization `Zcash_RedJubjubH`, and check the cofactored
 equation. Neither R nor a raw key must pass Sapling's separate non-small-order
 test for `rk`, `cv` and applicable ephemeral keys. A binding key may be the
 identity. SpendAuth uses the spending base; Binding uses the randomness base.
-The literal bases are checked nonzero subgroup points. `Use.protocol` alone
-asks for their identification with Sapling `FindGroupHash` via `ProtocolBases`.
+The literal bases are checked nonzero subgroup points. `Use.protocol` accepts
+an interpretation via `ProtocolBases`. Import
+`Zcash.Validation.Historical.RedJubjub.Protocol` for `Use.protocolDerived`,
+which instantiates the required base identities from the actual searches.
 This variable-time code is not for signing and proves no unforgeability claim.
 
 Import `Zcash.Validation.Historical.RedJubjub.Balance` for the opt-in mixed
@@ -155,6 +162,22 @@ Run both as external Lake consumers with `python3 -B tools/public_consumer.py
 imports historical validation. Before any local signature diagnosis, the
 receipt prefix must match the prepared jobs, including the complete ordered
 previous outputs; a foreign context is an association failure.
+
+## Sapling generator derivation and commitments
+
+`Zcash.Primitives.Jubjub.GroupHash` distinguishes one-shot `groupHash` from
+`findGroupHash`, which appends one counter byte and stops at the first
+success in 0–255. A failed decode, a cleared identity or exhaustion never
+supplies a point. `GroupHash.SignatureBases` suffices for the three signature
+bases. `GroupHash.Generators` also supplies the proving, position and note
+bases and one-based segment messages `LE32(i−1)`.
+
+`Zcash.Primitives.Pedersen.Protocol` specializes the bounded signed-digit
+hash to the canonical 516-bit tree message and 582-bit note input. Use the
+separate raw 255-bit path interface for circuit operands, not a reduction
+into canonical nodes. The output coordinate is `u`, not the sign encoding.
+Try `python3 -B tools/public_consumer.py --target sapling_grouphash_client
+--target pedersen_client`. Only the latter imports historical validation.
 
 ## Reusable hashes
 
@@ -354,13 +377,16 @@ not just its initialization frame, for local Equihash:
 cd lean
 lake build redjubjub_history
 .lake/build/bin/redjubjub_history "$SHA_BATCH" "$BLAKE_BATCH" \
-  --local-redjubjub --sinsemilla-history "$INITIALIZE" --note-tree "$NATIVE" \
+  --local-redjubjub --sinsemilla-history --concrete-sha-history \
+  --local-pedersen "$INITIALIZE" --note-tree "$NATIVE" \
   --local-equihash "$GENESIS_RAW"
 ```
 
-Omit the history mode for RedJubjub alone, or select `--redpallas-history`,
-`--concrete-blake-history` or `--concrete-sha-history` instead. The two
-concrete hash modes retain their existing audit options. The Equihash
+Omit the additional modes for RedJubjub alone. `--sinsemilla-history`
+implies RedPallas; use `--redpallas-history` for Action signatures without
+local Action compression. Select at most one concrete hash mode:
+`--concrete-sha-history` includes local BLAKE, while `--concrete-blake-history`
+keeps the previous SHA backend. Both retain their audit options. The Equihash
 suffix also works without RedJubjub on `redpallas_history` and on the
 mixed probe's history modes, before any `--blake-audit` suffix. Each
 candidate has one ordered native receipt vector and one publication
