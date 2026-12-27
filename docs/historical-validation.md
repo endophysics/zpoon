@@ -101,6 +101,19 @@ by note job; `finished` precedes the recovery veto. Read the controller's
 standard output for the actual publication. This is not a post-activation
 NU8 tree or recovery mode.
 
+### Local recovery keys
+
+Add `--local-recovery-keys` before the historical `redjubjub_history`
+initialization frame option, or immediately after the `pedersen_branch`
+hash mode, for reached Sapling V5/V6 and Ironwood V6 coinbase recipient
+and multiplication checks. This composes with the local Pedersen
+and signature checks where selected; it does not change NU8/V7 recovery.
+The Sapling V2 plan leaves authenticated decryption external. The Ironwood
+V3 plan leaves AEAD, diversify hash and commitment meaning external.
+An inconsistent returned operation remains provider disagreement, not a
+consensus verdict. Neither a recovery trace nor a checked recipient skips
+the ordinary authorization, funding, completion or publication barriers.
+
 ## Seed backing on a retained branch
 
 Send `{"op":"seedAudit","checkpoint":279}` to an initialized branch probe.

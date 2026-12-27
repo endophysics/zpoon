@@ -401,6 +401,7 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for root in ("NU8AcceptanceProbe", "NU8SelectionMain", "NU8Pallas.Transition", "NU8Pallas.Qualify"):
             with self.subTest(root=root):
                 self.check_proof_path("Zcash.Runtime." + root, "Zcash.Validation.Historical.SinsemillaExchange")
+                self.check_proof_path("Zcash.Runtime." + root, "Zcash.Experimental.NU8.Acceptance.ProtocolPedersen")
                 self.check_proof_path("Zcash.Runtime." + root, "Zcash.Experimental.NU8.Acceptance.RedPallas.Check")
                 self.check_proof_path("Zcash.Runtime." + root, "Zcash.Experimental.NU8.Acceptance.RedJubjub.Check")
         self.check_proof_path("Zcash.Runtime.Historical.RedPallas.Main", "Zcash.Validation.Historical.ConcreteSinsemilla")
@@ -415,6 +416,11 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for root in ("RedPallas.Main", "RedJubjub.Main", "PedersenBranch"):
             with self.subTest(root=root):
                 self.check_proof_path("Zcash.Runtime.Historical." + root, "Zcash.Validation.Historical.ConcretePedersen")
+
+    def test_recovery_proofs_must_enter_through_the_local_validation_api(self):
+        for root in ("RedPallas.Main", "RedJubjub.Main", "PedersenBranch"):
+            with self.subTest(root=root):
+                self.check_proof_path("Zcash.Runtime.Historical." + root, "Zcash.Validation.Historical.RecoveryKeys")
 
     def test_comparator_cannot_bypass_pallas_decoder_for_proofs(self):
         self.check_proof_path("Zcash.Runtime.Ironwood.Main", "Zcash.Primitives.Pallas.Decode")

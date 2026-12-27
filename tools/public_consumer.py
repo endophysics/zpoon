@@ -365,10 +365,12 @@ _FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
 _IRONWOOD_TARGET = "ironwood_client"
 _EQUIHASH_TARGET = "equihash_client"
 _NU8_RED_JUBJUB_TARGET = "nu8_redjubjub_client"
-_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET}
+_NU8_PEDERSEN_TARGET = "NU8ProtocolPedersen"
+_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, _NU8_PEDERSEN_TARGET}
 _EXPERIMENTAL_BRIDGES = {
     _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
     _NU8_RED_JUBJUB_TARGET: "Zcash.Experimental.NU8.Acceptance.RedJubjub",
+    _NU8_PEDERSEN_TARGET: "Zcash.Experimental.NU8.Acceptance.ProtocolPedersenProofs",
     "V7Lifecycle": LEGACY_PROOF_CLIENTS["V7Lifecycle"],
 }
 _LINKED_STARTUP_TIMEOUT = 30
@@ -386,10 +388,15 @@ _PUBLIC_TARGETS = {
     "redjubjub_client": ("RedJubjubClient", ()),
     "redjubjub_balance": ("RedJubjubBalance", ()),
     _NU8_RED_JUBJUB_TARGET: ("NU8RedJubjubClient", ()),
+    _NU8_PEDERSEN_TARGET: ("NU8ProtocolPedersen", ()),
     _EQUIHASH_TARGET: ("EquihashClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
     "sapling_grouphash_client": ("SaplingGroupHashClient", ()),
     "pedersen_client": ("PedersenClient", ()),
+    "sapling_prf_client": ("SaplingPrfClient", ()),
+    "sapling_authority_client": ("SaplingAuthorityClient", ()),
+    "recovery_keys_client": ("RecoveryKeysClient", ()),
+    "recovery_keys_installed": ("RecoveryKeysInstalled", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
@@ -432,7 +439,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
             name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", _EQUIHASH_TARGET,
-                  "grouphash_client", "sapling_grouphash_client", "poseidon_client") and any(
+                  "grouphash_client", "sapling_grouphash_client", "sapling_prf_client",
+                  "recovery_keys_client", "poseidon_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes
@@ -564,7 +572,8 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         for target in selected:
             if target in _PUBLIC_TARGETS:
                 module, _ = _PUBLIC_TARGETS[target]
-                source = example / f"{module}.lean"
+                directory = ROOT / "examples/downstream" if target == _NU8_PEDERSEN_TARGET else example
+                source = directory / f"{module}.lean"
             else:
                 module = target
                 source = ROOT / "examples/downstream" / f"{module}.lean"
@@ -620,7 +629,8 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     if _hash(job) != job_identity["sha256"]:
                         raise ValueError("Ironwood job changed during consumer execution")
                 elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance",
-                                _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, "sapling_grouphash_client", "pedersen_client"}:
+                                _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, "sapling_grouphash_client", "pedersen_client",
+                                _NU8_PEDERSEN_TARGET, "sapling_prf_client", "recovery_keys_client"}:
                     args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []
                     interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean", *args],
                                        consumer, offline=True, capture_stdout=True).stdout

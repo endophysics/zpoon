@@ -34,5 +34,8 @@ public def main : IO Unit := do
   let .ok [opposite] := sapling (m := Id) (fun _ _ => ())
       {r with call := {r.call with left := r.call.right, right := r.call.left}}
     | throw (IO.userError "reversed request not answered")
-  unless reply.result ≠ opposite.result do throw (IO.userError "child order was lost")
+  -- Freeze the u coordinates from the independent affine signed-window model.
+  unless reply.result.val = 0x589532e7aaeee83c3b89f9d4bfce301d734b14f1c63b26b405d146ddffbb0f3d ∧
+      opposite.result.val = 0x1eeaae235946c3becf167ebf44cda275ead7df60d4a5a618d895c72fd9b061c1 do
+    throw (IO.userError "unexpected ordered compression result")
   IO.println "ok: public NU8 Pedersen request association and ordered children"

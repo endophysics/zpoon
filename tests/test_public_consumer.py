@@ -574,6 +574,20 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaisesRegex(ValueError, "unexpected legacy proof client import"):
             public_consumer.scan_target(client, repo / "lean", target)
 
+    def test_nu8_pedersen_proof_client_is_explicit(self):
+        target = "NU8ProtocolPedersen"
+        options = {"git_url": None, "ironwood_job": None}
+        self.assertNotIn(target, public_consumer._select_targets((), **options))
+        selected, = public_consumer._select_targets((target,), **options)
+        repo = public_consumer.ROOT
+        example = repo / "examples/downstream/NU8ProtocolPedersen.lean"
+        public_consumer.scan_target(example, repo / "lean", selected)
+        client = self.consumer / example.name
+        client.write_text(example.read_text().replace(
+            "module\n", "module\nimport Zcash.Experimental.NU8.Acceptance.Source\n", 1))
+        with self.assertRaises(ValueError):
+            public_consumer.scan_target(client, repo / "lean", selected)
+
     def test_ordinary_client_cannot_access_nu8_ironwood_bridge(self):
         repo = public_consumer.ROOT
         example = repo / "examples/public/PublicClient.lean"

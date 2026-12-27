@@ -113,6 +113,12 @@ and provider availability for progress. Ordinary allowed Sapling transfers
 retain all outputs (including at zero public balance); Sapling coinbase and
 net-increasing transfers remain prohibited.
 
+For the pure client, run
+`python3 -B tools/public_consumer.py --target NU8ProtocolPedersen` from the
+repository root. The separate `NU8PedersenRuntime.lean` example applies the
+production IO publication theorem through its explicit runtime import; it
+does not extend the pure client's import surface.
+
 From `examples/downstream`, check and build the opt-in aggregate separately:
 
 ```sh

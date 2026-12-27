@@ -486,6 +486,7 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
 # These concrete APIs package computation with correctness proofs. Only paths
 # through the indicated pure entry points may carry proofs into their workers.
 _NU8_LOCAL_OPERATIONS = frozenset({
+    "Zcash.Experimental.NU8.Acceptance.ProtocolPedersen",
     "Zcash.Experimental.NU8.Acceptance.RedPallas.Check",
     "Zcash.Experimental.NU8.Acceptance.RedJubjub.Check",
     "Zcash.Validation.Historical.SinsemillaExchange",
@@ -494,9 +495,12 @@ _HISTORY_SIGNATURE_APIS = {
     "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
     "Zcash.Validation.Historical.ConcreteSinsemilla",
     "Zcash.Validation.Historical.ConcretePedersen",
+    "Zcash.Validation.Historical.RecoveryKeys",
 }
 _PALLAS_PROOF_CONSUMERS = {
-    "Zcash.Runtime.Historical.PedersenBranch": {"Zcash.Validation.Historical.ConcretePedersen"},
+    "Zcash.Runtime.Historical.PedersenBranch": {
+        "Zcash.Validation.Historical.ConcretePedersen", "Zcash.Validation.Historical.RecoveryKeys",
+    },
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
     "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | {
