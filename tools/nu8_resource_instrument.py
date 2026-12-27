@@ -19,7 +19,9 @@ NU = 'Experimental/NU8/'
 VM = 'Pools/Transparent/Script/VM/'
 ACCEPT = 'Runtime/NU8Acceptance'
 SELECT = 'Runtime/NU8Selection'
+SHIELDED = 'Runtime/NU8MixedShieldedWire'
 WORKERS = ('nu8_acceptance', 'nu8_selection')
+LEGACY_SHIELDED_SITES = {'collectWithTrace': 'process:shielded', 'requestJob': 'shieldedJobs'}
 
 # A prefix "list:N" counts a nonempty iteration at _start, including a
 # failed final operation, not a call to a wrapper or the terminal nil test.
@@ -30,7 +32,7 @@ SITES = {
              'collect': 'collections', 'equihash': 'process:header', 'reply': 'reply'},
     NU + 'Acceptance/ProtocolEquihash': {'evaluate': 'localEquihashChecks'},
     SELECT: {'operate': 'stage:command', 'report': 'reply'},
-    'Runtime/NU8MixedShieldedWire': {'collectWithTrace': 'process:shielded', 'requestJob': 'shieldedJobs'},
+    SHIELDED: {'process': 'process:shielded', 'requestJob': 'shieldedJobs'},
     'Runtime/NU8Recovery': {'collect': 'process:recovery'},
     'Runtime/V7PQDriver': {'exchange': 'process:pq', 'drive': 'pqDriveIterations'},
     'Runtime/Historical/NoteTree': {'exchange': 'treeExchanges'},
@@ -184,7 +186,7 @@ def instrument(module, source, table, sites):
         elif role.startswith('process:'):
             key = role[8:]
             call = one(r'^(v_\w+) = l_IO_Process_output\(v_\w+, (v_\w+)\);$', body, symbol)
-            if key == 'shielded':
+            if role == 'process:shielded' and symbol == 'collectWithTrace':
                 # The compiler reuses Batch.ready's one-field cell as
                 # Option.some, or allocates a fresh cell for shared values.
                 site = body[:call.start()]
@@ -233,19 +235,29 @@ def compiler(trace):
     return args, env
 
 
-def build(out, original=None):
+def build(out, original=None, workers=WORKERS):
     out.mkdir(parents=True, exist_ok=False)
     ir = (original or BUILD) / 'ir'
     bins = original or BUILD / 'bin'
     table, replacements, manifest = {}, {}, {}
     for module, sites in SITES.items():
+        if module == SELECT and 'nu8_selection' not in workers:
+            continue
         src = ir / 'Zcash' / (module + '.c')
         obj = Path(str(src) + '.o.export')
         new = out / (module.replace('/', '-') + '.c')
-        new.write_text(instrument(module, src.read_text(), table, sites))
+        generated = src.read_text()
+        if module == SHIELDED and 'lp_zcashLean_Zcash_Runtime_NU8MixedShieldedWire_process(' not in generated:
+            sites = LEGACY_SHIELDED_SITES
+        new.write_text(instrument(module, generated, table, sites))
         cmd, env = compiler(Path(str(obj) + '.trace'))
         old = BUILD / 'ir' / obj.relative_to(ir)
-        require(cmd[1:5] == ['-c', '-o', str(old), str(BUILD / 'ir' / src.relative_to(ir))], module + ' compile command')
+        # Lake can reuse a cloned cache with a trace from the original root.
+        # Check the module-relative source and output, then compile our copy.
+        suffix = (Path('lean/.lake/build/ir') / src.relative_to(ir)).parts
+        require(cmd[1:3] == ['-c', '-o'] and Path(cmd[4]).is_absolute()
+                and Path(cmd[4]).parts[-len(suffix):] == suffix and cmd[3] == cmd[4] + '.o.export',
+                module + ' compile command')
         target = new.with_suffix('.o')
         cmd[3:5] = [str(target), str(new)]
         subprocess.run(cmd, check=True, env=env)
@@ -255,7 +267,7 @@ def build(out, original=None):
     support.write_text(OBSERVER.replace('COUNTER_NAMES', ','.join(json.dumps(k) for k in table)))
     helper = support.with_suffix('.o')
     subprocess.run(['cc', '-O2', '-Wall', '-Werror', '-c', str(support), '-o', str(helper)], check=True)
-    for name in WORKERS:
+    for name in workers:
         cmd, env = compiler(bins / (name + '.trace'))
         require(cmd[1:] == ['-o', str(BUILD / 'bin' / name), '@' + str(BUILD / 'bin' / (name + '.rsp'))], name + ' link command')
         args = shlex.split((bins / (name + '.rsp')).read_text())
@@ -273,5 +285,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--original', type=Path, help='optional pre-change ir/ and bin artifacts from this worktree')
+    parser.add_argument('--worker', choices=WORKERS, action='append', help='probe only these linked workers; default: both')
     a = parser.parse_args()
-    build(a.out.resolve(), a.original.resolve() if a.original else None)
+    build(a.out.resolve(), a.original.resolve() if a.original else None, tuple(dict.fromkeys(a.worker or WORKERS)))

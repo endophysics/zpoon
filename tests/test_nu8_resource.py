@@ -4,10 +4,10 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from nu8_resource_counts import check_blocks, expected_prefix, header_exchange, intervals, local_cost, process
+from nu8_resource_counts import check_blocks, expected_prefix, header_cost, header_exchange, intervals, local_cost, process
 from nu8_resource_frames import header_frames
 from nu8_selection_scenarios import wire
-from nu8_resource_campaign import claim_session
+from nu8_resource_campaign import claim_session, worker_options
 from nu8_resource_readback import check_wall, published, source_budget, spread
 
 
@@ -113,13 +113,42 @@ class CostControls(unittest.TestCase):
                      profile=[48,5],result=positive,work=measured)
         attempt = dict(generation=19,localEquihash=local)
         pow_params = dict(equihashN=48,equihashK=5)
-        widths = header_frames(header_exchange(raw + b'body', attempt, pow_params, True, 9), local)
+        widths = header_frames(header_exchange(raw + b'body', attempt, pow_params, True, 9, header_mode='local'), local)
         self.assertEqual(widths['headerRequest']['count'], 0)
         self.assertEqual(widths['headerResponse']['total'], 0)
         self.assertEqual(widths['localEquihashObservation']['count'], 1)
         with self.assertRaisesRegex(ValueError, 'completed Equihash work'):
             header_exchange(raw, dict(attempt,localEquihash=dict(local,work=dict(measured,leafHashes=2))),
-                            pow_params, True, 9)
+                            pow_params, True, 9, header_mode='local')
+        counts = Counter(localEquihashChecks=1, bEquihashCalls=32, bEquihashBytes=4608,
+                         bEquihashExpectedBlocks=64, bBlocks=64)
+        header_cost(counts, widths, local)
+        with self.assertRaisesRegex(ValueError, 'compressions'):
+            header_cost(counts - Counter(bBlocks=1), widths, local)
+        with self.assertRaisesRegex(ValueError, 'header InputBytes'):
+            header_cost(counts + Counter(headerInputBytes=1), widths, local)
+        with self.assertRaisesRegex(ValueError, 'unexpected header exchange'):
+            header_exchange(raw, dict(attempt, equihash=positive), pow_params, True, 9, header_mode='local')
+        with self.assertRaisesRegex(ValueError, 'missing header exchange'):
+            header_exchange(raw, dict(generation=19), pow_params, True, 9, header_mode='local')
+
+        comparison = dict(attempt, equihash=positive,
+                          equihashComparison=dict(implementation='native-equihash', result=positive))
+        receipt = header_exchange(raw, comparison, pow_params, True, 9, header_mode='comparison')
+        interfaces = header_frames(receipt, local)
+        self.assertEqual(interfaces['headerRequest']['count'], 1)
+        self.assertEqual(interfaces['localEquihashObservation']['count'], 1)
+        with self.assertRaisesRegex(ValueError, 'strict header comparison'):
+            header_exchange(raw, dict(comparison, equihashComparison=dict(implementation='native-equihash',
+                            result=dict(positive, valid=False))), pow_params, True, 9, header_mode='comparison')
+        with self.assertRaisesRegex(ValueError, 'missing header exchange'):
+            header_exchange(raw, attempt, pow_params, True, 9, header_mode='comparison')
+
+    def test_worker_options_dont_couple_header_and_bonsai(self):
+        self.assertEqual(worker_options('selection', 'local', 'native'), ['--local-bonsai', '--legacy-h600'])
+        self.assertEqual(worker_options('selection', 'local', 'local'),
+                         ['--local-equihash', '--local-bonsai', '--legacy-h600'])
+        self.assertEqual(worker_options('funded', 'native', 'comparison'), ['--compare-equihash'])
 
     def test_equal_timings_require_distinct_sessions(self):
         launches, times = set(), []

@@ -10,9 +10,10 @@ from math import isfinite
 
 from bonsai_programs import LOCK, NATIVE, PROFILE, ROOT
 from nu8_acceptance_projection import LIVE_PROFILE, check_initial, _table
-from nu8_resource_campaign import claim_session, steps, selection_request
-from nu8_resource_counts import attempt, check_blocks, exact, intervals, need, same
-from nu8_resource_instrument import SITES
+from nu8_equihash_accounting import HEADER_FLAGS, request as header_request
+from nu8_resource_campaign import claim_session, steps, selection_request, worker_options
+from nu8_resource_counts import HEADER_RECEIPTS, attempt, check_blocks, exact, intervals, need, same
+from nu8_resource_instrument import LEGACY_SHIELDED_SITES, SELECT, SHIELDED, SITES
 from nu8_resource_schedule import STAGES
 from nu8_resource_frames import LIMITS, encoded_width
 from bonsai_session import MAX_FRAME, MAX_STDERR, MAX_STDOUT
@@ -127,41 +128,74 @@ def reject(change, match):
         raise ValueError('challenge survived: ' + match)
 
 
-def challenge_header(args, passed):
-    """Alter the receipt and matching counters together, after digest checks."""
-    key, source, a, _, delta, *_ = args
+def challenge_header(args, passed, *, compact=False):
+    """Exercise mode-specific receipts and their independent cost channels."""
+    key, source, a, session, delta, parent, *_, mode = args
+    fields = HEADER_RECEIPTS[mode]
+
+    def mutate(label, error, change):
+        if label not in passed:
+            changed = deepcopy(a)
+            counts = delta['prepared'].copy()
+            change(changed, counts)
+            reject(lambda: attempt(key, source, changed, session, dict(delta, prepared=counts), *args[5:]), error)
+            passed.add(label)
+
+    def wrong_verdict(changed, counts):
+        if 'localEquihash' in fields:
+            changed['localEquihash']['result']['valid'] = False
+        if 'equihashComparison' in fields:
+            changed['equihashComparison']['result']['valid'] = False
+        if 'equihash' in fields:
+            changed['equihash']['valid'] = False
+            counts['headerOutputBytes'] = len(wire(changed['equihash']))
+
     reason = a.get('reason')
-    before_dispatch = reason in ('local-future', 'header context')
-    if before_dispatch:
-        label, error = 'spurious-header-' + reason.removeprefix('header '), 'unexpected header exchange'
+    if reason in ('local-future', 'header context'):
+        def inject(changed, counts):
+            p = parent['consensus']['pow']
+            req = header_request(bytes.fromhex(source['sourceHex']), a['generation'], p['equihashN'], p['equihashK'])
+            reply = dict(request=req, valid=True)
+            if 'localEquihash' in fields:
+                changed['localEquihash'] = dict(request=req, result=reply, session=session)
+                counts['localEquihashChecks'] = 1
+            if 'equihash' in fields:
+                changed['equihash'] = reply
+                counts.update(headerProcesses=1, headerInputBytes=len(wire(req)), headerOutputBytes=len(wire(reply)))
+            if 'equihashComparison' in fields:
+                changed['equihashComparison'] = dict(implementation='native-equihash', result=reply)
+        mutate('spurious-header-' + reason.removeprefix('header '), 'unexpected header exchange', inject)
     elif reason == 'equihash':
-        label, error = 'missing-rejected-header-extract', 'prepared sliceBytes outside source interval'
+        def omit_extract(_, counts):
+            # Lose only the original request's extraction, not the local parse.
+            pow_params = parent['consensus']['pow']
+            raw = bytes.fromhex(source['sourceHex'])
+            req = header_request(raw, a['generation'], pow_params['equihashN'], pow_params['equihashK'])
+            counts['sliceBytes'] -= len(req['raw']) // 2
+        mutate('missing-rejected-header-extract', 'prepared sliceBytes outside source interval', omit_extract)
     elif key in ('h601-old-bad', 'h601-bad-legacy-auth'):
-        label, error = 'missing-header-before-script-error', 'missing header exchange'
-    elif key == 'h603-duplicate-nullifiers':
-        label, error = 'false-header-before-duplicate', 'header verdict'
-    else:
-        return
-    if label in passed:
-        return
-    changed = a.copy()
-    counts = delta['prepared'].copy()
-    if before_dispatch:
-        request = dict(job=a['generation'], n=200, k=9, raw=source['sourceHex'][:2 * 1487])
-        changed['equihash'] = dict(request=request, valid=True)
-        counts.update(headerProcesses=1, headerInputBytes=len(wire(request)),
-                      headerOutputBytes=len(wire(changed['equihash'])))
-    elif reason == 'equihash':
-        counts['sliceBytes'] = 1487  # Projection only, losing the dispatched request.
-    elif key == 'h603-duplicate-nullifiers':
-        changed['equihash'] = dict(a['equihash'], valid=False)
-        counts['headerOutputBytes'] = len(wire(changed['equihash']))
-    else:
-        del changed['equihash']
-        for field in ('Processes', 'InputBytes', 'OutputBytes', 'ErrorBytes'):
-            counts.pop('header' + field, None)
-    reject(lambda: attempt(key, source, changed, args[3], dict(delta, prepared=counts), *args[5:]), error)
-    passed.add(label)
+        def omit(changed, counts):
+            for field in fields:
+                del changed[field]
+            for field in ('Processes', 'InputBytes', 'OutputBytes', 'ErrorBytes'):
+                counts.pop('header' + field, None)
+        mutate('missing-header-before-script-error', 'missing header exchange', omit)
+    elif key == 'h603-duplicate-nullifiers' or (compact and key == 'h600'):
+        label = 'false-header-before-accepted' if compact else 'false-header-before-duplicate'
+        mutate(label, 'header verdict' if mode == 'native' else 'local Equihash result', wrong_verdict)
+
+    if compact and key == 'h600':
+        if mode != 'native':
+            mutate('missing-physical-compression', 'reached Equihash BLAKE compressions',
+                   lambda _, c: c.subtract(bBlocks=1))
+            mutate('foreign-local-header-owner', 'local Equihash session',
+                   lambda r, _: r['localEquihash'].update(session=session ^ 1))
+        if mode == 'local':
+            mutate('hidden-native-header-frame', 'header processes',
+                   lambda _, c: c.update(headerProcesses=1))
+        if mode == 'comparison':
+            mutate('missing-comparison-receipt', 'missing header exchange',
+                   lambda r, _: r.pop('equihashComparison'))
 
 
 def challenge(args, passed):
@@ -245,6 +279,11 @@ def check_wall(info):
 
 def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sessions):
     info = load(folder / 'sample.json')
+    if 'origin' in run:
+        same(info['origin'], run['origin'], 'campaign origin')
+    header_mode = run.get('headerMode', 'native')
+    if 'headerMode' in run or 'headerMode' in info:
+        same(info.get('headerMode'), header_mode, 'campaign header mode')
     selection = info['origin'] == 'selection'
     executable = 'nu8_selection' if selection else 'nu8_acceptance'
     files = {'requests.jsonl', 'responses.jsonl', 'diagnostics.log'}
@@ -263,13 +302,7 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
         same(recorded['sha256'], digest(f), 'profile/origin digest')
         same(recorded['bytes'], f.stat().st_size, 'original size')
     providers = run['providers']
-    argv = [info['executable']['path']]
-    if info['backend'] == 'local':
-        argv.append('--local-bonsai')
-    else:
-        same(info['backend'], 'native', 'backend')
-    if not funded:
-        argv.append('--legacy-h600')
+    argv = [info['executable']['path'], *worker_options(info['origin'], info['backend'], header_mode)]
     argv.extend(x['path'] for x in info['inputs'])
     argv.extend(providers[k]['path'] for k in ('sha', 'blake', 'native', 'pq'))
     argv.extend([providers['pq']['sha256'], digest(LOCK), providers['shielded']['path']])
@@ -348,10 +381,10 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
                 source_budget(source)
                 delta = {stage: log.take(stage) for stage in ['attempt', *a['stages']]}
                 args = (key, source, a, nonce, delta, parents[a['parent']], info['backend'],
-                        providers['pq']['sha256'], diagnostics, run['baseline'])
+                        providers['pq']['sha256'], diagnostics, run['baseline'], header_mode)
                 result, child = attempt(*args)
                 if controls is not None:
-                    challenge_header(args, controls)
+                    challenge_header(args, controls, compact=info['origin'] == 'header-sample')
                     if not selection:
                         challenge(args, controls)
                     if label == 'costly-prefix' and ordinal == 1:
@@ -408,9 +441,13 @@ def spread(values):
     return [min(values), median(values), max(values)]
 
 
-def verify(run_dir, inputs, sites_path, controls=False):
+def verify(run_dir, inputs, sites_path, controls=False, *, header_mode=None):
     run, sites = load(run_dir / 'run.json'), load(sites_path)
     same(run['schema'], 'nu8-cost/1', 'producer schema')
+    recorded_mode = run.get('headerMode', 'native')
+    need(recorded_mode in HEADER_FLAGS, 'campaign header mode')
+    if header_mode is not None:
+        same(recorded_mode, header_mode, 'requested header mode')
     same(run['sitesSha256'], digest(sites_path), 'instrumentation manifest')
     same(run['cases'], digest(inputs / 'cases.json'), 'case identity')
     same(set(run['providers']), set(NATIVE), 'provider inventory')
@@ -419,7 +456,12 @@ def verify(run_dir, inputs, sites_path, controls=False):
     same(set(sites['counters']), set.union(*STAGES.values()) | {'stateObservations', 'switches', 'rewinds'},
          'classified probe counters')
     for module, roles in SITES.items():
-        exact(sites['modules'][module]['sites'], roles, 'counter coverage')
+        if module == SELECT and 'nu8_selection' not in sites['modules']:
+            continue
+        observed = sites['modules'][module]['sites']
+        if module == SHIELDED and observed == LEGACY_SHIELDED_SITES:
+            continue
+        exact(observed, roles, 'counter coverage')
     sources = load(run_dir / 'producer.json')
     same(source_digest(sources), run['sourceSha256'], 'recorded producer closure')
     if not run['baseline']:
@@ -448,16 +490,25 @@ def verify(run_dir, inputs, sites_path, controls=False):
             same(current, signature, 'observer noninterference: full semantic frames')
             measured.append(actor)
     if controls:
-        if signature[0] == 'selection':
+        if signature[0] == 'header-sample':
+            expected = {'missing-rejected-header-extract', 'false-header-before-accepted'}
+            if recorded_mode != 'native':
+                expected |= {'missing-physical-compression', 'foreign-local-header-owner'}
+                expected.add('hidden-native-header-frame' if recorded_mode == 'local' else 'missing-comparison-receipt')
+            same(passed, expected, 'compact header challenges')
+        elif signature[0] == 'selection':
             same(passed, {'spurious-header-local-future', 'spurious-header-context',
                           'missing-header-before-script-error'}, 'selection challenges')
         elif signature[0] == 'limits':
             same(len(passed), 20, 'limits challenges')
         else:
             same(len(passed), 23, 'regression challenges')
-    return dict(runSha256=digest(run_dir / 'run.json'), challenges=sorted(passed or []), actors=measured,
-                wallSpread={m: spread([x['wallSeconds'] for x in measured if x['tracing'] == m])
-                            for m in ('operations', 'standard')})
+    report = dict(runSha256=digest(run_dir / 'run.json'), challenges=sorted(passed or []), actors=measured,
+                  wallSpread={m: spread([x['wallSeconds'] for x in measured if x['tracing'] == m])
+                              for m in ('operations', 'standard')})
+    if 'headerMode' in run:
+        report['headerMode'] = recorded_mode
+    return report
 
 
 if __name__ == '__main__':
@@ -466,9 +517,10 @@ if __name__ == '__main__':
     parser.add_argument('inputs', type=Path)
     parser.add_argument('sites', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--controls', action='store_true', help='run on limits, expired or selection campaigns')
+    parser.add_argument('--controls', action='store_true', help='run on limits, expired, selection or header-sample campaigns')
+    parser.add_argument('--header-mode', choices=HEADER_FLAGS, help='require this Equihash mode in the recorded campaign')
     args = parser.parse_args()
-    report = verify(args.run, args.inputs, args.sites, args.controls)
+    report = verify(args.run, args.inputs, args.sites, args.controls, header_mode=args.header_mode)
     encoded = wire(report)
     if args.output.exists():
         same(args.output.read_bytes(), encoded, 'derived cost report')

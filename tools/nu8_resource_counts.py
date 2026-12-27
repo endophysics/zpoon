@@ -269,20 +269,28 @@ def expected_prefix(name, raw, received_at, local_future):
     return stage, reason, reason != 'equihash'
 
 
-def header_exchange(raw, a, pow_params, valid, session=None):
+HEADER_RECEIPTS = {
+    'native': {'equihash'},
+    'local': {'localEquihash'},
+    'comparison': {'localEquihash', 'equihash', 'equihashComparison'},
+}
+
+
+def header_exchange(raw, a, pow_params, valid, session=None, *, header_mode='native'):
+    expected_fields = HEADER_RECEIPTS[header_mode] if valid is not None else set()
+    observed = a.keys() & HEADER_RECEIPTS['comparison']
+    need(not observed - expected_fields, 'unexpected header exchange')
+    need(not expected_fields - observed, 'missing header exchange')
     if valid is None:
-        need(not any(k in a for k in ('equihash','localEquihash','equihashComparison')),
-             'unexpected header exchange')
         return None
     expected = equihash.request(raw, a['generation'], pow_params['equihashN'], pow_params['equihashK'])
-    if 'localEquihash' in a:
+    if header_mode != 'native':
         equihash.local(a, expected, valid, session)
-        if 'equihashComparison' not in a:
-            need('equihash' not in a, 'hidden native header exchange')
-            return None
+    if header_mode == 'local':
+        return None
+    if header_mode == 'comparison':
         exact(a['equihashComparison'], dict(implementation='native-equihash',
-              result=dict(request=expected,valid=valid)), 'strict header comparison')
-    need('equihash' in a, 'missing header exchange')
+              result=dict(request=expected, valid=valid)), 'strict header comparison')
     reply = a['equihash']
     need(type(reply) is dict and reply.keys() == {'request', 'valid'}, 'header response schema')
     exact(reply['request'], expected, 'header source')
@@ -290,7 +298,20 @@ def header_exchange(raw, a, pow_params, valid, session=None):
     return dict(request=expected, valid=valid)
 
 
-def attempt(key, source, a, client, by_stage, parent, backend, binary, diagnostics, baseline):
+def header_cost(counts, widths, local):
+    request, response = widths['headerRequest'], widths['headerResponse']
+    child_io(counts, 'header', request['count'], request['total'], response['total'])
+    same(counts['localEquihashChecks'], int(local is not None), 'reached local header checks')
+    hashes, blocks = (local['work']['leafHashes'], local['work']['compressions']) if local else (0, 0)
+    same(counts['bEquihashCalls'], hashes, 'reached Equihash BLAKE calls')
+    same(counts['bEquihashBytes'], 144 * hashes, 'Equihash BLAKE input extent')
+    same(counts['bEquihashExpectedBlocks'], blocks, 'Equihash BLAKE padding blocks')
+    # The prepared interval admits no other BLAKE2b family. Unlike the
+    # expected-block counter, this is incremented inside the compression.
+    same(counts['bBlocks'], blocks, 'reached Equihash BLAKE compressions')
+
+
+def attempt(key, source, a, client, by_stage, parent, backend, binary, diagnostics, baseline, header_mode='native'):
     name = ALIASES.get(key, key)
     case = stages.C if name == 'h602-bad-pq-signature' else stages.ORIGINALS.get(name, name)
     raw = bytes.fromhex(source['sourceHex'])
@@ -305,18 +326,12 @@ def attempt(key, source, a, client, by_stage, parent, backend, binary, diagnosti
     same(a['parent'], raw[4:36][::-1].hex(), 'parent header')
     same(a['profile'], parent['profile'], 'profile')
     same(a['height'], parent['snapshot']['height'] + 1, 'checked predecessor')
-    exchange = header_exchange(raw, a, consensus['pow'], valid, client)
+    exchange = header_exchange(raw, a, consensus['pow'], valid, client, header_mode=header_mode)
     local_header = a.get('localEquihash')
     widths = header_frames(exchange, local_header)
-    request, response = widths['headerRequest'], widths['headerResponse']
+    if 'prepared' in by_stage:
+        header_cost(by_stage['prepared'], widths, local_header)
     c = sum(by_stage.values(), Counter())
-    child_io(c, 'header', request['count'], request['total'], response['total'])
-    same(c['localEquihashChecks'], int(local_header is not None), 'reached local header checks')
-    if local_header is not None:
-        work = local_header['work']
-        same(c['bEquihashCalls'], work['leafHashes'], 'reached Equihash BLAKE calls')
-        same(c['bEquihashExpectedBlocks'], work['compressions'], 'reached Equihash BLAKE blocks')
-        same(c['bEquihashBytes'], 144 * work['leafHashes'], 'Equihash BLAKE input extent')
     b = len(raw)
     result = dict(name=key, source=digest, height=a['height'], status=a['status'], generation=a['generation'],
                   reason=a.get('reason'), parent=a['parent'], rawBytes=b, countBudget=b//10,

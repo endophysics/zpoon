@@ -1,5 +1,7 @@
 """Price reached NU8 header operations separately from native transport."""
 
+HEADER_FLAGS = {'native': (), 'local': ('--local-equihash',), 'comparison': ('--compare-equihash',)}
+
 AXES = ('decodedIndices', 'decodedBits', 'leafHashes', 'compressions', 'xorBits',
         'duplicateComparisons', 'orderComparisons')
 

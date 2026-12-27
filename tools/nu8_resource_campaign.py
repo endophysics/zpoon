@@ -13,6 +13,7 @@ from bonsai_session import Session
 from integrity import read_contract
 from nu8_acceptance_campaign import Step
 from nu8_acceptance_projection import LIVE_PROFILE
+from nu8_equihash_accounting import HEADER_FLAGS
 from nu8_selection_campaign import request as selection_request
 from nu8_selection_scenarios import originals, scenario, wire
 from observations import identity, sha256, source_digest, source_inventory
@@ -23,6 +24,9 @@ PROVIDERS = {'sha': 'target-1/release', 'blake': 'target-1/release', 'native': '
 
 
 def acceptance(origin):
+    if origin == 'header-sample':
+        invalid = 'h600-invalid-equihash'
+        return [Step(invalid, (invalid,), status='rejected'), Step(A, (A,))]
     if origin == 'limits':
         # Replace the PQ sibling privately with H601–602; failure on H603
         # must retire both private edges without exposing either child.
@@ -79,16 +83,19 @@ def workers(root, optimized):
     return programs(paths)
 
 
-def launch(executable, providers, inputs, origin, mode):
+def worker_options(origin, mode, header_mode):
+    if header_mode not in HEADER_FLAGS or mode not in ('native', 'local'):
+        raise ValueError('unknown header or Bonsai mode')
+    return [*HEADER_FLAGS[header_mode], *(['--local-bonsai'] if mode == 'local' else []),
+            *(['--legacy-h600'] if origin != 'funded' else [])]
+
+
+def launch(executable, providers, inputs, origin, mode, header_mode='native'):
     funded = origin == 'funded'
     profile = LIVE_PROFILE if funded else ROOT / PROFILE
     history = inputs / ('LivePrefix' if funded else 'Prefix-complete')
     paths = [profile, history / 'initialize.jsonl', history / 'advance.jsonl']
-    cmd = [str(executable)]
-    if mode == 'local':
-        cmd.append('--local-bonsai')
-    if not funded:
-        cmd.append('--legacy-h600')
+    cmd = [str(executable), *worker_options(origin, mode, header_mode)]
     cmd.extend(str(p) for p in paths)
     cmd.extend(providers[k]['path'] for k in ('sha', 'blake', 'native', 'pq'))
     cmd.extend([providers['pq']['sha256'], sha256(LOCK), providers['shielded']['path']])
@@ -110,10 +117,10 @@ def cpu(r):
     return r.ru_utime + r.ru_stime
 
 
-def observe(out, executable, providers, inputs, origin, mode, probed):
+def observe(out, executable, providers, inputs, origin, mode, probed, *, header_mode='native'):
     seq = steps(inputs, origin)
     cases = json.loads((inputs / 'cases.json').read_bytes())
-    command, sources = launch(executable, providers, inputs, origin, mode)
+    command, sources = launch(executable, providers, inputs, origin, mode, header_mode)
     selection = origin == 'selection'
     out.mkdir()
     timestamps = []
@@ -156,7 +163,8 @@ def observe(out, executable, providers, inputs, origin, mode, probed):
     finally:
         if probed:
             del os.environ['ZPOON_NU8_COST_FILE']
-    return {'origin': origin, 'backend': mode, 'tracing': 'operations' if probed else 'standard',
+    return {'origin': origin, 'backend': mode, 'headerMode': header_mode,
+            'tracing': 'operations' if probed else 'standard',
             'inputs': sources, 'executable': identity(executable, executable=True), 'argv': command,
             'wallNs': end - start, 'wallSeconds': (end - start) / 1e9,
             'reapedChildCpuSeconds': cpu(after) - cpu(before),
@@ -170,8 +178,11 @@ def main():
     parser.add_argument('out', type=Path)
     parser.add_argument('--probe', type=Path, required=True)
     parser.add_argument('--base', type=Path, default=ROOT / 'lean/.lake/build/bin')
-    parser.add_argument('--mode', choices=['native', 'local'], required=True)
-    parser.add_argument('--origin', choices=['expired', 'funded', 'selection', 'signing', 'limits'], required=True)
+    parser.add_argument('--mode', choices=['native', 'local'], required=True, help='Bonsai backend')
+    parser.add_argument('--header-mode', choices=HEADER_FLAGS, default='native',
+                        help='Equihash backend, independent of --mode')
+    parser.add_argument('--origin', choices=['expired', 'funded', 'selection', 'signing', 'limits', 'header-sample'],
+                        required=True, help='header-sample runs only the invalid and valid H600 siblings')
     parser.add_argument('--samples', type=int, default=3)
     parser.add_argument('--release-shielded', action='store_true',
                         help='same locked no-default-features provider, compiled with --release')
@@ -192,6 +203,7 @@ def main():
     baseline = args.base.resolve() != ROOT / 'lean/.lake/build/bin'
     original = args.base.resolve() / 'SigningExec.lean' if baseline else ROOT / 'lean/Zcash/Experimental/NU8/Coins/SigningExec.lean'
     inventory = {'schema': 'nu8-cost/1', 'producer': 'nu8_resource_campaign', 'sourceSha256': source_digest(sources),
+                 'origin': args.origin, 'headerMode': args.header_mode,
                  'signing': sha256(original), 'baseline': baseline,
                  'build': 'Lake release; provider profiles per executable path',
                  'rayonThreads': os.environ.get('RAYON_NUM_THREADS'),
@@ -208,7 +220,8 @@ def main():
     for i in range(args.samples):
         for active in ((True, False) if i % 2 == 0 else (False, True)):
             path = out / (str(i) + ('-probed' if active else '-plain'))
-            result = observe(path, probe if active else base, providers, inputs, args.origin, args.mode, active)
+            result = observe(path, probe if active else base, providers, inputs, args.origin, args.mode, active,
+                             header_mode=args.header_mode)
             (path / 'sample.json').write_bytes(wire(dict(result, sample=i)))
             print(path.name, result['wallSeconds'], flush=True)
 
