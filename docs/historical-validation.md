@@ -124,6 +124,10 @@ meaning. Neither check replaces ordinary authorization or turns provider
 disagreement into consensus rejection. A successful recovery must still
 pass the ordinary funding and completion gates before publication; on a
 retained branch a failed candidate does not replace the live parent.
+If a native job fails, an earlier positive modern recovery in that exact
+receipt prefix must still pass its local checks. A forged positive is a
+provider failure. Missing future jobs are not demanded, and a genuine
+negative with consistent earlier replies retains its original classification.
 
 ## Greatest-work selection
 

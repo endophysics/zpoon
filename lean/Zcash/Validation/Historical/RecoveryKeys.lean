@@ -67,7 +67,9 @@ def checkSaplingM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.
   let some v := SaplingRecovery.selected scope.commitments.projection | return .ok ()
   let outputs := (SaplingAuthorization.componentOf v).outputs
   if outputs.isEmpty then return .ok ()
-  let [r] := SaplingRecovery.responses receipts | return .error .cardinality
+  let rows := SaplingRecovery.responses receipts
+  if rows.isEmpty && exactFailedPrefix scope.prepared scope.prepared.jobs receipts then return .ok ()
+  let [r] := rows | return .error .cardinality
   unless r.ok do return .ok ()
   unless scope.prepared.effective.sapling.coinbaseNotes = true ∧
       scope.prepared.effective.sapling.plaintextVersion = 2 ∧ v.branch = branchId scope.prepared.era ∧
@@ -80,18 +82,22 @@ def checkIronwoodM [Monad m] (observe : Observe m) (scope : MixedBlockValidation
   if receipts.any (fun r => r.job.kind != .ironwoodCoinbaseRecovery && !r.ironwoodRecovery.isEmpty) then
     return .error .association
   let some v := IronwoodRecovery.selected scope.commitments.projection | return .ok ()
-  let [r] := IronwoodRecovery.responses receipts | return .error .cardinality
+  let rows := IronwoodRecovery.responses receipts
+  if rows.isEmpty && exactFailedPrefix scope.prepared scope.prepared.jobs receipts then return .ok ()
+  let [r] := rows | return .error .cardinality
   unless r.ok do return .ok ()
   unless scope.prepared.era.hasIronwood = true ∧ v.branchId.toNat = branchId scope.prepared.era ∧
       IronwoodRecovery.jobs scope.prepared = [r.job] ∧ r.job = IronwoodRecovery.expected scope.prepared do
     return .error .association
   ironwoodRowsM observe r.job v scope.prepared.block.rawSha256 0 v.ironwood.actions r.ironwoodRecovery r.recoveredOutputs
 
-/-- The extension is a veto on associated positive claims, not a second native
-    receipt classifier. The ordinary finisher owns missing, foreign, malformed
-    or negative receipt sequences. V4 has no selected recovery plan here. -/
+/-- A terminal native failure does not vouch for preceding positive recovery
+    transcripts. Check those that were reached, without demanding future jobs
+    or replaying the failed operation itself. The ordinary finisher still owns
+    malformed job sequences and the original negative. -/
 def checkM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) : m (Except Error Unit) := do
-  unless receipts.map (·.job) == scope.prepared.jobs && receipts.all (·.ok) do return .ok ()
+  unless (receipts.map (·.job) == scope.prepared.jobs && receipts.all (·.ok)) ||
+      exactFailedPrefix scope.prepared scope.prepared.jobs receipts do return .ok ()
   match ← checkSaplingM observe scope receipts with
   | .error e => return .error (.saplingRecovery e)
   | .ok () => return (← checkIronwoodM observe scope receipts).mapError .ironwoodRecovery
