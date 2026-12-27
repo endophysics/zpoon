@@ -103,9 +103,10 @@ Decryption, other supplied primitive results and native proof checks remain
 external. Detaching an edge restores its checked parent; no tree is imported.
 
 Standard output remains the branch protocol. Standard error records the
-ordered local rounds and recovery calls by allocated note job. `finished` is
-the mixed finisher's result **before** the recovery veto, not publication;
-only the controller response determines which state is live.
+ordered local rounds and recovery calls by allocated note job. `finished`
+reports whether the mixed finisher succeeded, not publication. Without
+local recovery keys the Pedersen-only check can still veto that success.
+Only the controller response determines which state is live.
 
 ### Local recovery keys
 
@@ -137,6 +138,10 @@ signature adapter, a missing or misindexed recovery summary is an association
 failure, not evidence that the later transaction is invalid.
 A failed Sapling V5/V6 or Ironwood V6 recovery cannot return a successful
 summary or trace. The local key gate checks this on typed and decoded rows.
+The retained key route checks the authorized receipts immediately after
+job allocation and Script enrichment. A local refusal goes to the same
+inspector and stops before ordinary replay, tree work or provisional
+completion: `finished` is false and no recovered summaries are reported.
 On a retained branch, a later transparent Script, amount or funding
 rejection does not excuse a contradictory recovery, even when every
 native job reported success. Successful candidates still require the
