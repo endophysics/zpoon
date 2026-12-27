@@ -370,7 +370,7 @@ _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
 _EXPERIMENTAL_BRIDGES = {
     _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
     _NU8_RED_JUBJUB_TARGET: "Zcash.Experimental.NU8.Acceptance.RedJubjub",
-    _NU8_PEDERSEN_TARGET: "Zcash.Experimental.NU8.Acceptance.ProtocolPedersenProofs",
+    _NU8_PEDERSEN_TARGET: "Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory",
     "V7Lifecycle": LEGACY_PROOF_CLIENTS["V7Lifecycle"],
 }
 _LINKED_STARTUP_TIMEOUT = 30

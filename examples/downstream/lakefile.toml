@@ -117,6 +117,9 @@ name = "NU8ProtocolSinsemilla"
 [[lean_lib]]
 name = "NU8ProtocolPedersen"
 
+[[lean_lib]]
+name = "NU8PedersenRuntime"
+
 # Explicit opt-in; its root imports the reviewed experimental consumer set.
 [[lean_lib]]
 name = "NU8Consumer"

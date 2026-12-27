@@ -49,16 +49,22 @@ private theorem catch_success {v : IO (Except Failure (Ready q))} {s out t}
 private theorem admitted_result {p session log observe} {b : Backend IO} {q out s t}
     (hashes : b.send = Digest.send Digest.sha)
     (collects : b.collect = configuredCollect p session log observe)
-    (ok : validateM b q s = .ok (.ok out) t) : ∃ a : Admitted q out, a.backend = b := by
+    (ok : validateM b q s = .ok (.ok out) t) :
+    ∃ a : Admitted q out, a.backend = b ∧ a.observer = observe := by
   obtain ⟨c,w,r,reply,a,trees,mmr,ran⟩ := validateIO_steps ok
   obtain ⟨s,t,collection⟩ := ran.collected
   rw [collects] at collection
-  exact ⟨⟨b,observe,c,w,r,reply,a,trees,mmr,ran,hashes,configured_answers collection⟩,rfl⟩
+  exact ⟨⟨b,observe,c,w,r,reply,a,trees,mmr,ran,hashes,configured_answers collection⟩,rfl,rfl⟩
 
-/-- On success, the actual collector uses the selected local exchanges and
-has entered the exact profile check. No assertion about a returned tree is
-part of this runtime dispatch witness. -/
-structure Modes (p : NU8Acceptance.Providers) {q out} (a : Admitted q out) : Prop where
+/-- On success, bind the backend and its collector to the same configured
+build, session, candidate, ordered work and returned answers. In particular
+an empty PQ schedule cannot make an unrelated build admissible here. -/
+structure Modes (p : NU8Acceptance.Providers) (session : Nat) {q out}
+    (a : Admitted q out) : Prop where private mk ::
+  build : a.backend.build = p.scripts.pq.identity
+  collector : ∃ log, a.backend.collect = configuredCollect p session log a.observer ∧
+    Returned (configuredCollect p session log a.observer a.candidate a.work.plan) (.ok a.answers)
+  validation : Returned (validateM a.backend q) (.ok out)
   sapling : p.localPedersen = true →
     Zcash.Validation.Historical.ConcretePedersen.checkProfile q.before.profile = true ∧
     ∃ log, a.backend.sapling = ProtocolPedersen.sapling (NU8ProtocolPedersen.observe log)
@@ -67,6 +73,7 @@ structure Modes (p : NU8Acceptance.Providers) {q out} (a : Admitted q out) : Pro
 
 private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} {q out s t}
     (hashes : b.send = Digest.send Digest.sha)
+    (build : b.build = p.scripts.pq.identity)
     (collects : b.collect = configuredCollect p session log observe)
     (ran : (let selected := if p.localPedersen then
               ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
@@ -74,7 +81,7 @@ private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} 
               ProtocolSinsemilla.withLocalTree selected (NU8ProtocolSinsemilla.observe aLog) else selected
             let run := validateM selected q
             if p.localPedersen then ProtocolPedersen.withProfile q run else run) s = .ok (.ok out) t) :
-    ∃ a : Admitted q out, Modes p a := by
+    ∃ a : Admitted q out, Modes p session a := by
   let sapling := if p.localPedersen then ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
   let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree sapling
     (NU8ProtocolSinsemilla.observe aLog) else sapling
@@ -90,12 +97,16 @@ private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} 
       · rename_i passed
         exact ⟨ran,fun _ => passed⟩
       · split at ran <;> cases ran
-  have fields : selected.send = b.send ∧ selected.collect = b.collect := by
-    constructor <;> cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
+  have fields : selected.send = b.send ∧ selected.collect = b.collect ∧ selected.build = b.build := by
+    refine ⟨?_,?_,?_⟩ <;> cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
       simp only [selected,sapling,hp,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
-  obtain ⟨a,associated⟩ := admitted_result (p := p) (session := session) (log := log) (observe := observe)
-    (fields.1.trans hashes) (fields.2.trans collects) succeeded.1
-  refine ⟨a,⟨fun h => ⟨succeeded.2 h,sLog,?_⟩,fun h => ⟨aLog,?_⟩⟩⟩
+  obtain ⟨a,associated,observer⟩ := admitted_result (p := p) (session := session) (log := log) (observe := observe)
+    (fields.1.trans hashes) (fields.2.1.trans collects) succeeded.1
+  have collector : a.backend.collect = configuredCollect p session log a.observer := by
+    rw [associated,observer,fields.2.1,collects]
+  refine ⟨a,⟨associated ▸ fields.2.2.trans build,⟨log,collector,collector ▸ a.execution.collected⟩,
+    associated ▸ (⟨s,t,succeeded.1⟩ : Returned (validateM selected q) (.ok out)),
+    fun h => ⟨succeeded.2 h,sLog,?_⟩,fun h => ⟨aLog,?_⟩⟩⟩
   · rw [associated]
     simp only [selected,sapling,h,↓reduceIte]
     cases p.localSinsemilla <;> rfl
@@ -109,7 +120,7 @@ of the validation that was really entered. Both worker modes and the local
 Action-tree wrapper discharge collection obligations, not provider axioms. -/
 theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub = true)
     (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
-    ∃ a : Admitted q out, Modes p a := by
+    ∃ a : Admitted q out, Modes p session a := by
   unfold productionAttempt NU8Acceptance.attempt at returned
   dsimp only at returned
   obtain ⟨job,_,_,go⟩ := returned_bind returned
@@ -159,7 +170,7 @@ theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub =
             cases rest
             simp only [id_eq] at ran
             refine modes_result (p := p) (session := session) (log := log) (observe := observe)
-              rfl ?_ (catch_success ran)
+              rfl rfl ?_ (catch_success ran)
             unfold configuredCollect
             simp only [observe]
             cases p.workers <;> rfl

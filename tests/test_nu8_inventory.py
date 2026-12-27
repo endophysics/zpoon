@@ -157,7 +157,8 @@ class InventoryControls(unittest.TestCase):
     def test_experimental_target_is_not_default(self):
         path = self.root / "lakefile.toml"
         original = path.read_text()
-        for name in ("NU8Consumer", "NU8ProtocolPedersen", "V7Envelope", "V7Lifecycle", "HistoricalPoseidon"):
+        for name in ("NU8Consumer", "NU8ProtocolPedersen", "NU8PedersenRuntime", "V7Envelope",
+                     "V7Lifecycle", "HistoricalPoseidon"):
             with self.subTest(name=name):
                 path.write_text(original.replace('defaultTargets = [', f'defaultTargets = ["{name}", '))
                 with self.assertRaises(ValueError):

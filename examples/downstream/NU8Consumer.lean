@@ -15,6 +15,7 @@ import NU8PallasComposition
 import NU8RedPallasComposition
 import NU8ProtocolSinsemilla
 import NU8ProtocolPedersen
+import NU8PedersenRuntime
 import V7State
 import Zip219
 import FeesNsm

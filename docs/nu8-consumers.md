@@ -100,13 +100,16 @@ comparisons can still veto publication; the modern route opens no native
 Sapling compression stream. Its tree job still binds the original attempt.
 `saplingTreeMode` and the `sapling` rows identify the reached local calls.
 
-The pure opt-in is `Zcash.Experimental.NU8.Acceptance.ProtocolPedersenProofs`.
-Its source-indexed results include the installed frontier, count and root,
-exact per-output positions and the use of the installed root in the MMR.
-The IO publication client is `Zcash.Runtime.NU8PedersenPublication`; its
-combined-mode theorem links the real collector and selected replacement to
-those results without assuming Sapling-compression or whole-append truth
-or an externally asserted empty-root agreement. These results still depend
+The pure opt-in is `Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory`.
+`output_of_original` maps a transaction and output index to the absolute
+position in the installed tree, even when two commitment values coincide.
+`across` combines the checked tree history with the other historical
+authorizations, without requiring the Sapling whole-append callback.
+`Zcash.Runtime.NU8PedersenPublication.publication_source` relates the IO
+replacement to the greatest eligible work in the certified registry. It
+requires the selected PQ build, the actual collector's residual meanings
+and a certified retained prefix. It does not assume Sapling compression,
+whole-append truth or empty-root agreement. These results still depend
 on the authenticated parent representation, post-activation Equihash,
 remaining authorization and proof meanings, recovery, and scoped resource
 and provider availability for progress. Ordinary allowed Sapling transfers
@@ -116,8 +119,9 @@ net-increasing transfers remain prohibited.
 For the pure client, run
 `python3 -B tools/public_consumer.py --target NU8ProtocolPedersen` from the
 repository root. The separate `NU8PedersenRuntime.lean` example applies the
-production IO publication theorem through its explicit runtime import; it
-does not extend the pure client's import surface.
+production IO publication theorem through its explicit runtime import.
+`NU8Consumer` includes both examples. The pure client remains independently
+selectable and does not import the runtime.
 
 From `examples/downstream`, check and build the opt-in aggregate separately:
 
