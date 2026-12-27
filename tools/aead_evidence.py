@@ -160,7 +160,8 @@ def controls(root):
         relocated = Path(tmp) / 'relocated'
         shutil.copytree(root, relocated)
         check(relocated)
-        paths = ('lean.stdin.jsonl', 'lean.stdout.jsonl', 'lean.identity.json', 'openssl.identity.json', MANIFEST)
+        sdk = 'original/ironwood/sdk.json'
+        paths = ('lean.stdin.jsonl', 'lean.stdout.jsonl', 'lean.identity.json', 'openssl.identity.json', sdk, MANIFEST)
         for name, expected in (
             ('stale-digest', 'bundle seal mismatch'),
             ('resealed-memo', 'Lean values, reached operations or statuses'),
@@ -170,6 +171,10 @@ def controls(root):
             ('resealed-missing-openssl-identity', 'missing required role: openssl.identity.json'),
             ('resealed-substituted-openssl-identity', 'OpenSSL actor identity'),
             ('resealed-limit-1-textLength-true', 'original Lean requests'),
+            ('resealed-ironwood-ordinal', 'original Ironwood occurrence'),
+            ('resealed-ironwood-span', 'original Ironwood occurrence'),
+            ('resealed-ironwood-omission', 'original Ironwood late failure roster'),
+            ('resealed-ironwood-duplicate', 'original Ironwood late failure roster'),
         ):
             actor_path = relocated / 'lean.identity.json'
             actor = load(actor_path)
@@ -193,6 +198,29 @@ def controls(root):
                 limit['textLength'] = True
                 q.dump(stdin, cases)
                 actor['stdin'] = q.fingerprint(stdin)
+            elif name.startswith('resealed-ironwood-'):
+                data = load(relocated / sdk)
+                first = data['positives'][0]
+                if name.endswith('-ordinal'):
+                    first['trace']['actionIndex'] = False
+                elif name.endswith('-span'):
+                    first['span'][0] = False
+                else:
+                    # Drop or replace the paired observation on both sides,
+                    # including the successful actor's stream fingerprints.
+                    duplicate = name.endswith('-duplicate')
+                    def replace(rows, prefix):
+                        donor = next(r for r in rows if r['id'] == prefix + 'late-commit')
+                        at = next(i for i, r in enumerate(rows) if r['id'] == prefix + 'late-epk')
+                        rows[at:at+1] = [donor] if duplicate else []
+                    replace(data['negatives'], '')
+                    for stream in ('stdin', 'stdout'):
+                        path = relocated / f'lean.{stream}.jsonl'
+                        rows = q.records(path)
+                        replace(rows, 'ironwood-')
+                        q.dump(path, rows)
+                        actor[stream] = q.fingerprint(path)
+                (relocated / sdk).write_text(json.dumps(data))
             elif name.startswith('resealed-lean-exit-'):
                 actor['exit'] = 1 if name.endswith('-1') else False
             elif name == 'resealed-missing-openssl-identity':

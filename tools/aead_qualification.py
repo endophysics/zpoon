@@ -299,17 +299,21 @@ def recovery(bundle):
 
     iron = decode((bundle / 'original/ironwood/sdk.json').read_text())
     raw = bytes.fromhex(iron['fixtureRaw'])
-    require(sha256(raw).hexdigest() == iron['fixtureSha256'] and len(iron['positives']) == 2, 'original multi-Action input')
+    require(sha256(raw).hexdigest() == iron['fixtureSha256'] and len(raw) == 2 * 820 and
+            [case['id'] for case in iron['positives']] == ['sdk-0', 'sdk-1'], 'original multi-Action input')
     for i, case in enumerate(iron['positives']):
-        start, stop = case['span']
+        start, stop = i * 820, (i + 1) * 820
         trace = case['trace']
-        require(stop - start == 820 and start == i * 820 and trace['actionIndex'] == i and
-                raw[start:stop].hex() == trace['action'] and trace['rawSha256'] == iron['fixtureSha256'] and
-                trace['calls'][5]['output'] == trace['sdkPlaintext'], 'original Ironwood span and plaintext')
+        require(equal(case['span'], [start, stop]) and equal(trace['actionIndex'], i) and
+                equal(trace['branchId'], 0x37A5165B), 'original Ironwood occurrence')
+        require(raw[start:stop].hex() == trace['action'] and trace['rawSha256'] == iron['fixtureSha256'] and
+                trace['calls'][5]['output'] == trace['sdkPlaintext'] == case['sdk']['plaintext'],
+                'original Ironwood source and plaintext')
         put(f'ironwood-native-action-{i}', 'ironwood', raw, start, trace['calls'])
-    for case in iron['negatives']:
-        if case['id'] not in {'late-commit', 'late-epk'}:
-            continue
+    # Only the two authenticated late failures are run by this component.
+    later = [c for c in iron['negatives'] if c['id'] in ('late-commit', 'late-epk')]
+    require([c['id'] for c in later] == ['late-commit', 'late-epk'], 'original Ironwood late failure roster')
+    for case in later:
         require(case['sdk'] is None, 'original SDK later negative')
         late_commit = case['id'] == 'late-commit'
         put('ironwood-' + case['id'], 'ironwood', bytes.fromhex(case['action']), 0,
