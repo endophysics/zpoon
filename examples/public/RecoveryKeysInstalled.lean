@@ -63,7 +63,7 @@ public theorem publishedSapling {interp c keys blocks} {edge : Edge} {v r} {p : 
     (response : SaplingRecovery.responses edge.result.receipts = [r])
     (residual : ∀ t ∈ r.saplingRecovery, Recovery.KeyResidual p.aead t.calls) :
     SaplingRecovery.AcceptedBundle (Recovery.keyPrimitives p) edge.source.raw edge.result v r := by
-  have installed := (switch_guardRecoveryKeys (validate_refines interp) prior success).1
+  have installed := ((validateRecoveryKeys_refines interp).switch_success prior success).1
   exact installed.history.saplingRecoveryKeys member (installed.checked member) selected present response residual
 
 open Zcash.Pools.Orchard in
@@ -78,18 +78,18 @@ public theorem publishedIronwood {interp c keys blocks} {backend : Backend Id} {
     (response : IronwoodRecovery.responses edge.result.receipts = [r])
     (residual : ∀ t ∈ r.ironwoodRecovery, Recovery.KeyResidual p t.calls) :
     IronwoodRecovery.AcceptedBundle (Recovery.keyPrimitives p) edge.source.raw edge.result v r := by
-  have installed := (switch_guardRecoveryKeys sound prior success).1
+  have installed := ((validateRecoveryKeysM_refines sound).switch_success prior success).1
   exact installed.history.ironwoodRecoveryKeys member (installed.checked member) selected response residual
 
 /-- A selected local contradiction after at least one private installation
     reports progress without publishing it. A healthy retry installs exactly
     its ordinary checked result on the retained path in the fresh generation. -/
-public theorem lateVetoRetry {backend : Backend Id} {c : Controller} {keys blocks base scope x y}
+public theorem lateVetoRetry {backend : Backend Id} {c : Controller} {keys blocks base scope x y prepared reason}
     (cut : rewind c.generation c.active keys = .ok base)
     (issued : Issued (validateRecoveryKeysM backend) ⟨base, c.generation⟩ blocks scope x)
     (progressed : c.generation < scope.generation)
-    {ok : Checked scope x} (ordinary : validateM backend scope x = .ok ok) {reason}
-    (veto : RecoveryKeys.check ok.result.checked.scope ok.result.receipts = .error reason)
+    (ready : prepareM backend scope x.source = .ok prepared)
+    (veto : RecoveryKeys.check prepared (backend.authorize prepared x.receipts : Exchanges Id).receipts = .error reason)
     {retry : Checked ⟨c.active, scope.generation + 1⟩ y}
     (candidate : validateM backend ⟨c.active, scope.generation + 1⟩ y = .ok retry)
     (healthy : RecoveryKeys.check retry.result.checked.scope retry.result.receipts = .ok ()) :
@@ -97,8 +97,8 @@ public theorem lateVetoRetry {backend : Backend Id} {c : Controller} {keys block
     failed.failure = some (.finish reason) ∧ 0 < failed.progress ∧ failed.published.active = c.active ∧
       c.generation < failed.published.generation ∧ scope.generation < failed.published.generation ∧
       switchM (validateRecoveryKeysM backend) failed.published [] [y] = ⟨install retry, none, 1⟩ := by
-  have stopped := switch_recoveryKey_veto cut issued ordinary veto
-  obtain ⟨parent, fresh, privateFresh, retried⟩ := retry_after_recoveryKey_veto cut issued ordinary veto candidate
+  have stopped := switch_validateRecoveryKeysM_veto cut issued ready veto
+  obtain ⟨parent, fresh, privateFresh, retried⟩ := retry_after_validateRecoveryKeysM_veto cut issued ready veto candidate
   exact ⟨by rw [stopped], by simpa only [stopped] using Nat.sub_pos_of_lt progressed,
     parent, fresh, privateFresh, by simpa only [healthy] using retried⟩
 
