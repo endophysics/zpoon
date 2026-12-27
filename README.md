@@ -9,8 +9,9 @@ constructs state effects, and publishes only a checked result. A failed
 check does not publish its candidate state.
 
 This branch adds opt-in NU8/V7 acceptance and retained selection under a
-configured deployment. The historical routes can opt into original-header
-Equihash and V5/V6 RedJubjub; neither option changes post-activation rules.
+configured deployment. A local RedJubjub option checks Sapling signatures
+against their original per-site messages. Historical Equihash and Sapling
+Pedersen options do not change the post-activation header or tree rules.
 Main covers active and historically required rules within its documented scope.
 The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
