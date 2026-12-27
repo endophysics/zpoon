@@ -1,7 +1,7 @@
 module
 
-public import Zcash.Pools.Sapling.Recovery.KeyAgreement
-public import Zcash.Pools.Orchard.Recovery.KeyAgreement
+public import Zcash.Pools.Sapling.Recovery.KeyDomains
+public import Zcash.Pools.Orchard.Recovery.KeyDomains
 meta import Zcash.Pools.Sapling.Recovery.KeyAgreement
 meta import Zcash.Pools.Orchard.Recovery.KeyAgreement
 meta import Zcash.Pools.Sapling.Statement.Coordinates
@@ -18,9 +18,11 @@ theorem saplingReadback {raw admitted : ByteArray}
     (s : Zcash.Pools.Sapling.Recovery.PrivateScalar) :
     ∃ p : Represented, encode p = raw ∧ admitted = raw ∧
       Zcash.Pools.Sapling.Recovery.mulBytes (Zcash.Pools.Sapling.Recovery.le 32 (8*s.val)) raw =
-        some (encode (Zcash.Pools.Sapling.Recovery.agree s p)) := by
+        some (encode (Zcash.Pools.Sapling.Recovery.agree s p)) ∧
+      group.InSubgroup (Zcash.Pools.Sapling.Recovery.agree s p).val := by
   obtain ⟨p, _, rfl, rfl⟩ := Zcash.Pools.Sapling.Recovery.admitBytes_iff.mp ok
-  exact ⟨p, rfl, rfl, Zcash.Pools.Sapling.Recovery.mulBytes_agree s p⟩
+  exact ⟨p, rfl, rfl, Zcash.Pools.Sapling.Recovery.mulBytes_agree s p,
+    Zcash.Pools.Sapling.Recovery.agree_inSubgroup s p⟩
 
 open Zcash.Primitives.Pallas in
 theorem ironwoodReadback {raw affine : ByteArray}
@@ -29,6 +31,27 @@ theorem ironwoodReadback {raw affine : ByteArray}
       Zcash.Pools.Orchard.Recovery.number (Zcash.Pools.Orchard.Recovery.part affine 32 32) = p.coordinates.2.val := by
   obtain ⟨p, nz, repr, rfl⟩ := Zcash.Pools.Orchard.Recovery.admitBytes_iff.mp ok
   exact ⟨p, nz, repr, (Zcash.Pools.Orchard.Recovery.affineBytes_readback p).2⟩
+
+open Zcash.Pools.Sapling.Recovery in
+/-- The replay's own witness has both typed results, including the locally
+    interpreted diversified base and the comparison to the original epk. -/
+theorem saplingReached {p : Primitives} {input : Input} {calls : List Call} {note : Note}
+    (truth : KeyResidual p.aead calls) (ok : checkKeys input calls = .ok note) :
+    ∃ w, KeyDomains input note w := by
+  obtain ⟨w, _, _, _, _, _, domains⟩ := (checkKeys_sound truth ok).keyDomains
+  exact ⟨w, domains⟩
+
+open Zcash.Pools.Orchard.Recovery Zcash.Pools.Orchard.Statement in
+/-- The independently checked ephemeral field ties the interpreted base and
+    both multiplication results to the nonidentity Pallas domain. -/
+theorem ironwoodReached {p : Zcash.Pools.Orchard.Recovery.Primitives} {input : Input}
+    {calls : List Call} {note : Note} {epk : Point}
+    (truth : KeyResidual p calls) (ok : checkKeys input calls = .ok note)
+    (checked : Point.Decodes input.ephemeralKey epk) (nonidentity : epk ≠ .identity) :
+    ∃ w, KeyDomains p input note w := by
+  obtain ⟨w, _, _, _, _, _, domains⟩ := (checkKeys_sound truth ok).keyDomains
+    (.inr ⟨epk, checked, nonidentity⟩)
+  exact ⟨w, domains⟩
 
 end RecoveryKeysClient
 
