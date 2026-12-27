@@ -119,7 +119,8 @@ theorem validateRecoveryKeys_decide {p c} {x : Candidate} {scope}
   | error e => simp [validateRecoveryKeys, ready, RecoveryKeys.finish, gate, bind, Except.bind]
   | ok u =>
     cases u
-    simp [validateRecoveryKeys, validate, ready, RecoveryKeys.finish, gate, bind, Except.bind] <;> rfl
+    simp [validateRecoveryKeys, validate, ready, RecoveryKeys.finish, gate, bind, Except.bind]
+    rfl
 
 private theorem staged_returned {exchange history note sapling job noteJob scope receipts result}
     (done : MixedBlockValidation.finishM (m := Id) exchange history note sapling job noteJob scope receipts = .ok result) :
@@ -167,7 +168,8 @@ theorem validateRecoveryKeysM_decide {backend : Backend Id} {c x scope}
   | error e => simp [validateRecoveryKeysM, ready, RecoveryKeys.finishM, gate, bind, pure]
   | ok u =>
     cases u
-    simp [validateRecoveryKeysM, validateM, ready, RecoveryKeys.finishM, gate, bind, pure] <;> rfl
+    simp [validateRecoveryKeysM, validateM, ready, RecoveryKeys.finishM, gate, bind, pure]
+    rfl
 
 theorem validateRecoveryKeysM_refines {p : Interpreters} {backend : Backend Id}
     (sound : Refines p (validateM backend)) : RecoveryKeyRefines p (validateRecoveryKeysM backend) := by
