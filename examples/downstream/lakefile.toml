@@ -120,6 +120,9 @@ name = "NU8ProtocolPedersen"
 [[lean_lib]]
 name = "NU8PedersenRuntime"
 
+[[lean_lib]]
+name = "NU8EquihashRuntime"
+
 # Explicit opt-in; its root imports the reviewed experimental consumer set.
 [[lean_lib]]
 name = "NU8Consumer"

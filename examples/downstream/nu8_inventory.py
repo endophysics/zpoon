@@ -42,7 +42,7 @@ def check(directory: Path) -> None:
         raise ValueError("unexpected Lake source directory")
     libraries = config.get("lean_lib", [])
     legacy = lean_owners.LEGACY_PROOF_CLIENTS
-    opt_in = REVIEWED | {"NU8Consumer", *legacy}
+    opt_in = REVIEWED | {"NU8Consumer", "NU8EquihashRuntime", *legacy}
     for name in opt_in:
         matches = [entry for entry in libraries if entry.get("name") == name]
         if len(matches) != 1:

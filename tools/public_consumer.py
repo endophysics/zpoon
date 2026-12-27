@@ -176,7 +176,8 @@ def _project(name: str) -> bool:
     return name == "Zcash" or name.startswith("Zcash.")
 
 
-def _scan(source: Path, package: Path, *, client_module: str = "PublicClient") -> dict:
+def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
+          runtime_bridge: str | None = None) -> dict:
     """Read project and vendored sources, retaining every import phase and edge."""
     package = package.resolve()
     pending = [(client_module, source.resolve())]
@@ -192,8 +193,13 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient") -
             header = read_header(data.decode("utf-8"))
         except (UnicodeError, ValueError) as error:
             raise ValueError(f"unsupported header in {name}: {error}") from error
-        if name == client_module and name in LEGACY_PROOF_CLIENTS:
-            check_legacy_proof_client(name, header)
+        if name == client_module:
+            if name in LEGACY_PROOF_CLIENTS:
+                check_legacy_proof_client(name, header)
+            if runtime_bridge is not None and (not header.is_module or header.prelude or
+                    [(edge.module, edge.meta, edge.exported, edge.import_all)
+                     for edge in header.imports] != [(runtime_bridge, False, False, False)]):
+                raise ValueError(f"{name} must enter through its single ordinary publication import")
         edges = []
         if not header.prelude:
             edges.extend({"module": "Init", "phase": phase, "exported": True,
@@ -204,8 +210,11 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient") -
             namespace = dependency.partition(".")[0]
             if namespace in RETIRED_MODULES:
                 raise ValueError(f"retired dependency in consumer closure: {dependency}")
-            if any(dependency == prefix or dependency.startswith(prefix + ".")
-                   for prefix in ("Tests", "Zcash.Runtime", "Zcash.Meta")):
+            forbidden = ("Tests", "Zcash.Meta")
+            if not (runtime_bridge is not None and (name.startswith("Zcash.Runtime.") or
+                    (name == client_module and dependency == runtime_bridge))):
+                forbidden += ("Zcash.Runtime",)
+            if any(dependency == prefix or dependency.startswith(prefix + ".") for prefix in forbidden):
                 raise ValueError(f"non-public dependency in consumer closure: {dependency}")
             edges.append({"module": dependency, "phase": "meta" if edge.meta else "ordinary",
                           "exported": edge.exported, "import_all": edge.import_all,
@@ -366,7 +375,10 @@ _IRONWOOD_TARGET = "ironwood_client"
 _EQUIHASH_TARGET = "equihash_client"
 _NU8_RED_JUBJUB_TARGET = "nu8_redjubjub_client"
 _NU8_PEDERSEN_TARGET = "NU8ProtocolPedersen"
-_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, _NU8_PEDERSEN_TARGET}
+_NU8_EQUIHASH_PUBLICATION_TARGET = "NU8EquihashRuntime"
+_NU8_EQUIHASH_PUBLICATION = "Zcash.Runtime.NU8EquihashPublication"
+_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
+                     _NU8_PEDERSEN_TARGET, _NU8_EQUIHASH_PUBLICATION_TARGET}
 _EXPERIMENTAL_BRIDGES = {
     _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
     _NU8_RED_JUBJUB_TARGET: "Zcash.Experimental.NU8.Acceptance.RedJubjub",
@@ -397,11 +409,15 @@ _PUBLIC_TARGETS = {
     "sapling_authority_client": ("SaplingAuthorityClient", ()),
     "recovery_keys_client": ("RecoveryKeysClient", ()),
     "recovery_keys_installed": ("RecoveryKeysInstalled", ()),
+    "chacha20poly1305_client": ("ChaCha20Poly1305Client", ()),
+    "recovery_commitment_client": ("RecoveryCommitmentClient", ()),
+    "recovery_local_installed": ("RecoveryLocalInstalled", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
 }
-_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition", "NU8ProtocolSinsemilla")
+_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition",
+                        "NU8ProtocolSinsemilla", _NU8_EQUIHASH_PUBLICATION_TARGET)
 
 
 def local_targets(client: Path) -> tuple[str, ...]:
@@ -420,7 +436,8 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    nodes = _scan(source, package, client_module=module)
+    bridge = _NU8_EQUIHASH_PUBLICATION if target == _NU8_EQUIHASH_PUBLICATION_TARGET else None
+    nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)
     experimental = "Zcash.Experimental."
@@ -440,7 +457,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", _EQUIHASH_TARGET,
                   "grouphash_client", "sapling_grouphash_client", "sapling_prf_client",
-                  "recovery_keys_client", "poseidon_client") and any(
+                  "recovery_keys_client", "chacha20poly1305_client",
+                  "recovery_commitment_client", "poseidon_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes
@@ -630,7 +648,9 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                         raise ValueError("Ironwood job changed during consumer execution")
                 elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance",
                                 _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, "sapling_grouphash_client", "pedersen_client",
-                                _NU8_PEDERSEN_TARGET, "sapling_prf_client", "recovery_keys_client"}:
+                                _NU8_PEDERSEN_TARGET, "sapling_prf_client", "recovery_keys_client",
+                                "chacha20poly1305_client", "recovery_commitment_client",
+                                "recovery_local_installed"}:
                     args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []
                     interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean", *args],
                                        consumer, offline=True, capture_stdout=True).stdout

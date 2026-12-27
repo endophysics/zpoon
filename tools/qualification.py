@@ -310,6 +310,7 @@ MANDATORY_CASES = {
         'BoundaryControls.test_deep_forbidden_edge_and_comment_handling',
         'BoundaryControls.test_missing_and_unsupported_sources_fail',
         'BoundaryControls.test_nu8_pedersen_proof_client_is_explicit',
+        'BoundaryControls.test_equihash_publication_requires_its_explicit_ordinary_bridge',
         'BoundaryControls.test_resolver_checks_each_transitive_edge_and_hash',
         'BoundaryControls.test_resolver_refuses_changed_source',
         'BoundaryControls.test_git_pin_must_be_full_commit',

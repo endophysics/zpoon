@@ -588,6 +588,24 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaises(ValueError):
             public_consumer.scan_target(client, repo / "lean", selected)
 
+    def test_equihash_publication_requires_its_explicit_ordinary_bridge(self):
+        target = "NU8EquihashRuntime"
+        repo = public_consumer.ROOT
+        example = repo / "examples/downstream" / f"{target}.lean"
+        bridge = "Zcash.Runtime.NU8EquihashPublication"
+        options = {"git_url": None, "ironwood_job": None}
+        self.assertNotIn(target, public_consumer._select_targets((), **options))
+        selected, = public_consumer._select_targets((target,), **options)
+        closure = public_consumer.scan_target(example, repo / "lean", selected)
+        self.assertIn(bridge, closure)
+        with self.assertRaisesRegex(ValueError, "non-public dependency"):
+            public_consumer.scan_target(example, repo / "lean", "public_client")
+        client = self.consumer / example.name
+        client.write_text(example.read_text().replace(
+            f"import {bridge}", f"import all {bridge}", 1))
+        with self.assertRaisesRegex(ValueError, "single ordinary publication import"):
+            public_consumer.scan_target(client, repo / "lean", selected)
+
     def test_ordinary_client_cannot_access_nu8_ironwood_bridge(self):
         repo = public_consumer.ROOT
         example = repo / "examples/public/PublicClient.lean"
