@@ -18,27 +18,39 @@ def keyAnswer : Operation → Option (Option ByteArray)
   | .Shared s q | .Epk s q => some (mulBytes s q)
   | _ => none
 
+def Operation.residual : Operation → Bool
+  | .Out .. | .Note .. | .Gd .. | .Commit .. => true
+  | _ => false
+
+abbrev Answers := Operation → Option (Option ByteArray)
+
+/-- Selection cannot replace local hash, recipient or multiplication checks.
+    In particular `some none` is an owned refusal, not delegation. -/
+def selectedAnswer (more : Answers) (op : Operation) : Option (Option ByteArray) :=
+  if op.residual then more op else keyAnswer op
+
 /-- Check each reached typed call before constructing the next request. -/
-def Plan.replayKeysM [Monad m] (observe : Operation → ByteArray → Option ByteArray → m Unit) :
-    Plan α → List Call → m (Except Error α)
+def Plan.replayKeysM [Monad m] (observe : Operation → ByteArray → Option ByteArray → m Unit)
+    (program : Plan α) (calls : List Call) (more : Answers := fun _ => none) : m (Except Error α) :=
+  match program, calls with
   | .done a, [] => pure (.ok a)
   | .failed e, _ => pure (.error e)
   | .request op next, c :: cs => do
     if op.Valid ∧ c.role = op.role ∧ c.input = op.input ∧ c.output.size = op.width then
-      let accepted ← match keyAnswer op with
+      let accepted ← match selectedAnswer more op with
         | some answer => do
           observe op c.output answer
           pure (answer.any (· == c.output))
         | none => pure ((concreteAnswer op).all (· == c.output))
-      if accepted then (next c.output).replayKeysM observe cs else pure (.error .transcript)
+      if accepted then (next c.output).replayKeysM observe cs more else pure (.error .transcript)
     else pure (.error .transcript)
   | _, _ => pure (.error .transcript)
 
 def checkKeysM [Monad m] (observe : Operation → ByteArray → Option ByteArray → m Unit)
-    (input : Input) (calls : List Call) : m (Except Error Note) :=
-  (plan input).replayKeysM observe calls
+    (input : Input) (calls : List Call) (more : Answers := fun _ => none) : m (Except Error Note) :=
+  (plan input).replayKeysM observe calls more
 
-def checkKeys (input : Input) (calls : List Call) : Except Error Note :=
-  checkKeysM (m := Id) (fun _ _ _ => ()) input calls
+def checkKeys (input : Input) (calls : List Call) (more : Answers := fun _ => none) : Except Error Note :=
+  checkKeysM (m := Id) (fun _ _ _ => ()) input calls more
 
 end Zcash.Pools.Orchard.Recovery

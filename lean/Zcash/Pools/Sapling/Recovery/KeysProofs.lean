@@ -12,10 +12,6 @@ abbrev AuthenticatedDecryption := ByteArray → ByteArray → ByteArray → Byte
 
 /-- The selected V2 plan has only these two externally interpreted sites.
     No native recipient, multiplication, hash or commitment is a premise. -/
-def Operation.decryption : Operation → Bool
-  | .Out .. | .Note .. => true
-  | _ => false
-
 def KeyResidual (aead : AuthenticatedDecryption) (calls : List Call) : Prop :=
   ∀ c ∈ calls, ∀ op : Operation, op.decryption = true → op.Valid → c.role = op.role →
     c.input = op.input →
@@ -33,33 +29,43 @@ private theorem hash_eval_keys (p : Primitives) (op : Operation) {answer : ByteA
   have h := hash_eval p op ok
   cases op <;> simp_all [concreteAnswer, keyPrimitives, Operation.eval]
 
-private theorem residual_eval {p : Primitives} {calls : List Call} {c : Call} (op : Operation)
-    (truth : KeyResidual p.aead calls) (member : c ∈ calls)
-    (remote : recoveryAnswer op = none) (hash : concreteAnswer op = none)
-    (domain : op.Valid) (role : c.role = op.role) (input : c.input = op.input) :
-    op.eval (keyPrimitives p) = some c.output := by
-  have h := truth c member op (by cases op <;> simp_all [recoveryAnswer, keyAnswer, localPedersenAnswer,
-    concreteAnswer, Operation.decryption]) domain role input
-  cases op <;> simp_all [recoveryAnswer, keyAnswer, localPedersenAnswer, concreteAnswer, Operation.eval,
-    keyPrimitives, pedersenPrimitives, concretePrimitives]
+/-- Owned sites need an implementation equation even on refusal. Only an
+    unowned site needs an interpretation of the supplied answer. -/
+def Covers (more : Answers) (p : Primitives) (calls : List Call) : Prop :=
+  ∀ c ∈ calls, ∀ op : Operation, op.decryption = true → op.Valid → c.role = op.role →
+    c.input = op.input → op.eval (keyPrimitives p) = (more op).getD (some c.output)
 
-private def compares (op : Operation) (supplied : ByteArray) : Bool :=
-  match recoveryAnswer op with
+theorem KeyResidual.covers {p : Primitives} {calls : List Call} (truth : KeyResidual p.aead calls) :
+    Covers (fun _ => none) p calls := by
+  intro c mem op dec valid role input
+  have h := truth c mem op dec valid role input
+  cases op <;> first | contradiction | exact h
+
+private def compares (more : Answers) (op : Operation) (supplied : ByteArray) : Bool :=
+  match selectedAnswer more op with
   | some answer => answer.any (· == supplied)
   | none => (concreteAnswer op).all (· == supplied)
 
-private theorem compares_iff {p : Primitives} {calls : List Call} {c : Call} (op : Operation)
-    (truth : KeyResidual p.aead calls) (member : c ∈ calls)
+private theorem compares_iff {p : Primitives} {more : Answers} {calls : List Call} {c : Call} (op : Operation)
+    (truth : Covers more p calls) (member : c ∈ calls)
     (domain : op.Valid) (role : c.role = op.role) (input : c.input = op.input) :
-    compares op c.output = true ↔ op.eval (keyPrimitives p) = some c.output := by
-  cases owned : recoveryAnswer op with
-  | none =>
-    cases hashed : concreteAnswer op with
-    | none => simp [compares, owned, hashed, residual_eval op truth member owned hashed domain role input]
-    | some b => simp [compares, owned, hashed, hash_eval_keys p op hashed]
-  | some ans =>
-    rw [owned_eval p op owned]
-    cases ans <;> simp [compares, owned]
+    compares more op c.output = true ↔ op.eval (keyPrimitives p) = some c.output := by
+  by_cases dec : op.decryption = true
+  · have eq := truth c member op dec domain role input
+    have hash : concreteAnswer op = none := by cases op <;> first | rfl | contradiction
+    rw [eq]
+    cases extra : more op with
+    | none => simp [compares, selectedAnswer, dec, extra, hash]
+    | some ans => cases ans <;> simp [compares, selectedAnswer, dec, extra]
+  · cases owned : recoveryAnswer op with
+    | none =>
+      cases hashed : concreteAnswer op with
+      | none => cases op <;> simp_all [recoveryAnswer, keyAnswer, localPedersenAnswer,
+          concreteAnswer, Operation.decryption]
+      | some b => simp [compares, selectedAnswer, dec, owned, hashed, hash_eval_keys p op hashed]
+    | some ans =>
+      rw [owned_eval p op owned]
+      cases ans <;> simp [compares, selectedAnswer, dec, owned]
 
 /-- Successful execution with the exact ordered requests and answers on this
     declared wire domain. Completeness is relative to those same calls, not
@@ -71,9 +77,9 @@ def Plan.ExactTrace (p : Primitives) (a : α) : Plan α → List Call → Prop
       op.eval p = some c.output ∧ (next c.output).ExactTrace p a cs
   | _, _ => False
 
-theorem Plan.replayKeys_iff {p : Primitives} {calls : List Call} {a : α} {program : Plan α}
-    (truth : KeyResidual p.aead calls) :
-    program.replayKeysM (m := Id) (fun _ _ _ => ()) calls = .ok a ↔
+theorem Plan.replaySelected_iff {p : Primitives} {more : Answers} {calls : List Call} {a : α} {program : Plan α}
+    (truth : Covers more p calls) :
+    program.replayKeysM (m := Id) (fun _ _ _ => ()) calls more = .ok a ↔
       program.ExactTrace (keyPrimitives p) a calls := by
   induction program generalizing calls with
   | done b =>
@@ -86,18 +92,24 @@ theorem Plan.replayKeys_iff {p : Primitives} {calls : List Call} {a : α} {progr
     | nil => simp [replayKeysM, ExactTrace, pure]
     | cons c cs =>
       by_cases good : op.Valid ∧ c.role = op.role ∧ c.input = op.input ∧ c.output.size = op.width
-      · have tail : KeyResidual p.aead cs := fun d member => truth d (List.mem_cons_of_mem _ member)
+      · have tail : Covers more p cs := fun d member => truth d (List.mem_cons_of_mem _ member)
         have same := compares_iff op truth (by simp) good.1 good.2.1 good.2.2.1
-        have run : (.request op next : Plan α).replayKeysM (m := Id) (fun _ _ _ => ()) (c :: cs) =
-            if compares op c.output then (next c.output).replayKeysM (m := Id) (fun _ _ _ => ()) cs
+        have run : (.request op next : Plan α).replayKeysM (m := Id) (fun _ _ _ => ()) (c :: cs) more =
+            if compares more op c.output then (next c.output).replayKeysM (m := Id) (fun _ _ _ => ()) cs more
             else .error .transcript := by
           rw [replayKeysM, ite_eq_left good, compares]
-          cases recoveryAnswer op <;> rfl
+          cases selectedAnswer more op <;> rfl
         rw [run]
-        by_cases agreed : compares op c.output = true
+        by_cases agreed : compares more op c.output = true
         · simpa only [agreed, ite_true, ExactTrace, good, same.mp agreed, true_and] using ih c.output tail
         · simp [agreed, ExactTrace, ← same]
       · simp [replayKeysM, ExactTrace, good, pure]
+
+theorem Plan.replayKeys_iff {p : Primitives} {calls : List Call} {a : α} {program : Plan α}
+    (truth : KeyResidual p.aead calls) :
+    program.replayKeysM (m := Id) (fun _ _ _ => ()) calls = .ok a ↔
+      program.ExactTrace (keyPrimitives p) a calls :=
+  Plan.replaySelected_iff (KeyResidual.covers (p := p) truth)
 
 theorem Plan.ExactTrace.eval {p : Primitives} {calls : List Call} {a : α} {program : Plan α}
     (trace : program.ExactTrace p a calls) : program.eval p = .ok a := by
@@ -132,6 +144,13 @@ theorem Plan.ExactTrace.replay {p : Primitives} {calls : List Call} {a : α} {pr
       have localCheck : op.localCheck c.output = true := by
         cases op <;> simp_all [Operation.localCheck, Operation.eval, hash256_model]
       simpa [Plan.replay, domain, role, input, width, localCheck] using ih c.output tail
+
+theorem checkSelected_sound {p : Primitives} {more : Answers} {input : Input} {calls : List Call} {note : Note}
+    (covered : Covers more p calls) (ok : checkKeys input calls more = .ok note) :
+    Related (keyPrimitives p) input note ∧ check input calls = .ok note := by
+  have exactCalls : (plan input).ExactTrace (keyPrimitives p) note calls :=
+    (Plan.replaySelected_iff covered).mp ok
+  exact ⟨run_sound exactCalls.eval, exactCalls.replay⟩
 
 theorem checkKeys_replay {p : Primitives} {input : Input} {calls : List Call} {note : Note}
     (truth : KeyResidual p.aead calls) (ok : checkKeys input calls = .ok note) :
