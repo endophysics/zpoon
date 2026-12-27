@@ -117,6 +117,18 @@ theorem conditional_balance {p b rep prim receipts e}
     ∃ w, e.proofs b receipts = some w ∧ b.source.owner.balance = w.net :=
   verified.balance statements Jubjub.laws extract spends outputs signed
 
+theorem conditional_public_balance {p b rep prim receipts e prepared plan i tx r v s bs}
+    (source : RedPallas.ModernSource prepared plan i tx r v s bs)
+    (present : v.shielded.sapling = some b.source)
+    (verified : SaplingVerified group b rep (algorithms p))
+    (statements : SaplingStatements group b rep prim red)
+    (extract : SaplingExtractionLaws group b rep (algorithms p) prim red receipts e)
+    (spends : b.spends.length < 2^64) (outputs : b.outputs.length < 2^64) :
+    ∃ w, e.proofs b receipts = some w ∧ Fees.delta v.envelope 2 = w.net := by
+  obtain ⟨balance,signed⟩ := modern_balance source present
+  obtain ⟨w,read,net⟩ := conditional_balance verified statements extract spends outputs signed
+  exact ⟨w,read,balance.symm.trans net⟩
+
 /-- Narrow specialization: only the derived V7 Spend and Binding bases (and
 separately the value base in the fold) are imported, not Sapling Pedersen. -/
 theorem CheckedInputs.protocolSignature {i j e w} {x : Inputs w} (h : CheckedInputs i j e x)

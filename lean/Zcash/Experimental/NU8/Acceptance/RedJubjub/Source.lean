@@ -23,6 +23,40 @@ private theorem prepare_modern {j : Authorization.Shielded.Job} {b : SaplingPlan
         simpa [prepare,wire,owned,s,hread,bind,pure,Except.bind,Except.pure] using h
       exact (congrArg Sigma.fst same).symm
 
+/-- The signed value entering the local binding fold is the physical
+accounting delta, including an absent delta for a present zero-balance bundle. -/
+theorem modern_balance {p plan i tx r v s bs owner}
+    (src : RedPallas.ModernSource p plan i tx r v s bs)
+    (present : v.shielded.sapling = some owner) :
+    owner.owner.balance = Fees.delta v.envelope 2 ∧ SignedBalance owner.owner.balance := by
+  obtain ⟨_,_,bound⟩ := src.bound
+  have whole := bound.computation.ready.original
+  rw [bound.view] at whole
+  have h := whole.shielded.sapling
+  rw [present, Zcash.Transaction.V7.Shielded.SelectionSpec] at h
+  have hOwner : owner.owner.Original v.envelope 2 := whole.shieldedEnvelope ▸ h.1
+  have delta := hOwner.2.2.2.2
+  have balance : owner.owner.balance = Fees.delta v.envelope 2 := by
+    simp only [Zcash.Transaction.V7.Shielded.Owner.balance,Zcash.Transaction.V7.Shielded.Owner.physical,
+      Fees.delta,Zcash.Transaction.V7.Envelope.Join.deltaValue]
+    rw [delta]
+    cases owner.owner.delta <;> rfl
+  refine ⟨balance,?_⟩
+  rw [balance]
+  obtain ⟨_,wire,_⟩ := whole.envelope
+  cases found : Zcash.Transaction.V7.Envelope.lookup v.envelope.deltas 2 with
+  | none =>
+    rw [Fees.delta,v.envelope.join_delta_absent _ found]
+    unfold SignedBalance
+    decide
+  | some loc =>
+    have read := (wire.delta_lookup_source found).1
+    change SignedBalance ((v.envelope.join 2).deltaValue)
+    rw [Zcash.Transaction.V7.Envelope.View.join,found]
+    change SignedBalance loc.2.item.body
+    rw [read]
+    exact Zcash.Encoding.Fields.signedI64Value_in_range _ _
+
 /-- The selected Sapling bundle has a physical slot in the complete modern
 inventory. Its signature contexts belong to the same original/resolved row. -/
 theorem original_modern_inventory {sha q p plan i tx r v roots owner es}

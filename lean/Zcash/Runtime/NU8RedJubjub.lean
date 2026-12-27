@@ -61,7 +61,8 @@ private def code : Failure → String
   | .stale _ => "association"
   | .timeDeferred => "unexpected deferred shielded call"
 
-private def check (observe : Observers) (i : Nat) (j : MixedShielded.Job)
+/-- Interpret a typed reply after the caller has authenticated its wire envelope. -/
+def check (observe : Observers) (i : Nat) (j : MixedShielded.Job)
     (e : MixedShielded.Evidence) : IO (Except String Unit) := do
   if j.pool != .sapling then
     if let some action := observe.action then

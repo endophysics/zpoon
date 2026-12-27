@@ -181,6 +181,8 @@ def source_reads(attempt, raw, native, expected_rows=None, fault=None, frozen=No
             continue
         if frozen is not None:
             exact(owner['spent'],frozen['scope']['resolved'],'independently frozen consumed transparent coins')
+            if frozen['scope']['case'] == 'h604-zero':
+                exact(q['scope']['delta'],None,'present zero-balance bundle should have no serialized delta')
         bundle, independent_rows = independent(owner,raw)
         exact(q['bundle'],bundle,'source-derived Sapling rows or messages differ')
         key,calls = sapling_calls(bundle)
@@ -288,6 +290,9 @@ def verify_run(root):
                 exact(len(attempt['redpallas']),3,'mixed Orchard individual checks not reached')
             if name == 'h602':
                 require(attempt['redpallas'],'Ironwood individual checks missing')
+                require(any(event['operation']=='verify' and event['accepted']
+                    for site in attempt['transparent']['pq'] for event in site['events']),
+                    'no accepted Bonsai callback in the combined route')
             outcomes[mode].append((response['observed'],attempt['redjubjub']))
             previous = response
     exact(outcomes['serial'],outcomes['parallel'],'serial/parallel complete child or signature inventory differs')
@@ -358,22 +363,64 @@ def verify_selected(root, old, revision, raws, baseline):
     print('Selected NU8: complete live states, local signature inventories and concrete Action compression agree with the recorded native-tree route')
 
 
+def verify_components(root):
+    from nu8_redjubjub_components import compare_sdk
+    import v7_digest_reference
+    inputs = [r.split('\t') for r in (root/'sdk.stdin').read_text().splitlines()]
+    expected = [[name, str(verify('spendSignature' if role=='spend' else role,key,msg,sig)).lower()]
+                for name,role,key,msg,sig in inputs]
+    positives = {'original-v7-spend0','original-v7-spend1','original-v7-bindingNone','binding-only-v7',
+                 'original/output-only/binding','spend/cofactored','binding/cofactored'}
+    negatives = {'foreign-site-message','scalar-at-r','scalar-above-r','wrong-spend-role','wrong-binding-role',
+                 'malformed-R','malformed-key','wrong-balance-sign','missing-output-cv'}
+    exact({name for name,bit in expected if bit=='true'},positives,'positive component roster')
+    exact({name for name,bit in expected if bit=='false'},negatives,'negative component roster')
+    exact(len(inputs),len(positives)+len(negatives),'unexpected component cardinality')
+    compare_sdk((root/'sdk.stdout').read_bytes(),inputs,expected)
+    output = [r.split('\t') for r in (root/'lean.stdout').read_text().splitlines()]
+    exact(output[:len(expected)],expected,'actual interpreted Lean component verdicts')
+    exact([r[0] for r in output[len(expected):]],
+          ['mutant/subgroup-only/mixed','mutant/uncofactored/spend/cofactored','mutant/value-base/binding/positive',
+           'mutant/uncofactored/binding/cofactored'], 'separating rule mutations')
+    require(all(actual!=mutant for _,actual,mutant in output[len(expected):]),'non-separating rule mutation')
+    component = load(root/'output-component.json')
+    q,r = component['positive'],component['native']
+    key,calls = sapling_calls(q['bundle'])
+    exact(r,{'request':q,'derived':key,'calls':calls},'binding-only native exact calls')
+    exact([(c['role'],c['index'],c['accepted']) for c in calls],
+          [('outputProof',0,True),('outputProof',1,True),('binding',None,True)],
+          'genuine binding-only component shape')
+    metadata = v7_digest_reference.expected(component['negativeMetadata'])
+    exact(metadata,component['referenceRefusal'],'changed metadata refusal')
+    exact((metadata['status'],metadata['error']),('error','metadata'),'changed metadata reached authorization')
+    print('Component-only: 16 SDK/Lean individual calls, four separating rules, and genuine output-only V7 native proofs and Binding')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('capture',type=Path)
     p.add_argument('--seal',action='store_true')
     p.add_argument('--unsealed',action='store_true',help='producer development only; never verifies an index')
     p.add_argument('--selected',nargs=2,metavar=('CAPTURE','REVISION'))
+    p.add_argument('--components',type=Path)
     a = p.parse_args()
     root = a.capture.resolve()
-    if a.seal:
-        (root/'index.json').write_text(json.dumps(seal(root),sort_keys=True,separators=(',',':'))+'\n')
-    if not a.unsealed:
-        exact(load(root/'index.json'),seal(root),'capture has unsealed, missing or changed contents')
+    roots = [root]
+    if a.selected:
+        roots.append(Path(a.selected[0]).resolve())
+    if a.components:
+        roots.append(a.components.resolve())
+    for directory in roots:
+        if a.seal:
+            (directory/'index.json').write_text(json.dumps(seal(directory),sort_keys=True,separators=(',',':'))+'\n')
+        if not a.unsealed:
+            exact(load(directory/'index.json'),seal(directory),'capture has unsealed, missing or changed contents')
     raws,baseline = verify_run(root)
     if a.selected:
         selected,revision = a.selected
         verify_selected(Path(selected),root,revision,raws,baseline)
+    if a.components:
+        verify_components(a.components)
 
 
 if __name__ == '__main__':
