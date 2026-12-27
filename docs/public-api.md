@@ -76,6 +76,7 @@ combined H424 mixed-pool route. These results belong to the named revisions.
 | `redjubjub_history … --local-pedersen`; `pedersen_branch` | Historical depth-32 tree, covered V5/V6 coinbase recovery `Gd` and note commitment. Original native receipt must still agree. | `Protocol.combine_eq`, `noteCommit_refines`, `ConcretePedersen.truthful`. Supplied parent validity, remaining recovery calls, decryption, Groth16 and authorization are separate. | `6b2e08f9b730`: H0–H425 combined and retained histories, altered `Gd`, commitment and append-root refusals, restoration and healthy reapplication. Branch replay does not enable every joint signature gate. |
 | [`SaplingAuthorityProofs`](#concrete-sapling-prfs-and-spend-authority) | Historical V5/V6 original indexed Spend; concrete `PRF^nf`, `CRH^ivk`, position mixing and authority equations. | `FixedSaplingStep.concreteSpend` indexes the same accepted row, accounting, freshness and insertion. `ConcreteSpendAt.witness` derives the nullifier and key equations under adapter, batch and verifier meanings. Retained anchor eligibility is not note creation or unique private position. No runtime private preimages. | `sapling_prf_client` and the conditional `sapling_authority_client`; fixture witness comparison is distinct from extracting a witness from a network block. |
 | [`--local-recovery-keys`](historical-validation.md#local-recovery-keys) | Historical reached V5/V6 Sapling and V6 post-NU6.3 Ironwood coinbase recovery. Locally check recipient admission and the reached shared-secret/ephemeral-key multiplications. | `RecoveryKeys.saplingInstalled` and `ironwoodInstalled` bind completion to the same recovered note; the Sapling bundle can be used with `fundingAt` for a matched obligation. The Sapling plan still needs AEAD. Ironwood also needs `DiversifyHash` and commitment meanings. Other authorization, state and parent assumptions are separate. | `recovery_keys_client`, `recovery_keys_installed`; combined checked-history and retained-branch observations are distinct from earlier Pedersen-only observations. |
+| [`--local-recovery`](historical-validation.md) | Historical checked-history and retained workers only: reached Sapling V2 in V5/V6 coinbase and Ironwood V3 in post-NU6.3 V6 coinbase. Adds local authenticated decryption for both pools and local DiversifyHash and NoteCommit for Ironwood to the existing keys, hashes and Sapling commitments. | `Zcash.Chain.Historical.RecoveryLocal` binds local recovery to original installed sites and matched funding obligations. No external deterministic recovery-operation meaning in this mode. Receipt association, authorization/proof meaning, tree and header checks, original state and predecessor fidelity still apply. | `recovery_local_installed` is a pure installed-use client. Worker execution and retained-history readback are separately identified in qualification; the older keys-only observations do not cover the new operations. |
 | `mixed_block_commitments_probe` / `historical_branch_probe` with `--local-equihash GENESIS_RAW` | Original historical genesis and candidate headers, `(200,9)` or `(48,5)`, counted verification. | `checkCandidate_source`, `localEquihashInstalled`, `localEquihashGreatest`. Header receipts, target, time, difficulty, sigops, ancestor fidelity and other checks remain. | `equihash_client` consumes both profiles. Joint historical execution at `6b2e08f9b730` includes this gate. No post-activation solution claim. |
 | V7 per-site Sapling signatures | Experimental branch only. | Neither V7 envelopes nor post-activation header checks are mainline APIs. | Use the experimental branch's `nu8_redjubjub_client` and selection evidence. |
 
@@ -209,6 +210,25 @@ for worker selection and scope.
 
 ```sh
 python3 -B tools/public_consumer.py --target recovery_keys_client --target recovery_keys_installed
+```
+
+## Local historical recovery
+
+Import `Zcash.Primitives.ChaCha20Poly1305.Proofs` for the typed IETF AEAD
+interface. The two recovery adapters use the prescribed zero nonce and
+empty associated data; a locally detected mismatch cannot supply an answer
+to the next operation. `Zcash.Pools.Orchard.Recovery.CommitmentProofs`
+covers Ironwood's protocol DiversifyHash and NoteCommit computation.
+These are functional checks, not confidentiality or constant-time claims.
+
+Import `Zcash.Chain.Historical.RecoveryLocal` for checked completion and
+funding with those local operations. The pure clients do not import a worker
+or run native proving. `--local-recovery-keys` remains the narrower route;
+`--local-recovery` does not widen historical coinbase eligibility.
+
+```sh
+python3 -B tools/public_consumer.py --target chacha20poly1305_client \
+  --target recovery_commitment_client --target recovery_local_installed
 ```
 
 ## Reusable hashes

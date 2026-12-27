@@ -383,6 +383,9 @@ _PUBLIC_TARGETS = {
     "sapling_authority_client": ("SaplingAuthorityClient", ()),
     "recovery_keys_client": ("RecoveryKeysClient", ()),
     "recovery_keys_installed": ("RecoveryKeysInstalled", ()),
+    "chacha20poly1305_client": ("ChaCha20Poly1305Client", ()),
+    "recovery_commitment_client": ("RecoveryCommitmentClient", ()),
+    "recovery_local_installed": ("RecoveryLocalInstalled", ()),
     _EQUIHASH_TARGET: ("EquihashClient", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
@@ -414,7 +417,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", "grouphash_client",
                   "sapling_grouphash_client", "sapling_prf_client", "recovery_keys_client",
-                  _EQUIHASH_TARGET, "poseidon_client") and any(
+                  "chacha20poly1305_client", "recovery_commitment_client", _EQUIHASH_TARGET,
+                  "poseidon_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes
@@ -613,7 +617,9 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                                              "timeout_seconds": _LINKED_STARTUP_TIMEOUT}
                     if target in {"redjubjub_client", "redjubjub_balance", "sapling_grouphash_client",
                                   "pedersen_client", "sapling_prf_client", "recovery_keys_client",
-                                  _EQUIHASH_TARGET} and (not interpreted.strip() or interpreted != linked):
+                                  "chacha20poly1305_client", "recovery_commitment_client",
+                                  "recovery_local_installed", _EQUIHASH_TARGET} and (
+                            not interpreted.strip() or interpreted != linked):
                         raise ValueError(f"{target}: interpreted and linked outputs disagree")
                     if target == _EQUIHASH_TARGET:
                         if any(_hash(consumer / name) != digest for name, digest in headers):

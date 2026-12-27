@@ -1,5 +1,5 @@
 name = "zpoonPublicClient"
-defaultTargets = ["focused_client", "blake2b_client", "blake2s_client", "sha256_client", "public_client", "witness_client", "lifecycle_client", "pallas_client", "redpallas_client", "redjubjub_client", "redjubjub_balance", "grouphash_client", "sapling_grouphash_client", "pedersen_client", "sapling_prf_client", "sapling_authority_client", "recovery_keys_client", "recovery_keys_installed", "sinsemilla_client", "poseidon_client"]
+defaultTargets = ["focused_client", "blake2b_client", "blake2s_client", "sha256_client", "public_client", "witness_client", "lifecycle_client", "pallas_client", "redpallas_client", "redjubjub_client", "redjubjub_balance", "grouphash_client", "sapling_grouphash_client", "pedersen_client", "sapling_prf_client", "sapling_authority_client", "recovery_keys_client", "recovery_keys_installed", "chacha20poly1305_client", "recovery_commitment_client", "recovery_local_installed", "sinsemilla_client", "poseidon_client"]
 
 [[require]]
 name = "zcashLean"
@@ -76,6 +76,18 @@ root = "RecoveryKeysClient"
 [[lean_exe]]
 name = "recovery_keys_installed"
 root = "RecoveryKeysInstalled"
+
+[[lean_exe]]
+name = "chacha20poly1305_client"
+root = "ChaCha20Poly1305Client"
+
+[[lean_exe]]
+name = "recovery_commitment_client"
+root = "RecoveryCommitmentClient"
+
+[[lean_exe]]
+name = "recovery_local_installed"
+root = "RecoveryLocalInstalled"
 
 [[lean_exe]]
 name = "equihash_client"
