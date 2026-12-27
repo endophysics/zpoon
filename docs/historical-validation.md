@@ -121,7 +121,9 @@ This includes operational history-root failures. With local signatures,
 only the reached Action jobs in a recognized failing prefix require reports.
 Association and coinbase authorization failures still take precedence.
 A signature or proof-item refusal in a later transaction is reported only
-after checking the earlier positive coinbase recovery.
+after checking the earlier positive coinbase recovery. Even with only one
+signature adapter, a missing or misindexed recovery summary is an association
+failure, not evidence that the later transaction is invalid.
 Successful candidates still require the complete ordered inventory.
 
 ## Seed backing on a retained branch
