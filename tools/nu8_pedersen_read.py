@@ -12,7 +12,7 @@ from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySourc
 from nu8_parallel_schedule import check_schedule
 from nu8_pedersen_campaign import ACCEPT, LANES, NATIVE_SPY, PIN
 from nu8_protocol_sinsemilla import compare_attempt, exact, meta, verify_tree_trace
-from nu8_redjubjub_read import (attempt_origin, lines, native_records, source_reads, tip,
+from nu8_redjubjub_read import (PINS, attempt_origin, lines, native_records, source_reads, tip,
     verify_installed_accounting, verify_original_context, verify_recovery_packets)
 from nu8_redjubjub_run import emit, frame, info, read, wire
 from pedersen_component import le, tree_point
@@ -22,8 +22,10 @@ from v7_state_tree_reference import Trees
 
 EPOCH = HistoryEpoch(3,projection.BRANCH)
 REVISION = 'a79ef3e7ce5d2a54e075d78e65c054a0d88f5b75'
-WORKERS = {'nu8_acceptance':'f3a713957bd406a8302b030e678e021e0b942ff60017a7bb9aba56ea23ba072d',
-           'nu8_selection':'f8c55bd3b0fcef3776e576d97e7f2ffca72b11de7bdacdab5c1b7bb6c1129986'}
+# These pins identify the measured producer, not any later worker that also
+# implements this interface. The outer transport seal is independently replaceable.
+PROGRAMS = '8c761a9e921dbdc0043ff5a1a744725a1b3cf48512a636b34f04c1e881cd38a3'
+INPUTS = '5ff29b3483cfd934a46197b8aa93c034c5deb7a6ba437b7169cde570c4f19906'
 
 
 @lru_cache(maxsize=2048)
@@ -113,10 +115,25 @@ def verify_attempt(oracle, attempt, original, before, previous, *, session, gene
     return history, effects
 
 
-def compare_commands(root, producer, raw):
+def _deployment(producer):
+    def canonical(value):
+        return sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+
     exact(producer['revision'],REVISION,'worker source revision')
     exact(producer['transfer'],PIN,'original input transfer')
-    exact({name:producer['programs'][name]['sha256'] for name in WORKERS},WORKERS,'frozen linked executable')
+    programs = producer['programs']
+    require(set(programs) == {'nu8_acceptance','nu8_selection','blake','sha','native','pq','shielded'},
+            'worker and provider inventory')
+    for record in programs.values():
+        exact(record['architecture'], 'Mach-O 64-bit executable arm64', 'observed executable architecture')
+    exact(canonical(programs), PROGRAMS, 'frozen executable identities')
+    exact(canonical({k:v for k,v in producer.items() if k != 'programs'}), INPUTS, 'campaign source and input identities')
+
+
+def compare_commands(root, producer, raw):
+    _deployment(producer)
+    exact({name:sha256(data).hexdigest() for name,data in raw.items()},
+          {name:PINS[name] for _,names,_,_ in ACCEPT for name in names},'original signed blocks')
     exact(info(root/'native-spy'),producer['spy'],'native compressor spy identity')
     exact((root/'native-spy').read_text(),NATIVE_SPY,'native spy behavior')
     exact({name:info(root/'inputs'/(name+'.raw')) for name in raw},producer['sources'],'original source inventory')
@@ -349,7 +366,7 @@ def controls(root):
         'wrong-mmr-installation': ('snapshot begin',lambda _,s: meta(s)['history'].__setitem__('root',
             meta(before)['history']['root'])),
         'lost-local-signatures': ('skipped, injected',lambda a,_: a.__setitem__('redjubjub',[])),
-        'lost-local-action-signatures': ('',lambda a,_: a.__setitem__('redpallas',[])),
+        'lost-local-action-signatures': ('invocation inventory',lambda a,_: a.__setitem__('redpallas',[])),
     }
     out = []
     for label,(reason,change) in cases.items():
@@ -364,6 +381,27 @@ def controls(root):
             out.append(dict(label=label,refusal=str(exc).split(':')[0][:140],sha256=sha256(sealed).hexdigest()))
         else:
             raise ValueError(label+': mutated genuine observation survived')
+
+    producer = read(root/'producer.json')
+    _deployment(producer)
+    for label, reason, mutate in (
+        ('foreign-architecture','observed executable architecture',
+         lambda p: p['programs']['nu8_selection'].update(architecture='ELF x86_64')),
+        ('foreign-provider','frozen executable identities',
+         lambda p: p['programs']['shielded'].update(sha256=p['programs']['native']['sha256'])),
+        ('foreign-profile','campaign source and input identities',
+         lambda p: p['source']['profile'].update(sha256=p['source']['initialize']['sha256'])),
+    ):
+        changed = deepcopy(producer)
+        mutate(changed)
+        sealed = wire(changed)
+        try:
+            _deployment(json.loads(sealed))
+        except ValueError as exc:
+            require(reason in str(exc),label+': unexpected deployment failure')
+            out.append(dict(label=label,refusal=reason,sha256=sha256(sealed).hexdigest()))
+        else:
+            raise ValueError(label+': mutated deployment survived')
     return out
 
 
