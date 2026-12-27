@@ -2,6 +2,8 @@ module
 
 import Zcash.Validation.Historical.RedJubjub.Route
 import Zcash.Runtime.LegacyIdentity.Sha256
+meta import Zcash.Validation.Historical.RedJubjub.Route
+meta import Zcash.Runtime.LegacyIdentity.Sha256
 
 /-! Public-data component observations only. The contextual rows exercise the actual
 Sapling field constructors, not the proof verifier or a simulated transaction. -/
