@@ -550,19 +550,19 @@ private def challengeOld (path : String) (job : Nat) (name : String)
   unless changed do throw (IO.userError "missing old-format failure prefix")
   return result.toList
 
-/-- Select both local finishers without pulling the curve into the default actor.
-Neither finisher receives a native Action tree exchange or replay table. -/
+/-- Only the concrete actor supplies these private choices. There is no
+    user-supplied primitive here, and the default actor needs neither curve. -/
 private structure LocalNotes where
-  staged :
-    (List Zcash.Primitives.Blake2b256.Batch.Request → Transport (List Zcash.Primitives.Blake2b256.Batch.Reply)) →
-    (Zcash.Commitments.History.HashCall → Zcash.Primitives.Blake2b256.Batch.Request →
-      Transport (Except HistoryStaged.Error (List Zcash.Primitives.Blake2b256.Batch.Reply))) →
-    (SaplingTreeStaged.Request → Transport (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))) →
-    Nat → Nat → MixedBlockValidation.Prepared → List Zcash.Primitives.Historical.Receipt →
-    IO.Ref (Array Json) → Transport (Except MixedBlockValidation.Error MixedBlockValidation.Accepted)
-  direct : Zcash.Primitives.Blake2b256.Interpretation → Zcash.Pools.Sapling.NoteTree.Pedersen →
-    MixedBlockValidation.Prepared → List Zcash.Primitives.Historical.Receipt →
-    Except MixedBlockValidation.Error MixedBlockValidation.Accepted
+  exchange : IO.Ref (Array Json) → NoteTreeStaged.Request →
+    Transport (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
+  meaning : Sinsemilla
+
+private structure LocalSapling where
+  exchange : IO.Ref (Array Json) → SaplingTreeStaged.Request →
+    IO (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+  meaning : Zcash.Pools.Sapling.NoteTree.Pedersen
+  recover : MixedBlockValidation.Prepared → List Zcash.Primitives.Historical.Receipt →
+    Except MixedBlockValidation.Error Unit × Array Json
 
 private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (rounds noteRounds : IO.Ref (Array Json))
@@ -572,7 +572,8 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (replay : Option SaplingTreePureReplay.Recorder := none) (concrete : Bool := false)
     (localSha : Bool := false)
     (authorization : Option (List Zcash.Primitives.Historical.Receipt → Transport Unit) := none)
-    (localNotes : Option LocalNotes := none) :
+    (localNotes : Option LocalNotes := none)
+    (localSapling : Option (LocalSapling × IO.Ref (Array Json)) := none) :
     Transport MixedBlockValidation.Accepted := do
   let selectedHistory := if concrete then History.concreteExchange else backend.exchange
   let historyCall := fun call request => ExceptT.mk do
@@ -584,28 +585,36 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
   liftM (noteBackend.saplingTrace.set #[] : IO Unit)
   let capture ← scriptReport.mapM fun report => do
     let notes ← IO.mkRef ([] : List (NoteTreeStaged.Request × NoteTreeStaged.Reply))
-    -- A selected exact-byte replay and the Script finisher must see the
-    -- same Pedersen replies. Record each exchange only once.
     let recorder ← match replay with
       | some recorder => pure recorder
       | none => SaplingTreePureReplay.create
     pure (report, notes, recorder)
+  -- Share the one native exchange with both pure replays. In local mode
+  -- neither replay obtains a Sapling answer from this recorder.
   let saplingReplay := replay.orElse fun _ => capture.map (·.2.2)
-  let noteCall := fun request => ExceptT.mk do
-    let response ← noteBackend.note.exchange (some noteRounds) request
+  let noteCall : NoteTreeStaged.Request → Transport _ := fun request => do
+    let response ← match localNotes with
+      | some route => route.exchange noteRounds request
+      | none => liftM (noteBackend.note.exchange (some noteRounds) request)
     if let .ok replies := response then
-      if let some recorder := replay then SaplingTreePureReplay.recordNote recorder request replies
+      if localNotes.isNone then
+        if let some recorder := replay then
+          liftM (SaplingTreePureReplay.recordNote recorder request replies)
       if let some (_, notes, _) := capture then
-        if let [reply] := replies then notes.modify ((request, reply) :: ·)
-    return .ok response
+        if let [reply] := replies then liftM (notes.modify ((request, reply) :: ·) : IO Unit)
+    return response
   let saplingCall := fun request => ExceptT.mk do
-    let response ← SaplingTree.exchange noteBackend.sapling (some noteBackend.saplingTrace) request
-    if let .ok replies := response then
-      if let some recorder := saplingReplay then SaplingTreePureReplay.recordSapling recorder request replies
-    return .ok response
+    match localSapling with
+    | some (route, _) => return .ok (← route.exchange noteBackend.saplingTrace request)
+    | none =>
+      let response ← SaplingTree.exchange noteBackend.sapling (some noteBackend.saplingTrace) request
+      if let .ok replies := response then
+        if let some recorder := saplingReplay then SaplingTreePureReplay.recordSapling recorder request replies
+      return .ok response
   let noteJob ← (← noteBackend.note.allocateJob).mapError (fun e => validationFailure (.noteTreeTransport e)) |> liftRefusal
-  let saplingJob ← (← noteBackend.sapling.allocateJob).mapError (fun e => validationFailure (.noteTreeTransport e)) |> liftRefusal
-  unless saplingJob == noteJob do throw (plain ("association", "sapling-tree-job"))
+  if localSapling.isNone then
+    let saplingJob ← (← noteBackend.sapling.allocateJob).mapError (fun e => validationFailure (.noteTreeTransport e)) |> liftRefusal
+    unless saplingJob == noteJob do throw (plain ("association", "sapling-tree-job"))
   let run ← ExceptT.mk do
     try
       return .ok (← ScriptTrace.capture noteBackend.note.path job scope.commitments.projection scope.prepared receipts concrete localSha)
@@ -632,25 +641,26 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
       if let some recorder := replay then
         liftM (SaplingTreePureReplay.recordBlake recorder replies)
     pure replies
-  let result ← if let some route := localNotes then
-    route.staged recordedBlake historyCall saplingCall job noteJob scope checked noteRounds
-  else if localSha then do
-    let mismatch : Unit → Refusal := fun () =>
-      { failure := ("association", "script-local-sha")
-        detail := some (Json.mkObj [("original", ScriptTrace.traceJson run.receipts),
-          ("retained", ScriptTrace.traceJson checked)]) }
-    unless run.shaBound checked do throw (mismatch ())
-    match ← ConcreteSha.finishObservedM recordedBlake historyCall noteCall saplingCall job noteJob scope checked with
-    | .error .scriptHash => throw (mismatch ())
-    | .error (.validation error) => pure (.error error)
-    | .ok accepted => pure (.ok accepted)
-  else if concrete then
-    MixedBlockValidation.finishMConcreteRecovery recordedBlake historyCall noteCall saplingCall job noteJob scope checked
-  else
-    MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
+  if localSha && !(run.shaBound checked && ScriptSha.check checked) then
+    let detail := Json.mkObj [("original", ScriptTrace.traceJson run.receipts),
+      ("retained", ScriptTrace.traceJson checked)]
+    throw ⟨("association", "script-local-sha"), none, some detail⟩
+  let gate ← match localSapling with
+    | some (route, out) => do
+      let (decision, observation) := route.recover scope checked
+      liftM (out.set observation : IO Unit)
+      pure (if concrete then decision.bind (fun () => MixedBlockValidation.ironwoodConcreteCheck scope checked)
+        else decision)
+    | none => pure (if concrete then MixedBlockValidation.checkConcreteRecovery scope checked else .ok ())
+  let result ← match gate with
+    | .error e => pure (.error e)
+    | .ok () => MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
   if let some (report, notes, recorder) := capture then
     let observed ← (notes.get : IO (List (NoteTreeStaged.Request × NoteTreeStaged.Reply)))
-    let observation ← ScriptProbe.observe scope job run checked challenge result observed.reverse recorder snapshotJson
+    let pedersen := match localSapling with
+      | some (route, _) => pure (.ok route.meaning)
+      | none => SaplingTreePureReplay.interpretation recorder
+    let observation ← ScriptProbe.observe scope job run checked challenge result observed.reverse pedersen snapshotJson
     (report.set observation : IO Unit)
   if ← run.replayMismatch then throw (plain ("association", "script-local-replay"))
   match result with
@@ -1227,20 +1237,23 @@ state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
     (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool)
     (redPallas : Option SignatureCheck := none) (localNotes : Option LocalNotes := none)
-    (redJubjub : Option SignatureCheck := none) (localEquihash : Option System.FilePath := none) : IO Unit := do
+    (redJubjub : Option SignatureCheck := none) (localEquihash : Option System.FilePath := none)
+    (localSapling : Option LocalSapling := none) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
   let script := mode == "--script-history" || (concrete && paired)
   let ironwood := mode == "--ironwood-history"
-  let recovery := mode == "--sapling-recovery-history"
-  let tree := mode == "--sapling-tree-history" || concrete || paired || redJubjub.isSome
+  let recovery := mode == "--sapling-recovery-history" || localSapling.isSome
+  let tree := mode == "--sapling-tree-history" || concrete || paired || redJubjub.isSome || localSapling.isSome
   let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree inventory
   let pureSelection ← if mode == "--sapling-tree-history" || recovery then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
   let selection := (if localEquihash.isSome then [("equihashMode", toJson "local")] else []) ++
     (if redJubjub.isSome then [("saplingSignatureMode", toJson "local-redjubjub")] else []) ++
-    (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")]
-    else if concrete || paired then
+    (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")] else []) ++
+    (if localSapling.isSome then [("saplingTreeMode", toJson "local-pedersen"),
+      ("saplingRecoveryMode", toJson "local-pedersen")] else []) ++
+    (if concrete || paired then
       [("blakeMode", toJson (if concrete then "local" else "native")), ("auditHeights", toJson audit)] ++
         (if localSha then [("shaMode", toJson "local")] else [])
     else [])
@@ -1294,7 +1307,10 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         liftRefusal (result.mapError validationFailure) : Transport _).run
     else (sessionPrepareWith (shaExchange sha trace) exchange before received source).run
     let scriptReport ← if script then some <$> IO.mkRef Json.null else pure none
-    let replay ← if localNotes.isSome || redPallas.isSome || redJubjub.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
+    let localRecovery ← localSapling.mapM (fun route => do
+      let out ← IO.mkRef #[]
+      pure (route, out))
+    let replay ← if localSapling.isSome || localNotes.isSome || redPallas.isSome || redJubjub.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
           (pureSelection.map (fun ids => (ids.splitOn ",").contains source.id)).getD false then
       some <$> SaplingTreePureReplay.create
     else pure none
@@ -1319,7 +1335,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
                   liftRefusal decision
           else none
           (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
-            concrete localSha authorization localNotes).run
+            concrete localSha authorization localNotes localRecovery).run
       | .error refusal => pure (.error refusal)
     let elapsed := (← IO.monoNanosNow) - started
     let replayAction : IO (Option Json) := do
@@ -1329,9 +1345,23 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
           if let some check := check then
             let .ok () := (check finalize scope accepted.receipts).2
               | throw (IO.userError s!"pure {name} authorization refused")
-        let direct ← if let some route := localNotes then do
-          let (hash, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.otherInputs recorder)
-          pure ((route.direct hash pedersen scope accepted.receipts).mapError fun _ => "local-note finisher refused")
+        if let some (route, out) := localRecovery then
+          let (recovered, observation) := route.recover scope accepted.receipts
+          unless recovered.isOk && observation == (← out.get) do
+            throw (IO.userError "pure Sapling recovery differs from staged result")
+        let direct ← if localNotes.isSome || localSapling.isSome then do
+          let (hash, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
+            (localNotes.map (·.meaning)) (localSapling.map (·.meaning)))
+          if localSha then
+            pure ((ConcreteSha.validateExact sinsemilla pedersen before source.cursor received
+              (fun _ => accepted.receipts)).mapError fun _ => "local SHA finisher refused")
+          else if concrete then
+            let interpreted ← IO.ofExcept (observedSha (← trace.get))
+            pure ((ConcreteBlake.validateExact interpreted sinsemilla pedersen before source.cursor received
+              (fun _ => accepted.receipts)).mapError fun _ => "local BLAKE finisher refused")
+          else
+            pure ((MixedBlockValidation.finish hash sinsemilla pedersen scope accepted.receipts).mapError
+              fun _ => "local tree finisher refused")
         else if localSha then
           SaplingTreePureReplay.shaExact recorder before source.cursor received accepted.receipts
         else if concrete then do
@@ -1352,7 +1382,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             ("stateEqual", toJson after), ("headerEqual", toJson header)])
       | some recorder, .ok scope, .error refusal =>
         -- A failed preflight never entered the finisher or recorded its inputs.
-        if !recovery || preflightFailure.isSome then
+        if !recovery || localSapling.isSome || preflightFailure.isSome then
           pure <| some (Json.mkObj [("status", toJson "staged-refused")])
         else do
           -- Recovery failures precede Script evaluation. Use the same input
@@ -1394,6 +1424,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       ("noteTreeTrace", .arr (← noteRounds.get))] ++ policyFields before
     let fields ← if tree then pure (("saplingTreeTrace", .arr (← notes.saplingTrace.get)) :: fields)
       else pure fields
+    let fields ← match localRecovery with
+      | some (_, out) => pure (("saplingRecoveryLocal", .arr (← out.get)) :: fields)
+      | none => pure fields
     let fields ← match readback with
       | some out => pure (("redPallas", ← out.get) :: fields)
       | none => pure fields
@@ -1430,7 +1463,7 @@ private def usage : IO UInt32 := do
   IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--sapling-recovery-history|--ironwood-history|--concrete-blake-history|--concrete-sha-history) INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]]"
   return 2
 
-private def checkedHistoryOptions (mode : String) (extra : List String) :
+private def checkedHistoryOptions (mode : String) (extra : List String) (localSapling : Bool := false) :
     Option (Option System.FilePath × List Nat × Bool) := do
   let (equihash, extra) := match extra with
     | "--local-equihash" :: raw :: rest => (some (System.FilePath.mk raw), rest)
@@ -1438,7 +1471,7 @@ private def checkedHistoryOptions (mode : String) (extra : List String) :
   match extra with
   | [] => return (equihash, [], false)
   | "--blake-audit" :: heights :: tail =>
-    guard (mode == "--script-history" || mode == "--concrete-blake-history" || mode == "--concrete-sha-history")
+    guard (localSapling || mode == "--script-history" || mode == "--concrete-blake-history" || mode == "--concrete-sha-history")
     guard (tail.isEmpty || (mode == "--concrete-blake-history" && tail == ["--sapling-inventory"]))
     return (equihash, ← (heights.splitOn ",").mapM String.toNat?, !tail.isEmpty)
   | _ => none

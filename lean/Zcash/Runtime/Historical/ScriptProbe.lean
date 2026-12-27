@@ -80,13 +80,13 @@ extra work. In particular a native refusal is not an interpreted VM failure. -/
 def observe (scope : MixedBlockValidation.Prepared) (job : Nat) (run : ScriptTrace.Capture)
     (checked : List Receipt) (challenge : Option String)
     (result : Except MixedBlockValidation.Error MixedBlockValidation.Accepted)
-    (notes : List NoteObservation) (recorder : SaplingTreePureReplay.Recorder)
+    (notes : List NoteObservation) (readPedersen : IO (Except String Zcash.Pools.Sapling.NoteTree.Pedersen))
     (snapshot : Zcash.Validation.Historical.State → IO Json) : IO Json := do
   let value : Except ScriptExecution.Error Unit ← match result with
     | .ok _ => pure (.ok ())
     | .error (.scriptExecution e) => pure (.error e)
     | .error _ => return .null
-  let pedersen ← IO.ofExcept (← SaplingTreePureReplay.interpretation recorder)
+  let pedersen ← IO.ofExcept (← readPedersen)
   let direct := ScriptExecution.check Zcash.Primitives.Blake2b256.hash scope.commitments.projection scope.prepared checked
   let pureFinish ← match result, ← run.replayMismatch with
     -- An altered signing batch stops staged replay before the modern tree

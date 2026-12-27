@@ -82,6 +82,19 @@ parent. Re-mining the header changes the occurrence, not the transaction's
 authorization context. The gate checks rollback, legal reuse and H110 on the
 replacement, as well as the separate transparent sibling at H478.
 
+### Local Sapling on historical retained branches
+
+`pedersen_branch SHA BLAKE NATIVE INIT local [--local-equihash GENESIS_RAW]`
+takes the historical branch commands. `local` or `native` chooses the hash
+backend, not the Sapling backend. The target uses local compression, compares
+the resulting tree with the append receipt and checks the covered recovery
+`Gd` and `Commit` operations before issuing a checked edge. The checks run
+again on reapplication. Decryption, other supplied primitive results and
+native proofs remain external. Standard error records the ordered rounds
+by note job; `finished` precedes the recovery veto. Read the controller's
+standard output for the actual publication. This is not a post-activation
+NU8 tree or recovery mode.
+
 ## Seed backing on a retained branch
 
 Send `{"op":"seedAudit","checkpoint":279}` to an initialized branch probe.
