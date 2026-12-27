@@ -26,10 +26,6 @@ theorem message_eq (first second : Hash32) :
 
 def wire (x : Hash32) : Digest := ⟨x.toWireBytes, x.toWireBytes_size⟩
 
-@[simp] theorem wire_ofWireBytes32 (x : Digest) :
-    wire (Hash32.ofWireBytes32 x.val x.property) = x :=
-  Subtype.ext (Hash32.toWireBytes_ofWireBytes32 x.val x.property)
-
 theorem prfNf_refines (nk rho : Hash32) :
     (prfNf nk rho).toWireBytes = (Spec.prfNf (wire nk) (wire rho)).val := by
   simp only [prfNf, Hash32.toWireBytes_ofWireBytes32, hash_eq_model, message_eq]
@@ -53,24 +49,19 @@ theorem crhIvk_refines (ak nk : Hash32) : crhIvk ak nk = Spec.crhIvk (wire ak) (
 /-- The byte interface returns the full unkeyed digest unchanged. -/
 theorem prfNfBytes_refines (nk rho : Digest) :
     prfNfBytes nk.val rho.val = some (Spec.prfNf nk rho).val := by
-  simp only [prfNfBytes, Hash32.ofWireBytes, nk.property, rho.property, dite_true, bind, Option.bind,
-    pure, prfNf_refines, wire_ofWireBytes32]
+  simp only [prfNfBytes, nk.property, rho.property, and_self, ite_true, hash_eq_model, Spec.prfNf, Spec.message]
 
 theorem crhIvkBytes_refines (ak nk : Digest) : crhIvkBytes ak.val nk.val = some (Spec.crhIvk ak nk) := by
-  simp only [crhIvkBytes, Hash32.ofWireBytes, ak.property, nk.property, dite_true, bind, Option.bind,
-    pure, crhIvk_refines, wire_ofWireBytes32]
+  simp only [crhIvkBytes, ak.property, nk.property, and_self, ite_true, hash_eq_model, Option.some.injEq]
+  exact Fin.ext (truncateIvk_val _)
 
 theorem prfNfBytes_badWidth {nk rho : ByteArray} (bad : nk.size ≠ 32 ∨ rho.size ≠ 32) :
     prfNfBytes nk rho = none := by
-  rcases bad with bad | bad
-  · simp [prfNfBytes, Hash32.ofWireBytes, bad, bind, Option.bind]
-  · simp [prfNfBytes, Hash32.ofWireBytes, bad, bind, Option.bind]; split <;> rfl
+  rcases bad with bad | bad <;> simp [prfNfBytes, bad]
 
 theorem crhIvkBytes_badWidth {ak nk : ByteArray} (bad : ak.size ≠ 32 ∨ nk.size ≠ 32) :
     crhIvkBytes ak nk = none := by
-  rcases bad with bad | bad
-  · simp [crhIvkBytes, Hash32.ofWireBytes, bad, bind, Option.bind]
-  · simp [crhIvkBytes, Hash32.ofWireBytes, bad, bind, Option.bind]; split <;> rfl
+  rcases bad with bad | bad <;> simp [crhIvkBytes, bad]
 
 theorem ivkWord_value (ivk : Ivk) : (ivkWord ivk).toNat = ivk.val := by
   rw [ivkWord, BitVec.toNat_setWidth]

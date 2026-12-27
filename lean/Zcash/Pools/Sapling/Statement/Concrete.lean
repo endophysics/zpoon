@@ -59,6 +59,7 @@ theorem ivk_lt_scalarOrder (ivk : SaplingPRF.Ivk) : ivk.val < jubjubR :=
 
 structure Derivation where
   position : UInt32
+  ak : Point
   nk : Point
   rho : Point
   nullifier : Hash32
@@ -69,8 +70,8 @@ structure Derivation where
 def Derivation.nfMessage (d : Derivation) : ByteArray :=
   SaplingPRF.message d.nk.representation d.rho.representation
 
-def Derivation.ivkMessage (d : Derivation) (ak : Point) : ByteArray :=
-  SaplingPRF.message ak.representation d.nk.representation
+def Derivation.ivkMessage (d : Derivation) : ByteArray :=
+  SaplingPRF.message d.ak.representation d.nk.representation
 
 /-- Deterministic readback on supplied witness inputs, not a validation
 request, witness finder or recipient-admission check. `g_d` and `ak` retain
@@ -80,7 +81,7 @@ def derive (w : SpendWitness) : Derivation :=
   let nk := nullifierKeyPoint w.provingKey
   let rho := mix w.oldCommitment w.path.position
   let ivk := SaplingPRF.crhIvk w.authorizationKey.representation nk.representation
-  ⟨w.path.position, nk, rho, SaplingPRF.prfNf nk.representation rho.representation, ivk,
+  ⟨w.path.position, w.authorizationKey, nk, rho, SaplingPRF.prfNf nk.representation rho.representation, ivk,
     g.add w.authorizationKey (g.scale (Int.ofNat w.randomizer.val) g.spendBase),
     g.scale (Int.ofNat ivk.val) w.diversifiedBase⟩
 

@@ -92,13 +92,14 @@ theorem FixedSaplingStep.concreteSpend (history : FixedSaplingHistory sha hash t
 /-- Independently select a retained anchor occurrence by its index, even if
 its root also occurs at another cut. It witnesses eligibility, not creation. -/
 theorem ConcreteSpendAt.retainedAnchor
-    (_ : ConcreteSpendAt sha hash blocks before raw time result ordinal index tx transaction spend
+    (atSpend : ConcreteSpendAt sha hash blocks before raw time result ordinal index tx transaction spend
       source receipt plan inputs proof signature)
     (history : FixedSaplingHistory sha hash tree blocks before) (initial : InitialRootAgreement tree before.profile)
     {n : Nat} (registered : (SaplingHistory.anchorValues before.profile blocks)[n]? = some spend.anchor) :
     ∃ cut, FixedSaplingHistory sha hash tree (blocks.take n) cut ∧ cut.profile = before.profile ∧
       cut.height = n ∧ cut.sapling.current.root = spend.anchor ∧ SaplingHistory.Inventory (blocks.take n) cut ∧
-      SaplingTreeAt tree (blocks.take n) cut :=
-  history.recordedTree initial registered
+      SaplingTreeAt tree (blocks.take n) cut ∧ decodeBase cut.sapling.current.root = some inputs.anchor := by
+  obtain ⟨cut, retained, profile, height, root, inventory, treeAt⟩ := history.recordedTree initial registered
+  exact ⟨cut, retained, profile, height, root, inventory, treeAt, root.symm ▸ atSpend.anchor⟩
 
 end Zcash.Validation.Historical.UtxoProvenance

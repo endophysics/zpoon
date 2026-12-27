@@ -32,14 +32,14 @@ def encodeIvk (ivk : Ivk) : ByteArray := (ivkWord ivk).toWireBytes
 
 /-- The byte APIs require an exact 32-byte width for each operand separately.
 Neither arbitrary raw word needs to be a compressed point. -/
-def prfNfBytes (nk rho : ByteArray) : Option ByteArray := do
-  let nk ← Hash32.ofWireBytes nk
-  let rho ← Hash32.ofWireBytes rho
-  return (prfNf nk rho).toWireBytes
+def prfNfBytes (nk rho : ByteArray) : Option ByteArray :=
+  if nk.size = 32 ∧ rho.size = 32 then
+    some (Blake2s256.hash nfPersonalization (nk ++ rho)).val
+  else none
 
-def crhIvkBytes (ak nk : ByteArray) : Option Ivk := do
-  let ak ← Hash32.ofWireBytes ak
-  let nk ← Hash32.ofWireBytes nk
-  return crhIvk ak nk
+def crhIvkBytes (ak nk : ByteArray) : Option Ivk :=
+  if ak.size = 32 ∧ nk.size = 32 then
+    some (truncateIvk (Blake2s256.hash ivkPersonalization (ak ++ nk)))
+  else none
 
 end Zcash.Primitives.SaplingPRF
