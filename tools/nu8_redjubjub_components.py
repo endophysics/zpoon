@@ -94,14 +94,8 @@ def compare_sdk(actual, inputs, expected):
         exact(line.split('\t'),[name,op,sdk_role,*args,status],name+' SDK operands or verdict')
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    for key in ('capture','retained','native','factory','output'):
-        p.add_argument(key,type=lambda s:Path(s).resolve())
-    a = p.parse_args()
-    a.output.mkdir()
-    frozen = {r['scope']['case']:r for r in lines(a.capture/'cases/issuer-native.requests.jsonl')}
-    _,rows = sapling_calls(frozen['h604-zero']['bundle'])
+def site_inputs(v7_bundle, v6_bundle):
+    _,rows = sapling_calls(v7_bundle)
     inputs = []
     for row in rows:
         s = row['args']
@@ -120,14 +114,29 @@ def main():
                    ['wrong-binding-role','spend',*binding[2:]],
                    ['malformed-R',*spend[1:4],'ff'*32+spend[4][64:]],
                    ['malformed-key','spend','ff'*32,*spend[3:]]])
-    p6 = frozen['h603-v6']['bundle']
-    _,old = sapling_calls(p6)
+    _,old = sapling_calls(v6_bundle)
     previous_binding = old[-1]['args']
-    cv = [[sapling.point(bytes.fromhex(r['cv'])) for r in p6[k]] for k in ('spends','outputs')]
-    inputs.extend([['wrong-balance-sign','binding',sapling.binding_key(*cv,-p6['balance']),
+    cv = [[sapling.point(bytes.fromhex(r['cv'])) for r in v6_bundle[k]] for k in ('spends','outputs')]
+    balance = v6_bundle['balance']
+    inputs.extend([['wrong-balance-sign','binding',sapling.binding_key(*cv,-balance),
                     previous_binding['message'],previous_binding['signature']],
-                   ['missing-output-cv','binding',sapling.binding_key(cv[0],cv[1][:-1],p6['balance']),
+                   ['missing-output-cv','binding',sapling.binding_key(cv[0],cv[1][:-1],balance),
                     previous_binding['message'],previous_binding['signature']]])
+    return inputs
+
+
+def encode_inputs(values):
+    return ('\n'.join('\t'.join(row) for row in values)+'\n').encode()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ('capture','retained','native','factory','output'):
+        p.add_argument(key,type=lambda s:Path(s).resolve())
+    a = p.parse_args()
+    a.output.mkdir()
+    frozen = {r['scope']['case']:r for r in lines(a.capture/'cases/issuer-native.requests.jsonl')}
+    inputs = site_inputs(frozen['h604-zero']['bundle'],frozen['h603-v6']['bundle'])
     inputs.append(component_output(a.output,a.factory))
     old_labels = {'spend/cofactored','binding/cofactored','original/output-only/binding'}
     mutants = {'mutant/uncofactored/spend/cofactored','mutant/uncofactored/binding/cofactored',
@@ -139,17 +148,16 @@ def main():
     mutation_calls = [row for row in vectors if row[0] in mutants]
     exact({r[0] for r in mutation_calls},mutants,'retained mutant rules')
     inputs.extend(original_calls)
-    payload = lambda values: ('\n'.join('\t'.join(row) for row in values)+'\n').encode()
     expected = [[name, str(verify('spendSignature' if role=='spend' else role,key,msg,sig)).lower()]
                 for name,role,key,msg,sig in inputs]
     positives = {r[0] for r in inputs[:3]} | {r[0] for r in original_calls} | {'binding-only-v7'}
     exact({name for name,truth in expected if truth=='true'},positives,'non-separating fixture')
     # Native raw actor invokes the pinned redjubjub SDK per row. Lean's
     # executable specification separately computes all rows, including mutants.
-    actual = actor(a.output,'sdk',[a.native],payload(inputs),ROOT)
+    actual = actor(a.output,'sdk',[a.native],encode_inputs(inputs),ROOT)
     compare_sdk(actual,inputs,expected)
     lean_actor = ROOT/'tools/redjubjub/Arithmetic.lean'
-    result = actor(a.output,'lean',['lake','env','lean','--run',lean_actor],payload(inputs+mutation_calls),ROOT/'lean')
+    result = actor(a.output,'lean',['lake','env','lean','--run',lean_actor],encode_inputs(inputs+mutation_calls),ROOT/'lean')
     rows = [r.split('\t') for r in result.decode().splitlines()]
     exact(rows[:len(expected)],expected,'Lean individual decisions')
     for mutant in rows[len(expected):]:

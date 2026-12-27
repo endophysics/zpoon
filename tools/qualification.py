@@ -1525,6 +1525,8 @@ def command_arguments(parser: argparse.ArgumentParser) -> None:
     local_tree = subcommands.add_parser(protocol.GATE)
     local_tree.set_defaults(run_component=protocol.run)
     protocol.arguments(local_tree)
+    import nu8_redjubjub_challenge as redjubjub
+    redjubjub.component_arguments(subcommands.add_parser(redjubjub.GATE))
     import v7_qualification
     v7 = subcommands.add_parser("v7-envelope")
     v7.set_defaults(run_component=v7_qualification.run)

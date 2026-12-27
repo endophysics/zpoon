@@ -91,6 +91,7 @@ import sapling_tree_qualification as sapling_tree
 import utxo_provenance_execution as utxo_history
 import nu8_capability_qualification as nu8
 import nu8_protocol_sinsemilla_gate as nu8_protocol
+import nu8_redjubjub_challenge as nu8_redjubjub
 import sapling_qualification as sapling
 import ironwood_recovery_qualification as recovery
 import offline_exchange
@@ -151,6 +152,11 @@ SAPLING_RECOVERY_FAMILIES = {
 }
 
 INVESTIGATIVE_GATES = {
+    nu8_redjubjub.GATE: {"families": nu8_redjubjub.FAMILIES, "sources": nu8_redjubjub.SOURCES,
+        "assessment": {"roles": ["feature behavior", "native boundary/conformance", "harness/evidence reliability"],
+                       "prerequisites": "sealed genuine, selected, component, live transplant and fresh collector observations",
+                       "domain": "opt-in experimental NU8 original-byte Sapling acceptance and selection",
+                       "observation": "original per-site operands, exact packet dispatch, corrected-ordinal refusal, and resealed controls"}},
     nu8_protocol.GATE: {"families": nu8_protocol.FAMILIES, "sources": nu8_protocol.SOURCES,
         "assessment": {"roles": ["feature behavior", "formal contract/integrity", "native boundary/conformance",
                                  "harness/evidence reliability"],
