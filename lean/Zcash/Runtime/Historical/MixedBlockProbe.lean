@@ -1247,6 +1247,12 @@ private def checkSignatures (finalize : Json) (scope : MixedBlockValidation.Prep
           throw reason
         -- Within one transaction Sapling precedes the Action jobs.
         if later.all (fun x => job.txIndex ≤ x.1) then later := some (job.txIndex, reason)
+  if later.isSome then
+    -- Deferral bypasses ordinary completion. A skipped recovery gate on a
+    -- malformed prefix is not permission to blame the later transaction.
+    let p := scope.prepared
+    unless exactFailedPrefix p p.jobs rows || (completeReceipts p p.jobs rows 0).isOk do
+      throw (validationFailure (.completion .receipt))
   return later.map Prod.snd
 
 /-- Bounded live raw history. Only genesis can enter externally; every other
