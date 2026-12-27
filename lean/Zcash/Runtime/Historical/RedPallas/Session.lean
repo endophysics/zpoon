@@ -78,6 +78,7 @@ private def sinsemilla : LocalNotes where
   meaning := Zcash.Primitives.Sinsemilla.tree
 
 private def pedersen : LocalSapling where
+  checkProfile := ConcretePedersen.checkProfile
   exchange := Pedersen.exchange
   meaning := Zcash.Primitives.Pedersen.Protocol.tree
   recover := Pedersen.recover

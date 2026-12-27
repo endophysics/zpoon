@@ -151,9 +151,12 @@ private def genesis (line : String) (original : Option System.FilePath) : IO Sta
     | .error error => throw (IO.userError s!"equihash genesis: {code (equihashFailure error)}")
 
 private def serve (p : Providers) (path : System.FilePath) (original : Option System.FilePath)
-    (extend : Backend Transport → Backend Transport) : IO Unit := do
+    (extend : Backend Transport → Backend Transport)
+    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) : IO Unit := do
   let line ← IO.FS.readFile path
   let initial ← genesis line original
+  if checkProfile.any (fun check => !check initial.profile) then
+    throw (IO.userError "initialize: sapling-empty-tree")
   let realize := if original.isSome then withEquihash ∘ extend else extend
   let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
   let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
@@ -205,7 +208,8 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
     reply initial consensus result ((json.bind (·.getObjValAs? Bool "observe")).toOption.getD true) plan false log
   throw (IO.userError "branch session request limit")
 
-private def runWith (extend : Backend Transport → Backend Transport) (args : List String) : IO UInt32 := do
+private def runWith (extend : Backend Transport → Backend Transport)
+    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
   let original ← match extra with
@@ -215,13 +219,13 @@ private def runWith (extend : Backend Transport → Backend Transport) (args : L
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
     ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0⟩
   try
-    serve p init original extend
+    serve p init original extend checkProfile
     return 0
   finally
     p.note.stop
     p.sapling.stop
     p.history.stop
 
-public def run : List String → IO UInt32 := runWith id
+public def run : List String → IO UInt32 := runWith id none
 
 end Zcash.Runtime.Historical.BranchProbe
