@@ -2,27 +2,29 @@ module
 
 import all Zcash.Runtime.Historical.BranchProbe
 import Zcash.Runtime.Historical.Pedersen
-import Zcash.Runtime.Historical.RecoveryKeys
+import Zcash.Runtime.Historical.RecoveryLocal
 
 open Lean Zcash.Chain.Historical.Branch Zcash.Runtime.Historical.BranchProbe
 open Zcash.Validation.Historical
 
 /-- Check the authorized receipts before the ordinary finisher can consume
 a supplied recovery answer. The Pedersen-only route retains its postflight. -/
-private def localSapling (keys : Bool) (base : Backend Transport) : Backend Transport :=
+private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
+    (base : Backend Transport) : Backend Transport :=
   { base with authorize := fun scope receipts => do
       let calls ← base.authorize scope receipts
       let (gate, pedersenRows, keyRows) :=
-        if keys then Zcash.Runtime.Historical.RecoveryKeys.recover scope calls.receipts
-        else (.ok (), #[], #[])
+        match mode with
+        | some selected => selected.recover scope calls.receipts
+        | none => (.ok (), #[], #[])
       let rounds ← liftM (IO.mkRef (#[] : Array Json))
       let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
         calls.inspect result
-        let (decision, reached) := match keys, result with
-          | false, .ok accepted => Zcash.Runtime.Historical.Pedersen.recover scope accepted.receipts
+        let (decision, reached) := match mode, result with
+          | none, .ok accepted => Zcash.Runtime.Historical.Pedersen.recover scope accepted.receipts
           | _, _ => (.ok (), pedersenRows)
         let recovered := result.toOption.map (·.completion)
-        let fields := if keys then [("recoveryKeyMode", toJson "local"), ("recoveryKeysLocal", .arr keyRows),
+        let fields := if let some selected := mode then [("recoveryKeyMode", toJson selected.name), ("recoveryKeysLocal", .arr keyRows),
           ("saplingRecovered", .arr (((recovered.map (·.recovered)).getD []).toArray.map
             Zcash.Runtime.Historical.Protocol.recoveredJson)),
           ("ironwoodRecovered", .arr (((recovered.map (·.ironwoodRecovered)).getD []).toArray.map
@@ -41,6 +43,9 @@ private def localSapling (keys : Bool) (base : Backend Transport) : Backend Tran
 
 public def main : List String → IO UInt32
   | sha :: blake :: native :: init :: mode :: "--local-recovery-keys" :: tail =>
-    Zcash.Runtime.Historical.BranchProbe.runWith (localSapling true) (some ConcretePedersen.checkProfile)
+    Zcash.Runtime.Historical.BranchProbe.runWith (localSapling (some .keys)) (some ConcretePedersen.checkProfile)
       (sha :: blake :: native :: init :: mode :: tail)
-  | args => Zcash.Runtime.Historical.BranchProbe.runWith (localSapling false) (some ConcretePedersen.checkProfile) args
+  | sha :: blake :: native :: init :: mode :: "--local-recovery" :: tail =>
+    Zcash.Runtime.Historical.BranchProbe.runWith (localSapling (some .complete)) (some ConcretePedersen.checkProfile)
+      (sha :: blake :: native :: init :: mode :: tail)
+  | args => Zcash.Runtime.Historical.BranchProbe.runWith (localSapling none) (some ConcretePedersen.checkProfile) args

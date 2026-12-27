@@ -1261,7 +1261,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool)
     (redPallas : Option SignatureCheck := none) (localNotes : Option LocalNotes := none)
     (redJubjub : Option SignatureCheck := none) (localEquihash : Option System.FilePath := none)
-    (localSapling : Option LocalSapling := none) (localKeys : Option LocalRecoveryKeys := none) : IO Unit := do
+    (localSapling : Option LocalSapling := none) (localKeys : Option (String × LocalRecoveryKeys) := none) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
@@ -1276,7 +1276,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")] else []) ++
     (if localSapling.isSome then [("saplingTreeMode", toJson "local-pedersen"),
       ("saplingRecoveryMode", toJson "local-pedersen")] else []) ++
-    (if localKeys.isSome then [("recoveryKeyMode", toJson "local")] else []) ++
+    (localKeys.toList.map (fun route => ("recoveryKeyMode", toJson route.1))) ++
     (if concrete || paired then
       [("blakeMode", toJson (if concrete then "local" else "native")), ("auditHeights", toJson audit)] ++
         (if localSha then [("shaMode", toJson "local")] else [])
@@ -1338,7 +1338,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       pure (route, out))
     let keyRecovery ← localKeys.mapM (fun route => do
       let out ← IO.mkRef (#[], #[])
-      pure (route, out))
+      pure (route.2, out))
     let replay ← if localKeys.isSome || localSapling.isSome || localNotes.isSome || redPallas.isSome ||
         redJubjub.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
           (pureSelection.map (fun ids => (ids.splitOn ",").contains source.id)).getD false then

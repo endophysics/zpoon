@@ -152,6 +152,28 @@ typed validation, including failure classification. The generic
 `Branch.guardRecoveryKeys` only vetoes ordinary successes: a checker that
 already failed cannot supply its prepared receipts to that adapter.
 
+### Local authenticated recovery
+
+Use `--local-recovery` **instead of** `--local-recovery-keys` in the same
+position. The two switches are also available on `redpallas_history` with
+its required Action signature mode. `recoveryKeyMode` is `complete` for
+the stronger selection and `local` for the previous key-only selection.
+Neither is the default.
+
+For V5/V6 Sapling coinbase V2 and V6 Ironwood coinbase V3, the stronger
+route additionally authenticates the outgoing ciphertext and the complete
+note (including memo) using the derived keys, zero nonce and empty AAD. It
+also computes Ironwood DiversifyHash and NoteCommit. No supplied positive
+answer becomes a dependent input before agreement. A failed authentication
+on a claimed success is a provider contradiction, not evidence of candidate
+invalidity. A clean native negative need not supply future operations.
+
+`RecoveryLocal.profile` selects this behavior in the typed finishers and
+branch validators. The historical workers still require SDK receipts and
+ordinary proof, signature, tree, accounting and history checks. No change
+to V4 recovery, no adoption for V7, and no claim about side channels or the
+security of an encryption service.
+
 ## Greatest-work selection
 
 `historical_branch_probe` can take ownership of an already checked prefix and
