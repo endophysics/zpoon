@@ -130,6 +130,9 @@ provider failure. Missing future jobs are not demanded, and a genuine
 negative with consistent earlier replies retains its original classification.
 This includes operational history-root failures. With local signatures,
 only the reached Action jobs in a recognized failing prefix require reports.
+Association and coinbase authorization failures still take precedence.
+A signature or proof-item refusal in a later transaction is reported only
+after checking the earlier positive coinbase recovery.
 Successful candidates still require the complete ordered inventory.
 
 ## Greatest-work selection

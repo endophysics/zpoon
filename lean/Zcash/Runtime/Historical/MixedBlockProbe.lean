@@ -575,7 +575,7 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (challenge : Option String := none) (scriptReport : Option (IO.Ref Json) := none)
     (replay : Option SaplingTreePureReplay.Recorder := none) (concrete : Bool := false)
     (localSha : Bool := false)
-    (authorization : Option (List Zcash.Primitives.Historical.Receipt → Transport Unit) := none)
+    (authorization : Option (List Zcash.Primitives.Historical.Receipt → Transport (Option Refusal)) := none)
     (localNotes : Option LocalNotes := none)
     (localSapling : Option (LocalSapling × IO.Ref (Array Json)) := none)
     (localKeys : Option (LocalRecoveryKeys × IO.Ref (Array Json × Array Json)) := none) :
@@ -626,7 +626,9 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
         pure (run, ← liftM (ScriptTrace.challenge name run.receipts))
   -- The opt-in actor checks exactly the rows passed on to finishM, after
   -- Script enrichment but before header, tree, history or publication work.
-  if let some check := authorization then check checked
+  let later ← match authorization with
+    | some check => check checked
+    | none => pure none
   let recordedBlake := fun batch => do
     let replies ← run.exchange blake batch
     if !concrete then
@@ -650,7 +652,9 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     | none, none => pure (if concrete then MixedBlockValidation.checkConcreteRecovery scope checked else .ok ())
   let result ← match gate with
     | .error e => pure (.error e)
-    | .ok () => MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
+    | .ok () => do
+      if let some reason := later then throw reason
+      MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
   if let some report := scriptReport then
     let observation ← liftM (ScriptProbe.observe scope job run checked challenge result)
     liftM (report.set observation : IO Unit)
@@ -1223,7 +1227,27 @@ private def completeTimed {α β : Type} (clock : IO Nat) (started : Nat)
 
 -- Keep both concrete curves out of the default actor's import closure.
 private abbrev SignatureCheck := Json → MixedBlockValidation.Prepared →
-  List Zcash.Primitives.Historical.Receipt → Json × Except Refusal Unit
+  List Zcash.Primitives.Historical.Receipt → Json × Except (Option Zcash.Primitives.Historical.Job × Refusal) Unit
+
+/-- Associations and coinbase authorizations precede recovery. A signature
+    or Item refusal belonging to a later transaction cannot vouch for a
+    preceding positive recovery. Save that refusal until the gate succeeds. -/
+private def checkSignatures (finalize : Json) (scope : MixedBlockValidation.Prepared)
+    (redPallas redJubjub : Option SignatureCheck) (readback jubjubReadback : Option (IO.Ref Json))
+    (keys : Bool) (rows : List Zcash.Primitives.Historical.Receipt) : Transport (Option Refusal) := do
+  let mut later : Option (Nat × Refusal) := none
+  for (check, out) in [(redPallas, readback), (redJubjub, jubjubReadback)] do
+    if let (some check, some out) := (check, out) then
+      let (items, decision) := check finalize scope rows
+      liftM (out.set items : IO Unit)
+      if let .error (owner, reason) := decision then
+        let some job := owner | throw reason
+        unless keys && job.txIndex > 0 && rows.any (fun r => r.ok &&
+            (r.job.kind == .coinbaseRecovery || r.job.kind == .ironwoodCoinbaseRecovery)) do
+          throw reason
+        -- Within one transaction Sapling precedes the Action jobs.
+        if later.all (fun x => job.txIndex ≤ x.1) then later := some (job.txIndex, reason)
+  return later.map Prod.snd
 
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
@@ -1327,12 +1351,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         if let some error := preflightFailure then pure (.error error)
         else
           let authorization := if redPallas.isSome || redJubjub.isSome then
-            some fun rows => do
-              for (check, out) in [(redPallas, readback), (redJubjub, jubjubReadback)] do
-                if let (some check, some out) := (check, out) then
-                  let (items, decision) := check finalize scope rows
-                  liftM (out.set items : IO Unit)
-                  liftRefusal decision
+            some (checkSignatures finalize scope redPallas redJubjub readback jubjubReadback localKeys.isSome)
           else none
           (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
             concrete localSha authorization localNotes localRecovery keyRecovery).run

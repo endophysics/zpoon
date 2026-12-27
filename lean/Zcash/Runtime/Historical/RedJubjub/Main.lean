@@ -40,7 +40,11 @@ private def observation (item : Sigma Checked) : Json :=
 
 private def authorize : SignatureCheck := fun _ scope rows =>
   match RedJubjub.check scope rows with
-  | .error e => (.arr #[], .error (failure e))
+  | .error e =>
+    let owner := match e with
+      | .invalid job _ | .disagreement job _ | .discrepancy job | .nativeItem job => some job
+      | .association | .fields .. | .validation _ => none
+    (.arr #[], .error (owner, failure e))
   | .ok items => (.arr (items.toArray.map observation), .ok ())
 
 public def main (args : List String) : IO UInt32 := do
