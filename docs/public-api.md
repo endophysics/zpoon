@@ -124,6 +124,18 @@ An unsupported Sapling signature variant at the typed checker is a
 capability refusal. Invalid metadata or an inactive bundle can instead fail
 consensus admission before the signature checker runs.
 
+The separate [production IO consumer](../examples/downstream/NU8RedJubjubRuntime.lean)
+imports `Zcash.Runtime.NU8RedJubjubPublication` explicitly. It applies the
+ordered collector, configured admission, retained switch and fresh replacement
+theorems and executes a binding-only check and both policy refusals. It does
+not extend the pure client's import surface. With the opt-in public client
+provisioned, run from `examples/public`:
+
+```sh
+lake build +Zcash.Runtime.NU8RedJubjubPublication
+lake env lean --run ../downstream/NU8RedJubjubRuntime.lean
+```
+
 ## Reusable hashes
 
 Import
