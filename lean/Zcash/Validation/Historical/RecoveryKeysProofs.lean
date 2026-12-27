@@ -21,23 +21,25 @@ open Zcash.Pools.Sapling.Recovery in
 /-- The selected note is the actual successful replay on the selected row.
     Raw replay remains valid on that same row and identifies the same note. -/
 def SaplingEntries (p : Primitives) (v : TxView) (digest : Hash32) (start : Nat)
-    (views : List Sapling) (traces : List Trace) (outputs : List RecoveredOutput) : Prop :=
+    (views : List Sapling) (traces : List Trace) (outputs : List RecoveredOutput)
+    (more : Answers := fun _ => none) : Prop :=
   ∀ {i a}, views[i]? = some a → ∃ t o n, traces[i]? = some t ∧ outputs[i]? = some o ∧
     SaplingRecovery.Entry (keyPrimitives p) v digest (start + i) a t o n ∧
     Zcash.Pools.Sapling.Recovery.check (a.materialize v.bytes) t.calls = .ok n ∧
-    checkKeys (a.materialize v.bytes) t.calls = .ok n
+    checkKeys (a.materialize v.bytes) t.calls more = .ok n
 
 open Zcash.Pools.Sapling.Recovery in
 private theorem sapling_cons (job : Job) (v : TxView) (digest : Hash32) (start : Nat)
-    (a : Sapling) (t : Trace) (o : RecoveredOutput) (as : List Sapling) (ts : List Trace) (os : List RecoveredOutput) :
-    saplingRowsM silent job v digest start (a :: as) (t :: ts) (o :: os) =
+    (a : Sapling) (t : Trace) (o : RecoveredOutput) (as : List Sapling) (ts : List Trace) (os : List RecoveredOutput)
+    (more : Answers) :
+    saplingRowsM silent job v digest start (a :: as) (t :: ts) (o :: os) more =
       if SaplingRecovery.RowAssociated v digest start a t then
-        match checkKeys (a.materialize v.bytes) t.calls with
+        match checkKeys (a.materialize v.bytes) t.calls more with
         | .error e => .error (.primitive e)
         | .ok n =>
           if t.sdkPlaintext ≠ n.plaintext then .error .plaintext
           else if o ≠ n.project start then .error .summary
-          else saplingRowsM silent job v digest (start + 1) as ts os
+          else saplingRowsM silent job v digest (start + 1) as ts os more
       else .error .association := by
   by_cases associated : SaplingRecovery.RowAssociated v digest start a t
   · rw [saplingRowsM, ite_eq_left associated, ite_eq_left associated]
@@ -45,15 +47,15 @@ private theorem sapling_cons (job : Job) (v : TxView) (digest : Hash32) (start :
     have observers : (fun (op : Operation) => silent ⟨job, t.branchId, t.format, start, t.start, t.output⟩
         op.role op.input) = (fun _ _ _ => ()) := rfl
     rw [observers]
-    cases checkKeysM (m := Id) (fun _ _ _ => ()) (a.materialize v.bytes) t.calls <;> rfl
+    cases checkKeysM (m := Id) (fun _ _ _ => ()) (a.materialize v.bytes) t.calls more <;> rfl
   · rw [saplingRowsM, ite_eq_right associated, ite_eq_right associated]
     rfl
 
 open Zcash.Pools.Sapling.Recovery in
-theorem saplingRows_exact {p : Primitives} {v digest start as ts os job}
-    (residual : ∀ t ∈ ts, KeyResidual p.aead t.calls)
-    (ok : saplingRowsM silent job v digest start as ts os = .ok ()) :
-    ts.length = as.length ∧ os.length = as.length ∧ SaplingEntries p v digest start as ts os := by
+theorem saplingRows_exact {p : Primitives} {more : Answers} {v digest start as ts os job}
+    (covered : ∀ t ∈ ts, Covers more p t.calls)
+    (ok : saplingRowsM silent job v digest start as ts os more = .ok ()) :
+    ts.length = as.length ∧ os.length = as.length ∧ SaplingEntries p v digest start as ts os more := by
   induction as generalizing start ts os with
   | nil => cases ts <;> cases os <;> simp [saplingRowsM, SaplingEntries] at ok ⊢
   | cons a as ih =>
@@ -64,7 +66,7 @@ theorem saplingRows_exact {p : Primitives} {v digest start as ts os job}
       rw [sapling_cons] at ok
       split at ok
       · next bound =>
-        cases replayed : checkKeys (a.materialize v.bytes) t.calls with
+        cases replayed : checkKeys (a.materialize v.bytes) t.calls more with
         | error e => rw [replayed] at ok; cases ok
         | ok n =>
           rw [replayed] at ok
@@ -75,8 +77,8 @@ theorem saplingRows_exact {p : Primitives} {v digest start as ts os job}
             split at ok
             · cases ok
             · next summary =>
-              have truth := residual t (by simp)
-              obtain ⟨lenT, lenO, aligned⟩ := ih (fun u mem => residual u (List.mem_cons_of_mem _ mem)) ok
+              have related := checkSelected_sound (covered t (by simp)) replayed
+              obtain ⟨lenT, lenO, aligned⟩ := ih (fun u mem => covered u (List.mem_cons_of_mem _ mem)) ok
               refine ⟨by simp [lenT], by simp [lenO], ?_⟩
               intro i output found
               cases i with
@@ -84,8 +86,8 @@ theorem saplingRows_exact {p : Primitives} {v digest start as ts os job}
                 cases Option.some.inj found
                 obtain ⟨block, branch, version, ordinal, offset, raw⟩ := bound
                 exact ⟨t, o, n, rfl, rfl, ⟨block, branch, version, by simpa using ordinal, offset, raw,
-                  checkKeys_sound (p := p) truth replayed, Decidable.not_not.mp sdk, Decidable.not_not.mp summary⟩,
-                  checkKeys_replay (p := p) truth replayed, replayed⟩
+                  related.1, Decidable.not_not.mp sdk, Decidable.not_not.mp summary⟩,
+                  related.2, replayed⟩
               | succ i =>
                 obtain ⟨u, w, note, atU, atW, entry, plain, keyed⟩ := aligned (i := i) found
                 exact ⟨u, w, note, atU, atW, by simpa [Nat.add_assoc, Nat.add_comm 1 i] using entry, plain, keyed⟩
@@ -93,16 +95,17 @@ theorem saplingRows_exact {p : Primitives} {v digest start as ts os job}
 
 open Zcash.Pools.Orchard.Recovery in
 def IronwoodEntries (p : Primitives) (v : Zcash.Transaction.V6.View) (digest : Hash32) (start : Nat)
-    (views : List Action) (traces : List Trace) (outputs : List RecoveredOutput) : Prop :=
+    (views : List Action) (traces : List Trace) (outputs : List RecoveredOutput)
+    (more : Answers := fun _ => none) : Prop :=
   ∀ {i a}, views[i]? = some a → ∃ t o n, traces[i]? = some t ∧ outputs[i]? = some o ∧
     IronwoodRecovery.Entry (keyPrimitives p) v.bytes digest v.branchId.toNat (start + i) a t o n ∧
-    checkKeys (a.materialize v.bytes) t.calls = .ok n
+    checkKeys (a.materialize v.bytes) t.calls more = .ok n
 
 open Zcash.Pools.Orchard.Recovery in
-theorem ironwoodRows_exact {p : Primitives} {v digest start as ts os job}
-    (residual : ∀ t ∈ ts, KeyResidual p t.calls)
-    (ok : ironwoodRowsM silent job v digest start as ts os = .ok ()) :
-    ts.length = as.length ∧ os.length = as.length ∧ IronwoodEntries p v digest start as ts os := by
+theorem ironwoodRows_exact {p : Primitives} {more : Answers} {v digest start as ts os job}
+    (covered : ∀ t ∈ ts, Covers more p t.calls)
+    (ok : ironwoodRowsM silent job v digest start as ts os more = .ok ()) :
+    ts.length = as.length ∧ os.length = as.length ∧ IronwoodEntries p v digest start as ts os more := by
   induction as generalizing start ts os with
   | nil => cases ts <;> cases os <;> simp [ironwoodRowsM, IronwoodEntries] at ok ⊢
   | cons a as ih =>
@@ -113,11 +116,11 @@ theorem ironwoodRows_exact {p : Primitives} {v digest start as ts os job}
       rw [ironwoodRowsM] at ok
       split at ok
       · next bound =>
-        change (match checkKeys (a.materialize v.bytes) t.calls with
+        change (match checkKeys (a.materialize v.bytes) t.calls more with
           | .error e => .error (IronwoodRecovery.Error.primitive e)
           | .ok n => if t.sdkPlaintext ≠ n.plaintext then .error .plaintext
             else if o ≠ n.project start then .error .summary
-            else ironwoodRowsM silent job v digest (start + 1) as ts os : Except IronwoodRecovery.Error Unit) = .ok () at ok
+            else ironwoodRowsM silent job v digest (start + 1) as ts os more : Except IronwoodRecovery.Error Unit) = .ok () at ok
         split at ok
         · contradiction
         · next n replayed =>
@@ -127,7 +130,8 @@ theorem ironwoodRows_exact {p : Primitives} {v digest start as ts os job}
             split at ok
             · contradiction
             · next summary =>
-              obtain ⟨lenT, lenO, aligned⟩ := ih (fun u mem => residual u (List.mem_cons_of_mem _ mem)) ok
+              have related := checkSelected_sound (covered t (by simp)) replayed
+              obtain ⟨lenT, lenO, aligned⟩ := ih (fun u mem => covered u (List.mem_cons_of_mem _ mem)) ok
               refine ⟨by simp [lenT], by simp [lenO], ?_⟩
               intro i action found
               cases i with
@@ -135,7 +139,7 @@ theorem ironwoodRows_exact {p : Primitives} {v digest start as ts os job}
                 cases Option.some.inj found
                 obtain ⟨block, branch, ordinal, raw⟩ := bound
                 exact ⟨t, o, n, rfl, rfl, ⟨block, branch, by simpa using ordinal, raw,
-                  checkKeys_sound (residual t (by simp)) replayed, Decidable.not_not.mp sdk,
+                  related, Decidable.not_not.mp sdk,
                     Decidable.not_not.mp summary⟩, replayed⟩
               | succ i =>
                 obtain ⟨u, w, note, atU, atW, entry, keyed⟩ := aligned (i := i) found
@@ -199,42 +203,42 @@ private theorem jobs_refl (jobs : List Job) : (jobs == jobs) = true := by
     of both reached pool checks. In particular any earlier contradiction is
     propagated rather than classified as the terminal native verdict. -/
 theorem failedPrefix {scope : MixedBlockValidation.Prepared} {receipts}
-    (bound : exactFailedPrefix scope.prepared scope.prepared.jobs receipts = true) :
-    check scope receipts =
-      match checkSaplingM silent scope receipts with
+    (bound : exactFailedPrefix scope.prepared scope.prepared.jobs receipts = true) (profile : Profile := {}) :
+    check scope receipts profile =
+      match checkSaplingM silent scope receipts profile with
       | .error e => .error (.saplingRecovery e)
-      | .ok () => (checkIronwoodM silent scope receipts).mapError .ironwoodRecovery := by
-  simp only [check, checkM, bound, Bool.or_true, ite_true, bind, pure, silent]
+      | .ok () => (checkIronwoodM silent scope receipts profile).mapError .ironwoodRecovery := by
+  simp only [check, checkM, bound, Bool.or_true, ite_true, bind, pure]
   rfl
 
 /-- On the actual successful receipt sequence neither pool's check can be
     skipped. Receipt ordering and positivity come from the normal fold. -/
-theorem checkedPools {scope : MixedBlockValidation.Prepared} {receipts}
+theorem checkedPools {scope : MixedBlockValidation.Prepared} {receipts profile}
     (shape : ExactNativeReceiptShapes scope.prepared scope.prepared.jobs receipts)
-    (ok : check scope receipts = .ok ()) :
-    checkSaplingM silent scope receipts = .ok () ∧ checkIronwoodM silent scope receipts = .ok () := by
+    (ok : check scope receipts profile = .ok ()) :
+    checkSaplingM silent scope receipts profile = .ok () ∧ checkIronwoodM silent scope receipts profile = .ok () := by
   obtain ⟨binding, success⟩ := positiveShape shape
-  cases s : checkSaplingM silent scope receipts with
+  cases s : checkSaplingM silent scope receipts profile with
   | error e => simp [check, checkM, binding, success, jobs_refl, s] at ok
   | ok u =>
     cases u
-    cases i : checkIronwoodM silent scope receipts with
+    cases i : checkIronwoodM silent scope receipts profile with
     | error e => simp [check, checkM, binding, success, jobs_refl, s, i] at ok
     | ok u => cases u; exact ⟨rfl, rfl⟩
 
 /-- The normal finisher is not bypassed by the key profile. -/
-theorem finish_checked {hash sinsemilla pedersen scope receipts result}
-    (ok : finish hash sinsemilla pedersen scope receipts = .ok result) :
-    check scope receipts = .ok () ∧ MixedBlockValidation.finish hash sinsemilla pedersen scope receipts = .ok result := by
-  cases checked : check scope receipts with
+theorem finish_checked {hash sinsemilla pedersen scope receipts result profile}
+    (ok : finish hash sinsemilla pedersen scope receipts profile = .ok result) :
+    check scope receipts profile = .ok () ∧ MixedBlockValidation.finish hash sinsemilla pedersen scope receipts = .ok result := by
+  cases checked : check scope receipts profile with
   | error e => simp [finish, checked] at ok
   | ok u => cases u; exact ⟨rfl, by simpa [finish, checked] using ok⟩
 
-theorem finishM_checked {blake history note sapling job noteJob scope receipts result}
-    (ok : finishM (m := Id) blake history note sapling job noteJob scope receipts = .ok result) :
-    check scope receipts = .ok () ∧
+theorem finishM_checked {blake history note sapling job noteJob scope receipts result profile}
+    (ok : finishM (m := Id) blake history note sapling job noteJob scope receipts profile = .ok result) :
+    check scope receipts profile = .ok () ∧
       MixedBlockValidation.finishM (m := Id) blake history note sapling job noteJob scope receipts = .ok result := by
-  cases checked : check scope receipts with
+  cases checked : check scope receipts profile with
   | error e => simp [finishM, checked] at ok
   | ok u => cases u; exact ⟨rfl, by simpa [finishM, checked] using ok⟩
 
@@ -249,18 +253,18 @@ theorem staged_success_pure (hash : Zcash.Primitives.Blake2b256.Interpretation)
     (noteTruth : NoteTreeStaged.Truthful sinsemilla note)
     (sapling : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
     (saplingTruth : SaplingTreeStaged.Truthful pedersen sapling)
-    {job noteJob scope receipts result}
-    (ok : finishM (m := Id) blake history note sapling job noteJob scope receipts = .ok result) :
-    finish hash sinsemilla pedersen scope receipts = .ok result := by
+    {job noteJob scope receipts result profile}
+    (ok : finishM (m := Id) blake history note sapling job noteJob scope receipts profile = .ok result) :
+    finish hash sinsemilla pedersen scope receipts profile = .ok result := by
   obtain ⟨checked, staged⟩ := finishM_checked ok
   have installed := MixedBlockValidation.finishM_success_truthful hash blake truth history historyTruth
     note noteTruth sapling saplingTruth job noteJob scope receipts result staged
   simpa [finish, checked] using installed
 
-theorem refusal_retains {scope receipts error} (no : check scope receipts = .error error)
+theorem refusal_retains {scope receipts error profile} (no : check scope receipts profile = .error error)
     (before : State) (hash sinsemilla pedersen blake history note sapling job noteJob) :
-    MixedBlockValidation.publishState before (finish hash sinsemilla pedersen scope receipts) = before ∧
-      MixedBlockValidation.publishState before (finishM (m := Id) blake history note sapling job noteJob scope receipts) = before := by
+    MixedBlockValidation.publishState before (finish hash sinsemilla pedersen scope receipts profile) = before ∧
+      MixedBlockValidation.publishState before (finishM (m := Id) blake history note sapling job noteJob scope receipts profile) = before := by
   simp [finish, finishM, no, MixedBlockValidation.publishState]
 
 end Zcash.Validation.Historical.RecoveryKeys

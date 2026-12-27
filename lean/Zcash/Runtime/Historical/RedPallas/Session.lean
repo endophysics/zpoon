@@ -6,7 +6,7 @@ import Zcash.Validation.Historical.ConcreteSinsemilla
 import all Zcash.Runtime.Historical.Pallas.Transport
 import Zcash.Validation.Historical.RedPallas.Route
 import Zcash.Runtime.Historical.Pedersen
-import Zcash.Runtime.Historical.RecoveryKeys
+import Zcash.Runtime.Historical.RecoveryLocal
 
 open Lean Zcash.Primitives.Historical Zcash.Runtime.Historical
 open Zcash.Validation.Historical Zcash.Validation.Historical.RedPallas
@@ -105,19 +105,23 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
     (redJubjub : Option SignatureCheck := none) : IO UInt32 := do
   let (flags, rest) := args.span (·.startsWith "--")
   unless flags.all (["--redpallas-history", "--sinsemilla-history",
-      "--concrete-sha-history", "--concrete-blake-history", "--local-pedersen", "--local-recovery-keys"].contains) &&
+      "--concrete-sha-history", "--concrete-blake-history", "--local-pedersen",
+      "--local-recovery-keys", "--local-recovery"].contains) &&
       flags.eraseDups.length == flags.length do return ← usage
   let shaMode := flags.contains "--concrete-sha-history"
   let blakeMode := flags.contains "--concrete-blake-history"
   let orchard := flags.contains "--sinsemilla-history"
   let sapling := flags.contains "--local-pedersen"
   let keys := flags.contains "--local-recovery-keys"
+  let complete := flags.contains "--local-recovery"
+  if keys && complete then return ← usage
+  let recovery : Option RecoveryMode := if complete then some .complete else if keys then some .keys else none
   let pallas := flags.contains "--redpallas-history" || orchard
   if shaMode && blakeMode then return ← usage
-  unless pallas || redJubjub.isSome || sapling || keys do return ← usage
+  unless pallas || redJubjub.isSome || sapling || recovery.isSome do return ← usage
   let mode := if shaMode then "--concrete-sha-history" else if blakeMode then "--concrete-blake-history" else "--checked-history"
   let genesis :: "--note-tree" :: native :: extra := rest | return ← usage
-  let some (equihash, audit, inventory) := checkedHistoryOptions mode extra (sapling || keys) | return ← usage
+  let some (equihash, audit, inventory) := checkedHistoryOptions mode extra (sapling || recovery.isSome) | return ← usage
   let localNotes := if orchard then some sinsemilla else none
   let history ← History.Backend.create blake
   try
@@ -125,7 +129,7 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
     try
       serveCheckedHistory sha blake history notes genesis mode audit inventory
         (if pallas then some authorize else none) localNotes redJubjub equihash (if sapling then some pedersen else none)
-        (if keys then some RecoveryKeys.recover else none)
+        (recovery.map fun selected => (selected.name, selected.recover))
       return 0
     finally
       notes.stop

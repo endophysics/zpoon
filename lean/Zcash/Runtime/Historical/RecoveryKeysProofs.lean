@@ -32,8 +32,8 @@ private theorem keepLog {α : Type} {logged : StateM σ α} {plain : Id α}
 
 open Zcash.Pools.Sapling.Recovery in
 private theorem saplingPlan {α : Type} (p : Plan α) (calls : List Call)
-    (log : Operation → ByteArray → Option ByteArray → StateM σ Unit) :
-    Keeps (p.replayKeysM log calls) (p.replayKeysM (m := Id) (fun _ _ _ => ()) calls) := by
+    (log : Operation → ByteArray → Option ByteArray → StateM σ Unit) (more : Answers) :
+    Keeps (p.replayKeysM log calls more) (p.replayKeysM (m := Id) (fun _ _ _ => ()) calls more) := by
   induction p generalizing calls with
   | done a => cases calls <;> exact fun _ => rfl
   | failed e => exact fun _ => rfl
@@ -43,7 +43,7 @@ private theorem saplingPlan {α : Type} (p : Plan α) (calls : List Call)
     | cons c cs =>
       rw [Plan.replayKeysM, Plan.replayKeysM]
       split
-      · cases recoveryAnswer op <;> simp only [pure_bind]
+      · cases selectedAnswer more op <;> simp only [pure_bind]
         · split <;> first | exact ih _ _ | exact keepPure
         · apply keepLog
           split <;> first | exact ih _ _ | exact keepPure
@@ -51,8 +51,8 @@ private theorem saplingPlan {α : Type} (p : Plan α) (calls : List Call)
 
 open Zcash.Pools.Orchard.Recovery in
 private theorem ironwoodPlan {α : Type} (p : Plan α) (calls : List Call)
-    (log : Operation → ByteArray → Option ByteArray → StateM σ Unit) :
-    Keeps (p.replayKeysM log calls) (p.replayKeysM (m := Id) (fun _ _ _ => ()) calls) := by
+    (log : Operation → ByteArray → Option ByteArray → StateM σ Unit) (more : Answers) :
+    Keeps (p.replayKeysM log calls more) (p.replayKeysM (m := Id) (fun _ _ _ => ()) calls more) := by
   induction p generalizing calls with
   | done a => cases calls <;> exact fun _ => rfl
   | failed e => exact fun _ => rfl
@@ -62,14 +62,14 @@ private theorem ironwoodPlan {α : Type} (p : Plan α) (calls : List Call)
     | cons c cs =>
       rw [Plan.replayKeysM, Plan.replayKeysM]
       split
-      · cases keyAnswer op <;> simp only [pure_bind]
+      · cases selectedAnswer more op <;> simp only [pure_bind]
         · split <;> first | exact ih _ _ | exact keepPure
         · apply keepLog
           split <;> first | exact ih _ _ | exact keepPure
       · exact keepPure
 
-private theorem saplingRows (log : Observe (StateM σ)) (job v digest i as ts os) :
-    Keeps (saplingRowsM log job v digest i as ts os) (saplingRowsM silent job v digest i as ts os) := by
+private theorem saplingRows (log : Observe (StateM σ)) (job v digest i as ts os more) :
+    Keeps (saplingRowsM log job v digest i as ts os more) (saplingRowsM silent job v digest i as ts os more) := by
   induction as generalizing i ts os with
   | nil => cases ts <;> cases os <;> exact fun _ => rfl
   | cons a as ih =>
@@ -77,13 +77,13 @@ private theorem saplingRows (log : Observe (StateM σ)) (job v digest i as ts os
     simp only [saplingRowsM]
     split
     · apply keepBind
-      · exact saplingPlan _ _ _
+      · exact saplingPlan _ _ _ _
       · intro answer
         cases answer <;> repeat' first | exact keepPure | exact ih _ _ _ | split
     · exact keepPure
 
-private theorem ironwoodRows (log : Observe (StateM σ)) (job v digest i as ts os) :
-    Keeps (ironwoodRowsM log job v digest i as ts os) (ironwoodRowsM silent job v digest i as ts os) := by
+private theorem ironwoodRows (log : Observe (StateM σ)) (job v digest i as ts os more) :
+    Keeps (ironwoodRowsM log job v digest i as ts os more) (ironwoodRowsM silent job v digest i as ts os more) := by
   induction as generalizing i ts os with
   | nil => cases ts <;> cases os <;> exact fun _ => rfl
   | cons a as ih =>
@@ -91,40 +91,40 @@ private theorem ironwoodRows (log : Observe (StateM σ)) (job v digest i as ts o
     simp only [ironwoodRowsM]
     split
     · apply keepBind
-      · exact ironwoodPlan _ _ _
+      · exact ironwoodPlan _ _ _ _
       · intro answer
         cases answer <;> repeat' first | exact keepPure | exact ih _ _ _ | split
     · exact keepPure
 
-private theorem saplingGate (log : Observe (StateM σ)) (scope receipts) :
-    Keeps (checkSaplingM log scope receipts) (checkSaplingM silent scope receipts) := by
+private theorem saplingGate (log : Observe (StateM σ)) (scope receipts profile) :
+    Keeps (checkSaplingM log scope receipts profile) (checkSaplingM silent scope receipts profile) := by
   simp only [checkSaplingM]
-  repeat' first | exact keepPure | exact saplingRows _ _ _ _ _ _ _ _ | split
+  repeat' first | exact keepPure | exact saplingRows _ _ _ _ _ _ _ _ _ | split
 
-private theorem ironwoodGate (log : Observe (StateM σ)) (scope receipts) :
-    Keeps (checkIronwoodM log scope receipts) (checkIronwoodM silent scope receipts) := by
+private theorem ironwoodGate (log : Observe (StateM σ)) (scope receipts profile) :
+    Keeps (checkIronwoodM log scope receipts profile) (checkIronwoodM silent scope receipts profile) := by
   simp only [checkIronwoodM]
-  repeat' first | exact keepPure | exact ironwoodRows _ _ _ _ _ _ _ _ | split
+  repeat' first | exact keepPure | exact ironwoodRows _ _ _ _ _ _ _ _ _ | split
 
 /-- The stateful decision is independent of every log update. In particular
     an owned refusal cannot become permission to use a native answer. -/
-public theorem checkM_decision (log : Observe (StateM σ)) (scope receipts) (s : σ) :
-    (checkM log scope receipts s).1 = check scope receipts := by
-  suffices same : Keeps (checkM log scope receipts) (checkM silent scope receipts) from same s
+public theorem checkM_decision (log : Observe (StateM σ)) (scope receipts) (s : σ) (profile : Profile := {}) :
+    (checkM log scope receipts profile s).1 = check scope receipts profile := by
+  suffices same : Keeps (checkM log scope receipts profile) (checkM silent scope receipts profile) from same s
   unfold checkM
   split
-  · apply keepBind (saplingGate _ _ _)
+  · apply keepBind (saplingGate _ _ _ _)
     intro answer
     cases answer with
     | error => exact keepPure
-    | ok => exact keepBind (ironwoodGate _ _ _) (fun _ => keepPure)
+    | ok => exact keepBind (ironwoodGate _ _ _ _) (fun _ => keepPure)
   · exact keepPure
 
 /-- The concrete observer passed by both historical workers returns exactly
     the check used by the pure, staged and retained-edge consumers. -/
-public theorem recover_eq_check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) :
-    (recover scope receipts).1 = check scope receipts := by
+public theorem recover_eq_check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (profile : Profile := {}) :
+    (recover scope receipts profile).1 = check scope receipts profile := by
   unfold recover StateT.run
-  exact checkM_decision _ _ _ _
+  exact checkM_decision _ _ _ _ profile
 
 end Zcash.Runtime.Historical.RecoveryKeys

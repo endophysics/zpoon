@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.Retained
+public import Zcash.Experimental.NU8.Acceptance.ProtocolEquihash
 public import Zcash.Runtime.NU8Prefix
 public import Zcash.Runtime.NU8Recovery
 public import Zcash.Runtime.NU8MixedShieldedWire
@@ -40,6 +41,15 @@ def pedersenOption : List String → Bool × List String
   | "--local-pedersen" :: rest => (true,rest)
   | args => (false,args)
 
+inductive HeaderMode where
+  | native | lean | comparison
+  deriving DecidableEq
+
+def equihashOption : List String → HeaderMode × List String
+  | "--local-equihash" :: rest => (.lean,rest)
+  | "--compare-equihash" :: rest => (.comparison,rest)
+  | args => (.native,args)
+
 structure Providers where
   scripts : NU8PolicyProviders.Backends
   sapling : NoteTree.Backend
@@ -54,6 +64,7 @@ structure Providers where
   localSinsemilla : Bool := false
   localRedJubjub : Bool := false
   localPedersen : Bool := false
+  headerMode : HeaderMode := .native
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -86,6 +97,35 @@ private def equihash (command : Array String) (deadline : IO.Ref Nat) (log : Log
   let .ok valid := j.getObjValAs? Bool "valid" | return .unavailable "Equihash capability"
   if echo != row || j.getObj?.toOption.map (·.size) != some 2 then return .unavailable "Equihash association"
   return .result r valid
+
+private def observedReply : Header.Reply → Json
+  | .result r valid => .mkObj [("request",headerWire r),("valid",toJson valid)]
+  | .unavailable e => .mkObj [("provider",.str e)]
+  | .operational e => .mkObj [("operational",.str e)]
+
+private def observeEquihash (session : Nat) (log : Log) : ProtocolEquihash.Observer IO := fun r e => do
+  let w := e.work
+  log.modify (("localEquihash",.mkObj [
+    ("implementation",.str "lean-equihash-counted"),("session",toJson session),
+    ("request",headerWire r),("profile",toJson (e.profile.map (fun p => [p.params.n,p.params.k]))),
+    ("result",observedReply (e.reply r)),
+    ("work",.mkObj [("decodedIndices",toJson w.decodedIndices),("decodedBits",toJson w.decodedBits),
+      ("leafHashes",toJson w.leafHashes),("compressions",toJson w.compressions),
+      ("xorBits",toJson w.xorBits),("duplicateComparisons",toJson w.duplicateComparisons),
+      ("orderComparisons",toJson w.orderComparisons)])]) :: ·)
+
+/-- Select before validation, once for every attempt regardless of the later
+authorization strategy. The local-only branch never constructs a native call. -/
+def headerExchange (mode : HeaderMode) (command : Array String) (deadline : IO.Ref Nat)
+    (session : Nat) (log : IO.Ref (List (String × Json))) : Header.Request → IO Header.Reply :=
+  match mode with
+  | .native => equihash command deadline log
+  | .lean => fun r => ProtocolEquihash.exchange (observeEquihash session log) r
+  | .comparison => ProtocolEquihash.compare (observeEquihash session log) fun r => do
+    let result ← equihash command deadline log r
+    log.modify (("equihashComparison",.mkObj [("implementation",.str "native-equihash"),
+      ("result",observedReply result)]) :: ·)
+    return result
 
 private def oldRecord (r : OldScript.Record) : Json :=
   .mkObj [("transaction",toJson r.occurrence),("input",toJson r.input),
@@ -220,7 +260,9 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
       | none => collect p session log
       | some workers => fun c plan => schedule p session workers log c plan
   let backend : Backend IO := {
-    send := Digest.send Digest.sha, header := equihash p.headerCommand p.headerDeadline log, build := p.scripts.pq.identity,
+    send := Digest.send Digest.sha,
+    header := headerExchange p.headerMode p.headerCommand p.headerDeadline session log,
+    build := p.scripts.pq.identity,
     collect,
     sapling := SaplingTree.exchange p.sapling (some s),
     action := p.action.exchange (some a), treeJob := job,
@@ -385,8 +427,8 @@ private def report (path : System.FilePath) (h : Nat) : IO Unit := do
   IO.println (Json.mkObj [("status",.str status),("reason",.str reason),
     ("activation",toJson profile.consensus.activations.nu8),("stop",toJson profile.consensus.nu8Stop)]).compress
 
-/-- Test callers may supply a bounded header provider. The production entry
-point always uses the fixed Equihash provider below. -/
+/-- Test callers may supply a bounded native header provider. Production
+uses the fixed provider for native or strict comparison mode only. -/
 def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basis)
     (headerCommand : Array String) (headerDeadlineMs : Nat)
     (shieldedLimits : NU8MixedShieldedWire.Limits)
@@ -397,6 +439,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let (redpallas,args) := localOption localCheck args
   let (localRedJubjub,args) := redjubjubOption args
   let (localPedersen,args) := pedersenOption args
+  let (headerMode,args) := equihashOption args
   if let ["--deployment",profile,height] := args then
     let some h := height.toNat? | throw (IO.userError "expected candidate height")
     return ← report profile h
@@ -424,7 +467,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
-    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen⟩
+    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin
