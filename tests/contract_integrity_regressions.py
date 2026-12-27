@@ -402,9 +402,19 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             with self.subTest(root=root):
                 self.check_proof_path("Zcash.Runtime." + root, "Zcash.Validation.Historical.SinsemillaExchange")
                 self.check_proof_path("Zcash.Runtime." + root, "Zcash.Experimental.NU8.Acceptance.RedPallas.Check")
+                self.check_proof_path("Zcash.Runtime." + root, "Zcash.Experimental.NU8.Acceptance.RedJubjub.Check")
         self.check_proof_path("Zcash.Runtime.Historical.RedPallas.Main", "Zcash.Validation.Historical.ConcreteSinsemilla")
         for entry in ("GroupHash", "Generators"):
             self.check_proof_path("Zcash.Runtime.Pallas.GroupHash", "Zcash.Primitives.Pallas." + entry)
+
+    def test_redjubjub_cannot_bypass_signature_and_tree_proof_boundaries(self):
+        for entry in ("RedJubjub.Route", "RedPallas.Route", "Pallas.Plan", "ConcreteSinsemilla"):
+            self.check_proof_path("Zcash.Runtime.Historical.RedJubjub.Main", "Zcash.Validation.Historical." + entry)
+
+    def test_pedersen_proofs_must_enter_through_the_local_validation_api(self):
+        for root in ("RedPallas.Main", "RedJubjub.Main", "PedersenBranch"):
+            with self.subTest(root=root):
+                self.check_proof_path("Zcash.Runtime.Historical." + root, "Zcash.Validation.Historical.ConcretePedersen")
 
     def test_comparator_cannot_bypass_pallas_decoder_for_proofs(self):
         self.check_proof_path("Zcash.Runtime.Ironwood.Main", "Zcash.Primitives.Pallas.Decode")
