@@ -24,6 +24,26 @@ example {p session traces q out} (enabled : p.localRedJubjub = true)
   obtain ⟨_,_,executed⟩ := ran
   exact NU8RedJubjub.attempt_checked enabled executed
 
+/-- Site readback is independent of the residual semantics needed for installation. -/
+private theorem checkedSite {q out} (a : NU8RedJubjub.Admitted q out) {i : Nat} {j e}
+    (job : (Acceptance.MixedShielded.jobs a.work.plan)[i]? = some j)
+    (reply : a.answers.shielded[i]? = some e) : Checked i j e := by
+  obtain ⟨_, _, inspected⟩ := a.shielded
+  exact inspect_at (congrArg Report.result inspected) job reply
+
+open Zcash.Experimental.NU8.Selection in
+example {v c x after} (edge : NU8RedJubjub.PublishedEdge v c x after) :
+    route c.active.image = .ok .historical ∨
+    ∃ (ok : Acceptance.Ready (modernScope c x)) (a : NU8RedJubjub.Admitted (modernScope c x) ok),
+      after = extend c.active.image c.generation x.block.source ok ∧
+      ∀ (i : Nat) j e, (Acceptance.MixedShielded.jobs a.work.plan)[i]? = some j →
+        a.answers.shielded[i]? = some e → Checked i j e := by
+  cases edge with
+  | historical _ lane _ => exact .inl lane
+  | modern ok _ _ _ admitted =>
+    obtain ⟨a⟩ := admitted
+    exact .inr ⟨ok, a, rfl, fun _ _ _ => checkedSite a⟩
+
 example {m q out} (a : NU8RedJubjub.Admitted q out) (prior : Acceptance.Fidelity (meaning m) q.before)
     (other : NU8RedJubjub.Semantics m q out a) :
     Installed m q out.after := a.installed prior other

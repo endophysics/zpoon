@@ -111,7 +111,7 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
 
 /-- Strengthening discharged by the production concrete serial or bounded
 parallel engine. No premise asserts local signature validity or presence. -/
-def CheckedAnswers (observe : Observers) (plan : MixedShielded.Plan) (a : Answers) : Prop :=
+@[expose] def CheckedAnswers (observe : Observers) (plan : MixedShielded.Plan) (a : Answers) : Prop :=
   ∃ rows, Writes observe 0 (MixedShielded.jobs plan) a.shielded rows ∧
     RedJubjub.inspect plan a.shielded = ⟨.ok (),rows⟩
 

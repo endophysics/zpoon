@@ -1,7 +1,7 @@
 module
 
 import Zcash.Experimental.NU8.Acceptance.RedJubjub
-import Zcash.Runtime.NU8RedJubjubProofs
+import Zcash.Runtime.NU8RedJubjubPublication
 
 open Zcash.Experimental.NU8.Acceptance.RedJubjub
 
