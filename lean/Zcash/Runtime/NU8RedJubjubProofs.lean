@@ -60,6 +60,7 @@ private theorem skipped {j : MixedShielded.Job} (h : j.pool ≠ .sapling) :
 local decision. Sapling observation effects are produced by this invocation of
 `check`, not reconstructed from the accepted native bits. -/
 structure Turn (observe : Observers) (i : Nat) (j : MixedShielded.Job) (e : MixedShielded.Evidence) : Prop where
+  returned : ∃ s t, check observe i j e s = .ok (.ok ()) t
   passed : (RedJubjub.checkJob i j e).result = .ok ()
   wrote : j.pool = .sapling → ∃ s t,
     observe.sapling (RedJubjub.checkJob i j e).observations s = .ok () t
@@ -70,13 +71,14 @@ private theorem turn {observe i j e s t} (ok : check observe i j e s = .ok (.ok 
   · have h := ok
     simp only [check,pool,bne_self_eq_false,Bool.false_eq_true,ite_false] at h
     obtain ⟨⟨⟩,u,wrote,ret⟩ := entered h
-    exact ⟨passed (EST.Out.ok.inj ret).1,fun _ => ⟨s,u,wrote⟩⟩
+    exact ⟨⟨s,t,ok⟩,passed (EST.Out.ok.inj ret).1,fun _ => ⟨s,u,wrote⟩⟩
   have action : (j.pool != .sapling) = true := by simpa using pool
+  have original := ok
   cases ob : observe.action with
   | none =>
     simp only [check,action,ob,↓reduceIte] at ok
     obtain ⟨⟨⟩,u,_,ret⟩ := entered ok
-    exact ⟨passed (EST.Out.ok.inj ret).1,fun h => False.elim (pool h)⟩
+    exact ⟨⟨s,t,original⟩,passed (EST.Out.ok.inj ret).1,fun h => False.elim (pool h)⟩
   | some log =>
     simp only [check,action,ob,↓reduceIte] at ok
     obtain ⟨⟨⟩,u,_,ret⟩ := entered ok
@@ -86,7 +88,7 @@ private theorem turn {observe i j e s t} (ok : check observe i j e s = .ok (.ok 
       | error f => simp [h₁,Except.mapError] at h
       | ok x => cases x; rfl
     have inspected := RedPallas.checkJob_sound result
-    exact ⟨by simp [RedJubjub.checkJob,skipped pool,RedJubjub.unrelated,
+    exact ⟨⟨s,t,original⟩,by simp [RedJubjub.checkJob,skipped pool,RedJubjub.unrelated,
       inspected.associated,inspected.accepted],fun h => False.elim (pool h)⟩
 
 /-- Position-preserving effect evidence of the reached prefix. A proof of one
