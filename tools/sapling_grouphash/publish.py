@@ -14,8 +14,7 @@ import vectors as v
 from review_transport import archive_files, pack, unpack
 
 ROOT = qualify.ROOT
-HERE = qualify.HERE
-READER = ['review_transport.py', 'sapling_reference.py', 'offline_config.py', 'orchard_action_reference.py',
+READER = ['review_transport.py', 'sapling_reference.py', 'offline_config.py', 'upgrade_identities.py', 'orchard_action_reference.py',
           'sprout_cases.py', 'v5_cases.py', 'v6_reference.py', 'zip229_reference.py', 'zip244_reference.py',
           'redjubjub/arithmetic_reference.py', *('sapling_grouphash/' + p + '.py' for p in
           ('review', 'vectors', 'controls', 'sdk'))]
@@ -50,7 +49,7 @@ def issue(evidence, revision):
         'cwd': '$SOURCE', 'dependencyCheckout': 'git/detached', 'exit': 0,
         'architecture': host['architecture'], 'linkedProgram': {'sha256': manifest['executable_sha256'],
             'bytes': manifest['executable_bytes']}, 'report': review.identity(data / 'raw/public.json')}))
-    shutil.copyfile(evidence / 'final-lean-build.log', data / 'raw/lake-build.log')
+    shutil.copyfile(evidence / 'final-selected-build.log', data / 'raw/lake-build.log')
     src = data / 'source'
     names = set(git('diff','--name-only',review.BASE,revision).decode().splitlines())
     names.update({'lean/lakefile.toml','lean/lake-manifest.json','lean/lean-toolchain','rust-toolchain.toml',
@@ -63,10 +62,14 @@ def issue(evidence, revision):
         contents = git('show', revision + ':' + name)
         v.require((ROOT / name).read_bytes() == contents, 'working input differs from committed source: ' + name)
         path.write_bytes(contents)
-    older = 'lean/Zcash/Primitives/Jubjub/GroupHash.lean'
-    public = data / 'public-source' / older
-    public.parent.mkdir(parents=True)
-    public.write_bytes(git('show', review.PUBLIC_REV + ':' + older))
+    for module, row in manifest['sources'].items():
+        if not module.startswith('Zcash.'):
+            continue
+        name = str(Path('lean') / Path(module.replace('.', '/')).with_suffix('.lean'))
+        if review.identity(src / name)['sha256'] != row['source_sha256']:
+            public = data / 'public-source' / name
+            public.parent.mkdir(parents=True, exist_ok=True)
+            public.write_bytes(git('show', review.PUBLIC_REV + ':' + name))
     (data / 'source-delta.patch').write_bytes(git('diff','--binary',review.BASE,revision,'--'))
     (data / 'source-object.txt').write_bytes(git('cat-file','commit',revision))
     (data / 'public-source-object.txt').write_bytes(git('cat-file','commit',review.PUBLIC_REV))
@@ -78,6 +81,7 @@ def issue(evidence, revision):
                        'sdk': 'exact core archives and scoped native observation present',
                        'non-core-sdk-archives': 'reconstructible from the actual locked hashes; not needed by readers',
                        'h429': 'retained original V6 frame and independently read original bytes; no fresh proof batch',
+                       'retained_native': 'same observer source, Cargo.lock, SDK archives and request rows as qualification',
                        'public_client': 'pinned offline execution present; not a merged-source observation',
                        'private_binaries': 'not archived; original identities/architecture/streams present',
                        'readers': 'separate immutable bootstrap',
@@ -116,18 +120,20 @@ def detached(evidence, archive, pin, bootstrap, boot_pin):
     command = [sys.executable,'-I','-B', '-c',
                'import runpy,sys; p=sys.argv.pop(1); sys.path.insert(0,p.rsplit("/",1)[0]); runpy.run_path(p,run_name="__main__")',
                str(trust / 'sapling_grouphash/review.py')]
-    sandbox = '' if sys.platform != 'darwin' else (
-        '(version 1) (allow default) (deny network*) (deny file-read* (subpath "' + str(ROOT.parent) + '"))')
     # The evidence and worktree are siblings; deny the source specifically,
     # plus registry and the original source checkout as additional safeguards.
-    if sandbox:
+    if sys.platform == 'darwin':
         forbidden = [ROOT, ROOT.parents[1] / 'zpoon', Path.home() / '.cargo', Path.home() / '.elan']
         sandbox = '(version 1) (allow default) (deny network*) ' + ' '.join(
             '(deny file-read* (subpath "' + str(p) + '"))' for p in forbidden)
         command = ['/usr/bin/sandbox-exec','-p',sandbox,*command]
     read_root = work / 'evidence'
-    good = sp.run([*command,archive,read_root,pin],cwd=work,capture_output=True,check=True)
+    good = sp.run([*command,archive,read_root,pin],cwd=work,capture_output=True)
     (work / 'readback.stdout').write_bytes(good.stdout)
+    (work / 'readback.stderr').write_bytes(good.stderr)
+    if good.returncode:
+        sys.stderr.buffer.write(good.stderr)
+        good.check_returncode()
     receipts = []
     with tempfile.TemporaryDirectory(dir=work) as temporary:
         scratch = Path(temporary)
@@ -163,6 +169,14 @@ def detached(evidence, archive, pin, bootstrap, boot_pin):
             v.require(run.returncode and message.encode() in run.stderr, fault + ': wrong rejection: '+run.stderr.decode())
             receipts.append({'fault':fault,'freshSeal':fresh,'index':expected,'exit':run.returncode,'stage':message})
     (work / 'controls.json').write_bytes(v.wire(receipts))
+    control_files = {name: work / name for name in ('readback.stdout','readback.stderr','controls.json')}
+    control_archive = evidence / 'sapling-grouphash-reader-controls.tar.xz'
+    control_pin = pack(control_archive, control_files, 'readback-index.json', v.wire({
+        'packet': pin, 'reader': boot_pin, 'files': {name: review.identity(p) for name,p in control_files.items()}}))
+    v.require(control_archive.stat().st_size <= 200_000_000, 'control archive exceeds review cap')
+    (evidence / 'publication-index.json').write_bytes(v.wire({
+        'archives': {p.name: review.identity(p) | {'index_sha256': pinned}
+                     for p,pinned in ((archive,pin),(bootstrap,boot_pin),(control_archive,control_pin))}}))
 
 
 if __name__ == '__main__':

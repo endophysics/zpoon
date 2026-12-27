@@ -80,6 +80,10 @@ def check_public(root):
     require(manifest['client'] == 'SaplingGroupHashClient' and manifest['target'] == 'sapling_grouphash_client'
             and manifest['executable_bytes'] > 0 and re.fullmatch('[a-f0-9]{64}',manifest['executable_sha256'])
             and LEAN_VERSION in manifest['toolchain_version'], 'public consumer product')
+    run = parse((raw / 'public-run.json').read_bytes())
+    require(run['exit'] == 0 and run['architecture'] == 'arm64' and
+            run['linkedProgram'] == {'bytes': manifest['executable_bytes'],'sha256': manifest['executable_sha256']}
+            and run['report'] == identity(raw / 'public.json'), 'public executable receipt')
     require(manifest['linked']['output'] == manifest['interpreted']['output'] == CLIENT_OUTPUT,
             'unexecuted or changed public consumer')
     log = (raw / 'public.log').read_text()
@@ -91,8 +95,9 @@ def check_public(root):
     for module, row in sources.items():
         if module.startswith('Zcash.'):
             path = make(module)
-            if module == GROUP:
-                path = root / 'public-source' / path.relative_to(package)
+            earlier = root / 'public-source' / path.relative_to(package)
+            if earlier.is_file():
+                path = earlier
             require(digest(path) == row['source_sha256'], 'public import provenance: ' + module)
     require(not any(m.startswith(('Zcash.Validation.', 'Zcash.Chain.', 'Zcash.Experimental.', 'Zcash.Meta.')) for m in sources),
             'public imports crossed primitive boundary')
@@ -106,7 +111,9 @@ def check_audit(root):
                 '.findGroupHashAudited_iff', '.findGroupHash_complete', '.findGroupHash_refused',
                 '.valueGenerator', '.randomnessGenerator', '.spendGenerator', '.provingGenerator',
                 '.positionGenerator', '.noteRandomnessGenerator', '.segmentBase_derived', '.protocolBases')}
-    required |= {'Zcash.Primitives.RedJubjub.Role.base_derived', 'Zcash.Primitives.RedJubjub.bindingKey_protocol',
+    required |= {GROUP + '.mix_protocol', GROUP + '.domainLaws_of_noteCommit',
+                 'Zcash.Primitives.RedJubjub.valueCommit_protocol', 'Zcash.Primitives.RedJubjub.Role.base_derived',
+                 'Zcash.Primitives.RedJubjub.bindingKey_protocol',
                  'Zcash.Validation.Historical.RedJubjub.Use.protocolDerived',
                  'Zcash.Validation.Historical.RedJubjub.Use.protocolHiddenBalance'}
     selected, closed = audit['roots_selected'], audit['closure']

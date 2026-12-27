@@ -14,8 +14,6 @@ import vectors as v
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-BASE = '2c5995a75aa2caab05aa4b3def478b6b65f31891'
-PUBLIC_REV = 'd535e09cf894b5675d1db4685aa5994c8c73e16c'
 ENV = {'LEAN_NUM_THREADS': '3', 'CARGO_BUILD_JOBS': '2', 'PYTHONDONTWRITEBYTECODE': '1'}
 CARGO = ['cargo', '+1.91.0', 'build', '--offline', '--message-format=json', '--target-dir']
 
