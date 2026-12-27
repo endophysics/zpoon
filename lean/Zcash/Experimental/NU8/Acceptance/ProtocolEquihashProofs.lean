@@ -68,6 +68,35 @@ theorem evaluate_iff (r : Header.Request) (budget : Option Nat) :
     rw [counted_view adequate wire]
     exact (Equihash.verifyView_iff adequate wire).mpr ⟨wire,valid⟩
 
+/-- Exact framing and a sufficient budget for the selected profile guarantee
+a Boolean answer, including for a wrong solution length or invalid solution. -/
+theorem evaluate_realization {r : Header.Request} {budget : Option Nat} {p : Profile} {v : Wire.View}
+    (selected : Profile.select r.n r.k = some p) (adequate : p.count ≤ budget.getD p.count)
+    (framed : Wire.decodeExact (cursor r) = .ok v) :
+    ∃ value : Bool, (evaluate r budget).result = .ok value ∧ (value = true ↔ Valid r) := by
+  have wire := (Wire.decodeExact_view_iff _ _).mp framed
+  have total : ∃ value : Bool, (evaluate r budget).result = .ok value := by
+    simp only [evaluate, selected, Nat.not_lt_of_ge adequate, ↓reduceIte, framed]
+    rw [counted_view adequate wire]
+    obtain ⟨fixed,solution⟩ := Equihash.original_sizes wire
+    by_cases width : v.solution.length = p.solutionBytes
+    · simp [Equihash.verifyView, verifyProfile, Nat.not_lt_of_ge adequate, fixed, solution, width,
+        Except.mapError]
+    · simp [Equihash.verifyView, Nat.not_lt_of_ge adequate, width]
+  obtain ⟨value,result⟩ := total
+  refine ⟨value,result,?_⟩
+  have positive := evaluate_iff r budget
+  rw [result, Except.ok.injEq] at positive
+  exact positive.trans ⟨And.left,fun valid => ⟨valid,p,selected,adequate⟩⟩
+
+theorem evaluate_false_iff {r : Header.Request} {budget : Option Nat} {p : Profile} {v : Wire.View}
+    (selected : Profile.select r.n r.k = some p) (adequate : p.count ≤ budget.getD p.count)
+    (framed : Wire.decodeExact (cursor r) = .ok v) :
+    (evaluate r budget).result = .ok false ↔ ¬ Valid r := by
+  obtain ⟨value,result,meaning⟩ := evaluate_realization selected adequate framed
+  rw [result, Except.ok.injEq, ← meaning]
+  cases value <;> simp
+
 theorem unsupported {r : Header.Request} (h : Profile.select r.n r.k = none) (budget : Option Nat) :
     (evaluate r budget).result = .error (.verifier .unsupportedProfile) := by
   simp [evaluate,h]
@@ -195,16 +224,57 @@ theorem exchange_io_sound {observe : Observer IO} {r owner : Header.Request} {bu
   have ⟨same,ok⟩ := reply_positive (exchange_returned ran).2.symm
   exact ⟨same,((evaluate_iff r budget).mp ok).1⟩
 
+private theorem exchange_of_observed {observe : Observer IO} {r : Header.Request} {budget : Option Nat}
+    (observed : Returned (observe r (evaluate r budget)) ()) :
+    Returned (exchange observe r budget) ((evaluate r budget).reply r) := by
+  obtain ⟨s,t,ran⟩ := observed
+  refine ⟨s,t,?_⟩
+  change EST.bind (observe r (evaluate r budget)) (fun _ => EST.pure ((evaluate r budget).reply r)) s = _
+  simp [EST.bind, EST.pure, ran]
+
 theorem exchange_io_progress {observe : Observer IO} {r : Header.Request} {budget : Option Nat}
     (valid : Valid r)
     (adequate : ∃ p, Profile.select r.n r.k = some p ∧ p.count ≤ budget.getD p.count)
     (observed : Returned (observe r (evaluate r budget)) ()) :
     Returned (exchange observe r budget) (.result r true) := by
   have yes := (evaluate_iff r budget).mpr ⟨valid,adequate⟩
-  obtain ⟨s,t,ran⟩ := observed
-  refine ⟨s,t,?_⟩
-  change EST.bind (observe r (evaluate r budget)) (fun _ => EST.pure ((evaluate r budget).reply r)) s = _
-  simp [EST.bind,EST.pure,ran,Evaluation.reply,yes]
+  simpa [Evaluation.reply,yes] using exchange_of_observed observed
+
+/-- On the supported exact domain the observer's normal return is both
+necessary and sufficient for the associated Boolean reply. It cannot turn
+a negative solution into an operational refusal or change the owner. -/
+theorem exchange_io_result_iff {observe : Observer IO} {r owner : Header.Request}
+    {budget : Option Nat} {p : Profile} {v : Wire.View} {value : Bool}
+    (selected : Profile.select r.n r.k = some p) (adequate : p.count ≤ budget.getD p.count)
+    (framed : Wire.decodeExact (cursor r) = .ok v) :
+    Returned (exchange observe r budget) (.result owner value) ↔
+      Returned (observe r (evaluate r budget)) () ∧ owner = r ∧ (value = true ↔ Valid r) := by
+  obtain ⟨actual,result,meaning⟩ := evaluate_realization selected adequate framed
+  have reply : (evaluate r budget).reply r = .result r actual := by simp [Evaluation.reply,result]
+  constructor
+  · intro ran
+    obtain ⟨observed,same⟩ := exchange_returned ran
+    rw [reply] at same
+    obtain ⟨rfl,rfl⟩ := Header.Reply.result.inj same
+    exact ⟨observed,rfl,meaning⟩
+  · rintro ⟨observed,rfl,expected⟩
+    have same : value = actual := by
+      cases value <;> cases actual <;> simp_all
+    simpa [reply,same] using exchange_of_observed observed
+
+/-- Every normal return on this domain reaches `Header.complete` as a verdict:
+an invalid solution is the candidate rejection, never a provider failure. -/
+theorem header_complete_io {observe : Observer IO} {r : Header.Request} {budget : Option Nat}
+    {p : Profile} {v : Wire.View} {reply : Header.Reply} (record : HeaderRecord)
+    (selected : Profile.select r.n r.k = some p) (adequate : p.count ≤ budget.getD p.count)
+    (framed : Wire.decodeExact (cursor r) = .ok v)
+    (ran : Returned (exchange observe r budget) reply) :
+    (Header.complete r record reply = .ok record ↔ Valid r) ∧
+      (Header.complete r record reply = .error (.rejected "equihash") ↔ ¬ Valid r) := by
+  obtain ⟨value,result,meaning⟩ := evaluate_realization selected adequate framed
+  have same := (exchange_returned ran).2
+  rw [same]
+  cases value <;> simp_all [Evaluation.reply,Header.complete]
 
 private theorem reconcile_positive {r owner : Header.Request} {localResult : Bool} {native}
     (positive : reconcile r localResult native = .result owner true) : owner = r ∧ localResult = true := by

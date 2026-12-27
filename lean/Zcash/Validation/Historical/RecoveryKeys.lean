@@ -108,6 +108,18 @@ def checkIronwoodM [Monad m] (observe : Observe m) (scope : MixedBlockValidation
   ironwoodRowsM observe r.job v scope.prepared.block.rawSha256 0 v.ironwood.actions r.ironwoodRecovery
     r.recoveredOutputs profile.ironwood
 
+/-- Even an unselected job (for example Orchard) cannot both refuse and
+    supply recovered outputs. On an exact prefix only the last job can fail.
+    Preserve any earlier replay error before checking that last association. -/
+def checkTerminal (receipts : List Receipt) (result : Except IronwoodRecovery.Error Unit) :
+    Except Error Unit :=
+  match result with
+  | .error e => .error (.ironwoodRecovery e)
+  | .ok () =>
+    if receipts.getLast?.any (fun r => !r.ok && !r.recoveredOutputs.isEmpty) then
+      .error (.completion .receipt)
+    else .ok ()
+
 /-- A terminal native failure does not vouch for preceding positive recovery
     transcripts. Check those that were reached, without demanding future jobs
     or replaying the failed operation itself. The ordinary finisher still owns
@@ -118,7 +130,7 @@ def checkM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepare
       exactFailedPrefix scope.prepared scope.prepared.jobs receipts do return .ok ()
   match ← checkSaplingM observe scope receipts profile with
   | .error e => return .error (.saplingRecovery e)
-  | .ok () => return (← checkIronwoodM observe scope receipts profile).mapError .ironwoodRecovery
+  | .ok () => return checkTerminal receipts (← checkIronwoodM observe scope receipts profile)
 
 def check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (profile : Profile := {}) : Except Error Unit :=
   checkM (m := Id) (fun _ _ _ _ _ => ()) scope receipts profile

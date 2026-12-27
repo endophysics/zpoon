@@ -4,6 +4,7 @@ import Zcash.Runtime.NU8EquihashPublication
 
 open Zcash.Experimental.NU8 Acceptance Selection Authorization
 open Zcash.Runtime Zcash.Chain.Historical
+open Zcash.Primitives.Equihash (Profile)
 
 -- A serial or parallel IO success needs no native law for Equihash, even
 -- when both local signature and tree backends are selected.
@@ -44,6 +45,22 @@ example {m p traces memo old root book budget key out} (localMode : p.headerMode
 example {observe : ProtocolEquihash.Observer IO} {r other : Header.Request} (foreign : other ≠ r)
     (ran : Returned (ProtocolEquihash.exchange observe r) (.result other true)) : False :=
   foreign (ProtocolEquihash.exchange_io_sound ran).1
+
+-- On a supported exact request the same normal observer return yields an
+-- associated negative, and acceptance classifies it as a candidate rejection.
+example {observe : ProtocolEquihash.Observer IO} {r : Header.Request}
+    {p : Profile} {v : Zcash.Header.Wire.View} {budget : Option Nat}
+    (record : Zcash.Validation.Historical.HeaderRecord)
+    (selected : Profile.select r.n r.k = some p) (adequate : p.count ≤ budget.getD p.count)
+    (framed : Zcash.Header.Wire.decodeExact (ProtocolEquihash.cursor r) = .ok v)
+    (observed : Returned (observe r (ProtocolEquihash.evaluate r budget)) ())
+    (invalid : ¬ ProtocolEquihash.Valid r) :
+    Returned (ProtocolEquihash.exchange observe r budget) (.result r false) ∧
+      Header.complete r record (.result r false) = .error (.rejected "equihash") := by
+  have ran : Returned (ProtocolEquihash.exchange observe r budget) (.result r false) :=
+    (ProtocolEquihash.exchange_io_result_iff selected adequate framed).mpr
+      ⟨observed, rfl, by simpa using invalid⟩
+  exact ⟨ran, (ProtocolEquihash.header_complete_io record selected adequate framed ran).2.mpr invalid⟩
 
 example {p : NU8Acceptance.Providers} {session q out} {a : NU8RedJubjub.Admitted q out}
     (actual : NU8RedJubjub.Modes p session a) (leanMode : p.headerMode = .lean) :
