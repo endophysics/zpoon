@@ -41,16 +41,19 @@ def checkProfile (profile : Zcash.Network.Historical.Profile) : Bool :=
 
 def checkRowsM [Monad m] (observe : Recovery.Trace → Recovery.Operation → ByteArray → Option ByteArray → m Unit)
     (v : ActionAuthorization.TxView) (digest : Hash32) : Nat → List WireV5.Output.View →
-    List Recovery.Trace → List RecoveredOutput → ExceptT SaplingRecovery.Error m Unit
-  | _, [], [], [] => pure ()
+    List Recovery.Trace → List RecoveredOutput → m (Except SaplingRecovery.Error Unit)
+  | _, [], [], [] => pure (.ok ())
   | i, a :: as, t :: ts, o :: os => do
-    unless SaplingRecovery.RowAssociated v digest i a t do throw .association
-    let n ← ExceptT.mk ((·.mapError SaplingRecovery.Error.primitive) <$>
-      Recovery.checkPedersenM (observe t) (a.materialize v.bytes) t.calls)
-    unless t.sdkPlaintext = n.plaintext do throw .plaintext
-    unless o = n.project i do throw .summary
-    checkRowsM observe v digest (i+1) as ts os
-  | _, _, _, _ => throw .cardinality
+    if SaplingRecovery.RowAssociated v digest i a t then
+      match ← Recovery.checkPedersenM (observe t) (a.materialize v.bytes) t.calls with
+      | .error e => return .error (.primitive e)
+      | .ok n =>
+        if t.sdkPlaintext = n.plaintext then
+          if o = n.project i then checkRowsM observe v digest (i+1) as ts os
+          else pure (.error .summary)
+        else pure (.error .plaintext)
+    else pure (.error .association)
+  | _, _, _, _ => pure (.error .cardinality)
 
 /-- Run only on a successful, associated V5/V6 coinbase receipt. The ordinary
     finisher still checks presence, failure receipts, all other jobs, and the
@@ -67,7 +70,7 @@ def checkRecoveryM [Monad m] (observe : Recovery.Trace → Recovery.Operation �
       SaplingRecovery.jobs scope.prepared = [r.job] ∧ r.job = SaplingRecovery.expected scope.prepared do
     return .error (.saplingRecovery .association)
   let outputs := (SaplingAuthorization.componentOf v).outputs
-  let result ← (checkRowsM observe v scope.prepared.block.rawSha256 0 outputs r.saplingRecovery r.recoveredOutputs).run
+  let result ← checkRowsM observe v scope.prepared.block.rawSha256 0 outputs r.saplingRecovery r.recoveredOutputs
   return result.mapError .saplingRecovery
 
 def checkRecovery (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) :
