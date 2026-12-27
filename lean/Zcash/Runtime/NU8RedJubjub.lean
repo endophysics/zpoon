@@ -73,45 +73,56 @@ def check (observe : Observers) (i : Nat) (j : MixedShielded.Job)
   observe.sapling report.observations
   return report.result.mapError code
 
-/-- Reached replies are interpreted in canonical order. An earlier semantic
-failure stops after its associated frame even when a later parallel exchange
-already produced malformed data, timed out or exhausted the remaining cap. -/
+private def fetch (limits : Limits) (native : String) (request : Json) :
+    Option (List Packet) → IO (Option (Packet × Option (List Packet)))
+  | none => do return some (← process limits native (NU8Framing.line request), none)
+  | some [] => pure none
+  | some (r :: rs) => pure (some (r,some rs))
+
+private def debit (limits : Limits) (used : Nat) (packet : Packet) : Option Nat :=
+  match packet with
+  | .error _ => some used
+  | .ok s => let n := used + s.utf8ByteSize
+             if n > limits.outputBytes then none else some n
+
+private def frame (request : Json) (packet : Packet) (rows : Array Json) :
+    Array Json × Except String MixedShielded.Evidence :=
+  let decoded := frames [request] packet
+  (decoded.rows.foldl Array.push rows, match NU8MixedShieldedWire.evidence decoded.result with
+    | .ok [e] => .ok e
+    | .ok _ => .error "cardinality"
+    | .error f => .error (if f == "foreign" then "association" else f))
+
+/-- The canonical transition consumes one reached typed packet followed by its
+local verdict. The recursive call owns exactly the unprocessed suffix; both
+the serial stream and the drained parallel wave use this same transition. -/
 private def join (limits : Limits) (native : String) (observe : Observers) (trace : IO.Ref (List Json))
-    (jobs : List NU8ParallelWire.Send) (parallel : Option (List Packet)) :
-    IO (Except String (List MixedShielded.Evidence × List Json)) := do
-  let mut remaining := parallel.getD []
-  let mut bytes := 0
-  let mut evidence := #[]
-  let mut rows := #[]
-  for ((j,request),i) in jobs.zipIdx do
-    let packet ← if parallel.isSome then do
-        let packet :: tail := remaining | return .error "cardinality"
-        remaining := tail
-        pure packet
-      else
-        process limits native (NU8Framing.line request)
-    if let .ok raw := packet then
-      bytes := bytes + raw.utf8ByteSize
-      if bytes > limits.outputBytes then return .error "limit"
-    let decoded := frames [request] packet
-    for row in decoded.rows do rows := rows.push row
-    let parsed := NU8MixedShieldedWire.evidence decoded.result
-    let e ← match parsed with
-      | .ok [e] => pure e
-      | .error f =>
-        trace.set rows.toList
-        return .error (if f == "foreign" then "association" else f)
-      | _ =>
-        trace.set rows.toList
-        return .error "cardinality"
-    match ← check observe i j e with
-    | .error f =>
-      trace.set rows.toList
+    (i used : Nat) (rows : Array Json) (parallel : Option (List Packet)) :
+    List NU8ParallelWire.Send → IO (Except String (List MixedShielded.Evidence × List Json))
+  | [] => do
+    unless (parallel.getD []).isEmpty do return .error "cardinality"
+    let cells := rows.toList
+    trace.set cells
+    return .ok ([],cells)
+  | (j,q) :: jobs => do
+    let some (packet,rest) ← fetch limits native q parallel | return .error "cardinality"
+    let some bytes := debit limits used packet | return .error "limit"
+    match frame q packet rows with
+    | (cells,.error f) =>
+      trace.set cells.toList
       return .error f
-    | .ok () => evidence := evidence.push e
-  unless remaining.isEmpty do return .error "cardinality"
-  trace.set rows.toList
-  return .ok (evidence.toList, rows.toList)
+    | (cells,.ok e) =>
+      match ← check observe i j e with
+      | .error f =>
+        trace.set cells.toList
+        return .error f
+      | .ok () =>
+        let remaining ← join limits native observe trace (i+1) bytes cells rest jobs
+        return remaining.map fun (es,trace) => (e :: es,trace)
+
+private def sendJob (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
+    (x : MixedShielded.Job × Nat) : Except String NU8ParallelWire.Send :=
+  (request session p limits x.2 x.1).map (x.1,·)
 
 /-- Both scheduling modes use this same authenticated semantic join. The
 parallel collector borrows the existing bounded wave runner and drains every
@@ -119,22 +130,20 @@ launched handle before the join, never publishing speculative observations. -/
 def run (session : Nat) (pool : Option NU8ParallelPool.Pool) (observe : Observers)
     (limits : Limits) (native : String) (p : MixedShielded.Plan) (trace : IO.Ref (List Json)) :
     IO (Except String (List MixedShielded.Evidence × List Json)) := do
-  let jobs ← match (MixedShielded.jobs p).zipIdx.mapM
-      (fun (j,i) => (request session p limits i j).map (j,·)) with
-    | .error "unsupported" => return .error "unsupported"
-    | .error _ => return .error "association"
-    | .ok jobs => pure jobs
-  if !NU8ParallelWire.admit limits.requestBytes 0 (jobs.map Prod.snd) then return .error "limit"
-  match pool with
-  | none => join limits native observe trace jobs none
-  | some pool =>
-    pool.mark "transparent-checked"
-    pool.mark "shielded-encoded"
-    let out ← NU8ParallelPool.run pool "shielded" jobs NU8ParallelWire.site (NU8ParallelWire.fetch limits native)
-      limits.outputBytes
-    pool.mark "shielded-joined"
-    match out with
-    | .error _ => return .error "operational"
-    | .ok packets => join limits native observe trace jobs (some packets)
+  match (MixedShielded.jobs p).zipIdx.mapM (sendJob session p limits) with
+  | .error f => return .error (if f == "unsupported" then "unsupported" else "association")
+  | .ok jobs =>
+    if !NU8ParallelWire.admit limits.requestBytes 0 (jobs.map Prod.snd) then return .error "limit"
+    match pool with
+    | none => join limits native observe trace 0 0 #[] none jobs
+    | some pool =>
+      pool.mark "transparent-checked"
+      pool.mark "shielded-encoded"
+      let out ← NU8ParallelPool.run pool "shielded" jobs NU8ParallelWire.site (NU8ParallelWire.fetch limits native)
+        limits.outputBytes
+      pool.mark "shielded-joined"
+      match out with
+      | .error _ => return .error "operational"
+      | .ok packets => join limits native observe trace 0 0 #[] (some packets) jobs
 
 end Zcash.Runtime.NU8RedJubjub

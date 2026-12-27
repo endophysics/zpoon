@@ -19,7 +19,10 @@ import zip229_reference as v6
 
 PRODUCER = 'd67480abe422223f941893b9543cf6312365eb56'
 ISSUER = 'f2b8ec9d0cf6eb5cde1f89d8819e68c3804a7b6d558eddb972eb2870dc018394'
-PINS = {'h603': '79bc43f3cffdf8f39abe7361bab7c51c5665cd79511cbaefb2c679bbac647098',
+PINS = {'h600': '9f19a2f41112f040a6ae4420fffb78b8c5b5af8e45f0394837581074bfd15735',
+        'h601': 'f6f2124ecd4e811599414650685cef2cdce518b0bf8ad5f24034bfba4eba19cc',
+        'h602': '3e8d4f9c5aeed5f01a10b10e3931517aa30db9f12139cbc619f05edd98de69bb',
+        'h603': '79bc43f3cffdf8f39abe7361bab7c51c5665cd79511cbaefb2c679bbac647098',
         'h603-v7': '3d3964140154c6916029145abfb8a25184eed53480cd2c974351d970b9fa4597',
         'h603-bad-sapling': '6d20c7885a9cea2f8dbaec1111cdc11066b759b90c372020cd3180701e6e5851',
         'h603-v6': '9d1f46a534ed16c2db876b3852c871f498e99645c0215f67ad6409051fe3e73f',
@@ -48,7 +51,17 @@ def require(h, message):
 
 
 def exact(a, b, message):
-    require(a == b, message)
+    require(type(a) is type(b),message)
+    if isinstance(b,dict):
+        require(a.keys()==b.keys(),message)
+        for k in b:
+            exact(a[k],b[k],message)
+    elif isinstance(b,(list,tuple)):
+        require(len(a)==len(b),message)
+        for x,y in zip(a,b):
+            exact(x,y,message)
+    else:
+        require(a==b,message)
 
 
 def load(p):
@@ -313,54 +326,260 @@ def verify_run(root):
     return raws,outcomes['parallel']
 
 
-def action_trace(attempt, *, local):
-    calls = []
-    for row in attempt['action']:
+def tree_trace(attempt, pool, *, local=False):
+    for row in attempt[pool]:
         if local:
             exact(row.get('source'),'local-sinsemilla','local Action compression was not observed')
         q = row['request']
-        replies = row['replies']
-        for r in replies:
-            exact(r['request'],q,'Action tree result belongs to another request')
-        calls.append((q['level'],q['left'],q['right'],tuple(r['result'] for r in replies)))
-    return calls
+        scope = attempt['scope']
+        exact((q['job'],q['parent'],q['candidate'],q['rawSha256']),
+              (attempt['treeJob'],attempt['parent'],scope['block'],scope['fingerprint']),
+              'tree operation belongs to another attempt')
+        for r in row['replies']:
+            exact(r['request'],q,'tree result belongs to another request')
+        yield ({k:v for k,v in q.items() if k!='job'},
+               [{k:v for k,v in r.items() if k!='request'} for r in row['replies']])
+
+
+def attempt_origin(attempt, raw, owner, received):
+    session,generation = owner
+    exact(attempt['scope'],{'block':tip(raw),'fingerprint':sha256(raw).hexdigest(),
+                            'session':session,'generation':generation},'attempt original and owner')
+    exact(attempt['generation'],generation,'attempt generation')
+    exact(attempt['receivedAt'],received,'attempt original receive time')
+    exact(attempt['parent'],raw[4:36][::-1].hex(),'attempt physical parent')
+
+
+def translate_request(request, origin, target):
+    """Translate only ephemeral coordinates in the same scheduled native use."""
+    scope = request['scope']
+    owner = scope['owner']
+    g = origin[1]
+    t,h = target
+    exact((owner['session'],owner['generation']),origin,'original native job owner')
+    job = scope['job']
+    exact(job,str(g) if isinstance(job,str) else g,'original native job generation')
+    return {**request,'scope':{**scope,'job':str(h) if isinstance(job,str) else h,
+            'owner':{**owner,'session':t,'generation':h}}}
+
+
+def translate_reply(reply, origin, target):
+    return {**reply,'request':translate_request(reply['request'],origin,target)}
+
+
+def translate_resolution(resolution, origin, target):
+    s,g = origin
+    t,h = target
+    r = deepcopy(resolution)
+    exact(r['id'],f'{s}:{g}','original resolver owner')
+    r['id'] = f'{t}:{h}'
+    for row in r['rows']:
+        if (signing := row.get('signing')) is not None:
+            exact((signing['id'],signing['job']),(f'{s}:{g}',g),'original signing owner')
+            signing.update(id=f'{t}:{h}',job=h)
+            for record in signing['trace']:
+                exact(record['job'],g,'original signing trace owner')
+                record['job'] = h
+    return r
+
+
+def verify_original_context(attempt, raw, parent):
+    from nu8_acceptance_scripts import check_scripts
+    from nu8_acceptance_stages import check_resolution, original_tx, projection
+
+    a = attempt
+    owner = a['scope']
+    session,generation = owner['session'],owner['generation']
+    height = a['height']
+    profile = parent['historical']['profile']['profileSha256']
+    exact(a['profile'],profile,'selected checked predecessor profile')
+    cut = {'profile':profile,'parentId':raw[4:36].hex(),'parent':str(height-1),'height':str(height),
+           'activation':'600','maxSubsidy':'1250000000','revision':'fe4349d6a619e05226c261a9b2517c86a5fe18bf'}
+    q = {'id':f'{session}:{generation}','epoch':str(projection.BRANCH),'job':str(generation),'budget':'2000000'}
+    parsed = projection._parsed(raw)
+    original = parsed['occurrences']
+    _,resolved,_,_ = projection._project_transactions(parent['entries'],parsed,height)
+    label = f'H{height} original'
+    rows = check_resolution(label,a['resolution'],parent,cut,original,resolved,raw,q,(0,0))
+    frames = [coins._frame(q,original_tx(o,i)) for i,o in enumerate(original)]
+    check_scripts(label,label,a,original,frames,rows,broad=True)
+
+
+def verify_selected_attempt(attempt, ref, raw, owner, received, parent, native, old_native, seen, *,
+                            count, fault=None, frozen=None):
+    attempt_origin(attempt,raw,owner,received)
+    scope = ref['scope']
+    origin = (scope['session'],scope['generation'])
+    attempt_origin(ref,raw,origin,received)
+    exact(attempt['transparent']['legacy'],ref['transparent']['legacy'],'selected legacy authorization callbacks')
+    exact(attempt['transparent']['pq'],ref['transparent']['pq'],'selected Bonsai authorization callbacks')
+    verify_original_context(attempt,raw,parent)
+    exact(attempt['equihash'],{'request':{'job':owner[1],'n':200,'k':9,'raw':raw[:1487].hex()},'valid':True},
+          'selected header admission exchange')
+    exact(attempt['resolution'],translate_resolution(ref['resolution'],origin,owner),
+          'selected original resolved and signing context')
+    for key in ('height','profile','revision','status','reason','stages','deferred','charges',
+                'old','fdldf','history','recovery','redjubjub','redpallas'):
+        exact(attempt.get(key),ref.get(key),'selected attempt '+key)
+    exact(attempt['actionMode'],'local-sinsemilla','selected local tree mode')
+    exact(attempt['treeJob']-owner[1],ref['treeJob']-origin[1],'selected tree job generation')
+    exact(list(tree_trace(attempt,'action',local=True)),list(tree_trace(ref,'action')),'concrete Action compression')
+    exact(list(tree_trace(attempt,'sapling')),list(tree_trace(ref,'sapling')),'selected Sapling tree operations')
+    source_reads(attempt,raw,native,count,fault,frozen)
+    exact(attempt['shielded'],[
+        {'request':translate_request(pair['request'],origin,owner),
+         'response':translate_reply(pair['response'],origin,owner)}
+        for pair in ref['shielded']], 'selected full shielded receipt identity')
+    expected_tasks = [r for r in ref['parallel']['tasks'] if r['family']=='shielded']
+    actual_tasks = [r for r in attempt['parallel']['tasks'] if r['family']=='shielded']
+    task = lambda r: (r['slot'],r['occurrence'],r['input'],r['status'],r['operations'],r['speculative'])
+    exact(list(map(task,actual_tasks)),list(map(task,expected_tasks)),'selected shielded dispatch and join')
+    for r in expected_tasks:
+        slot = r['slot']
+        q,p,f = old_native[(*origin,slot)]
+        expected = (translate_request(q,origin,owner),translate_reply(p,origin,owner),
+                    translate_reply(f,origin,owner))
+        key = (*owner,slot)
+        exact(native.get(key),expected,'selected full native exchange including speculation')
+        require(key not in seen,'duplicate selected native job')
+        seen.add(key)
+
+
+SELECTED_STEPS = ('h600','h601','h602','earlier-signature','h603-v7','replace-v6','late-disagreement','healthy')
+SELECTED_PUBLICATIONS = (('h603-v7',603,4),('h604-zero',604,2))
+
+
+def verify_selected_acceptance(root, old, raws, baseline, frozen):
+    old_init,*existing = lines(old/'parallel/stdout.jsonl')
+    old_by_name = {s[0]:row for s,row in zip(SCENARIO,existing,strict=True)}
+    folder = root/'parallel'
+    init,*current = lines(folder/'stdout.jsonl')
+    session = init['session']
+    exact(init,{**old_init,'session':session},'selected initial cut and full state')
+    specs = {s[0]:s for s in SCENARIO}
+    native = native_records(folder)
+    old_native = native_records(old/'parallel')
+    seen = set()
+    prior = init
+    parents = {init['observed']['historical']['snapshot'][0]['state']['tip']:init['observed']}
+    for name,q,row in zip(SELECTED_STEPS,lines(folder/'requests.jsonl'),current,strict=True):
+        _,original,status,reason,count = specs[name]
+        ref = old_by_name[name]
+        raw = raws[original]
+        generation = prior['generation']
+        detach = prior['issued'][:1] if name=='replace-v6' else []
+        original_block, = q['blocks']
+        exact(q,{'op':'switch','session':session,'generation':generation,'detach':detach,
+                 'blocks':[{'receivedAt':ref['attempts'][0]['receivedAt'],'sourceHex':raw.hex()}]},
+              'selected original command and continuation')
+        exact((row['status'],row['reason']),(status,reason),'selected runtime outcome '+name)
+        progress = int(status=='ok')
+        exact(row['progress'],progress,'selected acceptance progress '+name)
+        exact((row['session'],row['generation'],row['height']),
+              (session,generation+1,ref['height']),'selected runtime publication owner '+name)
+        exact(row['issued'],[generation]+prior['issued'][len(detach):] if progress else prior['issued'],
+              'selected acceptance retained state identities '+name)
+        exact(row['observed'],ref['observed'],'selected runtime complete child '+name)
+        if not progress:
+            exact(row['observed'],prior['observed'],'selected refusal changed the complete published child')
+        attempt, = row['attempts']
+        old_attempt, = ref['attempts']
+        verify_selected_attempt(attempt,old_attempt,raw,(session,generation),original_block['receivedAt'],
+                                parents[raw[4:36][::-1].hex()],native,old_native,seen,
+                                count=count,fault=name,frozen=frozen.get(original))
+        if progress:
+            parents[tip(raw)] = row['observed']
+        prior = row
+    exact(set(native),seen,'unassociated selected acceptance native jobs')
+    exact(prior['observed'],baseline[-1][0],'selected healthy continuation')
+    return parents
+
+
+def verify_selected_history(root, old, raws, parents, frozen):
+    selected = root/'selection'
+    original = old/'selection'
+    native = native_records(selected)
+    old_native = native_records(original)
+    seen = set()
+    replies = lines(selected/'replies.jsonl')
+    refs = lines(original/'replies.jsonl')
+    initial,*ref_tail = refs
+    first,*tail = replies
+    session = first['owner'][0]
+    origin_session = initial['owner'][0]
+
+    def owner(o):
+        expected,*rest = o
+        exact(expected,origin_session,'reference selection session')
+        return [session,*rest]
+
+    def decision(r):
+        return {k:v for k,v in r.items() if k!='attempts'}
+
+    def translated_decision(r):
+        issued = r['issued']
+        ticket = r['ticket']
+        return decision(r) | {
+            'owner':owner(r['owner']),
+            'ticket':None if ticket is None else {**ticket,'owner':owner(ticket['owner'])},
+            'issued':None if issued is None else [[rank,*owner([s,g]),received]
+                                                for rank,s,g,received in issued]}
+
+    exact(decision(first),translated_decision(initial),'selected retained activation cut')
+    exact(first['attempts'],[],'unexpected initial selection attempt')
+    by_tip = {tip(raw):name for name,raw in raws.items()}
+    generation = first['owner'][1]
+    retained = first['state']
+    prior = first
+    published = []
+    for q,r,old_q,ref in zip(lines(selected/'requests.jsonl'),tail,
+                             lines(original/'requests.jsonl'),ref_tail,strict=True):
+        expect_q = {**old_q,'owner':owner(old_q['owner'])}
+        if 'ticket' in old_q:
+            expect_q['ticket'] = owner(old_q['ticket'])
+        exact(q,expect_q,'selected request, ticket or original source')
+        exact(q['owner'],prior['owner'],'selected command does not own the last retained revision')
+        exact(r['progress'],ref['progress'],'selected history progress')
+        exact(decision(r),translated_decision(ref),'selected history response and publication effects')
+        if r['status'] != 'published':
+            head = lambda x: (x['tip'],x['height'],x['work'])
+            exact(head(r),head(prior),'retained or refused selection changed the published head')
+            if r['state'] is not None:
+                exact(r['state'],retained,'retained or refused selection changed the published child')
+            exact(r['progress'],0,'nonpublication counted progress')
+        else:
+            retained = r['state']
+            published.append(r)
+        for at,prev in zip(r['attempts'],ref['attempts'],strict=True):
+            block_name = by_tip[prev['scope']['block']]
+            raw = raws[block_name]
+            count = len(prev['redjubjub'])
+            received = q['block']['receivedAt'] if q['op']=='check' else prev['receivedAt']
+            if q['op']=='check':
+                exact(q['block']['sourceHex'],raw.hex(),'retained attempt original command bytes')
+            verify_selected_attempt(at,prev,raw,(session,generation),received,parents[raw[4:36][::-1].hex()],
+                                    native,old_native,seen,count=count,frozen=frozen.get(block_name))
+            generation += 1
+        exact(r['owner'][1],generation,'selection did not carry forward the next generation')
+        prior = r
+    exact(set(native),seen,'unassociated selected history native jobs')
+    exact([(r['height'],r['progress'],r['state']) for r in published],
+          [(height,progress,parents[tip(raws[name])]) for name,height,progress in SELECTED_PUBLICATIONS],
+          'selected too few publications or wrong non-tip continuation')
 
 
 def verify_selected(root, old, revision, raws, baseline):
-    existing = lines(old/'parallel/stdout.jsonl')[1:]
-    old_by_name = {s[0]:row for s,row in zip(SCENARIO,existing,strict=True)}
-    names = ('h600','h601','h602','earlier-signature','h603-v7','replace-v6','late-disagreement','healthy')
-    current = lines(root/'parallel/stdout.jsonl')[1:]
-    index = {s[0]:i for i,s in enumerate(SCENARIO)}
-    native = native_records(root/'parallel')
     frozen = {r['scope']['case']:r for r in lines(root/'cases/issuer-native.requests.jsonl')}
-    exact(set(names),{s[0] for s in load(root/'parallel/steps.json')},'changed-caller coverage')
-    for name,row in zip(names,current,strict=True):
-        _,original,status,reason,count = SCENARIO[index[name]]
-        previous = old_by_name[name]
-        attempt, = row['attempts']
-        old_attempt, = previous['attempts']
-        exact((row['status'],row['reason']),(status,reason),'selected runtime outcome '+name)
-        source_reads(attempt,raws[original],native,count,name,frozen.get(original))
-        exact(row['observed'],baseline[index[name]][0],'selected runtime complete child '+name)
-        exact((attempt['redjubjub'],attempt['redpallas']),(old_attempt['redjubjub'],old_attempt['redpallas']),
-              'selected original signature inventory '+name)
-        exact(action_trace(attempt,local=True),action_trace(old_attempt,local=False),'concrete Action compression '+name)
-    selected = root/'selection'
-    actual = [r for r in lines(selected/'replies.jsonl') if r['status']=='published']
-    original = [r for r in lines(old/'selection/replies.jsonl') if r['status']=='published']
-    for state,ref in zip(actual,original,strict=True):
-        exact((state['height'],state['state'],state['progress']),(ref['height'],ref['state'],ref['progress']),
-              'integrated actual selection publication')
-        for at,prev in zip(state['attempts'],ref['attempts'],strict=True):
-            exact((at['redjubjub'],at['redpallas']),(prev['redjubjub'],prev['redpallas']),'selection signature inventories')
-            exact(action_trace(at,local=True),action_trace(prev,local=False),'selection concrete Action compression')
-    for p in (root/'parallel/identity.json', selected/'identity.json'):
+    exact(frozen,{r['scope']['case']:r for r in lines(old/'cases/issuer-native.requests.jsonl')},
+          'selected independent issuer inputs changed')
+    parents = verify_selected_acceptance(root,old,raws,baseline,frozen)
+    verify_selected_history(root,old,raws,parents,frozen)
+    for p in (root/'parallel/identity.json', root/'selection/identity.json'):
         actor = load(p)
         exact(actor['sourceRevision'],revision,'integrated producer revision')
         require({'--local-sinsemilla','--local-redjubjub','--local-bonsai'}.issubset(actor['command']),
                 'missing integrated caller flags')
-    print('Selected NU8: complete live states, local signature inventories and concrete Action compression agree with the recorded native-tree route')
+    print('Selected NU8: complete attempts, transparent callbacks, native receipts, refusal and publication effects agree with the original routes')
 
 
 def verify_components(root):

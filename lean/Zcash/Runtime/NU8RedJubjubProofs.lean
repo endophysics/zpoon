@@ -6,6 +6,8 @@ import all Zcash.Runtime.NU8RedJubjub
 import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Check
 public import Zcash.Runtime.NU8RedJubjub
 public import Zcash.Experimental.NU8.Acceptance.RedJubjub.Coverage
+import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Plan
+public import Zcash.Experimental.NU8.Acceptance.RedPallas.Trace
 
 public section
 namespace Zcash.Runtime.NU8RedJubjub
@@ -38,5 +40,165 @@ theorem checked_success {observe i j e s t} (pool : MixedShielded.Job.pool j = .
   obtain ⟨w,x,built,localFacts⟩ := checked.sapling pool
   refine ⟨checked,w,x,u,built,localFacts,?_⟩
   simpa only [RedJubjub.checkJob,built,localFacts.observed] using written
+
+private theorem passed {r : RedJubjub.Report} (h : r.result.mapError code = .ok ()) : r.result = .ok () := by
+  cases h₁ : r.result with
+  | error f => simp [h₁,Except.mapError] at h
+  | ok x => cases x; rfl
+
+private theorem skipped {j : MixedShielded.Job} (h : j.pool ≠ .sapling) :
+    RedJubjub.prepare j = .ok none := by
+  cases j with
+  | old r pool =>
+    cases pool <;> first | contradiction | rfl
+  | modern j =>
+    cases hb : j.bundle with
+    | sapling b => exact False.elim (h (by simp [MixedShielded.Job.pool,hb]))
+    | protocol p => simp [RedJubjub.prepare,RedJubjub.wire,hb,bind,Except.bind,pure,Except.pure]
+
+/-- Every successful turn has consumed its genuine typed reply and made the
+local decision. Sapling observation effects are produced by this invocation of
+`check`, not reconstructed from the accepted native bits. -/
+structure Turn (observe : Observers) (i : Nat) (j : MixedShielded.Job) (e : MixedShielded.Evidence) : Prop where
+  passed : (RedJubjub.checkJob i j e).result = .ok ()
+  wrote : j.pool = .sapling → ∃ s t,
+    observe.sapling (RedJubjub.checkJob i j e).observations s = .ok () t
+
+private theorem turn {observe i j e s t} (ok : check observe i j e s = .ok (.ok ()) t) :
+    Turn observe i j e := by
+  by_cases pool : j.pool = .sapling
+  · have h := ok
+    simp only [check,pool,bne_self_eq_false,Bool.false_eq_true,ite_false] at h
+    obtain ⟨⟨⟩,u,wrote,ret⟩ := entered h
+    exact ⟨passed (EST.Out.ok.inj ret).1,fun _ => ⟨s,u,wrote⟩⟩
+  have action : (j.pool != .sapling) = true := by simpa using pool
+  cases ob : observe.action with
+  | none =>
+    simp only [check,action,ob,↓reduceIte] at ok
+    obtain ⟨⟨⟩,u,_,ret⟩ := entered ok
+    exact ⟨passed (EST.Out.ok.inj ret).1,fun h => False.elim (pool h)⟩
+  | some log =>
+    simp only [check,action,ob,↓reduceIte] at ok
+    obtain ⟨⟨⟩,u,_,ret⟩ := entered ok
+    have result : (RedPallas.checkJob i j e).result = .ok () := by
+      have h := (EST.Out.ok.inj ret).1
+      cases h₁ : (RedPallas.checkJob i j e).result with
+      | error f => simp [h₁,Except.mapError] at h
+      | ok x => cases x; rfl
+    have inspected := RedPallas.checkJob_sound result
+    exact ⟨by simp [RedJubjub.checkJob,skipped pool,RedJubjub.unrelated,
+      inspected.associated,inspected.accepted],fun h => False.elim (pool h)⟩
+
+/-- Position-preserving effect evidence of the reached prefix. A proof of one
+arbitrary local invocation cannot construct this list for a successful run. -/
+inductive Writes (observe : Observers) :
+    Nat → List MixedShielded.Job → List MixedShielded.Evidence → List RedJubjub.Observation → Prop
+  | nil : Writes observe i [] [] []
+  | cons : Turn observe i j e → Writes observe (i+1) js es tail →
+    Writes observe i (j :: js) (e :: es) ((RedJubjub.checkJob i j e).observations ++ tail)
+
+theorem Writes.scan {observe i js es log} (h : Writes observe i js es log) :
+    RedJubjub.scan i js es = ⟨.ok (),log⟩ := by
+  induction h with
+  | nil => rfl
+  | cons first _ ih => simp [RedJubjub.scan,RedJubjub.Report.before,first.passed,ih]
+
+private theorem join_success {limits native observe trace i used rows parallel jobs s es rs t}
+    (ok : join limits native observe trace i used rows parallel jobs s = .ok (.ok (es,rs)) t) :
+    ∃ log, Writes observe i (jobs.map Prod.fst) es log := by
+  induction jobs generalizing i used rows parallel s es rs t with
+  | nil =>
+    rw [join] at ok
+    split at ok
+    · obtain ⟨⟨⟩,_,_,ret⟩ := entered ok
+      cases ret
+      exact ⟨[],.nil⟩
+    · cases ok
+  | cons job jobs ih =>
+    obtain ⟨j,q⟩ := job
+    rw [join] at ok
+    obtain ⟨packet,u,_,next⟩ := entered ok
+    rcases packet with _ | ⟨r,rest⟩
+    · cases next
+    dsimp only at next
+    cases spent : debit limits used r with
+    | none => simp only [spent] at next; cases next
+    | some bytes =>
+      simp only [spent] at next
+      generalize frame q r rows = result at next
+      obtain ⟨cells,decoded⟩ := result
+      cases decoded with
+      | error f =>
+        obtain ⟨⟨⟩,_,_,ret⟩ := entered next
+        cases ret
+      | ok e =>
+        obtain ⟨checked,v,called,resume⟩ := entered next
+        cases checked with
+        | error f =>
+          obtain ⟨⟨⟩,_,_,ret⟩ := entered resume
+          cases ret
+        | ok value =>
+          cases value
+          obtain ⟨later,w,got,ret⟩ := entered resume
+          cases later with
+          | error f => cases ret
+          | ok tail =>
+            obtain ⟨ls,frames⟩ := tail
+            cases ret
+            obtain ⟨log,trace⟩ := ih got
+            exact ⟨_,.cons (turn called) trace⟩
+
+private theorem send_jobs {session p limits}
+    {zs : List (MixedShielded.Job × Nat)} {sent : List NU8ParallelWire.Send}
+    (h : zs.mapM (sendJob session p limits) = .ok sent) :
+    sent.map Prod.fst = zs.map Prod.fst := by
+  induction zs generalizing sent with
+  | nil => cases h; rfl
+  | cons head rest ih =>
+    obtain ⟨j,i⟩ := head
+    cases req : sendJob session p limits (j,i) with
+    | error f => simp [List.mapM_cons,req,bind,Except.bind] at h
+    | ok q =>
+      have owner : q.1 = j := by
+        unfold sendJob at req
+        cases hv : request session p limits i j with
+        | error f => simp [hv,Except.map] at req
+        | ok val => simp [hv,Except.map] at req; cases req; rfl
+      simp only [List.mapM_cons,req,bind,Except.bind] at h
+      cases tail : rest.mapM (sendJob session p limits) with
+      | error f => simp [tail] at h
+      | ok more =>
+        simp only [tail,pure,Except.pure] at h
+        cases h
+        simp [owner,ih tail]
+
+/-- Success through either real collector implies the exact source-ordered
+observation spine and concrete gate, on the returned evidence itself. -/
+theorem collected {session pool observe limits native p trace s es rows t}
+    (ok : run session pool observe limits native p trace s = .ok (.ok (es,rows)) t) :
+    ∃ log, Writes observe 0 (MixedShielded.jobs p) es log ∧
+      RedJubjub.inspect p es = ⟨.ok (),log⟩ := by
+  cases encoded : (MixedShielded.jobs p).zipIdx.mapM (sendJob session p limits) with
+  | error f => simp only [run,encoded] at ok; cases ok
+  | ok sent =>
+    have haveJobs : sent.map Prod.fst = MixedShielded.jobs p := by simpa using send_jobs encoded
+    by_cases cap : NU8ParallelWire.admit limits.requestBytes 0 (sent.map Prod.snd) = true
+    · simp only [run,encoded,cap,Bool.not_true,Bool.false_eq_true,ite_false] at ok
+      have collected : ∃ log, Writes observe 0 (sent.map Prod.fst) es log := by
+        cases pool with
+        | none => exact join_success ok
+        | some pool =>
+          obtain ⟨⟨⟩,_,_,ok⟩ := entered ok
+          obtain ⟨⟨⟩,_,_,ok⟩ := entered ok
+          obtain ⟨out,_,_,ok⟩ := entered ok
+          obtain ⟨⟨⟩,_,_,ok⟩ := entered ok
+          cases out with
+          | error _ => cases ok
+          | ok _ => exact join_success ok
+      rw [haveJobs] at collected
+      obtain ⟨log,writes⟩ := collected
+      exact ⟨log,writes,writes.scan⟩
+    · simp only [run,encoded,Bool.not_eq_true',cap,↓reduceIte] at ok
+      cases ok
 
 end Zcash.Runtime.NU8RedJubjub
