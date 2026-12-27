@@ -161,7 +161,7 @@ theorem switch_guardRecoveryKeys {p : Interpreters} {check : Checker Id} (sound 
         fresh.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ fresh, RecoveryKeyChecked edge := by
   have advanced := switch_fresh (guardRecoveryKeys check) c keys blocks
   cases cut : rewind c.generation c.active keys with
-  | error e => simp [switchM, cut, pure] at success
+  | error e => simp [switchM, Retained.switchM, cut, pure] at success
   | ok base =>
     obtain ⟨history, old, discarded, _⟩ := rewind_cut prior.history cut
     have retained : RecoveryKeyCertified p base := by
@@ -171,13 +171,13 @@ theorem switch_guardRecoveryKeys {p : Interpreters} {check : Checker Id} (sound 
       rw [discarded.records]
       exact List.mem_append_right old.reverse member
     cases built : rebuildM (guardRecoveryKeys check) ⟨base, c.generation⟩ 0 blocks with
-    | error stop => simp [switchM, cut, built, bind, pure, settle] at success
+    | error stop => simp [switchM, Retained.switchM, cut, built, bind, pure, settle] at success
     | ok work =>
       obtain ⟨fresh, replacement, sources, checked⟩ := rebuild_keys (guardRecoveryKeys_refines sound)
         (base := base) .here built
       simp only [List.nil_append] at replacement
       have published : (switchM (guardRecoveryKeys check) c keys blocks).published.active = work.active := by
-        simp only [switchM, cut, built, bind, pure, settle]
+        simp only [switchM, Retained.switchM, cut, built, bind, pure, settle, Retained.settle]
         split <;> rfl
       have final : RecoveryKeyCertified p work.active := by
         refine ⟨replacement.history history, ?_⟩
@@ -199,7 +199,8 @@ private theorem issued_stops {check : Checker Id} {work blocks scope x}
     obtain ⟨reached, stopped⟩ := ih refused (progress + 1)
     simp only [install] at reached
     refine ⟨by omega, ?_⟩
-    simp only [rebuildM, accepted, bind, stopped]
+    unfold rebuildM at stopped
+    simp only [rebuildM, Retained.rebuildM, accepted, bind, stopped]
     congr 2
     simp only [install]
     omega
@@ -217,7 +218,7 @@ theorem switch_recoveryKey_veto {check : Checker Id} {c : Controller} {keys bloc
   have refused : guardRecoveryKeys check scope x = .error (.finish reason) := by
     simp only [guardRecoveryKeys_decide ordinary, veto]
   obtain ⟨_, stopped⟩ := issued_stops issued refused 0
-  simp [switchM, cut, stopped, bind, pure, settle]
+  simp [switchM, Retained.switchM, cut, stopped, bind, pure, settle]
 
 /-- Restart from the retained path in a strictly newer generation, even
 relative to the abandoned private scope. The retry's outcome is determined
@@ -242,9 +243,11 @@ theorem retry_after_recoveryKey_veto {check : Checker Id} {c : Controller} {keys
   refine ⟨trivial, advanced, Nat.lt_succ_self _, ?_⟩
   cases decision : RecoveryKeys.check retry.result.checked.scope retry.result.receipts with
   | error e =>
-    simp [switchM, rewind, rebuildM, guardRecoveryKeys_decide candidate, decision, bind, pure, settle, retire]
+    simp [switchM, Retained.switchM, rewind, rebuildM, guardRecoveryKeys_decide candidate, decision,
+      bind, pure, settle, retire]
   | ok u =>
     cases u
-    simp [switchM, rewind, rebuildM, guardRecoveryKeys_decide candidate, decision, bind, pure, settle]
+    simp [switchM, Retained.switchM, rewind, rebuildM, guardRecoveryKeys_decide candidate, decision,
+      bind, pure, settle]
 
 end Zcash.Chain.Historical.Branch
