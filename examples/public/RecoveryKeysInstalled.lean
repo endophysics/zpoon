@@ -1,11 +1,12 @@
 module
 
-public import Zcash.Chain.Historical.RecoveryKeys
+public import Zcash.Chain.Historical.RecoveryKeyBranch
 meta import Zcash.Accounting.Historical.Exec
 meta import Zcash.Pools.Sapling.Recovery.Spec
 
 open Zcash.Validation.Historical Zcash.Primitives.Historical
 open UtxoProvenance (MixedExecutionHistory MixedStepObservation)
+open Zcash.Chain.Historical.Branch
 
 namespace RecoveryKeysInstalled
 
@@ -49,6 +50,57 @@ public theorem ironwoodOccurrence {sha hash before blocks raw receivedAt result 
   obtain ⟨_, t, o, n, trace, _, installed, entry, _⟩ :=
     (RecoveryKeys.ironwoodInstalled prior step gate selected response residual).1.actionAt found
   exact ⟨t, o, n, trace, installed, entry⟩
+
+open Zcash.Pools.Sapling in
+/-- The selected published occurrence supplies the checked bundle (and thus
+    `fundingAt`) without a separate gate premise for that edge. -/
+public theorem publishedSapling {interp c keys blocks} {edge : Edge} {v r} {p : Recovery.Primitives}
+    (prior : RecoveryKeyCertified interp c.active)
+    (success : (switchM (validateRecoveryKeys interp) c keys blocks).failure = none)
+    (member : edge ∈ (switchM (validateRecoveryKeys interp) c keys blocks).published.active.records)
+    (selected : SaplingRecovery.selected edge.result.commitments.projection = some v)
+    (present : (SaplingAuthorization.componentOf v).outputs ≠ [])
+    (response : SaplingRecovery.responses edge.result.receipts = [r])
+    (residual : ∀ t ∈ r.saplingRecovery, Recovery.KeyResidual p.aead t.calls) :
+    SaplingRecovery.AcceptedBundle (Recovery.keyPrimitives p) edge.source.raw edge.result v r := by
+  have installed := (switch_guardRecoveryKeys (validate_refines interp) prior success).1
+  exact installed.history.saplingRecoveryKeys member (installed.checked member) selected present response residual
+
+open Zcash.Pools.Orchard in
+/-- A staged replacement provides the same guarantee for the selected Action.
+    Transport refinement is still required; key decisions are not assumed. -/
+public theorem publishedIronwood {interp c keys blocks} {backend : Backend Id} {edge : Edge} {v r}
+    {p : Recovery.Primitives} (sound : Refines interp (validateM backend))
+    (prior : RecoveryKeyCertified interp c.active)
+    (success : (switchM (validateRecoveryKeysM backend) c keys blocks).failure = none)
+    (member : edge ∈ (switchM (validateRecoveryKeysM backend) c keys blocks).published.active.records)
+    (selected : IronwoodRecovery.selected edge.result.commitments.projection = some v)
+    (response : IronwoodRecovery.responses edge.result.receipts = [r])
+    (residual : ∀ t ∈ r.ironwoodRecovery, Recovery.KeyResidual p t.calls) :
+    IronwoodRecovery.AcceptedBundle (Recovery.keyPrimitives p) edge.source.raw edge.result v r := by
+  have installed := (switch_guardRecoveryKeys sound prior success).1
+  exact installed.history.ironwoodRecoveryKeys member (installed.checked member) selected response residual
+
+/-- A selected local contradiction after at least one private installation
+    reports progress without publishing it. A healthy retry installs exactly
+    its ordinary checked result on the retained path in the fresh generation. -/
+public theorem lateVetoRetry {backend : Backend Id} {c : Controller} {keys blocks base scope x y}
+    (cut : rewind c.generation c.active keys = .ok base)
+    (issued : Issued (validateRecoveryKeysM backend) ⟨base, c.generation⟩ blocks scope x)
+    (progressed : c.generation < scope.generation)
+    {ok : Checked scope x} (ordinary : validateM backend scope x = .ok ok) {reason}
+    (veto : RecoveryKeys.check ok.result.checked.scope ok.result.receipts = .error reason)
+    {retry : Checked ⟨c.active, scope.generation + 1⟩ y}
+    (candidate : validateM backend ⟨c.active, scope.generation + 1⟩ y = .ok retry)
+    (healthy : RecoveryKeys.check retry.result.checked.scope retry.result.receipts = .ok ()) :
+    let failed := switchM (validateRecoveryKeysM backend) c keys blocks
+    failed.failure = some (.finish reason) ∧ 0 < failed.progress ∧ failed.published.active = c.active ∧
+      c.generation < failed.published.generation ∧ scope.generation < failed.published.generation ∧
+      switchM (validateRecoveryKeysM backend) failed.published [] [y] = ⟨install retry, none, 1⟩ := by
+  have stopped := switch_recoveryKey_veto cut issued ordinary veto
+  obtain ⟨parent, fresh, privateFresh, retried⟩ := retry_after_recoveryKey_veto cut issued ordinary veto candidate
+  exact ⟨by rw [stopped], by simpa only [stopped] using Nat.sub_pos_of_lt progressed,
+    parent, fresh, privateFresh, by simpa only [healthy] using retried⟩
 
 end RecoveryKeysInstalled
 
