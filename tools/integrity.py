@@ -489,11 +489,15 @@ _NU8_LOCAL_OPERATIONS = frozenset({
     "Zcash.Experimental.NU8.Acceptance.RedPallas.Check",
     "Zcash.Validation.Historical.SinsemillaExchange",
 })
+_HISTORY_SIGNATURE_APIS = {
+    "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
+    "Zcash.Validation.Historical.ConcreteSinsemilla",
+}
 _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
-    "Zcash.Runtime.Historical.RedPallas.Main": {
-        "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
-        "Zcash.Validation.Historical.ConcreteSinsemilla",
+    "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
+    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | {
+        "Zcash.Validation.Historical.RedJubjub.Route",
     },
     # Replay decodes compressed points via the proved Pallas wire codec.
     "Zcash.Runtime.Ironwood.Main": {"Zcash.Primitives.Pallas.Decode"},

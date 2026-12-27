@@ -1164,6 +1164,13 @@ def processLineWith [Monad m]
       | .close => dispatch (workerClose worker)
     pure (frameResponse response)
 
+/-- Reuse the bounded initialization decoder when admission also needs the
+original raw genesis block. -/
+def decodeGenesisLine (line : String) : Decode (Profile × Block × Receipt) := do
+  let .initialize profile block receipt ← decodeLine .cold line
+    | fail "expected initialization"
+  pure (profile, block, receipt)
+
 /-- A request result is either one ordinary frame or a cursor consumed by the
 IO worker, preserving bounded snapshot memory. -/
 def processLine (worker : Worker) (line : String) : Worker × FrameOutput :=

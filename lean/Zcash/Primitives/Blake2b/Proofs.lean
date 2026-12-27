@@ -165,6 +165,13 @@ theorem finalState_toBitVec (outBytes : Nat) (personal : Vector UInt8 16) (msg :
   simp only [Nat.zero_add]
   rw [← counter msg.size]
 
+/-- BLAKE2b refinement for each legal nonzero output length, including 50 and 60 bytes. -/
+theorem hashSized_eq_spec (n : Nat) (npos : 0 < n) (hn : n ≤ 64)
+    (personal : Vector UInt8 16) (msg : ByteArray) :
+    hashSized n npos hn personal msg = Spec.hashSized n npos hn personal msg := by
+  simp only [hashSized, Spec.hashSized, serialize_toBitVec,
+    finalState_toBitVec n personal msg (by omega)]
+
 /-- The 32-byte executable digest is the model digest. -/
 theorem hash256_eq_spec (personal : Vector UInt8 16) (msg : ByteArray) :
     hash256 personal msg = Spec.hash256 personal msg := by

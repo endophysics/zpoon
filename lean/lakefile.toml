@@ -337,6 +337,10 @@ name = "redpallas_history"
 root = "Zcash.Runtime.Historical.RedPallas.Main"
 
 [[lean_exe]]
+name = "redjubjub_history"
+root = "Zcash.Runtime.Historical.RedJubjub.Main"
+
+[[lean_exe]]
 name = "redpallas_vectors"
 root = "Tests.RedPallas"
 
