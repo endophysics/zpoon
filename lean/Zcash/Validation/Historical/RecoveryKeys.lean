@@ -26,19 +26,27 @@ structure Site where
 
 abbrev Observe (m : Type → Type) := Site → String → ByteArray → ByteArray → Option ByteArray → m Unit
 
+/-- Only the two pools' remaining operation sites are configurable. The
+    empty selection is the original hashes, keys and Sapling Pedersen mode. -/
+structure Profile where
+  sapling : Zcash.Pools.Sapling.Recovery.Answers := fun _ => none
+  ironwood : Zcash.Pools.Orchard.Recovery.Answers := fun _ => none
+
 open Zcash.Pools.Sapling.Recovery in
 def saplingRowsM [Monad m] (observe : Observe m) (job : Job) (v : ActionAuthorization.TxView)
-    (digest : Hash32) : Nat → List Sapling → List Trace → List RecoveredOutput → m (Except SaplingRecovery.Error Unit)
+    (digest : Hash32) (start : Nat) (views : List Sapling) (traces : List Trace) (outputs : List RecoveredOutput)
+    (more : Answers := fun _ => none) : m (Except SaplingRecovery.Error Unit) :=
+  match start, views, traces, outputs with
   | _, [], [], [] => pure (.ok ())
   | i, a :: as, t :: ts, o :: os => do
     unless SaplingRecovery.RowAssociated v digest i a t do return .error .association
     let site : Site := ⟨job, t.branchId, t.format, i, t.start, t.output⟩
-    match ← checkKeysM (fun op => observe site op.role op.input) (a.materialize v.bytes) t.calls with
+    match ← checkKeysM (fun op => observe site op.role op.input) (a.materialize v.bytes) t.calls more with
     | .error e => return .error (.primitive e)
     | .ok n =>
       if t.sdkPlaintext ≠ n.plaintext then return .error .plaintext
       if o ≠ n.project i then return .error .summary
-      saplingRowsM observe job v digest (i+1) as ts os
+      saplingRowsM observe job v digest (i+1) as ts os more
   | _, _, _, _ => pure (.error .cardinality)
 
 abbrev IronwoodAssociated (v : Zcash.Transaction.V6.View) (digest : Hash32) (i : Nat) (a : Action)
@@ -47,20 +55,23 @@ abbrev IronwoodAssociated (v : Zcash.Transaction.V6.View) (digest : Hash32) (i :
 
 open Zcash.Pools.Orchard.Recovery in
 def ironwoodRowsM [Monad m] (observe : Observe m) (job : Job) (v : Zcash.Transaction.V6.View)
-    (digest : Hash32) : Nat → List Action → List Trace → List RecoveredOutput → m (Except IronwoodRecovery.Error Unit)
+    (digest : Hash32) (start : Nat) (views : List Action) (traces : List Trace) (outputs : List RecoveredOutput)
+    (more : Answers := fun _ => none) : m (Except IronwoodRecovery.Error Unit) :=
+  match start, views, traces, outputs with
   | _, [], [], [] => pure (.ok ())
   | i, a :: as, t :: ts, o :: os => do
     unless IronwoodAssociated v digest i a t do return .error .association
     let site : Site := ⟨job, t.branchId, 6, i, a.span.start, t.action⟩
-    match ← checkKeysM (fun op => observe site op.role op.input) (a.materialize v.bytes) t.calls with
+    match ← checkKeysM (fun op => observe site op.role op.input) (a.materialize v.bytes) t.calls more with
     | .error e => return .error (.primitive e)
     | .ok n =>
       if t.sdkPlaintext ≠ n.plaintext then return .error .plaintext
       if o ≠ n.project i then return .error .summary
-      ironwoodRowsM observe job v digest (i+1) as ts os
+      ironwoodRowsM observe job v digest (i+1) as ts os more
   | _, _, _, _ => pure (.error .cardinality)
 
-def checkSaplingM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) :
+def checkSaplingM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
+    (profile : Profile := {}) :
     m (Except SaplingRecovery.Error Unit) := do
   if receipts.any (fun r => r.job.kind != .coinbaseRecovery && !r.saplingRecovery.isEmpty) then
     return .error .association
@@ -77,9 +88,10 @@ def checkSaplingM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.
       scope.prepared.effective.sapling.plaintextVersion = 2 ∧ v.branch = branchId scope.prepared.era ∧
       SaplingRecovery.jobs scope.prepared = [r.job] ∧ r.job = SaplingRecovery.expected scope.prepared do
     return .error .association
-  saplingRowsM observe r.job v scope.prepared.block.rawSha256 0 outputs r.saplingRecovery r.recoveredOutputs
+  saplingRowsM observe r.job v scope.prepared.block.rawSha256 0 outputs r.saplingRecovery r.recoveredOutputs profile.sapling
 
-def checkIronwoodM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) :
+def checkIronwoodM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
+    (profile : Profile := {}) :
     m (Except IronwoodRecovery.Error Unit) := do
   if receipts.any (fun r => r.job.kind != .ironwoodCoinbaseRecovery && !r.ironwoodRecovery.isEmpty) then
     return .error .association
@@ -93,34 +105,37 @@ def checkIronwoodM [Monad m] (observe : Observe m) (scope : MixedBlockValidation
   unless scope.prepared.era.hasIronwood = true ∧ v.branchId.toNat = branchId scope.prepared.era ∧
       IronwoodRecovery.jobs scope.prepared = [r.job] ∧ r.job = IronwoodRecovery.expected scope.prepared do
     return .error .association
-  ironwoodRowsM observe r.job v scope.prepared.block.rawSha256 0 v.ironwood.actions r.ironwoodRecovery r.recoveredOutputs
+  ironwoodRowsM observe r.job v scope.prepared.block.rawSha256 0 v.ironwood.actions r.ironwoodRecovery
+    r.recoveredOutputs profile.ironwood
 
 /-- A terminal native failure does not vouch for preceding positive recovery
     transcripts. Check those that were reached, without demanding future jobs
     or replaying the failed operation itself. The ordinary finisher still owns
     malformed job sequences and the original negative. -/
-def checkM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) : m (Except Error Unit) := do
+def checkM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
+    (profile : Profile := {}) : m (Except Error Unit) := do
   unless (receipts.map (·.job) == scope.prepared.jobs && receipts.all (·.ok)) ||
       exactFailedPrefix scope.prepared scope.prepared.jobs receipts do return .ok ()
-  match ← checkSaplingM observe scope receipts with
+  match ← checkSaplingM observe scope receipts profile with
   | .error e => return .error (.saplingRecovery e)
-  | .ok () => return (← checkIronwoodM observe scope receipts).mapError .ironwoodRecovery
+  | .ok () => return (← checkIronwoodM observe scope receipts profile).mapError .ironwoodRecovery
 
-def check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) : Except Error Unit :=
-  checkM (m := Id) (fun _ _ _ _ _ => ()) scope receipts
+def check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (profile : Profile := {}) : Except Error Unit :=
+  checkM (m := Id) (fun _ _ _ _ _ => ()) scope receipts profile
 
 def finish (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla) (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen)
-    (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) : Except Error Accepted := do
-  check scope receipts
+    (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (profile : Profile := {}) : Except Error Accepted := do
+  check scope receipts profile
   MixedBlockValidation.finish blake sinsemilla pedersen scope receipts
 
 def finishM [Monad m] (blake : List Request → m (List Reply))
     (history : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (note : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
     (sapling : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
-    (job noteJob : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) : m (Except Error Accepted) :=
-  match check scope receipts with
+    (job noteJob : Nat) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
+    (profile : Profile := {}) : m (Except Error Accepted) :=
+  match check scope receipts profile with
   | .error e => pure (.error e)
   | .ok () => MixedBlockValidation.finishM blake history note sapling job noteJob scope receipts
 

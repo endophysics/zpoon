@@ -18,9 +18,9 @@ abbrev IronwoodPrimitives := Zcash.Pools.Orchard.Recovery.Primitives
 
 /-- The gate ran on the exact receipts and prepared source returned by the
     ordinary finisher. This premise also works for a terminal branch veto. -/
-theorem finish_success_gate {hash sinsemilla pedersen scope receipts result}
-    (ok : finish hash sinsemilla pedersen scope receipts = .ok result) :
-    check result.checked.scope result.receipts = .ok () := by
+theorem finish_success_gate {hash sinsemilla pedersen scope receipts result profile}
+    (ok : finish hash sinsemilla pedersen scope receipts profile = .ok result) :
+    check result.checked.scope result.receipts profile = .ok () := by
   obtain ⟨checked, finished⟩ := finish_checked ok
   obtain ⟨_, _, _, _, binding, returned, _⟩ :=
     MixedBlockValidation.finish_success_plans hash scope receipts result finished
@@ -29,20 +29,20 @@ theorem finish_success_gate {hash sinsemilla pedersen scope receipts result}
 variable {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation} {before : State}
   {raw : ByteArray} {receivedAt : Nat} {result : MixedBlockValidation.Accepted}
 
-open Zcash.Pools.Sapling.Recovery (keyPrimitives KeyResidual) in
+open Zcash.Pools.Sapling.Recovery (keyPrimitives Covers) in
 /-- A V5/V6 source-bound receipt supplies the actual completion's Sapling
     outputs. `AcceptedBundle.fundingAt` consumes the selected ordinal using
     the existing remaining-obligation flow, including equal-valued duplicates. -/
-theorem saplingInstalled {v r} {p : SaplingPrimitives}
+theorem saplingSelected {v r} {p : SaplingPrimitives} {profile}
     (history : MixedExecutionHistory sha hash blocks before)
     (observed : MixedStepObservation sha hash before raw receivedAt result)
-    (checked : check result.checked.scope result.receipts = .ok ())
+    (checked : check result.checked.scope result.receipts profile = .ok ())
     (selected : SaplingRecovery.selected result.commitments.projection = some v)
     (nonempty : (componentOf v).outputs ≠ []) (response : SaplingRecovery.responses result.receipts = [r])
-    (residual : ∀ t ∈ r.saplingRecovery, KeyResidual p.aead t.calls) :
+    (covered : ∀ t ∈ r.saplingRecovery, Covers profile.sapling p t.calls) :
     SaplingRecovery.AcceptedBundle (keyPrimitives p) raw result v r ∧
       SaplingEntries p v result.prepared.block.rawSha256 0 (componentOf v).outputs r.saplingRecovery
-        result.completion.recovered ∧
+        result.completion.recovered profile.sapling ∧
       SourceMixedPoolComposition sha hash before raw receivedAt result ∧
       SourceLedgerDelta before result.commitments.projection.block result.prepared.feeTotal result.after := by
   obtain ⟨composition, ledger⟩ := observed.poolComposition history.poolHistory.1
@@ -63,12 +63,12 @@ theorem saplingInstalled {v r} {p : SaplingPrimitives}
     obtain ⟨enabled, version, branch, scheduled, boundJob, success, summary⟩ := bound
     have notEmpty : (componentOf v).outputs.isEmpty = false := List.isEmpty_eq_false_iff.mpr nonempty
     have rows : saplingRowsM silent r.job v result.prepared.block.rawSha256 0 (componentOf v).outputs
-        r.saplingRecovery r.recoveredOutputs = .ok () := by
+        r.saplingRecovery r.recoveredOutputs profile.sapling = .ok () := by
       change checkSaplingM silent ⟨result.commitments, result.checked.scope.selected, result.prepared⟩
-        result.receipts = .ok () at gate
+        result.receipts profile = .ok () at gate
       simpa [checkSaplingM, foreign, selected, notEmpty, response, success, enabled, version, branch, scheduled,
         boundJob] using gate
-    obtain ⟨count, outputCount, entries⟩ := saplingRows_exact residual rows
+    obtain ⟨count, outputCount, entries⟩ := saplingRows_exact covered rows
     rw [summary] at outputCount entries
     have head := SaplingRecovery.selected_iff.mp selected
     obtain ⟨tx, source, first, shape, original, same, index, within⟩ :=
@@ -87,19 +87,35 @@ theorem saplingInstalled {v r} {p : SaplingPrimitives}
       exact ⟨t, o, n, trace, output, entry, plain⟩
   · contradiction
 
-open Zcash.Pools.Orchard.Recovery (keyPrimitives KeyResidual) in
-/-- Same V6 Action, complete SDK plaintext and installed Ironwood projection.
-    No Ironwood-specific funding recipient policy is inferred or imposed. -/
-theorem ironwoodInstalled {v r} {p : IronwoodPrimitives}
+open Zcash.Pools.Sapling.Recovery (keyPrimitives KeyResidual) in
+theorem saplingInstalled {v r} {p : SaplingPrimitives}
     (history : MixedExecutionHistory sha hash blocks before)
     (observed : MixedStepObservation sha hash before raw receivedAt result)
     (checked : check result.checked.scope result.receipts = .ok ())
+    (selected : SaplingRecovery.selected result.commitments.projection = some v)
+    (nonempty : (componentOf v).outputs ≠ []) (response : SaplingRecovery.responses result.receipts = [r])
+    (residual : ∀ t ∈ r.saplingRecovery, KeyResidual p.aead t.calls) :
+    SaplingRecovery.AcceptedBundle (keyPrimitives p) raw result v r ∧
+      SaplingEntries p v result.prepared.block.rawSha256 0 (componentOf v).outputs r.saplingRecovery
+        result.completion.recovered ∧
+      SourceMixedPoolComposition sha hash before raw receivedAt result ∧
+      SourceLedgerDelta before result.commitments.projection.block result.prepared.feeTotal result.after :=
+  saplingSelected (p := p) (profile := {}) history observed checked selected nonempty response fun t h =>
+    KeyResidual.covers (p := p) (residual t h)
+
+open Zcash.Pools.Orchard.Recovery (keyPrimitives Covers) in
+/-- Same V6 Action, complete SDK plaintext and installed Ironwood projection.
+    No Ironwood-specific funding recipient policy is inferred or imposed. -/
+theorem ironwoodSelected {v r} {p : IronwoodPrimitives} {profile}
+    (history : MixedExecutionHistory sha hash blocks before)
+    (observed : MixedStepObservation sha hash before raw receivedAt result)
+    (checked : check result.checked.scope result.receipts profile = .ok ())
     (selected : IronwoodRecovery.selected result.commitments.projection = some v)
     (response : IronwoodRecovery.responses result.receipts = [r])
-    (residual : ∀ t ∈ r.ironwoodRecovery, KeyResidual p t.calls) :
+    (covered : ∀ t ∈ r.ironwoodRecovery, Covers profile.ironwood p t.calls) :
     IronwoodRecovery.AcceptedBundle (keyPrimitives p) raw result v r ∧
       IronwoodEntries p v result.prepared.block.rawSha256 0 v.ironwood.actions r.ironwoodRecovery
-        result.completion.ironwoodRecovered ∧
+        result.completion.ironwoodRecovered profile.ironwood ∧
       SourceMixedPoolComposition sha hash before raw receivedAt result ∧
       SourceLedgerDelta before result.commitments.projection.block result.prepared.feeTotal result.after := by
   obtain ⟨composition, ledger⟩ := observed.poolComposition history.poolHistory.1
@@ -119,11 +135,11 @@ theorem ironwoodInstalled {v r} {p : IronwoodPrimitives}
   · next bound =>
     obtain ⟨era, branch, scheduled, boundJob, success, summary⟩ := bound
     have rows : ironwoodRowsM silent r.job v result.prepared.block.rawSha256 0 v.ironwood.actions
-        r.ironwoodRecovery r.recoveredOutputs = .ok () := by
+        r.ironwoodRecovery r.recoveredOutputs profile.ironwood = .ok () := by
       change checkIronwoodM silent ⟨result.commitments, result.checked.scope.selected, result.prepared⟩
-        result.receipts = .ok () at gate
+        result.receipts profile = .ok () at gate
       simpa [checkIronwoodM, foreign, selected, response, success, era, branch, scheduled, boundJob] using gate
-    obtain ⟨count, outputCount, entries⟩ := ironwoodRows_exact residual rows
+    obtain ⟨count, outputCount, entries⟩ := ironwoodRows_exact covered rows
     rw [summary] at outputCount entries
     obtain ⟨head, nonempty⟩ := IronwoodRecovery.selected_some.mp selected
     obtain ⟨tx, bundle, source, _, first, component, shape, original, pool, ordinal, same, region, within, _⟩ :=
@@ -139,6 +155,21 @@ theorem ironwoodInstalled {v r} {p : IronwoodPrimitives}
     obtain ⟨t, o, n, trace, output, entry, _⟩ := entries found
     exact ⟨t, o, n, trace, output, by simpa only [Nat.zero_add] using entry⟩
   · contradiction
+
+open Zcash.Pools.Orchard.Recovery (keyPrimitives KeyResidual) in
+theorem ironwoodInstalled {v r} {p : IronwoodPrimitives}
+    (history : MixedExecutionHistory sha hash blocks before)
+    (observed : MixedStepObservation sha hash before raw receivedAt result)
+    (checked : check result.checked.scope result.receipts = .ok ())
+    (selected : IronwoodRecovery.selected result.commitments.projection = some v)
+    (response : IronwoodRecovery.responses result.receipts = [r])
+    (residual : ∀ t ∈ r.ironwoodRecovery, KeyResidual p t.calls) :
+    IronwoodRecovery.AcceptedBundle (keyPrimitives p) raw result v r ∧
+      IronwoodEntries p v result.prepared.block.rawSha256 0 v.ironwood.actions r.ironwoodRecovery
+        result.completion.ironwoodRecovered ∧
+      SourceMixedPoolComposition sha hash before raw receivedAt result ∧
+      SourceLedgerDelta before result.commitments.projection.block result.prepared.feeTotal result.after :=
+  ironwoodSelected (p := p) (profile := {}) history observed checked selected response fun t h => (residual t h).covers
 
 end Zcash.Validation.Historical.RecoveryKeys
 
