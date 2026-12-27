@@ -26,7 +26,7 @@ example {m p session traces q out} (sapling : p.localPedersen = true)
     (prior : Fidelity (model m) q.before)
     (sha : m.sha = Digest.sha)
     (selected : PQ.Refines m.transparent.pq p.scripts.pq.identity m.transparent.bonsai m.sha)
-    (header : NU8RedJubjub.HeaderLaw m.equihash p.headerCommand p.headerDeadline)
+    (header : NU8RedJubjub.HeaderLaw m.equihash p.headerMode p.headerCommand p.headerDeadline)
     (other : ∀ q (out : Ready q) (a : NU8RedJubjub.Admitted q out), NU8RedJubjub.Modes p session a →
       NU8PedersenPublication.Residual m p a) :
     Source (model m) q out.after := by
@@ -36,7 +36,7 @@ example {m p session traces q out} (sapling : p.localPedersen = true)
 
 example {p session q out} (checked : NU8PedersenPublication.Checked p session q out) :
     ∃ a : NU8RedJubjub.Admitted q out, a.backend.build = p.scripts.pq.identity ∧
-      Returned (NU8RedJubjub.configuredHeader p.headerCommand p.headerDeadline a.log
+      Returned (NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session a.log
         (Header.request q a.candidate.prepared.block)) a.reply ∧
       Returned (NU8RedJubjub.configuredCollect p session a.log a.observer a.candidate a.work.plan)
         (.ok a.answers) := by
@@ -52,8 +52,8 @@ example {p session q out command} {a : NU8RedJubjub.Admitted q out}
 -- Even a successful invocation under the changed command needs its own law.
 example {p : NU8Acceptance.Providers} {session q out valid command owner} {a : NU8RedJubjub.Admitted q out}
     (foreign : NU8RedJubjub.Modes {p with headerCommand := command} session a)
-    (_original : NU8RedJubjub.HeaderLaw valid p.headerCommand p.headerDeadline)
-    (selected : NU8RedJubjub.HeaderLaw valid command p.headerDeadline)
+    (_original : NU8RedJubjub.HeaderLaw valid p.headerMode p.headerCommand p.headerDeadline)
+    (selected : NU8RedJubjub.HeaderLaw valid p.headerMode command p.headerDeadline)
     (positive : a.reply = .result owner true) : valid owner := by
   fail_if_success exact foreign.header_sound _original owner positive
   exact foreign.header_sound selected owner positive

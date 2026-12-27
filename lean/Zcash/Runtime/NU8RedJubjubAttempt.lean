@@ -22,25 +22,24 @@ this interface. It is the checker passed to the live retained command. -/
 def productionAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json)) :
     Retained.Checker IO := NU8Acceptance.attempt p session traces id
 
-/-- The external exchange selected by the production validator. The log is
-the attempt's actual log; the deadline is the configured reference read by
-the exchange, not a deadline supplied by the semantic proof. -/
-def configuredHeader (command : Array String) (deadline : IO.Ref Nat)
-    (log : IO.Ref (List (String × Json))) : Header.Request → IO Header.Reply :=
-  NU8Acceptance.equihash command deadline log
+/-- The exact production exchange, including the selected implementation,
+session, log and (for native use) command and configured deadline. -/
+abbrev configuredHeader := NU8Acceptance.headerExchange
 
-@[expose] def HeaderLaw (valid : Header.Request → Prop) (command : Array String)
-    (deadline : IO.Ref Nat) : Prop :=
-  ∀ log request, Returned (configuredHeader command deadline log request) (.result request true) →
-    valid request
+@[expose] def HeaderLaw (valid : Header.Request → Prop) (mode : NU8Acceptance.HeaderMode)
+    (command : Array String) (deadline : IO.Ref Nat) : Prop :=
+  ∀ session log request, Returned (configuredHeader mode command deadline session log request)
+    (.result request true) → valid request
 
 structure Admitted (q : Scope) (out : Ready q) where
   backend : Backend IO
   observer : Observers
+  headerMode : NU8Acceptance.HeaderMode
   headerCommand : Array String
   headerDeadline : IO.Ref Nat
+  session : Nat
   log : IO.Ref (List (String × Json))
-  header : backend.header = configuredHeader headerCommand headerDeadline log
+  header : backend.header = configuredHeader headerMode headerCommand headerDeadline session log
   candidate : Economics.Candidate
   work : Work
   answers : Answers
@@ -69,8 +68,10 @@ An empty PQ schedule cannot make an unrelated build admissible here. -/
 structure Modes (p : NU8Acceptance.Providers) (session : Nat) {q out}
     (a : Admitted q out) : Prop where private mk ::
   build : a.backend.build = p.scripts.pq.identity
+  headerMode : a.headerMode = p.headerMode
   headerCommand : a.headerCommand = p.headerCommand
   headerDeadline : a.headerDeadline = p.headerDeadline
+  headerSession : a.session = session
   collector : a.backend.collect = configuredCollect p session a.log a.observer ∧
     Returned (configuredCollect p session a.log a.observer a.candidate a.work.plan) (.ok a.answers)
   validation : Returned (validateM a.backend q) (.ok out)
@@ -81,13 +82,13 @@ structure Modes (p : NU8Acceptance.Providers) (session : Nat) {q out}
     ∃ log, a.backend.action = ProtocolSinsemilla.action (NU8ProtocolSinsemilla.observe log)
 
 theorem Modes.header_returned {p session q out} {a : Admitted q out} (mode : Modes p session a) :
-    Returned (configuredHeader p.headerCommand p.headerDeadline a.log
+    Returned (configuredHeader p.headerMode p.headerCommand p.headerDeadline session a.log
       (Header.request q a.candidate.prepared.block)) a.reply := by
   have reached := a.execution.observedHeader
-  rwa [a.header,mode.headerCommand,mode.headerDeadline] at reached
+  rwa [a.header,mode.headerMode,mode.headerCommand,mode.headerDeadline,mode.headerSession] at reached
 
 theorem Modes.header_sound {p session q out valid} {a : Admitted q out} (mode : Modes p session a)
-    (law : HeaderLaw valid p.headerCommand p.headerDeadline) :
+    (law : HeaderLaw valid p.headerMode p.headerCommand p.headerDeadline) :
     ∀ owner, a.reply = .result owner true → valid owner := by
   intro owner positive
   have planned := a.execution.plan
@@ -102,12 +103,12 @@ theorem Modes.header_sound {p session q out valid} {a : Admitted q out} (mode : 
     | error _ => rw [entered] at checked; cases checked
     | ok _ => simp [entered,positive,Header.complete,foreign] at checked
   subst owner
-  exact law a.log _ (positive ▸ mode.header_returned)
+  exact law session a.log _ (positive ▸ mode.header_returned)
 
 private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} {q out s t}
     (hashes : b.send = Digest.send Digest.sha)
     (build : b.build = p.scripts.pq.identity)
-    (header : b.header = configuredHeader p.headerCommand p.headerDeadline log)
+    (header : b.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log)
     (collects : b.collect = configuredCollect p session log observe)
     (observes : p.localSinsemilla = true → observe.action.isSome = true)
     (ran : (let selected := if p.localPedersen then
@@ -144,9 +145,9 @@ private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} 
     obtain ⟨_,_,collection⟩ := collected
     exact configured_answers collection
   let admitted : Admitted q out :=
-    ⟨selected,observe,p.headerCommand,p.headerDeadline,log,fields.2.2.2.trans header,
+    ⟨selected,observe,p.headerMode,p.headerCommand,p.headerDeadline,session,log,fields.2.2.2.trans header,
       c,w,r,reply,a,trees,mmr,ran,fields.1.trans hashes,evidence⟩
-  refine ⟨admitted,⟨fields.2.2.1.trans build,rfl,rfl,⟨collector,collected⟩,⟨s,t,succeeded.1⟩,
+  refine ⟨admitted,⟨fields.2.2.1.trans build,rfl,rfl,rfl,rfl,⟨collector,collected⟩,⟨s,t,succeeded.1⟩,
     fun h => ⟨succeeded.2 h,sLog,?_⟩,fun h => ⟨observes h,aLog,?_⟩⟩⟩
   · change selected.sapling = _
     simp only [selected,sapling,h,↓reduceIte]

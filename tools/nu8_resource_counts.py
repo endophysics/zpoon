@@ -8,6 +8,7 @@ from hashlib import sha256
 
 from bonsai_programs import LOCK
 from nu8_acceptance_exact import exact
+import nu8_equihash_accounting as equihash
 import nu8_acceptance_stages as stages
 from nu8_acceptance_stages import need, projection, coins, signing
 from nu8_selection_scenarios import header_hash, wire
@@ -36,7 +37,7 @@ NEGATIVES = {
 
 
 def check_blocks(c):
-    for key, width in [('sha', 64), ('s256', 64), ('b256', 128), ('b512', 128)]:
+    for key, width in [('sha', 64), ('s256', 64), ('b256', 128), ('b512', 128), ('bEquihash', 128)]:
         n, size, blocks = (c[key + s] for s in ('Calls', 'Bytes', 'ExpectedBlocks'))
         # Even an empty message dispatches one block. Padding is per call.
         need((n or not (size or blocks)) and n <= blocks and
@@ -44,7 +45,8 @@ def check_blocks(c):
              blocks <= n + (size + (8 * n if key == 'sha' else 0)) // width, key + ' per-call padding')
     same(c['shaBlocks'], c['shaExpectedBlocks'], 'SHA compressions')
     same(c['sBlocks'], c['s256ExpectedBlocks'], 'BLAKE2s compressions')
-    same(c['bBlocks'], c['b256ExpectedBlocks'] + c['b512ExpectedBlocks'], 'BLAKE2b compressions')
+    same(c['bBlocks'], c['b256ExpectedBlocks'] + c['b512ExpectedBlocks'] + c['bEquihashExpectedBlocks'],
+         'BLAKE2b compressions')
 
 
 def child_io(c, role, launches, sent, received):
@@ -267,18 +269,25 @@ def expected_prefix(name, raw, received_at, local_future):
     return stage, reason, reason != 'equihash'
 
 
-def header_exchange(raw, a, pow_params, valid):
+def header_exchange(raw, a, pow_params, valid, session=None):
     if valid is None:
-        need('equihash' not in a, 'unexpected header exchange')
+        need(not any(k in a for k in ('equihash','localEquihash','equihashComparison')),
+             'unexpected header exchange')
         return None
+    expected = equihash.request(raw, a['generation'], pow_params['equihashN'], pow_params['equihashK'])
+    if 'localEquihash' in a:
+        equihash.local(a, expected, valid, session)
+        if 'equihashComparison' not in a:
+            need('equihash' not in a, 'hidden native header exchange')
+            return None
+        exact(a['equihashComparison'], dict(implementation='native-equihash',
+              result=dict(request=expected,valid=valid)), 'strict header comparison')
     need('equihash' in a, 'missing header exchange')
     reply = a['equihash']
     need(type(reply) is dict and reply.keys() == {'request', 'valid'}, 'header response schema')
-    need(type(a['generation']) is int and a['generation'] >= 0, 'header job')
-    request = dict(job=a['generation'], n=pow_params['equihashN'], k=pow_params['equihashK'], raw=raw[:1487].hex())
-    exact(reply['request'], request, 'header source')
+    exact(reply['request'], expected, 'header source')
     exact(reply['valid'], valid, 'header verdict')
-    return dict(request=request, valid=valid)
+    return dict(request=expected, valid=valid)
 
 
 def attempt(key, source, a, client, by_stage, parent, backend, binary, diagnostics, baseline):
@@ -296,11 +305,18 @@ def attempt(key, source, a, client, by_stage, parent, backend, binary, diagnosti
     same(a['parent'], raw[4:36][::-1].hex(), 'parent header')
     same(a['profile'], parent['profile'], 'profile')
     same(a['height'], parent['snapshot']['height'] + 1, 'checked predecessor')
-    exchange = header_exchange(raw, a, consensus['pow'], valid)
-    widths = header_frames(exchange)
+    exchange = header_exchange(raw, a, consensus['pow'], valid, client)
+    local_header = a.get('localEquihash')
+    widths = header_frames(exchange, local_header)
     request, response = widths['headerRequest'], widths['headerResponse']
     c = sum(by_stage.values(), Counter())
     child_io(c, 'header', request['count'], request['total'], response['total'])
+    same(c['localEquihashChecks'], int(local_header is not None), 'reached local header checks')
+    if local_header is not None:
+        work = local_header['work']
+        same(c['bEquihashCalls'], work['leafHashes'], 'reached Equihash BLAKE calls')
+        same(c['bEquihashExpectedBlocks'], work['compressions'], 'reached Equihash BLAKE blocks')
+        same(c['bEquihashBytes'], 144 * work['leafHashes'], 'Equihash BLAKE input extent')
     b = len(raw)
     result = dict(name=key, source=digest, height=a['height'], status=a['status'], generation=a['generation'],
                   reason=a.get('reason'), parent=a['parent'], rawBytes=b, countBudget=b//10,

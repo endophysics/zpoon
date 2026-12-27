@@ -86,7 +86,7 @@ class CostControls(unittest.TestCase):
         self.assertEqual(expected_prefix('h600-sigops-excess', raw, 799, 7200), (1, 'sigops', None))
 
     def test_header_response_schema_and_refused_frame(self):
-        raw = bytes(1487)
+        raw = bytes(140) + b'\xfd\x40\x05' + bytes(1344)
         params = dict(equihashN=200, equihashK=9)
         request = dict(job=1, n=200, k=9, raw=raw.hex())
         reply = dict(request=request, valid=False)
@@ -102,6 +102,24 @@ class CostControls(unittest.TestCase):
                 check(value)
         with self.assertRaisesRegex(ValueError, 'unexpected header exchange'):
             check(None, None)
+
+    def test_local_header_retains_work_without_native_pipe_bytes(self):
+        raw = bytes(140) + b'\x24' + bytes(36)
+        request = dict(job=19,n=48,k=5,raw=raw.hex())
+        positive = dict(request=request,valid=True)
+        measured = dict(decodedIndices=32,decodedBits=288,leafHashes=32,compressions=64,
+                        xorBits=1488,duplicateComparisons=496,orderComparisons=31)
+        local = dict(implementation='lean-equihash-counted',session=9,request=request,
+                     profile=[48,5],result=positive,work=measured)
+        attempt = dict(generation=19,localEquihash=local)
+        pow_params = dict(equihashN=48,equihashK=5)
+        widths = header_frames(header_exchange(raw + b'body', attempt, pow_params, True, 9), local)
+        self.assertEqual(widths['headerRequest']['count'], 0)
+        self.assertEqual(widths['headerResponse']['total'], 0)
+        self.assertEqual(widths['localEquihashObservation']['count'], 1)
+        with self.assertRaisesRegex(ValueError, 'completed Equihash work'):
+            header_exchange(raw, dict(attempt,localEquihash=dict(local,work=dict(measured,leafHashes=2))),
+                            pow_params, True, 9)
 
     def test_equal_timings_require_distinct_sessions(self):
         launches, times = set(), []

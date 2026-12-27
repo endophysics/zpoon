@@ -25,8 +25,10 @@ WORKERS = ('nu8_acceptance', 'nu8_selection')
 # failed final operation, not a call to a wrapper or the terminal nil test.
 SITES = {
     'Runtime/NU8Prefix': {'replayTo': 'stage:replay', 'observe': 'stateObservations'},
-    ACCEPT: {'operate': 'stage:command', 'attempt': 'stage:attempt', 'attempt___lam__1': 'milestone',
+    ACCEPT: {'operate': 'stage:command', 'attempt': 'stage:attempt',
+             r'attempt___lam__\d+(?=\([^\n)]*\bv_step_\d+_\b)': 'milestone',
              'collect': 'collections', 'equihash': 'process:header', 'reply': 'reply'},
+    NU + 'Acceptance/ProtocolEquihash': {'evaluate': 'localEquihashChecks'},
     SELECT: {'operate': 'stage:command', 'report': 'reply'},
     'Runtime/NU8MixedShieldedWire': {'collectWithTrace': 'process:shielded', 'requestJob': 'shieldedJobs'},
     'Runtime/NU8Recovery': {'collect': 'process:recovery'},
@@ -53,7 +55,8 @@ SITES = {
     NU + 'Authorization/PQ/VM': {'advance': 'pqSteps', 'parse': 'pqParses'},
     NU + 'Authorization/PQ/Bonsai': {'verify': 'bonsai'},
     'Primitives/Sha256/Fips/Fast': {'sha256': 'hash:sha', 'compress': 'shaBlocks'},
-    'Primitives/Blake2b/Digest': {'hash256': 'hash:b256', 'hash512': 'hash:b512'},
+    'Primitives/Blake2b/Digest': {'hash256': 'hash:b256', 'hash512': 'hash:b512',
+                                  'hashSized': 'hash:bEquihash'},
     'Primitives/Blake2b/Compression': {'compress': 'bBlocks'},
     'Primitives/Blake2s256/Exec': {'hash': 'hash:s256'},
     'Primitives/Blake2s256/Compression/Exec': {'compress': 'sBlocks'},

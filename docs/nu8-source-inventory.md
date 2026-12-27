@@ -97,6 +97,19 @@ the existing deferred coordinate. ZIP 1018 does not automatically contribute
 exhaustive. The source deltas remain available for ZIP 2002:126–139 and ZIP
 233:178–186; no authorization, signature digest or V7 transaction ID follows.
 
+## Post-activation header decision (configured NU8 only)
+
+Protocol §§5.4.1.11 and 7.7.1 govern the unframed generator input and the
+solution relation. The opt-in modern route reuses the supported `(200,9)`
+and `(48,5)` verifier and its variable-output BLAKE model. The acceptance
+request carries the original full header and the validated parent's
+parameters. Only the original 140 bytes through the nonce enter the
+generator; canonical CompactSize framing and the payload are not generator
+input. The full header remains the source of the SHA identity and target
+predicate. Target, expected difficulty, median time, parent, commitment,
+and chain-work checks are unchanged. Historical and modern Equihash
+realization are separately scoped across activation.
+
 ## Modern monetary stages (configured NU8 only)
 
 `decision:nu8-conformance-2026-12-21` selects ZIPs `a2273ec795575a5d2e509fedec37b771c610b598`

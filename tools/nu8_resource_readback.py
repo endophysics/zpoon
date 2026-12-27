@@ -57,6 +57,9 @@ def semantic(row, nonce, selection):
         same(row['session'], nonce, 'command owner')
         row['session'] = 0
     for a in row['attempts']:
+        if 'localEquihash' in a:
+            same(a['localEquihash']['session'], nonce, 'local Equihash owner')
+            a['localEquihash']['session'] = 0
         if 'scope' in a:
             same(a['scope']['session'], nonce, 'scope owner')
             a['scope']['session'] = 0

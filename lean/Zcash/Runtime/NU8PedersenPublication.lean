@@ -46,13 +46,13 @@ structure Residual (m : Meaning) (p : NU8Acceptance.Providers) {q out}
     (MixedShielded.jobs a.work.plan) a.answers.shielded
   recovery : Economics.truthful m.recovery a.answers.recovery
 
-/-- Provider laws for the selected modern validator. Equihash is only a law
-of the configured external exchange. The PQ refinement is for the selected
-build, independently of whether a particular transcript has any PQ calls. -/
+/-- Semantic laws for the selected modern validator. In native mode the header
+law is a provider premise; the local adapter proves it for the concrete meaning.
+PQ refinement is for the selected build even when the schedule is empty. -/
 structure Providers (m : Meaning) (p : NU8Acceptance.Providers) (session : Nat) : Prop where
   sha : m.sha = Digest.sha
   build : PQ.Refines m.transparent.pq p.scripts.pq.identity m.transparent.bonsai m.sha
-  header : HeaderLaw m.equihash p.headerCommand p.headerDeadline
+  header : HeaderLaw m.equihash p.headerMode p.headerCommand p.headerDeadline
   collected : ∀ q (out : Ready q) (a : Admitted q out), Modes p session a → Residual m p a
 
 set_option maxHeartbeats 600000 in

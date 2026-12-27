@@ -87,6 +87,46 @@ conditions remain wherever used. Neither these facts nor the runtime trace
 prove signature security, proof-key authenticity, native proof refinement,
 public ancestry or liveness.
 
+## Protocol-derived Equihash
+
+Both workers accept `--local-equihash` or `--compare-equihash` after the
+optional local signature/tree flags and before `--local-bonsai` or
+`--legacy-h600`. For example:
+`--parallel 2 --local-sinsemilla --local-redjubjub --local-pedersen --local-equihash --local-bonsai`.
+Omit both Equihash flags for the unchanged native default. The options
+apply to the modern header decision in serial and bounded-parallel modes,
+including every fresh modern attempt in a private publication replay.
+They do not change the historical prefix or public-network deployment.
+
+Use `Zcash.Experimental.NU8.Acceptance.ProtocolEquihash` for `evaluate`
+and `withLocalHeader`. The header-only endpoint consumes one exact
+canonical header, not a transaction-bearing block prefix. It selects a
+supported `(n,k)` before width arithmetic. An omitted budget reserves the
+selected profile's leaf count; an inadequate budget is not a negative
+solution. The source-derived request uses the owning deployment and exact
+original header, not a caller-owned view. The whole header continues to
+determine identity and compact-target eligibility; the verifier uses only
+140 original bytes through the nonce and the separately framed solution.
+
+Local mode does not start the native header exchange. Comparison mode
+requires exact owner and Boolean agreement; disagreement, foreign/malformed
+response, timeout, or unavailability withhold publication. Neither affects
+the original contextual checks or freshness. A future-time candidate can
+retry with the same reception rank and a new checking time and attempt
+owner. Median-time and expected difficulty failures are not deferred.
+
+`ProtocolEquihashProofs` gives independent validity, exact original-slice
+binding, work bounds, `Id` sufficiency and actual Lean IO return/observation
+theorems. `Zcash.Runtime.NU8EquihashPublication` specializes installed-state
+and greatest-work results without a provider Equihash truth law. It retains
+the selected SHA/PQ build, transparent, shielded-proof, recovery, historical
+authorization and retained source premises. The published history's modern
+suffix is local; historical Equihash is local only for a separately checked
+prefix using the existing historical local Equihash route.
+Run `python3 -B tools/public_consumer.py --target NU8EquihashRuntime` for
+the opt-in proof client. This is not a proof of native agreement, compiled
+runtime behavior, public ancestry, availability, or mining/security.
+
 ## Protocol-derived Sapling trees
 
 `nu8_acceptance` and `nu8_selection` accept `--local-pedersen` after
@@ -113,9 +153,9 @@ and reconstructs the published image from a certified rewind and the fresh
 historical and modern checks. It does not certify the registry or retained
 prefix on its own.
 
-The modern proof uses the configured external Equihash verifier (command
-and deadline) on the invocation with that attempt's log. It also uses the
-selected PQ build and the remaining transparent, shielded proof and
+In native mode the modern proof uses the configured Equihash verifier
+(command and deadline) on the invocation with that attempt's log. It also
+uses the selected PQ build and the remaining transparent, shielded proof and
 recovery meanings. The serial and bounded-parallel collectors establish
 RedPallas and RedJubjub signatures and the Action encodings and binding
 folds; they do not assume their truth from the native replies.

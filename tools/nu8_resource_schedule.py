@@ -37,7 +37,8 @@ STAGES = {
     'attempt': set(),
     'admitted': SCANS | SHA | BLAKE | set('transactionReads frameReads envelopeReads bundleReads deltaReads '
         'parentVisits spendVisits creationVisits rowVisits signPlans cachedSignatures suffixBuilds spentVectors'.split()),
-    'prepared': SLICES | SHA | process_fields('header') | {'anchorVisits', 'nullifierVisits'},
+    'prepared': SCANS | SHA | digest_fields('bEquihash') | process_fields('header') |
+        {'localEquihashChecks', 'anchorVisits', 'nullifierVisits'},
     'planned': SCANS | VM | BLAKE | digest_fields('s256', 'b512') | process_fields('pq', 'shielded', 'recovery') |
         set('collections scriptExchanges scriptInputBytes scriptOutputBytes shieldedJobs pqDriveIterations '
             'bonsaiVerifies bonsaiKeyBytes bonsaiMessageBytes bonsaiCtxBytes bonsaiSignatureBytes'.split()),
@@ -245,7 +246,13 @@ def admission(raw, a, by_stage, parent, baseline, *, header_valid, occ=None, fra
     exact_counts(prepared, dict(anchorVisits=anchors, nullifierVisits=fresh), 'prepared')
     # Header projection, plus the original-byte request even on a false reply.
     header_reads = 1 + int(header_valid is not None)
-    fields('prepared', prepared, size, header_reads, 1487 * header_reads)
+    local = 'localEquihash' in a
+    # In the additional exact parse the solution framing is read once;
+    # only the fixed prefix and solution are materialized for verification.
+    if local:
+        same(prepared['compactReads'], 1, 'local exact header framing')
+    fields('prepared', prepared, size, header_reads + 2 * local,
+           1487 * header_reads + (140 + 1344) * local)
     for name in ('planned', 'collected'):
         if name in by_stage:
             c = by_stage[name]

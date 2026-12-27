@@ -162,7 +162,7 @@ source-admission derivations for the raw blocks.
 
 | Scope and interface | Unit | Required capacity | Runtime limit | Maximum observed or reconstructed | Owner | Conditions and residual |
 |---|---|---|---|---|---|---|
-| Component: header | LF bytes | `E+1` each way | 64 MiB out | 3,009 / 3,034 | `headerRequest/Response` | Fixed header, associated provider answer |
+| Component: native header | LF bytes | `E+1` each way | 64 MiB out | 3,009 / 3,034 | `headerRequest/Response` | Exact header, associated native-mode or comparison answer; zero for local-only |
 | Component: old/V7 Script | LF bytes | batch `E+1`; ≤1,024 requests | 40 MiB less 256 KiB in, 40 MiB out | 1,065 / 1,092; old local signing 2,486 per batch | `ScriptBackend`, `signing_frames` | Local signing widths reconstructed by ready frontier; each message ≤16 MiB and batch payload ≤(40 MiB−512 KiB)/2; 64-bit coordinates |
 | Component: retained Script | bytes without LF | sum of encoded event arrays or job records per family | 16 MiB each | old 4,887; V7 legacy 1,952; PQ 632,404 | `attempt_frames`, `aggregate` | Per attempt, not a session-wide logger budget |
 | Component: native PQ | LF bytes | each binding includes `2B` for the whole backing, selected coin, span, key, signature and echo | 32 MiB each direction | 336,948 / 336,977 per call | `pq_exchanges` | Ordered full diagnostic bytes checked; local verify does not spawn this provider |
@@ -177,6 +177,17 @@ source-admission derivations for the raw blocks.
 `Acceptance.scoped_complete`, giving the canonical construction and the same
 prescribed progress for both validator paths for every realizing `Backend Id`
 with the specified build. The operational subset is explicit:
+
+With `--local-equihash`, a reached header decision has no external header
+request or response. The retained `localEquihash` observation is part of the
+ordinary worker report, not a provider frame. It includes the selected profile
+and executed indices, bits, leaf hashes, BLAKE compressions, XOR bits,
+duplicate comparisons, and order comparisons. The existing profile bounds
+reserve up to 512 leaves for `(200,9)` or 32 for `(48,5)`. Leaves hash 144
+bytes (original 140 bytes and the specified counter), using 50- or 60-byte
+BLAKE output respectively. Failed subtrees can stop before visiting all the
+leaves. Strict comparison additionally pays the native transport cost.
+These bounds are not elapsed-time, physical-memory, or cancellation claims.
 
 - `Domain` requires a configured in-window deployment, exact header window and
   parent history, bounded receipt time, original policy and wire relations,

@@ -289,12 +289,15 @@ def signing_frames(generation, jobs, limits):
                     for node in layer]
 
 
-def header_frames(exchange):
-    """Price the required exchange, including attempts that never reach Script."""
+def header_frames(exchange, local=None):
+    """Charge native pipes separately from the retained in-process observation."""
     request = each(() if exchange is None else (exchange['request'],), None)
     response = each(() if exchange is None else (exchange,), LIMITS['header_output'])
     require(response['fits'], 'headerResponse representation limit')
-    return {'headerRequest': request, 'headerResponse': response}
+    sizes = {'headerRequest': request, 'headerResponse': response}
+    if local is not None:
+        sizes['localEquihashObservation'] = each((local,), None, lf=False)
+    return sizes
 
 
 def attempt_frames(raw, attempt, old, rows, *, mode, binary=None, lock=None,
