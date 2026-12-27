@@ -46,11 +46,22 @@ private def failure : RedPallas.Error → Refusal
   | .nativeItem _ => plain ("provider", "redpallas-item")
   | .validation e => validationFailure e
 
+/-- A recognized terminal native failure ends the attachment stream. Check
+    every reached Action against the original prepared jobs, but never demand
+    a report for an unexecuted job. This is not a full inventory certificate. -/
+private def inspectReached (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
+    (reports : Attachments) : Decision :=
+  if exactFailedPrefix scope.prepared scope.prepared.jobs receipts then
+    match collect scope (scope.prepared.jobs.take receipts.length) receipts reports with
+    | .error e => ⟨[], .error e⟩
+    | .ok items => ⟨items, checkItems items⟩
+  else RedPallas.inspect scope receipts reports
+
 private def authorize : SignatureCheck := fun finalize scope receipts =>
   match attachments finalize receipts with
   | .error error => (.arr #[], .error error)
   | .ok reports =>
-    let checked := RedPallas.inspect scope receipts reports
+    let checked := inspectReached scope receipts reports
     let rows := checked.items.toArray.map fun item => Json.mkObj [
       ("job", ((Protocol.encodeJobs [item.job]).getArrVal? 0).toOption.getD .null),
       ("actionAuthorization", Pallas.Transport.sdkJson item.inputs)]
