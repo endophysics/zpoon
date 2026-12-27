@@ -232,6 +232,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   unless 1 ≤ limit && limit ≤ maxFrame do throw (IO.userError "invalid frame byte limit")
   let (localSinsemilla,args) := NU8Acceptance.sinsemillaOption args
   let (redpallas,args) := NU8Acceptance.localOption localCheck args
+  let (localRedJubjub,args) := NU8Acceptance.redjubjubOption args
   let (localBonsai,args) := match args with | "--local-bonsai" :: rest => (true,rest) | _ => (false,args)
   let (legacy,args) := match args with | "--legacy-h600" :: rest => (true,rest) | _ => (false,args)
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded,root] := args
@@ -249,7 +250,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
     ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,
-    workers,redpallas,localSinsemilla⟩
+    workers,redpallas,localSinsemilla,localRedJubjub⟩
   let memo ← if localSinsemilla then some <$> IO.mkRef .empty else pure none
   try
     report replay state .checked (some 0) 0 true #[]
