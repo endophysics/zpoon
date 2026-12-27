@@ -1,0 +1,26 @@
+[package]
+name = "sapling-grouphash-observe"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[features]
+sdk-search = []
+
+[dependencies]
+blake2s_simd = "=1.0.5"
+ff = "=0.14.0"
+group = "=0.14.0"
+hex = "=0.4.3"
+jubjub = "=0.11.1"
+redjubjub = "=0.9.0"
+reddsa = "=0.6.1"
+sapling-crypto = { version = "=0.9.0", default-features = false }
+serde_json = "=1.0.149"
+
+[profile.dev]
+debug = 0
