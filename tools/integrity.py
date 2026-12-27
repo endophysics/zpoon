@@ -491,16 +491,18 @@ _NU8_LOCAL_OPERATIONS = frozenset({
     "Zcash.Experimental.NU8.Acceptance.RedJubjub.Check",
     "Zcash.Validation.Historical.SinsemillaExchange",
 })
-_HISTORY_SIGNATURE_APIS = {
-    "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
-    "Zcash.Validation.Historical.ConcreteSinsemilla",
+_NU8_HEADER_OPERATIONS = _NU8_LOCAL_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.ProtocolEquihash"}
+_HISTORY_RECOVERY_APIS = {
     "Zcash.Validation.Historical.ConcretePedersen",
     "Zcash.Validation.Historical.RecoveryKeys",
+    "Zcash.Validation.Historical.RecoveryLocal",
+}
+_HISTORY_SIGNATURE_APIS = _HISTORY_RECOVERY_APIS | {
+    "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
+    "Zcash.Validation.Historical.ConcreteSinsemilla",
 }
 _PALLAS_PROOF_CONSUMERS = {
-    "Zcash.Runtime.Historical.PedersenBranch": {
-        "Zcash.Validation.Historical.ConcretePedersen", "Zcash.Validation.Historical.RecoveryKeys",
-    },
+    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS,
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
     "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | {
@@ -513,9 +515,9 @@ _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Runtime.Historical.Pallas.Main": {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
-    "Zcash.Runtime.NU8AcceptanceProbe": _NU8_LOCAL_OPERATIONS,
-    "Zcash.Runtime.NU8SelectionMain": _NU8_LOCAL_OPERATIONS,
-    "Zcash.Runtime.NU8Pallas.Transition": _NU8_LOCAL_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
+    "Zcash.Runtime.NU8AcceptanceProbe": _NU8_HEADER_OPERATIONS,
+    "Zcash.Runtime.NU8SelectionMain": _NU8_HEADER_OPERATIONS,
+    "Zcash.Runtime.NU8Pallas.Transition": _NU8_HEADER_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
     "Zcash.Runtime.NU8Pallas.Qualify": _NU8_LOCAL_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
 }
 

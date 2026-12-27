@@ -408,6 +408,11 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for entry in ("GroupHash", "Generators"):
             self.check_proof_path("Zcash.Runtime.Pallas.GroupHash", "Zcash.Primitives.Pallas." + entry)
 
+    def test_header_workers_cannot_bypass_the_equihash_entry_point(self):
+        for root in ("NU8AcceptanceProbe", "NU8SelectionMain", "NU8Pallas.Transition"):
+            with self.subTest(root=root):
+                self.check_proof_path("Zcash.Runtime." + root, "Zcash.Experimental.NU8.Acceptance.ProtocolEquihash")
+
     def test_redjubjub_cannot_bypass_signature_and_tree_proof_boundaries(self):
         for entry in ("RedJubjub.Route", "RedPallas.Route", "Pallas.Plan", "ConcreteSinsemilla"):
             self.check_proof_path("Zcash.Runtime.Historical.RedJubjub.Main", "Zcash.Validation.Historical." + entry)
@@ -421,6 +426,7 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for root in ("RedPallas.Main", "RedJubjub.Main", "PedersenBranch"):
             with self.subTest(root=root):
                 self.check_proof_path("Zcash.Runtime.Historical." + root, "Zcash.Validation.Historical.RecoveryKeys")
+                self.check_proof_path("Zcash.Runtime.Historical." + root, "Zcash.Validation.Historical.RecoveryLocal")
 
     def test_comparator_cannot_bypass_pallas_decoder_for_proofs(self):
         self.check_proof_path("Zcash.Runtime.Ironwood.Main", "Zcash.Primitives.Pallas.Decode")
