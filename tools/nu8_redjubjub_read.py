@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Verify the captured NU8 Sapling authorization subset without native binaries."""
+import argparse
+from copy import deepcopy
+from functools import lru_cache
+from hashlib import blake2b, file_digest, sha256
+import json
+from pathlib import Path
+import sys
+
+# Supports the isolated, bundle-local `python3 -I -S -B` command.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sapling_reference as sapling
+import typed_coin_reference as coins
+import v7_authorization_reference as v7
+import v7_block_reference as block
+import zip244_reference as v5
+import zip229_reference as v6
+
+PRODUCER = 'd67480abe422223f941893b9543cf6312365eb56'
+ISSUER = 'f2b8ec9d0cf6eb5cde1f89d8819e68c3804a7b6d558eddb972eb2870dc018394'
+PINS = {'h603': '79bc43f3cffdf8f39abe7361bab7c51c5665cd79511cbaefb2c679bbac647098',
+        'h603-v7': '3d3964140154c6916029145abfb8a25184eed53480cd2c974351d970b9fa4597',
+        'h603-bad-sapling': '6d20c7885a9cea2f8dbaec1111cdc11066b759b90c372020cd3180701e6e5851',
+        'h603-v6': '9d1f46a534ed16c2db876b3852c871f498e99645c0215f67ad6409051fe3e73f',
+        'h604-zero': '5ce85f0a143dd1535d27bfc8d1426d1a062dd667559f31737593b3b0b2df496e',
+        'h604-swapped': '540b7377a070c76a56082a89936e5f08fac97037cf12d2676acdce90c41ef928'}
+BASES = {'spendSignature':'30b5f2aaad325630bcdddbce4d67656d05fd1cc2d037bb5375b6e96d9e01a1d7',
+         'binding':'8b6a0b38b9faae3c3b803b47b0f146ad50ab221e6e2afbe6dbde45cba9d381ed'}
+SCENARIO = (
+    ('h600', 'h600', 'ok', '', 0), ('h601','h601','ok','',0), ('h602','h602','ok','',0),
+    ('earlier-signature','h603-bad-sapling','rejected','shielded input',1),
+    ('h603-v7','h603-v7','ok','',2), ('replace-v5','h603','ok','',2), ('replace-v6','h603-v6','ok','',2),
+    ('foreign-positive','h604-zero','provider','shielded: association',0),
+    ('foreign-negative','h604-swapped','provider','shielded: association',0),
+    ('swapped','h604-swapped','rejected','shielded input',1),
+    ('omitted-spend','h604-zero','provider','shielded: RedJubjub association',0),
+    ('omitted-binding','h604-zero','provider','shielded: RedJubjub association',0),
+    ('coordinate-substitute','h604-zero','provider','shielded: RedJubjub association',0),
+    ('late-disagreement','h604-zero','provider','shielded: RedJubjub disagreement',3),
+    ('healthy','h604-zero','ok','',3),
+)
+
+
+def require(h, message):
+    if not h:
+        raise ValueError(message)
+
+
+def exact(a, b, message):
+    require(a == b, message)
+
+
+def load(p):
+    return json.loads(p.read_bytes())
+
+
+def lines(p):
+    return [json.loads(row) for row in p.read_bytes().splitlines()]
+
+
+def info(p):
+    with p.open('rb') as f:
+        return {'sha256':file_digest(f,'sha256').hexdigest(),'bytes':p.stat().st_size}
+
+
+def seal(root):
+    return {f.relative_to(root).as_posix():info(f) for f in sorted(root.rglob('*'))
+            if f.is_file() and f != root/'index.json'}
+
+
+def tip(raw):
+    return sha256(sha256(raw[:1487]).digest()).digest()[::-1].hex()
+
+
+@lru_cache(maxsize=32)
+def occurrences(raw):
+    parsed = block.expected({'id':'sapling-detached','job':1,'sourceHex':raw.hex(),
+                             'start':0,'limit':len(raw),'countBudget':100,'budget':2000000,'framingOnly':True})
+    exact(parsed['status'],'ok','invalid block framing')
+    return parsed['occurrences']
+
+
+def independent(owner, raw):
+    txs = [bytes.fromhex(t['rawHex']) for t in occurrences(raw)]
+    ix = owner['transaction']
+    tx = txs[ix]
+    exact(owner['original'],tx.hex(),'echo original does not match the physical transaction ordinal')
+    version = int.from_bytes(tx[:4],'little') & 0x7fffffff
+    exact(owner['version'],version,'transaction version')
+    if version == 7:
+        req = {'id':'sapling-detached','job':'1','budget':'2000000','epoch':str(0x42e13092),
+               'context':{'height':owner['cut']['height']},
+               'entries':[{'coin':c} for c in owner['spent']],
+               'transactions':[{'ordinal':str(i),'selection':None,
+                   'source':{'bytes':t.hex(),'start':'0','limit':str(len(t))}} for i,t in enumerate(txs)]}
+        p, = [p for p in v7.inventory(req,ix) if p['pool']=='sapling']
+        return p['bundle'], p['calls']
+    ref = v5 if version == 5 else v6
+    t = ref.parse(tx)
+    prev = [{'value':int(c['value']),'scriptPubKey':c['script']} for c in owner['spent']]
+    msg = ref.signature_tree(t,{'target':'shielded','inputIndex':None,'hashType':None,'previousOutputs':prev})['digest']
+    spends = [{'cv':s.cv.hex(),'nf':s.nullifier.hex(),'rk':s.rk.hex(),'proof':s.proof.hex(),
+               'auth':{'message':msg,'signature':s.spend_auth_sig.hex()}} for s in t.sapling_spends]
+    outputs = [{'cv':s.cv.hex(),'cmu':s.cmu.hex(),'epk':s.ephemeral_key.hex(),'proof':s.proof.hex()} for s in t.sapling_outputs]
+    return ({'anchor':t.sapling_anchor.hex() if t.sapling_anchor else None,'spends':spends,'outputs':outputs,
+             'balance':int.from_bytes(t.sapling_value_balance,'little',signed=True),
+             'binding':{'message':msg,'signature':t.sapling_binding_sig.hex()}},None)
+
+
+@lru_cache(maxsize=256)
+def verify(role, key, message, signature):
+    sig,k,m = map(bytes.fromhex,(signature,key,message))
+    if len(sig) != 64:
+        return False
+    s = int.from_bytes(sig[32:],'little')
+    if s >= sapling.R:
+        return False
+    try:
+        r, vk, base = map(sapling.point,(sig[:32],k,bytes.fromhex(BASES[role])))
+    except sapling.ReferenceError:
+        return False
+    c = int.from_bytes(blake2b(sig[:32]+k+m,person=b'Zcash_RedJubjubH').digest(),'little') % sapling.R
+    residual = sapling.add(sapling.add(r,sapling.scale(vk,c)),sapling.scale(base,-s))
+    return sapling.scale(residual,8) == sapling.IDENTITY
+
+
+def sapling_calls(b):
+    def proof(role,i,row,p):
+        return {'role':role,'index':i,'accepted':True,'args':{'kind':'proof','instances':[row],'proof':p}}
+    def signature(role,i,key,auth):
+        return {'role':role,'index':i,'accepted':verify(role,key,auth['message'],auth['signature']),
+                'args':{'kind':'signature','key':key,**auth}}
+    a = bytes.fromhex(b['anchor']) if b['anchor'] is not None else None
+    calls = []
+    for i,s in enumerate(b['spends']):
+        row = sapling.spend_inputs(bytes.fromhex(s['cv']),bytes.fromhex(s['rk']),a,bytes.fromhex(s['nf']))
+        calls.extend([proof('spendProof',i,row,s['proof']),signature('spendSignature',i,s['rk'],s['auth'])])
+    for i,o in enumerate(b['outputs']):
+        row = sapling.output_inputs(*[bytes.fromhex(o[k]) for k in ('cv','cmu','epk')])
+        calls.append(proof('outputProof',i,row,o['proof']))
+    keys = [[sapling.point(bytes.fromhex(r['cv'])) for r in b[k]] for k in ('spends','outputs')]
+    key = sapling.binding_key(*keys,b['balance'])
+    calls.append(signature('binding',None,key,b['binding']))
+    return key,calls
+
+
+def native_records(folder):
+    result = {}
+    for path in (folder/'native').glob('*.request'):
+        req = load(path)
+        owner = req.get('scope',{}).get('owner')
+        if owner is None:  # Recovery has its own existing owner and source consumer.
+            continue
+        response = load(path.with_suffix('.response'))
+        exact(response['request'],req,'native pre-call request and owner echo')
+        key = (owner['session'],owner['generation'],owner['jobIndex'])
+        require(key not in result,'duplicate native job owner')
+        sent = path.with_suffix('.transmitted')
+        result[key] = (req,response,load(sent) if sent.exists() else response)
+    return result
+
+
+def source_reads(attempt, raw, native, expected_rows=None, fault=None, frozen=None):
+    assoc = attempt['scope']
+    exact((assoc['fingerprint'],assoc['block']), (sha256(raw).hexdigest(),tip(raw)),
+          'original block fingerprint/identity')
+    prefix = (assoc['session'],assoc['generation'])
+    actual = []
+    expected = []
+    for n,pair in enumerate(attempt.get('shielded',[])):
+        q,p = pair['request'],pair['response']
+        live,orig,forwarded = native[(*prefix,n)]
+        exact((q,p),(live,forwarded),'trace is not the actual native exchange')
+        owner = q['scope']['owner']
+        exact((owner['block'],owner['fingerprint'],owner['session'],owner['generation'],owner['jobIndex']),
+              (assoc['block'],assoc['fingerprint'],*prefix,n),'complete scheduled owner')
+        resolution = attempt['resolution']
+        exact(owner['spent'],resolution['rows'][owner['transaction']]['spent'],'same resolver context')
+        if q['pool'] != 'sapling':
+            continue
+        if frozen is not None:
+            exact(owner['spent'],frozen['scope']['resolved'],'independently frozen consumed transparent coins')
+        bundle, independent_rows = independent(owner,raw)
+        exact(q['bundle'],bundle,'source-derived Sapling rows or messages differ')
+        key,calls = sapling_calls(bundle)
+        if independent_rows is not None:
+            exact([{**x,'accepted':True} for x in calls],independent_rows,'independent V7 call order or operands')
+        exact((orig['derived'],orig['calls']),(key,calls),'actual native proof rows, keys or signature bits differ')
+        if frozen is not None:
+            exact(q['bundle'],frozen['bundle'],'pre-frozen original Sapling invocation')
+        if fault == 'foreign':
+            foreign = deepcopy(q)
+            foreign_coin = foreign['scope']['owner']['spent'][0]
+            foreign_coin['value'] = str(int(foreign_coin['value'])+1)
+            exact(p,{**orig,'request':foreign},'missing foreign-owner control at the terminal frame')
+            continue
+        if fault in ('omitted-spend','omitted-binding','coordinate-substitute'):
+            altered = deepcopy(orig)
+            if fault == 'omitted-spend':
+                altered['calls'].pop(1)
+            elif fault == 'omitted-binding':
+                altered['calls'].pop()
+            else:
+                row = altered['calls'][0]['args']['instances'][0]
+                row[:2] = row[2:4]
+            exact(p,altered,'control is not the intended association failure')
+            continue
+        if fault == 'late-disagreement':
+            changed = deepcopy(orig)
+            changed['calls'][-1]['accepted'] = False
+            exact(p,changed,'changed call was not the late Binding decision')
+        else:
+            exact(p,orig,'unexpected mutation of native answer')
+        for c,r in zip(calls,p['calls'],strict=True):
+            if c['args']['kind'] != 'signature':
+                continue
+            actual.append(c)
+            expected.append({'job':n,'transaction':owner['transaction'],'version':owner['version'],
+                'variant':0 if owner['version']==7 else None,'role':c['role'],'index':c['index'],
+                **{k:c['args'][k] for k in ('key','message','signature')},
+                'accepted':c['accepted'],'native':r['accepted']})
+            if not (c['accepted'] and r['accepted']):
+                break
+    exact(attempt.get('redjubjub'),expected,'skipped, injected, misbound or reordered local signature operation')
+    if expected_rows is not None:
+        exact(len(actual),expected_rows,'wrong number of actual invocations')
+    return actual
+
+
+def selected_state(state,block_raw,expected):
+    h = state['historical']['snapshot'][0]['state']
+    exact(h['tip'],tip(block_raw),'wrong installed original block')
+    exact(h['history'],{k:v for k,v in expected['history'].items() if k != 'peaks'},'wrong installed MMR image')
+    exact(h['nsmValueBalance'],expected['economy']['reserve'],'wrong installed reserve')
+    for pool, tree in expected['pools'].items():
+        exact(h[pool+'Root'],bytes.fromhex(tree['root'])[::-1].hex(),'changed installed '+pool+' root')
+        exact(h[pool+'Frontier'],tree['frontier'],'changed installed '+pool+' frontier')
+        exact(h[pool+'LeafCount'],tree['count'],'changed installed '+pool+' count')
+
+
+def verify_run(root):
+    raws = {f.stem:f.read_bytes() for f in (root/'cases').glob('*.raw')}
+    for name,pin in PINS.items():
+        exact(sha256(raws[name]).hexdigest(),pin,name+' original identity')
+    exact(info(root/'cases/issuer-index.json')['sha256'],ISSUER,'foreign issuer manifest')
+    frozen = {r['scope']['case']:r for r in lines(root/'cases/issuer-native.requests.jsonl')}
+    frozen_responses = {r['request']['scope']['case']:r for r in lines(root/'cases/issuer-native.replies.jsonl')}
+    for name,q in frozen.items():
+        exact(q['scope']['rawSha256'],PINS[name],'frozen issuer original identity')
+        key,calls = sapling_calls(q['bundle'])
+        exact(frozen_responses[name], {'request':q,'derived':key,'calls':calls}, 'issuer individual decisions')
+    fresh = frozen['h604-zero']['bundle']
+    exact((fresh['balance'],len(fresh['spends']),len(fresh['outputs'])),(0,2,2),'missing present zero-net Sapling')
+    distinct = [r['auth']['message'] for r in fresh['spends']]+[fresh['binding']['message']]
+    exact(len(set(distinct)),3,'distinct V7 spend and binding messages')
+    outcomes = {}
+    for mode in ('serial','parallel'):
+        folder = root/mode
+        native = native_records(folder)
+        steps = lines(folder/'requests.jsonl')
+        init,*replies = lines(folder/'stdout.jsonl')
+        exact((init['status'],init['height']),('initialized',599),'initial replay cut')
+        exact(load(folder/'identity.json')['sourceRevision'],PRODUCER,'runtime source identity')
+        previous = init
+        outcomes[mode] = []
+        for (name,original,status,reason,count),q,response in zip(SCENARIO,steps,replies,strict=True):
+            raw = raws[original]
+            exact(bytes.fromhex(q['blocks'][0]['sourceHex']),raw,'command original source')
+            exact((q['session'],q['generation']),(previous['session'],previous['generation']),'command owner')
+            exact((response['status'],response['reason']),(status,reason),name+' outcome')
+            attempt, = response['attempts']
+            fault = ('foreign' if name.startswith('foreign-') else name)
+            issued = source_reads(attempt,raw,native,count,fault,frozen.get(original))
+            if status != 'ok':
+                exact(response['observed'],previous['observed'],'refusal changed the complete published child')
+                exact(response['progress'],0,'refusal published progress')
+            else:
+                exact(response['observed']['historical']['snapshot'][0]['state']['tip'],tip(raw),'installed source')
+            if name == 'earlier-signature':
+                require(not issued[0]['accepted'],'earlier signature falsity was not exercised')
+                prefix=(attempt['scope']['session'],attempt['scope']['generation'])
+                exact((*prefix,1) in native,mode=='parallel','later speculative provider call')
+                if mode == 'parallel':
+                    exact([(r['slot'],r['status']) for r in attempt['parallel']['tasks']
+                           if r['family']=='shielded'],[(0,'received'),(1,'provider')], 'later provider failure not observed')
+            if name == 'h603-v7':
+                exact(len(attempt['redpallas']),3,'mixed Orchard individual checks not reached')
+            if name == 'h602':
+                require(attempt['redpallas'],'Ironwood individual checks missing')
+            outcomes[mode].append((response['observed'],attempt['redjubjub']))
+            previous = response
+    exact(outcomes['serial'],outcomes['parallel'],'serial/parallel complete child or signature inventory differs')
+    final,_ = outcomes['parallel'][-1]
+    expected = load(root/'cases/issuer-h604-zero.json')
+    selected_state(final,raws['h604-zero'],expected)
+    selection = root/'selection'
+    exact(load(selection/'identity.json')['sourceRevision'],PRODUCER,'selector source identity')
+    sel = lines(selection/'replies.jsonl')
+    one,two = [r for r in sel if r['status']=='published']
+    exact((one['height'],one['progress'],two['height'],two['progress']),(603,4,604,2),'genuine non-tip selected replacement')
+    exact((one['state'],two['state']),(outcomes['parallel'][4][0],final),'selection complete child differs from acceptance')
+    n = native_records(selection)
+    for at,name,count in ((one['attempts'][-1],'h603-v7',2),(two['attempts'][0],'h603-v6',2),
+                          (two['attempts'][1],'h604-zero',3)):
+        source_reads(at,raws[name],n,count,frozen=frozen.get(name))
+    print('NU8 Sapling: genuine serial/parallel V5, V6 and V7; exact local/native inventories; unchanged refusals and authentic H604 selection')
+    return raws,outcomes['parallel']
+
+
+def action_trace(attempt, *, local):
+    calls = []
+    for row in attempt['action']:
+        if local:
+            exact(row.get('source'),'local-sinsemilla','local Action compression was not observed')
+        q = row['request']
+        replies = row['replies']
+        for r in replies:
+            exact(r['request'],q,'Action tree result belongs to another request')
+        calls.append((q['level'],q['left'],q['right'],tuple(r['result'] for r in replies)))
+    return calls
+
+
+def verify_selected(root, old, revision, raws, baseline):
+    existing = lines(old/'parallel/stdout.jsonl')[1:]
+    old_by_name = {s[0]:row for s,row in zip(SCENARIO,existing,strict=True)}
+    names = ('h600','h601','h602','earlier-signature','h603-v7','replace-v6','late-disagreement','healthy')
+    current = lines(root/'parallel/stdout.jsonl')[1:]
+    index = {s[0]:i for i,s in enumerate(SCENARIO)}
+    native = native_records(root/'parallel')
+    frozen = {r['scope']['case']:r for r in lines(root/'cases/issuer-native.requests.jsonl')}
+    exact(set(names),{s[0] for s in load(root/'parallel/steps.json')},'changed-caller coverage')
+    for name,row in zip(names,current,strict=True):
+        _,original,status,reason,count = SCENARIO[index[name]]
+        previous = old_by_name[name]
+        attempt, = row['attempts']
+        old_attempt, = previous['attempts']
+        exact((row['status'],row['reason']),(status,reason),'selected runtime outcome '+name)
+        source_reads(attempt,raws[original],native,count,name,frozen.get(original))
+        exact(row['observed'],baseline[index[name]][0],'selected runtime complete child '+name)
+        exact((attempt['redjubjub'],attempt['redpallas']),(old_attempt['redjubjub'],old_attempt['redpallas']),
+              'selected original signature inventory '+name)
+        exact(action_trace(attempt,local=True),action_trace(old_attempt,local=False),'concrete Action compression '+name)
+    selected = root/'selection'
+    actual = [r for r in lines(selected/'replies.jsonl') if r['status']=='published']
+    original = [r for r in lines(old/'selection/replies.jsonl') if r['status']=='published']
+    for state,ref in zip(actual,original,strict=True):
+        exact((state['height'],state['state'],state['progress']),(ref['height'],ref['state'],ref['progress']),
+              'integrated actual selection publication')
+        for at,prev in zip(state['attempts'],ref['attempts'],strict=True):
+            exact((at['redjubjub'],at['redpallas']),(prev['redjubjub'],prev['redpallas']),'selection signature inventories')
+            exact(action_trace(at,local=True),action_trace(prev,local=False),'selection concrete Action compression')
+    for p in (root/'parallel/identity.json', selected/'identity.json'):
+        actor = load(p)
+        exact(actor['sourceRevision'],revision,'integrated producer revision')
+        require({'--local-sinsemilla','--local-redjubjub','--local-bonsai'}.issubset(actor['command']),
+                'missing integrated caller flags')
+    print('Selected NU8: complete live states, local signature inventories and concrete Action compression agree with the recorded native-tree route')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('capture',type=Path)
+    p.add_argument('--seal',action='store_true')
+    p.add_argument('--unsealed',action='store_true',help='producer development only; never verifies an index')
+    p.add_argument('--selected',nargs=2,metavar=('CAPTURE','REVISION'))
+    a = p.parse_args()
+    root = a.capture.resolve()
+    if a.seal:
+        (root/'index.json').write_text(json.dumps(seal(root),sort_keys=True,separators=(',',':'))+'\n')
+    if not a.unsealed:
+        exact(load(root/'index.json'),seal(root),'capture has unsealed, missing or changed contents')
+    raws,baseline = verify_run(root)
+    if a.selected:
+        selected,revision = a.selected
+        verify_selected(Path(selected),root,revision,raws,baseline)
+
+
+if __name__ == '__main__':
+    main()

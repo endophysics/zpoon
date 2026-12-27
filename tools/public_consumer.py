@@ -364,8 +364,13 @@ _FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
                        "Zcash.Pools.Orchard.Statement.Ironwood")
 _IRONWOOD_TARGET = "ironwood_client"
 _EQUIHASH_TARGET = "equihash_client"
-_FIXTURE_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET}
-_IRONWOOD_BRIDGE = "Zcash.Experimental.NU8.Acceptance.Ironwood"
+_NU8_RED_JUBJUB_TARGET = "nu8_redjubjub_client"
+_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET}
+_EXPERIMENTAL_BRIDGES = {
+    _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
+    _NU8_RED_JUBJUB_TARGET: "Zcash.Experimental.NU8.Acceptance.RedJubjub",
+    "V7Lifecycle": LEGACY_PROOF_CLIENTS["V7Lifecycle"],
+}
 _LINKED_STARTUP_TIMEOUT = 30
 _IRONWOOD_CHECK_TIMEOUT = 600
 _PUBLIC_TARGETS = {
@@ -380,6 +385,7 @@ _PUBLIC_TARGETS = {
     "redpallas_client": ("RedPallasClient", ()),
     "redjubjub_client": ("RedJubjubClient", ()),
     "redjubjub_balance": ("RedJubjubBalance", ()),
+    _NU8_RED_JUBJUB_TARGET: ("NU8RedJubjubClient", ()),
     _EQUIHASH_TARGET: ("EquihashClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
@@ -391,11 +397,11 @@ _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPall
 
 def local_targets(client: Path) -> tuple[str, ...]:
     """The local aggregate must select precisely the ordinary executable clients."""
-    targets = tuple(name for name in _PUBLIC_TARGETS if name not in _FIXTURE_TARGETS)
+    targets = tuple(name for name in _PUBLIC_TARGETS if name not in _EXPLICIT_TARGETS)
     config = tomllib.loads((client / "lakefile.toml").read_text())
     defaults = config.get("defaultTargets", [])
     executables = config.get("lean_exe", [])
-    roots = {target: _PUBLIC_TARGETS[target][0] for target in (*targets, _EQUIHASH_TARGET)}
+    roots = {target: _PUBLIC_TARGETS[target][0] for target in (*targets, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET)}
     if (len(defaults) != len(targets) or set(defaults) != set(targets) or
             len(executables) != len(roots) or
             {entry["name"]: entry["root"] for entry in executables} != roots):
@@ -409,9 +415,9 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     if boundary:
         _check_focused(nodes, boundary)
     experimental = "Zcash.Experimental."
-    if target in (_IRONWOOD_TARGET, "V7Lifecycle"):
-        bridge = _IRONWOOD_BRIDGE if target == _IRONWOOD_TARGET else LEGACY_PROOF_CLIENTS[target]
-        # Only the legacy client's explicit bridge may enter the experimental
+    if target in _EXPERIMENTAL_BRIDGES:
+        bridge = _EXPERIMENTAL_BRIDGES[target]
+        # Only this client's explicit bridge may enter the experimental
         # graph. Its transitive dependencies are selected by the pinned checkout.
         for parent, node in nodes.items():
             if parent.startswith(experimental):
@@ -452,7 +458,7 @@ def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
     if equihash_headers and (len(equihash_headers) != 2 or not all(p.is_file() for p in equihash_headers)):
         raise ValueError("expected original (200,9) and (48,5) header files")
     return [target for target in available if target in targets or
-            (not targets and target not in _FIXTURE_TARGETS and target not in LEGACY_PROOF_CLIENTS)]
+            (not targets and target not in _EXPLICIT_TARGETS and target not in LEGACY_PROOF_CLIENTS)]
 
 
 def _run_ironwood(binary: Path, job: Path, consumer: Path) -> dict:
@@ -611,7 +617,8 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     observation["linked"] = _run_ironwood(binary, job, consumer)
                     if _hash(job) != job_identity["sha256"]:
                         raise ValueError("Ironwood job changed during consumer execution")
-                elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance", _EQUIHASH_TARGET}:
+                elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance",
+                                _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET}:
                     args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []
                     interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean", *args],
                                        consumer, offline=True, capture_stdout=True).stdout
