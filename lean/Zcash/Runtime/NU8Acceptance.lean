@@ -9,6 +9,7 @@ public import Zcash.Runtime.NU8ParallelVM
 public import Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.TypedCoinReport
 import Zcash.Runtime.NU8RedPallas
+import Zcash.Runtime.NU8RedJubjub
 import Zcash.Runtime.FeesProfile
 
 public section
@@ -30,6 +31,10 @@ def sinsemillaOption : List String → Bool × List String
   | "--local-sinsemilla" :: rest => (true,rest)
   | args => (false,args)
 
+def redjubjubOption : List String → Bool × List String
+  | "--local-redjubjub" :: rest => (true,rest)
+  | args => (false,args)
+
 structure Providers where
   scripts : NU8PolicyProviders.Backends
   sapling : NoteTree.Backend
@@ -42,6 +47,7 @@ structure Providers where
   workers : Option Nat := none
   redpallas : Option LocalCheck := none
   localSinsemilla : Bool := false
+  localRedJubjub : Bool := false
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -141,7 +147,8 @@ private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : L
 private def collect := collectWith ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.collect⟩
 
 private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Economics.Candidate)
-    (plan : MixedShielded.Plan) : IO (Except Failure Answers) := do
+    (plan : MixedShielded.Plan) (localSignatures : Option NU8RedJubjub.Observers := none) :
+    IO (Except Failure Answers) := do
   let pq := p.scripts.pq
   let mode : Parallel.PQRealization := match pq.mode with
     | .native => .native
@@ -152,7 +159,10 @@ private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Ec
     workers, oldTranscriptBytes := ← p.oldTranscriptLimit.get
     shielded := ⟨k.requestBytes,k.outputBytes,k.stderrBytes,k.deadlineMs,k.itemBound⟩ }
   let pool ← NU8ParallelPool.create (Parallel.Plan.ofPrepared session impl limits c plan)
-  let run : Engines := ⟨NU8ParallelVM.collect pool,NU8ParallelWire.shielded pool,NU8ParallelWire.recovery pool⟩
+  let bundles := match localSignatures with
+    | none => NU8ParallelWire.shielded pool
+    | some observe => NU8RedJubjub.run session (some pool) observe
+  let run : Engines := ⟨NU8ParallelVM.collect pool,bundles,NU8ParallelWire.recovery pool⟩
   try collectWith run p session log c plan
   finally
     let report ← pool.report
@@ -187,11 +197,23 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
   let log ← IO.mkRef [("generation",toJson q.input.job),("treeJob",toJson job),
     ("profile",.str q.before.profile.profileSha256),("receivedAt",toJson q.receivedAt),
     ("height",toJson (q.before.height + 1)),("parent",.str q.before.tip.displayHex)]
+  let checkPallas := p.localSinsemilla || p.redpallas.isSome
+  let redjubjub ← IO.mkRef (#[] : Array Json)
+  let redpallas ← IO.mkRef (#[] : Array Json)
+  let observe : NU8RedJubjub.Observers := {
+    sapling := fun rows => unless rows.isEmpty do redjubjub.modify (· ++ rows.toArray.map NU8RedJubjub.render),
+    action := if checkPallas then some (fun rows =>
+      unless rows.isEmpty do redpallas.modify (· ++ rows.toArray.map NU8RedPallas.render)) else none }
+  let collect := if p.localRedJubjub then
+    match p.workers with
+    | none => collectWith ⟨@NU8Transparent.collect,NU8RedJubjub.run session none observe,NU8Recovery.collect⟩ p session log
+    | some workers => fun c plan => schedule p session workers log c plan (some observe)
+    else match p.workers with
+      | none => collect p session log
+      | some workers => fun c plan => schedule p session workers log c plan
   let backend : Backend IO := {
     send := Digest.send Digest.sha, header := equihash p.headerCommand p.headerDeadline log, build := p.scripts.pq.identity,
-    collect := match p.workers with
-      | none => collect p session log
-      | some workers => schedule p session workers log
+    collect,
     sapling := SaplingTree.exchange p.sapling (some s),
     action := p.action.exchange (some a), treeJob := job,
     milestone := fun step => stages.modify (·.push step),
@@ -205,7 +227,17 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
     let rows ← observations.get
     log.modify (("redpallas", rows) :: ·)
     pure result
-  let result ← if p.localSinsemilla then
+  let result ← if p.localRedJubjub then do
+    let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree selected
+      (NU8ProtocolSinsemilla.observe a) else selected
+    let result ← run (validateM selected q)
+    let rows ← redjubjub.get
+    log.modify (("redjubjub",.arr rows) :: ·)
+    if checkPallas then
+      let actionRows ← redpallas.get
+      log.modify (("redpallas",.arr actionRows) :: ·)
+    pure result
+  else if p.localSinsemilla then
     observed (fun log => ProtocolSinsemilla.validateM selected q
       (NU8ProtocolSinsemilla.observe a) (NU8RedPallas.observe log))
   else
@@ -351,6 +383,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
   let (localSinsemilla,args) := sinsemillaOption args
   let (redpallas,args) := localOption localCheck args
+  let (localRedJubjub,args) := redjubjubOption args
   if let ["--deployment",profile,height] := args then
     let some h := height.toNat? | throw (IO.userError "expected candidate height")
     return ← report profile h
@@ -378,7 +411,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
-    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla⟩
+    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin

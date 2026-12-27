@@ -30,6 +30,8 @@ private def renderCoin (c : Coin) : Json := Json.mkObj (
   | .pq o => [("kind",.str "pq"),("format",dec o.format.toNat),("scheme",dec o.scheme.toNat),
       ("commitment",toJson (encodeHex o.commitment.toWireBytes))])
 
+def renderSpent (r : Resolved) : Json := toJson (r.spent.map renderCoin)
+
 def renderCut (k : Zcash.Experimental.NU8.Fees.Cut) : Json := Json.mkObj [
   ("profile",toJson k.profile),("revision",toJson k.revision),("activation",optional dec k.activation),
   ("maxSubsidy",signed k.maxSubsidy),("parentId",toJson (encodeHex k.parentId)),
@@ -66,7 +68,7 @@ def report (id : String) (parent : Parent) (q : Proposal) : Except String Json :
     rows := rows.push (Json.mkObj [("ordinal",dec resolved.frame.request.ordinal),
       ("txid",toJson (encodeHex resolved.frame.txid.toWireBytes)),
       ("version",dec resolved.frame.version),("coinbase",toJson resolved.frame.coinbase),
-      ("spent",toJson (resolved.spent.map renderCoin)),
+      ("spent",renderSpent resolved),
       ("created",toJson ((creations b.cut.height resolved.frame).map renderCoin)),
       ("signing",signing),("fee",signed d.paid),("voluntary",signed d.voluntary),
       ("flows",toJson ((values row.flows).map fun f => [signed f.release,signed f.deposit])),
