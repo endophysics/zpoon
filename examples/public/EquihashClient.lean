@@ -1,9 +1,15 @@
 module
 
-import Zcash.Header.Equihash
+import Zcash.Header.EquihashProofs
 meta import Zcash.Header.Equihash
 
 open Zcash.Encoding.Fields Zcash.Primitives.Equihash
+
+example {p : Profile} {budget : Nat} {cursor : Cursor} {view : Zcash.Header.Wire.View} {next : Cursor}
+    (adequate : p.count ≤ budget) (wire : Zcash.Header.Wire.RawHeaderWireSpec cursor view next)
+    (accepted : Zcash.Header.Equihash.verifyView p budget view = .ok true) :
+    Zcash.Header.Equihash.Source p cursor view next :=
+  (Zcash.Header.Equihash.verifyView_iff adequate wire).mp accepted
 
 private def check (tag : String) (ok : Bool) : IO Unit := do
   unless ok do throw (IO.userError tag)

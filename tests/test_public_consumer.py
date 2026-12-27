@@ -537,6 +537,18 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         self.assertNotIn("ironwood_client", public_consumer._select_targets(
             (), git_url=git["git_url"], ironwood_job=None))
 
+    def test_equihash_client_is_explicit_and_needs_both_original_headers(self):
+        headers = tuple(self.consumer / f"{n}.raw" for n in (200, 48))
+        headers[0].touch()
+        selected = ("equihash_client",)
+        with self.assertRaisesRegex(ValueError, "original .*header files"):
+            public_consumer.run_consumer(targets=selected, equihash_headers=headers)
+        headers[1].touch()
+        with self.assertRaisesRegex(ValueError, "requires --target equihash_client"):
+            public_consumer.run_consumer(equihash_headers=headers)
+        self.assertNotIn("equihash_client", public_consumer.local_targets(
+            public_consumer.ROOT / "examples/public"))
+
     def test_linked_ironwood_requires_formal_accept_not_just_successful_exit(self):
         startup = subprocess.CompletedProcess([], 0, "ok: linked Pallas/Ironwood startup\n")
         for answer in ("", "formalReject\n", "formalAccept\nformalAccept\n"):
