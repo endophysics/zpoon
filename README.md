@@ -9,8 +9,10 @@ constructs state effects, and publishes only a checked result. A failed
 check does not publish its candidate state.
 
 This branch adds opt-in NU8/V7 acceptance and retained selection under a
-configured deployment. Main covers active and historically required rules
-within its documented scope. The [route assurance table](docs/public-api.md#route-assurance)
+configured deployment. The historical routes can opt into original-header
+Equihash and V5/V6 RedJubjub; neither option changes post-activation rules.
+Main covers active and historically required rules within its documented scope.
+The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.
 The goal is to make future specification changes sound to test and

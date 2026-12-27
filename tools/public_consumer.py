@@ -363,6 +363,8 @@ _LEAF_BOUNDARY = ("Zcash.Primitives.", "Zcash.Accounting.", "Zcash.Encoding.",
 _FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
                        "Zcash.Pools.Orchard.Statement.Ironwood")
 _IRONWOOD_TARGET = "ironwood_client"
+_EQUIHASH_TARGET = "equihash_client"
+_FIXTURE_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET}
 _IRONWOOD_BRIDGE = "Zcash.Experimental.NU8.Acceptance.Ironwood"
 _LINKED_STARTUP_TIMEOUT = 30
 _IRONWOOD_CHECK_TIMEOUT = 600
@@ -376,6 +378,9 @@ _PUBLIC_TARGETS = {
     "lifecycle_client": ("LifecycleClient", ()),
     "pallas_client": ("PallasClient", ()),
     "redpallas_client": ("RedPallasClient", ()),
+    "redjubjub_client": ("RedJubjubClient", ()),
+    "redjubjub_balance": ("RedJubjubBalance", ()),
+    _EQUIHASH_TARGET: ("EquihashClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
@@ -386,13 +391,13 @@ _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPall
 
 def local_targets(client: Path) -> tuple[str, ...]:
     """The local aggregate must select precisely the ordinary executable clients."""
-    targets = tuple(name for name in _PUBLIC_TARGETS if name != _IRONWOOD_TARGET)
+    targets = tuple(name for name in _PUBLIC_TARGETS if name not in _FIXTURE_TARGETS)
     config = tomllib.loads((client / "lakefile.toml").read_text())
     defaults = config.get("defaultTargets", [])
     executables = config.get("lean_exe", [])
-    roots = {target: _PUBLIC_TARGETS[target][0] for target in targets}
+    roots = {target: _PUBLIC_TARGETS[target][0] for target in (*targets, _EQUIHASH_TARGET)}
     if (len(defaults) != len(targets) or set(defaults) != set(targets) or
-            len(executables) != len(targets) or
+            len(executables) != len(roots) or
             {entry["name"]: entry["root"] for entry in executables} != roots):
         raise ValueError("local public client Lake targets differ from the supported inventory")
     return targets
@@ -418,7 +423,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     elif (target in _PUBLIC_TARGETS or target in LEGACY_PROOF_CLIENTS) and any(
             name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
-    if target in ("pallas_client", "redpallas_client", "grouphash_client", "poseidon_client") and any(
+    if target in ("pallas_client", "redpallas_client", "redjubjub_client", _EQUIHASH_TARGET,
+                  "grouphash_client", "poseidon_client") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes
@@ -430,7 +436,7 @@ def _available_targets() -> tuple[str, ...]:
 
 
 def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
-                    ironwood_job: Path | None) -> list[str]:
+                    ironwood_job: Path | None, equihash_headers: tuple[Path, ...] = ()) -> list[str]:
     available = _available_targets()
     if set(targets) - set(available):
         raise ValueError("unknown public or composition client target")
@@ -441,8 +447,12 @@ def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
             raise ValueError(f"missing Ironwood job: {ironwood_job}")
     elif ironwood_job is not None:
         raise ValueError("--ironwood-job requires explicit --target ironwood_client")
+    if (_EQUIHASH_TARGET in targets) != bool(equihash_headers):
+        raise ValueError("equihash_client requires --target equihash_client and --equihash-headers")
+    if equihash_headers and (len(equihash_headers) != 2 or not all(p.is_file() for p in equihash_headers)):
+        raise ValueError("expected original (200,9) and (48,5) header files")
     return [target for target in available if target in targets or
-            (not targets and target != _IRONWOOD_TARGET and target not in LEGACY_PROOF_CLIENTS)]
+            (not targets and target not in _FIXTURE_TARGETS and target not in LEGACY_PROOF_CLIENTS)]
 
 
 def _run_ironwood(binary: Path, job: Path, consumer: Path) -> dict:
@@ -498,10 +508,12 @@ def _client_config(requirement: str, targets: list[str]) -> str:
 
 def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                  visibility: bool = False, targets: tuple[str, ...] = (),
-                 ironwood_job: Path | None = None, report: Path | None = None) -> None:
+                 ironwood_job: Path | None = None, equihash_headers: tuple[Path, ...] = (),
+                 report: Path | None = None) -> None:
     """Build fresh Zcash sources and run dependency-only checks in an offline sandbox."""
     _validate_git_pin(git_url, revision)
-    selected = _select_targets(targets, git_url=git_url, ironwood_job=ironwood_job)
+    selected = _select_targets(targets, git_url=git_url, ironwood_job=ironwood_job,
+                               equihash_headers=equihash_headers)
     with tempfile.TemporaryDirectory(prefix="zpoon-external-") as temporary:
         root = Path(temporary).resolve()
         consumer = root / "client"
@@ -510,6 +522,11 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             job = consumer / "ironwood-job.json"
             shutil.copyfile(ironwood_job, job)
             job_identity = {"path": str(job), "sha256": _hash(job)}
+        headers = []
+        for n, source in zip((200, 48), equihash_headers):
+            header = consumer / f"equihash-{n}.raw"
+            shutil.copyfile(source, header)
+            headers.append((header.name, _hash(header)))
         if git_url:
             checkout = consumer / ".lake/packages/zcashLean"
             checkout.mkdir(parents=True)
@@ -594,14 +611,19 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     observation["linked"] = _run_ironwood(binary, job, consumer)
                     if _hash(job) != job_identity["sha256"]:
                         raise ValueError("Ironwood job changed during consumer execution")
-                elif target == "poseidon_client":
-                    interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean"],
+                elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance", _EQUIHASH_TARGET}:
+                    args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []
+                    interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean", *args],
                                        consumer, offline=True, capture_stdout=True).stdout
                     start = time.monotonic()
-                    linked = _run([str(binary)], consumer, offline=True, timeout=_LINKED_STARTUP_TIMEOUT,
+                    linked = _run([str(binary), *args], consumer, offline=True, timeout=_LINKED_STARTUP_TIMEOUT,
                                   capture_stdout=True).stdout
                     if not interpreted.strip() or interpreted != linked:
-                        raise ValueError("Poseidon client interpreted and linked outputs disagree")
+                        raise ValueError(f"{target}: interpreted and linked outputs disagree")
+                    if target == _EQUIHASH_TARGET:
+                        if any(_hash(consumer / name) != digest for name, digest in headers):
+                            raise ValueError("Equihash original headers changed during execution")
+                        observation["headers"] = dict(headers)
                     observation["interpreted"] = {"output": interpreted}
                     observation["linked"] = {"output": linked, "elapsed_ms": _elapsed_ms(start),
                                              "timeout_seconds": _LINKED_STARTUP_TIMEOUT}
@@ -657,7 +679,10 @@ if __name__ == "__main__":
                         help="build only the selected target(s); can be repeated")
     parser.add_argument("--ironwood-job", type=Path,
                         help="retained positive source/boundary JSON for explicit ironwood_client")
+    parser.add_argument("--equihash-headers", nargs=2, type=Path, metavar=("HEADER_200", "HEADER_48"),
+                        help="original headers for explicit equihash_client")
     parser.add_argument("--report", type=Path, help="write observations to a new JSON file instead of stdout")
     options = parser.parse_args()
     run_consumer(git_url=options.git_url, revision=options.revision, visibility=options.visibility,
-                 targets=tuple(options.target or ()), ironwood_job=options.ironwood_job, report=options.report)
+                 targets=tuple(options.target or ()), ironwood_job=options.ironwood_job,
+                 equihash_headers=tuple(options.equihash_headers or ()), report=options.report)

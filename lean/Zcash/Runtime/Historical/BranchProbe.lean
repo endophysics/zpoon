@@ -21,16 +21,17 @@ private structure Capture where
 persists a genuine preflight, then runs the full check with the supplied
 receipts, an exhausted budget, or an unavailable SHA executable. No success
 can be supplied or synthesized by the capture hook. -/
-private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (kind : String) :
+private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (kind : String)
+    (realize : Backend Transport → Backend Transport) :
     Checker IO := fun work x => do
   capture.modify fun log => { log with issued := log.issued.push work.generation }
-  if work.generation != last then return ← attempt p last work x
+  if work.generation != last then return ← attemptWith p last realize work x
   match ← prepare p work x.source with
   | .error e => return .error e
   | .ok plan =>
     capture.modify fun log => { log with plan := some plan }
     let provider := if kind == "provider" then {p with sha := p.sha ++ "/unavailable"} else p
-    return ← attempt provider (if kind == "resource" then last else last + 1) work x
+    return ← attemptWith provider (if kind == "resource" then last else last + 1) realize work x
 
 private def reply (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
     (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {}) : IO Unit := do
@@ -58,7 +59,8 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
   out.putStrLn row.compress
   out.flush
 
-private def operate (p : Providers) (c : Controller) (plan : Option Pending) (capture : IO.Ref Capture) (frame : Json) :
+private def operate (p : Providers) (c : Controller) (plan : Option Pending) (capture : IO.Ref Capture)
+    (realize : Backend Transport → Backend Transport) (frame : Json) :
     IO (Outcome × Option Pending) := do
   let refuse : Failure → Outcome × Option Pending := fun e => (⟨retire c, some e, 0⟩, none)
   let some op := (frame.getObjValAs? String "op").toOption | return refuse .record
@@ -70,7 +72,7 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
   let some rows := (frame.getObjValAs? (List Json) "blocks").toOption | return refuse .record
   if rows.length > 1024 then return refuse .resource
   let .ok blocks := rows.mapM candidate | return refuse .record
-  let check := attempt p (c.generation + 1024)
+  let check := attemptWith p (c.generation + 1024) realize
   match op, blocks with
   | "prepare", [block] =>
     unless obj.size == 4 && plan.isNone do return refuse .stale
@@ -101,12 +103,12 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
       let .ok kind := frame.getObjValAs? String "failure" | return refuse .record
       unless obj.size == 6 && !blocks.isEmpty && ["receipt", "resource", "provider"].contains kind do
         return refuse .record
-      let result ← switchM (recording p capture (c.generation + blocks.length - 1) kind) c keys blocks
+      let result ← switchM (recording p capture (c.generation + blocks.length - 1) kind realize) c keys blocks
       if result.failure.isNone then capture.set {}
       return (result, none)
     let budget := (frame.getObjValAs? Nat "budget").toOption
     unless op == "switch" && obj.size == (if budget.isSome then 6 else 5) do return refuse .record
-    return (← switchM (attempt p (c.generation + budget.getD 1024)) c keys blocks, none)
+    return (← switchM (attemptWith p (c.generation + budget.getD 1024) realize) c keys blocks, none)
   | _, _ => return refuse .record
 
 private def auditEntry (edge : Edge) : Json :=
@@ -130,12 +132,28 @@ private def auditJson (c : Controller) (k : Nat) (r : Seed.Report) : Json :=
     ("backed", toJson r.backed), ("exact", toJson r.exact), ("storedBound", toJson r.storedBound),
     ("logicalBound", toJson r.logicalBound), ("entries", .arr (c.active.records.reverse.toArray.map auditEntry))]
 
-private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
+private def genesis (line : String) (original : Option System.FilePath) : IO State := do
+  match original with
+  | none =>
+    let (.ready initial none, .single output) := Protocol.processLine .cold line
+      | throw (IO.userError "expected valid checked genesis")
+    unless (output.getObjValAs? String "outcome").toOption == some "initialized" do
+      throw (IO.userError "genesis refused")
+    return initial
+  | some path =>
+    let (profile, block, receipt) ← match Protocol.decodeGenesisLine line with
+      | .ok row => pure row
+      | .error (.malformed detail) => throw (IO.userError detail)
+    let raw ← IO.FS.withFile path .read (fun file => file.read 2100001)
+    if raw.size > 2100000 then throw (IO.userError "resource: equihash-genesis-size")
+    match ConcreteEquihash.initializeRaw profile raw block receipt with
+    | .ok state => return state
+    | .error error => throw (IO.userError s!"equihash genesis: {code (equihashFailure error)}")
+
+private def serve (p : Providers) (path : System.FilePath) (original : Option System.FilePath) : IO Unit := do
   let line ← IO.FS.readFile path
-  let (.ready initial none, .single output) := Protocol.processLine .cold line
-    | throw (IO.userError "expected valid checked genesis")
-  unless (output.getObjValAs? String "outcome").toOption == some "initialized" do
-    throw (IO.userError "genesis refused")
+  let initial ← genesis line original
+  let realize := if original.isSome then withEquihash else id
   let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
   let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
   let mut plan := none
@@ -169,7 +187,7 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
       continue
     -- Selection owns the controller once opened; direct operations cannot bypass it.
     if selection.isSome || (op.any (·.startsWith "work") && plan.isNone) then
-      selection ← SelectionProbe.operate candidate (attempt p) (observe initial consensus)
+      selection ← SelectionProbe.operate candidate (fun limit => attemptWith p limit realize) (observe initial consensus)
         c selection (json.toOption.getD .null)
       if let some run := selection then c := run.book.current
       publication := none
@@ -177,7 +195,7 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
     let trial := op == some "trial"
     if trial then capture.set {}
     let (result, next) ← match json with
-      | .ok frame => operate p c plan capture frame
+      | .ok frame => operate p c plan capture realize frame
       | .error _ => pure (⟨retire c, some .resource, 0⟩, none)
     publication := some ⟨c, result⟩
     c := result.published
@@ -187,12 +205,16 @@ private def serve (p : Providers) (path : System.FilePath) : IO Unit := do
   throw (IO.userError "branch session request limit")
 
 public def run (args : List String) : IO UInt32 := do
-  let [sha, blake, native, init, mode] := args | return 2
+  let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
+  let original ← match extra with
+    | [] => pure none
+    | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
+    | _ => return 2
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
     ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0⟩
   try
-    serve p init
+    serve p init original
     return 0
   finally
     p.note.stop

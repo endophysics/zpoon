@@ -78,6 +78,15 @@ public def attemptWith (p : Providers) (limit : Nat)
 
 public def attempt (p : Providers) (limit : Nat) : Checker IO := attemptWith p limit id
 
+/-- Gate the original prepared header before allocation of native tree jobs or
+Script enrichment. Other native receipt obligations stay in the normal
+finisher. The caller still owns the same controller and generation. -/
+public def withEquihash (backend : Backend Transport) : Backend Transport :=
+  { backend with authorize := fun scope receipts => do
+      match ConcreteEquihash.checkCandidate scope receipts with
+      | .error e => throw (equihashFailure e)
+      | .ok () => backend.authorize scope receipts }
+
 /-- The legacy request tag identifies a captured input, not a branch owner.
 Advance/switch deliberately reuse observations: `validateM` freshly prepares
 the whole buffer and its checker matches the ordered full jobs, including

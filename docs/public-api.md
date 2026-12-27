@@ -43,6 +43,11 @@ quick command does not claim sandbox isolation. The separate
 [downstream suite](../examples/downstream) includes integration examples with
 runtime backends and external vectors; these are not pure install prerequisites.
 
+`redjubjub_client` and `redjubjub_balance` are ordinary historical examples.
+The separate `equihash_client` needs original headers; it is not an omitted
+test in the ordinary aggregate. Run it explicitly with
+`python3 -B tools/public_consumer.py --target equihash_client --equihash-headers HEADER_200 HEADER_48`.
+
 ## Route assurance
 
 Read each row as a conditional claim about the named route, not a claim
@@ -59,9 +64,16 @@ check and modern spends H599–H603. All three modern launches used
 **N** means the local-Sinsemilla observations at `6e7c61bbb9ca`, reconsumed
 by the feature reader at `3512954c7ef6`. The qualification index separates
 these records from the integrated NU8 execution at `f4ccafc4de8b`.
+**J-E** denotes the synchronized historical worker from `b3ea61d085b5`
+replaying H0–H109, with the original H108 native inputs/receipts retained
+under their earlier producer identities.
 
 | Route and entrypoint | Domain and local work | Checked conclusion and what remains | Consumer and evidence scope |
 | --- | --- | --- | --- |
+| `Zcash.Primitives.RedJubjub.verify`; `Jubjub.decode` | Explicit canonical encoding, cofactored role-specific equation and byte-level challenge. Raw decoding is not the contextual non-small-order check. | `verify_iff`, `challenge_eq`, `Jubjub.laws`. The literal bases are fixed; `Use.protocol` identifies them with a supplied FindGroupHash interpretation only under `ProtocolBases`. No signing, generator independence or hardness claim. | `redjubjub_client` exercises torsion-preserving signed scaling, original H429 V6 SpendAuth and Binding, and refusal on changed role or message. These are value inputs, not an installed H429 transition. |
+| `redjubjub_history SHA BLAKE --local-redjubjub …` | Historical V5/V6 original Spend and binding sites only; full prepared-job association before attribution. V4 stays on its prior route. | `finish_sound`, `finishM_sound`, `Use.statements` and `Scope.installed` derive the local signatures; native Groth16, circuit interpretation, extraction/security and commitment premises remain. | `redjubjub_balance` uses the indexed theorem. J-E locally checked a genuine V5 binding and Action sites; the wrong reported binding key retained H107 and the original H108 and H109 then installed. Prior V5/V6 Spend observations keep their original identities. |
+| `mixed_block_commitments_probe … --local-equihash GENESIS_RAW`; `historical_branch_probe … --local-equihash GENESIS_RAW` | Historical `(200,9)` or `(48,5)`. Exact genesis and candidate header bytes, checked solution and counted work. Omit the option for the native-only solution route. | `checkCandidate_source`, `localEquihashInstalled`, `localEquihashGreatest`. Header receipt and target, median time, difficulty, Merkle root, sigops, availability, accepted-origin and other provider premises remain. Neither a source-check failure nor a local-time deferral implies a bad Equihash solution. | `equihash_client` checks both original header profiles. J-E checks H0–H109 with an enabled original-header gate. Historical option does not compute post-activation Equihash. |
+| `Zcash.Experimental.NU8.Acceptance.Header` | Post-activation original header admission still uses the external Equihash result at the bound request. | The scoped source theorem retains the external solution meaning; a historical local check does not discharge it. | The NU8 modes below do not claim new post-activation Equihash or Pedersen tree adoption. |
 | `mixed_block_commitments_probe --checked-history`; `MixedBlockValidation.validateExact` | Historical V1–V6. Exact original spans, resolved context, header policy, state effects and checked append; native primitive exchanges. | `validateExact_success_source` and `validateExact_success_admission` attach source and time eligibility. Need truthful primitive/authorization exchanges, parent fidelity and admitted deployment. A supplied prefix is not authenticated ancestry. | `PublicClient.lean` / `public_client` is a pure boundary smoke. Through H109, S-NU8 compared the worker’s emitted `installed` summary and `modern` pool snapshot with both RedPallas modes. Full pure/staged state equality was checked within each RedPallas mode, not across modes. |
 | `mixed_block_commitments_probe --concrete-blake-history` or `--concrete-sha-history` | Historical opt-ins: local BLAKE2b-256 batch and MMR, plus selected Sapling and Ironwood recovery hashes. SHA mode adds block SHA-256/SHA256d, Script SHA256, HASH256, the SHA leg of HASH160 and legacy signing hashes. | `ConcreteBlake.staged_success_pure`, `ConcreteSha.validateExactM_installed`, `finishMConcreteRecovery_success_truthful`. RIPEMD160, SHA-1, signatures, proofs, provider-internal hashing, recovery AEAD/group/commitment operations, header, tree and parent conditions remain. See [SHA dispatch](concrete-sha.md). | `Blake2bClient.lean` / `blake2b_client`, `Sha256Client.lean` / `sha256_client` ran in S-NU8. S-NU8 did not execute either worker option. |
 | `mixed_block_commitments_probe --sapling-recovery-history` | Ordinary `finishM` with recovery diagnostics and optional pure replay, not the concrete recovery-hash preflight. | Ordinary finisher premises remain. Diagnostic output does not establish recovery or provider truth. | The diagnostics mode was not executed in S-NU8. |
