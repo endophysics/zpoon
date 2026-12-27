@@ -4,6 +4,7 @@ import all Zcash.Runtime.NU8Acceptance
 public import Zcash.Experimental.NU8.Acceptance.ProtocolEquihashProofs
 public import Zcash.Runtime.NU8PedersenPublication
 public import Zcash.Chain.Historical.ConcreteEquihashProofs
+import Zcash.Primitives.Sinsemilla.EmptyRoot
 
 public section
 
@@ -99,7 +100,8 @@ open Zcash.Validation.Historical.ConcreteEquihash in
 existing genesis/branch route. Preserve the exact activation parent: this is
 not a claim that the ordinary NU8 prefix worker used that historical mode. -/
 theorem local_historical_prefix {m pr root i sha hash sinsemilla pedersen edges profile raw block receipt state}
-    (modern : ProtocolPedersen.Across (combined m) pr root i)
+    (modern : Certified (model m) root i)
+    (base : Zcash.Validation.Historical.ConcretePedersen.checkProfile i.past.state.profile = true)
     (origin : initializeRaw profile raw block receipt = .ok state)
     (projection : Zcash.Primitives.Historical.FaithfulBlockProjection pr raw block)
     (header : HeaderResidual pr (Zcash.Validation.Historical.genesisNativeContext raw profile block) receipt)
@@ -109,6 +111,15 @@ theorem local_historical_prefix {m pr root i sha hash sinsemilla pedersen edges 
     Branch.FullSource (realized pr) i.past ∧
       ∃ xs, Chain (model m) (embed i.past.state) xs i.phase.view ∧
         xs.map Occurrence.request = i.recent.map (fun e => scope e.before.view e.issued e.source) :=
-  ⟨path.localEquihashHistory execution (Branch.localEquihashGenesis origin projection header) checks,modern.chain⟩
+  by
+    refine ⟨path.localEquihashHistory execution (Branch.localEquihashGenesis origin projection header) checks,?_⟩
+    by_cases active : i.recent = []
+    · refine ⟨[],?_,by rw [active]; rfl⟩
+      simp only [Selection.Image.phase,active,RetainedCore.Phase.view]
+      exact .origin
+    · obtain ⟨cut,configured⟩ := modern.cut active
+      have initial := (Zcash.Validation.Historical.ConcretePedersen.profile_iff _).mp base
+      exact accept_history_of_fidelity
+        (embedding_fidelity modern.past cut configured initial Zcash.Primitives.Sinsemilla.initialRoot) modern.suffix
 
 end Zcash.Runtime.NU8EquihashPublication
