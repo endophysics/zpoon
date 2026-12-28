@@ -97,9 +97,17 @@ theorem V7BundleAt.protocolSpend {native : MixedShielded.Primitives}
     (h : V7BundleAt p plan es i tx r v s bs k b rep e (RedJubjub.primitives native))
     {j effect x} (selected : V7SpendAt i r v s b rep e j effect x) :
     Zcash.Primitives.RedJubjub.ProtocolValid .spendAuth (rep.spend x).rk x.auth.message.val x.auth.signature := by
-  let u : RedJubjub.Use := ⟨⟨(rep.spend x).rk,selected.input.rk.valid⟩,x.auth.message,x.auth.signature⟩
   exact (Zcash.Primitives.RedJubjub.verifyPoint_protocol_iff _ _ _ _).mp
-    ((u.verify_iff (.spend j)).mpr (h.localVerified.spend j x selected.plan).2)
+    ((Zcash.Primitives.RedJubjub.tx_iff _ _ _ _).mpr (h.localVerified.spend j x selected.plan).2)
+
+/-- The binding context belongs to the same bundle but uses the derived
+randomness base, not the Spend base or any Spend's signing message. -/
+theorem V7BundleAt.protocolBinding {native : MixedShielded.Primitives}
+    (h : V7BundleAt p plan es i tx r v s bs k b rep e (RedJubjub.primitives native)) :
+    Zcash.Primitives.RedJubjub.ProtocolValid .binding (saplingBindingKey group b rep)
+      b.binding.message.val b.binding.signature :=
+  (Zcash.Primitives.RedJubjub.verifyPoint_protocol_iff _ _ _ _).mp
+    ((Zcash.Primitives.RedJubjub.tx_iff _ _ _ _).mpr h.localVerified.binding)
 
 /-- The two extractor returns, their association and the commitment security
 condition are exactly those of the established balance theorem. A second
