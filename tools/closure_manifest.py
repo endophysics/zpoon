@@ -248,6 +248,45 @@ def qualifier(executables, inputs, families, command, *, context):
                    'families': list(families), 'command': list(command), 'context': context})
 
 
+def provider_paths(registration):
+    """The one admitted provider recipe: one standalone C source and one object."""
+    if registration is None:
+        return None, None
+    require(isinstance(registration, dict) and registration.keys() == {'sources', 'output', 'compiler'} and
+            registration['compiler'] == 'bundled-clang-c-v1', 'invalid native provider registration')
+    sources = registration['sources']
+    require(isinstance(sources, list) and len(sources) == 1 and isinstance(sources[0], str) and
+            sources[0].endswith('.c'), 'invalid native provider source registration')
+    source = transport.relative(sources[0])
+    output = transport.relative(registration['output'])
+    output_dir = Path('lean/.lake/build')
+    require(output.is_relative_to(output_dir) and output.suffix == '.o' and
+            output.relative_to(output_dir).parts[0] not in ('bin', 'ir', 'lib') and
+            not source.is_relative_to(Path('lean/.lake')), 'invalid native provider occurrence path')
+    return 'workspace/' + source.as_posix(), 'workspace/' + output.as_posix()
+
+
+def native_objects(files):
+    """Pinned Lake links a C export object for each non-toolchain module."""
+    objects = {}
+    for path in files:
+        if path.startswith('workspace/') and path.endswith('.olean'):
+            base, relative = path.removesuffix('.olean').split('/build/lib/lean/', 1)
+            source = base + '/build/ir/' + relative + '.c'
+            objects[source + '.o.export'] = (relative.replace('/', '.'), source)
+    return objects
+
+
+def linked_products(target, objects, provider_output):
+    binary = 'workspace/lean/.lake/build/bin/' + target
+    products = {binary, binary + '.rsp', binary + '.trace'}
+    for path, (_, source) in objects.items():
+        products.update((source, path, path + '.trace'))
+    if provider_output is not None:
+        products.add(provider_output)
+    return products
+
+
 def effective(record, store, *, require_retained=False):
     require(record.keys() == {'schema', 'source', 'context', 'selection', 'audit', 'build', 'tombstones',
                               'retained', 'effective', 'metrics', 'base'} and record['schema'] == SCHEMA,
@@ -296,34 +335,49 @@ def effective(record, store, *, require_retained=False):
         exports[key] = exported
     require(context['audit']['frontend'] == digest(record['audit']['extra:Zcash.Meta.CompilerLowering']['files']),
             'contradictory exporter import closure')
+    portable = {path for path in files if path.startswith('workspace/')}
     for target, row in record['build'].items():
         module = chosen['targets'][target]
-        key = ('worker:' if module in chosen['applications'] else 'target:') + (module if module in chosen['applications'] else target)
+        key = 'worker:' + module if module in chosen['applications'] else 'target:' + target
+        audit_inputs = record['audit'][key]['files']
         require(re.fullmatch(r'[A-Za-z_][A-Za-z_0-9-]*', target) and
                 row.keys() == {'inputs', 'products', 'registration', 'key'} and
                 digest({'context': record['context']['build'], 'target': target, 'registration': row['registration'],
-                        'audit_inputs': record['audit'][key]['files'], 'native_inputs': row['inputs']}) == row['key'],
+                        'audit_inputs': audit_inputs, 'native_inputs': row['inputs']}) == row['key'],
                 f'invalid associated build key: {target}')
-        required = {'workspace/lean/.lake/build/bin/' + target + suffix for suffix in ('', '.trace', '.rsp')}
-        require(required <= row['products'].keys(), f'incomplete linked products: {target}')
-        for path, identity in (row['inputs'] | row['products']).items():
-            transport.relative(path)
-            require(files.setdefault(path, file_row(identity)) == identity, 'contradictory linked inputs')
+        provider_src, provider_obj = provider_paths(row['registration'])
+        require(row['inputs'].keys() == (set() if provider_src is None else {provider_src}),
+                f'incomplete or undeclared native provider inputs: {target}')
+        require(provider_obj is None or provider_obj in row['products'],
+                f'missing registered native provider product: {target}')
+        generated = native_objects(audit_inputs)
+        require(any(name == module for name, _ in generated.values()) and
+                row['products'].keys() == linked_products(target, generated, provider_obj),
+                f'incomplete or undeclared linked products: {target}')
+        portable.update(row['inputs'])
+        for inventory in (row['inputs'], row['products']):
+            for path, identity in inventory.items():
+                require(files.setdefault(path, file_row(identity)) == identity, 'contradictory linked inputs')
     for scope in ('audit', 'build'):
         require(isinstance(record['tombstones'][scope], list) and len(set(record['tombstones'][scope])) ==
                 len(record['tombstones'][scope]) and not set(record['tombstones'][scope]) & record[scope].keys(),
                 'removed root survives in selected inventory')
-    for path in record['retained']:
-        require(path in files and path.startswith('workspace/') and
-                (path.endswith((*MODULE_COMPANIONS, '.lean', '.c')) or path in EMBEDDED_FILES),
-                f'undeclared or non-portable retained occurrence: {path}')
+    retained = record['retained']
+    require(isinstance(retained, list) and all(isinstance(path, str) for path in retained),
+            'invalid retained occurrence inventory')
+    retained_paths = set(retained)
+    require(len(retained_paths) == len(retained), 'duplicate retained occurrence')
+    extra = retained_paths - portable
+    require(not extra, f'undeclared or non-portable retained occurrence: {min(extra, default="")}')
+    if require_retained or retained:
+        missing = portable - retained_paths
+        require(not any(path.endswith(MODULE_COMPANIONS) or path in EMBEDDED_FILES for path in missing),
+                'standalone audit is missing private/interpreter inputs')
+        require(not missing, f'standalone audit is missing retained source inputs: {min(missing, default="")}')
+    for path in retained:
         identity = files[path]
         require(store.find(identity['sha256']).stat().st_size == identity['bytes'], 'wrong retained bytes')
         objects.add(identity['sha256'])
-    if require_retained:
-        require({path for path in files if path.startswith('workspace/') and
-                 (path.endswith(MODULE_COMPANIONS) or path in EMBEDDED_FILES)}
-                <= set(record['retained']), 'standalone audit is missing private/interpreter inputs')
     export = merge_selected_environment(exports['library'], ((name, exports['worker:' + name])
                                         for name in chosen['applications']))
     # The unsharder groups declarations by owner. Merge normalizes the legacy

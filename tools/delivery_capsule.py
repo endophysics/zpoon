@@ -609,9 +609,13 @@ def role_files(route, *, extra=False):
 
 def role_expect(role, route):
     expect = route["expect"]
-    require(type(expect) is dict and expect and not ({"role", "result"} & expect.keys()),
+    reserved = {"role", "result"} if role == "pair" else {"role", "result", "context"}
+    require(type(expect) is dict and expect and not (reserved & expect.keys()),
             "missing or ambiguous semantic identity: " + role)
-    return dict(expect, role=role, result="verified")
+    expected = dict(expect, role=role, result="verified")
+    if role != "pair":
+        expected["context"] = route["context"]
+    return expected
 
 
 def check_roles(index):
@@ -680,12 +684,13 @@ def object_inventory(index):
         require(sum(objects[key] for key in keys) <= CAP, "expanded capsule limit: " + label)
         local.update({key: label for key in keys})
     retained = index.get("retained", {})
-    require(type(retained) is dict and retained.keys() <= files.keys(), "orphan retained occurrence")
+    inherited = {name for name, key in files.items() if key not in local}
+    require(type(retained) is dict and retained.keys() <= inherited, "orphan retained occurrence")
     for name, origin in retained.items():
         require(type(origin) is dict and origin.keys() == {"indexSha256", "schema", "role", "path"} and
-                hash_id(origin["indexSha256"]) and origin["schema"] in (SCHEMA, OBJECT_SCHEMA) and
+                origin["indexSha256"] == APPROVED_BASE and origin["schema"] == SCHEMA and
                 origin["role"] in PAIR_ROLES and safe(origin["path"]), "invalid retained origin: " + name)
-    inherited = {name for name, key in files.items() if key not in local}
+        require(name == "retained/" + origin["path"], "retained occurrence outside original scope: " + name)
     if "base" in index:
         base = index["base"]
         require(type(base) is dict and base.keys() == {"indexSha256", "schema", "files", "removed"} and
@@ -695,6 +700,9 @@ def object_inventory(index):
         for name, location in base["files"].items():
             require(type(location) is dict and location.keys() == {"role", "path"} and
                     location["role"] in PAIR_ROLES and safe(location["path"]), "invalid base locator: " + name)
+        for name, origin in retained.items():
+            require(origin == dict(base["files"][name], indexSha256=base["indexSha256"], schema=base["schema"]),
+                    "retained occurrence contradicts base: " + name)
         removed = base["removed"]
         require(type(removed) is list and all(safe(name) for name in removed) and removed == sorted(set(removed)) and
                 not (set(removed) & files.keys()), "invalid removal inventory")
@@ -735,8 +743,7 @@ class Base:
         return self.paths[name]
 
     def matching_role(self, name, key, current_roles):
-        if (self.schema != OBJECT_SCHEMA or name in self.index.get("retained", {}) or
-                self.paths.get(name, {}).get("sha256") != key):
+        if self.schema != OBJECT_SCHEMA or self.paths.get(name, {}).get("sha256") != key:
             return None
         for role, context in current_roles.items():
             prior = self.index["roles"].get(role)
@@ -781,14 +788,15 @@ def verify_base(path, pin, index, required, base_path, names):
         key = index["files"][name]
         require(base.record(location) == dict(sha256=key, bytes=index["objects"][key]),
                 "different base object: " + name, "blocked")
-        if origin := index.get("retained", {}).get(name):
-            require(origin == dict(location, indexSha256=base.pin, schema=base.schema),
-                    "retained occurrence contradicts base: " + name)
-        else:
+        if base.schema == OBJECT_SCHEMA:
             candidates = role_contexts(index, required, name)
             require(location["path"] == name and location["role"] in candidates and
                     base.matching_role(name, key, candidates) is not None,
                     "incompatible base platform/toolchain or claim scope: " + name, "blocked")
+        else:
+            # The approved legacy index has no current role contexts. It may
+            # supply only separate historical occurrences in its own role scope.
+            require(name in index.get("retained", {}), "legacy base occurrence not retained: " + name, "blocked")
     return base
 
 
@@ -984,9 +992,11 @@ def pack_objects(source, plan, output, base_path):
         base = Base(base_path, plan_base["indexSha256"])
         retained = plan_base.get("retained", {})
         require(type(retained) is dict and retained.keys() <= names, "unused retained occurrences")
+        require(not retained or base.schema == SCHEMA, "retained occurrences require the approved legacy base")
         for name, item in retained.items():
             require(type(item) is dict and item.keys() == {"role", "path"} and
                     item["role"] in PAIR_ROLES and safe(item["path"]), "invalid retained locator: " + name)
+            require(name == "retained/" + item["path"], "retained occurrence outside original scope: " + name)
     raw_sums = read_metadata(source / "SHA256SUMS")
     pins = delivery_sums(raw_sums)
     require(pins.keys() == names - {"SHA256SUMS"}, "different maintained delivery inventory")
@@ -1017,13 +1027,15 @@ def pack_objects(source, plan, output, base_path):
         aliases.setdefault(key, []).append(name)
     checked_paths(files)
     index.update(schema=OBJECT_SCHEMA, files=files, objects=objects)
-    if retained:
-        index["retained"] = {name: dict(location, indexSha256=base.pin, schema=base.schema)
-                             for name, location in retained.items()}
     if base:
-        index["base"] = dict(indexSha256=base.pin, schema=base.schema,
-                             files={name: row for name, row in refs.items() if files[name] not in locators},
+        inherited = {name: row for name, row in refs.items() if files[name] not in locators}
+        index["base"] = dict(indexSha256=base.pin, schema=base.schema, files=inherited,
                              removed=sorted(base.paths.keys() - files.keys()))
+        if retained:
+            historical = {name: dict(location, indexSha256=base.pin, schema=base.schema)
+                          for name, location in retained.items() if name in inherited}
+            if historical:
+                index["retained"] = historical
     for key, path in locators.items():
         portable_object(path, key, aliases[key])
     emit_objects(output, index, locators, locators.keys())
@@ -1049,8 +1061,20 @@ def compact(path, pin, index, output, base_path):
         locators = bind_objects(path, pin, index, files.keys(), base_path, Path(temp).resolve())
         by_key = {key: locators[name] for name, key in files.items()}
         index.pop("base", None)
+        # Retained locators authorize legacy inheritance; the original bytes
+        # remain under their separate historical paths after materialization.
+        index.pop("retained", None)
         index.update(materializedFrom=pin)
         emit_objects(output, index, by_key, by_key.keys())
+
+
+def verified_siblings(path, archives, labels):
+    siblings = []
+    for label in sorted(labels):
+        name = label + ".tar.xz"
+        same(path.parent / name, archives[label]["archive"])
+        siblings.append(name)
+    return siblings
 
 
 def dependency_record(path, pin, index, role, base_path):
@@ -1061,6 +1085,7 @@ def dependency_record(path, pin, index, role, base_path):
     selected_base = names & inherited.keys()
     base = verify_base(path, pin, index, required, base_path, names)
     needed = {local[index["files"][name]] for name in names - selected_base}
+    siblings = verified_siblings(path, index["archives"], needed)
     external = None
     if base and selected_base:
         paths = {inherited[name]["path"] for name in selected_base}
@@ -1069,10 +1094,10 @@ def dependency_record(path, pin, index, role, base_path):
         else:
             base_labels = {base.members[name][0] for name in paths}
         external = dict(indexSha256=base.pin, schema=base.schema,
-                        archives=sorted(label + ".tar.xz" for label in base_labels))
-    return dict(result="dependencies", selection=pin, role=role, archives=sorted(
-        label + ".tar.xz" for label in needed), base=external, effectivePaths=len(names),
-        status="reconstructible from supplied verified data" if selected_base else "present")
+                        archives=verified_siblings(base.path, base.index["archives"], base_labels))
+    return dict(result="dependencies", selection=pin, role=role, archives=siblings,
+                base=external, effectivePaths=len(names),
+                status="reconstructible from supplied verified data" if selected_base else "present")
 
 
 def main():

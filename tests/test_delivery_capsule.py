@@ -50,7 +50,8 @@ else:
         require(baseline == hashlib.sha256(alias.read_bytes()).hexdigest() == record['artifact'],
                 'different private companion')
         require(leaf.stat().st_ino != alias.stat().st_ino and not Path('03').exists(), 'ambiguous occurrence')
-    result = dict(role=role, result='verified', source=record['source'], next=record['next'])
+    result = dict(role=role, result='verified', source=record['source'], next=record['next'],
+                  context=record['context'])
     if gateway.get('retained'):
         selected = json.loads(Path('retained/02/index.json').read_bytes())
         packet = Path('retained/02', selected['archive']['name'])
@@ -85,7 +86,7 @@ def source_tree(work, label, *, roles=("04",), source="left", pair=False, previo
     files = {"read_roles.py": READER.encode(), "DELIVERY.json": encoded(dict(roles=roles, source=source))}
     for role in roles:
         path = f"{role}/observation.json"
-        row = dict(role=role, parent=11, next=12, failureParent=11, source=source)
+        row = dict(role=role, parent=11, next=12, failureParent=11, source=source, context=deepcopy(context))
         required = COMMON + [path]
         if role == "04":
             for name in (ARTIFACT, "04/isolated/Audit.olean.private"):
@@ -168,6 +169,11 @@ class Matrix:
         return self.run(label, with_base(["capsule.py", "read", "index.json", anchor, role], base),
                         cwd=bundle, **options)
 
+    def dependencies(self, label, bundle, role="04", *, base=None, **options):
+        anchor = sha((bundle / "index.json").read_bytes())
+        return self.run(label, with_base(["capsule.py", "dependencies", "index.json", anchor, role], base),
+                        cwd=bundle, **options)
+
     def modified(self, name, original, edit):
         result = self.temp / name
         shutil.copytree(original, result)
@@ -198,6 +204,9 @@ class Matrix:
         self.pack("nonterminal", base=delta, source="right", status=2, reached="nonterminal base")
         read = self.detached("delta-detached", delta, base=base)
         self.case.assertEqual(read["availability"], {"04": "reconstructible from supplied verified data"})
+        dependencies = self.dependencies("delta-dependencies", delta, base=base)
+        self.case.assertEqual(dependencies["status"], "reconstructible from supplied verified data")
+        self.dependencies("dependencies-unavailable-base", delta, status=2, reached="unavailable base dependency")
 
         pin = sha((delta / "index.json").read_bytes())
         compose = self.temp / "composed"
@@ -218,11 +227,26 @@ class Matrix:
         def cross_context(index):
             index["roles"]["04"]["context"]["target"] = "x86_64-apple-darwin"
 
+        def cross_toolchain(index):
+            index["roles"]["04"]["context"]["toolchain"] = "b" * 64
+
         wrong_context = self.modified("resealed-cross-platform", delta, cross_context)
         self.detached("resealed-cross-platform", wrong_context, base=base, status=2, reached="incompatible base platform")
-        wrong_toolchain = self.modified("resealed-cross-toolchain", delta,
-                                       lambda index: index["roles"]["04"]["context"].update(toolchain="b" * 64))
+        wrong_toolchain = self.modified("resealed-cross-toolchain", delta, cross_toolchain)
         self.detached("resealed-cross-toolchain", wrong_toolchain, base=base, status=2, reached="incompatible base platform")
+
+        def spoof_retained(index):
+            cross_context(index)
+            prior = index["base"]
+            index["retained"] = {name: dict(location, indexSha256=prior["indexSha256"], schema=prior["schema"])
+                                 for name, location in prior["files"].items()}
+
+        spoofed = self.modified("resealed-retained-cross-platform", delta, spoof_retained)
+        self.detached("resealed-retained-cross-platform", spoofed, base=base, status=3, reached="invalid retained origin")
+        for kind, change in (("platform", cross_context), ("toolchain", cross_toolchain)):
+            label = "resealed-standalone-cross-" + kind
+            foreign = self.modified(label, compact, change)
+            self.detached(label, foreign, status=3, reached="reader result identity: context")
         self.pack("foreign-platform-no-artifact", base=base, source="right", sparse=(ARTIFACT,),
                   context={**TAB, "target": "x86_64-apple-darwin"}, status=2, reached="missing dependency")
         local = self.pack("new-platform", base=base, source="right", context={**TAB, "target": "x86_64-apple-darwin"})
@@ -251,6 +275,26 @@ class Matrix:
             verified = self.detached("approved-legacy-base-detached", selected, base=prior)
             report = json.loads(verified["reports"]["04"]["readers"][0]["stdout"])
             self.case.assertEqual(report["priorArchive"], pins["retained/" + names[1]])
+            dependencies = self.dependencies("approved-legacy-base-dependencies", selected, base=prior)
+            self.case.assertEqual(dependencies["base"]["archives"], ["02.tar.xz"])
+            foreign = self.modified("resealed-approved-legacy-foreign-role", selected, cross_context)
+            self.detached("resealed-approved-legacy-foreign-role", foreign, base=prior, status=3,
+                          reached="reader result identity: context")
+
+            def reassign_retained_role(index):
+                name = "retained/" + names[0]
+                index["retained"][name]["role"] = "03"
+                index["base"]["files"][name]["role"] = "03"
+
+            foreign = self.modified("resealed-approved-legacy-wrong-occurrence", selected, reassign_retained_role)
+            self.detached("resealed-approved-legacy-wrong-occurrence", foreign, base=prior, status=2,
+                          reached="base path outside claim scope")
+            anchor = sha((selected / "index.json").read_bytes())
+            materialized = self.temp / "approved-legacy-compacted"
+            self.run("approved-legacy-compact", with_base(
+                ["capsule.py", "compact", "index.json", anchor, materialized], prior), cwd=selected)
+            readback = self.detached("approved-legacy-compacted-detached", materialized)
+            self.case.assertEqual(readback["reports"], verified["reports"])
         missing = self.modified("resealed-missing-object", delta, lambda index: index["objects"].pop(artifact))
         self.detached("resealed-missing-object", missing, base=base, status=2, reached="incomplete effective object")
         mutated = self.temp / "foreign-base"
@@ -260,11 +304,15 @@ class Matrix:
         data[len(data) // 2] ^= 1
         member.write_bytes(data)
         self.detached("same-size-base-substitution", delta, base=mutated, status=3, reached="digest mismatch")
+        self.dependencies("dependencies-same-size-base-substitution", delta, base=mutated, status=3,
+                          reached="digest mismatch")
         member.unlink()
         member.symlink_to(base / member.name)
         self.detached("indirect-base-cache-entry", delta, base=mutated, status=3, reached="indirect dependency")
         member.unlink()
         self.detached("missing-base-sibling", delta, base=mutated, status=2, reached="missing dependency")
+        self.dependencies("dependencies-missing-base-sibling", delta, base=mutated, status=2,
+                          reached="missing dependency")
 
         def contradiction(plan, files):
             row = json.loads(files["04/observation.json"])
@@ -307,14 +355,24 @@ class Matrix:
         else:
             pair = self.detached("pair-joined", whole, "pair")
         self.case.assertEqual(json.loads(pair["join"]["stdout"])["coverage"], sorted(ROLES))
-        dependency = self.run("scoped-dependencies", ["capsule.py", "dependencies", "index.json",
-                              sha((whole / "index.json").read_bytes()), "04"], cwd=whole)
+        dependency = self.dependencies("scoped-dependencies", whole)
+        self.case.assertEqual(dependency["status"], "present")
+        index_only = self.temp / "index-only"
+        index_only.mkdir()
+        for name in ("index.json", "capsule.py"):
+            shutil.copyfile(whole / name, index_only / name)
+        self.dependencies("index-only-dependencies", index_only, status=2, reached="missing dependency")
         scope = self.temp / "relocated-role"
         scope.mkdir()
         for name in ("index.json", "capsule.py", *dependency["archives"]):
             shutil.copyfile(whole / name, scope / name)
         self.detached("relocated-scoped-positive", scope)
         self.detached("relocated-scoped-no-pair", scope, "pair", status=2, reached="missing dependency")
+        member = scope / dependency["archives"][0]
+        data = bytearray(member.read_bytes())
+        data[len(data) // 2] ^= 1
+        member.write_bytes(data)
+        self.dependencies("dependencies-same-size-local-substitution", scope, status=3, reached="digest mismatch")
         self.detached("detached-stale-index", whole, "pair", pin="b" * 64, status=3, reached="wrong detached index pin")
         narrowed = self.modified("resealed-narrowed-pair", whole, lambda index: index["roles"].pop("03"))
         self.detached("resealed-narrowed-pair", narrowed, "pair", status=2, reached="incomplete selected-pair role roster")
