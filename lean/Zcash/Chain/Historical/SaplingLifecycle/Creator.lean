@@ -112,7 +112,7 @@ theorem FixedSaplingHistory.concreteOutputAt (history : FixedSaplingHistory sha 
 
 /-- For a fixed plan assignment, select its original Output ordinal. The
 receipt premises separately establish proof acceptance and statement admission. -/
-theorem ConcreteOutputAt.orderedWitness {native alg witnesses}
+theorem ConcreteOutputAt.proofWitness {native alg witnesses}
     (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
     (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
@@ -130,23 +130,52 @@ theorem ConcreteOutputAt.orderedWitness {native alg witnesses}
 /-- Proof extraction for the exact transcript and ordered plan rows, without
 extracting a binding key or pairing two returns. -/
 def OrderedProofExtraction (g : GroupOps) (p : Primitives) (alg : Algorithms)
-    (extract : Transcript → Option Witnesses) (t : Transcript) : Prop :=
-  VerifiedProofs alg t → ∃ witnesses, extract t = some witnesses ∧ Ordered g p t.plan witnesses
+    (extraction : Extraction) (t : Transcript) : Prop :=
+  VerifiedProofs alg t → ∃ witnesses, extraction.proofs t = some witnesses ∧ Ordered g p t.plan witnesses
 
 /-- Use the extractor's return on the actual transcript. One `Extraction.proofs`
 function fixes all such returns; there is no independent choice of a witness
 for each conclusion. -/
-theorem ConcreteOutputAt.extract {native alg extraction}
+theorem ConcreteOutputAt.proofOpening {native alg extraction}
     (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
     (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
-    (finite : OrderedProofExtraction Coordinates.group Concrete.primitives alg extraction (transcript source receipt plan)) :
+    (finite : VerifiedProofs alg (transcript source receipt plan) →
+      ∃ witnesses, extraction (transcript source receipt plan) = some witnesses ∧
+        Ordered Coordinates.group Concrete.primitives plan witnesses) :
     ∃ witnesses, extraction (transcript source receipt plan) = some witnesses ∧
       Ordered Coordinates.group Concrete.primitives plan witnesses ∧
       inputs.Admitted Coordinates.group ∧ alg.outputProof outputKey inputs.instanceValues (proof.extract raw) ∧
       ∃ w, witnesses.outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w := by
   obtain ⟨witnesses, returned, ordered⟩ := finite (atOutput.accounting.use.verifiedProofs adapter sound)
-  exact ⟨witnesses, returned, ordered, atOutput.orderedWitness adapter sound ordered⟩
+  exact ⟨witnesses, returned, ordered, atOutput.proofWitness adapter sound ordered⟩
+
+/-- Statement consequences and the indexed opening from the given assignment. -/
+theorem ConcreteOutputAt.orderedWitness {native alg red witnesses}
+    (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
+      source receipt plan inputs proof)
+    (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
+    (meaning : VerifierMeaning Coordinates.group alg Concrete.primitives red)
+    (ordered : Ordered Coordinates.group Concrete.primitives plan witnesses) :
+    inputs.Admitted Coordinates.group ∧ alg.outputProof outputKey inputs.instanceValues (proof.extract raw) ∧
+      ∃ w, witnesses.outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w := by
+  obtain ⟨_, _, admitted, _⟩ := (atOutput.accounting.use.concreteStatements adapter sound meaning).output
+    index inputs atOutput.indexed
+  exact ⟨admitted, (atOutput.proofWitness adapter sound ordered).2⟩
+
+/-- Recover the selected proof opening through the existing modern extraction contract. -/
+theorem ConcreteOutputAt.extract {native alg red extraction}
+    (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
+      source receipt plan inputs proof)
+    (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
+    (meaning : VerifierMeaning Coordinates.group alg Concrete.primitives red)
+    (finite : OrderedProofExtraction Coordinates.group Concrete.primitives alg extraction (transcript source receipt plan)) :
+    ∃ witnesses, extraction.proofs (transcript source receipt plan) = some witnesses ∧
+      Ordered Coordinates.group Concrete.primitives plan witnesses ∧
+      inputs.Admitted Coordinates.group ∧ alg.outputProof outputKey inputs.instanceValues (proof.extract raw) ∧
+      ∃ w, witnesses.outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w := by
+  obtain ⟨ws, returned, ordered⟩ := finite (atOutput.accounting.use.verifiedProofs adapter sound)
+  exact ⟨ws, returned, ordered, atOutput.orderedWitness adapter sound meaning ordered⟩
 
 /-- Use the same Spend witness as any other theorem using this assignment,
 including hidden balance. Authority refers to the original signature span. -/
