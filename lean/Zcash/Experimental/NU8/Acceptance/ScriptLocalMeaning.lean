@@ -109,14 +109,15 @@ private theorem guard_old_failure {profile scripts old result j i cause}
     result = .error (.consensusScript j i cause) ∧ Transparent.scriptCheck profile scripts old = true := by
   unfold Transparent.guardResult at failure
   split at failure
-  · split at failure <;> cases failure
   · split at failure
     · cases failure
       exact ⟨rfl,by assumption⟩
     · cases failure
-  · cases failure
-    rename_i unmatched
-    exact (unmatched j i cause rfl).elim
+  · rename_i unmatched
+    split at failure
+    · cases failure
+    · cases failure
+      exact (unmatched j i cause rfl).elim
   · split at failure <;> cases failure
 
 /-- A selected rejection requires the matching ordinary failure and a passing

@@ -63,7 +63,6 @@ private theorem script_guard {script p build answers old checked}
   split at ran
   · split at ran <;> cases ran
   · split at ran <;> cases ran
-  · cases ran
   · split at ran
     · assumption
     · cases ran
