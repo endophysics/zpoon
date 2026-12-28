@@ -17,14 +17,24 @@ import tempfile
 import time
 import tomllib
 
-from lean_artifacts import (
-    PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
-    git_checkout_command, package_artifact_roots, package_source_root, pinned_git_checkout,
-    provision_dependencies, require_package,
-)
-from lean_header import read_header
-from lean_owners import LEGACY_PROOF_CLIENTS, check_legacy_proof_client
-from review_transport import unique
+if __package__:
+    from .lean_artifacts import (
+        PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
+        git_checkout_command, package_artifact_roots, package_source_root, pinned_git_checkout,
+        provision_dependencies, require_package,
+    )
+    from .lean_header import read_header
+    from .lean_owners import LEGACY_PROOF_CLIENTS, check_legacy_proof_client
+    from .review_transport import unique
+else:
+    from lean_artifacts import (
+        PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
+        git_checkout_command, package_artifact_roots, package_source_root, pinned_git_checkout,
+        provision_dependencies, require_package,
+    )
+    from lean_header import read_header
+    from lean_owners import LEGACY_PROOF_CLIENTS, check_legacy_proof_client
+    from review_transport import unique
 
 ROOT = Path(__file__).resolve().parents[1]
 LAKE = os.environ.get("ZPOON_LAKE", "lake")
@@ -376,15 +386,19 @@ _EQUIHASH_TARGET = "equihash_client"
 _NU8_RED_JUBJUB_TARGET = "nu8_redjubjub_client"
 _NU8_PEDERSEN_TARGET = "NU8ProtocolPedersen"
 _NU8_RECOVERY_TARGET = "NU8LocalRecovery"
+_NU8_SCRIPT_TARGET = "NU8ScriptLocal"
+_NU8_SCRIPT_BRIDGE = "Zcash.Experimental.NU8.Acceptance.ScriptLocalSource"
 _NU8_EQUIHASH_PUBLICATION_TARGET = "NU8EquihashRuntime"
 _NU8_EQUIHASH_PUBLICATION = "Zcash.Runtime.NU8EquihashPublication"
+_DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET}
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
-                     _NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_EQUIHASH_PUBLICATION_TARGET}
+                     _NU8_EQUIHASH_PUBLICATION_TARGET, *_DOWNSTREAM_EXECUTABLES}
 _EXPERIMENTAL_BRIDGES = {
     _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
     _NU8_RED_JUBJUB_TARGET: "Zcash.Experimental.NU8.Acceptance.RedJubjub",
     _NU8_PEDERSEN_TARGET: "Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory",
     _NU8_RECOVERY_TARGET: "Zcash.Experimental.NU8.Acceptance.LocalRecovery",
+    _NU8_SCRIPT_TARGET: _NU8_SCRIPT_BRIDGE,
     "V7Lifecycle": LEGACY_PROOF_CLIENTS["V7Lifecycle"],
 }
 _LINKED_STARTUP_TIMEOUT = 30
@@ -404,6 +418,7 @@ _PUBLIC_TARGETS = {
     _NU8_RED_JUBJUB_TARGET: ("NU8RedJubjubClient", ()),
     _NU8_PEDERSEN_TARGET: ("NU8ProtocolPedersen", ()),
     _NU8_RECOVERY_TARGET: ("NU8LocalRecovery", ()),
+    _NU8_SCRIPT_TARGET: ("NU8ScriptLocal", ()),
     _EQUIHASH_TARGET: ("EquihashClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
     "sapling_grouphash_client": ("SaplingGroupHashClient", ()),
@@ -445,6 +460,17 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)
+    if target == _NU8_SCRIPT_TARGET:
+        client = nodes[module]
+        imports = [(edge["module"], edge["phase"], edge["exported"], edge["import_all"])
+                   for edge in client["imports"] if not edge["implicit"]]
+        # Only the experimental theorem bridge is an ordinary opt-in. The
+        # two stable leaves make their IR available to lean --run.
+        expected = [(_NU8_SCRIPT_BRIDGE, "ordinary", False, False),
+                    ("Zcash.Validation.Historical.ScriptHashes", "meta", False, False),
+                    ("Zcash.Validation.Historical.ScriptEcdsa", "meta", False, False)]
+        if not client["module_header"] or client["prelude"] or imports != expected:
+            raise ValueError(f"{module} must use its single ordinary Script bridge and two stable interpreter leaves")
     experimental = "Zcash.Experimental."
     if target in _EXPERIMENTAL_BRIDGES:
         bridge = _EXPERIMENTAL_BRIDGES[target]
@@ -595,8 +621,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         for target in selected:
             if target in _PUBLIC_TARGETS:
                 module, _ = _PUBLIC_TARGETS[target]
-                directory = (ROOT / "examples/downstream"
-                             if target in {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET} else example)
+                directory = ROOT / "examples/downstream" if target in _DOWNSTREAM_EXECUTABLES else example
                 source = directory / f"{module}.lean"
             else:
                 module = target
@@ -654,7 +679,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                         raise ValueError("Ironwood job changed during consumer execution")
                 elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance",
                                 _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, "sapling_grouphash_client", "pedersen_client",
-                                _NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, "sapling_prf_client", "recovery_keys_client",
+                                *_DOWNSTREAM_EXECUTABLES, "sapling_prf_client", "recovery_keys_client",
                                 "chacha20poly1305_client", "recovery_commitment_client",
                                 "recovery_local_installed", "script_hashes_client", "script_local_installed"}:
                     args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []

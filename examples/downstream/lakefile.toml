@@ -132,6 +132,10 @@ root = "NU8LocalRecovery"
 name = "NU8RecoveryAction"
 root = "NU8RecoveryAction"
 
+[[lean_exe]]
+name = "NU8ScriptLocal"
+root = "NU8ScriptLocal"
+
 # Explicit opt-in; its root imports the reviewed experimental consumer set.
 [[lean_lib]]
 name = "NU8Consumer"

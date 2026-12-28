@@ -588,6 +588,30 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaises(ValueError):
             public_consumer.scan_target(client, repo / "lean", selected)
 
+    def test_nu8_script_opt_in_rejects_an_experimental_meta_edge_or_second_bridge(self):
+        target = "NU8ScriptLocal"
+        bridge = "Zcash.Experimental.NU8.Acceptance.ScriptLocalSource"
+        leaves = ("Zcash.Validation.Historical.ScriptHashes", "Zcash.Validation.Historical.ScriptEcdsa")
+        other = "Zcash.Experimental.NU8.Acceptance.Other"
+        root = self.consumer / "dependency"
+        for name in (bridge, other, *leaves):
+            path = root.joinpath(*name.split(".")).with_suffix(".lean")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("module\n")
+        example = self.consumer / f"{target}.lean"
+        imports = "\n".join(f"meta import {name}" for name in leaves)
+        original = f"module\nimport {bridge}\n{imports}\n"
+        example.write_text(original)
+        self.assertIn(bridge, public_consumer.scan_target(example, root, target))
+        for changed in (original + f"import {other}\n", original.replace(f"import {bridge}", f"meta import {bridge}")):
+            with self.subTest(changed=changed):
+                example.write_text(changed)
+                with self.assertRaisesRegex(ValueError, "single ordinary Script bridge"):
+                    public_consumer.scan_target(example, root, target)
+        example.write_text(original)
+        with self.assertRaisesRegex(ValueError, "stable client imported experimental modules"):
+            public_consumer.scan_target(example, root, "public_client")
+
     def test_equihash_publication_requires_its_explicit_ordinary_bridge(self):
         target = "NU8EquihashRuntime"
         repo = public_consumer.ROOT

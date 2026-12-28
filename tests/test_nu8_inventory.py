@@ -29,7 +29,7 @@ class InventoryControls(unittest.TestCase):
         self.root = Path(self.temp.name)
         for name in ("lakefile.toml", "NU8Consumer.lean", "HistoricalPoseidon.lean", "V7Lifecycle.lean"):
             shutil.copyfile(HERE / name, self.root / name)
-        for name in inventory.REVIEWED | {"NU8EquihashRuntime"}:
+        for name in inventory.REVIEWED | {"NU8EquihashRuntime"} | inventory.OPT_IN_EXECUTABLES:
             (self.root / f"{name}.lean").touch()
 
     def aggregate(self, old, new):
@@ -135,6 +135,17 @@ class InventoryControls(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     inventory.check(self.root)
 
+    def test_script_executable_must_bind_its_reviewed_root(self):
+        path = self.root / "lakefile.toml"
+        original = path.read_text()
+        entry = '[[lean_exe]]\nname = "NU8ScriptLocal"\nroot = "NU8ScriptLocal"\n'
+        for replacement in ("", entry + entry, entry.replace('root = "NU8ScriptLocal"', 'root = "Consumer"'),
+                            entry.replace("[[lean_exe]]", "[[lean_lib]]")):
+            with self.subTest(replacement=replacement):
+                path.write_text(original.replace(entry, replacement))
+                with self.assertRaisesRegex(ValueError, "opt-in Lake executable configuration"):
+                    inventory.check(self.root)
+
     def test_parser_ignores_ambient_modules_and_path(self):
         fake = types.ModuleType("lean_header")
         fake.read_header = lambda _: self.fail("ambient parser used")
@@ -158,7 +169,7 @@ class InventoryControls(unittest.TestCase):
         path = self.root / "lakefile.toml"
         original = path.read_text()
         for name in ("NU8Consumer", "NU8ProtocolPedersen", "NU8PedersenRuntime",
-                     "NU8EquihashRuntime", "V7Envelope", "V7Lifecycle", "HistoricalPoseidon"):
+                     "NU8EquihashRuntime", "NU8ScriptLocal", "V7Envelope", "V7Lifecycle", "HistoricalPoseidon"):
             with self.subTest(name=name):
                 path.write_text(original.replace('defaultTargets = [', f'defaultTargets = ["{name}", '))
                 with self.assertRaises(ValueError):

@@ -15,6 +15,7 @@ REVIEWED = frozenset({
     "Zip219", "FeesNsm", "NU8DeploymentSelection", "NU8PallasComposition",
     "NU8RedPallasComposition", "NU8ProtocolSinsemilla", "NU8ProtocolPedersen", "NU8PedersenRuntime",
 })
+OPT_IN_EXECUTABLES = frozenset({"NU8ScriptLocal"})
 
 
 def _review_tools():
@@ -54,8 +55,15 @@ def check(directory: Path) -> None:
         source = directory / f"{name}.lean"
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"missing consumer source: {name}")
+    for name in OPT_IN_EXECUTABLES:
+        matches = [entry for entry in config.get("lean_exe", []) if entry.get("name") == name]
+        if matches != [{"name": name, "root": name}] or any(entry.get("name") == name for entry in libraries):
+            raise ValueError(f"unexpected opt-in Lake executable configuration: {name}")
+        source = directory / f"{name}.lean"
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"missing consumer source: {name}")
     defaults = set(config.get("defaultTargets", []))
-    if defaults & opt_in:
+    if defaults & (opt_in | OPT_IN_EXECUTABLES):
         raise ValueError("experimental and legacy consumers must remain opt-in")
     for name in legacy:
         header = lean_header.read_header((directory / f"{name}.lean").read_text())
