@@ -352,6 +352,12 @@ MANDATORY_CASES = {
         "ShieldedWitnessControls.test_incomplete_compression_trace",
         "ShieldedWitnessControls.test_failed_driver_cannot_pass",
     },
+    "test_lean_diagnostics.py": {
+        "DiagnosticControls.test_public_exception_requires_the_named_declaration_and_binding",
+        "DiagnosticControls.test_deprecated_import_exception_does_not_allow_an_ordinary_import",
+        "DiagnosticControls.test_same_count_diagnostic_from_a_different_occurrence_does_not_match",
+        "DiagnosticControls.test_stale_notification_cannot_poison_or_satisfy_version_two",
+    },
     "test_lean_header.py": {
         'HeaderControls.test_compiler_modifiers_and_command_boundary', 'HeaderControls.test_keep_declaration_modifiers',
         'HeaderControls.test_invalid_or_unsupported_header_blocks_experiment', 'HeaderControls.test_legacy_fixture_cannot_be_mistaken_for_module',
