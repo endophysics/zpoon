@@ -6,6 +6,7 @@ meta import Zcash.Meta.CompilerLowering
 import all Tests.ConcreteBlakeDependencies
 import all Tests.ConcreteBlakeRuntime
 import Zcash.Chain.Historical.ScriptInstalled
+import Zcash.Validation.Historical.ScriptHashDomain
 import Zcash.Runtime.Historical.ScriptLocalProofs
 import Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.RedPallas.Session
@@ -2233,6 +2234,7 @@ import all Zcash.Pools.Transparent.Script.Proofs
 import all Zcash.Pools.Transparent.Script.VM.CoreProofs
 import all Zcash.Pools.Transparent.Script.VM.CryptoProofs
 import all Zcash.Pools.Transparent.Script.VM.DemandProofs
+import all Zcash.Pools.Transparent.Script.VM.ElementBounds
 import all Zcash.Pools.Transparent.Script.VM.EndProofs
 import all Zcash.Pools.Transparent.Script.VM.IfProofs
 import all Zcash.Pools.Transparent.Script.VM.LocalProofs
@@ -2431,6 +2433,7 @@ import all Zcash.Validation.Historical.SaplingTreeValidationProofs
 import all Zcash.Validation.Historical.ScriptEcdsa
 import all Zcash.Validation.Historical.ScriptEcdsaProofs
 import all Zcash.Validation.Historical.ScriptExecutionProofs
+import all Zcash.Validation.Historical.ScriptHashDomain
 import all Zcash.Validation.Historical.ScriptHashes
 import all Zcash.Validation.Historical.ScriptHashesProofs
 import all Zcash.Validation.Historical.ScriptLocal
@@ -2465,6 +2468,9 @@ run_cmd do
     (``ScriptLocal.failed, [``ScriptExecution.failed_outcome, ``ScriptLocal.combined_truth]),
     (``ScriptLocal.concrete_history, [``ScriptExecution.concrete_input, ``ScriptLocal.combined_truth]),
     (``ScriptLocal.reached_hash, [``ScriptHashes.hash_eq_model, ``ScriptHashes.hash160_eq_spec]),
+    (``ScriptExecution.AcceptedInput.hash_operand_domain, [``ScriptHashDomain.evaluation,
+       ``Zcash.Primitives.ScriptHash.Sha1.StandardLength]),
+    (``ScriptHashDomain.execute, [``ScriptHashDomain.evaluation, ``Zcash.Pools.Transparent.Script.VM.execute_iff]),
     (``ScriptLocal.reached_verification, [``ScriptExecution.AcceptedInput.trial, ``ScriptEcdsa.verify_iff,
        ``ScriptEcdsa.verify_false_iff, ``ScriptEcdsa.decodeDer_iff, ``ScriptEcdsa.decodeKey_iff]),
     (``published_input, [``validateScriptsM_refines, ``ScriptRefines.publish, ``ScriptCertified.input,
