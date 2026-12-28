@@ -11,7 +11,7 @@ open Zcash.Types Zcash.Primitives Zcash.Primitives.Historical Zcash.Pools.Saplin
 open Zcash.Chain.Historical Zcash.Validation.Historical UtxoProvenance
 open Zcash.Primitives.Pedersen.Protocol (tree canonicalBits)
 open SaplingTreeValidation (InitialRootAgreement)
-open SaplingAuthorization (BalanceModel VerifierMeaning)
+open SaplingAuthorization (BalanceModel)
 open ActionAuthorization (TxView)
 
 /-- The selected edge and its original V5/V6 Spend belong to the result of
@@ -56,24 +56,23 @@ theorem ordinary {sha hash sinsemilla path heightIndex edge ordinal index tx tra
     (registered : (SaplingHistory.anchorValues edge.before.profile ((Branch.occurrences path).take heightIndex))[n]? = some spend.anchor)
     (positive : w.value ≠ 0)
     (noCollision : ¬ SaplingPathCollision (((Branch.occurrences path).take heightIndex).take n) w)
-    (modern : ∀ site, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
-      w.path.position.toNat w.oldCommitment.u site → ModernSaplingCreator sha hash site)
-    (meaning : VerifierMeaning Coordinates.group model.algorithms Concrete.primitives model.red)
+    {v4 : SaplingV4.ProofModel}
     (events : ∀ site creator, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
       w.path.position.toNat w.oldCommitment.u site →
       SelectedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n)
-        site creator → SaplingCreatorEvents model creator)
+        site creator → SaplingCreatorEvents (model.creatorModel v4) creator)
     (unambiguous : ∀ site creator inventory opening,
       VerifiedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
-        w.oldCommitment.u site creator model inventory opening → ¬ SaplingOpening.ExtractionAmbiguity opening w)
+        w.oldCommitment.u site creator (model.creatorModel v4) inventory opening → ¬ SaplingOpening.ExtractionAmbiguity opening w)
     (binding : ∀ site creator inventory opening,
       VerifiedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
-        w.oldCommitment.u site creator model inventory opening → ¬ SaplingOpening.BindingFailure opening w) :
+        w.oldCommitment.u site creator (model.creatorModel v4) inventory opening → ¬ SaplingOpening.BindingFailure opening w) :
     let blocks := (Branch.occurrences path).take heightIndex
     let txs := edge.result.commitments.projection.block.transactions
     ∃ cut site creator inventory opening,
       RetainedSaplingAnchor sha hash blocks edge.before spend.anchor call.inputs.anchor n cut ∧
-      VerifiedSaplingCreator sha hash (blocks.take n) w.path.position.toNat w.oldCommitment.u site creator model inventory opening ∧
+      VerifiedSaplingCreator sha hash (blocks.take n) w.path.position.toNat w.oldCommitment.u site creator
+        (model.creatorModel v4) inventory opening ∧
       SaplingOpening.Agrees opening w ∧ edge.before.sapling.nullifiers[spend.nullifier]? = none ∧
       spend.nullifier = (Concrete.derive w).nullifier ∧
       RedJubjub.SpendValid Coordinates.group model.red call.inputs.rk call.plan.message
@@ -84,7 +83,7 @@ theorem ordinary {sha hash sinsemilla path heightIndex edge ordinal index tx tra
         ((txs.drop (ordinal + 1)).map Transaction.saplingBalance).sum := by
   obtain ⟨cut, atCut⟩ := selected.accepted.anchorChoice initial registered
   obtain ⟨site, creator, inventory, opening, verified, agrees, fresh, _, _, nf, sig, _, _, installed⟩ :=
-    selected.accepted.consume atCut initial positive noCollision modern meaning events unambiguous binding
+    selected.accepted.consume atCut initial positive noCollision events unambiguous binding
   exact ⟨cut, site, creator, inventory, opening, atCut, verified, agrees, fresh, nf, sig,
     selected.accepted.transactionAccounting.2.1, installed⟩
 
