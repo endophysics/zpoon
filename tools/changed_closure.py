@@ -41,6 +41,10 @@ EMPTY_TRACE = '00000000000006bb'
 # Config, manifest and lean-toolchain occurrences for the admitted dependency
 # pins, including the executable Lakefiles. Changed code is not a new pin.
 PINNED_PACKAGE_CONFIG = 'f2385e5fd694637393674170323819b781d8b598c219480db031953553c739bf'
+# Compact Mathlib cache traces omit the input list. The independently sealed
+# main and NU8 comparator closures (aa654c11… and 6e62f48a…) agree on these
+# 2,133 external modules: sources, five logical regions and generated C.
+PINNED_PACKAGE_LINK = 'd99b315f89a5524fa5026bcf34bc82cffe31913b3891a314d28f473651509ca8'
 LEAN_OPTIONS = ('pp.unicode.fun', 'autoImplicit', 'relaxedAutoImplicit')
 LAKE_COMMON = {'name', 'leanOptions', 'moreLeanArgs', 'allowNonModules', 'requiresModuleSystem'}
 
@@ -154,11 +158,16 @@ def _trace_entries(rows, message):
     return entries
 
 
-def _regular_trace(path, message):
+def _read_trace(path, message):
     transport.regular(path)
     trace = transport.load(path)
-    require(isinstance(trace, dict) and trace.get('synthetic') is False and
-            trace.get('schemaVersion') == '2025-09-10', message)
+    require(isinstance(trace, dict) and trace.get('schemaVersion') == '2025-09-10', message)
+    return trace
+
+
+def _regular_trace(path, message):
+    trace = _read_trace(path, message)
+    require(trace.get('synthetic') is False, message)
     return trace
 
 
@@ -182,6 +191,8 @@ class Producer:
         self.static = {}
         self.object_hashes = {}
         self.module_c_hashes = {}
+        self.package_link = set()
+        self.package_link_verified = False
         # Do not let ambient import paths, compiler flags, plugin paths or
         # dynamic loader overrides select dependencies.
         guard = artifacts.require_fixture_package if isolated else artifacts.require_package
@@ -392,9 +403,22 @@ class Producer:
         if module not in self.module_c_hashes:
             source, (olean,) = manifest.module_paths(module, False)
             message = f'unresolved Lean generated C trace: {module}'
-            trace = _regular_trace(self.physical(olean.removesuffix('.olean') + '.trace'), message)
+            trace = _read_trace(self.physical(olean.removesuffix('.olean') + '.trace'), message)
             outputs = trace.get('outputs')
             generated = outputs.get('c') if isinstance(outputs, dict) else None
+            if trace.keys() == {'schemaVersion', 'depHash', 'outputs'}:
+                # Not a local build trace. Authenticate the entire external link
+                # projection before using even one compact C descriptor.
+                require(self.package_pins and source in self.package_link and
+                        isinstance(trace['depHash'], str) and TRACE_HASH.fullmatch(trace['depHash']) and
+                        isinstance(generated, str) and re.fullmatch(r'[a-f0-9]{16}\.c', generated), message)
+                if not self.package_link_verified:
+                    require(digest(self.identities(self.package_link)) == PINNED_PACKAGE_LINK,
+                            'unapproved compact package link inputs')
+                    self.package_link_verified = True
+                self.module_c_hashes[module] = generated[:-2], '485c9e081f019b16'  # Lake hash of TRACE_COMPILER
+                return self.module_c_hashes[module]
+            require(trace.get('synthetic') is False, message)
             inputs = _trace_entries(trace.get('inputs'), message)
             compiler = inputs.get(TRACE_COMPILER)
             caption = inputs.get('Module.name: ' + module)
@@ -710,6 +734,11 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
         integrity.verify_artifact_groups(root, sorted(local), lake=producer.lake, isolated_fixture=isolated_fixture,
                                          relocated=True, env=producer.env,
                                          capture=lambda args, cwd, data: producer.launch('verify-modules', args, cwd, data))
+    for key in set(target_groups.values()):
+        producer.package_link.update(name for name in rows[key]['files']
+                                     if name.startswith('workspace/lean/.lake/packages/'))
+    package_objects = manifest.native_objects(producer.package_link)
+    producer.package_link.update(path for _, path in package_objects.values())
     generated_hashes = {}
     if changed_targets:
         comparable = base is not None and context['build'] == base['context']['build']
