@@ -160,6 +160,37 @@ theorem transactionAccounting :
   have net := accepted.use.balance.trans accepted.hidden.balance
   exact ⟨net, fun previous => by rw [PoolEffects.sourceContributions_sound.sapling, Flow.ofBalance_delta, net]⟩
 
+/-- The selected Spend cannot be in the coinbase, where Sapling only permits
+Outputs. This follows from the actual admitted transaction, not its index tag. -/
+theorem ordinaryOrdinal : 0 < ordinal := by
+  by_contra! zero
+  have eq : ordinal = 0 := by omega
+  obtain ⟨coinbase, _, layout, _, _, bundles, _⟩ := accepted.use.composition.accepted.admission.coinbase
+  have sameTx : coinbase = tx := by simpa [eq, layout] using accepted.use.atTx
+  have empty : tx.saplingSpends = [] := sameTx ▸ bundles.2.1
+  have found := accepted.atRow
+  simp [empty] at found
+
+/-- At the corresponding checked ordinary accounting step, the witness net
+replaces only the Sapling coordinate. The real resolved context and all other
+flows stay in that step, even though V4 authorization did not consume it. -/
+theorem ordinaryAccounting :
+    ∃ (previous : List Output) (prior next : Fold) (flows : Contributions) (fee : Int),
+      result.prepared.scriptContexts[ordinal]? = some previous ∧
+        PoolEffects.SourceOrdinaryEffect before (before.height + 1) prior tx previous flows fee next ∧
+        flows.sapling = Flow.ofBalance assignment.net ∧ next.saplingValueDelta = prior.saplingValueDelta - assignment.net := by
+  obtain ⟨previous, prior, next, _, _, flows, fee, _, _, _, _, _, _, _, context, _, _, _, effect, _⟩ :=
+    accepted.use.composition.composition.ordered.ordinaryAt accepted.ordinaryOrdinal accepted.use.atTx
+  have net := accepted.transactionAccounting.1
+  refine ⟨previous, prior, next, flows, fee, context, effect, ?_, ?_⟩
+  cases effect with
+  | make step _ _ _ _ _ _ readback =>
+    exact readback.sapling.trans (congrArg Flow.ofBalance net)
+  cases effect with
+  | make step _ _ _ _ _ _ _ =>
+    rw [← net]
+    exact step.saplingDelta
+
 theorem installedBalance :
     let txs := result.commitments.projection.block.transactions
     result.after.sapling.valueBalance = before.sapling.valueBalance -
