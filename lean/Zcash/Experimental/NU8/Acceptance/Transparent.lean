@@ -58,20 +58,29 @@ def scriptCheck (profile : ScriptLocal.Profile) (answers : Policy.Answers)
   Legacy.scriptCheck profile answers.legacy.records &&
     (!profile.enabled || old.records.all fun r => r.events.all (Legacy.scriptEventCheck profile))
 
-/-- The selected readback cannot produce a verdict. The ordinary consumer
-first establishes source, replay and digest association. Only its reached
-negative prefix is rechecked; a later family cannot reorder an earlier
-failure. A successful result binds both transcript families. -/
+/-- `Policy.finish` establishes an associated V7 prefix on these exits: a
+V7 refusal with its exact prefix, or complete V7 replay before PQ or charging.
+A policy association error already reports the same failure as bad readback
+and need not establish that any record was reached. -/
+def readbackLegacy : Failure → Bool
+  | .consensusPolicy (.authorization "legacyScript")
+  | .consensusPolicy (.authorization "pqScript")
+  | .capability (.authorization "unsupported")
+  | .consensusPolicy (.resource _) => true
+  | _ => false
+
+/-- Check only transcripts reached and associated by the ordinary consumer.
+A failure in PQ or charging must not hide a preceding bad V7 answer; neither
+exit has reached the old Script consumer. -/
 def guardResult (profile : ScriptLocal.Profile) (answers : Policy.Answers) (old : OldScript.Transcript) :
     Except Failure Policy.PolicyChecked → Except Failure Policy.PolicyChecked
-  | .error (.consensusPolicy (.authorization "legacyScript")) =>
-    if Legacy.scriptCheck profile answers.legacy.records then
-      .error (.consensusPolicy (.authorization "legacyScript"))
-    else .error (.providerPolicy (.authorization "association"))
   | .error (.consensusScript j i e) =>
     if scriptCheck profile answers old then .error (.consensusScript j i e)
     else .error (.providerOld .association)
-  | .error e => .error e
+  | .error e =>
+    if readbackLegacy e && !Legacy.scriptCheck profile answers.legacy.records then
+      .error (.providerPolicy (.authorization "association"))
+    else .error e
   | .ok r =>
     if scriptCheck profile answers old then .ok r
     else .error (.providerPolicy (.authorization "association"))
