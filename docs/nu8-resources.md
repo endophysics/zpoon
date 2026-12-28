@@ -218,6 +218,14 @@ it is not a cheap replacement for decoding.
 
 ## Counts versus implementation
 
+`--local-script-hashes`, `--local-ecdsa` and `--local-script` change
+who answers the pending VM event. Event counts include attempts and
+locally answered trials; they are not counts of native requests.
+`Zcash.Runtime.NU8ScriptReadbackWork.source_bound` bounds the additional
+selected readback by the old and legacy event budgets on aligned work.
+A mismatch can stop that pass early. This is a count of primitive
+evaluations, not a time bound or a new consensus limit.
+
 `Resources.select` keeps sizes and work as separate coordinates. These are
 per occurrence or interpreted pass unless noted. Maxima below are observations,
 not universal bounds. The expired 28-command lane reaches 33 attempts, including

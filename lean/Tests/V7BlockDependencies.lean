@@ -386,6 +386,12 @@ import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec
 import all Zcash.Primitives.Sha256.Batch.Proofs
 import all Zcash.Primitives.Sha256.Batch.Spec
+import all Zcash.Primitives.Sha256.Exec
+import all Zcash.Primitives.Sha256.Fips.Fast
+import all Zcash.Primitives.Sha256.Fips.Impl
+import all Zcash.Primitives.Sha256.Fips.Lengths
+import all Zcash.Primitives.Sha256.Fips.Spec
+import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sha256.Spec
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.Protocol
@@ -663,6 +669,8 @@ import all Zcash.Validation.Historical.ScriptDigestExec
 import all Zcash.Validation.Historical.ScriptDigestSpec
 import all Zcash.Validation.Historical.ScriptExecutionExec
 import all Zcash.Validation.Historical.ScriptExecutionSpec
+import all Zcash.Validation.Historical.ScriptLocalExec
+import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.ShieldedEvents
 import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.SigopsExec

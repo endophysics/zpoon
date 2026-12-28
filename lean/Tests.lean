@@ -35,6 +35,7 @@ import Tests.Blake2s256
 import Tests.ConcreteRecoveryAssumptions
 import Tests.NU8RecoveryAssumptions
 import Tests.NU8LocalRecoveryDependencies
+import Tests.NU8ScriptDependencies
 import Tests.Zip244Coupled
 import Tests.Zip244History
 import Tests.Zip229Mutations
