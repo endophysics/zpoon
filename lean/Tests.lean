@@ -36,6 +36,7 @@ import Tests.ConcreteRecoveryAssumptions
 import Tests.NU8RecoveryAssumptions
 import Tests.NU8LocalRecoveryDependencies
 import Tests.NU8ScriptDependencies
+import Tests.NU8SaplingLifecycle
 import Tests.NU8ScriptReadback
 import Tests.Zip244Coupled
 import Tests.Zip244History
@@ -74,6 +75,9 @@ import Tests.ScriptSigopsControls
 import Tests.ScriptSigopsDependencies
 import Tests.ScriptVMDependencies
 import Tests.ScriptLocalDependencies
+import Tests.SaplingLifecycleCases
+import Tests.ShieldedLifecycleDependencies
+import Tests.SproutStatement
 import Tests.SaplingBalancePremises
 import Tests.IronwoodRecovery
 import Tests.SaplingRecovery
