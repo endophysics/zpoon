@@ -8,6 +8,7 @@ import v7_reference as v7
 import v7_shielded_reference as v7_shielded
 
 BASE = 'ecf486ce7251004049e8ddadb0a618e72b093bd0'
+REVIEW_BASE = '46b13c7a'
 PROTOCOL = 'fe4349d6a619e05226c261a9b2517c86a5fe18bf'
 BRANCH = 0x42e13092
 FUND = 'f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7'
@@ -314,11 +315,17 @@ def distort(mode, req, response, donor):
     return response
 
 
-def launch_options(mode, parallel, legacy):
-    opts = [*(['--parallel', '2'] if parallel else []), *COMMON_FLAGS]
+def launch_options(mode, parallel, legacy, *, local_signatures=True, recovery_worker=None):
+    flags = COMMON_FLAGS if local_signatures else tuple(
+        f for f in COMMON_FLAGS if f not in ('--local-sinsemilla', '--local-redpallas', '--local-redjubjub'))
+    opts = [*(['--parallel', '2'] if parallel else []), *flags]
     if mode != 'native':
         opts.append('--local-recovery' if mode == 'local' else '--compare-recovery')
-    opts.extend(['--recovery-worker', '@missing' if mode == 'local' else '@recovery', '--local-bonsai'])
+    if recovery_worker is None:
+        recovery_worker = '@missing' if mode == 'local' else '@recovery'
+    if recovery_worker:
+        opts.extend(['--recovery-worker', recovery_worker])
+    opts.append('--local-bonsai')
     if legacy:
         opts.append('--legacy-h600')
     return opts

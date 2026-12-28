@@ -78,11 +78,13 @@ private def recoverUsing (collect : RecoveryCollector) (job : Economics.Recovery
   let trace ← IO.mkRef []
   let result ← collect job trace
   let rows ← trace.get
-  let width := fun key => (rows.head?.bind fun r => (r.getObjVal? key).toOption).elim 0
-    fun v => v.compress.utf8ByteSize + 1
+  let native := rows.find? fun r => (r.getObjVal? "exit").isOk
+  let width := fun key => (native.bind fun r => (r.getObjValAs? Nat key).toOption).getD 0
+  let diagnostic := rows.head?.filter fun r => (r.getObjVal? "implementation").isOk
   return {value := (result,rows), status := if result.isOk then "received" else "refusal",
           observation := toJson rows, operations := if result.isOk then job.actions.length else 0,
-          requestBytes := width "request", responseBytes := width "response"}
+          requestBytes := width "requestBytes", responseBytes := width "responseBytes",
+          localDiagnosticBytes := diagnostic.map fun r => r.compress.utf8ByteSize + 1}
 
 private abbrev recover (binary : String) := recoverUsing (NU8Recovery.collect binary)
 

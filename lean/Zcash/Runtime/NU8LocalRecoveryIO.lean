@@ -5,6 +5,8 @@ import all Init.System.ST
 import all Zcash.Runtime.NU8Recovery
 import all Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.NU8ParallelRecoveryIO
+public import Zcash.Runtime.NU8ParallelIO
+import all Zcash.Runtime.NU8ParallelIO
 public import Zcash.Runtime.NU8RedJubjubAttempt
 
 @[expose] public section
@@ -96,6 +98,24 @@ theorem parallel {pool mode binary j log out} (chosen : mode.mode = .lean)
   rcases scheduled handles positive ran with failure | ⟨_,produced⟩
   · exact .inl failure
   · exact .inr (serial chosen produced)
+
+/-- The non-RedJubjub collector also reaches the same local producer, on
+the actual serial call or joined pool slot, after its selected verdict. -/
+theorem standalone_recovery {u : NU8ParallelIO.Context} {c p cap k x r}
+    (mode : u.providers.recoveryMode.mode = .lean) (handles : Handles)
+    (workers : ∀ pool, u.pool = some pool → 0 < pool.plan.owner.limits.workers)
+    (seen : NU8ParallelIO.Captured u c p cap k x) (ok : x.recovery = .ok r) :
+    LocalRecovery.collect c.job = .ok r := by
+  obtain ⟨_,ref,_,_,s,t,actual⟩ := seen.recovery_entry ok
+  cases route : u.pool with
+  | none =>
+    simp only [NU8ParallelIO.recover,route,NU8ParallelIO.engines] at actual
+    exact (serial mode ⟨s,t,actual⟩).symm
+  | some pool =>
+    simp only [NU8ParallelIO.recover,route,NU8ParallelIO.engines] at actual
+    rcases parallel mode handles (workers pool route) ⟨s,t,actual⟩ with bad | good
+    · cases bad
+    · exact good.symm
 
 /-- In particular, a comparison success necessarily carries the local bytes
 and exactly the same bound native reply. No availability follows from this. -/

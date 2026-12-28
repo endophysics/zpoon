@@ -228,6 +228,9 @@ def remaining (p : NU8Acceptance.Providers) (log : Log) (c : Economics.Candidate
     | .error e => return .error (.provider ("shielded: " ++ e))
     | .ok pair => pure pair
   if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
+  match ← NU8Acceptance.checkBeforeRecovery p log plan shielded with
+  | .error e => return .error e
+  | .ok _ => pure ()
   let trace ← IO.mkRef []
   let recovery ← NU8Recovery.selected p.recoveryMode p.shielded c.job trace
   let exchanges ← trace.get

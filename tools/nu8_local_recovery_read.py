@@ -3,7 +3,7 @@
 import argparse
 from hashlib import blake2b, sha1
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shlex
 import shutil
 import sys
@@ -12,18 +12,31 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nu8_local_recovery_cases import (
     BASE, BRANCH, COMPARISON_FAULTS, FUND, HELPERS, OLD_SEALS, OVERLAY, OVERLAY_NOTICES,
-    PROTOCOL, RETAINED, decode, digest, distort, emit, frame, header, hexd, identity, kdf,
+    PROTOCOL, RETAINED, REVIEW_BASE, decode, digest, distort, emit, frame, header, hexd, identity, kdf,
     launch_options, load, need, ock, recovery, rows, same, source, tip, v6_donor, vectors, wire,
 )
-from nu8_local_recovery_run import LANES, LAKE_TARGETS, LOCK, PROBE, TOOLS, WORKERS
+from nu8_local_recovery_run import (
+    LANES, LAKE_TARGETS, LOCK, PROBE, REVISED, SHIELD_FAULTS, TOOLS, WORKERS,
+    coinbase_shielded, revised_schedule, shielded_reply,
+)
 
 ROLE = 'nu8-ironwood-runtime'
 RUNTIME = '6bea54f9b505a6754b1d47f3ee1b35002ea09e3d'
+ORDERED_SOURCE = 'd374709dfbf25d0121acad2e7c3ef232c1797038'
+ORDERED_PARENT = '46b13c7aa024f566f310beddc55389440277bec0'
+BUILT_WORKERS = dict(nu8_acceptance='2e9fc7164c564b36359df2e7d416541c5d26e7aeace8bf1784d605ef0592295b',
+                     nu8_selection='bef98b9c1fcb6e871c8e6aa949efb77e0f20f49d15f2bf21dcf529df1c545405')
+# Historical paths are data: all exact roles resolve below these independently
+# selected original launch roots, never from a path supplied by command.json.
+PRODUCER_WORKTREE = PurePosixPath('/Users/generic/src/zcash/zpoon-next-crypto-export/01-ironwood')
+PRODUCER_PROVIDERS = PurePosixPath('/Users/generic/src/zcash/zpoon-sqnp/02/nu8-selected-conformance/providers')
+AMBIENT_ENVIRONMENT_SHA256 = '2752da116baff24993e5c3025eeab30ccc486ea51f95d5afc37d52648d11d67d'
+AMBIENT_ENVIRONMENT = ('PATH','HOME','TMPDIR','NU8_ROUTE_PYTHON')
 ACCEPT = ['admitted', 'prepared', 'planned', 'collected', 'authorized', 'built', 'constructed']
 LATE = ACCEPT[:3]
 EXECUTION_SUFFIXES = {'.raw', '.jsonl', '.json', '.py', '.lean', '.toml', '.lock', '.stdout', '.stderr',
                       '.exit', '.trace', '.rsp', '.patch', '.request', '.response', '.transmitted',
-                      '.commit', '.ls-tree', '.log', ''}
+                      '.commit', '.ls-tree', '.log', '.txt', ''}
 MAGICS = {b'\xfe\xed\xfa\xcf', b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca',
           b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca', b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe', b'\x7fELF'}
 
@@ -44,7 +57,7 @@ def files(root):
     return out
 
 
-def check_runtime_tree(root):
+def check_runtime_tree(root, revised=False):
     fs = root/'fixtures'
     for rel, pin in OLD_SEALS.items():
         same(identity(fs/rel)['sha256'], pin, 'pinned original: ' + rel)
@@ -92,22 +105,29 @@ def check_runtime_tree(root):
         same(identity(deploy/rel), prior['source'][rel], 'deployed tool or lock: ' + rel)
     for n, pin in HELPERS.items():
         same(identity(deploy/'tools'/n)['sha256'], pin, 'pinned independent reader: ' + n)
-    return prior, check_actor(root/'actors')
+    return prior, check_actor(root/'actors',revised)
 
 
 def git_object(kind, data):
     return sha1(f'{kind} {len(data)}\0'.encode()+data).hexdigest()
 
 
-def check_actor(folder):
+def check_actor(folder, revised=False):
     m = load(folder/'measured.json')
-    same([m['sourceBase'], m['protocol'], m['leanThreads'], m['command']],
-         [BASE, PROTOCOL, 2, ['lake', 'build', '-v', *LAKE_TARGETS]], 'scope of producer build')
+    same([m['sourceBase'], m['protocol'], m['leanThreads'], m['command'],m['path']],
+         [BASE, PROTOCOL, 2, ['lake','build',*([] if revised else ['-v']),*LAKE_TARGETS], str(PRODUCER_WORKTREE)],
+         'scope of producer build')
+    if revised:
+        same([m['sourceRevision'],m['reviewBase']], [ORDERED_SOURCE,REVIEW_BASE], 'ordered worker production cut')
+        same((folder/'command.txt').read_text().splitlines(),
+             [ORDERED_SOURCE,'LEAN_NUM_THREADS=2 lake build nu8_acceptance nu8_selection'], 'ordered producer command receipt')
+        need('Build completed successfully' in (folder/'build.log').read_text(), 'ordered producer success log')
+        same({k:v['binary']['sha256'] for k,v in m['workers'].items()}, BUILT_WORKERS, 'actual revised linked executables')
     same(m['sourceIdentity'], identity(folder/'initial-runtime.patch'), 'producer original tracked patch')
     cut = (folder/'producer.commit').read_bytes()
-    same(git_object('commit',cut), RUNTIME, 'exact committed runtime source identity')
+    same(git_object('commit',cut), ORDERED_SOURCE if revised else RUNTIME, 'exact committed runtime source identity')
     head = cut.decode().split('\n\n',1)[0].splitlines()
-    same(head[1], 'parent '+BASE, 'runtime commit parent')
+    same(head[1], 'parent '+(ORDERED_PARENT if revised else BASE), 'runtime commit parent')
     entries = {}
     for line in (folder/'producer.ls-tree').read_text().splitlines():
         details, rel = line.split('\t', 1)
@@ -278,44 +298,74 @@ def authority(root):
             identity(f/'funded/live-h602.raw')['sha256']: sdk_positive(positive['response'], positive['request'])}, overlay['response'], positive['response']
 
 
-def shielded_evidence(folder, attempts):
+def shielded_evidence(folder, attempts, revised=False):
     """Match every provider packet, independent of send order or filename clock."""
     packets = {}
-    for p in (folder/'native').glob('*.request'):
-        need(not p.with_suffix('.transmitted').exists(), 'unexpected shielded provider fault')
-        need(not p.with_suffix('.stderr').stat().st_size, 'shielded native diagnostics')
-        q, = rows(p)
-        r, = rows(p.with_suffix('.response'))
-        key = wire(q)
-        need(key not in packets, 'duplicate shielded native request')
-        packets[key] = r
+    for p in (folder/'native').glob('*'):
+        if revised:
+            meta = load(p/'exit.json')
+            same([meta['kind'],meta['sdkExecutable'],meta['nativeExit'],meta['shimExit']],
+                 ['shielded',str(PRODUCER_PROVIDERS/'target-4/release/shielded-native'),0,0], 'revised actual shielded SDK launch')
+            need(not (p/'stderr').stat().st_size, 'shielded native diagnostics')
+            need(meta['mode'] in (None,'shielded-negative'), 'shielded transport fault family')
+            modified = 0
+            for q,r,t in zip(rows(p/'stdin'),rows(p/'stdout'),rows(p/'transmitted'),strict=True):
+                revise = meta['mode'] == 'shielded-negative' and coinbase_shielded(q)
+                modified += int(revise)
+                same(t, shielded_reply(q,r) if revise else r, 'exact injected aggregate proof receipt')
+                key = wire(q)
+                need(key not in packets, 'duplicate shielded native request')
+                packets[key] = t
+            same(modified, int(meta['mode'] is not None), 'one shielded control per scheduled fault')
+        elif p.suffix == '.request':
+            need(not p.with_suffix('.transmitted').exists(), 'unexpected shielded provider fault')
+            need(not p.with_suffix('.stderr').stat().st_size, 'shielded native diagnostics')
+            q, = rows(p)
+            r, = rows(p.with_suffix('.response'))
+            key = wire(q)
+            need(key not in packets, 'duplicate shielded native request')
+            packets[key] = r
     for a in attempts:
         for record in a.get('shielded', []):
             q, r = record['request'], record['response']
-            o = q['scope']['owner']
-            # The proxy records exactly the authenticated packet, not an asserted replacement.
-            same(packets.pop(wire(q)), r, 'original native shielded packet equals consumed response')
+            scope = q['scope']
+            # The proxy records both exact provider output and actual transmission.
+            same(packets.pop(wire(q)), r, 'captured shielded packet equals consumed response')
             same(r['request'], q, 'native shielded reply bound to request')
-            same([o[k] for k in ('session','generation','block','fingerprint')],
-                 [a['scope'][k] for k in ('session','generation','block','fingerprint')], 'shielded proof request belongs to same attempt')
+            if 'owner' in scope:
+                keys = ('session','generation','block','fingerprint')
+                got = [scope['owner'][k] for k in keys]
+            else:
+                keys = ('generation','block','fingerprint')
+                got = [scope['job'],hexd(scope['header'],32)[::-1].hex(),hexd(scope['fingerprint'],32)[::-1].hex()]
+            same(got,[a['scope'][k] for k in keys], 'shielded proof request belongs to same attempt')
     need(not packets, 'unused native shielded provider packets')
 
 
-def economic_evidence(a, raw, coordinate, status):
+def economic_evidence(a, raw, coordinate, status, *, local_signatures=True, ordered=False):
     version, (start,stop), spans, _ = coordinate
     q, = (r['request'] for r in a['shielded'] if r['request']['pool'] == 'ironwood')
     r, = (r['response'] for r in a['shielded'] if r['request']['pool'] == 'ironwood')
-    owner = q['scope']['owner']
-    same([owner['transaction'],owner['version'],owner['original'],owner['cut']['profile'],
-          owner['cut']['parentId'],owner['cut']['revision']],
-         [0,version,raw[start:stop].hex(),a['profile'],raw[4:36].hex(),PROTOCOL], 'exact authorized coinbase source and parent')
+    scope = q['scope']
+    if 'owner' in scope:
+        owner = scope['owner']
+        same([owner['transaction'],owner['version'],owner['original'],owner['cut']['profile'],
+              owner['cut']['parentId'],owner['cut']['revision']],
+             [0,version,raw[start:stop].hex(),a['profile'],raw[4:36].hex(),PROTOCOL], 'exact authorized coinbase source and parent')
+    else:
+        same([scope['ordinal'],scope['start'],scope['stop'],scope['source'],scope['cut']['profile'],
+              scope['cut']['parentId'],scope['cut']['revision']],
+             [0,start,stop,raw[start:stop].hex(),a['profile'],raw[4:36].hex(),PROTOCOL], 'exact ordinary shielded coinbase source')
     same([(c['role'],c['index'],c['accepted']) for c in r['calls']],
-         [('aggregateProof',None,True),('actionSignature',0,True),('actionSignature',1,True),('binding',None,True)],
-         'positive Ironwood authorization before late recovery')
-    sig = a['redpallas']
-    same([(c['pool'],c['role'],c['index'],c['accepted'],c['native']) for c in sig],
-         [('ironwood','actionSignature',0,True,True),('ironwood','actionSignature',1,True,True),
-          ('ironwood','binding',None,True,True)], 'actual local RedPallas joined with native authorization')
+         [('aggregateProof',None,not ordered),('actionSignature',0,True),('actionSignature',1,True),('binding',None,True)],
+         'ordered Ironwood authorization before any later recovery')
+    if local_signatures:
+        sig = a['redpallas']
+        same([(c['pool'],c['role'],c['index'],c['accepted'],c['native']) for c in sig],
+             [('ironwood','actionSignature',0,True,True),('ironwood','actionSignature',1,True,True),
+              ('ironwood','binding',None,True,True)], 'actual local RedPallas joined with native authorization')
+    else:
+        need('redpallas' not in a and 'redjubjub' not in a, 'unexpected local signature profile')
     pq, = a['transparent']['pq']
     same([pq['outcome'], [(e['operation'],e.get('accepted')) for e in pq['events']]],
          ['ok',[('verify',True)]], 'one consequential Bonsai authorization')
@@ -331,7 +381,7 @@ def economic_evidence(a, raw, coordinate, status):
     same([cb['version'],cb['grossOut'],cb['flows'][4]], [str(version),str(gross),['0','5']],
          'source-resolved economic contribution for both recovered outputs')
     if status == 'ok':
-        need(len(a['action']) > 96 and a['sapling'], 'local Action tree and Sapling tree nonempty work')
+        need((not local_signatures or len(a['action']) > 96) and a['sapling'], 'selected tree work')
     else:
         same([a['action'],a['sapling']], [[],[]], 'recovery failure precedes tree installation')
 
@@ -365,7 +415,7 @@ def local_row(row, raw, a, coordinate, refs, invalid):
     same(converted, refs[req['rawSha256']], 'local result equals independent native observations, including memo')
 
 
-def pool(a, expected, session):
+def pool(a, expected, session, revised=False):
     p = a['parallel']
     same([p['session'], p['generation'], p['workers']], [session,a['generation'],2], 'parallel ownership')
     need(p['startedNs'] <= p['finishedNs'], 'parallel enclosing interval')
@@ -377,9 +427,19 @@ def pool(a, expected, session):
     if tasks:
         t, = tasks
         same([t['slot'],t['occurrence'],t['input'],t['speculative']], [0,0,0,False], 'source-order recovery task attribution')
-        req = a['recovery'][0]['request']
-        same(t['requestBytes'], len(wire(req)), 'parallel recovery request size')
-        need(t['responseBytes'] > 0, 'attributable retained recovery observation')
+        recs = a['recovery']
+        req = recs[0]['request']
+        if revised:
+            local, native = ([recs[0]],recs[1:]) if recs[0].get('implementation') == 'lean-ironwood-v3' else ([],recs)
+            need(len(native) <= 1, 'only one actual recovery SDK frame')
+            same([t['requestBytes'],t['responseBytes']],
+                 [native[0]['requestBytes'],native[0]['responseBytes']] if native else [0,0],
+                 'native-only task byte attribution')
+            same(t.get('localDiagnosticBytes'), len(wire(local[0])) if local else None,
+                 'separately attributed local diagnostics')
+        else:
+            same(t['requestBytes'], len(wire(req)), 'historical synthetic request accounting')
+            need(t['responseBytes'] > 0, 'historical diagnostic presence')
         same(t['operations'], len(req['actions']) if a['status'] == 'ok' else 0, 'successful output operation attribution')
 
 
@@ -392,10 +452,18 @@ def capture_rows(folder):
     return captures
 
 
-def compare_capture(c, expected_q, mode, native, expected_refs, foreign, donor):
+def compare_capture(c, expected_q, mode, native, expected_refs, foreign, donor, revised=False):
     p, meta, q = c
     same(q, expected_q, 'raw SDK stdin scope')
     same(meta['mode'], mode, 'SDK control identity')
+    if revised:
+        same([meta['kind'],meta['sdkExecutable']], ['recovery',str(PRODUCER_PROVIDERS/'target-4/release/shielded-native')],
+             'revised recovery SDK executable path')
+        raw_response = b'' if mode == 'unavailable' else (p/'transmitted').read_bytes()
+        same({k:native[k] for k in ('requestBytes','responseBytes','responseFrame')},
+             dict(requestBytes=(p/'stdin').stat().st_size, responseBytes=len(raw_response), responseFrame=raw_response.decode()),
+             'actual bounded SDK request/response frame bytes including line feed')
+        native = {k:native[k] for k in ('request','exit','response')}
     if mode == 'unavailable':
         same(meta, dict(meta, nativeExit=None, shimExit=65), 'no SDK execution after injected provider refusal')
         same(native, dict(request=q, exit=13, response=''), 'transported process refusal')
@@ -414,7 +482,8 @@ def compare_capture(c, expected_q, mode, native, expected_refs, foreign, donor):
     same(native, dict(request=q, exit=0, response=reply), 'native exchange observed by production actor')
 
 
-def attempt(a, raw, d, mode, parallel, session, generation, height, status, reason, fault, captured, refs, foreign, donor, clock=None):
+def attempt(a, raw, d, mode, parallel, session, generation, height, status, reason, fault, captured, refs, foreign, donor,
+            clock=None, *, revised=False, local_signatures=True):
     expected_profile = FUND if d == 'funded' else OVERLAY
     same([a['height'],a['profile'],a['generation'],a['parent'],a['receivedAt'],a['status'],a.get('reason')],
          [height,expected_profile,generation,raw[4:36][::-1].hex(),
@@ -432,19 +501,25 @@ def attempt(a, raw, d, mode, parallel, session, generation, height, status, reas
     same([local_eq['implementation'],local_eq['session'],local_eq['request'],local_eq['result']],
          ['lean-equihash-counted',session,eq,dict(request=eq,valid=True)], 'actual local Equihash')
     need('equihash' not in a, 'native Equihash was not selected')
-    same([a['actionMode'], a['saplingTreeMode']], ['local-sinsemilla','local-pedersen'], 'selected tree modes')
+    same([a.get('actionMode'),a['saplingTreeMode']],
+         ['local-sinsemilla' if local_signatures else None,'local-pedersen'], 'selected tree modes')
     coordinate = source(raw, height)
     version, _, spans, q = coordinate
     recs = a.get('recovery', [])
+    ordered = reason == 'shielded authorization' and fault in SHIELD_FAULTS
+    if ordered:
+        same([a.get('recovery'),captured],[None,[]], 'earliest shielded failure precludes later recovery')
     need(reason != 'shielded input' or not recs, 'recovery must not run after earlier shielded refusal')
     if parallel:
-        pool(a, int(bool(recs and spans)), session)
+        pool(a, int(bool(recs and spans)), session, revised)
     else:
         need('parallel' not in a, 'unexpected parallel pool on serial attempt')
     if reason == 'shielded input':
         return
     if spans:
-        economic_evidence(a,raw,coordinate,status)
+        economic_evidence(a,raw,coordinate,status,local_signatures=local_signatures,ordered=ordered)
+    if ordered:
+        return
     invalid = d == 'funded' and version == 6 and fingerprint not in refs and bool(spans)
     if mode != 'native':
         need(recs, 'no local recovery observation after authorization')
@@ -456,20 +531,45 @@ def attempt(a, raw, d, mode, parallel, session, generation, height, status, reas
     index = int(mode == 'comparison')
     same(len(recs), index+1, 'one native recovery exchange')
     c, = captured
-    compare_capture(c, q, fault, recs[index], refs, foreign, donor)
+    compare_capture(c, q, fault, recs[index], refs, foreign, donor, revised)
 
 
 def check_deployment_command(root, lane, name, prior, actors):
-    deploy, mode, parallel, selector = LANES[name]
+    revised = name in REVISED
+    deploy, mode, parallel, selector = (REVISED if revised else LANES)[name]
     fs = root/'fixtures'/deploy
     cmd = load(lane/'command.json')
     actor = LAKE_TARGETS[selector]
     same([cmd['actor'],cmd['mode'],cmd['deployment'],cmd['workerMissing'],cmd['parent']],
          [actor,mode,deploy,True,'replayed-original-prefix'], 'launch identity: '+name)
     lock = prior['source'][LOCK]['sha256']
-    wanted = ['@actor', *launch_options(mode,parallel,deploy == 'overlay'), '@profile', '@initialize', '@advance',
+    wanted = ['@actor', *launch_options(mode,parallel,deploy == 'overlay',local_signatures=not name.startswith('ordered-'),
+                        recovery_worker='' if name == 'revised-native' else None), '@profile', '@initialize', '@advance',
               '@sha','@blake','@native','@pq',prior['programs']['pq']['sha256'],lock,'@shielded', *(['598'] if selector else [])]
     same(cmd['argv'], wanted, 'actual launch mode options: '+name)
+    origin = PRODUCER_WORKTREE.parent/'evidence/01'/('ordered' if revised else 'runtime')
+    shadow, capture = origin/'deployment', origin/'lanes'/name
+    inputs = origin/'fixtures'/deploy
+    paths = {k:PRODUCER_PROVIDERS/f'target-{n}/release'/exe for k,(n,exe) in WORKERS.items()}
+    shielded_sdk = paths['shielded']
+    paths.update(actor=PRODUCER_WORKTREE/'lean/.lake/build/bin'/actor,
+                 profile=inputs/'profile.json', initialize=inputs/'initialize.jsonl',
+                 advance=inputs/('through598.jsonl' if selector else 'advance.jsonl'),
+                 recovery=shadow/'recovery-worker', missing=shadow/'absent-recovery-worker',
+                 shielded=shadow/('shielded-worker' if revised else 'tools/nu8_redjubjub_run.py'))
+    same(cmd['realArgv'], [str(paths[x[1:]]) if x.startswith('@') else x for x in wanted],
+         'actual process argv contradicts selected launch: '+name)
+    same(cmd['cwd'],str(shadow),'actual process cwd contradicts selected deployment: '+name)
+    env = cmd['environment']
+    ambient = {k:env[k] for k in AMBIENT_ENVIRONMENT}
+    same(digest(wire(ambient)), AMBIENT_ENVIRONMENT_SHA256, 'recorded producer ambient environment: '+name)
+    bindings = dict(LEAN_NUM_THREADS='2', PYTHONDONTWRITEBYTECODE='1',
+        NU8_RED_JUBJUB_CAPTURE=str(capture),NU8_RED_JUBJUB_NATIVE=str(shielded_sdk),NU8_ROUTE_CAPTURE=str(capture),
+        NU8_ROUTE_DEPLOY=str(shadow),NU8_ROUTE_DONOR=str(capture/'donor.json'))
+    same(env, ambient|bindings, 'actual process environment contradicts selected launch: '+name)
+    if revised:
+        same(cmd['paths'],{k:str(v) for k,v in paths.items()},'revised measured path roles: '+name)
+        same(PurePosixPath(env['NU8_ROUTE_PYTHON']).name,cmd['pythonIdentity']['name'],'revised interpreter path identity')
     same(cmd['actorIdentity'], actors['workers'][actor]['binary'], 'actor identity: '+name)
     same(cmd['providerIdentities'], {n: prior['programs'][n] for n in WORKERS}, 'retained provider identities: '+name)
     same(cmd['inputs'], {k: identity(fs/v) for k,v in dict(profile='profile.json', initialize='initialize.jsonl',
@@ -501,15 +601,16 @@ def outcome_state(state, raw, height, profile):
 
 
 def check_retained(name, init, receipts, captured, raw, refs, foreign, donor):
+    revised = name in REVISED
     session, gen = init['session'], 0
     same([init['height'],init['status'],init['generation'],init['issued'],init['attempts'],init['basis']],
          [599,'initialized',0,[],[],'funded-history'], 'retained funded anchor')
     outcome_state(init['observed'], raw['h599'], 599, FUND)
     chain = [('h599',None)]
     last = init
-    mode, parallel = LANES[name][1:3]
+    mode, parallel = (REVISED if revised else LANES)[name][1:3]
     by_label = {}
-    spec = list(retained_schedule(name))
+    spec = revised_schedule(name) if revised else retained_schedule(name)
     for (step, cmd, row), (label, blocks, detach, status, reason, fault) in zip(receipts, spec, strict=True):
         same(step, dict(label=label,blocks=list(blocks),status=status,reason=reason,fault=fault), 'exact scheduled case: '+label)
         prefix = chain[:len(chain)-detach]
@@ -529,7 +630,7 @@ def check_retained(name, init, receipts, captured, raw, refs, foreign, donor):
                 a_capture = captured.pop(label, []) if source(data,599+len(prefix)+i)[2] else []
                 attempt(att,data,'funded',mode,parallel,session,gen+i,599+len(prefix)+i,
                         status if terminal else 'ok',reason if terminal else '',fault if terminal else None,
-                        a_capture,refs,foreign,donor)
+                        a_capture,refs,foreign,donor,revised=revised,local_signatures=not name.startswith('ordered-'))
         progress = len(attempts) - int(status not in ('ok','stale'))
         same(row['progress'], progress, 'private progress at retained publication barrier')
         if status == 'ok':
@@ -546,7 +647,7 @@ def check_retained(name, init, receipts, captured, raw, refs, foreign, donor):
     return by_label
 
 
-def selector_schedule(deploy):
+def selector_schedule(deploy, revised=False):
     yield 'settle', 'policy', 'checked', None, None, ()
     if deploy == 'overlay':
         notices = OVERLAY_NOTICES
@@ -561,13 +662,15 @@ def selector_schedule(deploy):
         last_blocks = ('live-h602','live-h603')
     for name,parent,status in notices:
         yield 'receive-'+name, 'receive', 'pending', name, parent, ()
+        if revised and name == 'h602':
+            yield 'compare-contradiction-h602','check','blocked',name,parent,(name,)
         yield 'check-'+name, 'check', status, name, parent, (name,)
         if name in (first,last):
             yield 'plan-'+name, 'plan', 'checked', name, parent, ()
             yield 'publish-'+name, 'publish', 'published', name, parent, first_blocks if name == first else last_blocks
 
 
-def check_selection(deploy, init, receipts, captured, raw, historical, refs, foreign, donor):
+def check_selection(deploy, init, receipts, captured, raw, historical, refs, foreign, donor, revised=False):
     session, gen, rev = init['owner']
     same([init['height'],init['status'],init['rank'],init['issued'],gen,rev], [598,'checked',0,[],598,0], 'selection anchor')
     anchor = raw['h599'][4:36][::-1].hex()
@@ -575,8 +678,9 @@ def check_selection(deploy, init, receipts, captured, raw, historical, refs, for
     rank = {None:0}
     installed, by_label = [], {}
     last, plan = init, None
-    for (step, cmd, row), (label,op,status,b,parent,blocks) in zip(receipts, selector_schedule(deploy), strict=True):
-        same(step, dict(label=label,status=status,blocks=list(blocks),reason=None,fault=None), 'selection roster: '+label)
+    for (step, cmd, row), (label,op,status,b,parent,blocks) in zip(receipts, selector_schedule(deploy,revised), strict=True):
+        fault = 'changed-memo' if label == 'compare-contradiction-h602' else None
+        same(step, dict(label=label,status=status,blocks=list(blocks),reason=None,fault=fault), 'selection roster: '+label)
         expected = dict(op=op,owner=[session,gen,rev],observe=True)
         reported_rank = rank.get(b)
         if op == 'policy':
@@ -598,9 +702,12 @@ def check_selection(deploy, init, receipts, captured, raw, historical, refs, for
         same([row['rank'],row['status']], [reported_rank,status], 'selector result: '+label)
         for att,n in zip(row['attempts'],blocks,strict=True):
             h = int(n.split('h')[1][:3])
-            reason = None if status != 'rejected' else 'invalid-note' if deploy == 'funded' else 'shielded input'
-            attempt(att,raw[n],deploy,'local',True,session,gen,h,'rejected' if reason else 'ok',reason,None,[],refs,
-                    foreign,donor,clock=historical['receivedAt'] if n == 'h599' else None)
+            reason = 'recovery comparison' if fault else None if status != 'rejected' else (
+                'invalid-note' if deploy == 'funded' else 'shielded input')
+            c = captured.pop(label,[]) if n != 'h599' and source(raw[n],h)[2] else []
+            attempt(att,raw[n],deploy,'comparison' if revised else 'local',True,session,gen,h,
+                    'provider' if fault else 'rejected' if reason else 'ok',reason,fault,c,refs,foreign,donor,
+                    clock=historical['receivedAt'] if n == 'h599' else None,revised=revised)
             gen += 1
         same(row['owner'][0:2], [session,gen], 'fresh selector generations')
         expected_rev = rev+int(op in ('receive','policy','check'))
@@ -618,7 +725,7 @@ def check_selection(deploy, init, receipts, captured, raw, historical, refs, for
                  'private selection work did not install: '+label)
         last = row
         by_label[label] = row
-    need(not captured, 'selector started a native recovery worker')
+    need(not captured, 'unexpected selector recovery captures')
     return by_label
 
 
@@ -629,11 +736,12 @@ def check_lane(root, name, prior, actors, refs, foreign, donor):
     historical = load(fs/'h599.json')
     data['h599'] = hexd(historical['request']['sourceHex'])
     init, *states = rows(lane/'stdout.jsonl')
-    shielded_evidence(lane, (a for state in states for a in state['attempts']))
+    revised = name in REVISED
+    shielded_evidence(lane, (a for state in states for a in state['attempts']),revised)
     triples = zip(rows(lane/'steps.jsonl'), rows(lane/'requests.jsonl'), states, strict=True)
     captured = capture_rows(lane)
     if selector:
-        return check_selection(d,init,triples,captured,data,historical,refs,foreign,donor)
+        return check_selection(d,init,triples,captured,data,historical,refs,foreign,donor,revised)
     return check_retained(name,init,triples,captured,data,refs,foreign,donor)
 
 
@@ -644,6 +752,8 @@ def aggregate(root, l):
             same(lane[label]['observed'], serial[label]['observed'], 'complete serial/parallel/native/comparison state: '+label)
         for a,b in zip(serial[label]['attempts'],parallel[label]['attempts'],strict=True):
             same(a['recovery'],b['recovery'],'exact serial/parallel recovery replay: '+label)
+    same(l['funded-selection']['publish-live-h601']['state'],serial['v5-absent']['observed'],
+         'full funded H601 selector state contradicts serial H601')
     same(l['funded-selection']['publish-live-h603']['state'],serial['healthy-next']['observed'],
          'selection and retained installed H603 state')
     orig = {r['tip']:r for r in rows(root/'fixtures/overlay/prior-selection.jsonl') if r['status']=='published'}
@@ -675,6 +785,63 @@ def aggregate(root, l):
                                        status='observed composition counterexample; not a new compiled mutant'))
 
 
+def verify_revised(root, original=None):
+    """Check the corrected workers independently; optionally join prior state observations."""
+    prior, actors = check_runtime_tree(root, True)
+    for n,arg in (('recovery-worker','recovery-proxy'),('shielded-worker','shielded-proxy')):
+        actual = (root/'deployment'/n).read_text()
+        expected = '#!/bin/sh\nexec "$NU8_ROUTE_PYTHON" -B "$NU8_ROUTE_DEPLOY/tools/nu8_local_recovery_run.py" '+arg+'\n'
+        same(actual,expected,'actual control wrapper: '+n)
+    driver = (root/'deployment/tools/nu8_local_recovery_run.py').read_bytes()
+    earlier = (root/'deployment/tools/nu8_local_recovery_run_pre_selector.py').read_bytes()
+    # The five earlier lanes ran with the first driver; only the unused
+    # selector expectation changed before running the separate selector lane.
+    needle = b"call('compare-contradiction-h602', 'check', 'blocked'"
+    same(driver.count(needle),1,'exact revised selector expectation')
+    same(earlier,driver.replace(needle,needle.replace(b"'blocked'",b"'provider'")),
+         'driver revision difference limited to selector status expectation')
+    refs, foreign, donor = authority(root)
+    parallel_counts = {}
+    lanes = {n:check_lane(root,n,prior,actors,refs,foreign,donor) for n in REVISED}
+    for name,lane in lanes.items():
+        for label,row in lane.items():
+            charged = [{k:t[k] for k in ('requestBytes','responseBytes','operations','status')} |
+                       {'localDiagnosticBytes':t.get('localDiagnosticBytes')}
+                       for a in row['attempts'] for t in a.get('parallel',{}).get('tasks',[]) if t['family']=='recovery']
+            if charged:
+                parallel_counts[f'{name}/{label}'] = charged
+    for mode in ('local','comparison'):
+        serial = lanes[f'ordered-{mode}-serial']
+        parallel = lanes[f'ordered-{mode}-parallel']
+        same(list(serial),list(parallel),'serial/parallel ordered case roster')
+        for label in serial:
+            s,p = serial[label],parallel[label]
+            same(s['observed'],p['observed'],'ordered serial/parallel full state: '+label)
+            for x,y in zip(s['attempts'],p['attempts'],strict=True):
+                same(x.get('recovery'),y.get('recovery'),'ordered serial/parallel recovery results: '+label)
+    expected = lanes['ordered-local-serial']['healthy-next']['observed']
+    for name in ('revised-native','ordered-comparison-serial'):
+        same(lanes[name]['healthy-next']['observed'], expected, 'revised full-state continuation: '+name)
+    if original is not None:
+        original_serial = list(rows(original/'lanes/serial/stdout.jsonl'))[-1]
+        same(lanes['ordered-local-serial']['healthy-next']['observed'],original_serial['observed'],
+             'revised and original healthy continuation complete state')
+    reference = original/'lanes/selection/stdout.jsonl' if original is not None else root/'fixtures/overlay/prior-selection.jsonl'
+    old = {r['tip']:r['state'] for r in rows(reference) if r['status']=='published'}
+    for label in ('publish-h603-v7','publish-h604-zero'):
+        selected = lanes['revised-selection'][label]
+        same(selected['state'],old[selected['tip']],'revised selection complete publication: '+label)
+    return dict(actorSource=ORDERED_SOURCE,completed={k:len(v) for k,v in lanes.items()},productionActors=BUILT_WORKERS,
+        cases={k:{label:dict(status=r['status'],firstFailure=next(
+                    (a['reason'] for a in r['attempts'] if 'reason' in a),None))
+                 for label,r in lane.items()} for k,lane in lanes.items()},
+        parallelRecoveryBytes=parallel_counts,
+        scope='fresh ordered-gate production executions over original deployed regtest ancestry; shielded fault is a transmitted receipt control',
+        attribution={'unavailable':'request offered to a reached interposer; SDK not executed; no stdout handed to Lean',
+                     'local':'local diagnostics are not native bytes',
+                     'prior':'pre-fix accounting preserved verbatim as historical data'})
+
+
 def verify(root, sealed=True):
     if sealed:
         m = load(root/'manifest.json')
@@ -689,24 +856,56 @@ def verify(root, sealed=True):
                      'supplied historical receipts and configured deployment','logical proof/private audit role separate','not whole-pair qualification']}
 
 
-def rehashed_control(root):
+def rehashed_control(root, case='local-rho-rehashed'):
     with tempfile.TemporaryDirectory() as work:
         copy = Path(work)/'changed'
         shutil.copytree(root, copy)
-        p = copy/'lanes/serial/stdout.jsonl'
-        records = list(rows(p))
-        note, *_ = records[-2]['attempts'][0]['recovery'][0]['response']['outputs']
-        note['rho'] = '00'*32
-        p.write_bytes(b''.join(wire(r) for r in records))
+        if case == 'local-rho-rehashed':
+            p = copy/'lanes/serial/stdout.jsonl'
+            records = list(rows(p))
+            note, *_ = records[-2]['attempts'][0]['recovery'][0]['response']['outputs']
+            note['rho'] = '00'*32
+            p.write_bytes(b''.join(wire(r) for r in records))
+            diagnostic = 'ordered local action span/index/nullifier'
+        elif case == 'published-parent':
+            p = copy/'lanes/funded-selection/stdout.jsonl'
+            records = list(rows(p))
+            start = next(i for i,r in enumerate(records) if r['status']=='published' and r['height']==601)
+            stop = next(i for i,r in enumerate(records) if r['status']=='published' and r['height']==603)
+            for row in records[start:stop]:
+                entries = row['state']['entries']
+                original = next(e for e in entries if e['payload'].get('value')==83333351)
+                original['payload']['value'] += 1
+            p.write_bytes(b''.join(wire(r) for r in records))
+            diagnostic = 'full funded H601 selector state contradicts serial H601'
+        else:
+            p = copy/'lanes/serial/command.json'
+            record = load(p)
+            if case == 'actual-argv':
+                record['realArgv'][record['realArgv'].index('--local-recovery')] = '--compare-recovery'
+                diagnostic = 'actual process argv contradicts selected launch: serial'
+            elif case == 'actual-provider-path':
+                index = record['argv'].index('@native')
+                record['realArgv'][index] = str(PurePosixPath(record['realArgv'][index]).with_name('foreign-provider'))
+                diagnostic = 'actual process argv contradicts selected launch: serial'
+            elif case == 'actual-cwd':
+                record['cwd'] = str(PurePosixPath(record['cwd']).with_name('other-deployment'))
+                diagnostic = 'actual process cwd contradicts selected deployment: serial'
+            elif case == 'actual-environment':
+                record['environment']['NU8_RED_JUBJUB_NATIVE'] += '-substitute'
+                diagnostic = 'actual process environment contradicts selected launch: serial'
+            else:
+                raise ValueError('unknown rehashed control: '+case)
+            emit(p,record)
         m = load(copy/'manifest.json')
         m['files'][p.relative_to(copy).as_posix()] = identity(p)
         emit(copy/'manifest.json',m)
         try:
             verify(copy)
         except ValueError as e:
-            same(str(e),'ordered local action span/index/nullifier','rehashed control refused by semantic reader, not custody')
-            return dict(name='local-rho-rehashed', status='semantic rejection by ordinary reader', diagnostic=str(e))
-        raise ValueError('ordinary semantic reader accepted rehashed foreign rho')
+            same(str(e),diagnostic,'rehashed control must reach intended ordinary semantic check')
+            return dict(name=case,status='semantic rejection by ordinary reader',diagnostic=str(e))
+        raise ValueError('ordinary semantic reader accepted rehashed '+case)
 
 
 def main():
@@ -714,8 +913,9 @@ def main():
     p.add_argument('bundle', type=lambda s: Path(s).resolve())
     p.add_argument('--controls', action='store_true')
     p.add_argument('--before-sealing', action='store_true')
+    p.add_argument('--revised', action='store_true')
     a = p.parse_args()
-    out = verify(a.bundle, sealed=not a.before_sealing)
+    out = verify_revised(a.bundle) if a.revised else verify(a.bundle,sealed=not a.before_sealing)
     if a.controls:
         out['rehashedControl'] = rehashed_control(a.bundle)
     print(json.dumps(out,sort_keys=True))

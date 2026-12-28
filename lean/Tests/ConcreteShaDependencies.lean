@@ -922,14 +922,13 @@ run_cmd do
   let actor := calls env ``MixedBlockProbe.run
   for (root, required) in [
       (`Zcash.Runtime.Historical.MixedBlockProbe.serveCheckedHistory,
-        [``ConcreteSha.prepareObservedM, ``ConcreteSha.finishObservedM, ``SaplingTreePureReplay.shaExact,
+        [``ConcreteSha.prepareObservedM, ``ScriptSha.check, ``MixedBlockValidation.checkConcreteRecovery,
+         ``MixedBlockValidation.finishM, ``ScriptExecution.checkM, ``SaplingTreePureReplay.shaExact,
          ``MixedBlockValidation.publishState, ``ScriptTrace.Capture.shaBound,
          `Zcash.Runtime.Historical.MixedBlockProbe.completeTimed,
          ``Zcash.Runtime.LegacyIdentity.envelope, `Zcash.Runtime.Historical.MixedBlockProbe.recordSha]),
       (``ConcreteSha.prepareObservedM, [``Sha256.Batch.localExchange, ``MixedBlockValidation.prepareExactM,
         ``Sha256.Batch.check, ``Sha256.hash]),
-      (``ConcreteSha.finishObservedM, [``ScriptSha.check, ``MixedBlockValidation.finishMConcreteRecovery,
-        ``ScriptExecution.checkM]),
       (``SaplingTreePureReplay.shaExact, [``ConcreteSha.validateExact, ``Sha256.hash, ``Blake2b256.hash]),
       (``ScriptTrace.answer, [``ScriptBackend.Backend.callSha, ``ScriptSha.localAnswer,
         ``ScriptSha.providerRequest, ``ScriptSha.associate, ``Sha256.double, ``ScriptBackend.Backend.call]),
@@ -939,6 +938,12 @@ run_cmd do
     for n in required do
       unless reached.toList.any (fun dep => visible dep == n) do throwError "{root} omitted {n}"
     IO.println s!"CONCRETE_SHA_PATH {root} {required}"
+  -- The monadic API wraps recovery; the diagnostic actor checks the same
+  -- gate directly before ordinary finishM so it can also record a refusal.
+  let staged := calls env ``ConcreteSha.finishObservedM
+  for n in [``ScriptSha.check, ``MixedBlockValidation.finishMConcreteRecovery,
+      ``MixedBlockValidation.checkConcreteRecovery, ``MixedBlockValidation.finishM, ``ScriptExecution.checkM] do
+    unless staged.contains n do throwError "observed SHA API omitted {n}"
   for root in [``MixedBlockProbe.run, ``Sha256.hash, ``Sha256.Model.hash, ``ConcreteSha.validateExactM,
                ``PreV5.decodeLocal] do
     let used := calls env root

@@ -108,23 +108,28 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
           by_cases empty : rows.isEmpty = true <;> simp only [empty,↓reduceIte]
           case' pos => refine bindIO ?_; intro _ _
           all_goals
-            refine bindIO ?_; intro rec _
-            refine reached ?_; intro values _ ranRecovery
-            refine bindIO ?_; intro _ _
-            refine bindIO ?_; intro _ _
-            apply ret
-            cases values with
-            | error f => exact failed
-            | ok replies =>
-              refine ⟨?_,?_⟩
-              · intro ans ok
-                cases ok
-                obtain ⟨u,ran⟩ := ranBundle
-                exact ⟨limits,trace,_,u,rows,ran⟩
-              · intro ans ok
-                cases ok
-                obtain ⟨u,ran⟩ := ranRecovery
-                exact ⟨rec,_,u,ran⟩
+            refine bindIO ?_; intro checked _
+            cases checked with
+            | error f => exact ret failed
+            | ok u =>
+              cases u
+              refine bindIO (x := IO.mkRef ([] : List Json)) ?_; intro rec _
+              refine reached ?_; intro values _ ranRecovery
+              refine bindIO ?_; intro _ _
+              refine bindIO ?_; intro _ _
+              apply ret
+              cases values with
+              | error f => exact failed
+              | ok replies =>
+                refine ⟨?_,?_⟩
+                · intro ans ok
+                  cases ok
+                  obtain ⟨u,ran⟩ := ranBundle
+                  exact ⟨limits,trace,_,u,rows,ran⟩
+                · intro ans ok
+                  cases ok
+                  obtain ⟨u,ran⟩ := ranRecovery
+                  exact ⟨rec,_,u,ran⟩
   · exact ret failed
 
 /-- Strengthening discharged by the production concrete serial or bounded

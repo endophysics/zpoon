@@ -209,11 +209,17 @@ private theorem remaining_returns (p log c plan t s) (h : Complete c.prepared t)
     by_cases empty' : rs.isEmpty = true <;> simp only [empty',↓reduceIte]
     case' pos => apply bindIO; intro _ _
     all_goals
-      apply bindIO; intro _ _
-      apply bindIO; intro recovery _
-      apply bindIO; intro _ _
-      apply bindIO; intro _ _
-      exact keep _ _ h _ recovery _
+      refine bindIO ?_; intro checked _
+      cases checked with
+      | error => exact ret trivial
+      | ok u =>
+        cases u
+        refine bindIO (x := IO.mkRef ([] : List Lean.Json)) ?_; intro trace _
+        refine bindIO (x := NU8Recovery.selected p.recoveryMode p.shielded c.job trace) ?_
+        intro recovery _
+        refine bindIO ?_; intro _ _
+        refine bindIO ?_; intro _ _
+        exact keep _ _ h _ recovery _
 
 private theorem checked_safe (p log c plan t s) (h : Complete c.prepared t) :
     Safe (checked prim p log c plan t) s (OnOk (ReadyAnswers c.prepared)) := by

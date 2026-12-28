@@ -2,6 +2,7 @@
 """Capture scoped current NU8 production actors and independent recovery inputs."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from itertools import islice
 import os
 from pathlib import Path
@@ -13,8 +14,8 @@ import threading
 import time
 
 from nu8_local_recovery_cases import (
-    BASE, COMPARISON_FAULTS, HELPERS, OLD_SEALS, OVERLAY_NOTICES, PROTOCOL, RETAINED,
-    decode, distort, emit, frame, identity, launch_options, load, need, rows, same, source,
+    BASE, COMPARISON_FAULTS, HELPERS, OLD_SEALS, OVERLAY_NOTICES, PROTOCOL, RETAINED, REVIEW_BASE,
+    decode, digest, distort, emit, frame, identity, launch_options, load, need, rows, same, source,
     tip, vectors, wire,
 )
 
@@ -33,6 +34,17 @@ LANES = {
     'selection': ('overlay', 'local', True, True),
     'funded-selection': ('funded', 'local', True, True),
 }
+# The four order lanes purposely leave all signature modes at native, to reach
+# the newly fixed ordinary shielded collector on true serial and parallel paths.
+REVISED = {
+    'ordered-local-serial': ('funded', 'local', False, False),
+    'ordered-local-parallel': ('funded', 'local', True, False),
+    'ordered-comparison-serial': ('funded', 'comparison', False, False),
+    'ordered-comparison-parallel': ('funded', 'comparison', True, False),
+    'revised-native': ('funded', 'native', True, False),
+    'revised-selection': ('overlay', 'comparison', True, True),
+}
+SHIELD_FAULTS = ('shielded-negative', 'shielded-negative+unavailable')
 PROBE = 'examples/downstream/NU8RecoveryAction.lean'
 LOCK = 'crates/bonsai-native/Cargo.lock'
 MAX_FRAME = 64 * 1024 * 1024
@@ -96,6 +108,86 @@ def prepare(out, prior, originals):
     (deploy/'tools/nu8_redjubjub_run.py').chmod(0o755)
 
 
+def shielded_fingerprint(request):
+    scope = request['scope']
+    if 'owner' in scope:
+        return scope['owner']['fingerprint']
+    return bytes.fromhex(scope['fingerprint'])[::-1].hex()
+
+
+def coinbase_shielded(request):
+    scope = request['scope']
+    owner = scope.get('owner')
+    return request['pool'] == 'ironwood' and (
+        owner['jobIndex'] == 0 and owner['transaction'] == 0 if owner else scope['ordinal'] == 0)
+
+
+def shielded_reply(request, body):
+    """Inject exactly one conclusive earlier verdict into an associated receipt."""
+    same(body['request'], request, 'source-bound shielded verdict control')
+    need(coinbase_shielded(request), 'control must reach first Ironwood coinbase authorization')
+    same([c['accepted'] for c in body['calls']], [True]*4, 'genuine original proof and signature prerequisites')
+    changed = deepcopy(body)
+    call, = (c for c in changed['calls'] if c['role'] == 'aggregateProof')
+    call['accepted'] = False
+    return changed
+
+
+def production_proxy(shielded):
+    """Capture original provider streams and transmitted bytes for the revised lanes."""
+    folder = Path(os.environ['NU8_ROUTE_CAPTURE'])
+    program = os.environ['NU8_RED_JUBJUB_NATIVE']
+    scheduler = load(folder/'fault.json')
+    raw = sys.stdin.buffer.read(MAX_FRAME + 1)
+    need(raw.endswith(b'\n') and len(raw) <= MAX_FRAME, 'provider frame')
+    lines = raw.splitlines()
+    jobs = [decode(line) for line in lines]
+    shielded = shielded and 'recovery' not in jobs[0]
+    kind = 'shielded' if shielded else 'recovery'
+    if not shielded:
+        request, = jobs
+        scheduled = scheduler['mode'] if scheduler['digest'] == request['rawSha256'] else None
+        mode = 'unavailable' if scheduled == 'shielded-negative+unavailable' else (
+            None if scheduled == 'shielded-negative' else scheduled)
+    else:
+        fingerprints = {shielded_fingerprint(j) for j in jobs}
+        scheduled = scheduler['mode'] if scheduler['digest'] in fingerprints else None
+        mode = 'shielded-negative' if scheduled in SHIELD_FAULTS else None
+    capture = folder/('native' if shielded else 'recovery-native')/f'{time.monotonic_ns()}-{os.getpid()}'
+    capture.mkdir()
+    (capture/'stdin').write_bytes(raw)
+    meta = dict(mode=mode, kind=kind, label=scheduler['label'], sdkExecutable=program)
+    if mode == 'unavailable':
+        # No SDK process exists for this failed handoff.
+        emit(capture/'exit.json', dict(meta, nativeExit=None, shimExit=65))
+        return 65
+    result = sp.run([program], input=raw, capture_output=True, timeout=50)
+    (capture/'stdout').write_bytes(result.stdout)
+    (capture/'stderr').write_bytes(result.stderr)
+    output = result.stdout
+    if mode and result.returncode == 0 and not result.stderr:
+        replies = [decode(line) for line in output.splitlines()]
+        same(len(replies), len(jobs), 'provider reply line count')
+        if shielded:
+            replaced = False
+            edited = []
+            for req, rep in zip(jobs, replies):
+                if coinbase_shielded(req):
+                    edited.append(shielded_reply(req, rep))
+                    replaced = True
+                else:
+                    edited.append(rep)
+            need(replaced, 'expected Ironwood job in shielded fault batch')
+            output = b''.join(wire(row) for row in edited)
+        else:
+            output = wire(distort(mode, jobs[0], replies[0], load(Path(os.environ['NU8_ROUTE_DONOR']))))
+    (capture/'transmitted').write_bytes(output)
+    emit(capture/'exit.json', dict(meta, nativeExit=result.returncode, shimExit=result.returncode))
+    sys.stdout.buffer.write(output)
+    sys.stderr.buffer.write(result.stderr)
+    return result.returncode
+
+
 def proxy():
     """One actual SDK process; record framing before transmitting a control."""
     out = Path(os.environ['NU8_ROUTE_CAPTURE'])
@@ -125,7 +217,7 @@ def proxy():
     return run.returncode
 
 
-def capture_actors(out, prior, built):
+def capture_actors(out, prior, built, revision=None):
     """Reuse the existing source-cone and Lake link receipt owners without rebuilding."""
     helpers = prior / 'final/qualification'
     sys.path[:0] = [str(helpers), str(HERE)]
@@ -137,10 +229,24 @@ def capture_actors(out, prior, built):
     for key in paths | {PROBE}:
         copy(ROOT/key, a/'source'/key)
     # Capture the compiler/link origin separately from portable source and linked identity.
-    for name in ('build.stdout', 'build.stderr', 'build.exit', 'initial-runtime.patch', 'initial-status', 'base'):
-        copy(built/name, a/name)
-    same((a/'build.exit').read_text().strip(), '0', 'current scoped actor build')
-    same((a/'base').read_text().strip(), BASE, 'source branch at build cut')
+    if revision:
+        for name in ('build.log','build.exit','command.txt','worker-identities.txt'):
+            copy(built/name, a/name)
+        same((a/'build.exit').read_text().strip(), '0', 'revised actor build exit')
+        same((a/'command.txt').read_text().splitlines(),
+             [revision,'LEAN_NUM_THREADS=2 lake build nu8_acceptance nu8_selection'], 'actual revised actor build command')
+        git = lambda *args: sp.check_output(['git', *args], cwd=ROOT)
+        git('merge-base', '--is-ancestor', REVIEW_BASE, revision)
+        for key in paths | {PROBE}:
+            same(identity(ROOT/key)['sha256'], digest(git('show', revision+':'+key)), 'exact revised source: '+key)
+        (a/'producer.commit').write_bytes(git('cat-file','commit',revision))
+        (a/'producer.ls-tree').write_bytes(git('ls-tree','-r',revision,'--','lean',PROBE,'toolchains.lock.toml'))
+        (a/'initial-runtime.patch').write_bytes(git('diff','--binary',REVIEW_BASE,revision,'--','lean'))
+    else:
+        for name in ('build.stdout', 'build.stderr', 'build.exit', 'initial-runtime.patch', 'initial-status', 'base'):
+            copy(built/name, a/name)
+        same((a/'build.exit').read_text().strip(), '0', 'current scoped actor build')
+        same((a/'base').read_text().strip(), BASE, 'source branch at build cut')
     version = sp.check_output(['lake', 'env', 'lean', '--version'], cwd=ROOT/'lean', text=True).strip()
     compiler = Path(sp.check_output(['lake', 'env', 'lean', '--print-prefix'], cwd=ROOT/'lean', text=True).strip())/'bin/lean'
     groups = {}
@@ -162,9 +268,10 @@ def capture_actors(out, prior, built):
                                 parts={k: identity(p) for k, p in group.items()})
     emit(a/'measured.json', dict(sourceBase=BASE, protocol=PROTOCOL, graph=graph,
         workers=result, groups=groups, compiler=binary(compiler) | {'version': version},
-        command=['lake', 'build', '-v', *LAKE_TARGETS], leanThreads=2,
+        command=['lake','build',*([] if revision else ['-v']),*LAKE_TARGETS], leanThreads=2,
         claimedScope='runtime only; linked objects and Lean group identities recorded, proof custody separate',
-        sourceIdentity=identity(a/'initial-runtime.patch'), path=str(ROOT)))
+        sourceIdentity=identity(a/'initial-runtime.patch'), path=str(ROOT),
+        **({'sourceRevision':revision,'reviewBase':REVIEW_BASE} if revision else {})))
 
 
 def plan_retained(name, send, raw, first):
@@ -187,17 +294,50 @@ def plan_retained(name, send, raw, first):
             step('native-memo-counterexample', blocks, 1, 'ok', '', 'changed-memo')
 
 
-def plan_selection(kind, send, raw, first, historical):
+def revised_schedule(name):
+    if name.startswith('ordered-'):
+        yield from (row+ (None,) for row in RETAINED[:2])
+        yield 'earlier-negative-later-invalid', ('live-h602-invalid-note',), 0, 'rejected', 'shielded authorization', 'shielded-negative'
+        yield 'isolated-local-invalid', ('live-h602-invalid-note',), 0, 'rejected', 'invalid-note', None
+        if 'comparison' in name:
+            yield 'earlier-negative-later-unavailable', ('live-h602',), 0, 'rejected', 'shielded authorization', 'shielded-negative+unavailable'
+            yield 'isolated-unavailable', ('live-h602',), 0, 'provider', 'recovery process', 'unavailable'
+            yield 'changed-size', ('live-h602',), 0, 'provider', 'recovery comparison', 'missing-call'
+        yield from (row+(None,) for row in RETAINED[-2:])
+    else:
+        yield from (row+(None,) for row in RETAINED)
+        yield 'native-invalid-retry', ('live-h602-invalid-note',), 2, 'rejected', 'invalid-note', None
+
+
+def prepare_revised(out, original):
+    out.mkdir(exist_ok=True)
+    shutil.copytree(original/'fixtures', out/'fixtures')
+    predecessor = load(out/'fixtures/overlay/producer.json')
+    deploy = out/'deployment'
+    for rel in (*('tools/'+n for n in TOOLS), LOCK):
+        copy(ROOT/rel, deploy/rel, predecessor['source'].get(rel))
+    for n in ('nu8_local_recovery_run.py', 'nu8_local_recovery_cases.py', *HELPERS):
+        copy(HERE/n, deploy/'tools'/n, HELPERS.get(n))
+    for name, argument in (('recovery-worker','recovery-proxy'),('shielded-worker','shielded-proxy')):
+        path = deploy/name
+        path.write_text('#!/bin/sh\nexec "$NU8_ROUTE_PYTHON" -B "$NU8_ROUTE_DEPLOY/tools/nu8_local_recovery_run.py" '+argument+'\n')
+        path.chmod(0o755)
+
+
+def plan_selection(kind, send, raw, first, historical, *, revised=False):
     last = first
     rank = {None: 0}
-    def call(label, op, status, blocks=(), **kw):
+    def call(label, op, status, blocks=(), fault=None, **kw):
         nonlocal last
-        last = send(label, dict(op=op, owner=last['owner'], observe=True, **kw), status, None, None, blocks)
+        last = send(label, dict(op=op, owner=last['owner'], observe=True, **kw), status, None, fault, blocks)
         return last
     def admit(name, parent, status):
         block = historical if name == 'h599' else frame(raw[name])
         notice = dict(sourceHex=block['request']['sourceHex'], receivedAt=block['receivedAt']) if name == 'h599' else block
         rank[name] = call('receive-'+name, 'receive', 'pending', parent=rank[parent], notice=notice)['rank']
+        if revised and name == 'h602':
+            call('compare-contradiction-h602', 'check', 'blocked', (name,), fault='changed-memo',
+                 rank=rank[name], block=block, budget=1)
         call('check-'+name, 'check', status, (name,), rank=rank[name], block=block, budget=1)
     def publish(name, count, blocks):
         plan = call('plan-'+name, 'plan', 'checked')
@@ -222,7 +362,8 @@ def plan_selection(kind, send, raw, first, historical):
 
 
 def capture_lane(out, backend, name):
-    deployment, mode, parallel, selector = LANES[name]
+    revised = name in REVISED
+    deployment, mode, parallel, selector = (REVISED if revised else LANES)[name]
     fs = out/'fixtures'/deployment
     folder = out/'lanes'/name
     folder.mkdir(parents=True)
@@ -241,14 +382,16 @@ def capture_lane(out, backend, name):
     historical = load(fs/'h599.json')
     paths = native | dict(actor=exe, initialize=fs/'initialize.jsonl', profile=fs/'profile.json',
         advance=fs/('through598.jsonl' if selector else 'advance.jsonl'), recovery=shadow/'recovery-worker',
-        missing=shadow/'absent-recovery-worker', shielded=shadow/'tools/nu8_redjubjub_run.py')
+        missing=shadow/'absent-recovery-worker',
+        shielded=shadow/('shielded-worker' if revised else 'tools/nu8_redjubjub_run.py'))
     need(not paths['missing'].exists() and not (shadow/'tools/nu8_header_provider.py').exists(), 'local-only capability check')
     # This foreign reply is a genuine SDK observation from a different V6/V7 Action inventory.
     funded = load(out/'fixtures/funded/v6-receipts.json')['cases']['valid']['calls'][-1]['response']
     overlay, = (r['response'] for item in rows(out/'fixtures/overlay/prior-serial.jsonl')
                 for a in item['attempts'] for r in a.get('recovery', []))
     emit(folder/'donors.json', {'positive': funded, 'foreign': overlay})
-    argv = ['@actor', *launch_options(mode, parallel, deployment == 'overlay'), '@profile', '@initialize', '@advance',
+    argv = ['@actor', *launch_options(mode, parallel, deployment == 'overlay', local_signatures=not name.startswith('ordered-'),
+                    recovery_worker='' if name == 'revised-native' else None), '@profile', '@initialize', '@advance',
             '@sha', '@blake', '@native', '@pq', prior['programs']['pq']['sha256'], identity(shadow/LOCK)['sha256'],
             '@shielded', *(['598'] if selector else [])]
     cmd = [str(paths[x[1:]]) if x.startswith('@') else x for x in argv]
@@ -259,7 +402,8 @@ def capture_lane(out, backend, name):
     emit(folder/'command.json', dict(actor=actor, argv=argv, realArgv=cmd, cwd=str(shadow), environment=env,
         mode=mode, deployment=deployment, parent='replayed-original-prefix', workerMissing=not paths['missing'].exists(),
         actorIdentity=actor_id['binary'], providerIdentities={k: prior['programs'][k] for k in native},
-        inputs={k: identity(paths[k]) for k in ('initialize','advance','profile')}, timeout=TIMEOUT))
+        inputs={k: identity(paths[k]) for k in ('initialize','advance','profile')}, timeout=TIMEOUT,
+        **({'paths':{k:str(v) for k,v in paths.items()},'pythonIdentity':binary(Path(sys.executable))} if revised else {})))
     emit(folder/'fault.json', dict(mode=None, digest=None, label='initialize'))
     started = time.monotonic_ns()
     fd = lambda n: (folder/n).open('xb')
@@ -297,7 +441,13 @@ def capture_lane(out, backend, name):
             init = receive()
             same([init['height'], init['status']], [598, 'checked'] if selector else [599, 'initialized'], name + ': replay anchor')
             if selector:
-                plan_selection(deployment, send, raw, init, historical)
+                plan_selection(deployment, send, raw, init, historical, revised=revised)
+            elif revised:
+                last = init
+                for label, blocks, detach, status, reason, fault in revised_schedule(name):
+                    command = dict(op='switch', session=last['session'], generation=last['generation'],
+                                   detach=last['issued'][:detach], blocks=[frame(raw[b]) for b in blocks])
+                    last = send(label, command, status, reason, fault, blocks)
             else:
                 plan_retained(name, send, raw, init)
             child.stdin.close()
@@ -336,21 +486,32 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='op', required=True)
     sub.add_parser('proxy')
+    sub.add_parser('shielded-proxy')
+    sub.add_parser('recovery-proxy')
     init = sub.add_parser('prepare')
+    revise = sub.add_parser('prepare-revised')
     run = sub.add_parser('run')
     probe = sub.add_parser('probe')
-    for analyzer in (init, run, probe):
+    for analyzer in (init, revise, run, probe):
         analyzer.add_argument('out', type=lambda x: Path(x).resolve())
     for key in ('prior', 'originals', 'built'):
         init.add_argument(key, type=lambda x: Path(x).resolve())
+    for key in ('prior','original','built'):
+        revise.add_argument(key, type=lambda x: Path(x).resolve())
+    revise.add_argument('revision')
     run.add_argument('backend', type=lambda x: Path(x).resolve())
-    run.add_argument('lanes', choices=tuple(LANES), nargs='+')
+    run.add_argument('lanes', choices=tuple(LANES | REVISED), nargs='+')
     a = p.parse_args()
     if a.op == 'proxy':
         sys.exit(proxy())
+    if a.op in ('shielded-proxy','recovery-proxy'):
+        sys.exit(production_proxy(a.op == 'shielded-proxy'))
     if a.op == 'prepare':
         prepare(a.out, a.prior, a.originals)
         capture_actors(a.out, a.prior, a.built)
+    elif a.op == 'prepare-revised':
+        prepare_revised(a.out,a.original)
+        capture_actors(a.out,a.prior,a.built,a.revision)
     elif a.op == 'probe':
         capture_probe(a.out)
     else:

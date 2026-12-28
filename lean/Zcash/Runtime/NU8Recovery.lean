@@ -44,8 +44,12 @@ def collect (binary : String) (job : RecoveryJob) (trace : IO.Ref (List Json)) :
     "tools/nu8_recovery_exchange.py", binary]} (some encoded)).toBaseIO
   let .ok run := result | return .error (.operational "capability")
   let parsed := Json.parse run.stdout
+  -- Exit 11 is the supervisor's failed native spawn. For other outcomes,
+  -- count the offered input and only stdout actually handed back to Lean.
+  let sent := if run.exitCode == 11 then 0 else encoded.utf8ByteSize
   trace.modify (Json.mkObj [("request",q),("exit",toJson run.exitCode.toNat),
-    ("response",parsed.toOption.getD (.str run.stdout))] :: ·)
+    ("response",parsed.toOption.getD (.str run.stdout)),("responseFrame",.str run.stdout),
+    ("requestBytes",toJson sent),("responseBytes",toJson run.stdout.utf8ByteSize)] :: ·)
   if run.exitCode != 0 || !run.stderr.isEmpty then
     return .error (match run.exitCode.toNat with
       | 11 => .operational "capability" | 12 => .operational "timeout"

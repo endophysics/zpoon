@@ -132,6 +132,29 @@ private def oldRecord (r : OldScript.Record) : Json :=
   .mkObj [("transaction",toJson r.occurrence),("input",toJson r.input),
     ("events",.arr (r.events.toArray.map ScriptBackend.eventJson))]
 
+private def gateBeforeRecovery (p : Providers) : Bool :=
+  p.recoveryMode.mode != .native && !p.localRedJubjub
+
+private def pallasBeforeRecovery (p : Providers) : Bool :=
+  gateBeforeRecovery p && (p.localSinsemilla || p.redpallas.isSome)
+
+/-- Interpret reached shielded receipts in source order before allowing an
+opt-in recovery result to determine the outcome. The RedJubjub collector
+already does this in its per-job join. Native recovery retains its original
+collection order and the ordinary authorization finisher. -/
+private def shieldedCheck (p : Providers) (plan : MixedShielded.Plan)
+    (es : List MixedShielded.Evidence) : RedPallas.Report :=
+  if pallasBeforeRecovery p then RedPallas.inspect plan es
+  else if gateBeforeRecovery p then ⟨(MixedShielded.finish plan es).mapError mixedError, []⟩
+  else ⟨.ok (), []⟩
+
+private def checkBeforeRecovery (p : Providers) (log : Log) (plan : MixedShielded.Plan)
+    (es : List MixedShielded.Evidence) : IO (Except Failure Unit) := do
+  let checked := shieldedCheck p plan es
+  if pallasBeforeRecovery p then
+    log.modify (("redpallas",.arr (checked.observations.toArray.map NU8RedPallas.render)) :: ·)
+  return checked.result
+
 /-- Scheduling may change how a family obtains its typed transcript, not the
 barriers, one-shot debits, error precedence or the private issuance path. -/
 private structure Engines where
@@ -185,6 +208,9 @@ private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : L
     | .error e => return .error (.provider ("shielded: " ++ e))
     | .ok pair => pure pair
   if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
+  match ← checkBeforeRecovery p log plan shielded with
+  | .error e => return .error e
+  | .ok _ => pure ()
   let trace ← IO.mkRef []
   let recovery ← run.recovery p.recoveryMode p.shielded c.job trace
   let exchanges ← trace.get
@@ -291,6 +317,10 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
       let actionRows ← redpallas.get
       log.modify (("redpallas",.arr actionRows) :: ·)
     pure result
+  else if gateBeforeRecovery p then
+    let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree selected
+      (NU8ProtocolSinsemilla.observe a) else selected
+    run (validateM selected q)
   else if p.localSinsemilla then
     observed (fun log => ProtocolSinsemilla.validateM selected q
       (NU8ProtocolSinsemilla.observe a) (NU8RedPallas.observe log))

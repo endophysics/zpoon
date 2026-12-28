@@ -138,6 +138,16 @@ Omit both recovery flags for unchanged native recovery. An optional
 selects a separate recovery executable without changing the shielded
 authorization worker. Local mode never invokes that recovery executable.
 
+With either recovery flag, an earlier shielded authorization refusal
+takes precedence over an invalid note or unavailable recovery provider,
+including on the serial and parallel paths without local RedJubjub.
+`NU8ParallelIO.ordered_refusal` states this boundary after the transparent
+gate. `NU8LocalRecoveryIO.standalone_recovery` identifies successful local
+replies under the joined-handle and worker-count conditions. These results
+do not assert provider availability. Parallel request and response bytes
+count only the native supervisory handoff. `localDiagnosticBytes` measures
+the separate local observation, not SDK traffic.
+
 The local job consumes the first original bounded coinbase, including its
 authorization bytes, and the original ordered V6 or V7 Ironwood Action
 views. V5 and absent Ironwood have no recovery work. Zero value does not

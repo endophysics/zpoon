@@ -63,8 +63,51 @@ def gate (u : Context) (c : Economics.Candidate) (a : Scripts) : Except Failure 
   let _ ← (Transparent.check c.prepared u.providers.scripts.pq.identity t.answers t.old).mapError transparentError
   return ()
 
+def shieldedVerdict (u : Context) (p : MixedShielded.Plan) (es : List MixedShielded.Evidence) :
+    Except Failure Unit := (NU8Acceptance.shieldedCheck u.providers p es).result
+
+/-- The selected replay retains the ordinary transport/error ordering; a
+decoded shielded verdict can withhold access to the recovery continuation. -/
+def orderedReplay (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) (x : Observations) :
+    Result :=
+  let recovery := match x.bundles with
+    | .error _ => x.recovery
+    | .ok es => (shieldedVerdict u p es).bind fun _ => x.recovery
+  replay u.providers.scripts.pq.identity c {x with recovery}
+
+theorem native_shielded_verdict {u p es} (native : u.providers.recoveryMode.mode = .native) :
+    shieldedVerdict u p es = .ok () := by
+  simp [shieldedVerdict,NU8Acceptance.shieldedCheck,NU8Acceptance.pallasBeforeRecovery,
+    NU8Acceptance.gateBeforeRecovery,native]
+
+theorem ordered_native {u p c x} (native : u.providers.recoveryMode.mode = .native) :
+    orderedReplay u c p x = replay u.providers.scripts.pq.identity c x := by
+  cases x with
+  | mk scripts bundles recovery =>
+    cases bundles <;> simp [orderedReplay,native_shielded_verdict native,Except.bind]
+
+theorem shielded_verdict_selected {u p es}
+    (mode : u.providers.recoveryMode.mode ≠ .native) (jubjub : u.providers.localRedJubjub = false) :
+    shieldedVerdict u p es =
+      if u.providers.localSinsemilla || u.providers.redpallas.isSome then (RedPallas.inspect p es).result
+      else (MixedShielded.finish p es).mapError mixedError := by
+  simp [shieldedVerdict,NU8Acceptance.shieldedCheck,NU8Acceptance.pallasBeforeRecovery,
+    NU8Acceptance.gateBeforeRecovery,bne,mode,jubjub]
+  split <;> rfl
+
+private theorem shielded_return {u p es verdict}
+    (h : Emitted (NU8Acceptance.checkBeforeRecovery u.providers u.log p es) verdict) :
+    shieldedVerdict u p es = verdict := by
+  obtain ⟨s,t,ran⟩ := h
+  unfold NU8Acceptance.checkBeforeRecovery at ran
+  dsimp only at ran
+  split at ran
+  · obtain ⟨_,_,_,next⟩ := NU8ParallelWireIO.thenIO ran
+    exact (EST.Out.ok.inj next).1
+  · exact (EST.Out.ok.inj ran).1
+
 /-- A trace consists only of actually reached IO calls. In particular a
-negative at the transparent gate needs neither bundles nor recovery. -/
+shielded refusal has the reached shielded evidence and no recovery exchange. -/
 inductive Captured (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) :
     Nat → Option NU8MixedShieldedWire.Limits → Observations → Prop where
   | stopped {cap a e} (sa : Emitted (scripts u c cap) a) (stop : gate u c a = .error e) :
@@ -72,8 +115,13 @@ inductive Captured (u : Context) (c : Economics.Candidate) (p : MixedShielded.Pl
   | refused {cap a k log e} (sa : Emitted (scripts u c cap) a) (next : gate u c a = .ok ())
       (sb : Emitted (bundles u p k log) (.error e)) :
     Captured u c p cap (some k) ⟨strip a,.error e,.error (bundleError e)⟩
+  | shieldedRefused {cap a k log es rows e} (sa : Emitted (scripts u c cap) a)
+      (next : gate u c a = .ok ()) (sb : Emitted (bundles u p k log) (.ok (es,rows)))
+      (stop : shieldedVerdict u p es = .error e) :
+    Captured u c p cap (some k) ⟨strip a,.ok es,.error e⟩
   | complete {cap a k log es rows trace r} (sa : Emitted (scripts u c cap) a) (next : gate u c a = .ok ())
-      (sb : Emitted (bundles u p k log) (.ok (es,rows))) (sr : Emitted (recover u c trace) r) :
+      (sb : Emitted (bundles u p k log) (.ok (es,rows))) (checked : shieldedVerdict u p es = .ok ())
+      (sr : Emitted (recover u c trace) r) :
     Captured u c p cap (some k) ⟨strip a,.ok es,r⟩
 
 private theorem enter {x : IO α} {s : World} {f : α → IO β} {P : β → Prop}
@@ -88,7 +136,7 @@ private theorem pureIO {v : α} {s : World} {f : α → IO β} {P : β → Prop}
     (next : Returns (f v) s P) : Returns (pure v >>= f) s P := next
 
 private def Explained (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) (out : Result) :=
-  ∃ cap k x, Captured u c p cap k x ∧ replay u.providers.scripts.pq.identity c x = out
+  ∃ cap k x, Captured u c p cap k x ∧ orderedReplay u c p x = out
 
 private theorem stopped {u c p cap a e} (sa : Emitted (scripts u c cap) a) (stop : gate u c a = .error e) :
     Explained u c p (.error e) := by
@@ -96,22 +144,30 @@ private theorem stopped {u c p cap a e} (sa : Emitted (scripts u c cap) a) (stop
   cases a with
   | error cause => cases stop; rfl
   | ok t =>
-    simp only [gate,replay,strip,Except.map,Except.mapError,bind,Except.bind] at stop ⊢
+    simp only [gate,orderedReplay,replay,strip,Except.map,Except.mapError,bind,Except.bind] at stop ⊢
     split at stop <;> simp_all [pure,Except.pure]
 
 private theorem refuse {u c p cap t k log e} (sa : Emitted (scripts u c cap) (.ok t))
     (next : gate u c (.ok t) = .ok ()) (sb : Emitted (bundles u p k log) (.error e)) :
     Explained u c p (.error (bundleError e)) := by
   refine ⟨_,_,_,.refused sa next sb,?_⟩
-  simp only [gate,replay,strip,Except.map,Except.mapError,bind,Except.bind] at next ⊢
+  simp only [gate,orderedReplay,replay,strip,Except.map,Except.mapError,bind,Except.bind] at next ⊢
+  split at next <;> simp_all [pure,Except.pure]
+
+private theorem blockedShielded {u c p cap t k log es rows e}
+    (sa : Emitted (scripts u c cap) (.ok t)) (next : gate u c (.ok t) = .ok ())
+    (sb : Emitted (bundles u p k log) (.ok (es,rows))) (stop : shieldedVerdict u p es = .error e) :
+    Explained u c p (.error e) := by
+  refine ⟨_,_,_,.shieldedRefused sa next sb stop,?_⟩
+  simp only [gate,orderedReplay,replay,stop,strip,Except.map,Except.mapError,bind,Except.bind] at next ⊢
   split at next <;> simp_all [pure,Except.pure]
 
 private theorem finish {u c p cap t k log es rows trace r} (sa : Emitted (scripts u c cap) (.ok t))
     (next : gate u c (.ok t) = .ok ()) (sb : Emitted (bundles u p k log) (.ok (es,rows)))
-    (sr : Emitted (recover u c trace) r) :
+    (checked : shieldedVerdict u p es = .ok ()) (sr : Emitted (recover u c trace) r) :
     Explained u c p (r.map fun replies => ⟨t.answers,t.old,es,replies⟩) := by
-  refine ⟨_,_,_,.complete sa next sb sr,?_⟩
-  simp only [gate,replay,strip,Except.map,Except.mapError,bind,Except.bind] at next ⊢
+  refine ⟨_,_,_,.complete sa next sb checked sr,?_⟩
+  simp only [gate,orderedReplay,replay,checked,strip,Except.map,Except.mapError,bind,Except.bind] at next ⊢
   split at next <;> cases r <;> simp_all [pure,Except.pure]
 
 private theorem factor (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) (s : World)
@@ -170,20 +226,67 @@ private theorem factor (u : Context) (c : Economics.Candidate) (p : MixedShielde
         by_cases noRows : rs.isEmpty = true <;> simp only [noRows,↓reduceIte]
         case' pos => refine bindIO ?_; intro _ _
         all_goals
-          refine bindIO ?_; intro recLog _
-          refine enter (x := recover u c recLog) ?_; intro r _ sr
-          refine bindIO ?_; intro _ _
-          refine bindIO ?_; intro _ _
-          apply ret
-          exact finish sa next sb sr
+          refine enter (x := NU8Acceptance.checkBeforeRecovery u.providers u.log p es) ?_
+          intro checked _ verdict
+          have seen := shielded_return (u := u) verdict
+          cases checked with
+          | error e => exact ret (blockedShielded sa next sb seen)
+          | ok accepted =>
+            cases accepted
+            refine bindIO (x := IO.mkRef ([] : List Json)) ?_; intro recLog _
+            refine enter (x := recover u c recLog) ?_; intro r _ sr
+            refine bindIO ?_; intro _ _
+            refine bindIO ?_; intro _ _
+            apply ret
+            exact finish sa next sb seen sr
 
 /-- Factor the *actual* selected collector at its actual world token. No
 success of cryptography or availability of a later family is assumed. -/
 theorem captured {u c p s out w}
     (coins : (TypedCoinReport.report s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
       c.prepared.proposal).isOk) (ran : execute u c p s = .ok out w) :
-    ∃ cap k x, Captured u c p cap k x ∧ replay u.providers.scripts.pq.identity c x = out :=
+    ∃ cap k x, Captured u c p cap k x ∧ orderedReplay u c p x = out :=
   factor u c p s coins out w ran
+
+/-- The factorization applies to a serial or pool-backed call. A conclusive
+shielded refusal in the reached packet vector has no captured recovery. -/
+theorem Captured.shielded_refusal {u c p cap k x es failure}
+    (seen : Captured u c p cap k x) (packets : x.bundles = .ok es)
+    (denied : shieldedVerdict u p es = .error failure) :
+    x.recovery = .error failure := by
+  cases seen with
+  | stopped => cases packets
+  | refused => cases packets
+  | shieldedRefused _ _ _ stop =>
+    cases packets
+    cases Except.error.inj (stop.symm.trans denied)
+    rfl
+  | complete _ _ _ checked _ =>
+    cases packets
+    cases checked.symm.trans denied
+
+/-- A successful recovery result is from the actual source-bound collector
+call, and the selected shielded verdict was already successful. -/
+theorem Captured.recovery_entry {u c p cap k x r}
+    (seen : Captured u c p cap k x) (recovered : x.recovery = .ok r) :
+    ∃ es ref, x.bundles = .ok es ∧ shieldedVerdict u p es = .ok () ∧
+      Emitted (recover u c ref) (.ok r) := by
+  cases seen with
+  | stopped => cases recovered
+  | refused => cases recovered
+  | shieldedRefused => cases recovered
+  | complete _ _ _ checked actual =>
+    cases recovered
+    exact ⟨_,_,rfl,checked,actual⟩
+
+/-- Changing the unreached recovery result, including to a capability
+failure, cannot mask an earlier reached shielded rejection. -/
+theorem ordered_refusal {u c p es failure a later}
+    (transparent : gate u c (.ok a) = .ok ())
+    (denied : shieldedVerdict u p es = .error failure) :
+    orderedReplay u c p ⟨strip (.ok a),.ok es,later⟩ = .error failure := by
+  simp only [gate,orderedReplay,replay,denied,strip,Except.map,Except.mapError,bind,Except.bind] at transparent ⊢
+  split at transparent <;> simp_all [pure,Except.pure]
 
 structure Run (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) where
   before : World
@@ -417,7 +520,10 @@ private theorem interpret_trace {e : Environment c p} {mode log cap l x}
     · obtain ⟨xs,v⟩ := rows on
       obtain ⟨ys,b⟩ := issued on
       exact ⟨⟨xs,ys,[]⟩,v,by rw [passed]; exact b,by rw [passed,← w]; rfl⟩
-  | complete sa next sb sr =>
+  | shieldedRefused _ _ _ denied =>
+    rw [native_shielded_verdict (congrArg NU8Recovery.Selection.mode e.nativeRecovery)] at denied
+    contradiction
+  | complete sa next sb _ sr =>
     obtain ⟨a,rows⟩ := script (e := e) sa
     have passed := (check_gate a).trans next
     cases quota _ rfl
@@ -435,7 +541,7 @@ private theorem reconstruct {e : Environment c p} {mode log}
     (r : Run (ctx e.pool e.providers mode log) c p) (config : r.configured e.cap (limits e.pool)) :
     r.result = replay e.build c e.model ∧ (mode = true → ∃ rows, Entered e log rows) := by
   obtain ⟨trace,eq⟩ := (captured r.coins r.ran).choose_spec.choose_spec.choose_spec
-  rw [← eq]
+  rw [← eq, ordered_native (congrArg NU8Recovery.Selection.mode e.nativeRecovery)]
   exact interpret_trace (e := e) trace config.1 config.2
 
 theorem reconstruction (r : Execution b other c p) :

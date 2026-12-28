@@ -15,8 +15,11 @@ abbrev Raw := Except IO.Error IO.Process.Output
 abbrev Result := Except Failure Replies
 abbrev Row := Entry (Result × List Json)
 
+@[no_expose] def workerUsing (collect : NU8ParallelWire.RecoveryCollector) (j : RecoveryJob) : IO Row :=
+  NU8ParallelWire.recoverUsing collect j
+
 @[no_expose] def worker (exe : String) (j : RecoveryJob) : IO Row :=
-  NU8ParallelWire.recover exe j
+  workerUsing (NU8Recovery.collect exe) j
 
 def exchange (exe : String) (j : RecoveryJob) : IO Raw :=
   (IO.Process.output {cmd := "python3", args := #["-I", "-S", "tools/nu8_recovery_exchange.py",exe]}
@@ -67,6 +70,61 @@ theorem reference {exe j raw log s r t} (law : Native exe j raw)
       rw [ite_eq_right exit]
       cases parsed : Json.parse run.stdout <;> simp only [parsed] at ran <;> cases ran <;> rfl
   · cases ran; simp only [ready]; rfl
+
+/-- Exact bytes of the frame offered to the native child and of the
+supervised handoff to Lean. On an unsuccessful spawn the first count is
+zero. Refused body bytes that the supervisor discards are not handoff bytes. -/
+def nativeFrame (j : RecoveryJob) (run : IO.Process.Output) : Json :=
+  let q := NU8Recovery.request j
+  let parsed := Json.parse run.stdout
+  let sent := if run.exitCode == 11 then 0 else (q.compress ++ "\n").utf8ByteSize
+  .mkObj [("request",q),("exit",toJson run.exitCode.toNat),
+    ("response",parsed.toOption.getD (.str run.stdout)),("responseFrame",.str run.stdout),
+    ("requestBytes",toJson sent),("responseBytes",toJson run.stdout.utf8ByteSize)]
+
+/-- Connect frame sizes to the actual supervised exchange and the exact
+observer write, before decoding or classifying the SDK response. -/
+theorem native_frame_entered {exe j log s r t} (ready : j.ready = true)
+    (live : j.actions.isEmpty = false)
+    (fits : ¬ ((NU8Recovery.request j).compress ++ "\n").utf8ByteSize > 64 * 1024 * 1024)
+    (ran : NU8Recovery.collect exe j log s = .ok r t) :
+    match exchange exe j s with
+    | .ok (.ok raw) u => ∃ v, (show IO Unit from log.modify (nativeFrame j raw :: ·)) u = .ok () v
+    | _ => True := by
+  unfold NU8Recovery.collect at ran
+  simp only [ready,live,Bool.false_eq_true,↓reduceIte,fits] at ran
+  obtain ⟨raw,u,entered,after⟩ := thenIO ran
+  change exchange exe j s = .ok raw u at entered
+  rw [entered]
+  cases raw with
+  | error => trivial
+  | ok raw =>
+    obtain ⟨⟨⟩,v,wrote,_⟩ := thenIO after
+    exact ⟨v,wrote⟩
+
+/-- The parallel row's physical counters depend only on a native exchange
+row; sizes of a synthetic local observation are recorded separately. -/
+theorem worker_frame_accounting {collect : NU8ParallelWire.RecoveryCollector} {j s row t}
+    (ran : workerUsing collect j s = .ok row t) :
+    let rows := row.value.2
+    let native := rows.find? fun r => (r.getObjVal? "exit").isOk
+    let width := fun key => (native.bind fun r => (r.getObjValAs? Nat key).toOption).getD 0
+    row.requestBytes = width "requestBytes" ∧ row.responseBytes = width "responseBytes" ∧
+      row.localDiagnosticBytes = (rows.head?.filter fun r => (r.getObjVal? "implementation").isOk).map
+        (fun r => r.compress.utf8ByteSize + 1) := by
+  unfold workerUsing NU8ParallelWire.recoverUsing at ran
+  obtain ⟨_,_,_,ran⟩ := thenIO ran
+  obtain ⟨_,_,_,ran⟩ := thenIO ran
+  obtain ⟨_,_,_,ran⟩ := thenIO ran
+  cases ran
+  exact ⟨rfl,rfl,rfl⟩
+
+theorem worker_no_exchange {collect : NU8ParallelWire.RecoveryCollector} {j s row t}
+    (ran : workerUsing collect j s = .ok row t)
+    (none : (row.value.2.find? fun r => (r.getObjVal? "exit").isOk) = none) :
+    row.requestBytes = 0 ∧ row.responseBytes = 0 := by
+  obtain ⟨input,output,_⟩ := worker_frame_accounting ran
+  exact ⟨by simpa [none] using input,by simpa [none] using output⟩
 
 private theorem task {exe j raw s r t} (law : Native exe j raw)
     (ran : (NU8ParallelWire.recover exe j).toBaseIO s = ⟨r,t⟩) :

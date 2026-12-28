@@ -50,6 +50,7 @@ structure Entry (α : Type) where
   responseBytes : Nat := 0
   retainedBytes : Nat := 0
   stop : Bool := false
+  localDiagnosticBytes : Option Nat := none
 
 structure Receipt (β : Type) where
   start : Nat
@@ -113,14 +114,17 @@ private def observe (p : Pool) (family : String) (slot sent : Nat)
     (r : Receipt β) (site : Nat × Nat) (speculative : Bool) : BaseIO Unit := do
   let e := r.reply.toOption
   let joined ← IO.monoNanosNow
-  let row := Json.mkObj [("family",.str family),("slot",toJson slot),("occurrence",toJson site.1),
+  let fields := [("family",Json.str family),("slot",toJson slot),("occurrence",toJson site.1),
     ("input",toJson site.2),("dispatchNs",toJson sent),("startNs",toJson r.start),
     ("endNs",toJson r.finish),("joinNs",toJson joined),("speculative",toJson speculative),
     ("status",.str ((e.map (·.status)).getD "worker-error")),("operations",toJson ((e.map (·.operations)).getD 0)),
     ("requestBytes",toJson ((e.map (·.requestBytes)).getD 0)),("responseBytes",toJson ((e.map (·.responseBytes)).getD 0)),
     ("retainedBytes",toJson ((e.map (·.retainedBytes)).getD 0)),
     ("extra",if speculative then (e.map (·.observation)).getD .null else .null)]
-  p.tasks.modify (·.push row)
+  let fields := match e.bind (·.localDiagnosticBytes) with
+    | none => fields
+    | some size => ("localDiagnosticBytes",toJson size) :: fields
+  p.tasks.modify (·.push (Json.mkObj fields))
 
 open NU8ParallelDispatch (Driver Executed Summary World)
 
