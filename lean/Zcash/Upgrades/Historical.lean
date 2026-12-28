@@ -235,7 +235,7 @@ theorem eraAt_nu6_3_active (consensus : Consensus) (height : Nat)
           | none => simp [eraAt, valid, nu8, nu7, legacy] at selected
           | some _ =>
             cases params : validNu7Parameters consensus <;>
-              simp [eraAt, valid, nu8, nu7, legacy, params] at selected
+              simp [eraAt, valid, nu8, nu7, legacy] at selected
 
 /-- Resolve the rules and ordered transition for a candidate. The replay uses
 this on its genesis-checked deployment; callers with a raw profile use `selectPolicy`. -/

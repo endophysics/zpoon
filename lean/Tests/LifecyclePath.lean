@@ -21,7 +21,7 @@ private def sinsemilla : NoteTree.Sinsemilla := fun _ _ => some high
 
 private theorem compatible : CompressionAgreement sinsemilla primitives := by
   intro level left right
-  rw [NoteTree.referenceMerge, dif_pos level.isLt]
+  rw [NoteTree.referenceMerge, dite_eq_left level.isLt]
   rfl
 
 private theorem merge_high {level : Nat} (bounded : level < NoteTree.depth) (left right : BaseField) :
