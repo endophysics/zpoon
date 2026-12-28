@@ -37,10 +37,11 @@ structure SaplingCreatorCall where
   inputs : OutputInputs
   proof : Span
 
-/-- The selected creator call is a row of the actual observed block, with
-its own parent history and its own verification transcript. -/
+/-- The selected creator call is a row of the block at this exact history
+index, with its own parent history and verification transcript. -/
 structure SelectedSaplingCreator (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
     (blocks : List AcceptedOccurrence) (site : SaplingOutputCoordinate) (call : SaplingCreatorCall) : Prop where
+  atBlock : blocks[site.blockIndex]? = some site.block
   history : FixedSaplingHistory sha hash tree (blocks.take site.blockIndex) call.parent
   observed : FixedSaplingStep sha hash tree call.parent site.block.raw call.time call.result
   owner : saplingRecord call.parent site.block.raw call.result = site.block
@@ -52,7 +53,7 @@ not require opening a binding signature or proving a creator balance. -/
 structure SaplingCreatorEvents (model : BalanceModel) (call : SaplingCreatorCall) : Prop where
   adapter : AdapterMeaning model.native call.receipt
   sound : BatchSound model.native model.algorithms call.source.job (call.plan.batch call.source)
-  extraction : FiniteExtraction Coordinates.group Concrete.primitives model.red model.algorithms model.extraction
+  extraction : OrderedProofExtraction Coordinates.group Concrete.primitives model.algorithms model.extraction
     (transcript call.source call.receipt call.plan)
 
 structure VerifiedSaplingCreator (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
@@ -78,7 +79,8 @@ theorem SaplingOutputAt.selectCreator {position leaf site}
   obtain ⟨_, view, original, indexed⟩ := modern
   obtain ⟨parent, time, result, source, receipt, plan, inputs, proof, history, observed, owner, selected⟩ :=
     history.concreteOutputAt initial origin.atBlock original origin.atTx indexed origin.atOutput
-  exact ⟨⟨parent, time, result, view, source, receipt, plan, inputs, proof⟩, history, observed, owner, selected⟩
+  exact ⟨⟨parent, time, result, view, source, receipt, plan, inputs, proof⟩, origin.atBlock,
+    history, observed, owner, selected⟩
 
 theorem SaplingOutputAt.verifyCreator {position leaf site creator}
     (origin : SaplingOutputAt sha hash blocks position leaf site)
@@ -124,7 +126,8 @@ theorem consume {n cut}
     (modern : ∀ site, SaplingOutputAt sha hash (blocks.take n) w.path.position.toNat w.oldCommitment.u site →
       ModernSaplingCreator sha hash site)
     (meaning : VerifierMeaning Coordinates.group model.algorithms Concrete.primitives model.red)
-    (events : ∀ site creator, SelectedSaplingCreator sha hash (blocks.take n) site creator → SaplingCreatorEvents model creator)
+    (events : ∀ site creator, SaplingOutputAt sha hash (blocks.take n) w.path.position.toNat w.oldCommitment.u site →
+      SelectedSaplingCreator sha hash (blocks.take n) site creator → SaplingCreatorEvents model creator)
     (unambiguous : ∀ site creator ws opening,
       VerifiedSaplingCreator sha hash (blocks.take n) w.path.position.toNat w.oldCommitment.u site creator model ws opening →
       ¬ SaplingOpening.ExtractionAmbiguity opening w)
@@ -145,7 +148,7 @@ theorem consume {n cut}
         ((txs.drop (ordinal + 1)).map Transaction.saplingBalance).sum := by
   obtain ⟨site, origin⟩ := (accepted.originOrCollision atCut positive).resolve_right noCollision
   obtain ⟨creator, ws, opening, verified, outcome⟩ :=
-    accepted.matchCreator atCut initial origin (modern site origin) meaning (events site)
+    accepted.matchCreator atCut initial origin (modern site origin) meaning (fun creator => events site creator origin)
   have agree := outcome.resolve_right fun failure => failure.elim (unambiguous _ _ _ _ verified) (binding _ _ _ _ verified)
   exact ⟨site, creator, ws, opening, verified, agree, accepted.freshParent, accepted.selected.state, accepted.equations,
     accepted.nullifier, accepted.signatureValid, accepted.selected.accounting, accepted.transactionAccounting.1,

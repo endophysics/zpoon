@@ -59,8 +59,10 @@ theorem ordinary {sha hash sinsemilla path heightIndex edge ordinal index tx tra
     (modern : ∀ site, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
       w.path.position.toNat w.oldCommitment.u site → ModernSaplingCreator sha hash site)
     (meaning : VerifierMeaning Coordinates.group model.algorithms Concrete.primitives model.red)
-    (events : ∀ site creator, SelectedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n)
-      site creator → SaplingCreatorEvents model creator)
+    (events : ∀ site creator, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
+      w.path.position.toNat w.oldCommitment.u site →
+      SelectedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n)
+        site creator → SaplingCreatorEvents model creator)
     (unambiguous : ∀ site creator inventory opening,
       VerifiedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
         w.oldCommitment.u site creator model inventory opening → ¬ SaplingOpening.ExtractionAmbiguity opening w)
@@ -85,6 +87,30 @@ theorem ordinary {sha hash sinsemilla path heightIndex edge ordinal index tx tra
     selected.accepted.consume atCut initial positive noCollision modern meaning events unambiguous binding
   exact ⟨cut, site, creator, inventory, opening, atCut, verified, agrees, fresh, nf, sig,
     selected.accepted.transactionAccounting.2.1, installed⟩
+
+-- A sibling at the same index (or absent altogether) cannot be selected,
+-- even when its prefix and observed step are otherwise valid.
+example {sha hash blocks site creator}
+    (discarded : blocks[site.blockIndex]? ≠ some site.block) :
+    ¬ SelectedSaplingCreator sha hash blocks site creator :=
+  fun selected => discarded selected.atBlock
+
+/-- Compare an already certified Spend against a later Spend in the added
+suffix without re-extracting the earlier call, assignment or witness. -/
+theorem repeatAfterExtension {sha hash sinsemilla path heightIndex edge ordinal index tx transaction spend call model ws w}
+    {suffix tip j edge' ord' i' tx' view' spend' call' model' ws' w'}
+    (selected : RetainedSaplingLifecycle sha hash sinsemilla path heightIndex edge ordinal index tx transaction spend call model ws w)
+    (extension : Branch.Forward sha hash sinsemilla tree path suffix tip)
+    (other : RetainedSaplingLifecycle sha hash sinsemilla tip j edge' ord' i' tx' view' spend' call' model' ws' w')
+    (later : path.records.length ≤ j) :
+    SaplingNullifier.preimage w ≠ SaplingNullifier.preimage w' := by
+  have within : heightIndex < path.records.length := by
+    simpa using (List.getElem?_eq_some_iff.mp selected.owned).1
+  apply (selected.extend extension).excludesRepeat other
+  intro same
+  have sameIndex := congrArg SaplingRepeat.Coordinate.block same
+  change heightIndex = j at sameIndex
+  omega
 
 /-- The zero case still authorizes the exact Spend and updates the current
 inventory. It requires no old path, creator, or collision exclusion. -/

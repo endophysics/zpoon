@@ -96,6 +96,38 @@ theorem publishedSaplingLifecycle {p : Branch.Interpreters} {root : Branch.Path}
     fixed ▸ checked
   exact retainedSaplingLifecycle history owned initial atTx indexed atRow concrete protocol events
 
+private theorem forwardPrefix {base tip : Branch.Path} {suffix : List Branch.Edge}
+    (extension : Branch.Forward sha hash sinsemilla tree base suffix tip)
+    (within : heightIndex < base.records.length) :
+    tip.records.reverse[heightIndex]? = base.records.reverse[heightIndex]? ∧
+      (Branch.occurrences tip).take heightIndex = (Branch.occurrences base).take heightIndex := by
+  have records : tip.records.reverse = base.records.reverse ++ suffix := by
+    simp [extension.records, List.reverse_append]
+  have lt : heightIndex < base.records.reverse.length := by simpa using within
+  have le : heightIndex ≤ (base.records.reverse.map Branch.occurrence).length := by simpa using within.le
+  exact ⟨by rw [records, List.getElem?_append_left lt],
+    by simp only [Branch.occurrences, records, List.map_append, List.take_append_of_le_length le]⟩
+
+private theorem cutHistory {base suffix tip}
+    (retained : Branch.Suffix base suffix tip) (history : Branch.BranchHistory sha hash sinsemilla tree tip) :
+    Branch.BranchHistory sha hash sinsemilla tree base := by
+  induction retained with
+  | here => exact history
+  | @next earlier parent issued source result _ ih =>
+    apply ih
+    generalize same : (⟨result.after, ⟨issued, source, parent.state, result⟩ :: parent.records⟩ : Branch.Path) =
+      tip at history
+    cases history with
+    | genesis _ => simpa using congrArg Branch.Path.records same
+    | @step previous _ _ _ prior _ =>
+      have records := List.cons.inj (congrArg Branch.Path.records same)
+      have state := congrArg Branch.Edge.before records.1
+      have parents : parent = previous := by
+        cases parent
+        cases previous
+        simp_all
+      exact parents.symm ▸ prior
+
 namespace RetainedSaplingLifecycle
 
 variable (selected : RetainedSaplingLifecycle sha hash sinsemilla path heightIndex edge ordinal index tx transaction
@@ -106,18 +138,35 @@ theorem insertion : SaplingRepeat.Insertion (Branch.occurrences path) ⟨heightI
   refine ⟨Branch.occurrence edge, tx, ?_, selected.accepted.atTx, selected.accepted.atRow⟩
   simp only [Branch.occurrences, List.getElem?_map, selected.owned, Option.map_some]
 
+/-- Keep the same indexed call, assignment and witness along a connected
+checked extension, without extracting anything again. -/
+theorem extend {suffix tip} (extension : Branch.Forward sha hash sinsemilla tree path suffix tip) :
+    RetainedSaplingLifecycle sha hash sinsemilla tip heightIndex edge ordinal index tx transaction
+      spend call model assignment w := by
+  have within : heightIndex < path.records.length := by
+    simpa using (List.getElem?_eq_some_iff.mp selected.owned).1
+  obtain ⟨owned, prior⟩ := forwardPrefix extension within
+  exact ⟨extension.history selected.history, owned.trans selected.owned, prior.symm ▸ selected.accepted⟩
+
+/-- Reuse the complete certificate on a retained cut of this path, provided
+its chronological records still include the spending edge. -/
+theorem cut {base suffix} (retained : Branch.Forward sha hash sinsemilla tree base suffix path)
+    (within : heightIndex < base.records.length) :
+    RetainedSaplingLifecycle sha hash sinsemilla base heightIndex edge ordinal index tx transaction
+      spend call model assignment w := by
+  obtain ⟨owned, prior⟩ := forwardPrefix retained within
+  exact ⟨cutHistory retained.suffix selected.history, owned.symm.trans selected.owned, prior ▸ selected.accepted⟩
+
 /-- Connected extension, including any intervening MMR epoch change, retains
 this exact original coordinate and its concrete nullifier in the current inventory. -/
 theorem persists {suffix tip} (extension : Branch.Forward sha hash sinsemilla tree path suffix tip) :
     SaplingRepeat.Insertion (Branch.occurrences tip) ⟨heightIndex, ordinal, index⟩ spend ∧
       tip.state.sapling.nullifiers[(Concrete.derive w).nullifier]? = some (Concrete.derive w).nullifier := by
-  have ordered : Branch.occurrences tip = Branch.occurrences path ++ suffix.map Branch.occurrence := by
-    simp [Branch.occurrences, extension.records, List.map_append]
-  have inserted : SaplingRepeat.Insertion (Branch.occurrences tip) ⟨heightIndex, ordinal, index⟩ spend :=
-    ordered.symm ▸ selected.insertion.append
+  have extended := selected.extend extension
+  have inserted := extended.insertion
   refine ⟨inserted, ?_⟩
-  rw [← selected.accepted.nullifier]
-  have inv := (extension.history selected.history).inventories.1
+  rw [← extended.accepted.nullifier]
+  have inv := extended.history.inventories.1
   apply (inv.nullifiers.contains_iff _).mpr
   obtain ⟨block, row, atBlock, atTx, atSpend⟩ := inserted
   exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨block, List.mem_of_getElem? atBlock,

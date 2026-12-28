@@ -114,20 +114,26 @@ theorem ConcreteOutputAt.orderedWitness {native alg red witnesses}
   subst call
   exact ⟨admitted, valid, ordered.outputs.atLeft atOutput.indexed⟩
 
-/-- When finite extraction is supplied, use its return on the actual
-transcript. One `Extraction.proofs` function fixes all such returns;
-there is no independent choice of a witness for each conclusion. -/
+/-- Proof extraction for the exact transcript and ordered plan rows, without
+extracting a binding key or pairing two returns. -/
+def OrderedProofExtraction (g : GroupOps) (p : Primitives) (alg : Algorithms)
+    (extraction : Extraction) (t : Transcript) : Prop :=
+  VerifiedProofs alg t → ∃ witnesses, extraction.proofs t = some witnesses ∧ Ordered g p t.plan witnesses
+
+/-- Use the extractor's return on the actual transcript. One `Extraction.proofs`
+function fixes all such returns; there is no independent choice of a witness
+for each conclusion. -/
 theorem ConcreteOutputAt.extract {native alg red extraction}
     (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
     (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
     (meaning : VerifierMeaning Coordinates.group alg Concrete.primitives red)
-    (finite : FiniteExtraction Coordinates.group Concrete.primitives red alg extraction (transcript source receipt plan)) :
+    (finite : OrderedProofExtraction Coordinates.group Concrete.primitives alg extraction (transcript source receipt plan)) :
     ∃ witnesses, extraction.proofs (transcript source receipt plan) = some witnesses ∧
       Ordered Coordinates.group Concrete.primitives plan witnesses ∧
       inputs.Admitted Coordinates.group ∧ alg.outputProof outputKey inputs.instanceValues (proof.extract raw) ∧
       ∃ w, witnesses.outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w := by
-  obtain ⟨witnesses, returned, ordered⟩ := finite.proofs (atOutput.accounting.use.verifiedProofs adapter sound)
+  obtain ⟨witnesses, returned, ordered⟩ := finite (atOutput.accounting.use.verifiedProofs adapter sound)
   exact ⟨witnesses, returned, ordered, atOutput.orderedWitness adapter sound meaning ordered⟩
 
 /-- Use the same Spend witness as any other theorem using this assignment,
