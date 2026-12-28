@@ -2889,11 +2889,14 @@ run_cmd do
     (``NU8ParallelScriptIO.collect, [``NU8ParallelVM.collect]),
     (``NU8ScriptReadbackWork.source_bound, [``NU8ScriptReadbackWork.checked_exact]),
     (``NU8ParallelIO.reconstruction, [``NU8ParallelIO.orderedReplay]),
-    (``attempt_installed_combined, [``NU8ScriptAcceptanceIO.attempt_checked, ``Checked.installed,
+    (``Checked.collector_returned, [``NU8ScriptAcceptanceIO.Checked.collector_returned,
+      ``NU8ScriptAcceptanceIO.Collector.run]),
+    (``returnedChecked_worlds, [``returnedChecked, ``NU8ScriptAcceptanceIO.attempt_checked]),
+    (``attempt_installed_combined, [``returnedChecked, ``NU8ScriptAcceptanceIO.attempt_checked, ``Checked.installed,
       ``ResidualScript.combined, ``script_truth]),
     (``retained_checked, [``NU8ScriptAcceptanceIO.attempt_checked]),
     (``publication_checked, [``NU8ScriptAcceptanceIO.attempt_checked, ``Selection.publishM]),
-    (``replayed_at, [``PublishedEdge]),
+    (``replayed_at, [``PublishedEdge, ``CheckedReplay.Along]),
     (``PublishedEdge.installed_combined, [``Checked.installed_combined]),
     (``replay_combined_meaning, [``historical_publication_truth, ``Checked.installed_combined, ``script_truth])]
   for (root, required) in checks do
@@ -2915,7 +2918,8 @@ run_cmd do
     for dep in [``NU8ScriptBackend.options, ``NU8ScriptBackend.call, ``V7LegacyProbe.answer,
         ``NU8OldScript.answer, ``NU8ParallelVM.collect, ``Historical.ScriptBackend.ownedFor,
         ``Zcash.Validation.Historical.ScriptDigest.messageM, ``Zcash.Validation.Historical.ScriptHashes.hash,
-        ``Zcash.Validation.Historical.ScriptEcdsa.verify, ``Acceptance.Transparent.scriptCheck] do
+        ``Zcash.Validation.Historical.ScriptEcdsa.verify, ``Acceptance.Transparent.scriptCheck,
+        ``Acceptance.Transparent.readbackLegacy] do
       unless used.contains dep do throwError "{root} omitted {dep}"
     for dep in used do
       let some d := env.find? dep | throwError "unavailable runtime: {dep}"

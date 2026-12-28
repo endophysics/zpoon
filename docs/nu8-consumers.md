@@ -59,7 +59,9 @@ necessarily a Script rejection. `scriptMode` reports a non-native
 selection. Combined mode needs no Script primitive worker; independent
 verdict receipts, PQ authorization, shielded jobs and other validation
 gates still have their own owners. Parallel collection reconstructs
-source order before publication. This does not guarantee availability,
+source order before publication. A later PQ refusal does not mask a
+bad answer to a reached local V7 legacy operation. This check does not
+inspect unreached V5/V6 work. It does not guarantee availability,
 identical timeout behavior, or unforgeability.
 
 Import `Zcash.Experimental.NU8.Acceptance.ScriptLocalSource` for
@@ -67,8 +69,13 @@ Import `Zcash.Experimental.NU8.Acceptance.ScriptLocalSource` for
 `old_input`. These specialize the reached primitive meanings without
 removing residual authorization, receipt, parent or deployment conditions.
 Use `Zcash.Runtime.NU8ScriptInstalledPublication` for the retained
-publication bridge. The configured H602 mixed candidate and late
-refusal are original-block exercises, not a public activation.
+publication bridge. `attempt_installed_combined` takes residual laws
+for the production collector's returned answers on that run.
+`CheckedReplay.Along` restricts the corresponding publication laws to
+the returned witnesses on the replacement path. See the separate
+[production proof client](../examples/downstream/NU8ScriptRuntime.lean).
+The configured H602 mixed candidate and late refusal are original-block
+exercises, not a public activation.
 
 ```sh
 python3 -B tools/public_consumer.py --target NU8ScriptLocal
