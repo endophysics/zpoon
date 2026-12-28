@@ -2,13 +2,13 @@
 """AEAD component qualification. `read` uses only Python and bundle-local data."""
 import argparse
 from copy import deepcopy
-from hashlib import sha256
+from hashlib import blake2b, sha256
 import json
 from pathlib import Path
 import random
 import re
 
-from ironwood_recovery_reference import _block
+from ironwood_recovery_reference import ROLES, _block
 from sapling_recovery_reference import source_outputs
 
 LIMIT = ((1 << 32) - 1) * 64
@@ -220,6 +220,25 @@ def sapling_original(bundle):
     return raw, traces
 
 
+def ironwood_stage(action, calls, status):
+    """Check the keyed operations and the first comparison reached after authentication."""
+    require(len(action) == 820 and tuple(c['role'] for c in calls) == ROLES, 'Ironwood operation order')
+    cmx, epk = action[96:128], action[128:160]
+    for i, person, payload in (
+        (0, b'Zcash_Orchardock', bytes(32) + action[:32] + cmx + epk),
+        (4, b'Zcash_OrchardKDF', bytes.fromhex(calls[3]['output']) + epk),
+    ):
+        key = blake2b(payload, digest_size=32, person=person).hexdigest()
+        require(calls[i]['input'] == (person + payload).hex() and calls[i]['output'] == key and
+                calls[i+1]['input'][:64] == key, 'Ironwood decryption key binding')
+    require(calls[5]['output'].startswith('03'), 'Ironwood V3 note')
+    commit, public = (bytes.fromhex(calls[i]['output']) for i in (10, 11))
+    require(len(commit) == len(public) == 32, 'Ironwood comparison widths')
+    actual = ('commitmentMismatch' if commit != cmx else
+              'ephemeralKeyMismatch' if public != epk else 'ok')
+    require(status == actual, 'Ironwood first failed comparison')
+
+
 def recovery(bundle):
     cases = []
 
@@ -243,7 +262,10 @@ def recovery(bundle):
                 if control == 'skip-owned-answer' or control == 'allow-owner-failure-fallback' and observed is None:
                     continue
             reached.append(dict(role=role, input=c['input'], supplied=c['output'], local=observed))
-            if observed != c['output'] or role == 'note' and status == 'plaintextVersion':
+            if observed is None or observed != c['output']:
+                require(status == 'transcript', 'owned disagreement before claimed stage: ' + id)
+                break
+            if role == 'note' and status == 'plaintextVersion':
                 break
         result = dict(status=status)
         if status == 'ok':
@@ -310,15 +332,29 @@ def recovery(bundle):
                 trace['calls'][5]['output'] == trace['sdkPlaintext'] == case['sdk']['plaintext'],
                 'original Ironwood source and plaintext')
         put(f'ironwood-native-action-{i}', 'ironwood', raw, start, trace['calls'])
+        ironwood_stage(raw[start:stop], trace['calls'], 'ok')
     # Only the two authenticated late failures are run by this component.
     later = [c for c in iron['negatives'] if c['id'] in ('late-commit', 'late-epk')]
     require([c['id'] for c in later] == ['late-commit', 'late-epk'], 'original Ironwood late failure roster')
+    first = iron['positives'][0]['trace']['calls']
+    alternate = iron['alternate']['trace']
     for case in later:
         require(case['sdk'] is None, 'original SDK later negative')
         late_commit = case['id'] == 'late-commit'
-        put('ironwood-' + case['id'], 'ironwood', bytes.fromhex(case['action']), 0,
-            case['calls'][:11] if late_commit else case['calls'],
-            'commitmentMismatch' if late_commit else 'ephemeralKeyMismatch')
+        status = 'commitmentMismatch' if late_commit else 'ephemeralKeyMismatch'
+        action, calls = bytes.fromhex(case['action']), case['calls']
+        put('ironwood-' + case['id'], 'ironwood', action, 0, calls[:11] if late_commit else calls, status)
+        ironwood_stage(action, calls, status)
+        # Bind the mismatch to the SDK donors. The first case changes only the
+        # encrypted note; the second rekeys both ciphertexts for Action 1's epk.
+        if late_commit:
+            alt = bytes.fromhex(alternate['action'])
+            require(action == raw[:160] + alt[160:740] + raw[740:820] and
+                    equal(calls, first[:5] + alternate['calls'][5:]), 'Ironwood alternate note source')
+        else:
+            require(action[:160] == raw[:128] + raw[948:980] and equal(calls[2:4], first[2:4]) and
+                    equal(calls[6:], first[6:]) and all(calls[i]['output'] == first[i]['output'] for i in (1, 5)),
+                    'Ironwood alternate ephemeral key source')
     return cases
 
 
