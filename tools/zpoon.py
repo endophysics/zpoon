@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import shlex
@@ -120,7 +119,8 @@ def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
             if bridges.get(claim["id"]) == claim["declaration"] and claim["declaration"] in certificates}
 
 
-def current_model(plain: dict) -> tuple[dict, dict]:
+def current_model(plain: dict, *, closure=None, closure_checkpoint: bool = False,
+                  closure_targets: tuple[str, ...] = ()) -> tuple[dict, dict]:
     module_audits.check(ROOT)
     vendor = locked_vendor_files(ROOT, required=True)
     modules, applications = selected_modules()
@@ -129,10 +129,28 @@ def current_model(plain: dict) -> tuple[dict, dict]:
     lean = checked_lean_toolchain(ROOT, reported)
     audited = [*modules, *applications, "Zcash.Meta.CompilerLowering", "Zcash.Meta.IntegrityExport",
                "Zcash.Meta.IronwoodAudit"]
-    run_checked([LAKE, "build", *("+" + module for module in audited), "Tests", "ironwood_compare"], ROOT / "lean")
+    if closure is None:
+        run_checked([LAKE, "build", *("+" + module for module in audited), "Tests", "ironwood_compare"], ROOT / "lean")
     for name, pin in expected_git_packages().items():
         pinned_git_checkout(package_source_root(ROOT / "lean", name), pin["rev"], untracked=True)
-    integrity.verify_artifact_groups(ROOT, audited, lake=LAKE)
+    changed = None
+    if closure is not None:
+        import changed_closure
+        try:
+            changed = changed_closure.update(
+                ROOT, closure, modules, applications, targets=tuple(dict.fromkeys(("ironwood_compare", *closure_targets))),
+                extra_modules=("Zcash.Meta.IntegrityExport", "Zcash.Meta.IronwoodAudit", "Tests"),
+                lake=LAKE, reviewed_vendor=vendor)
+        except changed_closure.UnresolvedClosure as error:
+            print("changed-closure", json.dumps({"status": "unresolved", "reason": str(error),
+                                                "fallback": None if closure_checkpoint else "uncached full producer"}),
+                  file=sys.stderr)
+            if closure_checkpoint:
+                raise
+            run_checked([LAKE, "build", *("+" + module for module in audited), "Tests", "ironwood_compare",
+                         *closure_targets], ROOT / "lean")
+    if changed is None:
+        integrity.verify_artifact_groups(ROOT, audited, lake=LAKE)
     upgrade_identities.verify_lean(ROOT, lake=LAKE)
     native_semantics.verify_elaborated(ROOT, plain["historical_primitives"], lake=shlex.quote(LAKE))
     with tempfile.TemporaryDirectory(prefix="zpoon-ironwood-audit-") as temporary:
@@ -158,39 +176,17 @@ def current_model(plain: dict) -> tuple[dict, dict]:
                                 "claims": _certificate_claims(plain["rules"], certificate_axioms)},
              "ironwood_certificate_axioms": certificate_axioms,
              "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
-    result = integrity.export_environment(ROOT, modules, lake=LAKE, reviewed_vendor=vendor)
-    missing = set(modules) - {row["module"] for row in result["modules"]}
-    if missing:
-        raise ValueError(f"private export missing selected modules: {sorted(missing)}")
-    # Each Lake executable owns a different root `main`, so Lean cannot import
-    # two worker roots together. Audit each real executable environment, merge
-    # shared owned declarations once, and give those root symbols a module key.
-    declared = {row["name_text"]: row for row in result["declarations"]}
-    imported = {row["module"]: row for row in result["modules"]}
-    violations = {json.dumps(row, sort_keys=True) for row in result["integrity_violations"]}
-
-    def export_actor(child):
-        return integrity.export_environment(ROOT, [child], lake=LAKE, reviewed_vendor=vendor)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for module, env in zip(applications, pool.map(export_actor, applications), strict=True):
-            for row in env["declarations"]:
-                name = row["name_text"]
-                if row["home_module"] == module and name == "main":
-                    name = module + "#main"
-                    row = {**row, "name_text": name}
-                declared.setdefault(name, row)
-            for row in env["modules"]:
-                imported.setdefault(row["module"], row)
-            for axiom, owner in env["axiom_modules"].items():
-                if result["axiom_modules"].setdefault(axiom, owner) != owner:
-                    raise ValueError(f"conflicting axiom owner: {axiom}")
-            for row in env["integrity_violations"]:
-                violations.add(json.dumps(row, sort_keys=True))
-    result["declarations"] = [declared[name] for name in sorted(declared)]
-    result["modules"] = [imported[name] for name in sorted(imported)]
-    result["integrity_violations"] = [json.loads(row) for row in sorted(violations)]
-    return model, result
+    if changed is None or closure_checkpoint:
+        full = integrity.export_selected_environment(ROOT, modules, applications, lake=LAKE, reviewed_vendor=vendor)
+        if changed is None:
+            return model, full
+        if changed.export != full:
+            raise ValueError("incremental integrity export differs from the uncached complete export")
+    print("changed-closure", json.dumps({"manifest": str(closure.output / "closure.json"),
+                                        "sha256": changed.seal, "source": changed.record["source"],
+                                        "effective": changed.record["effective"],
+                                        "uncached_comparison": closure_checkpoint}, sort_keys=True))
+    return model, changed.export
 
 
 def check_rust_layers(root: Path) -> None:
@@ -435,6 +431,14 @@ def main() -> int:
     contract = sub.add_parser("contract", help="inspect or explicitly replace the selected integrity contract")
     contract.add_argument("action", choices=("diff", "update", "ironwood-axioms"))
     contract.add_argument("--apply", action="store_true")
+    contract.add_argument("--closure-output", type=Path, help="record a fresh selected changed-closure manifest")
+    contract.add_argument("--closure-base", type=Path, help="compact independently selected closure.json")
+    contract.add_argument("--closure-base-sha256", help="expected immutable closure manifest SHA-256")
+    contract.add_argument("--closure-checkpoint", action="store_true", help="compare against a fresh uncached complete export")
+    contract.add_argument("--closure-target", action="append", default=[], help="also link a registered Lake executable")
+    contract.add_argument("--closure-retain-artifacts", action="store_true", help="retain workspace source and audit companions")
+    contract.add_argument("--closure-logs", type=Path, help="retain original subprocess streams in a fresh directory")
+    contract.add_argument("--export-sha256", help="require an independently measured complete export digest")
     docs = sub.add_parser("docs", help="generate or check the requirements coverage view")
     docs.add_argument("--check", action="store_true")
     docs.add_argument("--observations", type=Path, help="render a named runtime result to stdout, without changing documentation")
@@ -553,10 +557,35 @@ def main() -> int:
         if args.command == "contract":
             if args.apply != (args.action == "update"):
                 parser.error("contract replacement requires exactly `contract update --apply`")
+            closure_options = (args.closure_output, args.closure_base, args.closure_base_sha256, args.closure_checkpoint,
+                               args.closure_target, args.closure_retain_artifacts, args.closure_logs)
             if args.action == "ironwood-axioms":
+                if any(closure_options) or args.export_sha256:
+                    parser.error("closure options require `contract diff` or `contract update`")
                 print(json.dumps(ironwood_axiom_candidate(), indent=2, sort_keys=True))
                 return 0
-            current, exported = current_model(model)
+            if bool(args.closure_base) != bool(args.closure_base_sha256) or (
+                    not args.closure_output and any(closure_options[1:])):
+                parser.error("closure base and seal must be provided together, with --closure-output")
+            closure = None
+            if args.closure_output:
+                from changed_closure import Request
+                base = (args.closure_base.absolute(), args.closure_base_sha256) if args.closure_base else None
+                # Qualification source identities are immutable historical
+                # contracts. Add root documentation only to this view's source
+                # identity, rather than relabeling existing execution receipts.
+                source = integrity.digest({"policy": "zpoon.integrity.source.v1", "qualification": source_closure(ROOT),
+                                           "root_docs": {path.name: identity(path)["sha256"]
+                                                         for path in sorted(ROOT.glob("*.md"))}})
+                closure = Request(fresh_dir(args.closure_output), source, base=base,
+                                  retained=args.closure_retain_artifacts,
+                                  logs=args.closure_logs.resolve() if args.closure_logs is not None else None)
+            current, exported = current_model(model, closure=closure, closure_checkpoint=args.closure_checkpoint,
+                                              closure_targets=tuple(args.closure_target))
+            export_sha = integrity.digest(exported)
+            print("effective integrity export", export_sha)
+            if args.export_sha256 not in (None, export_sha):
+                raise ValueError("effective integrity export differs from the independently measured digest")
             candidate = integrity.propose(ROOT, current, exported)
             if CONTRACT.exists():
                 selected = integrity.read_contract(CONTRACT)

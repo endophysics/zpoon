@@ -19,6 +19,7 @@ private structure Arguments where
   ownedPrefixes : Array String
   dependencyModules : NameSet
   checkClosure : Bool
+  graphOnly : Bool
 
 private def moduleName (text : String) : Except String Name :=
   if text.isEmpty then
@@ -27,7 +28,8 @@ private def moduleName (text : String) : Except String Name :=
     .ok text.toName
 
 private partial def parseArguments (arguments : List String) : Except String Arguments :=
-  go arguments { modules := #[], ownedPrefixes := #[], dependencyModules := {}, checkClosure := false }
+  go arguments { modules := #[], ownedPrefixes := #[], dependencyModules := {},
+                 checkClosure := false, graphOnly := false }
 where
   go : List String → Arguments → Except String Arguments
     | [], args =>
@@ -37,6 +39,7 @@ where
           .ok { args with ownedPrefixes := if args.ownedPrefixes.isEmpty then #["Zcash"] else args.ownedPrefixes }
     | "--" :: rest, args => go rest args
     | "--check-closure" :: rest, args => go rest { args with checkClosure := true }
+    | "--graph-only" :: rest, args => go rest { args with checkClosure := true, graphOnly := true }
     | "--module" :: module :: rest, args => do
         go rest { args with modules := args.modules.push (← moduleName module) }
     | "--owned-prefix" :: ownedPrefix :: rest, args =>
@@ -319,14 +322,15 @@ private unsafe def exportInventory (arguments : Arguments) : IO Json := do
   let environment ← loadEnvironment arguments.modules
   -- Import each owned module's public interface independently of the privileged
   -- closure. A private name's spelling alone does not determine its visibility.
-  let publicModules := (Array.range environment.header.moduleNames.size).filterMap fun index => do
-    let name ← environment.header.moduleNames[index]?
-    let data ← environment.header.moduleData[index]?
-    if data.isModule && inventoriesDeclarations arguments name then some name else none
+  let publicModules := if arguments.graphOnly then #[] else
+    (Array.range environment.header.moduleNames.size).filterMap fun index => do
+      let name ← environment.header.moduleNames[index]?
+      let data ← environment.header.moduleData[index]?
+      if data.isModule && inventoriesDeclarations arguments name then some name else none
   let publicEnvironment ← if publicModules.isEmpty then pure none else
     some <$> Lean.importModules (level := .exported)
       (publicModules.map fun module => ({ module, isExported := true } : Import)) {}
-  let constants : Array (Name × ConstantInfo) :=
+  let constants : Array (Name × ConstantInfo) := if arguments.graphOnly then #[] else
     (environment.toKernelEnv.constants.fold (init := #[]) fun selected name info =>
       if isOwnedDeclaration environment arguments name then selected.push (name, info) else selected
     ).qsort fun (left, _) (right, _) => Name.lt left right

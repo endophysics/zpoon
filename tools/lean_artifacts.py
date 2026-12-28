@@ -343,10 +343,34 @@ def search_path(lean: Path, *roots: Path, source_only: bool = False) -> str:
     return os.pathsep.join(paths)
 
 
+MODULE_COMPANIONS = ('.olean', '.olean.server', '.olean.private', '.ir', '.ir.sig')
+
+
 def module_files(olean: Path) -> dict[str, Path]:
     """Return the complete public/private/interpreter artifact group."""
     if olean.suffix != '.olean':
         raise ValueError('expected an .olean path')
     stem = olean.with_suffix('')
-    return {suffix: Path(str(stem) + suffix) for suffix in
-            ('.olean', '.olean.server', '.olean.private', '.ir', '.ir.sig')}
+    return {suffix: Path(str(stem) + suffix) for suffix in MODULE_COMPANIONS}
+
+
+def compiled_module_files(olean: Path, *, split: bool) -> dict[str, Path]:
+    """Use the compiled module mode, not the presence of optional-looking files."""
+    files = module_files(olean)
+    if split:
+        return files
+    if any(path.exists() or path.is_symlink() for suffix, path in files.items() if suffix != '.olean'):
+        raise ValueError(f'legacy module has stale split companions: {olean}')
+    return {'.olean': olean}
+
+
+def lake_executables(lean: Path) -> dict[str, str]:
+    """Return the executable targets registered by this Lake workspace."""
+    executable = {}
+    for row in _project_config(lean / 'lakefile.toml').get('lean_exe', []):
+        name, root = row.get('name'), row.get('root')
+        if (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9-]*', name)
+                or name in executable or not isinstance(root, str) or not root):
+            raise ValueError('invalid or ambiguous Lake executable')
+        executable[name] = root
+    return executable
