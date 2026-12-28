@@ -136,7 +136,7 @@ def OrderedProofExtraction (g : GroupOps) (p : Primitives) (alg : Algorithms)
 /-- Use the extractor's return on the actual transcript. One `Extraction.proofs`
 function fixes all such returns; there is no independent choice of a witness
 for each conclusion. -/
-theorem ConcreteOutputAt.proofOpening {native alg extraction}
+theorem ConcreteOutputAt.proofOpening {native alg} {extraction : Transcript → Option Witnesses}
     (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
     (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
