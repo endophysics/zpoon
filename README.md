@@ -9,9 +9,11 @@ state effects, and publishes only a checked result. A failed check does not
 publish its candidate state.
 
 Main covers active and historically required rules within its documented
-scope. Its opt-in historical workers check Sapling trees and the
-deterministic operations of Sapling V2 and Ironwood V3 coinbase recovery
-locally. Sapling Spend-witness reasoning has a separate conditional API.
+scope. Historical workers can check Script hashes and ECDSA, Sapling trees,
+Sprout global and transaction-local trees, and deterministic Sapling V2 and
+Ironwood V3 coinbase recovery locally. A separate [Sapling lifecycle API](docs/public-api.md#conditional-sapling-lifecycle)
+relates verified Spends to earlier Outputs under explicit witness and
+security assumptions. The validator does not recover private witnesses.
 Configured NU8/V7 acceptance is opt-in on the experimental branch. The
 [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers

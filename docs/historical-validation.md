@@ -178,6 +178,38 @@ ordinary proof, signature, tree, accounting and history checks. No change
 to V4 recovery, no adoption for V7, and no claim about side channels or the
 security of an encryption service.
 
+### Local Sprout construction
+
+On `redjubjub_history` or `redpallas_history`, add `--local-sprout` with
+the early tree options, before the concrete hash and Script options. On
+`pedersen_branch` put it after the tree mode. It composes with
+`--local-script`. Omission retains native completion. No later era gains
+an extra transaction format.
+
+`Zcash.Pools.Sprout.NoteTree` compresses the two wire-order children
+once from the SHA-256 IV, without final padding. The depth-29 reader
+checks the entire frontier, root and count; a readable encoding need not
+be the writer's shortest form. No JoinSplits means no rewriting of the
+current cache. Otherwise both commitments at each original occurrence
+extend the global tree in order. Each transaction has its own intermediate
+map; a JoinSplit can branch from an eligible older or intermediate tree.
+`sproutCompletion` reports the two results separately. Only the global
+extension becomes current.
+
+`Zcash.Chain.Historical.SproutProofs` covers pure and staged completion,
+empty-base interpretation, retained cuts and atomic replacement. Both
+native replies remain mandatory comparisons when applicable, not sources
+of the installed tree. Disagreement or missing support is a provider
+failure. The legacy PHGR adapter lacks the trace operation. Repeated-root
+comparison with first-insertion or external-first implementations requires
+consistent tree choices; local extension does not assume injectivity.
+Supplied parent fidelity, proof and signature verification, header and
+other pool checks remain separate.
+
+```sh
+python3 -B tools/public_consumer.py --target SproutTree
+```
+
 ## Greatest-work selection
 
 `historical_branch_probe` can take ownership of an already checked prefix and

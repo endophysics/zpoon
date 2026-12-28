@@ -81,6 +81,8 @@ combined H424 mixed-pool route. These results belong to the named revisions.
 | `redjubjub_history`, `redpallas_history`, `pedersen_branch` with `--local-script-hashes` | V1, effective V2 (including raw aliases), V3–V6: local RIPEMD160, SHA1, SHA256, HASH160, HASH256 and legacy signing SHA256d. | `ScriptCertified.hashes_input` retains only reached verification answers as Script primitive premises. `AcceptedInput.hash_operand_domain` derives the 520-byte limit and standard SHA-1 length from the indexed VM event, not for signing preimages. | `script_hashes_client` and original-transaction probe. No V7 adoption. |
 | Same workers with `--local-ecdsa` | Verify each reached key/DER/raw digest locally, including negative trials. Local SHA256, HASH256 and SHA leg of HASH160. | `ScriptCertified.ecdsa_input` retains only RIPEMD160 and SHA1 calls, including the transformed RIPEMD160 request. | Original transactions with supplied or resolved coins; not a new block format or signature policy. |
 | Same workers with `--local-script` (or both flags) | Both operations before continuation. No external Script primitive answers; transaction BLAKE, block SHA, trees, shielded authorization, recovery and headers retain their own selection. | `drive_replay`, `ScriptLocal.concrete_history`, `published_input`, `script_veto_retry`. Requires real prepared source, parent history and unrelated transport/validation conditions. | `script_local_installed`; configured-regtest history through H108 (funded V4 H101), retained replacement through H102. V1 supplied coins only. Not a claim of public ancestry, SHA-1 security or unforgeability. |
+| [Sapling lifecycle](#conditional-sapling-lifecycle) | Historical V5/V6 accepted Spend and verified creator, or V4 byte origin only. | `publishedSaplingLifecycle` selects the actual retained occurrence. `consume` is conditional on verifier, extraction and opening assumptions. | `SaplingLifecycle`; H425 creator and distinct H429 V5/V6 sibling observations, not two spends on one path. |
+| [`--local-sprout`](historical-validation.md#local-sprout-construction) | Supported historical JoinSplits; depth-29 raw compression, global extension and branching traces. | `SproutHistory.interprets` and `SproutCheckerRefines.publish` retain the selected construction. Receipt comparisons and other authorizations remain. | `SproutTree`; configured H106 global and last intermediate differ. Component checks of legacy proofs are not legacy trace support. |
 | V7 per-site Sapling signatures | Experimental branch only. | Neither V7 envelopes nor post-activation header checks are mainline APIs. | Use the experimental branch's `nu8_redjubjub_client` and selection evidence. |
 
 Deterministic signature correctness is not unforgeability, and derived bases
@@ -200,6 +202,33 @@ witness; the executable worker does not ask a provider for one.
 
 ```sh
 python3 -B tools/public_consumer.py --target sapling_prf_client --target sapling_authority_client
+```
+
+## Conditional Sapling lifecycle
+
+Import `Zcash.Chain.Historical.SaplingLifecycle`. In
+`Zcash.Validation.Historical.UtxoProvenance`, `FixedSaplingStep.lifecycle`
+and `publishedSaplingLifecycle` use the original transaction and Spend
+indices, the selected edge's prefix, and the same verified assignment as
+the signature, nullifier insertion and balance calculation. Select a
+registered anchor **occurrence**, not a unique height inferred from a root.
+
+For positive old value, `RetainedSaplingAnchor.originOrCollision` gives
+an original Output or a path-compression discrepancy. Concrete Jubjub
+commitments exclude the padding value. `AcceptedSaplingLifecycle.consume`
+uses the V5/V6 creator verifier and excludes that discrepancy, ambiguous
+point extraction and different normalized openings. V4 supports byte
+origin, not this creator verifier. `zeroValue` preserves authorization,
+insertion and accounting without claiming a path or creator.
+
+The extraction, batch, circuit, profile and checked-history conditions
+are premises. `RetainedSaplingLifecycle.excludesVerifiedSameNote` also
+requires consistent nullifier keys. Freshness uses the current inventory,
+not the old anchor. It does not exclude spending on mutually abandoned
+suffixes. Fixture reconstruction is not a network witness extractor.
+
+```sh
+python3 -B tools/public_consumer.py --target SaplingLifecycle
 ```
 
 ## Recovery-key operations

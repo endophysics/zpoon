@@ -189,6 +189,16 @@ Neither is a real network upgrade or a Zebra support claim.
 
 ## Integrity and observations
 
+With the pinned dependencies built, run
+`python3 -B tools/zpoon.py diagnostics --output NEW_DIRECTORY` to compare
+saved-source Lean CLI diagnostics with the settled language server and
+exercise a warning, its repair, warm replay and an infrastructure failure.
+For the maintained build inventory use
+`python3 -B tools/lean_diagnostics.py inventory BUILD_LOG --lean-root lean --require-explained`
+on the corresponding checkout. Replayed warnings are not fresh elaborations.
+The inventory separates vendor messages, pinned port syntax, required private
+audit imports and named public parameters from new first-party warnings.
+
 The selected contract binds source dispositions, atomic provision digests,
 scoped operations, execution obligations, configuration source and output
 identities, and elaborated claim types, premises, axioms, compiler trust,
