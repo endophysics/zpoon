@@ -81,8 +81,8 @@ combined H424 mixed-pool route. These results belong to the named revisions.
 | `redjubjub_history`, `redpallas_history`, `pedersen_branch` with `--local-script-hashes` | V1, effective V2 (including raw aliases), V3–V6: local RIPEMD160, SHA1, SHA256, HASH160, HASH256 and legacy signing SHA256d. | `ScriptCertified.hashes_input` retains only reached verification answers as Script primitive premises. `AcceptedInput.hash_operand_domain` derives the 520-byte limit and standard SHA-1 length from the indexed VM event, not for signing preimages. | `script_hashes_client` and original-transaction probe. No V7 adoption. |
 | Same workers with `--local-ecdsa` | Verify each reached key/DER/raw digest locally, including negative trials. Local SHA256, HASH256 and SHA leg of HASH160. | `ScriptCertified.ecdsa_input` retains only RIPEMD160 and SHA1 calls, including the transformed RIPEMD160 request. | Original transactions with supplied or resolved coins; not a new block format or signature policy. |
 | Same workers with `--local-script` (or both flags) | Both operations before continuation. No external Script primitive answers; transaction BLAKE, block SHA, trees, shielded authorization, recovery and headers retain their own selection. | `drive_replay`, `ScriptLocal.concrete_history`, `published_input`, `script_veto_retry`. Requires real prepared source, parent history and unrelated transport/validation conditions. | `script_local_installed`; configured-regtest history through H108 (funded V4 H101), retained replacement through H102. V1 supplied coins only. Not a claim of public ancestry, SHA-1 security or unforgeability. |
-| [Sapling lifecycle](#conditional-sapling-lifecycle) | Historical V5/V6 accepted Spend and verified creator, or V4 byte origin only. | `publishedSaplingLifecycle` selects the actual retained occurrence. `consume` is conditional on verifier, extraction and opening assumptions. | `SaplingLifecycle`; H425 creator and distinct H429 V5/V6 sibling observations, not two spends on one path. |
-| [`--local-sprout`](historical-validation.md#local-sprout-construction) | Supported historical JoinSplits; depth-29 raw compression, global extension and branching traces. | `SproutHistory.interprets` and `SproutCheckerRefines.publish` retain the selected construction. Receipt comparisons and other authorizations remain. | `SproutTree`; configured H106 global and last intermediate differ. Component checks of legacy proofs are not legacy trace support. |
+| [Sapling lifecycle](#conditional-sapling-lifecycle) | Historical V4–V6 Spends and verified creators. Original ZIP 243 or modern common message, selected anchor occurrence. | Both mixed finishers check the inputs. Publication, extraction, opening alternatives and accounting use one retained occurrence under the stated laws. | `V4SaplingInputs`, `V4SaplingLifecycle`, `SaplingLifecycle`; configured H431 distinct roots and H432 modern siblings, not two spends on one path. |
+| [Historical JoinSplits](historical-validation.md#local-sprout-construction) | Admitted effective V2, V3 and V4. Separate transaction signature, proof inputs, global append and local anchor traces. | `CheckedJoinSplit.statement`, `SproutCheckerRefines.joinSplits_after_recovery`; explicit native and circuit premises. PHGR compatibility is **not** knowledge soundness. | `SproutTree`, `SproutJoinSplit`; configured PHGR installation and retained refusal; shared V4 H431 Groth16 observations. |
 | V7 per-site Sapling signatures | Experimental branch only. | Neither V7 envelopes nor post-activation header checks are mainline APIs. | Use the experimental branch's `nu8_redjubjub_client` and selection evidence. |
 
 Deterministic signature correctness is not unforgeability, and derived bases
@@ -216,12 +216,11 @@ registered anchor **occurrence**, not a unique height inferred from a root.
 For positive old value, `RetainedSaplingAnchor.originOrCollision` gives
 an original Output or a path-compression discrepancy. Concrete Jubjub
 commitments exclude the padding value. `AcceptedSaplingLifecycle.consume`
-requires verifier events only for the indexed V5/V6 creator in the
+requires verifier events only for the indexed V4/V5/V6 creator in the
 selected prefix. It uses that call's ordered proof extraction, not a
 creator binding-key extraction or an extractor for discarded siblings.
 The ordinary result excludes the path discrepancy, ambiguous point
-extraction and different normalized openings. V4 supports byte
-origin, not this creator verifier. `zeroValue` preserves authorization,
+extraction and different normalized openings. `zeroValue` preserves authorization,
 insertion and accounting without claiming a path or creator.
 
 The extraction, batch, circuit, profile and checked-history conditions
@@ -234,6 +233,28 @@ suffixes. Fixture reconstruction is not a network witness extractor.
 
 ```sh
 python3 -B tools/public_consumer.py --target SaplingLifecycle
+```
+
+The historical mixed finishers require original-byte V4 and JoinSplit
+observations. `SaplingV4.check` and `checkM` compare each Spend's own
+anchor, the ordered proof inputs and the ZIP 243 common message, including
+the binding signature of a nonempty bundle with zero balance. This is not
+the V5/V6 shared-anchor layout. Verify the selected opening with
+`AcceptedV4SaplingLifecycle.matchCreator`; `publishedV4SaplingLifecycle`
+selects the installed Spend, not an arbitrary candidate. A modern Spend
+can use the same verified V4 creator. For zero value no origin is asserted.
+
+`Zcash.Chain.Historical.SproutJoinSplit` connects the original transaction
+signature and each selected PHGR or Groth16 proof to both installed leaves,
+the fresh nullifiers and the public delta. `CheckedJoinSplit.statement`
+requires the precise native calls, signature interpretation, extraction
+and circuit correspondence. **Historical PHGR/BCTV14 is unsound.** Passing
+the strict legacy verifier establishes compatibility, not knowledge of a
+witness. Neither the installed result nor the supplied examples infer
+extraction from acceptance. These APIs do not extend any retirement height.
+
+```sh
+python3 -B tools/public_consumer.py --target V4SaplingInputs --target V4SaplingLifecycle --target SproutJoinSplit
 ```
 
 ## Recovery-key operations

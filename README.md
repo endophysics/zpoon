@@ -12,8 +12,9 @@ Main covers active and historically required rules within its documented
 scope. Historical workers can check Script hashes and ECDSA, Sapling trees,
 Sprout global and transaction-local trees, and deterministic Sapling V2 and
 Ironwood V3 coinbase recovery locally. A separate [Sapling lifecycle API](docs/public-api.md#conditional-sapling-lifecycle)
-relates verified Spends to earlier Outputs under explicit witness and
-security assumptions. The validator does not recover private witnesses.
+relates V4–V6 Spends to verified earlier Outputs under explicit witness
+and security assumptions. Historical JoinSplit checks bind original proof
+and signature inputs; PHGR compatibility does not imply knowledge soundness. The validator does not recover private witnesses.
 Configured NU8/V7 acceptance is opt-in on the experimental branch. The
 [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers

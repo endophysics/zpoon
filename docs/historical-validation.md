@@ -205,7 +205,9 @@ ordered nullifier insertions to successful preparation of a retained edge.
 Selecting an older commitment tree does not rewind the nullifier set. Both
 native replies remain mandatory comparisons when applicable, not sources
 of the installed tree. Disagreement or missing support is a provider
-failure. The legacy PHGR adapter lacks the trace operation. Repeated-root
+failure. The configured legacy provider constructs kind 8 separately
+from global append, with a new intermediate map for each transaction.
+Strict PHGR compatibility is not a knowledge-soundness claim. Repeated-root
 comparison with first-insertion or external-first implementations requires
 consistent tree choices; local extension does not assume injectivity.
 Supplied parent fidelity, proof and signature verification, header and
