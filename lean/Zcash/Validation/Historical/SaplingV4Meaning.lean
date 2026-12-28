@@ -123,6 +123,37 @@ private theorem at_row {R : α → β → Prop} {xs : List α} {ys : List β} (r
       obtain ⟨x, h, rel⟩ := ih (by simpa using found)
       exact ⟨x, by simpa using h, rel⟩
 
+private theorem call_inventory {R : α → β → Prop} {xs : List α} {ys : List β} (rows : Rows R xs ys)
+    (call : β → α → γ) (inputs : γ → δ) (hint : β → δ)
+    (exactInputs : ∀ x y, inputs (call y x) = hint y) :
+    (ys.zipWith call xs).length = xs.length ∧ (ys.zipWith call xs).map inputs = ys.map hint := by
+  induction rows with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons _ _ ih => simp [ih.1, ih.2, exactInputs]
+
+/-- Every grammar row contributes exactly one call in order. This excludes
+truncation independently of whatever counts a provider advertises. -/
+theorem SourcePlan.inventory {g hash source plan} (derived : SourcePlan g hash source plan) :
+    (batch plan source).spends.length = source.transaction.spends.length ∧
+    (batch plan source).outputs.length = source.transaction.saplingOutputs.length ∧
+    (batch plan source).spends.map (·.inputs) = plan.spends.map (fun i => i.instanceValues.map Fin.val) ∧
+    (batch plan source).outputs.map (·.inputs) = plan.outputs.map (fun i => i.instanceValues.map Fin.val) := by
+  have spends := call_inventory derived.spends (spendCall source.transaction.bytes)
+    SaplingV4SpendCall.inputs (fun i => i.instanceValues.map Fin.val) (fun _ _ => rfl)
+  have outputs := call_inventory derived.outputs (outputCall source.transaction.bytes)
+    SaplingOutputCall.inputs (fun i => i.instanceValues.map Fin.val) (fun _ _ => rfl)
+  exact ⟨spends.1, outputs.1, spends.2, outputs.2⟩
+
+/-- The Groth16 input-coefficient vector carries the implicit one in addition
+to the explicitly consumed affine words, anchor and packed nullifier. -/
+theorem spend_primary_inputs (raw : ByteArray) (i : SpendInputs) (row : WireV4.Spend.View) :
+    i.primaryInputs.map Fin.val = 1 :: (spendCall raw i row).inputs :=
+  rfl
+
+theorem output_primary_inputs (raw : ByteArray) (i : OutputInputs) (row : WireV4.Output.View) :
+    i.primaryInputs.map Fin.val = 1 :: (outputCall raw i row).inputs :=
+  rfl
+
 theorem SourcePlan.spendAt {g hash source plan} (derived : SourcePlan g hash source plan)
     {index : Nat} {i : SpendInputs} (found : plan.spends[index]? = some i) :
     ∃ row : WireV4.Spend.View, source.transaction.spends[index]? = some row ∧ SpendSource g row i ∧
@@ -151,6 +182,20 @@ theorem SourcePlan.binding_wellFormed {g hash source plan}
   have outputs := sum_wellFormed laws OutputInputs.cv (fun _ _ h => h.cv.valid) derived.outputs
   exact laws.addClosed _ _ (laws.addClosed _ _ spends (laws.negClosed _ outputs))
     (laws.negClosed _ (laws.scaleClosed _ _ laws.valueBaseSubgroup.1))
+
+/-- A successful exact observation links the same job, digest, setup and
+rows to the two actual native operations, conditional only on the adapter
+interpretation (not on individual proof/signature meaning). -/
+theorem checked_operations {hash prepared projection r raw native} {source : Occurrence}
+    (original : source.Original prepared projection raw)
+    (selected : select prepared projection r.job = some source)
+    (checked : checkOne hash prepared projection r = .ok ()) (adapter : AdapterMeaning native source r) :
+    ∃ plan, SourcePlan Coordinates.group hash source plan ∧
+      r.saplingV4Authorization = some (batch plan source) ∧ native.queued source.job (batch plan source) ∧
+      native.validated source.job (batch plan source) := by
+  obtain ⟨plan, derived, observed, _⟩ := checkOne_plan original selected checked
+  obtain ⟨_, _, successful, _⟩ := checkOne_observed checked observed
+  exact ⟨plan, derived, observed, adapter _ (select_iff.mp selected).1.symm observed successful⟩
 
 /-- Proofs and signatures follow from separate assumptions about actual
 consumption, randomized batch soundness, and their concrete meanings. The

@@ -67,6 +67,21 @@ theorem Occurrence.Selected.selected {prepared projection source}
     (site : source.Selected prepared projection) : select prepared projection source.job = some source :=
   select_iff.mpr ⟨rfl, site⟩
 
+theorem Occurrence.Selected.no_previous_outputs {prepared projection} {source : Occurrence}
+    (site : source.Selected prepared projection) : source.job.previousOutputs = [] := by
+  rw [site.job]
+  rfl
+
+theorem Occurrence.Selected.signing_context {prepared projection} {source : Occurrence}
+    (site : source.Selected prepared projection) :
+    source.context.branchId.toNat = Zcash.Upgrades.Historical.branchId prepared.era ∧
+      source.context.rawHashType = 1 ∧ source.context.target = .noTransparentInput := by
+  refine ⟨?_, rfl, rfl⟩
+  have bounded : source.branchId < UInt32.size := by
+    unfold Occurrence.branchId
+    cases source.era <;> decide
+  exact (UInt32.toNat_ofNat_of_lt' bounded).trans (congrArg Zcash.Upgrades.Historical.branchId site.era)
+
 theorem Occurrence.Selected.original {prepared : Prepared} {projection : MixedBlockProjection.Projection}
     {source : Occurrence} {cursor next : Cursor}
     (site : source.Selected prepared projection)
@@ -100,6 +115,57 @@ theorem Occurrence.Original.balance_bytes {prepared projection raw} {source : Oc
   · change source.transaction.saplingBalance = signedI64Value raw source.transaction.balanceSpan.start
     rw [span]
     exact balance.2.trans (congrArg (fun raw => signedI64Value raw _) (bytes.trans rawEq))
+
+theorem Occurrence.Original.spendSpans {prepared projection raw} {source : Occurrence}
+    (site : source.Original prepared projection raw) {index : Nat} {row : WireV4.Spend.View}
+    (found : source.transaction.spends[index]? = some row) :
+    row.proofSpan.ValidFor raw ∧ (row.proofSpan.extract raw).size = 192 ∧
+      row.spendAuthSigSpan.ValidFor raw ∧ (row.spendAuthSigSpan.extract raw).size = 64 ∧
+      row.proofSpan.stop = row.spendAuthSigSpan.start := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _,
+    proofValid, sigValid, _, _⟩ := site.wire.saplingSpend_original_at found
+  have rawEq : source.transaction.cursor.bytes = raw := site.bytes
+  rw [rawEq] at proofValid sigValid
+  refine ⟨proofValid, ?_, sigValid, ?_, rfl⟩
+  · rw [Span.extract_size proofValid]
+    simp only [Span.length, WireV4.Spend.View.proofSpan]
+    omega
+  · rw [Span.extract_size sigValid]
+    simp only [Span.length, WireV4.Spend.View.spendAuthSigSpan]
+    omega
+
+theorem Occurrence.Original.outputSpan {prepared projection raw} {source : Occurrence}
+    (site : source.Original prepared projection raw) {index : Nat} {row : WireV4.Output.View}
+    (found : source.transaction.saplingOutputs[index]? = some row) :
+    row.proofSpan.ValidFor raw ∧ (row.proofSpan.extract raw).size = 192 := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, valid, _⟩ :=
+    site.wire.saplingOutput_original_at found
+  have rawEq : source.transaction.cursor.bytes = raw := site.bytes
+  rw [rawEq] at valid
+  refine ⟨valid, ?_⟩
+  rw [Span.extract_size valid]
+  simp only [Span.length, WireV4.Output.View.proofSpan]
+  omega
+
+theorem Occurrence.Original.bindingSpan {prepared projection raw} {source : Occurrence}
+    (site : source.Original prepared projection raw) :
+    source.bindingSig.ValidFor raw ∧ source.bindingSig.Within source.transaction.span ∧
+      source.bindingSig.stop = source.transaction.span.stop ∧ (source.bindingSig.extract raw).size = 64 := by
+  obtain ⟨_, _, _, _, _, _, _, footprints⟩ := site.wire.footprints
+  obtain ⟨valid, within, endpoint, _⟩ := footprints source.bindingSig site.signature
+  have rawEq : source.transaction.cursor.bytes = raw := site.bytes
+  rw [rawEq] at valid
+  refine ⟨valid, within, endpoint, ?_⟩
+  obtain ⟨_, _, _, _, _, _, body⟩ := site.wire
+  obtain ⟨_, _, _, _, _, _, _, _, afterAuth, _, _, _, _, _, _, _, _, _, _, _, binding⟩ := body
+  have wire : BytesSpec 64 afterAuth source.bindingSig source.transaction.next := by
+    have nonempty : decide (source.transaction.spends.length + source.transaction.saplingOutputs.length ≠ 0) = true :=
+      decide_eq_true (Nat.ne_of_gt site.nonempty)
+    simpa only [Zcash.Transaction.V4.BindingWireSpec, nonempty, site.signature] using binding
+  rw [Span.extract_size valid, Span.length, wire.2.2, wire.2.1, wire.1.position_eq]
+  exact Nat.add_sub_cancel_left _ _
 
 theorem Occurrence.Original.contextValid {prepared projection raw} {source : Occurrence}
     (site : source.Original prepared projection raw) : V4.ContextValid source.transaction source.context := by

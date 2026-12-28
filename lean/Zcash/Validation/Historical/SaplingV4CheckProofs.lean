@@ -15,7 +15,8 @@ attribute [local simp] bind pure Option.bind Except.bind Except.pure Except.mapE
 
 private theorem observation_selected {prepared projection r source observed}
     (site : selectObservation prepared projection r = .ok (some (source, observed))) :
-    select prepared projection r.job = some source ∧ r.saplingV4Authorization = some observed := by
+    select prepared projection r.job = some source ∧ r.saplingV4Authorization = some observed ∧
+      r.ok = true ∧ r.code = .ok := by
   cases hc : candidate projection r.job <;> cases ho : r.saplingV4Authorization <;>
     simp [selectObservation, hc, ho] at site
   rename_i tx obs
@@ -25,23 +26,28 @@ private theorem observation_selected {prepared projection r source observed}
     by_cases status : r.ok = true ∧ r.code = .ok
     · by_cases metadata : obs.format = 4 ∧ obs.branchId = selected.branchId
       · have same : selected = source ∧ obs = observed := by simpa [hp, status, metadata] using site
-        simp [select, hc, hp, same.1, same.2]
+        exact ⟨by simp [select, hc, hp, same.1], congrArg some same.2, status⟩
       · simp [hp, status, metadata] at site
     · simp [hp, status] at site
+
+private theorem observation_none {prepared projection r}
+    (h : selectObservation prepared projection r = .ok none) :
+    candidate projection r.job = none ∧ r.saplingV4Authorization = none := by
+  cases hc : candidate projection r.job <;> cases observed : r.saplingV4Authorization <;>
+    simp [selectObservation, observed, hc] at h ⊢
+  rename_i tx batch
+  cases hp : preflight prepared projection r.job tx with
+  | none => simp [hp] at h
+  | some source =>
+    by_cases status : r.ok = true ∧ r.code = .ok <;>
+      by_cases metadata : batch.format = 4 ∧ batch.branchId = source.branchId <;>
+      simp [hp, status, metadata] at h
 
 private theorem observation_required {prepared projection r source}
     (selected : select prepared projection r.job = some source) :
     selectObservation prepared projection r ≠ .ok none := by
-  cases hc : candidate projection r.job with
-  | none => simp [select, hc] at selected
-  | some tx =>
-    have hp : preflight prepared projection r.job tx = some source := by simpa [select, hc] using selected
-    cases ho : r.saplingV4Authorization with
-    | none => simp [selectObservation, hc, ho]
-    | some obs =>
-      by_cases status : r.ok = true ∧ r.code = .ok <;>
-        by_cases metadata : obs.format = 4 ∧ obs.branchId = source.branchId <;>
-        simp [selectObservation, hc, hp, ho, status, metadata]
+  intro absent
+  simp [select, (observation_none absent).1] at selected
 
 /-- No foreign observation can stand in for the selected V4 call, and a
 selected call cannot accept a missing observation. -/
@@ -60,7 +66,7 @@ theorem checkOne_plan {hash prepared projection r raw} {source : Occurrence}
     | none => exact (observation_required selected site).elim
     | some pair =>
       obtain ⟨selectedSource, obs⟩ := pair
-      have ⟨sameSource, observed⟩ := observation_selected site
+      have ⟨sameSource, observed, _⟩ := observation_selected site
       have same := Option.some.inj (sameSource.symm.trans selected)
       subst selectedSource
       cases built : buildPlan Coordinates.group hash source (obs.spends.map (·.inputs))
@@ -73,6 +79,24 @@ theorem checkOne_plan {hash prepared projection r raw} {source : Occurrence}
           · simp [checkOne, site, built, compareBatch, equal] at checked
         exact ⟨plan, buildPlan_sound original.wire built, by rw [sameBatch]; exact observed, by
           rw [sameBatch]; exact built⟩
+
+/-- Surplus/foreign evidence is rejected, including a V4 observation on a
+receipt for a different operation kind or envelope. -/
+theorem checkOne_observed {hash prepared projection r batch}
+    (checked : checkOne hash prepared projection r = .ok ())
+    (observed : r.saplingV4Authorization = some batch) :
+    ∃ source, select prepared projection r.job = some source ∧ r.ok = true ∧ r.code = .ok := by
+  cases h : selectObservation prepared projection r with
+  | error e => simp [checkOne, h] at checked
+  | ok pair =>
+    cases pair with
+    | none =>
+      have impossible := observed.symm.trans (observation_none h).2
+      cases impossible
+    | some actual =>
+      obtain ⟨source, actualBatch⟩ := actual
+      obtain ⟨selected, _, success⟩ := observation_selected h
+      exact ⟨source, selected, success⟩
 
 theorem check_member {hash prepared projection rs r} (accepted : check hash prepared projection rs = .ok ())
     (member : r ∈ rs) : checkOne hash prepared projection r = .ok () := by
@@ -187,7 +211,9 @@ theorem buildPlanM_constructible (g : GroupOps) (hash : Interpretation)
     (exchange : List Batch.Request → List Batch.Reply)
     (truth : ∀ req, Batch.Truthful hash req (exchange req)) (job : Nat)
     {prepared projection raw} {source : Occurrence} (site : source.Original prepared projection raw)
-    (domain : Domain g source) (ready : ScriptZip.Ready hash (.v4 source.transaction) source.context) :
+    (domain : Domain g source)
+    (budget : ∀ plan, ScriptZip.plan (.v4 source.transaction) source.context = .ok plan →
+      Staged.WithinLimit hash plan) :
     ∃ plan : Plan, SourcePlan g hash source plan ∧
       buildPlan g hash source (plan.spends.map fun i => i.instanceValues.map Fin.val)
         (plan.outputs.map fun i => i.instanceValues.map Fin.val) = .ok plan ∧
@@ -195,7 +221,7 @@ theorem buildPlanM_constructible (g : GroupOps) (hash : Interpretation)
         (plan.outputs.map fun i => i.instanceValues.map Fin.val) = .ok plan := by
   obtain ⟨plan, derived, purePlan⟩ := buildPlan_complete g hash site domain
   have message := (message_iff site.wire).mpr derived.message
-  have staged := (messageM_complete hash exchange truth job source ready).trans message
+  have staged := (messageM_complete hash exchange truth job source ⟨site.contextValid, budget⟩).trans message
   exact ⟨plan, derived, purePlan, by
     have fields := buildFields_exact derived.toSourceFields
     have fieldsExact : buildFields g source (plan.spends.map fun i => i.instanceValues.map Fin.val)
