@@ -22,17 +22,17 @@ persists a genuine preflight, then runs the full check with the supplied
 receipts, an exhausted budget, or an unavailable SHA executable. No success
 can be supplied or synthesized by the capture hook. -/
 private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (kind : String)
-    (realize : Backend Transport → Backend Transport) :
+    (realize : Backend Transport → Backend Transport) (localSprout : Bool) :
     Checker IO := fun work x => do
   capture.modify fun log => { log with issued := log.issued.push work.generation }
-  if work.generation != last then return ← attemptWith p last realize work x
+  if work.generation != last then return ← attemptWith p last realize localSprout work x
   match ← prepare p work x.source with
   | .error e => return .error e
   | .ok plan =>
     capture.modify fun log => { log with plan := some plan }
     let provider := if kind == "provider" then {p with sha := p.sha ++ "/unavailable"}
       else if kind == "wrong-result" then {p with scriptChallenge := some kind} else p
-    return ← attemptWith provider (if kind == "resource" then last else last + 1) realize work x
+    return ← attemptWith provider (if kind == "resource" then last else last + 1) realize localSprout work x
 
 private def reply (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
     (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {}) : IO Unit := do
@@ -61,7 +61,7 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
   out.flush
 
 private def operate (p : Providers) (c : Controller) (plan : Option Pending) (capture : IO.Ref Capture)
-    (realize : Backend Transport → Backend Transport) (frame : Json) :
+    (realize : Backend Transport → Backend Transport) (localSprout : Bool) (frame : Json) :
     IO (Outcome × Option Pending) := do
   let refuse : Failure → Outcome × Option Pending := fun e => (⟨retire c, some e, 0⟩, none)
   let some op := (frame.getObjValAs? String "op").toOption | return refuse .record
@@ -73,7 +73,7 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
   let some rows := (frame.getObjValAs? (List Json) "blocks").toOption | return refuse .record
   if rows.length > 1024 then return refuse .resource
   let .ok blocks := rows.mapM candidate | return refuse .record
-  let check := attemptWith p (c.generation + 1024) realize
+  let check := attemptWith p (c.generation + 1024) realize localSprout
   match op, blocks with
   | "prepare", [block] =>
     unless obj.size == 4 && plan.isNone do return refuse .stale
@@ -105,12 +105,12 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
       unless obj.size == 6 && !blocks.isEmpty && (["receipt", "resource", "provider"].contains kind ||
           (kind == "wrong-result" && p.script.verify.isSome)) do
         return refuse .record
-      let result ← switchM (recording p capture (c.generation + blocks.length - 1) kind realize) c keys blocks
+      let result ← switchM (recording p capture (c.generation + blocks.length - 1) kind realize localSprout) c keys blocks
       if result.failure.isNone then capture.set {}
       return (result, none)
     let budget := (frame.getObjValAs? Nat "budget").toOption
     unless op == "switch" && obj.size == (if budget.isSome then 6 else 5) do return refuse .record
-    return (← switchM (attemptWith p (c.generation + budget.getD 1024) realize) c keys blocks, none)
+    return (← switchM (attemptWith p (c.generation + budget.getD 1024) realize localSprout) c keys blocks, none)
   | _, _ => return refuse .record
 
 private def auditEntry (edge : Edge) : Json :=
@@ -154,9 +154,11 @@ private def genesis (line : String) (original : Option System.FilePath) : IO Sta
 
 private def serve (p : Providers) (path : System.FilePath) (original : Option System.FilePath)
     (extend : Backend Transport → Backend Transport)
-    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) : IO Unit := do
+    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (localSprout : Bool) : IO Unit := do
   let line ← IO.FS.readFile path
   let initial ← genesis line original
+  if localSprout && !ConcreteSprout.checkProfile initial.profile then
+    throw (IO.userError "initialize: sprout-empty-tree")
   if checkProfile.any (fun check => !check initial.profile) then
     throw (IO.userError "initialize: sapling-empty-tree")
   let realize := if original.isSome then withEquihash ∘ extend else extend
@@ -193,7 +195,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
       continue
     -- Selection owns the controller once opened; direct operations cannot bypass it.
     if selection.isSome || (op.any (·.startsWith "work") && plan.isNone) then
-      selection ← SelectionProbe.operate candidate (fun limit => attemptWith p limit realize) (observe initial consensus)
+      selection ← SelectionProbe.operate candidate (fun limit => attemptWith p limit realize localSprout) (observe initial consensus)
         c selection (json.toOption.getD .null)
       if let some run := selection then c := run.book.current
       publication := none
@@ -201,7 +203,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
     let trial := op == some "trial"
     if trial then capture.set {}
     let (result, next) ← match json with
-      | .ok frame => operate p c plan capture realize frame
+      | .ok frame => operate p c plan capture realize localSprout frame
       | .error _ => pure (⟨retire c, some .resource, 0⟩, none)
     publication := some ⟨c, result⟩
     c := result.published
@@ -212,7 +214,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
 
 private def runWith (extend : Backend Transport → Backend Transport)
     (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String)
-    (profile : ScriptLocal.Profile := {}) : IO UInt32 := do
+    (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
   let original ← match extra with
@@ -222,7 +224,7 @@ private def runWith (extend : Backend Transport → Backend Transport)
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
     ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none⟩
   try
-    serve p init original extend checkProfile
+    serve p init original extend checkProfile localSprout
     return 0
   finally
     p.note.stop

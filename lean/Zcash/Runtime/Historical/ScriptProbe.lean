@@ -81,13 +81,17 @@ def observe (scope : MixedBlockValidation.Prepared) (job : Nat) (run : ScriptTra
     (checked : List Receipt) (challenge : Option String)
     (result : Except MixedBlockValidation.Error MixedBlockValidation.Accepted)
     (notes : List NoteObservation) (readPedersen : IO (Except String Zcash.Pools.Sapling.NoteTree.Pedersen))
-    (snapshot : Zcash.Validation.Historical.State → IO Json) : IO Json := do
+    (snapshot : Zcash.Validation.Historical.State → IO Json)
+    (sprout : Option (MixedBlockValidation.SproutReady scope)) : IO Json := do
   let value : Except ScriptExecution.Error Unit ← match result with
     | .ok _ => pure (.ok ())
     | .error (.scriptExecution e) => pure (.error e)
     | .error _ => return .null
   let pedersen ← IO.ofExcept (← readPedersen)
   let direct := ScriptExecution.check Zcash.Primitives.Blake2b256.hash scope.commitments.projection scope.prepared checked
+  let finish interpretation := match sprout with
+    | none => MixedBlockValidation.finish Zcash.Primitives.Blake2b256.hash interpretation pedersen scope checked
+    | some ready => MixedBlockValidation.finishSprout Zcash.Primitives.Blake2b256.hash interpretation pedersen scope ready checked
   let pureFinish ← match result, ← run.replayMismatch with
     -- An altered signing batch stops staged replay before the modern tree
     -- exchanges. It is not a VM refusal of the captured Script events.
@@ -95,7 +99,7 @@ def observe (scope : MixedBlockValidation.Prepared) (job : Nat) (run : ScriptTra
     | .error _, false => do
       -- Sapling precedes Script; only the modern trees and MMR are still unreached.
       unless notes.isEmpty do throw (IO.userError "note work after Script refusal")
-      match MixedBlockValidation.finish Zcash.Primitives.Blake2b256.hash (fun _ _ => none) pedersen scope checked with
+      match finish (fun _ _ => none) with
       | .error (.scriptExecution error) => pure (outcome (.error error))
       | _ => throw (IO.userError "pure finish missed Script refusal")
     | .ok staged, _ => do
@@ -103,7 +107,7 @@ def observe (scope : MixedBlockValidation.Prepared) (job : Nat) (run : ScriptTra
         | throw (IO.userError "missing checked note plan")
       let some interpretation := replayNotes (NoteTreeValidation.plan planned.inputs planned.native) notes
         | throw (IO.userError "inconsistent checked note observations")
-      let .ok accepted := MixedBlockValidation.finish Zcash.Primitives.Blake2b256.hash interpretation pedersen scope checked
+      let .ok accepted := finish interpretation
         | throw (IO.userError "pure finish rejected staged success")
       pure <| Json.mkObj [("receipts", toJson (accepted.receipts == staged.receipts)),
         ("state", toJson ((← snapshot accepted.after) == (← snapshot staged.after)))]
