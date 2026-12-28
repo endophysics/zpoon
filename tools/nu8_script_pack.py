@@ -33,14 +33,18 @@ def reader_dependencies():
                    and Path(m.__file__).parent == HERE})
 
 
-def join(packet, prior, deployment):
+def join(packet, prior, deployment, build=None):
     info = load(deployment / 'measured.json')
     same(set(TARGETS) <= set(info['workers']), True, 'actually built all §6 probe targets')
     for lane in (*FLAGS, *HISTORY_LANES):
         actor = load(packet / 'lanes' / lane / 'command.json')['actor']
         same({k: actor[k] for k in ('sha256', 'bytes')}, info['workers'][actor['name']]['binary'], 'observed actor build association')
     for f, pin in REUSED_COMPONENTS.items():
-        copy(prior / 'evidence' / f, packet / 'inputs/reused-components' / f, pin)
+        dest = packet / 'inputs/reused-components' / f
+        if prior is not None:
+            copy(prior / 'evidence' / f, dest, pin)
+        else:
+            same(identity(dest)['sha256'], pin, 'authenticated reused component: ' + f)
     for n in ('measured.json', *(f'{t}.{s}' for t in TARGETS for s in ('rsp', 'trace'))):
         copy(deployment / n, packet / 'actors' / n)
     for path in (deployment / 'source').rglob('*'):
@@ -48,7 +52,7 @@ def join(packet, prior, deployment):
             copy(path, packet / 'actors' / path.relative_to(deployment))
     # The normalized link metadata and raw parent build observations serve
     # distinct roles. Keep the original raw linker files, not object binaries.
-    link = deployment.parent / 'link'
+    link = deployment.parent / 'link' if build is None else build
     original = load(link / 'build.json')
     same(original['revision'], info['sourceRevision'], 'same build source revision')
     for n in ('build.json', 'exit.json', 'build.log', 'selection.json'):
@@ -103,10 +107,12 @@ def detached(packet, archive, pin):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for k in ('packet', 'prior', 'deployment', 'archive'):
+    for k in ('packet', 'deployment', 'archive'):
         p.add_argument('--' + k, type=lambda s: Path(s).resolve(), required=True)
+    p.add_argument('--prior', type=lambda s: Path(s).resolve(), help='required only without authenticated reused inputs')
+    p.add_argument('--build', type=lambda s: Path(s).resolve(), help='matching original build receipt; defaults to sibling link directory')
     a = p.parse_args()
-    pin = join(a.packet, a.prior, a.deployment)
+    pin = join(a.packet, a.prior, a.deployment, a.build)
     detached(a.packet, a.archive, pin)
 
 

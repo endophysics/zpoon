@@ -52,9 +52,6 @@ def prepare(out, prior, mixed):
     for key in ORIGINALS:
         copy(overlay / key, fs / key, retained['inputs'][key])
     copy(overlay / 'profile.json', fs / 'profile.json', OLD_SEALS['overlay/profile.json'])
-    copy(overlay / 'profile.json', out / 'deployment/profiles/configured-regtest-nu7.json', OLD_SEALS['overlay/profile.json'])
-    copy(ROOT / LOCK, out / 'deployment' / LOCK, retained['source'][LOCK])
-    copy(ROOT / TRANSPORT, out / 'deployment' / TRANSPORT, retained['source'][TRANSPORT])
     copy(ROOT / 'fixtures/v7-legacy/controls.json', fs / 'v7-original-controls.json')
     (fs / 'reconsumed').mkdir()
     for source in {name for name, _, _ in REUSED_STATES.values()}:
@@ -76,6 +73,29 @@ def prepare(out, prior, mixed):
     for path in (mixed / 'miner-source').rglob('*'):
         if path.is_file():
             copy(path, fs / 'mixed' / path.relative_to(mixed))
+    prepare_deployment(out, retained)
+
+
+def reuse_inputs(out, packet, pin):
+    """Reuse only authenticated fixture material, never old actor observations or metadata."""
+    from nu8_script_read import check_seal, inputs, mining
+    check_seal(packet, pin)
+    retained, _ = inputs(packet)
+    mining(packet)
+    out.mkdir()
+    for path in (packet / 'inputs').rglob('*'):
+        if path.is_file():
+            copy(path, out / path.relative_to(packet))
+    same(identity(out / 'inputs/v7-original-controls.json'), identity(ROOT / 'fixtures/v7-legacy/controls.json'),
+         'reused V7 fixture is the current actor input')
+    prepare_deployment(out, retained)
+
+
+def prepare_deployment(out, retained):
+    copy(out / 'inputs/profile.json', out / 'deployment/profiles/configured-regtest-nu7.json',
+         OLD_SEALS['overlay/profile.json'])
+    copy(ROOT / LOCK, out / 'deployment' / LOCK, retained['source'][LOCK])
+    copy(ROOT / TRANSPORT, out / 'deployment' / TRANSPORT, retained['source'][TRANSPORT])
     for name, body in [('native-spy', PROXY), ('shielded-spy', SHIELDED_PROXY)]:
         wrapper = out / 'deployment' / name
         wrapper.write_text(body)
@@ -282,14 +302,26 @@ def main():
     if sys.argv[1:2] == ['shielded-proxy']:
         raise SystemExit(shielded_proxy(sys.argv[2:]))
     p = argparse.ArgumentParser(description=__doc__)
-    for k in ('packet', 'prior', 'mixed', 'workers', 'actors'):
+    for k in ('packet', 'workers', 'actors'):
         p.add_argument('--' + k, type=lambda s: Path(s).resolve(), required=True)
+    for k in ('prior', 'mixed', 'reuse-inputs'):
+        p.add_argument('--' + k, type=lambda s: Path(s).resolve())
+    p.add_argument('--reuse-pin', help='external seal digest for the extracted --reuse-inputs packet')
     p.add_argument('--prepare', action='store_true')
     p.add_argument('lane', choices=(*FLAGS, *HISTORY_LANES), nargs='*')
     a = p.parse_args()
     if a.prepare:
-        a.packet.mkdir()
-        prepare(a.packet, a.prior, a.mixed)
+        if a.reuse_inputs is not None:
+            need(a.reuse_pin is not None and a.prior is None and a.mixed is None,
+                 '--reuse-inputs needs --reuse-pin and replaces --prior/--mixed')
+            reuse_inputs(a.packet, a.reuse_inputs, a.reuse_pin)
+        else:
+            need(a.prior is not None and a.mixed is not None and a.reuse_pin is None,
+                 '--prepare requires --prior/--mixed or --reuse-inputs/--reuse-pin')
+            a.packet.mkdir()
+            prepare(a.packet, a.prior, a.mixed)
+    else:
+        need(a.prior is a.mixed is a.reuse_inputs is a.reuse_pin is None, 'fixture options require --prepare')
     paths = {n: a.workers / f'target-{i}' / 'release' / exe for n, (i, exe) in WORKERS.items()}
     for name in a.lane:
         if name in FLAGS:
