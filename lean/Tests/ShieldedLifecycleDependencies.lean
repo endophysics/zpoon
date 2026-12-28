@@ -6,7 +6,8 @@ meta import Zcash.Meta.CompilerLowering
 import all Tests.ConcreteBlakeDependencies
 import all Tests.ConcreteBlakeRuntime
 import Zcash.Chain.Historical.SaplingLifecycle
-import Zcash.Chain.Historical.SproutProofs
+import Zcash.Chain.Historical.SproutJoinSplit
+import Zcash.Validation.Historical.JoinSplitPlan
 import Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.RedPallas.Session
 
@@ -2400,6 +2401,22 @@ run_cmd do
       ``SaplingOpening.openingOrFailure, ``AcceptedSaplingLifecycle.freshParent,
       ``AcceptedSaplingLifecycle.installedBalance]),
     (``AcceptedSaplingLifecycle.zeroValue, [``AcceptedSaplingLifecycle.nullifier]),
+    (``publishedV4SaplingLifecycle, [``Zcash.Chain.Historical.Selection.publication,
+      ``retainedV4SaplingLifecycle, ``FixedSaplingStep.lifecycleV4]),
+    (``AcceptedV4SaplingLifecycle.matchCreator, [``AcceptedV4SaplingLifecycle.originOrCollision,
+      ``ConcreteV4OutputAt.extract, ``ConcreteOutputAt.proofOpening, ``SaplingOpening.openingOrFailure]),
+    (``AcceptedV4SaplingLifecycle.ordinaryAccounting, [``AcceptedV4SaplingLifecycle.ordinaryOrdinal,
+      ``AcceptedV4SaplingLifecycle.transactionAccounting]),
+    (``AcceptedV4SaplingLifecycle.installedBalance, [``AcceptedV4SaplingLifecycle.transactionAccounting]),
+    (``publishedSaplingCreator, [``Zcash.Chain.Historical.Selection.publication,
+      ``FixedSaplingHistory.outputOwner]),
+    (``RetainedV4SaplingLifecycle.excludesModernRepeat, [``SaplingRepeat.excludesRepeat]),
+    (``finishM_sourceProofInputs, [``finishM_proofInputs, ``SaplingV4.checkM_sound, ``JoinSplitPlan.checkM_sound]),
+    (``CheckedJoinSplit.statement, [``CheckedJoinSplit.native, ``JoinSplitPlan.ProofCall.statement,
+      ``SproutAcceptedSource.joinSplitEffects, ``JoinSplitEffects.publicDelta]),
+    (``SproutCheckerRefines.joinSplits_after_recovery, [``atomic_failure, ``SproutHistory.checkedJoinSplit,
+      ``JoinSplitPlan.select_source, ``SproutAcceptedSource.joinSplitInputs]),
+    (``JoinSplitPlan.proof_hSig_original, [``JoinSplitPlan.proof_bytes_source]),
     (``RetainedSaplingLifecycle.extend, [``Zcash.Chain.Historical.Branch.Forward.history]),
     (``RetainedSaplingLifecycle.cut, [``Zcash.Chain.Historical.Branch.Forward.suffix]),
     (``RetainedSaplingLifecycle.excludesVerifiedSameNote, [``SaplingNullifier.sameNotePreimage,
@@ -2436,7 +2453,9 @@ run_cmd do
                            (``BranchProbe.attemptWith, ``validateSproutM)] do
     let used := calls env root
     for dep in [expected, ``prepareSprout, ``SproutConstruction.traceGo, ``SproutConstruction.appendCurrent,
-        ``Zcash.Pools.Sprout.NoteTree.compress, ``finishSproutM, ``compareSprout, ``sproutNativeCurrent] do
+        ``Zcash.Pools.Sprout.NoteTree.compress, ``finishSproutM, ``compareSprout, ``sproutNativeCurrent,
+        ``SaplingV4.checkM, ``SaplingV4.compareBatch, ``JoinSplitPlan.checkM, ``JoinSplitPlan.hSigM,
+        ``JoinSplitPlan.signingMessageM] do
       unless used.contains dep do throwError "{root} omitted {dep}"
     for dep in used do
       let some d := env.find? dep | throwError "unavailable runtime: {dep}"
