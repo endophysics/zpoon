@@ -1465,6 +1465,17 @@ def _proof_occurrence(first, other, declarations, worker, modes):
                 or any(split[k] != legacy[k] for k in legacy.keys() - {"home_module"})):
             reject()
         return {k: other[k] for k in scope | interface if k in other}
+    # Public import order can expose an auxiliary's proof in one scope
+    # without changing its private kernel term. Keep this fact per root.
+    if first.get("exposed_body") != other.get("exposed_body"):
+        if (not all(modes) or first.get("exported") is not True
+                or not all(type(r.get("exposed_body")) is bool for r in (first, other))
+                or not re.search(r"\.(?:congr_eq_\d+|eq_\d+|eq_def)$", first["name_text"])
+                or not first.get("proof_term_hash")
+                or first["proof_term_hash"] != other.get("proof_term_hash")
+                or first.get("proof_dependencies") != other.get("proof_dependencies")):
+            reject()
+        scope.add("exposed_body")
     if (first["kind"] != "thm" or first.keys() != other.keys()
             or any(first[k] != other[k] for k in first.keys() - scope)):
         reject()

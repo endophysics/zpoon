@@ -159,6 +159,19 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
             integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
 
+    def test_public_equation_exposure_is_per_worker_not_a_kernel_substitution(self):
+        library, worker = export(), export()
+        for data in (library, worker):
+            data["axiom_modules"] = {}
+            data["modules"][1]["is_module"] = True
+            data["declarations"][1].update(name_text="f.match_1.congr_eq_1", proof_term_hash="123",
+                proof_dependencies=["Eq.refl"], exported=True, exposed_body=data is library, meta=False)
+        merged = integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+        self.assertFalse(merged["worker_proof_occurrences"]["Zcash.Worker"]["f.match_1.congr_eq_1"]["exposed_body"])
+        worker["declarations"][1]["proof_term_hash"] = "124"
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+
     def test_unexplained_same_owner_proof_substitution_is_not_load_order(self):
         first, second = export(), export()
         for data, proof in ((first, "1"), (second, "2")):
