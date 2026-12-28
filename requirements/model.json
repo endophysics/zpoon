@@ -2326,7 +2326,7 @@
       "source_predicates": [],
       "executable_predicates": [
         "Zcash.Runtime.NU8ScriptBackend.call",
-        "Zcash.Validation.Historical.ScriptLocal.Profile.answer"
+        "Zcash.Validation.Historical.ScriptLocal.Profile.hash"
       ]
     },
     {
@@ -2337,7 +2337,7 @@
       "source_predicates": [],
       "executable_predicates": [
         "Zcash.Runtime.NU8ScriptBackend.call",
-        "Zcash.Validation.Historical.ScriptLocal.Profile.answer"
+        "Zcash.Validation.Historical.ScriptLocal.Profile.verify"
       ]
     },
     {
@@ -2385,7 +2385,7 @@
       "direction": "forward",
       "source_predicates": [
         "Zcash.Experimental.NU8.Authorization.Legacy.scriptEventCheck",
-        "Zcash.Pools.Transparent.Script.VM.Runs"
+        "Zcash.Runtime.NU8LegacyWork.Associated"
       ],
       "executable_predicates": [
         "Zcash.Runtime.Historical.ScriptTrace.drive",
@@ -2400,7 +2400,7 @@
       "direction": "none",
       "source_predicates": [
         "Zcash.Experimental.NU8.Acceptance.ScriptLocal.ResidualScript",
-        "Zcash.Experimental.NU8.Authorization.ScriptLocal.Mode.residual"
+        "Zcash.Experimental.NU8.Authorization.ScriptLocal.Mode.combined"
       ],
       "executable_predicates": []
     },
@@ -2576,7 +2576,7 @@
         "Zcash.Runtime.NU8ParallelIO.Entered"
       ],
       "executable_predicates": [
-        "Zcash.Runtime.NU8ParallelVM.collect"
+        "Zcash.Experimental.NU8.Acceptance.Backend.collect"
       ]
     },
     {
