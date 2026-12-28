@@ -42,6 +42,38 @@ Neither key extraction nor batch soundness follows. Parallel equivalence
 requires compatible entered runs, not identical timeouts. The native work
 bound does not include local curve arithmetic.
 
+## Local legacy Script
+
+For `nu8_acceptance` and `nu8_selection` the default Script backend is
+unchanged. Select `--local-script-hashes` to compute all five reached
+hash opcodes locally, leaving ECDSA external. `--local-ecdsa` verifies
+each reached trial locally and leaves VM hash opcodes external on the
+mixed route. Historical-only workers separately retain their local SHA
+dispatch. Use `--local-script` or both standalone flags in either order
+for both operations. Duplicate owners are rejected.
+
+V7 legacy inputs use their preselected message. Old V5/V6 inputs use
+their own signing mode and the resolved spent vector, retaining local
+digest construction. Local false is a trial outcome, not a fallback or
+necessarily a Script rejection. `scriptMode` reports a non-native
+selection. Combined mode needs no Script primitive worker; independent
+verdict receipts, PQ authorization, shielded jobs and other validation
+gates still have their own owners. Parallel collection reconstructs
+source order before publication. This does not guarantee availability,
+identical timeout behavior, or unforgeability.
+
+Import `Zcash.Experimental.NU8.Acceptance.ScriptLocalSource` for
+`ScriptLocal.validate_sound`, `validateM_sound`, `v7_input` and
+`old_input`. These specialize the reached primitive meanings without
+removing residual authorization, receipt, parent or deployment conditions.
+Use `Zcash.Runtime.NU8ScriptInstalledPublication` for the retained
+publication bridge. The configured H602 mixed candidate and late
+refusal are original-block exercises, not a public activation.
+
+```sh
+python3 -B tools/public_consumer.py --target NU8ScriptLocal
+```
+
 ## Protocol-derived Action trees and RedPallas
 
 Choose `--local-sinsemilla` on `nu8_acceptance` or `nu8_selection` after any

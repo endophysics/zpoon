@@ -11,10 +11,11 @@ check does not publish its candidate state.
 This branch adds opt-in NU8/V7 acceptance and retained selection under a
 configured deployment. Local options check original Sapling signatures,
 Sapling and Action tree roots, and Equihash for the original post-activation
-header. The default still uses a bound external Equihash result. Historical
-workers also offer local Sapling V2 and Ironwood V3 coinbase recovery and
-opt-in local hashes and ECDSA for historical V1–V6 Script. Neither historical
-option changes V7 authorization.
+header. The default still uses a bound external Equihash result.
+[Local Script hashes and ECDSA](docs/nu8-consumers.md#local-legacy-script)
+are available in mixed V5/V6/V7 acceptance and retained selection. Historical
+workers separately support V1–V6 Script and local Sapling V2 and Ironwood V3
+coinbase recovery.
 The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.
