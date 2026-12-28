@@ -203,23 +203,30 @@ def change_native_case(change, name):
     folder = 'original/sapling/'
     stdin, stdout = (change(folder + f'comparison.{role}.raw') for role in ('stdin', 'stdout'))
     requests, responses = q.records(stdin), q.records(stdout)
-    [request] = [j for j in requests[10]['jobs'] if j['kind'] == 10]
-    [receipt] = [r for r in responses[10]['receipts'] if r['job']['kind'] == 10]
-    if name == 'parent':
-        field, value = 'parentHash', '0' * 64
-    elif name == 'header':
-        field = 'blockHash'
-        value = responses[9]['block']['hash'] = '0' * 64
-    elif name == 'profile':
-        profile_path = change(folder + 'profile.json')
-        profile = load(profile_path)
-        profile['profileId'] += '-substituted'
-        profile_path.write_text(json.dumps(profile))
-        field, value = 'profileSha256', q.fingerprint(profile_path)['sha256']
-        responses[0].update(profileId=profile['profileId'], profileSha256=value)
+    jobs, receipts = requests[10]['jobs'], responses[10]['receipts']
+    i = q.H425_RECOVERY
+    if name in ('receipt-swap', 'paired-swap', 'paired-omission'):
+        for rows in ([receipts] if name == 'receipt-swap' else [jobs, receipts]):
+            if name == 'paired-omission':
+                del rows[i-1]
+            else:
+                rows[i-1], rows[i] = rows[i], rows[i-1]
     else:
-        field, value = 'joinSplitIndex', 1
-    request[field] = receipt['job'][field] = value
+        if name == 'parent':
+            field, value = 'parentHash', '0' * 64
+        elif name == 'header':
+            field = 'blockHash'
+            value = responses[9]['block']['hash'] = '0' * 64
+        elif name == 'profile':
+            profile_path = change(folder + 'profile.json')
+            profile = load(profile_path)
+            profile['profileId'] += '-substituted'
+            profile_path.write_text(json.dumps(profile))
+            field, value = 'profileSha256', q.fingerprint(profile_path)['sha256']
+            responses[0].update(profileId=profile['profileId'], profileSha256=value)
+        else:
+            field, value = 'joinSplitIndex', 1
+        jobs[i][field] = receipts[i]['job'][field] = value
     q.dump(stdin, requests)
     q.dump(stdout, responses)
     launch_path = change(folder + 'native.launch.json')
@@ -284,11 +291,17 @@ def controls(root):
             ('resealed-native-header', 'original H425 native header'),
             ('resealed-native-profile', 'original H425 native profile'),
             ('resealed-native-job', 'original H425 recovery job'),
+            ('resealed-native-receipt-swap', 'original H425 ordered jobs and receipts'),
+            ('resealed-native-paired-swap', 'original H425 ordered jobs and receipts'),
+            ('resealed-native-paired-omission', 'original H425 ordered jobs and receipts'),
             ('resealed-sdk-executable', 'Ironwood SDK actor identity'),
             ('resealed-sdk-source-roles', 'Ironwood SDK actor identity'),
             *((f'resealed-sdk-source-{role}', f'Ironwood SDK source identity: {role}') for role in q.SDK_SOURCES),
             ('resealed-proof-parse-error', 'meaningful proof failure: tag-omission'),
             ('resealed-proof-extra-build-error', 'meaningful proof failure: tag-omission'),
+            ('resealed-proof-size-only', 'meaningful proof failure: wrong-message-counter'),
+            ('resealed-proof-missing-refinement', 'meaningful proof failure: wrong-message-counter'),
+            ('resealed-proof-wrong-counter-goal', 'meaningful proof failure: wrong-message-counter'),
             *((f'resealed-proof-other-obligation-{mutant}', f'meaningful proof failure: {mutant}') for mutant in FAULTS),
             ('resealed-ironwood-positive-pkd', 'Ironwood sdk-0 reference: pkd coordinates'),
             ('resealed-ironwood-late-commit-esk', 'Ironwood late-commit reference: esk result'),
@@ -360,6 +373,18 @@ def controls(root):
             elif name == 'resealed-proof-extra-build-error':
                 change('faults/tag-omission/proof.stderr').write_text(
                     'error: Zcash/Primitives/ChaCha20Poly1305/EthLib/Core.lean:1:0: unexpected token\n')
+            elif name in ('resealed-proof-size-only', 'resealed-proof-missing-refinement', 'resealed-proof-wrong-counter-goal'):
+                log = change('faults/wrong-message-counter/proof.stdout')
+                text = log.read_text()
+                if name.endswith('-size-only'):
+                    altered = text[:text.index(REFINEMENT + '38:12:')]
+                else:
+                    at = text.index(REFINEMENT + '568:13:')
+                    altered = text[:at]
+                    if name.endswith('-wrong-counter-goal'):
+                        altered += text[at:].replace('crypt key 0 nonce plaintext', 'crypt key 1 nonce plaintext')
+                q.require(altered != text, 'ineffective counter proof control')
+                log.write_text(altered)
             elif name.startswith('resealed-proof-other-obligation-'):
                 mutant = name.removeprefix('resealed-proof-other-obligation-')
                 for stream in ('stdout', 'stderr'):

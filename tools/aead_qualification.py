@@ -216,6 +216,10 @@ def vectors(bundle):
     return rows
 
 
+H425_JOB_ORDER = [0, 1, 6, 10, 4, 7, 12, 16, 13, 9]
+H425_RECOVERY = H425_JOB_ORDER.index(10)
+
+
 def sapling_original(bundle):
     folder = bundle / 'original/sapling'
     request, response = (records(folder / f'comparison.{direction}.raw') for direction in ('stdin', 'stdout'))
@@ -240,10 +244,11 @@ def sapling_original(bundle):
     job = dict(kind=10, height=425, txIndex=0, joinSplitIndex=0, rawSha256=digest,
                blockHash=header['hash'], parentHash=header['parentHash'], profileSha256=H425_PROFILE,
                history=None, previousOutputs=[], saplingFrontier='', sproutAnchorTrees=[], sproutFrontier='')
-    jobs = [j for j in request[10]['jobs'] if equal(j['kind'], 10)]
-    receipts = [r for r in response[10]['receipts'] if equal(r['job']['kind'], 10)]
-    require(equal(jobs, [job]) and equal([r['job'] for r in receipts], [job]), 'original H425 recovery job')
-    [r] = receipts
+    jobs, receipts = request[10]['jobs'], response[10]['receipts']
+    require(equal([j['kind'] for j in jobs], H425_JOB_ORDER) and equal([r['job'] for r in receipts], jobs),
+            'original H425 ordered jobs and receipts')
+    r = receipts[H425_RECOVERY]
+    require(equal(r['job'], job), 'original H425 recovery job')
     require(response[10]['outcome'] == 'ok' and r['ok'] is True and r['code'] == 'ok', 'original recovery receipt')
     rows = source_outputs(raw)
     require(len(rows) == 3, 'independent Sapling source output count')
@@ -258,7 +263,7 @@ def sapling_original(bundle):
                                        value=int.from_bytes(plaintext[12:20], 'little'), plaintextVersion=2)),
                 'original Sapling full projection')
     require(len({t['sdkPlaintext'] for t in traces}) == 3, 'three distinguishable SDK notes')
-    return raw, r
+    return raw, receipts
 
 
 def ironwood_input(folder):
@@ -348,8 +353,8 @@ def recovery(bundle):
             request['control'] = control
         cases.append((request, want))
 
-    raw, receipt = sapling_original(bundle)
-    traces = receipt['saplingRecovery']
+    raw, receipts = sapling_original(bundle)
+    traces = receipts[H425_RECOVERY]['saplingRecovery']
     for t in traces:
         require(t['calls'][5]['output'] == t['sdkPlaintext'], 'complete Sapling SDK bytes')
         put(f'sapling-native-output-{t["outputIndex"]}', 'sapling', raw, t['start'], t['calls'])
