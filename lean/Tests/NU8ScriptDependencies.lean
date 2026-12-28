@@ -2902,7 +2902,8 @@ run_cmd do
   let env ← getEnv
   let checks := [
     (``publishedEdges, [``Selection.publication, ``Acceptance.ProtocolPedersen.across, ``acrossEdge]),
-    (``replacementEdge, [``retainedEdge, ``RetainedCore.switch_history, ``RetainedCore.atomic_failure]),
+    (``replacementEdge, [``retainedEdge, ``Acceptance.RetainedCore.switch_history,
+      ``Acceptance.RetainedCore.atomic_failure]),
     (``RetainedEdge.selectSpends, [``selectSpends, ``selectSpend, ``v7BundleAt, ``spendStateAt]),
     (``AcceptedSpend.extract, [``V7BundleAt.extract, ``V7SpendAt.extracted]),
     (``AcceptedSpend.localAuthority, [``V7BundleAt.protocolSpend]),
@@ -2957,6 +2958,9 @@ run_cmd do
       unless [``Classical.choice, ``propext, ``Quot.sound].contains axiomName do
         throwError "unreviewed axiom {axiomName}: {root}"
     IO.println s!"NU8_SCRIPT_THEOREM {root} {info.type.hash} {axioms}"
+
+run_cmd do
+  let env ← getEnv
   for root in [``NU8Acceptance.run, ``NU8Selection.run] do
     let used := calls env root
     for dep in [``NU8ScriptBackend.options, ``NU8ScriptBackend.call, ``V7LegacyProbe.answer,
