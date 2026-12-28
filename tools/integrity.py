@@ -1437,7 +1437,7 @@ def export_environment(
     return value
 
 
-def _proof_occurrence(first, other, declarations, worker):
+def _proof_occurrence(first, other, declarations, worker, modes):
     """Keep distinct generated equation proofs, never conflate private helpers.
 
     Lean may synthesize the same equation in independent imports. The kernel
@@ -1449,6 +1449,22 @@ def _proof_occurrence(first, other, declarations, worker):
         raise IntegrityError(f"contradictory duplicate declaration: {other['home_module']}::{other['name_text']}")
 
     scope = {"home_module", "proof_term_hash", "proof_dependencies"}
+    if modes[0] != modes[1]:
+        # A generated equation can be elaborated first in an unsplit legacy
+        # unit or in a module. Only the latter has public-interface metadata.
+        # Neither the mode nor the allowed shape comes from declaration flags.
+        interface = {"exported", "exposed_body", "meta"}
+        split, legacy = (first, other) if modes[0] else (other, first)
+        fields = interface | (scope - {"home_module"})
+        if (split["kind"] != "thm" or split["visibility"] != "generated"
+                or split["home_module"] == legacy["home_module"]
+                or fields & legacy.keys() or split.keys() != legacy.keys() | fields
+                or any(type(split[k]) is not bool for k in interface)
+                or not isinstance(split["proof_dependencies"], list)
+                or not isinstance(split["proof_term_hash"], str) or not split["proof_term_hash"].isdecimal()
+                or any(split[k] != legacy[k] for k in legacy.keys() - {"home_module"})):
+            reject()
+        return {k: other[k] for k in scope | interface if k in other}
     if (first["kind"] != "thm" or first.keys() != other.keys()
             or any(first[k] != other[k] for k in first.keys() - scope)):
         reject()
@@ -1487,6 +1503,9 @@ def merge_selected_environment(library, workers):
     violations = {canonical_json(row) for row in library["integrity_violations"]}
     occurrences = {}
     for module, export in workers:
+        for unit in export["modules"]:
+            if imported.setdefault(unit["module"], unit) != unit:
+                raise IntegrityError(f"conflicting module record: {unit['module']}")
         worker = None
         for row in export["declarations"]:
             name = row["name_text"]
@@ -1497,10 +1516,8 @@ def merge_selected_environment(library, workers):
             if previous is not row and previous != row:
                 if worker is None:
                     worker = {r["name_text"]: r for r in export["declarations"]}
-                occurrences.setdefault(module, {})[name] = _proof_occurrence(previous, row, declared, worker)
-        for row in export["modules"]:
-            if imported.setdefault(row["module"], row) != row:
-                raise IntegrityError(f"conflicting module record: {row['module']}")
+                modes = [imported[r["home_module"]].get("is_module", False) for r in (previous, row)]
+                occurrences.setdefault(module, {})[name] = _proof_occurrence(previous, row, declared, worker, modes)
         for axiom, owner in export["axiom_modules"].items():
             if axioms.setdefault(axiom, owner) != owner:
                 raise IntegrityError(f"conflicting axiom owner: {axiom}")

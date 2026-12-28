@@ -144,6 +144,21 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
             integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
 
+    def test_generated_legacy_equation_does_not_replace_split_interface(self):
+        library, worker = export(), export()
+        for data in (library, worker):
+            data["axiom_modules"] = {}
+            data["declarations"][1].update(visibility="generated")
+        worker["modules"].append({"module": "Zcash.Split", "imports": [], "is_module": True})
+        thm = worker["declarations"][1]
+        thm.update(home_module="Zcash.Split", proof_dependencies=["Eq.refl"], proof_term_hash="123",
+                   exported=True, exposed_body=False, meta=False)
+        merged = integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+        self.assertTrue(merged["worker_proof_occurrences"]["Zcash.Worker"][thm["name_text"]]["exported"])
+        del thm["proof_term_hash"]
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+
     def test_unexplained_same_owner_proof_substitution_is_not_load_order(self):
         first, second = export(), export()
         for data, proof in ((first, "1"), (second, "2")):
