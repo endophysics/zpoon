@@ -388,6 +388,26 @@ class Producer:
             paths.update(self.static[source])
         return self.identities(paths)
 
+    def _module_c_trace(self, module):
+        if module not in self.module_c_hashes:
+            source, (olean,) = manifest.module_paths(module, False)
+            message = f'unresolved Lean generated C trace: {module}'
+            trace = _regular_trace(self.physical(olean.removesuffix('.olean') + '.trace'), message)
+            outputs = trace.get('outputs')
+            generated = outputs.get('c') if isinstance(outputs, dict) else None
+            inputs = _trace_entries(trace.get('inputs'), message)
+            compiler = inputs.get(TRACE_COMPILER)
+            caption = inputs.get('Module.name: ' + module)
+            expected = transport.relative(source.removeprefix('workspace/')).parts
+            source_hashes = [value for name, value in inputs.items()
+                             if name.startswith('/') and _recorded_path(name, message).parts[-len(expected):] == expected]
+            require(isinstance(generated, str) and generated.endswith('.c') and
+                    all(isinstance(value, str) and TRACE_HASH.fullmatch(value)
+                        for value in (generated[:-2], compiler, caption, *source_hashes)) and
+                    len(source_hashes) == 1, message)
+            self.module_c_hashes[module] = generated[:-2], compiler
+        return self.module_c_hashes[module]
+
     def _object_trace(self, path, module, source):
         if path not in self.object_hashes:
             message = f'unresolved compiler object trace: {path}'
@@ -409,6 +429,8 @@ class Producer:
             require(actual.parts[-len(expected.parts):] == expected.parts and
                     isinstance(content_hash, str) and TRACE_HASH.fullmatch(content_hash),
                     f'wrong generated C input: {path}')
+            require(self._module_c_trace(module) == (content_hash, inputs[TRACE_COMPILER]),
+                    f'generated C differs from its Lean module trace: {source}')
             self.object_hashes[path] = output[:-2], content_hash
         return self.object_hashes[path]
 
