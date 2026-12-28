@@ -9,17 +9,22 @@ import subprocess
 import sys
 import tempfile
 
-from sprout_tree_history import equal, identity, read_json, rows, wire
+from sprout_tree_history import equal, identity, read_json, wire
 from sprout_tree_read import inventory
 from sprout_tree_cases import require
 
 
 def replace_line(path, alter):
-    stream = rows(path)
-    count = sum(alter(item) for item in stream)
+    stream = path.read_bytes().splitlines(keepends=True)
+    count = 0
+    for index, line in enumerate(stream):
+        item = json.loads(line)
+        if alter(item):
+            stream[index] = wire(item)
+            count += 1
     require(count == 1, "control did not alter exactly one observation")
     with path.open("wb") as out:
-        out.writelines(map(wire, stream))
+        out.writelines(stream)
 
 
 def substitute(item):
@@ -43,6 +48,33 @@ def contradict(item):
     require(completion["root"] != last["outputRoot"], "H106 does not distinguish its roots")
     completion.update(root=last["outputRoot"], frontier=last["outputFrontier"])
     return True
+
+
+def contradict_balance(item):
+    if item.get("request", {}).get("id") != "original-106":
+        return False
+    state = item["fullInstalled"]["snapshot"][0]["state"]
+    require(state["sproutValueBalance"] == 999990000, "wrong H106 balance baseline")
+    state["sproutValueBalance"] += 1
+    return True
+
+
+def contradict_work(item):
+    if item.get("status") != "ok" or item.get("height") != 107:
+        return False
+    state = item["state"]["snapshot"][0]["state"]
+    require(state["chainWork"] == "1851", "wrong healthy H107 chain work baseline")
+    state["chainWork"] = "1850"
+    return True
+
+
+def contradict_stream(root: Path, stream: str, alter) -> None:
+    path = root / stream
+    replace_line(path, alter)
+    launch = path.parent / "launch.json"
+    record = read_json(launch)
+    record["streams"][path.name] = identity(path)
+    launch.write_bytes(wire(record))
 
 
 def controls(root: Path, seal: str, output: Path) -> None:
@@ -90,15 +122,26 @@ def controls(root: Path, seal: str, output: Path) -> None:
     challenge("equal-count-substitution", lambda p: replace_line(p / "zebra/stdout.jsonl", substitute),
               "branch-global-separated: semantic disagreement kind 8")
 
-    def contradiction(p):
-        path = p / "history/joint/stdout"
-        replace_line(path, contradict)
-        launch = path.parent / "launch.json"
-        record = read_json(launch)
-        record["streams"]["stdout"] = identity(path)
-        launch.write_bytes(wire(record))
-
-    challenge("contradictory-installed-result", contradiction, "original-106: independently computed local completion")
+    joint, retained = "history/joint/stdout", "history/retained/stdout"
+    challenge("contradictory-installed-result", lambda p: contradict_stream(p, joint, contradict),
+              "original-106: independently computed local completion")
+    challenge("contradictory-installed-balance", lambda p: contradict_stream(p, joint, contradict_balance),
+              "original-106 installed: Sprout value balance from original JoinSplits")
+    challenge("contradictory-retained-work", lambda p: contradict_stream(p, retained, contradict_work),
+              "healthy retained replacement: common full historical and modern state")
+    if read_json(root / "manifest.json")["schema"] == "sprout-tree-qualification/2":
+        def false_comparator_success(p):
+            path = p / "lean-no-work/stdout"
+            launch = path.parent / "launch.json"
+            record = read_json(launch)
+            result = read_json(path)
+            equal(result["comparisons"][-1], "sprout-current-comparison", "wrong no-work echo baseline")
+            result["comparisons"][-1] = "ok"
+            path.write_bytes(wire(result))
+            record["outputs"]["stdout"] = identity(path)["sha256"]
+            launch.write_bytes(wire(record))
+        challenge("contradictory-no-work-echo", false_comparator_success,
+                  "Lean no-work writer comparison or exact cache preservation differs")
 
 
 def main() -> None:

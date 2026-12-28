@@ -202,7 +202,7 @@ def original(raw: bytes) -> dict:
         splits = []
         for index, js in enumerate(tx["joinSplits"]):
             commitments = js["commitments"]
-            splits.append({"anchor": js["anchor"], "commitments": commitments, "nullifiers": js["nullifiers"]})
+            splits.append({k: js[k] for k in ("anchor", "commitments", "nullifiers", "vpubOld", "vpubNew")})
             for i, cm in enumerate(commitments):
                 leaves.append({"txIndex": ordinal, "joinSplitIndex": index, "commitmentIndex": i, "value": cm})
         transactions.append({"txIndex": ordinal, "format": occurrence["format"], "txid": tx["hash"], "splits": splits})

@@ -16,6 +16,8 @@ from sprout_tree_reference import Frontier, construct, original
 ORIGIN_STDIN = "5de87b22621824ce85a4d8008512dad34c53465a2d318b5fcd683e2c25b70ab0"
 ORIGIN_STDOUT = "c44923cddd5bd0691b28ae3ebb51f1f51cef18447fe929855aa9e1ac772186f0"
 PROFILE = "f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e"
+ORIGINAL_ACTOR_SOURCE = "efb2352d302fdd790ce6655b9494d5f99e19fc38"
+FULL_STATE = ("snapshot", "modern", "nsmRaw", "saplingActive")
 MODE = "local"
 AUDIT = "101,106,108"
 POISON_CURRENT = "h106-last-interstitial-as-global"
@@ -84,8 +86,10 @@ def origins(root: Path) -> tuple[dict, list[dict], dict[str, dict]]:
             and launch["streams"]["stdout"]["sha256"] == ORIGIN_STDOUT, "stale prior history streams")
     require(launch["exit"] == 0, "prior joint actor did not finish")
     [init] = rows(prior / "initialize.jsonl")
-    require(init["profileSha256"] == PROFILE and original((prior / "genesis.raw").read_bytes())["blockHash"]
-            == init["block"]["hash"], "prior initialization/genesis original differs")
+    genesis = original((prior / "genesis.raw").read_bytes())
+    require(init["profileSha256"] == PROFILE and genesis["blockHash"] == init["block"]["hash"],
+            "prior initialization/genesis original differs")
+    require(not genesis["leaves"], "unexpected genesis JoinSplit")
     frames = rows(prior / "joint.stdin")
     prior_rows = rows(prior / "joint.stdout")
     require(len(prior_rows) == len(frames) + 1 and len(frames) == 111, "prior bounded history schedule differs")
@@ -175,25 +179,60 @@ def session(root: Path, lane: str, actor: Path, sha: Path, deployment: Path, sch
     require(completed.returncode == 0, lane + ": worker failed")
 
 
-def retained_snapshot(snapshot: dict, expected: dict, anchors: dict, nullifiers: set, label: str) -> None:
-    frames = snapshot["snapshot"]
-    head = frames[0]["state"]
+def snapshot_entries(snapshot: dict, component: str):
+    return (entry for page in snapshot["snapshot"] if page.get("component") == component for entry in page["entries"])
+
+
+def retained_snapshot(snapshot: dict, expected: dict, anchors: dict, nullifiers: set, balance: int,
+                      label: str, *, retained: bool = False) -> None:
+    head = snapshot["snapshot"][0]["state"]
     equal({"root": head["sproutRoot"], "frontier": head["sproutFrontier"], "leafCount": head["sproutLeafCount"]},
           expected, label + ": installed global Sprout tree")
-    values = [entry for row in frames if row.get("component") == "sproutAnchors" for entry in row["entries"]]
+    equal(head["sproutValueBalance"], balance, label + ": Sprout value balance from original JoinSplits")
+    values = list(snapshot_entries(snapshot, "sproutAnchors"))
     fetched = {row["root"]: row for row in values}
     require(len(fetched) == len(values), label + ": duplicate published Sprout key")
     equal(fetched, anchors, label + ": retained anchors, no interstitial leakage")
-    stored_nullifiers = [entry for row in frames if row.get("component") == "sproutNullifiers" for entry in row["entries"]]
-    equal(sorted(stored_nullifiers), sorted(nullifiers), label + ": global ordered nullifier membership")
-    if "maps" in snapshot:
+    equal(sorted(snapshot_entries(snapshot, "sproutNullifiers")), sorted(nullifiers),
+          label + ": global ordered nullifier membership")
+    if retained:
         equal(snapshot["maps"]["sproutAnchors"], sorted([root, tree] for root, tree in anchors.items()),
               label + ": retained keyed Sprout payload")
         equal(snapshot["maps"]["sproutNullifiers"], sorted([nullifier, nullifier] for nullifier in nullifiers),
               label + ": retained keyed Sprout nullifiers")
 
 
-def verify_launch(root: Path, lane: str, schedule_: list[dict]) -> None:
+def compact_snapshot(snapshot: dict) -> dict:
+    head = snapshot["snapshot"][0]["state"]
+    history = head["history"]
+    return {**select(head, ("height", "profileSha256", "saplingValueBalance", "tip")),
+            "profile": head["profileId"], "historyBranch": history["branchId"] if history else None,
+            "historyLeaves": history["leafCount"] if history else None, "historyRoot": history["root"] if history else None,
+            "saplingTree": {"active": snapshot["saplingActive"], "root": head["saplingRoot"],
+                            "frontier": head["saplingFrontier"], "leafCount": head["saplingLeafCount"]}}
+
+
+def check_retained_extras(snapshot: dict, init: dict, label: str) -> None:
+    head = snapshot["snapshot"][0]["state"]
+    equal(snapshot["profile"], select(init, ("consensus", "profileId", "profileSha256", "zebraCompatible")),
+          label + ": original profile")
+    work = snapshot["headerWork"]
+    equal([len(work), str(sum(work))], [head["height"] + 1, head["chainWork"]], label + ": retained header work")
+    maps = snapshot["maps"]
+    equal(maps["prefix"], [[row["height"], row] for row in snapshot_entries(snapshot, "prefix")],
+          label + ": retained keyed prefix")
+    equal(maps["utxos"], [[[row["hash"], row["index"]], row] for row in snapshot_entries(snapshot, "utxos")],
+          label + ": retained keyed UTXOs")
+    for role in ("saplingAnchors", "saplingNullifiers"):
+        equal(maps[role], [[value, value] for value in snapshot_entries(snapshot, role)], label + ": retained keyed " + role)
+    modern = snapshot["modern"]
+    for role, count in modern["counts"].items():
+        entries = [[pair["key"], pair["value"]] for page in modern["pages"] if page["component"] == role
+                   for pair in page["entries"]]
+        equal([maps[role], len(entries)], [entries, count], label + ": retained keyed " + role)
+
+
+def verify_launch(root: Path, lane: str, schedule_: list[dict], source_revision: str) -> None:
     folder = root / lane
     launch = read_json(folder / "launch.json")
     equal(launch["exit"], 0, lane + ": unsuccessful actor")
@@ -206,7 +245,7 @@ def verify_launch(root: Path, lane: str, schedule_: list[dict]) -> None:
     equal(deployment["build"], identity(measured_path), lane + ": changed actor build evidence")
     measured = read_json(measured_path)
     equal(deployment["source"], measured["sourceRevision"], lane + ": actor revision does not match build")
-    equal(deployment["source"], "efb2352d302fdd790ce6655b9494d5f99e19fc38", lane + ": stale actor source")
+    equal(deployment["source"], source_revision, lane + ": stale actor source")
     title = "redjubjub_history" if lane == "joint" else "pedersen_branch"
     equal(launch["actor"], deployment["actors"][title], lane + ": foreign current worker")
     equal(launch["actor"], measured["workers"][title]["binary"], lane + ": actor does not match measured build")
@@ -223,12 +262,13 @@ def verify_launch(root: Path, lane: str, schedule_: list[dict]) -> None:
     require(not calls if lane == "joint" else bool(calls) and set(calls) == {"sha "}, lane + ": undeclared fallback")
 
 
-def verify(root: Path) -> dict:
+def verify(root: Path, *, source_revision: str = ORIGINAL_ACTOR_SOURCE,
+           boundary_deployment: Path | None = None) -> dict:
     old = archive_reader(root)
     genesis, frames, before = origins(root)
     joint_plan, retained_plan = schedule(frames)
     for lane, plan in (("joint", joint_plan), ("retained", retained_plan)):
-        verify_launch(root, lane, plan)
+        verify_launch(root, lane, plan, source_revision)
     equal((root / "joint/stderr").read_bytes().hex(), "", "unexpected joint diagnostics")
     init, *joint = rows(root / "joint/stdout")
     equal(select(init, ("initialization", "installed", "modern")), select(genesis, ("initialization", "installed", "modern")),
@@ -237,7 +277,22 @@ def verify(root: Path) -> dict:
     equal(select(init, modes), modes, "missing combined local Sprout mode")
     state = Frontier().observe()
     anchors, nullifiers = {state["root"]: state}, set()
-    cuts = {0: (state, dict(anchors), set(nullifiers))}
+    [initialization] = rows(root / "prior/initialize.jsonl")
+    balance = 0
+    cuts = {0: (state, dict(anchors), set(nullifiers), balance)}
+    full_by_height = {}
+
+    def full_snapshot(snapshot, cut, compact, modern, label, prior=None):
+        retained_snapshot(snapshot, *cut, label)
+        equal([compact_snapshot(snapshot), snapshot["modern"]], [compact, modern], label + ": compact state projections")
+        if prior is not None:
+            equal(select(snapshot, FULL_STATE), select(prior, FULL_STATE), label + ": pinned prior full state")
+        height = compact["height"]
+        if height in full_by_height:
+            equal(select(snapshot, FULL_STATE), select(full_by_height[height], FULL_STATE), label + ": overlapping joint full state")
+        else:
+            full_by_height[height] = snapshot
+
     by_height, previous_installed, previous_modern = {}, init["installed"], init["modern"]
     for frame, report in zip(joint_plan, joint, strict=True):
         label = frame["request"]["id"]
@@ -248,6 +303,12 @@ def verify(root: Path) -> dict:
         equal(select(report, ("request", "receivedAt", "provider", "before", "equihashCheck", "preparedJobs")),
               {"request": frame["request"], "receivedAt": frame["receivedAt"], "provider": "lean-staged", "before": previous_installed,
                "equihashCheck": "ok", "preparedJobs": jobs}, label + ": source/job binding")
+        has_full = label in {"original-101", "original-106", "original-108"} or not label.startswith("original-")
+        equal([key in report for key in ("fullBefore", "fullInstalled")], [has_full, has_full],
+              label + ": full state observation roster")
+        if has_full:
+            full_snapshot(report["fullBefore"], cuts[previous_installed["height"]], previous_installed, previous_modern,
+                          label + " before", before.get(label, {}).get("fullBefore"))
         if not label.startswith("original-"):
             equal([report["installed"], report["modern"], report["fullBefore"], report["status"], report["retained"]],
                   [previous_installed, previous_modern, report["fullInstalled"], "refused", True], label + ": failed attempt published")
@@ -256,7 +317,6 @@ def verify(root: Path) -> dict:
                 code = "sprout-current-comparison" if label == POISON_CURRENT else "sprout-trace-comparison"
                 equal([report["kind"], report["code"], report["pureFinish"]], ["provider", code, {"status": "staged-refused"}],
                       label + ": did not reach actual late comparator")
-                retained_snapshot(report["fullBefore"], state, anchors, nullifiers, label)
             else:
                 prev = before[label]
                 equal(select(report, ("kind", "code", "detail")), select(prev, ("kind", "code", "detail")),
@@ -285,13 +345,17 @@ def verify(root: Path) -> dict:
             equal([anchor_jobs[0]["ok"], anchor_jobs[0]["anchorTrace"]], [True, trace], label + ": native trace differs")
         state = built["global"]
         anchors[state["root"]] = state
-        found = [n for tx in source["transactions"] for js in tx["splits"] for n in js["nullifiers"]]
-        require(not nullifiers.intersection(found) and len(set(found)) == len(found), label + ": Sprout freshness was rewound")
-        nullifiers.update(found)
+        for tx in source["transactions"]:
+            for js in tx["splits"]:
+                balance += js["vpubOld"] - js["vpubNew"]
+                for n in js["nullifiers"]:
+                    require(n not in nullifiers, label + ": Sprout freshness was rewound")
+                    nullifiers.add(n)
         equal(report["sproutCompletion"], {**state, "trace": trace}, label + ": independently computed local completion")
-        if h in (101, 106, 108):
-            retained_snapshot(report["fullInstalled"], state, anchors, nullifiers, label)
-        cuts[h] = (state, dict(anchors), set(nullifiers))
+        cuts[h] = (state, dict(anchors), set(nullifiers), balance)
+        if has_full:
+            full_snapshot(report["fullInstalled"], cuts[h], report["installed"], report["modern"],
+                          label + " installed", expected.get("fullInstalled"))
         by_height[h] = report
         previous_installed, previous_modern = report["installed"], report["modern"]
     h101, h106, h108 = (by_height[h] for h in (101, 106, 108))
@@ -305,23 +369,44 @@ def verify(root: Path) -> dict:
     require(h106["sproutCompletion"]["root"] != h106["sproutCompletion"]["trace"][-1]["outputRoot"],
             "genuine H106 lost Sprout current/trace separation")
 
+    def published(row, h, observed, label, *, common=None):
+        snapshot = row["state"]
+        retained_snapshot(snapshot, *cuts[h], label, retained=True)
+        equal([compact_snapshot(snapshot), snapshot["modern"]], [observed["installed"], observed["modern"]],
+              label + ": compact state projections")
+        if common is not None:
+            equal(select(snapshot, FULL_STATE), select(common, FULL_STATE), label + ": common full historical and modern state")
+        check_retained_extras(snapshot, initialization, label)
+
     start, *retained = rows(root / "retained/stdout")
-    equal([start["height"], start["tip"], start["generation"]], [0, init["installed"]["tip"], 0], "retained genesis")
+    equal([start["height"], start["tip"], start["generation"], start["head"], start["occurrence"]],
+          [0, init["installed"]["tip"], 0, None, None], "retained genesis")
+    published(start, 0, init, "retained genesis")
     ordinary, failed, healthy = retained[:-2], retained[-2], retained[-1]
     equal(len(ordinary), 106, "retained bounded acceptance inventory")
-    for h, row in enumerate(ordinary, 1):
+
+    def occurrence(row, frame, issued, label):
+        request = frame["request"]
+        equal([row["head"], row["occurrence"]],
+              [issued, {"issued": issued, "receivedAt": frame["receivedAt"], "sourceHex": request["sourceHex"]}],
+              label + ": retained original occurrence")
+
+    for h, (row, plan) in enumerate(zip(ordinary, retained_plan[:106], strict=True), 1):
         equal([row["status"], row["height"], row["tip"], row["generation"], row["progress"], row["issued"]],
               ["ok", h, by_height[h]["installed"]["tip"], h, 1, []], f"retained H{h} original advance")
-        if h in (101, 105, 106):
-            retained_snapshot(row["state"], *cuts[h], f"retained H{h}")
+        if plan["observe"]:
+            occurrence(row, plan["blocks"][0], h, f"retained H{h}")
+            published(row, h, by_height[h], f"retained H{h}", common=full_by_height[h])
+        else:
+            equal([row["head"], row["occurrence"], row["state"]], [h, None, None], f"retained H{h}: compact observation")
     equal(select(failed, ("state", "height", "tip", "head", "occurrence")),
           select(ordinary[-1], ("state", "height", "tip", "head", "occurrence")), "failed switch changed retained state")
     equal([failed["status"], failed["code"], failed["progress"], failed["generation"], failed["issued"], failed["pending"]],
           ["refused", "sprout-current-comparison", 1, 108, [], None], "failed switch did not refuse after genuine speculative H105")
     equal([healthy["status"], healthy["code"], healthy["height"], healthy["tip"], healthy["progress"], healthy["generation"]],
           ["ok", "ok", 107, by_height[107]["installed"]["tip"], 3, 111], "healthy checked replacement not published")
-    retained_snapshot(healthy["state"], *cuts[107], "healthy retained replacement")
-    equal(healthy["state"]["modern"], by_height[107]["modern"], "retained replacement changed modern state")
+    occurrence(healthy, retained_plan[-1]["blocks"][-1], 111, "healthy retained replacement")
+    published(healthy, 107, by_height[107], "healthy retained replacement", common=h108["fullBefore"])
     diagnostics = rows(root / "retained/stderr")
     expected_heights = [*range(1, 107), 105, -106, 105, 106, 107]
     for h, report in zip(expected_heights, diagnostics, strict=True):
@@ -338,8 +423,17 @@ def verify(root: Path) -> dict:
     for role in ("stdin", "stdout", "stderr", "calls"):
         equal(launch["streams"][role], identity(initial / role), "provider boundary stream changed: " + role)
     verified_launch = read_json(root / "retained/launch.json")
-    equal(select(launch, ("actor", "legacySha", "argv", "deployment")),
-          select(verified_launch, ("actor", "legacySha", "argv", "deployment")), "provider boundary used a foreign actor")
+    equal([Path(arg).name for arg in launch["argv"]], [Path(arg).name for arg in verified_launch["argv"]],
+          "provider boundary invocation differs")
+    if boundary_deployment is None:
+        equal(select(launch, ("actor", "legacySha", "argv", "deployment")),
+              select(verified_launch, ("actor", "legacySha", "argv", "deployment")), "provider boundary used a foreign actor")
+    else:
+        original_deployment = read_json(boundary_deployment)
+        equal([launch["deployment"], launch["actor"], launch["legacySha"], original_deployment["source"]],
+              [identity(boundary_deployment), original_deployment["actors"]["pedersen_branch"],
+               original_deployment["legacySha"], ORIGINAL_ACTOR_SOURCE], "foreign archived provider boundary producer")
+        equal(verified_launch["legacySha"], original_deployment["legacySha"], "changed supporting SHA worker")
     longer = deepcopy(retained_plan)
     longer[-1]["blocks"].append(by_id["original-108"])
     equal(rows(initial / "stdin"), longer, "provider boundary differs from the original H108 attempt")

@@ -6,14 +6,22 @@ import argparse
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
+import shutil
 
 from sprout_tree_cases import RAW_LITERALS, cases, case_expectation, digest, job, requests, require, sample, tree_trials
-from sprout_tree_history import equal, identity, read_json, rows, select, wire
-from sprout_tree_reference import Refusal, checked, construct, original, undisplay
+from sprout_tree_history import equal, identity, read_json, rows, select, verify, wire
+from sprout_tree_reference import Frontier, Refusal, checked, construct, original, undisplay
 
 ZEBRA_PIN = "534549fe6b4c851b4785515fd03380cbea9e1a23"
 ZEBRA_EXE = "d35697b13fe9a8830e50a0d3ce4a80868496306c25972a53c4d64da3a347b488"
 SDK = ("0512e9eb00f97172346e0fac854625d59771e4f7", "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d")
+ORIGINAL_PACKET = "e998e1fd6a4128d944b7c507c0b4c5e79820160f76b9012472c78ebb089df7f2"
+REUSED_MANIFEST = "original-manifest.json"
+BOUNDARY_DEPLOYMENT = "history/boundary-deployment.json"
+READER_OVERLAYS = ("sprout_tree_controls", "sprout_tree_history", "sprout_tree_read", "sprout_tree_reference")
+HISTORY_CAPTURES = ("actor-build.json", "actor-source", "deployment.json", "joint", "retained")
+NO_WORK_FILES = ("SproutTreeCases.lean", "stdin", "stdout", "stderr", "launch.json")
 
 
 def native(root: Path, suite, profile: str) -> dict:
@@ -49,8 +57,7 @@ def native(root: Path, suite, profile: str) -> dict:
               "parentHash": source["parentHash"], "hash": source["blockHash"]}, case.id + ": projected another original")
         for tx, expected in zip(block["transactions"], source["transactions"], strict=True):
             equal(tx["hash"], expected["txid"], case.id + ": wrong selected transaction")
-            equal([select(js, ("anchor", "commitments", "nullifiers")) for js in tx["joinSplits"]], expected["splits"],
-                  case.id + ": wrong original JoinSplit fields")
+            equal(tx["joinSplits"], expected["splits"], case.id + ": wrong original JoinSplit fields")
         for kind in case.jobs:
             response = next(stream)
             if kind == 4 and case.append_error:
@@ -164,6 +171,7 @@ def pure_schedule(suite) -> tuple[list[dict], list[dict]]:
         native_rows = _trim_trace(result["trace"])
         expected = {**result, "leaves": leaves, "comparisons": []}
         if not source["leaves"]:
+            # Preserve the archived client schedule. Reissued packets separately require no_work().
             outputs.append(expected)
             continue
         request["comparisons"].append({"global": result["global"], "trace": native_rows})
@@ -206,6 +214,54 @@ def pure(root: Path, suite) -> dict:
     return {"cases": [case["id"] for case in entries], "scope": "public pure client and production comparator, not supplied-block acceptance"}
 
 
+def no_work_schedule(root: Path, suite, profile: str) -> tuple[dict, dict]:
+    [case] = [case for case in suite if case.id == "supplied-readable-not-canonical"]
+    source = original(case.raw)
+    require(not source["leaves"], "no-work comparator fixture has new Sprout leaves")
+    target = job(case, source, profile, 4)
+    [response] = [response for request, response in zip(rows(root / "zebra/stdin.jsonl"),
+                                                        rows(root / "zebra/stdout.jsonl"), strict=True)
+                  if request.get("jobs") == [target]]
+    equal(response["outcome"], "ok", "real Zebra no-work append did not finish")
+    [receipt] = response["receipts"]
+    equal(receipt["job"], target, "foreign Zebra no-work append")
+    canonical = checked(case.current).observe()
+    writer = {"root": receipt["sproutRoot"], "frontier": receipt["sproutFrontier"], "leafCount": canonical["leafCount"]}
+    equal(writer, canonical, "real Zebra no-work writer image")
+    require(writer != case.current, "no-work fixture no longer distinguishes the installed cache and native writer")
+    empty = Frontier().observe()
+    variants = [writer, {**writer, "root": empty["root"]}, {**writer, "leafCount": writer["leafCount"] + 1},
+                {**writer, "frontier": empty["frontier"]}, case.current]
+    return ({"id": case.id, "raw": case.raw.hex(), "current": case.current, "anchors": case.anchors,
+             "comparisons": [{"global": value, "trace": []} for value in variants]},
+            {"global": case.current, "trace": [], "leaves": [],
+             "comparisons": ["ok", *["sprout-current-comparison"] * 4]})
+
+
+def no_work(root: Path, suite, profile: str, build: dict) -> dict:
+    folder = root / "lean-no-work"
+    launch = read_json(folder / "launch.json")
+    request, expected = no_work_schedule(root, suite, profile)
+    equal(launch["exit"], 0, "separate Lean no-work client did not execute")
+    equal(launch["compiler"], select(build["compiler"], ("version", "sha256")), "foreign Lean no-work compiler")
+    equal(launch["sourceCommit"], build["sourceRevision"], "foreign Lean no-work source revision")
+    driver, flag, client = launch["argv"]
+    equal([Path(driver).name, flag, Path(client).name], ["lean", "--run", "SproutTreeCases.lean"],
+          "foreign Lean no-work invocation")
+    equal(launch["environment"]["LEAN_NUM_THREADS"], "1", "unexpected Lean no-work thread count")
+    equal(launch["inputs"], {name: identity(folder / name)["sha256"] for name in ("stdin", "SproutTreeCases.lean")},
+          "changed Lean no-work client or input")
+    equal(launch["outputs"], {name: identity(folder / name)["sha256"] for name in ("stdout", "stderr")},
+          "changed Lean no-work output")
+    equal(identity(folder / "SproutTreeCases.lean"), identity(root / "lean/SproutTreeCases.lean"), "foreign Lean no-work client")
+    equal(rows(folder / "stdin"), [request], "changed real no-work receipt or comparator controls")
+    equal(rows(folder / "stdout"), [expected], "Lean no-work writer comparison or exact cache preservation differs")
+    equal((folder / "stderr").read_bytes().hex(), "", "unexpected Lean no-work diagnostics")
+    return {"case": request["id"], "source": launch["sourceCommit"], "compiler": launch["compiler"],
+            "observations": dict(zip(("actual-zebra-writer", "wrong-root", "wrong-count", "wrong-frontier", "noncanonical-echo"),
+                                    expected["comparisons"], strict=True))}
+
+
 def inventory(root: Path) -> dict:
     files = sorted(root.rglob("*"))
     require(not any(path.is_symlink() for path in files), "symbolic link in evidence roles")
@@ -213,23 +269,97 @@ def inventory(root: Path) -> dict:
             if path.is_file() and path != root / "manifest.json"}
 
 
+def current_role(name: str) -> bool:
+    return any(name == "history/" + role or name.startswith("history/" + role + "/") for role in HISTORY_CAPTURES)
+
+
+def reused_role(name: str) -> bool:
+    return not current_role(name) and name not in {f"tools/{module}.py" for module in READER_OVERLAYS}
+
+
+def reused_packet(root: Path, files: dict) -> None:
+    origin = root / REUSED_MANIFEST
+    equal(identity(origin)["sha256"], ORIGINAL_PACKET, "foreign reuse manifest")
+    archived = read_json(origin)["files"]
+    for name, binding in archived.items():
+        if reused_role(name):
+            equal(files.get(name), binding, "changed reused role: " + name)
+    equal(files.get(BOUNDARY_DEPLOYMENT), archived["history/deployment.json"], "changed boundary worker deployment")
+
+
+def assemble(root: Path, base: Path, history: Path, source: str, observation: Path) -> str:
+    """Replace only the selected reader and joint/retained captures in a new directory."""
+    original_manifest = base / "manifest.json"
+    equal(identity(original_manifest)["sha256"], ORIGINAL_PACKET, "foreign archive for packet reuse")
+    archived = read_json(original_manifest)["files"]
+    build = read_json(history / "actor-build.json")
+    require(re.fullmatch(r"[0-9a-f]{40}", source) is not None, "missing history producer source revision")
+    equal(build["sourceRevision"], source, "unexpected captured history producer")
+    root.mkdir()
+    for name in archived:
+        if reused_role(name):
+            dst = root / name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(base / name, dst)
+    for module in READER_OVERLAYS:
+        filename = module + ".py"
+        shutil.copyfile(Path(__file__).with_name(filename), root / "tools" / filename)
+    shutil.copyfile(original_manifest, root / REUSED_MANIFEST)
+    shutil.copyfile(base / "history/deployment.json", root / BOUNDARY_DEPLOYMENT)
+    for name in ("actor-build.json", "deployment.json"):
+        shutil.copyfile(history / name, root / "history" / name)
+    for lane in ("joint", "retained"):
+        folder = root / "history" / lane
+        folder.mkdir()
+        for name in ("stdin", "stdout", "stderr", "calls", "launch.json"):
+            shutil.copyfile(history / lane / name, folder / name)
+    for record in build["source"]["modules"].values():
+        name = Path(record["source"])
+        require(not name.is_absolute() and ".." not in name.parts, "non-local measured actor source")
+        dst = root / "history/actor-source" / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(history / "actor-source" / name, dst)
+    folder = root / "lean-no-work"
+    folder.mkdir()
+    for name in NO_WORK_FILES:
+        shutil.copyfile(observation / name, folder / name)
+    manifest = root / "manifest.json"
+    files = inventory(root)
+    reused_packet(root, files)
+    manifest.write_bytes(wire({"schema": "sprout-tree-qualification/2", "lane": "with-history",
+                               "historySource": source, "files": files}))
+    return identity(manifest)["sha256"]
+
+
 def readback(root: Path, seal: str) -> dict:
     manifest_path = root / "manifest.json"
     manifest = read_json(manifest_path)
     equal(identity(manifest_path)["sha256"], seal, "stale or foreign outer manifest")
-    equal(manifest["schema"], "sprout-tree-qualification/1", "unknown evidence scope")
+    schema = manifest["schema"]
+    require(schema in {"sprout-tree-qualification/1", "sprout-tree-qualification/2"}, "unknown evidence scope")
     equal(inventory(root), manifest["files"], "missing, additional or altered packet role")
+    refreshed = schema == "sprout-tree-qualification/2"
+    if refreshed:
+        equal(manifest["lane"], "with-history", "reissued archive must include the current history lane")
     profile = digest((root / "configured-regtest-nu5-sprout.json").read_bytes())
     suite = cases(root / "corpus", profile)
     report = {"native": native(root, suite, profile), "components": components(root, suite), "pure": pure(root, suite)}
     if manifest["lane"] == "with-history":
-        from sprout_tree_history import verify
         built = read_json(root / "history/actor-build.json")
         for record in built["source"]["modules"].values():
             name = record["source"]
             equal(identity(root / "history/actor-source" / name)["sha256"], record["sha256"],
                   "measured actor source changed: " + name)
-        report["history"] = verify(root / "history")
+        if refreshed:
+            source = manifest["historySource"]
+            require(re.fullmatch(r"[0-9a-f]{40}", source) is not None, "missing history producer source revision")
+            report["history"] = verify(root / "history", source_revision=source, boundary_deployment=root / BOUNDARY_DEPLOYMENT)
+            report["historyProvenance"] = {"current": source, "boundary": read_json(root / BOUNDARY_DEPLOYMENT)["source"],
+                                           "reusedManifest": ORIGINAL_PACKET}
+            report["noWorkComparator"] = no_work(root, suite, profile, built)
+            reused_packet(root, manifest["files"])
+        else:
+            report["history"] = verify(root / "history")
     elif manifest["lane"] != "components-only":
         raise ValueError("unsupported packet lane")
     return report
@@ -238,10 +368,25 @@ def readback(root: Path, seal: str) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--seal")
-    parser.add_argument("--create", choices=("components-only", "with-history"))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--seal")
+    mode.add_argument("--create", choices=("components-only", "with-history"))
+    mode.add_argument("--no-work-stdin", action="store_true", help="emit one exact request for the separate Lean observation")
+    mode.add_argument("--assemble", type=Path, metavar="ARCHIVED_PACKET", help="assemble a new packet without rerunning producers")
+    parser.add_argument("--history", type=Path, help="new history capture with measured build and actor-source")
+    parser.add_argument("--history-source", help="expected source revision of both newly captured history actors")
+    parser.add_argument("--no-work", type=Path, help="separate Lean no-work observation directory")
     args = parser.parse_args()
-    if args.create:
+    if args.assemble is not None:
+        if args.history is None or args.history_source is None or args.no_work is None:
+            parser.error("--assemble requires --history, --history-source and --no-work")
+        print(assemble(args.root, args.assemble, args.history, args.history_source, args.no_work))
+    elif args.no_work_stdin:
+        profile = digest((args.root / "configured-regtest-nu5-sprout.json").read_bytes())
+        suite = cases(args.root / "corpus", profile)
+        request, _ = no_work_schedule(args.root, suite, profile)
+        print(wire(request).decode(), end="")
+    elif args.create:
         manifest = args.root / "manifest.json"
         with manifest.open("xb") as stream:
             stream.write(wire({"schema": "sprout-tree-qualification/1", "lane": args.create, "files": inventory(args.root)}))
