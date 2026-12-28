@@ -247,21 +247,27 @@ def setup_options(cli_log, server_setup):
     return options
 
 
+def _scope_commands(lake, lean, helper, source, out, replacement):
+    flags = [lake, "--no-build", "--no-cache", "--no-ansi"]
+    compiler = [*flags, "--verbose", "lean", str(source), "--", "--json"]
+    yield "compiler", compiler
+    yield "server-setup", [*flags, "setup-file", str(source)]
+    yield "lsp", [lean, "--run", str(helper), lake, str(out), str(source),
+                  *([str(replacement)] if replacement else [])]
+    if replacement:
+        yield "compiler-fixed", compiler
+
+
 def scoped(run, workspace, source, out, *, replacement=None, clean=True):
     out.mkdir()
     before = out / "before.lean.txt"
     before.write_bytes(source.read_bytes())
     if replacement:
         (out / "after.lean.txt").write_bytes(replacement.read_bytes())
-    compile_argv = [run.lake, "--no-build", "--no-cache", "--no-ansi", "--verbose", "lean", str(source), "--", "--json"]
-    run(workspace, out, "compiler", compile_argv)
-    run(workspace, out, "server-setup", [run.lake, "--no-build", "--no-cache", "--no-ansi", "setup-file", str(source)])
     helper = Path(__file__).with_name("LeanDiagnosticLsp.lean").resolve()
-    run(workspace, out, "lsp", [run.lean, "--run", str(helper), run.lake, str(out), str(source),
-                                *([str(replacement)] if replacement else [])])
+    for label, command in _scope_commands(run.lake, run.lean, helper, source, out, replacement):
+        run(workspace, out, label, command)
     require(source.read_bytes() == (replacement or before).read_bytes(), "source changed during diagnostic capture")
-    if replacement:
-        run(workspace, out, "compiler-fixed", compile_argv)
     return read_scope(out, source, source.relative_to(workspace).as_posix(), clean=clean, repaired=bool(replacement))
 
 
@@ -339,23 +345,74 @@ def artifacts(output):
     return inventory
 
 
+def _check_commands(output, report):
+    """Treat original absolute paths as coordinates, never as local input paths."""
+    inputs = report["workspaceInputs"]
+    workspace = Path(inputs[-1]["path"]).parent
+    helper = Path(inputs[2]["path"])
+    prefix = Path((output / "prefix.stdout.log").read_text(encoding="utf-8").strip())
+    lake, lean = str(prefix / "bin/lake"), str(prefix / "bin/lean")
+    require(workspace.is_absolute() and inputs[-1]["path"] == str(workspace / "lake-manifest.json")
+            and helper == Path(inputs[1]["path"]).with_name("LeanDiagnosticLsp.lean")
+            and helper.is_absolute() and prefix.is_absolute() and report["lake"]["path"] == lake
+            and report["compiler"]["path"] == lean, "foreign diagnostic workspace or toolchain")
+    commands = iter(report["commands"])
+    origin = Path(report["commands"][0]["stdout"]["path"]).parent
+    require(origin.is_absolute(), "missing diagnostic output directory")
+
+    def check(cwd, folder, label, argv):
+        row = next(commands, None)
+        require(row and row["cwd"] == str(cwd) and row["label"] == label and row["command"] == argv
+                and row["exitCode"] == 0 and not row["timedOut"] and row["timeoutSeconds"] == 35,
+                f"wrong diagnostic invocation: {folder}/{label}")
+        for side in ("stdout", "stderr"):
+            name = folder / f"{label}.{side}.log"
+            require(row[side] == {"path": str(origin / name), "bytes": (output / name).stat().st_size,
+                                  "sha256": report["artifacts"][name.as_posix()]},
+                    f"wrong diagnostic stream: {name}")
+
+    def scope(cwd, folder, row, replacement=None):
+        relative = Path(row["relativeFile"])
+        source = cwd / relative
+        require(not relative.is_absolute() and ".." not in relative.parts and source.suffix == ".lean"
+                and str(source) == row["file"], "foreign diagnostic scope")
+        for label, argv in _scope_commands(lake, lean, helper, source, origin / folder, replacement):
+            check(cwd, folder, label, argv)
+
+    check(workspace, Path(), "prefix", [report.get("bootstrapLake", "lake"), "--no-cache", "env", "lean", "--print-prefix"])
+    check(workspace, Path(), "version", [lake, "--no-cache", "env", "lean", "--version"])
+    scopes = report["scopes"]
+    require(scopes and len({row["file"] for row in scopes}) == len(scopes), "empty or duplicate diagnostic scope")
+    for index, row in enumerate(scopes):
+        scope(workspace, Path(f"scope-{index}"), row)
+    if report["status"] == "passed":
+        control = report["controls"]
+        fixture = Path(control["file"]).parent
+        require(fixture.is_absolute() and control["relativeFile"] == "Warning.lean"
+                and report["infrastructureControl"] == {"command": [str(fixture / "missing-lean"), "--version"],
+                    "cwd": str(fixture), "errno": 2, "status": "refused"}, "wrong infrastructure control")
+        build = ["--no-cache", "--no-ansi", "build", "+Warning", "+Quiet"]
+        check(fixture, Path("controls"), "clean", [lake, *build])
+        check(fixture, Path("controls"), "warm", [lake, "--no-build", *build])
+        scope(fixture, Path("controls/saved-fix"), control, fixture / "Fixed.lean")
+    require(next(commands, None) is None, "surplus diagnostic invocation")
+
+
 def read_record(output, seal):
     record = output / "diagnostics.json"
     require(not record.is_symlink() and digest(record) == seal, "wrong diagnostic receipt identity")
     report = json.loads(record.read_text(encoding="utf-8"))
     require(report["status"] in ("passed", "observed") and report["artifacts"] == artifacts(output)
-            and all(case["exitCode"] == 0 and not case["timedOut"] for case in report["commands"]),
+            and report["commands"] and len(report["workspaceInputs"]) >= 6,
             "failed diagnostic commands or missing/changed artifacts")
     clean = report["status"] == "passed"
-    labels = ["prefix", "version"] + ["compiler", "server-setup", "lsp"] * len(report["scopes"])
-    if clean:
-        labels += ["clean", "warm", "compiler", "server-setup", "lsp", "compiler-fixed"]
-    require(report["scopes"] and [case["label"] for case in report["commands"]] == labels,
-            "incomplete scoped diagnostic invocations")
+    _check_commands(output, report)
     require((output / "version.stdout.log").read_text(encoding="utf-8").strip() == report["toolchain"],
             "foreign diagnostic toolchain")
-    require(all(report["artifacts"].get(row["snapshot"]) == row["sha256"]
-                for row in report.get("workspaceInputs", ())), "workspace input digest mismatch")
+    require(all(row["snapshot"] == f"workspace-inputs/{i}-{Path(row['path']).name}.txt"
+                and report["artifacts"].get(row["snapshot"]) == row["sha256"]
+                and (output / row["snapshot"]).stat().st_size == row["bytes"]
+                for i, row in enumerate(report["workspaceInputs"])), "workspace input digest mismatch")
     for index, row in enumerate(report["scopes"]):
         actual = read_scope(output / f"scope-{index}", Path(row["file"]), row["relativeFile"], clean=clean)
         require(actual == {key: value for key, value in row.items() if key != "imports"}, "scope summary disagrees with raw diagnostics")
@@ -364,8 +421,6 @@ def read_record(output, seal):
         clean_warm(control)
         require(read_scope(control / "saved-fix", Path(row["file"]), row["relativeFile"],
                            clean=False, repaired=True) == row, "warning control summary disagrees with raw diagnostics")
-        require(report["infrastructureControl"]["status"] == "refused"
-                and report["infrastructureControl"]["errno"] == 2, "missing compiler was not refused")
     return report["status"]
 
 
@@ -393,9 +448,9 @@ def run_check(root, workspace, output, sources, *, observe=False, client_depende
         require(code == 0, f"{label}: compiler/Lake/server infrastructure failure; see {out}")
         return Path(stdout).read_text(encoding="utf-8"), (out / f"{label}.stderr.log").read_text(encoding="utf-8")
 
-    report = {"status": "failed", "commands": cases, "scopes": []}
+    report = {"status": "failed", "commands": cases, "scopes": [], "bootstrapLake": selected_lake()}
     try:
-        prefix, _ = run(workspace, output, "prefix", [selected_lake(), "--no-cache", "env", "lean", "--print-prefix"])
+        prefix, _ = run(workspace, output, "prefix", [report["bootstrapLake"], "--no-cache", "env", "lean", "--print-prefix"])
         run.lake, run.lean = str(Path(prefix.strip()) / "bin/lake"), str(Path(prefix.strip()) / "bin/lean")
         version, _ = run(workspace, output, "version", [run.lake, "--no-cache", "env", "lean", "--version"])
         checked_lean_toolchain(root, version.strip())
