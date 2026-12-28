@@ -249,9 +249,11 @@ def run(directory, resume=None):
     (root / 'lean/Zcash/Proof.lean').unlink()
     for name in ('CopyA', 'CopyB'):
         (root / f'lean/Zcash/{name}.lean').write_text('module\n')
-    lib, apps, targets = ['Zcash.Shared', 'Zcash.Leaf', 'Zcash.CopyA', 'Zcash.CopyB'], [WORKERS[0], WORKERS[2]], ['first', 'native']
-    final, base = phase('added-removed-and-dedup', parent=base, expected=[27, 11], audit=['library'],
-                        removed=['worker:Zcash.Second', 'second'])
+    lib = list(evidence._FINAL_LIBRARY)
+    apps, targets = list(evidence._FINAL_WORKERS.values()), list(evidence._FINAL_WORKERS)
+    expected_final = evidence.PHASES[evidence._FINAL][3]
+    final, base = phase(evidence._FINAL, parent=base, expected=[expected_final[target] for target in targets],
+                        audit=['library'], removed=['worker:Zcash.Second', 'second'])
     require('carried' not in {row['name_text'] for row in final.export['declarations']} and
             {row['module'] for row in final.export['modules']} >= {'Zcash.CopyA', 'Zcash.CopyB'} and
             final.record['audit']['library']['files']['workspace/lean/Zcash/CopyA.lean'] ==
@@ -275,13 +277,12 @@ def run(directory, resume=None):
                                    *('+' + name for name in [*lib, closure.AUDITOR]), *targets], clean / 'lean')
     options = dict(lake=producer.lake, env=producer.env, isolated_fixture=True,
                    capture=lambda args, cwd: producer.launch('full-export', args, cwd))
-    full = integrity.merge_selected_environment(integrity.export_environment(clean, lib, **options),
-        ((name, integrity.export_environment(clean, [name], **options)) for name in apps))
+    full = integrity.export_selected_environment(clean, lib, apps, **options)
     require(full == final.export and source(clean) == final.record['source'],
             'independent clean export and current incremental environment differ')
-    executions = observe(clean, targets, [27, 11], directory / 'clean-runtime')
-    cases['clean-full'] = {'effective': integrity.digest(full), 'source': source(clean),
-                           'executions': executions, 'launches': producer.metrics['launches']}
+    executions = observe(clean, targets, [expected_final[target] for target in targets], directory / 'clean-runtime')
+    cases[evidence._CLEAN] = {'effective': integrity.digest(full), 'source': source(clean),
+                             'executions': executions, 'launches': producer.metrics['launches']}
     controls(directory, root, base, lib, apps, targets, cases)
     cases['controls'][evidence._COMPARATOR_CONTROL] = comparator_failure
     write(directory / 'cases.json', cases)

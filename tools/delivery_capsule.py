@@ -1078,6 +1078,7 @@ def verified_siblings(path, archives, labels):
 
 
 def dependency_record(path, pin, index, role, base_path):
+    """Check selected archive seals without reconstructing members or running readers."""
     required, local = object_inventory(index)
     chosen_roles(required, role)
     names = required[role]
@@ -1097,7 +1098,7 @@ def dependency_record(path, pin, index, role, base_path):
                         archives=verified_siblings(base.path, base.index["archives"], base_labels))
     return dict(result="dependencies", selection=pin, role=role, archives=siblings,
                 base=external, effectivePaths=len(names),
-                status="reconstructible from supplied verified data" if selected_base else "present")
+                status="archive seals verified; member reconstruction not checked")
 
 
 def main():

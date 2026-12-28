@@ -8,15 +8,19 @@ import json
 from pathlib import Path
 import re
 import shutil
+import shlex
+import tomllib
 
 if __package__:
     from . import review_transport as transport
+    from .lean_header import read_header
     from .integrity import canonical_json, digest, merge_selected_environment, LEAN_EXPORT_SCHEMA
-    from .lean_artifacts import CORE_MODULES, MODULE_COMPANIONS, PACKAGE_MODULES, PROJECT_MODULES
+    from .lean_artifacts import CORE_MODULES, MODULE_COMPANIONS, PACKAGE_MODULES, PROJECT_MODULES, expected_git_packages
 else:
     import review_transport as transport
+    from lean_header import read_header
     from integrity import canonical_json, digest, merge_selected_environment, LEAN_EXPORT_SCHEMA
-    from lean_artifacts import CORE_MODULES, MODULE_COMPANIONS, PACKAGE_MODULES, PROJECT_MODULES
+    from lean_artifacts import CORE_MODULES, MODULE_COMPANIONS, PACKAGE_MODULES, PROJECT_MODULES, expected_git_packages
 
 SCHEMA = 'zpoon.integrity.changed-closure.v1'
 GROUP = 'zpoon.integrity.group.v1'
@@ -24,6 +28,7 @@ SELECTION = 'zpoon.integrity.selection.v1'
 QUALIFICATION = 'zpoon.integrity.qualification-equivalence.v1'
 MANIFEST = 'closure.json'
 ARCHIVE_LIMIT = 200_000_000
+ROOT_CONFIG = frozenset('workspace/lean/' + name for name in ('lakefile.toml', 'lake-manifest.json', 'lean-toolchain'))
 
 # Lake's ordinary import trace does not track include_str. These reviewed
 # inputs are compile-time literals, not just runtime launch parameters.
@@ -296,16 +301,120 @@ def linked_products(target, objects, provider_output):
     return products
 
 
-def effective(record, store, *, require_retained=False):
+def _context(context, linking):
+    audit, build = context['audit'], context['build']
+    common = {'compiler', 'target', 'host', 'packages', 'configuration', 'environment', 'commands', 'tools'}
+    require(context.keys() == {'audit', 'build'} and build.keys() == common and
+            audit.keys() == common | {'reader_policy', 'exporter', 'checker', 'owned_prefixes', 'excluded', 'frontend'} and
+            audit['reader_policy'] == SCHEMA and all(audit[k] == build[k] for k in common - {'tools'}),
+            'contradictory build and audit toolchain')
+    packages = audit['packages']
+    expected = set(ROOT_CONFIG)
+    if packages:
+        require(packages == expected_git_packages(), 'different pinned package inventory')
+        expected.add('workspace/toolchains.lock.toml')
+        for name, spec in packages.items():
+            expected.update(f'workspace/lean/.lake/packages/{name}/{file}'
+                            for file in (spec['configFile'], spec['manifestFile'], 'lean-toolchain'))
+    require(audit['configuration'].keys() == expected, 'incomplete compiler configuration')
+    require(audit['checker'].keys() == {'changed_closure.py', 'closure_manifest.py', 'integrity.py', 'lean_artifacts.py',
+            'LeanArtifactHashes.lean', 'lean_owners.py', 'lean_header.py', 'review_transport.py'} and
+            audit['exporter'].keys() == {'workspace/lean/Zcash/Meta/' + name + '.lean'
+                                         for name in ('CompilerLowering', 'IntegrityExport')}, 'incomplete checker inventory')
+    for pin in audit['checker'].values():
+        seal(pin)
+    for inventory in (audit['configuration'], audit['exporter'], audit['tools'], build['tools']):
+        for name, item in inventory.items():
+            transport.relative(name)
+            file_row(item)
+    tools = audit['tools']
+    required = {'toolchain/bin/lean', 'toolchain/bin/lake'}
+    require(required <= tools.keys() and any(k.startswith('toolchain/lib/lean/libleanshared.') for k in tools) and
+            all(build['tools'].get(k) == v for k, v in tools.items()), 'incomplete or conflicting compiler inventory')
+    if linking:
+        linker = 'ld64.lld' if 'darwin' in audit['target'] else 'ld.lld'
+        required.update(('toolchain/bin/leanc', 'toolchain/bin/clang', 'toolchain/bin/' + linker,
+                         'toolchain/include/lean/lean.h', 'toolchain/lib/lean/libleanrt.a'))
+    require(required <= build['tools'].keys() and (linking or build['tools'] == tools), 'incomplete link toolchain')
+
+
+def _source_edges(store, files, modules):
+    for name, row in modules.items():
+        path, _ = module_paths(name, False)
+        header = read_header(store.find(files[path]['sha256']).read_text(encoding='utf-8'))
+        require(header.is_module == row.get('is_module', False), f'source and compiled module mode differ: {name}')
+        explicit = {(edge.module, edge.exported, edge.meta, edge.import_all) for edge in header.imports}
+        compiled = {(edge['module'], edge['exported'], edge['meta'], edge['import_all']) for edge in row['imports']}
+        implicit = set() if header.prelude else {('Init', True, False, False), ('Init', True, True, False)}
+        require(explicit <= compiled <= explicit | implicit, f'source and compiled imports differ: {name}')
+
+
+def _lake_inputs(store, record, source_root):
+    config = record['context']['audit']['configuration']
+
+    def retained(name):
+        key = 'workspace/lean/' + name
+        if source_root is None:
+            return store.find(config[key]['sha256']).read_bytes()
+        # A caller may independently supply the original source for an older
+        # non-provider capture. Never consult a checkout implicitly.
+        path = source_root / 'lean' / name
+        transport.regular(path)
+        require(transport.digest(path) == config[key]['sha256'] and path.stat().st_size == config[key]['bytes'],
+                f'wrong independently selected configuration: {name}')
+        return path.read_bytes()
+
+    lake = tomllib.loads(retained('lakefile.toml').decode())
+    packages = record['context']['audit']['packages']
+    manifest = json.loads(retained('lake-manifest.json'), object_pairs_hook=transport.unique)
+    require(retained('lean-toolchain').strip() == b'leanprover/lean4:v4.37.1' and lake['name'] == manifest['name'] and
+            (lake['name'] == 'zcashLean') == bool(packages) and len(packages) == len(manifest['packages']) and
+            {p['name']: p for p in manifest['packages']} == packages, 'wrong retained package selection')
+    entries = lake.get('lean_exe', [])
+    targets = {entry['name']: entry for entry in entries}
+    require(len(targets) == len(entries), 'duplicate registered Lake executable')
+    for name, module in record['selection']['targets'].items():
+        row = record['build'][name]
+        entry = targets.get(name)
+        _, output = provider_paths(row['registration'])
+        args = [] if output is None else [output.removeprefix('workspace/lean/')]
+        require(entry is not None and entry.get('root', name) == module and entry.get('moreLinkArgs', []) == args,
+                f'provider or target contradicts registered Lake executable: {name}')
+        if source_root is not None:
+            require(not args and packages, 'registered provider requires retained native link records')
+            continue
+        binary = 'workspace/lean/.lake/build/bin/' + name
+        trace = store.get(row['products'][binary + '.trace']['sha256'])
+        rsp = store.find(row['products'][binary + '.rsp']['sha256']).read_text(encoding='utf-8')
+        info = transport.unique(transport.unique(trace['inputs'])[module + ':linkInfo'])
+        declared = 'Module.moreLinkArgs: #[' + ', '.join(args) + ']'
+        require(trace['synthetic'] is False and trace['schemaVersion'] == '2025-09-10' and
+                info.keys() == {'Module.moreLinkObjs', 'Module.moreLinkLibs', declared},
+                f'inconsistent registered linker trace: {name}')
+        linked = list(transport.unique(info['Module.moreLinkObjs']))
+        command = shlex.split(rsp)
+        prefix = [*linked, *args]
+        require(command[:len(prefix)] == prefix and not any(arg.endswith(('.o', '.o.export'))
+                for arg in command[len(prefix):]), f'inconsistent native response file: {name}')
+        selection = record['selection']
+        owner = 'worker:' + module if module in selection['applications'] else 'target:' + name
+        generated = native_objects(record['audit'][owner]['files'])
+        entrypoint = next(obj for obj, (source, _) in generated.items() if source == module)
+        suffix = Path(entrypoint.removeprefix('workspace/')).parts
+        require(linked and Path(linked[0]).is_absolute() and Path(linked[0]).parts[-len(suffix):] == suffix,
+                f'wrong first linked object: {name}')
+        origin = Path(linked[0]).parents[len(suffix) - 1]
+        require(set(linked) == {str(origin / obj.removeprefix('workspace/')) for obj in generated},
+                f'wrong linked module roster: {name}')
+
+
+def effective(record, store, *, require_retained=False, source_root=None):
     require(record.keys() == {'schema', 'source', 'context', 'selection', 'audit', 'build', 'tombstones',
                               'retained', 'effective', 'metrics', 'base'} and record['schema'] == SCHEMA,
             'unexpected closure manifest fields')
     seal(record['source'])
     context = record['context']
-    require(context.keys() == {'audit', 'build'} and all(
-        context['audit'][key] == context['build'][key] for key in
-        ('compiler', 'target', 'host', 'packages', 'configuration', 'environment', 'commands')),
-        'contradictory build and audit toolchain')
+    _context(context, bool(record['build']))
     compiler = re.fullmatch(r'Lean \(version (4\.37\.1), ([\w.-]+), commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release\)',
                             context['audit']['compiler'])
     require(compiler is not None and compiler[2] == context['audit']['target'], 'contradictory target ABI')
@@ -325,7 +434,7 @@ def effective(record, store, *, require_retained=False):
                    if module not in chosen['applications']})
     require(groups.keys() == record['audit'].keys() and chosen['targets'].keys() == record['build'].keys(),
             'incomplete or stale root inventory')
-    objects, exports, files = set(), {}, {}
+    objects, exports, files, modules = set(), {}, {}, {}
     for key, roots in groups.items():
         row = record['audit'][key]
         require(row.keys() == {'object', 'files', 'key'} and
@@ -342,9 +451,14 @@ def effective(record, store, *, require_retained=False):
                 exported['owned_prefixes'] == list(dict.fromkeys([*prefixes, *(roots if graph_only else [])])),
                 f'contradictory exporter scope: {key}')
         exports[key] = exported
+        for row in exported['modules']:
+            require(modules.setdefault(row['module'], row) == row, 'contradictory module occurrence')
     require(context['audit']['frontend'] == digest(record['audit']['extra:Zcash.Meta.CompilerLowering']['files']),
             'contradictory exporter import closure')
     portable = {path for path in files if path.startswith('workspace/')}
+    if source_root is None:
+        portable.update(ROOT_CONFIG)
+        files.update({name: context['audit']['configuration'][name] for name in ROOT_CONFIG})
     for target, row in record['build'].items():
         module = chosen['targets'][target]
         key = 'worker:' + module if module in chosen['applications'] else 'target:' + target
@@ -364,6 +478,9 @@ def effective(record, store, *, require_retained=False):
                 row['products'].keys() == linked_products(target, generated, provider_obj),
                 f'incomplete or undeclared linked products: {target}')
         portable.update(row['inputs'])
+        if source_root is None:
+            binary = 'workspace/lean/.lake/build/bin/' + target
+            portable.update((binary + '.rsp', binary + '.trace'))
         for inventory in (row['inputs'], row['products']):
             for path, identity in inventory.items():
                 require(files.setdefault(path, file_row(identity)) == identity, 'contradictory linked inputs')
@@ -387,6 +504,9 @@ def effective(record, store, *, require_retained=False):
         identity = files[path]
         require(store.find(identity['sha256']).stat().st_size == identity['bytes'], 'wrong retained bytes')
         objects.add(identity['sha256'])
+    if require_retained or retained:
+        _source_edges(store, files, modules)
+        _lake_inputs(store, record, source_root)
     export = merge_selected_environment(exports['library'], ((name, exports['worker:' + name])
                                         for name in chosen['applications']))
     # The unsharder groups declarations by owner. Merge normalizes the legacy
@@ -395,7 +515,7 @@ def effective(record, store, *, require_retained=False):
     return export, objects
 
 
-def read(path, expected, *, base=None, base_seal=None, require_retained=False):
+def read(path, expected, *, base=None, base_seal=None, require_retained=False, source_root=None):
     record = read_manifest(path, expected)
     if record['base'] is None:
         require(base is None and base_seal is None, 'unexpected closure base')
@@ -406,9 +526,9 @@ def read(path, expected, *, base=None, base_seal=None, require_retained=False):
         previous = read_manifest(base, base_seal)
         require(previous['base'] is None, 'compact closure base required')
         base_store = Objects(base.parent)
-        effective(previous, base_store, require_retained=require_retained)
+        effective(previous, base_store, require_retained=require_retained, source_root=source_root)
     store = Objects(path.parent, base=base_store)
-    export, objects = effective(record, store, require_retained=require_retained)
+    export, objects = effective(record, store, require_retained=require_retained, source_root=source_root)
     if base_store is not None:
         for scope in ('audit', 'build'):
             require(set(record['tombstones'][scope]) == previous[scope].keys() - record[scope].keys(),

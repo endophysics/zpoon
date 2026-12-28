@@ -6,6 +6,7 @@ Maintained native campaigns with undeclared build/runtime inputs must run throug
 normal qualification; a build hit never grants campaign credit.
 """
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -49,8 +50,8 @@ class Provider:
     """A selected external link input built by the pinned C compiler.
 
     This is trusted integration configuration, not metadata supplied by a
-    candidate. Sources/headers must be registered; local includes, alternate
-    flag sets and arbitrary Cargo build scripts aren't inferred from filenames.
+    candidate. The admitted recipe accepts standalone C with no preprocessing
+    or compiler extensions that can select additional files.
     """
     sources: tuple[str, ...]
     output: str
@@ -84,6 +85,16 @@ def _child_cpu():
 
 class UnresolvedClosure(integrity.IntegrityError):
     """The integration has no cache policy for these registered inputs."""
+
+
+def _plain_provider(path, data):
+    # Exclude directives, digraphs, trigraphs, splices and non-ASCII source
+    # encodings. Also exclude strings (e.g. assembler .include/.incbin),
+    # pragmas and reserved compiler names (e.g. __has_include and __FILE__).
+    # No successful recipe can depend on an undeclared file not yet present.
+    if not re.fullmatch(rb'[\t\n\x20-\x7e]*', data) or any(
+            token in data for token in (b'#', b'%:', b'??', b'\\', b'"', b'_Pragma', b'__')):
+        raise UnresolvedClosure(f'native provider requires preprocessor-free standalone C: {path}')
 
 
 def _lean_options(options, prefix=''):
@@ -170,6 +181,7 @@ class Producer:
         self.cache = {}
         self.static = {}
         self.object_hashes = {}
+        self.module_c_hashes = {}
         # Do not let ambient import paths, compiler flags, plugin paths or
         # dynamic loader overrides select dependencies.
         guard = artifacts.require_fixture_package if isolated else artifacts.require_package
@@ -249,13 +261,18 @@ class Producer:
         require(namespace in ('toolchain', 'workspace'), f'unknown closure namespace: {name}')
         return (self.root if namespace == 'workspace' else self.prefix) / transport.relative(rest)
 
-    def identity(self, name):
+    def identity(self, name, *, admit=None):
         if name not in self.cache:
             path = self.physical(name)
             started = time.monotonic()
             transport.regular(path)
             before = path.stat()
-            identity = transport.digest(path)
+            if admit is None:
+                identity = transport.digest(path)
+            else:
+                data = path.read_bytes()
+                admit(path, data)
+                identity = sha256(data).hexdigest()
             after = path.stat()
             require((before.st_ino, before.st_size, before.st_ctime_ns, before.st_mtime_ns) ==
                     (after.st_ino, after.st_size, after.st_ctime_ns, after.st_mtime_ns),
@@ -287,13 +304,9 @@ class Producer:
         return self.identities(files)
 
     def context(self, has_targets):
-        package = ['workspace/lean/lean-toolchain', 'workspace/lean/lakefile.toml',
-                   'workspace/lean/lake-manifest.json']
+        package = manifest.ROOT_CONFIG
         if not self.isolated:
-            package.extend(self.package_config)
-            package.append('workspace/toolchains.lock.toml')
-        else:
-            package = [name for name in package if self.physical(name).exists()]
+            package = {*package, *self.package_config, 'workspace/toolchains.lock.toml'}
         compiler = {'compiler': self.version, 'target': self.target, 'host': platform.platform(),
                     'packages': self.package_pins, 'configuration': self.identities(package),
                     'environment': {'LANG': 'C', 'LC_ALL': 'C', 'LEAN_NUM_THREADS': '2', 'path': 'pinned compiler then system'},
@@ -482,12 +495,61 @@ class Producer:
         products = manifest.linked_products(target, objects, provider_obj)
         return self.identities(products), expected_hashes
 
-    def verify_linked(self, hashes):
+    def verify_linked(self, hashes, *, generated=False):
         if hashes:
             command = [self.lake, 'env', 'lean', '--run', str(Path(__file__).with_name('LeanArtifactHashes.lean').resolve())]
-            row = self.launch('verify-link', command, self.package,
+            row = self.launch('verify-generated-c' if generated else 'verify-link', command, self.package,
                               json.dumps([[str(self.physical(name)) for name in hashes], []]))
-            require(json.loads(row.stdout) == list(hashes.values()), 'linked artifact differs from its Lake trace')
+            require(json.loads(row.stdout) == list(hashes.values()), 'generated C differs from its Lean module trace'
+                    if generated else 'linked artifact differs from its Lake trace')
+
+
+def _changed_module_inputs(module, graph, files, before):
+    seen, pending = set(), [module]
+    while pending:
+        owner = pending.pop()
+        if owner in seen or owner not in graph:  # Core modules are selected by the compiler context.
+            continue
+        seen.add(owner)
+        source, _ = manifest.module_paths(owner, False)
+        if any(before.get(path) != files[path] for path in (source, *manifest.EMBEDDED.get(owner, ()))):
+            return True
+        pending.extend(edge['module'] for edge in graph[owner]['imports'])
+    return False
+
+
+def _guard_generated(producer, dirty, groups, rows, exports, previous_audit, previous_build):
+    checked, hashes = {}, {}
+    before_files = {name: identity for row in previous_audit.values() for name, identity in row['files'].items()
+                    if name.endswith('.lean') or name in manifest.EMBEDDED_FILES}
+    before_products = {name: identity for row in previous_build.values() for name, identity in row['products'].items()
+                       if name.endswith(('.c', '.c.o.export'))}
+    for target in dirty:
+        key = groups[target]
+        graph = {row['module']: row for row in exports[key]['modules']}
+        files = rows[key]['files']
+        for obj, (module, source) in manifest.native_objects(files).items():
+            if source in hashes:
+                continue
+            actual = producer.identity(source)
+            prior = before_products.get(source)
+            require(prior is None or actual == prior or _changed_module_inputs(module, graph, files, before_files),
+                    f'unchanged Lean module has wrong generated C: {source}')
+            # An unchanged compiler input cannot justify a substituted cached
+            # object, even if a provider change invalidates the final link.
+            if prior == actual:
+                path = producer.physical(obj)
+                if path.exists() or path.is_symlink():
+                    require(producer.identity(obj) == before_products[obj],
+                            f'unchanged generated C has wrong object: {obj}')
+            checked[source] = actual
+            hashes[source] = producer._module_c_trace(module)[0]
+        for name, identity in files.items():
+            if name.startswith('workspace/'):
+                require(producer.identity(name) == identity, f'link input differs from audited module: {name}')
+                checked[name] = identity
+    producer.verify_linked(hashes, generated=True)
+    return checked, hashes
 
 
 def _group_plan(library, applications, extra_modules, targets):
@@ -548,6 +610,8 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
     previous_frontend = None if base is None else base['context']['audit']['frontend']
     context['audit']['frontend'] = previous_frontend
     lookup = time.monotonic()
+    provider_sources = {target: {} if source is None else {source: producer.identity(source, admit=_plain_provider)}
+                        for target, (source, _) in provider_paths.items()}
     previous_groups = {} if base is None else _group_plan(
         base['selection']['library'], base['selection']['applications'], base['selection']['extra'],
         base['selection']['targets'])[1]
@@ -557,13 +621,10 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
         # All exports execute the auditor; its compiled dependency changes have
         # broader impact than the roots' independent program graphs.
         reasons = {name: reason or 'exporter import closure changed' for name, reason in reasons.items()}
-    build_reasons, provider_sources = {}, {}
-    target_groups = {}
+    build_reasons, target_groups = {}, {}
     for target, module in selected_targets.items():
         key = 'worker:' + module if module in applications else 'target:' + target
         target_groups[target] = key
-        source, _ = provider_paths[target]
-        provider_sources[target] = {} if source is None else {source: producer.identity(source)}
         row = previous_build.get(target)
         if row is None:
             build_reasons[target] = 'new selection'
@@ -586,40 +647,15 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
             (bool(selected_targets) == bool(previous_build) and context['build']['tools'] != base['context']['build']['tools'])):
         if (producer.package / '.lake/build/lib/lean').exists():
             raise UnresolvedClosure('compiler or link inputs changed; a clean Lake artifact root is required')
-    for target, reason in build_reasons.items():
-        source, occurrence = provider_paths[target]
-        if reason is None or source is None:
-            continue
-        output = producer.physical(occurrence)
-        source_file = producer.physical(source)
-        require(output.parent.resolve() == output.parent, 'unsafe external provider output')
-        previous = previous_build.get(target)
-        if previous is not None and previous['registration'] == registrations[target] and (
-                previous['inputs'] == provider_sources[target] and
-                context['build']['tools'] == base['context']['build']['tools']):
-            require(producer.identity(occurrence) == previous['products'][occurrence], 'substituted native provider artifact')
-            continue
-        if output.exists() or output.is_symlink():
-            transport.regular(output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        # The provider subset admits only a standalone C translation unit. -MD
-        # records what clang actually opened; reject undeclared includes.
-        dependencies = output.with_suffix('.d')
-        producer.launch('provider', [producer.clang, '-O2', '-nostdinc', '-MD', '-MF', str(dependencies),
-                                      '-c', str(source_file), '-o', str(output)], producer.package)
-        _, colon, includes = dependencies.read_text().replace('\\\n', '').partition(':')
-        require(colon == ':' and shlex.split(includes) == [str(source_file)], 'unregistered native include')
-        trace = producer.package / '.lake/build/bin' / (target + '.trace')
-        if trace.exists() or trace.is_symlink():
-            transport.regular(trace)
-            trace.unlink()  # Lake's link flag string can stay unchanged while provider bytes change.
-    mods = sorted({mod for name, mods in groups.items() if build_context_changed or
-                   (reasons[name] or '').startswith(('new selection', 'source changed:', 'unresolved'))
-                   for mod in mods})
+    mods = {mod for name, mods in groups.items() if build_context_changed or
+            (reasons[name] or '').startswith(('new selection', 'source changed:', 'unresolved')) for mod in mods}
     changed_targets = [name for name, reason in build_reasons.items() if reason is not None]
-    if mods or changed_targets:
-        producer.launch('lake-build', [producer.lake, *BUILD_FLAGS, 'build', *('+' + name for name in mods),
-                                       *changed_targets], producer.package)
+    mods.update(selected_targets[target] for target in changed_targets if target not in previous_build or
+                selected_targets[target] != base['selection']['targets'][target])
+    if mods:
+        # Prepare Lean outputs without compiling/linking unvalidated C.
+        producer.launch('lake-build', [producer.lake, *BUILD_FLAGS, 'build', *('+' + name for name in sorted(mods))],
+                        producer.package)
         producer.cache.clear()
     exports, rows, local = {}, {}, set()
     serialized_at = 0.0
@@ -652,6 +688,53 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
         integrity.verify_artifact_groups(root, sorted(local), lake=producer.lake, isolated_fixture=isolated_fixture,
                                          relocated=True, env=producer.env,
                                          capture=lambda args, cwd, data: producer.launch('verify-modules', args, cwd, data))
+    generated_hashes = {}
+    if changed_targets:
+        comparable = base is not None and context['build'] == base['context']['build']
+        checked, generated_hashes = _guard_generated(producer, changed_targets, target_groups, rows, exports,
+                                                      previous_audit if comparable else {},
+                                                      previous_build if comparable else {})
+        for target in changed_targets:
+            source, occurrence = provider_paths[target]
+            if source is None:
+                continue
+            output = producer.physical(occurrence)
+            source_file = producer.physical(source)
+            require(output.parent.resolve() == output.parent, 'unsafe external provider output')
+            previous = previous_build.get(target)
+            if previous is not None and previous['registration'] == registrations[target] and (
+                    previous['inputs'] == provider_sources[target] and
+                    context['build']['tools'] == base['context']['build']['tools']):
+                require(producer.identity(occurrence) == previous['products'][occurrence],
+                        'substituted native provider artifact')
+            else:
+                dependencies = output.with_suffix('.d')
+                for path in (output, dependencies):
+                    if path.exists() or path.is_symlink():
+                        transport.regular(path)
+                output.parent.mkdir(parents=True, exist_ok=True)
+                # Retain actual Clang depfile verification as a second check.
+                producer.launch('provider', [producer.clang, '--no-default-config', '-O2', '-nostdinc', '-MD', '-MF',
+                                              str(dependencies), '-c', str(source_file), '-o', str(output)],
+                                producer.package)
+                transport.regular(dependencies)
+                _, colon, includes = dependencies.read_text().replace('\\\n', '').partition(':')
+                require(colon == ':' and shlex.split(includes) == [str(source_file)], 'unregistered native include')
+                producer.cache.pop(occurrence, None)
+                trace = producer.package / '.lake/build/bin' / (target + '.trace')
+                if trace.exists() or trace.is_symlink():
+                    transport.regular(trace)
+                    trace.unlink()  # Lake's link flag string can stay unchanged while provider bytes change.
+            checked[occurrence] = producer.identity(occurrence)
+            producer.cache.pop(source, None)
+            require(producer.identity(source, admit=_plain_provider) == provider_sources[target][source],
+                    f'registered provider source changed before linking: {source}')
+            checked[source] = provider_sources[target][source]
+        producer.launch('lake-build', [producer.lake, *BUILD_FLAGS, 'build', *changed_targets], producer.package)
+        producer.cache.clear()
+        producer.module_c_hashes.clear()
+        for path, want in checked.items():
+            require(producer.identity(path) == want, f'native build changed a validated compiler input: {path}')
     builds, native_hashes = {}, {}
     for target, module in selected_targets.items():
         files = rows[target_groups[target]]['files']
@@ -660,7 +743,11 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
             require(products == previous_build[target]['products'], f'unchanged linked products changed: {target}')
             builds[target] = previous_build[target]
         else:
-            native_hashes.update(expected_hashes)
+            for path, value in expected_hashes.items():
+                if path in generated_hashes:
+                    require(value == generated_hashes[path], f'Lean generated C trace changed during link: {path}')
+                else:
+                    native_hashes[path] = value
             native = provider_sources[target]
             builds[target] = {'inputs': native, 'products': products, 'registration': registrations[target],
                               'key': digest({'context': context['build'], 'target': target,
@@ -673,7 +760,12 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
     if request.retained:
         # Retain exact sources and all logical companions, never linked machine code.
         files = {name: value for row in rows.values() for name, value in row['files'].items()}
-        files.update({name: value for row in builds.values() for name, value in row['inputs'].items()})
+        files.update({name: context['audit']['configuration'][name] for name in manifest.ROOT_CONFIG})
+        for target, row in builds.items():
+            files.update(row['inputs'])
+            binary = 'workspace/lean/.lake/build/bin/' + target
+            for name in (binary + '.rsp', binary + '.trace'):
+                files[name] = row['products'][name]
         for path, value in sorted(files.items()):
             if path.startswith('workspace/'):
                 store.retain(producer.physical(path), value)

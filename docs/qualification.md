@@ -763,6 +763,15 @@ Use `python3 -I -S -B tools/closure_readback.py verify DIR/closure.json
 --base-sha256 BASE_SHA256` for a delta) for detached logical readback.
 This authenticates the producer's compiled evidence, not a local kernel run.
 
+Portable captures include the root Lake configuration, selected module
+sources and companions, and the selected executables' link responses and
+traces. An older receipt lacking these inputs is not a standalone reusable
+base. Keep its original reader and source authority, or issue a new capture.
+Unsupported compiler options (including forced C headers) block reuse:
+an ordinary Lake rebuild might still consume the same stale object. For
+delivery capsules, `dependencies` checks archive seals only. Use `read`
+to verify member reconstruction and the requested role's claims.
+
 ## 3. Run the registered checks
 
 Use the [native setup and fixture recipes](native-checks.md) to provision
