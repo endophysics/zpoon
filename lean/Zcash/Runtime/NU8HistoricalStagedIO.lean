@@ -476,6 +476,173 @@ private theorem scripts {send} (law : BlakeReplies send) (j proj prep rows) :
   · exact success_pure _
   · exact scriptMessages law _ _
 
+private theorem v4Plan {send} (law : BlakeReplies send) (j g source spends outputs) :
+    Success (SaplingV4.buildPlanM send j g source spends outputs)
+      (SaplingV4.buildPlanM (m := Id) ConcreteBlake.exchange j g source spends outputs) := by
+  unfold SaplingV4.buildPlanM
+  split
+  · exact success_pure _
+  · have message : Success (SaplingV4.messageM send j source)
+        (SaplingV4.messageM (m := Id) ConcreteBlake.exchange j source) := by
+      unfold SaplingV4.messageM
+      stage (scriptZip law _ _ _ _ _)
+      intro _
+      exact success_pure _
+    stage message
+    intro _
+    exact success_pure _
+
+private theorem v4One {send} (law : BlakeReplies send) (j prep proj row) :
+    Success (SaplingV4.checkOneM send j prep proj row)
+      (SaplingV4.checkOneM (m := Id) ConcreteBlake.exchange j prep proj row) := by
+  unfold SaplingV4.checkOneM
+  split
+  · exact success_pure _
+  · exact success_pure _
+  · stage (v4Plan law _ _ _ _ _)
+    intro _
+    exact success_pure _
+
+private theorem v4Auth {send} (law : BlakeReplies send) (j prep proj rows) :
+    Success (SaplingV4.checkM send j prep proj rows)
+      (SaplingV4.checkM (m := Id) ConcreteBlake.exchange j prep proj rows) := by
+  induction rows with
+  | nil => exact success_pure _
+  | cons row rest ih =>
+    simp only [SaplingV4.checkM]
+    stage (v4One law _ _ _ _)
+    intro _
+    exact ih
+
+namespace JoinSplit
+
+open JoinSplitPlan Zcash.Transaction.SignatureDigest
+
+private theorem personalized {send} (law : BlakeReplies send) (j i ctx plan) :
+    Success (Staged.runPlanM (contextError := Unit) send j i ctx plan)
+      (Staged.runPlanM (m := Id) (contextError := Unit) ConcreteBlake.exchange j i ctx plan) := by
+  unfold Staged.runPlanM
+  dsimp only
+  split
+  · exact success_pure _
+  · rename_i requests _
+    apply reply_step
+    intro r seen
+    cases h : Blake2b256.Batch.check requests r with
+    | error => intro _ bad; cases pure_returns bad
+    | ok ds =>
+      have eq : Blake2b256.Batch.check requests
+          (Staged.exchangeNonemptyM (m := Id) ConcreteBlake.exchange requests) = .ok ds := by
+        cases requests with
+        | nil =>
+          rw [← pure_returns seen] at h
+          exact h
+        | cons a rs => exact law _ _ _ seen h
+      simp only [eq]
+      split
+      · exact success_pure _
+      · split
+        · exact success_pure _
+        · rename_i requests _
+          apply reply_step
+          intro r seen
+          cases checked : Blake2b256.Batch.check requests r with
+          | error => intro _ bad; cases pure_returns bad
+          | ok ds =>
+            simp only [law _ _ _ seen checked]
+            cases ds with
+            | nil => exact success_pure _
+            | cons d rest => cases rest <;> exact success_pure _
+
+private theorem signing {send} (law : BlakeReplies send) (j era target) :
+    Success (signingMessageM (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) send j era target)
+      (signingMessageM (m := Id) MixedBlockValidation.joinSplitSha ConcreteBlake.exchange j era target) := by
+  unfold signingMessageM
+  split
+  · exact success_pure _
+  · have localSha : ShaReplies Sha256.hash (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) :=
+      fun _ _ h => pure_returns h
+    unfold signingShaM
+    stage (Sha.single localSha _ _ _ _)
+    intro _
+    stage (Sha.single localSha _ _ _ _)
+    intro _
+    exact success_pure _
+  · apply success_bind (personalized law _ _ _ _)
+    · intro _
+      exact success_pure _
+    · intro e _ bad
+      cases e <;> cases pure_returns bad
+
+private theorem hSig {send} (law : BlakeReplies send) (j i k bytes) :
+    Success (hSigM send j i k bytes) (hSigM (m := Id) ConcreteBlake.exchange j i k bytes) := by
+  unfold hSigM
+  dsimp only
+  split
+  · exact success_pure _
+  · rename_i requests _
+    apply reply_step
+    intro r seen
+    cases checked : Blake2b256.Batch.check requests r with
+    | error => intro _ bad; cases pure_returns bad
+    | ok ds =>
+      simp only [law _ _ _ seen checked]
+      cases ds with
+      | nil => exact success_pure _
+      | cons d rest => cases rest <;> exact success_pure _
+
+private theorem collect {f : α → Transport (Except JoinSplitPlan.Error β)}
+    {g : α → Id (Except JoinSplitPlan.Error β)} (rows : List α)
+    (pointwise : ∀ a, Success (f a) (g a)) :
+    Success (collectM f rows) (collectM (m := Id) g rows) := by
+  induction rows with
+  | nil => exact success_pure _
+  | cons x xs ih =>
+    simp only [collectM]
+    stage (pointwise x)
+    intro _
+    stage ih
+    intro _
+    exact success_pure _
+
+private theorem transaction {send} (law : BlakeReplies send) (j prep target) :
+    Success (buildTransactionM prep
+      (signingMessageM (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) send j prep.era)
+      (hSigM send j) target)
+      (buildTransactionM (m := Id) prep
+        (signingMessageM MixedBlockValidation.joinSplitSha ConcreteBlake.exchange j prep.era)
+        (hSigM ConcreteBlake.exchange j) target) := by
+  unfold buildTransactionM
+  dsimp only
+  stage (signing law _ _ _)
+  intro _
+  apply success_bind
+  · apply collect
+    intro pair
+    stage (hSig law _ _ _ _)
+    intro _
+    exact success_pure _
+  · intro _
+    exact success_pure _
+  · intro _ _ bad
+    cases pure_returns bad
+
+private theorem checked {send} (law : BlakeReplies send) (j prep proj rows) :
+    Success (JoinSplitPlan.checkM (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) send j prep proj rows)
+      (JoinSplitPlan.checkM (m := Id) MixedBlockValidation.joinSplitSha ConcreteBlake.exchange j prep proj rows) := by
+  unfold JoinSplitPlan.checkM
+  apply success_bind
+  · unfold planM buildM
+    split
+    · exact success_pure _
+    · exact collect _ (transaction law _ _)
+  · intro _
+    exact success_pure _
+  · intro _ _ bad
+    cases pure_returns bad
+
+end JoinSplit
+
 open Zcash.Commitments.History (HashCall)
 open Zcash.Primitives.Blake2b256.Batch (Request Reply)
 
@@ -604,10 +771,16 @@ theorem finish {send history note sapling} (blake : BlakeReplies send) (hash : H
   intro _
   apply liftedStage (map_error (scripts blake _ _ _ _) _)
   intro _
+  apply liftedStage (map_error (v4Auth blake _ _ _ _) _)
+  intro _
+  apply liftedStage (map_error (JoinSplit.checked blake _ _ _ _) _)
+  intro _
   apply liftedStage (map_error (noteRun action _ _) _)
   intro built
   apply liftedValue
   intro modern
+  apply liftedValue
+  intro compared
   apply liftedValue
   intro completed
   apply liftedValue
