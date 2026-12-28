@@ -83,6 +83,9 @@ tree checked before genesis publication. Neither is a post-activation run.
 | `redjubjub_history SHA BLAKE --local-redjubjub …` | Historical V5/V6 original Spend and binding sites only; full prepared-job association before attribution. V4 stays on its prior route. | `finish_sound`, `finishM_sound`, `Use.statements` and `Scope.installed` derive the local signatures; native Groth16, circuit interpretation, extraction/security and commitment premises remain. | `redjubjub_balance` uses the indexed theorem. J-E locally checked a genuine V5 binding and Action sites; the wrong reported binding key retained H107 and the original H108 and H109 then installed. Prior V5/V6 Spend observations keep their original identities. |
 | `mixed_block_commitments_probe … --local-equihash GENESIS_RAW`; `historical_branch_probe … --local-equihash GENESIS_RAW` | Historical `(200,9)` or `(48,5)`. Exact genesis and candidate header bytes, checked solution and counted work. Omit the option for the native-only solution route. | `checkCandidate_source`, `localEquihashInstalled`, `localEquihashGreatest`. Header receipt and target, median time, difficulty, Merkle root, sigops, availability, accepted-origin and other provider premises remain. Neither a source-check failure nor a local-time deferral implies a bad Equihash solution. | `equihash_client` checks both original header profiles. J-E checks H0–H109 with an enabled original-header gate. Historical option does not compute post-activation Equihash. |
 | `nu8_acceptance` / `nu8_selection --local-equihash` | Configured post-activation NU8. The counted verifier checks the complete original header and solution at the admitted `(200,9)` or `(48,5)` profile. The historical prefix is separate. | The local exchange removes the external solution meaning. `NU8EquihashPublication.attempt_installed`, `publication_certified` and `publication_source` compose it with both local trees and signature gates. Contextual target, work, difficulty and time, deployment, proof and recovery meanings, and certified histories still apply. `--compare-equihash` requires an associated agreeing native result; it cannot supply the local verdict. | The explicit `NU8EquihashRuntime` proof client selects the retained publication endpoint. Native/default and opt-in worker results keep their producer identities. The `(48,5)` component checks do not constitute a configured replacement run. |
+| [Sapling lifecycle](#conditional-sapling-lifecycle) | Historical V4–V6 Spends and verified creators. Original ZIP 243 or modern common message, selected anchor occurrence. | Both mixed finishers check the inputs. Publication, extraction, opening alternatives and accounting use one retained occurrence under the stated laws. | `V4SaplingInputs`, `V4SaplingLifecycle`, `SaplingLifecycle`; configured H431 distinct roots and H432 modern siblings, not two spends on one path. |
+| [Historical JoinSplits](historical-validation.md#local-sprout-construction) | Admitted effective V2, V3 and V4. Separate transaction signature, proof inputs, global append and local anchor traces. | `CheckedJoinSplit.statement`, `SproutCheckerRefines.joinSplits_after_recovery`; explicit native and circuit premises. PHGR compatibility is **not** knowledge soundness. | `SproutTree`, `SproutJoinSplit`; configured PHGR installation and retained refusal; shared V4 H431 Groth16 observations. |
+| [V7 Sapling](#conditional-sapling-lifecycle) | Scheduled V7 Spend, resolved row and per-site signatures in mixed acceptance and retained selection. | `publishedEdges`, `ConcreteSpend.checkedSteps`; local RedJubjub, fixed tree history, conditional proof openings and paired binding. | `NU8SaplingInputs`, `NU8SaplingLifecycle`; configured A433 and A600, not public ancestry. |
 | `Zcash.Chain.Historical.SaplingAuthorityProofs` | Synchronized historical V5/V6 indexed accepted Spend API; concrete PRFs, position mixing and authority equations. | `FixedSaplingStep.concreteSpend` and `ConcreteSpendAt.witness` connect the same original proof/signature and installed nullifier to witness equations under explicit verified-batch and verifier meanings. No new runtime private preimage or V7 adoption. | `sapling_prf_client`, `sapling_authority_client`; component and accepted-use evidence are separate. |
 | [`--local-recovery-keys`](historical-validation.md#local-recovery-keys) | Historical workers only: reached Sapling V5/V6 and post-NU6.3 Ironwood V6 coinbase recipients and multiplications. | `RecoveryKeys.saplingInstalled` and `ironwoodInstalled` bind the original recovery sites. AEAD and, for Ironwood, diversify hash and commitment meaning remain. Ordinary proof, funding, completion and branch publication are still required. | `recovery_keys_client`, `recovery_keys_installed`; synchronizing the historical API does not adopt it in V7 acceptance. |
 | [`--local-recovery`](historical-validation.md) | Historical checked-history and retained workers only: reached Sapling V2 in V5/V6 coinbase and Ironwood V3 in post-NU6.3 V6 coinbase. Adds local authenticated decryption for both pools and local DiversifyHash and NoteCommit for Ironwood to the existing keys, hashes and Sapling commitments. | `Zcash.Chain.Historical.RecoveryLocal` binds local recovery to original installed sites and matched funding obligations. No external deterministic recovery-operation meaning in this mode. Receipt association, authorization/proof meaning, tree and header checks, original state and predecessor fidelity still apply. | `recovery_local_installed` is a pure installed-use client. Worker execution and retained-history readback are separately identified in qualification; this historical option is not a V7 recovery mode. |
@@ -112,6 +115,50 @@ recorded separately from ordinary logical axioms. Exact historical inventories
 do not authenticate the live public chain. The old `maintenance/index.json`
 capsules retain their original identities (including `no_mathlib` where
 recorded) and are not current qualification.
+
+## Conditional Sapling lifecycle
+
+Historical and post-activation Spends share a position-based opening
+comparison, not a signing algorithm. On configured NU8, import
+`Zcash.Experimental.NU8.Acceptance.SaplingLifecycle` explicitly.
+`publishedEdges` and `RetainedEdge.selectSpends` recover the winning
+image's checked transition, the original Spend and its resolved context.
+`AcceptedSpend.localAuthority` uses the actual Spend message; the bundle
+checks a separate binding message. Ordered proof extraction is conditional.
+`ConcreteSpend.nonzero` compares the chosen historical V4–V6 or suffix
+V5–V7 Output at its position, with path, point and commitment failure
+alternatives. A repeated root does not identify a unique history cut.
+`zero` waives membership alone; `checkedSteps` ties the same assignment
+to the economic row. Freshness uses the current inventory, even for an
+old anchor. The validator never requests a private opening. These results
+assume the stated initial agreement, setup, proof, extraction and binding
+laws; they do not authenticate arbitrary snapshots or public deployment.
+
+```sh
+python3 -B tools/public_consumer.py --target NU8SaplingInputs --target NU8SaplingLifecycle
+```
+
+The historical mixed finishers require original-byte V4 and JoinSplit
+observations. `SaplingV4.check` and `checkM` compare each Spend's own
+anchor, the ordered proof inputs and the ZIP 243 common message, including
+the binding signature of a nonempty bundle with zero balance. This is not
+the V5/V6 shared-anchor layout. Verify the selected opening with
+`AcceptedV4SaplingLifecycle.matchCreator`; `publishedV4SaplingLifecycle`
+selects the installed Spend, not an arbitrary candidate. A modern Spend
+can use the same verified V4 creator. For zero value no origin is asserted.
+
+`Zcash.Chain.Historical.SproutJoinSplit` connects the original transaction
+signature and each selected PHGR or Groth16 proof to both installed leaves,
+the fresh nullifiers and the public delta. `CheckedJoinSplit.statement`
+requires the precise native calls, signature interpretation, extraction
+and circuit correspondence. **Historical PHGR/BCTV14 is unsound.** Passing
+the strict legacy verifier establishes compatibility, not knowledge of a
+witness. Neither the installed result nor the supplied examples infer
+extraction from acceptance. These APIs do not extend any retirement height.
+
+```sh
+python3 -B tools/public_consumer.py --target V4SaplingInputs --target V4SaplingLifecycle --target SproutJoinSplit
+```
 
 ## Sapling consumers
 

@@ -585,8 +585,22 @@ message to `sapling-crypto` 0.9.0. `check_bundle` only queues; `validate`
 uses fresh randomness and separate Spend and Output keys. Successful V5/V6
 receipts expose public inputs and bytes; `saplingFailure` separates queue
 from final batch rejection. Adapter errors and missing providers are not
-consensus verdicts. V4 keeps its earlier receipt.
+consensus verdicts. For V4 the distinct `saplingV4Authorization` receipt
+carries each original Spend anchor. Its ZIP 243 input has no resolved-coin
+suffix. Before NU5 the canonical verifier can witness compatible success;
+legacy-only nonce encodings unavailable to it are an operational gap, not
+an invalid transaction. The old 4.1.1 direct FFI is not a batch observer.
 
+The indexed pre-Canopy route requires the digest-bound sibling
+`historical-pre-canopy-signature` built with the pinned libsodium 1.0.15
+(`ZPOON_LEGACY_SODIUM_PREFIX`); absence or substitution is operational.
+Canopy selects ZIP 215. `sproutSignature` covers one transaction, while
+`sproutProof` records each proof's original bytes, verification key digest,
+`hSig` inputs and nine multipacked scalars. The legacy and Groth16 capacities
+are 253 and 254 bits. These observations bind calls, not security of the setup.
+`tools/joinsplit_read.py` and `tools/v4_sapling_read.py` read the corresponding
+issued histories without rerunning native code. Run identity and the final
+consuming source are separate. A verifying-only legacy build is not a daemon.
 The private vectors are reconstructed from the queued typed accessors and
 the pinned `verifier.rs` formulas, not captured inside Bellman. Bellman
 0.15.0 takes seven and five explicit BLS12-381 scalar elements respectively;

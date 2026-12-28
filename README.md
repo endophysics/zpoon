@@ -15,7 +15,9 @@ header. The default still uses a bound external Equihash result.
 [Local Script hashes and ECDSA](docs/nu8-consumers.md#local-legacy-script)
 are available in mixed V5/V6/V7 acceptance and retained selection. Historical
 workers separately support V1–V6 Script and local Sapling V2 and Ironwood V3
-coinbase recovery.
+coinbase recovery. The [conditional Sapling lifecycle](docs/public-api.md#conditional-sapling-lifecycle)
+connects selected V7 Spends to verified historical and modern Outputs.
+Historical JoinSplit compatibility does not imply PHGR knowledge soundness.
 The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.
