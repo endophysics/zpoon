@@ -4,6 +4,7 @@ import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.RedPallas.Session
 import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Validation.Historical.RedJubjub.Route
+import Zcash.Validation.Historical.ScriptLocal
 
 open Lean Zcash.Primitives.Historical Zcash.Runtime.Historical
 open Zcash.Validation.Historical Zcash.Validation.Historical.RedJubjub
@@ -49,11 +50,11 @@ private def authorize : SignatureCheck := fun _ scope rows =>
 
 public def main (args : List String) : IO UInt32 := do
   let usage := do
-    IO.eprintln "usage: redjubjub_history SHA_BATCH BLAKE_BATCH [--local-redjubjub] [--local-pedersen] [--local-recovery-keys|--local-recovery] [--redpallas-history|--sinsemilla-history] [--concrete-sha-history|--concrete-blake-history] INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]"
+    IO.eprintln "usage: redjubjub_history SHA_BATCH BLAKE_BATCH [--local-redjubjub] [--local-pedersen] [--local-recovery-keys|--local-recovery] [--redpallas-history|--sinsemilla-history] [--concrete-sha-history|--concrete-blake-history] [--local-script-hashes|--local-ecdsa|--local-script] INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]"
     pure (2 : UInt32)
   let sha :: blake :: rest := args | return ← usage
   let (flags, tail) := rest.span (·.startsWith "--")
   let signatures := flags.contains "--local-redjubjub"
   unless signatures || flags.contains "--local-pedersen" || flags.contains "--local-recovery-keys" ||
-      flags.contains "--local-recovery" do return ← usage
+      flags.contains "--local-recovery" || flags.any ScriptLocal.isFlag do return ← usage
   LocalSignatures.run sha blake (flags.erase "--local-redjubjub" ++ tail) usage (if signatures then some authorize else none)

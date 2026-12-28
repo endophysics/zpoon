@@ -578,8 +578,8 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (authorization : Option (List Zcash.Primitives.Historical.Receipt → Transport (Option Refusal)) := none)
     (localNotes : Option LocalNotes := none)
     (localSapling : Option (LocalSapling × IO.Ref (Array Json)) := none)
-    (localKeys : Option (LocalRecoveryKeys × IO.Ref (Array Json × Array Json)) := none) :
-    Transport MixedBlockValidation.Accepted := do
+    (localKeys : Option (LocalRecoveryKeys × IO.Ref (Array Json × Array Json)) := none)
+    (profile : ScriptLocal.Profile := {}) : Transport MixedBlockValidation.Accepted := do
   let selectedHistory := if concrete then History.concreteExchange else backend.exchange
   let historyCall := fun call request => ExceptT.mk do
     let response ← selectedHistory rounds call request
@@ -622,7 +622,7 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     unless saplingJob == noteJob do throw (plain ("association", "sapling-tree-job"))
   let run ← ExceptT.mk do
     try
-      return .ok (← ScriptTrace.capture noteBackend.note.path job scope.commitments.projection scope.prepared receipts concrete localSha)
+      return .ok (← ScriptTrace.capture noteBackend.note.path job scope.commitments.projection scope.prepared receipts concrete localSha profile)
     catch e =>
       let kind := if e.toString.contains "script-backend resource:" then "resource" else "provider"
       return .error (plain (kind, "script-exchange"))
@@ -631,6 +631,8 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     | some name =>
       if localSha && (name == "sha-event" || name == "sha-signing") then
         pure (run, ← liftM (ScriptTrace.challengeSha name run.receipts))
+      else if profile.enabled && !name.startsWith "replay-" then
+        pure (run, ← liftM (ScriptTrace.challenge name run.receipts))
       else if concrete then
         pure (← liftM (run.challengeReplay name), run.receipts)
       else if name.startsWith "old-" then
@@ -648,7 +650,11 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
       if let some recorder := replay then
         liftM (SaplingTreePureReplay.recordBlake recorder replies)
     pure replies
-  if localSha && !(run.shaBound checked && ScriptSha.check checked) then
+  if profile.enabled && !(run.shaBound checked && profile.check checked) then
+    let detail := Json.mkObj [("original", ScriptTrace.traceJson run.receipts),
+      ("retained", ScriptTrace.traceJson checked)]
+    throw ⟨("association", "script-local"), none, some detail⟩
+  if localSha && !profile.enabled && !(run.shaBound checked && ScriptSha.check checked) then
     let detail := Json.mkObj [("original", ScriptTrace.traceJson run.receipts),
       ("retained", ScriptTrace.traceJson checked)]
     throw ⟨("association", "script-local-sha"), none, some detail⟩
@@ -1277,17 +1283,19 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (genesis : System.FilePath) (mode : String) (audit : List Nat) (inventory : Bool)
     (redPallas : Option SignatureCheck := none) (localNotes : Option LocalNotes := none)
     (redJubjub : Option SignatureCheck := none) (localEquihash : Option System.FilePath := none)
-    (localSapling : Option LocalSapling := none) (localKeys : Option (String × LocalRecoveryKeys) := none) : IO Unit := do
+    (localSapling : Option LocalSapling := none) (localKeys : Option (String × LocalRecoveryKeys) := none)
+    (profile : ScriptLocal.Profile := {}) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
-  let script := mode == "--script-history" || (concrete && paired)
+  let script := profile.enabled || mode == "--script-history" || (concrete && paired)
   let ironwood := mode == "--ironwood-history"
   let recovery := mode == "--sapling-recovery-history" || localSapling.isSome || localKeys.isSome
   let tree := mode == "--sapling-tree-history" || concrete || paired || redJubjub.isSome || localSapling.isSome
   let observe := fun s => stateJson s (mode == "--sapling-history" || tree) ironwood tree inventory
   let pureSelection ← if mode == "--sapling-tree-history" || recovery then IO.getEnv "ZPOON_SAPLING_PURE_REPLAY" else pure none
   let selection := (if localEquihash.isSome then [("equihashMode", toJson "local")] else []) ++
+    (if profile.enabled then [("scriptMode", toJson profile.name)] else []) ++
     (if redJubjub.isSome then [("saplingSignatureMode", toJson "local-redjubjub")] else []) ++
     (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")] else []) ++
     (if localSapling.isSome then [("saplingTreeMode", toJson "local-pedersen"),
@@ -1356,7 +1364,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       let out ← IO.mkRef (#[], #[])
       pure (route.2, out))
     let replay ← if localKeys.isSome || localSapling.isSome || localNotes.isSome || redPallas.isSome ||
-        redJubjub.isSome || localSha || (concrete && selected) || pureSelection == some "all" ||
+        redJubjub.isSome || localSha || profile.enabled || (concrete && selected) || pureSelection == some "all" ||
           (pureSelection.map (fun ids => (ids.splitOn ",").contains source.id)).getD false then
       some <$> SaplingTreePureReplay.create
     else pure none
@@ -1376,12 +1384,13 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             some (checkSignatures finalize scope redPallas redJubjub readback jubjubReadback localKeys.isSome)
           else none
           (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
-            concrete localSha authorization localNotes localRecovery keyRecovery).run
+            concrete localSha authorization localNotes localRecovery keyRecovery profile).run
       | .error refusal => pure (.error refusal)
     let elapsed := (← IO.monoNanosNow) - started
     let replayAction : IO (Option Json) := do
       match replay, preparation, result with
       | some recorder, .ok scope, .ok accepted =>
+        unless profile.check accepted.receipts do throw (IO.userError "pure Script primitive disagreement")
         for (check, name) in [(redPallas, "RedPallas"), (redJubjub, "RedJubjub")] do
           if let some check := check then
             let .ok () := (check finalize scope accepted.receipts).2

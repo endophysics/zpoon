@@ -5,7 +5,7 @@ public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.SignatureDigest.Blake2b
 public import Zcash.Pools.Transparent.Script.VM.Types
 public import Zcash.Validation.Historical.ConcreteBlakeExec
-public import Zcash.Validation.Historical.ScriptShaExec
+public import Zcash.Validation.Historical.ScriptLocalExec
 
 public section
 
@@ -251,17 +251,28 @@ def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Ba
     try backend.stop catch _ => pure ()
     throw e
 
+private def pending (backend : Backend) (event : VM.Event) : IO Unit := do
+  match event with
+  | .attempt _ => failure backend .protocol "attempt is not a primitive request"
+  | .hash _ _ input output =>
+    if !output.isEmpty then failure backend .protocol "hash output must be empty"
+    if input.size > Batch.maxInputBytes then failure backend .resource "hash input limit"
+  | .verify _ digest result =>
+    if digest.size != 32 || result then failure backend .protocol "invalid verify request"
+
+private def eventRequest (context : Json) (event : VM.Event) : Json :=
+  Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
+
+private def checkLocalFrame (backend : Backend) (context : Json) (event : VM.Event) : IO Unit := do
+  pending backend event
+  let line := (Json.arr #[eventRequest context event]).compress ++ "\n"
+  if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure backend .resource "frame limit"
+
 /-- A single pending hash or signature check; transport errors never become false. -/
 def Backend.call (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
   try
-    match event with
-    | .attempt _ => failure backend .protocol "attempt is not a primitive request"
-    | .hash _ _ input output =>
-      if !output.isEmpty then failure backend .protocol "hash output must be empty"
-      if input.size > Batch.maxInputBytes then failure backend .resource "hash input limit"
-    | .verify _ digest result =>
-      if digest.size != 32 || result then failure backend .protocol "invalid verify request"
-    let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
+    pending backend event
+    let request := eventRequest context event
     let rows ← exchange backend #[request]
     let result := rows[0]!
     match event with
@@ -279,14 +290,7 @@ def Backend.call (backend : Backend) (context : Json) (event : VM.Event) : IO VM
 request limits even for operations that no longer cross the wire. -/
 def Backend.callSha (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
   try
-    match event with
-    | .hash _ _ input output =>
-      if !output.isEmpty then failure backend .protocol "hash output must be empty"
-      if input.size > Batch.maxInputBytes then failure backend .resource "hash input limit"
-      let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
-      let line := (Json.arr #[request]).compress ++ "\n"
-      if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure backend .resource "frame limit"
-    | _ => pure ()
+    if let .hash .. := event then checkLocalFrame backend context event
     match Zcash.Validation.Historical.ScriptSha.localAnswer event with
     | some reply => return reply
     | none =>
@@ -298,5 +302,14 @@ def Backend.callSha (backend : Backend) (context : Json) (event : VM.Event) : IO
   catch e =>
     try backend.stop catch _ => pure ()
     throw e
+
+/-- Check the pending frame and answer an owned request without opening
+a worker. Malformed requests retain their typed fault; neither a fault nor
+a negative verification result licenses a native fallback. -/
+def ownedFor (backend : Backend) (profile : Zcash.Validation.Historical.ScriptLocal.Profile)
+    (context : Json) (event : VM.Event) : IO VM.Event := do
+  checkLocalFrame backend context event
+  let some reply := profile.answer event | failure backend .protocol "unowned Script request"
+  return reply
 
 end Zcash.Runtime.Historical.ScriptBackend

@@ -3,6 +3,7 @@ module
 import all Zcash.Runtime.Historical.BranchProbe
 import Zcash.Runtime.Historical.Pedersen
 import Zcash.Runtime.Historical.RecoveryLocal
+import Zcash.Validation.Historical.ScriptLocal
 
 open Lean Zcash.Chain.Historical.Branch Zcash.Runtime.Historical.BranchProbe
 open Zcash.Validation.Historical
@@ -10,7 +11,7 @@ open Zcash.Validation.Historical
 /-- Check the authorized receipts before the ordinary finisher can consume
 a supplied recovery answer. The Pedersen-only route retains its postflight. -/
 private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
-    (base : Backend Transport) : Backend Transport :=
+    (profile : ScriptLocal.Profile) (base : Backend Transport) : Backend Transport :=
   { base with authorize := fun scope receipts => do
       let calls ← base.authorize scope receipts
       let (gate, pedersenRows, keyRows) :=
@@ -29,6 +30,10 @@ private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
             Zcash.Runtime.Historical.Protocol.recoveredJson)),
           ("ironwoodRecovered", .arr (((recovered.map (·.ironwoodRecovered)).getD []).toArray.map
             Zcash.Runtime.Historical.Protocol.recoveredJson))] else []
+        let fields := if profile.enabled then
+          ("scriptMode", toJson profile.name) ::
+          ("scriptTrace", Zcash.Runtime.Historical.ScriptTrace.traceJson calls.receipts) :: fields
+          else fields
         let observed := Json.mkObj (fields ++ [
           ("job", toJson calls.noteJob), ("finished", toJson result.isOk),
           ("saplingTreeTrace", .arr (← (rounds.get : IO (Array Json)))), ("saplingRecoveryLocal", .arr reached)])
@@ -41,11 +46,15 @@ private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
         sapling := fun req => liftM (Zcash.Runtime.Historical.Pedersen.exchange rounds req)
         inspect := inspect } }
 
-public def main : List String → IO UInt32
-  | sha :: blake :: native :: init :: mode :: "--local-recovery-keys" :: tail =>
-    Zcash.Runtime.Historical.BranchProbe.runWith (localSapling (some .keys)) (some ConcretePedersen.checkProfile)
-      (sha :: blake :: native :: init :: mode :: tail)
-  | sha :: blake :: native :: init :: mode :: "--local-recovery" :: tail =>
-    Zcash.Runtime.Historical.BranchProbe.runWith (localSapling (some .complete)) (some ConcretePedersen.checkProfile)
-      (sha :: blake :: native :: init :: mode :: tail)
-  | args => Zcash.Runtime.Historical.BranchProbe.runWith (localSapling none) (some ConcretePedersen.checkProfile) args
+public def main (args : List String) : IO UInt32 := do
+  let sha :: blake :: native :: init :: mode :: options := args | return 2
+  let (flags, tail) := options.span fun s =>
+    ScriptLocal.isFlag s || s == "--local-recovery-keys" || s == "--local-recovery"
+  let some profile := ScriptLocal.select (flags.filter ScriptLocal.isFlag) | return 2
+  let recovery ← match flags.filter (fun s => !ScriptLocal.isFlag s) with
+    | [] => pure none
+    | ["--local-recovery-keys"] => pure (some Zcash.Runtime.Historical.RecoveryMode.keys)
+    | ["--local-recovery"] => pure (some Zcash.Runtime.Historical.RecoveryMode.complete)
+    | _ => return 2
+  Zcash.Runtime.Historical.BranchProbe.runWith (localSapling recovery profile) (some ConcretePedersen.checkProfile)
+    (sha :: blake :: native :: init :: mode :: tail) profile

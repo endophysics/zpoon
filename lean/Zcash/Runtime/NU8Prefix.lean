@@ -78,7 +78,7 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
   let trees := fun (b : NoteTree.Backend) => (supervision.map b.supervise).getD b
   let p : BranchProbe.Providers := ⟨input.sha, input.blake, ← History.Backend.create input.blake,
     trees (← NoteTree.Backend.create input.native), trees (← NoteTree.Backend.createSapling input.native),
-    true, ← IO.mkRef 0⟩
+    true, ← IO.mkRef 0, {}, none⟩
   try
     let file ← IO.FS.Handle.mk input.advance .read
     let mut c : Controller := ⟨⟨initial, []⟩, 0⟩

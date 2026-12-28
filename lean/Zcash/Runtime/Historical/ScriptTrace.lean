@@ -37,14 +37,16 @@ def answer (backend : ScriptBackend.Backend) (batches : Batches)
     (signing : IO.Ref (Array VM.Event)) (job txIndex : Nat)
     (tx : TxView) (previous : List Output) (input : Nat) (identity : Json)
     (ordinal : Nat) (event : VM.Event) (concrete : Bool := false) (localSha : Bool := false)
-    (hash160 : Option (IO.Ref (Array VM.Event)) := none) : IO VM.Event := do
+    (hash160 : Option (IO.Ref (Array VM.Event)) := none) (profile : ScriptLocal.Profile := {}) : IO VM.Event := do
+  let localSha := localSha || profile.enabled
   let context := Json.mkObj [("source", identity), ("job", toJson job), ("transaction", toJson txIndex),
     ("version", toJson (version tx)), ("branch", toJson tx.branch), ("input", toJson input),
     ("ordinal", toJson ordinal)]
   match event with
   | .attempt _ => throw (IO.userError "script-backend protocol: attempt is local")
   | .hash _ algorithm .. =>
-    let reply ← if localSha then backend.callSha context event else backend.call context event
+    let reply ← if profile.hash.isSome then ScriptBackend.ownedFor backend profile context event
+      else if localSha then backend.callSha context event else backend.call context event
     if localSha && algorithm == .hash160 then
       if let some retained := hash160 then retained.modify (·.push reply)
     return reply
@@ -57,19 +59,23 @@ def answer (backend : ScriptBackend.Backend) (batches : Batches)
     | .error (.schedule (.batch .inputLimit)) | .error (.zip (.batch .inputLimit)) =>
       throw (IO.userError "script-backend resource: message")
     | .error e => throw (IO.userError s!"script-backend protocol: message {reprStr e}")
-    | .ok (.ready digest) => backend.call context (.verify trial digest.val false)
+    | .ok (.ready digest) =>
+      if profile.verify.isSome then ScriptBackend.ownedFor backend profile context (.verify trial digest.val false)
+      else backend.call context (.verify trial digest.val false)
     | .ok (.sha256d bytes) =>
       let call := VM.Event.hash trial.candidate.site .hash256 bytes .empty
       let signingContext := context.setObjVal! "trial" (ScriptBackend.eventJson (.attempt trial.candidate))
-      let reply ← if localSha then backend.callSha signingContext call else backend.call signingContext call
+      let reply ← if profile.hash.isSome then ScriptBackend.ownedFor backend profile signingContext call
+        else if localSha then backend.callSha signingContext call else backend.call signingContext call
       let .hash _ _ _ digest := reply | throw (IO.userError "script-backend protocol: signing hash")
       signing.modify (·.push reply)
-      backend.call context (.verify trial digest false)
+      if profile.verify.isSome then ScriptBackend.ownedFor backend profile context (.verify trial digest false)
+      else backend.call context (.verify trial digest false)
 
 def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
     (projection : MixedBlockProjection.Projection) (prepared : Prepared) (receipts : List Receipt)
     (concrete : Bool := false) (localSha : Bool := false)
-    (hash160 : Option (IO.Ref (Array VM.Event)) := none) :
+    (hash160 : Option (IO.Ref (Array VM.Event)) := none) (profile : ScriptLocal.Profile := {}) :
     IO (List Receipt) := do
   -- A malformed or refused native frame must reach the usual completion
   -- guard unchanged. Never request work on a foreign previous-output vector.
@@ -93,7 +99,7 @@ def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
         if failed then break
         let signing ← IO.mkRef #[]
         let (events, verdict) ← drive (fun ordinal event =>
-          answer backend batches signing job r.job.txIndex tx r.job.previousOutputs i origin ordinal event concrete localSha hash160)
+          answer backend batches signing job r.job.txIndex tx r.job.previousOutputs i origin ordinal event concrete localSha hash160 profile)
           (program tx i wire coin)
         inputs := inputs.push ⟨i, events, (← signing.get).toList⟩
         i := i+1
@@ -112,13 +118,13 @@ structure Capture where
 
 def capture (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
     (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false)
-    (localSha : Bool := false) : IO Capture := do
+    (localSha : Bool := false) (profile : ScriptLocal.Profile := {}) : IO Capture := do
   let provider ← ScriptBackend.Backend.create path
   try
     let batches ← IO.mkRef #[]
     let hash160 ← IO.mkRef #[]
-    let enriched ← attach provider batches job projection prepared receipts concrete localSha (some hash160)
-    return ⟨enriched, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false, localSha, ← hash160.get⟩
+    let enriched ← attach provider batches job projection prepared receipts concrete localSha (some hash160) profile
+    return ⟨enriched, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false, localSha || profile.enabled, ← hash160.get⟩
   finally
     provider.stop
 
@@ -202,7 +208,10 @@ def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) := d
   for r in receipts do
     let some t := r.scriptExecution | result := result.push r; continue
     let ⟨i, events, signing⟩ :: tail := t.inputs | result := result.push r; continue
-    let isCheck := fun (e : VM.Event) => match e with | .verify .. => true | _ => false
+    let isCheck := fun (e : VM.Event) => match e with
+      | .verify .. => name != "wrong-hash"
+      | .hash .. => name == "wrong-hash"
+      | _ => false
     if changed || !events.any isCheck then result := result.push r; continue
     let mutated := events.map fun event =>
       match event with
@@ -213,6 +222,8 @@ def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) := d
           .verify trial (digest.set! 0 (digest[0]! ^^^ 1)) (valid && name != "wrong-digest-false")
         | "wrong-result" => .verify trial digest (!valid)
         | _ => event
+      | .hash site a input output =>
+        if name == "wrong-hash" then .hash site a input (output.set! 0 (output[0]! ^^^ 1)) else event
       | _ => event
     let altered ← match name with
       | "missing" => pure { t with inputs := ⟨i, events.dropLast, signing⟩ :: tail }
@@ -220,12 +231,12 @@ def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) := d
       | "wrong-index" => pure { t with inputs := ⟨i+1, events, signing⟩ :: tail }
       | "wrong-source" => pure { t with job := { t.job with txIndex := t.job.txIndex + 1 } }
       | "wrong-branch" => pure { t with branch := t.branch + 1 }
-      | "foreign-key" | "wrong-digest" | "wrong-digest-false" | "wrong-result" =>
+      | "foreign-key" | "wrong-digest" | "wrong-digest-false" | "wrong-result" | "wrong-hash" =>
         pure { t with inputs := ⟨i, mutated, signing⟩ :: tail }
       | _ => throw (IO.userError "unknown execution challenge")
     result := result.push {r with scriptExecution := some altered}
     changed := true
-  unless changed do throw (IO.userError "challenge did not reach a signature check")
+  unless changed do throw (IO.userError "challenge did not reach the requested primitive")
   return result.toList
 
 /-- Corrupt one actual retained local SHA event or signing digest. -/
