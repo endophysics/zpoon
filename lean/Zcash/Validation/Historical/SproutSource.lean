@@ -97,7 +97,7 @@ the mixed source relation; this guard does not reparse or authenticate a view. -
 def fieldsAgree : List Supported.View → List Transaction → Bool
   | [], [] => true
   | view :: views, tx :: txs =>
-      decide (SupportedProjection.nativeJoinSplits view = tx.joinSplits) && fieldsAgree views txs
+      SupportedProjection.nativeJoinSplits view == tx.joinSplits && fieldsAgree views txs
   | _, _ => false
 
 end Zcash.Validation.Historical.SproutSource

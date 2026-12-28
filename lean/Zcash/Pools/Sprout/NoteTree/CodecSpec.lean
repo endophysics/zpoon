@@ -7,7 +7,20 @@ public import Zcash.Pools.Sprout.NoteTree.Codec
 namespace Zcash.Pools.Sprout.NoteTree.Codec
 
 open Zcash.Types Zcash.Encoding.Fields Zcash.Encoding.Words
-open Zcash.Pools.Orchard.NoteTree (Tip)
+/-- A mathematical projection of the two lower leaf slots of an occupied tree. -/
+def Bottom.left : Bottom → Hash32
+  | .even leaf | .odd leaf _ => leaf
+
+def Bottom.right : Bottom → Option Hash32
+  | .even _ => none
+  | .odd _ node => some node
+
+def Bottom.ofLeaves (left : Hash32) : Option Hash32 → Bottom
+  | none => .even left
+  | some right => .odd left right
+
+def occupied (left : Hash32) (right : Option Hash32) (parents : List (Option Hash32)) : Tree :=
+  some (assemble (Bottom.ofLeaves left right).tip parents (depth - 1))
 
 /-- The raw node alphabet is all `Hash32`, without a field bound. -/
 inductive OptionBytes : Option Hash32 → Cursor → Cursor → Prop where

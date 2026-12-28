@@ -117,6 +117,21 @@ private theorem map_triple_fromDescriptions {α : Type} (tx index : Nat)
   | nil => rfl
   | cons value more ih => simp [fromDescriptions, Occurrence.triple, semanticAllJoinSplits.forTransaction, ih]
 
+/-- Use the fieldwise laws of the executable `JoinSplit` equality. No change
+to the historical record type or to the original-stream check is needed. -/
+local instance : LawfulBEq JoinSplit where
+  eq_of_beq := by
+    intro left right same
+    change instBEqJoinSplit.beq left right = true at same
+    cases left
+    cases right
+    simpa [instBEqJoinSplit.beq] using same
+  rfl := by
+    intro source
+    change instBEqJoinSplit.beq source source = true
+    cases source
+    simp [instBEqJoinSplit.beq]
+
 private theorem triples_go {views : List Supported.View} {transactions : List Transaction}
     (agree : fieldsAgree views transactions = true) (index : Nat) :
     (fromViews index views).map Occurrence.triple = semanticAllJoinSplits.go index transactions := by

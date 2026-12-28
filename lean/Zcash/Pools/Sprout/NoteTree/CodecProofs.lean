@@ -113,7 +113,9 @@ theorem readFrontier_iff {frontier : Tree} {cursor next : Cursor} :
         have lenBound : parents.length < depth := by rwa [len]
         have hc' : LESpec 1 b parents.length c := by rwa [len]
         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at result
-        rcases result with ⟨rfl, rfl⟩
+        have pair : occupied leaf right parents = frontier ∧ after = next := by
+          cases right <;> exact result
+        rcases pair with ⟨rfl, rfl⟩
         exact .occupied lenBound hl hr hc' hp
     · have big : n ≥ depth := Nat.le_of_not_gt bounded
       simp [big] at run
@@ -124,7 +126,7 @@ theorem readFrontier_iff {frontier : Tree} {cursor next : Cursor} :
     | @occupied left first a right b c _ parents bound hl hr hc hp =>
       refine ⟨some left, a, hl, right, b, hr, parents.length, c, hc, ?_⟩
       simp only [Nat.not_le.mpr bound, ite_false, bind_ok, Prod.exists, readSlots_iff]
-      exact ⟨parents, next, ⟨rfl, hp⟩, rfl⟩
+      exact ⟨parents, next, ⟨rfl, hp⟩, by cases right <;> rfl⟩
 
 private theorem OptionBytes.consumes {value : Option Hash32} {cursor next : Cursor}
     (spec : OptionBytes value cursor next) : ∃ n, cursor.Consumes next n := by
@@ -260,6 +262,12 @@ private theorem writesHeader (left right : Option Hash32) (n : Nat) (bound : n <
   obtain ⟨b, ⟨a, hl, hr⟩, hc⟩ := writesThen initial (writesLE bound) (fun out => appendLE_prefix out 1 n) out suffix
   exact ⟨a, b, hl, hr, hc⟩
 
+private theorem writeOccupied_fields (base : Bottom) (parents : List (Option Hash32)) :
+    writeOccupied base parents =
+      appendSlots (appendLE (appendOption (appendOption ByteArray.empty (some base.left))
+        base.right) 1 parents.length) parents := by
+  cases base <;> rfl
+
 /-- The canonical writer emits the exact shortest zcashd grammar. -/
 theorem encode_canonical (tree : Tree) : Canonical (encode tree) tree := by
   cases tree with
@@ -291,7 +299,7 @@ theorem encode_canonical (tree : Tree) : Canonical (encode tree) tree := by
       change (match parts tip [] with | (b, p) => writeOccupied b p) = writeOccupied base parents
       rw [parts_nil tip]
     rw [encoded]
-    simpa [Canonical, start, finish, writeOccupied, left, right] using layout
+    simpa [Canonical, start, finish, writeOccupied_fields, left, right] using layout
 
 private theorem replayLE {first cursor next : Cursor} {out : ByteArray} {width value : Nat}
     (replay : AppendReplay first cursor out) (spec : LESpec width cursor value next) :
@@ -330,7 +338,8 @@ theorem encode_of_canonical {bytes : ByteArray} {tree : Tree}
     change (match parts (assemble (Bottom.ofLeaves left right).tip parents (depth - 1)) [] with
       | (base, slots) => writeOccupied base slots) = bytes
     rw [parts_assemble (Bottom.ofLeaves left right) parents (depth - 1) len, short]
-    cases right <;> simpa [writeOccupied, Bottom.ofLeaves, Bottom.left, Bottom.right, start, finish] using restore
+    cases right <;>
+      simpa [writeOccupied_fields, Bottom.ofLeaves, Bottom.left, Bottom.right, start, finish] using restore
 
 theorem canonical_iff {bytes : ByteArray} {tree : Tree} : Canonical bytes tree ↔ encode tree = bytes :=
   ⟨encode_of_canonical, fun same => same ▸ encode_canonical tree⟩
