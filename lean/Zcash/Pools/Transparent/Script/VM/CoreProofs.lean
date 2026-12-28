@@ -212,10 +212,9 @@ theorem advance_if_iff (ctx : Context) (phase : Phase) (program : ByteArray)
   by_cases active : Reached s
   · have running : s.branches.all id = true := (reached_iff s).2 active
     simp only [running, ite_true, ifOutcome, active]
-    cases hs : s.stack with
-    | nil => simp [hs, failed, runs_done_iff]
+    cases s.stack with
+    | nil => simp [failed, runs_done_iff]
     | cons x rest =>
-      simp only [hs]
       simpa only [charged, beq_iff_eq] using checked_iff
         { charged s ins with stack := rest, branches := (if ins.opcode = 100 then !truth x else truth x) :: s.branches } events result
   · have running : s.branches.all id = false := by

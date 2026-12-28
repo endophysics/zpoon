@@ -48,8 +48,8 @@ private theorem extend_head (push : α → AcceptedOccurrence → Option α)
   induction xs generalizing h prior with
   | nil => rfl
   | cons x xs ih =>
-    cases hp : push h x <;> simp [extendCheckpoints, reconstruct, List.foldlM, hp, Option.bind] <;>
-      exact ih _ _
+    cases hp : push h x <;> simp [extendCheckpoints, reconstruct, List.foldlM, hp, Option.bind]
+    exact ih _ _
 
 /-- The suffix of the stack is exactly the stack at the earlier cut. -/
 theorem checkpoints_drop {first rest : List AcceptedOccurrence} {output : List α}

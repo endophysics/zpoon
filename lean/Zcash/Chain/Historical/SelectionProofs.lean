@@ -265,7 +265,8 @@ theorem refused (failed : (publish check s key).status ≠ .published) :
     have fresh := switch_fresh check s.current (handles s u) (replacement s u)
     rw [out] at failed ⊢
     simp only [finish] at failed ⊢
-    split <;> simp_all [ConsensusEq.refl] <;> split <;> simp_all [ConsensusEq.refl]
+    split <;> simp_all [ConsensusEq.refl]
+    split <;> simp_all [ConsensusEq.refl]
   · rw [stale live]
     exact ⟨rfl, ConsensusEq.refl _, fun h => (live h).elim⟩
 

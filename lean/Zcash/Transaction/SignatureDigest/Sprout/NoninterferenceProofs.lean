@@ -199,7 +199,7 @@ theorem sourceInputs_original_ordinal (view : Legacy.View) (ctx : Context)
     cases acp : V3.anyoneCanPay ctx.rawHashType with
     | false => simpa [SourceInputs, acp] using member
     | true =>
-      simp only [SourceInputs, acp, if_true, List.mem_filter] at member
+      simp only [SourceInputs, acp, ite_true, List.mem_filter] at member
       exact member.1
   obtain ⟨⟨item, index⟩, present, eq⟩ := List.mem_map.mp mapped
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
@@ -216,7 +216,7 @@ theorem sourceInputs_complete (view : Legacy.View) (ctx : Context)
     (selected : V3.anyoneCanPay ctx.rawHashType = false ∨ selectedIndex ctx = some i) :
     (i, input) ∈ SourceInputs view ctx := by
   have indexed : (view.inputs.zipIdx)[i]? = some (input, i) := by
-    simpa [List.getElem?_zipIdx, found]
+    simp [List.getElem?_zipIdx, found]
   have present := List.mem_of_getElem? indexed
   have mapped : (i, input) ∈ view.inputs.zipIdx.map (fun (item, index) => (index, item)) :=
     List.mem_map.mpr ⟨(input, i), present, rfl⟩
@@ -241,7 +241,7 @@ theorem none_outputs_preimage_v1 (body : V1.View) (ctx : Context)
     preimage (.v1 { body with outputs }) ctx = preimage (.v1 body) ctx := by
   have single := none_not_single ctx.rawHashType mode
   simp [preimage, check, outputBytes, selectedInputs, inputBytes, joinSplitBytes,
-    Legacy.View.inputs, Legacy.View.outputs, Legacy.View.cursor, Legacy.View.version,
+    Legacy.View.inputs, Legacy.View.version,
     Legacy.View.lockTime, mode, single]
 
 theorem none_outputs_preimage_v2 (body : EffectiveV2.View) (ctx : Context)
@@ -250,7 +250,7 @@ theorem none_outputs_preimage_v2 (body : EffectiveV2.View) (ctx : Context)
     preimage (.effectiveV2 { body with outputs }) ctx = preimage (.effectiveV2 body) ctx := by
   have single := none_not_single ctx.rawHashType mode
   simp [preimage, check, outputBytes, selectedInputs, inputBytes, joinSplitBytes,
-    Legacy.View.inputs, Legacy.View.outputs, Legacy.View.cursor, Legacy.View.version,
+    Legacy.View.inputs, Legacy.View.version,
     Legacy.View.lockTime, EffectiveV2.View.bytes, mode, single]
 
 /-- The selected SINGLE output is the output at the original ordinal, preceded

@@ -150,14 +150,14 @@ theorem checkContext_valid_iff (view : Zcash.Transaction.V6.View) (context : Con
         by_cases inside : index < view.inputs.length
         · cases hashCheck : checkHashType hashType with
           | error error => simp [checkContext, target, coinbase, empty, inside, hashCheck] at checked
-          | ok unit =>
-            cases unit
+          | ok checkedUnit =>
+            cases checkedUnit
             have legal := (checkHashType_iff hashType).mp hashCheck
             cases previous : checkOrdinaryContext view context with
             | error error =>
                 simp [checkContext, target, coinbase, empty, inside, hashCheck, previous] at checked
-            | ok unit =>
-              cases unit
+            | ok checkedUnit =>
+              cases checkedUnit
               obtain ⟨length, bounds⟩ := (checkOrdinaryContext_iff view context).mp previous
               have single : SingleMode hashType → index < view.outputs.length := by
                 intro mode
@@ -486,8 +486,8 @@ theorem tree_independent_iff {view : Zcash.Transaction.V6.View} {context : Conte
   · intro built
     cases checked : checkContext view context with
     | error error => simp [tree, checked] at built
-    | ok unit =>
-      cases unit
+    | ok checkedUnit =>
+      cases checkedUnit
       have valid := (checkContext_valid_iff view context).mp checked
       cases transparent : transparentSignatureNode view context with
       | error error => simp [tree, checked, transparent] at built
@@ -514,8 +514,8 @@ theorem digest_independent_iff (hash : Interpretation) {view : Zcash.Transaction
   · intro observed
     cases checked : checkContext view context with
     | error error => simp [digest, tree, checked] at observed
-    | ok unit =>
-      cases unit
+    | ok checkedUnit =>
+      cases checkedUnit
       have valid := (checkContext_valid_iff view context).mp checked
       cases built : transparentSignatureNode view context with
       | error error => simp [digest, tree, checked, built] at observed

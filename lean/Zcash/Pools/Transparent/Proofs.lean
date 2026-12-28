@@ -117,11 +117,7 @@ theorem change_inverse_involutive (change : Change) :
 /-- Reversing an undo journal twice restores its ordered execution trace. -/
 theorem reverseChanges_involutive (changes : List Change) :
     reverseChanges (reverseChanges changes) = changes := by
-  induction changes with
-  | nil => rfl
-  | cons change changes inductionHypothesis =>
-      simp [reverseChanges, List.map_map, Function.comp_def,
-        change_inverse_involutive, inductionHypothesis]
+  simp [reverseChanges, List.map_map, Function.comp_def, change_inverse_involutive]
 
 /-- A single extensional row rewrite has the exact reverse rewrite. -/
 theorem journalStep_reverse {before after : List ReadEntry} {change : Change} :
@@ -156,9 +152,9 @@ theorem applyJournalChange_ok_iff (table after : UtxoTable) (change : Change) :
   | none =>
       constructor
       · intro accepted
-        simp [found] at accepted
+        simp at accepted
       · rintro ⟨entry, lookup, _, _, _⟩
-        simp [found] at lookup
+        simp at lookup
   | some entry =>
       by_cases matchingPoint : entry.point = change.point
       · by_cases matchingBefore : entry.value = change.before
@@ -384,14 +380,14 @@ theorem checkedNonnegative_ok_iff (value result : Int) :
   by_cases valid : Zcash.Accounting.ValidAmount false value
   · constructor
     · intro accepted
-      rw [if_pos valid] at accepted
+      rw [ite_eq_left valid] at accepted
       have same : value = result := Except.ok.inj accepted
       exact ⟨valid, same.symm⟩
     · rintro ⟨_, rfl⟩
-      rw [if_pos valid]
+      rw [ite_eq_left valid]
   · constructor
     · intro accepted
-      rw [if_neg valid] at accepted
+      rw [ite_eq_right valid] at accepted
       cases accepted
     · rintro ⟨hasValid, _⟩
       exact False.elim (valid hasValid)
@@ -534,7 +530,7 @@ theorem contextsCompleteFrom_length (start : Nat) (transactions : List Transacti
           simp only [ContextsCompleteFrom] at complete
           have remaining :=
             inductionHypothesis (start := start + 1) (contexts := contexts) complete.2.2.2
-          simpa [remaining]
+          simp [remaining]
 
 /-- Every ordinary input vector has its ordered `SpendContext`; its previous
 output list has the same cardinality as the transaction's input list. -/

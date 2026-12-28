@@ -1044,9 +1044,9 @@ private theorem active_source (leading suffix : ByteArray) (value : Value)
     change if spends = [] then _ else _
     by_cases empty : spends = []
     · have h : value.anchor = none := anchorIff.mp (List.map_eq_nil_iff.mpr empty ▸ spendEq.symm)
-      rw [if_pos empty]
+      rw [ite_eq_left empty]
       exact ⟨by simp [view, h], anchorNone h ▸ auth⟩
-    · rw [if_neg empty]
+    · rw [ite_eq_right empty]
       cases h : value.anchor with
       | none =>
         have spendNil := anchorIff.mpr h
