@@ -209,9 +209,9 @@
     {
       "id": "route:runner:historical-candidate-dispatch",
       "entry_point": "validation-runner historical_replay::Candidate::prepare_execute_with_projection",
-      "selection": "The initial provider is modern zcashd; PHGR kind 3 is handed to legacy zcashd after its own projection; once started at NU5, Zebra handles every non-PHGR kind through 17.",
+      "selection": "Before Sapling, kinds 2, 3 and 8 use the legacy provider after binding its raw, block and parent hashes to the candidate. Other supported early jobs use modern zcashd. From NU5, Zebra handles non-PHGR jobs through 17.",
       "source_markers": [
-        {"path": "crates/validation-runner/src/historical_replay.rs", "contains": ["legacy_primitives: Session", "fn prepare_execute_with_projection", "kind <= 17 && kind != 3", "let legacy = number(&jobs[start], \"kind\")? == 3", "&mut self.legacy_primitives"]}
+        {"path": "crates/validation-runner/src/historical_replay.rs", "contains": ["legacy_primitives: Session", "fn prepare_execute_with_projection", "kind <= 17 && kind != 3", "pre_sapling && matches!(kind, 2 | 3 | 8)", "let legacy = legacy_sprout(number(&jobs[start], \"kind\")?)", "&mut self.legacy_primitives"]}
       ]
     }
   ],
