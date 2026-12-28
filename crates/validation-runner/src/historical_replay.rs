@@ -577,15 +577,24 @@ impl Candidate {
         let mut receipts = Vec::with_capacity(jobs.len());
         let mut start = 0;
         let mut legacy_projected = false;
+        let pre_sapling = profile.document.consensus.activations.sapling.is_none_or(|height| row.height < height);
+        let legacy_sprout = |kind| pre_sapling && matches!(kind, 2 | 3 | 8);
         while start < jobs.len() {
-            let legacy = number(&jobs[start], "kind")? == 3;
+            let legacy = legacy_sprout(number(&jobs[start], "kind")?);
             let mut end = start + 1;
-            while end < jobs.len() && end - start < 4096 && (number(&jobs[end], "kind")? == 3) == legacy { end += 1; }
+            while end < jobs.len() && end - start < 4096 &&
+                legacy_sprout(number(&jobs[end], "kind")?) == legacy
+            {
+                end += 1;
+            }
             let provider = if legacy {
                 if !legacy_projected {
                     let legacy_projection = self.legacy_primitives.call(&RawRequest { schema_version:2,command:"project",raw_block:raw_hex })?;
                     require_outcome(&legacy_projection, "ok")?;
-                    require_string(legacy_projection.get("block").context("legacy projection missing")?, "rawSha256", &row.raw_sha256)?;
+                    let legacy_block = legacy_projection.get("block").context("legacy projection missing")?;
+                    require_string(legacy_block, "rawSha256", &row.raw_sha256)?;
+                    require_string(legacy_block, "hash", string(&block, "hash")?)?;
+                    require_string(legacy_block, "parentHash", string(&block, "parentHash")?)?;
                     legacy_projected = true;
                 }
                 &mut self.legacy_primitives
