@@ -43,6 +43,17 @@ def Bottom.tip : Bottom → Tip Hash32 1
   | .even leaf => .left (.leaf leaf)
   | .odd left right => .right left (.leaf right)
 
+def Bottom.left : Bottom → Hash32
+  | .even leaf | .odd leaf _ => leaf
+
+def Bottom.right : Bottom → Option Hash32
+  | .even _ => none
+  | .odd _ node => some node
+
+def Bottom.ofLeaves (left : Hash32) : Option Hash32 → Bottom
+  | none => .even left
+  | some right => .odd left right
+
 /-- Descend from the highest level collecting increasing-level parent slots.
 Skip only the initial absent upper levels. The result shares its accumulated
 suffix at every recursive step; it needs no reversal or repeated append. -/
@@ -64,6 +75,9 @@ def assemble (base : Tip Hash32 1) (parents : List (Option Hash32)) :
     | some (some node) => .right node child
     | _ => .left child
 
+def occupied (left : Hash32) (right : Option Hash32) (parents : List (Option Hash32)) : Tree :=
+  some (assemble (Bottom.ofLeaves left right).tip parents (depth - 1))
+
 def appendOption (out : ByteArray) : Option Hash32 → ByteArray
   | none => appendLE out 1 0
   | some node => Hash32.appendWireBytes (appendLE out 1 1) node
@@ -72,10 +86,7 @@ def appendSlots (out : ByteArray) (parents : List (Option Hash32)) : ByteArray :
   parents.foldl appendOption out
 
 def writeOccupied (base : Bottom) (parents : List (Option Hash32)) : ByteArray :=
-  let (left, right) := match base with
-    | .even leaf => (leaf, none)
-    | .odd left right => (left, some right)
-  let out := appendOption (appendOption ByteArray.empty (some left)) right
+  let out := appendOption (appendOption ByteArray.empty (some base.left)) base.right
   appendSlots (appendLE out 1 parents.length) parents
 
 def readNat (width : Nat) (cursor : Cursor) : Except Error (Nat × Cursor) :=
@@ -111,11 +122,7 @@ def readFrontier (cursor : Cursor) : Except Error (Tree × Cursor) := do
     match left with
     | none =>
       if right.isNone && n == 0 then pure (none, next) else throw .invalidEmpty
-    | some leaf =>
-      let base := match right with
-        | none => Bottom.even leaf
-        | some node => Bottom.odd leaf node
-      pure (some (assemble base.tip parents (depth - 1)), next)
+    | some leaf => pure (occupied leaf right parents, next)
 
 end Codec
 
