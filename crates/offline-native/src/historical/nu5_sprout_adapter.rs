@@ -119,17 +119,15 @@ pub(super) fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zebra_chain::{block::Block, serialization::ZcashDeserialize, transaction::TxVersion};
+    use zebra_chain::{block::Block, serialization::ZcashDeserialize};
 
     #[test]
     fn sprout_groth16_matches_pinned_zebra() {
-        let block = Block::zcash_deserialize(zebra_test::vectors::BLOCK_MAINNET_419201_BYTES.as_slice())
-            .expect("pinned mainnet block");
-        let bundle = block
-            .transactions
-            .iter()
-            .filter(|tx| tx.tx_version() == TxVersion::V4)
-            .find_map(|tx| tx.sprout_bundle())
+        let block =
+            Block::zcash_deserialize(zebra_test::vectors::BLOCK_MAINNET_419201_BYTES.as_slice())
+                .expect("pinned mainnet block");
+        let bundle = block.transactions[8]
+            .sprout_bundle()
             .expect("pinned V4 Sprout bundle");
         let js = &bundle.joinsplits[0];
         let key = bundle.joinsplit_pubkey;
@@ -140,7 +138,30 @@ mod tests {
             .expect("original proof encoding")
             .verify_single(vk)
             .expect("original proof");
-        assert!(verify(js, &key, SAPLING_BRANCH).unwrap().is_some());
+        let observation = verify(js, &key, SAPLING_BRANCH)
+            .unwrap()
+            .expect("original proof on observable path");
+        // Independently computed from wire slices, a BLAKE2b-256 parameter
+        // block, and MSB-first bits packed with successive powers of two.
+        assert_eq!(
+            observation["hSig"],
+            "4115b4e72edb5ae99f4b0d54862d96bc39eb0eae4bb430fda073fe04a7c66945"
+        );
+        assert_eq!(
+            observation["inputs"],
+            json!([
+                "7caa777d3a06bb56f59d7f4fbf534c7ce644762673bf9faf28b58e325b976f2b",
+                "08a2b69cd36d6b5de64bc3aa84d1a6f5705ec3d549b730fc1638ff81948f590a",
+                "aa9f946ed8c6f129af6c19faffd4a4e7cead8d38e3193bf347b773e67fde5804",
+                "9ea92a000fbd9f7b8fa016860c8e779b9799a48a4d390612d3c220716aa6fe1d",
+                "b3346c3c4aa1572817373b8ed3a0a003284f1d54c0e5b003cbc4577464f0230d",
+                "ea99417b7b8cfb5b8064404c0dea15781e3f527bf50567c35d4c405f0a1b8d21",
+                "e8994158cbc653accb9c8165e8ddfed9333b80bce098843a07fbd9c45a23bc26",
+                "b3ac381a9f39b93024a6dfa3fbdc74f4338e84e2d2ebec07856a6488009e5b00",
+                "2656000000000000000003e61fe0000000000000000000000000000000000000",
+            ])
+        );
+        println!("{observation}");
 
         let mut wrong_key = key;
         wrong_key[0] ^= 1;

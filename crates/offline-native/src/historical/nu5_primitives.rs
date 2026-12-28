@@ -454,9 +454,9 @@ impl Session {
         job: &BoundJob,
         upgrade: NetworkUpgrade,
     ) -> Result<Value, String> {
-        job.require_empty_hex("sproutFrontier", &job.sprout_frontier)?;
-        job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
-        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
+        use sapling_adapter::BatchOutcome;
+
+        job.require_no_shielded_context("Sapling")?;
         let transaction = job.transaction(candidate)?;
         let bundle = transaction
             .sapling_bundle()
@@ -466,64 +466,41 @@ impl Session {
                 job.require_empty_previous_outputs("V4 Sapling")?;
                 Arc::new(Vec::new())
             }
-            TxVersion::V5 | TxVersion::V6 => job.previous_outputs()?,
+            TxVersion::V5 | TxVersion::V6 => {
+                if transaction.network_upgrade() != Some(upgrade) {
+                    return Err("Sapling bundle consensus branch does not match the bound job upgrade".into());
+                }
+                if transaction.is_coinbase() {
+                    job.require_empty_previous_outputs("Sapling coinbase")?;
+                } else if job.previous_outputs.len() != transaction.inputs().len() {
+                    return Err("V5/V6 Sapling needs every transparent previous output".into());
+                }
+                job.previous_outputs()?
+            }
             _ => return Err("Sapling primitive supports only V4, V5, or V6 transactions".into()),
         };
-        if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6) {
-            job.require_no_shielded_context("Sapling")?;
-            if transaction.network_upgrade() != Some(upgrade) {
-                return Err("Sapling bundle consensus branch does not match the bound job upgrade".into());
+        let span = &candidate.transaction_spans[job.tx_index as usize];
+        let outcome = sapling_adapter::verify(
+            &candidate.raw[span.clone()], transaction, bundle, upgrade, previous,
+        )?;
+        match outcome {
+            BatchOutcome::QueueRejected | BatchOutcome::BatchRejected => {
+                let mut result = receipt(job, false, "sapling");
+                result["saplingFailure"] = json!(
+                    if matches!(outcome, BatchOutcome::QueueRejected) { "queue" } else { "batch" }
+                );
+                Ok(result)
             }
-            if transaction.is_coinbase() && !job.previous_outputs.is_empty() {
-                return Err("Sapling coinbase verification has previous outputs".into());
+            BatchOutcome::Validated { field, observation } => {
+                let spends = bundle.shielded_spends().len();
+                let mut result = receipt(job, true, "ok");
+                result[field] = observation;
+                result["proofs"] = json!(spends + bundle.shielded_outputs().len());
+                result["spendSignatures"] = json!(spends);
+                result["bindingSignatures"] = json!(1);
+                Ok(result)
             }
         }
-        if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6)
-            && !transaction.is_coinbase()
-            && previous.len() != transaction.inputs().len()
-        {
-            return Err("V5/V6 Sapling needs every transparent previous output".into());
-        }
-        let sighash = transaction
-            .sighash(upgrade, HashType::ALL, previous, None)
-            .map_err(|error| format!("computing Sapling sighash: {error}"))?;
-        let proof_count = bundle
-            .shielded_spends()
-            .len()
-            .checked_add(bundle.shielded_outputs().len())
-            .ok_or_else(|| "Sapling proof count overflowed".to_owned())?;
-        let modern = matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6);
-        if modern {
-            let span = &candidate.transaction_spans[job.tx_index as usize];
-            sapling_adapter::check_source(
-                &candidate.raw[span.clone()], transaction, &bundle,
-            )?;
-        }
-        let mut verifier = sapling_crypto::BatchValidator::new();
-        if !verifier.check_bundle(bundle.clone(), sighash.0) {
-            let mut result = receipt(job, false, "sapling");
-            if modern { result["saplingFailure"] = json!("queue"); }
-            return Ok(result);
-        }
-        let observation = if modern {
-            Some(sapling_adapter::observation(transaction.version(), &bundle, sighash.0)?)
-        } else {
-            None
-        };
-        let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
-        if !verifier.validate(&spend_key, &output_key, rand::rng()) {
-            let mut result = receipt(job, false, "sapling");
-            if modern { result["saplingFailure"] = json!("batch"); }
-            return Ok(result);
-        }
-        let mut result = receipt(job, true, "ok");
-        if let Some(observation) = observation {
-            result["saplingAuthorization"] = observation;
-        }
-        result["proofs"] = json!(proof_count);
-        result["spendSignatures"] = json!(bundle.shielded_spends().len());
-        result["bindingSignatures"] = json!(1);
-        Ok(result)
     }
 
     fn sapling_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
