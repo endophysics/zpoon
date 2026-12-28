@@ -66,10 +66,10 @@ theorem transparentNode_spec {cursor next : Cursor} {view : Zcash.Transaction.V6
     exact front.materialize_frontWellFormed.2.2.2.2.1 _
       (List.mem_map.mpr ⟨output, present, rfl⟩)
   by_cases empty : view.common.inputs = [] ∧ view.common.outputs = []
-  · rw [Zcash.Transaction.Digest.V5.TransparentNodeSpec, if_pos empty,
-      Zcash.Transaction.Digest.V5.transparentNode, if_pos empty]
-  · rw [Zcash.Transaction.Digest.V5.TransparentNodeSpec, if_neg empty,
-      Zcash.Transaction.Digest.V5.transparentNode, if_neg empty]
+  · rw [Zcash.Transaction.Digest.V5.TransparentNodeSpec, ite_eq_left empty,
+      Zcash.Transaction.Digest.V5.transparentNode, ite_eq_left empty]
+  · rw [Zcash.Transaction.Digest.V5.TransparentNodeSpec, ite_eq_right empty,
+      Zcash.Transaction.Digest.V5.transparentNode, ite_eq_right empty]
     exact ⟨Zcash.Transaction.Digest.V5.prevoutsNode view.common.inputs,
       Zcash.Transaction.Digest.V5.sequenceNode view.common.inputs,
       Zcash.Transaction.Digest.V5.outputsNode view.common.bytes view.common.outputs,
@@ -320,7 +320,7 @@ private theorem action_tail {cursor next : Cursor} {pool : Orchard.WireV5.View}
           obtain ⟨_, _, _, afterFlags, _, _, _, _, _, _, _, amount, _⟩ := tails
           exact ⟨tail, rfl, I64Spec_value_range amount⟩
 
-private theorem action_pool_suffix (tail : Orchard.WireV5.Tail.View) (range : I64InRange tail.balance) :
+private theorem action_pool_suffix (tail : Orchard.WireV5.Tail.View) (_range : I64InRange tail.balance) :
     appendLE ByteArray.empty 1 tail.flags.toNat ++ appendI64 ByteArray.empty tail.balance =
       appendI64 (appendLE ByteArray.empty 1 tail.flags.toNat) tail.balance := by
   exact (appendI64_prefix (appendLE ByteArray.empty 1 tail.flags.toNat) tail.balance).symm
@@ -365,7 +365,7 @@ theorem orchardNode_spec {cursor next : Cursor} {view : Zcash.Transaction.V6.Vie
         rfl, rfl, rfl, ?_⟩
       have commonActions : view.common.orchard.actions = action :: rest := actions
       have commonTail : view.common.orchard.tail = some tail := present
-      simpa [orchardNode, actionPoolNode, Zcash.Transaction.V6.View.orchard,
+      simp [orchardNode, actionPoolNode, Zcash.Transaction.V6.View.orchard,
         commonActions, commonTail, action_pool_suffix tail range]
 
 theorem ironwoodNode_spec {cursor next : Cursor} {view : Zcash.Transaction.V6.View}
@@ -420,7 +420,7 @@ theorem TransparentNodeSpec.canonical {view : Zcash.Transaction.V6.View} {node :
   by_cases empty : view.common.inputs = [] ∧ view.common.outputs = []
   · simpa [transparentNode, Zcash.Transaction.Digest.V5.TransparentNodeSpec,
       Zcash.Transaction.Digest.V5.transparentNode, empty] using transparentSource
-  · rw [Zcash.Transaction.Digest.V5.TransparentNodeSpec, if_neg empty] at transparentSource
+  · rw [Zcash.Transaction.Digest.V5.TransparentNodeSpec, ite_eq_right empty] at transparentSource
     obtain ⟨prevouts, sequence, outputs, prevoutsSource, sequenceSource, outputsSource, nodeEq⟩ :=
       transparentSource
     rw [(Zcash.Transaction.Digest.V5.prevoutsNode_spec_iff view.common.inputs prevouts).mp prevoutsSource,
@@ -433,7 +433,7 @@ private theorem SaplingSpendsNodeSpec.canonical {view : Zcash.Transaction.V6.Vie
     (specified : SaplingSpendsNodeSpec view node) : node = saplingSpendsNode view := by
   by_cases empty : view.sapling.spends = []
   · simpa [SaplingSpendsNodeSpec, saplingSpendsNode, empty] using specified
-  · rw [SaplingSpendsNodeSpec, if_neg empty] at specified
+  · rw [SaplingSpendsNodeSpec, ite_eq_right empty] at specified
     obtain ⟨compact, noncompact, compactMessage, noncompactMessage, compactSource, noncompactSource,
       compactEq, noncompactEq, nodeEq⟩ := specified
     have compactMessageEq : compactMessage =
@@ -444,14 +444,14 @@ private theorem SaplingSpendsNodeSpec.canonical {view : Zcash.Transaction.V6.Vie
       saplingSpendNoncompactMessage_unique noncompactSource
         (saplingSpendNoncompactMessage_spec view.sapling.spends)
     rw [compactEq, noncompactEq, compactMessageEq, noncompactMessageEq] at nodeEq
-    simpa only [saplingSpendsNode, if_neg, saplingSpendCompactMessage,
+    simpa only [saplingSpendsNode, ite_eq_right empty, saplingSpendCompactMessage,
       saplingSpendNoncompactMessage] using nodeEq
 
 private theorem SaplingOutputsNodeSpec.canonical {view : Zcash.Transaction.V6.View} {node : Node}
     (specified : SaplingOutputsNodeSpec view node) : node = saplingOutputsNode view := by
   by_cases empty : view.sapling.outputs = []
   · simpa [SaplingOutputsNodeSpec, saplingOutputsNode, empty] using specified
-  · rw [SaplingOutputsNodeSpec, if_neg empty] at specified
+  · rw [SaplingOutputsNodeSpec, ite_eq_right empty] at specified
     obtain ⟨compact, memos, noncompact, compactMessage, memoMessage, noncompactMessage, compactSource,
       memoSource, noncompactSource, compactEq, memoEq, noncompactEq, nodeEq⟩ := specified
     have compactMessageEq : compactMessage =
@@ -468,14 +468,14 @@ private theorem SaplingOutputsNodeSpec.canonical {view : Zcash.Transaction.V6.Vi
         (Zcash.Transaction.Digest.V5.saplingOutputNoncompactMessage_spec view.bytes view.sapling.outputs)
     rw [compactEq, memoEq, noncompactEq, compactMessageEq, memoMessageEq,
       noncompactMessageEq] at nodeEq
-    simpa only [saplingOutputsNode, if_neg, saplingOutputCompactMessage,
+    simpa only [saplingOutputsNode, ite_eq_right empty, saplingOutputCompactMessage,
       saplingOutputMemoMessage, saplingOutputNoncompactMessage] using nodeEq
 
 theorem SaplingNodeSpec.canonical {view : Zcash.Transaction.V6.View} {node : Node}
     (specified : SaplingNodeSpec view node) : node = saplingNode view := by
   by_cases empty : view.sapling.spends = [] ∧ view.sapling.outputs = []
   · simpa [SaplingNodeSpec, saplingNode, empty] using specified
-  · rw [SaplingNodeSpec, if_neg empty] at specified
+  · rw [SaplingNodeSpec, ite_eq_right empty] at specified
     obtain ⟨spends, outputs, balance, balanceBytes, spendsSpec, outputsSpec, present, balanceSource,
       nodeEq⟩ := specified
     have balanceBytesEq : balanceBytes = appendI64 ByteArray.empty balance.1 :=
@@ -485,14 +485,14 @@ theorem SaplingNodeSpec.canonical {view : Zcash.Transaction.V6.View} {node : Nod
       simpa [Zcash.Transaction.V6.View.sapling] using empty
     have presentV6 : view.sapling.balance = some balance := by
       simpa [Zcash.Transaction.V6.View.sapling] using present
-    rw [saplingNode, if_neg emptyV6, presentV6]
+    rw [saplingNode, ite_eq_right emptyV6, presentV6]
     exact nodeEq
 
 theorem OrchardNodeSpec.canonical {view : Zcash.Transaction.V6.View} {node : Node}
     (specified : OrchardNodeSpec view node) : node = orchardNode view := by
   by_cases empty : view.orchard.actions = []
   · simpa [OrchardNodeSpec, orchardNode, actionPoolNode, empty] using specified
-  · rw [OrchardNodeSpec, if_neg empty] at specified
+  · rw [OrchardNodeSpec, ite_eq_right empty] at specified
     obtain ⟨tail, compact, memos, noncompact, compactMessage, memoMessage, noncompactMessage,
       flags, balance, present, flagSource, balanceSource, compactSource, memoSource, noncompactSource,
       compactEq, memoEq, noncompactEq, nodeEq⟩ := specified
@@ -541,7 +541,7 @@ theorem IronwoodNodeSpec.canonical {view : Zcash.Transaction.V6.View} {node : No
     (specified : IronwoodNodeSpec view node) : node = ironwoodNode view := by
   by_cases empty : view.ironwood.actions = []
   · simpa [IronwoodNodeSpec, ironwoodNode, actionPoolNode, empty] using specified
-  · rw [IronwoodNodeSpec, if_neg empty] at specified
+  · rw [IronwoodNodeSpec, ite_eq_right empty] at specified
     obtain ⟨tail, compact, memos, noncompact, compactMessage, memoMessage, noncompactMessage,
       flags, balance, present, flagSource, balanceSource, compactSource, memoSource, noncompactSource,
       compactEq, memoEq, noncompactEq, nodeEq⟩ := specified

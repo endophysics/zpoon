@@ -122,7 +122,7 @@ theorem Managed.afterRewind (h : Managed p root s) {r : Nat} {s' : Book}
     Permitted s.limits s.current.active s'.current.active ∧
     ∃ old, Extension p s'.current.active old s.current.active := by
   cases found : findTip s r with
-  | none => simp [rewindKnown, found, bind, Except.bind, throw] at ok
+  | none => simp [rewindKnown, found, throw] at ok
   | some u =>
     obtain ⟨base, old, cutOk, ext, length, _⟩ := common_cut h.history u
     have mem : u ∈ s.tips := List.mem_of_find?_eq_some found
@@ -265,7 +265,8 @@ theorem refused (failed : (publish check s key).status ≠ .published) :
     have fresh := switch_fresh check s.current (handles s u) (replacement s u)
     rw [out] at failed ⊢
     simp only [finish] at failed ⊢
-    split <;> simp_all [ConsensusEq.refl] <;> split <;> simp_all [ConsensusEq.refl]
+    split <;> simp_all [ConsensusEq.refl]
+    split <;> simp_all [ConsensusEq.refl]
   · rw [stale live]
     exact ⟨rfl, ConsensusEq.refl _, fun h => (live h).elim⟩
 

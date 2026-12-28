@@ -239,7 +239,7 @@ theorem AuthorizationInvariant.tree_eq {left right : Zcash.Transaction.V6.View}
   | error error =>
       have leftFailed : transparentSignatureNode left leftContext = .error error :=
         same.transparent.trans transparent
-      simp [tree, leftChecked, rightChecked, leftFailed, transparent, Except.bind, Except.map, Functor.map]
+      simp [tree, leftChecked, rightChecked, leftFailed, transparent, Except.map, Functor.map]
   | ok node =>
       simp [tree, leftChecked, rightChecked, same.transparent, transparent, signatureRoot,
         same.effects.branch, same.effects.header, same.effects.sapling, same.effects.orchard,

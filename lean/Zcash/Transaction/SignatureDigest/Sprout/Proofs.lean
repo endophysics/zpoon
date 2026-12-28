@@ -152,8 +152,8 @@ theorem joinSplitVector_iff (view : Legacy.View)
     · rintro ⟨count, countSpec, joined⟩
       have countEq := countSpec.2.trans countSource.2.symm
       rw [orderedJoin_eq_foldr joined, countEq, serial]
-      cases he : body.joinSplits.isEmpty <;> cases ha : body.authorization <;>
-        simp [fields, he, ha, ByteArray.fastAppend_eq, ByteArray.append_assoc] <;>
+      cases body.joinSplits.isEmpty <;> cases body.authorization <;>
+        simp [fields, ByteArray.fastAppend_eq, ByteArray.append_assoc] <;>
         rw [foldr_bytes_tail]
     · intro equal
       subst bytes
@@ -340,14 +340,14 @@ theorem outputVector_iff (view : Legacy.View) (ctx : Context)
       cases ht : ctx.target with
       | noTransparentInput =>
         have impossible := valid.2.1
-        simp [ContextValid, ht, hs] at impossible
+        simp [ht, hs] at impossible
       | transparent i script amount =>
         have within : i < view.outputs.length := by
           have h := valid.2.1
           simpa [ht, hs] using h
         cases found : view.outputs[i]? with
         | none =>
-          simp [List.getElem?_eq_none_iff, Nat.not_le_of_lt within] at found
+          simp [Nat.not_le_of_lt within] at found
         | some output =>
           simpa [OutputVector, outputBytes, hn, hs, selectedIndex, ht, found] using
             outputSingle_iff view i output found countBound outputBound bytes
@@ -417,9 +417,9 @@ theorem digest_iff (sha : Zcash.Primitives.Sha256.Interpretation)
     digest sha view ctx = .ok result ↔ DigestSpec sha view ctx result := by
   unfold digest DigestSpec
   simp only [← preimage_iff bounds]
-  cases h : preimage view ctx with
-  | error e => simp [h, Functor.map, Except.map]
-  | ok bytes => simp [h, Functor.map, Except.map, eq_comm]
+  cases preimage view ctx with
+  | error e => simp [Functor.map, Except.map]
+  | ok bytes => simp [Functor.map, Except.map, eq_comm]
 
 theorem preimage_branch_amount (view : Legacy.View) (branch branch' : UInt32)
     (raw : UInt32) (index : Nat) (script : ByteArray) (amount amount' : Int) :

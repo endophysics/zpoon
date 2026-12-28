@@ -37,13 +37,13 @@ theorem checkContext_valid_iff (view : Zcash.Transaction.V5.View) (context : Con
         by_cases inside : index < view.inputs.length
         · cases hashCheck : checkHashType hashType with
           | error error => simp [checkContext, target, coinbase, empty, inside, hashCheck] at checked
-          | ok unit =>
-            cases unit
+          | ok checkedUnit =>
+            cases checkedUnit
             have legal := (checkHashType_iff hashType).mp hashCheck
             cases prevCheck : checkOrdinaryContext view context with
             | error error => simp [checkContext, target, coinbase, empty, inside, hashCheck, prevCheck] at checked
-            | ok unit =>
-              cases unit
+            | ok checkedUnit =>
+              cases checkedUnit
               obtain ⟨length, bounds⟩ := (checkOrdinaryContext_iff view context).mp prevCheck
               have single : SingleMode hashType → index < view.outputs.length := by
                 intro mode
@@ -153,8 +153,8 @@ theorem digest_independent_iff (hash : Interpretation) {view : Zcash.Transaction
   · intro observed
     cases checked : checkContext view context with
     | error error => simp [digest, tree, checked] at observed
-    | ok unit =>
-      cases unit
+    | ok checkedUnit =>
+      cases checkedUnit
       have valid := (checkContext_valid_iff view context).mp checked
       cases built : transparentSignatureNode view context with
       | error error => simp [digest, tree, checked, built] at observed

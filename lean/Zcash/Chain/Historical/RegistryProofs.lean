@@ -267,9 +267,9 @@ theorem registry_receive {p root s} (h : Registry p root s) {n : Notice} {s' ran
   · simp [receive, bound, bind, Except.bind, throw] at result
   · cases decoded : Zcash.Block.Supported.decodeExact
         ⟨n.source.raw, 0, n.source.raw.size⟩ with
-    | error e => simp [receive, bound, decoded, bind, Except.bind, throw] at result
+    | error e => simp [receive, bound, decoded, throw] at result
     | ok value =>
-      simp [receive, bound, decoded, bind, Except.bind, pure] at result
+      simp [receive, bound, decoded, pure] at result
       change Except.ok (register s n) = Except.ok (s', rank) at result
       have eq := congrArg Prod.fst (Except.ok.inj result)
       simpa only [eq] using registry_register h n
@@ -288,7 +288,7 @@ theorem Registry.first_of_notice {p root s} (h : Registry p root s) {rank : Nat}
   | some r =>
     obtain ⟨actual, observed, key⟩ := first_observed result
     have same := h.keyUnique r actual rank n observed mem key
-    simpa [same] using result
+    simp [same]
 
 theorem registered_observation (s : Book) (n : Notice) :
     ∃ actual, ((register s n).2, actual) ∈ (register s n).1.notices ∧

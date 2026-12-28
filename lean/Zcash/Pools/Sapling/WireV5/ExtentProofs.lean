@@ -54,12 +54,12 @@ theorem ActiveTailWireSpec.consumes {cursor next : Cursor} {view : View}
   obtain ⟨_, _, afterBalance, _, balance, _, _, rest⟩ := wire
   have balanceBytes : cursor.Consumes afterBalance 8 := balance.1
   by_cases empty : view.spends = []
-  · rw [if_pos empty] at rest
-    rw [if_pos (by simp [empty]), Nat.add_zero]
+  · rw [ite_eq_left empty] at rest
+    rw [ite_eq_left (by simp [empty]), Nat.add_zero]
     have tailBytes := AuthorizationWireSpec.consumes rest.2 balanceBytes.nextValid
     exact balanceBytes.trans tailBytes
-  · rw [if_neg empty] at rest
-    rw [if_neg (fun length => empty (List.length_eq_zero_iff.mp length))]
+  · rw [ite_eq_right empty] at rest
+    rw [ite_eq_right (fun length => empty (List.length_eq_zero_iff.mp length))]
     obtain ⟨_, _, _, _, ⟨_, anchor, _⟩, _, _, authorization⟩ := rest
     exact (balanceBytes.trans anchor.1).trans (AuthorizationWireSpec.consumes authorization anchor.1.nextValid)
 
@@ -74,7 +74,7 @@ private theorem finish_active {cursor after next : Cursor} {view : View}
   have sizeEq : compactSizeWidth s + s * 96 + (compactSizeWidth o + o * 756) +
       (8 + (if s = 0 then 0 else 32) + (s * 192 + s * 64 + o * 192 + 64)) = encodedSize s o := by
     unfold encodedSize
-    rw [if_neg active]
+    rw [ite_eq_right active]
     omega
   rw [← sizeEq]
   exact total
@@ -94,7 +94,7 @@ theorem ViewWireSpec.consumes {cursor next : Cursor} {view : View}
     | nil =>
       have endEq : next = afterOutputs := tail.2.2.2.2.2.2
       subst next
-      simpa only [encodedSize, List.length_nil, Nat.zero_mul, Nat.mul_zero, Nat.add_zero, if_true] using effects
+      simpa only [encodedSize, List.length_nil, Nat.zero_mul, Nat.mul_zero, Nat.add_zero, ite_true] using effects
     | cons output outputs => exact finish_active effects tail (by simp)
   | cons spend spends => exact finish_active effects tail (by simp)
 

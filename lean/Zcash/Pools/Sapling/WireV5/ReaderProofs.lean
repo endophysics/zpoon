@@ -55,7 +55,7 @@ theorem ViewWireSpec.spend_proof_signature_association {cursor next : Cursor} {v
       unfold ActiveTailWireSpec at tails
       rcases tails with ⟨balance, balanceSpan, afterBalance, balanceEq, balanceWire,
         balanceStart, balanceStop, body⟩
-      rw [if_neg spendsNonempty] at body
+      rw [ite_eq_right spendsNonempty] at body
       rcases body with ⟨anchor, anchorSpan, afterAnchor, anchorEq, anchorWire,
         anchorStart, anchorStop, auth⟩
       rcases auth with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
@@ -111,7 +111,7 @@ theorem ViewWireSpec.spend_shared_anchor {cursor next : Cursor} {view : View}
       unfold ActiveTailWireSpec at tails
       rcases tails with ⟨balance, balanceSpan, afterBalance, balanceEq, balanceWire,
         balanceStart, balanceStop, body⟩
-      rw [if_neg spendsNonempty] at body
+      rw [ite_eq_right spendsNonempty] at body
       rcases body with ⟨anchor, anchorSpan, afterAnchor, anchorEq, anchorWire,
         anchorStart, anchorStop, auth⟩
       have spendAdvance := spends.advances Spend.elementMinimum
@@ -154,7 +154,7 @@ theorem ViewWireSpec.output_proof_association {cursor next : Cursor} {view : Vie
           rcases tails with ⟨balance, balanceSpan, afterBalance, balanceEq, balanceWire,
             balanceStart, balanceStop, body⟩
           have spendsEmpty : view.spends = [] := hSpends
-          rw [if_pos spendsEmpty] at body
+          rw [ite_eq_left spendsEmpty] at body
           rcases body with ⟨anchorNone, auth⟩
           rcases auth with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,
             spendProofLength, spendProofSteps, signatureLength, signatureSteps, proofLength, proofSteps,
@@ -178,7 +178,7 @@ theorem ViewWireSpec.output_proof_association {cursor next : Cursor} {view : Vie
       unfold ActiveTailWireSpec at tails
       rcases tails with ⟨balance, balanceSpan, afterBalance, balanceEq, balanceWire,
         balanceStart, balanceStop, body⟩
-      rw [if_neg spendsNonempty] at body
+      rw [ite_eq_right spendsNonempty] at body
       rcases body with ⟨anchor, anchorSpan, afterAnchor, anchorEq, anchorWire,
         anchorStart, anchorStop, auth⟩
       rcases auth with ⟨afterSpendProofs, afterSpendAuthSigs, afterOutputProofs,

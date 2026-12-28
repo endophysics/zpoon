@@ -38,7 +38,7 @@ theorem advance_time_iff (ctx : Context) (phase : Phase) (program : ByteArray)
   have cost' : ¬ 201 < s.ops + 1 := by simp [charged, op] at cost; omega
   have running : s.branches.all id = true := (reached_iff s).2 active
   simp only [advance, Id.run, pure, ite_eq_right (Nat.not_lt_of_ge size), op]
-  simp only [ite_eq_right cost', disabled, Nat.reduceLT, ite_true, Bool.false_eq_true,
+  simp only [disabled, ite_true, Bool.false_eq_true,
     ite_false, running, Bool.not_true, timeOutcome]
   cases hs : s.stack with
   | nil => simp [cost', failed, runs_done_iff]
@@ -59,7 +59,7 @@ theorem advance_time_iff (ctx : Context) (phase : Phase) (program : ByteArray)
           | true => rfl
           | false => exact False.elim (good ((time_check ctx x).1 h))
         simp only [cond, ite_true, good, ite_false, failed]
-        simp [cost', disabled, runs_done_iff]
+        simp [cost', runs_done_iff]
 
 theorem instruction_time_sound (ctx : Context) (phase : Phase) (program : ByteArray)
     (s : State) (ins : Instruction) (events : List Event) (result : Except Failure State)
@@ -100,7 +100,7 @@ theorem instruction_time_complete (ctx : Context) (phase : Phase) (program : Byt
       rcases (advance_time_iff _ _ _ _ _ _ _ size cost op active).1 run with ⟨rfl, rfl⟩
       cases h : s.stack with
       | nil =>
-        simp only [timeOutcome, h, stackBound]
+        simp only [timeOutcome, h]
         exact .effect size cost enabled normal (.timeMissing active op h)
       | cons x rest =>
         by_cases wide : x.size > 5

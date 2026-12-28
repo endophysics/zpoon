@@ -379,7 +379,7 @@ theorem SourceLedgerDelta.nu6 {before after : State} {block : Block} {fees : Int
     cases scheduled : before.profile.consensus.nu7 <;>
       simp [sourceAdditionalBlockSubsidy, sourceNsmReissuanceActive, scheduled, beforeNu7,
         Zcash.Accounting.Historical.nsmAdditionalSubsidy]
-  simpa [effect, contributionZero, additionalZero, exactClaim active]
+  simp [effect, contributionZero, additionalZero, exactClaim active]
 
 /-- From NU6 onward, the issued coordinate gains scheduled and additional
 subsidy, then debits the aggregate NSM contribution exactly once. -/
@@ -493,9 +493,7 @@ theorem SourcePreparedStep.stored_nsm_delta {before : State} {block : Block} {re
   | some parameters =>
       cases activationPresent : consensus.activations.nu7 with
       | none =>
-          have impossible : False := by
-            simpa [SourceNsmParentReserve, scheduled, activationPresent] using parent
-          exact impossible.elim
+          simp [SourceNsmParentReserve, scheduled, activationPresent] at parent
       | some activationHeight =>
           by_cases beforeActivation : height < activationHeight
           · have beforeOrActivation : height ≤ activationHeight := Nat.le_of_lt beforeActivation

@@ -53,7 +53,7 @@ theorem instruction_plain_complete (ctx : Context) (phase : Phase) (program : By
         · simp only [plainOutcome, neg, ite_true]
           exact .effect size cost disabled normal (.minusOne active neg)
         · by_cases small : 81 ≤ ins.opcode ∧ ins.opcode ≤ 96
-          · simp only [plainOutcome, neg, ite_false, small, ite_true]
+          · simp only [plainOutcome, neg, ite_false, small]
             exact .effect size cost disabled normal (.integer active small.1 small.2)
           · by_cases nop : ins.opcode = 97 ∨ ins.opcode = 176 ∨ 178 ≤ ins.opcode ∧ ins.opcode ≤ 185
             · simp only [plainOutcome, neg, ite_false, small, nop, ite_true]

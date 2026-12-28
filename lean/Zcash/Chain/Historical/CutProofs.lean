@@ -14,11 +14,8 @@ theorem assess_iff {limits : Limits} {a b : Path} :
   cases limits with
   | mk anchor retained horizon =>
     cases anchor <;> cases horizon <;>
-      simp [assess, Permitted, Anchored, Option.any] <;>
-      try (split <;> simp_all)
-    all_goals try omega
-    all_goals split <;> simp_all <;> try omega
-    all_goals split <;> simp_all <;> omega
+      simp [assess, Permitted, Anchored, Option.any] <;> (split <;> simp_all)
+    split <;> simp_all
 
 theorem eligible_iff {s : Book} {t : Tip} :
     t ∈ eligible s ↔ t ∈ s.tips ∧ Permitted s.limits s.current.active t.path := by
@@ -34,7 +31,7 @@ private theorem shared_le_left (xs ys : List Input) : shared xs ys ≤ xs.length
     | nil => simp [shared]
     | cons y ys =>
       simp only [shared, List.length_cons]
-      split <;> simp_all <;> omega
+      split <;> simp_all
 
 private theorem shared_le_right (xs ys : List Input) : shared xs ys ≤ ys.length := by
   induction xs generalizing ys with
@@ -44,7 +41,7 @@ private theorem shared_le_right (xs ys : List Input) : shared xs ys ≤ ys.lengt
     | nil => simp [shared]
     | cons y ys =>
       simp only [shared, List.length_cons]
-      split <;> simp_all <;> omega
+      split <;> simp_all
 
 private theorem shared_prefix (xs ys : List Input) :
     xs.take (shared xs ys) = ys.take (shared xs ys) := by
@@ -221,7 +218,7 @@ theorem assess_horizon {limits : Limits} {a b : Path} {n : Nat}
     assess limits a b = .horizon := by
   cases limits with
   | mk policy retainedFrom maxUndo =>
-    cases policy <;> simp_all [Anchored, assess, Option.any, Nat.not_lt]
+    cases policy <;> simp_all [Anchored, assess, Option.any]
 
 /-- If replay succeeds, its published original occurrences are exactly the
 selected tip's occurrences, not merely the same count or tip hash. -/
