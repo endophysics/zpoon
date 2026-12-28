@@ -15,14 +15,14 @@ open Zcash.Pools.Sapling.NoteTree (Pedersen)
 open Zcash.Commitments.History (HashCall Plan)
 open Zcash.Primitives.Blake2b256.Batch (Reply Request Truthful)
 
-/-- The selected trace need not have the same serialization as the native
-trace: its input frontier is the exact retained source cache. The association
-and native writer encoding are both fixed before comparing the reply. -/
+/-- The native global and trace writer forms need not share the exact retained
+cache bytes. Both comparisons are required before installing the local result. -/
 theorem compareSprout_success {native completed : Completion} {computed : SproutConstruction.Result}
     (ok : compareSprout native computed = .ok completed) :
-    native.sprout = computed.current ∧ native.trace = computed.nativeTrace ∧
+    sproutNativeCurrent computed = some native.sprout ∧ native.trace = computed.nativeTrace ∧
       completed = { native with sprout := computed.current, trace := computed.trace } := by
-  by_cases tree : native.sprout = computed.current <;> by_cases trace : native.trace = computed.nativeTrace <;>
+  by_cases tree : sproutNativeCurrent computed = some native.sprout <;>
+    by_cases trace : native.trace = computed.nativeTrace <;>
     simp [compareSprout, tree, trace] at ok ⊢
   exact ok.symm
 
@@ -70,7 +70,7 @@ structure SproutInstalled (blake : Zcash.Primitives.Blake2b256.Interpretation)
   receiptsEq : accepted.receipts = receipts
   header : HeaderSource blake accepted.checked
   compared : ∃ native, SourceReceiptCompletion scope.prepared scope.prepared.jobs receipts 0 native ∧
-    native.sprout = computed.current ∧ native.trace = computed.nativeTrace ∧
+    sproutNativeCurrent computed = some native.sprout ∧ native.trace = computed.nativeTrace ∧
     accepted.completion = { native with sprout := computed.current, trace := computed.trace }
   script : ScriptExecution.check blake scope.commitments.projection scope.prepared receipts = .ok ()
   saplingAuthorization : SaplingAuthorization.check blake scope.commitments.projection receipts = .ok ()
