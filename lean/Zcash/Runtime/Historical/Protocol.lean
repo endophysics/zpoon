@@ -501,7 +501,7 @@ private def recoveredOutput (kind : JobKind) (json : Json) : Decode RecoveredOut
 
 private def wireWord (json : Json) : Decode Hash32 := do
   let bytes ← hexBytes json
-  let some word := Hash32.ofWireBytes bytes | fail "expected 32-byte Sapling word"
+  let some word := Hash32.ofWireBytes bytes | fail "expected 32-byte wire word"
   return word
 
 private def spendCall (json : Json) : Decode SaplingSpendCall := do
@@ -527,6 +527,43 @@ private def saplingBatch (json : Json) : Decode SaplingBatch := do
     ← hex64 (← required o "spendKeySha256"), ← hex64 (← required o "outputKeySha256"),
     ← boolean (← required o "queued"), ← boolean (← required o "validated")⟩
 
+private def spendV4Call (json : Json) : Decode SaplingV4SpendCall := do
+  let o ← exactObject ["cv", "rk", "nullifier", "anchor", "proof", "signature", "inputs"] json
+  return ⟨← wireWord (← required o "cv"), ← wireWord (← required o "rk"),
+    ← wireWord (← required o "nullifier"), ← wireWord (← required o "anchor"),
+    ← hexBytes (← required o "proof"), ← hexBytes (← required o "signature"),
+    ← values (fun v => Hash32.value <$> wireWord v) (← required o "inputs")⟩
+
+private def saplingV4Batch (json : Json) : Decode SaplingV4Batch := do
+  let o ← exactObject ["source", "format", "branchId", "balance", "sighash", "bindingKey",
+    "bindingSignature", "spends", "outputs", "spendKeySha256", "outputKeySha256", "queued", "validated"] json
+  unless (← string (← required o "source")) == "sapling-v4-batch-validator-v1" do
+    fail "foreign V4 Sapling observation"
+  return ⟨← u32 (← required o "format"), ← u32 (← required o "branchId"),
+    ← i64 (← required o "balance"), ← hexBytes (← required o "sighash"),
+    ← wireWord (← required o "bindingKey"), ← hexBytes (← required o "bindingSignature"),
+    ← values spendV4Call (← required o "spends"), ← values outputCall (← required o "outputs"),
+    ← hex64 (← required o "spendKeySha256"), ← hex64 (← required o "outputKeySha256"),
+    ← boolean (← required o "queued"), ← boolean (← required o "validated")⟩
+
+private def sproutProofCall (json : Json) : Decode SproutProofCall := do
+  let o ← exactObject ["source", "format", "branchId", "revision", "keySha256", "proof", "hSig",
+    "hSigPersonalization", "hSigMessage", "publicBytes", "inputs"] json
+  unless (← string (← required o "source")) == "sprout-proof-v1" do fail "foreign Sprout proof observation"
+  return ⟨← u32 (← required o "format"), ← u32 (← required o "branchId"), ← string (← required o "revision"),
+    ← hex64 (← required o "keySha256"), ← hexBytes (← required o "proof"),
+    ← hexBytes (← required o "hSig"), ← hexBytes (← required o "hSigPersonalization"),
+    ← hexBytes (← required o "hSigMessage"), ← hexBytes (← required o "publicBytes"),
+    ← values (fun v => Hash32.value <$> wireWord v) (← required o "inputs")⟩
+
+private def sproutSignatureCall (json : Json) : Decode SproutSignatureCall := do
+  let o ← exactObject ["source", "format", "branchId", "revision", "publicKey", "signature", "sighash"] json
+  unless (← string (← required o "source")) == "sprout-signature-v1" do
+    fail "foreign Sprout signature observation"
+  return ⟨← u32 (← required o "format"), ← u32 (← required o "branchId"), ← string (← required o "revision"),
+    ← hexBytes (← required o "publicKey"), ← hexBytes (← required o "signature"),
+    ← hexBytes (← required o "sighash")⟩
+
 private def primitiveCall (make : String → ByteArray → ByteArray → α) (json : Json) : Decode α := do
   let o ← exactObject ["role", "input", "output"] json
   return make (← string (← required o "role")) (← hexBytes (← required o "input"))
@@ -550,15 +587,25 @@ private def ironwoodTrace (json : Json) : Decode Zcash.Pools.Orchard.Recovery.Tr
 private def receipt (json : Json) : Decode Receipt := do
   let object ← exactObject ["job", "ok", "code", "sigops", "merkleRoot", "mutated", "sproutRoot", "sproutFrontier", "saplingRoot", "saplingFrontier", "anchorTrace", "history", "recoveredOutputs", "proofs", "spendSignatures", "bindingSignatures"] json
     ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier", "actionAuthorization",
-     "saplingAuthorization", "saplingFailure", "ironwoodRecovery", "saplingRecovery"]
+     "saplingAuthorization", "saplingFailure", "ironwoodRecovery", "saplingRecovery",
+     "saplingV4Authorization", "sproutProof", "sproutSignature"]
   let requested ← job (← required object "job")
   let valid ← boolean (← required object "ok")
   let batch ← optionalField object "saplingAuthorization" (fun value => some <$> saplingBatch value) none
+  let v4Batch ← optionalField object "saplingV4Authorization" (fun value => some <$> saplingV4Batch value) none
+  let sproutProof ← optionalField object "sproutProof" (fun value => some <$> sproutProofCall value) none
+  let sproutSignature ← optionalField object "sproutSignature" (fun value => some <$> sproutSignatureCall value) none
   if (object.get? "saplingRecovery").isSome && (!valid || requested.kind != .coinbaseRecovery || requested.txIndex != 0) then
     fail "foreign Sapling recovery trace"
   if (object.get? "ironwoodRecovery").isSome && (!valid || requested.kind != .ironwoodCoinbaseRecovery) then
     fail "foreign Ironwood recovery trace"
   if batch.isSome && (!valid || requested.kind != .sapling) then fail "unexpected Sapling success"
+  if v4Batch.isSome && (!valid || requested.kind != .sapling || batch.isSome) then
+    fail "unexpected V4 Sapling success"
+  if sproutProof.isSome && (!valid || (requested.kind != .phgr && requested.kind != .sproutGroth16)) then
+    fail "unexpected Sprout proof success"
+  if sproutSignature.isSome && (!valid || requested.kind != .joinSplitSignature) then
+    fail "unexpected Sprout signature success"
   if let some stage := object.get? "saplingFailure" then
     unless !valid && requested.kind == .sapling && ["queue", "batch"].contains (← string stage) do
       fail "unexpected Sapling failure"
@@ -577,6 +624,9 @@ private def receipt (json : Json) : Decode Receipt := do
     job := requested
     ok := valid
     saplingAuthorization := batch
+    saplingV4Authorization := v4Batch
+    sproutProof := sproutProof
+    sproutSignature := sproutSignature
     code := ← nativeCode (← required object "code")
     sigops := ← u32 (← required object "sigops")
     merkleRoot := ← optionalHash (← required object "merkleRoot")
