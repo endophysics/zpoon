@@ -28,6 +28,8 @@ PRIVATE_IMPORTS = {"Mathlib.Tactic.SwapVar", "ProofWidgets.Data.Html.Jsx"}
 PRIVATE_AUDITS = {
     "Tests/ConcreteBlakeRuntime.lean", "Tests/Lifecycle.lean", "Tests/SaplingRecovery.lean",
     "Tests/ScriptLocalDependencies.lean", "Tests/SeedDependencies.lean", "Tests/SelectionDependencies.lean",
+    "Tests/ConcreteShaDependencies.lean", "Tests/NU8EconomicsDependencies.lean",
+    "Tests/NU8LocalRecoveryDependencies.lean", "Tests/NU8ScriptDependencies.lean", "Tests/V7DigestDependencies.lean",
 }
 CONTROL = """import Lean
 
