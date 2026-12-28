@@ -10289,7 +10289,7 @@
       "application_conditions": "Selected production wrapper and exact profile; a historical edge records its own historical validator and observation rather than claiming the new modern callback. Modern edge semantics reuse Checked.installed and present fidelity/other-laws premises.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Runtime.NU8ScriptInstalled.PublishedEdge",
+        "declaration": "Zcash.Experimental.NU8.Selection.Greatest",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -10338,7 +10338,7 @@
       "application_conditions": "Selected experimental admitted mixed V5/V6/V7 source, same original body and typed resolved coins. Pure/staged source proofs use the actual checked lists; local and other selectable operations preserve their own obligations.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Experimental.NU8.Acceptance.ScriptLocal.ResidualScript",
+        "declaration": "Zcash.Experimental.NU8.Acceptance.Recorded",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -10415,7 +10415,7 @@
       "application_conditions": "Experimental selected hash-only, ECDSA-only or combined profile. Successful entered callbacks keep event/trial shape, exact message and raw operand/result; local false is returned to the VM without native rescue.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Experimental.NU8.Authorization.ScriptLocal.Mode.residual",
+        "declaration": "Zcash.Experimental.NU8.Authorization.Legacy.Truthful",
         "meaning": "abstract-contract"
       },
       "executors": [
