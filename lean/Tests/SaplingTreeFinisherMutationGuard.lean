@@ -83,6 +83,9 @@ import all Zcash.Pools.Sprout.FieldsExec
 import all Zcash.Pools.Sprout.Groth16Wire.Exec
 import all Zcash.Pools.Sprout.Groth16Wire.Spec
 import all Zcash.Pools.Sprout.HistoricalExec
+import all Zcash.Pools.Sprout.NoteTree
+import all Zcash.Pools.Sprout.NoteTree.Codec
+import all Zcash.Pools.Sprout.NoteTree.Compression
 import all Zcash.Pools.Sprout.Wire.Exec
 import all Zcash.Pools.Sprout.Wire.Spec
 import all Zcash.Pools.Transparent.Historical
@@ -117,6 +120,11 @@ import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec
 import all Zcash.Primitives.Sha256.Batch.Spec
+import all Zcash.Primitives.Sha256.Fips.Fast
+import all Zcash.Primitives.Sha256.Fips.Impl
+import all Zcash.Primitives.Sha256.Fips.Lengths
+import all Zcash.Primitives.Sha256.Fips.Spec
+import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sha256.Spec
 import all Zcash.Transaction.AuthorizationCommitment.V5.Exec
 import all Zcash.Transaction.AuthorizationCommitment.V5.Spec
@@ -187,6 +195,7 @@ import all Zcash.Validation.Historical.ActionAuthorizationSpec
 import all Zcash.Validation.Historical.AdmissionSpec
 import all Zcash.Validation.Historical.BlockProjectionSpec
 import all Zcash.Validation.Historical.CompletionSpec
+import all Zcash.Validation.Historical.ConcreteSprout
 import all Zcash.Validation.Historical.Exec
 import all Zcash.Validation.Historical.HistoryExec
 import all Zcash.Validation.Historical.HistorySpec
@@ -228,6 +237,8 @@ import all Zcash.Validation.Historical.ScriptExecutionSpec
 import all Zcash.Validation.Historical.SigopsExec
 import all Zcash.Validation.Historical.SigopsSpec
 import all Zcash.Validation.Historical.Spec
+import all Zcash.Validation.Historical.SproutConstruction
+import all Zcash.Validation.Historical.SproutSource
 import all Zcash.Validation.Historical.StateInvariantSpec
 import all Zcash.Validation.Historical.SupportedBlockProjectionSpec
 import all Zcash.Validation.Historical.SupportedProjectionSpec

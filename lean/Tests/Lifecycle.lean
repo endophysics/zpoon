@@ -2220,11 +2220,6 @@ import all Zcash.Primitives.RedPallas.Proofs
 import all Zcash.Primitives.RedPallas.Relation
 import all Zcash.Primitives.RedPallas.Spec
 import all Zcash.Primitives.Sha256.Exec
-import all Zcash.Primitives.Sha256.Fips.Fast
-import all Zcash.Primitives.Sha256.Fips.Impl
-import all Zcash.Primitives.Sha256.Fips.Lengths
-import all Zcash.Primitives.Sha256.Fips.Spec
-import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership
 import all Zcash.Validation.Historical.ActionAuthorizationProofs

@@ -889,6 +889,9 @@ import all Zcash.Pools.Sprout.FieldsExec
 import all Zcash.Pools.Sprout.Groth16Wire.Exec
 import all Zcash.Pools.Sprout.Groth16Wire.Spec
 import all Zcash.Pools.Sprout.HistoricalExec
+import all Zcash.Pools.Sprout.NoteTree
+import all Zcash.Pools.Sprout.NoteTree.Codec
+import all Zcash.Pools.Sprout.NoteTree.Compression
 import all Zcash.Pools.Sprout.Wire.Exec
 import all Zcash.Pools.Sprout.Wire.Spec
 import all Zcash.Pools.Transparent.Historical
@@ -1024,6 +1027,7 @@ import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteEquihash
 import all Zcash.Validation.Historical.ConcreteRecovery
 import all Zcash.Validation.Historical.ConcreteShaExec
+import all Zcash.Validation.Historical.ConcreteSprout
 import all Zcash.Validation.Historical.Exec
 import all Zcash.Validation.Historical.HistoryExec
 import all Zcash.Validation.Historical.HistorySpec
@@ -1067,6 +1071,8 @@ import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.SigopsExec
 import all Zcash.Validation.Historical.SigopsSpec
 import all Zcash.Validation.Historical.Spec
+import all Zcash.Validation.Historical.SproutConstruction
+import all Zcash.Validation.Historical.SproutSource
 import all Zcash.Validation.Historical.StateInvariantSpec
 import all Zcash.Validation.Historical.SupportedBlockProjectionSpec
 import all Zcash.Validation.Historical.SupportedProjectionSpec

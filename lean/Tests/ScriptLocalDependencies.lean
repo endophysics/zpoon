@@ -2196,6 +2196,7 @@ import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Chain.Historical.SigopsProofs
 import all Zcash.Chain.Historical.SigopsSpec
+import all Zcash.Chain.Historical.SproutExec
 import all Zcash.Header.Equihash
 import all Zcash.Meta.CompilerLowering
 import all Zcash.Pools.Orchard.Recovery.Aead
@@ -2363,11 +2364,6 @@ import all Zcash.Primitives.Sha256.Batch.Concrete
 import all Zcash.Primitives.Sha256.Batch.Local
 import all Zcash.Primitives.Sha256.Exec
 import all Zcash.Primitives.Sha256.Fips.Bridge
-import all Zcash.Primitives.Sha256.Fips.Fast
-import all Zcash.Primitives.Sha256.Fips.Impl
-import all Zcash.Primitives.Sha256.Fips.Lengths
-import all Zcash.Primitives.Sha256.Fips.Spec
-import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sha256.Model
 import all Zcash.Primitives.Sha256.Proofs
 import all Zcash.Primitives.Sinsemilla.Concrete

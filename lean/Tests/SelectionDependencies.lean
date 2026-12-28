@@ -853,6 +853,7 @@ import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Chain.Historical.SproutExec
 import all Zcash.Chain.Historical.Witness.Exec
 import all Zcash.Chain.Historical.Witness.IntervalExec
 import all Zcash.Chain.Historical.Witness.IntervalSpec
@@ -880,11 +881,6 @@ import all Zcash.Primitives.Equihash.Codec
 import all Zcash.Primitives.Equihash.Exec
 import all Zcash.Primitives.Equihash.Spec
 import all Zcash.Primitives.Sha256.Exec
-import all Zcash.Primitives.Sha256.Fips.Fast
-import all Zcash.Primitives.Sha256.Fips.Impl
-import all Zcash.Primitives.Sha256.Fips.Lengths
-import all Zcash.Primitives.Sha256.Fips.Spec
-import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Runtime.Historical.BranchProbe
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames

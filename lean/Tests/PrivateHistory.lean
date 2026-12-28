@@ -137,6 +137,9 @@ import all Zcash.Pools.Sprout.Groth16Wire.Exec
 import all Zcash.Pools.Sprout.Groth16Wire.Proofs
 import all Zcash.Pools.Sprout.Groth16Wire.Spec
 import all Zcash.Pools.Sprout.HistoricalExec
+import all Zcash.Pools.Sprout.NoteTree
+import all Zcash.Pools.Sprout.NoteTree.Codec
+import all Zcash.Pools.Sprout.NoteTree.Compression
 import all Zcash.Pools.Sprout.Wire.Exec
 import all Zcash.Pools.Sprout.Wire.Proofs
 import all Zcash.Pools.Sprout.Wire.SourceBytesProofs
@@ -178,6 +181,11 @@ import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec
 import all Zcash.Primitives.Sha256.Batch.Proofs
 import all Zcash.Primitives.Sha256.Batch.Spec
+import all Zcash.Primitives.Sha256.Fips.Fast
+import all Zcash.Primitives.Sha256.Fips.Impl
+import all Zcash.Primitives.Sha256.Fips.Lengths
+import all Zcash.Primitives.Sha256.Fips.Spec
+import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sha256.Spec
 import all Zcash.Transaction.AuthorizationCommitment.V5.Exec
 import all Zcash.Transaction.AuthorizationCommitment.V5.Proofs
@@ -329,6 +337,7 @@ import all Zcash.Validation.Historical.BlockProjectionProofs
 import all Zcash.Validation.Historical.BlockProjectionSpec
 import all Zcash.Validation.Historical.CompletionProofs
 import all Zcash.Validation.Historical.CompletionSpec
+import all Zcash.Validation.Historical.ConcreteSprout
 import all Zcash.Validation.Historical.Contracts
 import all Zcash.Validation.Historical.Exec
 import all Zcash.Validation.Historical.HistoryChainProofs
@@ -393,6 +402,8 @@ import all Zcash.Validation.Historical.ScriptStagedProofs
 import all Zcash.Validation.Historical.SigopsExec
 import all Zcash.Validation.Historical.SigopsSpec
 import all Zcash.Validation.Historical.Spec
+import all Zcash.Validation.Historical.SproutConstruction
+import all Zcash.Validation.Historical.SproutSource
 import all Zcash.Validation.Historical.StateInvariant
 import all Zcash.Validation.Historical.StateInvariantSpec
 import all Zcash.Validation.Historical.SupportedBlockProjectionExec
