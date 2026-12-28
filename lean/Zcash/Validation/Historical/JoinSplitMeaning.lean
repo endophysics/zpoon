@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Validation.Historical.JoinSplitPlan.Exec
-public import Zcash.Pools.Sprout.Statement.Spec
+public import Zcash.Pools.Sprout.Statement.Relation
 public import Zcash.Pools.Sprout.Statement.Ed25519
 
 @[expose] public section

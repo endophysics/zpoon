@@ -11,10 +11,10 @@ namespace Zcash.Validation.Historical.JoinSplitPlan
 open Zcash.Primitives.Historical (Receipt)
 open Zcash.Transaction.SignatureDigest
 
-abbrev ShaExchange (m : Type → Type) :=
+abbrev ShaExchange (m : Type → Type u) :=
   List Zcash.Primitives.Sha256.Batch.Request → m (List Zcash.Primitives.Sha256.Batch.Reply)
 
-abbrev BlakeExchange (m : Type → Type) :=
+abbrev BlakeExchange (m : Type → Type u) :=
   List Zcash.Primitives.Blake2b256.Batch.Request → m (List Zcash.Primitives.Blake2b256.Batch.Reply)
 
 def signingShaM [Monad m] (exchange : ShaExchange m) (job txIndex : Nat) (bytes : ByteArray) :
