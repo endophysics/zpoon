@@ -44,15 +44,14 @@ class Experiment:
 V4 = Experiment(
     "native-v4-authorization-previous-branch", "configured-regtest-nu6",
     "obligation:nu6:deployment-and-branch-context", 281, 6, 2, "sapling", "genuine-configured-nu6-v4-sapling",
-    Edit(SOURCE, "    fn sapling(", "            .sighash(upgrade, HashType::ALL, previous, None)\n",
-         "            .sighash(\n"
-         "                if transaction.tx_version() == TxVersion::V4 && upgrade == NetworkUpgrade::Nu6 {\n"
-         "                    NetworkUpgrade::Nu5\n"
-         "                } else {\n"
-         "                    upgrade\n"
-         "                },\n"
-         "                HashType::ALL, previous, None,\n"
-         "            )\n"),
+    Edit(SOURCE, "    fn sapling(",
+         "            &candidate.raw[span.clone()], transaction, bundle, upgrade, previous,\n",
+         "            &candidate.raw[span.clone()], transaction, bundle,\n"
+         "            if transaction.tx_version() == TxVersion::V4 && upgrade == NetworkUpgrade::Nu6 {\n"
+         "                NetworkUpgrade::Nu5\n"
+         "            } else {\n"
+         "                upgrade\n"
+         "            }, previous,\n"),
 )
 
 NU7_OLD_BRANCH_SCRIPT = Experiment(
@@ -350,6 +349,7 @@ def _failure_receipt(expected: dict, experiment: Experiment) -> dict:
         "saplingFrontier": "", "saplingRoot": "", "sigops": 0, "spendSignatures": 0,
         "sproutFrontier": "", "sproutRoot": "",
         **({"actionAuthorization": expected["actionAuthorization"]} if experiment.kind in (11, 15) else {}),
+        **({"saplingFailure": "batch"} if experiment == V4 else {}),
     }
 
 
@@ -364,8 +364,14 @@ def _execute_responses(responses: list[dict], expected: dict, experiment: Experi
             "provider projection omitted the target transaction")
     tx = transactions[experiment.tx_index]
     if experiment == V4:
-        require(tx.get("version") == 4 and tx.get("consensusBranchId") is None and tx.get("authDigest") is None,
+        require(tx.get("version") == 4 and tx.get("overwintered") is True and tx.get("versionGroupId") == 0x892F2085
+                and tx.get("consensusBranchId") is None and tx.get("authDigest") is None,
                 "selected primitive is not a projected V4 transaction")
+        batch = expected.get("saplingV4Authorization")
+        require(isinstance(batch, dict) and batch.get("source") == "sapling-v4-batch-validator-v1"
+                and batch.get("branchId") == 0xC8E71055 and batch.get("format") == 4
+                and batch.get("queued") is True and batch.get("validated") is True,
+                "missing successful original NU6 V4 verification batch")
     elif experiment == ORCHARD_FIXED:
         orchard = tx.get("orchard")
         require(tx.get("version") == 5 and tx.get("consensusBranchId") == 0x5437F330
