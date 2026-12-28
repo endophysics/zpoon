@@ -744,6 +744,30 @@ theorem finishM_success_truthful (blake : Zcash.Primitives.Blake2b256.Interpreta
   finishM_success_selection_truthful blake exchange truth historyExchange historyTruth noteExchange noteTruth
     saplingExchange saplingTruth job noteJob scope receipts result accepted
 
+private theorem prepareExactM_success_fromResult
+    {shaExchange blakeExchange job state cursor receivedAt scope}
+    (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope) :
+    ∃ commitments,
+      MixedBlockCommitments.Staged.decodeExactM (m := Id) shaExchange blakeExchange job cursor =
+        .ok commitments ∧
+      prepareFromResult state commitments receivedAt = .ok scope := by
+  have boundary : nu8Preflight state = false := by
+    cases h : nu8Preflight state <;> simp [prepareExactM, h] at prepared ⊢
+  cases decoded : MixedBlockCommitments.Staged.decodeExactM (m := Id) shaExchange blakeExchange job cursor with
+  | error error => simp [prepareExactM, boundary, decoded, bind, pure] at prepared
+  | ok commitments =>
+    exact ⟨commitments, rfl, by simpa [prepareExactM, boundary, decoded, bind, pure] using prepared⟩
+
+/-- Staged preparation uses the ordinary ordered preparation on exactly the
+block in the returned scope. Original-byte binding uses the separate exchange
+truth and resource premises of `prepareExactM_success_source`. -/
+theorem prepareExactM_success_preparation
+    {shaExchange blakeExchange job state cursor receivedAt scope}
+    (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope) :
+    prepareBlock state scope.commitments.projection.block receivedAt = .ok scope.prepared := by
+  obtain ⟨commitments, _, ready⟩ := prepareExactM_success_fromResult prepared
+  exact prepareFromResult_success_preparation state commitments receivedAt scope ready
+
 theorem prepareExactM_success_source
     (sha : Zcash.Primitives.Sha256.Interpretation) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (shaExchange : List Zcash.Primitives.Sha256.Batch.Request → List Zcash.Primitives.Sha256.Batch.Reply)
@@ -757,16 +781,10 @@ theorem prepareExactM_success_source
     (scope : Prepared)
     (prepared : prepareExactM (m := Id) shaExchange blakeExchange job state cursor receivedAt = .ok scope) :
     PreparedSource sha blake state cursor receivedAt scope := by
-  have boundary : nu8Preflight state = false := by
-    cases h : nu8Preflight state <;> simp [prepareExactM, h] at prepared ⊢
-  cases decoded : MixedBlockCommitments.Staged.decodeExactM (m := Id) shaExchange blakeExchange job cursor with
-  | error error => simp [prepareExactM, boundary, decoded, bind, pure] at prepared
-  | ok commitments =>
-    have raw := MixedBlockCommitments.Staged.decodeExactM_source
-      sha blake shaExchange blakeExchange job planned count bound shaTruth blakeTruth decoded
-    have scopeReady : prepareFromResult state commitments receivedAt = .ok scope := by
-      simpa [prepareExactM, boundary, decoded, bind, pure] using prepared
-    exact prepareFromResult_success_source sha blake state cursor receivedAt commitments scope raw scopeReady
+  obtain ⟨commitments, decoded, ready⟩ := prepareExactM_success_fromResult prepared
+  have raw := MixedBlockCommitments.Staged.decodeExactM_source
+    sha blake shaExchange blakeExchange job planned count bound shaTruth blakeTruth decoded
+  exact prepareFromResult_success_source sha blake state cursor receivedAt commitments scope raw ready
 
 /-- The two checked stages used by the compiled probe establish the
 whole-source and actual-parent validation relation, with the same residual

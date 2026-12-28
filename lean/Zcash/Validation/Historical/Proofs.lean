@@ -585,12 +585,12 @@ private theorem finalize_success_decomposes (prepared : Prepared) (receipts : Li
       change acceptPrepared prepared completion = .ok after
       simpa [completed] using accepted
 
-/-- Every successful finalization is an actual append of the prepared parent,
-not a separately constructed record used only by the proof. -/
-private theorem engine_accepts_parent_and_indexes (prepared : Prepared) (completion : EngineCompletion)
-    (after : State) (accepted : engineAccept prepared completion = .ok after) :
+/-- Every successful installation extends the prepared parent and atomically
+installs the prepared indexes, including when completion was locally checked. -/
+theorem acceptPrepared_success_state_effects (prepared : Prepared) (completion : Completion)
+    (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     ParentExtension prepared.before after prepared.block ∧ AtomicIndexEffects prepared after := by
-  simp only [engineAccept, acceptPrepared, except_bind_success,
+  simp only [acceptPrepared, except_bind_success,
     except_pure_success, exists_unit] at accepted
   rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, ironwood, ironwoodLeaves,
     commitment, historyReturned, history, coinbaseKnown, coinbase, recovered, orchardRecovered,
@@ -606,7 +606,7 @@ theorem finalizePrepared_success_state_effects (prepared : Prepared) (receipts :
     (after : State) (accepted : finalizePrepared prepared receipts = .ok after) :
     ParentExtension prepared.before after prepared.block ∧ AtomicIndexEffects prepared after := by
   obtain ⟨completion, _, completed⟩ := finalize_success_decomposes prepared receipts after accepted
-  exact engine_accepts_parent_and_indexes prepared completion after completed
+  exact acceptPrepared_success_state_effects prepared completion after completed
 
 /-- At Canopy, the accepted header commits the retained Heartwood history root
 before finalization installs the reset epoch. -/

@@ -38,7 +38,9 @@ theorem validateSprout_refines (p : Interpreters) (script : ScriptLocal.Profile)
           cases Except.ok.inj done
           have source := MixedBlockValidation.prepare_success_source p.sha p.blake c.active.state
             ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope p₀
-          exact ⟨MixedBlockValidation.finishSprout_source source finish,
+          have preparation := MixedBlockValidation.prepare_success_preparation p.sha p.blake c.active.state
+            ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope p₀
+          exact ⟨MixedBlockValidation.finishSprout_source source preparation finish,
             (MixedBlockValidation.finishSprout_installed finish).receiptsEq.symm ▸ scriptOk⟩
       · simp [validateSprout, p₀, p₁, scriptOk, Except.mapError, bind, Except.bind] at done
 
@@ -97,7 +99,8 @@ theorem validateSproutM_refines (p : Interpreters) (backend : Backend Id) (scrip
     sha blake backend.job c.active.state planned count bound x.source.receivedAt scope p₀
   have pure := MixedBlockValidation.finishSproutM_success_truthful p.blake calls.blake b calls.history h
     calls.note n calls.sapling s finished
-  exact ⟨MixedBlockValidation.finishSprout_source raw pure,
+  exact ⟨MixedBlockValidation.finishSprout_source raw
+      (MixedBlockValidation.prepareExactM_success_preparation p₀) pure,
     (MixedBlockValidation.finishSprout_installed pure).receiptsEq.symm ▸ gate⟩
 
 /-- Every step of this retained path used the selected source-bound construction.
@@ -110,6 +113,26 @@ inductive SproutHistory (p : Interpreters) (script : ScriptLocal.Profile) : Path
       SproutAcceptedSource p.sha p.blake parent.state ⟨source.raw, 0, source.raw.size⟩ source.receivedAt result →
       script.check result.receipts = true →
       SproutHistory p script ⟨result.after, ⟨issued, source, parent.state, result⟩ :: parent.records⟩
+
+/-- Each retained state inherits the ordinary invariant from actual genesis
+and checked installation, with no supplied snapshot invariant. -/
+theorem SproutHistory.stateInvariant {p script path} (prior : SproutHistory p script path) :
+    StateInvariant path.state := by
+  induction prior with
+  | genesis init _ => exact initializeGenesis_stateInvariant _ _ _ _ init
+  | step _ accepted _ ih => exact accepted.stateInvariant ih
+
+/-- Retained occurrences install the ordered fold of their own original
+transactions, starting from their own parent nullifier set and balance. -/
+theorem SproutHistory.edgeFold {p script path} (prior : SproutHistory p script path)
+    {edge : Edge} (retained : edge ∈ path.records) :
+    MixedBlockValidation.SproutFoldEffects edge.before edge.result := by
+  induction prior with
+  | genesis => simp at retained
+  | step older source _ ih =>
+    rcases List.mem_cons.mp retained with rfl | earlier
+    · exact source.installed_fold older.stateInvariant
+    · exact ih earlier
 
 def Path.sproutLeaves (path : Path) : List Hash32 :=
   path.records.reverse.flatMap (fun edge => edge.result.sproutLeaves)
@@ -211,6 +234,16 @@ theorem SproutCheckerRefines.publish {p script check} (sound : SproutCheckerRefi
       simp only [List.nil_append] at retained
       simp only [switchM, cut, built, bind, pure, settle]
       split <;> exact ⟨new, base, old, fresh, previous, discarded, retained, sources⟩
+
+/-- Successful publication preserves the original ordered preparation
+effects at every retained occurrence, including the fresh replacement suffix. -/
+theorem SproutCheckerRefines.published_fold {p script check} (sound : SproutCheckerRefines p script check)
+    {c keys blocks} (prior : SproutHistory p script c.active)
+    (done : (switchM check c keys blocks).failure = none) :
+    let tip := (switchM check c keys blocks).published.active
+    ∀ edge ∈ tip.records, MixedBlockValidation.SproutFoldEffects edge.before edge.result := by
+  intro _ edge retained
+  exact (sound.publish prior done).1.edgeFold retained
 
 theorem switchSprout_success {p script c keys blocks} (prior : SproutHistory p script c.active)
     (done : (switchSprout p script c keys blocks).failure = none) :

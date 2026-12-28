@@ -2,6 +2,8 @@ module
 
 public import Zcash.Validation.Historical.ConcreteSproutCompletionProofs
 public import Zcash.Validation.Historical.SproutConstructionProofs
+import Zcash.Validation.Historical.PoolStateEffectsProofs
+import all Zcash.Validation.Historical.ConcreteSproutCompletionProofs
 
 @[expose] public section
 
@@ -11,23 +13,27 @@ open Zcash.Types Zcash.Primitives Zcash.Primitives.Historical
 open Zcash.Pools.Sprout.NoteTree (emptyMatches_interprets)
 open SproutConstruction (TreeInterprets PlanSource)
 
-/-- Source binding and independent tree semantics for this actual selected
-mixed result. Native JoinSplit authorization and proof meanings are separate;
-this statement does not authenticate supplied-state lineage. -/
+/-- Original-byte binding, successful ordered preparation and independent
+tree semantics for this selected mixed result. Native JoinSplit authorization
+and proof meanings are separate; this does not authenticate supplied-state
+lineage. -/
 structure SproutAcceptedSource (sha : Sha256.Interpretation) (blake : Blake2b256.Interpretation)
     (before : State) (cursor : Zcash.Encoding.Fields.Cursor) (time : Nat) (accepted : Accepted) : Prop where
   prepared : PreparedSource sha blake before cursor time accepted.checked.scope
+  preparation : prepareBlock before accepted.commitments.projection.block time = .ok accepted.prepared
   construction : ∃ computed, PlanSource accepted.checked.scope computed ∧
     SproutInstalled blake accepted.checked.scope accepted.receipts computed accepted
 
 theorem finishSprout_source {sha blake sinsemilla pedersen before cursor time scope ready receipts accepted}
     (source : PreparedSource sha blake before cursor time scope)
+    (preparation : prepareBlock before scope.commitments.projection.block time = .ok scope.prepared)
     (done : finishSprout blake sinsemilla pedersen scope ready receipts = .ok accepted) :
     SproutAcceptedSource sha blake before cursor time accepted := by
   have installed := finishSprout_installed done
   have plan := SproutConstruction.plan_sound source ready.construction
-  refine ⟨?_, ready.result, ?_, ?_⟩
+  refine ⟨?_, ?_, ready.result, ?_, ?_⟩
   · rwa [installed.scopeEq]
+  · simpa only [Accepted.commitments, Accepted.prepared, installed.scopeEq] using preparation
   · rwa [installed.scopeEq]
   · rw [installed.scopeEq, installed.receiptsEq]
     exact installed
@@ -42,6 +48,7 @@ theorem validateExactSprout_source {sha blake sinsemilla pedersen before cursor 
     | error e => simp [validateExactSprout, p, built, bind, Except.bind] at done
     | ok ready =>
       exact finishSprout_source (prepare_success_source sha blake before cursor time scope p)
+        (prepare_success_preparation sha blake before cursor time scope p)
         (by simpa [validateExactSprout, p, built, bind, Except.bind] using done)
 
 /-- Ordered original commitment additions, not an interpretation of the native
@@ -60,6 +67,75 @@ theorem SproutAcceptedSource.effects {sha blake before cursor time accepted}
   obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := installed.rules
   obtain ⟨_, _, _, _, _, _, current, anchors, nullifiers, balance, _⟩ := effects
   exact ⟨current, source.prepared.binding.1 ▸ anchors, nullifiers, source.prepared.binding.1 ▸ balance⟩
+
+/-- A supplied parent must satisfy the ordinary state invariant. The exact
+preparation retained by the Sprout certificate then determines the fold. -/
+theorem SproutAcceptedSource.fold {sha blake before cursor time accepted}
+    (source : SproutAcceptedSource sha blake before cursor time accepted)
+    (invariant : StateInvariant before) :
+    SourcePreparedFold before accepted.commitments.projection.block accepted.prepared :=
+  (prepareBlock_success_foldInvariant _ _ _ _ invariant source.preparation).1
+
+/-- The locally checked completion preserves the same invariant as ordinary
+installation, without assuming that it is the unchanged native completion. -/
+theorem SproutAcceptedSource.stateInvariant {sha blake before cursor time accepted}
+    (source : SproutAcceptedSource sha blake before cursor time accepted)
+    (invariant : StateInvariant before) : StateInvariant accepted.after := by
+  obtain ⟨_, _, installed⟩ := source.construction
+  obtain ⟨_, _, _, _, planned, first, last⟩ := installed.history
+  obtain ⟨_, _, _, done⟩ := selectedHistory_install planned first last
+  exact acceptPrepared_preserves_stateInvariant _ _ _ _ _ _ invariant source.preparation
+    (CheckedHistory.install_sound done).2
+
+private theorem ordinaries_sprout {state : State} {height : Nat} {before after : Fold}
+    {transactions : List Transaction}
+    (source : SourceOrdinaries state height before transactions after) :
+    SourceFreshEntries before.sproutNullifiers
+      (transactions.flatMap fun tx => tx.joinSplits.flatMap fun split => [split.nullifiers.1, split.nullifiers.2])
+      after.sproutNullifiers ∧
+    after.sproutValueDelta = before.sproutValueDelta +
+      (transactions.map fun tx =>
+        (tx.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubOld).sum -
+          (tx.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubNew).sum).sum := by
+  induction source with
+  | empty => exact ⟨.empty _, by simp⟩
+  | append step _ tail =>
+    exact ⟨by simpa using PoolStateEffects.SourceFreshEntries.append step.sproutFresh tail.1,
+      by simpa [step.sproutDelta, Int.add_assoc] using tail.2⟩
+
+/-- The candidate is the ordered fold over the original transactions; its
+fresh nullifier insertions and signed public value changes are installed in
+the global state, not in any tree selected by an interstitial anchor. -/
+structure SproutFoldEffects (before : State) (accepted : Accepted) : Prop where
+  fold : SourcePreparedFold before accepted.commitments.projection.block accepted.prepared
+  nullifiers : SourceFreshEntries before.sprout.nullifiers
+    (accepted.commitments.projection.block.transactions.flatMap fun tx =>
+      tx.joinSplits.flatMap fun split => [split.nullifiers.1, split.nullifiers.2])
+    accepted.after.sprout.nullifiers
+  balance : accepted.after.sprout.valueBalance = before.sprout.valueBalance +
+    (accepted.commitments.projection.block.transactions.map fun tx =>
+      (tx.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubOld).sum -
+        (tx.joinSplits.map Zcash.Pools.Sprout.JoinSplit.vpubNew).sum).sum
+
+theorem SproutAcceptedSource.installed_fold {sha blake before cursor time accepted}
+    (source : SproutAcceptedSource sha blake before cursor time accepted)
+    (invariant : StateInvariant before) : SproutFoldEffects before accepted := by
+  have fold := source.fold invariant
+  have ordered := fold
+  obtain ⟨cb, ordinary, table, amount, orchard, ironwood, folded, txs, _, _, _, _, _, _, order,
+    _, nullifiers, _, _, _, _, _, delta, _⟩ := ordered
+  obtain ⟨admitted, _, admittedTxs, _, _, bundles, _⟩ := source.prepared.admission.coinbase
+  have same : admitted = cb := (List.cons.inj (admittedTxs.symm.trans txs)).1
+  subst admitted
+  have empty : cb.joinSplits = [] := bundles.1
+  obtain ⟨fresh, signed⟩ := ordinaries_sprout order
+  obtain ⟨_, _, installedNullifiers, installedBalance⟩ := source.effects
+  refine ⟨fold, ?_, ?_⟩
+  · rw [txs, installedNullifiers, nullifiers]
+    simpa [empty, sourceCoinbaseFold] using fresh
+  · rw [txs, installedBalance, delta]
+    simpa [empty, sourceCoinbaseFold] using
+      congrArg (before.sprout.valueBalance + ·) signed
 
 theorem SproutAcceptedSource.current_extension {sha blake before cursor time accepted earlier}
     (source : SproutAcceptedSource sha blake before cursor time accepted)

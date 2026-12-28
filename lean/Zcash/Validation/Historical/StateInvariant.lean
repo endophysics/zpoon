@@ -788,26 +788,17 @@ theorem initializeGenesis_stateInvariant (profile : Profile) (block : Block) (re
   · intro _
     exact ironwoodEmpty
 
-/-- Finalization preserves the invariant only for a preparation actually
-computed from the invariant parent. No premise about manufactured `Prepared`
-values is sufficient to invoke this theorem. -/
-theorem acceptedStep_preserves_stateInvariant (state : State) (block : Block) (receivedAt : Nat)
-    (prepared : Prepared) (receipts : List Receipt) (after : State) (invariant : StateInvariant state)
+/-- Installation preserves the invariant only for a preparation actually
+computed from the invariant parent. This also covers checked local completions
+without identifying them with the unmodified native receipt fold. -/
+theorem acceptPrepared_preserves_stateInvariant (state : State) (block : Block) (receivedAt : Nat)
+    (prepared : Prepared) (completion : Completion) (after : State) (invariant : StateInvariant state)
     (preparation : prepareBlock state block receivedAt = .ok prepared)
-    (finalization : finalizePrepared prepared receipts = .ok after) : StateInvariant after := by
+    (accepted : acceptPrepared prepared completion = .ok after) : StateInvariant after := by
   have preparedParent := (prepareBlock_success_binding state block receivedAt prepared preparation).1
   obtain ⟨_, indexed, storedMoney, _⟩ := prepareBlock_success_foldInvariant state block receivedAt prepared invariant preparation
-  obtain ⟨parent, effects⟩ := finalizePrepared_success_state_effects prepared receipts after finalization
+  obtain ⟨parent, effects⟩ := acceptPrepared_success_state_effects prepared completion after accepted
   have nextProfile : after.profile = state.profile := parent.1.trans (congrArg State.profile preparedParent)
-  have decomposed : ∃ completion, acceptPrepared prepared completion = .ok after := by
-    unfold finalizePrepared at finalization
-    split at finalization
-    · simp_all
-    · cases result : completeReceipts prepared prepared.jobs receipts 0 with
-      | error reason => simp [result] at finalization
-      | ok completion =>
-          exact ⟨completion, by simpa [result] using finalization⟩
-  obtain ⟨completion, accepted⟩ := decomposed
   obtain ⟨orchardEffects, orchardMoney⟩ :=
     acceptPrepared_success_orchard prepared completion after accepted
   obtain ⟨ironwoodEffects, ironwoodMoney⟩ :=
@@ -884,6 +875,20 @@ theorem acceptedStep_preserves_stateInvariant (state : State) (block : Block) (r
       apply invariant.ironwoodInactive
       simpa [unchanged, preparedParent] using inactive
 
+/-- Ordinary receipt finalization is one way to reach invariant-preserving
+installation. -/
+theorem acceptedStep_preserves_stateInvariant (state : State) (block : Block) (receivedAt : Nat)
+    (prepared : Prepared) (receipts : List Receipt) (after : State) (invariant : StateInvariant state)
+    (preparation : prepareBlock state block receivedAt = .ok prepared)
+    (finalization : finalizePrepared prepared receipts = .ok after) : StateInvariant after := by
+  unfold finalizePrepared at finalization
+  split at finalization
+  · simp_all
+  · cases result : completeReceipts prepared prepared.jobs receipts 0 with
+    | error reason => simp [result] at finalization
+    | ok completion =>
+      exact acceptPrepared_preserves_stateInvariant state block receivedAt prepared completion after
+        invariant preparation (by simpa [result] using finalization)
 
 private theorem hash_eq_of_compare {left right : Hash32} (same : compare left right = .eq) : left = right := by
   exact Std.LawfulEqOrd.compare_eq_iff_eq.mp same
