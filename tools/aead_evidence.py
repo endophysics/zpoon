@@ -152,7 +152,43 @@ def check(root):
     # Require its captured stream as well as independent expected results; do not invent a status.
     q.require(files['openssl.jsonl']['sha256'] == OPENSSL_OUTPUT, 'original OpenSSL stream')
     q.read(root)
+    q.require(files['original/ironwood/sdk.json']['sha256'] ==
+              '7d6169264212003dc185438657a941e04fb71bfe8335bfc46325ae729411c55a', 'original Ironwood SDK stream')
     print(f'{len(manifest["files"])} sealed files; {len(MODULES)} logical groups; {len(FAULTS)} behavioral and theorem-level separations')
+
+
+def change_late_case(root, actor, data, name):
+    """Reseal the SDK case and both Lean streams while retaining the claimed late verdict."""
+    case_id = 'late-commit' if name.startswith('late-commit-') else 'late-epk'
+    case = next(row for row in data['negatives'] if row['id'] == case_id)
+    action = bytes.fromhex(case['action'])
+    calls = case['calls']
+    stdin, stdout = (root / f'lean.{key}.jsonl' for key in ('stdin', 'stdout'))
+    requests, results = q.records(stdin), q.records(stdout)
+    request, result = (next(row for row in rows if row['id'] == 'ironwood-' + case_id)
+                       for rows in (requests, results))
+    reached = {row['role']: row for row in result['result']['reached']}
+    if name.endswith('-tag'):
+        note = name.endswith('-note-tag')
+        i, offset = (5, 739) if note else (1, 819)
+        case['action'] = request['raw'] = q.flip(action, offset).hex()
+        call = calls[i]
+        call['input'] = q.flip(bytes.fromhex(call['input']), len(call['input']) // 2 - 1).hex()
+        reached[call['role']].update(input=call['input'], local=None)
+        if not note:
+            result['result']['reached'] = [reached['out']]
+    elif name == 'late-commit-equal':
+        donor = next(row for row in data['negatives'] if row['id'] == 'forged-cmx')
+        calls[10]['output'] = donor['calls'][10]['output']
+    elif name == 'late-epk-early-commit':
+        calls[10]['output'] = q.flip(action[96:128], 0).hex()
+    else:
+        public = calls[11]['output'] = action[128:160].hex()
+        reached['epk'].update(supplied=public, local=public)
+    request['calls'] = calls[:len(request['calls'])]
+    q.dump(stdin, requests)
+    q.dump(stdout, results)
+    actor.update(stdin=q.fingerprint(stdin), stdout=q.fingerprint(stdout))
 
 
 def controls(root):
@@ -175,6 +211,12 @@ def controls(root):
             ('resealed-ironwood-span', 'original Ironwood occurrence'),
             ('resealed-ironwood-omission', 'original Ironwood late failure roster'),
             ('resealed-ironwood-duplicate', 'original Ironwood late failure roster'),
+            ('resealed-ironwood-late-commit-note-tag', 'owned disagreement before claimed stage: ironwood-late-commit'),
+            ('resealed-ironwood-late-epk-note-tag', 'owned disagreement before claimed stage: ironwood-late-epk'),
+            ('resealed-ironwood-late-epk-out-tag', 'owned disagreement before claimed stage: ironwood-late-epk'),
+            ('resealed-ironwood-late-commit-equal', 'Ironwood first failed comparison'),
+            ('resealed-ironwood-late-epk-early-commit', 'Ironwood first failed comparison'),
+            ('resealed-ironwood-late-epk-equal', 'Ironwood first failed comparison'),
         ):
             actor_path = relocated / 'lean.identity.json'
             actor = load(actor_path)
@@ -205,6 +247,8 @@ def controls(root):
                     first['trace']['actionIndex'] = False
                 elif name.endswith('-span'):
                     first['span'][0] = False
+                elif name.startswith('resealed-ironwood-late-'):
+                    change_late_case(relocated, actor, data, name.removeprefix('resealed-ironwood-'))
                 else:
                     # Drop or replace the paired observation on both sides,
                     # including the successful actor's stream fingerprints.
