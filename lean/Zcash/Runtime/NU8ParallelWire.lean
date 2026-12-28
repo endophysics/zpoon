@@ -71,10 +71,12 @@ def shielded (pool : Pool) (limits : Limits) (native : String) (p : MixedShielde
       trace.set checked.rows
       return (evidence checked.result).map (·,checked.rows)
 
-private def recover (binary : String) (job : Economics.RecoveryJob) :
+abbrev RecoveryCollector := Economics.RecoveryJob → IO.Ref (List Json) → IO (Except Failure Economics.Replies)
+
+private def recoverUsing (collect : RecoveryCollector) (job : Economics.RecoveryJob) :
     IO (Entry (Except Failure Economics.Replies × List Json)) := do
   let trace ← IO.mkRef []
-  let result ← NU8Recovery.collect binary job trace
+  let result ← collect job trace
   let rows ← trace.get
   let width := fun key => (rows.head?.bind fun r => (r.getObjVal? key).toOption).elim 0
     fun v => v.compress.utf8ByteSize + 1
@@ -82,13 +84,20 @@ private def recover (binary : String) (job : Economics.RecoveryJob) :
           observation := toJson rows, operations := if result.isOk then job.actions.length else 0,
           requestBytes := width "request", responseBytes := width "response"}
 
-def recovery (pool : Pool) (binary : String) (job : Economics.RecoveryJob) (trace : IO.Ref (List Json)) :
-    IO (Except Failure Economics.Replies) := do
+private abbrev recover (binary : String) := recoverUsing (NU8Recovery.collect binary)
+
+def recoveryUsing (pool : Pool) (collect : RecoveryCollector) (job : Economics.RecoveryJob)
+    (trace : IO.Ref (List Json)) : IO (Except Failure Economics.Replies) := do
   pool.mark "shielded-decoded"
-  if !job.ready || job.actions.isEmpty then return ← NU8Recovery.collect binary job trace
-  let .ok [(result,rows)] ← NU8ParallelPool.run pool "recovery" [job] (fun _ => (0,0)) (recover binary)
+  if !job.ready || job.actions.isEmpty then return ← collect job trace
+  let .ok [(result,rows)] ← NU8ParallelPool.run pool "recovery" [job] (fun _ => (0,0)) (recoverUsing collect)
     | return .error (.operational "parallel recovery")
   trace.set rows
   return result
+
+abbrev recovery (pool : Pool) (binary : String) := recoveryUsing pool (NU8Recovery.collect binary)
+
+def recoverySelected (pool : Pool) (selection : NU8Recovery.Selection) (binary : String) :=
+  recoveryUsing pool (NU8Recovery.selected selection binary)
 
 end Zcash.Runtime.NU8ParallelWire

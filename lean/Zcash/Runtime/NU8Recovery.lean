@@ -1,7 +1,7 @@
 module
 import all Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.LegacyIdentity.Sha256
-public import Zcash.Experimental.NU8.Economics.Recovery
+public import Zcash.Experimental.NU8.Economics.LocalRecovery
 
 public section
 namespace Zcash.Runtime.NU8Recovery
@@ -53,5 +53,110 @@ def collect (binary : String) (job : RecoveryJob) (trace : IO.Ref (List Json)) :
       | _ => .provider "recovery process")
   let .ok reply := parsed | return .error (.provider "malformed recovery")
   return decode job reply
+
+open Zcash.Pools.Orchard
+
+inductive Mode where
+  | native | lean | comparison
+  deriving DecidableEq
+
+structure Selection where
+  mode : Mode := .native
+  worker : Option String := none
+
+def options (args : List String) : Selection × List String :=
+  let (mode,args) := match args with
+    | "--local-recovery" :: rest => (Mode.lean,rest)
+    | "--compare-recovery" :: rest => (.comparison,rest)
+    | _ => (.native,args)
+  match args with
+  | "--recovery-worker" :: worker :: rest => (⟨mode,some worker⟩,rest)
+  | _ => (⟨mode,none⟩,args)
+
+def callJson (c : Recovery.Call) : Json :=
+  .mkObj [("role",toJson c.role),("input",toJson (LegacyIdentity.encodeHex c.input)),
+    ("output",toJson (LegacyIdentity.encodeHex c.output))]
+
+def stage : Recovery.Error → String
+  | .transcript => "transcript"
+  | .actionWidth => "actionWidth"
+  | .outgoingScalar => "outgoingScalar"
+  | .outgoingPoint => "outgoingPoint"
+  | .authenticationFailure => "authenticationFailure"
+  | .exceptional => "exceptional"
+  | .plaintextVersion => "plaintextVersion"
+  | .eskMismatch => "eskMismatch"
+  | .commitmentMismatch => "commitmentMismatch"
+  | .ephemeralKeyMismatch => "ephemeralKeyMismatch"
+
+def stopJson (stop : LocalRecovery.Stop) : List (String × Json) :=
+  [("stage",toJson (stage stop.stage)),("operation",toJson stop.operation),
+    ("calls",toJson (stop.calls.map callJson))]
+
+private def outputJson (r : LocalRecovery.Output) : Json :=
+  let o := r.project
+  .mkObj [("actionIndex",toJson r.index),("actionStart",toJson r.action.span.start),
+    ("actionStop",toJson r.action.span.stop),("rho",toJson (LegacyIdentity.encodeHex (Recovery.wire r.action.nullifier))),
+    ("calls",toJson (r.calls.map callJson)),("plaintext",toJson (LegacyIdentity.encodeHex r.note.plaintext)),
+    ("recipient",toJson (LegacyIdentity.encodeHex o.recipient)),("value",toJson o.value),
+    ("plaintextVersion",toJson o.plaintextVersion)]
+
+def localRow (j : RecoveryJob) (r : LocalRecovery.Run) : Json :=
+  let fields := [("ok",toJson r.refused.isNone),("outputs",toJson (r.rows.map outputJson))]
+  let why := match r.refused with
+    | none => []
+    | some (.source i) => [("actionIndex",toJson i),("stage",.str "source")]
+    | some (.note i stop) => ("actionIndex",toJson i) :: stopJson stop
+  .mkObj [("implementation",.str "lean-ironwood-v3"),("generation",toJson j.generation),
+    ("revision",toJson j.revision),("coinbaseStart",toJson j.source.position),
+    ("coinbaseStop",toJson j.source.limit),("request",request j),("response",.mkObj (fields ++ why))]
+
+/-- Native reports are stamped with the actual one-shot launch owner, not a
+worker-supplied generation. A negative carries the exact decoded ordinal. -/
+inductive NativeReport where
+  | valid (reply : Replies)
+  | invalid (job : RecoveryJob) (index : Nat)
+
+def compare (j : RecoveryJob) (r : LocalRecovery.Run) (report : NativeReport) : Except Acceptance.Failure Replies :=
+  let bad := .error (.provider "recovery comparison")
+  let owner := match report with
+    | .valid t => t.job
+    | .invalid job _ => job
+  if owner.generation ≠ j.generation then .error (.stale "recovery comparison")
+  else if owner ≠ j then bad
+  else match r.replies j, report, r.refused with
+  | .ok localReply, .valid nativeReply, _ =>
+    if localReply = nativeReply then .ok localReply else bad
+  | .error (.rejected "invalid-note"), .invalid _ i, some (.note index _) =>
+    if index = i then .error (.rejected "invalid-note") else bad
+  | _, _, _ => bad
+
+/-- Selection occurs before the result is available to economics. Comparison
+does not return a worker-produced reply on either success or failure. -/
+def selected (s : Selection) (binary : String) (j : RecoveryJob) (trace : IO.Ref (List Json)) :
+    IO (Except Acceptance.Failure Replies) := do
+  let worker := s.worker.getD binary
+  if s.mode = .native then return ← collect worker j trace
+  let ran := LocalRecovery.run j
+  let result := ran.replies j
+  let row := localRow j ran
+  trace.modify (row :: ·)
+  if s.mode = .lean || j.actions.isEmpty then return result
+  match result with
+  | .error (.operational _) => return result
+  | _ => pure ()
+  let nativeTrace ← IO.mkRef []
+  let native ← collect worker j nativeTrace
+  let observed ← nativeTrace.get
+  unless observed.isEmpty do trace.modify fun rows => rows ++ observed
+  let report ← match native with
+    | .ok r => pure (.valid r)
+    | .error (.rejected "invalid-note") =>
+      let some i := observed.head?.bind (fun o =>
+        (o.getObjVal? "response" >>= (·.getObjValAs? Nat "actionIndex")).toOption)
+        | return .error (.provider "recovery comparison")
+      pure (.invalid j i)
+    | .error e => return .error e
+  return compare j ran report
 
 end Zcash.Runtime.NU8Recovery

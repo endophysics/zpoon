@@ -65,6 +65,7 @@ structure Providers where
   localRedJubjub : Bool := false
   localPedersen : Bool := false
   headerMode : HeaderMode := .native
+  recoveryMode : NU8Recovery.Selection := {}
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -138,7 +139,7 @@ private structure Engines where
     IO (Except NU8Transparent.CollectFailure NU8Transparent.Collected)
   bundles : NU8MixedShieldedWire.Limits → String → MixedShielded.Plan → IO.Ref (List Json) →
     IO (Except String (List MixedShielded.Evidence × List Json))
-  recovery : String → Economics.RecoveryJob → IO.Ref (List Json) → IO (Except Failure Economics.Replies)
+  recovery : NU8Recovery.Selection → String → NU8ParallelWire.RecoveryCollector
 
 private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
     (plan : MixedShielded.Plan) : IO (Except Failure Answers) := do
@@ -185,12 +186,12 @@ private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : L
     | .ok pair => pure pair
   if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
   let trace ← IO.mkRef []
-  let recovery ← run.recovery p.shielded c.job trace
+  let recovery ← run.recovery p.recoveryMode p.shielded c.job trace
   let exchanges ← trace.get
   log.modify (("recovery",toJson exchanges) :: ·)
   return recovery.map fun replies => ⟨t.answers,t.old,shielded,replies⟩
 
-private def collect := collectWith ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.collect⟩
+private def collect := collectWith ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.selected⟩
 
 private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Economics.Candidate)
     (plan : MixedShielded.Plan) (localSignatures : Option NU8RedJubjub.Observers := none) :
@@ -208,7 +209,7 @@ private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Ec
   let bundles := match localSignatures with
     | none => NU8ParallelWire.shielded pool
     | some observe => NU8RedJubjub.run session (some pool) observe
-  let run : Engines := ⟨NU8ParallelVM.collect pool,bundles,NU8ParallelWire.recovery pool⟩
+  let run : Engines := ⟨NU8ParallelVM.collect pool,bundles,NU8ParallelWire.recoverySelected pool⟩
   try collectWith run p session log c plan
   finally
     let report ← pool.report
@@ -254,7 +255,7 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
       unless rows.isEmpty do redpallas.modify (· ++ rows.toArray.map NU8RedPallas.render)) else none }
   let collect := if p.localRedJubjub then
     match p.workers with
-    | none => collectWith ⟨@NU8Transparent.collect,NU8RedJubjub.run session none observe,NU8Recovery.collect⟩ p session log
+    | none => collectWith ⟨@NU8Transparent.collect,NU8RedJubjub.run session none observe,NU8Recovery.selected⟩ p session log
     | some workers => fun c plan => schedule p session workers log c plan (some observe)
     else match p.workers with
       | none => collect p session log
@@ -440,6 +441,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let (localRedJubjub,args) := redjubjubOption args
   let (localPedersen,args) := pedersenOption args
   let (headerMode,args) := equihashOption args
+  let (recoveryMode,args) := NU8Recovery.options args
   if let ["--deployment",profile,height] := args then
     let some h := height.toNat? | throw (IO.userError "expected candidate height")
     return ← report profile h
@@ -467,7 +469,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
-    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode⟩
+    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none
     let stdin ← IO.getStdin
