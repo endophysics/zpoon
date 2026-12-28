@@ -25,17 +25,18 @@ def candidate (projection : MixedBlockProjection.Projection) (job : Job) : Optio
 asking for a provider exchange. The prepared job owns the occurrence context;
 there are no uncommitted previous outputs to fill in for ZIP 243. -/
 def preflight (prepared : Prepared) (projection : MixedBlockProjection.Projection)
-    (job : Job) (tx : Zcash.Transaction.V4.View) : Option Occurrence := do
-  guard (job = semanticBaseJob prepared.before prepared.block .sapling job.txIndex 0
-    [] ByteArray.empty ByteArray.empty [] none)
-  guard (prepared.block.hash = projection.block.hash ∧ prepared.block.rawSha256 = projection.block.rawSha256)
-  let era ← eraAt prepared.before.profile.consensus (prepared.before.height + 1)
-  guard (era = prepared.era)
-  guard (Zcash.Transaction.V4.SelectsV4 tx.version tx.groupId)
-  guard (prepared.effective.format.acceptsVersion tx.version.raw tx.version.overwintered tx.groupId.toNat 0)
-  guard (0 < tx.spends.length + tx.saplingOutputs.length)
-  let signature ← tx.bindingSig
-  return ⟨job, tx, era, signaturePolicyAt prepared, signature⟩
+    (job : Job) (tx : Zcash.Transaction.V4.View) : Option Occurrence :=
+  match eraAt prepared.before.profile.consensus (prepared.before.height + 1), tx.bindingSig with
+  | some era, some signature =>
+    if job = semanticBaseJob prepared.before prepared.block .sapling job.txIndex 0
+        [] ByteArray.empty ByteArray.empty [] none ∧
+        prepared.block.hash = projection.block.hash ∧ prepared.block.rawSha256 = projection.block.rawSha256 ∧
+        era = prepared.era ∧ Zcash.Transaction.V4.SelectsV4 tx.version tx.groupId ∧
+        prepared.effective.format.acceptsVersion tx.version.raw tx.version.overwintered tx.groupId.toNat 0 ∧
+        0 < tx.spends.length + tx.saplingOutputs.length then
+      some ⟨job, tx, era, signaturePolicyAt prepared, signature⟩
+    else none
+  | _, _ => none
 
 def select (prepared : Prepared) (projection : MixedBlockProjection.Projection) (job : Job) : Option Occurrence := do
   let tx ← candidate projection job
@@ -105,12 +106,14 @@ def selectObservation (prepared : Prepared) (projection : MixedBlockProjection.P
     Except Error (Option (Occurrence × SaplingV4Batch)) :=
   match candidate projection r.job, r.saplingV4Authorization with
   | none, none => .ok none
-  | some tx, some observed => do
-    let some source := preflight prepared projection r.job tx | throw .association
-    if !(r.ok && r.code == .ok) then throw .association
-    if observed.format = 4 ∧ observed.branchId = source.branchId then
-      return some (source, observed)
-    else throw .discrepancy
+  | some tx, some observed =>
+    match preflight prepared projection r.job tx with
+    | none => .error .association
+    | some source =>
+      if r.ok = true ∧ r.code = .ok then
+        if observed.format = 4 ∧ observed.branchId = source.branchId then .ok (some (source, observed))
+        else .error .discrepancy
+      else .error .association
   | _, _ => .error .association
 
 def checkOne (hash : Interpretation) (prepared : Prepared) (projection : MixedBlockProjection.Projection)
@@ -140,18 +143,25 @@ def messageM [Monad m] (exchange : List Batch.Request → m (List Batch.Reply)) 
   return (← ScriptZip.digestM exchange job source.job.txIndex signingRequest (.v4 source.transaction)
     source.context).mapError stageError
 
+/-- Construct the same plan from source and represented point coordinates,
+using checked primitive replies. No native acceptance is used. -/
+def buildPlanM [Monad m] (exchange : List Batch.Request → m (List Batch.Reply)) (job : Nat)
+    (g : GroupOps) (source : Occurrence) (spends outputs : List (List Nat)) : m (Except Error Plan) :=
+  match buildFields g source spends outputs with
+  | .error e => pure (.error e)
+  | .ok fields => do
+    return (← messageM exchange job source).map (fun digest => ⟨fields.val, digest⟩)
+
 def checkOneM [Monad m] (exchange : List Batch.Request → m (List Batch.Reply)) (job : Nat)
     (prepared : Prepared) (projection : MixedBlockProjection.Projection) (r : Receipt) : m (Except Error Unit) :=
   match selectObservation prepared projection r with
   | .error e => pure (.error e)
   | .ok none => pure (.ok ())
-  | .ok (some (source, observed)) =>
-    match buildFields Coordinates.group source (observed.spends.map (·.inputs)) (observed.outputs.map (·.inputs)) with
-    | .error e => pure (.error e)
-    | .ok fields => do
-      match ← messageM exchange job source with
-      | .error e => return .error e
-      | .ok digest => return compareBatch source fields.val digest observed
+  | .ok (some (source, observed)) => do
+    match ← buildPlanM exchange job Coordinates.group source (observed.spends.map (·.inputs))
+        (observed.outputs.map (·.inputs)) with
+    | .error e => return .error e
+    | .ok plan => return compareBatch source plan.toFields plan.message observed
 
 def checkM [Monad m] (exchange : List Batch.Request → m (List Batch.Reply)) (job : Nat)
     (prepared : Prepared) (projection : MixedBlockProjection.Projection) : List Receipt → m (Except Error Unit)
