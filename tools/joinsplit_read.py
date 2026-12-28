@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 from joinsplit_controls import controls
 from joinsplit_qualification import equal, identity, legacy, lines, load, mixed, mutation, primitive, require, wire
@@ -84,8 +85,14 @@ def bundle(evidence: Path, tools: Path, archive: Path, *, origin_rev: str, origi
             "artifacts": inventory,
         }
         (stage / "manifest.json").write_bytes(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")
-        command = ["tar", "-cJf", str(archive.resolve()), "-C", str(stage), "manifest.json", "tools", "evidence"]
-        subprocess.run(command, check=True)
+        # Host tar can synthesize AppleDouble companions outside the sealed inventory.
+        with tarfile.open(archive, "x:xz", format=tarfile.USTAR_FORMAT, preset=2) as output:
+            for item in sorted(stage.rglob("*")):
+                if item.is_file():
+                    header = tarfile.TarInfo(item.relative_to(stage).as_posix())
+                    header.size = item.stat().st_size
+                    with item.open("rb") as stream:
+                        output.addfile(header, stream)
     info = identity(archive)
     require(info["bytes"] <= 200_000_000, f"compressed capsule exceeds 200MB limit: {info['bytes']}")
     return {"archive": str(archive), **info}
