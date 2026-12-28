@@ -62,6 +62,7 @@ CATALOG_TESTS = (
     "test_bonsai_state.py",
     "test_bonsai_typed.py",
     "test_lean_header.py",
+    "test_lean_diagnostics.py",
     "test_qualification_obligations.py",
     "test_public_consumer.py",
     "test_nu8_inventory.py",
