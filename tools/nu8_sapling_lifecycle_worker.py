@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from bonsai_session import Session
+from nu8_funded_prefix_mine import decode
 import nu8_acceptance_projection as projection
 import nu8_parallel_model as demand
 from nu8_redjubjub_read import independent, sapling_calls
@@ -15,7 +16,7 @@ import nu8_shielded_fixtures as shielded
 from nu8_route_inputs import ROLE_LAYOUT, program
 
 STAGES = ['admitted', 'prepared', 'planned', 'collected', 'authorized', 'built', 'constructed']
-LOCK = ROOT / 'crates/bonsai-native/Cargo.lock'
+LOCK = Path('crates/bonsai-native/Cargo.lock')
 
 
 def lines(path):
@@ -123,6 +124,20 @@ def verify_attempt(attempt, raw, before, expected, generation, session, *, late=
                     key=args['key'], message=args['message'], signature=args['signature'], accepted=True, native=True))
     same(attempt.get('redjubjub'), expected_local, 'local RedJubjub occurrence, message or verdict mismatch')
     if expected:
+        anchors = dict(before['historical']['maps']['saplingAnchors'])
+        current_spent = dict(before['historical']['maps']['saplingNullifiers'])
+        prefix = set()
+        for job in jobs:
+            if job['pool'] != 'sapling':
+                continue
+            bundle = job['bundle']
+            if bundle['spends']:
+                anchor = reverse(bundle['anchor'])
+                same(anchors.get(anchor), anchor, 'eligible Sapling root absent before candidate')
+            for s in bundle['spends']:
+                key = reverse(s['nf'])
+                need(key not in current_spent and key not in prefix, 'accepted candidate did not have current freshness')
+                prefix.add(key)
         mmr = expected['mmr']
         same(attempt['history'], dict(root=mmr['root'], branch=mmr['branchId'], nodes=mmr['nodeCount'],
                                      leaves=mmr['leafCount']), 'same-attempt MMR installation')
@@ -162,6 +177,12 @@ def schedule(inputs, exchange, *, late, primary):
     states = {'root': last['state']}
     histories = {'root': primary}
     ranks = {'root': 0}
+    state_file = 'retained-parent.json' if v4 else 'retained-h599.json'
+    independent_root = load(inputs / state_file)['state']['snapshot'][0]['state']
+    same((last['tip'], int(last['work'])), (independent_root['tip'], int(independent_root['chainWork'])),
+         'checked historical state and independent chain work')
+    scores = {'root': int(independent_root['chainWork'])}
+    published = []
     session = last['owner'][0]
 
     def send(op, status, *, observe=False, **fields):
@@ -187,8 +208,12 @@ def schedule(inputs, exchange, *, late, primary):
         before, reply = send('check', 'rejected' if duplicate else 'checked', rank=ranks[name], block=frame(raw), budget=1)
         attempt, = reply['attempts']
         if duplicate:
-            same(attempt.get('status'), 'rejected', 'expected contextual nullifier rejection')
-            need('nullifier' in attempt.get('reason', '').lower(), 'wrong semantic reject class; not current freshness')
+            same((attempt.get('status'), attempt.get('generation'), attempt.get('parent'), attempt.get('earlySource')),
+                 ('rejected', before['owner'][1], meta(states[parent])['tip'], sha(raw)),
+                 'freshness refusal is not attributed to the actual repeated original')
+            same(attempt.get('reason'),
+                 'Zcash.Experimental.NU8.ShieldedState.Inventory.Error.duplicate (Zcash.Experimental.NU8.ShieldedState.Pool.sapling)',
+                 'wrong semantic reject class; not current Sapling freshness')
             need(not attempt.get('shielded') and 'collected' not in attempt.get('stages', []), 'freshness refusal reached native proof verification')
             return
         verify_attempt(attempt, raw, states[parent], expected.get(name), before['owner'][1], session)
@@ -198,13 +223,19 @@ def schedule(inputs, exchange, *, late, primary):
         height = meta(states[parent])['height'] + 1
         history.append(raw, height)
         histories[name] = history
+        work = (1 << 256) // (decode(int.from_bytes(raw[104:108], 'little')) + 1)
+        scores[name] = scores[parent] + work
+        same(int(meta(states[name])['chainWork']), scores[name], 'original cumulative chain work')
         if name in expected:
             verify_installed(states[name], raw, expected[name], history, activation)
 
     def publish(path, *, fail=False):
         _, plan = send('plan', 'checked')
         ticket = plan['ticket']
-        same(ticket['rank'], ranks[path[-1][0]], 'greatest-work publication selected wrong original branch')
+        target = path[-1][0]
+        winner = max(scores, key=lambda n: (scores[n], -ranks[n]))
+        same(target, winner, 'proposed path is not independently greatest-work')
+        same(ticket['rank'], ranks[winner], 'greatest-work publication selected wrong original branch')
         before, result = send('publish', 'blocked' if fail else 'published', observe=True,
                               ticket=ticket['owner'], budget=len(path))
         same(len(result['attempts']), len(path), 'missing replacement attempt')
@@ -213,8 +244,13 @@ def schedule(inputs, exchange, *, late, primary):
             verify_attempt(attempt, originals[name], states[parent], expected.get(name), before['owner'][1] + i, session,
                            late=fail and i == len(path) - 1)
         if not fail:
-            same(result['state'], states[path[-1][0]], 'published state differs from checked original')
-            same(result['tip'], reverse(header(originals[path[-1][0]]).hex()), 'publication tip')
+            parent = path[0][1]
+            keep = 0 if parent == 'root' else next(i + 1 for i, row in enumerate(published) if row[0] == ranks[parent])
+            published[keep:] = [[ranks[n], session, before['owner'][1] + i, frame(originals[n])['receivedAt']]
+                                for i, (n, _) in enumerate(path)]
+            same(result['issued'], published, 'original chronological publication spine')
+            same(result['state'], states[target], 'published state differs from checked original')
+            same((result['tip'], int(result['work'])), (reverse(header(originals[target]).hex()), scores[target]), 'publication tip and work')
         return ticket['owner'], result
 
     send('policy', 'checked', limits=dict(anchor='research', retainedFrom=cut_height, maxUndo=None))
@@ -255,17 +291,21 @@ def execute(args):
     options += ['--parallel', '2', '--local-sinsemilla', '--local-redjubjub', '--local-bonsai']
     if not v4:
         options += ['--legacy-h600']
+    deployment = args.deployment
+    lock = sha((deployment / LOCK).read_bytes())
     cmd = [str(args.worker), *options, *(str(args.inputs / n) for n in ('profile.json', 'initialize.jsonl', 'advance.jsonl')),
-           *(str(paths[k]) for k in ('sha', 'blake', 'native', 'pq')), identities['pq']['sha256'], sha(LOCK.read_bytes()),
+           *(str(paths[k]) for k in ('sha', 'blake', 'native', 'pq')), identities['pq']['sha256'], lock,
            str(paths['shielded']), str(height)]
     os.environ['LEAN_NUM_THREADS'] = '1'
     save(args.out / 'launch.json', dict(argv=cmd, worker=program(args.worker), providers=identities,
-        revision=args.revision, late=args.late, prefixHeight=height, cwd=str(ROOT),
-        environment={'LEAN_NUM_THREADS':'1'}, inputSeals={
+        revision=args.revision, late=args.late, prefixHeight=height, cwd=str(deployment),
+        runtimeDependencies={n: sha((deployment / n).read_bytes())
+                             for n in (LOCK.as_posix(), 'tools/nu8_header_provider.py', 'tools/nu8_transport_exchange.py')},
+        environment={'LEAN_NUM_THREADS': '1'}, inputSeals={
             n: sha((args.inputs / n).read_bytes()) for n in ('profile.json', 'initialize.jsonl', 'advance.jsonl', 'expected.json')}))
     from nu8_sapling_lifecycle_read import build_history
     primary = build_history(args.inputs)
-    with Session(cmd, cwd=ROOT, timeout=args.timeout, step_timeout=args.timeout, stdout_path=args.out / 'stdout.jsonl',
+    with Session(cmd, cwd=deployment, timeout=args.timeout, step_timeout=args.timeout, stdout_path=args.out / 'stdout.jsonl',
                  stderr_path=args.out / 'stderr') as child, (args.out / 'requests.jsonl').open('wb') as sent:
         def exchange(value=None):
             if value is None:
@@ -291,6 +331,7 @@ def main():
     for k in ROLE_LAYOUT:
         run.add_argument('--' + k, type=lambda s: Path(s).resolve())
     run.add_argument('--revision', required=True)
+    run.add_argument('--deployment', type=lambda s: Path(s).resolve(), default=ROOT)
     run.add_argument('--late', action='store_true')
     run.add_argument('--timeout', type=int, default=900)
     args = p.parse_args()

@@ -466,16 +466,103 @@ def issue_v4(a):
     save(a.out / 'expected.json', {V4: account})
 
 
+def attach_v4_replay(root, native_capture):
+    """Wrap the existing same-profile checked attempts; do not rewrite receipts."""
+    profile = root / 'profile.json'
+    profile_pin = sha(profile.read_bytes())
+    original = native_capture / 'initialize.jsonl'
+    init = load(original)
+    same((init['consensus'], init['profileSha256']), (load(profile)['consensus'], profile_pin), 'foreign historical replay deployment')
+    producer = load(root / 'retained-creator-producer.json')
+    target = producer['observedStates'][-1]
+    events = native_capture / 'attempts.jsonl'
+    parent = header(bytes.fromhex(init['consensus']['genesis']['rawHex']))
+    with events.open('rb') as f, (root / 'advance.jsonl').open('xb') as tape:
+        for i, line in enumerate(f, 1):
+            attempt = json.loads(line)
+            raw = bytes.fromhex(attempt['request']['sourceHex'])
+            tip = header(raw)
+            same(raw[4:36], parent, 'historical input sequence was not the selected V4 branch')
+            for receipt in attempt['finalize']['receipts']:
+                job = receipt['job']
+                same((job['height'], job['profileSha256'], job['blockHash'], job['rawSha256']),
+                     (i, profile_pin, reverse(tip.hex()), sha(raw)), 'same-profile historical job owner')
+            if i >= producer['blocks'][0]['height']:
+                value = producer['blocks'][i - producer['blocks'][0]['height']]
+                same((i, sha(raw), reverse(tip.hex())), (value['height'], value['rawSha256'], value['blockHash']),
+                     'replay did not use original V4Cases prefix bytes')
+            tape.write(wire(dict(op='advance', generation=i - 1, observe=False, blocks=[attempt])))
+            parent = tip
+    same((i, reverse(parent.hex())), (target['height'], target['tip']), 'historical replay extent')
+    snapshot = []
+    coins = []
+    accepted = []
+    with (native_capture / 'worker.stdout.raw').open('rb') as f:
+        for line in f:
+            row = json.loads(line)
+            if row['outcome'] == 'accepted':
+                accepted.append(row['height'])
+            if row['outcome'] == 'snapshot_begin':
+                snapshot = [row] if row['state']['height'] == i else []
+            elif snapshot and row['outcome'] in ('snapshot_page', 'snapshot_end'):
+                snapshot.append(row)
+                if row.get('component') == 'utxos':
+                    coins.extend(row['entries'])
+                if row['outcome'] == 'snapshot_end':
+                    break
+    need(snapshot and snapshot[-1]['outcome'] == 'snapshot_end', 'incomplete captured historical snapshot')
+    # The source of the stable snapshot is the checked history worker; the
+    # fixture's Zebra observation supplies the separately measured coordinates.
+    same(snapshot[0]['state'], target, 'historic reference/worker parent snapshot')
+    same(accepted, list(range(1, i + 1)), 'historical worker did not accept each original')
+    save(root / 'retained-parent.json', {'state': {'snapshot': snapshot,
+         'maps': {'utxos': [[dict(hash=c['hash'], index=c['index']), c] for c in coins]}}})
+    shutil.copyfile(original, root / 'initialize.jsonl')
+    historical = root / 'historical-worker'
+    historical.mkdir()
+    for name in ('worker', 'indexed', 'modern'):
+        for direction in ('stdin', 'stdout', 'stderr'):
+            log = f'{name}.{direction}.raw'
+            shutil.copyfile(native_capture / log, historical / log)
+    shutil.copyfile(native_capture / 'launches.json', historical / 'launches.json')
+
+
+def collect_commitment_openings(root, factory):
+    out = root / 'commitment-openings'
+    out.mkdir()
+    records = []
+    for path in sorted((root / 'factory').glob('*.json')):
+        cmd = [str(factory), str(path), '--open-test-commitments']
+        call = subprocess.run(cmd, capture_output=True, timeout=30)
+        (out / f'{path.stem}.json').write_bytes(call.stdout)
+        (out / f'{path.stem}.stderr').write_bytes(call.stderr)
+        records.append(dict(argv=cmd, exit=call.returncode, inputSha256=sha(path.read_bytes())))
+        call.check_returncode()
+    save(out / 'launch.json', dict(factory=program(factory), calls=records))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for k in ('inputs', 'out', 'native', 'factory', 'miner'):
-        p.add_argument('--' + k, type=Path, required=True)
+        p.add_argument('--' + k, type=Path)
+    p.add_argument('--open-test-commitments', type=Path, metavar='ISSUED_PACKET')
+    p.add_argument('--attach-v4-replay', type=Path, metavar='HISTORICAL_CAPTURE')
     p.add_argument('--h599', type=Path)
     p.add_argument('--reuse-suffix', type=Path)
     p.add_argument('--v4', action='store_true')
     p.add_argument('--v4-source', type=Path, help='use original Zebra producer bytes; attach same-profile replay evidence later')
     p.add_argument('--v4-profile', type=Path)
     a = p.parse_args()
+    if a.attach_v4_replay:
+        if a.out is None:
+            p.error('supply the existing A433 issued packet as --out')
+        return attach_v4_replay(a.out, a.attach_v4_replay)
+    if a.open_test_commitments:
+        if a.factory is None:
+            p.error('supply the deterministic fixture factory')
+        return collect_commitment_openings(a.open_test_commitments, a.factory)
+    if not all(getattr(a, k) for k in ('inputs', 'out', 'native', 'factory', 'miner')):
+        p.error('issuance requires --inputs, --out, --native, --factory and --miner')
     if (a.v4_source is None) != (a.v4_profile is None):
         p.error('--v4-source and --v4-profile must be paired')
     if a.v4:

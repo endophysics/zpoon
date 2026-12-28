@@ -3,6 +3,7 @@
 The factory is not imported. The note equations below independently reconsume
 only test-fixture openings, never Groth16 secrets or purported extracted witnesses.
 """
+from collections import deque
 from functools import cache
 from hashlib import blake2b, blake2s, sha256
 import json
@@ -129,7 +130,9 @@ class SaplingHistory:
         self.outputs = []
         self.nullifiers = {}
         self.cuts = {}
+        self.recent = deque(maxlen=113)
         self.tip = bytes(32)
+        self.tip_header = b''
 
     def append(self, raw, height, oracle=None):
         same(raw[4:36], self.tip, 'wrong chronological suffix / parent')
@@ -144,7 +147,9 @@ class SaplingHistory:
             keep = {k: v for k, v in tx.items() if k not in ('spends', 'outputs')}
             for o in tx['outputs']:
                 self.outputs.append(keep | o | {'position': len(self.outputs)})
-        self.tip = header(raw)
+        self.tip_header = raw[:1487]
+        self.tip = header(self.tip_header)
+        self.recent.append((int.from_bytes(raw[100:104], 'little'), int.from_bytes(raw[104:108], 'little')))
         self.cuts[height] = len(self.outputs)
         if oracle is None:
             return rows
@@ -233,6 +238,44 @@ def opening(witness, seed, position=None):
         return None
     rho = add(cm, scale(generator(b'', b'Zcash_J_'), position))
     return blake2s(bytes.fromhex(encode(nk) + encode(rho)), person=b'Zcash_nf').hexdigest()
+
+
+def fixture_proof_openings(test, visible, witness, specs, destinations):
+    """Check selected test authority, value randomness and ephemeral equations.
+
+    This deterministic reconstruction is not an extractor or evidence of
+    uniqueness. The associated public fixture effects have already been
+    compared byte-for-byte to the original transaction.
+    """
+    base = generator(b'v', b'Zcash_cv')
+    randomness = generator(b'r', b'Zcash_cv')
+
+    def check_value(opened, row, expected):
+        value = opened['value']
+        same(value, expected, 'assigned value commitment witness')
+        rcv = int.from_bytes(bytes.fromhex(opened['rcv']), 'little')
+        need(rcv < R, 'value trapdoor scalar domain')
+        same(row['cv'], encode(add(scale(base, value), scale(randomness, rcv))), 'original value commitment equation')
+
+    for local, spec in zip(witness['spends'], specs, strict=True):
+        i = local['index']
+        opened, row = test['spends'][i], visible['spends'][i]
+        check_value(opened, row, local['opening']['value'])
+        alpha = int.from_bytes(bytes.fromhex(opened['alpha']), 'little')
+        need(alpha < R, 'spend randomizer scalar domain')
+        ak, _, _ = zip32_keys(spec['seed'])
+        same(row['rk'], encode(add(ak, scale(generator(b'', b'Zcash_G_'), alpha))), 'original randomized authority equation')
+
+    for local, (_, value) in zip(witness['outputs'], destinations, strict=True):
+        i = local['index']
+        opened, row = test['outputs'][i], visible['outputs'][i]
+        check_value(opened, row, value)
+        esk = int.from_bytes(bytes.fromhex(opened['esk']), 'little')
+        need(esk < R, 'ephemeral scalar domain')
+        diversifier = bytes.fromhex(local['opening']['recipient'])[:11]
+        gd = group_hash(diversifier, b'Zcash_gd')
+        need(gd is not None, 'invalid test Output diversifier')
+        same(row['epk'], encode(scale(gd, esk)), 'original ephemeral key equation')
 
 
 def witness_path(oracle, tree, path, position, cmu, value, anchor):

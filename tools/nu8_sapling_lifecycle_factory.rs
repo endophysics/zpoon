@@ -111,10 +111,10 @@ fn selected_paths(leaves: &[Value], spends: &[Value]) -> Result<(Anchor, BTreeMa
 
 fn main() -> Result<()> {
     let args = env::args().collect::<Vec<_>>();
-    let (input, recover_only) = match args.as_slice() {
-        [_, input] => (input, false),
-        [_, input, mode] if mode == "--recover-only" => (input, true),
-        _ => return Err("expected fixture input path and optional --recover-only".into()),
+    let (input, mode) = match args.as_slice() {
+        [_, input] => (input, ""),
+        [_, input, mode] if mode == "--recover-only" || mode == "--open-test-commitments" => (input, mode.as_str()),
+        _ => return Err("expected fixture input path and optional fixture readback mode".into()),
     };
     let input: Value = serde_json::from_slice(&fs::read(input)?)?;
     let spends = rows(&input["spends"])?;
@@ -148,7 +148,7 @@ fn main() -> Result<()> {
         keys.insert(seed, k);
         old.push((known, nf));
     }
-    if recover_only {
+    if mode == "--recover-only" {
         serde_json::to_writer(io::stdout().lock(), &old.into_iter().map(|(row, _)| row).collect::<Vec<_>>())?;
         println!();
         return Ok(());
@@ -162,9 +162,6 @@ fn main() -> Result<()> {
     let asks: Vec<_> = keys.iter().map(|k| k.expsk().ask().clone()).collect();
     let mut rng = StdRng::from_seed(decode(&input["proverSeed"])?);
     let (bundle, meta) = builder.build::<CommonAnchor, LocalTxProver, _, i64>(&keys, &mut rng)?.ok_or("missing fixture bundle")?;
-    let prover = LocalTxProver::bundled();
-    let public = Option::from(bls12_381::Scalar::from_bytes(&anchor.to_bytes())).ok_or("canonical fixture anchor")?;
-    let bundle = bundle.create_proofs(&CommonAnchor { prover: &prover, anchor: public }, &prover, &mut rng, ());
     let ns = u8::try_from(bundle.shielded_spends().len())?;
     let no = u8::try_from(bundle.shielded_outputs().len())?;
     if ns >= 253 || no >= 253 { return Err("fixture exceeds single-byte count".into()); }
@@ -200,6 +197,31 @@ fn main() -> Result<()> {
         Ok(w)
     }).collect::<Result<Vec<_>>>()?;
     let mut stdout = io::BufWriter::new(io::stdout().lock());
+    if mode == "--open-test-commitments" {
+        // This deterministic replay stops before proving. The resulting effect
+        // bytes must match the original transaction byte-for-byte before any
+        // controlled fixture opening is used in the independent equations.
+        let s = bundle.shielded_spends().iter().map(|row| {
+            let c = row.zkproof();
+            let opening = c.value_commitment_opening.as_ref().ok_or("missing test Spend CV opening")?;
+            let ar = c.ar.ok_or("missing test Spend authority opening")?;
+            Ok(json!({"value":opening.value.inner(),"rcv":hex::encode(opening.randomness.to_bytes()),
+                      "alpha":hex::encode(ar.to_bytes())}))
+        }).collect::<Result<Vec<_>>>()?;
+        let o = bundle.shielded_outputs().iter().map(|row| {
+            let c = row.zkproof();
+            let opening = c.value_commitment_opening.as_ref().ok_or("missing test Output CV opening")?;
+            let esk = c.esk.ok_or("missing test Output ephemeral opening")?;
+            Ok(json!({"value":opening.value.inner(),"rcv":hex::encode(opening.randomness.to_bytes()),
+                      "esk":hex::encode(esk.to_bytes())}))
+        }).collect::<Result<Vec<_>>>()?;
+        serde_json::to_writer(&mut stdout, &json!({"effect": hex::encode(effect),"spends":s,"outputs":o}))?;
+        writeln!(stdout)?;
+        return Ok(());
+    }
+    let prover = LocalTxProver::bundled();
+    let public = Option::from(bls12_381::Scalar::from_bytes(&anchor.to_bytes())).ok_or("canonical fixture anchor")?;
+    let bundle = bundle.create_proofs(&CommonAnchor { prover: &prover, anchor: public }, &prover, &mut rng, ());
     for line in io::stdin().lock().lines() {
         let v: Value = serde_json::from_str(&line?)?;
         let messages = rows(&v["messages"])?;

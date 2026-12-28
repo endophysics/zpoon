@@ -12,14 +12,18 @@ from pathlib import Path
 import shutil
 import sys
 
+# -I deliberately removes the script directory; only the sealed local
+# reader closure, not PYTHONPATH, may supply the first-party helpers.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import nu8_acceptance_projection as projection
 import nu8_suffix as suffix
 from nu8_header_provider import verify
 from nu8_sapling_lifecycle_issue import (BASELINE_CASES, EPOCH, FIRST, HEALTHY, HISTORICAL,
-    NEXT, REPEAT, ROOT, SUFFIX, V4, candidate, cut, load, modern_history, previous_state,
-    same_tree, save, signer_messages, subsidy, verify_openings)
-from nu8_sapling_lifecycle_reference import (SaplingHistory, header, need, opening, original_blocks,
-    original_rows, reverse, same, sha, witness_path)
+    NEXT, REPEAT, ROOT, SUFFIX, V4, candidate, cut, load, make_tx, modern_history,
+    previous_state, retarget, same_tree, save, signer_messages, subsidy, time_bits, verify_openings)
+from nu8_sapling_lifecycle_reference import (SaplingHistory, fixture_proof_openings, header, need, opening,
+    original_blocks, original_rows, reverse, same, sha, witness_path)
 from nu8_sapling_lifecycle_worker import (compare_native, lines, native_checks, native_plan, raw_case, schedule)
 from historical_nu63_evidence import HistoryFrontier
 from v7_state_tree_reference import Trees
@@ -47,6 +51,84 @@ def build_history(root):
     return history
 
 
+def compare_historical_worker(root, requests, replies, prefix_end):
+    sent = iter(lines(requests))
+    received = iter(lines(replies))
+    init = load(root / 'initialize.jsonl')
+    same(next(sent), init, 'physical historical genesis input')
+    initial = next(received)
+    same((initial['outcome'], initial['height'], initial['blockHash']),
+         ('initialized', 0, reverse(header(bytes.fromhex(init['consensus']['genesis']['rawHex'])).hex())),
+         'physical historical genesis result')
+
+    def snapshot(first):
+        h = first['state']['height']
+        for row in received:
+            if row['outcome'] == 'snapshot_end':
+                return h
+            same(row['outcome'], 'snapshot_page', 'malformed historical snapshot page')
+        raise ValueError('incomplete historical snapshot')
+
+    for h, row in enumerate(lines(root / 'advance.jsonl'), 1):
+        block, = row['blocks']
+        raw = bytes.fromhex(block['request']['sourceHex'])
+        first = next(sent)
+        if first['command'] == 'snapshot':
+            same(snapshot(next(received)), h - 1, 'historical checkpoint is not the current cut')
+            first = next(sent)
+        same((first['command'], first['block']['rawSha256'], first['receivedAt']),
+             ('prepare', sha(raw), block['receivedAt']), 'historical worker original prepare request')
+        finalized = block['finalize']
+        answer = next(received)
+        same((answer['outcome'], answer['jobs']), ('prepared', [r['job'] for r in finalized['receipts']]),
+             'historical worker same typed receipt roster')
+        same(next(sent), finalized, 'physical historical finalize input')
+        accepted = next(received)
+        same((accepted['outcome'], accepted['height'], accepted['blockHash']),
+             ('accepted', h, reverse(header(raw).hex())), 'physical historical installed occurrence')
+    same(h, prefix_end, 'historical worker accepted entire supplied prefix')
+    same(next(sent)['command'], 'snapshot', 'final historical worker state snapshot request')
+    same(snapshot(next(received)), prefix_end, 'missing final historical state snapshot')
+    same((next(sent)['command'], next(received)['outcome']), ('close', 'closed'), 'historical worker close')
+    same((next(sent, None), next(received, None)), (None, None), 'surplus historical worker exchanges')
+
+
+def compare_historical_native(root, execution, prefix_end):
+    participants = {}
+    pin = sha((root / 'profile.json').read_bytes())
+    for name in ('indexed', 'modern'):
+        sent = iter(lines(execution / f'{name}.stdin.raw'))
+        received = iter(lines(execution / f'{name}.stdout.raw'))
+        same(next(sent)['command'], 'hello', 'historical native hello request')
+        hello = next(received)
+        same((hello['outcome'], hello['profileSha256']), ('ok', pin), 'historical native exact deployment')
+        participants[name] = (sent, received)
+    init = load(root / 'initialize.jsonl')
+    genesis = init['consensus']['genesis']['rawHex']
+    nu5 = init['consensus']['activations']['nu5']
+
+    def bound_exchange(h, raw_hex, receipts):
+        sent, received = participants['indexed' if h < nu5 else 'modern']
+        project = next(sent)
+        same((project['command'], project['rawBlock']), ('project', raw_hex), 'historical native original source')
+        actual = next(received)
+        same((actual['outcome'], actual['block']['rawSha256']), ('ok', sha(bytes.fromhex(raw_hex))),
+             'historical native projected source')
+        execute = next(sent)
+        same((execute['command'], execute['jobs']), ('execute', [r['job'] for r in receipts]), 'historical native actual jobs')
+        done = next(received)
+        same((done['outcome'], done['receipts']), ('ok', receipts), 'historical native observed receipts')
+
+    bound_exchange(0, genesis, [init['receipt']])
+    for h, row in enumerate(lines(root / 'advance.jsonl'), 1):
+        block, = row['blocks']
+        bound_exchange(h, block['request']['sourceHex'], block['finalize']['receipts'])
+    same(h, prefix_end, 'historical native complete prefix')
+    for sent, received in participants.values():
+        same((next(sent)['command'], next(received)['outcome']), ('close', 'closed'), 'historical native close')
+        same((next(sent, None), next(received, None)), (None, None), 'surplus historical native exchange')
+
+
 def creator_receipt(root, origin):
     """Select an actually captured historical authorization row, never by CMU search."""
     with (root / 'advance.jsonl').open('rb') as src:
@@ -61,7 +143,8 @@ def creator_receipt(root, origin):
     job = proof_job['job']
     same((job['height'], job['blockHash'], job['rawSha256']),
          (origin['height'], reverse(origin['block']), origin['sourceSha256']), 'historical creator proof receipt owner')
-    authorization = proof_job['saplingAuthorization']
+    field = 'saplingV4Authorization' if origin['format'] == 'v4' else 'saplingAuthorization'
+    authorization = proof_job[field]
     same((authorization['format'], authorization['queued'], authorization['validated']),
          (int(origin['format'][1]), True, True), 'historical creator verifier evidence')
     output = authorization['outputs'][origin['index']]
@@ -74,11 +157,25 @@ def semantics(root):
     names, parents = ((V4,), ('root',)) if v4 else (LANES, PARENTS)
     same(set(expected), set(names), 'missing, duplicate or replaced lifecycle case roster')
     if not v4:
+        retained_tape = root / 'retained-advance.jsonl'
         for name, pin in PINS.items():
-            same(sha((root / name).read_bytes()), pin, 'changed retained original ' + name)
+            p = retained_tape if name == 'advance.jsonl' and retained_tape.is_file() else root / name
+            same(sha(p.read_bytes()), pin, 'changed retained original ' + name)
+        if retained_tape.is_file():
+            for old, new in zip(lines(retained_tape), lines(root / 'advance.jsonl'), strict=True):
+                prior, current = old['blocks'][0], new['blocks'][0]
+                same((old['generation'], prior['request'], prior['receivedAt']),
+                     (new['generation'], current['request'], current['receivedAt']),
+                     'refreshed historical receipts for a different original')
     orig = build_history(root)
     profiles = load(root / 'profile.json')
     activation = len(orig.cuts)
+    if v4:
+        historical = root / 'historical-worker'
+    else:
+        historical = root / 'refresh'
+    compare_historical_worker(root, historical / 'worker.stdin.raw', historical / 'worker.stdout.raw', activation - 1)
+    compare_historical_native(root, historical, activation - 1)
     statepath = root / ('retained-parent.json' if v4 else 'retained-h599.json')
     start = previous_state(statepath)
     same((start['height'], start['tip']), (activation - 1, reverse(orig.tip.hex())), 'retained prefix observation has a foreign owner')
@@ -97,9 +194,15 @@ def semantics(root):
                 h, mmr, pools, reserve, bal = states[previous]
                 h = deepcopy(h)
                 raw = raw_case(root, current)
+                parsed = projection._parsed(raw)
+                txs = [bytes.fromhex(t['rawHex']) for t in parsed['occurrences']]
+                previous_raw = h.tip_header
+                prior_mmr = mmr.cache()['root'] if mmr.leaf_count else start['history']['root']
+                rebuilt = candidate(previous_raw, txs, prior_mmr, cut(profile_pin, previous_raw, 600 + i, 600), raw[100:108])
+                same((rebuilt[:108], rebuilt[1487:]), (raw[:108], raw[1487:]), 'retained activation original previous-chain commitment')
                 h.append(raw, 600 + i)
                 mmr, pools = modern_history(mmr, pools, raw, 600 + i, oracle)
-                entries, frames, _, _ = projection._project_transactions(inventories[previous], projection._parsed(raw), 600 + i)
+                entries, frames, _, _ = projection._project_transactions(inventories[previous], parsed, 600 + i)
                 economics = suffix.configured_economics(600 + i, 1_250_000_000, reserve,
                                                        [r[4] for r in frames], [r[5] for r in frames])
                 inventories[current] = entries
@@ -117,6 +220,8 @@ def semantics(root):
             same((actual['parent'], actual['height'], actual['sourceSha256']), (parent, height, sha(raw)), 'original case ancestry')
             need(raw[4:36] == history.tip, 'wrong chronological suffix / parent')
             need(verify(raw[:1487], 200, 9), 'false original Equihash solution')
+            expected_bits = retarget(list(history.recent), int(profiles['consensus']['pow']['powLimit'], 16))
+            same(time_bits(raw)[1], expected_bits, 'candidate original contextual target')
             rows = original_rows(raw, height)
             spans = rows[1] if len(rows) == 2 else None
             version = int(rows[0]['format'][1])
@@ -125,8 +230,7 @@ def semantics(root):
             same(sum(r[4] for r in frames), actual['fee'], 'same-occurrence fee from original transparent and shielded values')
             same([c[3][0] for c in frames], [t['balance'] for t in rows], 'same-occurrence Sapling balance delta')
             inventories[name] = entries
-            prev = raw_case(root, parent) if parent != 'root' else bytes.fromhex(
-                list(lines(root / 'advance.jsonl'))[-1]['blocks'][0]['request']['sourceHex'])
+            prev = history.tip_header
             location = cut(profile_pin, prev, height, activation)
             if name != HISTORICAL:
                 cb, reserve_after = subsidy(profiles, height, reserve, actual['fee'], version)
@@ -167,10 +271,16 @@ def semantics(root):
                     verify_openings(oracle, history, actual['anchorCut'], spans, old, actual['opening'], actual['destinations'])
                     source = NEXT if name == REPEAT else name
                     replies = list(lines(root / 'factory' / f'{source}.jsonl'))
-                    signed = replies[-1 if name == REPEAT or name != NEXT else 1]
+                    signed = replies[1] if name == NEXT else replies[-1]
+                    same(txs[1], make_tx(int(spans['format'][1]), height, actual['fee'], signed['response']),
+                         'factory proved and signed bytes were not used at selected occurrence')
                     same(signed['request']['messages'], signer_messages(int(spans['format'][1]), txs[1], txs[0], location), 'factory signature request used wrong site message')
                     same({k: signed['response'][k] for k in ('spends', 'outputs')},
                          {k: actual['opening'][k] for k in ('spends', 'outputs')}, 'factory opening assignment did not flow to exact receipt')
+                    test = load(root / 'commitment-openings' / f'{source}.json')
+                    same(test['effect'], signed['response']['effect'], 'fixture opening replay changed original effect bytes')
+                    plan, _, _ = native_plan(raw, actual, profile_pin)
+                    fixture_proof_openings(test, plan['bundle'], actual['opening'], old, actual['destinations'])
             if name == REPEAT:
                 wanted = [s['nf']['wire'] for s in spans['spends']]
                 same([o['cmu']['wire'] for o in spans['outputs']],
@@ -218,6 +328,11 @@ def challenges(root, states):
     if V4 in expected:
         return []
     observations = []
+    unsupported = load(root / 'controls' / 'a431-profile.json')['consensus']['activations']
+    same((unsupported['nu7'], unsupported['nu8']), (430, 431), 'earliest invalid A431 test profile')
+    need('NU7 activation height is outside the supported domain' in
+         (root / 'controls' / 'a431-loader.stderr').read_text(), 'missing actual A431 deployment refusal')
+    observations.append(dict(challenge='unsupported A431 deployment', reached='native profile loader rejected the NU7 schedule; not block rejection'))
     with Trees(transcript=load(root / 'compressions.json')) as oracle:
         current = states[SUFFIX][0]
         v = expected[FIRST]
@@ -237,6 +352,15 @@ def challenges(root, states):
         foreign = deepcopy(v['old'])
         foreign[0]['transactionSha256'] = '00' * 32
         stopped('repair creator coordinates onto different bytes', lambda: openings(v['opening'], foreign), 'wrong creator occurrence')
+        wrong_path = deepcopy(v['opening'])
+        old_sibling = wrong_path['spends'][0]['siblings'][0]
+        wrong_path['spends'][0]['siblings'][0] = ('00' * 32 if old_sibling != '00' * 32 else '01' + '00' * 31)
+        stopped('nonzero spend cannot use a different path sibling', lambda: openings(wrong_path), 'witness sibling is not from selected cut')
+        wrong_opening = deepcopy(v['opening'])
+        rseed = wrong_opening['outputs'][0]['opening']['randomness']
+        wrong_opening['outputs'][0]['opening']['randomness'] = ('00' * 32 if rseed != '00' * 32 else 'ff' * 32)
+        stopped('same creator commitment does not certify a substituted opening', lambda: openings(wrong_opening),
+                'fixture note commitment equation')
         stopped('reverse accepted suffix', lambda: deepcopy(states['h602'][0]).append(raw_case(root, FIRST), 603), 'wrong chronological suffix')
         profile = sha((root / 'profile.json').read_bytes())
         plan, derived, _ = native_plan(raw_case(root, FIRST), v, profile)
@@ -298,7 +422,8 @@ def freeze(root):
     tools = ROOT / 'tools'
     tool_files = {Path(m.__file__).resolve() for m in list(sys.modules.values()) if getattr(m, '__file__', None)}
     tool_files |= {Path(__file__).resolve(), tools / 'nu8_sapling_lifecycle_factory.rs',
-                   tools / 'nu8_sapling_lifecycle_build.sh'}
+                   tools / 'nu8_sapling_lifecycle_rehash_control.py', tools / 'nu8_sapling_lifecycle_build.sh',
+                   tools / 'nu8_transport_exchange.py'}
     for p in sorted(p for p in tool_files if p.is_relative_to(tools)):
         dest = root / p.relative_to(ROOT)
         dest.parent.mkdir(parents=True, exist_ok=True)
