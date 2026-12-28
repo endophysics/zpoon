@@ -120,6 +120,9 @@ public import Zcash.Validation.Historical.V6SignatureDigestSpec
 public import Zcash.Validation.Historical.MixedBlockProjectionSpec
 public import Zcash.Validation.Historical.ActionAuthorizationSpec
 public import Zcash.Validation.Historical.SaplingBalanceSpec
+public import Zcash.Validation.Historical.SaplingV4Spec
+public import Zcash.Validation.Historical.JoinSplitPlan.Inputs
+public import Zcash.Pools.Sprout.Statement.Ed25519
 public import Zcash.Validation.Historical.IronwoodRecoverySpec
 public import Zcash.Validation.Historical.SaplingRecoverySpec
 public import Zcash.Validation.Historical.MixedBlockCommitmentsSpec

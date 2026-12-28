@@ -110,3 +110,12 @@ root = "SaplingLifecycle"
 [[lean_exe]]
 name = "SproutTree"
 root = "SproutTree"
+
+[[lean_lib]]
+name = "V4SaplingInputs"
+
+[[lean_lib]]
+name = "V4SaplingLifecycle"
+
+[[lean_lib]]
+name = "SproutJoinSplit"

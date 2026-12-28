@@ -1,4 +1,8 @@
-import Zcash.Validation.Historical.SaplingV4Meaning
+module
+
+public import Zcash.Validation.Historical.SaplingV4Meaning
+
+public section
 
 open Zcash.Encoding.Fields Zcash.Pools.Sapling Zcash.Pools.Sapling.Statement
 open Zcash.Primitives.Blake2b256 Zcash.Primitives.Historical

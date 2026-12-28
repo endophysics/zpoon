@@ -382,7 +382,12 @@ _DOWNSTREAM_IMPORTS = {
         ("Zcash.Validation.Historical.SproutConstruction", "meta", False),
     ),
 }
-_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, *_DOWNSTREAM_IMPORTS}
+_HISTORICAL_PROOFS = {
+    "V4SaplingInputs": "Zcash.Validation.Historical.SaplingV4Meaning",
+    "V4SaplingLifecycle": "Zcash.Chain.Historical.SaplingLifecycle",
+    "SproutJoinSplit": "Zcash.Chain.Historical.SproutJoinSplit",
+}
+_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, *_DOWNSTREAM_IMPORTS, *_HISTORICAL_PROOFS}
 _LINKED_STARTUP_TIMEOUT = 30
 _IRONWOOD_CHECK_TIMEOUT = 600
 _PUBLIC_TARGETS = {
@@ -415,7 +420,7 @@ _PUBLIC_TARGETS = {
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
     **{target: (target, ()) for target in _DOWNSTREAM_IMPORTS},
 }
-_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
+_COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", *_HISTORICAL_PROOFS)
 
 
 def local_targets(client: Path) -> tuple[str, ...]:
@@ -437,14 +442,16 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     nodes = _scan(source, package, client_module=module)
     if boundary:
         _check_focused(nodes, boundary)
-    if target in _DOWNSTREAM_IMPORTS:
+    if target in _DOWNSTREAM_IMPORTS or target in _HISTORICAL_PROOFS:
         client = nodes[module]
         imports = [(edge["module"], edge["phase"], edge["exported"], edge["import_all"])
                    for edge in client["imports"] if not edge["implicit"]]
-        expected = [(*edge, False) for edge in _DOWNSTREAM_IMPORTS[target]]
+        expected = ([(_HISTORICAL_PROOFS[target], "ordinary", True, False)] if target in _HISTORICAL_PROOFS
+                    else [(*edge, False) for edge in _DOWNSTREAM_IMPORTS[target]])
         if not client["module_header"] or client["prelude"] or imports != expected:
             raise ValueError(f"{module} must use its ordinary public API and narrow stable interpreter leaves")
-    if target in _PUBLIC_TARGETS and any(name.startswith("Zcash.Experimental.") for name in nodes):
+    if (target in _PUBLIC_TARGETS or target in _HISTORICAL_PROOFS) and any(
+            name.startswith("Zcash.Experimental.") for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", "grouphash_client",
                   "sapling_grouphash_client", "sapling_prf_client", "recovery_keys_client",
