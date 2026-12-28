@@ -1,9 +1,9 @@
 // Shared by the legacy adapter and its SDK-backed Script-job driver.
-static UniValue Receipt(const UniValue& job, bool ok, const std::string& code, uint64_t sigops = 0, const std::string& merkle = "", bool mutated = false, const std::string& root = "", const std::string& frontier = "", uint64_t proofs = 0) {
+static UniValue Receipt(const UniValue& job, bool ok, const std::string& code, uint64_t sigops = 0, const std::string& merkle = "", bool mutated = false, const std::string& root = "", const std::string& frontier = "", uint64_t proofs = 0, const UniValue* trace = nullptr) {
     UniValue out(UniValue::VOBJ); out.pushKV("job", job); out.pushKV("ok", UniValue(ok)); out.pushKV("code", code);
     out.pushKV("sigops", Number(sigops)); out.pushKV("merkleRoot", merkle); out.pushKV("mutated", UniValue(mutated));
     out.pushKV("sproutRoot", root); out.pushKV("sproutFrontier", frontier); out.pushKV("saplingRoot", ""); out.pushKV("saplingFrontier", "");
-    out.pushKV("anchorTrace", UniValue(UniValue::VARR)); out.pushKV("history", UniValue()); out.pushKV("recoveredOutputs", UniValue(UniValue::VARR));
+    out.pushKV("anchorTrace", trace ? *trace : UniValue(UniValue::VARR)); out.pushKV("history", UniValue()); out.pushKV("recoveredOutputs", UniValue(UniValue::VARR));
     out.pushKV("proofs", Number(proofs)); out.pushKV("spendSignatures", Number(0)); out.pushKV("bindingSignatures", Number(0)); return out;
 }
 

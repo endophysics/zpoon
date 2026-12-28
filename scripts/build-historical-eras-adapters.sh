@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the separate full-era historical adapters against unchanged configured SDKs.
+# Build the full-era adapters against configured SDKs; instrument the legacy
+# verifier translation unit without modifying its pinned checkout.
 set -Eeuo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,7 +41,13 @@ for file in sprout-verifying.key sprout-proving.key sapling-spend.params sapling
 
 mkdir -p "$OUT_DIR"
 if [[ "$MODE" == legacy || "$MODE" == all ]]; then
-  make -C "$LEGACY_SDK/src" -f "$FRAGMENT" historical-era-adapter ERA_ADAPTER_SOURCES="$LEGACY_SOURCE" ERA_ADAPTER_OUTPUT="$OUT_DIR/historical-era-legacy"
+  legacy_observed="$(cd "$OUT_DIR" && pwd)/legacy-observed"
+  python3 "$ROOT/scripts/legacy-era-sources.py" "$LEGACY_ARCHIVE" "$LEGACY_SDK" "$legacy_observed"
+  legacy_src="$(cd "$LEGACY_SDK/src" && pwd)"
+  make -C "$legacy_src" -f "$FRAGMENT" historical-era-adapter \
+    ERA_ADAPTER_INCLUDE_FLAGS="-I$ROOT/crates/historical-native/eras -I$legacy_src/zcash -I$legacy_src/zcash/circuit -I$legacy_src/snark -DBINARY_OUTPUT -DMONTGOMERY_OUTPUT -DCURVE_ALT_BN128 -DBOOST_SPIRIT_THREADSAFE -DSTATIC" \
+    ERA_ADAPTER_SOURCES="$LEGACY_SOURCE $legacy_observed/legacy_observed_joinsplit.cpp" \
+    ERA_ADAPTER_OUTPUT="$OUT_DIR/historical-era-legacy"
   printf '%s\n' "built $OUT_DIR/historical-era-legacy"
 fi
 if [[ "$MODE" == modern || "$MODE" == all ]]; then
