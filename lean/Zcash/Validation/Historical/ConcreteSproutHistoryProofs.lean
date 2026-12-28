@@ -38,6 +38,19 @@ theorem finishSprout_source {sha blake sinsemilla pedersen before cursor time sc
   · rw [installed.scopeEq, installed.receiptsEq]
     exact installed
 
+theorem SproutAcceptedSource.joinSplitInputs {sha blake before cursor time accepted}
+    (source : SproutAcceptedSource sha blake before cursor time accepted) :
+    ∃ inventory, JoinSplitPlan.check Sha256.hash blake accepted.prepared
+      accepted.commitments.projection accepted.receipts = .ok inventory := by
+  obtain ⟨_, _, installed⟩ := source.construction
+  exact installed.joinSplitInputs
+
+theorem SproutAcceptedSource.saplingV4Inputs {sha blake before cursor time accepted}
+    (source : SproutAcceptedSource sha blake before cursor time accepted) :
+    SaplingV4.check blake accepted.prepared accepted.commitments.projection accepted.receipts = .ok () := by
+  obtain ⟨_, _, installed⟩ := source.construction
+  exact installed.saplingV4Inputs
+
 theorem validateExactSprout_source {sha blake sinsemilla pedersen before cursor time receipts accepted}
     (done : validateExactSprout sha blake sinsemilla pedersen before cursor time receipts = .ok accepted) :
     SproutAcceptedSource sha blake before cursor time accepted := by

@@ -132,20 +132,9 @@ theorem validateRecoveryKeys_decide {p c} {x : Candidate} {scope}
 private theorem staged_returned {exchange history note sapling job noteJob scope receipts result}
     (done : MixedBlockValidation.finishM (m := Id) exchange history note sapling job noteJob scope receipts = .ok result) :
     result.checked.scope = scope ∧ result.receipts = receipts := by
-  have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
-  simp only [MixedBlockValidation.finishM, bind, ExceptT.bind, ExceptT.mk, ExceptT.run,
-    ExceptT.bindCont, ExceptT.pure, pure, mapId, Except.mapError] at done
-  cases checked : MixedBlockValidation.checkHeaderM (m := Id) exchange job scope with
-  | error e => simp only [checked] at done; contradiction
-  | ok header =>
-    simp only [checked] at done
-    have bound : header.scope = scope := by
-      simp only [MixedBlockValidation.checkHeaderM, bind, pure] at checked
-      repeat' first | contradiction | split at checked
-      all_goals cases checked; rfl
-    repeat' first | contradiction | split at done
-    cases done
-    exact ⟨bound, rfl⟩
+  obtain ⟨bound, returned, _, _⟩ :=
+    MixedBlockValidation.finishM_proofInputs exchange history note sapling job noteJob scope receipts result done
+  exact ⟨bound, returned⟩
 
 theorem validateRecoveryKeysM_steps {backend : Backend Id} {c x profile} {ok : Checked c x}
     (success : validateRecoveryWithM backend profile c x = .ok ok) :
