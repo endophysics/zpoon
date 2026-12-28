@@ -14,8 +14,9 @@ mod nu61_fixture;
 mod nu62_fixture;
 mod nu63_fixture;
 mod nu7_fixture;
-mod sapling_recovery_fixture;
-mod profile;
+ mod sapling_recovery_fixture;
+ mod v4_sapling_fixture;
+ mod profile;
 mod snapshot;
 #[path = "reward_fixture.rs"]
 mod reward_fixture;
@@ -207,9 +208,15 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<()> {
-    let mut arguments = env::args_os().skip(1).peekable();
-    if arguments.peek().is_some_and(|arg| arg == "--sapling-recovery") {
+ async fn run() -> Result<()> {
+     let mut arguments = env::args_os().skip(1).peekable();
+     if arguments.peek().is_some_and(|arg| {
+         arg == "--v4-sapling-prefix" || arg == "--v4-sapling-extend" || arg == "--v4-sapling-nu7"
+     }) {
+         let mode = arguments.next().expect("selected fixture mode");
+         return v4_sapling_fixture::run(mode, arguments.collect()).await;
+     }
+     if arguments.peek().is_some_and(|arg| arg == "--sapling-recovery") {
         arguments.next();
         let (Some(profile), Some(corpus), Some(output), None) =
             (arguments.next(), arguments.next(), arguments.next(), arguments.next())
@@ -2170,8 +2177,16 @@ async fn next_template(
     Ok(template)
 }
 
-fn candidate(template: &CandidateTemplate, transactions: Vec<Arc<Transaction>>) -> Result<Block> {
-    let mut block = Block {
+ fn candidate(template: &CandidateTemplate, transactions: Vec<Arc<Transaction>>) -> Result<Block> {
+     candidate_with_workers(template, transactions, fixture_mining_workers())
+ }
+
+ fn candidate_with_workers(
+     template: &CandidateTemplate,
+     transactions: Vec<Arc<Transaction>>,
+     workers: usize,
+ ) -> Result<Block> {
+     let mut block = Block {
         header: Arc::new(Header {
             version: 4,
             previous_block_hash: template.parent_hash,
@@ -2184,27 +2199,39 @@ fn candidate(template: &CandidateTemplate, transactions: Vec<Arc<Transaction>>) 
         }),
         transactions,
     };
-    recommit_and_mine(&mut block, template.parent_history_root)?;
-    Ok(block)
-}
+     recommit_with_workers(&mut block, template.parent_history_root, workers)?;
+     Ok(block)
+ }
 
-fn recommit_and_mine(block: &mut Block, parent_history_root: ChainHistoryMmrRootHash) -> Result<()> {
-    let commitment = ChainHistoryBlockTxAuthCommitmentHash::from_commitments(
-        &parent_history_root,
-        &block.auth_data_root(),
-    );
-    let merkle_root = block.transactions.iter().map(|transaction| transaction.hash()).collect();
-    let header = Arc::make_mut(&mut block.header);
-    header.merkle_root = merkle_root;
-    header.commitment_bytes = <[u8; 32]>::from(commitment).into();
-    header.solution = Solution::for_proposal();
-    mine_header(block)
-}
+ fn recommit_and_mine(block: &mut Block, parent_history_root: ChainHistoryMmrRootHash) -> Result<()> {
+     recommit_with_workers(block, parent_history_root, fixture_mining_workers())
+ }
 
-fn mine_header(block: &mut Block) -> Result<()> {
-    let winner = OnceLock::new();
-    let base = *block.header;
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
+ fn recommit_with_workers(block: &mut Block, parent_history_root: ChainHistoryMmrRootHash, workers: usize) -> Result<()> {
+     let commitment = ChainHistoryBlockTxAuthCommitmentHash::from_commitments(
+         &parent_history_root,
+         &block.auth_data_root(),
+     );
+     let merkle_root = block.transactions.iter().map(|transaction| transaction.hash()).collect();
+     let header = Arc::make_mut(&mut block.header);
+     header.merkle_root = merkle_root;
+     header.commitment_bytes = <[u8; 32]>::from(commitment).into();
+     header.solution = Solution::for_proposal();
+     mine_header_with_workers(block, workers)
+ }
+
+ fn fixture_mining_workers() -> usize {
+     std::thread::available_parallelism().map_or(1, |n| n.get().min(6))
+ }
+
+ fn mine_header(block: &mut Block) -> Result<()> {
+     mine_header_with_workers(block, fixture_mining_workers())
+ }
+
+ fn mine_header_with_workers(block: &mut Block, workers: usize) -> Result<()> {
+     let winner = OnceLock::new();
+     let base = *block.header;
+     let workers = workers.max(1);
     std::thread::scope(|scope| {
         for shard in 0..workers {
             let winner = &winner;
