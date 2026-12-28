@@ -1,8 +1,14 @@
+module
+
 import Lean.Data.Json
 import Zcash.Primitives.Blake2b256.Exec
 import Zcash.Primitives.Sha256.Exec
 import Zcash.Validation.Historical.MixedBlockProjectionExec
 import Zcash.Validation.Historical.MixedBlockValidationExec
+meta import Zcash.Primitives.Blake2b256.Exec
+meta import Zcash.Primitives.Sha256.Exec
+meta import Zcash.Validation.Historical.MixedBlockProjectionExec
+meta import Zcash.Validation.Historical.MixedBlockValidationExec
 
 open Lean Zcash.Types Zcash.Validation.Historical
 open Zcash.Primitives.Historical (AnchorTrace)
@@ -123,4 +129,4 @@ private def run : IO Unit := do
     | .ok result => output.putStrLn result.compress
   output.flush
 
-def main : IO Unit := run
+public def main : IO Unit := run
