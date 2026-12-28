@@ -1,45 +1,56 @@
 #!/usr/bin/env python3
-"""Issue and independently read the selected real-compiler closure fixture."""
+"""Issue and read the selected compiler fixture using an independent trusted reader."""
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE if (HERE / 'closure_manifest.py').is_file() else HERE.parent / 'tools'))
+TOOLS = HERE if (HERE / 'closure_manifest.py').is_file() else HERE.parent / 'tools'
+sys.path.insert(0, str(TOOLS))
 import closure_manifest as closure
 import integrity
 import review_transport as transport
 
 INDEX = 'closure-fixture.json'
-SCHEMA = 'zpoon.changed-closure.fixture-evidence.v1'
+SCHEMA = 'zpoon.changed-closure.fixture-evidence.v2'
 READER_FILES = ('closure_manifest.py', 'closure_readback.py', 'integrity.py', 'lean_artifacts.py',
                 'lean_owners.py', 'lean_header.py', 'offline_config.py', 'upgrade_identities.py',
                 'review_transport.py', 'source_identity.py')
+_RECONSUMED = 'fixture-oracle-reader-reconsumed'
+_RUNTIME_PRODUCER = 'shared-table'
 PHASES = {
     'base': (None, None, None, {'first': 13, 'second': 9, 'native': 7}),
     'warm': ('base', [], [], {}),
     'unrelated-comment': ('base', [], [], {}),
     'private-leaf': ('unrelated-comment', ['library', 'worker:Zcash.First'], ['first'],
                      {'first': 15, 'second': 9, 'native': 7}),
-    'shared-table': ('private-leaf', ['library', 'worker:Zcash.First', 'worker:Zcash.Second'], ['first', 'second'],
-                     {'first': 25, 'second': 19, 'native': 7}),
-    'proof-and-premise': ('shared-table', ['library'], [], {}),
-    'fixture-oracle-reader-reconsumed': ('proof-and-premise', [], [], {}),
-    'linked-native-input': ('fixture-oracle-reader-reconsumed', [], ['native'], {'first': 25, 'second': 19, 'native': 11}),
+    _RUNTIME_PRODUCER: ('private-leaf', ['library', 'worker:Zcash.First', 'worker:Zcash.Second'], ['first', 'second'],
+                        {'first': 25, 'second': 19, 'native': 7}),
+    'proof-and-premise': (_RUNTIME_PRODUCER, ['library'], [], {}),
+    _RECONSUMED: ('proof-and-premise', [], [], {}),
+    'linked-native-input': (_RECONSUMED, [], ['native'], {'first': 25, 'second': 19, 'native': 11}),
     'compiler-substitution': ('linked-native-input', ['library', 'worker:Zcash.First'], ['first'],
                               {'first': 27, 'second': 19, 'native': 11}),
     'compiler-flags': ('compiler-substitution', ['library', 'extra:Zcash.Meta.CompilerLowering', 'worker:Zcash.First',
                                                   'worker:Zcash.Second', 'worker:Zcash.Native'], ['first', 'second', 'native'], {}),
     'added-removed-and-dedup': ('compiler-flags', ['library'], [], {'first': 27, 'native': 11}),
 }
+_INPUTS = ('case.json', 'reference.py', 'reader.py')
+_COMPARATOR_CONTROL = 'comparator-only-rejection'
+_CONTROL_READER = 'controls/comparator/reader.py'
+_REJECTING_READER = b'def compare(x, expected):\n    return type(x) is int and x != expected\n'
+
 CONTROLS = {
     'wrong-base-seal': 'wrong closure manifest seal', 'missing-base': 'missing, wrong or cyclic closure base',
     'wrong-base': 'missing, wrong or cyclic closure base', 'missing.olean.private': 'missing or indirect dependency',
     'missing.ir': 'missing or indirect dependency', 'same-size-artifact-substitution': 'unchanged source has wrong artifact',
     'foreign-symlink': 'missing or indirect dependency', 'rehashed-missing-private': 'standalone audit is missing',
     'rehashed-incorrect-root': 'incomplete or stale root inventory',
+    _COMPARATOR_CONTROL: f'{_RECONSUMED}: comparator rejected stdout for first',
 }
 require = transport.require
 
@@ -47,6 +58,111 @@ require = transport.require
 def identity(path):
     transport.regular(path)
     return {'bytes': path.stat().st_size, 'sha256': transport.digest(path)}
+
+
+def _qualification_files(phase):
+    expected, revised = {}, False
+    current = phase
+    while current is not None:
+        parent, _, _, runtime = PHASES[current]
+        expected = expected or runtime
+        revised |= current == _RECONSUMED
+        current = parent
+    return expected, {
+        'case.json': integrity.canonical_json({'expected': [
+            value if revised else f'{value}\n' for value in expected.values()]}),
+        'reference.py': (b'def observe(x):\n    return int(x)\n' if revised else
+                         b'def observe(x):\n    return x\n'),
+        'reader.py': (b'def compare(x, expected):\n    return type(x) is int and x == expected\n' if revised else
+                      b'def compare(x, expected):\n    return x == expected\n'),
+    }
+
+
+def _bytes_identity(data):
+    return {'bytes': len(data), 'sha256': sha256(data).hexdigest()}
+
+
+class _Qualification:
+    def __init__(self, phase, directory, *, comparator=None):
+        self.phase = phase
+        roster, approved = _qualification_files(phase)
+        inputs = {}
+        for name in _INPUTS:
+            path = comparator if comparator is not None and name == 'reader.py' else directory / name
+            transport.regular(path)
+            data = path.read_bytes()
+            require(data == approved[name] or
+                    (phase == _RECONSUMED and name == 'reader.py' and data == _REJECTING_READER),
+                    f'{phase}: unapproved qualification input: {name}')
+            inputs[name] = data
+        self.files = {name: _bytes_identity(data) for name, data in inputs.items()}
+        self.expected = dict(zip(roster, json.loads(inputs['case.json'])['expected'], strict=True))
+        # Interpret only the exact byte strings selected above, never import an
+        # input file or give it access to the reader's globals or filesystem.
+        for filename, function in (('reference.py', 'observe'), ('reader.py', 'compare')):
+            scope = {'__builtins__': {'int': int, 'type': type}}
+            exec(compile(inputs[filename], filename, 'exec', dont_inherit=True), scope)
+            setattr(self, function, scope[function])
+
+    def workers(self, build):
+        require(build.keys() == self.expected.keys(), f'{self.phase}: wrong qualification worker roster')
+        return {target: closure.file_row(build[target]['products'][f'workspace/lean/.lake/build/bin/{target}'])
+                for target in self.expected}
+
+    def key(self, build, *, families=None):
+        targets = list(self.expected)
+        command = (['reconsume-bound-stdout', _RUNTIME_PRODUCER] if self.phase == _RECONSUMED else
+                   ['execute-registered-worker'])
+        return closure.qualifier(self.workers(build), self.files, targets if families is None else families,
+                                 [*command, *targets], context={'profile': 'compiler-fixture-v2'})
+
+    def consume(self, target, stdout):
+        value = self.observe(stdout.decode('utf-8'))
+        require(self.compare(value, self.expected[target]) is True,
+                f'{self.phase}: comparator rejected stdout for {target}')
+        return value
+
+    def replay(self, runtime, original, build):
+        workers = self.workers(build)
+        require(original.keys() == workers.keys(), f'{self.phase}: wrong original runtime roster')
+        observations = {}
+        for target, worker in workers.items():
+            row = original[target]
+            path = runtime / f'{target}.stdout.log'
+            transport.regular(path)
+            stdout = path.read_bytes()
+            require(row['binary'] == worker and stdout == row['stdout'].encode('utf-8'),
+                    f'{self.phase}: original transcript or worker identity differs for {target}')
+            observations[target] = {'binary': worker, 'stdout': _bytes_identity(stdout),
+                                    'observed': self.consume(target, stdout), 'expected': self.expected[target]}
+        return {'producer': _RUNTIME_PRODUCER, 'observations': observations}
+
+
+def _check_reused_workers(current, previous, original):
+    require(current['build'] == previous['build'] == original['build'] and
+            [row['kind'] for row in current['metrics']['launches']] == ['locate-toolchain', 'compiler'],
+            f'{_RECONSUMED}: worker rebuilt or original worker no longer applies')
+
+
+def _expect_rejection(action, reason):
+    try:
+        action()
+    except ValueError as exc:
+        require(reason in str(exc), f'wrong rejection boundary: {exc}')
+        return str(exc)
+    raise ValueError(f'negative control accepted: {reason}')
+
+
+def _comparator_rejection(inputs, reader, working, runtime, original, build):
+    rejected = _Qualification(_RECONSUMED, inputs, comparator=reader)
+    require(rejected.files['reader.py'] == _bytes_identity(_REJECTING_READER) and
+            rejected.key(build) != working.key(build), 'comparator-only control did not change the reader/key')
+    return _expect_rejection(lambda: rejected.replay(runtime, original, build), CONTROLS[_COMPARATOR_CONTROL])
+
+
+def _reader_members():
+    return {'reader/changed_closure_capsule.py': Path(__file__).resolve(),
+            **{'reader/' + name: TOOLS / name for name in READER_FILES}}
 
 
 def logs_members(directory, rows):
@@ -67,6 +183,8 @@ def issue(directory, archive):
         for plan in ('closure', 'compact'):
             files[f'{plan}/{name}.json'] = phase / plan / closure.MANIFEST
         case = cases[name]
+        for input_name in _INPUTS:
+            files[f'qualification/{name}/{input_name}'] = phase / 'qualification' / input_name
         record = closure.read_manifest(files[f'compact/{name}.json'], case['compact'])
         store = closure.Objects(phase / 'compact')
         _, objects = closure.effective(record, store, require_retained=True)
@@ -86,9 +204,8 @@ def issue(directory, archive):
             files['runtime/clean-full/' + path.name] = path
     for name in ('missing-retained.json', 'stale-rehashed.json'):
         files['controls/' + name] = directory / 'controls' / name
-    files['reader/changed_closure_capsule.py'] = Path(__file__).resolve()
-    for name in READER_FILES:
-        files['reader/' + name] = HERE.parent / 'tools' / name
+    files[_CONTROL_READER] = directory / _CONTROL_READER
+    files.update(_reader_members())
     final_files = {name: identity(path) for name, path in files.items()}
     # All objects are audit/source data; binaries are represented below solely
     # by launch records. Refuse Mach-O files, ELF binaries and nested archives.
@@ -120,7 +237,7 @@ def check_launches(root, name, rows, compiler=None):
                     f'{name}: wrong compiler observation')
 
 
-def check_runtime(root, name, rows, expected, build=None):
+def check_runtime(root, name, rows, expected, build=None, *, qualification=None):
     require(rows.keys() == expected.keys(), f'{name}: incomplete runtime roster')
     for target, value in expected.items():
         row = rows[target]
@@ -133,8 +250,10 @@ def check_runtime(root, name, rows, expected, build=None):
             path = f'workspace/lean/.lake/build/bin/{target}'
             require(binary == build[target]['products'][path], f'{name}: not the selected native artifact')
         for stream in ('stdout', 'stderr'):
-            require((root / f'runtime/{name}/{target}.{stream}.log').read_text() == row[stream],
-                    f'{name}: mismatched raw runtime stream')
+            raw = (root / f'runtime/{name}/{target}.{stream}.log').read_bytes()
+            require(raw == row[stream].encode('utf-8'), f'{name}: mismatched raw runtime stream')
+            if stream == 'stdout' and qualification is not None:
+                qualification.consume(target, raw)
 
 
 def read(root, expected):
@@ -144,12 +263,21 @@ def read(root, expected):
     issued = transport.load(index)
     require(issued.keys() == {'schema', 'files'} and issued['schema'] == SCHEMA, 'wrong fixture role schema')
     require(transport.archive_files(root) == issued['files'].keys() | {INDEX}, 'unexpected fixture members')
+    readers = _reader_members()
+    require((root / 'reader').resolve() != HERE and
+            {name for name in issued['files'] if name.startswith('reader/')} == readers.keys() and
+            all(issued['files'][name] == identity(path) for name, path in readers.items()),
+            'use the independently selected fixture reader and helpers')
+    require({name for name in issued['files'] if name.startswith('qualification/')} ==
+            {f'qualification/{phase}/{name}' for phase in PHASES for name in _INPUTS},
+            'wrong qualification input inventory')
     for name, row in issued['files'].items():
         require(identity(root / transport.relative(name)) == closure.file_row(row), f'wrong fixture member: {name}')
     cases = transport.load(root / 'cases.json')
     require(cases.keys() == PHASES.keys() | {'clean-full', 'controls'}, 'wrong exact case roster')
     store = closure.Objects(root)
     records, exports, objects, outcomes = {}, {}, set(), {}
+    comparator_failure = None
     for name, (parent, audit, build, expected_runtime) in PHASES.items():
         case = cases[name]
         original = closure.read_manifest(root / f'closure/{name}.json', case['closure'])
@@ -160,8 +288,13 @@ def read(root, expected):
         export, members = closure.effective(compact, store, require_retained=True)
         objects.update(members)
         records[name], exports[name] = original, export
+        inputs = root / 'qualification' / name
+        qualification = _Qualification(name, inputs)
+        key = qualification.key(original['build'])
+        require(case['qualifies'] == key, f'{name}: wrong qualification key')
         check_launches(root, name, original['metrics']['launches'], original['context']['audit']['compiler'])
-        check_runtime(root, name, case['executions'], expected_runtime, original['build'])
+        check_runtime(root, name, case['executions'], expected_runtime, original['build'],
+                      qualification=qualification)
         status = original['metrics']['selection']
         if parent is not None:
             for space, changed in (('audit', audit), ('build', build)):
@@ -172,15 +305,22 @@ def read(root, expected):
                         f'{name}: wrong tombstones')
         outcomes[name] = {'observations': len(expected_runtime), 'reused_audits': sum(
             row['status'] == 'unchanged-reused' for row in status['audit'].values()),
-            'effective': original['effective'], 'status': 'passed'}
+            'effective': original['effective'], 'qualifies': key, 'status': 'passed'}
+        if name == _RECONSUMED:
+            _check_reused_workers(original, records[parent], records[_RUNTIME_PRODUCER])
+            runtime = root / 'runtime' / _RUNTIME_PRODUCER
+            executions = cases[_RUNTIME_PRODUCER]['executions']
+            reconsumption = qualification.replay(runtime, executions, original['build'])
+            require(case['reconsumption'] == reconsumption, f'{name}: wrong reconsumption receipt')
+            outcomes[name]['reconsumed_observations'] = len(reconsumption['observations'])
+            comparator_failure = _comparator_rejection(inputs, root / _CONTROL_READER, qualification,
+                                                       runtime, executions, original['build'])
     require({name for name in issued['files'] if name.startswith('objects/')} ==
             {closure.object_path(key).as_posix() for key in objects}, 'stale and unreferenced closure objects')
     require(exports['base'] == exports['warm'] == exports['unrelated-comment'] and
             records['base']['source'] == records['warm']['source'] != records['unrelated-comment']['source'],
             'reuse relabeled original global source identity')
-    require(cases['proof-and-premise']['qualifies'] != cases['fixture-oracle-reader-reconsumed']['qualifies'] and
-            cases['fixture-oracle-reader-reconsumed']['reconsumption'] == {'producer': 'shared-table', 'expected': [25, 19, 7]} and
-            not cases['fixture-oracle-reader-reconsumed']['executions'], 'false qualification reconsumption')
+    require(cases['controls'][_COMPARATOR_CONTROL] == comparator_failure, 'wrong comparator-only control receipt')
     final = records['added-removed-and-dedup']
     clean = cases['clean-full']
     require(clean['source'] == final['source'] and clean['effective'] == final['effective'], 'wrong independent clean oracle')
@@ -204,6 +344,46 @@ def read(root, expected):
             'claim_scope': 'pinned compiler fixture and registered native input; not full selected-pair qualification'}
 
 
+def _unpack(archive, destination, expected):
+    require(archive.name.endswith('.tar.xz') and archive.stat().st_size <= closure.ARCHIVE_LIMIT,
+            'invalid compressed fixture transport')
+    transport.unpack(archive, destination, INDEX, closure.seal(expected))
+
+
+def _check_resealed(archive, expected):
+    """Attack a private extraction and call the ordinary reader with each new seal."""
+    with TemporaryDirectory() as work:
+        root = Path(work).resolve() / 'issued'
+        _unpack(archive, root, expected)
+        index = root / INDEX
+        issued = transport.load(index)
+        cases_path = root / 'cases.json'
+        require(identity(cases_path) == issued['files']['cases.json'], 'wrong original cases receipt')
+        cases = transport.load(cases_path)
+        case = cases[_RECONSUMED]
+
+        def reseal_and_reject(key, reason):
+            case['qualifies'] = key
+            cases_path.write_bytes(integrity.canonical_json(cases))
+            issued['files']['cases.json'] = identity(cases_path)
+            index.write_bytes(integrity.canonical_json(issued))
+            seal = identity(index)['sha256']
+            return {'manifest_sha256': seal, 'rejection': _expect_rejection(lambda: read(root, seal), reason)}
+
+        results = {'rehashed-zero-qualification-key': reseal_and_reject(
+            '0' * 64, f'{_RECONSUMED}: wrong qualification key')}
+        control = root / _CONTROL_READER
+        require(identity(control) == issued['files'][_CONTROL_READER], 'wrong original comparator control')
+        inputs = root / 'qualification' / _RECONSUMED
+        comparator = inputs / 'reader.py'
+        comparator.write_bytes(control.read_bytes())
+        issued['files'][f'qualification/{_RECONSUMED}/reader.py'] = identity(comparator)
+        build = closure.read_manifest(root / f'closure/{_RECONSUMED}.json', case['closure'])['build']
+        key = _Qualification(_RECONSUMED, inputs).key(build)
+        results[_COMPARATOR_CONTROL] = reseal_and_reject(key, CONTROLS[_COMPARATOR_CONTROL])
+        return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -214,16 +394,18 @@ def main():
     verify.add_argument('archive', type=Path)
     verify.add_argument('destination', type=Path)
     verify.add_argument('--manifest-sha256', required=True)
+    adversarial = commands.add_parser('verify-resealed')
+    adversarial.add_argument('archive', type=Path)
+    adversarial.add_argument('--manifest-sha256', required=True)
     args = parser.parse_args()
     if args.command == 'issue':
         result = issue(args.producer.absolute(), args.archive.absolute())
-    else:
-        archive = args.archive.absolute()
-        require(archive.name.endswith('.tar.xz') and archive.stat().st_size <= closure.ARCHIVE_LIMIT,
-                'invalid compressed fixture transport')
+    elif args.command == 'verify':
         destination = args.destination.absolute()
-        transport.unpack(archive, destination, INDEX, closure.seal(args.manifest_sha256))
+        _unpack(args.archive.absolute(), destination, args.manifest_sha256)
         result = read(destination, args.manifest_sha256)
+    else:
+        result = _check_resealed(args.archive.absolute(), args.manifest_sha256)
     print(json.dumps(result, sort_keys=True))
 
 

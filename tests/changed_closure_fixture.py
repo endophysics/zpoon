@@ -3,7 +3,6 @@
 Run explicitly: python3 -B tests/changed_closure_fixture.py FRESH_OUTPUT
 """
 import argparse
-import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,8 +10,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tests')]
 import changed_closure as closure
+import changed_closure_capsule as evidence
 import closure_manifest as manifest
 import integrity
 import review_transport as transport
@@ -45,9 +45,6 @@ moreLinkArgs = [".lake/build/native/provider.o"]
     'lean/Zcash/Second.lean': 'module\nimport Zcash.Shared\npublic def main : IO Unit := IO.println table\n',
     'lean/Zcash/Native.lean': 'module\n@[extern "fixture_provider"] opaque provider : Unit → UInt32\npublic def main : IO Unit := IO.println (provider ())\n',
     'lean/provider.c': 'unsigned int fixture_provider(void *unused) { (void)unused; return 7; }\n',
-    'case.json': '{"expected":[13,9,7]}\n',
-    'reference.py': 'def observe(x):\n    return x\n',
-    'reader.py': 'def compare(x, expected):\n    return x == expected\n',
     'README': 'Bounded deterministic compiler fixture\n',
 }
 
@@ -96,23 +93,12 @@ def observe(root, targets, expected, raw):
     return observations
 
 
-def key(root, result, targets, *, families=None, names=('case.json', 'reference.py', 'reader.py')):
-    files = {path: {'sha256': transport.digest(root / path), 'bytes': (root / path).stat().st_size} for path in names}
-    return manifest.qualifier({name: result.record['build'][name]['products'][
-                              f'workspace/lean/.lake/build/bin/{name}'] for name in targets},
-                              files, targets if families is None else families,
-                              ['execute-registered-worker', *targets], context={'profile': 'compiler-fixture-v1'})
-
-
 def run(directory, resume=None):
     if resume is None:
         directory.mkdir()
     root = directory / 'fixture'
     if resume is None:
         initialize(root)
-    else:
-        for name in ('case.json', 'reference.py', 'reader.py'):
-            (root / name).write_text(FILES[name])
     cases = {}
     lib, apps, targets = LIBRARY, WORKERS, TARGETS
 
@@ -122,13 +108,22 @@ def run(directory, resume=None):
         path = capsule / manifest.MANIFEST
         base = {} if parent is None else dict(base=parent[0], base_seal=parent[1])
         recalled = resume is not None and name in resume
+        input_dir = case / 'qualification'
+        _, inputs = evidence._qualification_files(name)
+        if not recalled:
+            case.mkdir()
+            input_dir.mkdir()
+        for filename, data in inputs.items():
+            (root / filename).write_bytes(data)
+            if not recalled:
+                shutil.copyfile(root / filename, input_dir / filename)
+        qualification = evidence._Qualification(name, input_dir)
         if recalled:
             stamp = time.monotonic()
             record, assembled, _, _ = manifest.read(path, resume[name], require_retained=True, **base)
             materialization_seconds = time.monotonic() - stamp
             result = closure.Result(assembled, record, resume[name])
         else:
-            case.mkdir()
             result = closure.update(root, closure.Request(capsule, source(root), base=parent, retained=True,
                                                           logs=case / 'producer'),
                                     lib, apps, targets=targets, providers=PROVIDERS, isolated_fixture=True)
@@ -166,6 +161,8 @@ def run(directory, resume=None):
                                           'exit': 0, 'stdout': stdout, 'stderr': stderr, 'expected': value}
             else:
                 executions = observe(root, targets, expected, case / 'runtime')
+            for target, row in executions.items():
+                qualification.consume(target, row['stdout'].encode('utf-8'))
         compact = case / 'compact'
         if recalled:
             compact_path = compact / manifest.MANIFEST
@@ -175,7 +172,7 @@ def run(directory, resume=None):
             stamp = time.monotonic()
             compact_id = manifest.compact(path, result.seal, compact, require_retained=True, **base)
             measurements['compact_seconds'] = round(time.monotonic() - stamp, 6)
-        cases[name] = {'closure': result.seal, 'compact': compact_id, 'qualifies': key(root, result, targets),
+        cases[name] = {'closure': result.seal, 'compact': compact_id, 'qualifies': qualification.key(record['build']),
                        'executions': executions, 'measurements': measurements}
         print(name, result.seal, f"{record['metrics']['wall_seconds']}s", flush=True)
         return result, (compact / manifest.MANIFEST, compact_id)
@@ -196,7 +193,7 @@ def run(directory, resume=None):
             cases['private-leaf']['executions']['second']['binary'] == cases['base']['executions']['second']['binary'],
             'private edit missed its reverse-dependent root or rebuilt an unrelated executable')
     (root / 'lean/Zcash/Shared.lean').write_text(FILES['lean/Zcash/Shared.lean'].replace(':= 9', ':= 19'))
-    shared, base = phase('shared-table', parent=base, expected=[25, 19, 7],
+    shared, base = phase(evidence._RUNTIME_PRODUCER, parent=base, expected=[25, 19, 7],
                          audit=['library', 'worker:Zcash.First', 'worker:Zcash.Second'], build=['first', 'second'])
     (root / 'lean/Zcash/Proof.lean').write_text(
         'module\nimport Zcash.Leaf\nprivate theorem privateEq (n : Nat) : n = n := Eq.trans rfl rfl\n'
@@ -206,20 +203,28 @@ def run(directory, resume=None):
     original = next(row for row in shared.export['declarations'] if row['name_text'] == 'carried')
     require(proved['premises'] != original['premises'] and proved['proof_dependencies'] != original['proof_dependencies']
             and proof.record['build'] == shared.record['build'], 'audit did not retain the changed proof-only closure')
-    (root / 'reference.py').write_text('def observe(x):\n    return int(x)\n')
-    (root / 'reader.py').write_text('def compare(x, expected):\n    return type(x) is int and x == expected\n')
-    (root / 'case.json').write_text(json.dumps({'expected': [25, 19, 7]}) + '\n')
-    fixture_case = 'fixture-oracle-reader-reconsumed'
+    fixture_case = evidence._RECONSUMED
     reader, base = phase(fixture_case, parent=base)
-    require(reader.export == proof.export and reader.record['build'] == proof.record['build'] and
+    evidence._check_reused_workers(reader.record, proof.record, shared.record)
+    inputs = directory / fixture_case / 'qualification'
+    qualification = evidence._Qualification(fixture_case, inputs)
+    require(reader.export == proof.export and
             cases[fixture_case]['qualifies'] != cases['proof-and-premise']['qualifies'] and
-            key(root, reader, targets, families=['first', 'second', 'native', 'right-context']) !=
+            qualification.key(reader.record['build'], families=[*targets, 'right-context']) !=
             cases[fixture_case]['qualifies'],
             'qualification retained a stale reader, expected source or case family')
-    expected = json.loads((root / 'case.json').read_text())['expected']
-    original_runtime = cases['shared-table']['executions']
-    cases[fixture_case]['reconsumption'] = {'producer': 'shared-table', 'expected': expected}
-    require([int(original_runtime[name]['stdout']) for name in targets] == expected, 'reconsumption failed')
+    producer = evidence._RUNTIME_PRODUCER
+    original_runtime = directory / producer / 'runtime'
+    original_executions = cases[producer]['executions']
+    cases[fixture_case]['reconsumption'] = qualification.replay(original_runtime, original_executions,
+                                                               reader.record['build'])
+    comparator = directory / evidence._CONTROL_READER
+    comparator.parent.mkdir(parents=True, exist_ok=True)
+    if not comparator.exists():
+        with comparator.open('xb') as stream:
+            stream.write(evidence._REJECTING_READER)
+    comparator_failure = evidence._comparator_rejection(inputs, comparator, qualification, original_runtime,
+                                                        original_executions, reader.record['build'])
     (root / 'lean/provider.c').write_text(FILES['lean/provider.c'].replace('return 7', 'return 11'))
     native, base = phase('linked-native-input', parent=base, expected=[25, 19, 11], build=['native'])
     require(native.export == reader.export and native.record['build']['native']['products'][
@@ -278,6 +283,7 @@ def run(directory, resume=None):
     cases['clean-full'] = {'effective': integrity.digest(full), 'source': source(clean),
                            'executions': executions, 'launches': producer.metrics['launches']}
     controls(directory, root, base, lib, apps, targets, cases)
+    cases['controls'][evidence._COMPARATOR_CONTROL] = comparator_failure
     write(directory / 'cases.json', cases)
     return cases
 
@@ -285,7 +291,7 @@ def run(directory, resume=None):
 def controls(directory, root, base, lib, apps, targets, cases):
     result = {}
     controls_dir = directory / 'controls'
-    controls_dir.mkdir()
+    controls_dir.mkdir(exist_ok=True)
 
     def reject(name, expected, action):
         try:
@@ -349,6 +355,6 @@ def controls(directory, root, base, lib, apps, targets, cases):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--resume', type=Path, help='independently selected seals of completed producer phases')
+    parser.add_argument('--resume', type=Path, help='independently selected seals of completed v2 producer phases')
     args = parser.parse_args()
     run(args.output.absolute(), None if args.resume is None else transport.load(args.resume.absolute()))

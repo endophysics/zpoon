@@ -32,7 +32,16 @@ digest = integrity.digest
 AUDITOR = 'Zcash.Meta.CompilerLowering'
 EXPORTER = 'lean/Zcash/Meta/IntegrityExport.lean'
 BUILD_FLAGS = ('--no-cache', '--rehash', '--fail-fast', '--no-ansi')
-PIN = re.compile(r'^Lean \(version 4\.37\.1, ([\w.-]+), commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release\)$')
+COMMIT = '6be762c4573d467cf3159beda61a8e74cc269a36'
+PIN = re.compile(rf'^Lean \(version 4\.37\.1, ([\w.-]+), commit {COMMIT}, Release\)$')
+TRACE_COMPILER = f'Lean 4.37.1, commit {COMMIT}'
+TRACE_HASH = re.compile(r'[a-f0-9]{16}')
+EMPTY_TRACE = '00000000000006bb'
+# Config, manifest and lean-toolchain occurrences for the admitted dependency
+# pins, including the executable Lakefiles. Changed code is not a new pin.
+PINNED_PACKAGE_CONFIG = 'f2385e5fd694637393674170323819b781d8b598c219480db031953553c739bf'
+LEAN_OPTIONS = ('pp.unicode.fun', 'autoImplicit', 'relaxedAutoImplicit')
+LAKE_COMMON = {'name', 'leanOptions', 'moreLeanArgs', 'allowNonModules', 'requiresModuleSystem'}
 
 
 @dataclass(frozen=True)
@@ -77,8 +86,80 @@ class UnresolvedClosure(integrity.IntegrityError):
     """The integration has no cache policy for these registered inputs."""
 
 
+def _lean_options(options, prefix=''):
+    return isinstance(options, dict) and all(
+        (name in LEAN_OPTIONS and type(value) is bool) or
+        (any(option.startswith(name + '.') for option in LEAN_OPTIONS) and _lean_options(value, name + '.'))
+        for key, value in options.items() for name in (prefix + key,))
+
+
+def _guard_config(config, registrations):
+    # Explicitly admit only fields with understood dependency behavior.
+    # Trace-excluded args, native compiler args, dynlibs/plugins, custom targets,
+    # dependencies and layout overrides must not slip through a denylist.
+    scopes = [('package', config, {'version', 'defaultTargets', 'require', 'lean_lib', 'lean_exe',
+                                   'packagesDir', 'lakeDir'})]
+    scopes.extend((f'lean_lib {entry.get("name")}', entry, {'roots', 'globs', 'srcDir'})
+                  for entry in config.get('lean_lib', []))
+    scopes.extend((f'lean_exe {entry.get("name")}', entry, {'root', 'moreLinkArgs'})
+                  for entry in config.get('lean_exe', []))
+    for scope, entry, allowed in scopes:
+        def reject(option):
+            # A normal Lake build may reuse the same stale native object. This
+            # is a hard refusal, not an invitation to run the full exporter.
+            raise ValueError(f'unregistered Lake dependency or compiler option ({scope}): {option}')
+
+        unsupported = entry.keys() - LAKE_COMMON - allowed
+        if unsupported:
+            reject(min(unsupported))
+        if not _lean_options(entry.get('leanOptions', {})):
+            reject('leanOptions')
+        args = entry.get('moreLeanArgs', [])
+        if not isinstance(args, list) or any(not isinstance(arg, str) or
+                                             not re.fullmatch(r'-DmaxRecDepth=[0-9]+', arg) for arg in args):
+            reject('moreLeanArgs')
+        if entry.get('srcDir', '.') not in ('.', 'vendor'):
+            reject('srcDir')
+        if 'moreLinkArgs' in allowed:
+            args = entry.get('moreLinkArgs', [])
+            if registrations is None:
+                # The clean/full control uses Producer's compiler runner
+                # directly, without requesting cache reuse.
+                if args and (not isinstance(args, list) or len(args) != 1 or not isinstance(args[0], str) or
+                             not re.fullmatch(r'\.lake/build/(?:[\w-]+/)*[\w-]+\.o', args[0])):
+                    reject('moreLinkArgs')
+            else:
+                registration = registrations.get(entry['name'])
+                expected = [] if registration is None else [Path(registration['output']).relative_to('lean').as_posix()]
+                if args != expected:
+                    reject('moreLinkArgs')
+
+
+def _trace_entries(rows, message):
+    require(isinstance(rows, list) and all(isinstance(row, list) and len(row) == 2 and
+                                          isinstance(row[0], str) for row in rows), message)
+    entries = dict(rows)
+    require(len(entries) == len(rows), message)
+    return entries
+
+
+def _regular_trace(path, message):
+    transport.regular(path)
+    trace = transport.load(path)
+    require(isinstance(trace, dict) and trace.get('synthetic') is False and
+            trace.get('schemaVersion') == '2025-09-10', message)
+    return trace
+
+
+def _recorded_path(name, message):
+    path = Path(name)
+    require(path.is_absolute() and '..' not in path.parts and path.as_posix() == name and
+            not any(c in name for c in ('\\', ':', '\x00')), message)
+    return path
+
+
 class Producer:
-    def __init__(self, root, request, lake, isolated):
+    def __init__(self, root, request, lake, isolated, *, registrations=None):
         self.root = root.resolve()
         self.package = self.root / 'lean'
         self.request = request
@@ -88,22 +169,36 @@ class Producer:
                         'lookup_seconds': 0.0, 'serialization_seconds': 0.0}
         self.cache = {}
         self.static = {}
-        # Do not let a candidate's ambient import paths, cache opts, compiler
-        # flags, plugin paths or dynamic loader overrides select dependencies.
+        self.object_hashes = {}
+        # Do not let ambient import paths, compiler flags, plugin paths or
+        # dynamic loader overrides select dependencies.
         guard = artifacts.require_fixture_package if isolated else artifacts.require_package
         guard(self.package)
         artifacts.guard_project_roots(self.package)
-        config = tomllib.loads((self.package / 'lakefile.toml').read_text())
-        for entry in (config, *config.get('lean_lib', []), *config.get('lean_exe', [])):
-            if (entry.keys() & {'moreLeanLibs', 'moreLeanPlugins', 'moreLinkObjs', 'extraDepTargets',
-                                'weakLeanArgs', 'weakLinkArgs'}
-                    or any(not re.fullmatch(r'-D[\w.]+=[\w.+-]+', arg) for arg in entry.get('moreLeanArgs', []))):
-                raise UnresolvedClosure('unregistered Lake dependency or compiler option')
+        _guard_config(tomllib.loads((self.package / 'lakefile.toml').read_text()), registrations)
+        toolchain = self.package / 'lean-toolchain'
+        transport.regular(toolchain)
+        require(toolchain.read_text().strip() == 'leanprover/lean4:v4.37.1', 'unapproved Lean toolchain selection')
+        self.package_pins = {} if isolated else artifacts.expected_git_packages()
+        self.package_config = []
+        for name, pin in self.package_pins.items():
+            directory = 'workspace/lean/.lake/packages/' + name + '/'
+            self.package_config.extend(directory + path for path in
+                                       (pin['configFile'], pin['manifestFile'], 'lean-toolchain'))
+            alternate = directory + ('lakefile.toml' if pin['configFile'] == 'lakefile.lean' else 'lakefile.lean')
+            path = self.physical(alternate)
+            if path.exists() or path.is_symlink():
+                raise UnresolvedClosure(f'alternate pinned Lake configuration: {name}')
+        if self.package_pins and digest(self.identities(self.package_config)) != PINNED_PACKAGE_CONFIG:
+            raise UnresolvedClosure('unregistered pinned Lake dependency configuration')
         startup = {'PATH': os.environ['PATH']}
         for name in ('HOME', 'ELAN_HOME'):
             if name in os.environ:
                 startup[name] = os.environ[name]
-        prefix = self.launch('locate-toolchain', [lake, 'env', 'lean', '--print-prefix'], self.package, env=startup)
+        # Do not load stale compiled dependency Lakefiles or their cached options.
+        startup_flags = [] if isolated else ['--reconfigure']
+        prefix = self.launch('locate-toolchain', [lake, *startup_flags, 'env', 'lean', '--print-prefix'],
+                             self.package, env=startup)
         self.prefix = Path(prefix.stdout.strip())
         require(self.prefix.is_absolute() and self.prefix.resolve() == self.prefix and self.prefix.is_dir(),
                 'unapproved compiler installation')
@@ -119,7 +214,6 @@ class Producer:
             artifacts.checked_lean_toolchain(self.root, version)
         self.version = version
         self.target = match[1]
-        self.package_pins = {} if isolated else artifacts.expected_git_packages()
 
     def launch(self, label, command, cwd, stdin=None, *, env=None):
         environment = self.env if env is None else env
@@ -196,13 +290,8 @@ class Producer:
         package = ['workspace/lean/lean-toolchain', 'workspace/lean/lakefile.toml',
                    'workspace/lean/lake-manifest.json']
         if not self.isolated:
+            package.extend(self.package_config)
             package.append('workspace/toolchains.lock.toml')
-            for name, pin in self.package_pins.items():
-                directory = 'workspace/lean/.lake/packages/' + name + '/'
-                for path in (pin['configFile'], pin['manifestFile'], 'lean-toolchain'):
-                    candidate = directory + path
-                    if self.physical(candidate).exists() or self.physical(candidate).is_symlink():
-                        package.append(candidate)
         else:
             package = [name for name in package if self.physical(name).exists()]
         compiler = {'compiler': self.version, 'target': self.target, 'host': platform.platform(),
@@ -286,66 +375,112 @@ class Producer:
             paths.update(self.static[source])
         return self.identities(paths)
 
-    def linked_inputs(self, target, provider):
-        binary = self.package / '.lake/build/bin' / target
-        paths = {self.encode(Path(str(binary) + suffix)) for suffix in ('', '.rsp', '.trace')}
-        rsp = binary.with_suffix('.rsp') if '.' not in target else Path(str(binary) + '.rsp')
-        trace = transport.load(Path(str(binary) + '.trace'))
-        require(trace['synthetic'] is False and trace['schemaVersion'] == '2025-09-10'
-                and re.fullmatch('[a-f0-9]{16}', trace['outputs']), f'unresolved native build trace: {target}')
-        require(binary.stat().st_mode & 0o111, f'non-executable linked product: {target}')
-        expected_hashes = {self.encode(binary): trace['outputs']}
-        provider_path = None if provider is None else self.root / transport.relative(provider.output)
-        provider_used = False
-        def link_path(arg):
-            file = Path(arg)
-            if not file.is_absolute():
-                file = self.package / file
-            if file.is_relative_to(self.prefix) or file.is_relative_to(self.root):
-                return file
-            # Lake leaves producer absolute paths in its cloned response files.
-            # Relocate only known generated object paths; never external inputs.
-            match = re.fullmatch(r'.*/(lean/\.lake/(?:packages/[^/]+/\.lake/)?build/ir/.+)', arg)
-            require(match is not None, f'unresolved native input: {arg}')
-            return self.root / transport.relative(match[1])
+    def _object_trace(self, path, module, source):
+        if path not in self.object_hashes:
+            message = f'unresolved compiler object trace: {path}'
+            record = _regular_trace(self.physical(path + '.trace'), message)
+            output = record.get('outputs', '')
+            require(isinstance(output, str) and output.endswith('.o') and
+                    TRACE_HASH.fullmatch(output[:-2]), message)
+            inputs = _trace_entries(record.get('inputs'), message)
+            caption = module + ':c'
+            require(inputs.keys() == {caption, self.target, TRACE_COMPILER,
+                                      'traceArgs: #[-O3, -DNDEBUG, -DLEAN_EXPORTING]'} and
+                    all(isinstance(value, str) and TRACE_HASH.fullmatch(value)
+                        for key, value in inputs.items() if key != caption), message)
+            contents = _trace_entries(inputs[caption], message)
+            require(len(contents) == 2 and contents.pop(TRACE_COMPILER, None) == inputs[TRACE_COMPILER], message)
+            name, content_hash = next(iter(contents.items()))
+            actual = _recorded_path(name, message)
+            expected = transport.relative(source.removeprefix('workspace/'))
+            require(actual.parts[-len(expected.parts):] == expected.parts and
+                    isinstance(content_hash, str) and TRACE_HASH.fullmatch(content_hash),
+                    f'wrong generated C input: {path}')
+            self.object_hashes[path] = output[:-2], content_hash
+        return self.object_hashes[path]
 
+    def _check_link_flags(self, flags):
+        # The remaining args may only select bundled toolchain inputs (or
+        # the pinned toolchain's implicit system libraries).
+        directories = {self.prefix / 'lib/lean', self.prefix / 'lib', self.prefix / 'lib/libc'}
+        libraries = {path.name.split('.')[0] for directory in directories if directory.is_dir()
+                     for path in directory.iterdir() if path.name.startswith('lib') and
+                     (path.suffix in ('.a', '.tbd', '.dylib') or '.so' in path.name)}
         passthrough = ('-Wl,-dead_strip', '-Wl,--gc-sections', '-fuse-ld=lld', '-pthread', '-ldl', '-lrt', '-lm', '-lpthread')
-        allowed_tools = {p.name for directory in (self.prefix / 'lib', self.prefix / 'lib/lean', self.prefix / 'lib/libc')
-                         if directory.is_dir() for p in directory.iterdir()}
-        args = iter(shlex.split(rsp.read_text()))
+        seen = set()
+        args = iter(flags)
         for arg in args:
             if arg in ('-L', '--sysroot'):
-                directory = Path(next(args, ''))
-                require(directory.is_absolute() and directory.resolve() == directory and
-                        directory.is_relative_to(self.prefix) and directory.is_dir(), f'unresolved link search path: {directory}')
-                continue
-            if arg in passthrough or (arg.startswith('-l') and any(file.split('.')[0] == 'lib' + arg[2:]
-                                                                   for file in allowed_tools)):
-                continue
-            require(not arg.startswith(('-', '@')), f'unresolved link flag: {arg}')
-            file = link_path(arg)
-            if file == provider_path:
-                provider_used = True
-                paths.add(self.encode(file))
-                continue
-            require(file.is_relative_to(self.package) and file.name.endswith(('.c.o', '.c.o.export')) and
-                    'build/ir/' in file.as_posix(), f'unregistered native link object: {arg}')
-            obj_trace = Path(str(file) + '.trace')
-            record = transport.load(obj_trace)
-            require(record['synthetic'] is False and record['schemaVersion'] == '2025-09-10'
-                    and re.fullmatch('[a-f0-9]{16}\\.o', record['outputs']), f'unresolved compiler object: {file}')
-            src = Path(str(file).removesuffix('.export').removesuffix('.o'))
-            candidates = [x for x in record['inputs'] if isinstance(x, list) and len(x) == 2 and
-                          isinstance(x[0], str) and x[0].endswith(':c')]
-            source_traces = [item for _, rows in candidates for item in rows
-                             if isinstance(item, list) and len(item) == 2 and item[0].endswith('.c')]
-            require(len(source_traces) == 1 and link_path(source_traces[0][0]) == src,
-                    f'wrong generated C input: {file}')
-            paths.update(self.encode(path) for path in (file, obj_trace, src))
-            expected_hashes[self.encode(file)] = record['outputs'][:16]
-            expected_hashes[self.encode(src)] = source_traces[0][1]
-        require(provider is None or provider_used, 'declared provider was not linked')
-        return self.identities(paths), expected_hashes
+                name = next(args, '')
+                directory = Path(name)
+                require(directory.as_posix() == name and directory.resolve() == directory and directory.is_dir() and
+                        (directory == self.prefix if arg == '--sysroot' else directory in directories),
+                        f'unresolved link search path: {name}')
+                key = (arg, name)
+            else:
+                require(arg in passthrough or (arg.startswith('-l') and 'lib' + arg[2:] in libraries),
+                        f'unresolved link flag or input: {arg}')
+                key = arg
+            require(key not in seen, f'duplicate linker argument: {key}')
+            seen.add(key)
+
+    def linked_inputs(self, target, module, files, registration):
+        binary = 'workspace/lean/.lake/build/bin/' + target
+        message = f'unresolved native build trace: {target}'
+        trace = _regular_trace(self.physical(binary + '.trace'), message)
+        output = trace.get('outputs')
+        require(isinstance(output, str) and TRACE_HASH.fullmatch(output), message)
+        path = self.physical(binary)
+        transport.regular(path)
+        require(path.stat().st_mode & 0o111, f'non-executable linked product: {target}')
+        _, provider_obj = manifest.provider_paths(registration)
+        link_args = [] if provider_obj is None else [provider_obj.removeprefix('workspace/lean/')]
+        caption = module + ':linkInfo'
+        inputs = _trace_entries(trace.get('inputs'), message)
+        metadata = {'LeanExe.exeOnlyLinkArgs: #[]', TRACE_COMPILER, self.target}
+        if 'darwin' in self.target:
+            metadata.add('MACOSX_DEPLOYMENT_TARGET: 99.0')
+        require(inputs.keys() == metadata | {caption} and inputs['LeanExe.exeOnlyLinkArgs: #[]'] == EMPTY_TRACE and
+                all(isinstance(inputs[key], str) and TRACE_HASH.fullmatch(inputs[key]) for key in metadata), message)
+        info = _trace_entries(inputs[caption], message)
+        options = 'Module.moreLinkArgs: #[' + ', '.join(link_args) + ']'
+        require(info.keys() == {'Module.moreLinkObjs', 'Module.moreLinkLibs', options} and
+                info['Module.moreLinkLibs'] == EMPTY_TRACE and
+                isinstance(info[options], str) and TRACE_HASH.fullmatch(info[options]) and
+                (link_args or info[options] == EMPTY_TRACE), f'unregistered linker trace inputs: {target}')
+        objects = manifest.native_objects(files)
+        traced = _trace_entries(info['Module.moreLinkObjs'], f'invalid linker object inventory: {target}')
+        require(len(traced) == len(objects) and bool(traced), f'incomplete or undeclared linker objects: {target}')
+        # A copied Lake build can carry the original absolute source root.
+        # The root module is always linked first; relocate that one origin,
+        # not arbitrary suffix matches for individual additions.
+        first_ref = next(iter(traced))
+        first = _recorded_path(first_ref, message)
+        root_obj = next((name for name, (owner, _) in objects.items() if owner == module), None)
+        require(root_obj is not None, f'unresolved native root module: {module}')
+        root_rel = transport.relative(root_obj.removeprefix('workspace/'))
+        require(len(first.parts) > len(root_rel.parts) and first.parts[-len(root_rel.parts):] == root_rel.parts,
+                f'wrong native link entry point: {target}')
+        origin = first.parents[len(root_rel.parts) - 1]
+        expected_hashes = {binary: output}
+        for ref, want in traced.items():
+            actual = _recorded_path(ref, message)
+            require(actual.is_relative_to(origin), f'foreign linker trace input: {ref}')
+            obj = 'workspace/' + actual.relative_to(origin).as_posix()
+            require(obj in objects and obj not in expected_hashes, f'unaccounted linker trace input: {ref}')
+            owner, source = objects[obj]
+            actual_hash, source_hash = self._object_trace(obj, owner, source)
+            require(actual_hash == want, f'linker input differs from its compiler trace: {obj}')
+            expected_hashes[obj] = actual_hash
+            expected_hashes[source] = source_hash
+        rsp = self.physical(binary + '.rsp')
+        transport.regular(rsp)
+        args = shlex.split(rsp.read_text())
+        prefix = [*traced, *link_args]
+        require(args[:len(prefix)] == prefix, f'linker response differs from registered trace inputs: {target}')
+        self._check_link_flags(args[len(prefix):])
+        products = manifest.linked_products(target, objects, provider_obj)
+        return self.identities(products), expected_hashes
 
     def verify_linked(self, hashes):
         if hashes:
@@ -386,6 +521,14 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
     selection, groups = _group_plan(library, applications, extra_modules, selected_targets)
     providers = {} if providers is None else providers
     require(providers.keys() <= selected_targets.keys(), 'provider without selected executable target')
+    registrations = {target: None if (spec := providers.get(target)) is None else
+                     {'sources': list(spec.sources), 'output': spec.output, 'compiler': 'bundled-clang-c-v1'}
+                     for target in selected_targets}
+    provider_paths = {target: manifest.provider_paths(registration) for target, registration in registrations.items()}
+    request.output.mkdir()
+    if request.logs is not None:
+        request.logs.mkdir()
+    producer = Producer(root, request, lake, isolated_fixture, registrations=registrations)
     base, base_id, base_store = None, None, None
     previous_audit, previous_build = {}, {}
     base_lookup = time.monotonic()
@@ -395,11 +538,7 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
         require(base['base'] is None, 'compact closure base required')
         previous_audit, previous_build = base['audit'], base['build']
     base_lookup = time.monotonic() - base_lookup
-    request.output.mkdir()
-    if request.logs is not None:
-        request.logs.mkdir()
     store = manifest.Objects(request.output, base=base_store)
-    producer = Producer(root, request, lake, isolated_fixture)
     context = producer.context(bool(selected_targets))
     prefixes = list(owned_prefixes)
     context['audit']['owned_prefixes'] = prefixes
@@ -418,15 +557,13 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
         # All exports execute the auditor; its compiled dependency changes have
         # broader impact than the roots' independent program graphs.
         reasons = {name: reason or 'exporter import closure changed' for name, reason in reasons.items()}
-    build_reasons, registrations, provider_sources = {}, {}, {}
+    build_reasons, provider_sources = {}, {}
     target_groups = {}
     for target, module in selected_targets.items():
         key = 'worker:' + module if module in applications else 'target:' + target
         target_groups[target] = key
-        spec = providers.get(target)
-        provider_sources[target] = {} if spec is None else producer.identities('workspace/' + path for path in spec.sources)
-        registrations[target] = None if spec is None else {'sources': list(spec.sources), 'output': spec.output,
-                                                            'compiler': 'bundled-clang-c-v1'}
+        source, _ = provider_paths[target]
+        provider_sources[target] = {} if source is None else {source: producer.identity(source)}
         row = previous_build.get(target)
         if row is None:
             build_reasons[target] = 'new selection'
@@ -450,18 +587,16 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
         if (producer.package / '.lake/build/lib/lean').exists():
             raise UnresolvedClosure('compiler or link inputs changed; a clean Lake artifact root is required')
     for target, reason in build_reasons.items():
-        spec = providers.get(target)
-        if reason is None or spec is None:
+        source, occurrence = provider_paths[target]
+        if reason is None or source is None:
             continue
-        output = root / transport.relative(spec.output)
-        require(output.parent.resolve() == output.parent and output.suffix == '.o' and
-                output.is_relative_to(producer.package / '.lake/build'), 'unsafe external provider output')
-        require(len(spec.sources) == 1 and spec.sources[0].endswith('.c'), 'unresolved native provider input set')
+        output = producer.physical(occurrence)
+        source_file = producer.physical(source)
+        require(output.parent.resolve() == output.parent, 'unsafe external provider output')
         previous = previous_build.get(target)
         if previous is not None and previous['registration'] == registrations[target] and (
                 previous['inputs'] == provider_sources[target] and
                 context['build']['tools'] == base['context']['build']['tools']):
-            occurrence = producer.encode(output)
             require(producer.identity(occurrence) == previous['products'][occurrence], 'substituted native provider artifact')
             continue
         if output.exists() or output.is_symlink():
@@ -471,9 +606,9 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
         # records what clang actually opened; reject undeclared includes.
         dependencies = output.with_suffix('.d')
         producer.launch('provider', [producer.clang, '-O2', '-nostdinc', '-MD', '-MF', str(dependencies),
-                                      '-c', str(root / spec.sources[0]), '-o', str(output)], producer.package)
+                                      '-c', str(source_file), '-o', str(output)], producer.package)
         _, colon, includes = dependencies.read_text().replace('\\\n', '').partition(':')
-        require(colon == ':' and shlex.split(includes) == [str(root / spec.sources[0])], 'unregistered native include')
+        require(colon == ':' and shlex.split(includes) == [str(source_file)], 'unregistered native include')
         trace = producer.package / '.lake/build/bin' / (target + '.trace')
         if trace.exists() or trace.is_symlink():
             transport.regular(trace)
@@ -518,17 +653,19 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
                                          relocated=True, env=producer.env,
                                          capture=lambda args, cwd, data: producer.launch('verify-modules', args, cwd, data))
     builds, native_hashes = {}, {}
-    for target in selected_targets:
+    for target, module in selected_targets.items():
+        files = rows[target_groups[target]]['files']
+        products, expected_hashes = producer.linked_inputs(target, module, files, registrations[target])
         if build_reasons[target] is None:
+            require(products == previous_build[target]['products'], f'unchanged linked products changed: {target}')
             builds[target] = previous_build[target]
         else:
-            products, expected_hashes = producer.linked_inputs(target, providers.get(target))
             native_hashes.update(expected_hashes)
             native = provider_sources[target]
             builds[target] = {'inputs': native, 'products': products, 'registration': registrations[target],
                               'key': digest({'context': context['build'], 'target': target,
                                              'registration': registrations[target],
-                                             'audit_inputs': rows[target_groups[target]]['files'], 'native_inputs': native})}
+                                             'audit_inputs': files, 'native_inputs': native})}
     producer.verify_linked(native_hashes)
     result = integrity.merge_selected_environment(exports['library'], ((name, exports['worker:' + name])
                                                   for name in applications))
