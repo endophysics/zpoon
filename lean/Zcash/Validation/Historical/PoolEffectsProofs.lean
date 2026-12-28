@@ -91,7 +91,7 @@ private theorem sourceStagedOut_eq {consensus : Consensus} {before after : Int}
   | none =>
       cases ironwood with
       | none =>
-          simp [bind] at checked
+          simp at checked
           simpa [Zcash.Pools.Orchard.Historical.balance] using checked.symm
       | some bundle =>
           have added : sourceCheckedAdd consensus before (max (-bundle.valueBalance) 0) = some after := by
@@ -101,20 +101,20 @@ private theorem sourceStagedOut_eq {consensus : Consensus} {before after : Int}
       cases ironwood with
       | none =>
           cases orchardResult : sourceCheckedAdd consensus before (max (-orchard.valueBalance) 0) with
-          | none => simp [bind, orchardResult] at checked
+          | none => simp [orchardResult] at checked
           | some withOrchard =>
-              simp [bind, orchardResult] at checked
+              simp [orchardResult] at checked
               rw [← checked, checkedAdd_eq orchardResult]
               simp [Zcash.Pools.Orchard.Historical.balance]
       | some ironwood =>
           cases orchardResult : sourceCheckedAdd consensus before (max (-orchard.valueBalance) 0) with
-          | none => simp [bind, orchardResult] at checked
+          | none => simp [orchardResult] at checked
           | some withOrchard =>
               cases ironwoodResult : sourceCheckedAdd consensus withOrchard
                   (max (-ironwood.valueBalance) 0) with
-              | none => simp [bind, orchardResult, ironwoodResult] at checked
+              | none => simp [orchardResult, ironwoodResult] at checked
               | some result =>
-                  simp [bind, orchardResult, ironwoodResult] at checked
+                  simp [orchardResult, ironwoodResult] at checked
                   rw [← checked, checkedAdd_eq ironwoodResult, checkedAdd_eq orchardResult]
                   simp [Zcash.Pools.Orchard.Historical.balance]
 
@@ -138,7 +138,7 @@ private theorem sourceStagedIn_eq {consensus : Consensus} {before after : Int}
   | none =>
       cases ironwood with
       | none =>
-          simp [bind] at checked
+          simp at checked
           simpa [Zcash.Pools.Orchard.Historical.balance] using checked.symm
       | some bundle =>
           have added : sourceCheckedAdd consensus before (max bundle.valueBalance 0) = some after := by
@@ -148,19 +148,19 @@ private theorem sourceStagedIn_eq {consensus : Consensus} {before after : Int}
       cases ironwood with
       | none =>
           cases orchardResult : sourceCheckedAdd consensus before (max orchard.valueBalance 0) with
-          | none => simp [bind, orchardResult] at checked
+          | none => simp [orchardResult] at checked
           | some withOrchard =>
-              simp [bind, orchardResult] at checked
+              simp [orchardResult] at checked
               rw [← checked, checkedAdd_eq orchardResult]
               simp [Zcash.Pools.Orchard.Historical.balance]
       | some ironwood =>
           cases orchardResult : sourceCheckedAdd consensus before (max orchard.valueBalance 0) with
-          | none => simp [bind, orchardResult] at checked
+          | none => simp [orchardResult] at checked
           | some withOrchard =>
               cases ironwoodResult : sourceCheckedAdd consensus withOrchard (max ironwood.valueBalance 0) with
-              | none => simp [bind, orchardResult, ironwoodResult] at checked
+              | none => simp [orchardResult, ironwoodResult] at checked
               | some result =>
-                  simp [bind, orchardResult, ironwoodResult] at checked
+                  simp [orchardResult, ironwoodResult] at checked
                   rw [← checked, checkedAdd_eq ironwoodResult, checkedAdd_eq orchardResult]
                   simp [Zcash.Pools.Orchard.Historical.balance]
 
@@ -326,7 +326,7 @@ theorem SourceOrdinaryEffects.occurrence {state : State} {height : Nat} {start f
             flows :: leadingContributions, trailingContributions, fee :: leadingFees, trailingFees,
             selectedPrevious, selectedFlows, selectedFee, ?_, ?_, .append effect leadingEffects,
             selectedEffect, trailingEffects, finalEq⟩
-          · simpa [split]
+          · simp [split]
           · simp [leadingLength]
 
 /-- The fee list in an indexed ordinary trace is exactly the ordered fee

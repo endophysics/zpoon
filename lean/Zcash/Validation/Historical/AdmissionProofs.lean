@@ -208,7 +208,7 @@ private theorem coinbase_bundles_success_source (era : Era) (coinbase : Transact
     simp [joins, spends] at emptyBundles
   cases commitments : coinbase.saplingCommitments <;> cases era <;>
     simp [Era.hasOrchard, SourceCoinbaseBundles, joins, spends, commitments, hasSaplingBundle,
-      Zcash.Pools.Sapling.hasBundle, noOrchardInputs, noOrchard, noIronwoodSpends] at permitted ⊢
+      Zcash.Pools.Sapling.hasBundle, noOrchardInputs] at permitted ⊢
     <;> exact ⟨noOrchard, noIronwoodSpends⟩
 
 private theorem founder_satisfied_source (consensus : Consensus) (height : Nat) (coinbase : Transaction)
@@ -257,11 +257,10 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
             · exact supported (by simpa [eraAt, valid, nu8, active, parameters] using activation.symm)
             · simp [eraAt, valid, nu8] at activation
     cases transactions : block.transactions with
-    | nil => simp [prepareBlock, selectAt_next, activation, supported, transactions, require] at accepted
+    | nil => simp [prepareBlock, selectAt_next, activation, transactions, require] at accepted
     | cons coinbase ordinary =>
-      simp only [prepareBlock, selectAt_next, activation, supported, transactions, require_bind_success, except_bind_success,
-        except_mapError_success, option_error_success, except_pure_success, exists_unit,
-        Except.ok.injEq, exists_eq_left] at accepted
+      simp only [prepareBlock, selectAt_next, activation, transactions, except_bind_success,
+        except_mapError_success, exists_unit] at accepted
       rcases accepted with ⟨shape, budget, headers, bip30, checked,
         coinbaseChecked, bip34Checked, emptyBundles, coinbaseFlags, permittedBundles, founders,
         orchardNullifiers, orchardAdded, orchardKnown, ironwoodNullifiers, ironwoodAdded,
@@ -269,8 +268,7 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
       cases amount : coinbaseOutputValue state.profile.consensus coinbase with
       | none => simp [amount] at remaining
       | some value =>
-          simp only [amount, require_bind_success, except_bind_success, except_pure_success,
-            require_success, exists_unit, Except.ok.injEq, exists_eq_left, exists_eq_right] at remaining
+          simp only [amount, except_bind_success, Except.ok.injEq] at remaining
           cases reward : checkedCoinbaseClaimAndDelta
               (policy state.profile.consensus (state.height + 1) era).rewards
               state.profile.consensus (state.height + 1) value folded.fees state.nsmValueBalance with
@@ -306,8 +304,9 @@ theorem prepareBlock_success_admission (state : State) (block : Block) (received
                       have permittedBundles' :
                           ((era = .heartwood || era = .canopy) || era.hasOrchard) ||
                             !hasSaplingBundle coinbase = true := by
-                        cases era <;> simpa [Era.hasOrchard, policy] using
-                          (require_success _ _).mp permittedBundles
+                        have permitted := (require_success _ _).mp permittedBundles
+                        cases era <;> simp [Era.hasOrchard, policy] at permitted ⊢
+                        all_goals exact permitted
                       have sourceBundles := coinbase_bundles_success_source era coinbase
                         ((require_success _ _).mp emptyBundles)
                         (by simpa [policy] using (require_success _ _).mp coinbaseFlags)

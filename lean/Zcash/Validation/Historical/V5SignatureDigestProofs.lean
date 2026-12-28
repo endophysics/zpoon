@@ -94,7 +94,7 @@ theorem V5BlockOccurrence.input_at {hash : Zcash.Primitives.Blake2b256.Interpret
   refine ⟨dtoInput, selected, ?_, rfl, rfl, rfl⟩
   obtain ⟨transactionId, authorization, _, _, assembly⟩ := occurrence.computed.roles
   rw [assembly]
-  simp [V5ComputedProjection.assemble, Body.transparentInputs, dtoInput, selected]
+  simp [V5ComputedProjection.assemble, Body.transparentInputs, dtoInput]
   exact ⟨wireInput, by simpa [fields] using selected, rfl, rfl, rfl⟩
 
 /-- The common context's complete vector is exactly the source-resolved list in

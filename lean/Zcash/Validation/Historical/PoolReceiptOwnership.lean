@@ -58,7 +58,7 @@ private theorem transactionJobs_not_append (state : State) (block : Block) (era 
   | cons _ _ ih =>
       simp only [semanticTransactionJobs, List.filter_append, List.filter_cons, filterOptional,
         joinSplits_not_append, ih, modernAppend, semanticBaseJob, Bool.false_eq_true, and_false,
-        ite_false, List.nil_append, List.append_nil]
+        ite_false, List.append_nil]
 
 private theorem canonicalAppendJobs {prepared : Prepared} (canonical : CanonicalPlan prepared) :
     prepared.jobs.filter modernAppend =

@@ -61,7 +61,7 @@ private theorem checkView_success {profile view p} (ok : checkView profile view 
     cases v : Zcash.Header.Equihash.verifyView chosen chosen.count view <;>
       simp [s, v, Except.mapError, bind, pure, Except.bind, Except.pure, throw] at ok
     case some.ok value =>
-      cases value <;> simp_all [throw]
+      cases value <;> simp_all
 
 /-- The candidate preflight has really checked this scope's original header. This contracts only
     the check's success, not the contents of any native receipt. -/

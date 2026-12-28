@@ -150,7 +150,10 @@ theorem BlockComputed.original_slice {hash : Zcash.Primitives.Blake2b256.Interpr
 /-- Successful field-admission checking returns precisely a retained admission
 witness. -/
 theorem checkAdmission_success {body : Body} {admission : PLift (DTOAdmission body)}
-    (accepted : checkAdmission body = .ok admission) : DTOAdmission body := admission.down
+    (accepted : checkAdmission body = .ok admission) : DTOAdmission body := by
+  cases checked : checkAdmission body with
+  | error error => simp [checked] at accepted
+  | ok witness => exact witness.down
 
 /-- A successful direct-view computation has a computed DTO with its returned
 admission witness; no digest-correctness callback enters the conclusion. -/
@@ -229,7 +232,7 @@ theorem computedAt_success_blockComputed {hash : Zcash.Primitives.Blake2b256.Int
         { bytes := raw, position := raw.size, limit := raw.size })
     (indexed : blockView.transactions[index]? = some (.v5 view))
     (accepted : computedAt hash blockView index = .ok transaction) :
-    ∃ admission : DTOAdmission (fields view), BlockComputed hash raw blockView index view transaction := by
+    ∃ _ : DTOAdmission (fields view), BlockComputed hash raw blockView index view transaction := by
   unfold computedAt at accepted
   rw [indexed] at accepted
   obtain ⟨admission, equal⟩ := fromView_success accepted

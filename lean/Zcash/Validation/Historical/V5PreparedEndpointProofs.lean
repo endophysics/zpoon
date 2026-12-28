@@ -43,8 +43,8 @@ theorem preparedContextAtRaw_source {sha : LegacyHash} {hash : V5Hash} {raw : By
             · cases checked : checkPredecessors sha hash 0 index blockView.transactions block.transactions with
               | error error =>
                 simp [preparedContextAtRaw, parsed, wireAt, dtoAt, compute, exactDTO, checked] at accepted
-              | ok unit =>
-                cases unit
+              | ok passed =>
+                cases passed
                 cases preparing : prepareBlock state block receivedAt with
                 | error error =>
                   simp [preparedContextAtRaw, parsed, wireAt, dtoAt, compute, exactDTO, checked, preparing] at accepted

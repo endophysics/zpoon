@@ -219,19 +219,17 @@ theorem prepareBlock_success_binding (state : State) (block : Block) (receivedAt
       subst era
       simp [prepareBlock, selectAt_next, activation] at accepted
     cases transactions : block.transactions with
-    | nil => simp [prepareBlock, selectAt_next, activation, supported, transactions, require] at accepted
+    | nil => simp [prepareBlock, selectAt_next, activation, transactions, require] at accepted
     | cons coinbase ordinary =>
-      simp only [prepareBlock, selectAt_next, activation, supported, transactions, require_bind_success, except_bind_success,
-        except_mapError_success, option_error_success, except_pure_success, exists_unit,
-        Except.ok.injEq, exists_eq_left] at accepted
+      simp only [prepareBlock, selectAt_next, activation, transactions, except_bind_success,
+        except_mapError_success, exists_unit] at accepted
       rcases accepted with ⟨shape, _, headers, bip30, checked, coinbaseShape, height,
         shielded, coinbaseFlags, bundle, founders, orchardNullifiers, orchardAdded, orchardKnown,
         ironwoodNullifiers, ironwoodAdded, ironwoodKnown, _, folded, ordinaryChecked, remaining⟩
       cases amount : coinbaseOutputValue state.profile.consensus coinbase with
       | none => simp [amount] at remaining
       | some value =>
-          simp only [amount, require_bind_success, except_bind_success, except_pure_success,
-            require_success, exists_unit, Except.ok.injEq, exists_eq_left, exists_eq_right] at remaining
+          simp only [amount, except_bind_success, Except.ok.injEq] at remaining
           cases claim : checkedCoinbaseClaimAndDelta
               (policy state.profile.consensus (state.height + 1) era).rewards
               state.profile.consensus (state.height + 1) value folded.fees state.nsmValueBalance with
@@ -357,7 +355,7 @@ theorem applyOrdinary_success_value_flow (state : State) (era : Era) (height tim
       next.fees = fold.fees + fee ∧
       (∀ spend ∈ transaction.saplingSpends, SourceKnownSaplingAnchor state spend.anchor) ∧
         (∀ bundle, transaction.orchard = some bundle → SourceKnownOrchardBundleAnchor state bundle) := by
-  simp only [applyOrdinary, require_bind_success, except_bind_success, except_pure_success,
+  simp only [applyOrdinary, except_bind_success,
     exists_unit, Prod.exists] at accepted
   rcases accepted with ⟨checked, ordinary, anchors, orchardAnchors, ironwoodAnchors, spent, previous, transparentInputs,
     spentCoinbase,
@@ -381,7 +379,7 @@ theorem applyOrdinary_success_value_flow (state : State) (era : Era) (height tim
               simp only [valueOutChecked, except_bind_success, Except.ok.injEq] at remaining
               rcases remaining with ⟨valueOutAlias, valueOutEqual, remaining⟩
               subst valueOutAlias
-              simp only [require_bind_success, except_bind_success, except_pure_success,
+              simp only [except_pure_success,
                 require_success, exists_unit] at remaining
               rcases remaining with ⟨conservation, feeMoney, sproutNullifiers, sproutChecked,
                 saplingNullifiers, saplingChecked, orchardNullifiers, orchardChecked,
@@ -442,7 +440,7 @@ private theorem transaction_checks_source (consensus : Consensus) (era : Era) (h
     cases h : transaction.orchard <;> simp_all
   refine ⟨sourceContext, ?_⟩
   cases era <;>
-    simp_all [Era.hasOrchard, SourceTransaction, SourceExpiry,
+    simp_all [Era.hasOrchard, SourceExpiry,
       SourceSaplingBalance, SourceOrchardBundle, SourceIronwoodBundle, SourceTransactionInputs, SourceTransactionOutputs,
       SourceSaplingComponentBounds, SourceJoinSplitMoney, SourceMoney,
       source_value_out_matches, source_shielded_in_matches, transactionShape, shieldedInputs,
@@ -503,17 +501,16 @@ theorem prepareBlock_success_transactions (state : State) (block : Block) (recei
   cases activation : eraAt state.profile.consensus (state.height + 1) with
   | none => exact (prepareBlock_no_era accepted activation).elim
   | some era =>
-    simp only [activation, Option.getD_some]
+    simp only [Option.getD_some]
     have supported : era ≠ .unsupportedNu7 := by
       intro unsupported
       subst era
       simp [prepareBlock, selectAt_next, activation] at accepted
     cases transactions : block.transactions with
-    | nil => simp [prepareBlock, selectAt_next, activation, supported, transactions, require] at accepted
+    | nil => simp [prepareBlock, selectAt_next, activation, transactions, require] at accepted
     | cons coinbase ordinary =>
-      simp only [prepareBlock, selectAt_next, activation, supported, transactions, require_bind_success, except_bind_success,
-        except_mapError_success, option_error_success, except_pure_success, exists_unit,
-        Except.ok.injEq, exists_eq_left] at accepted
+      simp only [prepareBlock, selectAt_next, activation, transactions, except_bind_success,
+        except_mapError_success, exists_unit] at accepted
       rcases accepted with ⟨shape, _, headers, bip30, checked, coinbaseShape, height,
         shielded, coinbaseFlags, bundle, founders, orchardNullifiers, orchardAdded, orchardKnown,
         ironwoodNullifiers, ironwoodAdded, ironwoodKnown, _, folded, ordinaryChecked, remaining⟩
@@ -547,7 +544,7 @@ private theorem engine_accept_history_result (prepared : Prepared) (completion :
       (prepared.before.height + 1) = true)
     (accepted : engineAccept prepared completion = .ok after) :
     ∃ history, after.history = some history ∧ engineExpectedHistory prepared history = true := by
-  simp only [engineAccept, acceptPrepared, require_bind_success, except_bind_success,
+  simp only [engineAccept, acceptPrepared, except_bind_success,
     except_pure_success, exists_unit] at accepted
   rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, ironwood, ironwoodLeaves,
     commitment, historyReturned, history, coinbaseKnown, coinbase, recovered, orchardRecovered,
@@ -566,7 +563,7 @@ private theorem engine_accept_history_result (prepared : Prepared) (completion :
 private theorem engine_accept_expected_commitment (prepared : Prepared) (completion : EngineCompletion)
     (after : State) (accepted : engineAccept prepared completion = .ok after) :
     engineExpectedCommitment prepared completion.sapling.root completion.blockCommitment = true := by
-  simp only [engineAccept, acceptPrepared, require_bind_success, except_bind_success,
+  simp only [engineAccept, acceptPrepared, except_bind_success,
     except_pure_success, exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, commitment, _⟩
   exact (require_success _ _).mp commitment
@@ -593,7 +590,7 @@ not a separately constructed record used only by the proof. -/
 private theorem engine_accepts_parent_and_indexes (prepared : Prepared) (completion : EngineCompletion)
     (after : State) (accepted : engineAccept prepared completion = .ok after) :
     ParentExtension prepared.before after prepared.block ∧ AtomicIndexEffects prepared after := by
-  simp only [engineAccept, acceptPrepared, require_bind_success, except_bind_success,
+  simp only [engineAccept, acceptPrepared, except_bind_success,
     except_pure_success, exists_unit] at accepted
   rcases accepted with ⟨sigops, sprout, sapling, orchard, orchardLeaves, ironwood, ironwoodLeaves,
     commitment, historyReturned, history, coinbaseKnown, coinbase, recovered, orchardRecovered,
@@ -658,17 +655,16 @@ theorem successful_receipt_shape (prepared : Prepared) (job : Job) (receipt : Re
     (success : engineReceiptSuccess prepared job receipt = true) :
     SourceReceiptShape prepared job receipt := by
   cases kind : job.kind <;>
-    simp_all [engineReceiptSuccess, successfulReceiptFor, kind, emptyReceiptData, noTreeResult,
+    simp_all [engineReceiptSuccess, successfulReceiptFor, emptyReceiptData, noTreeResult,
       noModernTrees, zeroCryptoCounts, SourceReceiptShape, SuccessfulNativeReceipt, SourceEmptyReceiptData,
-      SourceNoTreeResult, SourceNoModernResult, SourceZeroCryptoCounts, recovered_indices_source,
+      SourceNoTreeResult, SourceNoModernResult, SourceZeroCryptoCounts,
       Zcash.Pools.Orchard.Historical.actionCount]
   all_goals
     cases lookup : prepared.block.transactions[job.txIndex]? with
-    | none => simp_all [lookup, recovered_indices_source, Zcash.Pools.Orchard.Historical.actionCount]
+    | none => simp_all
     | some transaction =>
         cases orchard : transaction.orchard <;> cases ironwood : transaction.ironwood <;>
-          simp_all [lookup, orchard, ironwood, recovered_indices_source, SourceRecoveredIndices,
-            Zcash.Pools.Orchard.Historical.actionCount]
+          simp_all [recovered_indices_source, SourceRecoveredIndices]
 
 /-- Completion checks each exact request before it recurses to the remaining
 requests. Consequently a successful completion cannot omit, reorder, replace,
