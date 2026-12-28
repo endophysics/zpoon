@@ -1527,16 +1527,14 @@
       ],
       "depends_on": [],
       "spec": [
-        "Zcash.Pools.Sprout.NoteTree.RawCompression",
-        "Zcash.Pools.Sprout.NoteTree.Represents",
-        "Zcash.Pools.Sprout.NoteTree.Interprets",
+        "Zcash.Primitives.Sha256.Fips.Spec.compress",
+        "Zcash.Pools.Orchard.NoteTree.Represents",
         "Zcash.Pools.Sprout.NoteTree.Codec.Readable",
         "Zcash.Pools.Sprout.NoteTree.Codec.Canonical",
-        "Zcash.Validation.Historical.SproutConstruction.PlanSource",
-        "Zcash.Validation.Historical.SproutConstruction.InputEligible",
-        "Zcash.Validation.Historical.MixedBlockValidation.SproutAcceptedSource",
-        "Zcash.Validation.Historical.MixedBlockValidation.SproutParentInterprets",
-        "Zcash.Validation.Historical.MixedBlockValidation.ResidualSproutNativeMeanings"
+        "Zcash.Validation.Historical.semanticAllJoinSplits",
+        "Zcash.Validation.Historical.SourceSproutTrace",
+        "Zcash.Validation.Historical.SourceSproutCompletion",
+        "Zcash.Validation.Historical.MixedBlockValidation.Source"
       ],
       "exec": [
         "Zcash.Pools.Sprout.NoteTree.compress",
@@ -7429,7 +7427,7 @@
       "application_conditions": "Selected chain history initialized with the existing genesis checks and local profile empty-cache agreement. Appends and registered anchors denote the same source leaf prefixes; no imported-state authenticity is inferred.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Chain.Historical.Branch.SproutHistory",
+        "declaration": "Zcash.Chain.Historical.Branch.SourceEdge",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7491,7 +7489,7 @@
       "application_conditions": "Only the opt-in original-byte construction under supported historical admission. Later no-JoinSplit blocks preserve the exact current root, frontier and count. Staged source claims have explicit truthful digest and other tree channels.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validation.Historical.MixedBlockValidation.SproutAcceptedSource",
+        "declaration": "Zcash.Validation.Historical.MixedBlockValidation.Source",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7568,7 +7566,7 @@
       "application_conditions": "Uses the same prepared original block as the global append; checks each selected cache and per-input tree capacity. Allows older roots and nonadjacent or branching earlier intermediates.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validation.Historical.SproutConstruction.PlanSource",
+        "declaration": "Zcash.Validation.Historical.SourceSproutTrace",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7625,7 +7623,7 @@
       "application_conditions": "Applicable original historical formats including effective V2 aliases and respective PHGR/Groth16 JoinSplit wire fields. Adjacent transactions that contain no JoinSplits add nothing.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validation.Historical.SproutConstruction.CurrentSource",
+        "declaration": "Zcash.Validation.Historical.semanticAllJoinSplits",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7690,7 +7688,7 @@
       "application_conditions": "Supplied component cache interpretation does not prove ancestry; progress assumes the stated available space.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Pools.Sprout.NoteTree.Interprets",
+        "declaration": "Zcash.Pools.Sprout.NoteTree.Codec.Readable",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7757,7 +7755,7 @@
       "application_conditions": "All 256-bit node encodings; no field-element canonicality or layer personalization.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Pools.Sprout.NoteTree.RawCompression",
+        "declaration": "Zcash.Primitives.Sha256.Fips.Spec.compress",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7808,7 +7806,7 @@
       "application_conditions": "Only one connected certified history with its exact edge and prefix, never an abandoned branch merely sharing a height, txid or root. An MMR reset does not clear Sapling provenance.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validation.Historical.UtxoProvenance.RetainedSaplingLifecycle",
+        "declaration": "Zcash.Chain.Historical.Branch.SourceEdge",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7851,7 +7849,7 @@
       "application_conditions": "Proof-level only, with initial-root agreement, fixed history, actual source-bound verification transcript and supplied model laws. The runtime neither extracts nor requests private witnesses.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validation.Historical.UtxoProvenance.AcceptedSaplingLifecycle",
+        "declaration": "Zcash.Chain.Historical.SaplingHistory.SpendSite",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7912,7 +7910,7 @@
       "application_conditions": "The positive Spend has concrete statement meaning and a selected eligible anchor in the owning parent. Byte origin may select V4, V5 or V6; verified opening is separate.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validation.Historical.UtxoProvenance.SaplingOutputAt",
+        "declaration": "Zcash.Chain.Historical.SaplingHistory.OutputSite",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -7965,7 +7963,7 @@
       "application_conditions": "Compares a supplied valid path against a reference tree with the same root and in-capacity sequence; does not change statement admission.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Pools.Sapling.NoteTree.PathCollision",
+        "declaration": "Zcash.Pools.Sapling.NoteTree.referenceRoot",
         "meaning": "abstract-contract"
       },
       "executors": [

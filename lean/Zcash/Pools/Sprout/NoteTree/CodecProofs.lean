@@ -13,6 +13,34 @@ open Zcash.Types Zcash.Encoding.Fields Zcash.Encoding.Words
 
 attribute [local simp] pure throw MonadExceptOf.throw Except.pure
 
+def Bottom.left : Bottom → Hash32
+  | .even leaf => leaf
+  | .odd left _ => left
+
+def Bottom.right : Bottom → Option Hash32
+  | .even _ => none
+  | .odd _ node => some node
+
+def Bottom.ofLeaves (left : Hash32) : Option Hash32 → Bottom
+  | none => .even left
+  | some right => .odd left right
+
+theorem assemble_sourcePath (left : Hash32) (right : Option Hash32)
+    (parents : List (Option Hash32)) (h : Nat) :
+    assemble (Bottom.ofLeaves left right).tip parents h = sourcePath left right parents h := by
+  induction h with
+  | zero => cases right <;> rfl
+  | succ h ih =>
+    rw [assemble, sourcePath, ih]
+    cases parents[h]? with
+    | none => rfl
+    | some slot => cases slot <;> rfl
+
+private theorem occupied_eq (left : Hash32) (right : Option Hash32) (parents : List (Option Hash32)) :
+    occupied left right parents = some (assemble (Bottom.ofLeaves left right).tip parents (depth - 1)) := by
+  rw [assemble_sourcePath]
+  rfl
+
 private theorem bind_ok {x : Except Error α} {k : α → Except Error β} {v : β} :
     (x >>= k) = .ok v ↔ ∃ a, x = .ok a ∧ k a = .ok v := by
   cases x <;> simp [bind, Except.bind]
@@ -114,6 +142,7 @@ theorem readFrontier_iff {frontier : Tree} {cursor next : Cursor} :
         have hc' : LESpec 1 b parents.length c := by rwa [len]
         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at result
         have pair : occupied leaf right parents = frontier ∧ after = next := by
+          rw [occupied_eq]
           cases right <;> exact result
         rcases pair with ⟨rfl, rfl⟩
         exact .occupied lenBound hl hr hc' hp
@@ -125,7 +154,8 @@ theorem readFrontier_iff {frontier : Tree} {cursor next : Cursor} :
       exact ⟨none, _, hl, none, _, hr, 0, _, hc, by simp [depth, readSlots, bind, Except.bind]⟩
     | @occupied left first a right b c _ parents bound hl hr hc hp =>
       refine ⟨some left, a, hl, right, b, hr, parents.length, c, hc, ?_⟩
-      simp only [Nat.not_le.mpr bound, ite_false, bind_ok, Prod.exists, readSlots_iff]
+      have fits : parents.length < depth := bound
+      simp only [Nat.not_le.mpr fits, ite_false, bind_ok, Prod.exists, readSlots_iff, occupied_eq]
       exact ⟨parents, next, ⟨rfl, hp⟩, by cases right <;> rfl⟩
 
 private theorem OptionBytes.consumes {value : Option Hash32} {cursor next : Cursor}
@@ -176,10 +206,10 @@ theorem read_iff {bytes : ByteArray} {frontier : Tree} :
         have sameLimit : next.limit = bytes.size := consumed.limit_eq
         cases next
         simp_all [finish]
-      simpa only [Readable, same, endpoint] using wire
+      simpa only [Readable, same, endpoint, start, finish] using wire
     · simp [exactSize] at finishRead
   · intro spec
-    have parsed := readFrontier_iff.mpr spec
+    have parsed : readFrontier (start bytes) = .ok (frontier, finish bytes) := readFrontier_iff.mpr spec
     simp [read, parsed, finish, bind, Except.bind]
 
 private def Writes (emit : ByteArray → ByteArray) (rel : Cursor → Cursor → Prop) : Prop :=
@@ -273,7 +303,7 @@ theorem encode_canonical (tree : Tree) : Canonical (encode tree) tree := by
   cases tree with
   | none =>
     obtain ⟨a, b, hl, hr, hc⟩ := writesHeader none none 0 (by decide) ByteArray.empty ByteArray.empty
-    exact .empty (by simpa [encode, start] using hl) (by simpa using hr) (by simpa [encode, finish] using hc)
+    exact .empty (by simpa [encode] using hl) (by simpa using hr) (by simpa [encode] using hc)
   | some tip =>
     change Zcash.Pools.Orchard.NoteTree.Tip Hash32 (28 + 1) at tip
     let parents := trim (slots tip)
@@ -291,15 +321,14 @@ theorem encode_canonical (tree : Tree) : Canonical (encode tree) tree := by
     have layout := CanonicalBytes.occupied (trim_last (slots tip)) bound hl hr hc hp
     have baseEq (b : Bottom) : Bottom.ofLeaves b.left b.right = b := by cases b <;> rfl
     have rebuilt : occupied left right parents = (some tip : Tree) := by
-      change some (assemble (Bottom.ofLeaves base.left base.right).tip parents (depth - 1)) = some tip
-      rw [baseEq]
+      rw [occupied_eq, baseEq]
       exact congrArg some (assemble_shortest tip)
     rw [rebuilt] at layout
     have encoded : encode (some tip) = writeOccupied base parents := by
       change (match parts tip [] with | (b, p) => writeOccupied b p) = writeOccupied base parents
       rw [parts_nil tip]
     rw [encoded]
-    simpa [Canonical, start, finish, writeOccupied_fields, left, right] using layout
+    simpa [Canonical, writeOccupied_fields, left, right] using layout
 
 private theorem replayLE {first cursor next : Cursor} {out : ByteArray} {width value : Nat}
     (replay : AppendReplay first cursor out) (spec : LESpec width cursor value next) :
@@ -330,16 +359,17 @@ theorem encode_of_canonical {bytes : ByteArray} {tree : Tree}
   have first := AppendReplay.initial (start bytes)
   cases spec with
   | empty hl hr hc =>
-    simpa [start, finish, encode] using (replayLE (replayOption (replayOption first hl) hr) hc).original
+    simpa [start, encode] using (replayLE (replayOption (replayOption first hl) hr) hc).original
   | @occupied left _ _ right _ _ _ parents shortest bound hl hr hc hp =>
     have restore := (replaySlots (replayLE (replayOption (replayOption first hl) hr) hc) hp).original
     have short := trim_eq_self shortest
-    have len : parents.length ≤ depth - 1 := by omega
+    have len : parents.length ≤ depth - 1 := Nat.le_of_lt_succ bound
+    rw [occupied_eq]
     change (match parts (assemble (Bottom.ofLeaves left right).tip parents (depth - 1)) [] with
       | (base, slots) => writeOccupied base slots) = bytes
     rw [parts_assemble (Bottom.ofLeaves left right) parents (depth - 1) len, short]
     cases right <;>
-      simpa [writeOccupied_fields, Bottom.ofLeaves, Bottom.left, Bottom.right, start, finish] using restore
+      simpa [writeOccupied_fields, Bottom.ofLeaves, Bottom.left, Bottom.right, start] using restore
 
 theorem canonical_iff {bytes : ByteArray} {tree : Tree} : Canonical bytes tree ↔ encode tree = bytes :=
   ⟨encode_of_canonical, fun same => same ▸ encode_canonical tree⟩
