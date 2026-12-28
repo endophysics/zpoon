@@ -3,6 +3,7 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8ParallelPool
 import all Zcash.Runtime.NU8RedJubjubProofs
 import Zcash.Transaction.V7.Shielded.ReaderProofs
 public import Zcash.Runtime.NU8RedJubjubProofs
@@ -43,9 +44,16 @@ def EnteredBundles (b : Bundles) (p : NU8Acceptance.Providers) (plan : MixedShie
   ∀ a, result = .ok a → ∃ limits ref s t rows,
     b limits p.shielded plan ref s = .ok (.ok (a.shielded,rows)) t
 
-private theorem failed {b p plan e} : EnteredBundles b p plan (.error e) := by
-  intro a impossible
-  cases impossible
+@[expose] def EnteredRecovery (collect : NU8ParallelWire.RecoveryCollector) (c : Economics.Candidate)
+    (result : Except Failure Answers) : Prop :=
+  ∀ a, result = .ok a → ∃ ref s t, collect c.job ref s = .ok (.ok a.recovery) t
+
+private def Families (run : NU8Acceptance.Engines) (p : NU8Acceptance.Providers)
+    (c : Economics.Candidate) (plan : MixedShielded.Plan) (result : Except Failure Answers) : Prop :=
+  EnteredBundles run.bundles p plan result ∧ EnteredRecovery (run.recovery p.recoveryMode p.shielded) c result
+
+private theorem failed {run p c plan e} : Families run p c plan (.error e) :=
+  ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
 
 private theorem reached {α : Type} {x : IO α} {f : α → IO β} {s : World} {P : β → Prop}
     (k : ∀ a t, (∃ u, x s = .ok a u) → Returns (f a) t P) : Returns (x >>= f) s P := by
@@ -58,7 +66,7 @@ failure or a recovery failure. A returned success necessarily used the exact
 bundles returned by the one scheduled engine call in `collectWith`. -/
 private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log c plan s result t}
     (ran : NU8Acceptance.collectWith run p session log c plan s = .ok result t) :
-    EnteredBundles run.bundles p plan result := by
+    Families run p c plan result := by
   revert result t
   change Returns (NU8Acceptance.collectWith run p session log c plan) s _
   unfold NU8Acceptance.collectWith
@@ -101,14 +109,22 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
           case' pos => refine bindIO ?_; intro _ _
           all_goals
             refine bindIO ?_; intro rec _
-            refine bindIO ?_; intro values _
+            refine reached ?_; intro values _ ranRecovery
             refine bindIO ?_; intro _ _
             refine bindIO ?_; intro _ _
             apply ret
-            intro ans ok
             cases values with
-            | error f => cases ok
-            | ok replies => cases ok; obtain ⟨u,ran⟩ := ranBundle; exact ⟨limits,trace,_,u,rows,ran⟩
+            | error f => exact failed
+            | ok replies =>
+              refine ⟨?_,?_⟩
+              · intro ans ok
+                cases ok
+                obtain ⟨u,ran⟩ := ranBundle
+                exact ⟨limits,trace,_,u,rows,ran⟩
+              · intro ans ok
+                cases ok
+                obtain ⟨u,ran⟩ := ranRecovery
+                exact ⟨rec,_,u,ran⟩
   · exact ret failed
 
 /-- Strengthening discharged by the production concrete serial or bounded
@@ -144,9 +160,9 @@ theorem CheckedAnswers.redPallas_at {observe a build c w auth} (h : CheckedAnswe
 
 private theorem serial_answers {p session log c plan observe s a t}
     (ran : NU8Acceptance.collectWith
-      ⟨@NU8Transparent.collect,run session none observe,NU8Recovery.collect⟩ p session log c plan s = .ok (.ok a) t) :
+      ⟨@NU8Transparent.collect,run session none observe,NU8Recovery.selected⟩ p session log c plan s = .ok (.ok a) t) :
     CheckedAnswers observe plan a := by
-  obtain ⟨_,_,_,_,_,actual⟩ := collectWith_reached ran a rfl
+  obtain ⟨_,_,_,_,_,actual⟩ := (collectWith_reached ran).1 a rfl
   exact collected (session := session) (pool := none) (observe := observe) actual
 
 private theorem after_cleanup {x : IO α} {cleanup : IO Unit} {s out t}
@@ -172,7 +188,7 @@ private theorem parallel_answers {p session width log c plan observe s a t}
   obtain ⟨_,_,_,ran⟩ := entered ran
   obtain ⟨pool,_,_,ran⟩ := entered ran
   obtain ⟨_,body,_⟩ := after_cleanup ran
-  obtain ⟨_,_,_,_,_,actual⟩ := collectWith_reached body a rfl
+  obtain ⟨_,_,_,_,_,actual⟩ := (collectWith_reached body).1 a rfl
   exact collected (session := session) (pool := some pool) (observe := observe) actual
 
 /-- The concrete branch of the production attempt's collector: dispatch
@@ -182,7 +198,7 @@ def configuredCollect (p : NU8Acceptance.Providers) (session : Nat)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) : IO (Except Failure Answers) :=
   match p.workers with
   | none => NU8Acceptance.collectWith
-    ⟨@NU8Transparent.collect,run session none observe,NU8Recovery.collect⟩ p session log c plan
+    ⟨@NU8Transparent.collect,run session none observe,NU8Recovery.selected⟩ p session log c plan
   | some workers => NU8Acceptance.schedule p session workers log c plan (some observe)
 
 theorem configured_answers {p session log observe c plan s a t}
@@ -191,5 +207,41 @@ theorem configured_answers {p session log observe c plan s a t}
   cases workers : p.workers with
   | none => exact serial_answers (by simpa only [configuredCollect,workers] using ran)
   | some width => exact parallel_answers (by simpa only [configuredCollect,workers] using ran)
+
+private theorem created {plan : Parallel.Plan} {pool s t}
+    (ran : NU8ParallelPool.create plan s = .ok pool t) :
+    pool.plan = plan ∧ 0 < plan.owner.limits.workers := by
+  unfold NU8ParallelPool.create at ran
+  split at ran
+  · rename_i valid
+    obtain ⟨_,_,_,ran⟩ := entered ran
+    obtain ⟨_,_,_,ran⟩ := entered ran
+    obtain ⟨_,_,_,ran⟩ := entered ran
+    cases ran
+    simp at valid
+    exact ⟨rfl,valid.1⟩
+  · cases ran
+
+/-- Reach the actual single recovery exchange even with local signature
+observers enabled. In parallel it is the very exchange owned by that pool. -/
+theorem configured_recovery {p session log observe c plan s a t}
+    (ran : configuredCollect p session log observe c plan s = .ok (.ok a) t) :
+    (match p.workers with
+     | none => EnteredRecovery (NU8Recovery.selected p.recoveryMode p.shielded) c (.ok a)
+     | some _ => ∃ pool, pool.plan.owner.candidate = c ∧ 0 < pool.plan.owner.limits.workers ∧
+        EnteredRecovery (NU8ParallelWire.recoverySelected pool p.recoveryMode p.shielded) c (.ok a)) := by
+  cases workers : p.workers with
+  | none =>
+    simp only [configuredCollect,workers] at ran
+    exact (collectWith_reached ran).2
+  | some width =>
+    simp only [configuredCollect,workers] at ran
+    unfold NU8Acceptance.schedule at ran
+    obtain ⟨_,_,_,ran⟩ := entered ran
+    obtain ⟨_,_,_,ran⟩ := entered ran
+    obtain ⟨pool,_,launched,ran⟩ := entered ran
+    obtain ⟨_,body,_⟩ := after_cleanup ran
+    obtain ⟨poolPlan,positive⟩ := created launched
+    exact ⟨pool,by rw [poolPlan]; rfl,by rw [poolPlan]; exact positive,(collectWith_reached body).2⟩
 
 end Zcash.Runtime.NU8RedJubjub

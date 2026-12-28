@@ -229,7 +229,7 @@ def remaining (p : NU8Acceptance.Providers) (log : Log) (c : Economics.Candidate
     | .ok pair => pure pair
   if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
   let trace ← IO.mkRef []
-  let recovery ← NU8Recovery.collect p.shielded c.job trace
+  let recovery ← NU8Recovery.selected p.recoveryMode p.shielded c.job trace
   let exchanges ← trace.get
   log.modify (("recovery",toJson exchanges) :: ·)
   return recovery.map fun replies => ⟨t.answers,t.old,shielded,replies⟩

@@ -375,14 +375,16 @@ _IRONWOOD_TARGET = "ironwood_client"
 _EQUIHASH_TARGET = "equihash_client"
 _NU8_RED_JUBJUB_TARGET = "nu8_redjubjub_client"
 _NU8_PEDERSEN_TARGET = "NU8ProtocolPedersen"
+_NU8_RECOVERY_TARGET = "NU8LocalRecovery"
 _NU8_EQUIHASH_PUBLICATION_TARGET = "NU8EquihashRuntime"
 _NU8_EQUIHASH_PUBLICATION = "Zcash.Runtime.NU8EquihashPublication"
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
-                     _NU8_PEDERSEN_TARGET, _NU8_EQUIHASH_PUBLICATION_TARGET}
+                     _NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_EQUIHASH_PUBLICATION_TARGET}
 _EXPERIMENTAL_BRIDGES = {
     _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
     _NU8_RED_JUBJUB_TARGET: "Zcash.Experimental.NU8.Acceptance.RedJubjub",
     _NU8_PEDERSEN_TARGET: "Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory",
+    _NU8_RECOVERY_TARGET: "Zcash.Experimental.NU8.Acceptance.LocalRecovery",
     "V7Lifecycle": LEGACY_PROOF_CLIENTS["V7Lifecycle"],
 }
 _LINKED_STARTUP_TIMEOUT = 30
@@ -401,6 +403,7 @@ _PUBLIC_TARGETS = {
     "redjubjub_balance": ("RedJubjubBalance", ()),
     _NU8_RED_JUBJUB_TARGET: ("NU8RedJubjubClient", ()),
     _NU8_PEDERSEN_TARGET: ("NU8ProtocolPedersen", ()),
+    _NU8_RECOVERY_TARGET: ("NU8LocalRecovery", ()),
     _EQUIHASH_TARGET: ("EquihashClient", ()),
     "grouphash_client": ("GroupHashClient", ()),
     "sapling_grouphash_client": ("SaplingGroupHashClient", ()),
@@ -590,7 +593,8 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         for target in selected:
             if target in _PUBLIC_TARGETS:
                 module, _ = _PUBLIC_TARGETS[target]
-                directory = ROOT / "examples/downstream" if target == _NU8_PEDERSEN_TARGET else example
+                directory = (ROOT / "examples/downstream"
+                             if target in {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET} else example)
                 source = directory / f"{module}.lean"
             else:
                 module = target
@@ -648,7 +652,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                         raise ValueError("Ironwood job changed during consumer execution")
                 elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance",
                                 _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, "sapling_grouphash_client", "pedersen_client",
-                                _NU8_PEDERSEN_TARGET, "sapling_prf_client", "recovery_keys_client",
+                                _NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, "sapling_prf_client", "recovery_keys_client",
                                 "chacha20poly1305_client", "recovery_commitment_client",
                                 "recovery_local_installed"}:
                     args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []

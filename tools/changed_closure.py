@@ -124,8 +124,12 @@ class Producer:
     def launch(self, label, command, cwd, stdin=None, *, env=None):
         environment = self.env if env is None else env
         cpu, started = _child_cpu(), time.monotonic()
+        # A cold maintained proof build can exceed ten minutes. As with the
+        # uncached build, let the enclosing job own the full process tree's
+        # deadline; killing Lake alone strands writers in the artifact store.
+        timeout = None if label == 'lake-build' and not self.isolated else 600
         result = subprocess.run(command, cwd=cwd, input=stdin, env=environment,
-                                capture_output=True, text=True, timeout=600)
+                                capture_output=True, text=True, timeout=timeout)
         row = {'kind': label, 'argv': command, 'cwd': str(cwd), 'exit': result.returncode,
                'wall_seconds': round(time.monotonic() - started, 6), 'cpu_seconds': _elapsed(cpu)}
         if self.logs is not None:

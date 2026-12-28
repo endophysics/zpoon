@@ -123,6 +123,15 @@ name = "NU8PedersenRuntime"
 [[lean_lib]]
 name = "NU8EquihashRuntime"
 
+# Explicit experimental client, not part of the stable default inventory.
+[[lean_exe]]
+name = "NU8LocalRecovery"
+root = "NU8LocalRecovery"
+
+[[lean_exe]]
+name = "NU8RecoveryAction"
+root = "NU8RecoveryAction"
+
 # Explicit opt-in; its root imports the reviewed experimental consumer set.
 [[lean_lib]]
 name = "NU8Consumer"

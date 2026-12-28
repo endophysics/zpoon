@@ -127,6 +127,47 @@ Run `python3 -B tools/public_consumer.py --target NU8EquihashRuntime` for
 the opt-in proof client. This is not a proof of native agreement, compiled
 runtime behavior, public ancestry, availability, or mining/security.
 
+## Local Ironwood coinbase recovery
+
+Both `nu8_acceptance` and `nu8_selection` accept `--local-recovery` or
+`--compare-recovery` after the optional Equihash flag and before
+`--local-bonsai` or `--legacy-h600`. For example:
+`--parallel 2 --local-sinsemilla --local-redjubjub --local-pedersen --local-equihash --local-recovery --local-bonsai`.
+Omit both recovery flags for unchanged native recovery. An optional
+`--recovery-worker PATH` immediately after the recovery flag position
+selects a separate recovery executable without changing the shielded
+authorization worker. Local mode never invokes that recovery executable.
+
+The local job consumes the first original bounded coinbase, including its
+authorization bytes, and the original ordered V6 or V7 Ironwood Action
+views. V5 and absent Ironwood have no recovery work. Zero value does not
+remove an Action. The Lean producer runs the existing full zero-OVK
+construction, including both authenticated decryptions, key agreement,
+DiversifyHash and NoteCommit, before the unchanged economic checker.
+It does not change authorizations, eligible recipients, payouts,
+fees, reserves or lockboxes.
+
+Local attempt observations identify `lean-ironwood-v3` and retain the
+generation, original Action intervals, complete plaintext and ordered
+call prefix, including the failing stage for a reached invalid note.
+These rows are not SDK observations. Comparison additionally runs the
+native worker for each nonempty recovery job and requires exact ordered
+agreement, including plaintext and calls; a native negative must agree
+on the failing Action ordinal. A disagreement, unavailable worker,
+foreign or malformed response does not constitute a consensus-invalid
+note. The native SDK frame is source-bound; the generation is owned
+by the one-shot Lean exchange, not echoed by the SDK.
+
+The optional mode uses the same one-job scheduling and publication
+barrier. Failed acceptance or a failed private replacement does not
+install state. The proof client `examples/downstream/NU8LocalRecovery.lean`
+recovers a genuine V7 Action by public APIs and demonstrates indexed
+accepted-output readback. The selected recovery theorem removes only
+external recovery-operation truth; original source, represented parent,
+nonlocal authorization, tree and header interpretations, and runtime
+coordination remain required where used. It is not a proof of AEAD
+security, provider availability or public-network deployment.
+
 ## Protocol-derived Sapling trees
 
 `nu8_acceptance` and `nu8_selection` accept `--local-pedersen` after

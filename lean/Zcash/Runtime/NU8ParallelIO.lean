@@ -4,6 +4,8 @@ import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8ParallelPool
+import all Zcash.Runtime.NU8Recovery
+import all Zcash.Runtime.NU8ParallelWire
 import all Zcash.Runtime.NU8DriverWork
 import all Zcash.Runtime.NU8DriverReplies
 public import Zcash.Runtime.NU8ParallelRefinement
@@ -18,8 +20,8 @@ open NU8DriverReplies (Returns ret bindIO)
 /-- The actual code between plan allocation and diagnostic publication.
 The serial case reduces to `NU8DriverWork.production`. -/
 private def engines : Option NU8ParallelPool.Pool → NU8Acceptance.Engines
-  | none => ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.collect⟩
-  | some pool => ⟨NU8ParallelVM.collect pool,NU8ParallelWire.shielded pool,NU8ParallelWire.recovery pool⟩
+  | none => ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.selected⟩
+  | some pool => ⟨NU8ParallelVM.collect pool,NU8ParallelWire.shielded pool,NU8ParallelWire.recoverySelected pool⟩
 
 abbrev Result := Except Failure Answers
 abbrev Scripts := Except NU8Transparent.CollectFailure NU8Transparent.Collected
@@ -50,7 +52,7 @@ def bundles (u : Context) (p : MixedShielded.Plan) (k : NU8MixedShieldedWire.Lim
   (engines u.pool).bundles k u.providers.shielded p log
 
 def recover (u : Context) (c : Economics.Candidate) (log : IO.Ref (List Json)) :=
-  (engines u.pool).recovery u.providers.shielded c.job log
+  (engines u.pool).recovery u.providers.recoveryMode u.providers.shielded c.job log
 
 def Emitted (x : IO α) (a : α) : Prop := ∃ before after, x before = .ok a after
 
@@ -283,6 +285,7 @@ structure Environment (c : Economics.Candidate) (p : MixedShielded.Plan) where
     (original (ctx pool providers true log) c) c.prepared inputs
   transport : NU8ParallelWireIO.Transport (limits pool) providers.shielded packet
   oneShot : NU8ParallelRecoveryIO.Native providers.shielded c.job raw
+  nativeRecovery : providers.recoveryMode = ⟨.native, none⟩
 
 def Environment.build (e : Environment c p) := e.providers.scripts.pq.identity
 def Environment.cap (e : Environment c p) := e.pool.plan.owner.limits.oldTranscriptBytes
@@ -348,14 +351,25 @@ private theorem bundle {e : Environment c p} {mode log trace a}
     obtain ⟨eq,rows⟩ := NU8ParallelWireIO.scheduled e.handles e.workers.1 e.transport ran
     exact ⟨eq,fun _ => rows⟩
 
+private theorem default_recovery (exe : String) :
+    NU8Recovery.selected ⟨.native, none⟩ exe = NU8Recovery.collect exe := by
+  funext j log
+  simp [NU8Recovery.selected]
+
 private theorem single {e : Environment c p} {mode log trace r}
     (sr : Emitted (recover (ctx e.pool e.providers mode log) c trace) r) :
     r = e.model.recovery ∧ (mode = true → ∃ rows,
       NU8ParallelRecoveryIO.Entered e.pool e.providers.shielded c.job e.raw rows) := by
   obtain ⟨s,t,ran⟩ := sr
+  unfold recover at ran
   cases mode with
-  | false => exact ⟨NU8ParallelRecoveryIO.reference e.oneShot ran,by simp⟩
+  | false =>
+    change NU8Recovery.selected e.providers.recoveryMode e.providers.shielded c.job trace s = _ at ran
+    rw [e.nativeRecovery,default_recovery] at ran
+    exact ⟨NU8ParallelRecoveryIO.reference e.oneShot ran,by simp⟩
   | true =>
+    change NU8ParallelWire.recoverySelected e.pool e.providers.recoveryMode e.providers.shielded c.job trace s = _ at ran
+    rw [e.nativeRecovery, NU8ParallelWire.recoverySelected, default_recovery] at ran
     obtain ⟨eq,rows⟩ := NU8ParallelRecoveryIO.scheduled e.oneShot e.handles e.workers.1 ran
     exact ⟨eq,fun _ => rows⟩
 

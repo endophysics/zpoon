@@ -1,5 +1,9 @@
+module
+
 import Zcash.Runtime.NU8Recovery
 import Zcash.Pools.Orchard.WireV5.Exec
+meta import Zcash.Runtime.NU8Recovery
+meta import Zcash.Pools.Orchard.WireV5.Exec
 
 open Lean Zcash.Pools.Orchard Zcash.Runtime Zcash.Experimental.NU8.Economics
 
@@ -22,7 +26,7 @@ def recoverAction (json : Json) : Except String Json := do
       ("recipient",toJson (LegacyIdentity.encodeHex o.recipient)),("value",toJson o.value),
       ("plaintextVersion",toJson o.plaintextVersion),("calls",toJson (calls.map NU8Recovery.callJson))]
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let input ← IO.getStdin
   let output ← IO.getStdout
   repeat

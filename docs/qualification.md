@@ -750,6 +750,19 @@ If the Lean upgrade identity source changed, run
 view with `python3 -B tools/zpoon.py docs`. Do not hand-edit either derived
 file or treat reselection as a qualification run.
 
+For a reusable export add `--closure-output DIR --closure-retain-artifacts`
+to `contract diff` or `contract update --apply`. Name extra registered Lake
+workers with repeated `--closure-target NAME`. Reuse requires both
+`--closure-base BASE/closure.json` and `--closure-base-sha256 SHA256`,
+where the digest is independently supplied. Output directories must be new.
+`--closure-checkpoint` compares against the uncached exporter on the
+installed build; for an independent clean build use `--export-sha256`
+with its complete export digest instead. Neither check reruns a campaign.
+Use `python3 -I -S -B tools/closure_readback.py verify DIR/closure.json
+--sha256 SHA256 --require-retained` (plus `--base BASE/closure.json
+--base-sha256 BASE_SHA256` for a delta) for detached logical readback.
+This authenticates the producer's compiled evidence, not a local kernel run.
+
 ## 3. Run the registered checks
 
 Use the [native setup and fixture recipes](native-checks.md) to provision

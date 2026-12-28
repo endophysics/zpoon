@@ -77,7 +77,7 @@ private theorem task {exe j raw s r t} (law : Native exe j raw)
   | ok row w =>
     simp only [EIO.toBaseIO,h] at ran
     cases ran
-    unfold NU8ParallelWire.recover at h
+    unfold NU8ParallelWire.recover NU8ParallelWire.recoverUsing at h
     obtain ⟨_,_,_,h⟩ := thenIO h
     obtain ⟨v,_,call,h⟩ := thenIO h
     obtain ⟨_,_,_,h⟩ := thenIO h
@@ -99,7 +99,7 @@ theorem scheduled {pool : Pool} {exe j raw log s r t} (law : Native exe j raw)
     (handles : Handles) (positive : 0 < pool.plan.owner.limits.workers)
     (ran : recovery pool exe j log s = .ok r t) :
     r = interpret j raw ∧ ∃ rows, Entered pool exe j raw rows := by
-  unfold recovery at ran
+  unfold recovery recoveryUsing at ran
   obtain ⟨_,_,_,ran⟩ := thenIO ran
   cases skip : (!j.ready || j.actions.isEmpty) with
   | true =>
