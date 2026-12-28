@@ -9,8 +9,10 @@ namespace Zcash.Validation.Historical.JoinSplitPlan
 open Zcash.Types (Hash32)
 open Zcash.Encoding.Fields (Cursor Span BytesSpec appendLE appendLE_size appendLE_prefix
   bytesSpec_span_valid bytesSpec_length)
-open Zcash.Encoding.Words (Hash32WireSpec)
+open Zcash.Encoding.Words (Hash32WireSpec UInt32WireSpec)
 open Zcash.Pools.Sprout
+open Zcash.Transaction
+open Zcash.Transaction.JoinSplitAuthorization (AuthorizationView AuthorizationWireSpec AuthorizationOptionWireSpec)
 
 /-- The order on the original raw bytes, independent of the fast append
 implementation. The personalization is a BLAKE parameter-block field. -/
@@ -157,5 +159,95 @@ theorem proofPayload_size {description : SproutSource.Description} {first last :
   obtain ⟨_, afterScalars, _, scalar, proof⟩ := scalarAndProof wire
   rw [← scalar.consumes.bytes_eq]
   exact (Span.extract_size (bytesSpec_span_valid proof)).trans (bytesSpec_length proof)
+
+private theorem authSizesFromTail {α : Type} {items : List α} {option : Option AuthorizationView}
+    {auth : AuthorizationView} {before after : Cursor}
+    (tail : AuthorizationOptionWireSpec before items option after) (present : option = some auth) :
+    (auth.publicKey.extract before.bytes).size = 32 ∧ (auth.signature.extract before.bytes).size = 64 := by
+  subst option
+  cases items with
+  | nil => cases tail
+  | cons _ _ =>
+    have wire : AuthorizationWireSpec before auth after := tail
+    exact wire.materialize_sizes
+
+private theorem u32Bytes {before after : Cursor} {v : UInt32}
+    (wire : UInt32WireSpec before v after) : after.bytes = before.bytes := by
+  obtain ⟨_, le, _⟩ := wire
+  exact le.1.bytes_eq
+
+private theorem viewAuthWidths {view : TransactionView} {auth : AuthorizationView}
+    (wire : Supported.ViewWireSpec view.supported.cursor view.supported view.supported.next)
+    (present : view.authorization = some auth) :
+    (auth.publicKey.extract view.bytes).size = 32 ∧ (auth.signature.extract view.bytes).size = 64 := by
+  cases view with
+  | effectiveV2 v =>
+    change EffectiveV2.ViewWireSpec v.cursor v _ at wire
+    obtain ⟨_, _, _, _, _, _, _, _, version, _, inputs, outputs, lock, joins, tail⟩ := wire
+    have same := (joins.advances Wire.elementMinimum).2.1.trans
+      ((u32Bytes lock).trans ((outputs.advances Transparent.Wire.outputWireMinimum).2.1.trans
+        ((inputs.advances Transparent.Wire.inputWireMinimum).2.1.trans version.1.1.bytes_eq)))
+    have widths := authSizesFromTail tail present
+    rw [same] at widths
+    exact widths
+  | v3 v =>
+    change V3.ViewWireSpec v.cursor v v.next at wire
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, version, group, _, inputs, outputs, lock, _, expiry, joins, tail⟩ := wire
+    have same := (joins.advances Wire.elementMinimum).2.1.trans
+      ((u32Bytes expiry).trans ((u32Bytes lock).trans ((outputs.advances Transparent.Wire.outputWireMinimum).2.1.trans
+        ((inputs.advances Transparent.Wire.inputWireMinimum).2.1.trans
+          ((u32Bytes group).trans version.1.1.bytes_eq)))))
+    have widths := authSizesFromTail tail present
+    rw [same] at widths
+    exact widths
+  | v4 v =>
+    change V4.ViewWireSpec v.cursor v v.next at wire
+    obtain ⟨_, _, _, _, envelope, _, body⟩ := wire
+    obtain ⟨_, _, _, _, _, _, _, _, _, inputs, outputs, lock, _, expiry, _, balance, spends, saplingOutputs,
+      joins, tail, _⟩ := body
+    have same := (joins.advances Groth16Wire.elementMinimum).2.1.trans
+      ((saplingOutputs.advances Zcash.Pools.Sapling.WireV4.Output.elementMinimum).2.1.trans
+        ((spends.advances Zcash.Pools.Sapling.WireV4.Spend.elementMinimum).2.1.trans
+          (balance.1.bytes_eq.trans ((u32Bytes expiry).trans ((u32Bytes lock).trans
+            ((outputs.advances Transparent.Wire.outputWireMinimum).2.1.trans
+              ((inputs.advances Transparent.Wire.inputWireMinimum).2.1.trans envelope.advances.2.1)))))))
+    have widths := authSizesFromTail tail present
+    rw [same] at widths
+    exact widths
+
+/-- The selected original key, signature and computed digest have exactly the
+sizes at the Ed25519 boundary, without assuming that any point decodes. -/
+theorem authorization_widths {sourceSha sourceBlake sha blake cursor projection prepared inventory tx}
+    (source : MixedBlockProjection.Source sourceSha sourceBlake cursor projection)
+    (planned : plan sha blake prepared projection = .ok inventory) (selected : tx ∈ inventory) :
+    tx.authorization.input.key.size = 32 ∧ tx.authorization.input.signature.size = 64 ∧
+      tx.authorization.input.message.size = 32 := by
+  obtain ⟨view, atView, auth, key, signature, signing⟩ := authorization_source source planned selected
+  obtain ⟨wire, bytes, _⟩ := (SproutSource.mixed_wire source).transaction_at atView
+  have widths := viewAuthWidths wire auth
+  rw [TransactionView.bytes, bytes] at widths
+  refine ⟨by rw [key]; exact widths.1, by rw [signature]; exact widths.2, ?_⟩
+  cases view <;> obtain ⟨d, _, eq⟩ := signing <;> exact eq ▸ d.property
+
+/-- Complete original inputs to hSig, including the 128-byte width
+and its separate fixed parameter-block personalization. -/
+theorem proof_hSig_original {sourceSha sourceBlake sha blake cursor projection prepared inventory tx row}
+    (source : MixedBlockProjection.Source sourceSha sourceBlake cursor projection)
+    (planned : plan sha blake prepared projection = .ok inventory) (selected : tx ∈ inventory)
+    (rowSelected : row ∈ tx.proofs) :
+    let offset := row.site.description.span.start
+    row.hSigMessage =
+      cursor.bytes.extract (offset + 208) (offset + 240) ++
+      cursor.bytes.extract (offset + 48) (offset + 80) ++
+      cursor.bytes.extract (offset + 80) (offset + 112) ++
+      tx.authorization.authorization.publicKey.extract cursor.bytes ∧
+    row.hSigMessage.size = 128 ∧ row.hSig = blake hSigPersonalization row.hSigMessage := by
+  obtain ⟨_, _, _, originalKey, _, _⟩ := authorization_source source planned selected
+  have width := (authorization_widths source planned selected).1
+  obtain ⟨first, last, wire, same, _, _, _, _, message, digest, _, _⟩ :=
+    proof_bytes_source source planned selected rowSelected
+  have fromBytes := hSigMessage_original wire tx.authorization.input.key
+  exact ⟨by simpa only [same, originalKey] using message.trans fromBytes,
+    by rw [message]; exact hSigMessage_size _ _ _ _ width, digest⟩
 
 end Zcash.Validation.Historical.JoinSplitPlan

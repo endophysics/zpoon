@@ -58,6 +58,21 @@ theorem check_success {sha blake prepared projection receipts inventory}
       subst result
       exact ⟨rfl, (compareCalls_iff _ _).mp matched⟩
 
+/-- A complete receipt sequence succeeds precisely when it matches the
+source-derived inventory. No proof-validity premise is used by this checker. -/
+theorem check_iff {sha blake prepared projection receipts inventory} :
+    check sha blake prepared projection receipts = .ok inventory ↔
+      plan sha blake prepared projection = .ok inventory ∧
+        Matches inventory.calls (receipts.filter receiptSelected) := by
+  refine ⟨check_success, ?_⟩
+  rintro ⟨planned, matched⟩
+  unfold check compare
+  rw [planned]
+  change ((compareCalls inventory.calls (receipts.filter receiptSelected)).bind
+    (fun _ => .ok inventory)) = .ok inventory
+  rw [(compareCalls_iff _ _).mpr matched]
+  rfl
+
 theorem Matches.find {calls : List Call} {receipts : List Receipt} (matchAll : Matches calls receipts)
     {call : Call} (row : call ∈ calls) : ∃ receipt ∈ receipts, call.matches receipt := by
   induction matchAll with
