@@ -196,7 +196,21 @@ fn read_bounded_stdin() -> Result<Vec<u8>> {
 }
 
 fn hash_request(request: HashRequest) -> Result<HashResponse> {
-    if request.version.is_some_and(|version| version != 6) {
+    let version_in_scope = match (request.version, request.request) {
+        (None | Some(6), _) => true,
+        (Some(4), Some(3)) => matches!(
+            request.stage,
+            Stage::Prevouts
+                | Stage::Sequence
+                | Stage::Outputs
+                | Stage::JoinSplits
+                | Stage::SaplingSpends
+                | Stage::SaplingOutputs
+                | Stage::Final
+        ),
+        _ => false,
+    };
+    if !version_in_scope {
         bail!("unsupported explicit digest version");
     }
     let personalization = decode_personalization(&request.personalization)?;

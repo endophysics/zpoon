@@ -169,10 +169,19 @@ inductive TransportError where
 
 abbrev Transport := ExceptT TransportError IO
 
+private def versionInScope (request : Request) : Bool :=
+  match request.version, request.signingRequest with
+  | none, _ | some 6, _ => true
+  | some 4, some 3 =>
+    match request.stage with
+    | .prevouts | .sequence | .outputs | .joinSplits | .saplingSpends | .saplingOutputs | .final => true
+    | _ => false
+  | _, _ => false
+
 private def requestInRange (request : Request) : Bool :=
   request.job < 2 ^ 64 && request.occurrence < 2 ^ 64 && request.index < 2 ^ 64 &&
     (match request.signingRequest with | none => true | some ordinal => decide (ordinal < 2 ^ 64)) &&
-    (match request.version with | none => true | some version => decide (version = 6))
+    versionInScope request
 
 /-- The selected local actor preserves the native coordinate and framing
 domain even though it doesn't write this request to a pipe. -/

@@ -12,6 +12,9 @@ public import Zcash.Validation.Historical.SaplingTreeValidation
 public import Zcash.Validation.Historical.SigopsExec
 public import Zcash.Validation.Historical.ScriptExecutionExec
 public import Zcash.Validation.Historical.SaplingAuthorizationExec
+public import Zcash.Validation.Historical.SaplingV4Exec
+public import Zcash.Validation.Historical.JoinSplitPlan.Staged
+public import Zcash.Primitives.Sha256.Exec
 public import Zcash.Validation.Historical.IronwoodRecoveryExec
 public import Zcash.Validation.Historical.SaplingRecoveryExec
 public import Zcash.Commitments.HistoryAuthorization.Exec
@@ -57,6 +60,8 @@ inductive Error where
   | sproutCurrentComparison
   | sproutTraceComparison
   | saplingInputs (error : SaplingAuthorization.Error)
+  | saplingV4Inputs (error : SaplingAuthorization.Error)
+  | joinSplitInputs (error : JoinSplitPlan.Error)
   | ironwoodRecovery (error : IronwoodRecovery.Error)
   | saplingRecovery (error : SaplingRecovery.Error)
   deriving DecidableEq
@@ -216,6 +221,13 @@ def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed 
   (CheckedHistory.planCompleted checked.scope.prepared notes.selected completed checked.combined)
     |>.mapError historyFailure
 
+/-- Legacy JoinSplit authorization uses local SHA-256. The staged path still
+associates each of the two digest responses with its exact request. -/
+@[no_expose]
+def joinSplitSha (requests : List Zcash.Primitives.Sha256.Batch.Request) :
+    List Zcash.Primitives.Sha256.Batch.Reply :=
+  requests.map fun request => ⟨request, (Zcash.Primitives.Sha256.hash request.input).val⟩
+
 /-- Checked construction precedes both MMR phases. Neither the old opaque
 append provider nor a caller chooses the installed tree values. -/
 @[no_expose]
@@ -228,6 +240,9 @@ def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Si
   let notes ← planNotes scope receipts
   let _ ← (SaplingAuthorization.check blake scope.commitments.projection receipts).mapError .saplingInputs
   let _ ← (ScriptExecution.check blake scope.commitments.projection scope.prepared receipts).mapError .scriptExecution
+  let _ ← (SaplingV4.check blake scope.prepared scope.commitments.projection receipts).mapError .saplingV4Inputs
+  let _ ← (JoinSplitPlan.check Zcash.Primitives.Sha256.hash blake scope.prepared
+    scope.commitments.projection receipts).mapError .joinSplitInputs
   let modern ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
     (NoteTreeValidation.plan notes.inputs notes.native)).mapError .noteTree
   let compared ← compareSapling modern computed
@@ -283,6 +298,11 @@ def finishM [Monad m] (exchange : List Request → m (List Reply))
       SaplingAuthorization.checkM exchange job scope.commitments.projection receipts)
     let _ ← ExceptT.mk ((·.mapError Error.scriptExecution) <$>
       ScriptExecution.checkM exchange job scope.commitments.projection scope.prepared receipts)
+    let _ ← ExceptT.mk ((·.mapError Error.saplingV4Inputs) <$>
+      SaplingV4.checkM exchange job scope.prepared scope.commitments.projection receipts)
+    let _ ← ExceptT.mk ((·.mapError Error.joinSplitInputs) <$>
+      JoinSplitPlan.checkM (fun requests => pure (joinSplitSha requests)) exchange job scope.prepared
+        scope.commitments.projection receipts)
     let built ← ExceptT.mk ((·.mapError Error.noteTreeTransport) <$>
       NoteTreeStaged.run noteExchange (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
     let modern ← ExceptT.mk (pure (built.mapError Error.noteTree))

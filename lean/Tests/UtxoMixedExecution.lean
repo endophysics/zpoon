@@ -325,6 +325,8 @@ private def validationCode : MixedBlockValidation.Error → String
   | .sproutCurrentComparison => "sprout_current_comparison"
   | .sproutTraceComparison => "sprout_trace_comparison"
   | .saplingInputs error => s!"sapling_inputs: {reprStr error}"
+  | .saplingV4Inputs error => s!"sapling_v4_inputs: {reprStr error}"
+  | .joinSplitInputs error => s!"joinsplit_inputs: {reprStr error}"
   | .ironwoodRecovery error => s!"ironwood_recovery: {reprStr error}"
   | .saplingRecovery error => s!"sapling_recovery: {reprStr error}"
   | .staged error => s!"staged_commitments: {reprStr error}"
