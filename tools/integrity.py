@@ -491,7 +491,10 @@ _NU8_LOCAL_OPERATIONS = frozenset({
     "Zcash.Experimental.NU8.Acceptance.RedJubjub.Check",
     "Zcash.Validation.Historical.SinsemillaExchange",
 })
-_NU8_HEADER_OPERATIONS = _NU8_LOCAL_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.ProtocolEquihash"}
+_NU8_RECOVERY_OPERATIONS = frozenset({"Zcash.Experimental.NU8.Economics.LocalRecovery"})
+_NU8_HEADER_OPERATIONS = _NU8_LOCAL_OPERATIONS | _NU8_RECOVERY_OPERATIONS | {
+    "Zcash.Experimental.NU8.Acceptance.ProtocolEquihash",
+}
 _HISTORY_RECOVERY_APIS = {
     "Zcash.Validation.Historical.ConcretePedersen",
     "Zcash.Validation.Historical.RecoveryKeys",
@@ -515,6 +518,7 @@ _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Runtime.Historical.Pallas.Main": {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
+    "Zcash.Runtime.NU8EconomicsProbe": _NU8_RECOVERY_OPERATIONS,
     "Zcash.Runtime.NU8AcceptanceProbe": _NU8_HEADER_OPERATIONS,
     "Zcash.Runtime.NU8SelectionMain": _NU8_HEADER_OPERATIONS,
     "Zcash.Runtime.NU8Pallas.Transition": _NU8_HEADER_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
