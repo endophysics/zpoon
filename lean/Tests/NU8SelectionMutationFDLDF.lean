@@ -15,6 +15,6 @@ theorem fdldf_separates (p q : Path) (s : State)
     (hq : q.image.phase = .modern {s with fdldf := s.fdldf + 1})
     (same : sequence p = sequence q) : ¬ Matches p q := by
   simp [Matches, hp, hq, RetainedCore.Phase.ConsensusEq, Acceptance.ConsensusEq,
-    Branch.SproutEq, Branch.NotePoolEq, same] <;> omega
+    Branch.SproutEq, Branch.NotePoolEq, same]
 
 end Zcash.Experimental.NU8.Selection

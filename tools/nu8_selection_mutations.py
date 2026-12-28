@@ -83,12 +83,9 @@ def _check_result(output, entry, terminal, expected_failure, witness_line):
         marker = f'{module_path(terminal)}:{witness_line}:'
         if text.count('error:') != 1 or marker not in text:
             raise ValueError('unexpected witness diagnostic: ' + str(path))
-        if terminal == EXEC_WITNESS:
+        if terminal in (EXEC_WITNESS, FDLDF_WITNESS):
             if 'unsolved goals' not in text:
-                raise ValueError('ranking witness did not expose a false goal')
-        elif terminal == FDLDF_WITNESS:
-            if 'omega could not prove' not in text:
-                raise ValueError('FDLDF witness did not expose a false goal')
+                raise ValueError('selection witness did not expose a false goal')
         elif not any(x in text for x in ('Type mismatch', 'Application type mismatch')):
             raise ValueError('arithmetic witness did not expose a type mismatch')
 
@@ -98,8 +95,6 @@ def _witness_line(source, name):
     start = next(i for i, line in enumerate(lines) if line.startswith('theorem ' + name + ' '))
     if name == 'source_add_once':
         return next(i + 1 for i in range(start, len(lines)) if lines[i].startswith('  exact '))
-    if name == 'fdldf_separates':
-        return next(i + 1 for i in range(start, len(lines)) if lines[i].rstrip().endswith('<;> omega'))
     # Unsolved goals are reported at the enclosing `by`.
     return next(i + 1 for i in range(start, len(lines)) if lines[i].rstrip().endswith(':= by'))
 

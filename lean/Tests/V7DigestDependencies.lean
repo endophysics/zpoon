@@ -2,8 +2,9 @@ module
 
 import Lean
 import Lean.Util.CollectAxioms
--- The private stableRoots traversal below loads the full umbrella directly.
--- Keep the digest declaration environment independent of concrete Pallas.
+-- The audit loads the umbrella's private graph. Give Lake the build edge
+-- without adding the umbrella to the digest's runtime dependencies.
+meta import Zcash
 import Zcash.Spec
 import Zcash.Exec
 import Zcash.Proofs

@@ -99,7 +99,7 @@ theorem extraKey : CompleteOnly extra [a] ∧ ¬ Exact extra [a] := by
 -- Membership without payload equality admits an entry a ↦ b.
 theorem wrongValue : MembershipOnly wrong [a] ∧ ¬ Exact wrong [a] := by
   have found : wrong[a]? = some b := by
-    simp [wrong, Std.TreeMap.getElem?_insert]
+    simp [wrong]
   constructor
   · intro key value lookup
     simp only [wrong, Std.TreeMap.getElem?_insert] at lookup
@@ -125,7 +125,7 @@ theorem earlierAndForeign :
     simp [Ne.symm ac, Ne.symm bc]
   · intro key value
     rw [extraExact]
-    simp [or_comm, or_left_comm, or_assoc]
+    simp [or_comm]
 
 open Lean Elab Command
 
