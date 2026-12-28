@@ -32,6 +32,7 @@
 #include "key_io.h"
 #include "consensus/funding.h"
 #include "transaction_projection.hpp"
+#include "modern_joinsplit.hpp"
 #include "oracle_tracking.hpp"
 #include "equihash_mining.hpp"
 
@@ -206,6 +207,7 @@ public:
             const boost::filesystem::path spend = dir / "sapling-spend.params";
             const boost::filesystem::path output = dir / "sapling-output.params";
             const boost::filesystem::path sprout = dir / "sprout-groth16.params";
+            sprout_vk = SproutVerificationKey(sprout);
             const auto a = spend.native(), b = output.native(), c = sprout.native();
             librustzcash_init_zksnark_params(reinterpret_cast<const codeunit*>(a.c_str()), a.size(), reinterpret_cast<const codeunit*>(b.c_str()), b.size(), reinterpret_cast<const codeunit*>(c.c_str()), c.size());
             active = true;
@@ -213,7 +215,9 @@ public:
     }
     ~Parameters() { if (active) ECC_Stop(); }
     const CChainParams& chainparams() const { return Params(); }
+    const std::string& SproutKey() const { return sprout_vk; }
 private:
+    std::string sprout_vk;
     bool active;
     ECCVerifyHandle verify_handle;
 };
@@ -254,6 +258,9 @@ public:
         UniValue caps(UniValue::VOBJ);
         caps.pushKV("phgr", UniValue(false)); caps.pushKV("sproutGroth16", UniValue(true)); caps.pushKV("sapling", UniValue(true));
         caps.pushKV("history", UniValue(true)); caps.pushKV("fullOracle", UniValue(true));
+        caps.pushKV("sproutInputObservations", UniValue(true));
+        // Direct librustzcash calls are not a BatchValidator observation.
+        caps.pushKV("saplingV4BatchObservations", UniValue(false));
         reply.pushKV("capabilities", caps); reply.pushKV("genesis", ProjectBlock(genesis)); reply.pushKV("genesisRaw", Hex(genesis.raw));
         reply.pushKV("emptySproutRoot", sprout.root().GetHex()); reply.pushKV("emptySproutFrontier", Hex(Encode(sprout)));
         reply.pushKV("emptySaplingRoot", sapling.root().GetHex()); reply.pushKV("emptySaplingFrontier", Hex(Encode(sapling)));
@@ -299,7 +306,7 @@ private:
         if (kind == 2) return JoinSplitSignature(job, tx, height, js_index);
         if (kind == 3) return Receipt(job, false, "unsupported_phgr");
         if (kind == 4) return SproutAppend(job);
-        if (kind == 5) return SproutGroth(job, tx, js_index);
+        if (kind == 5) return SproutGroth(job, tx, height, js_index);
         if (kind == 6) return Sapling(job, tx, height);
         if (kind == 7) return SaplingAppend(job);
         if (kind == 8) return AnchorTrace(job);
@@ -309,8 +316,37 @@ private:
     }
     UniValue Header(const UniValue& job, uint64_t tx_index, uint64_t js_index) const { if (tx_index || js_index || Field(job, "previousOutputs").size() || !String(Field(job, "sproutFrontier"), "sproutFrontier").empty() || !String(Field(job, "saplingFrontier"), "saplingFrontier").empty()) throw WireError("header has foreign context"); if (!CheckEquihashSolution(&current.block, parameters.chainparams().GetConsensus())) return Receipt(job, false, "equihash"); if (!CheckProofOfWork(current.block.GetHash(), current.block.nBits, parameters.chainparams().GetConsensus())) return Receipt(job, false, "proof_of_work"); bool mutated = false; const uint256 root = current.block.BuildMerkleTree(&mutated); uint64_t sigops = 0; for (const CTransaction& item : current.block.vtx) sigops += GetLegacySigOpCount(item); if (root != current.block.hashMerkleRoot) return Receipt(job, false, "merkle", sigops, root.GetHex(), mutated); return Receipt(job, !mutated, mutated ? "mutated" : "ok", sigops, root.GetHex(), mutated); }
     UniValue Scripts(const UniValue& job, const CTransaction& tx, uint64_t height, uint64_t js_index) const { if (js_index || !String(Field(job, "sproutFrontier"), "sproutFrontier").empty() || !String(Field(job, "saplingFrontier"), "saplingFrontier").empty()) throw WireError("script job contains shielded context"); const UniValue& previous = Field(job, "previousOutputs"); if (tx.IsCoinBase()) return Receipt(job, previous.empty(), previous.empty() ? "ok" : "foreign_previous_outputs"); if (previous.size() != tx.vin.size()) throw WireError("previousOutputs must bind every transparent input"); PrecomputedTransactionData txdata(tx); uint64_t sigops = 0; const uint32_t branch = CurrentEpochBranchId(static_cast<int>(height), parameters.chainparams().GetConsensus()); for (size_t i = 0; i < tx.vin.size(); ++i) { const UniValue& prev = previous[i]; RequireKeys(prev, {"scriptPubKey", "value"}); const int64_t amount = Integer(Field(prev, "value"), "previousOutputs.value"); if (amount < 0 || amount > MAX_MONEY) throw WireError("previous output amount out of range"); const std::vector<unsigned char> bytes = HexBytes(Field(prev, "scriptPubKey"), "previousOutputs.scriptPubKey", 100000); CScript script(bytes.begin(), bytes.end()); ScriptError error = SCRIPT_ERR_OK; if (!VerifyScript(tx.vin[i].scriptSig, script, SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY, TransactionSignatureChecker(&tx, i, amount, txdata), branch, &error)) return Receipt(job, false, "script", sigops); if (script.IsPayToScriptHash()) sigops += script.GetSigOpCount(tx.vin[i].scriptSig); } return Receipt(job, true, "ok", sigops); }
-    UniValue JoinSplitSignature(const UniValue& job, const CTransaction& tx, uint64_t height, uint64_t js_index) const { if (js_index || !Field(job, "previousOutputs").empty() || !String(Field(job, "sproutFrontier"), "sproutFrontier").empty()) throw WireError("joinsplit signature job has foreign context"); if (tx.vJoinSplit.empty()) throw WireError("joinsplit signature targets no JoinSplit"); CScript empty; const uint32_t branch = CurrentEpochBranchId(static_cast<int>(height), parameters.chainparams().GetConsensus()); const uint256 hash = SignatureHash(empty, tx, NOT_AN_INPUT, SIGHASH_ALL, 0, branch); int (*verify)(const unsigned char*, const unsigned char*, unsigned long long, const unsigned char*) = parameters.chainparams().GetConsensus().NetworkUpgradeActive(static_cast<int>(height), Consensus::UPGRADE_CANOPY) ? &librustzcash_zebra_crypto_sign_verify_detached : &crypto_sign_verify_detached; const bool ok = verify(tx.joinSplitSig.bytes, hash.begin(), 32, tx.joinSplitPubKey.bytes) == 0; return Receipt(job, ok, ok ? "ok" : "joinsplit_signature"); }
-    UniValue SproutGroth(const UniValue& job, const CTransaction& tx, uint64_t index) const { if (!Field(job, "previousOutputs").empty()) throw WireError("Sprout Groth16 job has previous output context"); if (index >= tx.vJoinSplit.size()) throw WireError("JoinSplit index out of range"); if (!boost::get<libzcash::GrothProof>(&tx.vJoinSplit[index].proof)) return Receipt(job, false, "not_sprout_groth16"); ProofVerifier verifier = ProofVerifier::Strict(); const bool ok = verifier.VerifySprout(tx.vJoinSplit[index], tx.joinSplitPubKey); return Receipt(job, ok, ok ? "ok" : "sprout_groth16", 0, "", false, "", "", "", "", 1); }
+    static void CheckJoinSplitContext(const UniValue& job) {
+        if (!Field(job, "previousOutputs").empty() || !Field(job, "sproutAnchorTrees").empty() ||
+            !Field(job, "history").isNull() || !String(Field(job, "sproutFrontier"), "sproutFrontier").empty() ||
+            !String(Field(job, "saplingFrontier"), "saplingFrontier").empty())
+            throw WireError("JoinSplit job has foreign context");
+    }
+    UniValue JoinSplitSignature(const UniValue& job, const CTransaction& tx, uint64_t height, uint64_t js_index) const {
+        CheckJoinSplitContext(job);
+        if (js_index || tx.vJoinSplit.empty()) throw WireError("expected one transaction-level JoinSplit signature");
+        const auto& consensus = parameters.chainparams().GetConsensus();
+        const auto branch = CurrentEpochBranchId(static_cast<int>(height), consensus);
+        const auto digest = SignatureHash(CScript(), tx, NOT_AN_INPUT, SIGHASH_ALL, 0, branch);
+        const bool canopy = consensus.NetworkUpgradeActive(static_cast<int>(height), Consensus::UPGRADE_CANOPY);
+        UniValue call;
+        if (!VerifyJoinSplitSignature(tx, digest, branch, canopy, call)) return Receipt(job, false, "joinsplit_signature");
+        UniValue result = Receipt(job, true, "ok");
+        result.pushKV("sproutSignature", call);
+        return result;
+    }
+    UniValue SproutGroth(const UniValue& job, const CTransaction& tx, uint64_t height, uint64_t index) const {
+        CheckJoinSplitContext(job);
+        if (index >= tx.vJoinSplit.size()) throw WireError("JoinSplit index out of range");
+        if (!tx.fOverwintered || tx.nVersion != SAPLING_TX_VERSION || tx.nVersionGroupId != SAPLING_VERSION_GROUP_ID)
+            throw WireError("Sprout Groth16 requires a V4 transaction");
+        const auto branch = CurrentEpochBranchId(static_cast<int>(height), parameters.chainparams().GetConsensus());
+        UniValue call;
+        const bool ok = VerifySproutGroth16(tx.vJoinSplit[index], tx.joinSplitPubKey, branch, parameters.SproutKey(), call);
+        UniValue result = Receipt(job, ok, ok ? "ok" : "sprout_groth16", 0, "", false, "", "", "", "", 1);
+        if (ok) result.pushKV("sproutProof", call);
+        return result;
+    }
     UniValue Sapling(const UniValue& job, const CTransaction& tx, uint64_t height) const { if (!Field(job, "previousOutputs").empty() || !String(Field(job, "sproutFrontier"), "sproutFrontier").empty()) throw WireError("Sapling job has foreign context"); if (!parameters.chainparams().GetConsensus().NetworkUpgradeActive(static_cast<int>(height), Consensus::UPGRADE_SAPLING)) return Receipt(job, false, "sapling_inactive"); if (tx.vShieldedSpend.empty() && tx.vShieldedOutput.empty()) throw WireError("Sapling job targets a transaction without a bundle"); CScript empty; const uint256 sighash = SignatureHash(empty, tx, NOT_AN_INPUT, SIGHASH_ALL, 0, CurrentEpochBranchId(static_cast<int>(height), parameters.chainparams().GetConsensus())); void* ctx = librustzcash_sapling_verification_ctx_init(); if (!ctx) throw WireError("could not allocate Sapling verifier"); bool ok = true; for (const SpendDescription& spend : tx.vShieldedSpend) if (!librustzcash_sapling_check_spend(ctx, spend.cv.begin(), spend.anchor.begin(), spend.nullifier.begin(), spend.rk.begin(), spend.zkproof.begin(), spend.spendAuthSig.begin(), sighash.begin())) { ok = false; break; } if (ok) for (const OutputDescription& output : tx.vShieldedOutput) if (!librustzcash_sapling_check_output(ctx, output.cv.begin(), output.cmu.begin(), output.ephemeralKey.begin(), output.zkproof.begin())) { ok = false; break; } if (ok) ok = librustzcash_sapling_final_check(ctx, tx.valueBalance, tx.bindingSig.begin(), sighash.begin()); librustzcash_sapling_verification_ctx_free(ctx); return Receipt(job, ok, ok ? "ok" : "sapling", 0, "", false, "", "", "", "", static_cast<uint64_t>(tx.vShieldedSpend.size() + tx.vShieldedOutput.size()), static_cast<uint64_t>(tx.vShieldedSpend.size()), 1); }
     UniValue SproutAppend(const UniValue& job) const { if (!Field(job, "previousOutputs").empty()) throw WireError("Sprout append has previous output context"); SproutMerkleTree tree = ReadSprout(String(Field(job, "sproutFrontier"), "sproutFrontier")); for (const CTransaction& tx : current.block.vtx) for (const JSDescription& js : tx.vJoinSplit) for (const uint256& cm : js.commitments) tree.append(cm); return Receipt(job, true, "ok", 0, "", false, tree.root().GetHex(), Hex(Encode(tree))); }
     UniValue SaplingAppend(const UniValue& job) const { if (!Field(job, "previousOutputs").empty()) throw WireError("Sapling append has previous output context"); SaplingMerkleTree tree = ReadSapling(String(Field(job, "saplingFrontier"), "saplingFrontier")); for (const CTransaction& tx : current.block.vtx) for (const OutputDescription& output : tx.vShieldedOutput) tree.append(output.cmu); return Receipt(job, true, "ok", 0, "", false, "", "", tree.root().GetHex(), Hex(Encode(tree))); }

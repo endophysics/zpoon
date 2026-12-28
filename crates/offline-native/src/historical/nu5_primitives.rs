@@ -367,32 +367,31 @@ impl Session {
         let Some(bundle) = transaction.sprout_bundle() else {
             return Err("JoinSplit signature targets a transaction without JoinSplits".into());
         };
-        // The general service starts at NU5. The indexed fixture prefix can
-        // select earlier upgrades, but this verifier only implements ZIP 215.
-        if upgrade < NetworkUpgrade::Canopy {
-            return Err("pre-Canopy JoinSplit signatures require the historical verifier".into());
-        }
         let branch = u32::from(upgrade.branch_id().ok_or("missing JoinSplit signature branch id")?);
         let sighash = transaction
             .sighash(upgrade, HashType::ALL, Arc::new(Vec::new()), None)
             .map_err(|error| format!("computing legacy JoinSplit sighash: {error}"))?;
-        let key = zebra_chain::primitives::ed25519::VerificationKeyBytes::from(bundle.joinsplit_pubkey);
-        let signature = zebra_chain::primitives::ed25519::Signature::from(bundle.joinsplit_sig);
-        let valid = zebra_consensus::ed25519::VERIFIER
-            .clone()
-            .oneshot((key, signature, &sighash).into())
-            .await
-            .is_ok();
+        let (key, signature) = (bundle.joinsplit_pubkey, bundle.joinsplit_sig);
+        let (valid, revision) = if upgrade < NetworkUpgrade::Canopy {
+            // Only indexed, original pre-NU5 prefix entries reach this arm.
+            (pre_canopy_signature(&key, &signature, &sighash.0)?, "pre-canopy")
+        } else {
+            let item = (
+                zebra_chain::primitives::ed25519::VerificationKeyBytes::from(key),
+                zebra_chain::primitives::ed25519::Signature::from(signature),
+                &sighash,
+            );
+            (zebra_consensus::ed25519::VERIFIER.clone().oneshot(item.into()).await.is_ok(), "canopy")
+        };
         let mut result = receipt(job, valid, if valid { "ok" } else { "joinsplit_signature" });
         if valid {
-            // These are the exact typed bytes and message passed to Item::from.
             result["sproutSignature"] = json!({
                 "source": "sprout-signature-v1",
                 "format": 4,
                 "branchId": branch,
-                "revision": "canopy",
-                "publicKey": hex::encode(key.as_ref()),
-                "signature": hex::encode(signature.to_bytes()),
+                "revision": revision,
+                "publicKey": hex::encode(key),
+                "signature": hex::encode(signature),
                 "sighash": hex::encode(sighash.0),
             });
         }
@@ -1768,6 +1767,41 @@ fn history_append_version<V: zebra_chain::primitives::zcash_history::Version>(
                 "peaks": peaks,
             }))
         }
+    }
+}
+
+/// The qualification-only sodium companion has a fixed one-call protocol.
+/// Its digest is selected at build time; a missing or different build is an
+/// operational error, never a negative signature verdict or a ZIP-215 retry.
+fn pre_canopy_signature(key: &[u8; 32], signature: &[u8; 64], message: &[u8; 32]) -> Result<bool, String> {
+    use std::process::{Command, Stdio};
+
+    let pin = option_env!("ZPOON_PRE_CANOPY_VERIFIER_SHA256")
+        .ok_or("pre-Canopy signature verifier not provisioned")?;
+    let path = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("historical-pre-canopy-signature");
+    let bytes = std::fs::read(&path).map_err(|e| format!("loading pre-Canopy verifier: {e}"))?;
+    if hex::encode(Sha256::digest(&bytes)) != pin {
+        return Err("pre-Canopy signature verifier digest mismatch".into());
+    }
+    let mut child = Command::new(path)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("starting pre-Canopy verifier: {e}"))?;
+    let mut input = child.stdin.take().expect("piped verifier input");
+    let sent = input.write_all(key)
+        .and_then(|_| input.write_all(signature))
+        .and_then(|_| input.write_all(message));
+    drop(input);
+    let response = child.wait_with_output().map_err(|e| format!("pre-Canopy verifier: {e}"))?;
+    sent.map_err(|e| format!("writing pre-Canopy verification inputs: {e}"))?;
+    match (response.status.success(), response.stdout.as_slice()) {
+        (true, b"1") => Ok(true),
+        (true, b"0") => Ok(false),
+        _ => Err("malformed or failed pre-Canopy signature response".into()),
     }
 }
 
