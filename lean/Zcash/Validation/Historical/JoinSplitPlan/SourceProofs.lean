@@ -401,4 +401,112 @@ theorem proof_source {sha blake prepared projection inventory tx row}
   rw [auth]
   exact ⟨SproutSource.mem_fromOriginal_iff.mpr site, rfl, rfl, rfl, rfl, rfl⟩
 
+private theorem choose_description {view : Supported.View} {description : SproutSource.Description}
+    {index : Nat} (selected : (SproutSource.descriptions view)[index]? = some description) :
+    ∃ choice : TransactionView, choice.supported = view ∧ choice.isEmpty = false ∧
+      choice.descriptions[index]? = some description := by
+  cases view with
+  | legacy v =>
+    cases v with
+    | v1 => simp [SproutSource.descriptions] at selected
+    | effectiveV2 v =>
+      refine ⟨.effectiveV2 v, rfl, ?_, selected⟩
+      cases joins : v.joinSplits <;> simp [TransactionView.isEmpty, SproutSource.descriptions, joins] at selected ⊢
+  | v3 v =>
+    refine ⟨.v3 v, rfl, ?_, selected⟩
+    cases joins : v.joinSplits <;> simp [TransactionView.isEmpty, SproutSource.descriptions, joins] at selected ⊢
+  | v4 v =>
+    refine ⟨.v4 v, rfl, ?_, selected⟩
+    cases joins : v.joinSplits <;> simp [TransactionView.isEmpty, SproutSource.descriptions, joins] at selected ⊢
+  | v5 | v6 => simp [SproutSource.descriptions] at selected
+
+/-- Select the planned call belonging to any original JoinSplit slot. The
+original-source wire interpretation is independent of the interpretation
+used to calculate authorization messages and instances. -/
+theorem select_source {sourceSha sourceBlake sha blake cursor projection prepared inventory site}
+    (source : MixedBlockProjection.Source sourceSha sourceBlake cursor projection)
+    (planned : plan sha blake prepared projection = .ok inventory)
+    (selected : site ∈ SproutSource.fromOriginal projection) :
+    ∃ tx ∈ inventory, ∃ row ∈ tx.proofs, row.site = site := by
+  obtain ⟨view, atTx, atDescription⟩ := SproutSource.mem_fromOriginal_iff.mp selected
+  obtain ⟨choice, supported, nonempty, atJS⟩ := choose_description atDescription
+  have wire := (SproutSource.mixed_wire source).transaction_at atTx
+  have atChosen : projection.view.transactions[site.txIndex]? = some choice.supported := by
+    simpa only [supported] using atTx
+  obtain ⟨auth, authAt⟩ := auth_present_of_wire (by simpa only [supported] using wire.1) nonempty
+  let target : Target := ⟨site.txIndex, choice, auth⟩
+  have targetAt : target.At projection.view.transactions 0 := ⟨site.txIndex, by simp [target], atChosen, nonempty, authAt⟩
+  rw [plan_eq_collect] at planned
+  cases built : targets projection with
+  | error e => simp [built] at planned
+  | ok selectedTargets =>
+    rw [built] at planned
+    have member := (targetsFrom_members built target).mpr targetAt
+    obtain ⟨tx, txMem, result⟩ := (collect_relation planned).2 target member
+    cases messageAt : signingMessage sha blake prepared.era target with
+    | error e => simp [derive, messageAt] at result
+    | ok message =>
+      have same : (⟨makeAuthorization prepared target
+          (target.authorization.materialize target.view.bytes) message,
+          exactProofs blake prepared target⟩ : TransactionCalls) = tx := by
+        simpa [derive, messageAt] using result
+      subst tx
+      have pair : (site.description, site.joinSplitIndex) ∈ target.view.descriptions.zipIdx :=
+        List.mem_zipIdx_iff_getElem?.mpr atJS
+      exact ⟨_, txMem, _, List.mem_map_of_mem pair, by cases site; rfl⟩
+
+/-- The selected authorization exposes the original key, original signature
+and the version-specific independent signing relation for its exact digest. -/
+theorem authorization_source {sourceSha sourceBlake sha blake prepared cursor projection inventory tx}
+    (source : MixedBlockProjection.Source sourceSha sourceBlake cursor projection)
+    (planned : plan sha blake prepared projection = .ok inventory) (selected : tx ∈ inventory) :
+    ∃ view : TransactionView,
+      projection.view.transactions[tx.authorization.job.txIndex]? = some view.supported ∧
+      view.authorization = some tx.authorization.authorization ∧
+      tx.authorization.input.key = tx.authorization.authorization.publicKey.extract cursor.bytes ∧
+      tx.authorization.input.signature = tx.authorization.authorization.signature.extract cursor.bytes ∧
+      SigningSource sha blake prepared.era view tx.authorization.input.message := by
+  obtain ⟨target, message, ⟨index, ordinal, atView, _, authorized⟩, digest, auth, _⟩ :=
+    transaction_source planned selected
+  have wire := (SproutSource.mixed_wire source).transaction_at atView
+  have signed := (signingMessage_source sha blake prepared.era target wire.1 message).mp digest
+  obtain ⟨_, bytes, _, _⟩ := wire
+  rw [auth]
+  have atTarget : projection.view.transactions[target.txIndex]? = some target.view.supported := by
+    simpa [ordinal] using atView
+  refine ⟨target.view, atTarget, authorized, ?_, ?_, signed⟩
+  · show target.authorization.publicKey.extract target.view.bytes = _
+    rw [TransactionView.bytes, bytes]
+    rfl
+  · show target.authorization.signature.extract target.view.bytes = _
+    rw [TransactionView.bytes, bytes]
+    rfl
+
+/-- Every part of the proof instance refers to the same original proof span,
+transaction key and digest. The exact proof bytes are not normalized. -/
+theorem proof_bytes_source {sourceSha sourceBlake sha blake prepared cursor projection inventory tx row}
+    (source : MixedBlockProjection.Source sourceSha sourceBlake cursor projection)
+    (planned : plan sha blake prepared projection = .ok inventory) (selected : tx ∈ inventory)
+    (rowSelected : row ∈ tx.proofs) :
+    ∃ first last, row.site.description.Wire first last ∧ first.bytes = cursor.bytes ∧
+      row.proofSpan = Description.proofSpan row.site.description ∧
+      row.input.proof = row.proofSpan.extract cursor.bytes ∧
+      row.input.revision = Description.revision row.site.description ∧
+      row.input.keySha256 = keySha256 row.input.revision ∧
+      row.hSigMessage = messageFor tx.authorization.input.key row.site.description ∧
+      row.hSig = blake hSigPersonalization row.hSigMessage ∧
+      row.publicBytes = row.input.inputs.packingBytes ∧
+      row.input.packed = pack row.input.revision row.publicBytes := by
+  have original := (proof_source planned selected rowSelected).1
+  obtain ⟨target, message, ⟨_, _, atView, _, _⟩, _, auth, proofs⟩ := transaction_source planned selected
+  have bytes := ((SproutSource.mixed_wire source).transaction_at atView).2.1
+  obtain ⟨_, first, last, _, _, _, wire, same, _⟩ :=
+    (SproutSource.mem_fromOriginal_iff.mp original).wire (SproutSource.mixed_wire source)
+  rw [proofs] at rowSelected
+  obtain ⟨⟨description, index⟩, _, rfl⟩ := List.mem_map.mp rowSelected
+  rw [auth]
+  simp only [makeProof, makeAuthorization, AuthorizationView.materialize, TransactionView.bytes, bytes]
+  refine ⟨first, last, wire, same, ?_⟩
+  repeat' constructor
+
 end Zcash.Validation.Historical.JoinSplitPlan
