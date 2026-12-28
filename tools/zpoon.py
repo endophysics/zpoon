@@ -418,6 +418,9 @@ def main() -> int:
     retained.add_argument("--evidence", required=True, type=Path)
     retained.add_argument("--manifest-sha256", help="independently selected evidence.json SHA-256")
     sub.add_parser("consumer", help="run the pure public workflows, without vendor or corpus provisioning")
+    import lean_diagnostics
+    diagnostics = sub.add_parser("diagnostics", help="check bounded compiler and saved-file language-server diagnostics")
+    lean_diagnostics.check_arguments(diagnostics)
     check = sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
     check.add_argument("--sha-output", type=Path, help="retain the mandatory fast SHA receipt in a fresh directory")
     check.add_argument("--witness-output", type=Path, help="retain bounded witness observations and merge trace in a fresh directory")
@@ -483,6 +486,8 @@ def main() -> int:
         if args.command == "grouphash":
             from grouphash import qualify
             return qualify.execute(args, ROOT)
+        if args.command == "diagnostics":
+            return lean_diagnostics.command(ROOT, args)
         if args.command == "consumer":
             client = ROOT / "examples/public"
             package = ROOT / "lean"

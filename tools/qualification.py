@@ -57,6 +57,7 @@ SHA_TESTS = (
 CATALOG_TESTS = (
     *SHA_TESTS,
     "test_lean_header.py",
+    "test_lean_diagnostics.py",
     "test_qualification_obligations.py",
     "test_public_consumer.py",
     "test_native_semantics.py",
