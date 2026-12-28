@@ -3,23 +3,32 @@ use sapling_crypto::{bundle::{Authorized, OutputDescription, SpendDescription}, 
 use zcash_primitives::transaction::{self as sdk, TransactionData};
 use zcash_protocol::consensus::{BlockHeight, BranchId};
 
-fn fixture(v6: bool, offset: u64) -> (Vec<u8>, Transaction, SaplingBundle) {
+fn modern_format(v6: bool) -> Format {
+    if v6 { Format::V6 } else { Format::V5 }
+}
+
+fn fixture(format: Format, offset: u64) -> (Vec<u8>, Transaction, SaplingBundle) {
     let cv = |n: u64| ValueCommitment::derive(NoteValue::from_raw(n), ValueCommitTrapdoor::from_bytes(jubjub::Scalar::from(n + 11).to_repr()).unwrap());
     let rk = jubjub::ExtendedPoint::generator().to_bytes();
-    let anchor = jubjub::Base::from(77);
     let spends = (1 + offset..=2 + offset).map(|n| {
         let mut nf = [n as u8; 32]; nf[31] = 0xc0 | n as u8;
+        let anchor = jubjub::Base::from(77 + if matches!(format, Format::V4(_)) { n } else { 0 });
         SpendDescription::from_parts(cv(n), anchor, Nullifier(nf), rk.try_into().unwrap(), [n as u8; 192], [n as u8; 64].into())
     }).collect();
     let outputs = (3 + offset..=4 + offset).map(|n| OutputDescription::from_parts(
         cv(n), ExtractedNoteCommitment::from_bytes(&jubjub::Base::from(n).to_repr()).unwrap(),
         zcash_note_encryption::EphemeralKeyBytes(rk), [n as u8; 580], [n as u8; 80], [n as u8; 192],
     )).collect();
-    let bundle = Bundle::from_parts(spends, outputs, ZatBalance::try_from(-7i64).unwrap(), Authorized { binding_sig: [9; 64].into() }).unwrap();
-    let data = if v6 {
-        TransactionData::<sdk::Authorized>::from_parts_v6(BranchId::Nu6_3, 0, BlockHeight::from_u32(500), None, Some(bundle), None, None)
-    } else {
-        TransactionData::<sdk::Authorized>::from_parts(sdk::TxVersion::V5, BranchId::Nu5, 0, BlockHeight::from_u32(500), None, None, Some(bundle), None)
+    let balance = if matches!(format, Format::V4(_)) { 0i64 } else { -7 };
+    let bundle = Bundle::from_parts(spends, outputs, ZatBalance::try_from(balance).unwrap(), Authorized { binding_sig: [9; 64].into() }).unwrap();
+    let expiry = BlockHeight::from_u32(500);
+    let data = match format {
+        Format::V4(branch) =>
+            TransactionData::<sdk::Authorized>::from_parts(TxVersion::V4, BranchId::try_from(branch).unwrap(), 0, expiry, None, None, Some(bundle), None),
+        Format::V5 =>
+            TransactionData::<sdk::Authorized>::from_parts(TxVersion::V5, BranchId::Nu5, 0, expiry, None, None, Some(bundle), None),
+        Format::V6 =>
+            TransactionData::<sdk::Authorized>::from_parts_v6(BranchId::Nu6_3, 0, expiry, None, Some(bundle), None, None),
     };
     let mut raw = Vec::new(); data.freeze().unwrap().write(&mut raw).unwrap();
     let tx = Transaction::zcash_deserialize(raw.as_slice()).unwrap();
@@ -30,7 +39,8 @@ fn fixture(v6: bool, offset: u64) -> (Vec<u8>, Transaction, SaplingBundle) {
 #[test]
 fn sapling_adapter_source_inventory_rejects_mutations() {
     for v6 in [false, true] {
-    let (raw, tx, bundle) = fixture(v6, 0);
+    let format = modern_format(v6);
+    let (raw, tx, bundle) = fixture(format, 0);
     check_source(&raw, &tx, &bundle).unwrap();
     let n = bundle.shielded_spends().len();
     let m = bundle.shielded_outputs().len();
@@ -56,13 +66,13 @@ fn sapling_adapter_source_inventory_rejects_mutations() {
         bad[pos + size..pos + 2 * size].copy_from_slice(&first);
         assert!(check_source(&bad, &tx, &bundle).is_err(), "later repetition at {pos}");
     }
-    let (other_raw, other_tx, other_bundle) = fixture(v6, 10);
+    let (other_raw, other_tx, other_bundle) = fixture(format, 10);
     check_source(&other_raw, &other_tx, &other_bundle).unwrap();
     assert!(check_source(&raw, &tx, &other_bundle).is_err());
     assert!(check_source(&other_raw, &other_tx, &bundle).is_err());
-    assert_ne!(observation(if v6 { 6 } else { 5 }, &bundle, [17; 32]).unwrap(),
-               observation(if v6 { 6 } else { 5 }, &other_bundle, [17; 32]).unwrap());
-    let obs = observation(if v6 { 6 } else { 5 }, &bundle, [17; 32]).unwrap();
+    assert_ne!(observation(format, &bundle, [17; 32]).unwrap(),
+               observation(format, &other_bundle, [17; 32]).unwrap());
+    let obs = observation(format, &bundle, [17; 32]).unwrap();
     assert_eq!(obs["spends"].as_array().unwrap().len(), 2);
     assert_eq!(obs["outputs"].as_array().unwrap().len(), 2);
     assert_eq!(obs["balance"], -7);
@@ -88,6 +98,87 @@ fn sapling_adapter_source_inventory_rejects_mutations() {
     }
     let mut verifier = sapling_crypto::BatchValidator::new();
     assert!(!verifier.check_bundle(bundle, [17; 32])); // invalid fake proof: queue failure, not batch failure
+    }
+}
+
+#[test]
+fn sapling_adapter_v4_source_scope_and_zip243_proofs() {
+    let branch = u32::from(BranchId::Nu6_1);
+    let format = Format::V4(branch);
+    let upgrade = NetworkUpgrade::Nu6_1;
+    let (raw, tx, bundle) = fixture(format, 0);
+    let previous = Arc::new(Vec::new());
+    let digest = |tx: &Transaction, upgrade| {
+        tx.sighash(upgrade, HashType::ALL, previous.clone(), None).unwrap().0
+    };
+    let original = digest(&tx, upgrade);
+    // Explicit no-transparent V4 layout, independent of check_v4_source.
+    let balance = 8 + 1 + 1 + 4 + 4;
+    let spend = balance + 8 + 1;
+    let output = spend + 2 * 384 + 1;
+    let binding = output + 2 * 948 + 1; // absent JoinSplits
+    let obs = observation(format, &bundle, original).unwrap();
+    let spends = obs["spends"].as_array().unwrap();
+    let outputs = obs["outputs"].as_array().unwrap();
+    assert_eq!((spends.len(), outputs.len()), (2, 2));
+    assert_eq!(obs["balance"], 0);
+    assert_eq!(obs["bindingSignature"], hex::encode(&raw[binding..]));
+    let cv = |start: usize| {
+        let bytes: [u8; 32] = raw[start..start + 32].try_into().unwrap();
+        jubjub::ExtendedPoint::from_bytes(&bytes).unwrap()
+    };
+    let expected_key = cv(spend) + cv(spend + 384) - cv(output) - cv(output + 948);
+    assert_eq!(obs["bindingKey"], hex::encode(expected_key.to_bytes()));
+    for (i, row) in spends.iter().enumerate() {
+        let start = spend + i * 384;
+        let anchor = hex::encode(&raw[start + 32..start + 64]);
+        assert_eq!(row["inputs"].as_array().unwrap().len(), 7);
+        assert_eq!(row["anchor"], anchor);
+        assert_eq!(row["inputs"][4], anchor);
+        assert_eq!(row["proof"], hex::encode(&raw[start + 128..start + 320]));
+        assert_eq!(row["signature"], hex::encode(&raw[start + 320..start + 384]));
+    }
+    assert_ne!(spends[0]["anchor"], spends[1]["anchor"]);
+    for (i, row) in outputs.iter().enumerate() {
+        let start = output + i * 948 + 756;
+        assert_eq!(row["inputs"].as_array().unwrap().len(), 5);
+        assert_eq!(row["proof"], hex::encode(&raw[start..start + 192]));
+    }
+
+    assert!(matches!(verify(&raw, &tx, &bundle, upgrade, previous.clone()).unwrap(), BatchOutcome::QueueRejected),
+        "supplied-instance fixture has intentionally invalid proof encodings");
+    assert!(verify(&raw, &tx, &bundle, NetworkUpgrade::Nu7, previous.clone()).is_err());
+    assert_ne!(original, digest(&tx, NetworkUpgrade::Nu5));
+    let mut bad = raw.clone();
+    bad.copy_within(spend + 32..spend + 64, spend + 384 + 32);
+    assert!(check_v4_source(&bad, &tx, &bundle).is_err());
+    for (start, width, stride) in [(spend + 128, 192, 384), (spend + 320, 64, 384), (output + 756, 192, 948)] {
+        let mut bad = raw.clone();
+        let (first, later) = bad.split_at_mut(start + stride);
+        first[start..start + width].swap_with_slice(&mut later[..width]);
+        assert!(check_v4_source(&bad, &tx, &bundle).is_err());
+    }
+    for (position, signed) in [(spend + 128, true), (output + 756, true), (spend + 320, false), (binding, false)] {
+        let mut changed = raw.clone();
+        changed[position] ^= 1;
+        let changed = Transaction::zcash_deserialize(changed.as_slice()).unwrap();
+        assert_eq!(digest(&changed, upgrade) != original, signed, "source byte {position}");
+    }
+
+    assert!(check_v4_signature_encoding_domain(NetworkUpgrade::Canopy, &bundle).is_ok());
+    // Test the decoder boundary, not signature validity or signing. This
+    // compares the actual old-compatible and strict point decoders.
+    for (start, v) in [(spend + 320, jubjub::Base::from(1)), (binding, -jubjub::Base::from(1))] {
+        let mut changed = raw.clone();
+        let mut r = v.to_repr();
+        r[31] |= 0x80;
+        assert!(bool::from(jubjub::AffinePoint::from_bytes_pre_zip216_compatibility(r).is_some()));
+        assert!(bool::from(jubjub::AffinePoint::from_bytes(r).is_none()));
+        changed[start..start + 32].copy_from_slice(&r);
+        let changed = Transaction::zcash_deserialize(changed.as_slice()).unwrap();
+        let changed_bundle = changed.sapling_bundle().unwrap();
+        assert!(check_v4_signature_encoding_domain(NetworkUpgrade::Canopy, changed_bundle).is_err());
+        assert!(check_v4_signature_encoding_domain(NetworkUpgrade::Nu5, changed_bundle).is_ok());
     }
 }
 
@@ -137,10 +228,11 @@ fn coinbase_fixture_openings(seed: u8, value: u64) -> Value {
 #[test]
 fn sapling_adapter_binding_signs_and_same_count_substitution() {
     for v6 in [false, true] {
-    let (raw, tx, bundle) = fixture(v6, 0);
+    let format = modern_format(v6);
+    let (raw, tx, bundle) = fixture(format, 0);
     let spends = bundle.shielded_spends();
     let outputs = bundle.shielded_outputs();
-    let observed = observation(if v6 { 6 } else { 5 }, &bundle, [3; 32]).unwrap();
+    let observed = observation(format, &bundle, [3; 32]).unwrap();
     // Independently calculated from the retained (value, trapdoor) pairs
     // (1,12), (2,13), (3,14), (4,15), not from this SDK execution.
     assert_eq!(observed["spends"].as_array().unwrap().len(), 2);
@@ -163,7 +255,7 @@ fn sapling_adapter_binding_signs_and_same_count_substitution() {
     assert_ne!(observed["bindingKey"], hex::encode((spend_sum + output_sum + base * jubjub::Scalar::from(7)).to_bytes()));
     assert_ne!(observed["bindingKey"], hex::encode((spend_sum - output_sum - base * jubjub::Scalar::from(7)).to_bytes()));
     assert_ne!(observed["bindingKey"], hex::encode((spend_sum - output_sum + base * jubjub::Scalar::from(8)).to_bytes()));
-    let changed_message = observation(if v6 { 6 } else { 5 }, &bundle, [4; 32]).unwrap();
+    let changed_message = observation(format, &bundle, [4; 32]).unwrap();
     assert_ne!(observed["sighash"], changed_message["sighash"]);
     assert_eq!(observed["bindingKey"], changed_message["bindingKey"]);
 
@@ -253,7 +345,7 @@ fn sapling_adapter_genuine_spend_and_message_mutation() {
         batch.validate(&spend_key, &output_key, rand::rng())
     };
     assert!(verify(bundle, sighash));
-    let observed = observation(6, bundle, sighash).unwrap();
+    let observed = observation(Format::V6, bundle, sighash).unwrap();
     assert_eq!(observed["spends"].as_array().unwrap().len(), bundle.shielded_spends().len());
     let mut wrong_message = sighash;
     wrong_message[0] ^= 1;
@@ -273,20 +365,34 @@ fn sapling_adapter_genuine_spend_and_message_mutation() {
 }
 
 #[test]
-#[ignore = "requires an external genuine mixed NU5 block capture"]
-fn sapling_adapter_preserves_v4_verification() {
+#[ignore = "requires an external genuine V4 Sapling block and its actual branch"]
+fn sapling_adapter_v4_genuine_consumption() {
     let path = std::env::var_os("ZPOON_SAPLING_TEST_BLOCK").expect("set ZPOON_SAPLING_TEST_BLOCK");
+    let branch = std::env::var("ZPOON_SAPLING_TEST_BRANCH").expect("set ZPOON_SAPLING_TEST_BRANCH in hex");
+    let branch = u32::from_str_radix(&branch, 16).unwrap();
+    let upgrade = NetworkUpgrade::try_from(branch).unwrap();
     let raw = std::fs::read(path).unwrap();
     let block = Block::zcash_deserialize(raw.as_slice()).unwrap();
-    let tx = block.transactions.iter().find(|tx| {
+    let spans = original_transaction_spans(&block, &raw).unwrap().unwrap();
+    let (index, tx) = block.transactions.iter().enumerate().find(|(_, tx)| {
         tx.tx_version() == TxVersion::V4 && tx.sapling_bundle().is_some()
     }).expect("capture must contain V4 Sapling");
-    let bundle = tx.sapling_bundle().unwrap();
-    let sighash = tx.sighash(NetworkUpgrade::Nu5, HashType::ALL, Arc::new(Vec::new()), None).unwrap();
-    let mut batch = sapling_crypto::BatchValidator::new();
-    assert!(batch.check_bundle(bundle.clone(), sighash.0));
-    let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
-    assert!(batch.validate(&spend_key, &output_key, rand::rng()));
+    let (span, bundle) = (&spans[index], tx.sapling_bundle().unwrap());
+    let run = |at| verify(&raw[span.clone()], tx, bundle, at, Arc::new(Vec::new())).unwrap();
+    let wrong = if upgrade != NetworkUpgrade::Nu5 { NetworkUpgrade::Nu5 } else { NetworkUpgrade::Nu6 };
+    assert!(matches!(run(wrong), BatchOutcome::BatchRejected),
+        "same original input under the wrong branch must progress past queue and fail batch");
+    let BatchOutcome::Validated { field, observation } = run(upgrade) else {
+        panic!("source-bound genuine V4 verification must succeed after rejected batch");
+    };
+    assert_eq!(field, "saplingV4Authorization");
+    assert_eq!(observation["branchId"], branch);
+    println!("sapling-v4-native: {}", json!({
+        "blockSha256": hex::encode(Sha256::digest(&raw)),
+        "txIndex": index, "txStart": span.start, "txEnd": span.end,
+        "wrongBranchId": u32::from(wrong.branch_id().unwrap()), "wrongBranchOutcome": "batch",
+        "saplingV4Authorization": observation,
+    }));
 }
 
 #[test]
@@ -306,7 +412,7 @@ fn sapling_adapter_output_only_coinbase() {
     assert!(batch.check_bundle(bundle.clone(), sighash.0));
     let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
     assert!(batch.validate(&spend_key, &output_key, rand::rng()));
-    assert!(observation(5, bundle, sighash.0).unwrap()["anchor"].is_null());
+    assert!(observation(Format::V5, bundle, sighash.0).unwrap()["anchor"].is_null());
 }
 
 // Exercises the actual primitive entrypoint, not a second BatchValidator wrapper.
@@ -323,7 +429,7 @@ fn sapling_adapter_native_receipt_binds_verified_message() {
             && tx.sapling_bundle().is_some_and(|b| !b.shielded_spends().is_empty())
     }).expect("capture must contain V6 Sapling Spend without transparent inputs");
     let expected_sighash = tx.sighash(NetworkUpgrade::Nu6_3, HashType::ALL, Arc::new(Vec::new()), None).unwrap().0;
-    let expected = observation(6, tx.sapling_bundle().unwrap(), expected_sighash).unwrap();
+    let expected = observation(Format::V6, tx.sapling_bundle().unwrap(), expected_sighash).unwrap();
     let candidate = Candidate {
         block: Arc::new(block), raw, transaction_spans: spans,
         raw_sha256: String::new(), block_hash: String::new(), parent_hash: String::new(),

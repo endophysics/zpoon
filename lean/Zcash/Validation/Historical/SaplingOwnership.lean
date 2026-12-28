@@ -113,9 +113,10 @@ private theorem canonical_jobs {prepared : Prepared} (canonical : CanonicalPlan 
 
 private theorem sourceJobs_member {state : State} {block : Block} {tx : Transaction}
     {previous : List Output} (present : semanticHasSaplingBundle tx = true)
-    (modern : SourceModernAuthorization tx) (txs : List Transaction) (contexts : List (List Output))
+    (txs : List Transaction) (contexts : List (List Output))
     (start ordinal : Nat) (atTx : txs[ordinal]? = some tx) (atContext : contexts[ordinal]? = some previous) :
-    verifyJob state block (start + ordinal) previous ∈ sourceJobs state block contexts start txs := by
+    verifyJob state block (start + ordinal) (if SourceModernAuthorization tx then previous else []) ∈
+      sourceJobs state block contexts start txs := by
   induction txs generalizing contexts start ordinal with
   | nil => simp at atTx
   | cons head txs ih =>
@@ -128,8 +129,7 @@ private theorem sourceJobs_member {state : State} {block : Block} {tx : Transact
             | nil => simp at atContext
             | cons _ _ => simpa using atContext
           rw [sourceJobs, context, Nat.add_zero]
-          simp only [present, ite_true, List.mem_append, List.mem_singleton,
-            ite_eq_left modern, Nat.add_zero, true_or]
+          simp [present]
       | succ ordinal =>
           have later : (contexts.drop 1)[ordinal]? = some previous := by
             cases contexts with
@@ -153,6 +153,22 @@ private theorem receipt_for_member {prepared : Prepared} {jobs : List Job} {rece
           · exact ⟨receipt, by simp, shape⟩
           · obtain ⟨reply, paired, shape⟩ := ih rest later
             exact ⟨reply, List.mem_cons_of_mem _ paired, shape⟩
+
+/-- The nonempty bundle's receipt belongs to the exact canonical Sapling job.
+Only modern formats forward the prepared transparent context to that job. -/
+theorem nativeSaplingReceipt {prepared : Prepared} {receipts : List Receipt} {tx : Transaction}
+    {ordinal : Nat} {previous : List Output} (canonical : CanonicalPlan prepared)
+    (shapes : ExactNativeReceiptShapes prepared prepared.jobs receipts)
+    (atTx : prepared.block.transactions[ordinal]? = some tx)
+    (context : prepared.scriptContexts[ordinal]? = some previous)
+    (present : semanticHasSaplingBundle tx = true) :
+    let job := verifyJob prepared.before prepared.block ordinal (if SourceModernAuthorization tx then previous else [])
+    ∃ receipt, (job, receipt) ∈ prepared.jobs.zip receipts ∧ SourceReceiptShape prepared job receipt := by
+  intro job
+  have filtered : job ∈ prepared.jobs.filter isSapling := by
+    rw [canonical_jobs canonical]
+    simpa only [job, Nat.zero_add] using sourceJobs_member present _ _ 0 ordinal atTx context
+  exact receipt_for_member shapes (List.mem_filter.mp filtered).1
 
 private theorem component_active {first last : Cursor} {view : View}
     (wire : ViewWireSpec first view last) (nonempty : view.spends ≠ [] ∨ view.outputs ≠ []) :
@@ -321,11 +337,9 @@ theorem owner_of_composition {sha : Sha256.Interpretation} {hash : Blake2b256.In
   have balanceEq : tx.saplingBalance = balance := by
     rw [fields.balance, balanceAt]
     rfl
-  have filtered : verifyJob prepared.before prepared.block ordinal previous ∈
-      prepared.jobs.filter isSapling := by
-    rw [canonical_jobs binding.2.2.2]
-    simpa only [Nat.zero_add] using sourceJobs_member present fields.modern _ _ 0 ordinal preparedTx context
-  obtain ⟨receipt, paired, shape⟩ := receipt_for_member step.exactReceiptShapes (List.mem_filter.mp filtered).1
+  obtain ⟨receipt, paired, shape⟩ := nativeSaplingReceipt binding.2.2.2 step.exactReceiptShapes
+    preparedTx context present
+  simp only [ite_eq_left fields.modern] at paired shape
   let source : Occurrence := ⟨verifyJob prepared.before prepared.block ordinal previous, transaction,
     balance, span, signature⟩
   have sourceWire : source.ComponentWire := by

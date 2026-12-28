@@ -142,6 +142,10 @@ public import Zcash.Pools.Sapling.NoteTree.CodecGeometryProofs
 public import Zcash.Validation.Historical.SaplingTreeCompleteness
 public import Zcash.Chain.Historical.SaplingTreeProofs
 public import Zcash.Chain.Historical.SaplingProvenanceProofs
+public import Zcash.Chain.Historical.SaplingLifecycle
+public import Zcash.Chain.Historical.SproutJoinSplit
+public import Zcash.Validation.Historical.JoinSplitPlan
+public import Zcash.Validation.Historical.SaplingV4Meaning
 public import Zcash.Chain.Historical.BranchSourceProofs
 public import Zcash.Chain.Historical.Witness.Proofs
 public import Zcash.Chain.Historical.Lifecycle

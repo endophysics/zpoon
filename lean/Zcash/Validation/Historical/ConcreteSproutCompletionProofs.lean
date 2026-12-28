@@ -74,6 +74,9 @@ structure SproutInstalled (blake : Zcash.Primitives.Blake2b256.Interpretation)
     accepted.completion = { native with sprout := computed.current, trace := computed.trace }
   script : ScriptExecution.check blake scope.commitments.projection scope.prepared receipts = .ok ()
   saplingAuthorization : SaplingAuthorization.check blake scope.commitments.projection receipts = .ok ()
+  saplingV4Inputs : SaplingV4.check blake scope.prepared scope.commitments.projection receipts = .ok ()
+  joinSplitInputs : ∃ inventory, JoinSplitPlan.check Zcash.Primitives.Sha256.hash blake scope.prepared
+    scope.commitments.projection receipts = .ok inventory
   rules : SourceCompletionRules scope.prepared accepted.completion accepted.after
   history : ∃ selection parent next,
     CheckedHistory.selectWindows scope.prepared = .ok selection ∧
@@ -98,8 +101,12 @@ theorem finishSprout_installed {blake sinsemilla pedersen scope ready receipts a
     have stages : CheckedHistory.planCompleted scope.prepared notes.selected
         accepted.completion accepted.checked.combined = .ok parent := by
       simpa only [planHistory, bound, CheckedHistory.mapError_ok] using history
+    have v4 := finish_saplingV4Inputs done
+    have joinsplit := finish_joinSplitInputs done
+    simp only [Accepted.prepared, Accepted.commitments, bound, returned] at v4 joinsplit
     refine ⟨bound, returned, checkHeader_success_source blake scope accepted.checked header,
-      ⟨native, ?_, comparison⟩, script, saplingAuth, ?_, ⟨notes.selected, parent, next, window, stages, parentEval, nextEval⟩⟩
+      ⟨native, ?_, comparison⟩, script, saplingAuth, v4, joinsplit, ?_,
+      ⟨notes.selected, parent, next, window, stages, parentEval, nextEval⟩⟩
     · exact completeReceipts_success_source_completion _ _ _ _ _
         ((CheckedHistory.readCompletion_ok read).2.trans (congrArg Except.ok realNative))
     · obtain ⟨_, _, _, installed⟩ := selectedHistory_install stages parentEval nextEval

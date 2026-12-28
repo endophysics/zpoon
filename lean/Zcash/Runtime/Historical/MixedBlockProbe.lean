@@ -376,6 +376,16 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .sproutTraceComparison => plain ("provider", "sprout-trace-comparison")
   | .saplingInputs (.schedule (.batch error)) => plain (blakeFailure error)
   | .saplingInputs error => { plain ("provider", "sapling-inputs") with detail := some (toJson (reprStr error)) }
+  | .saplingV4Inputs (.schedule (.batch error)) => plain (blakeFailure error)
+  | .saplingV4Inputs error => { plain ("provider", "sapling-v4-inputs") with detail := some (toJson (reprStr error)) }
+  | .joinSplitInputs (.shaBatch error) => plain (shaFailure error)
+  | .joinSplitInputs (.hashBatch error) => plain (blakeFailure error)
+  | .joinSplitInputs (.source tx) => attributed tx ("source", "joinsplit-inputs")
+  | .joinSplitInputs (.signatureDigest tx) => attributed tx ("source", "joinsplit-signature-digest")
+  | .joinSplitInputs (.signature tx) => attributed tx ("provider", "joinsplit-inputs")
+  | .joinSplitInputs (.proof tx index) =>
+      { attributed tx ("provider", "joinsplit-inputs") with detail := some (toJson index) }
+  | .joinSplitInputs .receipt => plain ("provider", "joinsplit-inputs")
 
 -- A failed receipt fold is not a candidate rejection. Check the typed
 -- boundary here; the staged session checks the serialized pairs separately.

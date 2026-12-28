@@ -86,6 +86,9 @@ public import Zcash.Validation.Historical.V6PreparedSigningStaged
 public import Zcash.Validation.Historical.MixedBlockProjectionExec
 public import Zcash.Validation.Historical.ActionAuthorizationExec
 public import Zcash.Validation.Historical.SaplingAuthorizationExec
+public import Zcash.Validation.Historical.SaplingV4Exec
+public import Zcash.Validation.Historical.JoinSplitPlan.Staged
+public import Zcash.Pools.Sprout.Statement.Spec
 public import Zcash.Validation.Historical.SaplingTreeValidation
 public import Zcash.Pools.Sapling.NoteTree.Compression
 public import Zcash.Validation.Historical.IronwoodRecoveryExec

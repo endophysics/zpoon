@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.SaplingAuthorityProofs
+public import Zcash.Chain.Historical.SaplingLifecycle.OutputOpening
 
 @[expose] public section
 
@@ -50,12 +51,38 @@ theorem FixedSaplingStep.concreteOutput (history : FixedSaplingHistory sha hash 
     observed.verifiedOutput history initial atTx indexed selected
   exact ⟨source, receipt, plan, inputs, proof, ⟨site, accounting, row, cmu, span, call⟩⟩
 
-private theorem sameView {cursor : Cursor} {p q : MixedBlockProjection.Projection}
+theorem saplingSourceView_unique {cursor : Cursor} {p q : MixedBlockProjection.Projection}
     (first : MixedBlockProjection.Source sha hash cursor p)
     (second : MixedBlockProjection.Source sha hash cursor q) : p.view = q.view := by
   obtain ⟨a, _, wireA, _, _, rfl⟩ := first
   obtain ⟨b, _, wireB, _, _, rfl⟩ := second
   exact (Zcash.Block.Supported.viewWireSpec_unique wireA wireB).1
+
+/-- The selected historical record determines its own accepted step and parent,
+independently of the transaction format or any proof meaning. -/
+theorem FixedSaplingHistory.outputOwner (history : FixedSaplingHistory sha hash saplingTree blocks before)
+    {n : Nat} {block : AcceptedOccurrence} (atBlock : blocks[n]? = some block) :
+    ∃ parent time result,
+      FixedSaplingHistory sha hash saplingTree (blocks.take n) parent ∧
+      FixedSaplingStep sha hash saplingTree parent block.raw time result ∧
+      saplingRecord parent block.raw result = block ∧ parent.profile = before.profile := by
+  induction history with
+  | genesis _ => simp at atBlock
+  | @step blocks before raw time result prior observed ih =>
+    by_cases earlier : n < blocks.length
+    · rw [List.getElem?_append_left earlier] at atBlock
+      rw [List.take_append_of_le_length earlier.le]
+      obtain ⟨parent, time, result, earlierHistory, seen, owner, profile⟩ := ih atBlock
+      exact ⟨parent, time, result, earlierHistory, seen, owner, profile.trans observed.frame.1.symm⟩
+    · have last : n = blocks.length := by
+        have bound := (List.getElem?_eq_some_iff.mp atBlock).1
+        simp only [List.length_append, List.length_singleton] at bound
+        omega
+      subst n
+      simp only [List.take_left, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,
+        List.getElem?_cons_zero, Option.some.injEq] at atBlock ⊢
+      subst block
+      exact ⟨before, time, result, prior, observed, rfl, observed.frame.1.symm⟩
 
 /-- Resolve the allocated historical occurrence back to its own accepted
 step. The original source fixes the modern transaction row by decoding,
@@ -74,41 +101,27 @@ theorem FixedSaplingHistory.concreteOutputAt (history : FixedSaplingHistory sha 
       saplingRecord parent block.raw result = block ∧
       ConcreteOutputAt sha hash (blocks.take n) parent block.raw time result ordinal index tx transaction cmu
         source receipt plan inputs proof := by
-  induction history with
-  | genesis _ => simp at atBlock
-  | @step blocks before raw time result prior observed ih =>
-    have parentInitial : InitialRootAgreement saplingTree before.profile := observed.frame.1 ▸ initial
-    by_cases earlier : n < blocks.length
-    · rw [List.getElem?_append_left earlier] at atBlock
-      rw [List.take_append_of_le_length earlier.le]
-      exact ih parentInitial atBlock
-    · have last : n = blocks.length := by
-        have bound := (List.getElem?_eq_some_iff.mp atBlock).1
-        simp only [List.length_append, List.length_singleton] at bound
-        omega
-      subst n
-      simp only [List.take_left, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,
-        List.getElem?_cons_zero, Option.some.injEq] at atBlock ⊢
-      subst block
-      have actual := observed.observation.source.1.1.commitments.projection
-      have view := sameView original actual
-      rw [view] at indexed
-      obtain ⟨source, receipt, plan, inputs, proof, selected⟩ :=
-        observed.concreteOutput prior parentInitial atTx indexed selected
-      exact ⟨before, time, result, source, receipt, plan, inputs, proof, prior, observed, rfl, selected⟩
+  obtain ⟨parent, time, result, prior, observed, owner, profile⟩ := history.outputOwner atBlock
+  have indexed' := saplingSourceView_unique original observed.observation.source.1.1.commitments.projection ▸ indexed
+  have atTx' : result.commitments.projection.block.transactions[ordinal]? = some tx := by
+    rw [show result.commitments.projection.block = block.block from congrArg AcceptedOccurrence.block owner]
+    exact atTx
+  obtain ⟨source, receipt, plan, inputs, proof, out⟩ :=
+    observed.concreteOutput prior (profile ▸ initial) atTx' indexed' selected
+  exact ⟨parent, time, result, source, receipt, plan, inputs, proof, prior, observed, owner, out⟩
 
 /-- For a fixed plan assignment, select its original Output ordinal. The
 receipt premises separately establish proof acceptance and statement admission. -/
-theorem ConcreteOutputAt.orderedWitness {native alg red witnesses}
+theorem ConcreteOutputAt.proofWitness {native alg witnesses}
     (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
     (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
-    (meaning : VerifierMeaning Coordinates.group alg Concrete.primitives red)
     (ordered : Ordered Coordinates.group Concrete.primitives plan witnesses) :
     inputs.Admitted Coordinates.group ∧ alg.outputProof outputKey inputs.instanceValues (proof.extract raw) ∧
       ∃ w, witnesses.outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w := by
   have use := atOutput.accounting.use
-  obtain ⟨_, _, admitted, _⟩ := (use.concreteStatements adapter sound meaning).output index inputs atOutput.indexed
+  obtain ⟨_, _, _, _, _, _, _, related, _⟩ := use.inputs.outputAt use.original atOutput.indexed
+  have admitted : inputs.Admitted Coordinates.group := ⟨related.cv.external, related.ephemeral.external⟩
   obtain ⟨call, row, _, valid⟩ := (use.verifiedProofs adapter sound).output index inputs atOutput.indexed
   have same : call = outputCall raw inputs proof := Option.some.inj (row.symm.trans atOutput.nativeRow)
   subst call
@@ -123,6 +136,34 @@ def OrderedProofExtraction (g : GroupOps) (p : Primitives) (alg : Algorithms)
 /-- Use the extractor's return on the actual transcript. One `Extraction.proofs`
 function fixes all such returns; there is no independent choice of a witness
 for each conclusion. -/
+theorem ConcreteOutputAt.proofOpening {native alg} {extraction : Transcript → Option Witnesses}
+    (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
+      source receipt plan inputs proof)
+    (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
+    (finite : VerifiedProofs alg (transcript source receipt plan) →
+      ∃ witnesses, extraction (transcript source receipt plan) = some witnesses ∧
+        Ordered Coordinates.group Concrete.primitives plan witnesses) :
+    ∃ witnesses, extraction (transcript source receipt plan) = some witnesses ∧
+      Ordered Coordinates.group Concrete.primitives plan witnesses ∧
+      inputs.Admitted Coordinates.group ∧ alg.outputProof outputKey inputs.instanceValues (proof.extract raw) ∧
+      ∃ w, witnesses.outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w := by
+  obtain ⟨witnesses, returned, ordered⟩ := finite (atOutput.accounting.use.verifiedProofs adapter sound)
+  exact ⟨witnesses, returned, ordered, atOutput.proofWitness adapter sound ordered⟩
+
+/-- Statement consequences and the indexed opening from the given assignment. -/
+theorem ConcreteOutputAt.orderedWitness {native alg red witnesses}
+    (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
+      source receipt plan inputs proof)
+    (adapter : AdapterMeaning native receipt) (sound : BatchSound native alg source.job (plan.batch source))
+    (meaning : VerifierMeaning Coordinates.group alg Concrete.primitives red)
+    (ordered : Ordered Coordinates.group Concrete.primitives plan witnesses) :
+    inputs.Admitted Coordinates.group ∧ alg.outputProof outputKey inputs.instanceValues (proof.extract raw) ∧
+      ∃ w, witnesses.outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w := by
+  obtain ⟨_, _, admitted, _⟩ := (atOutput.accounting.use.concreteStatements adapter sound meaning).output
+    index inputs atOutput.indexed
+  exact ⟨admitted, (atOutput.proofWitness adapter sound ordered).2⟩
+
+/-- Recover the selected proof opening through the existing modern extraction contract. -/
 theorem ConcreteOutputAt.extract {native alg red extraction}
     (atOutput : ConcreteOutputAt sha hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
@@ -133,8 +174,8 @@ theorem ConcreteOutputAt.extract {native alg red extraction}
       Ordered Coordinates.group Concrete.primitives plan witnesses ∧
       inputs.Admitted Coordinates.group ∧ alg.outputProof outputKey inputs.instanceValues (proof.extract raw) ∧
       ∃ w, witnesses.outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w := by
-  obtain ⟨witnesses, returned, ordered⟩ := finite (atOutput.accounting.use.verifiedProofs adapter sound)
-  exact ⟨witnesses, returned, ordered, atOutput.orderedWitness adapter sound meaning ordered⟩
+  obtain ⟨ws, returned, ordered⟩ := finite (atOutput.accounting.use.verifiedProofs adapter sound)
+  exact ⟨ws, returned, ordered, atOutput.orderedWitness adapter sound meaning ordered⟩
 
 /-- Use the same Spend witness as any other theorem using this assignment,
 including hidden balance. Authority refers to the original signature span. -/

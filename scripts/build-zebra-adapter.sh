@@ -11,14 +11,14 @@ GENERATED_RPC="$ROOT/vendor/zebra/zebra-rpc/proto/__generated__"
 unset PROTOC ZALLET
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-    printf 'usage: %s context|seeded|offline [build|check|clippy]\n' "${BASH_SOURCE[0]}" >&2
+    printf 'usage: %s context|seeded|offline|historical [build|check|test|clippy]\n' "${BASH_SOURCE[0]}" >&2
     exit 2
 fi
 
 case "$1" in
     context) ADAPTER="context-oracle" ;;
     seeded) ADAPTER="seeded-provider" ;;
-    offline) ADAPTER="offline-native" ;;
+    offline|historical) ADAPTER="offline-native" ;;
     *)
         printf 'unknown Zebra adapter workspace: %s\n' "$1" >&2
         exit 2
@@ -27,7 +27,7 @@ esac
 case "${2:-build}" in
     build|check|test|clippy) ACTION="${2:-build}" ;;
     *)
-        printf 'usage: %s context|seeded|offline [build|check|test|clippy]\n' "${BASH_SOURCE[0]}" >&2
+        printf 'usage: %s context|seeded|offline|historical [build|check|test|clippy]\n' "${BASH_SOURCE[0]}" >&2
         exit 2
         ;;
 esac
@@ -117,7 +117,28 @@ CARGO_OPTIONS=(
 
 case "$ACTION" in
     build)
-        if [[ "$ADAPTER" == offline-native ]]; then
+        if [[ "$1" == historical ]]; then
+            # Only the indexed qualification prefix needs the old Ed25519
+            # verifier. Keep its symbols out of the Zebra process and bind the
+            # exact executable, not just its name, into that process.
+            SODIUM="${ZPOON_LEGACY_SODIUM_PREFIX:?set to the pinned libsodium 1.0.15 install}"
+            HELPER="$TARGET_DIR/release/historical-pre-canopy-signature"
+            mkdir -p -- "$TARGET_DIR/release"
+            "${CC:-cc}" -O2 -Wall -Wextra -Werror -I"$SODIUM/include" \
+                "$ROOT/crates/historical-native/eras/pre_canopy_verify.c" \
+                "$SODIUM/lib/libsodium.a" -o "$TOOLS/historical-pre-canopy-signature"
+            # Exactly 128 zero bytes must yield a verifier refusal. A version
+            # or initialization failure is operational and must stop the build.
+            if [[ "$(dd if=/dev/zero bs=128 count=1 2>/dev/null | "$TOOLS/historical-pre-canopy-signature")" != 0 ]]; then
+                printf 'historical: incompatible pre-Canopy verifier\n' >&2
+                exit 2
+            fi
+            pin="$("${SHA256_COMMAND[@]}" "$TOOLS/historical-pre-canopy-signature")"
+            export ZPOON_PRE_CANOPY_VERIFIER_SHA256="${pin%% *}"
+            "$CARGO_BIN" build "${CARGO_OPTIONS[@]}" --bin historical-canopy-reference
+            mv -- "$TOOLS/historical-pre-canopy-signature" "$HELPER"
+            "${SHA256_COMMAND[@]}" "$HELPER" "$TARGET_DIR/release/historical-canopy-reference"
+        elif [[ "$ADAPTER" == offline-native ]]; then
             "$CARGO_BIN" build "${CARGO_OPTIONS[@]}" --bin offline-native --example offline_checks
         else
             "$CARGO_BIN" build "${CARGO_OPTIONS[@]}"

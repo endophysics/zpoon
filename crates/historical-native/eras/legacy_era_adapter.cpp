@@ -2,6 +2,7 @@
 // verifier is authoritative for PHGR only; Sapling-era support here is raw
 // decoded-byte observation, not Sapling or Groth16 verification.
 #include "adapter_common.hpp"
+#include "legacy_phgr_observation.hpp"
 
 #include <climits>
 #include <limits>
@@ -13,29 +14,38 @@
 #include <sodium.h>
 
 #include "arith_uint256.h"
-#include "chain.h"
-#include "chainparams.h"
-#include "consensus/validation.h"
+#include "consensus/upgrades.h"
 #include "crypto/equihash.h"
 #include "crypto/sha256.h"
 #include "hash.h"
 #include "key.h"
-#include "main.h"
 #include "pow.h"
+#include "primitives/block.h"
 #include "script/interpreter.h"
 #include "streams.h"
-#include "txdb.h"
-#include "util.h"
+#include "version.h"
 #include "zcash/JoinSplit.hpp"
 #include "zcash/IncrementalMerkleTree.hpp"
 #include "zcash/Proof.hpp"
-#include "librustzcash.h"
 #define ZPOON_LEGACY_SAPLING_CM
 #include "transaction_projection.hpp"
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
+#include "chain.h"
+#include "chainparams.h"
+#include "consensus/validation.h"
+#include "librustzcash.h"
+#include "main.h"
+#include "txdb.h"
+#include "util.h"
 #include "oracle_tracking.hpp"
 #include "equihash_mining.hpp"
 
 extern ZCJoinSplit* pzcashParams;
+#else
+unsigned int GetLegacySigOpCount(const CTransaction& tx);
+void LoadLegacyPhgr(const std::string& path);
+bool VerifyLegacyPhgr(const JSDescription& jsdesc, libzcash::ProofVerifier& verifier, const uint256& joinSplitPubKey);
+#endif
 
 namespace {
 using namespace historical_eras;
@@ -87,7 +97,9 @@ static std::vector<unsigned char> Encode(const CBlock& block) { CDataStream stre
 static std::vector<unsigned char> Encode(const CBlockHeader& header) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << header; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const CTransaction& tx) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tx; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> Encode(const SproutMerkleTree& tree) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tree; return std::vector<unsigned char>(stream.begin(), stream.end()); }
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
 static std::vector<unsigned char> Encode(const SaplingMerkleTree& tree) { CDataStream stream(SER_NETWORK, PROTOCOL_VERSION); stream << tree; return std::vector<unsigned char>(stream.begin(), stream.end()); }
+#endif
 template <typename T>
 static std::vector<unsigned char> EncodeWire(const T& value, int version = PROTOCOL_VERSION) { CDataStream stream(SER_NETWORK, version); stream << value; return std::vector<unsigned char>(stream.begin(), stream.end()); }
 static std::vector<unsigned char> EncodeJoinSplit(const JSDescription& value, uint32_t header) { CDataStream stream(SER_NETWORK, static_cast<int>(header)); stream << value; return std::vector<unsigned char>(stream.begin(), stream.end()); }
@@ -136,6 +148,16 @@ static ParsedBlock ParseBlock(const CBlock& block) {
     return out;
 }
 
+static int Activation(const UniValue& activations, const char* field) {
+    const UniValue& value = Field(activations, field);
+    return value.isNull() ? Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT
+                          : static_cast<int>(Natural(value, field, INT32_MAX));
+}
+static bool AtOrAfter(const Profile& profile, uint64_t height, const char* upgrade) {
+    const UniValue& value = Field(profile.Activations(), upgrade);
+    return !value.isNull() && height >= Natural(value, upgrade, UINT32_MAX);
+}
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
 class ChainParamsAccess : public CChainParams {
 public:
     static Consensus::Params CChainParams::* ConsensusSlot() { return &ChainParamsAccess::consensus; }
@@ -152,11 +174,6 @@ public:
     static uint256 CChainParams::* SproutCheckpointHashSlot() { return &ChainParamsAccess::hashSproutValuePoolCheckpointBlock; }
     static bool CChainParams::* Zip209Slot() { return &ChainParamsAccess::fZIP209Enabled; }
 };
-static int Activation(const UniValue& activations, const char* field) { const UniValue& value = Field(activations, field); return value.isNull() ? Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT : static_cast<int>(Natural(value, field, INT32_MAX)); }
-static bool OutsideEra(const Profile& profile, uint64_t height) {
-    const UniValue& nu5 = Field(profile.Activations(), "nu5");
-    return !nu5.isNull() && height >= Natural(nu5, "nu5", UINT32_MAX);
-}
 static void CheckProjection(const Profile& profile, const CChainParams& params) {
     const ParsedBlock source = ParseBlock(params.GenesisBlock());
     const UniValue& genesis = profile.Genesis();
@@ -239,8 +256,16 @@ public:
     }
     ~Parameters() { if (pzcashParams != NULL) { delete pzcashParams; pzcashParams = NULL; } if (active) ECC_Stop(); }
     const CChainParams& chainparams() const { return Params(); }
+    const Consensus::Params& consensus() const { return chainparams().GetConsensus(); }
+    const CBlock& genesis() const { return chainparams().GenesisBlock(); }
+    bool verify(const JSDescription& js, libzcash::ProofVerifier& verifier, const uint256& public_key) const {
+        return js.Verify(*pzcashParams, verifier, public_key);
+    }
 private: bool active; ECCVerifyHandle verify_handle;
 };
+#else
+#include "legacy_primitives_parameters.hpp"
+#endif
 static UniValue ProjectHeader(const ParsedBlock& parsed) {
     const CBlockHeader header = parsed.block.GetBlockHeader();
     const std::vector<unsigned char> raw = Encode(header);
@@ -831,20 +856,32 @@ class PrimitiveBridge {
 public:
     PrimitiveBridge(const Profile& profile, Parameters& parameters) : profile(profile), parameters(parameters), cached(false) {}
     UniValue Hello() const {
-        const ParsedBlock genesis = ParseBlock(parameters.chainparams().GenesisBlock());
-        SproutMerkleTree sprout; SaplingMerkleTree sapling;
+        const ParsedBlock genesis = ParseBlock(parameters.genesis());
+        SproutMerkleTree sprout;
         UniValue out = Reply("ok");
         out.pushKV("profileId", profile.id); out.pushKV("profileSha256", profile.sha256); out.pushKV("sourcePin", kSourcePin);
-        out.pushKV("sourceSemantics", "zcashd-2.0.7 strict full early oracle and PHGR provider");
         UniValue caps(UniValue::VOBJ);
         caps.pushKV("phgr", UniValue(true)); caps.pushKV("sproutGroth16", UniValue(false)); caps.pushKV("sapling", UniValue(false));
-        caps.pushKV("history", UniValue(false)); caps.pushKV("fullOracle", UniValue(true));
+        caps.pushKV("history", UniValue(false)); caps.pushKV("sproutAnchorTrace", UniValue(true));
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
+        out.pushKV("sourceSemantics", "zcashd-2.0.7 strict full early oracle and PHGR provider");
+        caps.pushKV("fullOracle", UniValue(true));
+        SaplingMerkleTree sapling;
+        out.pushKV("emptySaplingRoot", sapling.root().GetHex()); out.pushKV("emptySaplingFrontier", Hex(Encode(sapling)));
+#else
+        out.pushKV("sourceSemantics", "zcashd-2.0.7 pre-Sapling primitives only; strict PHGR, no full oracle");
+        caps.pushKV("fullOracle", UniValue(false));
+        // No Sapling operations are performed in this build. Echo the unused
+        // genesis Sapling fields of the bound profile for the common handshake.
+        out.pushKV("emptySaplingRoot", Field(profile.Genesis(), "emptySaplingRoot"));
+        out.pushKV("emptySaplingFrontier", Field(profile.Genesis(), "emptySaplingFrontier"));
+#endif
         out.pushKV("capabilities", caps); out.pushKV("genesis", ProjectBlock(genesis)); out.pushKV("genesisRaw", Hex(genesis.raw));
         out.pushKV("emptySproutRoot", sprout.root().GetHex()); out.pushKV("emptySproutFrontier", Hex(Encode(sprout)));
-        out.pushKV("emptySaplingRoot", sapling.root().GetHex()); out.pushKV("emptySaplingFrontier", Hex(Encode(sapling)));
         return out;
     }
     UniValue Project(const UniValue& request) {
+        cached = false;
         const bool project_header = request.exists("projectHeader");
         const bool project_sprout_raw = request.exists("projectSproutRaw");
         const bool project_sapling_raw = request.exists("projectSaplingRaw");
@@ -882,7 +919,7 @@ public:
         // requested V4 observation, retain the source bytes long enough to report
         // a typed transaction-serialization normalization instead of hashing it.
         current = ParseBlock(Field(request, "rawBlock"), digest_version != 4);
-        cached = true;
+        cached = digest_version != 4;
         UniValue out = Reply("ok");
         out.pushKV("block", ProjectBlock(current));
         if (include_header) out.pushKV("header", ProjectHeader(current));
@@ -906,8 +943,13 @@ public:
         if (!jobs.isArray() || jobs.size() > 4096) throw WireError("jobs must be bounded");
         UniValue receipts(UniValue::VARR);
         for (size_t i = 0; i < jobs.size(); ++i) {
-            if (OutsideEra(profile, Natural(Field(jobs[i], "height"), "height", UINT32_MAX)))
+            const uint64_t height = Natural(Field(jobs[i], "height"), "height", INT32_MAX);
+            if (AtOrAfter(profile, height, "nu5"))
                 throw WireError("legacy zcashd primitives stop before NU5");
+#ifdef ZPOON_LEGACY_PRIMITIVES_ONLY
+            if (AtOrAfter(profile, height, "sapling"))
+                throw WireError("verifier-only legacy primitives stop before Sapling");
+#endif
             UniValue receipt = One(jobs[i]); const bool ok = receipt["ok"].get_bool();
             receipts.push_back(receipt); if (!ok) break;
         }
@@ -922,8 +964,8 @@ private:
         const CTransaction& tx = Bind(job, kind, height, txi, jsi);
         if (kind == 0) {
             if (txi || jsi) throw WireError("header transaction context");
-            if (!CheckEquihashSolution(&current.block, parameters.chainparams().GetConsensus())) return Receipt(job, false, "equihash");
-            if (!CheckProofOfWork(current.block.GetHash(), current.block.nBits, parameters.chainparams().GetConsensus())) return Receipt(job, false, "proof_of_work");
+            if (!CheckEquihashSolution(&current.block, parameters.consensus())) return Receipt(job, false, "equihash");
+            if (!CheckProofOfWork(current.block.GetHash(), current.block.nBits, parameters.consensus())) return Receipt(job, false, "proof_of_work");
             bool mutated = false;
             const uint256 root = current.block.BuildMerkleTree(&mutated);
             uint64_t sigops = 0;
@@ -931,15 +973,126 @@ private:
             return Receipt(job, root == current.block.hashMerkleRoot && !mutated, root == current.block.hashMerkleRoot ? (mutated ? "mutated" : "ok") : "merkle", sigops, root.GetHex(), mutated);
         }
         if (kind == 1) {
-            return LegacyScriptJob(job, tx, height, parameters.chainparams().GetConsensus());
+            return LegacyScriptJob(job, tx, height, parameters.consensus());
         }
-        if (kind == 2) { if (tx.vJoinSplit.empty()) throw WireError("JoinSplit signature target absent"); CScript empty; const uint256 hash = SignatureHash(empty, tx, NOT_AN_INPUT, SIGHASH_ALL, 0, CurrentEpochBranchId(static_cast<int>(height), parameters.chainparams().GetConsensus())); const bool ok = crypto_sign_verify_detached(tx.joinSplitSig.data(), hash.begin(), 32, tx.joinSplitPubKey.begin()) == 0; return Receipt(job, ok, ok ? "ok" : "joinsplit_signature"); }
-        if (kind == 3) { if (jsi >= tx.vJoinSplit.size()) throw WireError("JoinSplit index out of range"); libzcash::ProofVerifier verifier = libzcash::ProofVerifier::Strict(); const bool ok = tx.vJoinSplit[jsi].Verify(*pzcashParams, verifier, tx.joinSplitPubKey); return Receipt(job, ok, ok ? "ok" : "phgr", 0, "", false, "", "", 1); }
+        if (kind == 2) return JoinSplitSignature(job, tx, height, jsi);
+        if (kind == 3) return JoinSplitPhgr(job, tx, height, jsi);
         if (kind == 4) { SproutMerkleTree tree = ReadSprout(String(Field(job, "sproutFrontier"), "sproutFrontier")); for (const CTransaction& item : current.block.vtx) for (const JSDescription& js : item.vJoinSplit) for (const uint256& cm : js.commitments) tree.append(cm); return Receipt(job, true, "ok", 0, "", false, tree.root().GetHex(), Hex(Encode(tree))); }
+        if (kind == 8) return AnchorTrace(job, txi, jsi);
         return Receipt(job, false, kind == 5 ? "unsupported_sprout_groth16" : "unsupported_era_job");
+    }
+    static unsigned int SproutFormat(const CTransaction& tx) {
+        if (!tx.fOverwintered && tx.nVersion >= 2) return 2;
+        if (tx.GetHeader() == kOverwinterV3Header && tx.nVersionGroupId == kOverwinterV3GroupId) return 3;
+        if (tx.GetHeader() == kSaplingV4Header && tx.nVersionGroupId == kSaplingV4GroupId) return 4;
+        throw WireError("unsupported JoinSplit transaction format");
+    }
+    static void CheckJoinSplitContext(const UniValue& job) {
+        if (!Field(job, "previousOutputs").empty() || !Field(job, "sproutAnchorTrees").empty() ||
+            !Field(job, "history").isNull() || !String(Field(job, "sproutFrontier"), "sproutFrontier").empty() ||
+            !String(Field(job, "saplingFrontier"), "saplingFrontier").empty())
+            throw WireError("JoinSplit job has foreign context");
+    }
+    UniValue JoinSplitSignature(const UniValue& job, const CTransaction& tx, uint64_t height, uint64_t index) const {
+        CheckJoinSplitContext(job);
+        if (index || tx.vJoinSplit.empty()) throw WireError("JoinSplit signature target absent");
+        if (AtOrAfter(profile, height, "canopy")) throw WireError("legacy Ed25519 stops before Canopy");
+        const auto format = SproutFormat(tx);
+        const uint32_t branch = CurrentEpochBranchId(static_cast<int>(height), parameters.consensus());
+        const uint256 hash = SignatureHash(CScript(), tx, NOT_AN_INPUT, SIGHASH_ALL, 0, branch);
+        const auto* signature = tx.joinSplitSig.data();
+        const auto* public_key = tx.joinSplitPubKey.begin();
+        const auto* message = hash.begin();
+        const bool ok = crypto_sign_verify_detached(signature, message, hash.size(), public_key) == 0;
+        UniValue out = Receipt(job, ok, ok ? "ok" : "joinsplit_signature");
+        if (ok) {
+            UniValue observation(UniValue::VOBJ);
+            observation.pushKV("source", "sprout-signature-v1");
+            observation.pushKV("format", Number(format));
+            observation.pushKV("branchId", Number(branch));
+            observation.pushKV("revision", "pre-canopy");
+            observation.pushKV("publicKey", HexStr(public_key, tx.joinSplitPubKey.end()));
+            observation.pushKV("signature", HexStr(signature, signature + tx.joinSplitSig.size()));
+            observation.pushKV("sighash", HexStr(message, hash.end()));
+            out.pushKV("sproutSignature", observation);
+        }
+        return out;
+    }
+    UniValue JoinSplitPhgr(const UniValue& job, const CTransaction& tx, uint64_t height, uint64_t index) const {
+        CheckJoinSplitContext(job);
+        if (index >= tx.vJoinSplit.size()) throw WireError("JoinSplit index out of range");
+        const auto format = SproutFormat(tx);
+        const auto& js = tx.vJoinSplit[index];
+        const auto* proof = boost::get<libzcash::PHGRProof>(&js.proof);
+        if (format == 4 || !proof || AtOrAfter(profile, height, "sapling"))
+            throw WireError("PHGR job outside its historical proof domain");
+        PhgrObservation observation;
+        ObservePhgrCall capture(observation);
+        auto verifier = libzcash::ProofVerifier::Strict();
+        const bool ok = parameters.verify(js, verifier, tx.joinSplitPubKey);
+        UniValue out = Receipt(job, ok, ok ? "ok" : "phgr", 0, "", false, "", "", 1);
+        if (ok) {
+            if (!observation.captured_input) throw WireError("PHGR verification omitted its consumed input observation");
+            observation.fields.pushKV("source", "sprout-proof-v1");
+            observation.fields.pushKV("format", Number(format));
+            observation.fields.pushKV("branchId", Number(CurrentEpochBranchId(static_cast<int>(height), parameters.consensus())));
+            observation.fields.pushKV("revision", "phgr");
+            observation.fields.pushKV("keySha256", kPhgrKeySha256);
+            observation.fields.pushKV("proof", Hex(EncodeWire(*proof)));
+            out.pushKV("sproutProof", observation.fields);
+        }
+        return out;
+    }
+    UniValue AnchorTrace(const UniValue& job, uint64_t tx_index, uint64_t js_index) const {
+        if (tx_index || js_index || !Field(job, "previousOutputs").empty() || !Field(job, "history").isNull() ||
+            !String(Field(job, "saplingFrontier"), "saplingFrontier").empty())
+            throw WireError("Sprout anchor trace has foreign context");
+        (void)ReadSprout(String(Field(job, "sproutFrontier"), "sproutFrontier"));
+        std::map<uint256, SproutMerkleTree> trees;
+        const UniValue& anchors = Field(job, "sproutAnchorTrees");
+        for (size_t i = 0; i < anchors.size(); ++i) {
+            RequireKeys(anchors[i], {"frontier", "root"});
+            auto tree = ReadSprout(String(Field(anchors[i], "frontier"), "anchor.frontier"));
+            const auto root = Hash32(Field(anchors[i], "root"), "anchor.root");
+            if (tree.root() != root || !trees.emplace(root, std::move(tree)).second)
+                throw WireError("invalid or duplicate Sprout anchor tree");
+        }
+        UniValue trace(UniValue::VARR);
+        for (size_t txi = 0; txi < current.block.vtx.size(); ++txi) {
+            // coins.cpp:HaveJoinSplitRequirements: this map is transaction-local;
+            // look here before the parent view, and keep the first equal root.
+            std::map<uint256, SproutMerkleTree> intermediates;
+            const auto& descriptions = current.block.vtx[txi].vJoinSplit;
+            for (size_t j = 0; j < descriptions.size(); ++j) {
+                const auto& js = descriptions[j];
+                const SproutMerkleTree* selected;
+                const auto intermediate = intermediates.find(js.anchor);
+                if (intermediate != intermediates.end()) {
+                    selected = &intermediate->second;
+                } else {
+                    const auto historical = trees.find(js.anchor);
+                    if (historical == trees.end()) return Receipt(job, false, "sprout_anchor");
+                    selected = &historical->second;
+                }
+                auto next = *selected;
+                for (const auto& commitment : js.commitments) next.append(commitment);
+                const auto output_root = next.root();
+                UniValue item(UniValue::VOBJ);
+                item.pushKV("txIndex", Number(static_cast<uint64_t>(txi)));
+                item.pushKV("joinSplitIndex", Number(static_cast<uint64_t>(j)));
+                item.pushKV("inputRoot", js.anchor.GetHex());
+                item.pushKV("inputFrontier", Hex(Encode(*selected)));
+                item.pushKV("outputRoot", output_root.GetHex());
+                item.pushKV("outputFrontier", Hex(Encode(next)));
+                trace.push_back(item);
+                intermediates.emplace(output_root, std::move(next));
+            }
+        }
+        return Receipt(job, true, "ok", 0, "", false, "", "", 0, &trace);
     }
 };
 
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
 class OracleState {
 public:
     OracleState(const Profile& profile, Parameters& parameters, const std::string& state_dir) : profile(profile), parameters(parameters), coins(NULL), live(false), raw_dir(boost::filesystem::path(state_dir) / "raw") {
@@ -964,7 +1117,7 @@ public:
         {
             LOCK(cs_main);
             if (chainActive.Tip() == NULL || parsed.block.hashPrevBlock != chainActive.Tip()->GetBlockHash()) return Outcome("operational", "parent-not-active-tip", "oracle-precondition", records);
-            if (OutsideEra(profile, static_cast<uint64_t>(chainActive.Height()) + 1))
+            if (AtOrAfter(profile, static_cast<uint64_t>(chainActive.Height()) + 1, "nu5"))
                 return Outcome("operational", "unsupported-nu5", "oracle-capability", records);
             const bool header = CheckBlockHeader(parsed.block, state, parameters.chainparams(), true);
             Record(records, "CheckBlockHeader", header, state); if (!header) return Finish(state, "CheckBlockHeader", records);
@@ -1002,7 +1155,11 @@ private:
     static UniValue Finish(const CValidationState& state, const std::string& stage, const UniValue& records) { return Outcome(state.IsInvalid() ? "rejected" : "operational", state.GetRejectReason().empty() ? "source-operational-failure" : state.GetRejectReason(), stage, records); }
     void Cleanup() { if (!live && pcoinsTip == NULL && pblocktree == NULL) return; UnloadBlockIndex(); delete pcoinsTip; pcoinsTip = NULL; delete coins; coins = NULL; delete pblocktree; pblocktree = NULL; live = false; }
 };
-static void ServePrimitives(const Profile& profile, Parameters& parameters) { PrimitiveBridge bridge(profile, parameters); bool closed = false; std::string line; for (BoundedLine input; !closed && (input = ReadBoundedLine(line)).got;) { UniValue response; try { if (input.too_long || !input.terminated || (!line.empty() && line.back() == '\r')) throw WireError("invalid bounded LF frame"); UniValue request; if (!request.read(line) || !request.isObject()) throw WireError("invalid JSON"); RequireSchema(request); const std::string command = String(Field(request, "command"), "command"); if (command == "hello") { RequireKeys(request, {"command", "schemaVersion"}); response = bridge.Hello(); } else if (command == "project") response = bridge.Project(request); else if (command == "execute") response = bridge.Execute(request); else if (command == "close") { RequireKeys(request, {"command", "schemaVersion"}); response = Reply("closed"); closed = true; } else throw WireError("unsupported primitive command"); } catch (const std::exception& error) { response = Operational(error.what()); } std::cout << response.write() << "\n" << std::flush; } }
+#endif
+static void ServePrimitives(const Profile& profile, Parameters& parameters) {
+ PrimitiveBridge bridge(profile, parameters); bool closed = false; std::string line; for (BoundedLine input; !closed && (input = ReadBoundedLine(line)).got;) { UniValue response; try { if (input.too_long || !input.terminated || (!line.empty() && line.back() == '\r')) throw WireError("invalid bounded LF frame"); UniValue request; if (!request.read(line) || !request.isObject()) throw WireError("invalid JSON"); RequireSchema(request); const std::string command = String(Field(request, "command"), "command"); if (command == "hello") { RequireKeys(request, {"command", "schemaVersion"}); response = bridge.Hello(); } else if (command == "project") response = bridge.Project(request); else if (command == "execute") response = bridge.Execute(request); else if (command == "close") { RequireKeys(request, {"command", "schemaVersion"}); response = Reply("closed"); closed = true; } else throw WireError("unsupported primitive command"); } catch (const std::exception& error) { response = Operational(error.what()); } std::cout << response.write() << "\n" << std::flush; } }
+
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
 static void ServeOracle(const Profile& profile, Parameters& parameters, const std::string& dir) {
     OracleState state(profile, parameters, dir); bool closed = false; std::string line;
     for (BoundedLine input; !closed && (input = ReadBoundedLine(line)).got;) {
@@ -1020,13 +1177,20 @@ static void ServeOracle(const Profile& profile, Parameters& parameters, const st
         std::cout << response.write() << "\n" << std::flush;
     }
 }
+#endif
 static void Usage() {
+#ifdef ZPOON_LEGACY_PRIMITIVES_ONLY
+    std::cerr << "historical-era-legacy primitives|describe --profile FILE --params DIR\n";
+#else
     std::cerr << "historical-era-legacy primitives|oracle|describe --profile FILE --params DIR [--state-dir FRESH]\n"
               << "historical-era-legacy generate --profile FILE --params DIR --output CORPUS --height N --seed N\n";
+#endif
 }
 } // namespace
 using namespace historical_eras;
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
 #include "generator_legacy.hpp"
+#endif
 
 int main(int argc, char** argv) {
     try {
@@ -1039,21 +1203,26 @@ int main(int argc, char** argv) {
             if (!allowed.count(key) || i + 1 == argc || !options.emplace(key, argv[i + 1]).second) throw WireError("invalid or duplicate option");
         }
         std::set<std::string> expected = {"--profile", "--params"};
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
         if (mode == "oracle") expected.insert("--state-dir");
         else if (mode == "generate") { expected.insert("--output"); expected.insert("--height"); expected.insert("--seed"); }
-        else if (mode != "primitives" && mode != "describe") throw WireError("unknown mode");
+        else
+#endif
+        if (mode != "primitives" && mode != "describe") throw WireError("unknown mode");
         if (options.size() != expected.size()) throw WireError("mode option set mismatch");
         for (const std::string& key : expected) if (!options.count(key) || options.at(key).empty()) throw WireError("missing mode option");
         Profile profile = Profile::Load(options.at("--profile")); Parameters parameters(profile, options.at("--params"));
         if (mode == "primitives") ServePrimitives(profile, parameters);
-        else if (mode == "oracle") ServeOracle(profile, parameters, options.at("--state-dir"));
         else if (mode == "describe") { PrimitiveBridge bridge(profile, parameters); std::cout << bridge.Hello().write() << "\n"; }
+#ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
+        else if (mode == "oracle") ServeOracle(profile, parameters, options.at("--state-dir"));
         else {
             if (profile.Mainnet()) throw WireError("public Mainnet history must be captured, not fixture-mined");
             UniValue height, seed;
             if (!height.setNumStr(options.at("--height")) || !seed.setNumStr(options.at("--seed"))) throw WireError("invalid generation number");
             GenerateLegacy(profile, parameters, options.at("--output"), static_cast<uint32_t>(Natural(height, "height", UINT32_MAX)), Natural(seed, "seed", UINT64_MAX));
         }
+#endif
         return 0;
     } catch (const std::exception& error) { std::cerr << "historical-era-legacy: " << error.what() << "\n"; return 1; }
 }

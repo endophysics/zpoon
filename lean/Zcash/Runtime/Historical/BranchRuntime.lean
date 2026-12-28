@@ -181,6 +181,8 @@ public def code : Failure → String
   | .finish (.sproutNativeRefusal _) => "sprout-native-refusal"
   | .finish .sproutCurrentComparison => "sprout-current-comparison"
   | .finish .sproutTraceComparison => "sprout-trace-comparison"
+  | .finish (.saplingV4Inputs _) => "sapling-v4-inputs"
+  | .finish (.joinSplitInputs _) => "joinsplit-inputs"
   | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"
   | .finish _ => "finish"

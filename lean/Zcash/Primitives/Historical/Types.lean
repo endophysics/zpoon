@@ -143,6 +143,57 @@ structure SaplingBatch where
   validated : Bool
   deriving DecidableEq, BEq
 
+/-- The anchor is an input of this original V4 Spend, not of its bundle. -/
+structure SaplingV4SpendCall where
+  cv : Hash32
+  rk : Hash32
+  nullifier : Hash32
+  anchor : Hash32
+  proof : ByteArray
+  signature : ByteArray
+  inputs : List Nat
+  deriving DecidableEq, BEq
+
+structure SaplingV4Batch where
+  format : Nat
+  branchId : Nat
+  balance : Int
+  sighash : ByteArray
+  bindingKey : Hash32
+  bindingSignature : ByteArray
+  spends : List SaplingV4SpendCall
+  outputs : List SaplingOutputCall
+  spendKeySha256 : String
+  outputKeySha256 : String
+  queued : Bool
+  validated : Bool
+  deriving DecidableEq, BEq
+
+/-- Raw observation of a proof call. Field words remain unreduced, and the
+packed inputs are kept separately from the bytes that entered packing. -/
+structure SproutProofCall where
+  format : Nat
+  branchId : Nat
+  revision : String
+  keySha256 : String
+  proof : ByteArray
+  hSig : ByteArray
+  hSigPersonalization : ByteArray
+  hSigMessage : ByteArray
+  publicBytes : ByteArray
+  inputs : List Nat
+  deriving DecidableEq, BEq
+
+/-- One observed authorization call for a nonempty JoinSplit transaction. -/
+structure SproutSignatureCall where
+  format : Nat
+  branchId : Nat
+  revision : String
+  publicKey : ByteArray
+  signature : ByteArray
+  sighash : ByteArray
+  deriving DecidableEq, BEq
+
 /-- Script hash opcodes belong to `events`; pre-Overwinter signing hashes
 are demanded by verification events and consumed in that exact order. -/
 structure ScriptInput where
@@ -189,6 +240,9 @@ structure Receipt where
   ironwoodRecovery : List Zcash.Pools.Orchard.Recovery.Trace := []
   saplingRecovery : List Zcash.Pools.Sapling.Recovery.Trace := []
   scriptExecution : Option ScriptTranscript := none
+  saplingV4Authorization : Option SaplingV4Batch := none
+  sproutProof : Option SproutProofCall := none
+  sproutSignature : Option SproutSignatureCall := none
   deriving DecidableEq, BEq
 
 end Zcash.Primitives.Historical

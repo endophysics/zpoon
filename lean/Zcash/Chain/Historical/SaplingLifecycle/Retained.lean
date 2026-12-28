@@ -2,6 +2,7 @@ module
 
 public import Zcash.Chain.Historical.SaplingLifecycle.Consumption
 public import Zcash.Chain.Historical.SaplingLifecycle.Repeat
+public import Zcash.Chain.Historical.SaplingLifecycle.V4Accepted
 public import Zcash.Chain.Historical.SelectionProofs
 public import Zcash.Chain.Historical.BranchSourceProofs
 
@@ -14,7 +15,7 @@ open Zcash.Chain.Historical
 open Zcash.Primitives.Pedersen.Protocol (tree)
 open Zcash.Pools.Orchard.NoteTree (Sinsemilla)
 open SaplingTreeValidation (InitialRootAgreement)
-open SaplingAuthorization (BalanceModel Witnesses)
+open SaplingAuthorization (Algorithms BalanceModel Witnesses)
 open ActionAuthorization (TxView)
 
 /-- The selected original edge and its original parent are taken from one
@@ -200,17 +201,17 @@ theorem excludesVerifiedSameNote {j edge' ord' i' tx' view' spend' call' ws' w'}
     (other : RetainedSaplingLifecycle sha hash sinsemilla path j edge' ord' i' tx' view' spend' call' model ws' w')
     (distinct : (⟨heightIndex, ordinal, index⟩ : SaplingRepeat.Coordinate) ≠ ⟨j, ord', i'⟩)
     {n n' : Nat} {site : SaplingOutputCoordinate} {creator : SaplingCreatorCall} {a b : Witnesses}
-    {first second : OutputWitness}
+    {first second : OutputWitness} {v4 : SaplingV4.ProofModel}
     (creation : VerifiedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n)
-      w.path.position.toNat w.oldCommitment.u site creator model a first)
+      w.path.position.toNat w.oldCommitment.u site creator (model.creatorModel v4) a first)
     (otherCreation : VerifiedSaplingCreator sha hash (((Branch.occurrences path).take j).take n')
-      w'.path.position.toNat w'.oldCommitment.u site creator model b second)
+      w'.path.position.toNat w'.oldCommitment.u site creator (model.creatorModel v4) b second)
     (opening : SaplingOpening.Agrees first w) (otherOpening : SaplingOpening.Agrees second w')
     (keys : SaplingNullifier.KeyConsistent w w') : False := by
   have sameAssignment := Option.some.inj (creation.returned.symm.trans otherCreation.returned)
-  have atSecond := otherCreation.atWitness
+  have atSecond := otherCreation.opening.atWitness
   rw [← sameAssignment] at atSecond
-  have sameOpening := Option.some.inj (creation.atWitness.symm.trans atSecond)
+  have sameOpening := Option.some.inj (creation.opening.atWitness.symm.trans atSecond)
   have liftPosition {m k : Nat} {pos : Nat} {leaf : BaseField}
       (origin : SaplingOutputAt sha hash (((Branch.occurrences path).take m).take k) pos leaf site) :
       saplingPosition ((Branch.occurrences path).take site.blockIndex) site.block.block site.ordinal site.index = pos := by
@@ -223,4 +224,114 @@ theorem excludesVerifiedSameNote {j edge' ord' i' tx' view' spend' call' ws' w'}
   exact selected.excludesSameNote other distinct opening (sameOpening.symm ▸ otherOpening) rfl samePosition keys
 
 end RetainedSaplingLifecycle
+
+/-- An original V4 Spend in exactly this chronological branch and governed by
+its own retained parent, even when a sibling repeats its anchor or amount. -/
+structure RetainedV4SaplingLifecycle (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
+    (sinsemilla : Sinsemilla) (path : Branch.Path) (heightIndex : Nat) (edge : Branch.Edge)
+    (ordinal index : Nat) (tx : Transaction) (view : Zcash.Transaction.V4.View) (spend : Zcash.Pools.Sapling.Spend)
+    (call : V4SaplingSpendCall) (model : SaplingV4.BalanceModel) (alg : Algorithms) (red : RedJubjubPrimitives)
+    (assignment : Witnesses) (w : SpendWitness) : Prop where
+  history : Branch.BranchHistory sha hash sinsemilla tree path
+  owned : path.records.reverse[heightIndex]? = some edge
+  accepted : AcceptedV4SaplingLifecycle sha hash ((Branch.occurrences path).take heightIndex)
+    edge.before edge.source.raw edge.source.receivedAt edge.result ordinal index tx view spend call model alg red assignment w
+
+section V4
+
+variable {view : Zcash.Transaction.V4.View} {v4Call : V4SaplingSpendCall}
+  {v4Model : SaplingV4.BalanceModel} {alg : Algorithms} {red : RedJubjubPrimitives}
+
+theorem retainedV4SaplingLifecycle (history : Branch.BranchHistory sha hash sinsemilla tree path)
+    (owned : path.records.reverse[heightIndex]? = some edge)
+    (initial : InitialRootAgreement tree edge.before.profile)
+    (atTx : edge.result.commitments.projection.block.transactions[ordinal]? = some tx)
+    (indexed : edge.result.commitments.projection.view.transactions[ordinal]? = some (.v4 view))
+    (atRow : tx.saplingSpends[index]? = some spend)
+    (events : SaplingV4EventsAt v4Model alg red sha hash edge.before edge.source.raw edge.source.receivedAt edge.result ordinal tx view) :
+    ∃ call ws w,
+      RetainedV4SaplingLifecycle sha hash sinsemilla path heightIndex edge ordinal index tx view spend call v4Model alg red ws w := by
+  obtain ⟨prior, observed⟩ := retainedObservation history owned
+  obtain ⟨call, ws, w, accepted⟩ := observed.lifecycleV4 prior initial atTx indexed atRow events
+  exact ⟨call, ws, w, history, owned, accepted⟩
+
+theorem publishedV4SaplingLifecycle {p : Branch.Interpreters} {root : Branch.Path} {s : Selection.Book}
+    {check : Branch.Checker Id} {key : Selection.Ticket}
+    (managed : Selection.Managed p root s) (sound : Branch.Refines p check)
+    (fixed : p.pedersen = tree) (success : (Selection.publish check s key).status = .published)
+    (owned : (Selection.publish check s key).book.current.active.records.reverse[heightIndex]? = some edge)
+    (initial : InitialRootAgreement tree edge.before.profile)
+    (atTx : edge.result.commitments.projection.block.transactions[ordinal]? = some tx)
+    (indexed : edge.result.commitments.projection.view.transactions[ordinal]? = some (.v4 view))
+    (atRow : tx.saplingSpends[index]? = some spend)
+    (events : SaplingV4EventsAt v4Model alg red p.sha p.blake edge.before edge.source.raw edge.source.receivedAt edge.result ordinal tx view) :
+    ∃ call ws w, RetainedV4SaplingLifecycle p.sha p.blake p.sinsemilla
+      (Selection.publish check s key).book.current.active heightIndex edge ordinal index tx view spend call v4Model alg red ws w := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, checked, _⟩ := Selection.publication managed sound success
+  have history : Branch.BranchHistory p.sha p.blake p.sinsemilla tree (Selection.publish check s key).book.current.active :=
+    fixed ▸ checked
+  exact retainedV4SaplingLifecycle history owned initial atTx indexed atRow events
+
+namespace RetainedV4SaplingLifecycle
+
+variable (selected : RetainedV4SaplingLifecycle sha hash sinsemilla path heightIndex edge ordinal index tx view
+  spend v4Call v4Model alg red assignment w)
+include selected
+
+theorem insertion : SaplingRepeat.Insertion (Branch.occurrences path) ⟨heightIndex, ordinal, index⟩ spend := by
+  refine ⟨Branch.occurrence edge, tx, ?_, selected.accepted.use.atTx, selected.accepted.atRow⟩
+  simp only [Branch.occurrences, List.getElem?_map, selected.owned, Option.map_some]
+
+theorem extend {suffix tip} (extension : Branch.Forward sha hash sinsemilla tree path suffix tip) :
+    RetainedV4SaplingLifecycle sha hash sinsemilla tip heightIndex edge ordinal index tx view
+      spend v4Call v4Model alg red assignment w := by
+  have within : heightIndex < path.records.length := by
+    simpa using (List.getElem?_eq_some_iff.mp selected.owned).1
+  obtain ⟨owned, prior⟩ := forwardPrefix extension within
+  exact ⟨extension.history selected.history, owned.trans selected.owned, prior.symm ▸ selected.accepted⟩
+
+theorem cut {base suffix} (retained : Branch.Forward sha hash sinsemilla tree base suffix path)
+    (within : heightIndex < base.records.length) :
+    RetainedV4SaplingLifecycle sha hash sinsemilla base heightIndex edge ordinal index tx view
+      spend v4Call v4Model alg red assignment w := by
+  obtain ⟨owned, prior⟩ := forwardPrefix retained within
+  exact ⟨cutHistory retained.suffix selected.history, owned.symm.trans selected.owned, prior ▸ selected.accepted⟩
+
+/-- Repeat exclusion is a property of the installed history even across
+formats. Compare against an already selected modern Spend, not another
+extractor return for either transcript. -/
+theorem excludesModernRepeat {j edge' ord' i' tx' view' spend' call' model' ws' w'}
+    (other : RetainedSaplingLifecycle sha hash sinsemilla path j edge' ord' i' tx' view' spend' call' model' ws' w')
+    (distinct : (⟨heightIndex, ordinal, index⟩ : SaplingRepeat.Coordinate) ≠ ⟨j, ord', i'⟩) :
+    SaplingNullifier.preimage w ≠ SaplingNullifier.preimage w' :=
+  SaplingRepeat.excludesRepeat selected.history.inventories.1 selected.insertion other.insertion distinct
+    selected.accepted.nullifier other.accepted.nullifier
+
+theorem excludesRepeat {j edge' ord' i' tx' view' spend' call' model' alg' red' ws' w'}
+    (other : RetainedV4SaplingLifecycle sha hash sinsemilla path j edge' ord' i' tx' view' spend' call' model' alg' red' ws' w')
+    (distinct : (⟨heightIndex, ordinal, index⟩ : SaplingRepeat.Coordinate) ≠ ⟨j, ord', i'⟩) :
+    SaplingNullifier.preimage w ≠ SaplingNullifier.preimage w' :=
+  SaplingRepeat.excludesRepeat selected.history.inventories.1 selected.insertion other.insertion distinct
+    selected.accepted.nullifier other.accepted.nullifier
+
+end RetainedV4SaplingLifecycle
+
+end V4
+
+/-- The selected original creator survives publication only when that exact
+historical record occurs in the resulting active path. -/
+theorem publishedSaplingCreator {p : Branch.Interpreters} {root : Branch.Path} {s : Selection.Book}
+    {check : Branch.Checker Id} {key : Selection.Ticket} {position leaf site}
+    (managed : Selection.Managed p root s) (sound : Branch.Refines p check)
+    (fixed : p.pedersen = tree) (success : (Selection.publish check s key).status = .published)
+    (initial : InitialRootAgreement tree (Selection.publish check s key).book.current.active.state.profile)
+    (origin : SaplingOutputAt p.sha p.blake (Branch.occurrences (Selection.publish check s key).book.current.active)
+      position leaf site) :
+    ∃ call, SelectedSaplingCreator p.sha p.blake
+      (Branch.occurrences (Selection.publish check s key).book.current.active) site call := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, checked, _⟩ := Selection.publication managed sound success
+  have history : Branch.BranchHistory p.sha p.blake p.sinsemilla tree (Selection.publish check s key).book.current.active :=
+    fixed ▸ checked
+  exact origin.selectCreator history.sapling initial
+
 end Zcash.Validation.Historical.UtxoProvenance

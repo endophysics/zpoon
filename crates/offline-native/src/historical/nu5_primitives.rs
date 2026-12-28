@@ -252,7 +252,7 @@ impl Session {
             2 => self.joinsplit_signature(candidate, job, upgrade).await,
             3 => Err("PHGR is outside the supported primitive domain".into()),
             4 => self.sprout_append(candidate, job),
-            5 => self.sprout_groth16(candidate, job),
+            5 => self.sprout_groth16(candidate, job, upgrade),
             6 => self.sapling(candidate, job, upgrade),
             7 => self.sapling_append(candidate, job),
             8 => self.sprout_anchor_trace(candidate, job),
@@ -367,17 +367,35 @@ impl Session {
         let Some(bundle) = transaction.sprout_bundle() else {
             return Err("JoinSplit signature targets a transaction without JoinSplits".into());
         };
+        let branch = u32::from(upgrade.branch_id().ok_or("missing JoinSplit signature branch id")?);
         let sighash = transaction
             .sighash(upgrade, HashType::ALL, Arc::new(Vec::new()), None)
             .map_err(|error| format!("computing legacy JoinSplit sighash: {error}"))?;
-        let key = zebra_chain::primitives::ed25519::VerificationKeyBytes::from(bundle.joinsplit_pubkey);
-        let signature = zebra_chain::primitives::ed25519::Signature::from(bundle.joinsplit_sig);
-        let valid = zebra_consensus::ed25519::VERIFIER
-            .clone()
-            .oneshot((key, signature, &sighash).into())
-            .await
-            .is_ok();
-        Ok(receipt(job, valid, if valid { "ok" } else { "joinsplit_signature" }))
+        let (key, signature) = (bundle.joinsplit_pubkey, bundle.joinsplit_sig);
+        let (valid, revision) = if upgrade < NetworkUpgrade::Canopy {
+            // Only indexed, original pre-NU5 prefix entries reach this arm.
+            (pre_canopy_signature(&key, &signature, &sighash.0)?, "pre-canopy")
+        } else {
+            let item = (
+                zebra_chain::primitives::ed25519::VerificationKeyBytes::from(key),
+                zebra_chain::primitives::ed25519::Signature::from(signature),
+                &sighash,
+            );
+            (zebra_consensus::ed25519::VERIFIER.clone().oneshot(item.into()).await.is_ok(), "canopy")
+        };
+        let mut result = receipt(job, valid, if valid { "ok" } else { "joinsplit_signature" });
+        if valid {
+            result["sproutSignature"] = json!({
+                "source": "sprout-signature-v1",
+                "format": 4,
+                "branchId": branch,
+                "revision": revision,
+                "publicKey": hex::encode(key),
+                "signature": hex::encode(signature),
+                "sighash": hex::encode(sighash.0),
+            });
+        }
+        Ok(result)
     }
 
     fn sprout_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
@@ -398,7 +416,12 @@ impl Session {
         Ok(result)
     }
 
-    fn sprout_groth16(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
+    fn sprout_groth16(
+        &self,
+        candidate: &Candidate,
+        job: &BoundJob,
+        upgrade: NetworkUpgrade,
+    ) -> Result<Value, String> {
         job.require_empty_previous_outputs("Sprout Groth16")?;
         job.require_no_tree_context("Sprout Groth16")?;
         let transaction = job.transaction(candidate)?;
@@ -412,20 +435,16 @@ impl Session {
             .joinsplits
             .get(job.joinsplit_index as usize)
             .ok_or_else(|| "JoinSplit index out of range".to_owned())?;
-        use bellman::VerificationError;
-        use zebra_consensus::{error::TransactionError, groth16};
-
-        let valid = match groth16::joinsplit_to_item(joinsplit, &bundle.joinsplit_pubkey) {
-            Ok(item) => match item.verify_single(groth16::SPROUT.prepared_verifying_key()) {
-                Ok(()) => true,
-                Err(VerificationError::InvalidProof) => false,
-                Err(error) => return Err(format!("verifying Sprout Groth16 item: {error}")),
-            },
-            Err(TransactionError::MalformedGroth16(_)) => false,
-            Err(error) => return Err(format!("constructing Sprout Groth16 item: {error}")),
-        };
+        // Candidate projection already required an exact original-byte
+        // roundtrip; take the actual parsed JoinSplit and transaction key.
+        let branch = u32::from(upgrade.branch_id().ok_or("missing Sprout Groth16 branch id")?);
+        let proof = sprout_adapter::verify(joinsplit, &bundle.joinsplit_pubkey, branch)?;
+        let valid = proof.is_some();
         let mut result = receipt(job, valid, if valid { "ok" } else { "sprout_groth16" });
         result["proofs"] = json!(1);
+        if let Some(proof) = proof {
+            result["sproutProof"] = proof;
+        }
         Ok(result)
     }
 
@@ -435,9 +454,9 @@ impl Session {
         job: &BoundJob,
         upgrade: NetworkUpgrade,
     ) -> Result<Value, String> {
-        job.require_empty_hex("sproutFrontier", &job.sprout_frontier)?;
-        job.require_empty_hex("orchardFrontier", &job.orchard_frontier)?;
-        job.require_empty_hex("ironwoodFrontier", &job.ironwood_frontier)?;
+        use sapling_adapter::BatchOutcome;
+
+        job.require_no_shielded_context("Sapling")?;
         let transaction = job.transaction(candidate)?;
         let bundle = transaction
             .sapling_bundle()
@@ -447,64 +466,41 @@ impl Session {
                 job.require_empty_previous_outputs("V4 Sapling")?;
                 Arc::new(Vec::new())
             }
-            TxVersion::V5 | TxVersion::V6 => job.previous_outputs()?,
+            TxVersion::V5 | TxVersion::V6 => {
+                if transaction.network_upgrade() != Some(upgrade) {
+                    return Err("Sapling bundle consensus branch does not match the bound job upgrade".into());
+                }
+                if transaction.is_coinbase() {
+                    job.require_empty_previous_outputs("Sapling coinbase")?;
+                } else if job.previous_outputs.len() != transaction.inputs().len() {
+                    return Err("V5/V6 Sapling needs every transparent previous output".into());
+                }
+                job.previous_outputs()?
+            }
             _ => return Err("Sapling primitive supports only V4, V5, or V6 transactions".into()),
         };
-        if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6) {
-            job.require_no_shielded_context("Sapling")?;
-            if transaction.network_upgrade() != Some(upgrade) {
-                return Err("Sapling bundle consensus branch does not match the bound job upgrade".into());
+        let span = &candidate.transaction_spans[job.tx_index as usize];
+        let outcome = sapling_adapter::verify(
+            &candidate.raw[span.clone()], transaction, bundle, upgrade, previous,
+        )?;
+        match outcome {
+            BatchOutcome::QueueRejected | BatchOutcome::BatchRejected => {
+                let mut result = receipt(job, false, "sapling");
+                result["saplingFailure"] = json!(
+                    if matches!(outcome, BatchOutcome::QueueRejected) { "queue" } else { "batch" }
+                );
+                Ok(result)
             }
-            if transaction.is_coinbase() && !job.previous_outputs.is_empty() {
-                return Err("Sapling coinbase verification has previous outputs".into());
+            BatchOutcome::Validated { field, observation } => {
+                let spends = bundle.shielded_spends().len();
+                let mut result = receipt(job, true, "ok");
+                result[field] = observation;
+                result["proofs"] = json!(spends + bundle.shielded_outputs().len());
+                result["spendSignatures"] = json!(spends);
+                result["bindingSignatures"] = json!(1);
+                Ok(result)
             }
         }
-        if matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6)
-            && !transaction.is_coinbase()
-            && previous.len() != transaction.inputs().len()
-        {
-            return Err("V5/V6 Sapling needs every transparent previous output".into());
-        }
-        let sighash = transaction
-            .sighash(upgrade, HashType::ALL, previous, None)
-            .map_err(|error| format!("computing Sapling sighash: {error}"))?;
-        let proof_count = bundle
-            .shielded_spends()
-            .len()
-            .checked_add(bundle.shielded_outputs().len())
-            .ok_or_else(|| "Sapling proof count overflowed".to_owned())?;
-        let modern = matches!(transaction.tx_version(), TxVersion::V5 | TxVersion::V6);
-        if modern {
-            let span = &candidate.transaction_spans[job.tx_index as usize];
-            sapling_adapter::check_source(
-                &candidate.raw[span.clone()], transaction, &bundle,
-            )?;
-        }
-        let mut verifier = sapling_crypto::BatchValidator::new();
-        if !verifier.check_bundle(bundle.clone(), sighash.0) {
-            let mut result = receipt(job, false, "sapling");
-            if modern { result["saplingFailure"] = json!("queue"); }
-            return Ok(result);
-        }
-        let observation = if modern {
-            Some(sapling_adapter::observation(transaction.version(), &bundle, sighash.0)?)
-        } else {
-            None
-        };
-        let (spend_key, output_key) = zebra_consensus::sapling_prover().verifying_keys();
-        if !verifier.validate(&spend_key, &output_key, rand::rng()) {
-            let mut result = receipt(job, false, "sapling");
-            if modern { result["saplingFailure"] = json!("batch"); }
-            return Ok(result);
-        }
-        let mut result = receipt(job, true, "ok");
-        if let Some(observation) = observation {
-            result["saplingAuthorization"] = observation;
-        }
-        result["proofs"] = json!(proof_count);
-        result["spendSignatures"] = json!(bundle.shielded_spends().len());
-        result["bindingSignatures"] = json!(1);
-        Ok(result)
     }
 
     fn sapling_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
@@ -996,6 +992,8 @@ type AuthorizedActionBundle = orchard::Bundle<Authorized, ZatBalance>;
 mod action_tests;
 #[path = "nu5_sapling_adapter.rs"]
 mod sapling_adapter;
+#[path = "nu5_sprout_adapter.rs"]
+mod sprout_adapter;
 #[path = "sapling_recovery.rs"]
 mod sapling_recovery;
 #[path = "ironwood_recovery.rs"]
@@ -1741,6 +1739,41 @@ fn history_append_version<V: zebra_chain::primitives::zcash_history::Version>(
                 "peaks": peaks,
             }))
         }
+    }
+}
+
+/// The qualification-only sodium companion has a fixed one-call protocol.
+/// Its digest is selected at build time; a missing or different build is an
+/// operational error, never a negative signature verdict or a ZIP-215 retry.
+fn pre_canopy_signature(key: &[u8; 32], signature: &[u8; 64], message: &[u8; 32]) -> Result<bool, String> {
+    use std::process::{Command, Stdio};
+
+    let pin = option_env!("ZPOON_PRE_CANOPY_VERIFIER_SHA256")
+        .ok_or("pre-Canopy signature verifier not provisioned")?;
+    let path = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("historical-pre-canopy-signature");
+    let bytes = std::fs::read(&path).map_err(|e| format!("loading pre-Canopy verifier: {e}"))?;
+    if hex::encode(Sha256::digest(&bytes)) != pin {
+        return Err("pre-Canopy signature verifier digest mismatch".into());
+    }
+    let mut child = Command::new(path)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("starting pre-Canopy verifier: {e}"))?;
+    let mut input = child.stdin.take().expect("piped verifier input");
+    let sent = input.write_all(key)
+        .and_then(|_| input.write_all(signature))
+        .and_then(|_| input.write_all(message));
+    drop(input);
+    let response = child.wait_with_output().map_err(|e| format!("pre-Canopy verifier: {e}"))?;
+    sent.map_err(|e| format!("writing pre-Canopy verification inputs: {e}"))?;
+    match (response.status.success(), response.stdout.as_slice()) {
+        (true, b"1") => Ok(true),
+        (true, b"0") => Ok(false),
+        _ => Err("malformed or failed pre-Canopy signature response".into()),
     }
 }
 

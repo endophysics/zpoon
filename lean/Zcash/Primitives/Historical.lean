@@ -30,9 +30,12 @@ structure HistoricalPrimitives where
   merkle : ByteArray → Hash32 × Bool
   legacySigops : ByteArray → Nat
   scripts : NativeBlockContext → Nat → List Output → Option Nat
-  joinSplitAuthorization : NativeBlockContext → Nat → Prop
-  phgrProof : NativeBlockContext → Nat → Nat → Prop
-  groth16Proof : NativeBlockContext → Nat → Nat → Prop
+  /-- Meanings of the exact consumed calls, not aggregate transaction
+  authorization or intended-statement extraction. The original-byte mixed
+  guard independently checks these observations against the source plan. -/
+  joinSplitAuthorization : SproutSignatureCall → Prop
+  phgrProof : SproutProofCall → Prop
+  groth16Proof : SproutProofCall → Prop
   saplingProofsAndAuthorization : NativeBlockContext → Nat → List Output → Prop
   sproutAnchorTrace : NativeBlockContext → ByteArray → List SproutAnchorTree → Option (List AnchorTrace)
   sproutAppend : NativeBlockContext → ByteArray → Option (Hash32 × ByteArray)
@@ -98,9 +101,12 @@ def SourceNativeJob (primitives : HistoricalPrimitives) (context : NativeBlockCo
     match job.kind with
     | .header => SourceHeaderPrimitive primitives context receipt
     | .scripts => primitives.scripts context job.txIndex job.previousOutputs = some receipt.sigops
-    | .joinSplitSignature => receipt.sigops = 0 ∧ primitives.joinSplitAuthorization context job.txIndex
-    | .phgr => receipt.sigops = 0 ∧ primitives.phgrProof context job.txIndex job.joinSplitIndex
-    | .sproutGroth16 => receipt.sigops = 0 ∧ primitives.groth16Proof context job.txIndex job.joinSplitIndex
+    | .joinSplitSignature => receipt.sigops = 0 ∧ ∃ call,
+        receipt.sproutSignature = some call ∧ primitives.joinSplitAuthorization call
+    | .phgr => receipt.sigops = 0 ∧ ∃ call,
+        receipt.sproutProof = some call ∧ primitives.phgrProof call
+    | .sproutGroth16 => receipt.sigops = 0 ∧ ∃ call,
+        receipt.sproutProof = some call ∧ primitives.groth16Proof call
     | .sapling => receipt.sigops = 0 ∧ primitives.saplingProofsAndAuthorization context job.txIndex job.previousOutputs
     | .sproutAnchorTrace => receipt.sigops = 0 ∧
         primitives.sproutAnchorTrace context job.sproutFrontier job.sproutAnchorTrees = some receipt.anchorTrace
