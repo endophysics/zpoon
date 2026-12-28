@@ -109,9 +109,9 @@ def _imports(text, module, *, package_audit=False):
         root = dependency.partition('.')[0]
         if root in ('Zcash', 'Tests') or (package_audit and dependency in PALLAS_PORT):
             yield dependency
-        elif package_audit and module in PALLAS_PORT and root == 'Mathlib':
-            # External imports are pinned by the package, not project-owned
-            # artifacts. This mode is never used to build a standalone mutant.
+        elif package_audit and root == 'Mathlib':
+            # The pinned package also supplies direct Zcash imports (e.g.
+            # Equihash). Never admit them to the source-built standalone mode.
             continue
         elif root not in ('Init', 'Lean', 'Std'):
             # This harness promises an independently source-built cone, with

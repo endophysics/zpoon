@@ -16,7 +16,8 @@ import subprocess
 import tempfile
 import tomllib
 
-from lean_artifacts import module_files
+from lean_artifacts import (expected_git_packages, module_files, package_artifact_roots,
+                            package_source_root, pinned_git_checkout, search_path)
 from mutation_module_closure import Closure, sysroot_digest
 from work_mutations import digest, module_path, transform
 
@@ -61,7 +62,8 @@ CASES = [
      SOURCE_WITNESS, [SPEC], 'source_add_once'),
 ]
 ROOTS = [EXEC_WITNESS, SOURCE_WITNESS, BOUNDARY_WITNESS, FDLDF_WITNESS]
-ENVIRONMENT = {'LEAN_PATH': 'isolated per-case overlay', 'LEAN_SRC_PATH': 'unset', 'LEAN_SYSROOT': 'unset'}
+ENVIRONMENT = {'LEAN_PATH': 'isolated per-case project overlay plus locked Lake dependencies',
+               'LEAN_SRC_PATH': 'unset', 'LEAN_SYSROOT': 'unset'}
 
 
 def _check_result(output, entry, terminal, expected_failure, witness_line):
@@ -103,8 +105,11 @@ def run(root: Path, output: Path) -> dict:
     root, output = Path(root).resolve(), Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
     lean_root = root / 'lean'
-    closure = Closure(root, ROOTS, None)
-    sources = {m: (lean_root / module_path(m)).read_bytes() for m in closure.order}
+    closure = Closure(root, ROOTS, None, package_audit=True)
+    sources = {m: closure.source_files[m].read_bytes() for m in (EXEC, SPEC, *ROOTS)}
+    for name, pin in expected_git_packages().items():
+        pinned_git_checkout(package_source_root(lean_root, name), pin['rev'], untracked=True)
+    packages = package_artifact_roots(lean_root)
     env = {k: v for k, v in os.environ.items() if k not in ('LEAN_PATH', 'LEAN_SRC_PATH', 'LEAN_SYSROOT')}
     prefix = Path(subprocess.check_output(['lean', '--print-prefix'], cwd=lean_root, env=env, text=True).strip())
     lean = prefix / 'bin/lean'
@@ -145,7 +150,8 @@ def run(root: Path, output: Path) -> dict:
             if emit:
                 command += ['-o', str(path.with_suffix('.olean'))]
             command += [str(path)]
-            result = subprocess.run(command, cwd=lean_root, env=dict(env, LEAN_PATH=str(directory)),
+            search = os.pathsep.join([search_path(lean_root, directory), *map(str, packages)])
+            result = subprocess.run(command, cwd=lean_root, env=dict(env, LEAN_PATH=search),
                                     capture_output=True, timeout=180)
             # Relativize only the private overlay prefix in diagnostic locations.
             log = (result.stdout + result.stderr).replace((str(directory) + '/').encode(), b'')
@@ -189,7 +195,7 @@ def verify(root: Path, output: Path) -> dict:
     report = json.loads((output / 'receipt.json').read_text())
     if report['format'] != 1 or report['environment'] != ENVIRONMENT:
         raise ValueError('incorrect receipt format or isolation')
-    closure = Closure(root, ROOTS, None)
+    closure = Closure(root, ROOTS, None, package_audit=True)
     if report['sources'] != closure.sources:
         raise ValueError('source closure differs from receipt')
     sources = {}
