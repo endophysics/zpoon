@@ -20,7 +20,7 @@ structure Inputs where
 def Inputs.leaves (a : Inputs) : NU8ParallelSerial.Leaves :=
   ⟨fun j => (a.legacy j).1,fun j => (a.pq j).1,fun j => (a.old j).1⟩
 
-/-- Fixed native input outcomes including interrupted individual calls.
+/-- Fixed input outcomes (local or residual provider), including interruptions.
 The task does not select slot, debit, stop marker or subsequent work. -/
 def Individual (task : J → IO (Sample α ε)) (a : J → Sample α ε) :=
   ∀ j s r t, (task j).toBaseIO s = ⟨r,t⟩ → normalize r = a j
@@ -30,13 +30,13 @@ abbrev session (b : NU8PolicyProviders.Backends) (p : Policy.Prepared) : PQ.Sess
 
 structure Native (b : NU8PolicyProviders.Backends) (id : String) (original : Json)
     (p : Policy.Prepared) (a : Inputs) : Prop where
-  legacy : Individual (legacySample b.legacy.path id p.request.parameters.job) a.legacy
+  legacy : Individual (fun j => legacySample b.legacy.path id p.request.parameters.job j b.legacy.script) a.legacy
   pq : Individual (pqSample b.pq id (session b p)) a.pq
-  old : Individual (oldSample b.legacy.path original p.request.parameters.job) a.old
-  legacyMeter : AtWorker (legacyTask b.legacy.path id p.request.parameters.job)
-    (LegacyMeter b.legacy.path id p.request.parameters.job)
-  oldMeter : AtWorker (oldTask b.legacy.path original p.request.parameters.job)
-    (OldMeter b.legacy.path original p.request.parameters.job)
+  old : Individual (fun j => oldSample b.legacy.path original p.request.parameters.job j b.legacy.script) a.old
+  legacyMeter : AtWorker (fun j => legacyTask b.legacy.path id p.request.parameters.job j b.legacy.script)
+    (LegacyMeter b.legacy.path id p.request.parameters.job b.legacy.script)
+  oldMeter : AtWorker (fun j => oldTask b.legacy.path original p.request.parameters.job j b.legacy.script)
+    (OldMeter b.legacy.path original p.request.parameters.job b.legacy.script)
 
 private theorem task_auth {task : J → IO (Sample α ε)} {a} (h : Individual task a) :
     Authentic (fun j => invoke (task j)) (fun j => entry (a j)) := by
@@ -68,12 +68,14 @@ abbrev pqResult (p : Policy.Prepared) (a : Inputs) := pqPrefix ((PQ.jobs p.propo
 visits for later families after an earlier refusal. -/
 structure Entered (pool : Pool) (b : NU8PolicyProviders.Backends) (id : String) (original : Json)
     (p : Policy.Prepared) (cap : Nat) (a : Inputs) (x : Physical) : Prop where
-  legacy : visited pool "legacy" (Legacy.jobs p.proposal) (legacySample b.legacy.path id p.request.parameters.job)
+  legacy : visited pool "legacy" (Legacy.jobs p.proposal)
+    (fun j => legacySample b.legacy.path id p.request.parameters.job j b.legacy.script)
     V7LegacyProbe.maxBytes a.legacy x.legacy
   pq : if (legacyResult p a).isOk then visited pool "pq" (PQ.jobs p.proposal)
         (pqSample b.pq id (session b p)) V7PQ.maxBytes a.pq x.pq else x.pq = []
   old : if (legacyResult p a).isOk && (pqResult p a).isOk && (OldScript.plan p).isOk then
-        visited pool "old" (Collector.oldJobs p) (oldSample b.legacy.path original p.request.parameters.job) cap a.old x.old
+        visited pool "old" (Collector.oldJobs p)
+          (fun j => oldSample b.legacy.path original p.request.parameters.job j b.legacy.script) cap a.old x.old
       else x.old = []
 
 private theorem reduction {task : J → IO (Sample α ε)} {a : J → Sample α ε}

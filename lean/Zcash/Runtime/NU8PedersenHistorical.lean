@@ -3,6 +3,7 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Chain.Historical.BranchExec
+import all Zcash.Chain.Historical.ScriptLocalExec
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8RedJubjubPublication
 import all Zcash.Runtime.Historical.ScriptBackend
@@ -146,8 +147,8 @@ private theorem finallyReturn {x : IO α} {cleanup : IO β}
     · cases ran
   · split at ran <;> cases ran
 
-private theorem captureMode {old scriptJob proj prep rows capture}
-    (ran : Returned (ScriptTrace.capture old scriptJob proj prep rows true) capture) :
+private theorem captureMode {old scriptJob proj prep rows capture profile}
+    (ran : Returned (ScriptTrace.capture old scriptJob proj prep rows true false profile) capture) :
     capture.concrete = true := by
   obtain ⟨s,t,ran⟩ := ran
   unfold ScriptTrace.capture at ran
@@ -205,11 +206,38 @@ private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (Bra
         by_cases equal : (n == m) = true
         · simp only [equal, ↓reduceIte] at ran
           obtain ⟨capture,returned,ran⟩ := transportBind ran
-          obtain ⟨rounds,_,ran⟩ := transportBind ran
-          have mode := captureMode (by simpa only [p.localHash] using lifted returned)
-          have eq := pureReturn ran
-          subst e
-          exact ⟨captureBlake mode blake, by simpa only [p.localHash, ↓reduceIte] using historyLocal rounds⟩
+          have captured : Returned (ScriptTrace.capture old.note.path job scope.commitments.projection
+              scope.prepared rows old.localHash false old.script) capture := by
+            obtain ⟨s,t,ran⟩ := returned
+            obtain ⟨step,w,attempt,rest⟩ := returned_bind ran
+            change EST.tryCatch _ _ s = _ at attempt
+            unfold EST.tryCatch at attempt
+            split at attempt
+            · rename_i result w observed
+              obtain ⟨value,u,actual,done⟩ := returned_bind observed
+              cases (EST.Out.ok.inj done).1.trans (EST.Out.ok.inj attempt).1
+              exact ⟨s,u,(Except.ok.inj (EST.Out.ok.inj rest).1) ▸ actual⟩
+            · dsimp only at attempt
+              split at attempt
+              · cases attempt
+                cases rest
+              · obtain ⟨_,_,actual,_⟩ := returned_bind attempt
+                cases actual
+          have mode := captureMode (p.localHash ▸ captured)
+          cases challenge : old.scriptChallenge <;> simp only [challenge] at ran
+          case' some =>
+            obtain ⟨_,_,ran⟩ := transportBind ran
+            obtain ⟨_,_,ran⟩ := transportBind ran
+          all_goals
+            obtain ⟨checked,_,ran⟩ := transportBind ran
+            split at ran
+            · obtain ⟨_,failed,_⟩ := transportBind ran
+              obtain ⟨_,_,done⟩ := failed
+              cases done
+            · obtain ⟨rounds,_,ran⟩ := transportBind ran
+              have eq := pureReturn ran
+              subst e
+              exact ⟨captureBlake mode blake, by simpa only [p.localHash, ↓reduceIte] using historyLocal rounds⟩
         · simp only [equal] at ran
           obtain ⟨_,failed,_⟩ := transportBind ran
           obtain ⟨_,_,failed⟩ := failed
@@ -259,17 +287,26 @@ private theorem wrapper {memo traceAction traceSapling b scope rows e}
     obtain ⟨⟨⟩,_,done⟩ := transportBind ran
     exact pureReturn done
 
-private theorem branchReturned {b c x ok} (ran : Returns (Branch.validateM b c x) (.ok ok)) :
+private theorem branchReturned {b c x ok} {script : ScriptLocal.Profile}
+    (ran : Returns ((if script.enabled then Branch.validateScriptsM b script else Branch.validateM b) c x) (.ok ok)) :
     ∃ scope e, Returns (Branch.prepareM b c x.source) (.ok scope) ∧
       Returns (b.authorize scope x.receipts) e ∧
       Returns (MixedBlockValidation.finishM e.blake e.history e.note e.sapling b.job e.noteJob scope e.receipts)
         (.ok ok.result) := by
-  unfold Branch.validateM at ran
-  obtain ⟨prep,prepared,ran⟩ := transportBind ran
-  cases prep with
-  | error => cases pureReturn ran
-  | ok scope =>
-    obtain ⟨e,auth,ran⟩ := transportBind ran
+  by_cases selected : script.enabled = true
+  case' pos => simp only [selected,↓reduceIte,Branch.validateScriptsM] at ran
+  case' neg => simp only [selected,Bool.false_eq_true,↓reduceIte,Branch.validateM] at ran
+  all_goals
+    obtain ⟨prep,prepared,ran⟩ := transportBind ran
+    cases prep
+    case' error => cases pureReturn ran
+    case' ok scope =>
+      obtain ⟨e,auth,ran⟩ := transportBind ran
+  all_goals
+    try
+      split at ran
+      case' isFalse => cases pureReturn ran
+  all_goals
     obtain ⟨result,finished,ran⟩ := transportBind ran
     obtain ⟨⟨⟩,_,ran⟩ := transportBind ran
     cases result with
@@ -280,7 +317,9 @@ private theorem branchReturned {b c x ok} (ran : Returns (Branch.validateM b c x
 
 private theorem attemptReturned {old cap use c x ok}
     (ran : Returned (BranchProbe.attemptWith old cap use c x) (.ok ok)) :
-    ∃ b, Returned (BranchProbe.backend old) b ∧ Returns (Branch.validateM (use b) c x) (.ok ok) := by
+    ∃ b, Returned (BranchProbe.backend old) b ∧
+      Returns ((if old.script.enabled then Branch.validateScriptsM (use b) old.script
+        else Branch.validateM (use b)) c x) (.ok ok) := by
   obtain ⟨s,t,ran⟩ := ran
   unfold BranchProbe.attemptWith at ran
   by_cases blocked : c.generation ≥ cap

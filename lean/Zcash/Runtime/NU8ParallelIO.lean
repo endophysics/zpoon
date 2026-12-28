@@ -60,7 +60,8 @@ def strip (r : Scripts) := r.map fun t => (t.answers,t.old)
 
 def gate (u : Context) (c : Economics.Candidate) (a : Scripts) : Except Failure Unit := do
   let t ← a.mapError scriptError
-  let _ ← (Transparent.check c.prepared u.providers.scripts.pq.identity t.answers t.old).mapError transparentError
+  let _ ← (Transparent.checkLocal u.providers.scripts.legacy.script c.prepared
+    u.providers.scripts.pq.identity t.answers t.old).mapError transparentError
   return ()
 
 def shieldedVerdict (u : Context) (p : MixedShielded.Plan) (es : List MixedShielded.Evidence) :
@@ -73,7 +74,7 @@ def orderedReplay (u : Context) (c : Economics.Candidate) (p : MixedShielded.Pla
   let recovery := match x.bundles with
     | .error _ => x.recovery
     | .ok es => (shieldedVerdict u p es).bind fun _ => x.recovery
-  replay u.providers.scripts.pq.identity c {x with recovery}
+  replay u.providers.scripts.pq.identity c {x with recovery} u.providers.scripts.legacy.script
 
 theorem native_shielded_verdict {u p es} (native : u.providers.recoveryMode.mode = .native) :
     shieldedVerdict u p es = .ok () := by
@@ -81,7 +82,7 @@ theorem native_shielded_verdict {u p es} (native : u.providers.recoveryMode.mode
     NU8Acceptance.gateBeforeRecovery,native]
 
 theorem ordered_native {u p c x} (native : u.providers.recoveryMode.mode = .native) :
-    orderedReplay u c p x = replay u.providers.scripts.pq.identity c x := by
+    orderedReplay u c p x = replay u.providers.scripts.pq.identity c x u.providers.scripts.legacy.script := by
   cases x with
   | mk scripts bundles recovery =>
     cases bundles <;> simp [orderedReplay,native_shielded_verdict native,Except.bind]
@@ -319,7 +320,7 @@ def realization (p : NU8Acceptance.Providers) : Parallel.Realization :=
   let mode := match pq.mode with
     | .native => Parallel.PQRealization.native
     | .localBonsai identity => .localBonsai identity
-  ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded⟩
+  ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded,p.scripts.legacy.script.name⟩
 
 def scheduledCall (v : NU8Acceptance.Providers) (session workers : Nat)
     (log : NU8DriverWork.Log) (c : Economics.Candidate) (p : MixedShielded.Plan) :=
@@ -392,6 +393,7 @@ structure Environment (c : Economics.Candidate) (p : MixedShielded.Plan) where
   nativeRecovery : providers.recoveryMode = ⟨.native, none⟩
 
 def Environment.build (e : Environment c p) := e.providers.scripts.pq.identity
+abbrev Environment.script (e : Environment c p) := e.providers.scripts.legacy.script
 def Environment.cap (e : Environment c p) := e.pool.plan.owner.limits.oldTranscriptBytes
 def Environment.model (e : Environment c p) : Observations :=
   ⟨NU8ParallelSerial.interpret c.prepared e.build e.cap e.inputs.leaves,
@@ -420,17 +422,18 @@ abbrev VMRows (e : Environment c p) (log : NU8DriverWork.Log) (x : NU8ParallelSc
     (original (ctx e.pool e.providers true log) c) c.prepared e.cap e.inputs x
 
 def cleared (build : Authorization.PQ.Build) (c : Economics.Candidate)
-    (a : Except NU8Transparent.CollectFailure (Policy.Answers × OldScript.Transcript)) : Except Failure Unit := do
+    (a : Except NU8Transparent.CollectFailure (Policy.Answers × OldScript.Transcript))
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile := {}) : Except Failure Unit := do
   let (answers,old) ← a.mapError scriptError
-  let _ ← (Transparent.check c.prepared build answers old).mapError transparentError
+  let _ ← (Transparent.checkLocal script c.prepared build answers old).mapError transparentError
   return ()
 
 structure Entered (e : Environment c p) (log : NU8DriverWork.Log) (rows : Rows) : Prop where
   vm : VMRows e log rows.scripts
-  wire : if (cleared e.build c e.model.scripts).isOk then
+  wire : if (cleared e.build c e.model.scripts e.script).isOk then
       NU8ParallelWireIO.Entered e.pool (limits e.pool) e.providers.shielded p e.packet rows.bundles
     else rows.bundles = []
-  recovery : if (cleared e.build c e.model.scripts).isOk && e.model.bundles.isOk then
+  recovery : if (cleared e.build c e.model.scripts e.script).isOk && e.model.bundles.isOk then
       NU8ParallelRecoveryIO.Entered e.pool e.providers.shielded c.job e.raw rows.recovery
     else rows.recovery = []
 
@@ -479,12 +482,12 @@ private theorem single {e : Environment c p} {mode log trace r}
 
 private theorem check_gate {e : Environment c p} {mode log a}
     (same : strip a = e.model.scripts) :
-    cleared e.build c e.model.scripts = gate (ctx e.pool e.providers mode log) c a := by
+    cleared e.build c e.model.scripts e.script = gate (ctx e.pool e.providers mode log) c a := by
   rw [← same]
   cases a <;> rfl
 
-private theorem blocked {x : Observations} {build c failure}
-    (stop : cleared build c x.scripts = .error failure) : replay build c x = .error failure := by
+private theorem blocked {x : Observations} {build c failure script}
+    (stop : cleared build c x.scripts script = .error failure) : replay build c x script = .error failure := by
   unfold cleared at stop
   unfold replay
   cases h : x.scripts with
@@ -498,7 +501,7 @@ set_option maxHeartbeats 1000000 in
 private theorem interpret_trace {e : Environment c p} {mode log cap l x}
     (trace : Captured (ctx e.pool e.providers mode log) c p cap l x)
     (readCap : cap = e.cap) (quota : ∀ k, l = some k → k = limits e.pool) :
-    replay e.build c x = replay e.build c e.model ∧ (mode = true → ∃ rows, Entered e log rows) := by
+    replay e.build c x e.script = replay e.build c e.model e.script ∧ (mode = true → ∃ rows, Entered e log rows) := by
   subst cap
   cases trace with
   | stopped sa stop =>
@@ -540,7 +543,7 @@ private theorem interpret_trace {e : Environment c p} {mode log cap l x}
 
 private theorem reconstruct {e : Environment c p} {mode log}
     (r : Run (ctx e.pool e.providers mode log) c p) (config : r.configured e.cap (limits e.pool)) :
-    r.result = replay e.build c e.model ∧ (mode = true → ∃ rows, Entered e log rows) := by
+    r.result = replay e.build c e.model e.script ∧ (mode = true → ∃ rows, Entered e log rows) := by
   obtain ⟨trace,eq⟩ := (captured r.coins r.ran).choose_spec.choose_spec.choose_spec
   rw [← eq, ordered_native (congrArg NU8Recovery.Selection.mode e.nativeRecovery)]
   exact interpret_trace (e := e) trace config.1 config.2

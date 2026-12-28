@@ -243,7 +243,7 @@ def checked (p : NU8Acceptance.Providers) (log : Log) (c : Economics.Candidate) 
   Action.before (log.modify ([("transparent",NU8PolicyProviders.report t.observations),
     ("old",.arr (t.old.records.toArray.map NU8Acceptance.oldRecord))] ++ ·)) fun _ =>
   Action.after (check prim .check c.prepared p.scripts.pq.identity t.answers t.old) fun result =>
-    match result.mapError transparentError with
+    match (Transparent.guardResult p.scripts.legacy.script t.answers t.old result).mapError transparentError with
     | .error e => pure (.error e)
     | .ok _ => remaining p log c plan t
 
@@ -289,7 +289,7 @@ theorem collect_erases (p session log c plan) :
     cases r with
     | error e => cases e <;> simp only [Action.other] <;> rfl
     | ok t =>
-      simp only [checked,Action.before,Action.after,check_erases]
+      simp only [checked,Action.before,Action.after,check_erases,Transparent.checkLocal]
       split <;> rfl
 
 /-- Pointwise in the actual initial IO token, preserving all statuses,

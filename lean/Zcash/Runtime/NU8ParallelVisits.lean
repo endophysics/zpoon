@@ -138,9 +138,11 @@ theorem issue {J E α ε : Type} {visit : J → List E → Bool → Collector.Co
 maintained callback, associated replies, and a faithful counter of the
 returned prefix (the last request can remain outstanding). No allowance,
 visit, wave inventory or reducer is supplied. -/
-def Starts (path : String) (s : NU8ParallelDispatch.World) (backend : ScriptBackend.Backend)
+def Starts (path : String) (script : Zcash.Validation.Historical.ScriptLocal.Profile)
+    (s : NU8ParallelDispatch.World) (backend : ScriptBackend.Backend)
     (counter : IO.Ref Nat) (w : NU8ParallelDispatch.World) :=
-  ∃ u, (IO.mkRef 0 : IO (IO.Ref Nat)) s = .ok counter u ∧ ScriptBackend.Backend.create path u = .ok backend w
+  ∃ u, (IO.mkRef 0 : IO (IO.Ref Nat)) s = .ok counter u ∧
+    ScriptBackend.Backend.create path script u = .ok backend w
 
 def Counter (call : Nat → VM.Event → IO VM.Event) (plan : VM.Plan Unit) (w : NU8ParallelDispatch.World)
     (count : Nat) : Prop :=
@@ -163,17 +165,19 @@ private theorem Counter.visible {call plan w n es} (meter : Counter call plan w 
 
 def Lost (r : Entry (Outcome α ε)) := r.value.isOk = false ∧ r.operations = 0
 
-@[no_expose] def LegacyMeter (path id : String) (job : Nat) (j : Legacy.Job) (s : NU8ParallelDispatch.World)
+@[no_expose] def LegacyMeter (path id : String) (job : Nat)
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile) (j : Legacy.Job) (s : NU8ParallelDispatch.World)
     (r : Entry (Outcome Legacy.Record VM.Failure)) := Lost r ∨
-  ∃ b o w, Starts path s b o w ∧ Counter (tracked o (V7LegacyProbe.answer b id job j))
+  ∃ b o w, Starts path script s b o w ∧ Counter (tracked o (V7LegacyProbe.answer b id job j))
     (Legacy.program j) w r.operations
 
-@[no_expose] def OldMeter (path : String) (id : Lean.Json) (job : Nat) (j : OldScript.Job) (s : NU8ParallelDispatch.World)
+@[no_expose] def OldMeter (path : String) (id : Lean.Json) (job : Nat)
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile) (j : OldScript.Job) (s : NU8ParallelDispatch.World)
     (r : Entry (Outcome OldScript.Record VM.Failure)) := Lost r ∨
-  ∃ b o w, Starts path s b o w ∧ Counter (tracked o (NU8OldScript.answer b id job j))
+  ∃ b o w, Starts path script s b o w ∧ Counter (tracked o (NU8OldScript.answer b id job j))
     (OldScript.program j) w r.operations
 
-theorem legacy (prim : VM.Primitives) {path id job j s r} (h : LegacyMeter path id job j s r) :
+theorem legacy (prim : VM.Primitives) {path id job script j s r} (h : LegacyMeter path id job script j s r) :
     ∃ c, Charge Collector.LegacyVisit Collector.legacyLimit j r c := by
   rcases h with ⟨err,lost⟩ | ⟨b,o,w,_,meter⟩
   · exact ⟨_,.censored err lost⟩
@@ -183,7 +187,7 @@ theorem legacy (prim : VM.Primitives) {path id job j s r} (h : LegacyMeter path 
   cases visit <;> exact he
 
 theorem old (prim : VM.Primitives) (digest : Zcash.Primitives.Blake2b256.Digest)
-    {path id job j s r} (h : OldMeter path id job j s r) :
+    {path id job script j s r} (h : OldMeter path id job script j s r) :
     ∃ c, Charge Collector.OldVisit Collector.oldLimit j r c := by
   rcases h with ⟨err,lost⟩ | ⟨b,o,w,_,meter⟩
   · exact ⟨_,.censored err lost⟩

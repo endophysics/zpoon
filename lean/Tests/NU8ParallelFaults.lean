@@ -272,7 +272,7 @@ private def exchange (session : Nat) (native pq shielded : String) (b : Backend 
         oldTranscriptBytes := NU8OldScript.maxTranscriptBytes
         shielded := ⟨k.requestBytes,k.outputBytes,k.stderrBytes,k.deadlineMs,k.itemBound⟩ }
       let plan := Parallel.Plan.ofPrepared session
-        ⟨native,pq,"crates/bonsai-native/Cargo.lock",b.build,.native,shielded⟩ limits c p
+        ⟨native,pq,"crates/bonsai-native/Cargo.lock",b.build,.native,shielded,"native"⟩ limits c p
       try exercises plan catch err =>
         IO.eprintln s!"NU8ParallelFaults: {err}"
         throw err
@@ -334,7 +334,7 @@ private def vmPrecedence (plan : Parallel.Plan) (profile native faultPath : Stri
   check (actual == expected) "speculative provider fault displaced the serial VM refusal"
   let next ← NU8ParallelPool.create plan
   let recovered ← unwrap "healthy VM pool" (← NU8ParallelPool.run next "legacy" freshJobs site
-      (NU8ParallelVM.legacyTask native freshId freshQ.parameters.job) V7LegacyProbe.maxBytes)
+      (fun input => NU8ParallelVM.legacyTask native freshId freshQ.parameters.job input) V7LegacyProbe.maxBytes)
     >>= fun values => unwrap "healthy VM prefix" (NU8ParallelVM.legacyPrefix values)
   let healthy ← render freshId freshP freshQ fresh recovered
   check ((healthy.getObjValAs? String "scope").toOption == some "conditional-legacy")
@@ -355,7 +355,7 @@ private def vmProbe (profile native pq shielded vectors faultPath reportPath : S
         oldTranscriptBytes := NU8OldScript.maxTranscriptBytes
         shielded := ⟨k.requestBytes,k.outputBytes,k.stderrBytes,k.deadlineMs,k.itemBound⟩ }
       let plan := Parallel.Plan.ofPrepared session
-        ⟨native,pq,"crates/bonsai-native/Cargo.lock",b.build,.native,shielded⟩ limits c p
+        ⟨native,pq,"crates/bonsai-native/Cargo.lock",b.build,.native,shielded,"native"⟩ limits c p
       try
         IO.FS.writeFile reportPath ((← vmPrecedence plan profile native faultPath vectors).compress ++ "\n")
         done.set true

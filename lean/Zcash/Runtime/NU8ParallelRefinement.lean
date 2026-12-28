@@ -35,9 +35,10 @@ def bundleError : String → Failure
   | "invalid" => .rejected "shielded input"
   | e => .provider ("shielded: " ++ e)
 
-def replay (build : PQ.Build) (c : Economics.Candidate) (x : Observations) : Except Failure Answers := do
+def replay (build : PQ.Build) (c : Economics.Candidate) (x : Observations)
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile := {}) : Except Failure Answers := do
   let (answers,old) ← x.scripts.mapError scriptError
-  let _ ← (Transparent.check c.prepared build answers old).mapError transparentError
+  let _ ← (Transparent.checkLocal script c.prepared build answers old).mapError transparentError
   let es ← x.bundles.mapError bundleError
   return ⟨answers,old,es,← x.recovery⟩
 

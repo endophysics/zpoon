@@ -8,6 +8,7 @@ import all Zcash.Runtime.Historical.ScriptBackend
 public import Zcash.Runtime.NU8ScriptDrive
 public import Zcash.Runtime.V7LegacyDriver
 public import Zcash.Runtime.NU8OldScript
+public import Zcash.Runtime.NU8ScriptBackendProofs
 
 public section
 
@@ -25,25 +26,34 @@ def oldCall (backend : ScriptBackend.Backend) (identity : Json) (job : Nat)
     (input : Acceptance.OldScript.Job) : Nat → VM.Event → IO VM.Event :=
   NU8OldScript.answer backend identity job input
 
-/-- External primitive responses preserve their requests and hash widths.
-Errors, provider availability and all local work remain unrestricted. -/
-def Associated (backend : ScriptBackend.Backend) : Prop :=
-  (∀ context s a input world answer nextWorld,
-    backend.call context (.hash s a input .empty) world = .ok answer nextWorld →
-    ∃ output, answer = .hash s a input output ∧ output.size = a.width) ∧
-  (∀ context trial digest world answer nextWorld,
-    backend.call context (.verify trial digest false) world = .ok answer nextWorld →
-    ∃ valid, answer = .verify trial digest valid)
+/-- Only unowned operations need a provider shape/width premise. -/
+abbrev Associated := NU8ScriptBackend.ResidualAssociation
 
-private theorem legacy_associated (backend : ScriptBackend.Backend) (assoc : Associated backend)
+theorem legacy_hash {backend : ScriptBackend.Backend} (assoc : Associated backend)
+    {id job input n s a bytes world answer nextWorld}
+    (reply : legacyCall backend id job input n (.hash s a bytes .empty) world = .ok answer nextWorld) :
+    ∃ output, answer = .hash s a bytes output ∧ output.size = a.width ∧
+      Authorization.Legacy.scriptEventCheck backend.script answer = true :=
+  NU8ScriptBackend.hash_reply assoc reply
+
+/-- The selected message is passed to the actual primitive before the input
+resumes. There is no transcript-supplied digest in this step. -/
+theorem legacy_verify {backend : ScriptBackend.Backend} (assoc : Associated backend)
+    {id job input n trial world answer nextWorld}
+    (reply : legacyCall backend id job input n (.verify trial .empty false) world = .ok answer nextWorld) :
+    ∃ valid, answer = .verify trial input.message.val valid ∧
+      Authorization.Legacy.scriptEventCheck backend.script answer = true :=
+  NU8ScriptBackend.verify_reply assoc input.message.property reply
+
+theorem legacy_associated (backend : ScriptBackend.Backend) (assoc : Associated backend)
     (id : String) (job : Nat) (input : Authorization.Legacy.Job) :
     NU8ScriptDrive.Associated (legacyCall backend id job input) := by
   constructor
   · intro n s a bytes world answer nextWorld reply
-    apply assoc.1 _ s a bytes world answer nextWorld
-    exact reply
+    obtain ⟨output, same, width, _⟩ := legacy_hash assoc reply
+    exact ⟨output, same, width⟩
   · intro n trial world answer nextWorld reply
-    obtain ⟨valid, same⟩ := assoc.2 _ trial input.message.val world answer nextWorld reply
+    obtain ⟨valid, same, _⟩ := legacy_verify assoc reply
     exact ⟨input.message.val, valid, same, input.message.property⟩
 
 private theorem refuse_ne_ok (backend : ScriptBackend.Backend) (kind : ScriptBackend.FailureKind)
@@ -59,54 +69,74 @@ private theorem refuse_ne_ok (backend : ScriptBackend.Backend) (kind : ScriptBac
   · intro h
     cases h
 
-private theorem old_associated (backend : ScriptBackend.Backend) (assoc : Associated backend)
+theorem old_hash {backend : ScriptBackend.Backend} (assoc : Associated backend)
+    {identity job input n s a bytes world answer nextWorld}
+    (reply : oldCall backend identity job input n (.hash s a bytes .empty) world = .ok answer nextWorld) :
+    ∃ output, answer = .hash s a bytes output ∧ output.size = a.width ∧
+      Authorization.Legacy.scriptEventCheck backend.script answer = true :=
+  NU8ScriptBackend.hash_reply assoc reply
+
+/-- An old-format verification has already evaluated its own dynamic demand.
+The exact original signing job, previous outputs, trial and event ordinal
+are inputs to that successful computation, even when its answer is false. -/
+theorem old_verify {backend : ScriptBackend.Backend} (assoc : Associated backend)
+    {identity job input n trial world answer nextWorld}
+    (reply : oldCall backend identity job input n (.verify trial .empty false) world = .ok answer nextWorld) :
+    ∃ digest valid w,
+      Zcash.Validation.Historical.ScriptDigest.messageM backend.localBlakeFor job input.occurrence
+        input.signing input.previous input.input n trial world = .ok (.ok (.ready digest)) w ∧
+      answer = .verify trial digest.val valid ∧ Authorization.Legacy.scriptEventCheck backend.script answer = true := by
+  simp only [oldCall, NU8OldScript.answer] at reply
+  change EST.bind _ _ _ = _ at reply
+  simp only [EST.bind] at reply
+  cases h : Zcash.Validation.Historical.ScriptDigest.messageM backend.localBlakeFor
+    job input.occurrence input.signing input.previous input.input n trial world with
+  | error e w => simp only [h] at reply; cases reply
+  | ok demand w =>
+    simp only [h] at reply
+    cases demand with
+    | error e =>
+      cases e with
+      | suffix | message | discrepancy =>
+        change EST.throw _ _ = _ at reply
+        cases reply
+      | zip e =>
+        cases e with
+        | batch e =>
+          cases e <;> first
+            | exact False.elim (refuse_ne_ok _ _ _ _ _ _ reply)
+            | (change EST.throw _ _ = _ at reply; cases reply)
+        | contextV3 | contextV4 | finalCardinality =>
+          change EST.throw _ _ = _ at reply
+          cases reply
+      | schedule e =>
+        cases e with
+        | batch e =>
+          cases e <;> first
+            | exact False.elim (refuse_ne_ok _ _ _ _ _ _ reply)
+            | (change EST.throw _ _ = _ at reply; cases reply)
+        | schedule =>
+          change EST.throw _ _ = _ at reply
+          cases reply
+    | ok demand =>
+      cases demand with
+      | sha256d bytes =>
+        change EST.throw _ _ = _ at reply
+        cases reply
+      | ready digest =>
+        obtain ⟨valid,same,good⟩ := NU8ScriptBackend.verify_reply assoc digest.property reply
+        exact ⟨digest,valid,w,rfl,same,good⟩
+
+theorem old_associated (backend : ScriptBackend.Backend) (assoc : Associated backend)
     (identity : Json) (job : Nat) (input : Acceptance.OldScript.Job) :
     NU8ScriptDrive.Associated (oldCall backend identity job input) := by
   constructor
   · intro n s a bytes world answer nextWorld reply
-    apply assoc.1 _ s a bytes world answer nextWorld
-    exact reply
+    obtain ⟨output, same, width, _⟩ := old_hash assoc reply
+    exact ⟨output, same, width⟩
   · intro n trial world answer nextWorld reply
-    simp only [oldCall, NU8OldScript.answer] at reply
-    change EST.bind _ _ _ = _ at reply
-    simp only [EST.bind] at reply
-    cases h : Zcash.Validation.Historical.ScriptDigest.messageM backend.localBlakeFor
-      job input.occurrence input.signing input.previous input.input n trial world with
-    | error e w => simp only [h] at reply; cases reply
-    | ok demand w =>
-      simp only [h] at reply
-      cases demand with
-      | error e =>
-        cases e with
-        | suffix | message | discrepancy =>
-          change EST.throw _ _ = _ at reply
-          cases reply
-        | zip e =>
-          cases e with
-          | batch e =>
-            cases e <;> first
-              | exact False.elim (refuse_ne_ok _ _ _ _ _ _ reply)
-              | (change EST.throw _ _ = _ at reply; cases reply)
-          | contextV3 | contextV4 | finalCardinality =>
-            change EST.throw _ _ = _ at reply
-            cases reply
-        | schedule e =>
-          cases e with
-          | batch e =>
-            cases e <;> first
-              | exact False.elim (refuse_ne_ok _ _ _ _ _ _ reply)
-              | (change EST.throw _ _ = _ at reply; cases reply)
-          | schedule =>
-            change EST.throw _ _ = _ at reply
-            cases reply
-      | ok demand =>
-        cases demand with
-        | sha256d bytes =>
-          change EST.throw _ _ = _ at reply
-          cases reply
-        | ready digest =>
-          obtain ⟨valid, same⟩ := assoc.2 _ trial digest.val w answer nextWorld reply
-          exact ⟨digest.val, valid, same, digest.property⟩
+    obtain ⟨digest, valid, _, _, same, _⟩ := old_verify assoc reply
+    exact ⟨digest.val, valid, same, digest.property⟩
 
 /-- An entered legacy job, including an aborted call, has a bounded cost on
 exactly the event sequence encountered by the maintained IO driver. -/

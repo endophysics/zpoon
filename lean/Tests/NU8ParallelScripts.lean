@@ -29,7 +29,8 @@ private def evaluate (parallel legacy : Bool) (script : ScriptBackend.Backend) (
   let binding := Legacy.binding p q
   if legacy then
     let attempt ← if parallel then do
-        let outcomes ← runPrefix (NU8ParallelVM.legacyTask script.path id q.parameters.job) (Legacy.jobs out)
+        let outcomes ← runPrefix
+          (fun j => NU8ParallelVM.legacyTask script.path id q.parameters.job j script.script) (Legacy.jobs out)
         unwrap s!"{id}: parallel legacy collection" (NU8ParallelVM.legacyPrefix outcomes)
       else do
         let some attempt ← V7LegacyProbe.collect script id q.parameters.job out

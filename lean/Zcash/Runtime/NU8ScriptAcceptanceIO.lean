@@ -1,0 +1,227 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8RedJubjubAttempt
+import all Zcash.Runtime.NU8RedJubjubCollector
+import all Zcash.Runtime.NU8RedPallas
+import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersen
+import all Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla
+import all Zcash.Experimental.NU8.Acceptance.RedPallas.Check
+public import Zcash.Runtime.NU8RedJubjubAttempt
+
+public section
+
+namespace Zcash.Runtime.NU8ScriptAcceptanceIO
+
+open Lean Zcash.Experimental.NU8 Acceptance Zcash.Experimental.NU8.ShieldedState
+open NU8RedJubjub (productionAttempt ordinaryCollect ordinary_script_checked)
+open Zcash.Runtime.Historical
+
+/-- The extra caller-supplied exchange hook is not part of this statement.
+The optional RedPallas observer must be the production one, not an arbitrary
+function capable of substituting a collector. -/
+def ProductionObserver (p : NU8Acceptance.Providers) : Prop :=
+  p.redpallas = none ∨ p.redpallas = some NU8RedPallas.observed
+
+/-- The Script readback is over the very answers used by `authorize`, on the
+same candidate, before the state that this successful attempt returns. -/
+def Checked (p : NU8Acceptance.Providers) (q : Scope) (out : Ready q) : Prop :=
+  ∃ b c w r reply a trees mmr, ObservedValidation b q out c w r reply a trees mmr ∧
+    b.build = p.scripts.pq.identity ∧ b.send = Digest.send Digest.sha ∧
+    Transparent.scriptCheck p.scripts.legacy.script r.scripts r.old = true
+
+private def SoundCollect (p : NU8Acceptance.Providers) (b : Backend IO) : Prop :=
+  ∀ c plan r, Returned (b.collect c plan) (.ok r) →
+    Transparent.scriptCheck p.scripts.legacy.script r.scripts r.old = true
+
+private theorem observed_collect {p b} (faithful : SoundCollect p b) (observe : List RedPallas.Observation → IO Unit) :
+    SoundCollect p (RedPallas.withObserver observe b) := by
+  intro c plan a returned
+  obtain ⟨s,t,ran⟩ := returned
+  change RedPallas.collect observe b.collect c plan s = .ok (.ok a) t at ran
+  unfold RedPallas.collect at ran
+  obtain ⟨r,w,received,ran⟩ := returned_bind ran
+  cases r with
+  | error e => cases ran
+  | ok r =>
+    obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
+    cases verdict : (RedPallas.inspect plan r.shielded).result with
+    | error e => simp only [verdict,Except.map] at ran; cases ran
+    | ok u =>
+      simp only [verdict,Except.map] at ran
+      cases ran
+      exact faithful _ _ _ ⟨s,w,received⟩
+
+private theorem validated {p b q out s t} (build : b.build = p.scripts.pq.identity)
+    (send : b.send = Digest.send Digest.sha) (faithful : SoundCollect p b)
+    (ran : (try
+      if p.localPedersen then ProtocolPedersen.withProfile q (validateM b q) else validateM b q
+      catch _ => pure (.error (.operational "native exchange"))) s = .ok (.ok out) t) : Checked p q out := by
+  have run := NU8RedJubjub.catch_success ran
+  have entered : validateM b q s = .ok (.ok out) t := by
+    cases hp : p.localPedersen with
+    | false => simpa only [hp,Bool.false_eq_true,↓reduceIte] using run
+    | true =>
+      simp only [hp,↓reduceIte,ProtocolPedersen.withProfile] at run
+      split at run
+      · exact run
+      · split at run <;> cases run
+  obtain ⟨c,w,r,reply,a,trees,mmr,observed⟩ := validateIO_steps entered
+  exact ⟨b,c,w,r,reply,a,trees,mmr,observed,build,send,faithful _ _ _ observed.collected⟩
+
+private theorem observed_result {log : IO.Ref (List (String × Json))}
+    {act : IO.Ref Json → IO (Except Failure (Ready q))} {s out t}
+    (ran : (do
+      let capture ← IO.mkRef (Json.arr #[])
+      let result ← act capture
+      let rows ← capture.get
+      log.modify (("redpallas",rows) :: ·)
+      pure result : IO _) s = .ok (.ok out) t) : ∃ ref u v, act ref u = .ok (.ok out) v := by
+  obtain ⟨ref,u,_,go⟩ := returned_bind ran
+  obtain ⟨r,v,run,go⟩ := returned_bind go
+  obtain ⟨_,_,_,go⟩ := returned_bind go
+  obtain ⟨_,_,_,go⟩ := returned_bind go
+  cases go
+  exact ⟨ref,u,v,run⟩
+
+private theorem ordinary_run {p : NU8Acceptance.Providers} {q out s t}
+    {b : Backend IO} {log : IO.Ref (List (String × Json))} {sLog aLog} (mode : ProductionObserver p)
+    (build : b.build = p.scripts.pq.identity) (send : b.send = Digest.send Digest.sha)
+    (sound : SoundCollect p b)
+    (ran : (let selected := if p.localPedersen then
+                ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
+            let run (validate : IO (Except Failure (Ready q))) := do
+              try if p.localPedersen then ProtocolPedersen.withProfile q validate else validate
+              catch _ => pure (.error (.operational "native exchange"))
+            let observed (validate : IO.Ref Json → IO (Except Failure (Ready q))) : IO (Except Failure (Ready q)) := do
+              let observations ← IO.mkRef (Json.arr #[])
+              let result ← run (validate observations)
+              let rows ← observations.get
+              log.modify (("redpallas", rows) :: ·)
+              pure result
+            if NU8Acceptance.gateBeforeRecovery p then
+              let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree selected
+                (NU8ProtocolSinsemilla.observe aLog) else selected
+              run (validateM selected q)
+            else if p.localSinsemilla then
+              observed (fun log => ProtocolSinsemilla.validateM selected q
+                (NU8ProtocolSinsemilla.observe aLog) (NU8RedPallas.observe log))
+            else match p.redpallas with
+              | none => run (validateM selected q)
+              | some check => observed (fun log => validateM (check log selected) q)) s = .ok (.ok out) t) :
+    Checked p q out := by
+  dsimp only at ran
+  let selected := if p.localPedersen then ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
+  have fields : selected.build = p.scripts.pq.identity ∧ selected.send = Digest.send Digest.sha ∧
+      SoundCollect p selected := by
+    cases hp : p.localPedersen <;>
+      simpa only [selected,hp,Bool.false_eq_true,↓reduceIte,ProtocolPedersen.withLocalTree,SoundCollect]
+        using And.intro build (And.intro send sound)
+  split at ran
+  · let action := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree selected
+        (NU8ProtocolSinsemilla.observe aLog) else selected
+    have keeps : action.build = p.scripts.pq.identity ∧ action.send = Digest.send Digest.sha ∧
+        SoundCollect p action := by
+      cases h : p.localSinsemilla <;>
+        simpa only [action,h,Bool.false_eq_true,↓reduceIte,ProtocolSinsemilla.withLocalTree,SoundCollect] using fields
+    exact validated keeps.1 keeps.2.1 keeps.2.2 ran
+  · split at ran
+    · obtain ⟨ref,_,_,run⟩ := observed_result ran
+      exact validated (b := ProtocolSinsemilla.backend selected (NU8ProtocolSinsemilla.observe aLog)
+        (NU8RedPallas.observe ref)) fields.1 fields.2.1
+        (observed_collect fields.2.2 (NU8RedPallas.observe ref)) run
+    · rcases mode with absent | pallas
+      · rw [absent] at ran
+        exact validated fields.1 fields.2.1 fields.2.2 ran
+      · rw [pallas] at ran
+        obtain ⟨ref,_,_,run⟩ := observed_result ran
+        exact validated (b := RedPallas.withObserver (NU8RedPallas.observe ref) selected)
+          fields.1 fields.2.1 (observed_collect fields.2.2 (NU8RedPallas.observe ref)) run
+
+private theorem ordinary_attempt {p session traces q out s t} (notJubjub : p.localRedJubjub = false)
+    (mode : ProductionObserver p) (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+    Checked p q out := by
+  unfold productionAttempt NU8Acceptance.attempt at returned
+  dsimp only at returned
+  obtain ⟨job,_,_,go⟩ := returned_bind returned
+  cases job with
+  | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
+  | ok job =>
+    obtain ⟨paired,_,_,go⟩ := returned_bind go
+    cases paired with
+    | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
+    | ok paired =>
+      by_cases pairedOk : (job == paired) = true
+      · simp only [pairedOk,↓reduceIte] at go
+        obtain ⟨sLog,_,_,go⟩ := returned_bind go
+        obtain ⟨aLog,_,_,go⟩ := returned_bind go
+        obtain ⟨stages,_,_,go⟩ := returned_bind go
+        obtain ⟨log,_,_,go⟩ := returned_bind go
+        obtain ⟨_,_,_,go⟩ := returned_bind go
+        obtain ⟨_,start,_,go⟩ := returned_bind go
+        let b : Backend IO :=
+          { send := Digest.send Digest.sha
+            header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session log
+            build := p.scripts.pq.identity
+            collect := ordinaryCollect p session log
+            sapling := SaplingTree.exchange p.sapling (some sLog)
+            action := p.action.exchange (some aLog)
+            treeJob := job
+            milestone := fun step => stages.modify (·.push step)
+            compare := fun h => do
+              log.modify (("history",NU8Acceptance.mmrWire h) :: ·)
+              pure (.ok none) }
+        simp only [notJubjub,Bool.false_eq_true,↓reduceIte,id_eq] at go
+        by_cases pre : NU8Acceptance.gateBeforeRecovery p = true <;> simp only [pre,↓reduceIte] at go
+        case' neg =>
+          by_cases tree : p.localSinsemilla = true <;> simp only [tree,↓reduceIte] at go
+          case' neg =>
+            rcases mode with absent | pallas <;>
+              first | simp only [absent] at go | simp only [pallas] at go
+        all_goals
+          obtain ⟨result,stop,ran,rest⟩ := returned_bind go
+          obtain ⟨_,_,_,rest⟩ := returned_bind rest
+          obtain ⟨_,_,_,rest⟩ := returned_bind rest
+          obtain ⟨_,_,_,rest⟩ := returned_bind rest
+          obtain ⟨_,_,_,rest⟩ := returned_bind rest
+          cases result with
+          | error f =>
+            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+            replace rest := NU8RedJubjub.skipPure rest
+            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+            cases rest
+          | ok ready =>
+            replace rest := NU8RedJubjub.skipPure rest
+            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+            cases rest
+            have mode' : ProductionObserver p := by
+              first | exact mode | exact .inl absent | exact .inr pallas
+            refine ordinary_run (b := b) (log := log) (sLog := sLog) (aLog := aLog)
+              (s := start) (t := stop) mode' rfl rfl ?_ ?_
+            · intro c plan a received
+              obtain ⟨u,v,actual⟩ := received
+              apply ordinary_script_checked (s := u) (t := v) (session := session) (log := log)
+                (c := c) (plan := plan)
+              exact actual
+            · simpa only [b, ordinaryCollect, Bool.false_eq_true, ↓reduceIte, *, -ran] using! ran
+      · simp only [pairedOk] at go
+        obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
+        cases done
+
+/-- Invert the production checker that is installed in explicit retained
+operations and in the modern side of greatest-work selection. Both bounded
+parallel and serial collection, including combined local modes, return the
+same transcript shape to the unchanged authorization and issuance stages. -/
+theorem attempt_checked {p session traces q out s t} (mode : ProductionObserver p)
+    (returned : productionAttempt p session traces q s = .ok (.ok out) t) : Checked p q out := by
+  cases localJubjub : p.localRedJubjub with
+  | false => exact ordinary_attempt localJubjub mode returned
+  | true =>
+    obtain ⟨a, selected⟩ := NU8RedJubjub.attempt_modes localJubjub returned
+    obtain ⟨_,_,ran⟩ := selected.collector.2
+    exact ⟨a.backend,a.candidate,a.work,a.answers,a.reply,a.authorized,a.trees,a.mmr,
+      a.execution,selected.build,a.hashes,NU8RedJubjub.configured_script_checked ran⟩
+
+end Zcash.Runtime.NU8ScriptAcceptanceIO

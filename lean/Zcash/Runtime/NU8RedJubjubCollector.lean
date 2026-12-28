@@ -50,10 +50,23 @@ def EnteredBundles (b : Bundles) (p : NU8Acceptance.Providers) (plan : MixedShie
 
 private def Families (run : NU8Acceptance.Engines) (p : NU8Acceptance.Providers)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) (result : Except Failure Answers) : Prop :=
-  EnteredBundles run.bundles p plan result ∧ EnteredRecovery (run.recovery p.recoveryMode p.shielded) c result
+  EnteredBundles run.bundles p plan result ∧ EnteredRecovery (run.recovery p.recoveryMode p.shielded) c result ∧
+  ∀ a, result = .ok a → Transparent.scriptCheck p.scripts.legacy.script a.scripts a.old = true
 
 private theorem failed {run p c plan e} : Families run p c plan (.error e) :=
-  ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+
+private theorem script_guard {script p build answers old checked}
+    (ran : (Transparent.checkLocal script p build answers old).mapError transparentError = .ok checked) :
+    Transparent.scriptCheck script answers old = true := by
+  unfold Transparent.checkLocal Transparent.guardResult at ran
+  split at ran
+  · split at ran <;> cases ran
+  · split at ran <;> cases ran
+  · cases ran
+  · split at ran
+    · assumption
+    · cases ran
 
 private theorem reached {α : Type} {x : IO α} {f : α → IO β} {s : World} {P : β → Prop}
     (k : ∀ a t, (∃ u, x s = .ok a u) → Returns (f a) t P) : Returns (x >>= f) s P := by
@@ -90,6 +103,8 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
         refine bindIO ?_; intro _ _
         split
         · exact ret failed
+        rename_i charged gate
+        have guarded := script_guard gate
         refine bindIO ?_; intro trace _
         refine bindIO ?_; intro limits _
         split
@@ -121,7 +136,7 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
               cases values with
               | error f => exact failed
               | ok replies =>
-                refine ⟨?_,?_⟩
+                refine ⟨?_,?_,?_⟩
                 · intro ans ok
                   cases ok
                   obtain ⟨u,ran⟩ := ranBundle
@@ -130,7 +145,17 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
                   cases ok
                   obtain ⟨u,ran⟩ := ranRecovery
                   exact ⟨rec,_,u,ran⟩
+                · intro ans ok
+                  cases ok
+                  exact guarded
   · exact ret failed
+
+/-- All collector engines, including both worker modes and local signatures,
+reach the same source-checked local Script gate before returning `Answers`. -/
+private theorem collectWith_script_checked {run : NU8Acceptance.Engines} {p session log c plan s a t}
+    (ran : NU8Acceptance.collectWith run p session log c plan s = .ok (.ok a) t) :
+    Transparent.scriptCheck p.scripts.legacy.script a.scripts a.old = true :=
+  (collectWith_reached ran).2.2 _ rfl
 
 /-- Strengthening discharged by the production concrete serial or bounded
 parallel engine. No premise asserts local signature validity or presence. -/
@@ -185,6 +210,16 @@ private theorem after_cleanup {x : IO α} {cleanup : IO Unit} {s out t}
       cases h
       exact ⟨w,rfl,hc⟩
 
+private theorem scheduled_script_checked {p session width log c plan observe s a t}
+    (ran : NU8Acceptance.schedule p session width log c plan observe s = .ok (.ok a) t) :
+    Transparent.scriptCheck p.scripts.legacy.script a.scripts a.old = true := by
+  unfold NU8Acceptance.schedule at ran
+  obtain ⟨_,_,_,ran⟩ := entered ran
+  obtain ⟨_,_,_,ran⟩ := entered ran
+  obtain ⟨_,_,_,ran⟩ := entered ran
+  obtain ⟨_,body,_⟩ := after_cleanup ran
+  exact collectWith_script_checked body
+
 private theorem parallel_answers {p session width log c plan observe s a t}
     (ran : NU8Acceptance.schedule p session width log c plan (some observe) s = .ok (.ok a) t) :
     CheckedAnswers observe plan a := by
@@ -213,6 +248,32 @@ theorem configured_answers {p session log observe c plan s a t}
   | none => exact serial_answers (by simpa only [configuredCollect,workers] using ran)
   | some width => exact parallel_answers (by simpa only [configuredCollect,workers] using ran)
 
+theorem configured_script_checked {p session log observe c plan s a t}
+    (ran : configuredCollect p session log observe c plan s = .ok (.ok a) t) :
+    Transparent.scriptCheck p.scripts.legacy.script a.scripts a.old = true := by
+  cases workers : p.workers with
+  | none => exact collectWith_script_checked (by simpa only [configuredCollect,workers] using ran)
+  | some width => exact scheduled_script_checked (by simpa only [configuredCollect,workers] using ran)
+
+/-- The non-RedJubjub branch still uses the selected Script collector.
+RedPallas and the tree observers may wrap this collector but cannot replace
+its returned transparent answers. -/
+def ordinaryCollect (p : NU8Acceptance.Providers) (session : Nat)
+    (log : IO.Ref (List (String × Json))) :
+    Economics.Candidate → MixedShielded.Plan → IO (Except Failure Answers) :=
+  match p.workers with
+  | none => NU8Acceptance.collect p session log
+  | some workers => fun c plan => NU8Acceptance.schedule p session workers log c plan
+
+theorem ordinary_script_checked {p session log c plan s a t}
+    (ran : ordinaryCollect p session log c plan s = .ok (.ok a) t) :
+    Transparent.scriptCheck p.scripts.legacy.script a.scripts a.old = true := by
+  cases workers : p.workers with
+  | none =>
+    simp only [ordinaryCollect,workers,NU8Acceptance.collect] at ran
+    exact collectWith_script_checked ran
+  | some width => exact scheduled_script_checked (by simpa only [ordinaryCollect,workers] using ran)
+
 private theorem created {plan : Parallel.Plan} {pool s t}
     (ran : NU8ParallelPool.create plan s = .ok pool t) :
     pool.plan = plan ∧ 0 < plan.owner.limits.workers := by
@@ -238,7 +299,7 @@ theorem configured_recovery {p session log observe c plan s a t}
   cases workers : p.workers with
   | none =>
     simp only [configuredCollect,workers] at ran
-    exact (collectWith_reached ran).2
+    exact (collectWith_reached ran).2.1
   | some width =>
     simp only [configuredCollect,workers] at ran
     unfold NU8Acceptance.schedule at ran
@@ -247,6 +308,6 @@ theorem configured_recovery {p session log observe c plan s a t}
     obtain ⟨pool,_,launched,ran⟩ := entered ran
     obtain ⟨_,body,_⟩ := after_cleanup ran
     obtain ⟨poolPlan,positive⟩ := created launched
-    exact ⟨pool,by rw [poolPlan]; rfl,by rw [poolPlan]; exact positive,(collectWith_reached body).2⟩
+    exact ⟨pool,by rw [poolPlan]; rfl,by rw [poolPlan]; exact positive,(collectWith_reached body).2.1⟩
 
 end Zcash.Runtime.NU8RedJubjub
