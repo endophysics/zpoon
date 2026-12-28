@@ -72,6 +72,7 @@ import Tests.ScriptVMDependencies
 import Tests.ScriptLocalDependencies
 import Tests.SaplingLifecycleCases
 import Tests.ShieldedLifecycleDependencies
+import Tests.SproutStatement
 import Tests.SaplingBalancePremises
 import Tests.IronwoodRecovery
 import Tests.SaplingRecovery
