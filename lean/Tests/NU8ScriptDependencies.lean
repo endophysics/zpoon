@@ -12,6 +12,7 @@ import Zcash.Runtime.NU8ScriptReadbackWork
 import Zcash.Runtime.NU8ParallelScriptIO
 import Zcash.Runtime.NU8ParallelIO
 import Zcash.Runtime.NU8Selection
+import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
 import all Aesop
@@ -2173,6 +2174,7 @@ import all Zcash.Chain.Historical.LedgerProofs
 import all Zcash.Chain.Historical.NoteTreeActionProofs
 import all Zcash.Chain.Historical.NoteTreeProofs
 import all Zcash.Chain.Historical.NoteTreeSpec
+import all Zcash.Chain.Historical.Pedersen
 import all Zcash.Chain.Historical.PoolCompositionProofs
 import all Zcash.Chain.Historical.PoolLedgerSpec
 import all Zcash.Chain.Historical.PreferenceExec
@@ -2181,16 +2183,27 @@ import all Zcash.Chain.Historical.PreferenceSpec
 import all Zcash.Chain.Historical.RecoveryKeyBranch
 import all Zcash.Chain.Historical.RecoveryKeys
 import all Zcash.Chain.Historical.RegistryProofs
+import all Zcash.Chain.Historical.SaplingAuthorityProofs
 import all Zcash.Chain.Historical.SaplingBalanceProofs
 import all Zcash.Chain.Historical.SaplingCompositionProofs
 import all Zcash.Chain.Historical.SaplingFixedProofs
 import all Zcash.Chain.Historical.SaplingHistoryProofs
 import all Zcash.Chain.Historical.SaplingHistorySpec
+import all Zcash.Chain.Historical.SaplingLifecycle.Accepted
+import all Zcash.Chain.Historical.SaplingLifecycle.Consumption
+import all Zcash.Chain.Historical.SaplingLifecycle.Creator
+import all Zcash.Chain.Historical.SaplingLifecycle.Nullifier
+import all Zcash.Chain.Historical.SaplingLifecycle.Opening
+import all Zcash.Chain.Historical.SaplingLifecycle.Origin
+import all Zcash.Chain.Historical.SaplingLifecycle.OutputOpening
+import all Zcash.Chain.Historical.SaplingLifecycle.Path
+import all Zcash.Chain.Historical.SaplingLifecycle.V4Creator
 import all Zcash.Chain.Historical.SaplingProvenanceProofs
 import all Zcash.Chain.Historical.SaplingReadbackProofs
 import all Zcash.Chain.Historical.SaplingRecoveryProofs
 import all Zcash.Chain.Historical.SaplingTreeProofs
 import all Zcash.Chain.Historical.SaplingTreeSpec
+import all Zcash.Chain.Historical.SaplingV4Proofs
 import all Zcash.Chain.Historical.ScriptExecutionProofs
 import all Zcash.Chain.Historical.ScriptInstalled
 import all Zcash.Chain.Historical.ScriptLocalExec
@@ -2211,6 +2224,7 @@ import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Chain.Historical.SigopsProofs
 import all Zcash.Chain.Historical.SigopsSpec
+import all Zcash.Chain.Historical.SproutExec
 import all Zcash.Chain.Historical.WorkProofs
 import all Zcash.Chain.Historical.WorkSpec
 import all Zcash.Chain.Retained
@@ -2252,6 +2266,9 @@ import all Zcash.Experimental.NU8.Acceptance.Progress
 import all Zcash.Experimental.NU8.Acceptance.Proofs
 import all Zcash.Experimental.NU8.Acceptance.ProtocolEquihash
 import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersen
+import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory
+import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersenOutputs
+import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersenProofs
 import all Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla
 import all Zcash.Experimental.NU8.Acceptance.Ready
 import all Zcash.Experimental.NU8.Acceptance.ReadyIO
@@ -2261,6 +2278,7 @@ import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Coverage
 import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Meaning
 import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Plan
 import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Source
+import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Statements
 import all Zcash.Experimental.NU8.Acceptance.RedJubjub.Validation
 import all Zcash.Experimental.NU8.Acceptance.RedPallas.Check
 import all Zcash.Experimental.NU8.Acceptance.RedPallas.Inventory
@@ -2272,6 +2290,17 @@ import all Zcash.Experimental.NU8.Acceptance.ResolutionRecovery
 import all Zcash.Experimental.NU8.Acceptance.Retained
 import all Zcash.Experimental.NU8.Acceptance.RetainedCore
 import all Zcash.Experimental.NU8.Acceptance.RetainedProofs
+import all Zcash.Experimental.NU8.Acceptance.SaplingInputs
+import all Zcash.Experimental.NU8.Acceptance.SaplingInputsConcrete
+import all Zcash.Experimental.NU8.Acceptance.SaplingInputsOld
+import all Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Consume
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Creators
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.History
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Origin
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Selection
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.SpendState
 import all Zcash.Experimental.NU8.Acceptance.ScriptLocalMeaning
 import all Zcash.Experimental.NU8.Acceptance.ScriptLocalOld
 import all Zcash.Experimental.NU8.Acceptance.ScriptLocalSource
@@ -2498,6 +2527,9 @@ import all Zcash.Header.EquihashProofs
 import all Zcash.Header.Wire.Proofs
 import all Zcash.Meta.CompilerLowering
 import all Zcash.Network.NU8
+import all Zcash.Pools.Orchard.NoteTree.Witness.Exec
+import all Zcash.Pools.Orchard.NoteTree.Witness.Proofs
+import all Zcash.Pools.Orchard.NoteTree.Witness.Spec
 import all Zcash.Pools.Orchard.Recovery.Aead
 import all Zcash.Pools.Orchard.Recovery.Commitment
 import all Zcash.Pools.Orchard.Recovery.CommitmentDiversify
@@ -2521,14 +2553,13 @@ import all Zcash.Pools.Sapling.Recovery.Pedersen
 import all Zcash.Pools.Sapling.Recovery.PedersenProofs
 import all Zcash.Pools.Sapling.Recovery.Proofs
 import all Zcash.Pools.Sapling.Recovery.ReplayProofs
-import all Zcash.Pools.Sapling.Statement.Balance
+import all Zcash.Pools.Sapling.Statement.Concrete
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sapling.Statement.JubjubCertificate
 import all Zcash.Pools.Sapling.Statement.JubjubCodec
 import all Zcash.Pools.Sapling.Statement.JubjubField
 import all Zcash.Pools.Sapling.Statement.JubjubGroup
 import all Zcash.Pools.Sapling.Statement.JubjubOrder
-import all Zcash.Pools.Sapling.Statement.Proofs
 import all Zcash.Pools.Sapling.Statement.ProtocolBases
 import all Zcash.Pools.Transparent.Script.Proofs
 import all Zcash.Pools.Transparent.Script.VM.CoreProofs
@@ -2651,10 +2682,14 @@ import all Zcash.Primitives.Pedersen.Proofs
 import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec
 import all Zcash.Primitives.RedJubjub
+import all Zcash.Primitives.RedJubjub.Protocol
 import all Zcash.Primitives.RedPallas.Exec
 import all Zcash.Primitives.RedPallas.Proofs
 import all Zcash.Primitives.RedPallas.Relation
 import all Zcash.Primitives.RedPallas.Spec
+import all Zcash.Primitives.SaplingPRF.Exec
+import all Zcash.Primitives.SaplingPRF.Proofs
+import all Zcash.Primitives.SaplingPRF.Spec
 import all Zcash.Primitives.ScriptHash.Padding
 import all Zcash.Primitives.ScriptHash.Ripemd160
 import all Zcash.Primitives.ScriptHash.Ripemd160Proofs
@@ -2662,13 +2697,7 @@ import all Zcash.Primitives.ScriptHash.Sha1
 import all Zcash.Primitives.ScriptHash.Sha1Proofs
 import all Zcash.Primitives.Sha256.Batch.Concrete
 import all Zcash.Primitives.Sha256.Batch.Local
-import all Zcash.Primitives.Sha256.Exec
 import all Zcash.Primitives.Sha256.Fips.Bridge
-import all Zcash.Primitives.Sha256.Fips.Fast
-import all Zcash.Primitives.Sha256.Fips.Impl
-import all Zcash.Primitives.Sha256.Fips.Lengths
-import all Zcash.Primitives.Sha256.Fips.Spec
-import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sha256.Model
 import all Zcash.Primitives.Sha256.Proofs
 import all Zcash.Primitives.Sinsemilla.Concrete
@@ -2834,13 +2863,13 @@ import all Zcash.Validation.Historical.RedJubjub.Route
 import all Zcash.Validation.Historical.SaplingAuthorizationProofs
 import all Zcash.Validation.Historical.SaplingBalanceProofs
 import all Zcash.Validation.Historical.SaplingBalanceSpec
-import all Zcash.Validation.Historical.SaplingConstructionProofs
 import all Zcash.Validation.Historical.SaplingOwnership
 import all Zcash.Validation.Historical.SaplingRecoveryProofs
 import all Zcash.Validation.Historical.SaplingTreeCompleteness
 import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
 import all Zcash.Validation.Historical.SaplingTreePreparationProofs
 import all Zcash.Validation.Historical.SaplingTreeValidationProofs
+import all Zcash.Validation.Historical.SaplingV4Meaning
 import all Zcash.Validation.Historical.ScriptEcdsa
 import all Zcash.Validation.Historical.ScriptEcdsaProofs
 import all Zcash.Validation.Historical.ScriptExecutionProofs
@@ -2867,10 +2896,24 @@ open Lean Elab Command
 open Tests.ConcreteBlakeDependencies Tests.ConcreteBlakeRuntime
 open Zcash.Experimental.NU8 Zcash.Runtime
 open Authorization.ScriptLocal Acceptance.ScriptLocal NU8ScriptInstalled
+open Acceptance.SaplingLifecycle Acceptance.SaplingInputs
 
 run_cmd do
   let env ← getEnv
   let checks := [
+    (``publishedEdges, [``Selection.publication, ``Acceptance.ProtocolPedersen.across, ``acrossEdge]),
+    (``replacementEdge, [``retainedEdge, ``RetainedCore.switch_history, ``RetainedCore.atomic_failure]),
+    (``RetainedEdge.selectSpends, [``selectSpends, ``selectSpend, ``v7BundleAt, ``spendStateAt]),
+    (``AcceptedSpend.extract, [``V7BundleAt.extract, ``V7SpendAt.extracted]),
+    (``AcceptedSpend.localAuthority, [``V7BundleAt.protocolSpend]),
+    (``ConcreteSpend.zero, [``AcceptedSpend.localAuthority, ``SpendStateAt.current]),
+    (``ConcreteSpend.ordinary, [``ConcreteSpend.nonzero, ``AnchorCut.originOrDiscrepancy,
+      ``OutputOrigin.verify, ``VerifiedCreator.openingOrFailure]),
+    (``OutputOrigin.verify, [``Zcash.Validation.Historical.UtxoProvenance.ConcreteV4OutputAt.extract,
+      ``OldOutputsAt.outputOpening, ``V7BundleAt.outputOpening]),
+    (``ConcreteSpend.installedIndex, [``Insertion.global]),
+    (``ConcreteSpend.checkedSteps, [``v7PairedInstalledNet, ``V7BundleAt.net, ``v7InstalledNet]),
+    (``Parent.sameNoteInsertion, [``Parent.samePreimageInsertion]),
     (``Mode.hash_realization, [``Zcash.Validation.Historical.ScriptHashes.hash_eq_model]),
     (``V7Input.verification, [``Mode.verification]),
     (``OldInput.verification, [``Mode.verification]),

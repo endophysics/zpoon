@@ -846,13 +846,7 @@ import all Zcash.Primitives.Equihash.Exec
 import all Zcash.Primitives.Equihash.Spec
 import all Zcash.Primitives.Sha256.Batch.Concrete
 import all Zcash.Primitives.Sha256.Batch.Local
-import all Zcash.Primitives.Sha256.Exec
 import all Zcash.Primitives.Sha256.Fips.Bridge
-import all Zcash.Primitives.Sha256.Fips.Fast
-import all Zcash.Primitives.Sha256.Fips.Impl
-import all Zcash.Primitives.Sha256.Fips.Lengths
-import all Zcash.Primitives.Sha256.Fips.Spec
-import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sha256.Model
 import all Zcash.Primitives.Sha256.Proofs
 import all Zcash.Runtime.Historical.Frames

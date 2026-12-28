@@ -116,7 +116,9 @@ import all Zcash.Pools.Sapling.Recovery.Exec
 import all Zcash.Pools.Sapling.Recovery.Replay
 import all Zcash.Pools.Sapling.Recovery.Spec
 import all Zcash.Pools.Sapling.Recovery.Types
+import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Coordinates
+import all Zcash.Pools.Sapling.Statement.Proofs
 import all Zcash.Pools.Sapling.Statement.Spec
 import all Zcash.Pools.Sapling.WireV4.Exec
 import all Zcash.Pools.Sapling.WireV4.Proofs
@@ -137,6 +139,9 @@ import all Zcash.Pools.Sprout.Groth16Wire.Exec
 import all Zcash.Pools.Sprout.Groth16Wire.Proofs
 import all Zcash.Pools.Sprout.Groth16Wire.Spec
 import all Zcash.Pools.Sprout.HistoricalExec
+import all Zcash.Pools.Sprout.NoteTree
+import all Zcash.Pools.Sprout.NoteTree.Codec
+import all Zcash.Pools.Sprout.NoteTree.Compression
 import all Zcash.Pools.Sprout.Wire.Exec
 import all Zcash.Pools.Sprout.Wire.Proofs
 import all Zcash.Pools.Sprout.Wire.SourceBytesProofs
@@ -178,6 +183,12 @@ import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec
 import all Zcash.Primitives.Sha256.Batch.Proofs
 import all Zcash.Primitives.Sha256.Batch.Spec
+import all Zcash.Primitives.Sha256.Exec
+import all Zcash.Primitives.Sha256.Fips.Fast
+import all Zcash.Primitives.Sha256.Fips.Impl
+import all Zcash.Primitives.Sha256.Fips.Lengths
+import all Zcash.Primitives.Sha256.Fips.Spec
+import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sha256.Spec
 import all Zcash.Transaction.AuthorizationCommitment.V5.Exec
 import all Zcash.Transaction.AuthorizationCommitment.V5.Proofs
@@ -329,6 +340,7 @@ import all Zcash.Validation.Historical.BlockProjectionProofs
 import all Zcash.Validation.Historical.BlockProjectionSpec
 import all Zcash.Validation.Historical.CompletionProofs
 import all Zcash.Validation.Historical.CompletionSpec
+import all Zcash.Validation.Historical.ConcreteSprout
 import all Zcash.Validation.Historical.Contracts
 import all Zcash.Validation.Historical.Exec
 import all Zcash.Validation.Historical.HistoryChainProofs
@@ -341,6 +353,10 @@ import all Zcash.Validation.Historical.HistoryStagedProofs
 import all Zcash.Validation.Historical.Integration
 import all Zcash.Validation.Historical.IronwoodRecoveryExec
 import all Zcash.Validation.Historical.IronwoodRecoverySpec
+import all Zcash.Validation.Historical.JoinSplitPlan.Exec
+import all Zcash.Validation.Historical.JoinSplitPlan.Inputs
+import all Zcash.Validation.Historical.JoinSplitPlan.Staged
+import all Zcash.Validation.Historical.JoinSplitPlan.StagedProofs
 import all Zcash.Validation.Historical.LegacyBlockProjectionExec
 import all Zcash.Validation.Historical.LegacyBlockProjectionProofs
 import all Zcash.Validation.Historical.LegacyBlockProjectionSpec
@@ -375,6 +391,7 @@ import all Zcash.Validation.Historical.Proofs
 import all Zcash.Validation.Historical.SaplingAuthorizationExec
 import all Zcash.Validation.Historical.SaplingAuthorizationSpec
 import all Zcash.Validation.Historical.SaplingCheckProofs
+import all Zcash.Validation.Historical.SaplingConstructionProofs
 import all Zcash.Validation.Historical.SaplingPlanSpec
 import all Zcash.Validation.Historical.SaplingRecoveryExec
 import all Zcash.Validation.Historical.SaplingRecoverySpec
@@ -384,6 +401,10 @@ import all Zcash.Validation.Historical.SaplingTreeStaged
 import all Zcash.Validation.Historical.SaplingTreeStagedSpec
 import all Zcash.Validation.Historical.SaplingTreeValidation
 import all Zcash.Validation.Historical.SaplingTreeValidationSpec
+import all Zcash.Validation.Historical.SaplingV4CheckProofs
+import all Zcash.Validation.Historical.SaplingV4Exec
+import all Zcash.Validation.Historical.SaplingV4Proofs
+import all Zcash.Validation.Historical.SaplingV4Spec
 import all Zcash.Validation.Historical.ScriptDigestExec
 import all Zcash.Validation.Historical.ScriptDigestProofs
 import all Zcash.Validation.Historical.ScriptDigestSpec
@@ -393,6 +414,8 @@ import all Zcash.Validation.Historical.ScriptStagedProofs
 import all Zcash.Validation.Historical.SigopsExec
 import all Zcash.Validation.Historical.SigopsSpec
 import all Zcash.Validation.Historical.Spec
+import all Zcash.Validation.Historical.SproutConstruction
+import all Zcash.Validation.Historical.SproutSource
 import all Zcash.Validation.Historical.StateInvariant
 import all Zcash.Validation.Historical.StateInvariantSpec
 import all Zcash.Validation.Historical.SupportedBlockProjectionExec

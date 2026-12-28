@@ -2184,6 +2184,7 @@ import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Chain.Historical.SproutExec
 import all Zcash.Chain.Historical.WorkProofs
 import all Zcash.Chain.Historical.WorkSpec
 import all Zcash.Chain.Retained
@@ -2497,14 +2498,12 @@ import all Zcash.Pools.Sapling.Recovery.Pedersen
 import all Zcash.Pools.Sapling.Recovery.PedersenProofs
 import all Zcash.Pools.Sapling.Recovery.Proofs
 import all Zcash.Pools.Sapling.Recovery.ReplayProofs
-import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sapling.Statement.JubjubCertificate
 import all Zcash.Pools.Sapling.Statement.JubjubCodec
 import all Zcash.Pools.Sapling.Statement.JubjubField
 import all Zcash.Pools.Sapling.Statement.JubjubGroup
 import all Zcash.Pools.Sapling.Statement.JubjubOrder
-import all Zcash.Pools.Sapling.Statement.Proofs
 import all Zcash.Pools.Sapling.Statement.ProtocolBases
 import all Zcash.Pools.Transparent.Script.Proofs
 import all Zcash.Pools.Transparent.Script.VM.CoreProofs
@@ -2597,12 +2596,6 @@ import all Zcash.Primitives.ScriptHash.Padding
 import all Zcash.Primitives.ScriptHash.Ripemd160
 import all Zcash.Primitives.ScriptHash.Sha1
 import all Zcash.Primitives.Sha256.Batch.Local
-import all Zcash.Primitives.Sha256.Exec
-import all Zcash.Primitives.Sha256.Fips.Fast
-import all Zcash.Primitives.Sha256.Fips.Impl
-import all Zcash.Primitives.Sha256.Fips.Lengths
-import all Zcash.Primitives.Sha256.Fips.Spec
-import all Zcash.Primitives.Sha256.Fips.Vec
 import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.EmptyRoot
 import all Zcash.Primitives.Sinsemilla.EmptyRootCheck
@@ -2760,7 +2753,6 @@ import all Zcash.Validation.Historical.RedJubjub.Route
 import all Zcash.Validation.Historical.SaplingAuthorizationProofs
 import all Zcash.Validation.Historical.SaplingBalanceProofs
 import all Zcash.Validation.Historical.SaplingBalanceSpec
-import all Zcash.Validation.Historical.SaplingConstructionProofs
 import all Zcash.Validation.Historical.SaplingOwnership
 import all Zcash.Validation.Historical.SaplingTreeCompleteness
 import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs

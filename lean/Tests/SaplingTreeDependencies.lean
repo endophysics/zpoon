@@ -18,7 +18,6 @@ import all Zcash.Chain.Historical.SaplingTreeSpec
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
-import all Zcash.Pools.Sapling.Statement.Proofs
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
 import all Zcash.Validation.Historical.PoolEffectsProofs
