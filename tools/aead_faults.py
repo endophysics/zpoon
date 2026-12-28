@@ -41,9 +41,11 @@ PROOF_TARGETS = {
     # decrypt_eq_error_of_tag_ne
     'tag-omission': (WRONG_TAG, ('⊢ (do Except.ok () if True then crypt key 1 nonce ciphertext', AUTH_GOAL)),
     'partial-tag': (WRONG_TAG, ('⊢ (do Except.ok () if List.take 15', 'List.take 15 (Vector.toList tag)', AUTH_GOAL)),
-    # encrypt_size
-    'wrong-message-counter': ('34:14: unsolved goals', ('hc : crypt key 1 nonce plaintext',
-        '(match crypt key 0 nonce plaintext with', '⊢ ciphertext.size = plaintext.size')),
+    # encrypt_eq_ok_iff_spec, not the earlier counter-independent encrypt_size proof.
+    'wrong-message-counter': ('568:13: Tactic `cases` failed with a nested error:', (
+        'Dependent elimination failed: Failed to solve equation',
+        'Except.ok (ciphertext, tag) = match crypt key 0 nonce plaintext with',
+        'Except.ok (v, poly1305 (poly1305Key key nonce) (macData aad v))', 'at case `Eq.refl`')),
     # poly1305Key_eq_spec
     'wrong-one-time-counter': ('517:2: unsolved goals', ('⊢ (block key 1 nonce)[k] = (block key 0 nonce)[k]',)),
     # macData_eq_spec
@@ -55,9 +57,9 @@ TAG_CASCADE = ('605:19: Invalid projection:', '605:4: Type mismatch')
 PROOF_CASCADE = {
     'tag-omission': TAG_CASCADE,
     'partial-tag': TAG_CASCADE,
-    'wrong-message-counter': ('38:12: Invalid projection:', '79:14: unsolved goals',
+    'wrong-message-counter': ('34:14: unsolved goals', '38:12: Invalid projection:', '79:14: unsolved goals',
         '83:13: Tactic `cases` failed', '101:14: unsolved goals', '105:13: Tactic `cases` failed',
-        '568:13: Tactic `cases` failed', '573:12: Insufficient number of fields'),
+        '573:12: Insufficient number of fields'),
 }
 
 
@@ -71,12 +73,16 @@ def targeted_proof_failure(directory, name, exit_code):
             if line.startswith('error: ') and line != 'error: build failed':
                 errors.append((line, block))
     primary, goal = PROOF_TARGETS[name]
-    if not errors or errors[0][0] != REFINEMENT + primary:
-        return False
-    diagnostic = ' '.join(errors[0][1].split())
     cascade = tuple(REFINEMENT + prefix for prefix in PROOF_CASCADE.get(name, ()))
-    return all(fragment in diagnostic for fragment in goal) and all(
-        line.startswith(cascade) for line, _ in errors[1:])
+    target = None
+    for line, block in errors:
+        if line == REFINEMENT + primary:
+            if target is not None:
+                return False
+            target = ' '.join(block.split())
+        elif not line.startswith(cascade):
+            return False
+    return target is not None and all(fragment in target for fragment in goal)
 
 
 def execute(root, directory, label, command):
