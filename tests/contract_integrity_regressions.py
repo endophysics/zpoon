@@ -124,6 +124,34 @@ def catalog(*, import_policy: dict | None = None) -> dict:
 
 
 class ElaboratedIntegrityContractRegression(unittest.TestCase):
+    def test_equation_load_order_keeps_worker_proof_and_rejects_different_splitter(self):
+        def loaded(owner, proof):
+            data = export()
+            data["axiom_modules"] = {}
+            helper = f"_private.{owner}.0.f.match_1.splitter"
+            data["declarations"][1].update(proof_dependencies=[helper], proof_term_hash=proof)
+            body = declaration(helper, "defn", constant("Prop"), body=constant("True"))
+            body.update(home_module=owner, visibility="private")
+            data["declarations"].append(body)
+            return data
+
+        library, worker = loaded("Zcash.One", "1"), loaded("Zcash.Two", "2")
+        merged = integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+        occurrence = merged["worker_proof_occurrences"]["Zcash.Worker"]["Zcash.Proofs.acceptance"]
+        self.assertEqual(occurrence["proof_dependencies"], ["_private.Zcash.Two.0.f.match_1.splitter"])
+        self.assertEqual(occurrence["proof_term_hash"], "2")
+        worker["declarations"][-1]["body"] = constant("False")
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+
+    def test_unexplained_same_owner_proof_substitution_is_not_load_order(self):
+        first, second = export(), export()
+        for data, proof in ((first, "1"), (second, "2")):
+            data["axiom_modules"] = {}
+            data["declarations"][1].update(proof_dependencies=["True.intro"], proof_term_hash=proof)
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(first, [("Zcash.Worker", second)])
+
     def proposed(self, document: dict, environment: dict) -> dict:
         return integrity.propose(ROOT, document, environment)
 

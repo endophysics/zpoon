@@ -225,12 +225,14 @@ class Producer:
         # leave older artifacts installed; an unexplained artifact change with
         # the same sources is not a cache miss the candidate can bless.
         names = row['files']
-        sources = [name for name in names if name.endswith('.lean')]
+        sources = [name for name in names if name.endswith('.lean') or name in manifest.EMBEDDED_FILES]
         for name in sources:
             path = self.physical(name)
             if not path.exists() and not path.is_symlink():
                 return f'unresolved previous source edge: {name}'
             if self.identity(name) != names[name]:
+                require(name not in manifest.EMBEDDED_FILES,
+                        f'embedded input changed without a fresh module build: {name}')
                 return f'source changed: {name}'
         if digest({'context': context, 'roots': roots, 'files': names}) != row['key']:
             return 'toolchain, configuration or exporter/policy changed'
@@ -246,17 +248,43 @@ class Producer:
             capture=lambda args, cwd: self.launch('graph' if graph_only else 'export', args, cwd),
         )
         require(Path(resolution['toolchain_lib']) == self.prefix / 'lib/lean', 'compiler toolchain resolution changed')
-        paths = set()
         for row in resolution['modules']:
             module = row['module']
-            source, expected = manifest.module_paths(module, row.get('is_module', False))
+            _, expected = manifest.module_paths(module, row.get('is_module', False))
             olean = Path(os.path.abspath(self.package / resolution['artifacts'][module]))
             group = artifacts.compiled_module_files(olean, split=row.get('is_module', False))
             require([self.encode(path) for path in group.values()] == expected, f'wrong module occurrence: {module}')
+        return export, resolution['modules'], self.occurrences(resolution['modules'])
+
+    def occurrences(self, graph):
+        paths = set()
+        for row in graph:
+            module = row['module']
+            source, expected = manifest.module_paths(module, row.get('is_module', False))
             paths.update(expected)
             if source is not None:
                 paths.add(source)
-        return export, resolution['modules'], self.identities(paths)
+            if source is None or '/.lake/' in source or source in self.static:
+                continue
+            text = self.physical(source).read_text()
+            includes = re.findall(r'\binclude_str\s+"([^"\\]+)"', text)
+            require(len(includes) == len(re.findall(r'\binclude_(?:str|bytes)\b', text)),
+                    f'unresolved embedded module input: {module}')
+            embedded = tuple(self.encode(Path(os.path.abspath(self.physical(source).parent / rel))) for rel in includes)
+            require(embedded == manifest.EMBEDDED.get(module, ()), f'unregistered embedded input: {module}')
+            if embedded:
+                # A warm Lake trace alone does not establish that a changed
+                # literal reached the private implementation and interpreter.
+                for path in embedded:
+                    self.identity(path)
+                    literal = self.physical(path).read_bytes()
+                    require(literal and all(literal in self.physical(p).read_bytes() for p in expected
+                                             if p.endswith(('.olean.private', '.ir'))),
+                            f'stale embedded input: {module} {path}')
+            self.static[source] = embedded
+        for source in self.static.keys() & paths:
+            paths.update(self.static[source])
+        return self.identities(paths)
 
     def linked_inputs(self, target, provider):
         binary = self.package / '.lake/build/bin' / target
@@ -467,7 +495,6 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
         previous = previous_audit.get(key)
         if reasons[key] is None:
             row = previous
-            current_export = None
         else:
             graph_only = key.startswith(('extra:', 'target:'))
             selected_prefixes = list(dict.fromkeys([*prefixes, *(roots if graph_only else [])]))
@@ -478,12 +505,14 @@ def update(root, request, library, applications, *, targets=(), extra_modules=()
             row = {'object': manifest.shard(store, export, graph), 'files': files,
                    'key': digest({'context': context['audit'], 'roots': roots, 'files': files})}
             serialized_at += time.monotonic() - stamp
-            current_export = export
+            # Keep only canonical module objects. A raw worker often repeats
+            # most of the library, including millions of expression nodes.
+            del export
             local.update(item['module'] for item in graph if manifest.module_paths(item['module'], False)[0] is not None
                          and '.lake/packages' not in manifest.module_paths(item['module'], False)[0])
         rows[key] = row
         exports[key] = manifest.unshard(store, row['object'], roots, row['files'],
-                                        key.startswith(('extra:', 'target:')), set()) if current_export is None else current_export
+                                        key.startswith(('extra:', 'target:')), set())
     if local:
         integrity.verify_artifact_groups(root, sorted(local), lake=producer.lake, isolated_fixture=isolated_fixture,
                                          relocated=True, env=producer.env,
