@@ -763,6 +763,16 @@ Use `python3 -I -S -B tools/closure_readback.py verify DIR/closure.json
 --base-sha256 BASE_SHA256` for a delta) for detached logical readback.
 This authenticates the producer's compiled evidence, not a local kernel run.
 
+The selected Script history workers and original-byte probe were built at
+`2c6b1474b3d686d07be1dddc9ff83b39854de8ce`. The joint and bare histories
+stop at the first shielded authorization (H108); H101 reaches funded
+HASH160 and CHECKSIG. The retained trial changes a verification after one
+private step. The transaction probe covers other signing eras and both
+single-owner profiles without replaying a second full chain. V1 coins
+were supplied, not derived from those histories. These are separate
+observations from the installed public clients and current contract audit.
+No V7 Script execution is claimed.
+
 ## 3. Run the registered checks
 
 Use the [native setup and fixture recipes](native-checks.md) to provision
