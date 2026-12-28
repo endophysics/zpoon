@@ -252,7 +252,7 @@ impl Session {
             2 => self.joinsplit_signature(candidate, job, upgrade).await,
             3 => Err("PHGR is outside the supported primitive domain".into()),
             4 => self.sprout_append(candidate, job),
-            5 => self.sprout_groth16(candidate, job),
+            5 => self.sprout_groth16(candidate, job, upgrade),
             6 => self.sapling(candidate, job, upgrade),
             7 => self.sapling_append(candidate, job),
             8 => self.sprout_anchor_trace(candidate, job),
@@ -367,6 +367,12 @@ impl Session {
         let Some(bundle) = transaction.sprout_bundle() else {
             return Err("JoinSplit signature targets a transaction without JoinSplits".into());
         };
+        // The general service starts at NU5. The indexed fixture prefix can
+        // select earlier upgrades, but this verifier only implements ZIP 215.
+        if upgrade < NetworkUpgrade::Canopy {
+            return Err("pre-Canopy JoinSplit signatures require the historical verifier".into());
+        }
+        let branch = u32::from(upgrade.branch_id().ok_or("missing JoinSplit signature branch id")?);
         let sighash = transaction
             .sighash(upgrade, HashType::ALL, Arc::new(Vec::new()), None)
             .map_err(|error| format!("computing legacy JoinSplit sighash: {error}"))?;
@@ -377,7 +383,20 @@ impl Session {
             .oneshot((key, signature, &sighash).into())
             .await
             .is_ok();
-        Ok(receipt(job, valid, if valid { "ok" } else { "joinsplit_signature" }))
+        let mut result = receipt(job, valid, if valid { "ok" } else { "joinsplit_signature" });
+        if valid {
+            // These are the exact typed bytes and message passed to Item::from.
+            result["sproutSignature"] = json!({
+                "source": "sprout-signature-v1",
+                "format": 4,
+                "branchId": branch,
+                "revision": "canopy",
+                "publicKey": hex::encode(key.as_ref()),
+                "signature": hex::encode(signature.to_bytes()),
+                "sighash": hex::encode(sighash.0),
+            });
+        }
+        Ok(result)
     }
 
     fn sprout_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
@@ -398,7 +417,12 @@ impl Session {
         Ok(result)
     }
 
-    fn sprout_groth16(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
+    fn sprout_groth16(
+        &self,
+        candidate: &Candidate,
+        job: &BoundJob,
+        upgrade: NetworkUpgrade,
+    ) -> Result<Value, String> {
         job.require_empty_previous_outputs("Sprout Groth16")?;
         job.require_no_tree_context("Sprout Groth16")?;
         let transaction = job.transaction(candidate)?;
@@ -412,20 +436,16 @@ impl Session {
             .joinsplits
             .get(job.joinsplit_index as usize)
             .ok_or_else(|| "JoinSplit index out of range".to_owned())?;
-        use bellman::VerificationError;
-        use zebra_consensus::{error::TransactionError, groth16};
-
-        let valid = match groth16::joinsplit_to_item(joinsplit, &bundle.joinsplit_pubkey) {
-            Ok(item) => match item.verify_single(groth16::SPROUT.prepared_verifying_key()) {
-                Ok(()) => true,
-                Err(VerificationError::InvalidProof) => false,
-                Err(error) => return Err(format!("verifying Sprout Groth16 item: {error}")),
-            },
-            Err(TransactionError::MalformedGroth16(_)) => false,
-            Err(error) => return Err(format!("constructing Sprout Groth16 item: {error}")),
-        };
+        // Candidate projection already required an exact original-byte
+        // roundtrip; take the actual parsed JoinSplit and transaction key.
+        let branch = u32::from(upgrade.branch_id().ok_or("missing Sprout Groth16 branch id")?);
+        let proof = sprout_adapter::verify(joinsplit, &bundle.joinsplit_pubkey, branch)?;
+        let valid = proof.is_some();
         let mut result = receipt(job, valid, if valid { "ok" } else { "sprout_groth16" });
         result["proofs"] = json!(1);
+        if let Some(proof) = proof {
+            result["sproutProof"] = proof;
+        }
         Ok(result)
     }
 
@@ -1001,6 +1021,8 @@ type AuthorizedActionBundle = orchard::Bundle<Authorized, ZatBalance>;
 mod action_tests;
 #[path = "nu5_sapling_adapter.rs"]
 mod sapling_adapter;
+#[path = "nu5_sprout_adapter.rs"]
+mod sprout_adapter;
 #[path = "sapling_recovery.rs"]
 mod sapling_recovery;
 #[path = "ironwood_recovery.rs"]
