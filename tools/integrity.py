@@ -1488,13 +1488,44 @@ def _proof_occurrence(first, other, declarations, worker, modes):
             result = {}
             for name in names:
                 helper = index.get(name)
-                if helper is None or helper["kind"] != "defn" or helper["body"] is None:
+                if helper is None or helper["visibility"] != "private":
                     reject()
                 local = name.removeprefix("_private." + helper["home_module"] + ".0.")
-                if (local == name or local in result
-                        or not re.search(r"\.(?:splitter|_sparseCasesOn_\d+)$", local)):
+                if local == name or local in result:
                     reject()
-                result[local] = {k: v for k, v in helper.items() if k not in ("home_module", "name", "name_text")}
+                if helper["kind"] == "thm":
+                    if (not re.search(r"\.match_\d+\.eq_\d+$", local)
+                            or not helper.get("proof_term_hash") or "proof_dependencies" not in helper):
+                        reject()
+                elif (helper["kind"] != "defn" or helper["body"] is None
+                      or not re.search(r"\.(?:splitter|_sparseCasesOn_\d+)$", local)):
+                    reject()
+                fields = {k: v for k, v in helper.items() if k not in ("home_module", "name", "name_text")}
+                if local.endswith(".splitter"):
+                    # Splitters can call their own private sparse matchers. Bind
+                    # each such constant to its entire declaration before
+                    # comparing the expressions modulo those names alone.
+                    nested = [dep for dep in helper["dependencies"]["body"]
+                              if dep.startswith(name + "._sparseCasesOn_")]
+                    if nested:
+                        fields["sparse"] = helpers(nested, index)
+                        aliases = {dep: dep.removeprefix(name) for dep in nested}
+                        fields["dependencies"] = {
+                            key: [aliases.get(dep, dep) for dep in names]
+                            for key, names in helper["dependencies"].items()
+                        }
+                        def scoped(value):
+                            if isinstance(value, dict):
+                                if "str" in value:
+                                    for dep, alias in aliases.items():
+                                        if value == index[dep]["name"]:
+                                            return ("sparse", alias)
+                                return {k: scoped(v) for k, v in value.items()}
+                            if isinstance(value, list):
+                                return [scoped(v) for v in value]
+                            return value
+                        fields["body"] = scoped(helper["body"])
+                result[local] = fields
             return result
         if helpers(left - right, declarations) != helpers(right - left, worker):
             reject()

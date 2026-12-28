@@ -144,6 +144,35 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
             integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
 
+    def test_private_match_proofs_and_sparse_matchers_must_agree(self):
+        def loaded(owner):
+            data = export()
+            data["axiom_modules"] = {}
+            prefix = f"_private.{owner}.0.f.match_4."
+            eq, splitter = prefix + "eq_3", prefix + "splitter"
+            sparse = splitter + "._sparseCasesOn_5"
+            data["declarations"][1].update(proof_dependencies=[eq, splitter], proof_term_hash=owner)
+            term = constant("Prop")
+            leaf = declaration(sparse, "defn", term, body=constant("True"))
+            match = declaration(splitter, "defn", term, body={"const": leaf["name"]}, dependencies=(sparse,))
+            theorem = declaration(eq, "thm", term)
+            theorem.update(proof_term_hash="123", proof_dependencies=["Eq.refl"])
+            for helper in (leaf, match, theorem):
+                helper.update(home_module=owner, visibility="private")
+                data["declarations"].append(helper)
+            return data
+
+        library, worker = loaded("Zcash.One"), loaded("Zcash.Two")
+        merged = integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+        occurrence = merged["worker_proof_occurrences"]["Zcash.Worker"]["Zcash.Proofs.acceptance"]
+        self.assertEqual(occurrence["proof_dependencies"], worker["declarations"][1]["proof_dependencies"])
+        for index, key, bad in [(-1, "proof_term_hash", "456"), (-3, "body", constant("False")),
+                                (-2, "body", constant("False"))]:
+            other = loaded("Zcash.Two")
+            other["declarations"][index][key] = bad
+            with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+                integrity.merge_selected_environment(library, [("Zcash.Worker", other)])
+
     def test_generated_legacy_equation_does_not_replace_split_interface(self):
         library, worker = export(), export()
         for data in (library, worker):
