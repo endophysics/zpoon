@@ -181,9 +181,9 @@ public def syntheticPrimitives : HistoricalPrimitives :=
     merkle := fun _ => (0, false)
     legacySigops := fun _ => 0
     scripts := fun _ _ _ => some 0
-    joinSplitAuthorization := fun _ _ => True
-    phgrProof := fun _ _ _ => True
-    groth16Proof := fun _ _ _ => True
+    joinSplitAuthorization := fun _ => False
+    phgrProof := fun _ => False
+    groth16Proof := fun _ => False
     saplingProofsAndAuthorization := fun _ _ _ => True
     sproutAnchorTrace := fun _ _ _ => some []
     sproutAppend := fun _ _ => some (0, ByteArray.empty)

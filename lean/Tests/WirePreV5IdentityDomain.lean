@@ -117,9 +117,9 @@ private def fallback : Zcash.Primitives.Historical.HistoricalPrimitives where
   merkle := fun raw => (Zcash.Types.Hash32.zero, raw == mixedBlock)
   legacySigops := fun _ => 0
   scripts := fun _ _ _ => none
-  joinSplitAuthorization := fun _ _ => False
-  phgrProof := fun _ _ _ => False
-  groth16Proof := fun _ _ _ => False
+  joinSplitAuthorization := fun _ => False
+  phgrProof := fun _ => False
+  groth16Proof := fun _ => False
   saplingProofsAndAuthorization := fun _ _ _ => False
   sproutAnchorTrace := fun _ _ _ => none
   sproutAppend := fun _ _ => none
