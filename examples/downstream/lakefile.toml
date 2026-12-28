@@ -106,6 +106,12 @@ name = "NU8Policy"
 name = "NU8Acceptance"
 
 [[lean_lib]]
+name = "NU8SaplingInputs"
+
+[[lean_lib]]
+name = "NU8SaplingLifecycle"
+
+[[lean_lib]]
 name = "NU8PallasComposition"
 
 [[lean_lib]]
@@ -197,3 +203,12 @@ root = "SaplingLifecycle"
 [[lean_exe]]
 name = "SproutTree"
 root = "SproutTree"
+
+[[lean_lib]]
+name = "V4SaplingInputs"
+
+[[lean_lib]]
+name = "V4SaplingLifecycle"
+
+[[lean_lib]]
+name = "SproutJoinSplit"

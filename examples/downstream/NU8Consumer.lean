@@ -11,6 +11,11 @@ import V7PQ
 import V7Block
 import NU8Policy
 import NU8Acceptance
+import V4SaplingInputs
+import V4SaplingLifecycle
+import SproutJoinSplit
+import NU8SaplingInputs
+import NU8SaplingLifecycle
 import NU8PallasComposition
 import NU8RedPallasComposition
 import NU8ProtocolSinsemilla

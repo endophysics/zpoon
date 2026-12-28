@@ -402,11 +402,22 @@ _HISTORICAL_IMPORTS = {
         ("Zcash.Validation.Historical.SproutConstruction", "meta", False),
     ),
 }
+_HISTORICAL_PROOFS = {
+    "V4SaplingInputs": "Zcash.Validation.Historical.SaplingV4Meaning",
+    "V4SaplingLifecycle": "Zcash.Chain.Historical.SaplingLifecycle",
+    "SproutJoinSplit": "Zcash.Chain.Historical.SproutJoinSplit",
+}
+_NU8_SAPLING_PROOFS = {
+    "NU8SaplingInputs": "Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening",
+    "NU8SaplingLifecycle": "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle",
+}
+_PROOF_CLIENTS = _HISTORICAL_PROOFS | _NU8_SAPLING_PROOFS
 _DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET,
                            *_HISTORICAL_IMPORTS}
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
-                     _NU8_EQUIHASH_PUBLICATION_TARGET, *_DOWNSTREAM_EXECUTABLES}
+                     _NU8_EQUIHASH_PUBLICATION_TARGET, *_DOWNSTREAM_EXECUTABLES, *_PROOF_CLIENTS}
 _EXPERIMENTAL_BRIDGES = {
+    **_NU8_SAPLING_PROOFS,
     _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
     _NU8_RED_JUBJUB_TARGET: "Zcash.Experimental.NU8.Acceptance.RedJubjub",
     _NU8_PEDERSEN_TARGET: "Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory",
@@ -451,7 +462,7 @@ _PUBLIC_TARGETS = {
     **{target: (target, ()) for target in _HISTORICAL_IMPORTS},
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition",
-                        "NU8ProtocolSinsemilla", _NU8_EQUIHASH_PUBLICATION_TARGET)
+                        "NU8ProtocolSinsemilla", _NU8_EQUIHASH_PUBLICATION_TARGET, *_PROOF_CLIENTS)
 
 
 def local_targets(client: Path) -> tuple[str, ...]:
@@ -474,7 +485,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)
-    if target in _HISTORICAL_IMPORTS or target == _NU8_SCRIPT_TARGET:
+    if target in _HISTORICAL_IMPORTS or target in _PROOF_CLIENTS or target == _NU8_SCRIPT_TARGET:
         client = nodes[module]
         imports = [(edge["module"], edge["phase"], edge["exported"], edge["import_all"])
                    for edge in client["imports"] if not edge["implicit"]]
@@ -483,6 +494,9 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                         ("Zcash.Validation.Historical.ScriptHashes", "meta", False),
                         ("Zcash.Validation.Historical.ScriptEcdsa", "meta", False))
             boundary_error = "its single ordinary Script bridge and two stable interpreter leaves"
+        elif target in _PROOF_CLIENTS:
+            expected = ((_PROOF_CLIENTS[target], "ordinary", True),)
+            boundary_error = "its single public proof import"
         else:
             expected = _HISTORICAL_IMPORTS[target]
             boundary_error = "its ordinary public API and narrow stable interpreter leaves"
@@ -500,7 +514,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 imported = edge["module"]
                 if imported.startswith(experimental) and (parent, imported) != (module, bridge):
                     raise ValueError(f"{module} imported outside its experimental bridge: {parent} -> {imported}")
-    elif (target in _PUBLIC_TARGETS or target in LEGACY_PROOF_CLIENTS) and any(
+    elif (target in _PUBLIC_TARGETS or target in LEGACY_PROOF_CLIENTS or target in _HISTORICAL_PROOFS) and any(
             name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", _EQUIHASH_TARGET,
