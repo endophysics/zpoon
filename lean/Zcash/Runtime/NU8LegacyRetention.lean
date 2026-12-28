@@ -57,13 +57,15 @@ private theorem legacy_counts {backend id job jobs records observations bytes re
   | refused trace visit retain => exact ⟨1, 0, 0, .refused trace visit retain, by simp, by simp, Nat.zero_le _⟩
   | semantic trace visit retain =>
     refine ⟨1, 1, _, .semantic trace visit retain, by simp, by simp, ?_⟩
-    cases visit <;> simp [Collector.charge]
+    cases visit
+    simp [Collector.charge]
   | next trace visit retain tail ih =>
     obtain ⟨t, k, s, counts, ht, hk, hs⟩ := ih
     refine ⟨t+1, k+1, _, .next trace visit retain tail counts, ?_, ?_, ?_⟩
     · simpa using Nat.add_le_add_right ht 1
     · exact Nat.add_le_add_right hk 1
-    · cases visit <;> simp_all [Collector.add, Collector.charge]
+    · cases visit
+      simp_all [Collector.add, Collector.charge]
 
 private theorem old_counts {backend identity p limit jobs records bytes world result cost}
     (run : OldLoop backend identity p limit jobs records bytes world result cost) :
@@ -75,13 +77,15 @@ private theorem old_counts {backend identity p limit jobs records bytes world re
   | refused trace visit retain => exact ⟨1, 0, 0, .refused trace visit retain, by simp, by simp, Nat.zero_le _⟩
   | semantic trace visit retain =>
     refine ⟨1, 1, _, .semantic trace visit retain, by simp, by simp, ?_⟩
-    cases visit <;> simp [Collector.charge]
+    cases visit
+    simp [Collector.charge]
   | next trace visit retain tail ih =>
     obtain ⟨t, k, s, counts, ht, hk, hs⟩ := ih
     refine ⟨t+1, k+1, _, .next trace visit retain tail counts, ?_, ?_, ?_⟩
     · simpa using Nat.add_le_add_right ht 1
     · exact Nat.add_le_add_right hk 1
-    · cases visit <;> simp_all [Collector.add, Collector.charge]
+    · cases visit
+      simp_all [Collector.add, Collector.charge]
 
 def Legacy (backend : ScriptBackend.Backend) (id : String) (job : Nat)
     (out : Coins.Proposal) (world : NU8ScriptDrive.World) (cost : Collector.Cost)

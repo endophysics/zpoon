@@ -153,7 +153,7 @@ theorem TraceRuns.replay {p : Recovery.Primitives} {program : Recovery.Plan α}
       | some b =>
         have same := Option.some.inj ((localAnswer_eval p op h).symm.trans answer)
         subst b
-        simpa using byteRefl c.output
+        exact byteRefl c.output
     simp [replayLocal, valid, role, input, width, localCheck, ih]
 
 /-- Exactly one successful trace and projected note per ordered Action. -/

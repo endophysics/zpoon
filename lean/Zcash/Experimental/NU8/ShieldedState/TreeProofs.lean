@@ -111,7 +111,7 @@ theorem prepareModern_checks {pool : NoteTreeOccurrences.Pool} {parent : NotePoo
         simp [prepareModern, checked, Nat.not_lt.mpr fits, decoded, bind, pure,
           Except.bind, Except.pure, Except.mapError] at ok
         subst input
-        simp [checked, exactLeaves, lengths, fits]
+        simp [exactLeaves, lengths, fits]
     · simp [prepareModern, checked, Nat.lt_of_not_ge fits, bind, Except.bind, Except.mapError] at ok
 
 theorem sapling_decode_exists (sites : List Site)
@@ -238,7 +238,7 @@ theorem prepare_checks {s : State} {rows : List Events} {inputs : Inputs}
                   Nat.not_lt.mpr fits, decoded, orchard, ironwood, bind, pure,
                   Except.bind, Except.pure, Except.mapError] at ok
                 subst inputs
-                simp [checked, decoded, fits, resourceS, resourceM, orchard, ironwood]
+                simp [fits, resourceS, resourceM]
         · simp [prepare, Nat.not_lt.mpr resourceS, Nat.not_lt.mpr resourceM, checked,
             Nat.lt_of_not_ge fits, bind, Except.bind, Except.mapError] at ok
     · simp [prepare, Nat.not_lt.mpr resourceS, Nat.lt_of_not_ge resourceM, bind, Except.bind] at ok
@@ -363,8 +363,7 @@ theorem construct_exists
     rw [(NoteTreeValidation.emptyRoots_correct sinsemilla).root]
     exact initialM
   refine ⟨⟨sapling, orchard, ironwood⟩, ?_, sr, orp, irp⟩
-  simp [construct, saplingPlan, modernPlan, Plan.eval_bind, Plan.eval_pure, sa, oa, ia, rootM,
-    Except.bind, Except.pure, Except.mapError]
+  simp [construct, saplingPlan, modernPlan, Plan.eval_bind, Plan.eval_pure, sa, oa, ia, rootM, Except.mapError]
   rfl
 
 theorem sapling_build_empty
@@ -373,7 +372,7 @@ theorem sapling_build_empty
     (success : Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen)
       (SaplingTreeValidation.build input) = .ok built) :
     built = input.parent := by
-  simp [SaplingTreeValidation.build, Plan.eval_bind, Plan.eval_pure, empty] at success
+  simp [SaplingTreeValidation.build, Plan.eval_bind, empty] at success
   split at success <;> simp_all
   split at success <;> simp_all
 
@@ -384,7 +383,7 @@ theorem modern_build_empty
       (NoteTreeValidation.buildPool
         (Plan.eval (Zcash.Pools.Orchard.NoteTree.combine sinsemilla) NoteTreeValidation.emptyRoots) input) = .ok built) :
     built = input.parent := by
-  simp [NoteTreeValidation.buildPool, Plan.eval_bind, Plan.eval_pure, empty] at success
+  simp [NoteTreeValidation.buildPool, Plan.eval_bind, empty] at success
   split at success <;> simp_all
 
 theorem sapling_plan_parts (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (inputs : Inputs)
@@ -397,7 +396,7 @@ theorem sapling_plan_parts (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (i
   | error e => simp [saplingPlan, Plan.eval_bind, Plan.eval_pure, h, Except.mapError] at success
   | ok tree =>
     simp [saplingPlan, Plan.eval_bind, Plan.eval_pure, h, Except.mapError] at success
-    simp [h, success]
+    simp [success]
 
 theorem modern_plan_parts (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla) (inputs : Inputs)
     {orchard ironwood : TreeState}
@@ -421,7 +420,7 @@ theorem modern_plan_parts (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla)
       | ok i =>
         simp [empty] at root oa ia
         simp [modernPlan, Plan.eval_bind, Plan.eval_pure, root, oa, ia] at success
-        simp_all [empty]
+        simp_all
   · simp [empty] at root
     simp [modernPlan, Plan.eval_bind, Plan.eval_pure, root] at success
 

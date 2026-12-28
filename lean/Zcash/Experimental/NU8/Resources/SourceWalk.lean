@@ -339,19 +339,12 @@ def run (d : Policy.Deployment) (q : Block.Input) : Meter Policy.Flight :=
 def budget (d : Policy.Deployment) (q : Block.Input) : Work :=
   (run d q).allowance
 
-private theorem guard_bind {ε α : Type} (p : Prop) [Decidable p] (e : ε)
-    (k : Unit → Except ε α) :
-    (if p then Except.error e else Except.ok () : Except ε Unit).bind k =
-      if p then Except.error e else k () := by
-  split <;> rfl
-
 theorem run_result (d : Policy.Deployment) (q : Block.Input) :
     (run d q).result = Policy.preflight d q := by
   simp only [run, chain_result, pureStage, sigopsStage, admissionStage_result,
     inspectStage_result, mapStage_result, Policy.preflight]
-  simp only [guard_bind, bind, Except.bind, throw, throwThe,
-    MonadExceptOf.throw, pure, Pure.pure, Except.pure]
-  repeat' (split <;> try simp_all [throw, throwThe, MonadExceptOf.throw, Except.pure] <;> try omega)
+  simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Pure.pure, Except.pure]
+  repeat' (split <;> try simp_all <;> try omega)
 
 theorem run_bound (d : Policy.Deployment) (q : Block.Input) :
     (run d q).work.Below (budget d q) := by

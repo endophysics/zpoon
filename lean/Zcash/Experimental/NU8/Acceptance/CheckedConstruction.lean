@@ -132,7 +132,7 @@ theorem issue_progress {m q x plan r b c e a}
     rw [Economics.Checked.balances,ledger]; exact source.unchanged
   have issued : ∃ t, issue q c w a x.trees x.mmr = .ok t ∧ t.after = x.after q.before := by
     unfold issue
-    rw [if_pos untouched]
+    rw [ite_eq_left untouched]
     refine ⟨_,rfl,?_⟩
     simp only [child,w,block,assemble,fresh,proposal,Economics.Checked.balances,
       Economics.Checked.reserve,ledger]

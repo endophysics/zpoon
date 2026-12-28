@@ -102,16 +102,16 @@ private theorem erase_dispatch (next limit count pc op advances step) :
 
 private theorem erase_finish (count advances s) : erase (finish count advances s) = PQ.VM.finish count s := by
   unfold finish PQ.VM.finish
-  cases h : s.branches.isEmpty with
-  | false => simp [h, erase]
+  cases s.branches.isEmpty with
+  | false => simp [erase]
   | true =>
-    simp only [h, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    cases hs : s.stack with
-    | nil => simp [hs, erase]
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    cases s.stack with
+    | nil => simp [erase]
     | cons x xs =>
       cases xs with
-      | nil => simp [hs, erase]; split <;> rfl
-      | cons y ys => simp [hs, erase]
+      | nil => simp; split <;> rfl
+      | cons y ys => simp [erase]
 
 private theorem erase_loop (ctx limit body fuel count advances s) :
     erase (loop ctx limit body fuel count advances s) = PQ.VM.loop ctx limit body fuel count s := by
@@ -121,10 +121,9 @@ private theorem erase_loop (ctx limit body fuel count advances s) :
     simp only [loop, PQ.VM.loop]
     split
     · exact erase_finish ..
-    · cases h : Script.step body s.pc with
-      | none => simp [h, erase]
+    · cases Script.step body s.pc with
+      | none => simp [erase]
       | some ins =>
-        simp only [h]
         rw [erase_dispatch]
         congr 1
         funext n t
@@ -133,9 +132,9 @@ private theorem erase_loop (ctx limit body fuel count advances s) :
 theorem erase_execute (ctx length opened) : erase (execute ctx length opened) = PQ.VM.execute ctx length opened := by
   simp only [execute, PQ.VM.execute]
   split <;> try rfl
-  cases h : PQ.VM.stackFailure { stack := (opened.arguments.map PQ.VM.Push.data).reverse } with
-  | some e => simp [h, erase]
-  | none => simp only [h]; exact erase_loop ..
+  cases PQ.VM.stackFailure { stack := (opened.arguments.map PQ.VM.Push.data).reverse } with
+  | some e => simp [erase]
+  | none => exact erase_loop ..
 
 theorem runs_erases {plan events result advances} (run : Runs plan events result advances) :
     PQ.VM.Runs (erase plan) events result := by

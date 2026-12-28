@@ -55,7 +55,7 @@ theorem admitted_registry {c : Context} {i : Nat} {v : Zcash.Transaction.Digest.
     exact registry_effect ⟨by simpa using maps.1 e he, (envelope_effect_active h.1 he).2⟩
   · intro e he
     have hm := maps.2 e he
-    simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at hm
+    simp only [decide_eq_true_eq, bne_iff_ne] at hm
     exact registry_auth ⟨hm.1, hm.2, (envelope_auth_active h.1 he).2⟩
 
 theorem admitted_map_companions {c : Context} {i : Nat}
@@ -180,7 +180,7 @@ theorem admitted_v7_zip219 {c : Context} {i : Nat}
     refine ⟨hs.1, ?_⟩
     intro cb
     have z := hs.2
-    simp [cb, s] at z
+    simp [cb] at z
     simpa using z.2
 
 theorem admitted_orchard_companion {c : Context} {i : Nat}
@@ -407,11 +407,11 @@ theorem Ready.original_transparent_auth {d q f} (ready : Ready d q f) {i : Nat} 
     have owner := (admitted_transparent_companion admitted ht).2.2.1
     rw [owner]
     by_cases hz : t.body.effects.inputs.length + t.body.effects.pqInputs.length = 0
-    · simp only [Transparent.PairSpec, if_pos hz] at pair
+    · simp only [Transparent.PairSpec, ite_eq_left hz] at pair
       have no : t.owner.auth = none := by
         cases z : t.owner.auth <;> simp [Transparent.Owner.authCursor, z] at pair ⊢
       simp [no, hz]
-    · simp only [Transparent.PairSpec, if_neg hz] at pair
+    · simp only [Transparent.PairSpec, ite_eq_right hz] at pair
       obtain ⟨cur, _, ha, _, _⟩ := pair
       have yes : t.owner.auth.isSome = true := by
         cases z : t.owner.auth <;> simp [Transparent.Owner.authCursor, z] at ha ⊢

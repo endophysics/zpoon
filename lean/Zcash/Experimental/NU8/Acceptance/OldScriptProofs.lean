@@ -45,11 +45,11 @@ theorem Job.signing_complete (j : Job) {hash prim events} (wire : j.tx.Wire)
         | v5 view =>
           cases tree : Zcash.Transaction.SignatureDigest.V5.tree view (ScriptDigest.context j.previous j.input t) <;>
             simp [Job.signing, choice, ScriptDigest.message, ScriptDigest.plan, suffix,
-              Except.map, Except.mapError, Functor.map, tree] at built
+              Except.map, Except.mapError, tree] at built
         | v6 view =>
           cases tree : Zcash.Transaction.SignatureDigest.V6.tree view (ScriptDigest.context j.previous j.input t) <;>
             simp [Job.signing, choice, ScriptDigest.message, ScriptDigest.plan, suffix,
-              Except.map, Except.mapError, Functor.map, tree] at built
+              Except.map, Except.mapError, tree] at built
 
 theorem v5Wire {c v} (h : Zcash.Transaction.V5.decodeExact c = .ok v) :
     (Zcash.Validation.Historical.ActionAuthorization.TxView.v5 v).Wire := by

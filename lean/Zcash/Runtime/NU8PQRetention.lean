@@ -73,7 +73,7 @@ private theorem item_bound {backend id s job st world result cost}
           subst cost
           unfold NU8PQWork.charge
           rw [hr]
-          cases verdict <;> split <;> simp_all [NU8PQWork.replayCost, Collector.add, Collector.charge] <;> omega
+          cases verdict <;> split <;> simp_all [NU8PQWork.replayCost, Collector.add, Collector.charge]
         rw [hr] at ce
         cases verdict with
         | ok n =>

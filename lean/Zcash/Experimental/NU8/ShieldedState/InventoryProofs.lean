@@ -99,7 +99,7 @@ theorem fresh_lookup {table after : HashSet} {ks : List Hash32}
         by_cases member : k ∈ ks <;> simp [member, eq_comm]
       · rename_i ne
         have diff : k ≠ key := fun h => ne (by subst key; simp)
-        simp [diff, Ne.symm diff]
+        simp [Ne.symm diff]
 
 /-- Registering the final tree affects exactly its root; all other values are framed. -/
 theorem register_lookup (parent : NotePoolState) (tree : TreeState) (key : Hash32) :
@@ -107,7 +107,7 @@ theorem register_lookup (parent : NotePoolState) (tree : TreeState) (key : Hash3
       if tree.root = key then some tree.root else parent.anchors[key]? := by
   rw [register, Std.TreeMap.getElem?_insert]
   split <;> split
-  all_goals simp_all [Std.LawfulEqCmp.eq_of_compare]
+  all_goals simp_all
 
 /-- Each pool has exactly its own original entries plus its own serialized keys. -/
 theorem check_lookup {s : State} {rows : List Events} {out : Triple HashSet}

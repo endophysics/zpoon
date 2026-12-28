@@ -557,7 +557,6 @@ private theorem eventMeter_refines (ctx limit body fuel count state events) :
   | succ fuel ih =>
     simp only [eventMeter, diagnosticEventsLoop, V7PQ.diagnoseLoop]
     repeat' first | (solve | simp_all [Nat.add_comm]) | split
-    all_goals try simp_all [Nat.add_comm]
 
 private theorem diagnosticEventsLoop_bound (ctx limit body fuel count state events) :
     diagnosticEventsLoop ctx limit body fuel count state events ≤ fuel := by
@@ -606,7 +605,7 @@ theorem diagnosisEvents_bound (job opened events reason) :
             { stack := (opened.arguments.map PQ.VM.Push.data).reverse } events).1
           omega
     · simp
-  all_goals simp
+  simp
 
 def diagnosisCost (job : PQ.Job) (opened : PQ.VM.Input)
     (events : List PQ.VM.Event) (reason : PQ.VM.Failure) : Collector.Cost :=

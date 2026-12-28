@@ -60,7 +60,7 @@ theorem legacyBody_iff (co : Consensus) (height : Nat) (b : LegacyBody)
         cases si : legacyShieldedIn co b <;>
         simp [legacyBody, LegacyAmounts, cb, good, q, vo, si,
           and_assoc, and_left_comm, and_comm] <;>
-            simp only [eq_comm, and_self, implies_true]
+            simp only [eq_comm, implies_true]
       · simp [legacyBody, LegacyAmounts, cb, good]
         simp_all
 
@@ -279,15 +279,15 @@ theorem legacy_resolution_bridge {co : Consensus} {height : Nat} {c : Cursor}
     | mk inputs outputs sprout sapling orchard ironwood =>
       unfold sourceShieldedIn legacyShieldedIn
       rw [← orchard, ← ironwood]
-      cases ho : tx.orchard <;> cases hi : tx.ironwood <;>
-        simp [legacyStage, sprout, sapling, ho, hi]
+      cases tx.orchard <;> cases tx.ironwood <;>
+        simp [legacyStage, sprout, sapling]
   have outEq : sourceValueOut co tx = legacyValueOut co b := by
     cases rb with
     | mk inputs outputs sprout sapling orchard ironwood =>
       unfold sourceValueOut legacyValueOut
       rw [← orchard, ← ironwood]
-      cases ho : tx.orchard <;> cases hi : tx.ironwood <;>
-        simp [legacyStage, outputs, sprout, sapling, ho, hi]
+      cases tx.orchard <;> cases tx.ironwood <;>
+        simp [legacyStage, outputs, sprout, sapling]
   have schedule : SourceCheckedSchedule co total tx l.fee := by
     exact ⟨si, vi, vo, shieldedEq ▸ siStage, tiTotal ▸ viStage,
       outEq ▸ voStage, order, fee, money⟩
@@ -296,8 +296,8 @@ theorem legacy_resolution_bridge {co : Consensus} {height : Nat} {c : Cursor}
     | mk inputs outputs sprout sapling orchard ironwood =>
       simp only [LegacyBody.flows, sourceContributions, outputs, sprout, sapling, sums,
         ← orchard, ← ironwood]
-      cases ho : tx.orchard <;> cases hi : tx.ironwood <;>
-        simp [ho, hi, Zcash.Pools.Orchard.Historical.balance]
+      cases tx.orchard <;> cases tx.ironwood <;>
+        simp [Zcash.Pools.Orchard.Historical.balance]
   refine ⟨schedule, flow.trans contributions, totalEq.trans sums, ?_⟩
   rw [flow, contributions]
   exact sourceContributions_cancel_fee sourceContributions_sound schedule totalEq

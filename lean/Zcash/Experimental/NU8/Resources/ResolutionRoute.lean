@@ -82,10 +82,10 @@ theorem coins_result (p : Profile) (q : Coins.Request) :
   · simp only [coins, Authorization.submit, guard, true_and, ↓reduceIte, Coins.submit, Coins.analyze,
       bind_result, lift, WalkCoins.loaded_result]
     cases Fees.selectFunding p (Authorization.normalize q).parent.economics.cut (Authorization.normalize q).funding <;>
-      simp [bind_result, lift, bind, Except.bind]
-    split <;> try simp_all [bind, Except.bind] <;> try rfl
-    cases h : Coins.load p.consensus (Authorization.normalize q).parent.economics.cut
-      (Authorization.normalize q).parent.entries <;> simp [h, bind, Except.bind]
+      simp [bind, Except.bind]
+    split <;> try simp_all <;> try rfl
+    cases Coins.load p.consensus (Authorization.normalize q).parent.economics.cut
+      (Authorization.normalize q).parent.entries <;> simp
   · simp [coins, Authorization.submit, guard, lift]
 
 theorem coins_bound (p : Profile) (q : Coins.Request) :
@@ -134,24 +134,23 @@ theorem resolve_result (q : Policy.Request) (f : Policy.Flight) (build : Policy.
   · cases hb : build f.plan with
     | error e =>
       simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
-        ctx, hb, bind, Except.bind, Except.mapError, throw, throwThe, MonadExceptOf.throw]
+        ctx, hb, bind, Except.bind, Except.mapError]
     | ok b =>
       cases hc : Block.check Zcash.Primitives.Blake2b256.Model.hash f.context.block b with
       | error e =>
         simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
-          ctx, hb, hc, bind, Except.bind, Except.mapError, throw, throwThe, MonadExceptOf.throw]
+          ctx, hb, hc, bind, Except.bind, Except.mapError]
       | ok checked =>
         by_cases nd : (b.rows.map Block.Row.txid).Nodup
         · cases hr : Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget with
           | error e =>
             cases e <;>
               simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
-                ctx, hb, hc, nd, hr, bind, Except.bind, Except.mapError, throw, throwThe, MonadExceptOf.throw]
+                ctx, hb, hc, nd, hr, bind, Except.bind, Except.mapError]
           | ok r =>
             cases ha : (Authorization.submit f.context.profile r).2 <;>
               simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
-                ctx, hb, hc, nd, hr, ha, bind, Except.bind, Except.mapError, throw, throwThe,
-                MonadExceptOf.throw, pure, Except.pure]
+                ctx, hb, hc, nd, hr, ha, bind, Except.bind, Except.mapError, pure, Except.pure]
         · simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
             ctx, hb, hc, nd, bind, Except.bind, Except.mapError, throw, throwThe, MonadExceptOf.throw]
   · simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,

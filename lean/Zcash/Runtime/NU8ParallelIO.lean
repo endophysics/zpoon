@@ -219,7 +219,8 @@ private theorem factor (u : Context) (c : Economics.Candidate) (p : MixedShielde
         have fail := refuse sa next sb
         simp only [bundleError] at fail
         split at fail <;> try exact ret fail
-        split <;> simp_all <;> exact ret fail
+        split <;> simp_all
+        exact ret fail
       | ok pair =>
         obtain ⟨es,rs⟩ := pair
         refine pureIO ?_

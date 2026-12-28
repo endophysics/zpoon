@@ -107,12 +107,12 @@ theorem scan_success_budget
         | ok verdict =>
           cases checked : ScriptDigest.check hash j.signing j.previous j.input r.events [] with
           | error e => simp [replayed, checked] at scan
-          | ok unit =>
-            cases unit
+          | ok checkedUnit =>
+            cases checkedUnit
             cases verdict with
             | error e => simp [replayed, checked] at scan; split at scan <;> contradiction
-            | ok unit =>
-              cases unit
+            | ok verdictUnit =>
+              cases verdictUnit
               have tail : Acceptance.OldScript.scan hash js rs = .ok () := by
                 simpa [replayed, checked] using scan
               have head := replay_length j digest replayed

@@ -121,7 +121,7 @@ theorem resource_row_complete {source i x r} (h : ResourceRow source i x r) :
     cases x with
     | old x =>
       cases body : r.frame.body with
-      | old b => simp [body]
+      | old b => simp
       | modern view roots =>
         have bad := h.format
         simp [RowFormat, body] at bad
@@ -135,15 +135,16 @@ theorem resource_row_complete {source i x r} (h : ResourceRow source i x r) :
         simp only [RowFormat, body] at good
         obtain ⟨envelope, transparent, cursor, owners⟩ := good
         cases present : view.transparent with
-        | none => simp [body, envelope, transparent, cursor, present]
+        | none => simp [envelope, transparent, cursor, present]
         | some t =>
           have owner := owners t (by simp [present])
-          simp [body, envelope, transparent, cursor, present, owner]
+          simp [envelope, transparent, cursor, present, owner]
   unfold Policy.rowAgrees
   apply (Bool.and_eq_true _ _).mpr
   refine ⟨(Bool.and_eq_true _ _).mpr ⟨?_, ?_⟩, kinds⟩
   · exact decide_eq_true ⟨h.scripts, h.ordinal, h.bytes, h.valid, h.begins, h.ends, h.points⟩
-  · cases x <;> cases body : r.frame.body <;> simpa [body] using format
+  · cases x <;> cases body : r.frame.body <;>
+      simp only [body] at format ⊢ <;> exact format
 
 /-- Exact resource checks for the same source and same ordered records. -/
 structure Resources (p : Policy.Prepared) (a : Policy.Answers) : Prop where

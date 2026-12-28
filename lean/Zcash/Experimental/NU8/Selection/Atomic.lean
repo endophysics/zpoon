@@ -273,7 +273,8 @@ theorem refused {v : Validators Id} {s : Book} {key : Ticket}
     have fresh := switch_fresh v s.current (handles s.current.active t.path) (replacement s.current.active t.path)
     rw [out] at failed ⊢
     simp only [finish] at failed ⊢
-    split <;> simp_all <;> split <;> simp_all
+    split <;> simp_all
+    split <;> simp_all
   · rw [stale live]
     exact ⟨rfl, rfl, fun h => (live h).elim⟩
 
@@ -296,7 +297,7 @@ theorem rewind_common {v root session a b base generation}
   obtain ⟨valid, frames⟩ := rewind_valid history success
   have bound := (cut_bounds a b).1
   have count : (handles a b).length = a.frames.length - cut a b := by
-    simp [handles, List.length_take, Nat.sub_le]
+    simp [handles, List.length_take]
   have length : base.frames.length = cut a b := by
     rw [frames, List.length_drop, count]
     omega

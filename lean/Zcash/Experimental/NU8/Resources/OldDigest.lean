@@ -450,8 +450,8 @@ theorem scan_replayed_prefix
             simp [replayed, checked] at scan
             subst outcome
             rcases admitted with h | ⟨_, _, _, h⟩ <;> cases h
-          | ok unit =>
-            cases unit
+          | ok checkedUnit =>
+            cases checkedUnit
             cases verdict with
             | error e =>
               cases rs with
@@ -461,8 +461,8 @@ theorem scan_replayed_prefix
                 change Except.error Zcash.Experimental.NU8.Acceptance.OldScript.Error.association = outcome at scan
                 subst outcome
                 rcases admitted with h | ⟨_, _, _, h⟩ <;> cases h
-            | ok unit =>
-              cases unit
+            | ok verdictUnit =>
+              cases verdictUnit
               have tail : Zcash.Experimental.NU8.Acceptance.OldScript.scan hash js rs = outcome := by
                 simpa [replayed, checked] using scan
               exact .cons replayed (ih tail admitted)

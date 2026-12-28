@@ -58,14 +58,14 @@ theorem events_readback (r : Coins.Resolved) : EventReadback r (events r) := by
   | modern v roots =>
     simp only [EventReadback,events,h,Coins.Frame.version,Coins.Frame.coinbase, true_and]
     constructor
-    · cases hs : v.shielded.sapling with
-      | none => simp [modernSapling,ModernSaplingReadback,hs]
-      | some s => simp [modernSapling,ModernSaplingReadback,hs,SaplingReadback,saplingFields,stream]
+    · cases v.shielded.sapling with
+      | none => simp [modernSapling,ModernSaplingReadback]
+      | some s => simp [modernSapling,ModernSaplingReadback,SaplingReadback,saplingFields,stream]
     · constructor
-      · cases ht : v.shielded.orchard <;>
-          simp [modernAction,ModernActionReadback,ht,ActionReadback,actionFields,stream]
-      · cases ht : v.shielded.ironwood <;>
-          simp [modernAction,ModernActionReadback,ht,ActionReadback,actionFields,stream]
+      · cases v.shielded.orchard <;>
+          simp [modernAction,ModernActionReadback,ActionReadback,actionFields,stream]
+      · cases v.shielded.ironwood <;>
+          simp [modernAction,ModernActionReadback,ActionReadback,actionFields,stream]
 
 theorem events_index (rs : List Coins.Resolved) {i : Nat} {r : Coins.Resolved}
     (h : rs[i]? = some r) : (rs.map events)[i]? = some (events r) ∧

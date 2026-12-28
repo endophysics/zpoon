@@ -140,7 +140,8 @@ private theorem reassociate (x : IO α) (f : α → IO β) (g : β → IO γ) :
     ((x >>= f) >>= g) = (x >>= fun a => f a >>= g) := by
   funext s
   change EST.bind (EST.bind x f) g s = EST.bind x _ s
-  cases h : x s <;> simp only [EST.bind,h] <;> rfl
+  cases h : x s <;> simp only [EST.bind,h]
+  rfl
 
 /-- The legacy driver, PQ driver and old driver run in the world left by
 one another, including resetting the primitive fault slot and classifying

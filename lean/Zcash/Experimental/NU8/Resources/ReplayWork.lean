@@ -156,22 +156,24 @@ theorem oldScan_erases {hash jobs records result cost} (run : OldScan hash jobs 
     cases record with
     | run execution trace checkedEq =>
       have replay := (VM.replay_iff ..).mpr execution
-      simp_all [Acceptance.OldScript.scan, bind, Except.bind, Except.mapError, ← signing_erases] <;> rfl
+      simp_all [Acceptance.OldScript.scan, bind, Except.bind, Except.mapError, ← signing_erases]
   | scriptFailure same record =>
     cases record with
     | run execution trace checkedEq =>
       have replay := (VM.replay_iff ..).mpr execution
-      simp_all [Acceptance.OldScript.scan, bind, Except.bind, Except.mapError, ← signing_erases] <;> rfl
+      simp_all [Acceptance.OldScript.scan, bind, Except.bind, Except.mapError, ← signing_erases]
+      rfl
   | scriptSurplus same record =>
     cases record with
     | run execution trace checkedEq =>
       have replay := (VM.replay_iff ..).mpr execution
-      simp_all [Acceptance.OldScript.scan, bind, Except.bind, Except.mapError, ← signing_erases] <;> rfl
+      simp_all [Acceptance.OldScript.scan, bind, Except.bind, Except.mapError, ← signing_erases]
+      rfl
   | next same record tail ih =>
     cases record with
     | run execution trace checkedEq =>
       have replay := (VM.replay_iff ..).mpr execution
-      simp_all [Acceptance.OldScript.scan, bind, Except.bind, Except.mapError, ← signing_erases] <;> rfl
+      simp_all [Acceptance.OldScript.scan, bind, Except.bind, Except.mapError, ← signing_erases]
 
 /-- Only records actually reached after the association guard require a
 complete VM reply. This does not require a successful Script verdict or a
@@ -292,15 +294,15 @@ theorem legacyScan_erases {jobs records result cost} (walk : LegacyScan jobs rec
   | scriptFailure same good visit execution =>
     have replay := (VM.replay_iff ..).mpr execution
     simp only [Authorization.Legacy.scan, legacyReplay, good, ↓reduceIte, same, replay]
-    first | rfl | exact ih
+    rfl
   | scriptSurplus same good visit execution =>
     have replay := (VM.replay_iff ..).mpr execution
     simp only [Authorization.Legacy.scan, legacyReplay, good, ↓reduceIte, same, replay]
-    first | rfl | exact ih
+    rfl
   | next same good visit execution tail ih =>
     have replay := (VM.replay_iff ..).mpr execution
     simp only [Authorization.Legacy.scan, legacyReplay, good, ↓reduceIte, same, replay]
-    first | rfl | exact ih
+    exact ih
 
 def LegacyReplies :
     List Authorization.Legacy.Job → List Authorization.Legacy.Record → Prop

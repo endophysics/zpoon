@@ -175,9 +175,8 @@ theorem assess_iff {limits : Limits} {a b : Path} :
     cases anchor <;> cases horizon <;> cases h : b.image.phase <;>
       simp [assess, anchored, Permitted, Zcash.Chain.Historical.Selection.Anchored,
         h, Option.any, Acceptance.RetainedCore.Phase.view, Acceptance.State.asState,
-        Acceptance.embed] <;> try (split <;> simp_all) <;> try omega
-    all_goals split <;> simp_all <;> try omega
-    all_goals split <;> simp_all <;> omega
+        Acceptance.embed] <;> (split <;> simp_all) <;> try omega
+    all_goals split <;> simp_all
 
 theorem eligible_iff {s : Book} {t : Tip} :
     t ∈ eligible s ↔ t ∈ s.tips ∧ Permitted s.journal.limits s.current.active t.path := by

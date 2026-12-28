@@ -86,7 +86,7 @@ theorem TailSpec.replace_source {c n replacement : Cursor} {signals : List (Nat 
       simp only at frame ⊢
       cases frame.start_eq
       rfl
-  · simp only [TailSpec, h, ↓reduceIte] at source ⊢
+  · simp only [TailSpec, h] at source ⊢
     obtain ⟨s, rfl, hs⟩ := source
     exact ⟨s, rfl, hs.replace_source frame⟩
 
@@ -97,7 +97,7 @@ theorem TailSpec.advances {c n : Cursor} {signals : List (Nat × Nat)}
   · simp only [TailSpec, h, ↓reduceIte] at source
     obtain ⟨_, rfl⟩ := source
     exact ⟨valid, rfl, rfl, by simp, valid.1⟩
-  · simp only [TailSpec, h, ↓reduceIte] at source
+  · simp only [TailSpec, h] at source
     obtain ⟨_, _, hs⟩ := source
     have a := hs.1.advances
     exact ⟨a.1, a.2.1, a.2.2.1, by simpa using a.position_le, a.2.2.2.2⟩
@@ -165,7 +165,7 @@ theorem readTail_iff (signals : List (Nat × Nat)) (c : Cursor) (digest : Option
   · simp only [readTail, TailSpec, h, Bool.false_eq_true, ↓reduceIte]
     cases hr : readBytes 16 c with
     | error err =>
-      simp only [hr, bind, Except.bind, Except.error.injEq, reduceCtorEq, false_iff]
+      simp only [bind, Except.bind, reduceCtorEq, false_iff]
       rintro ⟨s, _, hs⟩
       have := (readBytes_iff 16 c s n).2 hs
       rw [hr] at this
@@ -173,7 +173,7 @@ theorem readTail_iff (signals : List (Nat × Nat)) (c : Cursor) (digest : Option
     | ok pair =>
       rcases pair with ⟨s, next⟩
       have hs := (readBytes_iff 16 c s next).1 hr
-      simp only [hr, bind, Except.bind, pure, Except.pure, Prod.mk.injEq]
+      simp only [bind, Except.bind, pure, Except.pure]
       constructor
       · rintro ⟨rfl, rfl⟩
         exact ⟨s, rfl, hs⟩
@@ -273,7 +273,7 @@ theorem Source.reconstruct {maxMoney : Int} {c : Cursor} {v : View}
     have pos := congrArg Cursor.position final
     simp only at pos
     simpa [appendView, o5, o4, o3, o2, o1, digest, pos] using result
-  · simp only [TailSpec, empty, ↓reduceIte] at tail
+  · simp only [TailSpec, empty] at tail
     rcases tail with ⟨digest, digestEq, bytes⟩
     have replay := r5.fixed bytes.1
       (out := o5) (field := digest.extract c.bytes)
@@ -295,14 +295,14 @@ theorem decode_iff (maxMoney : Int) (c : Cursor) (v : View) :
       exact ⟨wire, shape⟩
   rw [source_iff]
   unfold decode
-  cases h : read c with
-  | error err => simp [h, Except.toOption, bind, Option.bind]
+  cases read c with
+  | error err => simp [Except.toOption, bind, Option.bind]
   | ok pair =>
     rcases pair with ⟨x, n⟩
-    simp only [h, Except.toOption, bind, Option.bind]
+    simp only [Except.toOption, bind, Option.bind]
     by_cases cond : n = {c with position := c.limit} ∧ Shape maxMoney x
     · simp only [cond.1, cond.2, and_self, ↓reduceIte, Option.some.injEq,
-        Except.ok.injEq, Prod.mk.injEq, true_and, and_true]
+        Except.ok.injEq, Prod.mk.injEq, and_true]
       constructor
       · intro eq
         subst x

@@ -48,7 +48,7 @@ theorem assess_sound (l : Limits) (a b : Path) :
     simp only [ite_eq_right anchor,ite_eq_right tooFar]
     by_cases horizon : l.maxUndo.any (fun n => decide (a.frames.length - shared (originals a) (originals b) > n)) = true
     all_goals simp [horizon, Nat.le_of_not_gt tooFar]
-  · repeat' first | omega | split | dsimp only
+  · repeat' first | omega | split
 
 /-- One preference comparison per non-final eligible tip. -/
 def pick : List Tip → Option Tip × Nat

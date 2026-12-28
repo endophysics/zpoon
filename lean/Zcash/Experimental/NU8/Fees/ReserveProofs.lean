@@ -22,7 +22,7 @@ theorem reserve_iff (co : Consensus) (height : Nat) (parent fees voluntary : Int
       have := (checkedNsmTransition_iff_source _ _ _ _ _ b).mpr source
       rw [h] at this
       contradiction
-    simp [h, missing]
+    simp [missing]
   | some b =>
     have source : SourceNsmTransition co.subsidy.maxMoney fees parent (nsmFractionNumerator co)
         (sourceNsmReissuanceActive co height) b :=
@@ -35,7 +35,7 @@ theorem reserve_iff (co : Consensus) (height : Nat) (parent fees voluntary : Int
       exact (Option.some.inj eq).symm
     cases r with
     | mk scheduled subsidy base child =>
-      simp only [h, Option.bind_some]
+      simp only
       constructor
       · intro accepted
         split at accepted
@@ -142,7 +142,7 @@ theorem ReserveSource.subsidy_agreement {co height parent fees voluntary r}
     unfold ReserveDeployment at dep
     simp [hn] at dep
   | some params =>
-    simp [hn, noSeed, sourceNsmChange]
+    simp [noSeed, sourceNsmChange]
 
 /-- The complete inherited NSM change is retained. -/
 theorem ReserveSource.inherited_transition {co height parent fees voluntary r}
@@ -178,7 +178,7 @@ theorem ReserveSource.inherited {co height parent fees voluntary r}
       have scheduleValid :
           nsmScheduleValid (Zcash.Upgrades.Historical.rewardsAt co height) co = true := by
         simp only [nsmScheduleValid, Zcash.Upgrades.Historical.rewardsAt, emissionAt,
-          hn, ha, Option.isSome_some, if_true, beq_self_eq_true, Bool.and_true, valid]
+          hn, ha, Option.isSome_some, ite_true, beq_self_eq_true, Bool.and_true, valid]
       have ne : height ≠ activation := by omega
       have additionalBase : NsmMoneyRange co.subsidy.maxMoney r.base.additionalSubsidy := by
         rw [a.2.1.2]

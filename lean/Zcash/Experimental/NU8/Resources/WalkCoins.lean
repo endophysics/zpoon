@@ -281,10 +281,10 @@ theorem loaded_result (co : Consensus) (cut : Fees.Cut)
       (do let t ← Coins.load co cut parent.entries
           Coins.walk co cut.height read (Coins.retainedIds parent) 0 ∅ t xs) := by
   simp only [loaded, ← State.loadRun_result]
-  cases hl : (State.loadRun co cut parent.entries).result with
-  | error e => simp [hl, bind, Except.bind]
+  cases (State.loadRun co cut parent.entries).result with
+  | error e => simp [bind, Except.bind]
   | ok t =>
-    simp only [hl, bind, Except.bind]
+    simp only [bind, Except.bind]
     exact measured_result co cut.height read (Coins.retainedIds parent) 0 ∅ t xs
 
 /-- Load and walk are charged once each. Identity-set construction and the
@@ -304,7 +304,7 @@ theorem loaded_bounds (co : Consensus) (cut : Fees.Cut)
     omega
   · rename_i t ht
     have wb := measured_bounds co cut.height read (Coins.retainedIds parent) 0 ∅ t xs
-    simp only [Counts.add, Nat.zero_add, Nat.add_zero]
+    simp only [Counts.add, Nat.zero_add]
     omega
 
 /-- Explicit sizes for consumers that assign costs to comparisons and source
