@@ -1,9 +1,8 @@
 module
 
-import Zcash.Pools.Sprout.Statement.Spec
+import Zcash.Pools.Sprout.Statement.Relation
 import Zcash.Pools.Sprout.Statement.Ed25519
-meta import Zcash.Pools.Sprout.Statement.Spec
-
+meta import Zcash.Pools.Sprout.Statement.Relation
 namespace Tests.SproutStatement
 
 open Zcash.Types Zcash.Pools.Sprout.Statement

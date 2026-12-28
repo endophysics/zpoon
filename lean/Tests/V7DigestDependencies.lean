@@ -2213,7 +2213,7 @@ import all Zcash.Pools.Sprout.NoteTree.Geometry
 import all Zcash.Pools.Sprout.NoteTree.Proofs
 import all Zcash.Pools.Sprout.Statement.Ed25519
 import all Zcash.Pools.Sprout.Statement.Primitives
-import all Zcash.Pools.Sprout.Statement.Spec
+import all Zcash.Pools.Sprout.Statement.Relation
 import all Zcash.Pools.Transparent.Exec
 import all Zcash.Pools.Transparent.Offline.Exec
 import all Zcash.Pools.Transparent.Offline.Proofs
