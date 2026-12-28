@@ -2906,6 +2906,7 @@ run_cmd do
     (``RetainedEdge.selectSpends, [``selectSpends, ``selectSpend, ``v7BundleAt, ``spendStateAt]),
     (``AcceptedSpend.extract, [``V7BundleAt.extract, ``V7SpendAt.extracted]),
     (``AcceptedSpend.localAuthority, [``V7BundleAt.protocolSpend]),
+    (``V7BundleAt.protocolBinding, [``V7BundleAt.localVerified]),
     (``ConcreteSpend.zero, [``AcceptedSpend.localAuthority, ``SpendStateAt.current]),
     (``ConcreteSpend.ordinary, [``ConcreteSpend.nonzero, ``AnchorCut.originOrDiscrepancy,
       ``OutputOrigin.verify, ``VerifiedCreator.openingOrFailure]),
@@ -2962,7 +2963,9 @@ run_cmd do
         ``NU8OldScript.answer, ``NU8ParallelVM.collect, ``Historical.ScriptBackend.ownedFor,
         ``Zcash.Validation.Historical.ScriptDigest.messageM, ``Zcash.Validation.Historical.ScriptHashes.hash,
         ``Zcash.Validation.Historical.ScriptEcdsa.verify, ``Acceptance.Transparent.scriptCheck,
-        ``Acceptance.Transparent.readbackLegacy] do
+        ``Acceptance.Transparent.readbackLegacy, ``NU8RedJubjub.run, ``NU8RedJubjub.check,
+        ``Acceptance.validateM, ``Acceptance.ProtocolPedersen.withLocalTree,
+        ``NU8ProtocolPedersen.observe, ``Zcash.Primitives.RedJubjub.verifyPoint] do
       unless used.contains dep do throwError "{root} omitted {dep}"
     for dep in used do
       let some d := env.find? dep | throwError "unavailable runtime: {dep}"
