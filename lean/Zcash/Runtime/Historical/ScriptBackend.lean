@@ -5,7 +5,7 @@ public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.SignatureDigest.Blake2b
 public import Zcash.Pools.Transparent.Script.VM.Types
 public import Zcash.Validation.Historical.ConcreteBlakeExec
-public import Zcash.Validation.Historical.ScriptShaExec
+public import Zcash.Validation.Historical.ScriptLocalExec
 
 public section
 
@@ -214,16 +214,25 @@ def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Ba
     try backend.stop catch _ => pure ()
     throw e
 
+private def pending (event : VM.Event) : IO Unit := do
+  match event with
+  | .attempt _ => failure "protocol" "attempt is not a primitive request"
+  | .hash _ _ input output =>
+    if !output.isEmpty then failure "protocol" "hash output must be empty"
+    if input.size > Batch.maxInputBytes then failure "resource" "hash input limit"
+  | .verify _ digest result =>
+    if digest.size != 32 || result then failure "protocol" "invalid verify request"
+
+private def checkLocalFrame (context : Json) (event : VM.Event) : IO Unit := do
+  pending event
+  let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
+  let line := (Json.arr #[request]).compress ++ "\n"
+  if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+
 /-- A single pending hash or signature check; transport errors never become false. -/
 def Backend.call (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
   try
-    match event with
-    | .attempt _ => failure "protocol" "attempt is not a primitive request"
-    | .hash _ _ input output =>
-      if !output.isEmpty then failure "protocol" "hash output must be empty"
-      if input.size > Batch.maxInputBytes then failure "resource" "hash input limit"
-    | .verify _ digest result =>
-      if digest.size != 32 || result then failure "protocol" "invalid verify request"
+    pending event
     let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
     let rows ← exchange backend #[request]
     let result := rows[0]!
@@ -243,12 +252,7 @@ request limits even for operations that no longer cross the wire. -/
 def Backend.callSha (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
   try
     match event with
-    | .hash _ _ input output =>
-      if !output.isEmpty then failure "protocol" "hash output must be empty"
-      if input.size > Batch.maxInputBytes then failure "resource" "hash input limit"
-      let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
-      let line := (Json.arr #[request]).compress ++ "\n"
-      if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+    | .hash .. => checkLocalFrame context event
     | _ => pure ()
     match Zcash.Validation.Historical.ScriptSha.localAnswer event with
     | some reply => return reply
@@ -261,5 +265,14 @@ def Backend.callSha (backend : Backend) (context : Json) (event : VM.Event) : IO
   catch e =>
     try backend.stop catch _ => pure ()
     throw e
+
+/-- Called only for an owned request. Validate the entire pending frame
+before evaluating it; neither a bad frame nor a negative result can fall
+through to the native session. -/
+def owned (profile : Zcash.Validation.Historical.ScriptLocal.Profile)
+    (context : Json) (event : VM.Event) : IO VM.Event := do
+  checkLocalFrame context event
+  let some reply := profile.answer event | failure "protocol" "unowned Script request"
+  return reply
 
 end Zcash.Runtime.Historical.ScriptBackend

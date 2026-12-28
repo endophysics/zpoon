@@ -4,7 +4,7 @@ import all Zcash.Runtime.Historical.RedPallas.Session
 
 public def main (args : List String) : IO UInt32 := do
   let usage := do
-    IO.eprintln "usage: redpallas_history SHA_BATCH BLAKE_BATCH (--redpallas-history|--sinsemilla-history) [--local-pedersen] [--local-recovery-keys|--local-recovery] [--concrete-sha-history|--concrete-blake-history] INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]"
+    IO.eprintln "usage: redpallas_history SHA_BATCH BLAKE_BATCH (--redpallas-history|--sinsemilla-history) [--local-pedersen] [--local-recovery-keys|--local-recovery] [--concrete-sha-history|--concrete-blake-history] [--local-script-hashes|--local-ecdsa|--local-script] INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]"
     pure (2 : UInt32)
   let sha :: blake :: rest := args | return ← usage
   let flags := rest.takeWhile (·.startsWith "--")

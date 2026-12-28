@@ -30,7 +30,8 @@ private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (k
   | .error e => return .error e
   | .ok plan =>
     capture.modify fun log => { log with plan := some plan }
-    let provider := if kind == "provider" then {p with sha := p.sha ++ "/unavailable"} else p
+    let provider := if kind == "provider" then {p with sha := p.sha ++ "/unavailable"}
+      else if kind == "wrong-result" then {p with scriptChallenge := some kind} else p
     return ← attemptWith provider (if kind == "resource" then last else last + 1) realize work x
 
 private def reply (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
@@ -101,7 +102,8 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
     if op == "detach" && obj.size == 5 then return (detach c keys, none)
     if op == "trial" then
       let .ok kind := frame.getObjValAs? String "failure" | return refuse .record
-      unless obj.size == 6 && !blocks.isEmpty && ["receipt", "resource", "provider"].contains kind do
+      unless obj.size == 6 && !blocks.isEmpty && (["receipt", "resource", "provider"].contains kind ||
+          (kind == "wrong-result" && p.script.verify.isSome)) do
         return refuse .record
       let result ← switchM (recording p capture (c.generation + blocks.length - 1) kind realize) c keys blocks
       if result.failure.isNone then capture.set {}
@@ -209,7 +211,8 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
   throw (IO.userError "branch session request limit")
 
 private def runWith (extend : Backend Transport → Backend Transport)
-    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String) : IO UInt32 := do
+    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String)
+    (profile : ScriptLocal.Profile := {}) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
   let original ← match extra with
@@ -217,7 +220,7 @@ private def runWith (extend : Backend Transport → Backend Transport)
     | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
     | _ => return 2
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
-    ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0⟩
+    ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none⟩
   try
     serve p init original extend checkProfile
     return 0
@@ -226,6 +229,6 @@ private def runWith (extend : Backend Transport → Backend Transport)
     p.sapling.stop
     p.history.stop
 
-public def run : List String → IO UInt32 := runWith id none
+public def run (args : List String) : IO UInt32 := runWith id none args
 
 end Zcash.Runtime.Historical.BranchProbe

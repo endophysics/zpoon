@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Chain.Historical.BranchExec
+public import Zcash.Chain.Historical.ScriptLocalExec
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.Historical.History
@@ -21,6 +21,8 @@ public structure Providers where
   sapling : NoteTree.Backend
   localHash : Bool
   sequence : IO.Ref Nat
+  script : ScriptLocal.Profile := {}
+  scriptChallenge : Option String := none
 
 public abbrev Transport := ExceptT Failure IO
 
@@ -46,7 +48,23 @@ public def backend (p : Providers) : IO (Backend Transport) := do
     let .ok noteJob ← liftM p.note.allocateJob | throw Failure.resource
     let .ok saplingJob ← liftM p.sapling.allocateJob | throw Failure.resource
     unless noteJob == saplingJob do throw Failure.provider
-    let script ← liftM (ScriptTrace.capture p.note.path job scope.commitments.projection scope.prepared receipts p.localHash)
+    let script ← ExceptT.mk do
+      try
+        return .ok (← ScriptTrace.capture p.note.path job scope.commitments.projection scope.prepared
+          receipts p.localHash false p.script)
+      catch e =>
+        if e.toString.contains "script-backend resource:" then return .error Failure.resource
+        throw e
+    let checked ← match p.scriptChallenge with
+      | none => pure script.receipts
+      | some challenge => do
+        let changed ← liftM (ScriptTrace.challenge challenge script.receipts)
+        let detail := Json.mkObj [("job", toJson noteJob), ("scriptMode", toJson p.script.name),
+          ("scriptChallenge", toJson challenge), ("scriptCaptured", ScriptTrace.traceJson script.receipts),
+          ("scriptTrace", ScriptTrace.traceJson changed), ("finished", toJson false)]
+        liftM (IO.eprintln detail.compress)
+        pure changed
+    if p.script.enabled && !script.shaBound checked then throw scriptAssociation
     let rounds ← liftM (IO.mkRef (#[] : Array Json))
     let history := if p.localHash then History.concreteExchange else p.history.exchange
     let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
@@ -58,7 +76,7 @@ public def backend (p : Providers) : IO (Backend Transport) := do
       | _ => pure ()
     return (⟨script.exchange blake, fun call req => liftM (history rounds call req),
       fun req => liftM (p.note.exchange none req), fun req => liftM (SaplingTree.exchange p.sapling none req),
-      noteJob, script.receipts, inspect⟩ : Exchanges Transport)
+      noteJob, checked, inspect⟩ : Exchanges Transport)
   return ⟨sha, blake, authorize, job⟩
 
 /-- Apply an opt-in checked exchange realization without replacing the live
@@ -67,7 +85,9 @@ public def attemptWith (p : Providers) (limit : Nat)
     (realize : Backend Transport → Backend Transport) : Checker IO := fun c input => do
   if c.generation ≥ limit then return .error .resource
   try
-    match ← (validateM (realize (← backend p)) c input).run with
+    let active := realize (← backend p)
+    let check := if p.script.enabled then validateScriptsM active p.script else validateM active
+    match ← (check c input).run with
     | .error e => return .error e
     | .ok result => return result
   catch _ =>
@@ -150,6 +170,7 @@ public def code : Failure → String
   | .prepare _ => "prepare"
   | .finish (.completion .receipt) => "receipt"
   | .finish (.scriptExecution (.script ..)) => "script"
+  | .finish (.scriptExecution .association) => "script-association"
   | .finish (.saplingRecovery _) => "sapling-recovery-provider"
   | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"
