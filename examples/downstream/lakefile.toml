@@ -188,3 +188,12 @@ name = "ScriptExecution"
 [[lean_exe]]
 name = "script_execution_examples"
 root = "ScriptExecutionExamples"
+
+# Historical clients; opt in without importing the experimental aggregate.
+[[lean_exe]]
+name = "SaplingLifecycle"
+root = "SaplingLifecycle"
+
+[[lean_exe]]
+name = "SproutTree"
+root = "SproutTree"

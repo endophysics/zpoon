@@ -45,6 +45,7 @@ public import Zcash.Transaction.ContextSpec
 public import Zcash.Accounting.Spec
 public import Zcash.Accounting.Offline
 public import Zcash.Accounting.PoolEffects.Spec
+public import Zcash.Pools.Sprout.NoteTree.CodecSpec
 public import Zcash.Pools.Sprout.Wire.Spec
 public import Zcash.Pools.Sprout.Groth16Wire.Spec
 public import Zcash.Pools.Sapling.WireV4.Spec

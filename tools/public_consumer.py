@@ -390,7 +390,20 @@ _NU8_SCRIPT_TARGET = "NU8ScriptLocal"
 _NU8_SCRIPT_BRIDGE = "Zcash.Experimental.NU8.Acceptance.ScriptLocalSource"
 _NU8_EQUIHASH_PUBLICATION_TARGET = "NU8EquihashRuntime"
 _NU8_EQUIHASH_PUBLICATION = "Zcash.Runtime.NU8EquihashPublication"
-_DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET}
+_HISTORICAL_IMPORTS = {
+    "SaplingLifecycle": (
+        ("Zcash.Chain.Historical.SaplingLifecycle", "ordinary", True),
+        ("Zcash.Chain.Historical.SaplingLifecycle.Path", "meta", False),
+    ),
+    "SproutTree": (
+        ("Zcash.Chain.Historical.SproutProofs", "ordinary", True),
+        ("Zcash.Pools.Sprout.Groth16Wire.Exec", "ordinary", True),
+        ("Zcash.Pools.Sprout.Groth16Wire.Exec", "meta", False),
+        ("Zcash.Validation.Historical.SproutConstruction", "meta", False),
+    ),
+}
+_DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET,
+                           *_HISTORICAL_IMPORTS}
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
                      _NU8_EQUIHASH_PUBLICATION_TARGET, *_DOWNSTREAM_EXECUTABLES}
 _EXPERIMENTAL_BRIDGES = {
@@ -435,6 +448,7 @@ _PUBLIC_TARGETS = {
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
+    **{target: (target, ()) for target in _HISTORICAL_IMPORTS},
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition",
                         "NU8ProtocolSinsemilla", _NU8_EQUIHASH_PUBLICATION_TARGET)
@@ -460,17 +474,20 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)
-    if target == _NU8_SCRIPT_TARGET:
+    if target in _HISTORICAL_IMPORTS or target == _NU8_SCRIPT_TARGET:
         client = nodes[module]
         imports = [(edge["module"], edge["phase"], edge["exported"], edge["import_all"])
                    for edge in client["imports"] if not edge["implicit"]]
-        # Only the experimental theorem bridge is an ordinary opt-in. The
-        # two stable leaves make their IR available to lean --run.
-        expected = [(_NU8_SCRIPT_BRIDGE, "ordinary", False, False),
-                    ("Zcash.Validation.Historical.ScriptHashes", "meta", False, False),
-                    ("Zcash.Validation.Historical.ScriptEcdsa", "meta", False, False)]
-        if not client["module_header"] or client["prelude"] or imports != expected:
-            raise ValueError(f"{module} must use its single ordinary Script bridge and two stable interpreter leaves")
+        if target == _NU8_SCRIPT_TARGET:
+            expected = ((_NU8_SCRIPT_BRIDGE, "ordinary", False),
+                        ("Zcash.Validation.Historical.ScriptHashes", "meta", False),
+                        ("Zcash.Validation.Historical.ScriptEcdsa", "meta", False))
+            boundary_error = "its single ordinary Script bridge and two stable interpreter leaves"
+        else:
+            expected = _HISTORICAL_IMPORTS[target]
+            boundary_error = "its ordinary public API and narrow stable interpreter leaves"
+        if not client["module_header"] or client["prelude"] or imports != [(*edge, False) for edge in expected]:
+            raise ValueError(f"{module} must use {boundary_error}")
     experimental = "Zcash.Experimental."
     if target in _EXPERIMENTAL_BRIDGES:
         bridge = _EXPERIMENTAL_BRIDGES[target]
