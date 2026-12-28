@@ -7,6 +7,7 @@ It neither parses theorem text nor hashes Lean source files.  ``check`` is read-
 from __future__ import annotations
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import pairwise
@@ -1233,7 +1234,8 @@ def _check_source_headers(package: Path, export: Mapping[str, Any], *,
 
 
 def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "lake",
-                           isolated_fixture: bool = False) -> None:
+                           isolated_fixture: bool = False, relocated: bool = False,
+                           env: Mapping[str, str] | None = None, capture=None) -> None:
     """Compare every selected Lake module artifact with its recorded build trace.
 
     This detects stale or substituted companions, not a forged trace. The caller
@@ -1272,8 +1274,13 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
             if not any(isinstance(row, list) and len(row) == 2 and row[0] == compiler
                        for row in record["inputs"]):
                 raise ValueError("wrong or missing compiler identity")
-            source_rows = [row for row in record["inputs"] if isinstance(row, list) and len(row) == 2
-                           and row[0] == str(source.resolve())]
+            source_suffix = ("lean", *source.relative_to(package).parts)
+            source_rows = [
+                row for row in record["inputs"] if isinstance(row, list) and len(row) == 2
+                and isinstance(row[0], str) and (row[0] == str(source.resolve()) or
+                    (relocated and Path(row[0]).is_absolute()
+                     and Path(row[0]).parts[-len(source_suffix):] == source_suffix))
+            ]
             if (len(source_rows) != 1 or not isinstance(source_rows[0][1], str)
                     or not re.fullmatch(r"[0-9a-f]{16}", source_rows[0][1])):
                 raise ValueError("missing source identity")
@@ -1295,10 +1302,10 @@ def verify_artifact_groups(root: Path, modules: Iterable[str], *, lake: str = "l
 
     command = [lake, "env", "lean", "--run", str(Path(__file__).with_name("LeanArtifactHashes.lean").resolve())]
     try:
-        result = subprocess.run(command, cwd=package,
-                                input=json.dumps([[str(path.resolve()) for path in group]
-                                                  for group in (paths, sources)]),
-                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        data = json.dumps([[str(path.resolve()) for path in group] for group in (paths, sources)])
+        result = subprocess.run(command, cwd=package, env=env, input=data, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                check=False) if capture is None else capture(command, package, data)
     except OSError as error:
         raise IntegrityError(f"cannot run Lake artifact verification: {error}") from error
     if result.returncode:
@@ -1369,8 +1376,12 @@ def export_environment(
     reviewed_vendor: Mapping[str, str] | None = None,
     lake: str = "lake",
     isolated_fixture: bool = False,
+    resolution: dict[str, Any] | None = None,
+    graph_only: bool = False,
+    env: Mapping[str, str] | None = None,
+    capture=None,
 ) -> dict[str, Any]:
-    """Run the pinned Lean environment exporter and decode its single JSON response."""
+    """Run the pinned Lean exporter; optionally retain its actual resolved graph."""
     module_names = list(modules)
     if not module_names:
         raise IntegrityError("at least one Lean module is required for integrity export")
@@ -1384,6 +1395,8 @@ def export_environment(
     excluded = [] if isolated_fixture else declaration_exclusions(
         locked_vendor_files(root) if reviewed_vendor is None else reviewed_vendor)
     command = [lake, "env", "lean", "--run", "Zcash/Meta/IntegrityExport.lean", "--", "--check-closure"]
+    if graph_only:
+        command.append("--graph-only")
     for module in module_names:
         command.extend(("--module", _required_string(module, "Lean module")))
     for prefix in prefixes:
@@ -1393,11 +1406,12 @@ def export_environment(
     result = subprocess.run(
         command,
         cwd=package,
+        env=env,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
-    )
+    ) if capture is None else capture(command, package)
     if result.returncode != 0:
         raise IntegrityError(
             "Lean integrity export failed: " + (result.stderr.strip() or result.stdout.strip())
@@ -1411,6 +1425,9 @@ def export_environment(
     if (value.get("requested_modules") != module_names or value.get("owned_prefixes") != prefixes
             or value.get("dependency_modules", []) != excluded):
         raise IntegrityError("Lean integrity export selection differs")
+    if resolution is not None:
+        resolution.update(modules=value.get("modules"), artifacts=value.get("resolved_artifacts"),
+                          toolchain_lib=value.get("toolchain_lib"))
     external, builtin = _resolved_module_owners(package, value, prefixes, dependencies)
     if set(module_names) - {row["module"] for row in value["modules"]}:
         raise IntegrityError("Lean integrity export is missing requested modules")
@@ -1419,3 +1436,50 @@ def export_environment(
     # package graph (owned and locked third-party) in the contract.
     value["modules"] = [row for row in value["modules"] if row["module"] not in builtin]
     return value
+
+
+def merge_selected_environment(library, workers):
+    """Assemble the maintained contract view, retaining its scoped `main` names.
+
+    Lean may generate the same auxiliary name in more than one environment.
+    Occurrences with distinct owners are not interchangeable. The maintained
+    library-first order selects the contract occurrence, as in the full export.
+    """
+    declared = {row["name_text"]: row for row in library["declarations"]}
+    imported = {row["module"]: row for row in library["modules"]}
+    axioms = dict(library["axiom_modules"])
+    violations = {canonical_json(row) for row in library["integrity_violations"]}
+    for module, export in workers:
+        for row in export["declarations"]:
+            name = row["name_text"]
+            if row["home_module"] == module and name == "main":
+                name = module + "#main"
+                row = {**row, "name_text": name}
+            previous = declared.setdefault(name, row)
+            if previous is not row and previous["home_module"] == row["home_module"] and any(
+                previous.get(field) != row.get(field) for field in
+                ("name", "kind", "visibility", "level_params", "type", "premises", "body",
+                 "proof_term_hash", "proof_dependencies")
+            ):
+                raise IntegrityError(f"contradictory duplicate declaration: {row['home_module']}::{name}")
+        for row in export["modules"]:
+            if imported.setdefault(row["module"], row) != row:
+                raise IntegrityError(f"conflicting module record: {row['module']}")
+        for axiom, owner in export["axiom_modules"].items():
+            if axioms.setdefault(axiom, owner) != owner:
+                raise IntegrityError(f"conflicting axiom owner: {axiom}")
+        violations.update(map(canonical_json, export["integrity_violations"]))
+    return {**library, "declarations": [declared[name] for name in sorted(declared)],
+            "modules": [imported[name] for name in sorted(imported)], "axiom_modules": axioms,
+            "integrity_violations": [json.loads(row) for row in sorted(violations)]}
+
+
+def export_selected_environment(root, modules, applications, **options):
+    """Uncached, authoritative export for the maintained selector and checkpoint."""
+    library = export_environment(root, modules, **options)
+
+    def actor(module):
+        return export_environment(root, [module], **options)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return merge_selected_environment(library, zip(applications, pool.map(actor, applications), strict=True))
