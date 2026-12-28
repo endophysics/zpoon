@@ -386,6 +386,8 @@ _PUBLIC_TARGETS = {
     "chacha20poly1305_client": ("ChaCha20Poly1305Client", ()),
     "recovery_commitment_client": ("RecoveryCommitmentClient", ()),
     "recovery_local_installed": ("RecoveryLocalInstalled", ()),
+    "script_hashes_client": ("ScriptHashesClient", ()),
+    "script_local_installed": ("ScriptLocalInstalled", ()),
     _EQUIHASH_TARGET: ("EquihashClient", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
@@ -618,7 +620,8 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     if target in {"redjubjub_client", "redjubjub_balance", "sapling_grouphash_client",
                                   "pedersen_client", "sapling_prf_client", "recovery_keys_client",
                                   "chacha20poly1305_client", "recovery_commitment_client",
-                                  "recovery_local_installed", _EQUIHASH_TARGET} and (
+                                  "recovery_local_installed", "script_hashes_client",
+                                  "script_local_installed", _EQUIHASH_TARGET} and (
                             not interpreted.strip() or interpreted != linked):
                         raise ValueError(f"{target}: interpreted and linked outputs disagree")
                     if target == _EQUIHASH_TARGET:

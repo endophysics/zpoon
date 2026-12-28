@@ -1062,6 +1062,7 @@ import all Zcash.Validation.Historical.ScriptDigestExec
 import all Zcash.Validation.Historical.ScriptDigestSpec
 import all Zcash.Validation.Historical.ScriptExecutionExec
 import all Zcash.Validation.Historical.ScriptExecutionSpec
+import all Zcash.Validation.Historical.ScriptLocalExec
 import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.SigopsExec
 import all Zcash.Validation.Historical.SigopsSpec
@@ -1126,11 +1127,12 @@ run_cmd do
     (`Zcash.Runtime.Historical.MixedBlockProbe.finish,
       [``MixedBlockValidation.finishM, ``History.concreteExchange, ``History.Backend.exchange,
        ``ScriptTrace.capture, ``ScriptTrace.Capture.exchange, ``ScriptTrace.Capture.exhausted,
-       ``ScriptExecution.checkM, ``SaplingAuthorization.checkM, ``IronwoodRecovery.check,
+       ``MixedBlockValidation.checkConcreteRecovery, ``ScriptExecution.checkM,
+       ``SaplingAuthorization.checkM, ``IronwoodRecovery.check,
        ``SaplingRecovery.check, ``Zcash.Pools.Sapling.Recovery.check, ``Zcash.Primitives.Blake2b256.hash,
        ``SaplingTreeValidation.plan, ``SaplingTreeStaged.run, ``MixedBlockValidation.compareSapling,
        ``NoteTreeStaged.run, ``HistoryStaged.run, ``Batch.check]),
-    (``MixedBlockValidation.finishMConcreteRecovery, [``MixedBlockValidation.checkConcreteRecovery,
+    (``MixedBlockValidation.checkConcreteRecovery, [
        ``Zcash.Pools.Sapling.Recovery.checkConcrete, ``Zcash.Pools.Orchard.Recovery.checkConcrete,
        ``Zcash.Primitives.Blake2b.hash512, ``Zcash.Primitives.Blake2b.hash256]),
     (``ScriptTrace.answer, [``ScriptBackend.Backend.call, ``ScriptBackend.Backend.blake,
