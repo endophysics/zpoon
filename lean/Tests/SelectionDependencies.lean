@@ -869,8 +869,6 @@ import all Zcash.Pools.Orchard.NoteTree.Witness.Spec
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
-import all Zcash.Pools.Sapling.Statement.Balance
-import all Zcash.Pools.Sapling.Statement.Proofs
 import all Zcash.Primitives.Blake2b.CompressionProofs
 import all Zcash.Primitives.Blake2b.Proofs
 import all Zcash.Primitives.Blake2b256.Compression.Proofs
@@ -880,7 +878,6 @@ import all Zcash.Primitives.Equihash.Blocks
 import all Zcash.Primitives.Equihash.Codec
 import all Zcash.Primitives.Equihash.Exec
 import all Zcash.Primitives.Equihash.Spec
-import all Zcash.Primitives.Sha256.Exec
 import all Zcash.Runtime.Historical.BranchProbe
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
@@ -909,7 +906,6 @@ import all Zcash.Validation.Historical.PoolStateEffectsProofs
 import all Zcash.Validation.Historical.SaplingAuthorizationProofs
 import all Zcash.Validation.Historical.SaplingBalanceProofs
 import all Zcash.Validation.Historical.SaplingBalanceSpec
-import all Zcash.Validation.Historical.SaplingConstructionProofs
 import all Zcash.Validation.Historical.SaplingOwnership
 import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
 import all Zcash.Validation.Historical.SaplingTreePreparationProofs

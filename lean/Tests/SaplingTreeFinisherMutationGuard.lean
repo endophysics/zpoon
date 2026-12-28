@@ -120,6 +120,7 @@ import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
 import all Zcash.Primitives.Sha256.Batch.Exec
 import all Zcash.Primitives.Sha256.Batch.Spec
+import all Zcash.Primitives.Sha256.Exec
 import all Zcash.Primitives.Sha256.Fips.Fast
 import all Zcash.Primitives.Sha256.Fips.Impl
 import all Zcash.Primitives.Sha256.Fips.Lengths
@@ -165,6 +166,7 @@ import all Zcash.Transaction.SignatureDigest.Staged
 import all Zcash.Transaction.SignatureDigest.V3.Context
 import all Zcash.Transaction.SignatureDigest.V3.Exec
 import all Zcash.Transaction.SignatureDigest.V3.Spec
+import all Zcash.Transaction.SignatureDigest.V4.Batches
 import all Zcash.Transaction.SignatureDigest.V4.Context
 import all Zcash.Transaction.SignatureDigest.V4.Exec
 import all Zcash.Transaction.SignatureDigest.V4.Spec
@@ -203,6 +205,9 @@ import all Zcash.Validation.Historical.HistoryStaged
 import all Zcash.Validation.Historical.Integration
 import all Zcash.Validation.Historical.IronwoodRecoveryExec
 import all Zcash.Validation.Historical.IronwoodRecoverySpec
+import all Zcash.Validation.Historical.JoinSplitPlan.Exec
+import all Zcash.Validation.Historical.JoinSplitPlan.Inputs
+import all Zcash.Validation.Historical.JoinSplitPlan.Staged
 import all Zcash.Validation.Historical.LegacyProjectionSpec
 import all Zcash.Validation.Historical.MixedBlockCommitmentsExec
 import all Zcash.Validation.Historical.MixedBlockCommitmentsSpec
@@ -230,6 +235,8 @@ import all Zcash.Validation.Historical.SaplingTreeStaged
 import all Zcash.Validation.Historical.SaplingTreeStagedSpec
 import all Zcash.Validation.Historical.SaplingTreeValidation
 import all Zcash.Validation.Historical.SaplingTreeValidationSpec
+import all Zcash.Validation.Historical.SaplingV4Exec
+import all Zcash.Validation.Historical.SaplingV4Spec
 import all Zcash.Validation.Historical.ScriptDigestExec
 import all Zcash.Validation.Historical.ScriptDigestSpec
 import all Zcash.Validation.Historical.ScriptExecutionExec
