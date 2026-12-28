@@ -125,8 +125,8 @@ theorem planNotes_success {scope : Prepared} {receipts : List Receipt} {notes : 
     cases sapling : SaplingRecovery.check scope.commitments.projection scope.prepared receipts
         native.recovered with
     | error e => simp [recovery, sapling] at ok
-    | ok unit =>
-      cases unit
+    | ok passed =>
+      cases passed
       simp [recovery, sapling] at ok
       cases ok
       exact ⟨rfl, rfl, rfl, rfl, recovery, sapling⟩
@@ -179,7 +179,7 @@ theorem finish_success_plans (blake : Zcash.Primitives.Blake2b256.Interpretation
       simp only [finish, sapling, script, Except.mapError, Except.bind, bind] at accepted
       cases built : Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
           (NoteTreeValidation.plan notes.inputs notes.native) with
-      | error error => simp [finish, header, tree, notePlan, built] at accepted
+      | error error => simp [header, tree, notePlan, built] at accepted
       | ok completion =>
         obtain ⟨completed, compared⟩ : ∃ c, compareSapling completion computed = .ok c := by
           cases comp : compareSapling completion computed with
@@ -188,16 +188,16 @@ theorem finish_success_plans (blake : Zcash.Primitives.Blake2b256.Interpretation
         obtain ⟨same, installedTree⟩ := compareSapling_success compared
         subst completed
         cases history : planHistory checked notes completion with
-        | error error => simp [finish, header, tree, notePlan, built, compared, history] at accepted
+        | error error => simp [header, tree, notePlan, built, compared, history] at accepted
         | ok parent =>
           cases parentEval : Plan.eval blake parent with
-          | error error => simp [finish, header, tree, notePlan, built, compared, history, parentEval] at accepted
+          | error error => simp [header, tree, notePlan, built, compared, history, parentEval] at accepted
           | ok next =>
             cases nextEval : Plan.eval blake next with
-            | error error => simp [finish, header, tree, notePlan, built, compared, history, parentEval, nextEval] at accepted
+            | error error => simp [header, tree, notePlan, built, compared, history, parentEval, nextEval] at accepted
             | ok installed =>
               cases installed with
-              | error error => simp [finish, header, tree, notePlan, built, compared, history, parentEval, nextEval] at accepted
+              | error error => simp [header, tree, notePlan, built, compared, history, parentEval, nextEval] at accepted
               | ok after =>
                 have same : (⟨checked, receipts, completion, after⟩ : Accepted) = result := by
                   simpa [finish, header, tree, notePlan, built, compared, history, parentEval, nextEval] using accepted
@@ -331,9 +331,9 @@ private theorem prepareFromResult_success_steps (state : State)
     | selected selected =>
         cases preflight : NoteTreeValidation.preflight state selected.orchard selected.ironwood with
         | error error =>
-            simp [prepareFromResult, selectNextPolicy, roots, selection, preflight] at accepted
-        | ok unit =>
-          cases unit
+            simp [selectNextPolicy, roots, selection, preflight] at accepted
+        | ok passed =>
+          cases passed
           cases preparation : prepareBlock state commitments.projection.block receivedAt with
           | ok prepared =>
               by_cases era : prepared.era = selected.era
@@ -345,14 +345,14 @@ private theorem prepareFromResult_success_steps (state : State)
                   refine ⟨rfl, roots, ?_, ?_, policy, rfl⟩
                   · simp
                   · exact prepareBlock_success_binding state commitments.projection.block receivedAt prepared preparation
-                · simp [prepareFromResult, selectNextPolicy, roots, selection, preflight, preparation, era, policy] at accepted
-              · simp [prepareFromResult, selectNextPolicy, roots, selection, preflight, preparation, era] at accepted
-          | error error => simp [prepareFromResult, selectNextPolicy, roots, selection, preflight, preparation] at accepted
-    | invalidDeployment => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-    | unresolvedCandidate => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-    | unsupportedNu7 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-    | unsupportedNu8 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-  · simp [prepareFromResult, roots] at accepted
+                · simp [selectNextPolicy, roots, selection, preflight, preparation, era, policy] at accepted
+              · simp [selectNextPolicy, roots, selection, preflight, preparation, era] at accepted
+          | error error => simp [selectNextPolicy, roots, selection, preflight, preparation] at accepted
+    | invalidDeployment => simp [selectNextPolicy, roots, selection] at accepted
+    | unresolvedCandidate => simp [selectNextPolicy, roots, selection] at accepted
+    | unsupportedNu7 => simp [selectNextPolicy, roots, selection] at accepted
+    | unsupportedNu8 => simp [selectNextPolicy, roots, selection] at accepted
+  · simp [roots] at accepted
 /-- The maintained preparation cannot accept without the policy-selected
 hash-free parent checks, independently of later receipt and root checks. -/
 theorem prepareFromResult_preflight (state : State) (commitments : MixedBlockCommitments.Result)
@@ -368,12 +368,12 @@ theorem prepareFromResult_preflight (state : State) (commitments : MixedBlockCom
     | selected selected =>
       cases preflight : NoteTreeValidation.preflight state selected.orchard selected.ironwood with
       | error error =>
-        simp [prepareFromResult, selectNextPolicy, roots, selection, preflight] at accepted
-      | ok unit =>
-        cases unit
+        simp [selectNextPolicy, roots, selection, preflight] at accepted
+      | ok passed =>
+        cases passed
         cases preparation : prepareBlock state commitments.projection.block receivedAt with
         | error error =>
-          simp [prepareFromResult, selectNextPolicy, roots, selection, preflight, preparation] at accepted
+          simp [selectNextPolicy, roots, selection, preflight, preparation] at accepted
         | ok prepared =>
           by_cases era : prepared.era = selected.era
           · by_cases policy : prepared.effective = selected
@@ -382,13 +382,13 @@ theorem prepareFromResult_preflight (state : State) (commitments : MixedBlockCom
                   using accepted
               cases same
               exact preflight
-            · simp [prepareFromResult, selectNextPolicy, roots, selection, preflight, preparation, era, policy] at accepted
-          · simp [prepareFromResult, selectNextPolicy, roots, selection, preflight, preparation, era] at accepted
-    | invalidDeployment => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-    | unresolvedCandidate => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-    | unsupportedNu7 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-    | unsupportedNu8 => simp [prepareFromResult, selectNextPolicy, roots, selection] at accepted
-  · simp [prepareFromResult, roots] at accepted
+            · simp [selectNextPolicy, roots, selection, preflight, preparation, era, policy] at accepted
+          · simp [selectNextPolicy, roots, selection, preflight, preparation, era] at accepted
+    | invalidDeployment => simp [selectNextPolicy, roots, selection] at accepted
+    | unresolvedCandidate => simp [selectNextPolicy, roots, selection] at accepted
+    | unsupportedNu7 => simp [selectNextPolicy, roots, selection] at accepted
+    | unsupportedNu8 => simp [selectNextPolicy, roots, selection] at accepted
+  · simp [roots] at accepted
 /-- Successful maintained preparation establishes local canonical geometry
 and derived count for each pool selected by the actual next policy. -/
 theorem prepareFromResult_checkedGeometry (state : State) (commitments : MixedBlockCommitments.Result)
@@ -497,9 +497,9 @@ theorem prepare_success_source
   have boundary : nu8Preflight state = false := by
     cases h : nu8Preflight state <;> simp [prepare, h] at accepted ⊢
   simp only [prepare, boundary, Bool.false_eq_true, ↓reduceIte,
-    bind, pure, Except.bind, Except.pure] at accepted
+    bind, Except.bind] at accepted
   cases decoded : MixedBlockCommitments.decodeExact sha blake cursor with
-  | error error => simp [prepare, decoded] at accepted
+  | error error => simp [decoded] at accepted
   | ok commitments =>
       have prepared : prepareFromResult state commitments receivedAt = .ok scope := by
         simpa [prepare, decoded] using accepted
@@ -517,9 +517,9 @@ theorem prepare_success_preparation
   have boundary : nu8Preflight state = false := by
     cases h : nu8Preflight state <;> simp [prepare, h] at accepted ⊢
   simp only [prepare, boundary, Bool.false_eq_true, ↓reduceIte,
-    bind, pure, Except.bind, Except.pure] at accepted
+    bind, Except.bind] at accepted
   cases decoded : MixedBlockCommitments.decodeExact sha blake cursor with
-  | error error => simp [prepare, decoded] at accepted
+  | error error => simp [decoded] at accepted
   | ok commitments =>
       have scopedPreparation : prepareFromResult state commitments receivedAt = .ok scope := by
         simpa [prepare, decoded] using accepted
@@ -725,7 +725,7 @@ theorem staged_success_source
     cases h : nu8Preflight state <;> simp [prepareExactM, h] at prepared ⊢
   simp only [prepareExactM, boundary, Bool.false_eq_true, ↓reduceIte, bind, pure] at prepared
   cases decoded : MixedBlockCommitments.Staged.decodeExactM (m := Id) shaExchange blakeExchange job cursor with
-  | error error => simp [prepareExactM, decoded] at prepared
+  | error error => simp [decoded] at prepared
   | ok commitments =>
       have raw := MixedBlockCommitments.Staged.decodeExactM_source
         sha blake shaExchange blakeExchange job planned count bound shaTruth blakeTruth decoded
@@ -765,14 +765,16 @@ theorem staged_success_preparation
   simp only [prepareExactM, boundary, Bool.false_eq_true, ↓reduceIte, bind, pure] at prepared
   cases decoded : MixedBlockCommitments.Staged.decodeExactM (m := Id)
       shaExchange blakeExchange job cursor with
-  | error error => simp [prepareExactM, decoded] at prepared
+  | error error => simp [decoded] at prepared
   | ok commitments =>
-      have scopedPreparation : prepareFromResult state commitments receivedAt = .ok scope := by
-        simpa [prepareExactM, decoded] using prepared
+      have raw := (MixedBlockCommitments.Staged.decodeExactM_truthful sha blake shaExchange
+        blakeExchange job planned count bound shaTruth blakeTruth commitments).mp decoded
+      have purePreparation : prepare sha blake state cursor receivedAt = .ok scope := by
+        simpa [prepare, boundary, raw, decoded] using prepared
       have finished := finishM_success_truthful blake blakeExchange blakeTruth historyExchange historyTruth
         noteExchange noteTruth saplingExchange saplingTruth job noteJob scope receipts result accepted
       obtain ⟨_, sameScope, _, _, _, _⟩ := finish_success_steps blake scope receipts result finished
-      have ordinary := prepareFromResult_success_preparation state commitments receivedAt scope scopedPreparation
+      have ordinary := prepare_success_preparation sha blake state cursor receivedAt scope purePreparation
       simpa only [Accepted.commitments, Accepted.prepared, sameScope] using ordinary
 
 /-- Truthful staged construction and completion expose independent admission

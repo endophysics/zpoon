@@ -257,7 +257,7 @@ constructor. -/
 theorem acceptPrepared_success_completion_effects (prepared : Prepared) (completion : Completion)
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     SourceCompletionEffects prepared completion after := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, _, _, _, equal⟩
   subst after
@@ -285,7 +285,7 @@ private theorem expected_commitment_source (prepared : Prepared) (saplingRoot : 
     SourceHeaderCommitment prepared saplingRoot combined := by
   cases era : prepared.era with
   | sprout | overwinter =>
-      simp [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era]
+      simp [SourceHeaderCommitment, era]
   | sapling | blossom =>
       simpa [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era] using accepted
   | heartwood =>
@@ -293,17 +293,17 @@ private theorem expected_commitment_source (prepared : Prepared) (saplingRoot : 
           some (prepared.before.height + 1)
       · simpa [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, activation] using accepted
       · cases prior : prepared.before.history with
-        | none => simp [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, activation, prior] at accepted
+        | none => simp [expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, activation, prior] at accepted
         | some history =>
             simpa [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, activation, prior] using accepted
   | canopy =>
       cases prior : prepared.before.history with
-      | none => simp [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, prior] at accepted
+      | none => simp [expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, prior] at accepted
       | some history =>
           simpa [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era, prior] using accepted
   | nu5 | nu6 | nu6_1 | nu6_2 | nu6_3 | nu7 | unsupportedNu7 =>
       cases prior : prepared.before.history <;>
-        simp_all [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts, era]
+        simp_all [SourceHeaderCommitment, expectedCommitment, Prepared.effective, policy, HeaderRoot.accepts]
 
 /-- The commitment selected by actual acceptance has the source era semantics:
 Sapling root in Sapling/Blossom, the Heartwood activation sentinel, and
@@ -311,14 +311,14 @@ parent history in later eras, combined with authorizing data at NU5 and NU6. -/
 theorem acceptPrepared_success_header_commitment (prepared : Prepared) (completion : Completion)
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     SourceHeaderCommitment prepared completion.sapling.root completion.blockCommitment := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   exact expected_commitment_source prepared completion.sapling.root completion.blockCommitment
     ((completion_require_success _ _).mp accepted.2.2.2.2.2.2.2.1)
 theorem acceptPrepared_success_sprout_unchanged (prepared : Prepared) (completion : Completion)
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     SourceSproutUnchanged prepared completion := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   intro noCommitments
   simpa [sproutCompletionChecks, noCommitments, require] using accepted.2.1
@@ -326,7 +326,7 @@ theorem acceptPrepared_success_sprout_unchanged (prepared : Prepared) (completio
 theorem acceptPrepared_success_sapling_empty_append (prepared : Prepared) (completion : Completion)
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     SourceSaplingEmptyAppend prepared completion := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   intro noCommitments
   simpa [noCommitments] using
@@ -368,7 +368,7 @@ private theorem completed_history_source (prepared : Prepared) (completion : Com
       cases supplied : completion.history <;> simp [completedHistory, required, supplied, require] at accepted
       exact accepted.symm
   | true =>
-      simp [required]
+      simp
       cases supplied : completion.history with
       | none => simp [completedHistory, required, supplied] at accepted
       | some history =>
@@ -385,7 +385,7 @@ reset/handoff relation in every active era. -/
 theorem acceptPrepared_success_history_handoff (prepared : Prepared) (completion : Completion)
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     SourceHistoryHandoff prepared after := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, historyReturned, coinbase,
     _, _, _, _, _, _, _, _, _, _, _, equal⟩
@@ -404,7 +404,7 @@ theorem acceptPrepared_success_recovered_outputs (prepared : Prepared) (completi
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     ∀ output ∈ completion.recovered,
       SourceRecoveredOutput prepared.before.profile.consensus (prepared.before.height + 1) output := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, recovered, _, _, _, _, _, _, _, _, _⟩
   exact recovered_outputs_well_formed_source prepared.before.profile.consensus
@@ -416,7 +416,7 @@ private theorem turnstile_checks_source (prepared : Prepared)
       (prepared.before.sapling.valueBalance + prepared.saplingDelta) = .ok ()) :
     SourceTurnstile prepared := by
   intro enabled
-  simp only [turnstileChecks, enabled, if_true, completion_require_bind_success,
+  simp only [turnstileChecks, enabled, ite_true, completion_require_bind_success,
     decide_eq_true_eq] at accepted
   refine ⟨accepted.1, ?_⟩
   have sprout := accepted.2
@@ -426,17 +426,17 @@ private theorem turnstile_checks_source (prepared : Prepared)
   | some checkpoint =>
       simp only [picked] at sprout ⊢
       by_cases atCheckpoint : checkpoint.height = prepared.before.height + 1
-      · simp only [atCheckpoint, if_true] at sprout ⊢
+      · simp only [atCheckpoint, ite_true] at sprout ⊢
         simpa using (completion_require_success _ _).mp sprout
       · by_cases pastCheckpoint : checkpoint.height < prepared.before.height + 1
-        · simp only [atCheckpoint, pastCheckpoint, if_true, if_false] at sprout ⊢
+        · simp only [atCheckpoint, pastCheckpoint, ite_true, ite_false] at sprout ⊢
           simpa using (completion_require_success _ _).mp sprout
         · simp [atCheckpoint, pastCheckpoint]
 
 theorem acceptPrepared_success_turnstile (prepared : Prepared) (completion : Completion)
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     SourceTurnstile prepared := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, turnstile, _, _, _, _, _⟩
   exact turnstile_checks_source prepared turnstile
@@ -449,7 +449,7 @@ private theorem canopy_old_root_from_header_and_history (prepared : Prepared) (c
   intro canopyActivation canopyEra oldHistory prior
   have committed : prepared.block.commitment = oldHistory.root := by
     simpa [SourceHeaderCommitment, canopyEra, prior] using header
-  simp only [SourceHistoryHandoff, required, if_true] at handoff
+  simp only [SourceHistoryHandoff, required, ite_true] at handoff
   obtain ⟨newHistory, installed, branch, wellFormed, continuation⟩ := handoff
   have leafCount : newHistory.leafCount = 1 := by
     simpa [reset] using continuation
@@ -469,7 +469,7 @@ theorem acceptPrepared_success_sprout_completion (prepared : Prepared) (completi
   constructor
   · exact acceptPrepared_success_sprout_unchanged prepared completion after accepted
   · intro commitments
-    simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+    simp only [acceptPrepared, completion_except_bind_success,
       completion_except_pure_success, completion_exists_unit] at accepted
     have traced : checkTrace prepared.before (allJoinSplits prepared.block.transactions)
         completion.trace = .ok () := by
@@ -484,7 +484,7 @@ theorem acceptPrepared_success_funding (prepared : Prepared) (completion : Compl
     ∃ coinbase, prepared.block.transactions.head? = some coinbase ∧
       SourceFundingSatisfied prepared.before.profile.consensus (prepared.before.height + 1)
         prepared.totalSubsidy coinbase completion.recovered := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, coinbaseKnown, _, _, _, funding, _⟩
   refine ⟨coinbase, ?_, ?_⟩
@@ -497,7 +497,7 @@ theorem acceptPrepared_success_funding (prepared : Prepared) (completion : Compl
 private theorem acceptPrepared_success_sigops (prepared : Prepared) (completion : Completion)
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     completion.sigops ≤ Zcash.Types.maxBlockSigops := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   simpa using ((completion_require_success _ _).mp accepted.1)
 
@@ -505,7 +505,7 @@ private theorem acceptPrepared_success_orchard_recovery (prepared : Prepared) (c
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     ∀ output ∈ completion.orchardRecovered,
       SourceMoney prepared.before.profile.consensus output.value ∧ output.plaintextVersion = 2 := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, recovery, _, _, _, _, _, _, _, _⟩
   intro output member
@@ -517,7 +517,7 @@ private theorem acceptPrepared_success_ironwood_recovery (prepared : Prepared) (
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     ∀ output ∈ completion.ironwoodRecovered,
       SourceMoney prepared.before.profile.consensus output.value ∧ output.plaintextVersion = 3 := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, recovery, _, _, _, _, _, _, _⟩
   intro output member
@@ -550,7 +550,7 @@ private theorem acceptPrepared_success_deferred_balance (prepared : Prepared) (c
     (after : State) (accepted : acceptPrepared prepared completion = .ok after) :
     SourceMoney prepared.before.profile.consensus
       (prepared.before.deferredValueBalance + prepared.deferredNetChange) := by
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, deferred, _⟩
   simpa [SourceMoney, moneyRange] using (completion_require_success _ _).mp deferred
@@ -563,7 +563,7 @@ theorem acceptPrepared_success_installed_pool_amounts (prepared : Prepared) (com
   have deferred := acceptPrepared_success_deferred_balance prepared completion after accepted
   intro inScope
   have enabled := (checkedChainPoolsAt_source _ _).mpr inScope
-  simp only [acceptPrepared, completion_require_bind_success, completion_except_bind_success,
+  simp only [acceptPrepared, completion_except_bind_success,
     completion_except_pure_success, completion_exists_unit] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, _, coinbase, _, _, _, _, _, _, _, _, _, _, pools, _⟩
   have amounts := (completion_require_success _ _).mp pools

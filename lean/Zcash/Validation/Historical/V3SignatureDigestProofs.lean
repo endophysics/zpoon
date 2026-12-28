@@ -69,7 +69,7 @@ theorem transparentDigest_iff (hash : Zcash.Primitives.Blake2b256.Interpretation
       intro actual
       contradiction
     cases found : resolved[inputIndex]? with
-    | none => simp [transparentDigest, notEra, found]
+    | none => simp [notEra]
     | some output =>
         have core :=
           Zcash.Transaction.SignatureDigest.V3.digest_iff hash view
@@ -201,7 +201,7 @@ theorem V3BlockOccurrence.dto_joinSplits_nonempty {digests : Digests} {raw : Byt
   rw [TransactionField.v3_joinSplits_binding occurrence.field]
   cases joins : view.joinSplits with
   | nil => exact (nonempty joins).elim
-  | cons head tail => simp [joins]
+  | cons head tail => simp
 
 /-- The selected V3 wire input and projected DTO input share one exact outpoint
 at their common input index. -/
@@ -217,7 +217,7 @@ theorem TransactionField.v3_input_at {digests : Digests}
       scriptSig := wireInput.scriptSig.extract view.cursor.bytes }
   refine ⟨dtoInput, selected, ?_, rfl, rfl, rfl⟩
   rw [TransactionField.v3_inputs_binding field]
-  simp [restrictedCursor, dtoInput, selected]
+  simp [dtoInput, selected]
 
 /-- Complete block decoding exposes the selected V3 transaction together with
 its original projected DTO field, rather than a caller-supplied slice. -/

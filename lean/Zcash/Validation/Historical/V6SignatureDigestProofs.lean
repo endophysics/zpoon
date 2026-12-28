@@ -65,7 +65,7 @@ theorem requireTransparentRequest_ok_iff (request : TransparentRequest) :
         request.signatureWithHashType = request.signature.push request.hashTypeByte := by
   by_cases tag : request.hashType = (↑request.hashTypeByte.toNat : Int)
   · by_cases suffix : request.signatureWithHashType = request.signature.push request.hashTypeByte <;>
-      simp [requireTransparentRequest, tag, suffix, Except.bind]
+      simp [requireTransparentRequest, tag, suffix]
   · simp [requireTransparentRequest, tag, Except.bind]
 
 
@@ -81,7 +81,7 @@ theorem transparentDigest_success_guards {hash : Zcash.Primitives.Blake2b256.Int
   unfold transparentDigest at accepted
   cases framed : requireTransparentRequest request with
   | error error => simp [framed] at accepted
-  | ok unit =>
+  | ok _ =>
       refine ⟨(requireTransparentRequest_ok_iff request).mp framed |>.1,
         (requireTransparentRequest_ok_iff request).mp framed |>.2, ?_⟩
       simpa [framed] using accepted
@@ -584,7 +584,7 @@ theorem preparedShieldedUseAtRaw_spec {sha : LegacyHash} {hash : V6Hash} {raw : 
       cases located : shieldedUseAuthorization view use <;>
         simp [located] at signed
       cases coinbase : Zcash.Transaction.SignatureDigest.V6.isCoinbase view with
-      | false => simp [coinbase]
+      | false => simp
       | true =>
           cases permitted : CoinbaseShieldedUseAllowed prepared use with
           | false => simp [requireShieldedUseAllowed, coinbase, permitted] at signed

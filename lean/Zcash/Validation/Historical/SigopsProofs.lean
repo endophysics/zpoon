@@ -165,11 +165,11 @@ script selects it but is not itself charged as another original field. -/
 theorem redeem_count_le_unlock (unlock lock : ByteArray) :
     ((p2sh unlock lock).map Redeem.count).getD 0 ≤ 20 * unlock.size := by
   cases h : p2sh unlock lock with
-  | none => simp [h]
+  | none => simp
   | some redeem =>
     have bounds := p2sh_span_bounds h
     have count := p2sh_interval_count_bound h
-    simp only [h, Option.map_some, Option.getD_some]
+    simp only [Option.map_some, Option.getD_some]
     omega
 
 /-- Arithmetic transport consequence of a source byte-budget bound. This
@@ -240,9 +240,9 @@ private theorem transaction_bounds (raw : ByteArray) (ordinal : Nat) (view : Sup
       · simp [zero]
       · simp only [zero, ite_false]
         cases found : spent[i]? with
-        | none => simp [found]
+        | none => simp
         | some output =>
-          simp only [found, Option.bind_some]
+          simp only [Option.bind_some]
           have h := redeem_count_le_unlock (wire.scriptSig.extract raw) output.scriptPubKey
           omega)
   have outputLegacy := sum_map_le view.outputs
@@ -252,7 +252,7 @@ private theorem transaction_bounds (raw : ByteArray) (ordinal : Nat) (view : Sup
         have sz := extract_length raw wire.scriptPubKey; omega)
   simp only [sum_twenty] at inputLegacy inputAdditional outputLegacy
   simp only [transaction, TransactionCount.legacy, TransactionCount.additional,
-    map_mapIdx, InputCount.additional, List.map_map, Function.comp_apply]
+    map_mapIdx, InputCount.additional, List.map_map]
   change (view.inputs.mapIdx (fun _ wire => count .legacy (wire.scriptSig.extract raw))).sum +
     (view.outputs.map (fun wire => count .legacy (wire.scriptPubKey.extract raw))).sum ≤
       20 * (inputBytes view.inputs + outputBytes view.outputs) ∧
@@ -290,7 +290,7 @@ theorem pre_limit_bound {raw : ByteArray} {view : Zcash.Block.Supported.View}
     (fun i pair => (transaction_bounds raw i pair.1 pair.2).2)
   have left : ((view.transactions.zip contexts).map Prod.fst) = view.transactions :=
     List.map_fst_zip (by omega)
-  simp only [map_mapIdx, sum_twenty] at legacy extra
+  simp only [sum_twenty] at legacy extra
   have sums : ((view.transactions.zip contexts).map
       (fun pair => inputBytes pair.1.inputs + outputBytes pair.1.outputs)).sum =
       blockInputBytes view.transactions + blockOutputBytes view.transactions := by

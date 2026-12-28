@@ -305,7 +305,7 @@ private theorem checkAdmission_complete
   have outputBound := admission.outputsBounded
   unfold Zcash.Validation.Historical.V5ComputedProjection.checkAdmission
   all_goals repeat' split
-  all_goals first | exact ⟨_, rfl⟩ | simp_all [noAnchor, flags] | omega
+  all_goals first | exact ⟨_, rfl⟩ | simp_all | omega
 
 theorem planTransaction_complete (index : Nat) (view : Zcash.Transaction.Supported.View)
     (planned : PlannedTransaction) (alignment : planned.view = view) :
@@ -940,7 +940,7 @@ theorem v6_projected_dto_locality (blake : Zcash.Primitives.Blake2b256.Interpret
     Zcash.Transaction.V6.View.expiryHeight, Zcash.Transaction.V6.View.span,
     Zcash.Transaction.V6.View.inputs, Zcash.Transaction.V6.View.outputs,
     Zcash.Transaction.V6.View.sapling, Zcash.Transaction.V6.View.orchard,
-    Zcash.Transaction.V6.View.ironwood, Zcash.Transaction.V6.View.bytes]
+    Zcash.Transaction.V6.View.bytes]
 
 
 private theorem preV5_domain_replace_source (view : Zcash.Transaction.Supported.View)
@@ -1104,7 +1104,7 @@ private theorem transaction_frame_of_block
     (frame : cursor.Replacement next replacement)
     {index : Nat} {transaction : Zcash.Transaction.Supported.View}
     (selected : view.transactions[index]? = some transaction) :
-    ∃ source : Zcash.Transaction.Supported.ViewWireSpec transaction.cursor transaction transaction.next,
+    ∃ _ : Zcash.Transaction.Supported.ViewWireSpec transaction.cursor transaction transaction.next,
       transaction.cursor.Replacement transaction.next
         { transaction.cursor with bytes := replacement.bytes, limit := replacement.limit } := by
   obtain ⟨source, bytes, limit, within⟩ := wire.transaction_at selected

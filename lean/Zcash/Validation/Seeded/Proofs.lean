@@ -31,7 +31,7 @@ private theorem treeMap_getElem?_insert_of_ne {α : Type} (map : Std.TreeMap Nat
     (insertKey key : Nat) (value : α) (different : insertKey ≠ key) :
     (map.insert insertKey value)[key]? = map[key]? := by
   rw [Std.TreeMap.getElem?_insert]
-  exact if_neg fun compared => different (Nat.compare_eq_eq.mp compared)
+  exact ite_eq_right fun compared => different (Nat.compare_eq_eq.mp compared)
 
 
 /-- A decoded state-root result has exactly the protocol's 32-byte digest width. -/
@@ -145,7 +145,7 @@ theorem canonicalJobs_iff_planCoverage (binding : Binding) (changes : List Chang
     have scriptsResult : canonicalScriptJobs binding contexts = .ok scripts := by
       simpa [canonicalScriptJobs] using
         (buildScriptJobs_ok_iff binding 1 (scriptCoordinates contexts) scripts).mpr scriptSequence
-    simpa [canonicalJobs, scriptsResult, jobsEq]
+    simp [canonicalJobs, scriptsResult, jobsEq]
 
 private theorem planCoverage_iff_canonicalJobs (binding : Binding) (changes : List Change)
     (contexts : List SpendContext) (jobs : List Job) :
@@ -248,7 +248,7 @@ private theorem expectedJobIndex_lookup_required (jobs : List Job) :
       simp only [List.mem_cons] at member
       rcases member with member | member
       · subst job
-        simp [expectedJobIndex, Std.TreeMap.getElem?_insert]
+        simp [expectedJobIndex]
       · have tailLookup := inductionHypothesis parts.2 job member
         have distinctIds : head.id.toNat ≠ job.id.toNat := by
           intro same
@@ -278,7 +278,7 @@ private theorem expectedJobIndex_lookup_member (jobs : List Job) :
         simpa [JobIdsUnique] using unique
       by_cases sameId : head.id.toNat = id
       · have headLookup : (expectedJobIndex (head :: tail))[id]? = some head := by
-          simp [expectedJobIndex, Std.TreeMap.getElem?_insert, sameId]
+          simp [expectedJobIndex, sameId]
         have sameJob : job = head := by
           exact Option.some.inj (lookup.symm.trans headLookup)
         subst job
@@ -302,9 +302,7 @@ private theorem canonicalPlan_ok_iff (input : PreparationInput) (prepared : Stat
       | error error =>
           constructor
           · intro accepted
-            have impossible : False := by
-              simpa [canonicalPlan, jobsResult] using accepted
-            exact False.elim impossible
+            simp [canonicalPlan, jobsResult] at accepted
           · rintro ⟨bindingEq, _, _, _, changesEq, contextsEq, coverage⟩
             change binding = bindingOf input at bindingEq
             change changes = prepared.changes at changesEq
@@ -377,7 +375,7 @@ theorem prepare_ok_iff (input : PreparationInput) (plan : Plan) :
     prepare input = .ok plan ↔ SelectedPreparedPlan ExecutedPreparation input plan := by
   cases selected : Zcash.Upgrades.Seeded.selectMaturityPolicy input.package with
   | none =>
-      simp [prepare, prepareWith, selectedMaturityPolicy, selected,
+      simp [prepare, selectedMaturityPolicy, selected,
         SelectedPreparedPlan, SeededMaturitySelected]
   | some policy =>
       cases preparedResult : prepareState policy input with
@@ -423,9 +421,7 @@ private theorem scanOne_count_at (jobs : List Job) (unique : JobIdsUnique jobs)
   by_cases resultMember : result.job ∈ jobs
   · rw [scanOne_counts_of_member jobs result state unique resultMember]
     by_cases sameJob : result.job = job
-    · have sameId : result.job.id.toNat = job.id.toNat :=
-        congrArg (fun candidate : Job => candidate.id.toNat) sameJob
-      simp [countAt, Std.TreeMap.getElem?_insert, sameId, sameJob]
+    · simp [countAt, sameJob]
     · have distinctId : result.job.id.toNat ≠ job.id.toNat := by
         intro sameId
         have resultLookup :=
@@ -438,7 +434,7 @@ private theorem scanOne_count_at (jobs : List Job) (unique : JobIdsUnique jobs)
         have sameResult : result.job = job :=
           Option.some.inj (resultLookup.symm.trans jobLookupAtResult)
         exact sameJob sameResult
-      simp only [if_neg sameJob]
+      simp only [ite_eq_right sameJob]
       change
         countAt
             (state.counts.insert result.job.id.toNat
@@ -631,8 +627,7 @@ private theorem scanOne_root_none_of_not_root (jobs : List Job) (unique : JobIds
     split <;> infer_instance
   cases lookup : (expectedJobIndex jobs)[result.job.id.toNat]? with
   | none =>
-      by_cases accepted : PrimitiveOutputAccepted result <;>
-        simp [scanOne, lookup, stateEmpty, accepted]
+      simp [scanOne, lookup, stateEmpty]
   | some expected =>
       by_cases matching : result.job = expected
       · have notZero : result.job.id.toNat ≠ 0 := by
@@ -665,8 +660,7 @@ private theorem scanOne_root_preserves_of_not_root (jobs : List Job)
     split <;> infer_instance
   cases lookup : (expectedJobIndex jobs)[result.job.id.toNat]? with
   | none =>
-      by_cases accepted : PrimitiveOutputAccepted result <;>
-        simp [scanOne, lookup, stateCached, accepted]
+      simp [scanOne, lookup, stateCached]
   | some expected =>
       by_cases matching : result.job = expected
       · have notZero : result.job.id.toNat ≠ 0 := by
@@ -720,11 +714,7 @@ private theorem scanResults_preserves_cached_without_root (jobs : List Job)
   | cons result remaining inductionHypothesis =>
       intro state cached stateCached counted
       by_cases isRoot : result.job = root
-      · have impossible : False := by
-          have : 1 + matchingCount root remaining = 0 := by
-            simpa [matchingCount, isRoot] using counted
-          omega
-        exact False.elim impossible
+      · simp [matchingCount, isRoot] at counted
       · have tailCount : matchingCount root remaining = 0 := by
           simpa [matchingCount, isRoot] using counted
         change
@@ -803,11 +793,7 @@ private theorem matchingCount_zero_excludes_result (job : Job) :
   | cons head tail inductionHypothesis =>
       intro counted result member resultJob
       by_cases headJob : head.job = job
-      · have impossible : False := by
-          have : 1 + matchingCount job tail = 0 := by
-            simpa [matchingCount, headJob] using counted
-          omega
-        exact False.elim impossible
+      · simp [matchingCount, headJob] at counted
       · have tailZero : matchingCount job tail = 0 := by
           simpa [matchingCount, headJob] using counted
         simp only [List.mem_cons] at member
@@ -817,7 +803,7 @@ private theorem matchingCount_zero_excludes_result (job : Job) :
         · exact inductionHypothesis tailZero result member resultJob
 
 private theorem matchingCount_one_unique (job : Job) :
-    ∀ (results : List PrimitiveResult) (counted : matchingCount job results = 1)
+    ∀ (results : List PrimitiveResult) (_ : matchingCount job results = 1)
       (left right : PrimitiveResult),
       left ∈ results → left.job = job → right ∈ results → right.job = job → left = right := by
   intro results
@@ -957,8 +943,8 @@ theorem validateResults_ok_iff (jobs : List Job) (results : List PrimitiveResult
     cases coverage : checkIndexedCoverage jobs scanned.counts with
     | error error =>
         simp [validateResults, scanned, coverage] at validated
-    | ok unit =>
-        cases unit
+    | ok passed =>
+        cases passed
         cases unexpected : scanned.unexpected with
         | true =>
             simp [validateResults, scanned, coverage, unexpected] at validated
@@ -1033,7 +1019,7 @@ theorem validateResults_ok_iff (jobs : List Job) (results : List PrimitiveResult
       simpa [scanned, emptyResultScan, countAt, counted] using countFormula
     have unexpected : scanned.unexpected = false := by
       cases flag : scanned.unexpected with
-      | false => simp [flag]
+      | false => simp
       | true =>
           have flagged :=
             (scanResults_unexpected_iff jobs unique results emptyResultScan).mp flag
@@ -1042,7 +1028,7 @@ theorem validateResults_ok_iff (jobs : List Job) (results : List PrimitiveResult
           · exact False.elim (foreign (accepted.1.2 result resultMember))
     have primitive : scanned.primitiveFailed = false := by
       cases flag : scanned.primitiveFailed with
-      | false => simp [flag]
+      | false => simp
       | true =>
           have flagged :=
             (scanResults_primitiveFailed_iff jobs unique results emptyResultScan).mp flag
@@ -1051,7 +1037,7 @@ theorem validateResults_ok_iff (jobs : List Job) (results : List PrimitiveResult
           · obtain ⟨job, _, sameJob, primitiveAccepted⟩ :=
               accepted.2 result resultMember
             exact False.elim (rejected primitiveAccepted)
-    simpa [validateResults, scanned, coverage, unexpected, primitive]
+    simp [validateResults, scanned, coverage, unexpected, primitive]
 
 /-- `checkResults` is the optimized indexed validator, not a reference
 traversal; canonical request-ID injectivity supplies its required domain. -/
@@ -1215,8 +1201,8 @@ theorem finalize_ok_iff (input : PreparationInput) (plan : Plan) (results : List
           commitment := transition.commitment } = transition := by
       cases transition
       simp_all
-    simpa [finalize, preparedResult, samePlan.symm, validated, cachedResult,
-      cachedDigest, sameResults, emittedTransition]
+    simp [finalize, preparedResult, samePlan.symm, validated, cachedResult,
+      cachedDigest, emittedTransition]
 
 /-- Scoped foreign soundness turns accepted byte encodings into obligations for every required job. -/
 theorem finalize_accepts_backend_sound_obligations (stateRoot : StateRootPrimitive)
@@ -1257,11 +1243,11 @@ theorem checkCommit_ok_iff (current : ParentId) (input : PreparationInput)
           by_cases exactParent : current = canonical.plan.binding.parent
           · by_cases exhausted : generationExhausted current
             · simp [checkCommit, finalized, exactParent] at committed
-              rw [if_pos exhausted] at committed
+              rw [ite_eq_left exhausted] at committed
               cases committed
             · have reduced := committed
               simp [checkCommit, finalized, exactParent] at reduced
-              rw [if_neg exhausted] at reduced
+              rw [ite_eq_right exhausted] at reduced
               have canonicalParent : canonical.plan.binding.parent = current := exactParent.symm
               have recordEq :
                   { transition := canonical
@@ -1337,7 +1323,7 @@ theorem checkUndo_ok_iff (current : ParentId) (input : PreparationInput) (record
       cases output
       simp_all
     rw [← outputEq]
-    simpa [checkUndo, committed, logicalCurrent, epochCurrent, notExhausted]
+    simp [checkUndo, committed, logicalCurrent, epochCurrent, notExhausted]
 
 /-- The rollback parent has the old logical identity even though it intentionally has a new epoch. -/
 theorem undo_spec_restores_logical_parent {current : ParentId} {input : PreparationInput}
@@ -1350,7 +1336,7 @@ theorem undo_spec_advances_generation {current : ParentId} {input : PreparationI
     {record : CommitRecord} {output : UndoOutput} (valid : UndoSpec ExecutedPreparation current input record output) :
     output.restored.generation = current.generation + 1 := by
   rcases valid with ⟨_, _, _, _, restored⟩
-  simpa [restored]
+  simp [restored]
 /-- A record committed at an earlier epoch remains undoable from a later epoch of its same view. -/
 theorem checkUndo_accepts_ancestor_epoch (current : ParentId) (input : PreparationInput)
     (record : CommitRecord) (commitSpec : CommitSpec ExecutedPreparation record.transition.plan.binding.parent input record)
@@ -1446,7 +1432,7 @@ theorem finalize_rejects_omitted_root (input : PreparationInput) (plan : Plan)
     (prepare_ok_iff input plan).mp prepared
   rcases semanticPlan with ⟨_, _, _, _, planFromState⟩
   obtain ⟨scripts, jobs, _⟩ := planFromState.2.2.2.2.2.2
-  simpa [finalize, prepared, jobs, validateResults, scanResults, emptyResultScan,
+  simp [finalize, prepared, jobs, validateResults, scanResults, emptyResultScan,
     checkIndexedCoverage, checkIndexedCoverage.go, countAt]
 
 end Zcash.Validation.Seeded

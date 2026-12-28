@@ -74,14 +74,14 @@ private theorem joinSplitProofs_not_sapling (state : State) (block : Block) (era
   | nil => rfl
   | cons _ rest ih =>
       cases era <;> simp only [semanticJoinSplitProofJobs, List.filter_cons, isSapling,
-        semanticBaseJob, BEq.beq, Bool.false_eq_true, ite_false, ih]
+        semanticBaseJob, Bool.false_eq_true, ite_false, ih]
 
 private theorem joinSplits_not_sapling (state : State) (block : Block) (era : Era)
     (ordinal : Nat) (tx : Transaction) :
     (semanticJoinSplitJobs state block era ordinal tx).filter isSapling = [] := by
   cases splits : tx.joinSplits <;>
     simp only [semanticJoinSplitJobs, splits, List.filter_nil, List.filter_cons,
-      isSapling, semanticBaseJob, BEq.beq, Bool.false_eq_true, ite_false, joinSplitProofs_not_sapling]
+      isSapling, semanticBaseJob, Bool.false_eq_true, ite_false, joinSplitProofs_not_sapling]
 
 private def sourceJobs (state : State) (block : Block) :
     List (List Output) → Nat → List Transaction → List Job
@@ -100,7 +100,7 @@ private theorem transaction_jobs (state : State) (block : Block) (era : Era)
   | cons _ _ ih =>
       simp only [semanticTransactionJobs, sourceJobs, List.filter_append, List.filter_cons,
         filterOptional, joinSplits_not_sapling, ih, verifyJob, isSapling,
-        semanticBaseJob, BEq.beq, Bool.false_eq_true, and_false, ite_false, List.nil_append,
+        semanticBaseJob, Bool.false_eq_true, and_false, ite_false, List.nil_append,
         List.append_nil, and_true]
 
 private theorem canonical_jobs {prepared : Prepared} (canonical : CanonicalPlan prepared) :
@@ -109,7 +109,7 @@ private theorem canonical_jobs {prepared : Prepared} (canonical : CanonicalPlan 
   rw [canonical]
   simp only [CanonicalNativePlan, List.filter_append, List.filter_cons, List.filter_nil,
     transaction_jobs, filterOptional, filterOptionalElse, isSapling, semanticBaseJob,
-    BEq.beq, Bool.false_eq_true, and_false, ite_false, List.append_nil]
+    Bool.false_eq_true, and_false, ite_false, List.append_nil]
 
 private theorem sourceJobs_member {state : State} {block : Block} {tx : Transaction}
     {previous : List Output} (present : semanticHasSaplingBundle tx = true)
@@ -164,7 +164,7 @@ private theorem component_active {first last : Cursor} {view : View}
   all_goals
     simp only [spends, outputs] at tails
     obtain ⟨balance, span, afterBalance, bal, _, _, _, tail⟩ := tails
-    simp only [spends, List.cons.injEq, reduceCtorEq, ↓reduceIte] at tail
+    simp only [spends, reduceCtorEq, ↓reduceIte] at tail
     first
     | obtain ⟨_, _, _, _, _, _, _, _, _, signature, sig, _⟩ := tail.2
       exact ⟨balance, span, signature, bal, sig⟩

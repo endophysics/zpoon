@@ -41,8 +41,7 @@ theorem checkParent_wrongCount {pool : Pool} {parent : NotePoolState} {frontier 
     (geometry : Codec.decode parent.current.frontier = .ok frontier)
     (count : frontier.count ≠ parent.current.leafCount) :
     checkParent pool parent = .error (.parentCount pool) := by
-  simp [checkParent, activation, geometry, count, bind, Except.bind, Except.mapError, throw,
-    MonadExceptOf.throw]
+  simp [checkParent, activation, geometry, count, bind, Except.bind, Except.mapError, throw]
   rfl
 /-- Each selected pool has a checked canonical frontier and derived count. -/
 theorem preflight_sound {state : State} {orchard ironwood : Bool}

@@ -404,14 +404,14 @@ theorem applyOrdinary_success_source_and_invariant (state : State) (era : Era) (
                   invariant.storedMoney
               have orchardKnown : SourceOrchardBundleAnchor state transaction.orchard := by
                 cases orchardOption : transaction.orchard with
-                | none => simp [SourceOrchardBundleAnchor, orchardOption]
+                | none => simp [SourceOrchardBundleAnchor]
                 | some orchardBundle =>
                     have known : state.orchard.anchors.contains orchardBundle.anchor = true := by
                       simpa [orchardOption] using (require_success _ _).mp orchardAnchors
                     simpa only [SourceOrchardBundleAnchor, SourceKnownOrchardBundleAnchor] using known
               have ironwoodKnown : SourceIronwoodBundleAnchor state transaction.ironwood := by
                 cases ironwoodOption : transaction.ironwood with
-                | none => simp [SourceIronwoodBundleAnchor, ironwoodOption]
+                | none => simp [SourceIronwoodBundleAnchor]
                 | some ironwoodBundle =>
                     have known : state.ironwood.anchors.contains ironwoodBundle.anchor = true := by
                       simpa [ironwoodOption] using (require_success _ _).mp ironwoodAnchors
@@ -657,10 +657,10 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
       subst era
       simp [prepareBlock, selectAt_next, activation] at success
     cases transactions : block.transactions with
-    | nil => simp [prepareBlock, selectAt_next, activation, supported, transactions, require, bind, Except.bind] at success
+    | nil => simp [prepareBlock, selectAt_next, activation, transactions, require, bind, Except.bind] at success
     | cons coinbase ordinary =>
-      simp only [prepareBlock, selectAt_next, activation, supported, transactions, except_bind_success, except_mapError_success,
-        exists_unit, Except.ok.injEq] at success
+      simp only [prepareBlock, selectAt_next, activation, transactions, except_bind_success, except_mapError_success,
+        exists_unit] at success
       rcases success with ⟨shape, _, headers, bip30, checked, coinbaseShape, height, shielded, hasInputs,
         bundle, founders, coinbaseOrchardNullifiers, orchardChecked, orchardAnchors,
         coinbaseIronwoodNullifiers, ironwoodChecked, ironwoodAnchors, coinbasePoolCheck, folded,
@@ -668,7 +668,7 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
       cases output : coinbaseOutputValue state.profile.consensus coinbase with
       | none => simp [output] at remaining
       | some value =>
-          simp only [output, except_bind_success, except_pure_success, exists_unit, Except.ok.injEq] at remaining
+          simp only [output, except_bind_success, Except.ok.injEq] at remaining
           cases claim : checkedCoinbaseClaimAndDelta
               (policy state.profile.consensus (state.height + 1) era).rewards
               state.profile.consensus (state.height + 1) value folded.fees state.nsmValueBalance with
@@ -706,14 +706,14 @@ theorem prepareBlock_success_foldInvariant (state : State) (block : Block) (rece
                         ordinary folded initial ordinaryChecked
                       have coinbaseKnown : SourceOrchardBundleAnchor state coinbase.orchard := by
                         cases orchardOption : coinbase.orchard with
-                        | none => simp [SourceOrchardBundleAnchor, orchardOption]
+                        | none => simp [SourceOrchardBundleAnchor]
                         | some orchardBundle =>
                             have known : state.orchard.anchors.contains orchardBundle.anchor = true := by
                               simpa [orchardOption] using (require_success _ _).mp orchardAnchors
                             simpa only [SourceOrchardBundleAnchor, SourceKnownOrchardBundleAnchor] using known
                       have coinbaseIronwoodKnown : SourceIronwoodBundleAnchor state coinbase.ironwood := by
                         cases ironwoodOption : coinbase.ironwood with
-                        | none => simp [SourceIronwoodBundleAnchor, ironwoodOption]
+                        | none => simp [SourceIronwoodBundleAnchor]
                         | some ironwoodBundle =>
                             have known : state.ironwood.anchors.contains ironwoodBundle.anchor = true := by
                               simpa [ironwoodOption] using (require_success _ _).mp ironwoodAnchors
@@ -738,17 +738,17 @@ an Orchard tree, anchor, nullifier set, or balance from a snapshot. -/
 theorem initializeGenesis_orchard_empty (profile : Profile) (block : Block) (receipt : Receipt) (state : State)
     (success : initializeGenesis profile block receipt = .ok state) :
     state.orchard = emptyOrchardState := by
-  simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure, Functor.map, Except.map] at success
+  simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure] at success
   repeat (any_goals (split at success <;> simp_all [genesisState]))
-  all_goals subst_vars <;> simp_all [genesisState]
+  all_goals subst_vars <;> simp_all
 
 /-- Initialization independently creates Ironwood's empty tree and index. -/
 theorem initializeGenesis_ironwood_empty (profile : Profile) (block : Block) (receipt : Receipt) (state : State)
     (success : initializeGenesis profile block receipt = .ok state) :
     state.ironwood = emptyOrchardState := by
-  simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure, Functor.map, Except.map] at success
+  simp only [initializeGenesis, require, bind, Except.bind, pure, Except.pure] at success
   repeat (any_goals (split at success <;> simp_all [genesisState]))
-  all_goals subst_vars <;> simp_all [genesisState]
+  all_goals subst_vars <;> simp_all
 
 theorem initializeGenesis_stateInvariant (profile : Profile) (block : Block) (receipt : Receipt) (state : State)
     (success : initializeGenesis profile block receipt = .ok state) : StateInvariant state := by
@@ -972,8 +972,7 @@ theorem noBip30Overwrite_success_vacant (table : UtxoTable) (transactions : List
           have lookupEntry := (utxoEntryGE_find table low).trans found
           rcases entry with ⟨point, value⟩
           change point.hash = transaction.hash at same
-          have reflexive (hash : Hash32) : (hash != hash) = false := by simp
-          simp [lookupEntry, same, reflexive] at selected
+          simp [lookupEntry, same] at selected
 
 theorem prepareBlock_success_vacant (state : State) (block : Block) (receivedAt : Nat)
     (prepared : Prepared) (success : prepareBlock state block receivedAt = .ok prepared) :
@@ -986,10 +985,10 @@ theorem prepareBlock_success_vacant (state : State) (block : Block) (receivedAt 
         subst era
         simp [prepareBlock, selectAt_next, activation] at success
       cases transactions : block.transactions with
-      | nil => simp [prepareBlock, selectAt_next, activation, supported, transactions, require] at success
+      | nil => simp [prepareBlock, selectAt_next, activation, transactions, require] at success
       | cons coinbase ordinary =>
-          simp only [prepareBlock, selectAt_next, activation, supported, transactions, except_bind_success, except_mapError_success,
-            exists_unit, Except.ok.injEq] at success
+          simp only [prepareBlock, selectAt_next, activation, transactions, except_bind_success, except_mapError_success,
+            exists_unit] at success
           rcases success with ⟨_, _, _, bip30, _⟩
           exact noBip30Overwrite_success_vacant _ _ ((require_success _ _).mp bip30)
 

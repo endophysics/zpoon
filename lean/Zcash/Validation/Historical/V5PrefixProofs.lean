@@ -61,8 +61,9 @@ theorem projectPredecessor_success {sha : LegacyHash} {hash : V5Hash} {raw : Byt
     exact ⟨.inl checked.1, checked.2⟩
   | v5 v =>
     have checked : V5ComputedProjection.fromView hash index v = .ok tx := by
-      cases projected : V5ComputedProjection.fromView hash index v <;>
-        simpa [projectPredecessor, projected] using computed
+      cases projected : V5ComputedProjection.fromView hash index v with
+      | error error => simp [projectPredecessor, projected] at computed
+      | ok actual => simpa [projectPredecessor, projected] using computed
     have atIndex : V5ComputedProjection.computedAt hash blockView index = .ok tx := by
       simpa [V5ComputedProjection.computedAt, wireAt] using checked
     obtain ⟨_, bound⟩ := V5ComputedProjection.computedAt_success_blockComputed source wireAt atIndex

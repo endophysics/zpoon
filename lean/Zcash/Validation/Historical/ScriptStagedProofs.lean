@@ -82,7 +82,7 @@ theorem checkM_script_error_replayed (exchange : List Request → List Reply)
         cases rejected
       | ok u =>
         cases u
-        simp only [checkM, collected, checked, Except.error.injEq, Error.script.injEq] at rejected
+        simp only [checkM, collected, checked] at rejected
         obtain ⟨rfl, rfl, rfl⟩ := rejected
         rfl
     | context => simp only [checkM, collected] at rejected; cases rejected

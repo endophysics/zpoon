@@ -101,12 +101,12 @@ theorem plan_run_certified (s : Sinsemilla) (context : NoteTreeStaged.Context)
     (fun i h => (orchard i h).capacity) (fun i h => (ironwood i h).capacity)
   have a : leafCount inputs.orchard ≤ prepared.orchardCommitments := by
     cases h : inputs.orchard with
-    | none => simp [leafCount, h]
-    | some i => simpa [leafCount, h, Pool.commitments, (orchard i h).needed]
+    | none => simp [leafCount]
+    | some i => simp [leafCount, Pool.commitments, (orchard i h).needed]
   have b : leafCount inputs.ironwood ≤ prepared.ironwoodCommitments := by
     cases h : inputs.ironwood with
-    | none => simp [leafCount, h]
-    | some i => simpa [leafCount, h, Pool.commitments, (ironwood i h).needed]
+    | none => simp [leafCount]
+    | some i => simp [leafCount, Pool.commitments, (ironwood i h).needed]
   omega
 /-- Successful production preparation supplies both certified sources and the
 resource bound consumed by the ideal scheduler. -/
