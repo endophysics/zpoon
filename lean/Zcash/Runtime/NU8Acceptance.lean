@@ -188,7 +188,8 @@ private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : L
     | .ok t => pure t
   log.modify ([("transparent",NU8PolicyProviders.report t.observations),
     ("old",.arr (t.old.records.toArray.map oldRecord))] ++ ·)
-  match (Transparent.check c.prepared p.scripts.pq.identity t.answers t.old).mapError transparentError with
+  match (Transparent.checkLocal p.scripts.legacy.script c.prepared p.scripts.pq.identity t.answers t.old).mapError
+      transparentError with
   | .error e => return .error e
   | .ok _ => pure ()
   let shieldedTrace ← IO.mkRef []
@@ -226,7 +227,8 @@ private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Ec
   let mode : Parallel.PQRealization := match pq.mode with
     | .native => .native
     | .localBonsai identity => .localBonsai identity
-  let impl : Parallel.Realization := ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded⟩
+  let impl : Parallel.Realization :=
+    ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded,p.scripts.legacy.script.name⟩
   let k ← p.shieldedLimits.get
   let limits : Parallel.Limits := {
     workers, oldTranscriptBytes := ← p.oldTranscriptLimit.get
@@ -335,6 +337,8 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
     ("stages",toJson (← stages.get))] ++ origin ++ logged
   let fields := if p.localSinsemilla then ("actionMode",.str "local-sinsemilla") :: fields else fields
   let fields := if p.localPedersen then ("saplingTreeMode",.str "local-pedersen") :: fields else fields
+  let script := p.scripts.legacy.script
+  let fields := if script.enabled then ("scriptMode",.str script.name) :: fields else fields
   let details ← match result with
     | .ok verified => pure [("status",.str "ok"),("charges",charges verified.charges)]
     | .error e => do
@@ -465,6 +469,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     (shieldedLimits : NU8MixedShieldedWire.Limits)
     (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes)
     (localCheck : Option LocalCheck := none) : IO Unit := do
+  let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
   let (localSinsemilla,args) := sinsemillaOption args
   let (redpallas,args) := localOption localCheck args
@@ -484,7 +489,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
   let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩
-    legacyH600 localSinsemilla localPedersen) basis
+    legacyH600 localSinsemilla localPedersen script) basis
   let co := before.profile.consensus
   let label := match basis with
     | .suppliedFunded => "supplied-funded"
@@ -497,7 +502,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let limits ← IO.mkRef shieldedLimits
   let deadline ← IO.mkRef headerDeadlineMs
   let oldLimit ← IO.mkRef oldTranscriptLimit
-  let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
+  let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
     headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode⟩
   try

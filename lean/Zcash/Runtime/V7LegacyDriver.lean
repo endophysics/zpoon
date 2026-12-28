@@ -4,6 +4,7 @@ public import Zcash.Experimental.NU8.Authorization.LegacyExec
 public import Zcash.Runtime.TypedCoinInput
 public import Zcash.Runtime.TypedCoinReport
 public import Zcash.Runtime.Historical.ScriptTrace
+public import Zcash.Runtime.NU8ScriptBackend
 public import Zcash.Runtime.NU8Framing
 meta import Zcash.Experimental.NU8.Authorization.LegacyExec
 meta import Zcash.Runtime.TypedCoinInput
@@ -17,15 +18,15 @@ open Lean Zcash.Network.Historical Zcash.Pools.Transparent.Script
 open Zcash.Experimental.NU8 Zcash.Experimental.NU8.Authorization.Legacy
 open Zcash.Runtime.Historical Zcash.Runtime.WireV7.Transport
 
-private def answer (backend : ScriptBackend.Backend) (id : String) (job : Nat)
+def answer (backend : ScriptBackend.Backend) (id : String) (job : Nat)
     (input : Job) (ordinal : Nat) (pending : VM.Event) : IO VM.Event := do
   let context := Json.mkObj [("id", toJson id), ("job", dec job),
     ("occurrence", toJson input.occurrence), ("index", toJson input.context.inputIndex),
     ("event", toJson ordinal), ("message", .str (encodeHex input.message.val))]
   match pending with
   | .attempt _ => throw (IO.userError "local candidate is not a primitive request")
-  | .hash .. => backend.call context pending
-  | .verify trial .. => backend.call context (.verify trial input.message.val false)
+  | .hash .. => NU8ScriptBackend.call backend context pending
+  | .verify trial .. => NU8ScriptBackend.call backend context (.verify trial input.message.val false)
 
 def render (record : Record) (result : Except VM.Failure Unit) : Json :=
   let input := record.input

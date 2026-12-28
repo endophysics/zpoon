@@ -139,6 +139,7 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
       let exchange ← if let some trace := saplingTrace then
         pure ([("saplingTreeMode", .str "local-pedersen"), ("sapling", .arr (← trace.get))] ++ exchange)
         else pure exchange
+      let exchange := if old.script.enabled then ("scriptMode",.str old.script.name) :: exchange else exchange
       traces.modify (·.push (.mkObj ([("session",toJson session),("generation",toJson c.generation),
         ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
         ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
@@ -231,6 +232,7 @@ an actual replay, never a caller-provided inventory, score, or tip. -/
 def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     (tree : TreeControl := fun _ => none)
     (localCheck : Option NU8Acceptance.LocalCheck := none) : IO Unit := do
+  let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
   let maxFrame := 32 * 1024 * 1024
   let (limit,args) := match args with
@@ -250,13 +252,13 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let some height := root.toNat? | throw (IO.userError "expected historical observation height")
   let monitor : NoteTree.Supervision := {broken := ← IO.mkRef false}
   let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩
-    legacy (some height) (some monitor) localSinsemilla localPedersen
+    legacy (some height) (some monitor) localSinsemilla localPedersen script
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
   let mut state : Session := {book := start replay.controller session ⟨.missing,0,none⟩}
   let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
     (← NoteTree.Backend.create native).supervise monitor, (← NoteTree.Backend.createSapling native).supervise monitor,
-    true,← IO.mkRef replay.controller.generation,{},none⟩
-  let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai,
+    true,← IO.mkRef replay.controller.generation,script,none⟩
+  let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
     ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,

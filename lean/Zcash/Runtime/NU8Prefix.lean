@@ -12,6 +12,7 @@ namespace Zcash.Runtime.NU8Prefix
 open Lean Zcash.Types Zcash.Runtime.Historical
 open Zcash.Chain.Historical.Branch
 open Zcash.Experimental.NU8
+open Zcash.Validation.Historical
 
 structure Inputs where
   profile : System.FilePath
@@ -40,7 +41,7 @@ def decodeProfile (bytes : ByteArray) : Except String Zcash.Network.Historical.P
 external schedule. Never overlay a generic or already scheduled profile. -/
 def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
     (supervision : Option NoteTree.Supervision := none) (localSinsemilla := false)
-    (localPedersen := false) : IO Replay := do
+    (localPedersen := false) (script : ScriptLocal.Profile := {}) : IO Replay := do
   let bytes ← IO.FS.readBinFile input.profile
   let profile ← IO.ofExcept (decodeProfile bytes)
   let line ← IO.FS.readFile input.initPath
@@ -78,7 +79,7 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
   let trees := fun (b : NoteTree.Backend) => (supervision.map b.supervise).getD b
   let p : BranchProbe.Providers := ⟨input.sha, input.blake, ← History.Backend.create input.blake,
     trees (← NoteTree.Backend.create input.native), trees (← NoteTree.Backend.createSapling input.native),
-    true, ← IO.mkRef 0, {}, none⟩
+    true, ← IO.mkRef 0, script, none⟩
   try
     let file ← IO.FS.Handle.mk input.advance .read
     let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
@@ -110,8 +111,10 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
     if let some s := supervision then s.confirm
 
 /-- The modern-only worker cannot opt into a partial prefix. -/
-def replay (input : Inputs) (legacyH600 := false) (localSinsemilla := false) (localPedersen := false) : IO Replay :=
+def replay (input : Inputs) (legacyH600 := false) (localSinsemilla := false) (localPedersen := false)
+    (script : ScriptLocal.Profile := {}) : IO Replay :=
   replayTo input legacyH600 none (localSinsemilla := localSinsemilla) (localPedersen := localPedersen)
+    (script := script)
 
 private def typedEntry (entry : OutPoint × Coins.Coin) : Json :=
   let (point, coin) := entry

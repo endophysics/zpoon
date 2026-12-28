@@ -24,6 +24,7 @@ structure Realization where
   pqNativeBuild : PQ.Build
   pqMode : PQRealization
   shieldedExecutable : String
+  scriptMode : String := "native"
   deriving DecidableEq
 
 def Realization.build (r : Realization) : PQ.Build :=

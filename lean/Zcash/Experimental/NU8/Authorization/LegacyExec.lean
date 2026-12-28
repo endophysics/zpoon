@@ -4,6 +4,7 @@ public import Zcash.Experimental.NU8.Authorization.Legacy
 public import Zcash.Experimental.NU8.Authorization.Scope
 public import Zcash.Pools.Transparent.Script.VM.Exec
 public import Zcash.Pools.Transparent.Script.VM.Replay
+public import Zcash.Validation.Historical.ScriptLocalExec
 
 @[expose] public section
 
@@ -11,6 +12,22 @@ namespace Zcash.Experimental.NU8.Authorization.Legacy
 open Zcash.Network.Historical Zcash.Pools.Transparent.Script
 
 def program (input : Job) := VM.execute input.context input.unlock input.lock
+
+/-- Only selected owners are checked here. Unlike the preactivation extension
+over `ScriptSha`, NU8's verifier-only mode leaves all VM hashes residual. -/
+def scriptEventCheck (profile : Zcash.Validation.Historical.ScriptLocal.Profile) : VM.Event → Bool
+  | .attempt _ => true
+  | .hash _ a input output =>
+    match profile.hash with
+    | none => true
+    | some hash => output == (hash a input).val
+  | .verify trial digest valid =>
+    match profile.verify with
+    | none => true
+    | some verify => digest.size == 32 && valid == verify trial.candidate.key trial.der digest
+
+def scriptCheck (profile : Zcash.Validation.Historical.ScriptLocal.Profile) (records : List Record) : Bool :=
+  !profile.enabled || records.all fun r => r.events.all (scriptEventCheck profile)
 
 /-- Replay consumes one event at each suspension. Width alone is insufficient:
 each verification must have used this input's actual concrete message. -/

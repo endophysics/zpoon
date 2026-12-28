@@ -177,12 +177,13 @@ private theorem tracked_reply {observed answer ordinal event world reply after}
 
 /-- An isolated lazy pipe and fault slot per input. -/
 private def scriptTask (path fallback : String)
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile)
     (drive : ScriptBackend.Backend → IO.Ref Nat → IO (List VM.Event × Except VM.Failure Unit))
     (render : List VM.Event → Nat → Except VM.Failure Unit → Sample α ε) :
     IO (Sample α ε) := do
   let observed ← IO.mkRef 0
   let run : IO _ := do
-    let backend ← ScriptBackend.Backend.create path
+    let backend ← ScriptBackend.Backend.create path script
     try
       let (events, verdict) ← drive backend observed
       let count := events.length
@@ -192,9 +193,10 @@ private def scriptTask (path fallback : String)
     finally backend.stop
   try run catch e => return failed (.provider s!"{fallback}: {e}") (← observed.get)
 
-def legacySample (path id : String) (job : Nat) (input : Legacy.Job) :
+def legacySample (path id : String) (job : Nat) (input : Legacy.Job)
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile := {}) :
     IO (Sample Legacy.Record VM.Failure) :=
-  scriptTask path "legacy-provider" (fun b => driveLegacy b id job input)
+  scriptTask path "legacy-provider" script (fun b => driveLegacy b id job input)
     fun events count verdict =>
       let record : Legacy.Record := ⟨input, events⟩
       completed record (V7LegacyProbe.render record verdict) count (report (legacySite input) verdict)
@@ -236,21 +238,24 @@ def pqSample (backend : V7PQ.Backend) (id : String) (session : PQ.Session) (inpu
         return completed record (V7PQ.render record detail) count (report (pqSite input) verdict)
   catch e => return failed (.provider s!"legacy-provider: {e}")
 
-def oldSample (path : String) (identity : Json) (job : Nat) (input : OldScript.Job) :
+def oldSample (path : String) (identity : Json) (job : Nat) (input : OldScript.Job)
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile := {}) :
     IO (Sample OldScript.Record VM.Failure) :=
-  scriptTask path "old-script-provider" (fun b => driveOld b identity job input)
+  scriptTask path "old-script-provider" script (fun b => driveOld b identity job input)
     fun events count verdict =>
       let record : OldScript.Record := ⟨input.occurrence, input.input, events⟩
       completed record (NU8OldScript.observation events) count (report (oldSite input) verdict)
 
-def legacyTask (path id : String) (job : Nat) (input : Legacy.Job) :=
-  invoke (legacySample path id job input)
+def legacyTask (path id : String) (job : Nat) (input : Legacy.Job)
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile := {}) :=
+  invoke (legacySample path id job input script)
 
 def pqTask (backend : V7PQ.Backend) (id : String) (session : PQ.Session) (input : PQ.Job) :=
   invoke (pqSample backend id session input)
 
-def oldTask (path : String) (identity : Json) (job : Nat) (input : OldScript.Job) :=
-  invoke (oldSample path identity job input)
+def oldTask (path : String) (identity : Json) (job : Nat) (input : OldScript.Job)
+    (script : Zcash.Validation.Historical.ScriptLocal.Profile := {}) :=
+  invoke (oldSample path identity job input script)
 
 def legacyPrefix (outcomes : List (Outcome Legacy.Record VM.Failure)) :
     Except CollectFailure V7LegacyProbe.Attempt :=
@@ -282,17 +287,19 @@ def collect (pool : NU8ParallelPool.Pool) (backends : NU8PolicyProviders.Backend
     (sourceIdentity : Json) (p : Policy.Prepared) (oldLimit : Nat) : IO (Except CollectFailure Collected) :=
   (do
     let path := backends.legacy.path
+    let script := backends.legacy.script
     let job := p.request.parameters.job
     let binding := Legacy.binding p.flight.context.profile p.request
     let session : PQ.Session := ⟨binding, backends.pq.identity⟩
     let legacyAttempt ← family pool "legacy" V7LegacyProbe.maxBytes
-      (Legacy.jobs p.proposal) legacySite (legacyTask path identity job) legacyPrefix
+      (Legacy.jobs p.proposal) legacySite (fun j => legacyTask path identity job j script) legacyPrefix
     let pqAttempt ← family pool "pq" V7PQ.maxBytes
       (PQ.jobs p.proposal) pqSite (pqTask backends.pq identity session) pqPrefix
     let oldJobs ← match OldScript.plan p with
       | .error e => throw (.oldPlan e)
       | .ok jobs => pure jobs
-    let old ← family pool "old" oldLimit oldJobs oldSite (oldTask path sourceIdentity job) (oldPrefix binding oldLimit)
+    let old ← family pool "old" oldLimit oldJobs oldSite
+      (fun j => oldTask path sourceIdentity job j script) (oldPrefix binding oldLimit)
     let legacy : Legacy.Transcript := ⟨binding, legacyAttempt.records⟩
     let pqTranscript : PQ.Transcript := ⟨session, pqAttempt.records⟩
     let observations : NU8PolicyProviders.Collected := ⟨legacy, pqTranscript, legacyAttempt, pqAttempt⟩

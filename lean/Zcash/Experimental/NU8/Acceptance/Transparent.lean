@@ -51,4 +51,33 @@ def check (p : Policy.Prepared) (build : PQ.Build) (answers : Policy.Answers)
   let _ ← (OldScript.finish Zcash.Primitives.Blake2b256.Model.hash p old).mapError oldFailure
   return result
 
+open Zcash.Validation.Historical
+
+def scriptCheck (profile : ScriptLocal.Profile) (answers : Policy.Answers)
+    (old : OldScript.Transcript) : Bool :=
+  Legacy.scriptCheck profile answers.legacy.records &&
+    (!profile.enabled || old.records.all fun r => r.events.all (Legacy.scriptEventCheck profile))
+
+/-- The selected readback cannot produce a verdict. The ordinary consumer
+first establishes source, replay and digest association. Only its reached
+negative prefix is rechecked; a later family cannot reorder an earlier
+failure. A successful result binds both transcript families. -/
+def guardResult (profile : ScriptLocal.Profile) (answers : Policy.Answers) (old : OldScript.Transcript) :
+    Except Failure Policy.PolicyChecked → Except Failure Policy.PolicyChecked
+  | .error (.consensusPolicy (.authorization "legacyScript")) =>
+    if Legacy.scriptCheck profile answers.legacy.records then
+      .error (.consensusPolicy (.authorization "legacyScript"))
+    else .error (.providerPolicy (.authorization "association"))
+  | .error (.consensusScript j i e) =>
+    if scriptCheck profile answers old then .error (.consensusScript j i e)
+    else .error (.providerOld .association)
+  | .error e => .error e
+  | .ok r =>
+    if scriptCheck profile answers old then .ok r
+    else .error (.providerPolicy (.authorization "association"))
+
+def checkLocal (profile : ScriptLocal.Profile) (p : Policy.Prepared) (build : PQ.Build)
+    (answers : Policy.Answers) (old : OldScript.Transcript) : Except Failure Policy.PolicyChecked :=
+  guardResult profile answers old (check p build answers old)
+
 end Zcash.Experimental.NU8.Acceptance.Transparent

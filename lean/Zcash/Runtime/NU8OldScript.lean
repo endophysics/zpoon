@@ -2,6 +2,7 @@ module
 
 public import Zcash.Experimental.NU8.Acceptance.OldScript
 public import Zcash.Runtime.Historical.ScriptTrace
+public import Zcash.Runtime.NU8ScriptBackend
 public import Zcash.Runtime.NU8Framing
 meta import Zcash.Experimental.NU8.Acceptance.OldScript
 meta import Zcash.Runtime.Historical.ScriptTrace
@@ -18,7 +19,7 @@ open Zcash.Pools.Transparent.Script
 /-- The limit concerns transcript transport, not consensus validity. -/
 def maxTranscriptBytes : Nat := 16 * 1024 * 1024
 
-private def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Nat)
+def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Nat)
     (j : Job) (ordinal : Nat) (event : VM.Event) : IO VM.Event := do
   let context := Json.mkObj [("source", identity), ("job", toJson job),
     ("transaction", toJson j.occurrence),
@@ -26,14 +27,14 @@ private def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Na
     ("branch", toJson j.tx.branch), ("input", toJson j.input), ("ordinal", toJson ordinal)]
   match event with
   | .attempt _ => throw (IO.userError "old-script protocol: unexpected local attempt")
-  | .hash .. => backend.call context event
+  | .hash .. => NU8ScriptBackend.call backend context event
   | .verify trial .. =>
     match ← Zcash.Validation.Historical.ScriptDigest.messageM backend.localBlakeFor
         job j.occurrence j.signing j.previous j.input ordinal trial with
     | .error (.schedule (.batch .inputLimit)) | .error (.zip (.batch .inputLimit)) =>
       backend.refuse .resource "old-script digest input limit"
     | .error e => throw (IO.userError s!"old-script digest: {reprStr e}")
-    | .ok (.ready digest) => backend.call context (.verify trial digest.val false)
+    | .ok (.ready digest) => NU8ScriptBackend.call backend context (.verify trial digest.val false)
     | .ok (.sha256d _) => throw (IO.userError "non-modern demand for V5/V6 Script")
 
 def observation (events : List VM.Event) : Json :=

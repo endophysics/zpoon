@@ -36,9 +36,10 @@ structure Backend where private mk ::
   path : String
   session : IO.Ref (Option Session)
   fault : IO.Ref (Option Failure)
+  script : Zcash.Validation.Historical.ScriptLocal.Profile
 
-def Backend.create (path : String) : IO Backend := do
-  pure ⟨path, ← IO.mkRef none, ← IO.mkRef none⟩
+def Backend.create (path : String) (script : Zcash.Validation.Historical.ScriptLocal.Profile := {}) : IO Backend := do
+  pure ⟨path, ← IO.mkRef none, ← IO.mkRef none, script⟩
 
 /-- The typed cause is set at the point of refusal, not inferred from exception text. -/
 def Backend.takeFailure (backend : Backend) : IO (Option Failure) :=

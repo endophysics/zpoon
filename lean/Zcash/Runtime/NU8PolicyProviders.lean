@@ -9,6 +9,7 @@ namespace Zcash.Runtime.NU8PolicyProviders
 
 open Lean Zcash.Network.Historical Zcash.Experimental.NU8
 open Zcash.Runtime.Historical
+open Zcash.Validation.Historical
 
 structure Backends where
   legacy : ScriptBackend.Backend
@@ -16,9 +17,10 @@ structure Backends where
 
 /-- The legacy worker is opened lazily; PQ invokes its pinned executable per call. -/
 def setup (legacyPath pqPath binarySha256 lockSha256 lockFile : String) (trace : Bool := false)
-    (localBonsai : Bool := false) : IO Backends := do
+    (localBonsai : Bool := false) (script : ScriptLocal.Profile := {}) : IO Backends := do
   let mode ← if localBonsai then V7PQ.localMode binarySha256 lockSha256 else pure .native
-  return ⟨← ScriptBackend.Backend.create legacyPath, ⟨pqPath, ⟨binarySha256, lockSha256⟩, lockFile, trace, mode⟩⟩
+  return ⟨← ScriptBackend.Backend.create legacyPath script,
+    ⟨pqPath, ⟨binarySha256, lockSha256⟩, lockFile, trace, mode⟩⟩
 
 def stop (b : Backends) : IO Unit := b.legacy.stop
 
