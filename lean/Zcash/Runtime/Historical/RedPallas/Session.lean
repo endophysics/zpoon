@@ -108,19 +108,20 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
   let some profile := ScriptLocal.select (flags.filter ScriptLocal.isFlag) | return ← usage
   unless flags.all (fun flag => ScriptLocal.isFlag flag || ["--redpallas-history", "--sinsemilla-history",
       "--concrete-sha-history", "--concrete-blake-history", "--local-pedersen",
-      "--local-recovery-keys", "--local-recovery"].contains flag) &&
+      "--local-recovery-keys", "--local-recovery", "--local-sprout"].contains flag) &&
       flags.eraseDups.length == flags.length do return ← usage
   let shaMode := flags.contains "--concrete-sha-history"
   let blakeMode := flags.contains "--concrete-blake-history"
   let orchard := flags.contains "--sinsemilla-history"
   let sapling := flags.contains "--local-pedersen"
+  let sprout := flags.contains "--local-sprout"
   let keys := flags.contains "--local-recovery-keys"
   let complete := flags.contains "--local-recovery"
   if keys && complete then return ← usage
   let recovery : Option RecoveryMode := if complete then some .complete else if keys then some .keys else none
   let pallas := flags.contains "--redpallas-history" || orchard
   if shaMode && blakeMode then return ← usage
-  unless pallas || redJubjub.isSome || sapling || recovery.isSome || profile.enabled do return ← usage
+  unless pallas || redJubjub.isSome || sapling || sprout || recovery.isSome || profile.enabled do return ← usage
   let mode := if shaMode then "--concrete-sha-history" else if blakeMode then "--concrete-blake-history" else "--checked-history"
   let genesis :: "--note-tree" :: native :: extra := rest | return ← usage
   let some (equihash, audit, inventory) := checkedHistoryOptions mode extra (sapling || recovery.isSome) | return ← usage
@@ -131,7 +132,7 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
     try
       serveCheckedHistory sha blake history notes genesis mode audit inventory
         (if pallas then some authorize else none) localNotes redJubjub equihash (if sapling then some pedersen else none)
-        (recovery.map fun selected => (selected.name, selected.recover)) profile
+        (recovery.map fun selected => (selected.name, selected.recover)) profile sprout
       return 0
     finally
       notes.stop

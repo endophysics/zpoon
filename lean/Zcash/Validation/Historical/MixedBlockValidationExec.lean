@@ -6,6 +6,7 @@ public import Zcash.Validation.Historical.HistoryStaged
 public import Zcash.Validation.Historical.MixedBlockCommitmentsExec
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStaged
 public import Zcash.Validation.Historical.MixedBlockValidationSpec
+public import Zcash.Validation.Historical.ConcreteSprout
 public import Zcash.Validation.Historical.NoteTreeValidation
 public import Zcash.Validation.Historical.SaplingTreeValidation
 public import Zcash.Validation.Historical.SigopsExec
@@ -51,6 +52,10 @@ inductive Error where
   | noteTreeTransport (error : NoteTreeStaged.Error)
   | saplingTree (error : SaplingTreeValidation.Error)
   | saplingTreeTransport (error : SaplingTreeStaged.Error)
+  | sproutConstruction (error : SproutConstruction.Error)
+  | sproutNativeRefusal (kind : JobKind)
+  | sproutCurrentComparison
+  | sproutTraceComparison
   | saplingInputs (error : SaplingAuthorization.Error)
   | ironwoodRecovery (error : IronwoodRecovery.Error)
   | saplingRecovery (error : SaplingRecovery.Error)
@@ -134,6 +139,43 @@ def compareSapling (native : Completion) (computed : TreeState) : Except Error C
   if computed = native.sapling then .ok { native with sapling := computed }
   else .error (.saplingTree .comparison)
 
+abbrev SproutReady := ConcreteSprout.Ready
+
+/-- Derive the Sprout construction before making it available to either finisher.
+Missing anchors and spent capacity are candidate failures, not native verdicts. -/
+def prepareSprout (scope : Prepared) : Except Error (SproutReady scope) :=
+  (ConcreteSprout.prepare scope).mapError .sproutConstruction
+
+/-- Both native Sprout results are mandatory comparisons, never replacement data.
+The provider writes its input frontier; the historical checker instead reads the
+exact cache from the selected input tree. These can be different byte strings. -/
+def compareSprout (native : Completion) (computed : SproutConstruction.Result) : Except Error Completion :=
+  if native.sprout ≠ computed.current then .error .sproutCurrentComparison
+  else if native.trace ≠ computed.nativeTrace then .error .sproutTraceComparison
+  else .ok { native with sprout := computed.current, trace := computed.trace }
+
+def selectSprout {scope : Prepared} (selection : Option (SproutReady scope))
+    (completed : Completion) : Except Error Completion :=
+  match selection with
+  | none => .ok completed
+  | some ready => compareSprout completed ready.result
+
+@[simp]
+theorem selectSprout_none (scope : Prepared) (completed : Completion) :
+    selectSprout (scope := scope) none completed = .ok completed := rfl
+
+/-- An exact terminal Sprout refusal contradicts a successfully constructed
+local plan. An unrelated terminal refusal still belongs to the old receipt
+checker; an unattached receipt cannot be used to claim either kind of refusal. -/
+def checkSproutRefusal (scope : Prepared) (receipts : List Receipt) : Except Error Unit :=
+  match receipts.getLast? with
+  | some receipt =>
+    if (receipt.job.kind == .sproutAppend || receipt.job.kind == .sproutAnchorTrace) &&
+        !receipt.ok && exactFailedPrefix scope.prepared scope.prepared.jobs receipts then
+      .error (.sproutNativeRefusal receipt.job.kind)
+    else .ok ()
+  | none => .ok ()
+
 structure NoteFinalization where
   selected : CheckedHistory.Selection
   inputs : NoteTreeValidation.Inputs
@@ -169,7 +211,8 @@ def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed 
 append provider nor a caller chooses the installed tree values. -/
 @[no_expose]
 def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
-    (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt) : Except Error Accepted := do
+    (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt)
+    (sprout : Option (SproutReady scope) := none) : Except Error Accepted := do
   let checked ← checkHeader blake scope
   let computed ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen)
     (SaplingTreeValidation.plan scope.prepared scope.commitments.projection)).mapError .saplingTree
@@ -178,7 +221,8 @@ def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Si
   let _ ← (ScriptExecution.check blake scope.commitments.projection scope.prepared receipts).mapError .scriptExecution
   let modern ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
     (NoteTreeValidation.plan notes.inputs notes.native)).mapError .noteTree
-  let completed ← compareSapling modern computed
+  let compared ← compareSapling modern computed
+  let completed ← selectSprout sprout compared
   let parent ← planHistory checked notes completed
   let next ← (Plan.eval blake parent).mapError (fun e => .history (.history e))
   let installed ← (Plan.eval blake next).mapError (fun e => .history (.history e))
@@ -217,7 +261,8 @@ def finishM [Monad m] (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
     (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
-    (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt) : m (Except Error Accepted) :=
+    (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt)
+    (sprout : Option (SproutReady scope) := none) : m (Except Error Accepted) :=
   (do
     let checked ← ExceptT.mk (checkHeaderM exchange job scope)
     let tree ← ExceptT.mk ((·.mapError Error.saplingTreeTransport) <$>
@@ -232,12 +277,31 @@ def finishM [Monad m] (exchange : List Request → m (List Reply))
     let built ← ExceptT.mk ((·.mapError Error.noteTreeTransport) <$>
       NoteTreeStaged.run noteExchange (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
     let modern ← ExceptT.mk (pure (built.mapError Error.noteTree))
-    let completed ← ExceptT.mk (pure (compareSapling modern computed))
+    let compared ← ExceptT.mk (pure (compareSapling modern computed))
+    let completed ← ExceptT.mk (pure (selectSprout sprout compared))
     let parent ← ExceptT.mk (pure (planHistory checked notes completed))
     let next ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .parent parent)
     let installed ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .next next)
     let after ← ExceptT.mk (pure (installed.mapError historyFailure))
     pure (⟨checked, receipts, completed, after⟩ : Accepted) : ExceptT Error m Accepted).run
+
+/-- Pure selected completion of the already bound Sprout construction. -/
+def finishSprout (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+    (pedersen : Pedersen) (scope : Prepared) (ready : SproutReady scope)
+    (receipts : List Receipt) : Except Error Accepted := do
+  checkSproutRefusal scope receipts
+  finish blake sinsemilla pedersen scope receipts (some ready)
+
+/-- Staged selected completion consumes exactly the same bound construction. -/
+def finishSproutM [Monad m] (exchange : List Request → m (List Reply))
+    (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
+    (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
+    (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
+    (job noteJob : Nat) (scope : Prepared) (ready : SproutReady scope) (receipts : List Receipt) :
+    m (Except Error Accepted) :=
+  match checkSproutRefusal scope receipts with
+  | .error e => pure (.error e)
+  | .ok () => finishM exchange historyExchange noteExchange saplingExchange job noteJob scope receipts (some ready)
 
 /-- Staged exact construction followed immediately by the same root, policy,
 and preparation guards as `prepareFromResult`. No caller-supplied projection
@@ -291,6 +355,17 @@ def validateExact (sha : Zcash.Primitives.Sha256.Interpretation)
     (receipts : Zcash.Validation.Historical.Prepared → List Receipt) : Except Error Accepted := do
   let scope ← prepare sha blake state cursor receivedAt
   finish blake sinsemilla pedersen scope (receipts scope.prepared)
+
+/-- Raw selected route. The receipt supplier receives the same original
+preparation used for the construction, with no imported Sprout interpretation. -/
+def validateExactSprout (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+    (pedersen : Pedersen) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat)
+    (receipts : Zcash.Validation.Historical.Prepared → List Receipt) : Except Error Accepted := do
+  let scope ← prepare sha blake state cursor receivedAt
+  let ready ← prepareSprout scope
+  finishSprout blake sinsemilla pedersen scope ready (receipts scope.prepared)
 
 /-- The raw actor's only publication boundary. Preparation, note-tree
 compression, comparison and history must all complete before a state changes. -/

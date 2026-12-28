@@ -157,6 +157,8 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
     (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) : IO Unit := do
   let line ← IO.FS.readFile path
   let initial ← genesis line original
+  if p.localSprout && !ConcreteSprout.checkProfile initial.profile then
+    throw (IO.userError "initialize: sprout-empty-tree")
   if checkProfile.any (fun check => !check initial.profile) then
     throw (IO.userError "initialize: sapling-empty-tree")
   let realize := if original.isSome then withEquihash ∘ extend else extend
@@ -212,7 +214,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
 
 private def runWith (extend : Backend Transport → Backend Transport)
     (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String)
-    (profile : ScriptLocal.Profile := {}) : IO UInt32 := do
+    (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
   let original ← match extra with
@@ -220,7 +222,7 @@ private def runWith (extend : Backend Transport → Backend Transport)
     | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
     | _ => return 2
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
-    ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none⟩
+    ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none, localSprout⟩
   try
     serve p init original extend checkProfile
     return 0

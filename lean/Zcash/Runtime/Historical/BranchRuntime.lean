@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Chain.Historical.ScriptLocalExec
+public import Zcash.Chain.Historical.SproutExec
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.Historical.History
@@ -23,6 +23,7 @@ public structure Providers where
   sequence : IO.Ref Nat
   script : ScriptLocal.Profile := {}
   scriptChallenge : Option String := none
+  localSprout : Bool := false
 
 public abbrev Transport := ExceptT Failure IO
 
@@ -86,7 +87,8 @@ public def attemptWith (p : Providers) (limit : Nat)
   if c.generation ≥ limit then return .error .resource
   try
     let active := realize (← backend p)
-    let check := if p.script.enabled then validateScriptsM active p.script else validateM active
+    let check := if p.localSprout then validateSproutM active p.script
+      else if p.script.enabled then validateScriptsM active p.script else validateM active
     match ← (check c input).run with
     | .error e => return .error e
     | .ok result => return result
@@ -172,6 +174,14 @@ public def code : Failure → String
   | .finish (.scriptExecution (.script ..)) => "script"
   | .finish (.scriptExecution .association) => "script-association"
   | .finish (.saplingRecovery _) => "sapling-recovery-provider"
+  | .finish (.sproutConstruction .sourceMismatch) => "sprout-source"
+  | .finish (.sproutConstruction (.unknownAnchor ..)) => "sprout-anchor"
+  | .finish (.sproutConstruction (.anchorCapacity ..)) => "sprout-anchor-capacity"
+  | .finish (.sproutConstruction .globalCapacity) => "sprout-capacity"
+  | .finish (.sproutConstruction _) => "sprout-cache-provider"
+  | .finish (.sproutNativeRefusal _) => "sprout-native-refusal"
+  | .finish .sproutCurrentComparison => "sprout-current-comparison"
+  | .finish .sproutTraceComparison => "sprout-trace-comparison"
   | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"
   | .finish _ => "finish"

@@ -738,6 +738,11 @@ private def nativeCodeJson : NativeCode → String
 
 private def traceJson (trace : AnchorTrace) : Json := Json.mkObj [("txIndex", trace.txIndex), ("joinSplitIndex", trace.joinSplitIndex),
   ("inputRoot", hashText trace.inputRoot), ("inputFrontier", hexOfBytes trace.inputFrontier), ("outputRoot", hashText trace.outputRoot), ("outputFrontier", hexOfBytes trace.outputFrontier)]
+
+def sproutCompletionJson (completed : Completion) : Json := Json.mkObj [
+  ("root", hashText completed.sprout.root), ("frontier", hexOfBytes completed.sprout.frontier),
+  ("leafCount", toJson completed.sprout.leafCount), ("trace", .arr (completed.trace.toArray.map traceJson))]
+
 def recoveredJson (output : RecoveredOutput) : Json := Json.mkObj [("outputIndex", output.outputIndex), ("recipient", hexOfBytes output.recipient), ("value", output.value), ("plaintextVersion", output.plaintextVersion)]
 private def receiptJson (value : Receipt) : Json := Json.mkObj ([
   ("job", jobJson value.job), ("ok", value.ok), ("code", nativeCodeJson value.code), ("sigops", value.sigops),

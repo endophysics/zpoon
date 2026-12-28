@@ -11,7 +11,8 @@ open Zcash.Validation.Historical
 /-- Check the authorized receipts before the ordinary finisher can consume
 a supplied recovery answer. The Pedersen-only route retains its postflight. -/
 private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
-    (profile : ScriptLocal.Profile) (base : Backend Transport) : Backend Transport :=
+    (profile : ScriptLocal.Profile) (localSprout : Bool)
+    (base : Backend Transport) : Backend Transport :=
   { base with authorize := fun scope receipts => do
       let calls ← base.authorize scope receipts
       let (gate, pedersenRows, keyRows) :=
@@ -34,6 +35,11 @@ private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
           ("scriptMode", toJson profile.name) ::
           ("scriptTrace", Zcash.Runtime.Historical.ScriptTrace.traceJson calls.receipts) :: fields
           else fields
+        let fields := if localSprout then
+          ("sproutMode", toJson "local") ::
+            (recovered.toList.map (fun completed => ("sproutCompletion",
+              Zcash.Runtime.Historical.Protocol.sproutCompletionJson completed))) ++ fields
+          else fields
         let observed := Json.mkObj (fields ++ [
           ("job", toJson calls.noteJob), ("finished", toJson result.isOk),
           ("saplingTreeTrace", .arr (← (rounds.get : IO (Array Json)))), ("saplingRecoveryLocal", .arr reached)])
@@ -49,12 +55,14 @@ private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
 public def main (args : List String) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: options := args | return 2
   let (flags, tail) := options.span fun s =>
-    ScriptLocal.isFlag s || s == "--local-recovery-keys" || s == "--local-recovery"
+    ScriptLocal.isFlag s || s == "--local-recovery-keys" || s == "--local-recovery" || s == "--local-sprout"
+  unless flags.eraseDups.length == flags.length do return 2
+  let localSprout := flags.contains "--local-sprout"
   let some profile := ScriptLocal.select (flags.filter ScriptLocal.isFlag) | return 2
-  let recovery ← match flags.filter (fun s => !ScriptLocal.isFlag s) with
+  let recovery ← match (flags.erase "--local-sprout").filter (fun s => !ScriptLocal.isFlag s) with
     | [] => pure none
     | ["--local-recovery-keys"] => pure (some Zcash.Runtime.Historical.RecoveryMode.keys)
     | ["--local-recovery"] => pure (some Zcash.Runtime.Historical.RecoveryMode.complete)
     | _ => return 2
-  Zcash.Runtime.Historical.BranchProbe.runWith (localSapling recovery profile) (some ConcretePedersen.checkProfile)
-    (sha :: blake :: native :: init :: mode :: tail) profile
+  Zcash.Runtime.Historical.BranchProbe.runWith (localSapling recovery profile localSprout) (some ConcretePedersen.checkProfile)
+    (sha :: blake :: native :: init :: mode :: tail) profile localSprout
