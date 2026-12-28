@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,6 +28,55 @@ FAULTS = {
     'omitted-aad-padding': ('aad ++ pad16 aad ++ ciphertext', 'aad ++ ciphertext',
                             'RFC ciphertext or tag differs'),
 }
+
+REFINEMENT = 'error: Zcash/Primitives/ChaCha20Poly1305/EthLib/Refinement.lean:'
+WRONG_TAG = '54:2: Tactic `rfl` failed: The left-hand side'
+AUTH_GOAL = 'Except.error ChaCha20Poly1305Error.authenticationFailed'
+MAC = '535:64: unsolved goals'
+AAD = 'aad.data.toList ++ Rfc8439.pad16 aad.data.toList ++ '
+CIPHERTEXT = 'ciphertext.data.toList ++ Rfc8439.pad16 ciphertext.data.toList ++ '
+LENGTHS = 'leBytes 8 aad.size ++ leBytes 8 ciphertext.size'
+RFC_MAC = AAD + CIPHERTEXT + LENGTHS
+PROOF_TARGETS = {
+    # decrypt_eq_error_of_tag_ne
+    'tag-omission': (WRONG_TAG, ('⊢ (do Except.ok () if True then crypt key 1 nonce ciphertext', AUTH_GOAL)),
+    'partial-tag': (WRONG_TAG, ('⊢ (do Except.ok () if List.take 15', 'List.take 15 (Vector.toList tag)', AUTH_GOAL)),
+    # encrypt_size
+    'wrong-message-counter': ('34:14: unsolved goals', ('hc : crypt key 1 nonce plaintext',
+        '(match crypt key 0 nonce plaintext with', '⊢ ciphertext.size = plaintext.size')),
+    # poly1305Key_eq_spec
+    'wrong-one-time-counter': ('517:2: unsolved goals', ('⊢ (block key 1 nonce)[k] = (block key 0 nonce)[k]',)),
+    # macData_eq_spec
+    'swapped-mac-lengths': (MAC, ('⊢ ' + AAD + CIPHERTEXT + 'leBytes 8 ciphertext.size ++ leBytes 8 aad.size = ' +
+                             RFC_MAC,)),
+    'omitted-aad-padding': (MAC, ('⊢ aad.data.toList ++ ' + CIPHERTEXT + LENGTHS + ' = ' + RFC_MAC,)),
+}
+TAG_CASCADE = ('605:19: Invalid projection:', '605:4: Type mismatch')
+PROOF_CASCADE = {
+    'tag-omission': TAG_CASCADE,
+    'partial-tag': TAG_CASCADE,
+    'wrong-message-counter': ('38:12: Invalid projection:', '79:14: unsolved goals',
+        '83:13: Tactic `cases` failed', '101:14: unsolved goals', '105:13: Tactic `cases` failed',
+        '568:13: Tactic `cases` failed', '573:12: Insufficient number of fields'),
+}
+
+
+def targeted_proof_failure(directory, name, exit_code):
+    if type(exit_code) is not int or exit_code != 1:
+        return False
+    errors = []
+    for stream in ('stdout', 'stderr'):
+        for block in re.split(r'(?m)^(?=(?:error|warning): )', (directory / f'proof.{stream}').read_text()):
+            line = block.partition('\n')[0]
+            if line.startswith('error: ') and line != 'error: build failed':
+                errors.append((line, block))
+    primary, goal = PROOF_TARGETS[name]
+    if not errors or errors[0][0] != REFINEMENT + primary:
+        return False
+    diagnostic = ' '.join(errors[0][1].split())
+    cascade = tuple(REFINEMENT + prefix for prefix in PROOF_CASCADE.get(name, ()))
+    return all(fragment in diagnostic for fragment in goal) and all(
+        line.startswith(cascade) for line, _ in errors[1:])
 
 
 def execute(root, directory, label, command):
@@ -77,10 +127,8 @@ def run(repo, out):
             else:
                 summary['outcome'] = 'unclassified-runtime'
             if name in FAULTS:
-                diagnostic = (destination / 'proof.stdout').read_text() + (destination / 'proof.stderr').read_text()
-                summary['proofOutcome'] = ('protected-refinement-failed' if proof['exit'] and
-                    'error: Zcash/Primitives/ChaCha20Poly1305/EthLib/Refinement.lean:' in diagnostic else
-                    'refinement-unclassified')
+                summary['proofOutcome'] = ('protected-refinement-failed'
+                    if targeted_proof_failure(destination, name, proof['exit']) else 'refinement-unclassified')
             results.append(summary)
     (out / 'faults.json').write_text(json.dumps(results, indent=2) + '\n')
 

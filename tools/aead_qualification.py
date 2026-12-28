@@ -8,8 +8,31 @@ from pathlib import Path
 import random
 import re
 
+import ironwood_recovery_reference as iron_ref
 from ironwood_recovery_reference import ROLES, _block
 from sapling_recovery_reference import source_outputs
+from v6_reference import _header
+
+H425_RAW = '475473cb73255e6c38b4a47e01bf5bb4a8f612f95ce6b45f79185b19932b8503'
+H425_PROFILE = 'f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e'
+IRONWOOD_BRANCH = 0x37A5165B
+SDK_EXECUTABLE = 'sdk-build/release/ironwood-recovery-component-sdk'
+SDK_EXECUTABLE_SHA256 = '9c8e7d645c133464a8d587d0bd3da1589e763c2322bacce80dc213f43706dc31'
+SDK_SOURCES = {
+    'Cargo.lock': '9501d6b2ecb31e6e140779a0ada56d129a6762184a0dd14234fbfb717c19f239',
+    'src/ironwood_recovery.rs': 'bcaf811b4856637d018930b231529024ca993cc9849ca600677dc469dd14ca71',
+    'src/main.rs': '6622a11173a77cb9a39f4a2a7476826f6c99d47daedfeb129ec75ff87483f2b6',
+}
+SDK_LOG_HEADER = (
+    'rustc 1.100.1 (20ddd0171 2026-11-25)\n'
+    'binary: rustc\n'
+    'commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\n'
+    'commit-date: 2026-11-25\n'
+    'host: aarch64-apple-darwin\n'
+    'release: 1.100.1\n'
+    'LLVM version: 23.1.5\n'
+    f'{SDK_EXECUTABLE}: Mach-O 64-bit executable arm64\n'
+)
 
 LIMIT = ((1 << 32) - 1) * 64
 TAG = 16
@@ -200,12 +223,30 @@ def sapling_original(bundle):
     require(request[9]['command'] == 'project' and request[10]['command'] == 'execute', 'original h425 request')
     raw = bytes.fromhex(request[9]['rawBlock'])
     digest = sha256(raw).hexdigest()
+    require(digest == H425_RAW, 'original H425 raw block')
+    _, header_end = _header(raw, 0, len(raw))
+    header = dict(hash=sha256(sha256(memoryview(raw)[:header_end]).digest()).digest()[::-1].hex(),
+                  parentHash=raw[4:36][::-1].hex(), merkleRoot=raw[36:68][::-1].hex(),
+                  commitment=raw[68:100][::-1].hex(), rawSha256=digest, rawSize=len(raw),
+                  version=int.from_bytes(raw[:4], 'little'), time=int.from_bytes(raw[100:104], 'little'),
+                  nBits=int.from_bytes(raw[104:108], 'little'))
+    require(response[9]['outcome'] == 'ok' and
+            equal({k: v for k, v in response[9]['block'].items() if k != 'transactions'}, header),
+            'original H425 native header')
+    profile = (folder / 'profile.json').read_bytes()
+    require(sha256(profile).hexdigest() == H425_PROFILE and response[0]['outcome'] == 'ok' and
+            response[0]['profileSha256'] == H425_PROFILE and
+            response[0]['profileId'] == decode(profile)['profileId'], 'original H425 native profile')
+    job = dict(kind=10, height=425, txIndex=0, joinSplitIndex=0, rawSha256=digest,
+               blockHash=header['hash'], parentHash=header['parentHash'], profileSha256=H425_PROFILE,
+               history=None, previousOutputs=[], saplingFrontier='', sproutAnchorTrees=[], sproutFrontier='')
+    jobs = [j for j in request[10]['jobs'] if equal(j['kind'], 10)]
+    receipts = [r for r in response[10]['receipts'] if equal(r['job']['kind'], 10)]
+    require(equal(jobs, [job]) and equal([r['job'] for r in receipts], [job]), 'original H425 recovery job')
+    [r] = receipts
+    require(response[10]['outcome'] == 'ok' and r['ok'] is True and r['code'] == 'ok', 'original recovery receipt')
     rows = source_outputs(raw)
     require(len(rows) == 3, 'independent Sapling source output count')
-    [r] = [r for r in response[10]['receipts'] if r['job']['kind'] == 10]
-    require(r['ok'] is True and equal(r['job']['height'], 425) and equal(r['job']['txIndex'], 0) and
-            r['job']['rawSha256'] == digest and any(equal(r['job'], j) for j in request[10]['jobs']),
-            'original recovery receipt')
     traces = r['saplingRecovery']
     require(len(traces) == len(rows) == len(r['recoveredOutputs']), 'native Sapling row cardinality')
     for row, trace, projection in zip(rows, traces, r['recoveredOutputs']):
@@ -217,7 +258,35 @@ def sapling_original(bundle):
                                        value=int.from_bytes(plaintext[12:20], 'little'), plaintextVersion=2)),
                 'original Sapling full projection')
     require(len({t['sdkPlaintext'] for t in traces}) == 3, 'three distinguishable SDK notes')
-    return raw, traces
+    return raw, r
+
+
+def ironwood_input(folder):
+    for path, digest in SDK_SOURCES.items():
+        require(fingerprint(folder / 'sdk-source' / path)['sha256'] == digest, 'Ironwood SDK source identity: ' + path)
+    log = (SDK_LOG_HEADER + f'{SDK_EXECUTABLE_SHA256}  {SDK_EXECUTABLE}\n' +
+           ''.join(f'{digest}  sdk/{path}\n' for path, digest in SDK_SOURCES.items()))
+    require((folder / 'sdk-identity.log').read_bytes() == log.encode(), 'Ironwood SDK actor identity')
+    return decode((folder / 'sdk.json').read_text())
+
+
+def reference_action(action, trace, digest, index, output=None):
+    # The NU8 reference also takes the native output projection; both replay
+    # the same calls, retaining DiversifyHash and Sinsemilla as shared premises.
+    if hasattr(iron_ref, 'check_action'):
+        return iron_ref.check_action(action, trace, digest, IRONWOOD_BRANCH, index, output)
+    return iron_ref._check_action(action, trace, digest, IRONWOOD_BRANCH, index)
+
+
+def sdk_positive(action, digest, index, case, value, label):
+    sdk = case['sdk']
+    output = dict(outputIndex=index, recipient=sdk['recipient'], value=sdk['value'], plaintextVersion=sdk['version'])
+    try:
+        row = reference_action(action, case['trace'], digest, index, output)
+    except ValueError as exc:
+        raise ValueError(f'Ironwood {label} reference: {exc}') from exc
+    require(row['value'] == value and equal(sdk, dict(plaintext=row['notePlaintext'], memo=row['memo'],
+            recipient=row['recipient'], value=row['value'], version=row['version'])), f'Ironwood {label} SDK projection')
 
 
 def ironwood_stage(action, calls, status):
@@ -279,7 +348,8 @@ def recovery(bundle):
             request['control'] = control
         cases.append((request, want))
 
-    raw, traces = sapling_original(bundle)
+    raw, receipt = sapling_original(bundle)
+    traces = receipt['saplingRecovery']
     for t in traces:
         require(t['calls'][5]['output'] == t['sdkPlaintext'], 'complete Sapling SDK bytes')
         put(f'sapling-native-output-{t["outputIndex"]}', 'sapling', raw, t['start'], t['calls'])
@@ -319,7 +389,7 @@ def recovery(bundle):
     put('control-skip-check-before-use', 'sapling', raw, start, bad, 'ok', real, 'skip-owned-answer')
     put('sapling-unmodified-after-controls', 'sapling', raw, start, a['calls'])
 
-    iron = decode((bundle / 'original/ironwood/sdk.json').read_text())
+    iron = ironwood_input(bundle / 'original/ironwood')
     raw = bytes.fromhex(iron['fixtureRaw'])
     require(sha256(raw).hexdigest() == iron['fixtureSha256'] and len(raw) == 2 * 820 and
             [case['id'] for case in iron['positives']] == ['sdk-0', 'sdk-1'], 'original multi-Action input')
@@ -327,17 +397,19 @@ def recovery(bundle):
         start, stop = i * 820, (i + 1) * 820
         trace = case['trace']
         require(equal(case['span'], [start, stop]) and equal(trace['actionIndex'], i) and
-                equal(trace['branchId'], 0x37A5165B), 'original Ironwood occurrence')
+                equal(trace['branchId'], IRONWOOD_BRANCH), 'original Ironwood occurrence')
         require(raw[start:stop].hex() == trace['action'] and trace['rawSha256'] == iron['fixtureSha256'] and
                 trace['calls'][5]['output'] == trace['sdkPlaintext'] == case['sdk']['plaintext'],
                 'original Ironwood source and plaintext')
+        action = raw[start:stop]
         put(f'ironwood-native-action-{i}', 'ironwood', raw, start, trace['calls'])
-        ironwood_stage(raw[start:stop], trace['calls'], 'ok')
+        ironwood_stage(action, trace['calls'], 'ok')
+        sdk_positive(action, iron['fixtureSha256'], i, case, (0, 42)[i], case['id'])
     # Only the two authenticated late failures are run by this component.
     later = [c for c in iron['negatives'] if c['id'] in ('late-commit', 'late-epk')]
     require([c['id'] for c in later] == ['late-commit', 'late-epk'], 'original Ironwood late failure roster')
     first = iron['positives'][0]['trace']['calls']
-    alternate = iron['alternate']['trace']
+    alternate = iron['alternate']
     for case in later:
         require(case['sdk'] is None, 'original SDK later negative')
         late_commit = case['id'] == 'late-commit'
@@ -345,12 +417,25 @@ def recovery(bundle):
         action, calls = bytes.fromhex(case['action']), case['calls']
         put('ironwood-' + case['id'], 'ironwood', action, 0, calls[:11] if late_commit else calls, status)
         ironwood_stage(action, calls, status)
+        digest = sha256(action).hexdigest()
+        trace = dict(rawSha256=digest, branchId=IRONWOOD_BRANCH, actionIndex=0, action=action.hex(),
+                     calls=calls, sdkPlaintext=calls[5]['output'])
+        failure = 'commitment mismatch' if late_commit else 'ephemeral key mismatch'
+        try:
+            reference_action(action, trace, digest, 0)
+        except ValueError as exc:
+            require(str(exc) == failure, f'Ironwood {case["id"]} reference: {exc}')
+        else:
+            raise ValueError(f'Ironwood {case["id"]} reference accepted')
         # Bind the mismatch to the SDK donors. The first case changes only the
         # encrypted note; the second rekeys both ciphertexts for Action 1's epk.
         if late_commit:
-            alt = bytes.fromhex(alternate['action'])
+            donor = alternate['trace']
+            alt = bytes.fromhex(donor['action'])
+            require(alternate['id'] == 'sdk-0' and equal(alternate['span'], [0, 820]), 'Ironwood alternate occurrence')
+            sdk_positive(alt, sha256(alt).hexdigest(), 0, alternate, 11, 'alternate')
             require(action == raw[:160] + alt[160:740] + raw[740:820] and
-                    equal(calls, first[:5] + alternate['calls'][5:]), 'Ironwood alternate note source')
+                    equal(calls, first[:5] + donor['calls'][5:]), 'Ironwood alternate note source')
         else:
             require(action[:160] == raw[:128] + raw[948:980] and equal(calls[2:4], first[2:4]) and
                     equal(calls[6:], first[6:]) and all(calls[i]['output'] == first[i]['output'] for i in (1, 5)),
