@@ -7,7 +7,6 @@ It neither parses theorem text nor hashes Lean source files.  ``check`` is read-
 from __future__ import annotations
 
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import pairwise
@@ -1401,6 +1400,43 @@ def export_environment(
     return value
 
 
+def _proof_occurrence(first, other, declarations, worker):
+    """Keep distinct generated equation proofs, never conflate private helpers.
+
+    Lean may synthesize the same equation in independent imports. The kernel
+    can select different private splitters in the two load orders, even when
+    getModuleIdxFor? reports the same home. Check the actual helper bodies,
+    not just their suffixes, and retain the exact proof per worker.
+    """
+    def reject():
+        raise IntegrityError(f"contradictory duplicate declaration: {other['home_module']}::{other['name_text']}")
+
+    scope = {"home_module", "proof_term_hash", "proof_dependencies"}
+    if (first["kind"] != "thm" or first.keys() != other.keys()
+            or any(first[k] != other[k] for k in first.keys() - scope)):
+        reject()
+    left, right = (set(row.get("proof_dependencies", ())) for row in (first, other))
+    if left == right:
+        if first.get("proof_term_hash") != other.get("proof_term_hash"):
+            reject()
+    else:
+        def helpers(names, index):
+            result = {}
+            for name in names:
+                helper = index.get(name)
+                if helper is None or helper["kind"] != "defn" or helper["body"] is None:
+                    reject()
+                local = name.removeprefix("_private." + helper["home_module"] + ".0.")
+                if (local == name or local in result
+                        or not re.search(r"\.(?:splitter|_sparseCasesOn_\d+)$", local)):
+                    reject()
+                result[local] = {k: v for k, v in helper.items() if k not in ("home_module", "name", "name_text")}
+            return result
+        if helpers(left - right, declarations) != helpers(right - left, worker):
+            reject()
+    return {k: other[k] for k in scope if k in other}
+
+
 def merge_selected_environment(library, workers):
     """Assemble the maintained contract view, retaining its scoped `main` names.
 
@@ -1412,19 +1448,19 @@ def merge_selected_environment(library, workers):
     imported = {row["module"]: row for row in library["modules"]}
     axioms = dict(library["axiom_modules"])
     violations = {canonical_json(row) for row in library["integrity_violations"]}
+    occurrences = {}
     for module, export in workers:
+        worker = None
         for row in export["declarations"]:
             name = row["name_text"]
             if row["home_module"] == module and name == "main":
                 name = module + "#main"
                 row = {**row, "name_text": name}
             previous = declared.setdefault(name, row)
-            if previous is not row and previous["home_module"] == row["home_module"] and any(
-                previous.get(field) != row.get(field) for field in
-                ("name", "kind", "visibility", "level_params", "type", "premises", "body",
-                 "proof_term_hash", "proof_dependencies")
-            ):
-                raise IntegrityError(f"contradictory duplicate declaration: {row['home_module']}::{name}")
+            if previous is not row and previous != row:
+                if worker is None:
+                    worker = {r["name_text"]: r for r in export["declarations"]}
+                occurrences.setdefault(module, {})[name] = _proof_occurrence(previous, row, declared, worker)
         for row in export["modules"]:
             if imported.setdefault(row["module"], row) != row:
                 raise IntegrityError(f"conflicting module record: {row['module']}")
@@ -1432,7 +1468,8 @@ def merge_selected_environment(library, workers):
             if axioms.setdefault(axiom, owner) != owner:
                 raise IntegrityError(f"conflicting axiom owner: {axiom}")
         violations.update(map(canonical_json, export["integrity_violations"]))
-    return {**library, "declarations": [declared[name] for name in sorted(declared)],
+    return {**library, **({"worker_proof_occurrences": occurrences} if occurrences else {}),
+            "declarations": [declared[name] for name in sorted(declared)],
             "modules": [imported[name] for name in sorted(imported)], "axiom_modules": axioms,
             "integrity_violations": [json.loads(row) for row in sorted(violations)]}
 
@@ -1441,8 +1478,7 @@ def export_selected_environment(root, modules, applications, **options):
     """Uncached, authoritative export for the maintained selector and checkpoint."""
     library = export_environment(root, modules, **options)
 
-    def actor(module):
-        return export_environment(root, [module], **options)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        return merge_selected_environment(library, zip(applications, pool.map(actor, applications), strict=True))
+    # Keep one worker environment live at a time; each can contain hundreds
+    # of megabytes of repeated elaborated data before decoding.
+    return merge_selected_environment(library, ((name, export_environment(root, [name], **options))
+                                                for name in applications))

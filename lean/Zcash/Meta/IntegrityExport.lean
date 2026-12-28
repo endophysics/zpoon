@@ -318,11 +318,46 @@ private unsafe def loadEnvironment (modules : Array Name) : IO Environment := do
   Lean.importModules (loadExts := true) (level := .private)
     (modules.map fun module => ({ module, importAll := true } : Import)) {}
 
+/-- Graph roots can aggregate tests of independent executables defining
+`main`. Read the actual compiled headers, without merging those unrelated
+constant tables. Declaration-bearing exports still load the private kernel
+environment and the separate public environment. -/
+private def compiledGraph (roots : Array Name) : IO (Json × Json) := do
+  let mut seen : NameSet := {}
+  let mut pending := roots
+  let mut rows : Array (String × Json) := #[]
+  let mut artifacts := []
+  while !pending.isEmpty do
+    let name := pending.back!
+    pending := pending.pop
+    if seen.contains name then continue
+    seen := seen.insert name
+    let path ← Lean.findOLean name
+    let (data, _) ← Lean.readModuleData path
+    for edge in data.imports do pending := pending.push edge.module
+    let mode := if data.isModule then [("is_module", Json.bool true)] else []
+    rows := rows.push (name.toString, Json.mkObj <| [
+      ("module", .str name.toString), ("imports", .arr (data.imports.map importJson))] ++ mode)
+    artifacts := (name.toString, Json.str path.toString) :: artifacts
+  return (.arr ((rows.qsort fun a b => a.1 < b.1).map Prod.snd), Json.mkObj artifacts)
+
 private unsafe def exportInventory (arguments : Arguments) : IO Json := do
+  let header := [
+    ("schema", Json.str "zpoon.integrity.lean-export.v1"),
+    ("toolchain", Json.mkObj [("lean", .str Lean.versionString)]),
+    ("requested_modules", Json.arr <| arguments.modules.map (fun name => .str name.toString)),
+    ("owned_prefixes", Json.arr <| arguments.ownedPrefixes.map .str),
+    ("dependency_modules", Json.arr <| (arguments.dependencyModules.toArray.map Name.toString).qsort (· < ·) |>.map .str)]
+  if arguments.graphOnly then
+    let (graph, artifacts) ← compiledGraph arguments.modules
+    let library ← Lean.realPathNormalized (← Lean.getLibDir (← Lean.getBuildDir))
+    return Json.mkObj <| header ++ [
+      ("modules", graph), ("resolved_artifacts", artifacts), ("toolchain_lib", .str library.toString),
+      ("declarations", .arr #[]), ("axiom_modules", Json.mkObj []), ("integrity_violations", .arr #[])]
   let environment ← loadEnvironment arguments.modules
   -- Import each owned module's public interface independently of the privileged
   -- closure. A private name's spelling alone does not determine its visibility.
-  let publicModules := if arguments.graphOnly then #[] else
+  let publicModules :=
     (Array.range environment.header.moduleNames.size).filterMap fun index => do
       let name ← environment.header.moduleNames[index]?
       let data ← environment.header.moduleData[index]?
@@ -330,7 +365,7 @@ private unsafe def exportInventory (arguments : Arguments) : IO Json := do
   let publicEnvironment ← if publicModules.isEmpty then pure none else
     some <$> Lean.importModules (level := .exported)
       (publicModules.map fun module => ({ module, isExported := true } : Import)) {}
-  let constants : Array (Name × ConstantInfo) := if arguments.graphOnly then #[] else
+  let constants : Array (Name × ConstantInfo) :=
     (environment.toKernelEnv.constants.fold (init := #[]) fun selected name info =>
       if isOwnedDeclaration environment arguments name then selected.push (name, info) else selected
     ).qsort fun (left, _) (right, _) => Name.lt left right
@@ -361,12 +396,7 @@ private unsafe def exportInventory (arguments : Arguments) : IO Json := do
       pure (name.toString, Json.str path.toString)
     pure [("toolchain_lib", Json.str library.toString), ("resolved_artifacts", Json.mkObj artifacts.toList)]
   else pure []
-  pure <| .mkObj <| [
-    ("schema", .str "zpoon.integrity.lean-export.v1"),
-    ("toolchain", .mkObj [("lean", .str Lean.versionString)]),
-    ("requested_modules", .arr <| arguments.modules.map (fun name => .str name.toString)),
-    ("owned_prefixes", .arr <| arguments.ownedPrefixes.map .str),
-    ("dependency_modules", .arr <| (arguments.dependencyModules.toArray.map Name.toString).qsort (· < ·) |>.map .str),
+  pure <| .mkObj <| header ++ [
     ("modules", modulesJson environment arguments),
     ("declarations", .arr declarations),
     ("axiom_modules", Json.mkObj axiomModules),

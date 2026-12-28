@@ -25,6 +25,11 @@ QUALIFICATION = 'zpoon.integrity.qualification-equivalence.v1'
 MANIFEST = 'closure.json'
 ARCHIVE_LIMIT = 200_000_000
 
+# Lake's ordinary import trace does not track include_str. These reviewed
+# inputs are compile-time literals, not just runtime launch parameters.
+EMBEDDED = {}
+EMBEDDED_FILES = frozenset(path for paths in EMBEDDED.values() for path in paths)
+
 require = transport.require
 
 
@@ -91,7 +96,8 @@ class Objects:
             self.emitted_bytes += len(data)
         else:
             self.find(key)
-        self.json.setdefault(key, value)
+        if self.base is None or key not in self.base.json:
+            self.json.setdefault(key, value)
         return key
 
     def retain(self, file, row):
@@ -192,6 +198,7 @@ def unshard(store, key, roots, files, graph_only, reachable_objects):
                     'toolchain module imports a workspace module')
         source, companions = module_paths(name, row.get('is_module', False))
         expected_files.update(companions)
+        expected_files.update(EMBEDDED.get(name, ()))
         if source is not None:
             expected_files.add(source)
         if not core:
@@ -307,13 +314,15 @@ def effective(record, store, *, require_retained=False):
                 len(record['tombstones'][scope]) and not set(record['tombstones'][scope]) & record[scope].keys(),
                 'removed root survives in selected inventory')
     for path in record['retained']:
-        require(path in files and path.startswith('workspace/') and path.endswith((*MODULE_COMPANIONS, '.lean', '.c')),
+        require(path in files and path.startswith('workspace/') and
+                (path.endswith((*MODULE_COMPANIONS, '.lean', '.c')) or path in EMBEDDED_FILES),
                 f'undeclared or non-portable retained occurrence: {path}')
         identity = files[path]
         require(store.find(identity['sha256']).stat().st_size == identity['bytes'], 'wrong retained bytes')
         objects.add(identity['sha256'])
     if require_retained:
-        require({path for path in files if path.startswith('workspace/') and path.endswith(MODULE_COMPANIONS)}
+        require({path for path in files if path.startswith('workspace/') and
+                 (path.endswith(MODULE_COMPANIONS) or path in EMBEDDED_FILES)}
                 <= set(record['retained']), 'standalone audit is missing private/interpreter inputs')
     export = merge_selected_environment(exports['library'], ((name, exports['worker:' + name])
                                         for name in chosen['applications']))
