@@ -235,8 +235,8 @@ structure SourcePlanFields (group : GroupOps) (source : Occurrence) (plan : Plan
     source.component.actions source.tail.actionSigs plan.actions
   bindingKey : plan.bindingKey = group.bindingKey plan.commitments source.tail.balance
 
-structure SourcePlan (group : GroupOps) (hash : Interpretation) (source : Occurrence) (plan : Plan)
-    extends SourcePlanFields group source plan : Prop where
+structure SourcePlan (group : GroupOps) (hash : Interpretation) (source : Occurrence) (plan : Plan) :
+    Prop extends SourcePlanFields group source plan where
   message : source.transaction.CommonMessage hash source.job.previousOutputs plan.message
 
 /-- Completeness requires representable source inputs and a working truthful
