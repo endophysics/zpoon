@@ -17,13 +17,22 @@ import tempfile
 import time
 import tomllib
 
-from lean_artifacts import (
-    PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
-    git_checkout_command, package_artifact_roots, package_source_root, pinned_git_checkout,
-    provision_dependencies, require_package,
-)
-from lean_header import read_header
-from review_transport import unique
+if __package__:
+    from .lean_artifacts import (
+        PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
+        git_checkout_command, package_artifact_roots, package_source_root, pinned_git_checkout,
+        provision_dependencies, require_package,
+    )
+    from .lean_header import read_header
+    from .review_transport import unique
+else:
+    from lean_artifacts import (
+        PACKAGE_MODULES, PROJECT_MODULES, RETIRED_MODULES, checked_lean_toolchain, expected_git_packages,
+        git_checkout_command, package_artifact_roots, package_source_root, pinned_git_checkout,
+        provision_dependencies, require_package,
+    )
+    from lean_header import read_header
+    from review_transport import unique
 
 ROOT = Path(__file__).resolve().parents[1]
 LAKE = os.environ.get("ZPOON_LAKE", "lake")
@@ -361,7 +370,19 @@ _FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
                        "Zcash.Pools.Orchard.Statement.Ironwood")
 _IRONWOOD_TARGET = "ironwood_client"
 _EQUIHASH_TARGET = "equihash_client"
-_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET}
+_DOWNSTREAM_IMPORTS = {
+    "SaplingLifecycle": (
+        ("Zcash.Chain.Historical.SaplingLifecycle", "ordinary", True),
+        ("Zcash.Chain.Historical.SaplingLifecycle.Path", "meta", False),
+    ),
+    "SproutTree": (
+        ("Zcash.Chain.Historical.SproutProofs", "ordinary", True),
+        ("Zcash.Pools.Sprout.Groth16Wire.Exec", "ordinary", True),
+        ("Zcash.Pools.Sprout.Groth16Wire.Exec", "meta", False),
+        ("Zcash.Validation.Historical.SproutConstruction", "meta", False),
+    ),
+}
+_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, *_DOWNSTREAM_IMPORTS}
 _LINKED_STARTUP_TIMEOUT = 30
 _IRONWOOD_CHECK_TIMEOUT = 600
 _PUBLIC_TARGETS = {
@@ -392,6 +413,7 @@ _PUBLIC_TARGETS = {
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
+    **{target: (target, ()) for target in _DOWNSTREAM_IMPORTS},
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition")
 
@@ -415,6 +437,13 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     nodes = _scan(source, package, client_module=module)
     if boundary:
         _check_focused(nodes, boundary)
+    if target in _DOWNSTREAM_IMPORTS:
+        client = nodes[module]
+        imports = [(edge["module"], edge["phase"], edge["exported"], edge["import_all"])
+                   for edge in client["imports"] if not edge["implicit"]]
+        expected = [(*edge, False) for edge in _DOWNSTREAM_IMPORTS[target]]
+        if not client["module_header"] or client["prelude"] or imports != expected:
+            raise ValueError(f"{module} must use its ordinary public API and narrow stable interpreter leaves")
     if target in _PUBLIC_TARGETS and any(name.startswith("Zcash.Experimental.") for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", "grouphash_client",
@@ -551,7 +580,8 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         for target in selected:
             if target in _PUBLIC_TARGETS:
                 module, _ = _PUBLIC_TARGETS[target]
-                source = example / f"{module}.lean"
+                directory = ROOT / "examples/downstream" if target in _DOWNSTREAM_IMPORTS else example
+                source = directory / f"{module}.lean"
             else:
                 module = target
                 source = ROOT / "examples/downstream" / f"{module}.lean"
@@ -621,7 +651,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                                   "pedersen_client", "sapling_prf_client", "recovery_keys_client",
                                   "chacha20poly1305_client", "recovery_commitment_client",
                                   "recovery_local_installed", "script_hashes_client",
-                                  "script_local_installed", _EQUIHASH_TARGET} and (
+                                  "script_local_installed", _EQUIHASH_TARGET, *_DOWNSTREAM_IMPORTS} and (
                             not interpreted.strip() or interpreted != linked):
                         raise ValueError(f"{target}: interpreted and linked outputs disagree")
                     if target == _EQUIHASH_TARGET:

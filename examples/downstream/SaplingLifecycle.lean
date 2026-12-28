@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.SaplingLifecycle
+meta import Zcash.Chain.Historical.SaplingLifecycle.Path
 
 public section
 

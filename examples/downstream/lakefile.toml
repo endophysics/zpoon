@@ -102,3 +102,11 @@ name = "ScriptExecution"
 [[lean_exe]]
 name = "script_execution_examples"
 root = "ScriptExecutionExamples"
+
+[[lean_exe]]
+name = "SaplingLifecycle"
+root = "SaplingLifecycle"
+
+[[lean_exe]]
+name = "SproutTree"
+root = "SproutTree"

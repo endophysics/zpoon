@@ -523,6 +523,26 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
                 with self.assertRaisesRegex(ValueError, re.escape(name)):
                     public_consumer._check_focused(closure, public_consumer._LEAF_BOUNDARY)
 
+    def test_sapling_lifecycle_rejects_private_or_unreviewed_interpreter_imports(self):
+        target = "SaplingLifecycle"
+        bridge = "Zcash.Chain.Historical.SaplingLifecycle"
+        path_import = bridge + ".Path"
+        package = self.consumer / "dependency"
+        for name in (bridge, path_import):
+            path = package.joinpath(*name.split(".")).with_suffix(".lean")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("module\n")
+        example = self.consumer / f"{target}.lean"
+        ordinary = f"module\npublic import {bridge}\nmeta import {path_import}\n"
+        example.write_text(ordinary)
+        self.assertIn(path_import, public_consumer.scan_target(example, package, target))
+        for changed in (ordinary.replace("public import", "import all"),
+                        ordinary + f"meta import {bridge}\n"):
+            with self.subTest(changed=changed):
+                example.write_text(changed)
+                with self.assertRaisesRegex(ValueError, "ordinary public API"):
+                    public_consumer.scan_target(example, package, target)
+
     def test_ironwood_client_requires_explicit_git_selection_and_job(self):
         job = self.consumer / "job.json"
         job.touch()
