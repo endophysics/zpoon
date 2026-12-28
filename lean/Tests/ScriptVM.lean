@@ -1,6 +1,7 @@
 module
 
 import Zcash.Runtime.Historical.ScriptTrace
+import Zcash.Validation.Historical.ScriptLocal
 import Zcash.Transaction.Supported.Exec
 meta import Zcash.Runtime.Historical.ScriptTrace
 meta import Zcash.Transaction.Supported.Exec
@@ -80,7 +81,8 @@ private def challenge (plan : VM.Plan Unit) (events : List VM.Event) : IO Json :
     check "ignored" [h,a,.verify t d false,c,.verify v f true],
     check "false" [h,a,.verify t d false,b,.verify u e true,c,.verify v f false]]
 
-private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) (localSha : Bool) : IO Json := do
+private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) (localSha : Bool)
+    (profile : ScriptLocal.Profile) : IO Json := do
   let name ← get (row.getObjVal? "id")
   let refuse := Json.mkObj [("id", name), ("status", .str "source"), ("events", .arr #[])]
   let raw ← get (row.getObjVal? "sourceHex" >>= decodeHex)
@@ -104,8 +106,11 @@ private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) 
   let plan := ScriptExecution.program tx i wire coin
   let batches ← IO.mkRef #[]
   let signing ← IO.mkRef #[]
-  let (events,result) ← ScriptTrace.drive (ScriptTrace.answer backend batches signing job ordinal tx previous i name · · false localSha) plan
+  let (events,result) ← ScriptTrace.drive
+    (ScriptTrace.answer backend batches signing job ordinal tx previous i name · · profile.enabled localSha none profile) plan
   let hashes := (← signing.get).toList
+  if profile.enabled && !(events.all profile.eventCheck && hashes.all profile.eventCheck) then
+    throw (IO.userError "inconsistent local Script answers")
   let position ← IO.mkRef 0
   let checked ← ScriptDigest.checkM (fun _ => do
     let index ← position.get
@@ -114,8 +119,8 @@ private def original (backend : ScriptBackend.Backend) (job : Nat) (row : Json) 
   unless checked.isOk && (← position.get) == (← batches.get).size do
     throw (IO.userError "inconsistent Script signing exchanges")
   let response ← report name plan events result
-  if localSha || (row.getObjValAs? Bool "historical").toOption == some true then
-    if (row.getObjValAs? Bool "historical").toOption == some true then
+  if localSha || profile.enabled || (row.getObjValAs? Bool "historical").toOption == some true then
+    if profile.enabled || (row.getObjValAs? Bool "historical").toOption == some true then
       let pureCheck := ScriptDigest.check Zcash.Primitives.Blake2b256.hash tx previous i events hashes
       unless pureCheck.isOk do throw (IO.userError "pure signing disagreement")
     let replies := (← batches.get).map fun batch => Json.arr <| batch.toArray.map fun reply =>
@@ -173,10 +178,10 @@ private def rawDemand (row : Json) : IO Json := do
   | _ => throw (IO.userError "expected a pre-V5 raw transaction")
 
 public def main (args : List String) : IO Unit := do
-  let (path, localSha) ← match args with
-    | [path] => pure (path, false)
-    | [path, "--concrete-sha"] => pure (path, true)
-    | _ => throw (IO.userError "expected historical-canopy-reference [--concrete-sha]")
+  let path :: flags := args | throw (IO.userError "expected historical-canopy-reference")
+  let localSha := flags == ["--concrete-sha"]
+  let some profile := ScriptLocal.select (if localSha then [] else flags)
+    | throw (IO.userError "expected --concrete-sha, --local-script-hashes, --local-ecdsa or --local-script")
   let backend ← ScriptBackend.Backend.create path
   try
     let stdin ← IO.getStdin
@@ -186,8 +191,10 @@ public def main (args : List String) : IO Unit := do
       if line.isEmpty then break
       job := job + 1
       let row ← get (Json.parse line)
-      let result ← if (row.getObjVal? "raw").isOk then rawDemand row
-        else if (row.getObjVal? "sourceHex").isOk then original backend job row localSha else component backend row localSha
+      if profile.enabled && !(row.getObjVal? "sourceHex").isOk then
+        throw (IO.userError "local Script profiles require an original transaction")
+      let result ← if (row.getObjVal? "raw").isOk && !profile.enabled then rawDemand row
+        else if (row.getObjVal? "sourceHex").isOk then original backend job row localSha profile else component backend row localSha
       IO.println result.compress
   finally
     backend.stop

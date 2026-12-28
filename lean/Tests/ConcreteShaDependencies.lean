@@ -875,6 +875,7 @@ import all Zcash.Validation.Historical.ConcreteRecovery
 import all Zcash.Validation.Historical.ConcreteShaExec
 import all Zcash.Validation.Historical.ConcreteShaProofs
 import all Zcash.Validation.Historical.ScriptExecutionProofs
+import all Zcash.Validation.Historical.ScriptLocalExec
 import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.ScriptShaProofs
 -- END generated private audit imports

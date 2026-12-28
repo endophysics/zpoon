@@ -673,6 +673,7 @@ import all Zcash.Validation.Historical.ScriptDigestExec
 import all Zcash.Validation.Historical.ScriptDigestSpec
 import all Zcash.Validation.Historical.ScriptExecutionExec
 import all Zcash.Validation.Historical.ScriptExecutionSpec
+import all Zcash.Validation.Historical.ScriptLocalExec
 import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.ShieldedEvents
 import all Zcash.Validation.Historical.ShieldedInventory

@@ -415,6 +415,8 @@ _PUBLIC_TARGETS = {
     "chacha20poly1305_client": ("ChaCha20Poly1305Client", ()),
     "recovery_commitment_client": ("RecoveryCommitmentClient", ()),
     "recovery_local_installed": ("RecoveryLocalInstalled", ()),
+    "script_hashes_client": ("ScriptHashesClient", ()),
+    "script_local_installed": ("ScriptLocalInstalled", ()),
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
@@ -654,7 +656,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                                 _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, "sapling_grouphash_client", "pedersen_client",
                                 _NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, "sapling_prf_client", "recovery_keys_client",
                                 "chacha20poly1305_client", "recovery_commitment_client",
-                                "recovery_local_installed"}:
+                                "recovery_local_installed", "script_hashes_client", "script_local_installed"}:
                     args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []
                     interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean", *args],
                                        consumer, offline=True, capture_stdout=True).stdout

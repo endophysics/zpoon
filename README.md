@@ -12,8 +12,9 @@ This branch adds opt-in NU8/V7 acceptance and retained selection under a
 configured deployment. Local options check original Sapling signatures,
 Sapling and Action tree roots, and Equihash for the original post-activation
 header. The default still uses a bound external Equihash result. Historical
-workers also offer local Sapling V2 and Ironwood V3 coinbase recovery; this
-does not extend recovery to V7.
+workers also offer local Sapling V2 and Ironwood V3 coinbase recovery and
+opt-in local hashes and ECDSA for historical V1–V6 Script. Neither historical
+option changes V7 authorization.
 The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.
@@ -59,6 +60,9 @@ revision `9ced3fcf25487425bc74e0e9d62fa59829b3f5a1`. The frozen reference model
 and BLAKE2s compression code adapt the earlier `ethereum/EthLib` revision
 `c91b04a0b688c48d4f01601b1bf62c2bc9a9f896`. Both retain the original
 [CC0-1.0 notice](lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0).
+Script's RIPEMD-160 and secp256k1 closure adapt `endophysics/EthLib`
+at `f021f6b15d5730de7215e78652f6000f2efa8d66` and retain its
+[CC0-1.0 notice](lean/Zcash/Primitives/EthLib/LICENSE-CC0).
 The SHA-256 implementation, model and proofs include an extraction from
 `pure-algebra/lean4-hash` at `ab7eda433f0390fde7aa240189761540c9744c79`
 ([MIT, The Fold Lab](lean/Zcash/Primitives/Sha256/Fips/LICENSE-MIT);
