@@ -146,11 +146,20 @@ Missing anchors and spent capacity are candidate failures, not native verdicts. 
 def prepareSprout (scope : Prepared) : Except Error (SproutReady scope) :=
   (ConcreteSprout.prepare scope).mapError .sproutConstruction
 
+/-- The append job runs even without JoinSplits. Its writer encodes the checked
+unchanged tree, not necessarily the bytes preserved by local construction.
+With JoinSplits, construction has already checked and encoded the append. -/
+def sproutNativeCurrent (computed : SproutConstruction.Result) : Option TreeState :=
+  match computed.rows with
+  | [] => (SproutConstruction.readTree computed.current).toOption.map fun tree =>
+      { computed.current with frontier := Zcash.Pools.Sprout.NoteTree.encode tree }
+  | _ :: _ => some computed.current
+
 /-- Both native Sprout results are mandatory comparisons, never replacement data.
-The provider writes its input frontier; the historical checker instead reads the
-exact cache from the selected input tree. These can be different byte strings. -/
+Check the writer forms, then restore the exact locally selected caches for
+installation and for the historical trace association check. -/
 def compareSprout (native : Completion) (computed : SproutConstruction.Result) : Except Error Completion :=
-  if native.sprout ≠ computed.current then .error .sproutCurrentComparison
+  if sproutNativeCurrent computed ≠ some native.sprout then .error .sproutCurrentComparison
   else if native.trace ≠ computed.nativeTrace then .error .sproutTraceComparison
   else .ok { native with sprout := computed.current, trace := computed.trace }
 
