@@ -2399,11 +2399,16 @@ run_cmd do
       ``SaplingOpening.openingOrFailure, ``AcceptedSaplingLifecycle.freshParent,
       ``AcceptedSaplingLifecycle.installedBalance]),
     (``AcceptedSaplingLifecycle.zeroValue, [``AcceptedSaplingLifecycle.nullifier]),
+    (``RetainedSaplingLifecycle.extend, [``Zcash.Chain.Historical.Branch.Forward.history]),
+    (``RetainedSaplingLifecycle.cut, [``Zcash.Chain.Historical.Branch.Forward.suffix]),
     (``RetainedSaplingLifecycle.excludesVerifiedSameNote, [``SaplingNullifier.sameNotePreimage,
       ``SaplingRepeat.excludesRepeat, ``SaplingNullifier.repeatPreimage]),
     (``validateExactSprout_source, [``SproutConstruction.plan_sound, ``finishSprout_installed,
       ``compareSprout, ``CheckedHistory.install_sound]),
-    (``validateSproutM_refines, [``finishSproutM_success_truthful, ``finishSprout_source]),
+    (``validateSproutM_refines, [``prepareExactM_success_preparation, ``finishSproutM_success_truthful,
+      ``finishSprout_source]),
+    (``SproutCheckerRefines.published_fold, [``SproutHistory.edgeFold, ``SproutHistory.stateInvariant,
+      ``SproutAcceptedSource.installed_fold, ``SproutAcceptedSource.fold, ``prepareBlock_success_foldInvariant]),
     (``SproutAcceptedSource.installed_leaf_bytes, [``SproutSource.mixed_leaf_bytes_at,
       ``SproutConstruction.PlanSource.current_interprets]),
     (``SproutAcceptedSource.trace_interprets, [``SproutConstruction.PlanSource.row_interprets]),
@@ -2430,7 +2435,7 @@ run_cmd do
                            (``BranchProbe.attemptWith, ``validateSproutM)] do
     let used := calls env root
     for dep in [expected, ``prepareSprout, ``SproutConstruction.traceGo, ``SproutConstruction.appendCurrent,
-        ``Zcash.Pools.Sprout.NoteTree.compress, ``finishSproutM, ``compareSprout] do
+        ``Zcash.Pools.Sprout.NoteTree.compress, ``finishSproutM, ``compareSprout, ``sproutNativeCurrent] do
       unless used.contains dep do throwError "{root} omitted {dep}"
     for dep in used do
       let some d := env.find? dep | throwError "unavailable runtime: {dep}"

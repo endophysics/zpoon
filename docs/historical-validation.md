@@ -190,14 +190,19 @@ an extra transaction format.
 once from the SHA-256 IV, without final padding. The depth-29 reader
 checks the entire frontier, root and count; a readable encoding need not
 be the writer's shortest form. No JoinSplits means no rewriting of the
-current cache. Otherwise both commitments at each original occurrence
+current cache. The mandatory append comparison still checks the native
+writer's encoding, not an echo of a longer readable parent. Otherwise
+both commitments at each original occurrence
 extend the global tree in order. Each transaction has its own intermediate
 map; a JoinSplit can branch from an eligible older or intermediate tree.
 `sproutCompletion` reports the two results separately. Only the global
 extension becomes current.
 
 `Zcash.Chain.Historical.SproutProofs` covers pure and staged completion,
-empty-base interpretation, retained cuts and atomic replacement. Both
+empty-base interpretation, retained cuts and atomic replacement.
+`SproutCheckerRefines.published_fold` connects the installed balance and
+ordered nullifier insertions to successful preparation of a retained edge.
+Selecting an older commitment tree does not rewind the nullifier set. Both
 native replies remain mandatory comparisons when applicable, not sources
 of the installed tree. Disagreement or missing support is a provider
 failure. The legacy PHGR adapter lacks the trace operation. Repeated-root

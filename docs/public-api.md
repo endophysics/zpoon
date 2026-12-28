@@ -216,13 +216,18 @@ registered anchor **occurrence**, not a unique height inferred from a root.
 For positive old value, `RetainedSaplingAnchor.originOrCollision` gives
 an original Output or a path-compression discrepancy. Concrete Jubjub
 commitments exclude the padding value. `AcceptedSaplingLifecycle.consume`
-uses the V5/V6 creator verifier and excludes that discrepancy, ambiguous
-point extraction and different normalized openings. V4 supports byte
+requires verifier events only for the indexed V5/V6 creator in the
+selected prefix. It uses that call's ordered proof extraction, not a
+creator binding-key extraction or an extractor for discarded siblings.
+The ordinary result excludes the path discrepancy, ambiguous point
+extraction and different normalized openings. V4 supports byte
 origin, not this creator verifier. `zeroValue` preserves authorization,
 insertion and accounting without claiming a path or creator.
 
 The extraction, batch, circuit, profile and checked-history conditions
-are premises. `RetainedSaplingLifecycle.excludesVerifiedSameNote` also
+are premises. `RetainedSaplingLifecycle.extend` and `.cut` preserve the
+same call, assignment and witness on connected extensions and retained
+cuts that contain the spending edge. `.excludesVerifiedSameNote` also
 requires consistent nullifier keys. Freshness uses the current inventory,
 not the old anchor. It does not exclude spending on mutually abandoned
 suffixes. Fixture reconstruction is not a network witness extractor.
