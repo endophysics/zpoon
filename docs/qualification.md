@@ -763,6 +763,15 @@ Use `python3 -I -S -B tools/closure_readback.py verify DIR/closure.json
 --base-sha256 BASE_SHA256` for a delta) for detached logical readback.
 This authenticates the producer's compiled evidence, not a local kernel run.
 
+Portable captures include the root Lake configuration, selected module
+sources and companions, and the selected executables' link responses and
+traces. An older receipt lacking these inputs is not a standalone reusable
+base. Keep its original reader and source authority, or issue a new capture.
+Unsupported compiler options (including forced C headers) block reuse:
+an ordinary Lake rebuild might still consume the same stale object. For
+delivery capsules, `dependencies` checks archive seals only. Use `read`
+to verify member reconstruction and the requested role's claims.
+
 The selected Script history workers and original-byte probe were built at
 `2c6b1474b3d686d07be1dddc9ff83b39854de8ce`. The joint and bare histories
 stop at the first shielded authorization (H108); H101 reaches funded

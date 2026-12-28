@@ -171,8 +171,21 @@ class Matrix:
 
     def dependencies(self, label, bundle, role="04", *, base=None, **options):
         anchor = sha((bundle / "index.json").read_bytes())
-        return self.run(label, with_base(["capsule.py", "dependencies", "index.json", anchor, role], base),
-                        cwd=bundle, **options)
+        report = self.run(label, with_base(["capsule.py", "dependencies", "index.json", anchor, role], base),
+                          cwd=bundle, **options)
+        if report is not None:
+            self.case.assertEqual(report["status"], "archive seals verified; member reconstruction not checked")
+            self.case.assertNotIn("availability", report)
+        return report
+
+    def compose(self, label, bundle, role="04", *, base=None, **options):
+        anchor = sha((bundle / "index.json").read_bytes())
+        output = self.temp / (label + "-tree")
+        self.run(label, with_base(["capsule.py", "compose", "index.json", anchor, role, output], base),
+                 cwd=bundle, **options)
+        if options.get("status"):
+            self.case.assertFalse(output.exists())
+        return output
 
     def modified(self, name, original, edit):
         result = self.temp / name
@@ -182,6 +195,51 @@ class Matrix:
         edit(index)
         path.write_bytes(encoded(index))
         return result
+
+    def member_contradictions(self, base):
+        def switch_target(plan, files):
+            context = {**TAB, "target": "x86_64-apple-darwin"}
+            plan["roles"]["03"]["context"] = context
+            path = "03/observation.json"
+            files[path] = encoded(dict(json.loads(files[path]), context=context))
+
+        delta = self.pack("independent-member-delta", roles=("03", "04"), base=base, mutate=switch_target)
+        self.compose("independent-member-good-inherited", delta, base=base)
+        original = json.loads((base / "index.json").read_bytes())
+        key = original["files"][ARTIFACT]
+        archive_label = next(label for label, row in original["archives"].items() if key in row["objects"])
+        sibling = archive_label + ".tar.xz"
+        broken_base = self.temp / "resealed-missing-member"
+
+        def omit_member(index):
+            path = broken_base / sibling
+            with tarfile.open(path, "r:xz") as archive:
+                members = {member.name: archive.extractfile(member).read() for member in archive}
+            del members[key]
+            self.case.assertTrue(members)
+            packet(path, members)
+            data = path.read_bytes()
+            # Reseal the archive bytes without changing the independent declared member roster.
+            index["archives"][archive_label]["archive"] = dict(bytes=len(data), sha256=sha(data))
+
+        self.modified(broken_base.name, base, omit_member)
+        broken_pin = sha((broken_base / "index.json").read_bytes())
+
+        def reanchor(index):
+            index["base"]["indexSha256"] = broken_pin
+
+        broken_delta = self.modified("inherited-missing-member", delta, reanchor)
+        self.compose("inherited-missing-member-unaffected-03", broken_delta, "03", base=broken_base)
+        for label, bundle, supplied in (("local", broken_base, None), ("inherited", broken_delta, broken_base)):
+            report = self.dependencies(label + "-missing-member-dependencies", bundle, base=supplied)
+            if supplied:
+                self.case.assertEqual(report["base"]["indexSha256"], broken_pin)
+                self.case.assertIn(sibling, report["base"]["archives"])
+            else:
+                self.case.assertIsNone(report["base"])
+                self.case.assertIn(sibling, report["archives"])
+            self.compose(label + "-missing-member-compose", bundle, base=supplied, status=2,
+                         reached="missing archive members: " + key)
 
     def exercise(self):
         base = self.pack("base", include_removed=True)
@@ -204,13 +262,11 @@ class Matrix:
         self.pack("nonterminal", base=delta, source="right", status=2, reached="nonterminal base")
         read = self.detached("delta-detached", delta, base=base)
         self.case.assertEqual(read["availability"], {"04": "reconstructible from supplied verified data"})
-        dependencies = self.dependencies("delta-dependencies", delta, base=base)
-        self.case.assertEqual(dependencies["status"], "reconstructible from supplied verified data")
+        self.dependencies("delta-dependencies", delta, base=base)
         self.dependencies("dependencies-unavailable-base", delta, status=2, reached="unavailable base dependency")
 
         pin = sha((delta / "index.json").read_bytes())
-        compose = self.temp / "composed"
-        self.run("compose", with_base(["capsule.py", "compose", "index.json", pin, "04", compose], base), cwd=delta)
+        compose = self.compose("compose", delta, base=base)
         self.case.assertEqual({p.relative_to(compose).as_posix() for p in compose.rglob("*") if p.is_file()},
                               current["files"].keys())
         compact = self.temp / "compacted"
@@ -356,7 +412,7 @@ class Matrix:
             pair = self.detached("pair-joined", whole, "pair")
         self.case.assertEqual(json.loads(pair["join"]["stdout"])["coverage"], sorted(ROLES))
         dependency = self.dependencies("scoped-dependencies", whole)
-        self.case.assertEqual(dependency["status"], "present")
+        self.member_contradictions(whole)
         index_only = self.temp / "index-only"
         index_only.mkdir()
         for name in ("index.json", "capsule.py"):

@@ -22,6 +22,12 @@ READER_FILES = ('closure_manifest.py', 'closure_readback.py', 'integrity.py', 'l
                 'review_transport.py', 'source_identity.py')
 _RECONSUMED = 'fixture-oracle-reader-reconsumed'
 _RUNTIME_PRODUCER = 'shared-table'
+_FINAL = 'added-removed-and-dedup'
+_FINAL_LIBRARY = ('Zcash.Shared', 'Zcash.Leaf', 'Zcash.CopyA', 'Zcash.CopyB')
+_FINAL_WORKERS = {'first': 'Zcash.First', 'native': 'Zcash.Native'}
+_CLEAN = 'clean-full'
+_CLEAN_SEQUENCE = f'{_CLEAN}: wrong launch sequence'
+_CLEAN_WORKER = f'{_CLEAN}: contradictory declarations for {_FINAL_WORKERS["native"]}'
 PHASES = {
     'base': (None, None, None, {'first': 13, 'second': 9, 'native': 7}),
     'warm': ('base', [], [], {}),
@@ -37,7 +43,7 @@ PHASES = {
                               {'first': 27, 'second': 19, 'native': 11}),
     'compiler-flags': ('compiler-substitution', ['library', 'extra:Zcash.Meta.CompilerLowering', 'worker:Zcash.First',
                                                   'worker:Zcash.Second', 'worker:Zcash.Native'], ['first', 'second', 'native'], {}),
-    'added-removed-and-dedup': ('compiler-flags', ['library'], [], {'first': 27, 'native': 11}),
+    _FINAL: ('compiler-flags', ['library'], [], {'first': 27, 'native': 11}),
 }
 _INPUTS = ('case.json', 'reference.py', 'reader.py')
 _COMPARATOR_CONTROL = 'comparator-only-rejection'
@@ -176,7 +182,7 @@ def issue(directory, archive):
     """Deduplicate all phase objects; preserve original manifests and causal streams."""
     started = time.monotonic()
     cases = transport.load(directory / 'cases.json')
-    require(cases.keys() == PHASES.keys() | {'clean-full', 'controls'}, 'wrong issued case inventory')
+    require(cases.keys() == PHASES.keys() | {_CLEAN, 'controls'}, 'wrong issued case inventory')
     files = {'cases.json': directory / 'cases.json'}
     for name in PHASES:
         phase = directory / name
@@ -196,12 +202,12 @@ def issue(directory, archive):
             for stream in ('stdout', 'stderr'):
                 path = phase / f'runtime/{target}.{stream}.log'
                 files[f'runtime/{name}/{path.name}'] = path
-    for path in logs_members(directory / 'clean-original', cases['clean-full']['launches']):
-        files['producer/clean-full/' + path.name] = path
-    for target in cases['clean-full']['executions']:
+    for path in logs_members(directory / 'clean-original', cases[_CLEAN]['launches']):
+        files[f'producer/{_CLEAN}/{path.name}'] = path
+    for target in cases[_CLEAN]['executions']:
         for stream in ('stdout', 'stderr'):
             path = directory / f'clean-runtime/{target}.{stream}.log'
-            files['runtime/clean-full/' + path.name] = path
+            files[f'runtime/{_CLEAN}/{path.name}'] = path
     for name in ('missing-retained.json', 'stale-rehashed.json'):
         files['controls/' + name] = directory / 'controls' / name
     files[_CONTROL_READER] = directory / _CONTROL_READER
@@ -256,6 +262,105 @@ def check_runtime(root, name, rows, expected, build=None, *, qualification=None)
                 qualification.consume(target, raw)
 
 
+def _project_clean_export(path, package, toolchain_lib, group, store):
+    raw = integrity.strict_json(path.read_text(encoding='utf-8'), path)
+    scope = ', '.join(group['requested_modules'])
+    header = {k: group[k] for k in ('toolchain', 'requested_modules', 'owned_prefixes',
+                                   'dependency_modules', 'axiom_modules')}
+    header['schema'] = integrity.LEAN_EXPORT_SCHEMA
+    require(isinstance(raw, dict) and raw.keys() == header.keys() | {
+        'resolved_artifacts', 'toolchain_lib', 'modules', 'declarations', 'integrity_violations'
+    } and all(raw[k] == v for k, v in header.items()), f'{_CLEAN}: wrong exporter scope for {scope}')
+    _, builtin = integrity._resolved_module_owners(
+        package, raw, header['owned_prefixes'], {}, recorded_toolchain_lib=toolchain_lib)
+    graph = {row['module']: row for row in raw['modules']}
+    require(graph.keys() == group['modules'].keys(), f'{_CLEAN}: wrong module roster for {scope}')
+
+    # Compare each invocation before merging: library/worker overlap must not
+    # hide a missing declaration, import, or trust record in a clean stream.
+    declaration_error = f'{_CLEAN}: contradictory declarations for {scope}'
+    require(isinstance(raw['declarations'], list), declaration_error)
+    declarations = {row['name_text']: row for row in raw['declarations']}
+    require(len(declarations) == len(raw['declarations']), declaration_error)
+    violations = []
+    for module, key in group['modules'].items():
+        item = store.get(key)
+        require(item['module'] == graph[module], f'{_CLEAN}: contradictory module record for {module}')
+        for row in item['declarations']:
+            name = row['name_text']
+            require(integrity.canonical_json(declarations.pop(name, None)) == integrity.canonical_json(row),
+                    declaration_error)
+            violations.extend({'declaration': name, 'violation': violation}
+                              for violation in row['integrity_violations'])
+    require(not declarations, declaration_error)
+    require(isinstance(raw['integrity_violations'], list) and
+            sorted(map(integrity.canonical_json, raw['integrity_violations'])) ==
+            sorted(map(integrity.canonical_json, violations)), f'{_CLEAN}: contradictory trust inventory for {scope}')
+    raw['modules'] = [row for name, row in graph.items() if name not in builtin]
+    return raw
+
+
+def _check_clean(root, clean, final, incremental, store):
+    selection = final['selection']
+    library, applications = list(_FINAL_LIBRARY), list(_FINAL_WORKERS.values())
+    auditor = 'Zcash.Meta.CompilerLowering'
+    require(selection['library'] == library and selection['applications'] == applications and
+            selection['extra'] == [auditor] and selection['targets'] == _FINAL_WORKERS,
+            f'{_CLEAN}: wrong selected oracle roots')
+    scopes = {'library': library, **{'worker:' + name: [name] for name in applications}}
+    kinds = ['locate-toolchain', 'compiler', 'provider', 'lake-build', *('full-export' for _ in scopes)]
+    rows = clean['launches']
+    require(isinstance(rows, list) and len(rows) == len(kinds), _CLEAN_SEQUENCE)
+    package = Path(rows[0]['cwd'])
+    require(package.is_absolute() and '..' not in package.parts and package.parts[-2:] == ('clean', 'lean') and
+            all({'stdout', 'stderr', 'cwd', 'kind', 'argv', 'exit'} <= row.keys() and 'stdin' not in row and
+                row['kind'] == kind and row['cwd'] == str(package) for row, kind in zip(rows, kinds, strict=True)),
+            _CLEAN_SEQUENCE)
+
+    logs = root / 'producer' / _CLEAN
+    audit = final['context']['audit']
+    flags = ['--no-cache', '--rehash', '--fail-fast', '--no-ansi']
+    owned_prefixes = list(integrity.OWNED_PREFIXES)
+    require(audit['commands'] == flags and audit['owned_prefixes'] == owned_prefixes and
+            audit['excluded'] == [] and audit['packages'] == {}, f'{_CLEAN}: wrong selected oracle configuration')
+    check_launches(root, _CLEAN, rows, audit['compiler'])
+    require(set(logs.iterdir()) == set(logs_members(logs, rows)), f'{_CLEAN}: wrong stream roster')
+    prefix = Path((logs / rows[0]['stdout']['name']).read_text(encoding='utf-8').strip())
+    require(prefix.is_absolute() and '..' not in prefix.parts, _CLEAN_SEQUENCE)
+    lake = str(prefix / 'bin/lake')
+    provider_src, provider_obj = closure.provider_paths(final['build']['native']['registration'])
+    require((provider_src, provider_obj) == ('workspace/lean/provider.c', 'workspace/lean/.lake/build/native/provider.o'),
+            f'{_CLEAN}: wrong selected native provider')
+    commands = [
+        ['lake', 'env', 'lean', '--print-prefix'],
+        [str(prefix / 'bin/lean'), '--version'],
+        [str(prefix / 'bin/clang'), '-O2', '-nostdinc', '-c', str(package / 'provider.c'),
+         '-o', str(package / '.lake/build/native/provider.o')],
+        [lake, *flags, 'build', *('+' + module for module in (*library, auditor)), *_FINAL_WORKERS],
+    ]
+    for modules in scopes.values():
+        command = [lake, 'env', 'lean', '--run', 'Zcash/Meta/IntegrityExport.lean', '--', '--check-closure']
+        for module in modules:
+            command.extend(('--module', module))
+        for owned in owned_prefixes:
+            command.extend(('--owned-prefix', owned))
+        commands.append(command)
+    require(all(row['argv'] == argv for row, argv in zip(rows, commands, strict=True)), _CLEAN_SEQUENCE)
+
+    exports = {key: _project_clean_export(logs / row['stdout']['name'], package, prefix / 'lib/lean',
+                                         store.get(final['audit'][key]['object']), store)
+               for key, row in zip(scopes, rows[4:], strict=True)}
+    full = integrity.merge_selected_environment(exports['library'],
+                                                ((name, exports['worker:' + name]) for name in applications))
+    digest = integrity.digest(full)
+    require(full == incremental and digest == clean['effective'] == final['effective'] and
+            clean['source'] == final['source'], f'{_CLEAN}: wrong independent clean oracle')
+    check_runtime(root, _CLEAN, clean['executions'], PHASES[_FINAL][3])
+    require(all(row['argv'] == [str(package / '.lake/build/bin' / target)]
+                for target, row in clean['executions'].items()), f'{_CLEAN}: worker outside clean launch scope')
+    return digest
+
+
 def read(root, expected):
     started = time.monotonic()
     index = root / INDEX
@@ -274,7 +379,7 @@ def read(root, expected):
     for name, row in issued['files'].items():
         require(identity(root / transport.relative(name)) == closure.file_row(row), f'wrong fixture member: {name}')
     cases = transport.load(root / 'cases.json')
-    require(cases.keys() == PHASES.keys() | {'clean-full', 'controls'}, 'wrong exact case roster')
+    require(cases.keys() == PHASES.keys() | {_CLEAN, 'controls'}, 'wrong exact case roster')
     store = closure.Objects(root)
     records, exports, objects, outcomes = {}, {}, set(), {}
     comparator_failure = None
@@ -321,12 +426,9 @@ def read(root, expected):
             records['base']['source'] == records['warm']['source'] != records['unrelated-comment']['source'],
             'reuse relabeled original global source identity')
     require(cases['controls'][_COMPARATOR_CONTROL] == comparator_failure, 'wrong comparator-only control receipt')
-    final = records['added-removed-and-dedup']
-    clean = cases['clean-full']
-    require(clean['source'] == final['source'] and clean['effective'] == final['effective'], 'wrong independent clean oracle')
-    check_launches(root, 'clean-full', clean['launches'], final['context']['audit']['compiler'])
-    check_runtime(root, 'clean-full', clean['executions'], PHASES['added-removed-and-dedup'][3])
-    outcomes['clean-full'] = {'observations': len(clean['executions']), 'effective': clean['effective'], 'status': 'passed'}
+    clean = cases[_CLEAN]
+    digest = _check_clean(root, clean, records[_FINAL], exports[_FINAL], store)
+    outcomes[_CLEAN] = {'observations': len(clean['executions']), 'effective': digest, 'status': 'passed'}
     require(cases['controls'].keys() == CONTROLS.keys(), 'wrong adversarial roster')
     for key, reason in CONTROLS.items():
         require(reason in cases['controls'][key], 'control rejected for unrelated reason: ' + key)
@@ -360,18 +462,47 @@ def _check_resealed(archive, expected):
         cases_path = root / 'cases.json'
         require(identity(cases_path) == issued['files']['cases.json'], 'wrong original cases receipt')
         cases = transport.load(cases_path)
-        case = cases[_RECONSUMED]
 
-        def reseal_and_reject(key, reason):
-            case['qualifies'] = key
+        def reseal_and_reject(reason):
             cases_path.write_bytes(integrity.canonical_json(cases))
             issued['files']['cases.json'] = identity(cases_path)
             index.write_bytes(integrity.canonical_json(issued))
             seal = identity(index)['sha256']
             return {'manifest_sha256': seal, 'rejection': _expect_rejection(lambda: read(root, seal), reason)}
 
-        results = {'rehashed-zero-qualification-key': reseal_and_reject(
-            '0' * 64, f'{_RECONSUMED}: wrong qualification key')}
+        clean = cases[_CLEAN]
+        launches = clean['launches']
+        logs = root / 'producer' / _CLEAN
+        names = [path.relative_to(root).as_posix() for path in logs_members(logs, launches)]
+        streams = {name: issued['files'].pop(name) for name in names}
+        original_logs = root.parent / 'clean-original'
+        logs.rename(original_logs)
+        clean['launches'] = []
+        results = {'rehashed-missing-clean-launches': reseal_and_reject(_CLEAN_SEQUENCE)}
+        original_logs.rename(logs)
+        issued['files'].update(streams)
+        clean['launches'] = launches
+
+        worker = launches[-1]
+        stdout = worker['stdout']
+        path = logs / stdout['name']
+        original = path.read_bytes()
+        export = integrity.strict_json(original.decode('utf-8'), path)
+        require(export['requested_modules'] == [_FINAL_WORKERS['native']] and export['declarations'],
+                'wrong original clean worker observation')
+        export['declarations'] = []
+        path.write_bytes(integrity.canonical_json(export))
+        name = path.relative_to(root).as_posix()
+        issued['files'][name] = altered = identity(path)
+        worker['stdout'] = {'name': stdout['name'], **altered}
+        results['rehashed-contradictory-clean-worker'] = reseal_and_reject(_CLEAN_WORKER)
+        path.write_bytes(original)
+        issued['files'][name] = streams[name]
+        worker['stdout'] = stdout
+
+        case = cases[_RECONSUMED]
+        case['qualifies'] = '0' * 64
+        results['rehashed-zero-qualification-key'] = reseal_and_reject(f'{_RECONSUMED}: wrong qualification key')
         control = root / _CONTROL_READER
         require(identity(control) == issued['files'][_CONTROL_READER], 'wrong original comparator control')
         inputs = root / 'qualification' / _RECONSUMED
@@ -379,8 +510,8 @@ def _check_resealed(archive, expected):
         comparator.write_bytes(control.read_bytes())
         issued['files'][f'qualification/{_RECONSUMED}/reader.py'] = identity(comparator)
         build = closure.read_manifest(root / f'closure/{_RECONSUMED}.json', case['closure'])['build']
-        key = _Qualification(_RECONSUMED, inputs).key(build)
-        results[_COMPARATOR_CONTROL] = reseal_and_reject(key, CONTROLS[_COMPARATOR_CONTROL])
+        case['qualifies'] = _Qualification(_RECONSUMED, inputs).key(build)
+        results[_COMPARATOR_CONTROL] = reseal_and_reject(CONTROLS[_COMPARATOR_CONTROL])
         return results
 
 

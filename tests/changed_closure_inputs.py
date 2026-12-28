@@ -1,5 +1,6 @@
 """Exercise native input invalidation and re-sealed omissions on the small real fixture."""
 import argparse
+from copy import deepcopy
 from pathlib import Path
 import shutil
 import subprocess
@@ -112,13 +113,74 @@ def omissions(work, base):
     return cases
 
 
+def coupled(directory, work, base):
+    """Change both the declaration of what is needed and the inferred inventory."""
+    warm = directory / 'warm/closure' / manifest.MANIFEST
+    original = manifest.read_manifest(warm, transport.load(directory / 'cases.json')['warm']['closure'])
+    prior = manifest.read_manifest(*base)
+    store = manifest.Objects(work, base=manifest.Objects(base[0].parent))
+    failures = {}
+
+    def refuse(label, record, reason):
+        for key, row in record['audit'].items():
+            roots = fixture.LIBRARY if key == 'library' else [key.split(':', 1)[1]]
+            row['key'] = closure.digest(dict(context=record['context']['audit'], roots=roots, files=row['files']))
+        for name, row in record['build'].items():
+            module = record['selection']['targets'][name]
+            files = record['audit']['worker:' + module]['files']
+            row['key'] = closure.digest(dict(context=record['context']['build'], target=name,
+                registration=row['registration'], audit_inputs=files, native_inputs=row['inputs']))
+        for scope in ('audit', 'build'):
+            for key, state in manifest.selection(prior[scope], record[scope]).items():
+                record['metrics']['selection'][scope][key]['status'] = state
+        path = work / (label + '.json')
+        fixture.write(path, record)
+        seal = transport.digest(path)
+        try:
+            manifest.read(path, seal, base=base[0], base_seal=base[1], require_retained=True)
+        except ValueError as exc:
+            fixture.require(reason in str(exc), f'{label} failed for wrong reason: {exc}')
+            failures[label] = {'seal': seal, 'refusal': str(exc)}
+        else:
+            raise AssertionError('coupled downgrade was accepted: ' + label)
+
+    record = deepcopy(original)
+    library = record['audit']['library']
+    group = deepcopy(store.get(library['object']))
+    module = deepcopy(store.get(group['modules']['Zcash.Proof']))
+    del module['module']['is_module']
+    group['modules']['Zcash.Proof'] = store.put(module)
+    library['object'] = store.put(group)
+    for path in manifest.module_paths('Zcash.Proof', True)[1]:
+        if not path.endswith('.olean'):
+            del library['files'][path]
+            record['retained'].remove(path)
+    refuse('module-downgrade', record, 'source and compiled module mode differ: Zcash.Proof')
+
+    record = deepcopy(original)
+    native = record['build']['native']
+    source, obj = manifest.provider_paths(native['registration'])
+    native['registration'] = None
+    del native['inputs'][source], native['products'][obj]
+    record['retained'].remove(source)
+    refuse('erased-provider', record, 'provider or target contradicts registered Lake executable: native')
+
+    for field, boundary in [('configuration', 'incomplete compiler configuration'), ('tools', 'compiler inventory')]:
+        record = deepcopy(original)
+        for context in record['context'].values():
+            context[field] = {}
+        refuse('erased-' + field, record, boundary)
+    return failures
+
+
 def run(directory, output):
     pin = transport.load(directory / 'cases.json')['base']['compact']
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp).resolve()
         shutil.copytree(directory / 'base/compact', work / 'base')
         base = (work / 'base' / manifest.MANIFEST, pin)
-        result = dict(base=pin, omissions=omissions(work, base), header=native_header(work, base))
+        result = dict(base=pin, coupled=coupled(directory, work, base), omissions=omissions(work, base),
+                      header=native_header(work, base))
         fixture.write(output, result)
 
 
