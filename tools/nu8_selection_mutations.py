@@ -121,7 +121,7 @@ def run(root: Path, output: Path) -> dict:
     compiler = {'version': version, 'sha256': digest(lean.read_bytes()), 'sysroot_sha256': sysroot_digest(prefix)}
     artifacts = lean_root / '.lake/build/lib/lean'
     with tempfile.TemporaryDirectory(prefix='nu8-selection-mutations-') as tmp:
-        scratch = Path(tmp)
+        scratch = Path(tmp).resolve()
         base = scratch / 'base'
         base.mkdir()
         inventory = {}
