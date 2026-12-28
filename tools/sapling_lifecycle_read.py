@@ -1,11 +1,12 @@
 """Read the selected, original fixture lanes; no prover, validator, network or cache."""
 
 import argparse
-from hashlib import file_digest, sha256
+from hashlib import blake2b, file_digest, sha256
 import json
 from os import fstat
 from pathlib import Path
 
+from orchard_action_reference import _policy
 from redjubjub.arithmetic_reference import verify
 from sapling_lifecycle_witness import (
     add, compress, enc, fixture_draws, fixture_key, incoming, le, nfp,
@@ -134,20 +135,114 @@ def fixture_prevouts(raw, height, ordinal, raw_blocks):
     return [matches[outpoint][0] for outpoint in inputs]
 
 
-def receipt(frame, observed, raw, profile, height, ordinal, previous):
-    receipts = frame['finalize']['receipts']
+def receipt(frame, observed, raw, profile, height, ordinal, previous, *, failed=False):
+    finalize = frame['finalize']
+    equal([finalize['command'], finalize['schemaVersion']], ['finalize', 2], 'original finalize command')
+    receipts = finalize['receipts']
     expected = read_block(raw, profile_bytes=profile, height=height, previous_outputs={ordinal: previous})
-    match_receipts(expected, receipts)
-    result, = expected
-    equal(result.job['txIndex'], ordinal, 'original ordinal')
-    prepared = [job for job in observed['preparedJobs'] if job['kind'] == 6]
-    actual = [r['job'] for r in receipts if r['job']['kind'] == 6]
-    equal(prepared, actual, 'actor verification plan versus supplied receipt')
-    row = result.observation
-    equal(verify('binding', row['bindingKey'], row['sighash'], row['bindingSignature']), 'ok', 'binding equation')
-    for spend in row['spends']:
-        equal(verify('spend', spend['rk'], row['sighash'], spend['signature']), 'ok', 'SpendAuth equation')
-    return result
+    equal([bundle.job['txIndex'] for bundle in expected], [] if ordinal is None else [ordinal],
+          'original Sapling ordinals')
+    match_receipts(expected, receipts, failed_tx=ordinal if failed else None)
+    prepared = observed['preparedJobs']
+    equal([r['job'] for r in receipts], prepared[:len(receipts)] if failed else prepared,
+          'actor verification plan versus supplied receipts')
+    if failed:
+        equal([receipts[-1]['job']['kind'], receipts[-1]['job']['txIndex']], [6, ordinal],
+              'failed Sapling receipt terminates prefix')
+    completed = receipts[:-1] if failed else receipts
+    equal([(r['ok'], r['code']) for r in completed], [(True, 'ok')] * len(completed),
+          'successful receipt prefix')
+
+    local_rows = []
+    sapling_receipts = (r for r in receipts if r['job']['kind'] == 6)
+    for bundle, sapling_receipt in zip(expected, sapling_receipts, strict=True):
+        job = dict(bundle.job, history=None, saplingFrontier='', sproutAnchorTrees=[], sproutFrontier='')
+        equal(sapling_receipt['job'], job, 'original Sapling job identity')
+        # The producer's success-only projection has no per-signature booleans
+        # or comparison field. Check the exact projected inputs, independently
+        # compute valid bits, and compare the native batch via match_receipts.
+        row = bundle.observation
+        message, key, signature = row['sighash'], row['bindingKey'], row['bindingSignature']
+        equal(verify('binding', key, message, signature), 'ok', 'binding equation')
+        spends = row['spends']
+        equal([verify('spend', s['rk'], message, s['signature']) for s in spends],
+              ['scalar'] if failed else ['ok'] * len(spends), 'SpendAuth equation')
+        if not failed:
+            local_rows.append(dict(
+                job=job,
+                bindingKey=key, bindingSignature=signature, sighash=message,
+                spends=[dict(index=i, rk=s['rk'], signature=s['signature']) for i, s in enumerate(spends)],
+            ))
+    equal(observed['redJubjub'], local_rows, 'observed local RedJubjub rows')
+    return expected[0] if expected else None
+
+
+def finish_identity(frame, observed, raw, height, parent_tip, branch, *, refused_at=None):
+    before, after = observed['before'], observed['installed']
+    equal([observed['provider'], observed['saplingSignatureMode']], ['lean-staged', 'local-redjubjub'],
+          'original actor mode')
+    equal([observed['headerRule'], observed['historyReset'], observed['branch'], before['historyBranch']],
+          ['history-and-authorization', False, branch, branch], 'original actor branch policy')
+    equal([before['height'], before['tip'], raw[4:36][::-1].hex()],
+          [height - 1, parent_tip, parent_tip], 'owning predecessor identity')
+    equal([before['profileSha256'], after['profileSha256']], [PROFILE, PROFILE], 'actor state profile')
+    # This route selects its parent from the actor's state, not the wire override.
+    equal(frame['request']['parentHistoryRoot'], None, 'unexpected parent history override')
+    if refused_at is not None:
+        equal([observed['status'], observed['kind'], observed['code'], observed['detail'], observed['retained']],
+              ['refused', 'signature-invalid', 'spend', {'txIndex': refused_at, 'spend': 0}, True],
+              'failed SpendAuth control outcome')
+        equal(observed['pureFinish'], {'status': 'staged-refused'}, 'refused pure finish')
+        equal(observed['historyTrace'], [], 'refusal reached history finish')
+        require('block' not in observed and 'combined' not in observed, 'refusal claims a finished block')
+        equal(after, before, 'failed candidate changed installed state')
+        return
+
+    equal(observed['status'], 'ok', 'uninstalled sibling positive')
+    equal(observed['pureFinish'], dict(status='ok', completionEqual=True, stateEqual=True, headerEqual=True),
+          'successful pure finish equality')
+    header = _block(raw, 0, len(raw))[0]['header']['location']
+    commitment = raw[68:100][::-1].hex()
+    tip = sha256(sha256(wire(raw, header)).digest()).digest()[::-1].hex()
+    block = observed['block']
+    equal([observed['headerSpan'], observed['span'], block['hash'], block['parentHash'], block['rawSha256'], block['rawSize']],
+          [header, [0, len(raw)], tip, parent_tip, digest(raw), len(raw)], 'finished block identity')
+    equal([after['height'], after['tip'], after['historyBranch'], after['historyLeaves']],
+          [height, tip, branch, before['historyLeaves'] + 1], 'installed branch identity')
+
+    header_receipt, = (r for r in frame['finalize']['receipts'] if r['job']['kind'] == 13)
+    parent = header_receipt['job']['history']
+    equal([parent['branchId'], parent['leafCount'], parent['root']],
+          [branch, before['historyLeaves'], before['historyRoot']], 'header receipt predecessor')
+    combined = blake2b(bytes.fromhex(before['historyRoot'])[::-1] +
+                       bytes.fromhex(observed['authorizationRoot'])[::-1] + bytes(32),
+                       digest_size=32, person=b'ZcashBlockCommit').digest()[::-1].hex()
+    equal([combined, block['commitment'], observed['combined'], header_receipt['blockCommitment']],
+          [commitment] * 4, 'finished header commitment')
+    roots = [row for row in observed['historyTrace'] if row['request']['stage'] == 'historyRoot']
+    equal(len(roots), 2, 'finish history root handoff')
+    domain = b'ZcashHistory' + branch.to_bytes(4, 'little')
+    for phase, (row, state) in enumerate(zip(roots, (before, after), strict=True)):
+        request = row['request']
+        equal([row['branchId'], request['job'], request['occurrence'], request['index'], request['personalization']],
+              [branch, frame['request']['job'], phase, state['historyLeaves'], domain.hex()],
+              'finish history root identity')
+        computed = blake2b(bytes.fromhex(request['input']), digest_size=32, person=domain).digest()
+        equal(row['replies'], [dict(request, digest=computed.hex())], 'finish history root reply')
+        equal(state['historyRoot'], computed[::-1].hex(), 'finish history state root')
+
+
+def failed_spend_source(raw, good_raw, bad, good):
+    bad_span, = bad.source_spans['spends']
+    good_span, = good.source_spans['spends']
+    equal(bad_span['spendAuthSig'], good_span['spendAuthSig'], 'failed SpendAuth span')
+    _, end = good_span['spendAuthSig']
+    raw, good_raw = memoryview(raw), memoryview(good_raw)
+    require(raw[:end - 1] == good_raw[:end - 1] and raw[end:] == good_raw[end:] and
+            raw[end - 1] == (good_raw[end - 1] ^ 0x80), 'failed source changed outside SpendAuth scalar high bit')
+    equal({k: bad.job[k] for k in bad.job if k != 'rawSha256'},
+          {k: good.job[k] for k in good.job if k != 'rawSha256'}, 'failed candidate changed job context')
+    equal(bad.observation['sighash'], good.observation['sighash'], 'failed candidate changed signing digest')
 
 
 def tree_state(outputs, expected):
@@ -230,14 +325,40 @@ def probe(root):
     equal(digest(profile), PROFILE, 'stale profile')
     raw_blocks, index, outputs, spends, cuts = source_history(root)
     lanes = {v: read_actor(root, v) for v in CASES}
-    (creator_frame, _, _, _), (creator_observed, _, _, _), _ = lanes[6]
-    raw = bound_raw(creator_frame)
-    equal(raw.hex(), raw_blocks[425].hex(), 'unbound creator source')
+    creator_frame = lanes[6][0][0]
+    raw = raw_blocks[425]
     previous = fixture_prevouts(raw, 425, 1, raw_blocks)
-    created = receipt(creator_frame, creator_observed, raw, profile, 425, 1, previous)
+    consensus = json.loads(profile)['consensus']
+    branches = {h: _policy(consensus, h).branch for h in (425, 428, 429)}
+    checked = {}
+    for version, (requests, observations, programs) in lanes.items():
+        origin, parent, rejected, real = requests
+        origin_obs, parent_obs, rejection, installed = observations
+        equal(origin, creator_frame, 'wrong creator history on sibling')
+        require(bound_raw(origin) == raw, 'unbound creator source')
+        require(bound_raw(parent) == raw_blocks[428], 'unbound parent source')
+        created = receipt(origin, origin_obs, raw, profile, 425, 1, previous)
+        receipt(parent, parent_obs, raw_blocks[428], profile, 428, None, [])
+        finish_identity(origin, origin_obs, raw, 425, index[424]['blockHash'], branches[425])
+        finish_identity(parent, parent_obs, raw_blocks[428], 428, index[427]['blockHash'], branches[428])
+
+        raw_spend, raw_failed = bound_raw(real), bound_raw(rejected)
+        if version == 6:
+            require(raw_spend == raw_blocks[429], 'unbound V6 source')
+        ordinal = 2 if version == 5 else 1
+        prevouts = fixture_prevouts(raw_spend, 429, ordinal, raw_blocks)
+        consumed = receipt(real, installed, raw_spend, profile, 429, ordinal, prevouts)
+        refused = receipt(rejected, rejection, raw_failed, profile, 429, ordinal, prevouts, failed=True)
+        failed_spend_source(raw_failed, raw_spend, refused, consumed)
+        finish_identity(real, installed, raw_spend, 429, index[428]['blockHash'], branches[429])
+        finish_identity(rejected, rejection, raw_failed, 429, index[428]['blockHash'], branches[429], refused_at=ordinal)
+        equal([installed['before'], rejection['before']], [parent_obs['installed']] * 2, 'unhealthy continuation')
+        checked[version] = (created, raw_spend, consumed, ordinal, programs)
+    created = checked[6][0]
+    creator_observed = lanes[6][1][0]
+    equal(lanes[5][1][0]['installed'], creator_observed['installed'], 'wrong installed creator history on sibling')
     equal([created.observation['format'], len(created.observation['spends']), len(created.observation['outputs'])],
           [6, 0, 2], 'creator bundle shape')
-    equal(creator_observed['status'], 'ok', 'uninstalled creator')
     ak, nsk, nk, ivk = fixture_key(b'\xea' * 32)
     creator_slots = [o for o in outputs if o['height'] == 425 and o['transaction'] == 1]
     wire_outputs = [wire(raw, o['span']) for o in creator_slots]
@@ -273,25 +394,9 @@ def probe(root):
     equal(walk(le(bytes.fromhex(v4['cmu'])), v4['position'], v4_path)[0], v4_root, 'V4 original leaf path')
     equal(v4_root, anchor, 'V4 source cut')
     scoped = {}
-    for version, (requests, observations, programs) in lanes.items():
-        origin, parent, rejected, real = requests
-        origin_obs, parent_obs, rejection, installed = observations
-        equal(origin, creator_frame, 'wrong creator history on sibling')
-        equal(origin_obs['installed'], creator_observed['installed'], 'wrong installed creator history on sibling')
-        raw_spend = bound_raw(real)
-        if version == 6:
-            equal(raw_spend.hex(), raw_blocks[429].hex(), 'unbound V6 source')
-        equal([bound_raw(parent).hex(), raw_spend[4:36][::-1].hex()],
-              [raw_blocks[428].hex(), index[428]['blockHash']], 'wrong owning parent')
-        equal([rejection['status'], rejection['code'], rejection['pureFinish']['status']],
-              ['refused', 'spend', 'staged-refused'], 'failed SpendAuth control outcome')
-        require(bound_raw(rejected) != raw_spend, 'omitted changed-source control')
-        equal(rejection['installed'], rejection['before'], 'failed candidate changed installed state')
-        equal([installed['before'], rejection['before']], [parent_obs['installed']] * 2, 'unhealthy continuation')
-        equal([installed['status'], installed['pureFinish']['status']], ['ok', 'ok'], 'uninstalled sibling positive')
-        ordinal, seed = (2, 0x77) if version == 5 else (1, 0xf5)
-        previous = fixture_prevouts(raw_spend, 429, ordinal, raw_blocks)
-        consumed = receipt(real, installed, raw_spend, profile, 429, ordinal, previous)
+    for version, (_, raw_spend, consumed, ordinal, programs) in checked.items():
+        installed = lanes[version][1][-1]
+        seed = 0x77 if version == 5 else 0xf5
         row = consumed.observation
         spend, = row['spends']
         equal([row['format'], row['anchor'], spend['nullifier'], row['balance']],
@@ -396,5 +501,5 @@ if __name__ == '__main__':
     result = read(args.root, args.manifest_sha256)
     if args.challenge:
         from sapling_lifecycle_controls import challenge
-        result = dict(positive=result, controls=challenge(args.root, read))
+        result = dict(positive=result, controls=challenge(args.root, read, positive=result))
     print(serial(result).decode(), end='')

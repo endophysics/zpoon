@@ -102,7 +102,7 @@ def rehash(root, base=BASE):
     return digest(manifest)
 
 
-def challenge(root, verify_reader):
+def challenge(root, verify_reader, *, positive=None):
     output = {}
     with TemporaryDirectory() as work:
         tmp = Path(work) / 'relocated'
@@ -133,6 +133,49 @@ def challenge(root, verify_reader):
 
         run('equal-count-substituted', 'original/v6.stdout.jsonl', substitute, 'actor request association')
 
+        def mutate_row(path, field, value, *, row=-1):
+            rows = records(path)
+            target = rows[row]
+            *parents, field = field
+            for key in parents:
+                target = target[key]
+            require(target[field] != value, 'unchanged challenge input')
+            target[field] = value
+            path.write_bytes(b''.join(map(serial, rows)))
+
+        for version, other in ((6, 5), (5, 6)):
+            lane = f'original/v{version}.stdout.jsonl'
+            sibling = records(tmp / f'original/v{other}.stdout.jsonl')[-1]
+            signature_rows = sibling['redJubjub']
+            run(f'v{other}-redjubjub-rows-in-v{version}', lane,
+                lambda p: mutate_row(p, ['redJubjub'], signature_rows), 'observed local RedJubjub rows')
+            run(f'v{version}-foreign-signing-digest', lane,
+                lambda p: mutate_row(p, ['redJubjub', 0, 'sighash'], signature_rows[0]['sighash']),
+                'observed local RedJubjub rows')
+            run(f'v{other}-installed-tip-in-v{version}', lane,
+                lambda p: mutate_row(p, ['installed', 'tip'], sibling['installed']['tip']), 'installed branch identity')
+            run(f'v{version}-sibling-tip-as-predecessor', lane,
+                lambda p: mutate_row(p, ['before', 'tip'], sibling['installed']['tip']), 'owning predecessor identity')
+            run(f'v{version}-successful-rows-on-refusal', lane,
+                lambda p: mutate_row(p, ['redJubjub'], signature_rows, row=-2), 'observed local RedJubjub rows')
+            run(f'v{version}-false-refusal-retention', lane,
+                lambda p: mutate_row(p, ['retained'], False, row=-2), 'failed SpendAuth control outcome')
+            for flag in ('completionEqual', 'stateEqual', 'headerEqual'):
+                run(f'v{version}-false-{flag}', lane,
+                    lambda p: mutate_row(p, ['pureFinish', flag], False), 'successful pure finish equality')
+            run(f'v{version}-positive-finish-on-refusal', lane,
+                lambda p: mutate_row(p, ['pureFinish'], sibling['pureFinish'], row=-2), 'refused pure finish')
+
+            inputs = f'original/v{version}.stdin.jsonl'
+            receipts = records(tmp / inputs)[-1]['finalize']['receipts']
+            sapling_index, = (i for i, r in enumerate(receipts) if r['job']['kind'] == 6)
+            sapling = ['finalize', 'receipts', sapling_index]
+            run(f'v{version}-native-comparison-digest', inputs,
+                lambda p: mutate_row(p, [*sapling, 'saplingAuthorization', 'sighash'], signature_rows[0]['sighash']),
+                'Sapling authorization.sighash')
+            run(f'v{version}-native-refusal-valid-bit', inputs,
+                lambda p: mutate_row(p, [*sapling, 'ok'], True, row=-2), 'Sapling receipt.ok')
+
         def contradictory(path):
             rows = records(path)
             rows[-1]['installed']['saplingValueBalance'] += 1
@@ -146,8 +189,9 @@ def challenge(root, verify_reader):
             path.write_bytes(serial(value))
 
         run('rehashed-creator-position', 'witness-readback.json', foreign_creator, 'supplied fixture witness readback')
+        if positive is None:
+            positive = verify_reader(root, digest(root.joinpath('manifest.json').read_bytes()))
         pin = rehash(tmp)
-        equal(verify_reader(tmp, pin), verify_reader(root, digest(root.joinpath('manifest.json').read_bytes())),
-              'unchanged relocated positive')
+        equal(verify_reader(tmp, pin), positive, 'unchanged relocated positive')
         output['unchanged-relocated-positive'] = 'ok'
     return output
