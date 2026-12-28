@@ -31,6 +31,8 @@ PRIVATE_AUDITS = {
     "Tests/ConcreteShaDependencies.lean", "Tests/NU8EconomicsDependencies.lean",
     "Tests/ShieldedLifecycleDependencies.lean",
     "Tests/NU8LocalRecoveryDependencies.lean", "Tests/NU8ScriptDependencies.lean", "Tests/V7DigestDependencies.lean",
+    "Tests/TypedCoinDependencies.lean", "Tests/V7BlockDependencies.lean",
+    "Tests/V7LegacyDependencies.lean", "Tests/V7StateDependencies.lean",
 }
 CONTROL = """import Lean
 
