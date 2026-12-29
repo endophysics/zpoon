@@ -6,7 +6,6 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location("work_delivery", Path(__file__).resolve().parents[1] / "tools/work_delivery.py")
 delivery = importlib.util.module_from_spec(SPEC)
@@ -69,13 +68,6 @@ class DeliveryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "external dependency metadata differs"):
             self.verify(index)
 
-    def test_multiple_independently_hashed_parts(self):
-        (self.campaign / "source/second").write_bytes(bytes(range(180)))
-        with mock.patch.object(delivery, "LIMIT", 350):
-            index = self.pack()
-        self.assertEqual(len(json.loads(index.read_bytes())["parts"]), 2)
-        self.verify(index)
-
     def test_reject_substituted_index_or_archive(self):
         index = self.pack()
         trusted = delivery.digest_file(index)
@@ -130,12 +122,6 @@ class DeliveryTest(unittest.TestCase):
         file.symlink_to("proof.lean")
         with self.assertRaisesRegex(ValueError, "non-regular"):
             self.pack()
-
-    def test_limit_is_actual_compressed_size_and_cleans_failure(self):
-        with mock.patch.object(delivery, "LIMIT", 10):
-            with self.assertRaisesRegex(ValueError, "exceeds"):
-                self.pack()
-        self.assertFalse(self.out.exists())
 
     def test_destination_must_be_new_and_outside_campaign(self):
         with self.assertRaises(ValueError):

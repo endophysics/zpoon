@@ -19,12 +19,12 @@ import tarfile
 import tempfile
 import unicodedata
 
-CAP = 200_000_000
 BLOCK = 128 * 1024
 META = 4_000_000
 MAX_FILES = 32_000
-MAX_ROLE_BYTES = 2_000_000_000
-MAX_EXPANDED_ROLE = 8_000_000_000
+# This bounds inspection of nested, individually opaque packets, not delivery
+# size. Top-level extraction is bounded by the authenticated member lengths.
+MAX_NESTED_EXPANSION = 8_000_000_000
 ROLE_ORDER = ("01", "02", "03", "04", "main", "nu8")
 PAIR_ROLES = frozenset(ROLE_ORDER)
 TRACKS = ("main", "nu8")
@@ -33,7 +33,6 @@ CONSUMER_DIGESTS = ("contract", "selection")
 SCHEMA = "zpoon.offline-delivery.v2"
 OBJECT_SCHEMA = "zpoon.offline-delivery.v3"
 APPROVED_BASE = "cb9dbaa79be9e7ca5c601a35f38e2655bbb76a9ce9da4feea60faf32e9df7a7f"
-GROUP_LIMIT = 190_000_000
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
@@ -124,10 +123,10 @@ def seal(path):
     return {"bytes": regular(path), "sha256": digest(path)}
 
 
-def validate_seal(record, limit):
+def validate_seal(record, limit=None):
     require(type(record) is dict and set(record) == {"bytes", "sha256"} and
-            integer(record["bytes"], 0, limit) and isinstance(record["sha256"], str) and
-            HEX.fullmatch(record["sha256"]), "invalid seal")
+            type(record["bytes"]) is int and record["bytes"] >= 0 and
+            (limit is None or record["bytes"] <= limit) and hash_id(record["sha256"]), "invalid seal")
 
 
 def same(path, record):
@@ -195,8 +194,13 @@ class LimitedGzip(io.RawIOBase):
         return len(value)
 
 
-def inspect_head(head, name):
-    require(not head.startswith(NATIVE), "native executable or object: " + name)
+def inspect_head(head, name, *, linux=False):
+    if head.startswith(NATIVE):
+        # A selected x86_64 Linux actor (or its recorded ELF header) is
+        # readable evidence, never an executable dependency of the reader.
+        require(linux and len(head) >= 64 and head[:7] == b"\x7fELF\x02\x01\x01" and
+                head[16:18] in (b"\x02\x00", b"\x03\x00") and head[18:20] == b"\x3e\x00" and
+                head[24:32] != b"\0" * 8, "native executable or object: " + name)
     require(not name.endswith((".pyc", ".pyo", ".so", ".dylib", ".pyd")),
             "precompiled import: " + name)
 
@@ -218,10 +222,12 @@ def headers(raw):
         require(raw.read(padding) == zeros[:padding], "nonzero tar padding")
 
 
-def extract(path, destination, files):
-    expected_size = sum(f["bytes"] for f in files.values())
-    # USTAR regular headers and per-member alignment, plus tar end-of-record padding.
-    limit = expected_size + len(files) * 1024 + tarfile.RECORDSIZE
+def extract(path, destination, files, *, linux_objects=frozenset()):
+    # A two-block terminator can cross into a new record even when all
+    # regular members fit in the preceding one.
+    block = tarfile.BLOCKSIZE
+    framed = 2 * block + sum(block + f["bytes"] + (-f["bytes"] % block) for f in files.values())
+    limit = framed + (-framed % tarfile.RECORDSIZE)
     pending = set(files)
     with path.open("rb") as compressed, io.BufferedReader(LimitedXz(compressed, limit)) as raw:
         for member in headers(raw):
@@ -239,7 +245,7 @@ def extract(path, destination, files):
                     chunk = raw.read(min(BLOCK, remaining))
                     require(chunk, "truncated member: " + name)
                     if first:
-                        inspect_head(chunk, name)
+                        inspect_head(chunk, name, linux=name in linux_objects)
                         first = False
                     remaining -= len(chunk)
                     member_hash.update(chunk)
@@ -307,7 +313,7 @@ def inventory(index):
     for label, group in groups.items():
         require(LABEL.fullmatch(label), "invalid archive label: " + label)
         mount = safe(group["mount"]) + "/" if "mount" in group else ""
-        validate_seal(group["archive"], CAP)
+        validate_seal(group["archive"])
         members = group["files"]
         require(type(members) is dict and 0 < len(members) <= MAX_FILES, "archive member count: " + label)
         for name, record in members.items():
@@ -316,8 +322,7 @@ def inventory(index):
             require(key not in names, "duplicate member: " + target)
             names.add(key)
             declared.add(target)
-            validate_seal(record, CAP)
-        require(sum(p["bytes"] for p in members.values()) <= CAP, "expanded capsule limit: " + label)
+            validate_seal(record)
     require(len(declared) <= MAX_FILES, "manifest member count")
     for name in declared:
         require(not any(parent.as_posix().casefold() in names for parent in Path(name).parents),
@@ -328,8 +333,6 @@ def inventory(index):
         required = route["archives"]
         require(type(required) is list and required and len(required) == len(set(required)) and
                 set(required) <= groups.keys(), "missing closure for role: " + role, "blocked")
-        require(sum(sum(f["bytes"] for f in groups[g]["files"].values()) for g in required) <= MAX_ROLE_BYTES,
-                "role materialization limit: " + role)
         files = {str(Path(groups[g].get("mount", "")) / f) for g in required for f in groups[g]["files"]}
         if "required" in route:
             absent = set(route["required"]) - files
@@ -418,7 +421,6 @@ def export(source, plan_path, output):
             else:
                 write_group(target, source, group["files"], scanned_baseline="originalDelivery" in index)
                 group["archive"] = seal(target)
-                validate_seal(group["archive"], CAP)
             print(target.name, group["archive"]["bytes"], flush=True)
         (stage / "capsule.py").write_bytes(launcher.read_bytes())
         raw = encoded(index)
@@ -470,7 +472,7 @@ def scan_packet(stream, label, usage, *, kind="xz", depth=0):
     """Walk new packet layers without loading or running native data."""
     require(depth <= 3, "unsupported packet nesting: " + label)
     reader = {"gzip": LimitedGzip, "xz": LimitedXz}.get(kind)
-    context = nullcontext(stream) if reader is None else io.BufferedReader(reader(stream, MAX_EXPANDED_ROLE))
+    context = nullcontext(stream) if reader is None else io.BufferedReader(reader(stream, MAX_NESTED_EXPANSION))
     with context as raw:
         seen = set()
         with tarfile.open(fileobj=raw, mode="r|", tarinfo=ScanHeader) as archive:
@@ -481,8 +483,9 @@ def scan_packet(stream, label, usage, *, kind="xz", depth=0):
                 key = name.casefold()
                 usage[0] += 1
                 usage[1] += member.size
-                require(key not in seen and usage[0] <= MAX_FILES and 0 <= usage[1] <= MAX_EXPANDED_ROLE and
-                        not member.linkname and member.sparse is None and (member.isfile() or member.isdir()),
+                require(key not in seen and usage[0] <= MAX_FILES and member.size >= 0 and
+                        usage[1] <= MAX_NESTED_EXPANSION and not member.linkname and
+                        member.sparse is None and (member.isfile() or member.isdir()),
                         "unsafe or oversize packet membership: " + name)
                 seen.add(key)
                 if member.isdir():
@@ -492,7 +495,6 @@ def scan_packet(stream, label, usage, *, kind="xz", depth=0):
                     inspect_head(head, name)
                     child_kind = packet_kind(name, head)
                     if child_kind:
-                        require(0 < member.size <= CAP, "nested archive size limit: " + name)
                         with tempfile.TemporaryFile() as child:
                             child.write(head)
                             shutil.copyfileobj(item, child, BLOCK)
@@ -668,20 +670,18 @@ def object_inventory(index):
     checked_paths(files)
     require(files.keys() == set().union(*required.values()), "incomplete effective role membership", "blocked")
     require(type(objects) is dict and objects.keys() == set(files.values()) and
-            all(integer(value, 0, CAP) for value in objects.values()), "incomplete effective object inventory", "blocked")
-    require(all(sum(objects[files[name]] for name in paths) <= MAX_ROLE_BYTES for paths in required.values()),
-            "role materialization limit")
+            all(type(value) is int and value >= 0 for value in objects.values()),
+            "incomplete effective object inventory", "blocked")
     require(type(archives) is dict and len(archives) <= 128, "archive roster limit")
     local = {}
     for label, row in archives.items():
         require(LABEL.fullmatch(label) and type(row) is dict and row.keys() == {"archive", "objects"},
                 "invalid object archive: " + label)
-        validate_seal(row["archive"], CAP)
+        validate_seal(row["archive"])
         keys = row["objects"]
         require(type(keys) is list and keys and all(hash_id(key) for key in keys) and
                 keys == sorted(set(keys)) and set(keys) <= objects.keys() and not (set(keys) & local.keys()),
                 "duplicate or unknown archive object: " + label)
-        require(sum(objects[key] for key in keys) <= CAP, "expanded capsule limit: " + label)
         local.update({key: label for key in keys})
     retained = index.get("retained", {})
     inherited = {name for name, key in files.items() if key not in local}
@@ -805,12 +805,14 @@ def digest_checked(path):
 
 
 def extract_objects(path, index, local, keys, destination):
+    linux_objects = {key for name, key in index["files"].items() if name.startswith("evidence/")}
     for label in sorted({local[key] for key in keys}):
         row = index["archives"][label]
         archive = path.parent / (label + ".tar.xz")
         same(archive, row["archive"])
         extract(archive, destination,
-                {key: dict(bytes=index["objects"][key], sha256=key) for key in row["objects"]})
+                {key: dict(bytes=index["objects"][key], sha256=key) for key in row["objects"]},
+                linux_objects=linux_objects)
 
 
 def portable_object(path, key, names):
@@ -819,7 +821,7 @@ def portable_object(path, key, names):
         head = stream.read(BLOCK)
         kinds = set()
         for name in names:
-            inspect_head(head, name)
+            inspect_head(head, name, linux=name.startswith("evidence/"))
             kind = packet_kind(name, head)
             if kind:
                 kinds.add(kind)
@@ -934,8 +936,8 @@ def emit_objects(output, index, locators, keys):
     for key in sorted(keys):
         per_scope.setdefault(tuple(sorted(audiences[key])), []).append(key)
 
-    def write(stage, scope, group, part):
-        label = "objects-" + "-".join(scope) + f"-{part:02}"
+    def write(stage, scope, group):
+        label = "objects-" + "-".join(scope) + "-01"
         archive = stage / (label + ".tar.xz")
         with tarfile.open(archive, "x:xz", format=tarfile.USTAR_FORMAT, preset=1) as packet:
             for key in group:
@@ -947,24 +949,13 @@ def emit_objects(output, index, locators, keys):
                     packet.addfile(header, checked)
                     require(checked.hash.hexdigest() == key and not source.read(1),
                             "object changed while packaging: " + name.name)
-        record = seal(archive)
-        validate_seal(record, CAP)
-        index["archives"][label] = dict(archive=record, objects=list(group))
+        index["archives"][label] = dict(archive=seal(archive), objects=group)
 
     with tempfile.TemporaryDirectory(prefix=".capsule-", dir=output.parent) as temp:
         stage = Path(temp).resolve() / "distribution"
         stage.mkdir()
         for scope, members in sorted(per_scope.items()):
-            group, size, part = [], 0, 1
-            for key in members:
-                length = index["objects"][key]
-                require(length <= GROUP_LIMIT, "single object must be split: " + key)
-                if group and size + length > GROUP_LIMIT:
-                    write(stage, scope, group, part)
-                    group, size, part = [], 0, part + 1
-                group.append(key)
-                size += length
-            write(stage, scope, group, part)
+            write(stage, scope, members)
         object_inventory(index)
         shutil.copyfile(launcher, stage / "capsule.py")
         raw = encoded(index)

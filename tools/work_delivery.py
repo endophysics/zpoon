@@ -12,7 +12,6 @@ import sys
 import tarfile
 import tempfile
 
-LIMIT = 200_000_000
 CHUNK = 1024 * 1024
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -111,35 +110,23 @@ def pack(campaign, dest):
     contained, excluded = inventory(root)
     dest.mkdir()
     try:
-        groups = [contained]
-        parts = []
-        while groups:
-            items = groups.pop(0)
-            name = f"part-{len(parts) + 1:04d}.tar.xz"
-            archive = dest / name
-            with tarfile.open(archive, "w:xz", format=tarfile.PAX_FORMAT) as tar:
-                for item in items:
-                    path = root / item["path"]
-                    info = tar.gettarinfo(str(path), arcname=item["path"])
-                    if not info.isfile() or info.size != item["size"] or stat.S_IMODE(info.mode) != item["mode"]:
-                        fail("campaign changed during packaging: " + item["path"])
-                    info.mode = item["mode"]
-                    info.uid = info.gid = 0
-                    info.uname = info.gname = ""
-                    info.mtime = 0
-                    with path.open("rb") as f:
-                        tar.addfile(info, f)
-            length = archive.stat().st_size
-            if length > LIMIT:
-                archive.unlink()
-                if len(items) < 2:
-                    fail("archive exceeds 200,000,000 bytes; curate or subdivide the large input file")
-                middle = len(items) // 2
-                groups[0:0] = [items[:middle], items[middle:]]
-                continue
-            parts.append({"name": name, "size": length, "sha256": digest_file(archive),
-                          "members": [x["path"] for x in items], "requires": []})
-        index = {"format": "greatest-work-portable-v1", "parts": parts,
+        name = "part-0001.tar.xz"
+        archive = dest / name
+        with tarfile.open(archive, "w:xz", format=tarfile.PAX_FORMAT, preset=1) as tar:
+            for item in contained:
+                path = root / item["path"]
+                info = tar.gettarinfo(str(path), arcname=item["path"])
+                if not info.isfile() or info.size != item["size"] or stat.S_IMODE(info.mode) != item["mode"]:
+                    fail("campaign changed during packaging: " + item["path"])
+                info.mode = item["mode"]
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mtime = 0
+                with path.open("rb") as f:
+                    tar.addfile(info, f)
+        part = {"name": name, "size": archive.stat().st_size, "sha256": digest_file(archive),
+                "members": [x["path"] for x in contained], "requires": []}
+        index = {"format": "greatest-work-portable-v1", "parts": [part],
                  "contained": contained, "intentionally_excluded": excluded,
                  "externally_retrievable": external_inputs(root),
                  "unavailable": [
@@ -155,7 +142,7 @@ def pack(campaign, dest):
         (dest / "verification.log").write_text(
             "PASS: authenticated index, archive sizes/hashes, member paths, bytes, modes and portable format; fresh extraction.\n"
             "Transport only. Reconsume observations separately; no binary execution or module rebuild.\n")
-        print(f"index: {index_path}\nsha256: {index_hash}\nparts: {len(parts)}")
+        print(f"index: {index_path}\nsha256: {index_hash}\nparts: {len(index['parts'])}")
     except BaseException:
         shutil.rmtree(dest)
         raise
@@ -205,7 +192,7 @@ def verify(index_path, expected, dest):
         if not isinstance(name, str) or not re.fullmatch(r"part-[0-9]{4,}\.tar\.xz", name) or name in part_names:
             fail("invalid part name")
         part_names.add(name)
-        if type(part["size"]) is not int or not 0 < part["size"] <= LIMIT or not isinstance(part["sha256"], str) or not HEX.fullmatch(part["sha256"]) or not isinstance(part["members"], list) or part["requires"] != []:
+        if type(part["size"]) is not int or part["size"] <= 0 or not isinstance(part["sha256"], str) or not HEX.fullmatch(part["sha256"]) or not isinstance(part["members"], list) or part["requires"] != []:
             fail("invalid part metadata")
         for member in part["members"]:
             if not isinstance(member, str) or member not in contained or member in assigned:

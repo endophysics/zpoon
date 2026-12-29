@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess as sp
 import sys
@@ -447,6 +448,50 @@ class Matrix:
 
 
 class ObjectDeliveryTest(unittest.TestCase):
+    def test_terminator_crosses_record(self):
+        # Header and aligned payload leave one block for a two-block terminator.
+        raw = b"x" * (tarfile.RECORDSIZE - 3 * tarfile.BLOCKSIZE + 1)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "boundary.tar.xz"
+            packet(path, {"member": raw})
+            out = Path(temp) / "expanded"
+            runpy.run_path(str(CAPSULE))["extract"](path, out, {"member": dict(bytes=len(raw), sha256=sha(raw))})
+            self.assertEqual((out / "member").read_bytes(), raw)
+
+    def test_only_top_level_linux_x86_64_evidence_can_carry_elf(self):
+        # Architecture and entrypoint fields, without any executable code.
+        header = bytearray(64)
+        header[:7] = b"\x7fELF\x02\x01\x01"
+        header[16:20] = b"\x03\x00\x3e\x00"  # ET_DYN, x86_64
+        header[24] = 64
+        linux = bytes(header)
+        header[18:20] = b"\xb7\x00"  # aarch64
+        arm = bytes(header)
+
+        def artifact(name, raw):
+            def add(plan, files):
+                files[name] = raw
+                required = plan["roles"]["04"]["required"]
+                required.append(name)
+                required.sort()
+            return add
+
+        path = "evidence/pilot/native-linux-x86_64"
+        with tempfile.TemporaryDirectory(prefix="zpoon-linux-data-") as temp:
+            matrix = Matrix(self, Path(temp).resolve())
+            bundle = matrix.pack("linux", mutate=artifact(path, linux))
+            matrix.detached("linux-read", bundle)
+            tree = matrix.compose("linux-compose", bundle)
+            self.assertEqual((tree / path).read_bytes(), linux)
+            self.assertFalse((tree / path).stat().st_mode & 0o111)
+            matrix.pack("arm-as-linux", mutate=artifact(path, arm), status=3, reached="native executable or object")
+            matrix.pack("linux-as-source", mutate=artifact("source/worker", linux), status=3,
+                        reached="native executable or object")
+            nested = Path(temp) / "nested.tar.xz"
+            packet(nested, {path: linux})
+            matrix.pack("nested-linux", mutate=artifact("evidence/nested.tar.xz", nested.read_bytes()), status=3,
+                        reached="native executable or object")
+
     def test_detached_matrix(self):
         with tempfile.TemporaryDirectory(prefix="zpoon-object-controls-") as temp:
             Matrix(self, Path(temp).resolve()).exercise()
