@@ -43,6 +43,23 @@ def Original (scope : MixedBlockValidation.Prepared) (raw : ByteArray) : LocalSi
   | .v4 source _ => source.Original scope.prepared scope.commitments.projection raw
   | .modern source _ => source.Original scope.prepared scope.commitments.projection raw
 
+/-- The selected message, with ZIP-243's original branch/context on V4 and
+the authorized bundle digest on the actual prepared V5/V6 context. -/
+def Message : LocalSite keys → Prop
+  | .v4 source checked => Zcash.Transaction.SignatureDigest.V4.DigestSpec Blake2b256.hash
+      source.transaction source.context checked.plan.message
+  | .modern source checked => source.transaction.CommonMessage Blake2b256.hash
+      source.job.previousOutputs checked.signatures.plan.message
+
+theorem originalMessage (site : LocalSite keys) {scope raw} (original : site.Original scope raw) : site.Message := by
+  cases site with
+  | v4 source checked => exact (checked.sourcePlan (SaplingV4.Occurrence.Original.wire original)).message
+  | modern source checked =>
+    obtain ⟨tree, built, eq⟩ := checked.signatures.message
+    change source.transaction.CommonMessage Blake2b256.hash source.job.previousOutputs checked.signatures.plan.message
+    rw [← eq]
+    exact SaplingAuthorization.signingTree_sound (SaplingAuthorization.Occurrence.Original.wire original) built
+
 def BindingValid : LocalSite keys → Prop
   | .v4 source checked => SaplingV4.BindingValid source.policy Coordinates.group RedJubjub.crypto
       checked.plan.bindingKey checked.plan.message source.bindingSignature
@@ -201,10 +218,7 @@ theorem balance_of_extraction {system : ProofSystem} {sel : Selection system} (s
       exact ⟨spends, outputs, signed⟩
     | modern source checked =>
       exact SaplingAuthorization.Occurrence.Original.ranges original
-        ⟨checked.signatures.fields, by
-          obtain ⟨tree, built, eq⟩ := checked.signatures.message
-          rw [← eq]
-          exact SaplingAuthorization.signingTree_sound original.wire built⟩ ordered
+        ⟨checked.signatures.fields, (LocalSite.modern source checked).originalMessage original⟩ ordered
   have zero := residual_eq_zero_of_mod _ _ _ ranges.1 ranges.2.1 ranges.2.2 modular
   exact ⟨a, returned, sat, ordered, (Int.sub_eq_zero.mp zero).symm⟩
 
