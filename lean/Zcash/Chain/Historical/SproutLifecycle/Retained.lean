@@ -103,15 +103,14 @@ theorem SproutLifecycle.afterFailure {check : Checker Id} {c keys blocks}
   have unchanged := atomic_failure failed
   exact ⟨unchanged, switch_fresh check c keys blocks, ⟨unchanged.symm ▸ current⟩⟩
 
-/-- Publication identifies the actual common cut and constructs the lifecycle
-for its own replacement. The fresh premise is only used beyond that cut;
-old assignments stay tied to the exact common original edges. -/
+/-- The published suffix has exactly one edge per supplied candidate. Its
+first chronological ordinal is fixed by the successful switch, not by an
+arbitrary common prefix. No retained proof needs a new assignment. -/
 theorem SproutCheckerRefines.publishLifecycle {check : Checker Id} (sound : SproutCheckerRefines p script check)
     {c keys blocks} (current : SproutLifecycle p script native circuit sha512 c.active)
     (done : (switchM check c keys blocks).failure = none)
-    (freshMeaning : ∀ {shared old fresh i j}, Suffix shared old c.active →
-      Suffix shared fresh (switchM check c keys blocks).published.active →
-      shared.records.reverse.length ≤ i →
+    (freshMeaning : ∀ {i j},
+      (switchM check c keys blocks).published.active.records.reverse.length - blocks.length ≤ i →
       ∀ call : SproutProofAt p.blake (switchM check c keys blocks).published.active i j,
         ∃ entry : SproutAssignment native circuit sha512 p.blake (switchM check c keys blocks).published.active i j,
           entry.call = call) :
@@ -125,8 +124,12 @@ theorem SproutCheckerRefines.publishLifecycle {check : Checker Id} (sound : Spro
           let entry := next.assignments i j (newCut.sproutOriginalInTip original)
           entry.call.row = prev.call.row ∧ entry.assignment = prev.assignment ∧ entry.witness = prev.witness := by
   obtain ⟨history, shared, old, fresh, _, oldCut, newCut, sources⟩ := sound.publish current.history done
-  let selectFresh := fun i j lt (original : SproutOriginalAt _ i j) =>
-    Classical.choose (freshMeaning oldCut newCut lt (Classical.choice (history.proofAt original)))
+  have count : fresh.length = blocks.length := by simpa using congrArg List.length sources
+  have boundary : (switchM check c keys blocks).published.active.records.reverse.length -
+      blocks.length = shared.records.reverse.length := by
+    rw [newCut.sproutChronology, List.length_append, count, Nat.add_sub_cancel]
+  let selectFresh := fun i j (lt : shared.records.reverse.length ≤ i) (original : SproutOriginalAt _ i j) =>
+    Classical.choose (freshMeaning (boundary.le.trans lt) (Classical.choice (history.proofAt original)))
   let retained := current.assignments.restrict oldCut
   refine ⟨shared, old, fresh, oldCut, newCut, sources, ⟨history, retained.extend newCut selectFresh⟩, ?_⟩
   intro i j original
@@ -139,6 +142,8 @@ theorem SproutCheckerRefines.lifecycleAfterRecovery {check : Checker Id} (sound 
     (failed : (switchM check c keys blocks).failure ≠ none)
     (healthy : (switchM check (switchM check c keys blocks).published nextKeys nextBlocks).failure = none)
     (meaning : ∀ {i j},
+      (switchM check (switchM check c keys blocks).published nextKeys nextBlocks).published.active.records.reverse.length -
+        nextBlocks.length ≤ i →
       ∀ call : SproutProofAt p.blake
         (switchM check (switchM check c keys blocks).published nextKeys nextBlocks).published.active i j,
       ∃ entry : SproutAssignment native circuit sha512 p.blake
@@ -148,8 +153,7 @@ theorem SproutCheckerRefines.lifecycleAfterRecovery {check : Checker Id} (sound 
       Nonempty (SproutLifecycle p script native circuit sha512
         (switchM check recovered nextKeys nextBlocks).published.active) := by
   obtain ⟨unchanged, generation, ⟨still⟩⟩ := current.afterFailure failed
-  obtain ⟨_, _, _, _, _, _, next, _⟩ := sound.publishLifecycle still healthy
-    (fun _ _ _ call => meaning call)
+  obtain ⟨_, _, _, _, _, _, next, _⟩ := sound.publishLifecycle still healthy meaning
   exact ⟨unchanged, generation, ⟨next⟩⟩
 
 end Zcash.Chain.Historical.Branch

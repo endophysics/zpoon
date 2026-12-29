@@ -49,6 +49,8 @@ example {p script native circuit sha512 check c badKeys badBlocks keys blocks i 
     (failed : (switchM check c badKeys badBlocks).failure ≠ none)
     (healthy : (switchM check (switchM check c badKeys badBlocks).published keys blocks).failure = none)
     (meaning : ∀ {i j},
+      (switchM check (switchM check c badKeys badBlocks).published keys blocks).published.active.records.reverse.length -
+        blocks.length ≤ i →
       ∀ call : SproutProofAt p.blake
         (switchM check (switchM check c badKeys badBlocks).published keys blocks).published.active i j,
       ∃ entry : SproutAssignment native circuit sha512 p.blake

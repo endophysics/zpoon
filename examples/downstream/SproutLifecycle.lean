@@ -7,6 +7,7 @@ public import Zcash.Chain.Historical.SproutLifecycle
 namespace Downstream.SproutLifecycle
 
 open Zcash.Chain.Historical.Branch
+open Zcash.Validation.Historical
 open Zcash.Validation.Historical.MixedBlockValidation
 open Zcash.Pools.Sprout.Statement
 
@@ -73,5 +74,61 @@ theorem olderOpening {p script native circuit sha512 path i j slot tag}
   obtain ⟨_, row, _, rowAt, _⟩ := creator.created.original
   have assigned := ctx.assignments.creatorAt edgeAt rowAt
   exact ⟨position, older, row, _, strictlyOlder, assigned, assigned.opening creator.commitment⟩
+
+private theorem retainedOriginal {prior tip : Path} {edge : Edge} {i j}
+    (extended : tip.records = edge :: prior.records) (old : SproutOriginalAt prior i j) :
+    SproutOriginalAt tip i j := by
+  obtain ⟨earlier, site, atEdge, atRow⟩ := old
+  refine ⟨earlier, site, ?_, atRow⟩
+  rw [extended, List.reverse_cons, List.getElem?_append_left (List.getElem?_eq_some_iff.mp atEdge).1]
+  exact atEdge
+
+private theorem noNewCall {blake} {prior tip : Path} {edge : Edge} {i j}
+    (extended : tip.records = edge :: prior.records)
+    (empty : SproutSource.fromOriginal edge.result.commitments.projection = [])
+    (fresh : tip.records.reverse.length - 1 ≤ i)
+    (call : SproutProofAt blake tip i j) : False := by
+  have atEdge := call.edgeAt
+  rw [extended, List.reverse_cons] at atEdge fresh
+  simp only [List.length_append, List.length_singleton, Nat.add_sub_cancel] at fresh
+  rw [List.getElem?_append_right fresh] at atEdge
+  have same : call.edge = edge := List.mem_singleton.mp (List.mem_of_getElem? atEdge)
+  have atRow := call.rowAt
+  rw [same, empty, List.getElem?_nil] at atRow
+  contradiction
+
+/-- An actual proof in the retained history does not require an extraction
+supplier when the one newly installed block contains no JoinSplits. -/
+theorem extendWithoutJoinSplits {p script native circuit sha512 check c block edge i j}
+    (sound : SproutCheckerRefines p script check)
+    (ctx : SproutLifecycle p script native circuit sha512 c.active)
+    (old : SproutOriginalAt c.active i j)
+    (done : (switchM check c [] [block]).failure = none)
+    (extended : (switchM check c [] [block]).published.active.records = edge :: c.active.records)
+    (empty : SproutSource.fromOriginal edge.result.commitments.projection = []) :
+    let tip := (switchM check c [] [block]).published.active
+    Nonempty (SproutLifecycle p script native circuit sha512 tip) ∧ SproutOriginalAt tip i j := by
+  obtain ⟨_, _, _, _, _, _, next, _⟩ := sound.publishLifecycle ctx done
+    (fun fresh call => (noNewCall (prior := c.active) extended empty fresh call).elim)
+  exact ⟨⟨next⟩, retainedOriginal extended old⟩
+
+/-- The same empty-suffix obligation suffices after a failed switch retired
+the old handles. The prior proof is still present at the original ordinal. -/
+theorem recoverWithoutJoinSplits {p script native circuit sha512 check c badKeys badBlocks block edge i j}
+    (sound : SproutCheckerRefines p script check)
+    (ctx : SproutLifecycle p script native circuit sha512 c.active)
+    (old : SproutOriginalAt c.active i j)
+    (failed : (switchM check c badKeys badBlocks).failure ≠ none)
+    (done : (switchM check (switchM check c badKeys badBlocks).published [] [block]).failure = none)
+    (extended : (switchM check (switchM check c badKeys badBlocks).published [] [block]).published.active.records =
+      edge :: c.active.records)
+    (empty : SproutSource.fromOriginal edge.result.commitments.projection = []) :
+    let recovered := (switchM check c badKeys badBlocks).published
+    let tip := (switchM check recovered [] [block]).published.active
+    c.generation < recovered.generation ∧ Nonempty (SproutLifecycle p script native circuit sha512 tip) ∧
+      SproutOriginalAt tip i j := by
+  obtain ⟨_, retired, next⟩ := sound.lifecycleAfterRecovery ctx failed done
+    (fun fresh call => (noNewCall (prior := c.active) extended empty fresh call).elim)
+  exact ⟨retired, next, retainedOriginal extended old⟩
 
 end Downstream.SproutLifecycle

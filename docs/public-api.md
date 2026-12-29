@@ -258,8 +258,11 @@ or address-PRF event needed for a repeat. Equal secret and rho are excluded at
 distinct connected slots by deterministic nullifier insertion, not PRF injectivity.
 
 `SproutCheckerRefines.publishLifecycle` retains common-prefix assignments and
-requires fresh proof meanings for the replacement. Failed switches retain the
-active branch, not its generation; mutually exclusive forks are not combined.
+requires proof meanings only for the final `blocks.length` chronological edges
+of a successful switch. `lifecycleAfterRecovery` uses the healthy switch's own
+candidate count. Neither requires fresh extraction for retained JoinSplits.
+Failed switches retain the active branch, not its generation; mutually
+exclusive forks are not combined.
 The downstream `SproutLifecycle` and `SproutInterstitial` clients use only this
 public root. Witnesses and paths are proof inputs, never validator requests.
 **Historical PHGR/BCTV14 is unsound.** No successful compatibility check supplies
