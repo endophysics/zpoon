@@ -96,7 +96,7 @@ private theorem rows_of_domain {α β : Type} {R : α → β → Prop} (xs : Lis
     obtain ⟨ys, tail⟩ := ih (fun z hz => domain z (by simp [hz]))
     exact ⟨y :: ys, .cons head tail⟩
 
-private theorem signingTree_sound {hash : Interpretation} {source : Occurrence} {tree : Node}
+theorem signingTree_sound {hash : Interpretation} {source : Occurrence} {tree : Node}
     (wire : source.transaction.Wire) (built : signingTree source = .ok tree) :
     source.transaction.CommonMessage hash source.job.previousOutputs (tree.eval hash) := by
   cases tx : source.transaction with

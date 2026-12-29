@@ -154,8 +154,21 @@ private theorem receipt_for_member {prepared : Prepared} {jobs : List Job} {rece
           · obtain ⟨reply, paired, shape⟩ := ih rest later
             exact ⟨reply, List.mem_cons_of_mem _ paired, shape⟩
 
-/-- The nonempty bundle's receipt belongs to the exact canonical Sapling job.
+/-- A nonempty bundle contributes its exact canonical job to preparation.
 Only modern formats forward the prepared transparent context to that job. -/
+theorem saplingJob_member {prepared : Prepared} {tx : Transaction}
+    {ordinal : Nat} {previous : List Output} (canonical : CanonicalPlan prepared)
+    (atTx : prepared.block.transactions[ordinal]? = some tx)
+    (context : prepared.scriptContexts[ordinal]? = some previous)
+    (present : semanticHasSaplingBundle tx = true) :
+    verifyJob prepared.before prepared.block ordinal (if SourceModernAuthorization tx then previous else []) ∈
+      prepared.jobs := by
+  have filtered : verifyJob prepared.before prepared.block ordinal
+      (if SourceModernAuthorization tx then previous else []) ∈ prepared.jobs.filter isSapling := by
+    rw [canonical_jobs canonical]
+    simpa only [Nat.zero_add] using sourceJobs_member present _ _ 0 ordinal atTx context
+  exact (List.mem_filter.mp filtered).1
+
 theorem nativeSaplingReceipt {prepared : Prepared} {receipts : List Receipt} {tx : Transaction}
     {ordinal : Nat} {previous : List Output} (canonical : CanonicalPlan prepared)
     (shapes : ExactNativeReceiptShapes prepared prepared.jobs receipts)
@@ -163,12 +176,8 @@ theorem nativeSaplingReceipt {prepared : Prepared} {receipts : List Receipt} {tx
     (context : prepared.scriptContexts[ordinal]? = some previous)
     (present : semanticHasSaplingBundle tx = true) :
     let job := verifyJob prepared.before prepared.block ordinal (if SourceModernAuthorization tx then previous else [])
-    ∃ receipt, (job, receipt) ∈ prepared.jobs.zip receipts ∧ SourceReceiptShape prepared job receipt := by
-  intro job
-  have filtered : job ∈ prepared.jobs.filter isSapling := by
-    rw [canonical_jobs canonical]
-    simpa only [job, Nat.zero_add] using sourceJobs_member present _ _ 0 ordinal atTx context
-  exact receipt_for_member shapes (List.mem_filter.mp filtered).1
+    ∃ receipt, (job, receipt) ∈ prepared.jobs.zip receipts ∧ SourceReceiptShape prepared job receipt :=
+  receipt_for_member shapes (saplingJob_member canonical atTx context present)
 
 private theorem component_active {first last : Cursor} {view : View}
     (wire : ViewWireSpec first view last) (nonempty : view.spends ≠ [] ∨ view.outputs ≠ []) :
@@ -288,39 +297,45 @@ private theorem source_fields {sha : Sha256.Interpretation} {hash : Blake2b256.I
             cases h : view.sapling.anchor <;> simp [V6Projection.sourceSaplingSpends, empty, h]
           · exact record.saplingCommitments
 
-theorem owner_of_composition {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
-    {before : State} {raw : ByteArray} {receivedAt ordinal : Nat}
-    {result : MixedBlockValidation.Accepted} {tx : Transaction} {transaction : TxView}
-    (composition : SourceMixedPoolComposition sha hash before raw receivedAt result)
-    (atTx : result.commitments.projection.block.transactions[ordinal]? = some tx)
-    (indexed : result.commitments.projection.view.transactions[ordinal]? = some transaction.supported)
+theorem contextAt {before : State} {block : Block} {prepared : Prepared} {ordinal : Nat} {tx : Transaction}
+    (fold : SourcePreparedFold before block prepared)
+    (atTx : block.transactions[ordinal]? = some tx) :
+    ∃ previous, prepared.scriptContexts[ordinal]? = some previous := by
+  cases ordinal with
+  | zero => exact ⟨[], V5SignatureDigest.sourcePreparedFold_coinbase_context fold⟩
+  | succ index =>
+    obtain ⟨_, _, _, previous, _, _, ctx, _⟩ :=
+      V5SignatureDigest.preparedContextAt_of_fold fold (Nat.succ_pos index) atTx
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, context⟩ := ctx
+    exact ⟨previous, context⟩
+
+/-- Identify the original V5/V6 authorization site before interpreting any
+receipt. The same producer serves the native and local-only finishers. -/
+theorem original_of_prepared {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
+    {before : State} {raw : ByteArray} {ordinal : Nat} {prepared : Prepared}
+    {projection : MixedBlockProjection.Projection} {tx : Transaction} {transaction : TxView}
+    (projected : MixedBlockProjection.Source sha hash ⟨raw, 0, raw.size⟩ projection)
+    (binding : PreparationBinding before projection.block prepared)
+    (fold : SourcePreparedFold before projection.block prepared)
+    (atTx : projection.block.transactions[ordinal]? = some tx)
+    (indexed : projection.view.transactions[ordinal]? = some transaction.supported)
+    (branch : SourceBranchAuthorization prepared.era tx)
     (present : semanticHasSaplingBundle tx = true) :
-    ∃ (source : Occurrence) (receipt : Receipt),
-      source.Original result.prepared result.commitments.projection raw ∧
+    ∃ source : Occurrence, source.Original prepared projection raw ∧
       source.transaction = transaction ∧ source.job.txIndex = ordinal ∧
-      tx.saplingBalance = source.balance ∧
-      source.transaction.span.Within result.commitments.projection.view.span ∧
-      (source.job, receipt) ∈ result.prepared.jobs.zip result.receipts ∧
-      SourceReceiptShape result.prepared source.job receipt := by
-  let prepared := result.prepared
-  have step := composition.accepted
-  have binding := step.binding
+      tx.saplingBalance = source.balance ∧ source.transaction.span.Within projection.view.span ∧
+      source.job ∈ prepared.jobs := by
   have preparedTx : prepared.block.transactions[ordinal]? = some tx := by
-    simpa only [prepared, binding.2.1] using atTx
-  have atContext : ∃ previous, prepared.scriptContexts[ordinal]? = some previous := by
-    cases ordinal with
-    | zero => exact ⟨[], V5SignatureDigest.sourcePreparedFold_coinbase_context step.transactionEffects⟩
-    | succ index =>
-        obtain ⟨previous, _, _, _, _, _, _, _, _, _, _, _, _, _, context, _⟩ :=
-          composition.composition.ordered.ordinaryAt (Nat.succ_pos index) atTx
-        exact ⟨previous, context⟩
-  obtain ⟨previous, context⟩ := atContext
-  obtain ⟨_, planned, atView, rfl, roles⟩ := composition.transactionAt atTx
-  have framed : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ result.commitments.projection.view
+    simpa only [binding.2.1] using atTx
+  obtain ⟨previous, context⟩ := contextAt fold atTx
+  obtain ⟨planned, projectedTx, eqView, found, roles⟩ := projected.transaction_at_role indexed
+  have same := Option.some.inj (found.symm.trans atTx)
+  subst projectedTx
+  have framed : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ projection.view
       ⟨raw, raw.size, raw.size⟩ := by
-    obtain ⟨plan, _, wire, _, _, assembled⟩ := composition.original.1.commitments.projection
+    obtain ⟨plan, _, wire, _, _, assembled⟩ := projected
     exact congrArg MixedBlockProjection.Projection.view assembled ▸ wire
-  obtain ⟨_, _, branch, _, _, _, _, _⟩ := step.transactions tx (List.mem_of_getElem? atTx)
+  have atView : projection.view.transactions[ordinal]? = some planned.view := by simpa only [eqView] using indexed
   obtain ⟨fields, wire, bytes, within⟩ := source_fields framed atView indexed roles branch
   obtain ⟨first, last, componentWire, componentBytes⟩ := transaction_component_wire transaction wire
   have nonempty : (componentOf transaction).spends ≠ [] ∨ (componentOf transaction).outputs ≠ [] := by
@@ -337,9 +352,8 @@ theorem owner_of_composition {sha : Sha256.Interpretation} {hash : Blake2b256.In
   have balanceEq : tx.saplingBalance = balance := by
     rw [fields.balance, balanceAt]
     rfl
-  obtain ⟨receipt, paired, shape⟩ := nativeSaplingReceipt binding.2.2.2 step.exactReceiptShapes
-    preparedTx context present
-  simp only [ite_eq_left fields.modern] at paired shape
+  have member := saplingJob_member binding.2.2.2 preparedTx context present
+  simp only [ite_eq_left fields.modern] at member
   let source : Occurrence := ⟨verifyJob prepared.before prepared.block ordinal previous, transaction,
     balance, span, signature⟩
   have sourceWire : source.ComponentWire := by
@@ -348,11 +362,33 @@ theorem owner_of_composition {sha : Sha256.Interpretation} {hash : Blake2b256.In
     cases transaction <;> exact balanceAt
   have sourceSignature : source.component.bindingSig = some signature := by
     cases transaction <;> exact signatureAt
-  have original : source.Original prepared result.commitments.projection raw :=
+  have original : source.Original prepared projection raw :=
     ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, context, fields.branch, binding.2.1.symm,
       indexed, bytes, wire, sourceWire, sourceBalance, sourceSignature, tx, preparedTx, balanceEq, present,
       fields.spends, fields.outputs⟩
-  exact ⟨source, receipt, original, rfl, rfl, balanceEq, within, paired, shape⟩
+  exact ⟨source, original, rfl, rfl, balanceEq, within, member⟩
+
+theorem owner_of_composition {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
+    {before : State} {raw : ByteArray} {receivedAt ordinal : Nat}
+    {result : MixedBlockValidation.Accepted} {tx : Transaction} {transaction : TxView}
+    (composition : SourceMixedPoolComposition sha hash before raw receivedAt result)
+    (atTx : result.commitments.projection.block.transactions[ordinal]? = some tx)
+    (indexed : result.commitments.projection.view.transactions[ordinal]? = some transaction.supported)
+    (present : semanticHasSaplingBundle tx = true) :
+    ∃ (source : Occurrence) (receipt : Receipt),
+      source.Original result.prepared result.commitments.projection raw ∧
+      source.transaction = transaction ∧ source.job.txIndex = ordinal ∧
+      tx.saplingBalance = source.balance ∧
+      source.transaction.span.Within result.commitments.projection.view.span ∧
+      (source.job, receipt) ∈ result.prepared.jobs.zip result.receipts ∧
+      SourceReceiptShape result.prepared source.job receipt := by
+  have step := composition.accepted
+  obtain ⟨_, _, branch, _⟩ := step.transactions tx (List.mem_of_getElem? atTx)
+  obtain ⟨source, original, same, owner, balance, within, member⟩ :=
+    original_of_prepared composition.original.1.commitments.projection
+      step.binding step.transactionEffects atTx indexed branch present
+  obtain ⟨receipt, paired, shape⟩ := receipt_for_member step.exactReceiptShapes member
+  exact ⟨source, receipt, original, same, owner, balance, within, paired, shape⟩
 
 /-- A nonempty original coinbase output list supplies its own authorization
 owner. In particular no positive public balance or projected bundle is assumed. -/

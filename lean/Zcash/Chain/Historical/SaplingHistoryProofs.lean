@@ -106,8 +106,13 @@ private theorem ordinaries_anchors {state : State} {height : Nat} {before after 
       · exact step.knownSapling spend atSpend
       · exact tail tx member spend atSpend
 
-private theorem step_source {before block receivedAt prepared receipts after}
-    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+/-- The state and original transaction fold determine Sapling's nullifier
+stream and parent anchors independently of the authorization mechanism. -/
+theorem transitionEntries {before block receivedAt prepared completion after}
+    (admission : SourceBlockAdmission before block receivedAt prepared.era prepared.feeTotal
+      prepared.deferredNetChange prepared.totalSubsidy prepared.nextNsmValueBalance)
+    (fold : SourcePreparedFold before block prepared)
+    (rules : SourceCompletionRules prepared completion after) :
     SourceFreshEntries before.sapling.nullifiers
       (block.transactions.flatMap fun tx => tx.saplingSpends.map Zcash.Pools.Sapling.Spend.nullifier)
       after.sapling.nullifiers ∧
@@ -115,12 +120,11 @@ private theorem step_source {before block receivedAt prepared receipts after}
       SourceKnownSaplingAnchor before spend.anchor) := by
   obtain ⟨cb, ordinary, table, amount, orchard, ironwood, folded, txs, outputs, oa, ofresh,
     ia, ifresh, poolPrefix, ord, cu, cs, csa, co, ci, contexts, fees, sd, sad, od, id,
-    td, sc, sac, oc, ic⟩ := step.transactionEffects
-  obtain ⟨cb', ordinary', txs', shape, bip, bundles, rest⟩ := step.admission.coinbase
+    td, sc, sac, oc, ic⟩ := fold
+  obtain ⟨cb', ordinary', txs', shape, bip, bundles, rest⟩ := admission.coinbase
   have same : cb = cb' := by rw [txs] at txs'; exact List.cons.inj txs' |>.1
   subst cb'
   have empty : cb.saplingSpends = [] := bundles.2.1
-  obtain ⟨completion, receipt, rules⟩ := step.completion
   obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := rules
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, installed, _⟩ := effects
   constructor
@@ -132,36 +136,55 @@ private theorem step_source {before block receivedAt prepared receipts after}
     · simp [empty] at selected
     · exact ordinaries_anchors ord tx member spend selected
 
+private theorem step_source {before block receivedAt prepared receipts after}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    SourceFreshEntries before.sapling.nullifiers
+      (block.transactions.flatMap fun tx => tx.saplingSpends.map Zcash.Pools.Sapling.Spend.nullifier)
+      after.sapling.nullifiers ∧
+    (∀ tx ∈ block.transactions, ∀ spend ∈ tx.saplingSpends, SourceKnownSaplingAnchor before spend.anchor) :=
+  transitionEntries step.admission step.transactionEffects step.completion.choose_spec.2
+
 structure MapInventory (blocks : List AcceptedOccurrence) (state : State) : Prop where
   nullifiers : Exact state.sapling.nullifiers (SaplingHistory.nullifiers blocks)
   unique : (SaplingHistory.nullifiers blocks).Nodup
   anchors : Exact state.sapling.anchors (anchorValues state.profile blocks)
 
+theorem MapInventory.genesis {profile block state} (source : GenesisOrigin profile block state) :
+    MapInventory [] state := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, anchors, nullifiers, _⟩ := source.2.2.2.2.2.2.2
+  refine ⟨?_, by simp [SaplingHistory.nullifiers, spends], ?_⟩
+  · simpa [nullifiers, SaplingHistory.nullifiers, spends] using exact_empty
+  · simpa [anchors, anchorValues, source.1] using exact_empty.insert profile.consensus.genesis.emptySaplingRoot
+
+/-- Extend the branch-local map inventory using the same installed state.
+The combined Sapling authorization job has no tree or map writer. -/
+theorem MapInventory.extend {blocks before block time prepared completion after raw}
+    (prior : MapInventory blocks before) (binding : PreparationBinding before block prepared)
+    (admission : SourceBlockAdmission before block time prepared.era prepared.feeTotal
+      prepared.deferredNetChange prepared.totalSubsidy prepared.nextNsmValueBalance)
+    (fold : SourcePreparedFold before block prepared) (rules : SourceCompletionRules prepared completion after) :
+    MapInventory (blocks ++ [⟨raw, block, before.height + 1, PoolRoots.ofState after⟩]) after := by
+  have fresh := (transitionEntries admission fold rules).1
+  obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := rules
+  obtain ⟨profile, _, _, _, _, _, _, _, _, _, _, current, anchors, _, _⟩ := effects
+  have result := fresh_exact_nodup fresh prior.nullifiers prior.unique
+  refine ⟨?_, ?_, ?_⟩
+  · simpa [SaplingHistory.nullifiers, spends, List.flatMap_append, List.map_append,
+      List.map_flatMap] using result.1
+  · simpa [SaplingHistory.nullifiers, spends, List.flatMap_append, List.map_append,
+      List.map_flatMap] using result.2
+  · intro key value
+    have result := prior.anchors.insert completion.sapling.root
+    simpa [anchors, current, anchorValues, profile, binding.1, PoolRoots.ofState,
+      List.mem_append, or_assoc, or_left_comm, or_comm] using result key value
+
 theorem map_inventory {sha hash blocks state}
     (history : ShieldedHistory.SourceHistory sha hash blocks state) : MapInventory blocks state := by
   induction history with
-  | @genesis profile block state source =>
-      obtain ⟨work, _, _, _, _, _, _, _, _, _, sapling, anchors, nullifiers, _⟩ := source.2.2.2.2.2.2.2
-      refine ⟨?_, by simp [SaplingHistory.nullifiers, spends], ?_⟩
-      · simpa [nullifiers, SaplingHistory.nullifiers, spends] using exact_empty
-      · simpa [anchors, anchorValues, source.1] using
-          exact_empty.insert profile.consensus.genesis.emptySaplingRoot
-  | @step blocks before raw receivedAt after projection receipts _ _ transition ih =>
-      obtain ⟨prepared, step⟩ := transition
-      obtain ⟨completion, receipt, rules⟩ := step.completion
-      obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := rules
-      obtain ⟨profile, _, _, _, _, _, _, _, _, _, _, current, anchors, _, _⟩ := effects
-      have fresh := (step_source step).1
-      have result := fresh_exact_nodup fresh ih.nullifiers ih.unique
-      refine ⟨?_, ?_, ?_⟩
-      · simpa [SaplingHistory.nullifiers, spends, List.flatMap_append, List.map_append,
-          List.map_flatMap] using result.1
-      · simpa [SaplingHistory.nullifiers, spends, List.flatMap_append, List.map_append,
-          List.map_flatMap] using result.2
-      · intro key value
-        have result := ih.anchors.insert completion.sapling.root
-        simpa [anchors, current, anchorValues, profile, step.binding.1, PoolRoots.ofState,
-          List.mem_append, or_assoc, or_left_comm, or_comm] using result key value
+  | genesis source => exact MapInventory.genesis source
+  | step _ _ transition ih =>
+      obtain ⟨_, step⟩ := transition
+      exact ih.extend step.binding step.admission step.transactionEffects step.completion.choose_spec.2
 
 /-- The count follows the receipt fold and source plan, without a tree or
 cryptographic interpretation hypothesis. -/
@@ -359,9 +382,11 @@ theorem accepted_parent_anchor {sha hash blocks before block receivedAt prepared
       have equal := ((map_inventory history).anchors spend.anchor value).mp found
       simp [equal.1]
 
-theorem accepted_nullifier_cut {sha hash blocks before block receivedAt prepared receipts after}
-    (history : ShieldedHistory.SourceHistory sha hash blocks before)
-    (step : SourcePreparedStep before block receivedAt prepared receipts after)
+theorem MapInventory.nullifierCut {blocks : List AcceptedOccurrence} {before after : State} {block : Block}
+    (inv : MapInventory blocks before)
+    (fresh : SourceFreshEntries before.sapling.nullifiers
+      (block.transactions.flatMap fun tx => tx.saplingSpends.map Zcash.Pools.Sapling.Spend.nullifier)
+      after.sapling.nullifiers)
     {ordinal index : Nat} {tx : Transaction} {spend : Zcash.Pools.Sapling.Spend}
     (atTx : block.transactions[ordinal]? = some tx)
     (atSpend : tx.saplingSpends[index]? = some spend) :
@@ -371,8 +396,6 @@ theorem accepted_nullifier_cut {sha hash blocks before block receivedAt prepared
           tx.saplingSpends.map Zcash.Pools.Sapling.Spend.nullifier) ++
         (tx.saplingSpends.take index).map Zcash.Pools.Sapling.Spend.nullifier) ∧
       cut[spend.nullifier]? = none ∧ after.sapling.nullifiers[spend.nullifier]? = some spend.nullifier := by
-  have inv := map_inventory history
-  have fresh := (step_source step).1
   have installed := (fresh_exact_nodup fresh inv.nullifiers inv.unique).1
   obtain ⟨txBound, txEq⟩ := List.getElem?_eq_some_iff.mp atTx
   obtain ⟨spBound, spEq⟩ := List.getElem?_eq_some_iff.mp atSpend
@@ -399,6 +422,20 @@ theorem accepted_nullifier_cut {sha hash blocks before block receivedAt prepared
   apply List.mem_append_right
   exact List.mem_flatMap.mpr ⟨tx, List.mem_of_getElem? atTx,
     List.mem_map_of_mem (List.mem_of_getElem? atSpend)⟩
+
+theorem accepted_nullifier_cut {sha hash blocks before block receivedAt prepared receipts after}
+    (history : ShieldedHistory.SourceHistory sha hash blocks before)
+    (step : SourcePreparedStep before block receivedAt prepared receipts after)
+    {ordinal index : Nat} {tx : Transaction} {spend : Zcash.Pools.Sapling.Spend}
+    (atTx : block.transactions[ordinal]? = some tx)
+    (atSpend : tx.saplingSpends[index]? = some spend) :
+    ∃ cut : HashSet,
+      Exact cut (SaplingHistory.nullifiers blocks ++
+        ((block.transactions.take ordinal).flatMap fun tx =>
+          tx.saplingSpends.map Zcash.Pools.Sapling.Spend.nullifier) ++
+        (tx.saplingSpends.take index).map Zcash.Pools.Sapling.Spend.nullifier) ∧
+      cut[spend.nullifier]? = none ∧ after.sapling.nullifiers[spend.nullifier]? = some spend.nullifier :=
+  (map_inventory history).nullifierCut (step_source step).1 atTx atSpend
 
 private theorem flatMap_at {α β : Type} (xs : List α) (f : α → List β)
     {i j : Nat} {x : α} {y : β} (atX : xs[i]? = some x) (atY : (f x)[j]? = some y) :

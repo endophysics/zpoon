@@ -68,8 +68,10 @@ variable {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
   {source : Occurrence} {receipt : Receipt} {plan : Plan} {inputs : SpendInputs} {proof signature : Span}
 
 /-- Invert the ordered source lookup, never membership of a matching value. -/
-theorem FixedSaplingHistory.byteOrigin {p : Zcash.Pools.Sapling.NoteTree.Pedersen} {position : Nat} {leaf : Node}
-    (history : FixedSaplingHistory sha hash p blocks before)
+theorem saplingByteOrigin_of_lookup {position : Nat} {leaf : Node}
+    (originalAt : ∀ {index : Nat} {block : AcceptedOccurrence}, blocks[index]? = some block →
+      ∃ projection, projection.block = block.block ∧
+        MixedBlockProjection.Source sha hash ⟨block.raw, 0, block.raw.size⟩ projection)
     (found : (commitments blocks)[position]? = some (encodeBase leaf)) : SaplingByteOrigin sha hash blocks position leaf := by
   obtain ⟨n, block, offset, atBlock, inBlock, blockPos⟩ :=
     locate_flatMap (f := fun b : AcceptedOccurrence => b.block.transactions.flatMap Transaction.saplingCommitments) found
@@ -77,8 +79,14 @@ theorem FixedSaplingHistory.byteOrigin {p : Zcash.Pools.Sapling.NoteTree.Pederse
   have positionEq : saplingPosition (blocks.take n) block.block ord i = position := by
     unfold saplingPosition commitments
     omega
+  obtain ⟨projection, same, source⟩ := originalAt atBlock
   exact ⟨⟨n, block, ord, tx, i, encodeBase leaf⟩, atBlock, atTx, selected, positionEq, rfl,
-    historicalOutputReadback history.mixed.sourceShieldedHistory atBlock atTx selected⟩
+    projection, same, source, outputReadback source (by simpa only [same] using atTx) selected⟩
+
+theorem FixedSaplingHistory.byteOrigin {p : Zcash.Pools.Sapling.NoteTree.Pedersen} {position : Nat} {leaf : Node}
+    (history : FixedSaplingHistory sha hash p blocks before)
+    (found : (commitments blocks)[position]? = some (encodeBase leaf)) : SaplingByteOrigin sha hash blocks position leaf :=
+  saplingByteOrigin_of_lookup (fun atBlock => history.mixed.sourceShieldedHistory.originalAt atBlock) found
 
 /-- A choice of eligible anchor occurrence in this very parent. Both the
 index and the installed prefix are retained even if the root repeats. -/
@@ -118,24 +126,35 @@ def SaplingPathCollision (blocks : List AcceptedOccurrence) (w : SpendWitness) :
 
 /-- On the concrete curve no well-formed commitment can have u=1, so the
 geometric padding branch is ruled out without a security premise. -/
-theorem RetainedSaplingAnchor.originOrCollision {anchor n cut w}
-    (selected : RetainedSaplingAnchor sha hash blocks before anchor inputs.anchor n cut)
+theorem saplingOriginOrCollision {cut w}
+    (treeAt : SaplingTreeAt tree blocks cut)
+    (decoded : decodeBase cut.sapling.current.root = some inputs.anchor)
+    (originalAt : ∀ {index : Nat} {block : AcceptedOccurrence}, blocks[index]? = some block →
+      ∃ projection, projection.block = block.block ∧
+        MixedBlockProjection.Source sha hash ⟨block.raw, 0, block.raw.size⟩ projection)
     (meaning : SpendMeaning Coordinates.group Concrete.primitives inputs w) (positive : w.value ≠ 0) :
-    SaplingByteOrigin sha hash (blocks.take n) w.path.position.toNat w.oldCommitment.u ∨
-      SaplingPathCollision (blocks.take n) w := by
-  obtain ⟨leaves, encoded, _, _, _, represented, root⟩ := selected.treeAt
+    SaplingByteOrigin sha hash blocks w.path.position.toNat w.oldCommitment.u ∨ SaplingPathCollision blocks w := by
+  obtain ⟨leaves, encoded, _, _, _, represented, root⟩ := treeAt
   have anchorEq : Zcash.Pools.Sapling.NoteTree.referenceRoot tree leaves = inputs.anchor := by
-    simpa only [root, decodeBase_encodeBase, Option.some.injEq] using selected.decoded
+    simpa only [root, decodeBase_encodeBase, Option.some.injEq] using decoded
   have valid := meaning.2.2.pathValidity.resolve_left positive
   rw [← anchorEq] at valid
   rcases Zcash.Pools.Sapling.NoteTree.pathOrigin concreteCompression
       (represented.length.symm ▸ Zcash.Pools.Orchard.NoteTree.Frontier.count_le _) valid with
     allocated | collision | padding
-  · have found : (commitments (blocks.take n))[w.path.position.toNat]? = some (encodeBase w.oldCommitment.u) := by
+  · have found : (commitments blocks)[w.path.position.toNat]? = some (encodeBase w.oldCommitment.u) := by
       rw [← encoded, List.getElem?_map, allocated.leaf, Option.map_some]
-    exact .inl (selected.history.byteOrigin found)
+    exact .inl (saplingByteOrigin_of_lookup originalAt found)
   · exact .inr ⟨leaves, encoded, collision⟩
   · exact (onCurve_ne_uncommitted meaning.2.1.2.2.1.1 padding.2).elim
+
+theorem RetainedSaplingAnchor.originOrCollision {anchor n cut w}
+    (selected : RetainedSaplingAnchor sha hash blocks before anchor inputs.anchor n cut)
+    (meaning : SpendMeaning Coordinates.group Concrete.primitives inputs w) (positive : w.value ≠ 0) :
+    SaplingByteOrigin sha hash (blocks.take n) w.path.position.toNat w.oldCommitment.u ∨
+      SaplingPathCollision (blocks.take n) w :=
+  saplingOriginOrCollision selected.treeAt selected.decoded
+    (fun atBlock => selected.history.mixed.sourceShieldedHistory.originalAt atBlock) meaning positive
 
 theorem RetainedSaplingAnchor.ordinaryOrigin {anchor n cut w}
     (selected : RetainedSaplingAnchor sha hash blocks before anchor inputs.anchor n cut)
