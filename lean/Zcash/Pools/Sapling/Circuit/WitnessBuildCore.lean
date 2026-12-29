@@ -51,13 +51,20 @@ def noteRandomization (s : Tape) (region : NoteRegion) (rcm : ScalarBits) : Tape
 
 end Tape
 
+/-- Output value commitment and diversified-base opening. -/
+def outputPrefix (input : OutputInputs) (w : OutputWitness) (gd : Affine) : Tape :=
+  let s := (Tape.start .output input).value outputValueRegion w.value w.valueRandomness
+  let s := s.checkedPoint gd
+  s.reprPoint (HashRegions.noteBaseSite .output)
+
+def outputKeyLane (s : Tape) (w : OutputWitness) (gd : Affine) : Tape :=
+  (s.word 252 w.ephemeralSecret.val).variableWord gd outputEpkBits
+
 /-- The selected Output allocation schedule. Only the supplied raw recipient
     word is consumed: it is not decoded as a curve point. -/
 def outputTape (input : OutputInputs) (w : OutputWitness) (gd : Affine) : Tape :=
-  let s := (Tape.start .output input).value outputValueRegion w.value w.valueRandomness
-  let s := s.checkedPoint gd
-  let s := s.reprPoint (HashRegions.noteBaseSite .output)
-  let s := (s.word 252 w.ephemeralSecret.val).variableWord gd outputEpkBits
+  let s := outputPrefix input w gd
+  let s := outputKeyLane s w gd
   let s := s.word 256 w.transmissionKey.toNat
   let s := s.pedersen (HashRegions.noteSite .output)
   s.noteRandomization outputNoteRegion w.noteRandomness
