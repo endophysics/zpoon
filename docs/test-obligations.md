@@ -42,6 +42,33 @@ controls; unavailable compilers or unrelated failures are not semantic kills.
 No claim about the proportion of structural tests or runtime follows from this
 survey.
 
+### Selected Sapling witness construction
+
+Construct Spend and Output assignments from semantic inputs, then check every
+row of the pinned recorded matrices and read back the supplied witness. SDK
+comparisons cover the overlap with its constructors; they do not require
+byte-identical scratch wires or replace the held-out semantic cases. A raw
+Output recipient, an identity ephemeral key produced by a zero secret, and a
+noncanonical 255-bit Merkle word are circuit inputs, not evidence that a
+transaction or a wallet API admits the same case. A zero-valued Spend waives
+only the root equality; the supplied representatives still reach the hash
+inputs. The reverse equivalence assumes represented public inputs because the
+circuit exposes coordinates, not arbitrary supplied encodings of those points.
+
+From `lean/`, the pure `lake --offline build Tests.SaplingSemanticProofClient`
+checks public applications of construction and arbitrary-assignment soundness.
+The runtime client takes the pinned capture directory and one case selector,
+for example `lake env lean --run Tests/SaplingSemanticConstruction.lean "$CAPTURE" spend-max`
+or the `output` case. It compares all selected rows and exact readbacks; it is
+not a historical-replay command.
+
+The construction gate compares all ordered rows, including the density tail.
+A separate row checker is a test of the actual returned values, not the
+premise of the constructive theorem. Termination in Lean is not a host capacity
+guarantee. Matrix capture still relies on the recorded source and layout
+provenance; constructing satisfying advice does not certify historical
+parameters, extract historical witnesses, or establish setup honesty.
+
 When registering a new mandatory control, add its script to the existing
 qualification gate and its required `Class.method` identities to
 `MANDATORY_CASES`; include
