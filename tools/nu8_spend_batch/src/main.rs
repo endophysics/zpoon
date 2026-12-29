@@ -1,3 +1,4 @@
+mod compare;
 mod entropy;
 #[cfg(test)]
 mod tests;
@@ -161,6 +162,8 @@ struct Chunk {
     fallback: bool,
     discrepancy: bool,
     random_bytes: usize,
+    #[serde(skip)]
+    rng_bytes: usize,
     aggregate_ns: u128,
     individual_ns: u128,
 }
@@ -295,20 +298,12 @@ impl<'a> FrozenRequest<'a> {
         result.chunks.reserve_exact(members.len().div_ceil(width));
         let mut history = DrawHistory::default();
         for (index, members) in members.chunks(width).enumerate() {
-            let mut chunk = Chunk {
-                start: index * width,
-                count: members.len(),
-                aggregate: None,
-                individual: Vec::new(),
-                fallback: false,
-                discrepancy: false,
-                random_bytes: 0,
-                aggregate_ns: 0,
-                individual_ns: 0,
-            };
+            let mut chunk = Chunk::new(index * width, members.len());
             if mode != Mode::Serial {
                 let started = Instant::now();
-                let outcome = chunk.aggregate(members, &mut history, &mut fill);
+                let outcome = chunk.aggregate(
+                    members, PreparedMember::valid_prefix(members), &mut history, &mut fill,
+                );
                 chunk.aggregate_ns = started.elapsed().as_nanos();
                 match outcome {
                     Ok(aggregate) => chunk.aggregate = Some(aggregate),
@@ -324,10 +319,7 @@ impl<'a> FrozenRequest<'a> {
                     return result.operational(OperationalReason::Quota);
                 }
                 quota -= members.len();
-                chunk.fallback = mode == Mode::Conditional;
-                let started = Instant::now();
-                chunk.individual = members.iter().map(PreparedMember::verify).collect();
-                chunk.individual_ns = started.elapsed().as_nanos();
+                chunk.check_individual(members, mode);
             }
             if !chunk.accepted() {
                 result.status = Status::Rejected;
@@ -339,6 +331,10 @@ impl<'a> FrozenRequest<'a> {
 }
 
 impl PreparedMember {
+    fn valid_prefix(members: &[Self]) -> usize {
+        members.iter().take_while(|m| m.has_canonical_signature_encoding()).count()
+    }
+
     fn verify(&self) -> bool {
         self.key
             .verify(&self.message, &self.signature.into())
@@ -354,9 +350,32 @@ impl PreparedMember {
 }
 
 impl Chunk {
+    fn new(start: usize, count: usize) -> Self {
+        Self {
+            start,
+            count,
+            aggregate: None,
+            individual: Vec::new(),
+            fallback: false,
+            discrepancy: false,
+            random_bytes: 0,
+            rng_bytes: 0,
+            aggregate_ns: 0,
+            individual_ns: 0,
+        }
+    }
+
+    fn check_individual(&mut self, members: &[PreparedMember], mode: Mode) {
+        self.fallback = mode == Mode::Conditional;
+        let started = Instant::now();
+        self.individual = members.iter().map(PreparedMember::verify).collect();
+        self.individual_ns = started.elapsed().as_nanos();
+    }
+
     fn aggregate(
         &mut self,
         members: &[PreparedMember],
+        draws: usize,
         history: &mut DrawHistory,
         fill: impl FnOnce(&mut [u8]) -> Result<(), ()>,
     ) -> Result<bool, OperationalReason> {
@@ -370,16 +389,13 @@ impl Chunk {
         }
         // 0.6.1 draws after decoding R, S and VK, so a parsing failure consumes
         // only the draws of the encoding-valid prefix, not any later draws.
-        let draws = members
-            .iter()
-            .take_while(|m| m.has_canonical_signature_encoding())
-            .count();
         let mut coins = history.allocate(draws, fill).map_err(|bytes| {
             self.random_bytes = bytes;
             OperationalReason::Entropy
         })?;
         self.random_bytes = coins.bytes();
         let accepted = verifier.verify(&mut coins).is_ok();
+        self.rng_bytes = self.random_bytes - coins.bytes();
         if !coins.finish() {
             return Err(OperationalReason::RngContract);
         }
@@ -467,5 +483,12 @@ fn serve(reader: &mut impl BufRead, writer: &mut impl Write) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
-    serve(&mut io::stdin().lock(), &mut io::stdout().lock())
+    let mut args = std::env::args_os().skip(1);
+    let mut reader = io::stdin().lock();
+    let mut writer = io::stdout().lock();
+    match (args.next(), args.next()) {
+        (None, None) => serve(&mut reader, &mut writer),
+        (Some(mode), None) if mode == "--compare" => compare::serve(&mut reader, &mut writer),
+        _ => Err(io::Error::other("usage: nu8-spend-batch [--compare]")),
+    }
 }

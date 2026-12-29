@@ -229,6 +229,26 @@ fn focused_entropy_replay() {
 }
 
 #[test]
+fn comparison_rejects_unowned_steps_and_caller_allocations() {
+    let opening = json!({
+        "session": "01".repeat(16), "epoch": 1, "plan": "ab".repeat(32),
+        "request": request("conditional", 2, 0)
+    });
+    let step = json!({
+        "session": "01".repeat(16), "epoch": 1, "plan": "ab".repeat(32),
+        "serial": 0, "start": 0, "count": 2
+    });
+    for (field, value) in [("epoch", json!(2)), ("start", json!(1)), ("allocation", json!("11".repeat(32)))] {
+        let mut invalid_step = step.clone();
+        invalid_step[field] = value;
+        let mut input = Cursor::new(format!("{opening}\n{invalid_step}\n").into_bytes());
+        let mut output = Vec::new();
+        assert_eq!(compare::serve(&mut input, &mut output).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(), opening);
+    }
+}
+
+#[test]
 fn one_use_adapter_requires_exact_word_consumption() {
     let mut history = DrawHistory::default();
     let mut fill = test_fill();
@@ -252,6 +272,7 @@ fn strict_disagreement_uses_individual_verdict() {
             fallback: false,
             discrepancy: false,
             random_bytes: 32,
+            rng_bytes: 32,
             aggregate_ns: 0,
             individual_ns: 0,
         };
