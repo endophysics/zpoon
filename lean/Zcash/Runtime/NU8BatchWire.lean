@@ -62,8 +62,10 @@ def run (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) (limits : Limi
         let [proof,binding] := e.receipts | return .error (.provider "residual cardinality")
         let residual : Batch.Residual := ⟨e.derived,proof,binding⟩
         unless Batch.Residual.associated g residual do return .error (mixedError .association)
-        unless residual.accepted do return .error (mixedError .invalid)
+        -- The selected Binding comparison distinguishes provider disagreement
+        -- from consensus invalidity, even for a negative native bit.
         if let .error f ← checkResidual r.position r.job e then return .error f
+        unless residual.accepted do return .error (mixedError .invalid)
         match ← NU8BatchOwner.run h live g with
         | .error f => return .error f
         | .ok (.inl receipts) =>
