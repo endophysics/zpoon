@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Pools.Sprout.Statement.Ed25519
-public import Zcash.Primitives.Sha512
+public import Zcash.Primitives.Sha512.Bytes
 
 @[expose] public section
 

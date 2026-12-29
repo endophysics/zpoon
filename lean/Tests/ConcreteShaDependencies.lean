@@ -2113,6 +2113,7 @@ import all Zcash.Primitives.Sha256.Fips.Bridge
 import all Zcash.Primitives.Sha256.Model
 import all Zcash.Primitives.Sha256.Proofs
 import all Zcash.Primitives.Sha512
+import all Zcash.Primitives.Sha512.Bytes
 import all Zcash.Primitives.Sha512.Internal.Exec
 import all Zcash.Primitives.Sha512.Internal.Padding
 import all Zcash.Primitives.Sha512.Internal.PrimeRoots
