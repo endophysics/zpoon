@@ -12,7 +12,7 @@ namespace Zcash.Validation.Historical.SaplingRecovery
 open Zcash.Primitives Zcash.Primitives.Historical Zcash.Pools.Sapling Zcash.Upgrades.Historical
 open Zcash.Chain.Historical Zcash.Chain.Historical.PoolLedger
 open UtxoProvenance (MixedExecutionHistory MixedStepObservation)
-open MixedBlockValidation (Accepted finish finishM planNotes publishState)
+open MixedBlockValidation (Accepted ReceiptMode finish finishM planNotes publishState)
 open ActionAuthorization (TxView)
 open SaplingAuthorization (componentOf)
 
@@ -20,10 +20,23 @@ variable {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
   {before : State} {raw : ByteArray} {receivedAt : Nat} {result : Accepted}
   {p : Recovery.Primitives} {v : TxView} {r : Receipt}
 
+/-- The receipt's rank counts only dispatched jobs before its original slot. -/
+def dispatchedOrdinal (mode : ReceiptMode) (prepared : Prepared) (i : Nat) : Nat :=
+  match mode with
+  | .native => i
+  | .localOnly => ((prepared.jobs.take i).filter fun j => j.kind != .sapling).length
+
+/-- Distinguish the prepared slot from the selected job and receipt slot. -/
+def ReceiptPosition (mode : ReceiptMode) (result : Accepted) (r : Receipt) (i j : Nat) : Prop :=
+  result.prepared.jobs[i]? = some r.job ∧ (mode.jobs result.checked.scope)[j]? = some r.job ∧
+    result.receipts[j]? = some r ∧ SourceReceiptShape result.prepared r.job r ∧
+    j = dispatchedOrdinal mode result.prepared i ∧
+    ∀ k : Nat, result.prepared.jobs[k]? = some r.job → k = i
+
 /-- The SDK comparison and funding witness are on the *same* completion.
 The authorization occurrence supplies wire ownership, not recovery truth. -/
 structure AcceptedBundle (p : Recovery.Primitives) (raw : ByteArray) (result : Accepted)
-    (v : TxView) (r : Receipt) : Prop where
+    (v : TxView) (r : Receipt) (mode : ReceiptMode := .native) : Prop where
   original : result.commitments.projection.view.transactions.head? = some v.supported
   bytes : v.bytes = raw
   owner : ∃ source : SaplingAuthorization.Occurrence,
@@ -34,8 +47,7 @@ structure AcceptedBundle (p : Recovery.Primitives) (raw : ByteArray) (result : A
   branch : v.branch = branchId result.prepared.era
   schedule : jobs result.prepared = [r.job]
   receipts : responses result.receipts = [r]
-  position : ∃ i : Nat, result.prepared.jobs[i]? = some r.job ∧ result.receipts[i]? = some r ∧
-    SourceReceiptShape result.prepared r.job r ∧ ∀ j : Nat, result.prepared.jobs[j]? = some r.job → j = i
+  position : ∃ i j, ReceiptPosition mode result r i j
   bound : r.job = expected result.prepared
   success : r.ok = true
   completion : r.recoveredOutputs = result.completion.recovered
@@ -59,22 +71,64 @@ structure Installed (p : Recovery.Primitives) (sha : Sha256.Interpretation) (has
   bundle : ∀ {v}, result.commitments.projection.view.transactions.head? = some (TxView.supported v) →
     (componentOf v).outputs ≠ [] → ∃ r, AcceptedBundle p raw result v r
 
-/-- Receipt position follows from the actual successful fold and the singleton
+private theorem getElem?_filter_rank {α : Type} {xs : List α} {keep : α → Bool} {i : Nat} {a : α}
+    (found : xs[i]? = some a) (kept : keep a = true) :
+    (xs.filter keep)[((xs.take i).filter keep).length]? = some a := by
+  induction xs generalizing i with
+  | nil => simp at found
+  | cons x xs ih =>
+    cases i with
+    | zero =>
+      have same : x = a := Option.some.inj found
+      subst x
+      simp [kept]
+    | succ i =>
+      have tail := ih (i := i) (by simpa using found)
+      cases h : keep x <;> simpa [List.take_succ_cons, h] using tail
+
+private theorem shape_at {prepared : Prepared} {jobs : List Job} {receipts : List Receipt}
+    (shapes : ExactNativeReceiptShapes prepared jobs receipts) {job : Job} {i : Nat}
+    (atJob : jobs[i]? = some job) :
+    ∃ r, receipts[i]? = some r ∧ SourceReceiptShape prepared job r := by
+  induction jobs generalizing receipts i with
+  | nil => simp at atJob
+  | cons first jobs ih =>
+    cases receipts with
+    | nil => exact shapes.elim
+    | cons r rs =>
+      obtain ⟨head, tail⟩ := shapes
+      cases i with
+      | zero => cases Option.some.inj atJob; exact ⟨r, rfl, head⟩
+      | succ i => exact ih tail (by simpa using atJob)
+
+/-- Receipt position follows from the actual selected fold and the singleton
 schedule, not a provider-supplied lookup. -/
-private theorem position (shapes : ExactNativeReceiptShapes result.prepared result.prepared.jobs result.receipts)
+theorem position {mode : ReceiptMode}
+    (shapes : ExactNativeReceiptShapes result.prepared (mode.jobs result.checked.scope) result.receipts)
     (scheduled : jobs result.prepared = [r.job]) (replies : responses result.receipts = [r]) :
-    ∃ i : Nat, result.prepared.jobs[i]? = some r.job ∧ result.receipts[i]? = some r ∧
-      SourceReceiptShape result.prepared r.job r ∧ ∀ j : Nat, result.prepared.jobs[j]? = some r.job → j = i := by
+    ∃ i j, ReceiptPosition mode result r i j := by
   have mem : r.job ∈ jobs result.prepared := by rw [scheduled]; simp
-  obtain ⟨index, reply, atJob, atReply, shape⟩ :=
-    IronwoodRecoveryOwnership.receipt_at_job shapes (List.mem_filter.mp mem).1
-  have kept : (reply.job.kind == .coinbaseRecovery) = true := by
-    rw [shape.1.1]; exact (List.mem_filter.mp mem).2
-  have found : reply ∈ responses result.receipts := List.mem_filter.mpr ⟨List.mem_of_getElem? atReply, kept⟩
+  obtain ⟨inPlan, recovery⟩ := List.mem_filter.mp mem
+  obtain ⟨i, atJob⟩ := List.getElem?_of_mem inPlan
+  let j := dispatchedOrdinal mode result.prepared i
+  have atSelected : (mode.jobs result.checked.scope)[j]? = some r.job := by
+    cases mode with
+    | native => exact atJob
+    | localOnly =>
+      have notSapling : (r.job.kind != .sapling) = true := by
+        have kind : r.job.kind ≠ .sapling := by
+          intro h
+          rw [h] at recovery
+          contradiction
+        cases h : r.job.kind <;> first | exact (kind h).elim | rfl
+      exact getElem?_filter_rank atJob notSapling
+  obtain ⟨reply, atReply, shape⟩ := shape_at shapes atSelected
+  have found : reply ∈ responses result.receipts :=
+    List.mem_filter.mpr ⟨List.mem_of_getElem? atReply, by rw [shape.1.1]; exact recovery⟩
   rw [replies] at found
   have same : reply = r := by simpa using found
   subst reply
-  exact ⟨index, atJob, atReply, shape, fun _ other =>
+  exact ⟨i, j, atJob, atSelected, atReply, shape, rfl, fun _ other =>
     IronwoodRecoveryOwnership.singleton_filter_unique scheduled other atJob⟩
 
 /-- The two constructors of `MixedStepObservation` are actual pure and staged
@@ -101,7 +155,7 @@ theorem accepted (history : MixedExecutionHistory sha hash blocks before)
 
 /-- Original fixed extents, same-index SDK plaintext, deterministic replay,
 unsigned projection and completion's separate monetary bound. -/
-theorem AcceptedBundle.outputAt (bundle : AcceptedBundle p raw result v r)
+theorem AcceptedBundle.outputAt {mode} (bundle : AcceptedBundle p raw result v r mode)
     {i : Nat} {a : WireV5.Output.View} (found : (componentOf v).outputs[i]? = some a) :
     (∃ first last, WireV5.Output.ViewWireSpec first a last ∧ first.bytes = raw ∧
       last.position = first.position + WireV5.Output.wireBytes ∧
@@ -145,7 +199,7 @@ private theorem consume_at {xs : List RecoveredOutput} {initial final} {i : Nat}
 /-- Each occurrence gets one turn, even when two obligations are identical.
 A surplus output may leave the obligations unchanged. No equation between
 plaintext sums and the public balance is assumed. -/
-theorem AcceptedBundle.fundingAt (bundle : AcceptedBundle p raw result v r)
+theorem AcceptedBundle.fundingAt {mode} (bundle : AcceptedBundle p raw result v r mode)
     {i : Nat} {a : WireV5.Output.View} (found : (componentOf v).outputs[i]? = some a) :
     ∃ n tx prior next remaining,
       Recovery.Related p (a.materialize raw) n ∧ result.completion.recovered[i]? = some (n.project i) ∧
@@ -200,7 +254,9 @@ theorem Installed.nativeAt (installed : Installed p sha hash before raw received
       obtain ⟨reply, bundle⟩ := installed.bundle head empty
       rw [bundle.schedule] at mem
       have same : job = reply.job := by simpa using mem
-      obtain ⟨i, atJob, atReply, _, unique⟩ := bundle.position
+      obtain ⟨i, k, atJob, _, atReply, _, rank, unique⟩ := bundle.position
+      change k = i at rank
+      subst k
       obtain ⟨j, found⟩ := List.getElem?_of_mem paired
       obtain ⟨hj, hr⟩ := List.getElem?_zip_eq_some.mp found
       have eq := unique j (hj.trans (congrArg some same))
