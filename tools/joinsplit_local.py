@@ -287,9 +287,13 @@ def linux_compare(packet, lane, targets):
     if not path.exists():
         return {}, {"status": "not supplied"}
     launch = load(path / "launch.json")
-    exact([launch["exit"], launch["architecture"], launch["streams"]],
-          [0, "x86_64", stream_identity(path)], f"{lane}: foreign or failed Linux launch")
-    profile = identity(packet / PROFILES[lane])["sha256"]
+    exact([launch["exit"], launch["architecture"], launch["streams"], launch["sourcePin"]],
+          [0, "x86_64", stream_identity(path), LINUX_SOURCE[lane]], f"{lane}: foreign or failed Linux launch")
+    profile = identity(packet / PROFILES[lane])
+    if lane == "legacy":
+        exact([launch["host"], launch["dependencies"]["profile"]], ["agent-linux", profile], "foreign legacy deployment")
+    else:
+        exact([launch["platform"], launch["profile"]], ["Linux", profile], "foreign modern deployment")
     wanted = ("original-101", "original-102") if lane == "legacy" else ("h106",)
     by_source = {targets[name]["owner"]["rawSha256"]: name for name in wanted}
     supplied_rows, seen = {}, []
@@ -297,21 +301,36 @@ def linux_compare(packet, lane, targets):
     exchange = zip(rows(path / "stdin.jsonl"), rows(path / "stdout.jsonl"), strict=True)
     hello, welcome = next(exchange)
     exact(hello, {"schemaVersion": 2, "command": "hello"}, "missing Linux hello")
-    exact([welcome["schemaVersion"], welcome["outcome"], welcome["sourcePin"], welcome["profileSha256"]],
-          [2, "ok", LINUX_SOURCE[lane], profile], "Linux source or deployment mismatch")
+    def check_hello(answer):
+        exact([answer["schemaVersion"], answer["outcome"], answer["sourcePin"], answer["profileSha256"]],
+              [2, "ok", LINUX_SOURCE[lane], profile["sha256"]], "Linux source or deployment mismatch")
+    check_hello(welcome)
+    unavailable = targets["h431"]["owner"]["rawSha256"]
     closed = False
     for sent, got in exchange:
         command = sent["command"]
         exact([sent["schemaVersion"], got["schemaVersion"]], [2, 2], "Linux frame version")
-        if command == "project":
+        if command == "hello":
+            check_hello(got)
+        elif command == "project":
             projected = sha256(bytes.fromhex(sent["rawBlock"])).hexdigest()
-            exact([got["outcome"], got["block"]["rawSha256"]], ["ok", projected], "Linux projection changed original")
+            if lane == "modern" and projected == unavailable:
+                exact(got["outcome"], "operational", "H431 projection capability")
+                require(got["code"].startswith("rawBlock parse failed: Unknown transaction format"),
+                        "unexpected H431 projection diagnostic")
+            else:
+                exact([got["outcome"], got["block"]["rawSha256"]], ["ok", projected], "Linux projection changed original")
         elif command == "execute":
+            if lane == "modern" and projected == unavailable:
+                exact(sent["jobs"], [targets["h431"]["job"]], "foreign H431 capability probe")
+                exact([got["outcome"], got["code"], got.get("receipts")],
+                      ["operational", "historical zcashd primitives stop at NU5", None], "not the H431 capability boundary")
+                continue
             receipts = got["receipts"]
             require(got["outcome"] == "ok" and bool(receipts), "Linux call did not execute")
             jobs = sent["jobs"][:len(receipts)]
             exact([r["job"] for r in receipts], jobs, "Linux receipt/job association")
-            require(all(job["rawSha256"] == projected and job["profileSha256"] == profile for job in jobs),
+            require(all(job["rawSha256"] == projected and job["profileSha256"] == profile["sha256"] for job in jobs),
                     "Linux job displaced from original source")
             auth = [r for r in receipts if r["job"]["kind"] == 2]
             if not auth:
@@ -336,6 +355,8 @@ def linux_compare(packet, lane, targets):
                 continue
             if name is None:
                 continue
+            require(signature["ok"] is True and len(receipts) == len(sent["jobs"]),
+                    "Linux selected positive did not complete")
             target = targets[name]
             exact(signature["job"], target["job"], "foreign Linux signature job")
             original = {r["job"]["kind"]: r for r in target["receipts"] if r["job"]["kind"] in (2, 5, 8, 4)}
@@ -356,7 +377,8 @@ def linux_compare(packet, lane, targets):
     result = dict(status="fresh Linux observation, independently reconsumed", executable=launch["executable"],
                   sourcePin=LINUX_SOURCE[lane], host=launch["host"], architecture=launch["architecture"],
                   consumed={name: list(rows) for name, rows in supplied_rows.items()},
-                  separatelyAgreed=["h106 signature (locally supplied instead)"] if lane == "modern" else [])
+                  separatelyAgreed=["h106 signature (locally supplied instead)"] if lane == "modern" else [],
+                  outsideScope=["H431: 4.1.1 cannot project or execute that later-era block"] if lane == "modern" else [])
     return supplied_rows, result
 
 
@@ -366,7 +388,8 @@ def run(path, argv, inputs, cwd, dependencies):
     started = monotonic_ns()
     with (path / "stdin.jsonl").open("rb") as i, (path / "stdout.jsonl").open("xb") as o, (path / "stderr").open("xb") as e:
         result = subprocess.run(argv, stdin=i, stdout=o, stderr=e, cwd=cwd, env={**os.environ, **ENV}, timeout=180)
-    write(path / "launch.json", [dict(argv=argv, os=platform.system(), arch=platform.machine(), elapsedNs=monotonic_ns() - started,
+    write(path / "launch.json", [dict(argv=argv, cwd=str(cwd), os=platform.system(), arch=platform.machine(),
+                                      elapsedNs=monotonic_ns() - started,
                                       environment=ENV, exit=result.returncode, executable=identity(Path(argv[0])),
                                       dependencies=dependencies, streams=stream_identity(path))])
     exact(result.returncode, 0, f"{path.name}: actor did not finish (see stderr)")
@@ -473,13 +496,14 @@ def check(packet):
     exact([build["target"], build["sha256"]], ["redjubjub_history", runtime["actor"]["sha256"]],
           "linked executable differs from coherent-cut build")
     primitive = check_launch(path, dependencies(packet, "primitive"), runtime["lake"])
-    _, env, lean, mode, source = primitive["argv"]
-    exact([env, lean, mode, Path(source).name], ["env", "lean", "--run", "JoinSplitLocal.lean"],
+    _, offline, env, lean, mode, source = primitive["argv"]
+    exact([offline, env, lean, mode, Path(source).name], ["--offline", "env", "lean", "--run", "JoinSplitLocal.lean"],
           "wrong isolated Lean entrypoint")
     for (name, value, valid), sent, got in zip(cases, rows(path / "stdin.jsonl"), rows(path / "stdout.jsonl"), strict=True):
         want = {"id": name, **value}
         exact(sent, want, f"{name}: probe input is not source-derived")
-        exact(got, {"request": want, "valid": valid}, f"{name}: associated operation gave wrong result")
+        exact(got["request"], want, f"{name}: wrong operation echo")
+        require(got["valid"] is valid, f"{name}: associated operation gave wrong result")
     states = old_states(packet, targets)
     original_legacy = load(packet / "sprout/legacy-installed/retained.launch.json")
     original_v4 = load(packet / "v4/checked/launches.json")
@@ -496,7 +520,7 @@ def check(packet):
     return result
 
 
-def capture(options):
+def prepare_capture(options):
     packet = options.packet
     packet.mkdir(parents=True, exist_ok=False)
     originals(packet, options.inputs)
@@ -514,20 +538,31 @@ def capture(options):
                                          providers={name: runtime[name] for name in ("sha", "blake", "note")})])
     targets = plans(packet)
     cases = primitive_cases(packet, targets)
-    run(packet / "primitive", [argv["lake"], "env", "lean", "--run", str(client)],
+    run(packet / "primitive", [argv["lake"], "--offline", "env", "lean", "--run", str(client)],
         (dict(id=name, **value) for name, value, _ in cases), options.project, dependencies(packet, "primitive"))
-    for name, mode in (("legacy", "compare"), ("modern", "local")):
-        source = getattr(options, f"linux_{name}")
-        if source is not None:
-            dest = packet / "linux" / name
-            dest.mkdir(parents=True)
-            for artifact in ("launch.json", "stdin.jsonl", "stdout.jsonl", "stderr"):
-                shutil.copyfile(source / artifact, dest / artifact)
-        native, _ = linux_compare(packet, name, targets)
-        command = [argv["actor"], argv["sha"], argv["blake"], "--local-sprout", str(packet / INITIALIZE[name]),
-                   "--note-tree", argv["note"], f"--{mode}-joinsplit-signature", name]
-        run(packet / name, command, frames(packet, name, native), options.project, dependencies(packet, name))
-    return check(packet)
+    return targets, argv
+
+
+def capture_history(options, name, targets, argv):
+    packet = options.packet
+    source = getattr(options, f"linux_{name}")
+    if source is not None:
+        dest = packet / "linux" / name
+        dest.mkdir(parents=True)
+        for artifact in ("launch.json", "stdin.jsonl", "stdout.jsonl", "stderr"):
+            shutil.copyfile(source / artifact, dest / artifact)
+    native, _ = linux_compare(packet, name, targets)
+    mode = "compare" if name == "legacy" else "local"
+    command = [argv["actor"], argv["sha"], argv["blake"], "--local-sprout", str(packet / INITIALIZE[name]),
+               "--note-tree", argv["note"], f"--{mode}-joinsplit-signature", name]
+    run(packet / name, command, frames(packet, name, native), options.project, dependencies(packet, name))
+
+
+def capture(options):
+    targets, argv = prepare_capture(options)
+    for name in ("legacy", "modern"):
+        capture_history(options, name, targets, argv)
+    return check(options.packet)
 
 
 def main():
@@ -537,8 +572,10 @@ def main():
     offline = sub.add_parser("read", help="read exact associated observations without a checkout or executables")
     for parser in (live, offline):
         parser.add_argument("packet", type=lambda path: Path(path).resolve())
-    for name in ("inputs", "build", "project", "actor", "sha", "blake", "note", "lake"):
+    for name in ("inputs", "build", "actor", "sha", "blake", "note", "lake"):
         live.add_argument("--" + name, type=lambda path: Path(path).absolute(), required=True)
+    live.add_argument("--project", type=lambda path: Path(path).absolute(), required=True,
+                      help="Lean root of the linked coherent checkout")
     for name in ("legacy", "modern"):
         live.add_argument("--linux-" + name, type=lambda path: Path(path).resolve(strict=True),
                           help=f"source-matched Linux {name} exchange directory (raw streams plus launch.json)")
