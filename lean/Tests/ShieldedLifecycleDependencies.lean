@@ -6,7 +6,8 @@ meta import Zcash.Meta.CompilerLowering
 import all Tests.ConcreteBlakeDependencies
 import all Tests.ConcreteBlakeRuntime
 import Zcash.Chain.Historical.SaplingLifecycle
-import Zcash.Chain.Historical.SproutJoinSplit
+import Zcash.Chain.Historical.SproutLifecycle
+import Zcash.Pools.Sprout.Statement.Ed25519.ScaleOrder
 import Zcash.Validation.Historical.JoinSplitPlan
 import Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.RedPallas.Session
@@ -2397,6 +2398,7 @@ import all Zcash.Validation.Historical.V5PreparedContextProofs
 namespace Tests.ShieldedLifecycleDependencies
 
 open Lean Elab Command
+open Zcash.Pools.Sprout.Statement
 open Tests.ConcreteBlakeDependencies Tests.ConcreteBlakeRuntime
 open Zcash.Validation.Historical Zcash.Runtime.Historical Zcash.Chain.Historical.Branch
 open Zcash.Primitives.Historical UtxoProvenance MixedBlockValidation
@@ -2404,6 +2406,33 @@ open Zcash.Primitives.Historical UtxoProvenance MixedBlockValidation
 run_cmd do
   let env ← getEnv
   let checks := [
+    (``Zcash.Primitives.Sha512.digest_eq_spec, [``Zcash.Primitives.Sha512.Internal.hash_eq_spec]),
+    (``Ed25519.challenge_concreteSha512, [``Zcash.Primitives.Sha512.digestLE_toNat]),
+    (``Ed25519.base_order, [``Ed25519.scale_ell_base]),
+    (``JoinSplitPlan.Ed25519Adapter.verify_eq_true_iff, [``Ed25519.verifyLegacy_eq_true_iff,
+      ``Ed25519.verifyProtocol_eq_true_iff, ``Ed25519.scales_iff, ``Ed25519.decodes_unique,
+      ``Ed25519.adds_iff_recomputed]),
+    (``finishLocalSignatures_at, [``JoinSplitPlan.authorization_source, ``CheckedJoinSplit.localAuthorization,
+      ``JoinSplitPlan.normalizeSignatures_verified, ``JoinSplitPlan.Ed25519Adapter.verify_eq_true_iff]),
+    (``finishLocalSignatures_statement, [``finishLocalSignatures_authorization, ``CheckedJoinSplit.nativeProof,
+      ``JoinSplitPlan.ProofCall.statement, ``SproutAcceptedSource.joinSplitEffects]),
+    (``finishLocalSignaturesM_authorization, [``finishLocalSignaturesM_success_truthful,
+      ``finishSproutM_success_truthful, ``JoinSplitPlan.normalizeSignatures_verified]),
+    (``switchSproutLocalSignatures_authorization, [``validateSproutLocalSignatures_refines,
+      ``JoinSplitPlan.normalizeSignatures_verified, ``SproutHistory.checkedJoinSplit]),
+    (``validateSproutM_localSignatureRefines, [``validateSproutM_steps, ``JoinSplitPlan.normalizeSignatures_verified]),
+    (``SproutProofAt.assignFromLocal, [``CheckedJoinSplit.nativeProof, ``JoinSplitPlan.ProofCall.statement,
+      ``CheckedJoinSplit.localAuthorization]),
+    (``SproutHistory.selectedLineage, [``Zcash.Chain.Historical.SproutLifecycle.planInput_at,
+      ``Zcash.Chain.Historical.SproutLifecycle.planEarlierSameTx, ``AnchorLineage.creatorAt, ``SproutHistory.createdTag]),
+    (``SproutAssignment.consume, [``SproutHistory.selectedLineage, ``Holds.pathOutcome,
+      ``SproutAssignment.effects, ``SproutAcceptedSource.nullifier_insertion, ``SproutAssignment.oldSlot]),
+    (``SproutCreatorAt.openingSource, [``SproutCreatorAssignment.opening, ``SproutAssignments.creatorAt,
+      ``Holds.opening_eq_or_collision]),
+    (``SproutAssignments.same_creator_collision, [``Holds.same_creator_or_collision, ``SproutAssignment.no_repeat,
+      ``SproutHistory.nullifier_coordinate_eq, ``Holds.nullifier_eq_of_preimage]),
+    (``SproutCheckerRefines.publishLifecycle, [``SproutCheckerRefines.publish, ``SproutAssignments.extend_retained]),
+    (``SproutCheckerRefines.lifecycleAfterRecovery, [``atomic_failure, ``switch_fresh]),
     (``publishedSaplingLifecycle, [``Zcash.Chain.Historical.Selection.publication,
       ``FixedSaplingStep.lifecycle, ``ConcreteSpendAt.orderedWitness]),
     (``AcceptedSaplingLifecycle.consume, [``Zcash.Pools.Sapling.NoteTree.pathOrigin,
@@ -2456,6 +2485,12 @@ run_cmd do
     let some (.thmInfo info) := env.find? root | throwError "not a theorem: {root}"
     if forbiddenPremise [``HistoricalProviderContract, ``ExactNativeMeanings] info.type then
       throwError "blanket provider premise: {root}"
+    if [``finishLocalSignatures_at, ``finishLocalSignatures_statement, ``finishLocalSignaturesM_authorization,
+        ``switchSproutLocalSignatures_authorization].contains root &&
+        forbiddenPremise [``LocalJoinSplitAuthorization, ``JoinSplitPlan.AuthorizationCall.AdapterMeaning,
+          ``JoinSplitPlan.Ed25519Adapter.Valid, ``Ed25519.Valid, ``Ed25519.LegacySodiumValid,
+          ``JoinSplitPlan.Ed25519Adapter.verify] info.type then
+      throwError "signature truth assumed instead of checked: {root}"
     let used := dependencies env root
     for dep in required do
       unless used.contains dep do throwError "{root} omitted {dep}"
@@ -2470,7 +2505,9 @@ run_cmd do
     for dep in [expected, ``prepareSprout, ``SproutConstruction.traceGo, ``SproutConstruction.appendCurrent,
         ``Zcash.Pools.Sprout.NoteTree.compress, ``finishSproutM, ``compareSprout, ``sproutNativeCurrent,
         ``SaplingV4.checkM, ``SaplingV4.compareBatch, ``JoinSplitPlan.checkM, ``JoinSplitPlan.hSigM,
-        ``JoinSplitPlan.signingMessageM] do
+        ``JoinSplitPlan.signingMessageM, ``localSignatureReceipts, ``JoinSplitPlan.normalizeSignatures,
+        ``JoinSplitPlan.Ed25519Adapter.verify, ``Ed25519.verifyProtocol, ``Ed25519.verifyLegacy,
+        ``Ed25519.decodeChecked, ``Ed25519.scale, ``Zcash.Primitives.Sha512.digest] do
       unless used.contains dep do throwError "{root} omitted {dep}"
     for dep in used do
       let some d := env.find? dep | throwError "unavailable runtime: {dep}"

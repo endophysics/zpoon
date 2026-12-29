@@ -577,6 +577,23 @@ before unpacking. The verifier needs separately installed matching Python
 tools and the matching external Zebra tree, not the original build directory.
 
 
+### Historical JoinSplit integration
+
+`scripts/build-historical-eras-adapters.sh` checks the selected SDK archive
+and parameter hashes. `HISTORICAL_ERA_BUILD=legacy` requires both PHGR keys;
+`modern` does not load PHGR. Both require the Sapling and Sprout Groth16 files.
+`all` checks both full builds. These are daemon-linked adapters, not equivalence
+proofs; a daemon version string or a standalone signature call is not a mixed
+installation. Keep the actual link, launch, stream and profile identities.
+
+The focused Linux x86_64 comparison uses 2.0.7 (`0512e9eb00f9`) for the
+configured PHGR H101–H103 family and 4.1.1 (`6d856869e9c4`) for V4 Heartwood
+H101 and Canopy H106. The latter cannot project the later H431 block. Do not
+interpret that capability failure as a signature result. The linked Lean mixed
+finisher and ancillary hash actors run separately on Darwin arm64. Readback of
+an offline observation is not re-execution on the reader's host. See
+[local signature modes](historical-validation.md#local-joinsplit-authorization).
+
 ### Sapling batch boundary
 
 `historical-canopy-reference` compares the original Sapling interval with

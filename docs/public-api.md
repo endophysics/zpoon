@@ -82,7 +82,7 @@ combined H424 mixed-pool route. These results belong to the named revisions.
 | Same workers with `--local-ecdsa` | Verify each reached key/DER/raw digest locally, including negative trials. Local SHA256, HASH256 and SHA leg of HASH160. | `ScriptCertified.ecdsa_input` retains only RIPEMD160 and SHA1 calls, including the transformed RIPEMD160 request. | Original transactions with supplied or resolved coins; not a new block format or signature policy. |
 | Same workers with `--local-script` (or both flags) | Both operations before continuation. No external Script primitive answers; transaction BLAKE, block SHA, trees, shielded authorization, recovery and headers retain their own selection. | `drive_replay`, `ScriptLocal.concrete_history`, `published_input`, `script_veto_retry`. Requires real prepared source, parent history and unrelated transport/validation conditions. | `script_local_installed`; configured-regtest history through H108 (funded V4 H101), retained replacement through H102. V1 supplied coins only. Not a claim of public ancestry, SHA-1 security or unforgeability. |
 | [Sapling lifecycle](#conditional-sapling-lifecycle) | Historical V4–V6 Spends and verified creators. Original ZIP 243 or modern common message, selected anchor occurrence. | Both mixed finishers check the inputs. Publication, extraction, opening alternatives and accounting use one retained occurrence under the stated laws. | `V4SaplingInputs`, `V4SaplingLifecycle`, `SaplingLifecycle`; configured H431 distinct anchors. In the same H432 block, V5 transaction 1 and V6 transaction 2 spend distinct H429 outputs at positions 124 and 122 respectively. The H433 activation case uses a separate deployment. |
-| [Historical JoinSplits](historical-validation.md#local-sprout-construction) | Admitted effective V2, V3 and V4. Separate transaction signature, proof inputs, global append and local anchor traces. | `CheckedJoinSplit.statement`, `SproutCheckerRefines.joinSplits_after_recovery`; explicit native and circuit premises. PHGR compatibility is **not** knowledge soundness. | `SproutTree`, `SproutJoinSplit`; configured PHGR installation and retained refusal; shared V4 H431 Groth16 observations. |
+| [Historical JoinSplits](#historical-joinsplit-signatures) | Admitted V2–V4. Native by default; opt-in local sodium or ZIP 215. | `finishLocalSignatures_at`, `SproutAssignment.consume`; conditional [creator and insertion proofs](#conditional-sprout-lifecycle). PHGR is unsound. | `SproutJoinSplit`, `SproutLifecycle`, `SproutInterstitial`; scoped PHGR and V4 comparisons. |
 | V7 per-site Sapling signatures | Experimental branch only. | Neither V7 envelopes nor post-activation header checks are mainline APIs. | Use the experimental branch's `nu8_redjubjub_client` and selection evidence. |
 
 Deterministic signature correctness is not unforgeability, and derived bases
@@ -203,6 +203,69 @@ witness; the executable worker does not ask a provider for one.
 ```sh
 python3 -B tools/public_consumer.py --target sapling_prf_client --target sapling_authority_client
 ```
+
+## Historical JoinSplit signatures
+
+`Zcash.Primitives.Sha512` exposes `digest`, `digest_eq_spec`, `digest_size` and
+`digestLE_toNat`. Its EthLib port (CC0, revision
+`9b9654b59f3711584dca6b5e6d3b6605726b364b`) covers whole-message padding,
+chaining and serialization. Below 2^125 bytes the 128-bit length is exact;
+outside that domain the total extension records it modulo 2^128. The digest is
+64 standard-order bytes. Ed25519 reads those bytes as one little-endian integer
+after hashing the **original** R, key and signing message, not normalized points.
+
+`Zcash.Pools.Sprout.Statement.Ed25519.Verify` separates three decisions. All
+require S below the subgroup order. `verifyProtocol_eq_true_iff` uses full-group
+natural multiplication and the full challenge. Before Canopy the normative
+relation has eleven raw R exclusions and an exact equation. From Canopy, ZIP 215
+allows the specified noncanonical encodings and checks the cofactored equation.
+`verifyLegacy_eq_true_iff` instead models the deployed non-COMPAT sodium check:
+nonzero raw key, twelve raw R exclusions, reduced challenge and byte equality
+with canonical recomputed R. The extra exclusion is `2p+1`. The proven order
+of the standard base does not justify reducing scalars on arbitrary points.
+Legacy-to-protocol transfer requires challenge-action agreement. These are
+proofs about the Lean relations, not proofs of the C or Rust implementations.
+
+`Zcash.Chain.Historical.SproutLocalJoinSplit` exports `finishLocalSignatures_at`
+for the original transaction key, signature and signing digest at an installed
+site. `finishLocalSignaturesM_authorization` requires truthful staged hash and
+tree calls. `switchSproutLocalSignatures_authorization` handles retained edges
+from locally checked history. None requires native signature truth for a new
+local success. `finishLocalSignatures_statement` still requires the separate
+proof provider, indexed extraction and circuit correspondence. See the
+[worker modes](historical-validation.md#local-joinsplit-authorization) and
+`Sha512` and `SproutJoinSplit` downstream clients.
+
+## Conditional Sprout lifecycle
+
+`Zcash.Chain.Historical.SproutLifecycle` follows one connected retained path.
+`SproutAssignments` chooses one satisfying assignment per original proof, not
+one per old slot. `SproutHistory.selectedLineage` follows the retained parent
+cache and the actual row-by-row, transaction-local map, including replacements,
+branching from an earlier root and reset at transaction boundaries. It does not
+substitute the current tree or search for equal bytes. The local path position
+and the creator's global installation ordinal can differ.
+
+`SproutAssignment.consume` ties both hidden and public accounting, the installed
+outputs and fresh ordered nullifier insertion to that assignment. Enforced
+paths give an indexed creator, a specific compression collision or an unfilled
+zero-leaf preimage. Only an unenforced zero-value slot may omit the path; its
+nullifier still counts. `SproutCreatorAt.openingSource` selects a previous block
+or an earlier JoinSplit in the same transaction. The 105-byte message binds the
+opening up to a concrete commitment collision; a common address need not give
+the same secret. `SproutAssignments.same_creator_collision` exposes the opening
+or address-PRF event needed for a repeat. Equal secret and rho are excluded at
+distinct connected slots by deterministic nullifier insertion, not PRF injectivity.
+
+`SproutCheckerRefines.publishLifecycle` retains common-prefix assignments and
+requires fresh proof meanings for the replacement. Failed switches retain the
+active branch, not its generation; mutually exclusive forks are not combined.
+The downstream `SproutLifecycle` and `SproutInterstitial` clients use only this
+public root. Witnesses and paths are proof inputs, never validator requests.
+**Historical PHGR/BCTV14 is unsound.** No successful compatibility check supplies
+knowledge soundness, extraction, a satisfying assignment or circuit correspondence.
+Groth16 also retains explicit proof, setup and circuit assumptions. Imported
+ancestry, hash exclusions and unrelated acceptance checks remain separate.
 
 ## Conditional Sapling lifecycle
 

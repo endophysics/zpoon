@@ -7,6 +7,23 @@ import all Zcash.Validation.Historical.LocalJoinSplit
 
 @[expose] public section
 
+namespace Zcash.Validation.Historical.JoinSplitPlan
+
+open Zcash.Upgrades.Historical (Era)
+
+theorem Ed25519Deployment.adapter_preCanopy {era : Era} (rev : signatureRevision era = .preCanopy) :
+    Ed25519Deployment.adapter .legacy era = .sodium1015 ∧
+      Ed25519Deployment.adapter .modern era = .sodium1018ZcashPatches := by
+  simp [Ed25519Deployment.adapter, rev]
+
+theorem Ed25519Deployment.adapter_canopy {era : Era} (rev : signatureRevision era = .canopy) :
+    Ed25519Deployment.adapter .modern era = .zip215 ∧
+      Ed25519Deployment.supports .legacy era = false := by
+  exact ⟨by simp [Ed25519Deployment.adapter, rev],
+    by rw [Ed25519Deployment.supports, rev]; rfl⟩
+
+end Zcash.Validation.Historical.JoinSplitPlan
+
 namespace Zcash.Validation.Historical.MixedBlockValidation
 
 open Zcash.Primitives Zcash.Primitives.Historical
