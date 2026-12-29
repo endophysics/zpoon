@@ -11,7 +11,7 @@ namespace Zcash.Validation.Historical.RecoveryKeys
 open Zcash.Types Zcash.Primitives.Historical Zcash.Upgrades.Historical
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
 open Zcash.Commitments.History (HashCall)
-open MixedBlockValidation (Accepted Error)
+open MixedBlockValidation (Accepted Error ReceiptMode)
 
 abbrev Sapling := Zcash.Pools.Sapling.WireV5.Output.View
 abbrev Action := Zcash.Pools.Orchard.WireV5.Action.View
@@ -71,7 +71,7 @@ def ironwoodRowsM [Monad m] (observe : Observe m) (job : Job) (v : Zcash.Transac
   | _, _, _, _ => pure (.error .cardinality)
 
 def checkSaplingM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
-    (profile : Profile := {}) :
+    (profile : Profile := {}) (mode : ReceiptMode := .native) :
     m (Except SaplingRecovery.Error Unit) := do
   if receipts.any (fun r => r.job.kind != .coinbaseRecovery && !r.saplingRecovery.isEmpty) then
     return .error .association
@@ -79,7 +79,7 @@ def checkSaplingM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.
   let outputs := (SaplingAuthorization.componentOf v).outputs
   if outputs.isEmpty then return .ok ()
   let rows := SaplingRecovery.responses receipts
-  if rows.isEmpty && exactFailedPrefix scope.prepared scope.prepared.jobs receipts then return .ok ()
+  if rows.isEmpty && exactFailedPrefix scope.prepared (mode.jobs scope) receipts then return .ok ()
   let [r] := rows | return .error .cardinality
   unless r.ok do
     unless r.recoveredOutputs.isEmpty && r.saplingRecovery.isEmpty do return .error .association
@@ -91,13 +91,13 @@ def checkSaplingM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.
   saplingRowsM observe r.job v scope.prepared.block.rawSha256 0 outputs r.saplingRecovery r.recoveredOutputs profile.sapling
 
 def checkIronwoodM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
-    (profile : Profile := {}) :
+    (profile : Profile := {}) (mode : ReceiptMode := .native) :
     m (Except IronwoodRecovery.Error Unit) := do
   if receipts.any (fun r => r.job.kind != .ironwoodCoinbaseRecovery && !r.ironwoodRecovery.isEmpty) then
     return .error .association
   let some v := IronwoodRecovery.selected scope.commitments.projection | return .ok ()
   let rows := IronwoodRecovery.responses receipts
-  if rows.isEmpty && exactFailedPrefix scope.prepared scope.prepared.jobs receipts then return .ok ()
+  if rows.isEmpty && exactFailedPrefix scope.prepared (mode.jobs scope) receipts then return .ok ()
   let [r] := rows | return .error .cardinality
   unless r.ok do
     unless r.recoveredOutputs.isEmpty && r.ironwoodRecovery.isEmpty do return .error .association
@@ -125,15 +125,17 @@ def checkTerminal (receipts : List Receipt) (result : Except IronwoodRecovery.Er
     or replaying the failed operation itself. The ordinary finisher still owns
     malformed job sequences and the original negative. -/
 def checkM [Monad m] (observe : Observe m) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
-    (profile : Profile := {}) : m (Except Error Unit) := do
-  unless (receipts.map (·.job) == scope.prepared.jobs && receipts.all (·.ok)) ||
-      exactFailedPrefix scope.prepared scope.prepared.jobs receipts do return .ok ()
-  match ← checkSaplingM observe scope receipts profile with
+    (profile : Profile := {}) (mode : ReceiptMode := .native) : m (Except Error Unit) := do
+  let jobs := mode.jobs scope
+  unless (receipts.map (·.job) == jobs && receipts.all (·.ok)) ||
+      exactFailedPrefix scope.prepared jobs receipts do return .ok ()
+  match ← checkSaplingM observe scope receipts profile mode with
   | .error e => return .error (.saplingRecovery e)
-  | .ok () => return checkTerminal receipts (← checkIronwoodM observe scope receipts profile)
+  | .ok () => return checkTerminal receipts (← checkIronwoodM observe scope receipts profile mode)
 
-def check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (profile : Profile := {}) : Except Error Unit :=
-  checkM (m := Id) (fun _ _ _ _ _ => ()) scope receipts profile
+def check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (profile : Profile := {})
+    (mode : ReceiptMode := .native) : Except Error Unit :=
+  checkM (m := Id) (fun _ _ _ _ _ => ()) scope receipts profile mode
 
 def finish (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla) (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen)

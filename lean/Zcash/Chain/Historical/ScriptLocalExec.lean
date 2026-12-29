@@ -23,7 +23,7 @@ def validateScripts (p : Interpreters) (profile : ScriptLocal.Profile) : Checker
     if !profile.check x.receipts then .error scriptAssociation else
     match MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope x.receipts with
     | .error e => .error (.finish e)
-    | .ok accepted => .ok (Checked.mk accepted)
+    | .ok accepted => .ok (Checked.mk accepted none)
 
 /-- The staged owner is the actual enriched vector, never a second call to
 `authorize` or the untrusted candidate's input vector. -/
@@ -39,6 +39,6 @@ def validateScriptsM [Monad m] (backend : Backend m) (profile : ScriptLocal.Prof
     calls.inspect result
     match result with
     | .error e => return .error (.finish e)
-    | .ok accepted => return .ok (Checked.mk accepted)
+    | .ok accepted => return .ok (Checked.mk accepted none)
 
 end Zcash.Chain.Historical.Branch

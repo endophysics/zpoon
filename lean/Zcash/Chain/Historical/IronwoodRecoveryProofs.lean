@@ -110,13 +110,14 @@ theorem refusal_retains {scope : MixedBlockValidation.Prepared} {receipts : List
       obtain ⟨_, _, _, _, _, _, plan, _⟩ := MixedBlockValidation.finish_success_plans hash scope receipts accepted h
       simp [failed] at plan
   · have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
+    change MixedBlockValidation.planNotesFor .native scope receipts = .error error at failed
     cases h : MixedBlockValidation.checkHeaderM (m := Id) exchange job scope <;>
-      simp only [finishM, h, bind, pure, ExceptT.mk, ExceptT.run, ExceptT.bind, ExceptT.bindCont,
-        mapId] <;> try rfl
+      simp only [finishM, MixedBlockValidation.finishForM, MixedBlockValidation.finishBoundM, h,
+        bind, pure, ExceptT.mk, ExceptT.run, ExceptT.bind, ExceptT.bindCont, mapId] <;> try rfl
     cases sent : SaplingTreeStaged.run (m := Id) saplingExchange (MixedBlockValidation.saplingContext noteJob scope)
         (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) with
     | error => rfl
-    | ok built => cases built <;> simp [Except.mapError, failed, publishState]
+    | ok built => cases built <;> simp [Except.map, Except.mapError, failed, publishState]
 
 /-- A contradiction at the exact completion fold suffices to rule out publication,
 even if another preflight check refuses before the contradiction is reached. -/

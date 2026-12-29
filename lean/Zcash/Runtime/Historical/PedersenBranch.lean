@@ -11,13 +11,13 @@ open Zcash.Validation.Historical
 /-- Check the authorized receipts before the ordinary finisher can consume
 a supplied recovery answer. The Pedersen-only route retains its postflight. -/
 private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
-    (profile : ScriptLocal.Profile) (localSprout : Bool)
+    (profile : ScriptLocal.Profile) (localSprout : Bool) (receipts : MixedBlockValidation.ReceiptMode)
     (base : Backend Transport) : Backend Transport :=
-  { base with authorize := fun scope receipts => do
-      let calls ← base.authorize scope receipts
+  { base with authorize := fun scope rows => do
+      let calls ← base.authorize scope rows
       let (gate, pedersenRows, keyRows) :=
         match mode with
-        | some selected => selected.recover scope calls.receipts
+        | some selected => selected.recover scope calls.receipts receipts
         | none => (.ok (), #[], #[])
       let rounds ← liftM (IO.mkRef (#[] : Array Json))
       let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
@@ -55,14 +55,16 @@ private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
 public def main (args : List String) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: options := args | return 2
   let (flags, tail) := options.span fun s =>
-    ScriptLocal.isFlag s || s == "--local-recovery-keys" || s == "--local-recovery" || s == "--local-sprout"
+    ScriptLocal.isFlag s || ["--local-recovery-keys", "--local-recovery", "--local-sprout", "--local-sapling"].contains s
   unless flags.eraseDups.length == flags.length do return 2
   let localSprout := flags.contains "--local-sprout"
   let some profile := ScriptLocal.select (flags.filter ScriptLocal.isFlag) | return 2
-  let recovery ← match (flags.erase "--local-sprout").filter (fun s => !ScriptLocal.isFlag s) with
+  let recovery ← match ((flags.erase "--local-sprout").erase "--local-sapling").filter (fun s => !ScriptLocal.isFlag s) with
     | [] => pure none
     | ["--local-recovery-keys"] => pure (some Zcash.Runtime.Historical.RecoveryMode.keys)
     | ["--local-recovery"] => pure (some Zcash.Runtime.Historical.RecoveryMode.complete)
     | _ => return 2
-  Zcash.Runtime.Historical.BranchProbe.runWith (localSapling recovery profile localSprout) (some ConcretePedersen.checkProfile)
-    (sha :: blake :: native :: init :: mode :: tail) profile localSprout
+  let proofFlags := flags.filter (· == "--local-sapling")
+  let receiptMode := if proofFlags.isEmpty then MixedBlockValidation.ReceiptMode.native else .localOnly
+  Zcash.Runtime.Historical.BranchProbe.runWith (localSapling recovery profile localSprout receiptMode)
+    (some ConcretePedersen.checkProfile) (sha :: blake :: native :: init :: mode :: (proofFlags ++ tail)) profile localSprout

@@ -3,6 +3,8 @@ module
 public import Zcash.Chain.Historical.BranchJournal
 public import Zcash.Validation.Historical.ConcreteBlakeExec
 public import Zcash.Validation.Historical.ConcreteEquihash
+public import Zcash.Validation.Historical.SaplingGroth16.LocalFinish
+public import Zcash.Validation.Historical.ScriptLocal
 
 @[expose] public section
 
@@ -13,11 +15,27 @@ open Zcash.Pools.Orchard.NoteTree (Sinsemilla)
 open Zcash.Pools.Sapling.NoteTree (Pedersen)
 open Zcash.Commitments.History (HashCall)
 
+inductive SaplingFailure where
+  | association | source | signature (spend : Option Nat)
+  | inventory (circuit : Zcash.Pools.Sapling.SaplingCircuitKind) (ordinal : Nat)
+  | proof (circuit : Zcash.Pools.Sapling.SaplingCircuitKind) (ordinal : Nat) (error : String)
+  deriving DecidableEq
+
 inductive Failure where
   | stale | record | unavailable | resource | provider
   | prepare (reason : MixedBlockValidation.Error)
   | finish (reason : MixedBlockValidation.Error)
+  | localSapling (job : Job) (reason : SaplingFailure)
   deriving DecidableEq
+
+def localSaplingFailure : SaplingGroth16.LocalFinishError → Failure
+  | .validation e => .finish e
+  | .authorization (.association job) => .localSapling job .association
+  | .authorization (.authorization job e) => .localSapling job (match e with
+      | .signature (.invalid _ spend) => .signature spend
+      | .signature _ => .source
+      | .shape circuit ordinal => .inventory circuit ordinal
+      | .proof circuit ordinal error => .proof circuit ordinal (reprStr error))
 
 /-- A request for a particular retained occurrence, not an image to install.
 Even a matching key never supplies the restored bytes. -/
@@ -70,6 +88,11 @@ structure Interpreters where
 `Prepared → Accepted` and no apply-supplied-poststate operation. -/
 structure Checked (c : Controller) (candidate : Candidate) where private mk ::
   result : MixedBlockValidation.Accepted
+  localAuthorization : Option (Σ keys : SaplingGroth16.Keys, SaplingGroth16.LocalChecked keys result.checked.scope)
+
+private def Checked.ofLocal {keys : SaplingGroth16.Keys} {c candidate}
+    (accepted : SaplingGroth16.LocalAccepted keys) : Checked c candidate :=
+  ⟨accepted.result, some ⟨keys, accepted.authorization⟩⟩
 
 @[no_expose]
 def validate (p : Interpreters) (c : Controller) (candidate : Candidate) :
@@ -79,7 +102,7 @@ def validate (p : Interpreters) (c : Controller) (candidate : Candidate) :
   | .error e => .error (.prepare e)
   | .ok scope => match MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope candidate.receipts with
     | .error e => .error (.finish e)
-    | .ok result => .ok (Checked.mk result)
+    | .ok result => .ok (Checked.mk result none)
 
 theorem validate_steps {p c candidate} {accepted : Checked c candidate}
     (success : validate p c candidate = .ok accepted) :
@@ -119,7 +142,7 @@ def validateEquihash (p : Interpreters) (c : Controller) (candidate : Candidate)
     | .ok () =>
       match MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope candidate.receipts with
       | .error e => .error (.finish e)
-      | .ok result => .ok (Checked.mk result)
+      | .ok result => .ok (Checked.mk result none)
 
 theorem validateEquihash_steps {p c candidate} {accepted : Checked c candidate}
     (success : validateEquihash p c candidate = .ok accepted) :
@@ -173,7 +196,7 @@ def validateM [Monad m] (backend : Backend m) (c : Controller) (candidate : Cand
     x.inspect result
     match result with
     | .error e => return .error (.finish e)
-    | .ok accepted => return .ok (Checked.mk accepted)
+    | .ok accepted => return .ok (Checked.mk accepted none)
 
 theorem validateM_steps {backend : Backend Id} {c candidate} {accepted : Checked c candidate}
     (success : validateM backend c candidate = .ok accepted) :
@@ -199,6 +222,87 @@ def install {c : Controller} {candidate : Candidate} (accepted : Checked c candi
 
 abbrev Checker (m : Type → Type) :=
   (c : Controller) → (candidate : Candidate) → m (Except Failure (Checked c candidate))
+
+/-- Only the original preparation selects the Sapling authorization sites.
+The selected finisher consumes residual receipts and returns its own state. -/
+@[no_expose]
+def validateLocal (keys : SaplingGroth16.Keys) (p : Interpreters) : Checker Id := fun c candidate =>
+  let input := candidate.source
+  match MixedBlockValidation.prepare p.sha p.blake c.active.state
+      ⟨input.raw, 0, input.raw.size⟩ input.receivedAt with
+  | .error e => .error (.prepare e)
+  | .ok scope =>
+    match SaplingGroth16.finishLocal keys p.blake p.sinsemilla p.pedersen scope candidate.receipts with
+    | .error e => .error (localSaplingFailure e)
+    | .ok accepted => .ok (Checked.ofLocal accepted)
+
+@[no_expose]
+def validateLocalM [Monad m] (keys : SaplingGroth16.Keys) (backend : Backend m)
+    (script : ScriptLocal.Profile := {}) (localSprout : Bool := false) : Checker m := fun c candidate => do
+  match ← prepareM backend c candidate.source with
+  | .error e => return .error (.prepare e)
+  | .ok scope =>
+    let ready : Except MixedBlockValidation.Error (Option (MixedBlockValidation.SproutReady scope)) :=
+      if localSprout then some <$> MixedBlockValidation.prepareSprout scope else .ok none
+    match ready with
+    | .error e => return .error (.finish e)
+    | .ok sprout =>
+      let calls ← backend.authorize scope candidate.receipts
+      unless script.check calls.receipts do return .error (.finish (.scriptExecution .association))
+      let result ← SaplingGroth16.finishLocalM keys calls.blake calls.history calls.note calls.sapling
+        backend.job calls.noteJob scope calls.receipts sprout
+      match result with
+      | .error (.authorization e) => return .error (localSaplingFailure (.authorization e))
+      | .error (.validation e) =>
+        calls.inspect (.error e)
+        return .error (.finish e)
+      | .ok accepted =>
+        calls.inspect (.ok accepted.result)
+        return .ok (Checked.ofLocal accepted)
+
+theorem validateLocal_steps {keys p c candidate} {ok : Checked c candidate}
+    (success : validateLocal keys p c candidate = .ok ok) :
+    ∃ (scope : MixedBlockValidation.Prepared) (accepted : SaplingGroth16.LocalAccepted keys),
+      MixedBlockValidation.prepare p.sha p.blake c.active.state
+        ⟨candidate.source.raw, 0, candidate.source.raw.size⟩ candidate.source.receivedAt = .ok scope ∧
+      SaplingGroth16.finishLocal keys p.blake p.sinsemilla p.pedersen scope candidate.receipts = .ok accepted ∧
+      accepted.result = ok.result := by
+  unfold validateLocal at success
+  dsimp only at success
+  split at success
+  · contradiction
+  · rename_i scope ready
+    split at success
+    · contradiction
+    · rename_i accepted done
+      cases success
+      exact ⟨scope, accepted, ready, done, rfl⟩
+
+theorem validateLocalM_steps {keys} {backend : Backend Id} {script localSprout c candidate}
+    {ok : Checked c candidate}
+    (success : validateLocalM keys backend script localSprout c candidate = .ok ok) :
+    ∃ (scope : MixedBlockValidation.Prepared) (sprout : Option (MixedBlockValidation.SproutReady scope))
+      (accepted : SaplingGroth16.LocalAccepted keys),
+      prepareM backend c candidate.source = .ok scope ∧
+      (let calls := backend.authorize scope candidate.receipts
+       SaplingGroth16.finishLocalM (m := Id) keys calls.blake calls.history calls.note calls.sapling
+         backend.job calls.noteJob scope calls.receipts sprout = .ok accepted) ∧
+      accepted.result = ok.result := by
+  simp only [validateLocalM, bind, pure] at success
+  split at success
+  · contradiction
+  · rename_i scope ready
+    split at success
+    · contradiction
+    · rename_i sprout sproutReady
+      split at success
+      · split at success
+        · contradiction
+        · contradiction
+        · rename_i accepted finished
+          cases success
+          exact ⟨scope, sprout, accepted, ready, finished, rfl⟩
+      · contradiction
 
 structure Stop where
   reason : Failure
@@ -251,8 +355,9 @@ structure Pending where
   source : Input
   jobs : List Job
 
-def pending (c : Controller) (source : Input) (scope : MixedBlockValidation.Prepared) : Pending :=
-  ⟨c.generation, c.active.state, source, scope.prepared.jobs⟩
+def pending (c : Controller) (source : Input) (scope : MixedBlockValidation.Prepared) (localSapling : Bool := false) : Pending :=
+  ⟨c.generation, c.active.state, source,
+    if localSapling then MixedBlockValidation.residualJobs scope else scope.prepared.jobs⟩
 
 def current (c : Controller) (plan : Pending) (token : Nat) (source : Input) : Bool :=
   plan.generation == c.generation && token == plan.generation && decide (source = plan.source) &&
@@ -277,18 +382,21 @@ def covered : List Job → List Job → Bool
   | j :: jobs, expected :: rest =>
     if j == expected then covered jobs rest else covered (j :: jobs) rest
 
-def releaseLive (c : Controller) (plan : Pending) (answer : Outcome) : Outcome :=
+def releaseLive (c : Controller) (plan : Pending) (answer : Outcome) (localSapling : Bool := false) : Outcome :=
   if answer.failure.isNone then
     match answer.published.active.records.head? with
-    | some edge => if edge.result.prepared.jobs == plan.jobs then answer else ⟨retire c, some .stale, 0⟩
+    | some edge =>
+      let scope := edge.result.checked.scope
+      let jobs := if localSapling then MixedBlockValidation.residualJobs scope else edge.result.prepared.jobs
+      if jobs == plan.jobs then answer else ⟨retire c, some .stale, 0⟩
     | none => ⟨retire c, some .stale, 0⟩
   else retryCoverage c answer
 
 def resumeM [Monad m] (check : Checker m) (c : Controller) (plan : Pending)
-    (live : LiveCompletion) : m Outcome := do
+    (live : LiveCompletion) (localSapling : Bool := false) : m Outcome := do
   unless current c plan live.owner live.response.source do return ⟨retire c, some .stale, 0⟩
   unless covered (live.response.receipts.map (·.job)) plan.jobs do
     return ⟨retire c, some (.finish (.completion .receipt)), 0⟩
-  return releaseLive c plan (← switchM check c [] [live.response])
+  return releaseLive c plan (← switchM check c [] [live.response]) localSapling
 
 end Zcash.Chain.Historical.Branch

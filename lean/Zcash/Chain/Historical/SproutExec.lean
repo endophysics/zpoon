@@ -21,7 +21,7 @@ def validateSprout (p : Interpreters) (script : ScriptLocal.Profile := {}) : Che
     unless script.check input.receipts do throw scriptAssociation
     let result ← (MixedBlockValidation.finishSprout p.blake p.sinsemilla p.pedersen scope ready input.receipts).mapError
       Failure.finish
-    pure (Checked.mk result) : Except Failure (Checked c input))
+    pure (Checked.mk result none) : Except Failure (Checked c input))
 
 /-- Derive the construction before executing Script or requesting staged
 primitives. Exactly one authorized receipt vector then feeds the finisher. -/
@@ -38,7 +38,7 @@ def validateSproutM [Monad m] (backend : Backend m) (script : ScriptLocal.Profil
       let result ← MixedBlockValidation.finishSproutM x.blake x.history x.note x.sapling
         backend.job x.noteJob scope ready x.receipts
       x.inspect result
-      return (result.map Checked.mk).mapError .finish
+      return (result.map fun accepted => Checked.mk accepted none).mapError .finish
 
 def switchSprout (p : Interpreters) (script : ScriptLocal.Profile) (c : Controller)
     (keys : List Handle) (blocks : List Candidate) : Outcome :=
