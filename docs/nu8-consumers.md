@@ -19,12 +19,13 @@ import only the experimental route you need:
   This separate import is not a new consensus policy or a deadline guarantee.
 
 The `nu8_acceptance` and `nu8_selection` workers accept `--local-redpallas`
-after the optional `--parallel N` and before `--local-bonsai` or
-`--legacy-h600`. Without it the native route is unchanged. For post-activation
-mixed blocks the option retains native proof and individual signature calls.
-After collection, in source order, the worker checks receipt ownership and
-runs SpendAuth and Binding from the resolved plan before authorization and
-publication. V5/V6 use their common message; V7 uses each original site's
+after optional `--parallel N` and `--spend-batch` arguments and before `--local-bonsai` or
+`--legacy-h600`. In individual mode, post-activation mixed blocks retain
+native proof and individual signature calls. For eligible SpendAuth jobs,
+[batch mode](#opt-in-ironwood-spendauth-batching) overrides individual
+comparison, including when RedPallas is selected by `--local-sinsemilla`.
+In individual mode the worker checks receipt ownership in source order,
+then runs SpendAuth and Binding from the resolved plan before publication. V5/V6 use their common message; V7 uses each original site's
 digest, including binding. A failed proof is not a signature failure.
 A matching negative signature rejects; disagreement is a provider failure,
 so even a correct local result can be vetoed. Transport failure can prevent
@@ -85,8 +86,8 @@ python3 -B tools/public_consumer.py --target NU8ScriptLocal
 
 Choose `--local-sinsemilla` on `nu8_acceptance` or `nu8_selection` after any
 parallel/frame options and before `--local-bonsai` or `--legacy-h600`.
-This opt-in includes the local RedPallas gate; `--local-redpallas` is not
-needed. The default route is unchanged. For example, the option prefix
+This opt-in includes the local RedPallas gate with the same SpendAuth
+batch override; `--local-redpallas` is not needed. The default route is unchanged. For example, the option prefix
 `--parallel 4 --local-sinsemilla --local-bonsai` uses an isolated scheduler,
 local Action compression and per-site RedPallas, and local Bonsai. Without
 `--local-bonsai`, the PQ verifier is still the selected native worker.
@@ -104,9 +105,8 @@ Neither observation nor native comparison provides a replacement tree.
 The historical actor can reuse bounded, locally computed compression values
 by exact level and children; it always returns the current request, never a
 cached job, result envelope, or tree state.
-Modern SHA/BLAKE, Sapling, Equihash, Script, native proof and signature
-comparisons, recovery, funding and capability checks keep their separate
-roles. This option does not enable the formal Ironwood proof checker.
+Modern SHA/BLAKE, Sapling, Equihash, Script, native proof, Binding,
+recovery, funding and capability checks keep their separate roles. This option does not enable the formal Ironwood proof checker.
 
 Import `Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla` for `validate`
 and `validateM`, `ProtocolSinsemillaAuthorization` for original installed
@@ -140,11 +140,23 @@ Only selected modern V7 Ironwood SpendAuth groups of 1–16 Actions are
 eligible. A conditional positive discharges those exact original sites
 without an individual call. A negative enters ordered individual fallback
 only when funded; only a genuine individual negative attributes an invalid
-Action. Audit runs the aggregate and obtains all individual decisions,
-with whole-group quota preflight. Attempt cap, coefficient-screening and
+Action. Before reserving the first audit chunk, the owner checks the
+remaining session attempts against the number of chunks and the individual
+quota against the number of members. An underfunded audit draws nothing
+and spends neither budget. A funded audit runs the aggregate and obtains
+all individual decisions. Attempt cap, coefficient-screening and
 provider failures are operational refusals. Proofs (including the bundle's
 aggregate proof), Binding signatures, other pools, recovery, balances, trees
 and header/history checks are not replaced by SpendAuth batching.
+
+In either batch mode the native reply for an eligible job includes the
+proof and Binding only. With `--local-redpallas` or `--local-sinsemilla`,
+the local signature comparison for this packet is **Binding only**. Native
+and local Binding disagreement is a provider failure. SpendAuth decisions
+come from the owner: every member in audit, no individual check on a
+conditional positive, ordered fallback on a funded negative. Ineligible
+jobs and individual mode still compare the original sites. The Action
+tree option does not change this division of work.
 
 In an enabled worker, send `batchMode` with `mode` set to `individual`,
 `audit` or `conditional` and the normal live owner fields. The command

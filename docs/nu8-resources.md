@@ -270,7 +270,10 @@ an explicit session budget, not a throughput guarantee. Each eligible
 post-NU6.3 Ironwood V7 group is bound to the prepared candidate, including
 the ordered sites and their distinct messages. The conditional route can
 save the individual calls on a positive aggregate. Audit and negative
-fallback still need individual work. Neither route removes proof, Binding,
+fallback still need individual work. Before entering an audit group, the
+owner requires remaining `CAP` for every chunk and `QUOTA` for every member.
+A failed preflight consumes neither. Conditional groups instead reserve as
+they go; a later refusal does not undo earlier charges. Neither route removes proof, Binding,
 other authorization, economic, tree, recovery or header checks.
 
 A reservation stays charged across failed candidates, retirement, rollback
