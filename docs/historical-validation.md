@@ -85,6 +85,12 @@ replacement, as well as the separate transparent sibling at H478.
 
 ### Local Sapling on retained branches
 
+| Worker and compatible choices | Reached checks and residuals | What can publish |
+|---|---|---|
+| `redjubjub_history --local-sapling --concrete-blake-history --local-pedersen --redpallas-history` | V4–V6 local Sapling; local history hashing, Sapling tree and applicable Action signatures. Keep external SHA, other pools’ proof checks and residual recovery. | Deterministic mixed history; no kind 6 job in the receipt schedule. |
+| `redjubjub_history --local-groth16` | Same original proof and signature equations **plus** native batch comparison. Even a favorable reply cannot override a failing Binding signature. | Deterministic, only on agreement. |
+| `pedersen_branch … local --local-sapling [--local-recovery-keys]` | Local Sapling and Pedersen on every fresh replacement; compare residual appends and replay supported recovery operations. | Atomic retained publication, including greatest-work selection. Private checks alone do not install a branch. |
+
 Select at most one Sapling authorization mode before `INITIALIZE`:
 
 | `redjubjub_history SHA_BATCH BLAKE_BATCH` | Authorization input and result |

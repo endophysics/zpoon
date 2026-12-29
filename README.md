@@ -26,6 +26,8 @@ Configured NU8/V7 acceptance is opt-in on the experimental branch. The
 [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.
+See the [worker combinations](docs/historical-validation.md#local-sapling-on-retained-branches)
+for local-only verification, comparison and publication.
 The goal is to make future specification changes sound to test and
 comparable; faster Lean execution is not evidence of network throughput.
 
