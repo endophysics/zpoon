@@ -24,6 +24,7 @@ public structure ClosedLedger where
   issued : List TicketReadback
   controlTickets : List Nat
   conditionalTickets : List Nat
+  acceptedGroups : List (Nat × List Nat)
   delivered : ∀ i ∈ conditionalTickets, issued[i]?.any deliveredPositive = true
 
 private def loss : String → TicketLoss
@@ -38,7 +39,9 @@ private def readTrial (j : Json) (cause : String) :
   let n ← j.getObjValAs? Nat "prefix"
   let prior ← decodeHex (← j.getObjVal? "history")
   let raw ← j.getObjVal? "allocation"
-  if raw == .null then return (some n, some prior, .unavailable)
+  if raw == .null then
+    if cause == "entropy" then return (some n, some prior, .fillFailure)
+    return (some n, some prior, .missing (loss cause))
   return (some n, some prior, .bytes (← decodeHex raw))
 
 private def readAggregate (j : Json) (outcome : String) : Except String AggregateReadback := do
@@ -98,9 +101,10 @@ private def readTicket (serial session : Nat) (plan row : Json) (chunk : Option 
   let mode ← request.getObjValAs? String "mode"
   let (base, members) ← readMembers request
   let part := (members.drop expectedStart).take width
-  unless base == 0 && width > 0 && width ≤ 16 && !part.isEmpty &&
+  unless base == 0 && !part.isEmpty &&
       (mode == "conditional" || mode == "audit") do throw "invalid entered range"
-  if mode == "audit" && (← request.getObjValAs? Nat "quota") < members.length then
+  let quota ← request.getObjValAs? Nat "quota"
+  if mode == "audit" && quota < members.length then
     throw "underfunded strict issuance"
   let start ← row.getObjValAs? Nat "start"
   let count ← row.getObjValAs? Nat "count"
@@ -113,6 +117,12 @@ private def readTicket (serial session : Nat) (plan row : Json) (chunk : Option 
     unless bytes == prior do throw "substituted coefficient history"
   let observed ← row.getObjVal? "aggregateReply"
   let aggregate ← readAggregate observed cause
+  if cause == "entropy" then
+    let eq ← row.getObjVal? "equation"
+    unless n.isSome && (← eq.getObjValAs? (Option Nat) "prefix") == n &&
+        (← eq.getObjValAs? Nat "randomBytes") == 0 && (← eq.getObjVal? "allocation") == .null &&
+        (← eq.getObjVal? "aggregate") == .null && (← eq.getObjValAs? String "reason") == cause &&
+        allocation == .fillFailure && observed == .null do throw "ambiguous fill failure"
   if cause == "equation" || cause == "draw-check" then
     let completed ← row.getObjVal? "equation"
     let trial ← row.getObjVal? "trial"
@@ -133,10 +143,71 @@ private def readTicket (serial session : Nat) (plan row : Json) (chunk : Option 
     | none => do
       unless cause == "abandoned" do throw "missing entered chunk"
       pure .notRun
-  let gate : EntryGate := ⟨session, epoch, ← frozenBytes plan, ← laneOf plan, start, count⟩
-  let ticket : TicketReadback := ⟨serial, gate, part, n, history, allocation, aggregate, individual⟩
-  unless TicketReadback.checkWire part ticket do throw "ticket failed local equation or individual readback"
-  return ticket
+  if h : 0 < width ∧ width ≤ 16 then
+    let gate : EntryGate := ⟨session, epoch, ← frozenBytes plan, ← laneOf plan, (start, count),
+      if mode == "audit" then .strict else .conditional, ⟨min quota 16, Nat.min_le_right ..⟩, ⟨width, h⟩⟩
+    let ticket : TicketReadback := ⟨serial, gate, part, n, history, allocation, aggregate, individual⟩
+    unless TicketReadback.checkWire part ticket do throw "ticket failed local equation or individual readback"
+    return ticket
+  else throw "invalid chunk width"
+
+/-- Recompute the public verdict from the ordered deliveries. The raw report
+may not replace a failed fallback, label quota exhaustion a rejection, or
+claim a conditional range after its owner has been retired. -/
+private def checkReport (report : Json) (issued : Array Json) (cap used : Nat) : Except String Unit := do
+  let req ← report.getObjVal? "request"
+  let (_, members) ← readMembers req
+  let mode ← req.getObjValAs? String "mode"
+  let width ← req.getObjValAs? Nat "width"
+  unless width > 0 && width ≤ 16 && ["audit", "serial", "conditional"].contains mode do
+    throw "invalid report policy"
+  let conditional := mode == "conditional"
+  let serial := mode == "serial"
+  let reason ← report.getObjValAs? (Option String) "reason"
+  let stale := reason == some "stale-binding"
+  let mut remaining := min 16 (← req.getObjValAs? Nat "quota")
+  let mut failed := false
+  let mut refusal := if !conditional && remaining < members.length then some "quota" else none
+  let mut positives := #[]
+  let mut offset := 0
+  for chunk in (← report.getObjValAs? (Array Json) "chunks") do
+    let n ← chunk.getObjValAs? Nat "count"
+    let ticket ← chunk.getObjValAs? (Option Nat) "ticket"
+    let bit ← chunk.getObjValAs? (Option Bool) "aggregate"
+    unless refusal.isNone && (← chunk.getObjValAs? Nat "start") == offset && n > 0 &&
+        n == min width (members.length - offset) && serial == ticket.isNone do throw "invalid collector coverage"
+    let values ← chunk.getObjValAs? (List Bool) "individual"
+    let error ← chunk.getObjValAs? (Option String) "individualError"
+    let checked := !values.isEmpty
+    let all := values.all id
+    unless (← chunk.getObjValAs? Bool "fallback") == (checked && conditional) &&
+        (← chunk.getObjValAs? Bool "discrepancy") == (checked && bit.any (· != all)) do
+      throw "invalid fallback or discrepancy"
+    if serial && bit.isSome then throw "serial aggregate"
+    if !serial && bit.isNone then
+      let some i := ticket | throw "uncharged chunk"
+      let some entry := issued[i]? | throw "foreign collector ticket"
+      let cause ← entry.getObjValAs? String "outcome"
+      refusal := some (if cause == "abandoned" then "stale-binding" else cause)
+    else if conditional && bit == some true then
+      if !stale then positives := positives.push (toJson (← ["start", "count", "ticket"].mapM chunk.getObjVal?))
+    else if remaining < n then refusal := some "quota"
+    else if error.isSome then refusal := error
+    else if !stale || checked then
+      unless values.length == n do throw "missing individual delivery"
+      if serial && values != ((members.drop offset).take n).map Member.individual then throw "serial verdict mismatch"
+      remaining := remaining - n
+      failed := failed || !all
+    if (refusal.isSome || (conditional && bit == some true)) && checked then throw "unexpected individual results"
+    if error.isSome && error != refusal then throw "unexpected individual error"
+    offset := offset + n
+  if stale then refusal := some "stale-binding"
+  if refusal.isNone && offset < members.length then
+    unless !serial && used == cap do throw "incomplete report"
+    refusal := some "attempt-budget"
+  let status := if refusal.isSome then "operational" else if failed then "rejected" else "accepted"
+  unless (← report.getObjValAs? String "status") == status && reason == refusal do throw "wrong terminal verdict"
+  unless (← report.getObjVal? "conditionalRanges") == .arr positives do throw "unowned positive range"
 
 private def checkReports (session : String) (plans reports : Array Json) :
     Except String (Array (Option Json)) := do
@@ -148,19 +219,6 @@ private def checkReports (session : String) (plans reports : Array Json) :
         (← report.getObjValAs? String "publication") == "none" do throw "unowned or repeated report"
     for key in ["epoch", "plan", "parent", "sourceKind", "request", "lane"] do
       unless (← report.getObjVal? key) == (← plan.getObjVal? key) do throw "changed report selection"
-    let req ← plan.getObjVal? "request"
-    let conditional := (← req.getObjValAs? String "mode") == "conditional"
-    let stale := (← report.getObjValAs? (Option String) "reason") == some "stale-binding"
-    let mut positives := #[]
-    for chunk in (← report.getObjValAs? (Array Json) "chunks") do
-      let ticket ← chunk.getObjValAs? (Option Nat) "ticket"
-      if (← req.getObjValAs? String "mode") == "serial" then
-        unless ticket.isNone do throw "serial ticket"
-      else
-        unless ticket.isSome do throw "uncharged chunk"
-      if conditional && !stale && (← chunk.getObjValAs? (Option Bool) "aggregate") == some true then
-        positives := positives.push (toJson (← ["start", "count", "ticket"].mapM chunk.getObjVal?))
-    unless (← report.getObjVal? "conditionalRanges") == .arr positives do throw "unowned positive range"
     byEpoch := byEpoch.set! (epoch - 1) (some report)
   return byEpoch
 
@@ -179,6 +237,7 @@ public def readClosedLedger (ledger : Json) : Except String ClosedLedger := do
   let reports ← checkReports id plans (← ledger.getObjValAs? (Array Json) "reports")
   let mut tickets := #[]
   let mut controls := #[]
+  let mut groups := #[]
   let mut positives := #[]
   for plan in plans, report in reports, pos in [:plans.size] do
     let epoch := pos + 1
@@ -207,13 +266,18 @@ public def readClosedLedger (ledger : Json) : Except String ClosedLedger := do
       entered := entered + 1
     if mode != "serial" && chunks.size > entered then throw "report for an unissued ticket"
     if let some r := report then
+      checkReport r issued cap tickets.size
+      let mut certified := #[]
       for range in (← r.getObjValAs? (List (List Nat)) "conditionalRanges") do
         let [_, _, serial] := range | throw "invalid positive range"
         positives := positives.push serial
+        certified := certified.push serial
+      if mode == "conditional" && (← r.getObjValAs? String "sourceKind") == "original" &&
+          (← r.getObjValAs? String "status") == "accepted" then groups := groups.push (epoch, certified.toList)
   unless tickets.size == issued.size do throw "unassociated reservation"
   let rows := tickets.toList
   if h : positives.toList.all (fun i => rows[i]?.any deliveredPositive) = true then
-    return ⟨session, cap, rows, controls.toList, positives.toList, List.all_eq_true.mp h⟩
+    return ⟨session, cap, rows, controls.toList, positives.toList, groups.toList, List.all_eq_true.mp h⟩
   else throw "reported positive is not a delivered equation"
 
 /-- Replay every decoded row against the externally selected original plans
@@ -256,5 +320,58 @@ public theorem ClosedLedger.reported {ledger : ClosedLedger} {s : OwnedSession l
     simp only [found, Option.map_some, Option.any_some] at yes
     have hit := delivered_trial e (back.checked e (List.mem_of_getElem? found)) yes
     exact ⟨back.length_le, e, rfl, back.reported_range_equation found hit⟩
+
+open Zcash.Experimental.NU8.Parallel (Plan)
+open Zcash.Experimental.NU8.Authorization.Shielded (Action)
+open Zcash.Primitives
+
+/-- The selected original report must be accepted by both the terminal
+reader and the typed collector, with exactly the same certified tickets. -/
+public structure CheckedGroup (ledger : ClosedLedger) (s : OwnedSession ledger.cap) (path : s.Coordinates)
+    (g : Zcash.Experimental.NU8.Parallel.SpendBatch.Group p) (width : Width) (quota : Quota) (c : CollectionContext) where
+  back : s.Replay (Owner.start ReservedChunk ledger.session ledger.cap) ledger.issued
+  run : OwnedGroupRun g width c back.entries
+  replayed : ledger.replay s path = some back
+  collected : collect g width .conditional quota c back.entries = some run
+  accepted : run.verdict = .ok none
+  attributed : (c.invocation, run.certified.map (·.row.sequence)) ∈ ledger.acceptedGroups
+
+public def ClosedLedger.accept (ledger : ClosedLedger) (s : OwnedSession ledger.cap) (path : s.Coordinates)
+    (g : Zcash.Experimental.NU8.Parallel.SpendBatch.Group p) (width : Width) (quota : Quota) (c : CollectionContext) :
+    Option (CheckedGroup ledger s path g width quota c) :=
+  match seen : ledger.replay s path with
+  | none => none
+  | some back =>
+    match got : collect g width .conditional quota c back.entries with
+    | none => none
+    | some run =>
+      match verdict : run.verdict with
+      | .ok none =>
+        if reported : (c.invocation, run.certified.map (·.row.sequence)) ∈ ledger.acceptedGroups then
+          some ⟨back, run, seen, got, verdict, reported⟩
+        else none
+      | _ => none
+
+/-- End-to-end conditional application, with the original, attribution and
+entropy/transport law explicit. The bound is over the unconditioned session,
+not a posterior guarantee for a particular tape that passed this reader. -/
+public theorem ClosedLedger.original_action_error_le {p : Plan} {g : Zcash.Experimental.NU8.Parallel.SpendBatch.Group p} {a : Action} {i : Nat}
+    {ledger : ClosedLedger} {s : OwnedSession ledger.cap} {path : s.Coordinates}
+    {width : Width} {quota : Quota} {c : CollectionContext}
+    {checked : CheckedGroup ledger s path g width quota c}
+    (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
+    (_decoded : readClosedLedger raw = .ok ledger)
+    (_accepted : ledger.accept s path g width quota c = some checked)
+    (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport) (law : s.Law δ μtransport) :
+    s.toSession.Trace (checked.back.entries.map OwnedEntry.observation) ∧ ledger.issued.length ≤ ledger.cap ∧
+    (c.invocation, checked.run.certified.map (·.row.sequence)) ∈ ledger.acceptedGroups ∧
+    s.probability (OwnedActionError g width quota c a) ≤
+      (ledger.cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) ∧
+    (¬ TranscriptBad (checked.back.entries.map OwnedEntry.observation) →
+      ∃ tx, p.owner.candidate.prepared.block.view.transactions[g.occurrence]? = some (.v7 tx) ∧
+        RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature) := by
+  obtain ⟨⟨_, _, seen, budget, valid⟩, errorBound⟩ :=
+    OwnedSession.original_action_error_le source selected checked.replayed checked.collected δnonneg μnonneg law
+  exact ⟨seen, budget, checked.attributed, errorBound, valid checked.accepted⟩
 
 end Zcash.Runtime.NU8SpendBatch

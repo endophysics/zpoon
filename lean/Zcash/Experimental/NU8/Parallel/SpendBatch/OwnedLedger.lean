@@ -210,14 +210,19 @@ structure EntryGate where
   canonicalRequest : ByteArray
   lane : Lane
   range : Nat × Nat
+  mode : Mode
+  quota : Quota
+  width : Width
   deriving DecidableEq
 
 def EntryGate.Allows (gate : EntryGate) (session : Nat) (r : ReservedChunk) : Prop :=
   gate.session = session ∧ gate.epoch = r.invocation ∧ gate.canonicalRequest = r.requestBytes ∧
-    gate.lane = r.lane ∧ gate.range = r.range
+    gate.lane = r.lane ∧ gate.range = r.range ∧ gate.mode = r.mode ∧ gate.quota = r.quota ∧
+    gate.width = r.opportunity.width
 
-instance (gate : EntryGate) (session : Nat) (r : ReservedChunk) : Decidable (gate.Allows session r) :=
-  inferInstanceAs (Decidable (_ ∧ _ ∧ _ ∧ _ ∧ _))
+instance (gate : EntryGate) (session : Nat) (r : ReservedChunk) : Decidable (gate.Allows session r) := by
+  unfold EntryGate.Allows
+  infer_instance
 
 /-- The gate must be read and consumed by the authoritative runtime owner
 under the same lock as reservation. Comparing merely the source or tip

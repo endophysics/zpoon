@@ -252,8 +252,9 @@ class Session:
             if plan.lane == 'compare':
                 self._owns(binding)
                 opening = dict(**identity, request=request)
-                if native is None or canonical(native(opening)) != canonical(opening):
+                if native is None:
                     raise WorkerError('native-open')
+                _check_exact(native(opening), opening, 'native-open')
         except (Refusal, WorkerError) as err:
             return stop(str(err))
 
@@ -277,7 +278,7 @@ class Session:
 
                     try:
                         equation = _equation(lean, native if plan.lane == 'compare' else None,
-                                             step, part, history, checkpoint)
+                                             step, part, history, checkpoint, mode, quota)
                     except WorkerError as err:
                         self._finish(binding, ticket, str(err), err.observation)
                         return stop(str(err))
@@ -301,8 +302,8 @@ class Session:
                     quota -= count
                     chunk.update(individual=actual, fallback=mode == 'conditional',
                                  discrepancy=aggregate is not None and aggregate != all(actual))
-                    if mode != 'serial' and plan.lane == 'compare' and actual != equation['native']['chunk']['individual']:
-                        raise WorkerError('individual-mismatch')
+                    if plan.lane == 'compare':
+                        _check_exact(equation['native']['chunk']['individual'], actual, 'individual-mismatch')
                     if not all(actual):
                         report['status'] = 'rejected'
                 else:
@@ -319,14 +320,18 @@ def lean_frame(identity, operation, members, *, serial=None, **data):
     return dict(invocation=invocation, request=dict(operation=operation, members=members, **data))
 
 
+def _check_exact(actual, expected, reason):
+    try:
+        exact(actual, expected, reason)
+    except ValueError as err:
+        raise WorkerError(reason) from err
+
+
 def checked_result(frame, response):
     if (type(response) is not dict or set(response) != {'invocation', 'result'}
             or type(response['result']) is not dict):
         raise WorkerError('lean-association')
-    try:
-        exact(response['invocation'], frame['invocation'], 'lean-association')
-    except ValueError as err:
-        raise WorkerError(str(err)) from err
+    _check_exact(response['invocation'], frame['invocation'], 'lean-association')
     return response['result']
 
 
@@ -349,7 +354,38 @@ def _individual(lean, identity, members, serial):
     return reply['individual']
 
 
-def _equation(lean, native, step, members, history, checkpoint):
+def _check_native_equation(observed, equation, mode, quota):
+    chunk = observed['chunk']
+    aggregate, random_bytes, reason = (equation[k] for k in ('aggregate', 'randomBytes', 'reason'))
+    count = chunk['count']
+    check_individual = reason is None and (mode != 'conditional' or not aggregate)
+    if check_individual and quota < count:
+        # The equation completed; only the independently budgeted fallback stopped.
+        reason = 'quota'
+        check_individual = False
+
+    rng_bytes = observed['rngBytes']
+    if reason == 'rng-contract':
+        # The pinned adapter can stop with unused whole u64 words.
+        rng_ok = type(rng_bytes) is int and 0 <= rng_bytes < random_bytes and rng_bytes % 8 == 0
+    else:
+        rng_ok = type(rng_bytes) is int and rng_bytes == (random_bytes if aggregate is not None else 0)
+
+    individual = chunk['individual']
+    if (type(observed['reason']) is not type(reason) or observed['reason'] != reason
+            or chunk['aggregate'] is not aggregate or not rng_ok
+            or type(chunk['randomBytes']) is not int or chunk['randomBytes'] != random_bytes
+            or type(individual) is not list or len(individual) != (count if check_individual else 0)
+            or any(type(result) is not bool for result in individual)
+            or chunk['fallback'] is not (check_individual and mode == 'conditional')
+            or chunk['discrepancy'] is not (check_individual and aggregate != all(individual))
+            or type(chunk['aggregateNs']) is not int or chunk['aggregateNs'] < 0
+            or type(chunk['individualNs']) is not int or chunk['individualNs'] < 0
+            or (not check_individual and chunk['individualNs'] != 0)):
+        raise WorkerError('native-equation-mismatch')
+
+
+def _equation(lean, native, step, members, history, checkpoint, mode, quota):
     prefix = _prefix(lean, step, members)
     checkpoint()  # Check the ticket again before requesting an allocation.
     expected = DRAW_BYTES * prefix
@@ -361,21 +397,25 @@ def _equation(lean, native, step, members, history, checkpoint):
             allocation = None
     else:
         observed = native(step)
-        if (set(observed) != {'step', 'chunk', 'prefix', 'allocation', 'rngBytes', 'reason'}
-                or canonical(observed['step']) != canonical(step) or type(observed['prefix']) is not int
-                or observed['prefix'] != prefix or not isinstance(observed['chunk'], dict)
+        if (type(observed) is not dict
+                or set(observed) != {'step', 'chunk', 'prefix', 'allocation', 'rngBytes', 'reason'}
+                or type(observed['chunk']) is not dict
                 or set(observed['chunk']) != {'start', 'count', 'aggregate', 'individual', 'fallback',
-                                             'discrepancy', 'randomBytes', 'aggregateNs', 'individualNs'}
-                or canonical([observed['chunk']['start'], observed['chunk']['count']])
-                != canonical([step['start'], step['count']])):
+                                             'discrepancy', 'randomBytes', 'aggregateNs', 'individualNs'}):
             raise WorkerError('native-association')
+        _check_exact(observed['step'], step, 'native-association')
+        _check_exact(observed['prefix'], prefix, 'native-association')
+        for field in ('start', 'count'):
+            _check_exact(observed['chunk'][field], step[field], 'native-association')
         allocation = observed['allocation']
     equation = dict(prefix=prefix, allocation=allocation, randomBytes=0, aggregate=None, reason='entropy',
                     native=observed)
     try:
         if allocation is not None:
-            if not isinstance(allocation, str) or len(allocation) % 2 or re.fullmatch('[0-9a-f]*', allocation) is None:
+            if type(allocation) is not str or len(allocation) % 2 or re.fullmatch('[0-9a-f]*', allocation) is None:
                 raise WorkerError('allocation-size')
+        elif observed is not None and not prefix:
+            raise WorkerError('native-equation-mismatch')
         prior = history.hex()
         checkpoint(trial=dict(prefix=prefix, allocation=allocation, history=prior))
         if allocation is not None:
@@ -383,6 +423,8 @@ def _equation(lean, native, step, members, history, checkpoint):
                 raise WorkerError('allocation-size')
             equation['randomBytes'] = expected
             if observed is not None and observed['reason'] == 'rng-contract':
+                equation['reason'] = 'rng-contract'
+                _check_native_equation(observed, equation, mode, quota)
                 raise WorkerError('rng-contract')
             frame = lean_frame(step, 'aggregate', members, serial=step['serial'], allocation=allocation, history=prior)
             result = bound_result(frame, lean)
@@ -406,12 +448,8 @@ def _equation(lean, native, step, members, history, checkpoint):
                 equation['reason'] = 'draw-check'
             else:
                 raise WorkerError('lean-equation')
-        if observed is not None and (
-                observed['chunk']['aggregate'] is not equation['aggregate']
-                or observed['chunk']['randomBytes'] != equation['randomBytes']
-                or observed['rngBytes'] != (equation['randomBytes'] if equation['reason'] is None else 0)
-                or (None if observed['reason'] == 'quota' else observed['reason']) != equation['reason']):
-            raise WorkerError('native-equation-mismatch')
+        if observed is not None:
+            _check_native_equation(observed, equation, mode, quota)
     except WorkerError as err:
         equation.update(aggregate=None, reason=str(err))
         err.observation = equation

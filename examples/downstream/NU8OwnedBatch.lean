@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Parallel.SpendBatch.OwnedAction
+public import Zcash.Runtime.NU8SpendReadback
 
 @[expose] public section
 
@@ -10,6 +10,7 @@ open Zcash.Experimental.NU8.Parallel
 open Zcash.Experimental.NU8.Parallel.SpendBatch hiding Group
 open Zcash.Experimental.NU8.Authorization.Shielded (Action)
 open Zcash.Primitives
+open Zcash.Runtime.NU8SpendBatch
 
 /-- Put an original prepared Ironwood group through the same admission
 boundary as the worker, without checking its signature equations. -/
@@ -88,7 +89,7 @@ after acquisition on the same retirement. Both wire rows are well formed,
 bind the same request and report no result, but only one owns these bytes. -/
 example (r : ReservedChunk) (session : Nat) :
     let timeout : TicketReadback :=
-      ⟨0, ⟨session, r.invocation, r.requestBytes, r.lane, r.range⟩, r.opportunity.members,
+      ⟨0, ⟨session, r.invocation, r.requestBytes, r.lane, r.range, r.mode, r.quota, r.opportunity.width⟩, r.opportunity.members,
         none, none, .missing .timeout, .missing .timeout, .notRun⟩
     let substituted := { timeout with
       «prefix» := some r.opportunity.drawCount
@@ -123,23 +124,20 @@ the collector they produce. Replay is a terminal issue-order view; it
 does not authenticate the recorder, implement OS entropy, prove compiler
 correctness, or grant publication. -/
 theorem originalConditional {p : Plan} {g : SpendBatch.Group p} {a : Action} {i : Nat}
-    {tree : OwnedSession cap} {coordinates : tree.Coordinates}
-    {readback : tree.Replay (Owner.start ReservedChunk session cap) rows}
-    {width : Width} {context : CollectionContext} {quota : Quota}
-    {run : OwnedGroupRun g width context readback.entries}
+    {ledger : ClosedLedger} {s : OwnedSession ledger.cap} {path : s.Coordinates}
+    {width : Width} {quota : Quota} {c : CollectionContext}
+    {checked : CheckedGroup ledger s path g width quota c}
     (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
-    (recorded : finishOriginal tree coordinates session rows = some readback)
-    (collected : collect g width .conditional quota context readback.entries = some run)
-    (accepted : run.verdict = .ok none)
-    (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport) (law : tree.Law δ μtransport) :
-    tree.toSession.Trace (readback.entries.map OwnedEntry.observation) ∧ rows.length ≤ cap ∧
-    tree.probability (OwnedActionError g width quota context a) ≤
-      (cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) ∧
-    (¬ TranscriptBad (readback.entries.map OwnedEntry.observation) →
+    (decoded : readClosedLedger raw = .ok ledger)
+    (accepted : ledger.accept s path g width quota c = some checked)
+    (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport) (law : s.Law δ μtransport) :
+    s.toSession.Trace (checked.back.entries.map OwnedEntry.observation) ∧ ledger.issued.length ≤ ledger.cap ∧
+    (c.invocation, checked.run.certified.map (·.row.sequence)) ∈ ledger.acceptedGroups ∧
+    s.probability (OwnedActionError g width quota c a) ≤
+      (ledger.cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) ∧
+    (¬ TranscriptBad (checked.back.entries.map OwnedEntry.observation) →
       ∃ tx, p.owner.candidate.prepared.block.view.transactions[g.occurrence]? = some (.v7 tx) ∧
         RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature) := by
-  obtain ⟨⟨_, _, seen, budget, valid⟩, errorBound⟩ :=
-    OwnedSession.original_action_error_le source selected recorded collected δnonneg μnonneg law
-  exact ⟨seen, budget, errorBound, valid accepted⟩
+  exact ClosedLedger.original_action_error_le source selected decoded accepted δnonneg μnonneg law
 
 end Downstream.NU8OwnedBatch

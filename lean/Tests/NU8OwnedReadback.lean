@@ -28,16 +28,57 @@ private def controls (ledger : Json) : Except String Unit := do
   let foreign ← replaceFirst ledger "reports" fun report =>
     pure (report.setObjVal! "conditionalRanges" (toJson [[0, 2, 1]]))
   unless (readClosedLedger foreign).isOk == false do throw "borrowed conditional ticket accepted"
+  let status ← replaceFirst ledger "reports" fun r => pure (r.setObjVal! "status" (.str "rejected"))
+  if (readClosedLedger status).isOk then throw "relabelled acceptance"
+  let cause ← replaceFirst ledger "reports" fun r => pure (r.setObjVal! "reason" (.str "quota"))
+  if (readClosedLedger cause).isOk then throw "invented operational refusal"
+  for field in ["fallback", "discrepancy"] do
+    let bad ← replaceFirst ledger "reports" fun report => replaceFirst report "chunks" fun c =>
+      pure (c.setObjVal! field (.bool true))
+    if (readClosedLedger bad).isOk then throw s!"wrong {field} label"
+  let reports ← ledger.getObjValAs? (Array Json) "reports"
+  let some failed := reports[3]? | throw "no negative result"
+  let forgery := reports.set! 3 (failed.setObjVal! "status" (.str "accepted"))
+  if (readClosedLedger (ledger.setObjVal! "reports" (.arr forgery))).isOk then throw "relabelled rejection"
+
+open Zcash.Experimental.NU8.Parallel.SpendBatch
+
+example (r : ReservedChunk) (row : TicketReadback) (different : row.gate.mode ≠ r.mode) :
+    row.check r = false := by
+  cases h : row.check r with
+  | false => rfl
+  | true => exact (different (TicketReadback.checked_gate h).2.2.2.2.2.1).elim
+
+example (r : ReservedChunk) (row : TicketReadback) (different : row.gate.quota ≠ r.quota) :
+    row.check r = false := by
+  cases h : row.check r with
+  | false => rfl
+  | true => exact (different (TicketReadback.checked_gate h).2.2.2.2.2.2.1).elim
+
+private def failureControls (base : System.FilePath) : IO Unit := do
+  for cause in ["entropy", "draw-check", "abandoned"] do
+    let raw ← IO.ofExcept (Json.parse (← IO.FS.readFile (base / (cause ++ ".json"))))
+    let ledger ← IO.ofExcept (readClosedLedger raw)
+    let [row] := ledger.issued | throw (IO.userError "expected exactly one charged failure")
+    let ok := match cause, row.allocation, row.aggregate with
+      | "entropy", .fillFailure, .missing .notDispatched => true
+      | "draw-check", .bytes _, .reply ⟨.error .drawCheck, some 32⟩ => true
+      | "abandoned", .bytes _, .missing .abandoned => true
+      | _, _, _ => false
+    unless ok && ledger.conditionalTickets.isEmpty && ledger.acceptedGroups.isEmpty do
+      throw (IO.userError s!"incorrect terminal observation: {cause}")
+    IO.println s!"{cause}: charged, no certified ticket or successful group"
 
 /-- Read the real session log. The source and native-lane checks are made by
     the accompanying offline reader, not by manufacturing a Plan from JSON. -/
 public def main (args : List String) : IO Unit := do
-  let [file] := args | throw (IO.userError "supply the format-2 pilot run.json")
+  let file :: extra := args | throw (IO.userError "supply the format-2 pilot run.json [failure controls directory]")
   let run ← IO.ofExcept (Json.parse (← IO.FS.readFile file))
   let ledger ← IO.ofExcept (run.getObjVal? "transcript")
   let closed ← IO.ofExcept (readClosedLedger ledger)
   unless closed.cap == 8 && closed.issued.length == 8 && closed.conditionalTickets == [1, 7] &&
-      closed.controlTickets == [2, 3, 4, 5, 6] do throw (IO.userError "unexpected pilot coverage")
+      closed.acceptedGroups == [(2, [1])] && closed.controlTickets == [2, 3, 4, 5, 6] do throw (IO.userError "unexpected pilot coverage")
   IO.ofExcept (controls ledger)
+  for base in extra do failureControls base
   IO.println s!"{closed.issued.length}/{closed.cap} charged slots; original conditional tickets {closed.conditionalTickets}; primitive controls {closed.controlTickets}"
-  IO.println "Rejected trial substitution, duplicate ticket, changed individual result and borrowed conditional range"
+  IO.println "Rejected trial substitution, duplicate ticket, changed individual, range, status, reason, fallback and discrepancy"

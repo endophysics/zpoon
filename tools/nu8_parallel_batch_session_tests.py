@@ -244,6 +244,126 @@ class OwnedSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'same Lean equation receipt'):
             readback(owner.transcript())
 
+    def test_live_native_compare_accepts_genuine_exchange_and_refuses_mutations(self):
+        plan = Plan.from_trial(self.original, 'audit', 2, 2, 'compare')
+        with (RETAINED / 'native.requests').open('rb') as stream:
+            opening = json.loads(stream.readline())
+        lean_replies = {}
+
+        def record_lean(frame):
+            response = self.worker()(frame)
+            lean_replies[canonical(frame)] = response
+            return response
+
+        def exchange(lean, path=(), value=None):
+            replay = _ReadFrames(RETAINED, 'native')
+
+            def native(frame):
+                reply = replay(frame)
+                if path and 'step' in reply:
+                    target = reply
+                    for key in path[:-1]:
+                        target = target[key]
+                    target[path[-1]] = value
+                return reply
+
+            with patch('nu8_parallel_batch_owner.token_hex', return_value=opening['session']):
+                owner = Session(1)
+            report = owner.run(owner.select(plan), lean, native)
+            replay.end()
+            return report
+
+        accepted = exchange(record_lean)
+        self.assertEqual((accepted['status'], accepted['reason'], accepted['publication']),
+                         ('accepted', None, 'none'))
+        self.assertEqual(accepted['chunks'][0]['individual'], [True, True])
+
+        for path, value, reason in (
+                (('reason',), 'quota', 'native-equation-mismatch'),
+                (('reason',), 'rng-contract', 'native-equation-mismatch'),
+                (('chunk', 'individual', 0), 1, 'native-equation-mismatch'),
+                (('chunk', 'individual', 0), False, 'native-equation-mismatch'),
+                (('chunk', 'fallback'), True, 'native-equation-mismatch'),
+                (('chunk', 'fallback'), 0, 'native-equation-mismatch'),
+                (('chunk', 'discrepancy'), True, 'native-equation-mismatch'),
+                (('chunk', 'discrepancy'), 0, 'native-equation-mismatch'),
+                (('chunk', 'aggregate'), 1, 'native-equation-mismatch'),
+                (('chunk', 'randomBytes'), 32.0, 'native-equation-mismatch'),
+                (('rngBytes',), 32.0, 'native-equation-mismatch'),
+                (('chunk', 'aggregateNs'), True, 'native-equation-mismatch'),
+                (('chunk', 'individualNs'), -1, 'native-equation-mismatch'),
+                (('prefix',), 2.0, 'native-association'),
+                (('step', 'serial'), False, 'native-association'),
+                (('chunk', 'start'), False, 'native-association'),
+                (('allocation',), '', 'allocation-size')):
+            with self.subTest(path=path, value=value):
+                declined = exchange(lambda frame: lean_replies[canonical(frame)], path, value)
+                self.assertEqual((declined['status'], declined['reason'], declined['conditionalRanges']),
+                                 ('operational', reason, []))
+
+    def test_live_native_compare_checks_remaining_fallback_quota(self):
+        plan = Plan.from_trial(self.original, 'conditional', 1, 1, 'compare')
+        request = json.loads(plan.request)
+        first, second = request['members']
+        first['message'], second['message'] = second['message'], first['message']
+        control = replace(plan, request=canonical(request), source_kind='primitive-control')
+
+        for second_reason, expected in (('quota', 'quota'), (None, 'native-equation-mismatch')):
+            with self.subTest(second_reason=second_reason):
+                def native(frame):
+                    if 'request' in frame:
+                        return frame
+                    start = frame['start']
+                    fallback = start == 0
+                    chunk = dict(start=start, count=1, aggregate=False,
+                                 individual=[False] if fallback else [], fallback=fallback, discrepancy=False,
+                                 randomBytes=16, aggregateNs=1, individualNs=int(fallback))
+                    return dict(step=frame, chunk=chunk, prefix=1, allocation=f'{start + 1:02x}' * 16,
+                                rngBytes=16, reason=None if fallback else second_reason)
+
+                owner = Session(2)
+                report = owner.run(owner.select(control), self.worker(), native)
+                first_chunk, last_chunk = report['chunks']
+                self.assertEqual((report['status'], report['reason'], report['conditionalRanges']),
+                                 ('operational', expected, []))
+                self.assertEqual((first_chunk['individual'], first_chunk['fallback']), ([False], True))
+                self.assertEqual(last_chunk['individual'], [])
+                first_ticket, last_ticket = owner.transcript()['issued']
+                self.assertEqual(first_ticket['outcome'], 'equation')
+                self.assertEqual(last_ticket['outcome'], 'equation' if expected == 'quota' else expected)
+                if expected == 'quota':
+                    self.assertIs(last_chunk['aggregate'], False)
+                    self.assertEqual(last_ticket['equation']['native']['reason'], 'quota')
+
+    def test_live_native_compare_checks_skipped_individual_and_preserves_aborts(self):
+        plan = Plan.from_trial(self.original, 'conditional', 2, 0, 'compare')
+        _, good = map(json.loads, (RETAINED / 'native.replies').read_bytes().splitlines())
+
+        for reason, unexpected_individual in (
+                (None, False), (None, True), ('entropy', False), ('draw-check', False),
+                ('rng-contract', False), ('transport-eof', False)):
+            with self.subTest(reason=reason, unexpected_individual=unexpected_individual):
+                def native(frame):
+                    if 'request' in frame:
+                        return frame
+                    if reason == 'transport-eof':
+                        raise WorkerError(reason)
+                    allocation = {'entropy': None, 'draw-check': '00' * 32}.get(reason, good['allocation'])
+                    chunk = dict(good['chunk'], aggregate=True if reason is None else None, individualNs=0,
+                                 individual=[True, True] if unexpected_individual else [],
+                                 randomBytes=0 if allocation is None else 32)
+                    return dict(good, step=frame, chunk=chunk, allocation=allocation,
+                                rngBytes={None: 32, 'rng-contract': 24}.get(reason, 0), reason=reason)
+
+                owner = Session(1)
+                report = owner.run(owner.select(plan), self.worker(), native)
+                expected = 'native-equation-mismatch' if unexpected_individual else reason
+                self.assertEqual((report['status'], report['reason'], report['conditionalRanges']),
+                                 ('operational', expected, []) if expected else ('accepted', None, [[0, 2, 0]]))
+                [ticket] = owner.transcript()['issued']
+                self.assertEqual(ticket['outcome'], expected or 'equation')
+                self.assertEqual(report['chunks'][0]['individual'], [])
+
     def test_individual_reports_hold_exact_delivery_or_failure(self):
         owner = Session(1)
         plan = self.plan('audit', 2, 2)
@@ -295,7 +415,9 @@ class OwnedSessionTests(unittest.TestCase):
         provider.assert_called_once_with(32)
         self.assertEqual((failed['status'], failed['reason']), ('operational', 'entropy'))
         self.assertEqual((healthy['status'], healthy['publication']), ('accepted', 'none'))
-        equation = owner.transcript()['issued'][0]['equation']
+        [ticket] = owner.transcript()['issued']
+        self.assertEqual(ticket['outcome'], 'entropy')
+        equation = ticket['equation']
         self.assertEqual((equation['randomBytes'], equation['allocation'], equation['aggregate']), (0, None, None))
 
     def test_bad_middle_charges_only_prefix_not_valid_suffix(self):
