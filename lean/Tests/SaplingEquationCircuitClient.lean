@@ -11,10 +11,10 @@ open SaplingAuthorization SaplingCircuit SaplingEquationCircuit UtxoProvenance
 example {sha blocks before raw time result ordinal index tx transaction cmu source receipt plan inputs proof scope keys}
     (site : ConcreteOutputAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
-    (done : SaplingGroth16.Finished keys scope result) {associated : SetupAssociation} {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection associated keys artifact).Setup)
+    (done : SaplingGroth16.Finished keys scope result) {artifact}
+    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
     {returns : Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns (transcript source receipt plan)
+    (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
     ∃ a w, returns (transcript source receipt plan) = some a ∧
       Groth16.SaplingProofEquation (keys.get .output) inputs (proof.extract raw) ∧
@@ -29,10 +29,10 @@ example {sha blocks before raw time result ordinal index tx transaction cmu sour
 -- semantics; no V5/V6 transaction reconstruction is needed.
 example {sha hash before raw time result ordinal tx view source receipt plan keys}
     (site : AcceptedV4SaplingUse sha hash before raw time result ordinal tx view source receipt plan)
-    (run : V4Computed keys source plan) {associated : SetupAssociation} {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection associated keys artifact).Setup)
+    (run : V4Computed keys source plan) {artifact}
+    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
     {returns : SaplingV4.Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns ⟨source, receipt, plan⟩
+    (extract : ProofExtraction (selection keys artifact) returns ⟨source, receipt, plan⟩
       plan source.circuitProofBytes) {index : Nat} {inputs : SpendInputs}
     (found : plan.spends[index]? = some inputs) :
     ∃ row a w, source.transaction.spends[index]? = some row ∧ decodeBase row.anchor = some inputs.anchor ∧

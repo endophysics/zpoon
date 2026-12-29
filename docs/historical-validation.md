@@ -118,6 +118,32 @@ reports whether the mixed finisher succeeded, not publication. Without
 local recovery keys the Pedersen-only check can still veto that success.
 Only the controller response determines which state is live.
 
+### Historical Sapling setup association
+
+`SaplingEquationCircuit.selection keys artifact` fixes the concrete setup
+relation for both proof roles. It is not a predicate the verifier caller
+can choose. The independent proof equation still runs without setup or
+private-witness inputs. The accepted-opening theorems use the setup
+hypothesis and a separate transcript-indexed extraction assumption.
+
+`Zcash.Pools.Sapling.Circuit.HistoricalSetup.check` is an offline public
+admission check. Supply the immutable Spend or Output matrix capture and
+the complete historical parameter file, not just its verification-key
+prefix. It checks both SHA-256 digests, the exact selected key bytes, the
+public density suffix and query layout, the H and L lengths against the
+matrix, and exact public beta and delta cross-group equations. The
+recorder already includes the density rows; QAP interpolation uses one
+copy, with zero padding to the next power of two.
+
+Historical setup is **partially checked**, not certified. For each
+publicly admitted file, `HistoricalSetup.Algebraic` is the remaining
+hypothesis: one set of field scalars (unit gamma) must give all six fixed
+key points, the ordered IC points, and the complete H, L, A and two B
+queries when applied to the captured matrix's Bellman QAP. The public
+checks neither evaluate this existential nor derive any historical secret.
+Matrix capture fidelity, proof extraction and ceremony secrecy remain
+separate. No setup check is added to the per-transaction validation path.
+
 ### Local recovery keys
 
 Add `--local-recovery-keys` before the `redjubjub_history` initialization
