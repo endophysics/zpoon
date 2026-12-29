@@ -281,8 +281,21 @@ theorem xorConstant_bits (get : Lookup) (x : Vector Wire 32) (c : BitVec 32)
 def xorWires (x y : Vector Wire 32) (start : Nat) : Vector Wire 32 :=
   Vector.ofFn fun i => ⟨.aux (start + i.val), x[i].inverted ^^ y[i].inverted⟩
 
+/-- Bellman's mixed-polarity branch always recurses with `Is` first. The
+    operands commute semantically, but their literal A/B row order does not. -/
+def xorWireRow (x y : Wire) (z : Var) : Constraint :=
+  if x.inverted && !y.inverted then xorRow y.var x.var z else xorRow x.var y.var z
+
+theorem xorWireRow_iff (get : Lookup) (x y : Wire) (z : Var)
+    (hx : x.IsBit get) (hy : y.IsBit get) :
+    (xorWireRow x y z).Holds get ↔ get z = bit (readBit (get x.var) ^^ readBit (get y.var)) := by
+  unfold xorWireRow
+  split
+  · rw [xorRow_iff get _ _ _ hy hx, Bool.xor_comm (readBit (get y.var))]
+  · exact xorRow_iff get _ _ _ hx hy
+
 def xorRows (x y : Vector Wire 32) (start : Nat) : List Constraint :=
-  List.ofFn fun i : Fin 32 => xorRow x[i].var y[i].var (.aux (start + i.val))
+  List.ofFn fun i : Fin 32 => xorWireRow x[i] y[i] (.aux (start + i.val))
 
 theorem xorWires_correct (get : Lookup) (x y : Vector Wire 32) (start : Nat)
     (hx : (UInt32Ref.wires x).IsBitWord get) (hy : (UInt32Ref.wires y).IsBitWord get)
@@ -291,7 +304,7 @@ theorem xorWires_correct (get : Lookup) (x y : Vector Wire 32) (start : Nat)
       readWires get (xorWires x y start) = readWires get x ^^^ readWires get y := by
   have raw (i : Fin 32) :
       get (.aux (start + i.val)) = bit (readBit (get x[i].var) ^^ readBit (get y[i].var)) := by
-    exact (xorRow_iff get _ _ _ (hx i) (hy i)).mp <|
+    exact (xorWireRow_iff get _ _ _ (hx i) (hy i)).mp <|
       rows _ (List.mem_ofFn.mpr ⟨i, rfl⟩)
   constructor
   · intro i
