@@ -50,6 +50,7 @@ public import Zcash.Pools.Sprout.Wire.Spec
 public import Zcash.Pools.Sprout.Groth16Wire.Spec
 public import Zcash.Pools.Sapling.WireV4.Spec
 public import Zcash.Pools.Sapling.WireV5.Spec
+public import Zcash.Pools.Sapling.Circuit.BellmanQAP
 public import Zcash.Pools.Orchard.WireV5.Spec
 public import Zcash.Pools.Orchard.Statement.Balance
 public import Zcash.Pools.Transparent.Spec

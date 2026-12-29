@@ -91,6 +91,8 @@ import Tests.SproutFreshControls
 import Tests.SproutInterstitialCases
 import Tests.SproutLifecycleComposition
 import Tests.SaplingBalancePremises
+import Tests.BellmanQAP
+import Tests.SaplingSetupAlgebra
 import Tests.IronwoodRecovery
 import Tests.SaplingRecovery
 
