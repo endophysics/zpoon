@@ -3,7 +3,8 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.PublicationProbability
-public import Zcash.Runtime.NU8WorkerLedger
+public import Zcash.Runtime.NU8FailedCharges
+public import Zcash.Runtime.NU8StrictVerdicts
 
 public section
 namespace Zcash.Runtime.NU8BatchPublication

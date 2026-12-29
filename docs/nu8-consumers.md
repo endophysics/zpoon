@@ -190,6 +190,20 @@ not just the tickets that appear on the winning branch. `worker_error_le`
 and `worker_lifetime_error_le` bound any incorrect result of those executions;
 the consumer supplies neither a list of winners nor a per-winner ticket map.
 
+`Closed.worker_failure_charges` starts from a failed `selectedAttempt`
+return. It recovers the ordered reservations of the reached wire calls,
+including earlier successful groups and the charged part of a late refusal.
+The caller supplies a frame for non-owner effects, the legal continuation
+from the returned world, and the complete session close, not a debit list.
+This covers typed failures, not an unobserved process crash.
+
+For the serial worker, `NU8StrictVerdicts.validateIO_strict_serial` compares
+the two actual validator returns under matched primitive decisions and a
+frame for external effects. It compares the full installed state and treats
+a local RedPallas rejection and the corresponding shielded rejection as
+the same semantic verdict. It distinguishes independent provider and
+operational stops. `strict_worker_source` needs strict mode at each reached
+owner start and the primitive meanings, but no batch bad-event exclusion.
 These are IO equations, not a verification of JSON parsing, the OS or the
 compiler. Primitive observations must have their stated meanings. The
 mutex, token identities, lifetime cell and ordering of nested calls must

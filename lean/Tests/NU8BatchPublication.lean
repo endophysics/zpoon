@@ -102,3 +102,5 @@ example {m v root} (x : BatchPublication v)
 #print axioms Zcash.Runtime.NU8BatchPublication.worker_lifetime_error_le
 #print axioms Zcash.Runtime.NU8BatchPublication.Execution.accepted
 #print axioms Zcash.Runtime.NU8BatchPublication.Execution.authorized
+#print axioms Zcash.Runtime.NU8BatchOwner.LockModel.run_charges
+#print axioms Zcash.Runtime.NU8BatchPublication.Closed.worker_failure_charges
