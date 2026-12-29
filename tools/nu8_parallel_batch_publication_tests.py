@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Targeted reader controls using the frozen original H601 check exchange.
+"""Targeted reader controls using genuine exchanges from the publication packet.
 
-Usage: python3 tools/nu8_parallel_batch_publication_tests.py RETAINED_H601_DIR
-These mutations challenge evidence readback, not the live worker; the separate
-publication capture runs the genuine accept/reject/continue operations.
+Usage: python3 tools/nu8_parallel_batch_publication_tests.py PACKET
+Only temporary copies of replies are changed. This does not execute actors or
+use the packet's file seals to detect semantic mutations.
 """
 import argparse
 from copy import deepcopy
@@ -17,58 +17,102 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from nu8_parallel_batch_publication import (
-    LOCK, Group, LANES, Pipe, ROOT, attempt, batch_report, check_attempt, checked_inputs,
-    decode, equal, make_block, positive, seal, state_check, wire,
+    LOCK, Group, LANES, Pipe, ROOT, attempt, batch_report, check_attempt, check_lane,
+    checked_inputs, decode, equal, positive, seal, state_check, steps, wire,
 )
 
 
 class PublicationReadback(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.block = make_block((RETAINED / 'h601.raw').read_bytes(), 'h600')
-        cls.original, = decode((RETAINED / 'original.reply').read_bytes())['attempts']
-        cls.generation = cls.original['generation']
-        cls.session = cls.original['scope']['session']
+        cls.inputs = checked_inputs(PACKET / 'inputs')
+        cls.mixed = (PACKET / 'lanes/mixed/replies.jsonl').read_bytes().splitlines(keepends=True)
+        offers = {step.label: (i, step) for i, step in enumerate(steps('mixed'), 1)}
+        cls.positive_line, cls.positive_step = offers['late-abort']
+        cls.residual = decode(cls.mixed[cls.positive_line])['attempts'][1]
+        failed_line, failed_step = offers['exhausted-replacement']
+        cls.exhausted, = decode(cls.mixed[failed_line])['attempts']
+        cls.exhausted_expectation, = failed_step.attempts
+        with (PACKET / 'lanes/serial/replies.jsonl').open('rb') as f:
+            next(f)  # startup
+            accepted = [decode(next(f))['attempts'][0] for _ in range(3)]
+        _, cls.original, cls.pq = accepted
 
-    def read(self, observed, expected):
-        check_attempt(observed, expected, self.block, LANES['mixed'], self.session, self.generation, 601)
+    def read_attempt(self, observed, genuine, expected):
+        blocks, _, _, consensus, ancestry = self.inputs['legacy']
+        check_attempt(observed, expected, blocks[expected.name], LANES['mixed'],
+                      genuine['scope']['session'], genuine['generation'], ancestry[expected.name][0], consensus)
 
-    def residual(self):
-        row = deepcopy(self.original)
-        frame, = row['shielded']
-        original = frame['response']
-        request = dict(frame['request'], skipSpendAuth=True)
-        frame.update(request=request, response={'request': request, 'residual': {
-            'derived': original['derived'], 'calls': [original['calls'][0], original['calls'][-1]],
-        }})
-        row['redpallas'] = [r for r in row.get('redpallas', []) if r['role'] == 'binding']
-        return row
+    def reject(self, genuine, expected, mutate, reason):
+        row = deepcopy(genuine)
+        mutate(row)
+        with self.assertRaisesRegex(ValueError, reason):
+            self.read_attempt(row, genuine, expected)
 
-    def test_positive_cannot_hide_individual_or_omit_binding(self):
-        expected = attempt('h601', omitted=True)
-        self.read(self.original, attempt('h601'))
-        self.read(self.residual(), expected)
-        for control in ('extra-individual', 'omitted-binding', 'leaked-local-individual'):
+    def test_lane_rejects_review_tampering_even_without_file_seals(self):
+        def omit_instances(at):
+            at['shielded'][0]['response']['residual']['calls'][0]['args']['instances'] = []
+
+        def consistent_binding_message(at):
+            frame, = at['shielded']
+            request, reply = frame['request'], frame['response']
+            other = request['bundle']['actions'][0]['auth']['message']
+            request['bundle']['binding']['message'] = other
+            reply['request']['bundle']['binding']['message'] = other
+            reply['residual']['calls'][-1]['args']['message'] = other
+
+        def null_legacy(at):
+            at['transparent']['legacy'] = [None, None]
+
+        def null_old(at):
+            at['old'] = [None]
+
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / 'requests.jsonl').symlink_to(PACKET / 'lanes/mixed/requests.jsonl')
+            check_lane(PACKET / 'lanes/mixed', 'mixed', self.inputs['legacy'], {})
+            for mutate, reason in ((omit_instances, 'reached proof instances'),
+                                   (consistent_binding_message, 'original shielded request'),
+                                   (null_legacy, 'legacy trace'),
+                                   (null_old, 'old script trace')):
+                with self.subTest(mutation=mutate.__name__):
+                    changed = decode(self.mixed[self.positive_line])
+                    mutate(changed['attempts'][1])
+                    with (out / 'replies.jsonl').open('wb') as replies:
+                        for i, original in enumerate(self.mixed):
+                            replies.write(wire(changed) if i == self.positive_line else original)
+                    with self.assertRaisesRegex(ValueError, 'mixed/late-abort: .*' + reason):
+                        check_lane(out, 'mixed', self.inputs['legacy'], {})
+
+    def test_residual_cannot_replace_instances_binding_or_source_sites(self):
+        expected = self.positive_step.attempts[1]
+        self.read_attempt(self.residual, self.residual, expected)
+        for control in ('reordered-instances', 'binding-key', 'omitted-binding', 'extra-individual',
+                        'leaked-local-individual', 'duplicate', 'omitted', 'reordered', 'message', 'span', 'foreign-owner'):
             with self.subTest(control=control):
-                row = self.residual()
-                calls = row['shielded'][0]['response']['residual']['calls']
-                if control == 'extra-individual':
-                    calls.insert(1, self.original['shielded'][0]['response']['calls'][1])
-                elif control == 'omitted-binding':
-                    calls.pop()
-                else:
-                    row['redpallas'].append({'role': 'actionSignature', 'index': 0})
-                with self.assertRaisesRegex(ValueError, 'reached proof|unexpected local individual'):
-                    self.read(row, expected)
-
-    def test_distinct_source_sites_and_messages_do_not_collapse(self):
-        for control in ('duplicate', 'omitted', 'reordered', 'message', 'span', 'foreign-owner'):
-            with self.subTest(control=control):
-                row = self.residual()
-                request = row['shielded'][0]['request']  # Same object in echoed response.
+                row = deepcopy(self.residual)
+                frame, = row['shielded']
+                request, residual = frame['request'], frame['response']['residual']
                 actions = request['bundle']['actions']
                 spans = request['scope']['records']
-                if control == 'duplicate':
+                reason = 'original shielded request'
+                if control == 'reordered-instances':
+                    residual['calls'][0]['args']['instances'].reverse()
+                    reason = 'reached proof instances'
+                elif control == 'binding-key':
+                    other = actions[0]['rk']
+                    residual['derived'] = residual['calls'][-1]['args']['key'] = other
+                    reason = 'Binding key'
+                elif control == 'omitted-binding':
+                    residual['calls'].pop()
+                    reason = 'Binding key'
+                elif control == 'extra-individual':
+                    residual['calls'].insert(1, self.original['shielded'][0]['response']['calls'][1])
+                    reason = 'individual decisions'
+                elif control == 'leaked-local-individual':
+                    row['redpallas'].append({'role': 'actionSignature', 'index': 0})
+                    reason = 'extra local individual'
+                elif control == 'duplicate':
                     actions[1] = deepcopy(actions[0])
                 elif control == 'omitted':
                     actions.pop()
@@ -80,17 +124,55 @@ class PublicationReadback(unittest.TestCase):
                     spans[1] = deepcopy(spans[0])
                 else:
                     request['scope']['owner']['generation'] += 1
-                with self.assertRaisesRegex(ValueError, 'grouping domain|original Action occurrence|candidate owner'):
-                    self.read(row, attempt('h601', omitted=True))
+                frame['response']['request'] = request
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.read_attempt(row, self.residual, expected)
+
+    def test_economics_trees_and_history_require_independent_expectations(self):
+        def wrong_parent_and_spent(at):
+            parent = at['resolution']['parent']
+            spend = at['resolution']['rows'][1]['spent'][0]
+            entry = next(r['coin'] for r in parent['entries'] if r['coin']['hash'] == spend['hash'])
+            entry['value'] = spend['value'] = str(int(spend['value']) + 1)
+
+        def changed_tree_operand_and_echo(at):
+            tree = at['action'][0]
+            tree['request']['left'] = tree['replies'][0]['request']['left'] = '00' * 32
+
+        for mutate, reason in (
+            (wrong_parent_and_spent, 'checked resolver parent'),
+            (lambda at: at['resolution'].update(childReserve='0'), 'resolution childReserve'),
+            (lambda at: at.update(sapling=[]), 'sapling tree trace'),
+            (changed_tree_operand_and_echo, 'action tree trace'),
+            (lambda at: at['history'].update(root='00' * 32), 'independently reconstructed MMR'),
+        ):
+            with self.subTest(reason=reason):
+                self.reject(self.residual, self.positive_step.attempts[1], mutate, reason)
+
+    def test_pq_charges_and_recovered_plaintext_are_checked(self):
+        def substituted_pq_message(at):
+            at['transparent']['pq'][0]['message'] = '00' * 32
+
+        def forged_recovery(at):
+            exchange, = at['recovery']
+            exchange['response']['recoveredOutputs'][0]['value'] += 1
+            exchange['responseFrame'] = wire(exchange['response']).decode()
+            exchange['responseBytes'] = len(exchange['responseFrame'].encode())
+
+        self.read_attempt(self.pq, self.pq, attempt('h602'))
+        for mutate, reason in (
+            (substituted_pq_message, 'PQ trace'),
+            (lambda at: at['charges'].update(dynamic=0), 'exact script charges'),
+            (forged_recovery, 'recovered output mismatch'),
+        ):
+            with self.subTest(reason=reason):
+                self.reject(self.pq, attempt('h602'), mutate, reason)
 
     def test_live_stage_failure_cannot_be_read_as_authorized_or_constructed(self):
-        row = self.residual()
-        row.update(status='operational', reason='SpendAuth batch attempt cap')
-        expected = attempt('h601', status='operational', reason=row['reason'], omitted=True)
-        with self.assertRaisesRegex(ValueError, 'authorization/construction barrier'):
-            self.read(row, expected)
-        row['stages'] = row['stages'][:3]
-        self.read(row, expected)
+        self.read_attempt(self.exhausted, self.exhausted, self.exhausted_expectation)
+        stages = self.residual['stages']
+        self.reject(self.exhausted, self.exhausted_expectation, lambda at: at.update(stages=stages),
+                    'authorization/construction barrier')
 
     def test_allocation_history_and_failed_prefix_are_immutable(self):
         lane = LANES['quota']
@@ -229,7 +311,7 @@ def run_worker_controls(args):
                       ['ok', 601, 1], 'healthy same-session continuation')
                 session = healthy['session']
                 trace, = healthy['attempts']
-                check_attempt(trace, positive(), blocks['h601'], LANES['mixed'], session, current['generation'], 601)
+                check_attempt(trace, positive(), blocks['h601'], LANES['mixed'], session, current['generation'], 601, inputs[3])
                 state_check(healthy['observed'], LANES['mixed'], inputs, 'h601', {})
                 equal(pipe.finish(), 0, 'controlled worker exit')
             finally:
@@ -248,5 +330,5 @@ if __name__ == '__main__':
             parser.add_argument('--' + k, type=Path, required=True)
         print(wire(run_worker_controls(parser.parse_args(sys.argv[2:]))).decode(), end='')
     else:
-        RETAINED = Path(sys.argv.pop(1))
+        PACKET = Path(sys.argv.pop(1)).resolve()
         unittest.main()

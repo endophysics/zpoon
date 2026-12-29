@@ -699,6 +699,53 @@ def observe_history(inputs, name):
     return height, score, prefix + ext
 
 
+# Independent transition-queries historical snapshots (H599 and the fork
+# parent) and checked child states. Seal just the resolver's input projection,
+# ordered as on the wire, so the detached reader need not carry another copy
+# of the entire UTXO set. Never take an expected coin or balance from the
+# candidate's claimed resolution without authenticating that projection.
+FORK_H599_INPUT = '95288dc0b5b8e02c74c441ebaa4befa5d47fc68c397a452984b605cebd0a222e'
+PARENT_SEALS = {
+    'root': '6f074b2e6a3fb5417917e170849c28e8d12fd462e8c8513f4a541982869e6182',
+    'h600': 'cf68430eb7f0aaa5291507e86cf729aa69db767ddce854e97053ae99748876d1',
+    'h601': '31ecf914ec22a443aeb6e20a27c1d09bdd8cd72f5a42aea67f2f0c49e6187ac0',
+    'light599': FORK_H599_INPUT,
+    'heavy599': FORK_H599_INPUT,
+    'live-h600': '0215d8bf7512c59af32d80c758d95751f91eb7b1551db04edcbf6950be1bfcb0',
+    'live-h601': 'd00637d272af6d76c1b06a58a86d12a2d31227a11dcfe4745eced6e092147924',
+}
+FORK_STATE_SEALS = {
+    'root': '0fa176e9ebbb759100e14bb1895ec6aacb1dd4bf05b20f4a68cce39275d006f3',
+    'heavy599': 'db9e2aca3615dd7b9dbe20fdc60fadfa9567d374c7a57855ca786ba5c06a25a9',
+    'live-h600': '5cdbf398b7c786b62269e12cee1340f261da71c5ff6e2b7d8fb81dc2597f5338',
+    'live-h601': '6612cc60f849d26ba23837440c6fed7a5c6149e76176fd7f871f188d640fd95c',
+}
+
+# Ordered request/reply projections from the separate transition-queries
+# tree qualification, with only four checked, run-dependent owner fields
+# removed. H600 siblings do not append notes. The funded siblings have the
+# same original H599 trees; live H601 also does not append notes.
+LEGACY_SAPLING = '0ad9354727bc070dcea2402176b133dd6f5fff556bb333d0fab2c84cdfa490a1'
+FORK_SAPLING = '1291848e36786fc842f45fedc74cf01740ba84b383c54fc74a64a8c61d74858d'
+LEGACY_H600_ACTION = 'bdc06cae8db9df51530bee5248dd4f62cb380461c9baba2caa2a6f371e09f02f'
+FORK_H600_ACTION = '002f9498dc1ce10455f73814fca472b0ba1ddff9cf383915623c848aa368f549'
+CONSTRUCTION = {
+    # Sapling trace, Action trace, independently reconstructed MMR root.
+    'h600': (LEGACY_SAPLING, LEGACY_H600_ACTION, '2aab0b8aa762dcc6c4e2a13ce3c7c42697378ce44a4caec8901fd04ec840c6fd'),
+    'h600-competing': (LEGACY_SAPLING, LEGACY_H600_ACTION,
+                       'fe2dc6d79b01564b7232d680383c62e55f3d7a6fe2aa781d8a00d6f7bb09b82b'),
+    'h601': (LEGACY_SAPLING, 'b1505d62068702fbd41d2228319148e3db4e38cf41c1cc1d78d477ed844f905c',
+             '84f1379b932ffa4445890b068cc0dd3574ca0dff8efea6493c8b4c5fa65ed57a'),
+    'h602': (LEGACY_SAPLING, 'dfd12c3f9372102ce1e15a1f5aeab6db909bd54c7b17a42b2caa3708f80f5352',
+             '3255c5da0a7685ae12f8704dfde10553b1bb80ef010bf091ad77dd047147b7b8'),
+    'live-h600': (FORK_SAPLING, FORK_H600_ACTION, 'c5f7c7523f5dcaf1bd9a5983d4121c2faffcc18e76e4a176e35d6fb0fb585192'),
+    'live-h601': (FORK_SAPLING, FORK_H600_ACTION, 'c86368e67f1cec1c6ee37c8c665da6f5cb835aaa14c28dcda69f23af9b22b826'),
+    'live-h602': (FORK_SAPLING, '8f1394c4cb315571511c0af45cc5770d43ee8da20fc7dd72af39081580d7a7e8',
+                  'e86d0347676d3024684ff6ba0f7a6df01536df58cf17d94b9d2e65e66347acff'),
+    'heavy600': (FORK_SAPLING, FORK_H600_ACTION, 'aa3e555ee483d07da4189068fa9c1b96cfc8739d9ad3585d58ce210a61d1b2c7'),
+}
+
+
 def state_check(state, lane, inputs, name, image_cache):
     keys(state, 'historical entries fdldf decision nu8Activation stop', name + ' complete state')
     old = state['historical']
@@ -721,6 +768,8 @@ def state_check(state, lane, inputs, name, image_cache):
     payload = wire(state)
     stamp = hx(payload)
     expected = STATE_SEALS.get((lane.domain, name))
+    if expected is None and lane.domain == 'fork':
+        expected = FORK_STATE_SEALS.get(name)
     if expected is not None:
         equal(stamp, expected, name + ' independently recorded whole state')
     equal(image_cache.setdefault((lane.domain, name), stamp), stamp, name + ' rollback/replay whole state')
@@ -791,118 +840,183 @@ def batch_report(report, lane, session, mode, previous, planned, label):
     return rows
 
 
-def signature_call(call, role, index, auth, key, label):
-    keys(call, 'role index args accepted', label + ' call')
-    equal(call, dict(role=role, index=index, args=dict(kind='signature', key=key, **auth), accepted=True),
-          label + ' exact individual signature invocation')
+def shielded(trace, expected, raw, occurrences, rows, q, cut, scope_owner):
+    from nu8_acceptance_bundles import legacy_plan
+    from nu8_acceptance_stages import modern_scope, original_tx
+    from v7_authorization_reference import inventory
 
-
-def shielded(attempt_trace, expected, block, session, generation):
-    name, raw = expected.name, block.raw
-    cases = {
-        'h601': (7, 3, H601_ACTIONS), 'invalid': (7, 3, H601_ACTIONS), 'malformed': (7, 3, H601_ACTIONS),
-        'h602': (7, 0, H602_ACTIONS), 'live-h602': (6, 0, None),
-    }
-    frames = attempt_trace.get('shielded', [])
-    if name not in cases:
-        equal(frames, [], name + ' no eligible or ineligible shielded exchange')
+    name = expected.name
+    if name not in ('h601', 'invalid', 'malformed', 'double', 'h602', 'live-h602'):
+        equal(trace['shielded'], [], name + ' no original shielded job')
         return
-    version, ordinal, sites = cases[name]
-    require(type(frames) is list and len(frames) == 1, name + ' one reached shielded bundle')
-    frame = frames[0]
-    keys(frame, 'request response', name + ' shielded')
-    request, response = frame['request'], frame['response']
-    equal(response['request'], request, name + ' exact shielded echo')
-    scope, bundle = request['scope'], request['bundle']
-    equal([request['pool'], request['revision'], dec(scope['ordinal']), dec(scope['job']), len(bundle['actions'])],
-          ['ironwood', 'PostNu6_3', ordinal, generation, 2], name + ' source-derived grouping domain')
-    if expected.omitted:
-        keys(request, 'scope pool revision bundle skipSpendAuth', name + ' residual request')
-        equal(request['skipSpendAuth'], True, name + ' explicit opt-in omission')
-        keys(response, 'request residual', name + ' residual response')
-        keys(response['residual'], 'calls derived', name + ' residual payload')
-        payload = response['residual']
-    else:
-        keys(request, 'scope pool revision bundle', name + ' full authorization request')
-        keys(response, 'request calls derived', name + ' full authorization response')
-        payload = response
+    ordinal = 0 if name in ('h602', 'live-h602') else 3
+    occurrence, row = occurrences[ordinal], rows[ordinal]
+    start, stop = occurrence['span']
+    original = raw[start:stop].hex()
+    pool = 'ironwood'
+    version = 6 if name == 'live-h602' else 7
+    equal(row['version'], str(version), name + ' original shielded version')
     if version == 7:
-        equal(scope['key'], ['4', '0'], name + ' original V7 Ironwood variant')
-        start, stop = map(dec, scope['source'])
-        effect_start, effect_stop = map(dec, scope['effect'][1])
-        require(1487 < start <= effect_start < effect_stop <= stop <= len(raw), name + ' original effect span')
-        equal(word(raw, start) & 0x7fffffff, 7, name + ' original envelope version')
-        require(len(scope['records']) == 3, name + ' one span per original action/binding')
-        for action, (offset, key, msg), (info, sig) in zip(bundle['actions'], sites, scope['records'][:2], strict=True):
-            equal([list(map(dec, info)), list(map(dec, sig)), action['rk'], action['auth']],
-                  [[offset - 1, offset], [offset, offset + 64], key,
-                   {'message': msg, 'signature': raw[offset:offset + 64].hex()}],
-                  name + ' exact ordered original Action occurrence and message')
-            require(bytes.fromhex(key) in raw[effect_start:effect_stop], name + ' key from original effect')
-        begin, end = map(dec, scope['records'][-1][-1])
-        equal(bundle['binding']['signature'], raw[begin:end].hex(), name + ' original Binding span')
+        plan, = inventory(dict(q, transactions=[original_tx(occurrence, ordinal)],
+                               entries=[{'coin': c} for c in row['spent']], context=cut), 0)
+        scope = modern_scope(raw, occurrence, q, row, cut, pool)
     else:
-        start, stop = dec(scope['start']), dec(scope['stop'])
-        equal([word(raw, start) & 0x7fffffff, scope['source']], [6, raw[start:stop].hex()],
-              name + ' historical original (ineligible despite same pool and curve)')
-    if 'owner' in scope or expected.omitted:
-        owner = scope['owner']
-        equal([owner['session'], owner['generation'], owner['block'], owner['fingerprint'], owner['original'],
-               owner['jobIndex'], owner['transaction'], owner['version']],
-              [session, generation, header(raw), hx(raw), raw[start:stop].hex(), 0, ordinal, version],
-              name + ' shielded candidate owner')
-    calls = payload['calls']
-    equal([(c['role'], c['index']) for c in calls],
-          [['aggregateProof', None]] + ([] if expected.omitted else [['actionSignature', 0], ['actionSignature', 1]])
-          + [['binding', None]], name + ' reached proof / individual / Binding inventory')
-    proof = calls[0]
-    keys(proof, 'role index args accepted', name + ' proved')
-    keys(proof['args'], 'kind proof instances', name + ' proof operands')
-    equal([proof['args']['kind'], proof['args']['proof'], proof['accepted']], ['proof', bundle['proof'], True],
-          name + ' ordinary proof gate')
-    for i, (action, call) in enumerate(zip(bundle['actions'], calls[1:-1])):
-        signature_call(call, 'actionSignature', i, action['auth'], action['rk'], name)
-    hex_bytes(payload['derived'], 32)
-    signature_call(calls[-1], 'binding', None, bundle['binding'], payload['derived'], name)
+        plan = legacy_plan(raw[start:stop], version, pool, row['spent'])
+        scope = dict(cut=cut, job=int(q['job']), ordinal=ordinal, start=start, stop=stop, source=original,
+                     header=bytes.fromhex(scope_owner['block'])[::-1].hex(),
+                     fingerprint=bytes.fromhex(scope_owner['fingerprint'])[::-1].hex(),
+                     previous=[dict(value=int(c['value']), scriptPubKey=c['script']) for c in row['spent']])
+    if 'batch' in trace:
+        scope['owner'] = dict(scope_owner, cut=cut, jobIndex=0, transaction=ordinal, version=version,
+                              original=original, spent=row['spent'])
+    request = dict(scope=scope, pool=plan['pool'], revision=plan['revision'], bundle=plan['bundle'])
+    calls = plan['calls']
+    payload = dict(calls=calls, derived=calls[-1]['args']['key'])
     if expected.omitted:
-        require(all(r['role'] != 'actionSignature' for r in attempt_trace.get('redpallas', [])),
-                name + ' unexpected local individual verification')
+        request['skipSpendAuth'] = True
+        payload['calls'] = [c for c in calls if c['role'] in ('aggregateProof', 'binding')]
+        response = dict(request=request, residual=payload)
+    else:
+        response = dict(request=request, **payload)
+    # Both sides must independently match original operands. In particular
+    # a request/echo/call agreeing on a foreign Binding message is not enough.
+    frames = trace['shielded']
+    require(type(frames) is list and len(frames) == 1, name + ' one reached shielded bundle')
+    frame, = frames
+    keys(frame, 'request response', name + ' shielded')
+    equal(frame['request'], request, name + ' original shielded request (scope, Actions, proof, Binding)')
+    equal(frame['response'], response, name + ' reached proof instances, individual decisions and Binding key')
 
 
-def check_attempt(trace, expected, block, lane, session, generation, height):
+def check_resolution(trace, block, name, height, consensus, q, cut, occurrences):
+    from nu8_acceptance_stages import check_resolution as compare_resolution
+    import nu8_acceptance_projection as projection
+
+    resolved = trace['resolution']
+    parent = resolved['parent']
+    keys(parent, 'context balances reserve entries', name + ' resolver parent')
+    equal(hx(wire({k: v for k, v in parent.items() if k != 'context'})), PARENT_SEALS[block.parent],
+          name + ' independently checked resolver parent coins and economics')
+    balances = [int(x) for x in parent['balances']]
+    reserve = int(parent['reserve'])
+    _, _, locks = projection.subsidy_terms(consensus, height, reserve)
+    equal([trace['deferred'], trace['fdldf']], list(locks), name + ' original funding shares')
+    meta = {k + 'ValueBalance': value for k, value in zip(
+        ('transparent', 'sprout', 'sapling', 'orchard', 'ironwood', 'deferred'), balances[:6], strict=True)}
+    meta.update(tip=block.raw[4:36][::-1].hex(), height=height - 1, nsmValueBalance=reserve)
+    entries = [projection._entry(row['coin']) for row in parent['entries']]
+    reference_parent = dict(historical=dict(snapshot=[dict(state=meta)], profile=dict(consensus=consensus)),
+                            entries=entries, fdldf=balances[6])
+    _, frames, _, _ = projection._project_transactions(entries, {'occurrences': occurrences}, height)
+    return compare_resolution(name, resolved, reference_parent, cut, occurrences, frames, block.raw, q, locks)
+
+
+def construction(trace, name, height, scope_owner):
+    sapling, action, root = CONSTRUCTION[name]
+    owner = {'job': trace['treeJob'], 'candidate': scope_owner['block'],
+             'parent': trace['parent'], 'rawSha256': scope_owner['fingerprint']}
+    for family, pin in (('sapling', sapling), ('action', action)):
+        def without_owner(req):
+            equal({k: req[k] for k in owner}, owner, name + ' ' + family + ' tree owner')
+            return {k: v for k, v in req.items() if k not in owner}
+
+        rounds = []
+        label = name + ' ' + family + ' tree trace'
+        require(type(trace[family]) is list, label)
+        for row in trace[family]:
+            keys(row, 'request replies', label)
+            require(type(row['replies']) is list, label)
+            replies = []
+            for reply in row['replies']:
+                keys(reply, 'request result', label)
+                replies.append(dict(request=without_owner(reply['request']), result=reply['result']))
+            rounds.append(dict(request=without_owner(row['request']), replies=replies))
+        equal(hx(wire(rounds)), pin, label + ' ordered independent operands and results')
+    leaves = height - 599
+    equal(trace['history'], dict(branch=1122054290, root=root, leaves=leaves, nodes=2 * leaves - leaves.bit_count()),
+          name + ' independently reconstructed MMR')
+
+
+def recovery(trace, name, raw, occurrences):
+    from nu8_acceptance_stages import check_recovery
+
+    exchanges = trace['recovery']
+    require(type(exchanges) is list, name + ' recovery exchanges')
+    records = []
+    for exchange in exchanges:
+        keys(exchange, 'exit request requestBytes response responseBytes responseFrame', name + ' recovery exchange')
+        frame = exchange['responseFrame']
+        require(type(frame) is str and frame.endswith('\n') and '\n' not in frame[:-1], name + ' recovery frame')
+        equal([decode(frame), len(wire(exchange['request'])), len(frame.encode())],
+              [exchange['response'], exchange['requestBytes'], exchange['responseBytes']],
+              name + ' recovery framing and byte accounting')
+        records.append({k: exchange[k] for k in ('exit', 'request', 'response')})
+    check_recovery(name, name, {'recovery': records}, raw, occurrences)
+
+
+def check_attempt(trace, expected, block, lane, session, generation, height, consensus):
+    from nu8_acceptance_scripts import charges, check_scripts
+    from nu8_acceptance_stages import original_tx
+    import nu8_acceptance_projection as projection
+    import typed_coin_reference as coins
+
     name, raw = expected.name, block.raw
     fingerprint = hx(raw)
-    equal([trace['generation'], trace['height'], trace['parent'], trace['profile'], trace['receivedAt'], trace['status']],
-          [generation, height, raw[4:36][::-1].hex(), PINS[lane.domain + '/profile.json'], block.clock,
-           expected.status], name + ' attempted original parent, deployment, owner or outcome')
+    profile = PINS[lane.domain + '/profile.json']
+    parent = raw[4:36][::-1].hex()
+    fields = 'generation height parent profile receivedAt status'
+    equal([trace[k] for k in fields.split()],
+          [generation, height, parent, profile, block.clock, expected.status],
+          name + ' attempted original parent, deployment, owner or outcome')
     if height < 600:
+        keys(trace, fields + ' session raw', name + ' historical attempt')
         equal([trace['session'], trace['raw']], [session, fingerprint], name + ' historical original')
-        require('batch' not in trace, name + ' historical batch allocation')
         return
+    fields += ' treeJob stages sapling action'
+    require(type(trace['treeJob']) is int and trace['treeJob'] > 0, name + ' allocated tree job')
+    if 'batch' in trace:
+        fields += ' batch redjubjub redpallas'
+        equal([trace['redjubjub'], trace['redpallas']], [[], []], name + ' no extra local individual dispatch')
+    success = expected.status == 'ok'
+    fields += ' charges history recovery' if success else ' reason'
     if expected.reason:
         equal(trace['reason'], expected.reason, name + ' rejection attribution')
+    if not success:
+        equal([trace['sapling'], trace['action']], [[], []], name + ' construction before authorization')
     if expected.reason == 'funding':
+        keys(trace, fields + ' earlySource', name + ' economic refusal')
         equal([trace['earlySource'], trace['stages']], [fingerprint, ['admitted']], name + ' economic refusal stage')
-        require('shielded' not in trace, name + ' early refusal reached shielded work')
+        # The pinned control changes the H602 coinbase's subsidy, not the
+        # reserve on its independently checked H601 parent.
+        first = projection._parsed(raw)['occurrences'][0]
+        declared = projection.fees.declared(projection._source(bytes.fromhex(first['rawHex'])))
+        subsidy = projection.fees.coinbase(declared['effects'][1])['subsidy']
+        scheduled, additional, _ = projection.subsidy_terms(consensus, height, 25976)
+        require(subsidy != scheduled + additional, name + ' original incorrect subsidy')
         return
-    if name in ('h601', 'invalid', 'malformed', 'h602', 'live-h602'):
-        equal(trace['scope'], dict(block=header(raw), fingerprint=fingerprint, generation=generation, session=session),
-              name + ' prepared original bytes / owner')
+    keys(trace, fields + ' scope resolution deferred fdldf revision equihash transparent old shielded',
+         name + ' reached gate inventory')
+    scope = dict(block=header(raw), fingerprint=fingerprint, generation=generation, session=session)
+    equal(trace['scope'], scope, name + ' prepared original bytes / owner')
     equal(trace['equihash'], {'request': {'job': generation, 'n': 200, 'k': 9, 'raw': raw[:1487].hex()}, 'valid': True},
           name + ' ordinary exact header gate')
-    equal(trace['stages'], FINAL_STAGES if expected.status == 'ok' else FINAL_STAGES[:3],
-          name + ' authorization/construction barrier')
-    shielded(trace, expected, block, session, generation)
-    if name in ('h601', 'invalid', 'malformed'):
-        require(len(trace['transparent']['legacy']) == 2 and len(trace['old']) == 1,
-                name + ' unrelated modern and historical transparent work reached')
-    if name in ('h602', 'live-h602'):
-        require(len(trace['transparent']['pq']) == 1 and len(trace['recovery']) == 1,
-                name + ' healthy PQ and output recovery reached')
-    if expected.status == 'ok':
-        require(type(trace['charges']) is dict and 'history' in trace and
-                isinstance(trace['sapling'], list) and isinstance(trace['action'], list),
-                name + ' completed economic/state construction gates')
+    equal(trace['stages'], FINAL_STAGES if success else FINAL_STAGES[:3], name + ' authorization/construction barrier')
+    equal(trace['revision'], 'a2273ec795575a5d2e509fedec37b771c610b598', name + ' economic policy revision')
+    cut = dict(profile=profile, parentId=raw[4:36].hex(), parent=str(height - 1), height=str(height),
+               activation='600', maxSubsidy=str(consensus['subsidy']['maxSubsidy']), revision='fe4349d6a619e05226c261a9b2517c86a5fe18bf')
+    q = dict(id=f'{session}:{generation}', epoch=str(projection.BRANCH), job=str(generation), budget='2000000')
+    occurrences = projection._parsed(raw)['occurrences']
+    rows = check_resolution(trace, block, name, height, consensus, q, cut, occurrences)
+    frames = [coins._frame(q, original_tx(occ, i)) for i, occ in enumerate(occurrences)]
+    # All selected attempts that reach this point complete every transparent
+    # check, including the zero-primitive-call V7 input and the original V5
+    # same-block dependency. The comparator reconstructs the full VM events.
+    check_scripts(name, name, trace, occurrences, frames, rows, broad=True)
+    shielded(trace, expected, raw, occurrences, rows, q, cut, scope)
+    if success:
+        recovery(trace, name, raw, occurrences)
+        equal(trace['charges'], charges(frames, rows, trace['transparent']['pq']), name + ' exact script charges')
+        construction(trace, name, height, scope)
 
 
 def assurance_for(mode, trace, expected, rows):
@@ -928,6 +1042,7 @@ class Replay:
         self.root = len(self.prefix) - 1
         self.session = dec(numbers(startup['owner'])[0] if self.selection else startup['session'])
         self.generation = self.root if self.selection else 0
+        self.tree_job = 0
         self.revision = 0
         self.mode = lane.mode
         self.rows = []
@@ -1007,7 +1122,11 @@ class Replay:
         for i, (trace, expected) in enumerate(zip(row['attempts'], step.attempts, strict=True)):
             gen = check_from + i
             height = self.inputs[4][expected.name][0]
-            check_attempt(trace, expected, self.blocks[expected.name], self.lane, self.session, gen, height)
+            check_attempt(trace, expected, self.blocks[expected.name], self.lane, self.session, gen, height, self.inputs[3])
+            if height >= 600:
+                self.tree_job += 1
+                equal(trace['treeJob'], self.tree_job, label + ' fresh tree job')
+            equal('batch' in trace, self.mode is not None and height >= 600, label + ' live attempt batch report')
             if 'batch' in trace:
                 # The attempt snapshot must agree with the committed prefix of
                 # the outer ledger and cannot borrow a later attempt's rows.
@@ -1015,8 +1134,6 @@ class Replay:
                 equal(trace['batch']['rows'], row['batch']['rows'][:prefix_count], label + ' attempt-to-session join')
                 batch_report(trace['batch'], self.lane, self.session, self.mode or 'serial', self.rows,
                              [*planned, (gen, expected.groups)], label + ' attempt ledger')
-            else:
-                require(not self.mode or height < 600, label + ' missing live attempt batch report')
             planned.append((gen, expected.groups))
         if step.op == 'batchMode':
             self.mode = None if step.fields['mode'] == 'individual' else step.fields['mode']
