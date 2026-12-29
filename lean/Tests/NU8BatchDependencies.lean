@@ -2156,7 +2156,7 @@ import all Zcash.Experimental.NU8.Acceptance.MixedShieldedSapling
 import all Zcash.Experimental.NU8.Acceptance.MixedShieldedSource
 import all Zcash.Experimental.NU8.Acceptance.OldScript
 import all Zcash.Experimental.NU8.Acceptance.OldScriptProofs
-import all Zcash.Experimental.NU8.Acceptance.Ready
+import all Zcash.Experimental.NU8.Acceptance.Preparation
 import all Zcash.Experimental.NU8.Acceptance.Spec
 import all Zcash.Experimental.NU8.Acceptance.State
 import all Zcash.Experimental.NU8.Acceptance.StateProofs
