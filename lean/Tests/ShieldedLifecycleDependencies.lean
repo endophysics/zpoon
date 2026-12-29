@@ -2451,6 +2451,8 @@ open Tests.ConcreteBlakeDependencies Tests.ConcreteBlakeRuntime
 open Zcash.Validation.Historical Zcash.Runtime.Historical Zcash.Chain.Historical.Branch
 open Zcash.Primitives.Historical UtxoProvenance MixedBlockValidation
 
+-- Walk both private lifecycle closures and the two runtime bodies.
+set_option maxHeartbeats 1000000 in
 run_cmd do
   let env ← getEnv
   let checks := [

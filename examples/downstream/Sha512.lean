@@ -2,6 +2,8 @@ module
 
 public import Zcash.Primitives.Sha512
 import Zcash.Primitives.EthLib.Base.Hex
+meta import Zcash.Primitives.Sha512
+meta import Zcash.Primitives.EthLib.Base.Hex
 
 open Zcash.Primitives.Sha512
 

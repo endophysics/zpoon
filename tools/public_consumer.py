@@ -374,6 +374,8 @@ _DOWNSTREAM_IMPORTS = {
     "Sha512": (
         ("Zcash.Primitives.Sha512", "ordinary", True),
         ("Zcash.Primitives.EthLib.Base.Hex", "ordinary", False),
+        ("Zcash.Primitives.Sha512", "meta", False),
+        ("Zcash.Primitives.EthLib.Base.Hex", "meta", False),
     ),
     "SaplingLifecycle": (
         ("Zcash.Chain.Historical.SaplingLifecycle", "ordinary", True),
