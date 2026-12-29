@@ -33,8 +33,8 @@ def checkV4 (keys : SaplingGroth16.Keys) (source : SaplingV4.Occurrence) (plan :
   return ⟨⟨spends.down, outputs.down⟩⟩
 
 theorem V4Computed.circuitRows {keys source plan} (run : V4Computed keys source plan)
-    {associated : SetupAssociation} {artifact} :
-    CheckedRows (selection associated keys artifact) plan source.circuitProofBytes := by
+    {artifact} :
+    CheckedRows (selection keys artifact) plan source.circuitProofBytes := by
   constructor
   · intro index i found
     obtain ⟨span, atSpan, ok⟩ := run.spends.atLeft found
@@ -60,10 +60,10 @@ open SaplingAuthorization SaplingCircuit SaplingEquationCircuit
 original per-Spend anchors and ordered indices, not a modernized plan. -/
 theorem AcceptedV4SaplingUse.equationCircuitOrdered {sha hash before raw time result ordinal tx view source receipt plan keys}
     (site : AcceptedV4SaplingUse sha hash before raw time result ordinal tx view source receipt plan)
-    (run : V4Computed keys source plan) {associated : SetupAssociation} {artifact}
-    (c : Correspondence artifact) (setup : (selection associated keys artifact).Setup)
+    (run : V4Computed keys source plan) {artifact}
+    (c : Correspondence artifact) (setup : (selection keys artifact).Setup)
     {returns : SaplingV4.Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns ⟨source, receipt, plan⟩
+    (extract : ProofExtraction (selection keys artifact) returns ⟨source, receipt, plan⟩
       plan source.circuitProofBytes) :
     ∃ a, returns ⟨source, receipt, plan⟩ = some a ∧ SatisfiedRows artifact plan a ∧
       Ordered Coordinates.group Concrete.primitives plan (c.project a) :=
@@ -75,14 +75,14 @@ theorem ConcreteOutputAt.equationCircuitOpening {sha blocks before raw time resu
     source receipt plan inputs proof scope keys}
     (site : ConcreteOutputAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
-    (done : SaplingGroth16.Finished keys scope result) {associated : SetupAssociation} {artifact}
-    (c : Correspondence artifact) (setup : (selection associated keys artifact).Setup)
+    (done : SaplingGroth16.Finished keys scope result) {artifact}
+    (c : Correspondence artifact) (setup : (selection keys artifact).Setup)
     {returns : Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns (transcript source receipt plan)
+    (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
     ∃ a x, returns (transcript source receipt plan) = some a ∧ SatisfiedRows artifact plan a ∧
       a.outputs[index]? = some x ∧ SatisfiesInput (artifact .output) inputs x ∧
-      SaplingOutputOpening (circuitOutputCheck (selection associated keys artifact)) raw index inputs.cmu inputs proof
+      SaplingOutputOpening (circuitOutputCheck (selection keys artifact)) raw index inputs.cmu inputs proof
         (c.project a).outputs (c.outputWitness x.get) ∧
       decodeBase cmu = some ((Concrete.primitives.noteCommit (c.outputWitness x.get).noteRandomness
         (c.outputWitness x.get).diversifiedBase.representation (c.outputWitness x.get).transmissionKey
@@ -94,14 +94,14 @@ commitment. Its proof was checked locally; V4 signatures are not reinterpreted. 
 theorem ConcreteV4OutputAt.equationCircuitOpening {sha hash before raw time result ordinal index tx view cmu
     source receipt plan inputs row keys}
     (site : ConcreteV4OutputAt sha hash before raw time result ordinal index tx view cmu source receipt plan inputs row)
-    (run : V4Computed keys source plan) {associated : SetupAssociation} {artifact}
-    (c : Correspondence artifact) (setup : (selection associated keys artifact).Setup)
+    (run : V4Computed keys source plan) {artifact}
+    (c : Correspondence artifact) (setup : (selection keys artifact).Setup)
     {returns : SaplingV4.Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns ⟨source, receipt, plan⟩
+    (extract : ProofExtraction (selection keys artifact) returns ⟨source, receipt, plan⟩
       plan source.circuitProofBytes) :
     ∃ a x, returns ⟨source, receipt, plan⟩ = some a ∧ SatisfiedRows artifact plan a ∧
       a.outputs[index]? = some x ∧ SatisfiesInput (artifact .output) inputs x ∧
-      SaplingOutputOpening (circuitOutputCheck (selection associated keys artifact)) raw index inputs.cmu inputs row.proofSpan
+      SaplingOutputOpening (circuitOutputCheck (selection keys artifact)) raw index inputs.cmu inputs row.proofSpan
         (c.project a).outputs (c.outputWitness x.get) ∧
       decodeBase cmu = some ((Concrete.primitives.noteCommit (c.outputWitness x.get).noteRandomness
         (c.outputWitness x.get).diversifiedBase.representation (c.outputWitness x.get).transmissionKey
@@ -115,10 +115,10 @@ theorem ConcreteSpendAt.equationCircuitOpening {sha blocks before raw time resul
     source receipt plan inputs proof signature scope keys}
     (site : ConcreteSpendAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction spend
       source receipt plan inputs proof signature)
-    (done : SaplingGroth16.Finished keys scope result) {associated : SetupAssociation} {artifact}
-    (c : Correspondence artifact) (setup : (selection associated keys artifact).Setup)
+    (done : SaplingGroth16.Finished keys scope result) {artifact}
+    (c : Correspondence artifact) (setup : (selection keys artifact).Setup)
     {returns : Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns (transcript source receipt plan)
+    (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
     ∃ a x, returns (transcript source receipt plan) = some a ∧ SatisfiedRows artifact plan a ∧
       Ordered Coordinates.group Concrete.primitives plan (c.project a) ∧
@@ -128,7 +128,7 @@ theorem ConcreteSpendAt.equationCircuitOpening {sha blocks before raw time resul
       SpendMeaning Coordinates.group Concrete.primitives inputs (c.spendWitness x.get) ∧
       spend.nullifier = (Concrete.derive (c.spendWitness x.get)).nullifier := by
   let use := site.accounting.use
-  have checked := use.equationCircuitRows (associated := associated) (artifact := artifact) done
+  have checked := use.equationCircuitRows (artifact := artifact) done
   obtain ⟨a, returned, sat, ordered⟩ := use.circuitOrdered c setup extract checked
   obtain ⟨_, physical, _, x, _, _, atProof, _, _, valid, atX, sx, _, atWitness, meaning⟩ :=
     use.inputs.circuitSpendAt use.original c checked sat site.indexed
@@ -140,10 +140,10 @@ theorem ConcreteSpendAt.equationCircuitOpening {sha blocks before raw time resul
 proof check at the same ordinal. No V5/V6 shared-anchor link is used. -/
 theorem AcceptedV4SaplingUse.equationCircuitSpendAt {sha hash before raw time result ordinal tx view source receipt plan keys}
     (site : AcceptedV4SaplingUse sha hash before raw time result ordinal tx view source receipt plan)
-    (run : V4Computed keys source plan) {associated : SetupAssociation} {artifact}
-    (c : Correspondence artifact) (setup : (selection associated keys artifact).Setup)
+    (run : V4Computed keys source plan) {artifact}
+    (c : Correspondence artifact) (setup : (selection keys artifact).Setup)
     {returns : SaplingV4.Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns ⟨source, receipt, plan⟩
+    (extract : ProofExtraction (selection keys artifact) returns ⟨source, receipt, plan⟩
       plan source.circuitProofBytes) {index : Nat} {inputs : SpendInputs}
     (found : plan.spends[index]? = some inputs) :
     ∃ row a x, source.transaction.spends[index]? = some row ∧ SaplingV4.SpendSource Coordinates.group row inputs ∧
@@ -154,7 +154,7 @@ theorem AcceptedV4SaplingUse.equationCircuitSpendAt {sha hash before raw time re
       (c.project a).spends[index]? = some (c.spendWitness x.get) ∧
       SpendMeaning Coordinates.group Concrete.primitives inputs (c.spendWitness x.get) ∧
       row.nullifier = (Concrete.derive (c.spendWitness x.get)).nullifier := by
-  have checked := run.circuitRows (associated := associated) (artifact := artifact)
+  have checked := run.circuitRows (artifact := artifact)
   obtain ⟨a, returned, sat, ordered⟩ := site.circuitOrdered c setup extract checked
   obtain ⟨row, atRow, related⟩ := site.inputs.spends.atIndex found
   obtain ⟨bytes, exactProof, valid⟩ := checked.spend index inputs found

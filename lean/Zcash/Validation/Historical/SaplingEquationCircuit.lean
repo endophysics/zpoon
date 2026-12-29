@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Validation.Historical.SaplingCircuitProofs
+public import Zcash.Pools.Sapling.Circuit.HistoricalSetup
 public import Zcash.Validation.Historical.SaplingGroth16.Composition
 
 @[expose] public section
@@ -11,39 +12,35 @@ open Zcash.Pools.Sapling Zcash.Pools.Sapling.Statement Zcash.Pools.Sapling.Circu
 open Zcash.Primitives
 open SaplingCircuit
 
-/-- The remaining historical setup relation is over the actual immutable
-Bellman key and the full validated circuit artifact. Neither identifier is
-used as a proof of this relation. -/
-abbrev SetupAssociation := {k : SaplingCircuitKind} → Groth16.SelectedKey k → Artifact.Validated k → Prop
-
 /-- Exact byte admission and the deterministic independent equation. The
-separate setup relation is not consulted by the executable verifier. -/
-def proofSystem (associated : SetupAssociation) : ProofSystem where
+    executable verifier does not consult the separately fixed setup relation. -/
+def proofSystem : ProofSystem where
   Key := Groth16.SelectedKey
   keyId := fun {k} _ => historicalKeyId k
   verifies := fun key inputs bytes =>
     ∃ proof : Groth16.Proof, proof.Valid ∧ proof.encode = bytes ∧ Groth16.Groth16Equation key.key inputs proof
-  setupFor := associated
+  setupFor := HistoricalSetup.Association
 
-/-- Choose artifacts independently of the already selected historical keys. -/
-abbrev selection (associated : SetupAssociation) (keys : SaplingGroth16.Keys)
-    (artifact : (k : SaplingCircuitKind) → Artifact.Validated k) : Selection (proofSystem associated) where
+/-- Production consumers share one relation. Supplying an artifact does not
+    discharge its precise historical association. -/
+abbrev selection (keys : SaplingGroth16.Keys)
+    (artifact : (k : SaplingCircuitKind) → Artifact.Validated k) : Selection proofSystem where
   artifact := artifact
   key := keys.get
   matchesHistoricalKey := fun _ => rfl
 
-theorem selection_setup_iff {associated : SetupAssociation} {keys artifact} :
-    (selection associated keys artifact).Setup ↔ ∀ k, associated (keys.get k) (artifact k) :=
+theorem selection_setup_iff {keys artifact} :
+    (selection keys artifact).Setup ↔ ∀ k, HistoricalSetup.Association (keys.get k) (artifact k) :=
   Iff.rfl
 
-theorem checked_iff_equation {associated : SetupAssociation} {keys artifact}
+theorem checked_iff_equation {keys artifact}
     {k : SaplingCircuitKind} {i : k.Inputs} {proof : ByteArray} :
-    (selection associated keys artifact).Checked k i proof ↔ Groth16.SaplingProofEquation (keys.get k) i proof :=
+    (selection keys artifact).Checked k i proof ↔ Groth16.SaplingProofEquation (keys.get k) i proof :=
   Iff.rfl
 
-theorem checked_iff_local_success {associated : SetupAssociation} {keys artifact}
+theorem checked_iff_local_success {keys artifact}
     {k : SaplingCircuitKind} {i : k.Inputs} {proof : ByteArray} :
-    (selection associated keys artifact).Checked k i proof ↔ Groth16.checkSaplingProof (keys.get k) i proof = .ok () :=
+    (selection keys artifact).Checked k i proof ↔ Groth16.checkSaplingProof (keys.get k) i proof = .ok () :=
   checked_iff_equation.trans Groth16.checkSaplingProof_iff.symm
 
 end Zcash.Validation.Historical.SaplingEquationCircuit
@@ -57,8 +54,8 @@ open Zcash.Primitives
 /-- The checked inventory already runs over the original V5/V6 spans. This
 forgets only the route-specific proof representation, not the ordinal. -/
 theorem Use.equationCircuitRows {result raw source receipt keys} {checked : Checked keys source}
-    (use : Use result raw source receipt checked) {associated : SetupAssociation} {artifact} :
-    CheckedRows (selection associated keys artifact) checked.signatures.plan source.circuitProofBytes := by
+    (use : Use result raw source receipt checked) {artifact} :
+    CheckedRows (selection keys artifact) checked.signatures.plan source.circuitProofBytes := by
   constructor
   · intro index i found
     obtain ⟨proof, atProof, equation⟩ := use.spendProof found
@@ -94,8 +91,8 @@ open SaplingCircuit SaplingEquationCircuit
 finish. No native successful operation is interpreted as a proof verdict. -/
 theorem AcceptedUse.equationCircuitRows {scope result raw source receipt plan keys}
     (site : AcceptedUse Blake2b256.hash result raw source receipt plan)
-    (done : SaplingGroth16.Finished keys scope result) {associated : SetupAssociation} {artifact} :
-    CheckedRows (selection associated keys artifact) plan source.circuitProofBytes := by
+    (done : SaplingGroth16.Finished keys scope result) {artifact} :
+    CheckedRows (selection keys artifact) plan source.circuitProofBytes := by
   obtain ⟨_, use, same⟩ := done.matchCircuitUse site
   exact same ▸ use.equationCircuitRows
 
@@ -104,10 +101,10 @@ this run. Circuit correspondence, applied to those same numbered wires,
 then yields its semantic projection, not an independently chosen witness. -/
 theorem AcceptedUse.equationCircuitOrdered {scope result raw source receipt plan keys}
     (site : AcceptedUse Blake2b256.hash result raw source receipt plan)
-    (done : SaplingGroth16.Finished keys scope result) {associated : SetupAssociation} {artifact}
-    (c : Correspondence artifact) (setup : (selection associated keys artifact).Setup)
+    (done : SaplingGroth16.Finished keys scope result) {artifact}
+    (c : Correspondence artifact) (setup : (selection keys artifact).Setup)
     {returns : Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns (transcript source receipt plan)
+    (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
     ∃ a, returns (transcript source receipt plan) = some a ∧ SatisfiedRows artifact plan a ∧
       Ordered Coordinates.group Concrete.primitives plan (c.project a) :=
