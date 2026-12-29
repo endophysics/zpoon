@@ -183,6 +183,23 @@ knowledge security nor the Rust recorder and compiler are proved by these
 implications. The rule does not require the validator to obtain private
 assignments or change the default native balance path.
 
+For construction, import `Zcash.Pools.Sapling.Circuit.WitnessConstruction`.
+`WitnessConstruction.check` compares the ordered system, including the
+primary density rows. Given that gate and a semantic witness,
+`spend_complete` and `output_complete` construct satisfying assignments
+with the supplied primary vector and exact witness readback. The Spend
+constructor takes a valid 32-level trace (`WitnessFill.SpendDomain`) and
+preserves each chosen 255-bit representative. It does not impose a
+canonical encoding or discard the trace on a zero-value Spend. The Output
+domain does not decode the recipient as a curve point.
+
+For represented public inputs, `spend_iff_assignment` and
+`output_iff_assignment` characterize existence of a satisfying assignment.
+`spend_domain_iff_assignment` also fixes the path trace. The downstream
+`SaplingConstruction` example applies arbitrary-assignment soundness to
+the builder's actual result. This is separate from transaction validation,
+SDK witness generation and extraction from historical proofs.
+
 Historical interfaces do not change the post-activation V7 Sapling
 contract. V7 retains native Groth16, separate messages per signature site,
 and its own historical-to-experimental deployment checks.
@@ -196,8 +213,9 @@ For `batchMode`, per-session preflight and revalidation, see the
 [worker contract](nu8-consumers.md#opt-in-ironwood-spendauth-batching).
 `Selection.BatchPublication.sound` derives greatest work over the retained
 eligible tips and installed-state certification outside `TranscriptBad`.
-`batch_publication_error_le` joins every used positive to the issued request
-and row in the owned session. `batch_publication_lifetime_error_le` charges
+`adaptive_batch_publication_error_le` relates each used positive to the
+issued request and row on the realized validator path.
+`adaptive_batch_publication_lifetime_error_le` charges
 the sum of the session caps, truncated at one. Both require source/provider
 refinement, live readback and conditional coupling, not global independence.
 
