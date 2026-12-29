@@ -203,10 +203,11 @@ public:
         ECC_Start();
         try {
             const boost::filesystem::path dir(params);
-            for (const ParameterFile& parameter : profile.parameters) (void)profile.ParameterPath(dir, parameter.name);
-            const boost::filesystem::path spend = dir / "sapling-spend.params";
-            const boost::filesystem::path output = dir / "sapling-output.params";
-            const boost::filesystem::path sprout = dir / "sprout-groth16.params";
+            // The profile also binds PHGR parameters for other actors, but
+            // 4.1.1 cannot load or verify PHGR proofs.
+            const auto spend = profile.ParameterPath(dir, "sapling-spend.params");
+            const auto output = profile.ParameterPath(dir, "sapling-output.params");
+            const auto sprout = profile.ParameterPath(dir, "sprout-groth16.params");
             sprout_vk = SproutVerificationKey(sprout);
             const auto a = spend.native(), b = output.native(), c = sprout.native();
             librustzcash_init_zksnark_params(reinterpret_cast<const codeunit*>(a.c_str()), a.size(), reinterpret_cast<const codeunit*>(b.c_str()), b.size(), reinterpret_cast<const codeunit*>(c.c_str()), c.size());
@@ -248,7 +249,8 @@ static SaplingMerkleTree ReadSapling(const std::string& text) { const UniValue v
 
 class PrimitiveBridge {
 public:
-    PrimitiveBridge(const Profile& profile, Parameters& parameters) : profile(profile), parameters(parameters), cached(false) {}
+    PrimitiveBridge(const Profile& profile, Parameters& parameters, bool compare_signatures = false)
+        : profile(profile), parameters(parameters), cached(false), compare_signatures(compare_signatures) {}
     UniValue Hello() const {
         const ParsedBlock genesis = ParseBlock(parameters.chainparams().GenesisBlock());
         SproutMerkleTree sprout; SaplingMerkleTree sapling;
@@ -283,7 +285,7 @@ public:
         UniValue reply = Reply("ok"); reply.pushKV("receipts", receipts); return reply;
     }
 private:
-    const Profile& profile; Parameters& parameters; ParsedBlock current; bool cached;
+    const Profile& profile; Parameters& parameters; ParsedBlock current; bool cached; const bool compare_signatures;
     UniValue Receipt(const UniValue& job, bool ok, const std::string& code, uint64_t sigops = 0, const std::string& merkle = "", bool mutated = false, const std::string& sprout_root = "", const std::string& sprout_frontier = "", const std::string& sapling_root = "", const std::string& sapling_frontier = "", uint64_t proofs = 0, uint64_t spend_signatures = 0, uint64_t binding_signatures = 0, const UniValue* anchor_trace = NULL, const UniValue* history = NULL, const UniValue* recovered = NULL) const {
         UniValue out(UniValue::VOBJ); out.pushKV("job", job); out.pushKV("ok", UniValue(ok)); out.pushKV("code", code);
         out.pushKV("sigops", Number(sigops)); out.pushKV("merkleRoot", merkle); out.pushKV("mutated", UniValue(mutated));
@@ -330,9 +332,9 @@ private:
         const auto digest = SignatureHash(CScript(), tx, NOT_AN_INPUT, SIGHASH_ALL, 0, branch);
         const bool canopy = consensus.NetworkUpgradeActive(static_cast<int>(height), Consensus::UPGRADE_CANOPY);
         UniValue call;
-        if (!VerifyJoinSplitSignature(tx, digest, branch, canopy, call)) return Receipt(job, false, "joinsplit_signature");
-        UniValue result = Receipt(job, true, "ok");
-        result.pushKV("sproutSignature", call);
+        const bool ok = VerifyJoinSplitSignature(tx, digest, branch, canopy, compare_signatures, call);
+        UniValue result = Receipt(job, ok, ok ? "ok" : "joinsplit_signature");
+        if (ok || compare_signatures) result.pushKV("sproutSignature", call);
         return result;
     }
     UniValue SproutGroth(const UniValue& job, const CTransaction& tx, uint64_t height, uint64_t index) const {
@@ -672,7 +674,7 @@ static UniValue MutateBlock(const Profile& profile, Parameters& parameters, cons
     ParsedBlock result = ParseBlock(block);
     UniValue out = Reply("ok"); out.pushKV("rawBlock", Hex(result.raw)); out.pushKV("target", target); return out;
 }
-static void ServePrimitives(const Profile& profile, Parameters& parameters) { PrimitiveBridge bridge(profile, parameters); bool closed = false; std::string line; for (BoundedLine input; !closed && (input = ReadBoundedLine(line)).got;) { UniValue response; try { if (input.too_long || !input.terminated || (!line.empty() && line.back() == '\r')) throw WireError("invalid bounded LF frame"); UniValue request; if (!request.read(line) || !request.isObject()) throw WireError("invalid JSON"); RequireSchema(request); const std::string command = String(Field(request, "command"), "command"); if (command == "hello") { RequireKeys(request, {"command", "schemaVersion"}); response = bridge.Hello(); } else if (command == "project") response = bridge.Project(request); else if (command == "execute") response = bridge.Execute(request); else if (command == "mutate") { RequireKeys(request, {"command", "kind", "rawBlock", "schemaVersion", "seed"}); response = MutateBlock(profile, parameters, Field(request, "rawBlock"), String(Field(request, "kind"), "kind"), Natural(Field(request, "seed"), "seed", UINT64_MAX)); } else if (command == "close") { RequireKeys(request, {"command", "schemaVersion"}); response = Reply("closed"); closed = true; } else throw WireError("unsupported primitive command"); } catch (const std::exception& error) { response = Operational(error.what()); } std::cout << response.write() << "\n" << std::flush; } }
+static void ServePrimitives(const Profile& profile, Parameters& parameters, bool compare_signatures) { PrimitiveBridge bridge(profile, parameters, compare_signatures); bool closed = false; std::string line; for (BoundedLine input; !closed && (input = ReadBoundedLine(line)).got;) { UniValue response; try { if (input.too_long || !input.terminated || (!line.empty() && line.back() == '\r')) throw WireError("invalid bounded LF frame"); UniValue request; if (!request.read(line) || !request.isObject()) throw WireError("invalid JSON"); RequireSchema(request); const std::string command = String(Field(request, "command"), "command"); if (command == "hello") { RequireKeys(request, {"command", "schemaVersion"}); response = bridge.Hello(); } else if (command == "project") response = bridge.Project(request); else if (command == "execute") response = bridge.Execute(request); else if (command == "mutate") { RequireKeys(request, {"command", "kind", "rawBlock", "schemaVersion", "seed"}); response = MutateBlock(profile, parameters, Field(request, "rawBlock"), String(Field(request, "kind"), "kind"), Natural(Field(request, "seed"), "seed", UINT64_MAX)); } else if (command == "close") { RequireKeys(request, {"command", "schemaVersion"}); response = Reply("closed"); closed = true; } else throw WireError("unsupported primitive command"); } catch (const std::exception& error) { response = Operational(error.what()); } std::cout << response.write() << "\n" << std::flush; } }
 static void ServeOracle(const Profile& profile, Parameters& parameters, const std::string& state_dir) {
     noui_connect();
     OracleState state(profile, parameters, state_dir); bool closed = false; std::string line;
@@ -699,7 +701,7 @@ static void ServeOracle(const Profile& profile, Parameters& parameters, const st
 }
 static void Usage() {
     std::cerr << "historical-era-modern describe --network mainnet|testnet|regtest\n"
-              << "historical-era-modern primitives|oracle --profile FILE --params DIR [--state-dir FRESH]\n"
+              << "historical-era-modern primitives|compare-signatures|oracle --profile FILE --params DIR [--state-dir FRESH]\n"
               << "historical-era-modern generate --profile FILE --params DIR --output CORPUS --height N --seed N"
               << " [--funded-sprout-height 101]\n";
 }
@@ -724,6 +726,7 @@ int main(int argc, char** argv) {
             if (options.size() != 1 || !options.count("--network")) throw WireError("describe requires only --network");
             std::cout << DescribeSource(options.at("--network")).write() << "\n"; return 0;
         }
+        const bool compare_signatures = mode == "compare-signatures";
         std::set<std::string> expected = {"--profile", "--params"};
         if (mode == "oracle") expected.insert("--state-dir");
         else if (mode == "generate") {
@@ -732,11 +735,11 @@ int main(int argc, char** argv) {
             expected.insert("--seed");
             if (options.count("--funded-sprout-height")) expected.insert("--funded-sprout-height");
         }
-        else if (mode != "primitives") throw WireError("unknown mode");
+        else if (mode != "primitives" && !compare_signatures) throw WireError("unknown mode");
         if (options.size() != expected.size()) throw WireError("mode option set mismatch");
         for (const std::string& key : expected) if (!options.count(key) || options.at(key).empty()) throw WireError("missing mode option");
         Profile profile = Profile::Load(options.at("--profile")); Parameters parameters(profile, options.at("--params"));
-        if (mode == "primitives") ServePrimitives(profile, parameters);
+        if (mode == "primitives" || compare_signatures) ServePrimitives(profile, parameters, compare_signatures);
         else if (mode == "oracle") ServeOracle(profile, parameters, options.at("--state-dir"));
         else {
             if (profile.Mainnet()) throw WireError("public Mainnet history must be captured, not fixture-mined");

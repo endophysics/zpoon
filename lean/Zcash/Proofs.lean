@@ -144,6 +144,10 @@ public import Zcash.Chain.Historical.SaplingTreeProofs
 public import Zcash.Chain.Historical.SaplingProvenanceProofs
 public import Zcash.Chain.Historical.SaplingLifecycle
 public import Zcash.Chain.Historical.SproutJoinSplit
+public import Zcash.Chain.Historical.SproutLocalJoinSplit
+public import Zcash.Chain.Historical.SproutLifecycle
+public import Zcash.Pools.Sprout.Statement.Ed25519.ScaleOrder
+public import Zcash.Pools.Sprout.Statement.Ed25519.Sha512
 public import Zcash.Validation.Historical.JoinSplitPlan
 public import Zcash.Validation.Historical.SaplingV4Meaning
 public import Zcash.Chain.Historical.BranchSourceProofs

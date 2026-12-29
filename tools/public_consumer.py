@@ -391,6 +391,12 @@ _NU8_SCRIPT_BRIDGE = "Zcash.Experimental.NU8.Acceptance.ScriptLocalSource"
 _NU8_EQUIHASH_PUBLICATION_TARGET = "NU8EquihashRuntime"
 _NU8_EQUIHASH_PUBLICATION = "Zcash.Runtime.NU8EquihashPublication"
 _HISTORICAL_IMPORTS = {
+    "Sha512": (
+        ("Zcash.Primitives.Sha512", "ordinary", True),
+        ("Zcash.Primitives.EthLib.Base.Hex", "ordinary", False),
+        ("Zcash.Primitives.Sha512", "meta", False),
+        ("Zcash.Primitives.EthLib.Base.Hex", "meta", False),
+    ),
     "SaplingLifecycle": (
         ("Zcash.Chain.Historical.SaplingLifecycle", "ordinary", True),
         ("Zcash.Chain.Historical.SaplingLifecycle.Path", "meta", False),
@@ -405,7 +411,9 @@ _HISTORICAL_IMPORTS = {
 _HISTORICAL_PROOFS = {
     "V4SaplingInputs": "Zcash.Validation.Historical.SaplingV4Meaning",
     "V4SaplingLifecycle": "Zcash.Chain.Historical.SaplingLifecycle",
-    "SproutJoinSplit": "Zcash.Chain.Historical.SproutJoinSplit",
+    "SproutJoinSplit": "Zcash.Chain.Historical.SproutLocalJoinSplit",
+    "SproutLifecycle": "Zcash.Chain.Historical.SproutLifecycle",
+    "SproutInterstitial": "Zcash.Chain.Historical.SproutLifecycle",
 }
 _NU8_PROOFS = {
     "NU8SaplingInputs": "Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening",
@@ -521,7 +529,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", _EQUIHASH_TARGET,
                   "grouphash_client", "sapling_grouphash_client", "sapling_prf_client",
                   "recovery_keys_client", "chacha20poly1305_client",
-                  "recovery_commitment_client", "poseidon_client") and any(
+                  "recovery_commitment_client", "poseidon_client", "Sha512") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes

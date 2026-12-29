@@ -6,7 +6,9 @@ meta import Zcash.Meta.CompilerLowering
 import all Tests.ConcreteBlakeDependencies
 import all Tests.ConcreteBlakeRuntime
 import Zcash.Chain.Historical.SaplingLifecycle
-import Zcash.Chain.Historical.SproutJoinSplit
+import Zcash.Chain.Historical.SproutLifecycle
+import Zcash.Pools.Sprout.Statement.Ed25519.ScaleOrder
+import Zcash.Pools.Sprout.Statement.Ed25519.Sha512
 import Zcash.Validation.Historical.JoinSplitPlan
 import Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.RedPallas.Session
@@ -2202,6 +2204,24 @@ import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
 import all Zcash.Chain.Historical.SproutExec
 import all Zcash.Chain.Historical.SproutJoinSplit
+import all Zcash.Chain.Historical.SproutLifecycle
+import all Zcash.Chain.Historical.SproutLifecycle.Anchor
+import all Zcash.Chain.Historical.SproutLifecycle.Assignment
+import all Zcash.Chain.Historical.SproutLifecycle.AssignmentLocal
+import all Zcash.Chain.Historical.SproutLifecycle.Consume
+import all Zcash.Chain.Historical.SproutLifecycle.Creator
+import all Zcash.Chain.Historical.SproutLifecycle.Effects
+import all Zcash.Chain.Historical.SproutLifecycle.Fresh
+import all Zcash.Chain.Historical.SproutLifecycle.Global
+import all Zcash.Chain.Historical.SproutLifecycle.History
+import all Zcash.Chain.Historical.SproutLifecycle.Insertion
+import all Zcash.Chain.Historical.SproutLifecycle.Interstitial
+import all Zcash.Chain.Historical.SproutLifecycle.Lineage
+import all Zcash.Chain.Historical.SproutLifecycle.Nullifier
+import all Zcash.Chain.Historical.SproutLifecycle.Retained
+import all Zcash.Chain.Historical.SproutLifecycle.Tag
+import all Zcash.Chain.Historical.SproutLifecycle.Trace
+import all Zcash.Chain.Historical.SproutLocalJoinSplit
 import all Zcash.Chain.Historical.SproutProofs
 import all Zcash.Chain.Historical.WorkProofs
 import all Zcash.Chain.Historical.WorkSpec
@@ -2238,7 +2258,24 @@ import all Zcash.Pools.Sprout.NoteTree.CodecSpec
 import all Zcash.Pools.Sprout.NoteTree.CompressionProofs
 import all Zcash.Pools.Sprout.NoteTree.Geometry
 import all Zcash.Pools.Sprout.NoteTree.Proofs
+import all Zcash.Pools.Sprout.Statement.Agreement
 import all Zcash.Pools.Sprout.Statement.Ed25519
+import all Zcash.Pools.Sprout.Statement.Ed25519.Arithmetic
+import all Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
+import all Zcash.Pools.Sprout.Statement.Ed25519.Curve
+import all Zcash.Pools.Sprout.Statement.Ed25519.Decode
+import all Zcash.Pools.Sprout.Statement.Ed25519.Encoding
+import all Zcash.Pools.Sprout.Statement.Ed25519.Field
+import all Zcash.Pools.Sprout.Statement.Ed25519.FieldOrder
+import all Zcash.Pools.Sprout.Statement.Ed25519.FieldPrime
+import all Zcash.Pools.Sprout.Statement.Ed25519.Profiles
+import all Zcash.Pools.Sprout.Statement.Ed25519.Scale
+import all Zcash.Pools.Sprout.Statement.Ed25519.ScaleOrder
+import all Zcash.Pools.Sprout.Statement.Ed25519.Sha512
+import all Zcash.Pools.Sprout.Statement.Ed25519.Sqrt
+import all Zcash.Pools.Sprout.Statement.Ed25519.Verify
+import all Zcash.Pools.Sprout.Statement.Opening
+import all Zcash.Pools.Sprout.Statement.Path
 import all Zcash.Pools.Sprout.Statement.Primitives
 import all Zcash.Pools.Sprout.Statement.Relation
 import all Zcash.Primitives.Blake2b.CompressionProofs
@@ -2267,11 +2304,16 @@ import all Zcash.Primitives.Equihash.Exec
 import all Zcash.Primitives.Equihash.Spec
 import all Zcash.Primitives.EthLib.Base.ByteOrder
 import all Zcash.Primitives.EthLib.Base.Hex
+import all Zcash.Primitives.EthLib.Base.List
 import all Zcash.Primitives.EthLib.Base.Pow
+import all Zcash.Primitives.EthLib.Base.Proofs.ByteOrder
+import all Zcash.Primitives.EthLib.Base.Proofs.List
 import all Zcash.Primitives.EthLib.Base.Uint64
 import all Zcash.Primitives.EthLib.Cryptography.Ecdsa.Curve
 import all Zcash.Primitives.EthLib.Cryptography.Inverse
 import all Zcash.Primitives.EthLib.Cryptography.Jacobian
+import all Zcash.Primitives.EthLib.Cryptography.Proofs.PowMod
+import all Zcash.Primitives.EthLib.Cryptography.Proofs.Pratt
 import all Zcash.Primitives.EthLib.Cryptography.SafeGcd
 import all Zcash.Primitives.EthLib.Cryptography.ScalarProduct
 import all Zcash.Primitives.EthLib.Cryptography.Sec1
@@ -2322,11 +2364,18 @@ import all Zcash.Primitives.ScriptHash.Ripemd160
 import all Zcash.Primitives.ScriptHash.Sha1
 import all Zcash.Primitives.Sha256.Batch.Local
 import all Zcash.Primitives.Sha256.Fips.Bridge
+import all Zcash.Primitives.Sha512
+import all Zcash.Primitives.Sha512.Bytes
+import all Zcash.Primitives.Sha512.Internal.Exec
+import all Zcash.Primitives.Sha512.Internal.Padding
+import all Zcash.Primitives.Sha512.Internal.PrimeRoots
+import all Zcash.Primitives.Sha512.Internal.Refinement
 import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
+import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.NoteTree
 import all Zcash.Runtime.Historical.Pallas.Transport
@@ -2357,8 +2406,11 @@ import all Zcash.Validation.Historical.ConcreteSproutHistoryProofs
 import all Zcash.Validation.Historical.JoinSplitMeaning
 import all Zcash.Validation.Historical.JoinSplitPlan
 import all Zcash.Validation.Historical.JoinSplitPlan.BytesProofs
+import all Zcash.Validation.Historical.JoinSplitPlan.Ed25519
+import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
 import all Zcash.Validation.Historical.JoinSplitPlan.ReceiptProofs
 import all Zcash.Validation.Historical.JoinSplitPlan.SourceProofs
+import all Zcash.Validation.Historical.LocalJoinSplit
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
 import all Zcash.Validation.Historical.Pallas
@@ -2398,13 +2450,43 @@ import all Zcash.Validation.Historical.V5PreparedContextProofs
 namespace Tests.ShieldedLifecycleDependencies
 
 open Lean Elab Command
+open Zcash.Pools.Sprout.Statement
 open Tests.ConcreteBlakeDependencies Tests.ConcreteBlakeRuntime
 open Zcash.Validation.Historical Zcash.Runtime.Historical Zcash.Chain.Historical.Branch
 open Zcash.Primitives.Historical UtxoProvenance MixedBlockValidation
 
+-- Walk both private lifecycle closures and the two runtime bodies.
+set_option maxHeartbeats 1000000 in
 run_cmd do
   let env ← getEnv
   let checks := [
+    (``Zcash.Primitives.Sha512.digest_eq_spec, [``Zcash.Primitives.Sha512.Internal.hash_eq_spec]),
+    (``Ed25519.challenge_concreteSha512, [``Zcash.Primitives.Sha512.digestLE_toNat]),
+    (``Ed25519.base_order, [``Ed25519.scale_ell_base]),
+    (``JoinSplitPlan.Ed25519Adapter.verify_eq_true_iff, [``Ed25519.verifyLegacy_eq_true_iff,
+      ``Ed25519.verifyProtocol_eq_true_iff, ``Ed25519.scales_iff, ``Ed25519.decodes_unique,
+      ``Ed25519.adds_iff_recomputed]),
+    (``finishLocalSignatures_at, [``JoinSplitPlan.authorization_source, ``CheckedJoinSplit.localAuthorization,
+      ``JoinSplitPlan.normalizeSignatures_verified, ``JoinSplitPlan.Ed25519Adapter.verify_eq_true_iff]),
+    (``finishLocalSignatures_statement, [``finishLocalSignatures_authorization, ``CheckedJoinSplit.nativeProof,
+      ``JoinSplitPlan.ProofCall.statement, ``SproutAcceptedSource.joinSplitEffects]),
+    (``finishLocalSignaturesM_authorization, [``finishLocalSignaturesM_success_truthful,
+      ``finishSproutM_success_truthful, ``JoinSplitPlan.normalizeSignatures_verified]),
+    (``switchSproutLocalSignatures_authorization, [``validateSproutLocalSignatures_refines,
+      ``JoinSplitPlan.normalizeSignatures_verified, ``SproutHistory.checkedJoinSplit]),
+    (``validateSproutM_localSignatureRefines, [``validateSproutM_steps, ``JoinSplitPlan.normalizeSignatures_verified]),
+    (``SproutProofAt.assignFromLocal, [``CheckedJoinSplit.nativeProof, ``JoinSplitPlan.ProofCall.statement,
+      ``CheckedJoinSplit.localAuthorization]),
+    (``SproutHistory.selectedLineage, [``Zcash.Chain.Historical.SproutLifecycle.planInput_at,
+      ``Zcash.Chain.Historical.SproutLifecycle.planEarlierSameTx, ``AnchorLineage.creatorAt, ``SproutHistory.createdTag]),
+    (``SproutAssignment.consume, [``SproutHistory.selectedLineage, ``Holds.pathOutcome,
+      ``SproutAssignment.effects, ``SproutAcceptedSource.nullifier_insertion, ``SproutAssignment.oldSlot]),
+    (``SproutCreatorAt.openingSource, [``SproutCreatorAssignment.opening, ``SproutAssignments.creatorAt,
+      ``Holds.opening_eq_or_collision]),
+    (``SproutAssignments.same_creator_collision, [``Holds.same_creator_or_collision, ``SproutAssignment.no_repeat,
+      ``SproutHistory.nullifier_coordinate_eq, ``Holds.nullifier_eq_of_preimage]),
+    (``SproutCheckerRefines.publishLifecycle, [``SproutCheckerRefines.publish, ``SproutAssignments.extend_retained]),
+    (``SproutCheckerRefines.lifecycleAfterRecovery, [``atomic_failure, ``switch_fresh]),
     (``publishedSaplingLifecycle, [``Zcash.Chain.Historical.Selection.publication,
       ``FixedSaplingStep.lifecycle, ``ConcreteSpendAt.orderedWitness]),
     (``AcceptedSaplingLifecycle.consume, [``Zcash.Pools.Sapling.NoteTree.pathOrigin,
@@ -2457,6 +2539,12 @@ run_cmd do
     let some (.thmInfo info) := env.find? root | throwError "not a theorem: {root}"
     if forbiddenPremise [``HistoricalProviderContract, ``ExactNativeMeanings] info.type then
       throwError "blanket provider premise: {root}"
+    if [``finishLocalSignatures_at, ``finishLocalSignatures_statement, ``finishLocalSignaturesM_authorization,
+        ``switchSproutLocalSignatures_authorization].contains root &&
+        forbiddenPremise [``LocalJoinSplitAuthorization, ``JoinSplitPlan.AuthorizationCall.AdapterMeaning,
+          ``JoinSplitPlan.Ed25519Adapter.Valid, ``Ed25519.Valid, ``Ed25519.LegacySodiumValid,
+          ``JoinSplitPlan.Ed25519Adapter.verify] info.type then
+      throwError "signature truth assumed instead of checked: {root}"
     let used := dependencies env root
     for dep in required do
       unless used.contains dep do throwError "{root} omitted {dep}"
@@ -2471,7 +2559,9 @@ run_cmd do
     for dep in [expected, ``prepareSprout, ``SproutConstruction.traceGo, ``SproutConstruction.appendCurrent,
         ``Zcash.Pools.Sprout.NoteTree.compress, ``finishSproutM, ``compareSprout, ``sproutNativeCurrent,
         ``SaplingV4.checkM, ``SaplingV4.compareBatch, ``JoinSplitPlan.checkM, ``JoinSplitPlan.hSigM,
-        ``JoinSplitPlan.signingMessageM] do
+        ``JoinSplitPlan.signingMessageM, ``localSignatureReceipts, ``JoinSplitPlan.normalizeSignatures,
+        ``JoinSplitPlan.Ed25519Adapter.verify, ``Ed25519.verifyProtocol, ``Ed25519.verifyLegacy,
+        ``Ed25519.decodeChecked, ``Ed25519.scale, ``Zcash.Primitives.Sha512.digest] do
       unless used.contains dep do throwError "{root} omitted {dep}"
     for dep in used do
       let some d := env.find? dep | throwError "unavailable runtime: {dep}"

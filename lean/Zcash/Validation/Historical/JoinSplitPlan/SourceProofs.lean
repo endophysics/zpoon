@@ -378,6 +378,78 @@ theorem transaction_source {sha blake prepared projection inventory tx}
       subst tx
       exact ⟨target, message, (targetsFrom_members built target).mp mem, digest, rfl, rfl⟩
 
+private theorem targets_indices_nodup {views start selected}
+    (ok : targetsFrom start views = .ok selected) : (selected.map Target.txIndex).Nodup := by
+  induction views generalizing start selected with
+  | nil => cases ok; simp
+  | cons view rest ih =>
+    cases chosen : TransactionView.select view with
+    | none => exact ih (by simpa [targetsFrom, chosen] using ok)
+    | some target =>
+      cases empty : target.isEmpty with
+      | true => exact ih (by simpa [targetsFrom, chosen, empty] using ok)
+      | false =>
+        cases authorization : target.authorization with
+        | none => simp [targetsFrom, chosen, empty, authorization] at ok
+        | some a =>
+          cases tail : targetsFrom (start + 1) rest with
+          | error e => simp [targetsFrom, chosen, empty, authorization, tail] at ok
+          | ok targets =>
+            have eq : (⟨start, target, a⟩ : Target) :: targets = selected := by
+              simpa [targetsFrom, chosen, empty, authorization, tail] using ok
+            rw [← eq, List.map_cons, List.nodup_cons]
+            refine ⟨?_, ih tail⟩
+            intro mem
+            obtain ⟨other, hit, index⟩ := List.mem_map.mp mem
+            obtain ⟨_, later, _, _, _⟩ := (targetsFrom_members tail other).mp hit
+            change other.txIndex = start at index
+            omega
+
+private theorem authorization_indices {sha blake prepared targets inventory}
+    (ok : collectM (m := Id) (derive sha blake prepared) targets = .ok inventory) :
+    inventory.map (fun tx => tx.authorization.job.txIndex) = targets.map Target.txIndex := by
+  induction targets generalizing inventory with
+  | nil => cases ok; rfl
+  | cons target targets ih =>
+    cases digest : signingMessage sha blake prepared.era target with
+    | error e => simp [collectM, derive, digest] at ok
+    | ok message =>
+      cases tail : collectM (m := Id) (derive sha blake prepared) targets with
+      | error e => simp [collectM, derive, digest, tail] at ok
+      | ok rest =>
+        have same :
+            (⟨makeAuthorization prepared target (target.authorization.materialize target.view.bytes) message,
+              exactProofs blake prepared target⟩ : TransactionCalls) :: rest = inventory := by
+          exact Except.ok.inj (by simpa only [collectM, derive, digest, tail, Except.map, bind, pure] using ok)
+        rw [← same]
+        simp only [List.map_cons, makeAuthorization, makeJob, baseJob, ih tail]
+
+/-- There is one signature operation per supported original transaction with
+a nonempty JoinSplit list, irrespective of how many proof rows it contains,
+and none for an empty list. Equality of raw signatures does not identify
+two transaction ordinals. -/
+theorem plan_authorization_count {sha blake prepared projection inventory}
+    (planned : plan sha blake prepared projection = .ok inventory) (index : Nat) :
+    let selected := ∃ target : Target, target.txIndex = index ∧ target.At projection.view.transactions 0
+    let count := (inventory.map (fun tx => tx.authorization.job.txIndex)).count index
+    (count = 1 ↔ selected) ∧ (count = 0 ↔ ¬ selected) := by
+  rw [plan_eq_collect] at planned
+  cases built : targets projection with
+  | error e => simp [built] at planned
+  | ok selected =>
+    simp only [built, Except.bind] at planned
+    have mem : index ∈ selected.map Target.txIndex ↔
+        ∃ target : Target, target.txIndex = index ∧ target.At projection.view.transactions 0 := by
+      simp only [List.mem_map, targetsFrom_members built]
+      exact ⟨fun ⟨t, atSource, same⟩ => ⟨t, same, atSource⟩,
+        fun ⟨t, same, atSource⟩ => ⟨t, atSource, same⟩⟩
+    dsimp only
+    rw [authorization_indices planned, (targets_indices_nodup built).count]
+    by_cases h : index ∈ selected.map Target.txIndex
+    · simp [h, mem.mp h]
+    · have none := mt mem.mpr h
+      simp [h, none]
+
 private theorem selected_descriptions (view : TransactionView) :
     SproutSource.descriptions view.supported = view.descriptions := by
   cases view <;> rfl

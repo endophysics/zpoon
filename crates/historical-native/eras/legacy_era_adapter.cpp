@@ -1,6 +1,10 @@
 // Full-state early-era provider for the pinned zcashd 2.0.7 source. Its
 // verifier is authoritative for PHGR only; Sapling-era support here is raw
 // decoded-byte observation, not Sapling or Groth16 verification.
+#if defined(HAVE_CONFIG_H)
+#include "config/bitcoin-config.h"
+#endif
+
 #include "adapter_common.hpp"
 #include "legacy_phgr_observation.hpp"
 
@@ -854,7 +858,8 @@ static SproutMerkleTree ReadSprout(const std::string& hex) { UniValue value(hex)
 
 class PrimitiveBridge {
 public:
-    PrimitiveBridge(const Profile& profile, Parameters& parameters) : profile(profile), parameters(parameters), cached(false) {}
+    PrimitiveBridge(const Profile& profile, Parameters& parameters, bool compare_signatures = false)
+        : profile(profile), parameters(parameters), cached(false), compare_signatures(compare_signatures) {}
     UniValue Hello() const {
         const ParsedBlock genesis = ParseBlock(parameters.genesis());
         SproutMerkleTree sprout;
@@ -956,7 +961,7 @@ public:
         UniValue out = Reply("ok"); out.pushKV("receipts", receipts); return out;
     }
 private:
-    const Profile& profile; Parameters& parameters; ParsedBlock current; bool cached;
+    const Profile& profile; Parameters& parameters; ParsedBlock current; bool cached; const bool compare_signatures;
 #include "legacy_script_job.hpp"
     const CTransaction& Bind(const UniValue& job, uint64_t& kind, uint64_t& height, uint64_t& txi, uint64_t& jsi) const { RequireKeys(job, {"blockHash", "height", "history", "joinSplitIndex", "kind", "parentHash", "previousOutputs", "profileSha256", "rawSha256", "saplingFrontier", "sproutAnchorTrees", "sproutFrontier", "txIndex"}); kind = Natural(Field(job, "kind"), "kind", 10); height = Natural(Field(job, "height"), "height", UINT32_MAX); txi = Natural(Field(job, "txIndex"), "txIndex", current.block.vtx.size()); jsi = Natural(Field(job, "joinSplitIndex"), "joinSplitIndex", UINT32_MAX); if (Hash32(Field(job, "blockHash"), "blockHash") != current.block.GetHash() || Hash32(Field(job, "parentHash"), "parentHash") != current.block.hashPrevBlock || String(Field(job, "rawSha256"), "rawSha256") != current.raw_sha256 || String(Field(job, "profileSha256"), "profileSha256") != profile.sha256) throw WireError("job does not bind profile/raw block"); if (txi >= current.block.vtx.size()) throw WireError("job txIndex out of range"); if (!Field(job, "previousOutputs").isArray() || !Field(job, "sproutAnchorTrees").isArray()) throw WireError("job arrays required"); return current.block.vtx[txi]; }
     UniValue One(const UniValue& job) const {
@@ -1005,7 +1010,7 @@ private:
         const auto* message = hash.begin();
         const bool ok = crypto_sign_verify_detached(signature, message, hash.size(), public_key) == 0;
         UniValue out = Receipt(job, ok, ok ? "ok" : "joinsplit_signature");
-        if (ok) {
+        if (ok || compare_signatures) {
             UniValue observation(UniValue::VOBJ);
             observation.pushKV("source", "sprout-signature-v1");
             observation.pushKV("format", Number(format));
@@ -1156,8 +1161,8 @@ private:
     void Cleanup() { if (!live && pcoinsTip == NULL && pblocktree == NULL) return; UnloadBlockIndex(); delete pcoinsTip; pcoinsTip = NULL; delete coins; coins = NULL; delete pblocktree; pblocktree = NULL; live = false; }
 };
 #endif
-static void ServePrimitives(const Profile& profile, Parameters& parameters) {
- PrimitiveBridge bridge(profile, parameters); bool closed = false; std::string line; for (BoundedLine input; !closed && (input = ReadBoundedLine(line)).got;) { UniValue response; try { if (input.too_long || !input.terminated || (!line.empty() && line.back() == '\r')) throw WireError("invalid bounded LF frame"); UniValue request; if (!request.read(line) || !request.isObject()) throw WireError("invalid JSON"); RequireSchema(request); const std::string command = String(Field(request, "command"), "command"); if (command == "hello") { RequireKeys(request, {"command", "schemaVersion"}); response = bridge.Hello(); } else if (command == "project") response = bridge.Project(request); else if (command == "execute") response = bridge.Execute(request); else if (command == "close") { RequireKeys(request, {"command", "schemaVersion"}); response = Reply("closed"); closed = true; } else throw WireError("unsupported primitive command"); } catch (const std::exception& error) { response = Operational(error.what()); } std::cout << response.write() << "\n" << std::flush; } }
+static void ServePrimitives(const Profile& profile, Parameters& parameters, bool compare_signatures) {
+ PrimitiveBridge bridge(profile, parameters, compare_signatures); bool closed = false; std::string line; for (BoundedLine input; !closed && (input = ReadBoundedLine(line)).got;) { UniValue response; try { if (input.too_long || !input.terminated || (!line.empty() && line.back() == '\r')) throw WireError("invalid bounded LF frame"); UniValue request; if (!request.read(line) || !request.isObject()) throw WireError("invalid JSON"); RequireSchema(request); const std::string command = String(Field(request, "command"), "command"); if (command == "hello") { RequireKeys(request, {"command", "schemaVersion"}); response = bridge.Hello(); } else if (command == "project") response = bridge.Project(request); else if (command == "execute") response = bridge.Execute(request); else if (command == "close") { RequireKeys(request, {"command", "schemaVersion"}); response = Reply("closed"); closed = true; } else throw WireError("unsupported primitive command"); } catch (const std::exception& error) { response = Operational(error.what()); } std::cout << response.write() << "\n" << std::flush; } }
 
 #ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
 static void ServeOracle(const Profile& profile, Parameters& parameters, const std::string& dir) {
@@ -1182,7 +1187,7 @@ static void Usage() {
 #ifdef ZPOON_LEGACY_PRIMITIVES_ONLY
     std::cerr << "historical-era-legacy primitives|describe --profile FILE --params DIR\n";
 #else
-    std::cerr << "historical-era-legacy primitives|oracle|describe --profile FILE --params DIR [--state-dir FRESH]\n"
+    std::cerr << "historical-era-legacy primitives|compare-signatures|oracle|describe --profile FILE --params DIR [--state-dir FRESH]\n"
               << "historical-era-legacy generate --profile FILE --params DIR --output CORPUS --height N --seed N\n";
 #endif
 }
@@ -1202,17 +1207,22 @@ int main(int argc, char** argv) {
             const std::string key(argv[i]);
             if (!allowed.count(key) || i + 1 == argc || !options.emplace(key, argv[i + 1]).second) throw WireError("invalid or duplicate option");
         }
+#ifdef ZPOON_LEGACY_PRIMITIVES_ONLY
+        const bool compare_signatures = false;
+#else
+        const bool compare_signatures = mode == "compare-signatures";
+#endif
         std::set<std::string> expected = {"--profile", "--params"};
 #ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
         if (mode == "oracle") expected.insert("--state-dir");
         else if (mode == "generate") { expected.insert("--output"); expected.insert("--height"); expected.insert("--seed"); }
         else
 #endif
-        if (mode != "primitives" && mode != "describe") throw WireError("unknown mode");
+        if (mode != "primitives" && !compare_signatures && mode != "describe") throw WireError("unknown mode");
         if (options.size() != expected.size()) throw WireError("mode option set mismatch");
         for (const std::string& key : expected) if (!options.count(key) || options.at(key).empty()) throw WireError("missing mode option");
         Profile profile = Profile::Load(options.at("--profile")); Parameters parameters(profile, options.at("--params"));
-        if (mode == "primitives") ServePrimitives(profile, parameters);
+        if (mode == "primitives" || compare_signatures) ServePrimitives(profile, parameters, compare_signatures);
         else if (mode == "describe") { PrimitiveBridge bridge(profile, parameters); std::cout << bridge.Hello().write() << "\n"; }
 #ifndef ZPOON_LEGACY_PRIMITIVES_ONLY
         else if (mode == "oracle") ServeOracle(profile, parameters, options.at("--state-dir"));

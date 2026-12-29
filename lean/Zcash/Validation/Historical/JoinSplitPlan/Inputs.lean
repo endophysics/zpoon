@@ -32,7 +32,7 @@ structure PublicInputs where
 inductive SignatureRevision where
   | preCanopy
   | canopy
-  deriving DecidableEq, BEq
+  deriving DecidableEq, BEq, Repr
 
 /-- Original Ed25519 encodings and the raw 32-byte signing digest, not a
 signature with a Script hash-type suffix or a re-encoded point. -/
@@ -42,6 +42,9 @@ structure SignatureInput where
   signature : ByteArray
   message : ByteArray
   deriving DecidableEq, BEq
+
+instance : Repr SignatureInput where
+  reprPrec input prec := reprPrec (input.revision, input.key.data, input.signature.data, input.message.data) prec
 
 def hSigPersonalization : Personalization := ⟨"ZcashComputehSig".toUTF8, by decide⟩
 

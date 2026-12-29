@@ -190,6 +190,53 @@ theorem CheckedJoinSplit.native {sha blake before cursor time accepted tx row na
     rw [proofMatched.2.2.1, proofKind]
     cases row.input.revision <;> simp [JoinSplitPlan.proofKind]
 
+/-- The meaning of the selected proof is independent of the signature
+operation, even if both belong to the same original transaction. -/
+def JoinSplitProofProvider (native : HistoricalPrimitives) (before : State) (raw : ByteArray)
+    (accepted : Accepted) : Prop :=
+  ∀ job receipt, (job, receipt) ∈ accepted.prepared.jobs.zip accepted.receipts →
+    (job.kind = .phgr ∨ job.kind = .sproutGroth16) →
+    SourceNativeJob native
+      (nextNativeContext raw before accepted.prepared.block accepted.prepared.era) job receipt
+
+theorem CheckedJoinSplit.nativeProof {sha blake before cursor time accepted tx row native}
+    (checked : CheckedJoinSplit blake accepted tx row)
+    (source : SproutAcceptedSource sha blake before cursor time accepted)
+    (provider : JoinSplitProofProvider native before (cursor.bytes.extract cursor.position cursor.limit) accepted) :
+    row.Accepted native := by
+  obtain ⟨inventory, ok, selected⟩ := checked.inventory
+  obtain ⟨proof, proofMem, proofMatched⟩ :=
+    JoinSplitPlan.proof_receipt (JoinSplitPlan.check_success ok).2 selected checked.row
+  have proofKind := checked.source.2.2.1
+  obtain ⟨_, _, installed⟩ := source.construction
+  obtain ⟨_, folded, _, _, _⟩ := installed.compared
+  apply ProofCall.accepted_of_receipt proofKind proofMatched
+  apply provider _ _ (completion_pair folded proofMem)
+  rw [proofMatched.2.2.1, proofKind]
+  cases row.input.revision <;> simp [JoinSplitPlan.proofKind]
+
+theorem CheckedJoinSplit.proofStatement {sha blake before cursor time accepted tx row native circuit}
+    (checked : CheckedJoinSplit blake accepted tx row)
+    (source : SproutAcceptedSource sha blake before cursor time accepted)
+    (invariant : StateInvariant before) (proof : row.Accepted native)
+    (extract : row.Extracts native circuit) (correct : row.CircuitCorrespondence circuit) :
+    JoinSplitEffects before accepted row.site ∧
+      ∃ assignment w, circuit.Satisfies row.input assignment ∧ circuit.witness assignment = some w ∧
+        Holds row.input.inputs w ∧
+        w.hiddenDelta = row.site.description.fields.vpubOld - row.site.description.fields.vpubNew ∧
+        row.site.leaves = [(w.new 0).commitment, (w.new 1).commitment] := by
+  have exactInputs := checked.source
+  have state := source.joinSplitEffects invariant exactInputs.1
+  obtain ⟨assignment, w, satisfies, opened, holds, delta⟩ := row.statement proof extract correct
+  rw [exactInputs.2.1, state.publicDelta] at delta
+  have first := holds.newCommitment 0
+  have second := holds.newCommitment 1
+  rw [exactInputs.2.1] at first second
+  exact ⟨state, assignment, w, satisfies, opened, holds, delta, by
+    change [row.site.description.scalars.commitments.1, row.site.description.scalars.commitments.2] = _
+    rw [show row.site.description.scalars.commitments.1 = (w.new 0).commitment from first,
+      show row.site.description.scalars.commitments.2 = (w.new 1).commitment from second]⟩
+
 /-- The selected hidden-note consequence is conditional and uses the same
 original signed monetary contribution and the same ordered state fold.
 Before Canopy the provider equation is the selected compatibility equation;
@@ -207,17 +254,7 @@ theorem CheckedJoinSplit.statement {sha blake before cursor time accepted tx row
         w.hiddenDelta = row.site.description.fields.vpubOld - row.site.description.fields.vpubNew ∧
         row.site.leaves = [(w.new 0).commitment, (w.new 1).commitment] := by
   obtain ⟨sig, proof⟩ := checked.native source provider
-  have exactInputs := checked.source
-  have state := source.joinSplitEffects invariant exactInputs.1
-  obtain ⟨assignment, w, satisfies, opened, holds, delta⟩ := row.statement proof extract correct
-  rw [exactInputs.2.1, state.publicDelta] at delta
-  have first := holds.newCommitment 0
-  have second := holds.newCommitment 1
-  rw [exactInputs.2.1] at first second
-  exact ⟨signature sig, state, assignment, w, satisfies, opened, holds, delta, by
-    change [row.site.description.scalars.commitments.1, row.site.description.scalars.commitments.2] = _
-    rw [show row.site.description.scalars.commitments.1 = (w.new 0).commitment from first,
-      show row.site.description.scalars.commitments.2 = (w.new 1).commitment from second]⟩
+  exact ⟨signature sig, checked.proofStatement source invariant proof extract correct⟩
 
 end Zcash.Validation.Historical.MixedBlockValidation
 

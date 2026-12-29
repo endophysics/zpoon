@@ -714,7 +714,7 @@ private def ironwoodTrace (json : Json) : Decode Zcash.Pools.Orchard.Recovery.Tr
     ← values (primitiveCall Zcash.Pools.Orchard.Recovery.Call.mk) (← required o "calls"),
     ← hexBytes (← required o "sdkPlaintext")⟩
 
-private def receipt (json : Json) : Decode Receipt := do
+private def receipt (json : Json) (compareJoinSplitSignature : Bool := false) : Decode Receipt := do
   let object ← exactObject ["job", "ok", "code", "sigops", "merkleRoot", "mutated", "sproutRoot", "sproutFrontier", "saplingRoot", "saplingFrontier", "anchorTrace", "history", "recoveredOutputs", "proofs", "spendSignatures", "bindingSignatures"] json
     ["orchardRoot", "orchardFrontier", "blockCommitment", "ironwoodRoot", "ironwoodFrontier", "actionAuthorization",
      "saplingAuthorization", "saplingFailure", "ironwoodRecovery", "saplingRecovery",
@@ -734,7 +734,9 @@ private def receipt (json : Json) : Decode Receipt := do
     fail "unexpected V4 Sapling success"
   if sproutProof.isSome && (!valid || (requested.kind != .phgr && requested.kind != .sproutGroth16)) then
     fail "unexpected Sprout proof success"
-  if sproutSignature.isSome && (!valid || requested.kind != .joinSplitSignature) then
+  let code ← nativeCode (← required object "code")
+  if sproutSignature.isSome && (requested.kind != .joinSplitSignature ||
+      (!valid && !(compareJoinSplitSignature && code == .joinSplitSignature))) then
     fail "unexpected Sprout signature success"
   if let some stage := object.get? "saplingFailure" then
     unless !valid && requested.kind == .sapling && ["queue", "batch"].contains (← string stage) do
@@ -757,7 +759,7 @@ private def receipt (json : Json) : Decode Receipt := do
     saplingV4Authorization := v4Batch
     sproutProof := sproutProof
     sproutSignature := sproutSignature
-    code := ← nativeCode (← required object "code")
+    code
     sigops := ← u32 (← required object "sigops")
     merkleRoot := ← optionalHash (← required object "merkleRoot")
     mutated := ← boolean (← required object "mutated")
@@ -788,7 +790,7 @@ private inductive Request where
   | snapshot
   | close
 
-private def decodeRequest (worker : Worker) (json : Json) : Decode Request := do
+private def decodeRequest (worker : Worker) (json : Json) (compareJoinSplitSignature : Bool := false) : Decode Request := do
   let object ← json.getObj?.mapError (fun _ => .malformed "request must be an object")
   let command ← string (← required object "command")
   match command with
@@ -812,7 +814,7 @@ private def decodeRequest (worker : Worker) (json : Json) : Decode Request := do
   | "finalize" =>
       let exact ← exactObject ["schemaVersion", "command", "receipts"] json
       if (← u32 (← required exact "schemaVersion")) != workerSchemaVersion then fail "unsupported transport schema"
-      .finalize <$> values receipt (← required exact "receipts")
+      .finalize <$> values (receipt · compareJoinSplitSignature) (← required exact "receipts")
   | "snapshot" =>
       let exact ← exactObject ["schemaVersion", "command"] json
       if (← u32 (← required exact "schemaVersion")) != workerSchemaVersion then fail "unsupported transport schema"
@@ -823,15 +825,22 @@ private def decodeRequest (worker : Worker) (json : Json) : Decode Request := do
       pure .close
   | _ => fail "unknown command"
 
-private def decodeLine (worker : Worker) (line : String) : Decode Request := do
+private def decodeLine (worker : Worker) (line : String) (compareJoinSplitSignature : Bool := false) : Decode Request := do
   if line.utf8ByteSize > maxFrameBytes then fail "frame exceeds operational limit"
   let json ← Json.parse line |>.mapError (fun _ => .malformed "malformed JSON")
-  decodeRequest worker json
+  decodeRequest worker json compareJoinSplitSignature
 
 /-- Decode a retained finalize frame with the same association and shape
 inputs used by the historical worker. This does not certify its receipts. -/
 def decodeFinalizeFrame (line : String) : Decode (List Receipt) := do
   match ← decodeLine .cold line with
+  | .finalize receipts => pure receipts
+  | _ => fail "expected finalize request"
+
+/-- Only the selected comparison actor can read a signature operation echo
+on a native negative. The caller must bind that exact echo before using it. -/
+def decodeSignatureComparisonFrame (line : String) : Decode (List Receipt) := do
+  match ← decodeLine .cold line true with
   | .finalize receipts => pure receipts
   | _ => fail "expected finalize request"
 

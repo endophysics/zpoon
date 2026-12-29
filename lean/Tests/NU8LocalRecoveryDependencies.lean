@@ -2505,6 +2505,20 @@ import all Zcash.Pools.Sapling.Statement.JubjubField
 import all Zcash.Pools.Sapling.Statement.JubjubGroup
 import all Zcash.Pools.Sapling.Statement.JubjubOrder
 import all Zcash.Pools.Sapling.Statement.ProtocolBases
+import all Zcash.Pools.Sprout.Statement.Ed25519
+import all Zcash.Pools.Sprout.Statement.Ed25519.Arithmetic
+import all Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
+import all Zcash.Pools.Sprout.Statement.Ed25519.Curve
+import all Zcash.Pools.Sprout.Statement.Ed25519.Decode
+import all Zcash.Pools.Sprout.Statement.Ed25519.Encoding
+import all Zcash.Pools.Sprout.Statement.Ed25519.Field
+import all Zcash.Pools.Sprout.Statement.Ed25519.FieldPrime
+import all Zcash.Pools.Sprout.Statement.Ed25519.Profiles
+import all Zcash.Pools.Sprout.Statement.Ed25519.Scale
+import all Zcash.Pools.Sprout.Statement.Ed25519.Sqrt
+import all Zcash.Pools.Sprout.Statement.Ed25519.Verify
+import all Zcash.Pools.Sprout.Statement.Primitives
+import all Zcash.Pools.Sprout.Statement.Relation
 import all Zcash.Pools.Transparent.Script.Proofs
 import all Zcash.Pools.Transparent.Script.VM.CoreProofs
 import all Zcash.Pools.Transparent.Script.VM.CryptoProofs
@@ -2550,6 +2564,7 @@ import all Zcash.Primitives.EthLib.Base.Uint64
 import all Zcash.Primitives.EthLib.Cryptography.Ecdsa.Curve
 import all Zcash.Primitives.EthLib.Cryptography.Inverse
 import all Zcash.Primitives.EthLib.Cryptography.Jacobian
+import all Zcash.Primitives.EthLib.Cryptography.Proofs.PowMod
 import all Zcash.Primitives.EthLib.Cryptography.SafeGcd
 import all Zcash.Primitives.EthLib.Cryptography.ScalarProduct
 import all Zcash.Primitives.EthLib.Cryptography.Sec1
@@ -2596,6 +2611,8 @@ import all Zcash.Primitives.ScriptHash.Padding
 import all Zcash.Primitives.ScriptHash.Ripemd160
 import all Zcash.Primitives.ScriptHash.Sha1
 import all Zcash.Primitives.Sha256.Batch.Local
+import all Zcash.Primitives.Sha512.Bytes
+import all Zcash.Primitives.Sha512.Internal.Exec
 import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.EmptyRoot
 import all Zcash.Primitives.Sinsemilla.EmptyRootCheck
@@ -2604,6 +2621,7 @@ import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
+import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.NoteTree
 import all Zcash.Runtime.Historical.Protocol
@@ -2738,6 +2756,10 @@ import all Zcash.Validation.Historical.ConcretePedersen
 import all Zcash.Validation.Historical.ConcreteRecovery
 import all Zcash.Validation.Historical.ConcreteShaExec
 import all Zcash.Validation.Historical.ConcreteSinsemilla
+import all Zcash.Validation.Historical.JoinSplitMeaning
+import all Zcash.Validation.Historical.JoinSplitPlan.Ed25519
+import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
+import all Zcash.Validation.Historical.LocalJoinSplit
 import all Zcash.Validation.Historical.NoteTreeCompleteness
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs

@@ -81,7 +81,15 @@ import Tests.ScriptVMDependencies
 import Tests.ScriptLocalDependencies
 import Tests.SaplingLifecycleCases
 import Tests.ShieldedLifecycleDependencies
+import Tests.Sha512
+import Tests.Ed25519DecodeBoundary
+import Tests.Ed25519Profiles
 import Tests.SproutStatement
+import Tests.SproutAgreementExamples
+import Tests.SproutPathChecks
+import Tests.SproutFreshControls
+import Tests.SproutInterstitialCases
+import Tests.SproutLifecycleComposition
 import Tests.SaplingBalancePremises
 import Tests.IronwoodRecovery
 import Tests.SaplingRecovery

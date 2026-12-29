@@ -113,6 +113,9 @@ inductive Error where
   | hashBatch (error : Zcash.Primitives.Blake2b256.Batch.Error)
   | receipt
   | signature (txIndex : Nat)
+  | localSignatureUnsupported (txIndex : Nat)
+  | localSignatureDisagreement (txIndex : Nat) (adapter : String) (input : SignatureInput)
+  | localSignatureInvalid (txIndex : Nat) (adapter : String) (input : SignatureInput)
   | proof (txIndex joinSplitIndex : Nat)
   deriving DecidableEq, Repr
 

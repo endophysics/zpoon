@@ -21,15 +21,23 @@ private def association : Refusal := plain ("association", "redpallas-report")
 -- attachment at the same physical position, never by job lookup or count.
 private def attachments (finalize : Json) (receipts : List Receipt) : Except Refusal Attachments := do
   let frames ← (finalize.getObjVal? "receipts" >>= Json.getArr?).mapError fun _ => association
-  if frames.size ≠ receipts.length then throw association
-  receipts.zipIdx.mapM fun (receipt, i) => do
-    let some frame := frames[i]? | throw association
-    match frame.getObjVal? "actionAuthorization" with
-    | .error _ => return none
-    | .ok observation =>
-      let inputs ← (Pallas.Transport.readSdk observation).mapError fun _ => association
-      (Pallas.Transport.checkShape receipt inputs).mapError fun _ => association
-      return some inputs
+  -- Standalone JoinSplit authorization adds only these rows; they never
+  -- carry Action attachments. The remaining rows still match by position.
+  let standalone := frames.size != receipts.length
+  let rec go (i : Nat) : List Receipt → Except Refusal Attachments
+    | [] => if i = frames.size then .ok [] else .error association
+    | receipt :: rest => do
+      if standalone && receipt.job.kind == .joinSplitSignature then
+        return none :: (← go i rest)
+      let some frame := frames[i]? | throw association
+      let report ← match frame.getObjVal? "actionAuthorization" with
+        | .error _ => pure none
+        | .ok observation => do
+          let inputs ← (Pallas.Transport.readSdk observation).mapError fun _ => association
+          (Pallas.Transport.checkShape receipt inputs).mapError fun _ => association
+          pure (some inputs)
+      return report :: (← go (i + 1) rest)
+  go 0 receipts
 
 private def signatureFailure (kind : String) (job : Job) (failure : RedPallas.Failure) : Refusal :=
   let (code, action) := match failure with
@@ -124,6 +132,7 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
   unless pallas || redJubjub.isSome || sapling || sprout || recovery.isSome || profile.enabled do return ← usage
   let mode := if shaMode then "--concrete-sha-history" else if blakeMode then "--concrete-blake-history" else "--checked-history"
   let genesis :: "--note-tree" :: native :: extra := rest | return ← usage
+  let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return ← usage
   let some (equihash, audit, inventory) := checkedHistoryOptions mode extra (sapling || recovery.isSome) | return ← usage
   let localNotes := if orchard then some sinsemilla else none
   let history ← History.Backend.create blake
@@ -132,7 +141,7 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
     try
       serveCheckedHistory sha blake history notes genesis mode audit inventory
         (if pallas then some authorize else none) localNotes redJubjub equihash (if sapling then some pedersen else none)
-        (recovery.map fun selected => (selected.name, selected.recover)) profile sprout
+        (recovery.map fun selected => (selected.name, selected.recover)) profile sprout joinSplitSignatures
       return 0
     finally
       notes.stop

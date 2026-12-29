@@ -215,3 +215,13 @@ name = "V4SaplingLifecycle"
 
 [[lean_lib]]
 name = "SproutJoinSplit"
+
+[[lean_exe]]
+name = "Sha512"
+root = "Sha512"
+
+[[lean_lib]]
+name = "SproutLifecycle"
+
+[[lean_lib]]
+name = "SproutInterstitial"

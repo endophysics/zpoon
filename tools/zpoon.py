@@ -422,11 +422,13 @@ def main() -> int:
     retained = commands.add_parser("read", help="recompare the exact retained observation slice")
     retained.add_argument("--evidence", required=True, type=Path)
     retained.add_argument("--manifest-sha256", help="independently selected evidence.json SHA-256")
-    sub.add_parser("consumer", help="run the pure public workflows, without vendor or corpus provisioning")
+    consumer = sub.add_parser("consumer", help="run selected ordinary public clients (all if no --target is given)")
+    consumer.add_argument("--target", action="append", metavar="NAME",
+                          help="ordinary executable in examples/public/lakefile.toml; repeat to select several")
     import lean_diagnostics
     diagnostics = sub.add_parser("diagnostics", help="check bounded compiler and saved-file language-server diagnostics")
     lean_diagnostics.check_arguments(diagnostics)
-    check = sub.add_parser("check", help="build pure modules and run the selected integrity and downstream checks")
+    check = sub.add_parser("check", help="run the full registered pure integrity, downstream and control gates")
     check.add_argument("--sha-output", type=Path, help="retain the mandatory fast SHA receipt in a fresh directory")
     check.add_argument("--witness-output", type=Path, help="retain bounded witness observations and merge trace in a fresh directory")
     vendor = sub.add_parser("vendor", help="provision exact vendored sources into a Gitless package")
@@ -499,6 +501,12 @@ def main() -> int:
             return lean_diagnostics.command(ROOT, args)
         if args.command == "consumer":
             client = ROOT / "examples/public"
+            targets = public_consumer.local_targets(client)
+            if args.target:
+                unknown = sorted(set(args.target).difference(targets))
+                if unknown:
+                    parser.error(f"not an ordinary public client target: {', '.join(unknown)}")
+                targets = tuple(dict.fromkeys(args.target))
             package = ROOT / "lean"
             require_package(package)
             guard_project_roots(package)
@@ -508,7 +516,6 @@ def main() -> int:
             before = None
             if manifest.exists() or manifest.is_symlink():
                 before = public_consumer.local_dependency(client, package)
-            targets = public_consumer.local_targets(client)
             clients = {}
             for target in targets:
                 module, _ = public_consumer._PUBLIC_TARGETS[target]

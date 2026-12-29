@@ -11,8 +11,12 @@ ARCHIVE_SHA256 = "715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc908111
 
 
 def digest(path):
+    # The legacy Linux SDK can be built in a Python 3.8 environment.
+    sha256 = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha256.update(chunk)
+    return sha256.hexdigest()
 
 
 def once(text, old, new):

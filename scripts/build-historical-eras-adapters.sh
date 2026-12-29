@@ -24,24 +24,34 @@ ERA_LIFECYCLE_CHECK="$ROOT/tests/historical_mainnet_lifecycle.cpp"
 fail() { printf '%s\n' "historical-eras: $*" >&2; exit 2; }
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 configured_sdk() { [[ -f "$1/src/Makefile" && -f "$1/src/config/bitcoin-config.h" ]] || fail "SDK is not configured: $1"; [[ -x "$1/src/zcashd" || -x "$1/src/.libs/zcashd" ]] || fail "SDK is not built: $1/src/zcashd"; }
+pinned_file() {
+  [[ -f "$1" ]] || fail "missing required input: $1"
+  [[ "$(sha256 "$1")" == "$2" ]] || fail "hash mismatch: $1"
+}
 
 MODE="${HISTORICAL_ERA_BUILD:-all}"
-case "$MODE" in legacy) configured_sdk "$LEGACY_SDK";; modern) configured_sdk "$ERA_SDK";; all) configured_sdk "$LEGACY_SDK"; configured_sdk "$ERA_SDK";; *) fail "invalid build selection: $MODE";; esac
-[[ -f "$FRAGMENT" && -f "$LEGACY_SOURCE" && -f "$ERA_SOURCE" ]] || fail "missing full-era adapter sources"
-[[ -f "$LEGACY_ARCHIVE" && -f "$ERA_ARCHIVE" ]] || fail "missing captured source archive"
-[[ "$(sha256 "$LEGACY_ARCHIVE")" == "715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f" ]] || fail "legacy source archive hash mismatch"
-[[ "$(sha256 "$ERA_ARCHIVE")" == "f821bdd35612b030c977798cbd13038cc6972eca925d9a66b979f0eb6993ca54" ]] || fail "era source archive hash mismatch"
-
-for file in sprout-verifying.key sprout-proving.key sapling-spend.params sapling-output.params sprout-groth16.params; do [[ -f "$PARAMS/$file" ]] || fail "missing required parameter: $file"; done
-[[ "$(sha256 "$PARAMS/sprout-verifying.key")" == "4bd498dae0aacfd8e98dc306338d017d9c08dd0918ead18172bd0aec2fc5df82" ]] || fail "Sprout verifying key hash mismatch"
-[[ "$(sha256 "$PARAMS/sprout-proving.key")" == "8bc20a7f013b2b58970cddd2e7ea028975c88ae7ceb9259a5344a16bc2c0eef7" ]] || fail "Sprout proving key hash mismatch"
-[[ "$(sha256 "$PARAMS/sapling-spend.params")" == "8e48ffd23abb3a5fd9c5589204f32d9c31285a04b78096ba40a79b75677efc13" ]] || fail "Sapling spend parameter hash mismatch"
-[[ "$(sha256 "$PARAMS/sapling-output.params")" == "2f0ebbcbb9bb0bcffe95a397e7eba89c29eb4dde6191c339db88570e3f3fb0e4" ]] || fail "Sapling output parameter hash mismatch"
-[[ "$(sha256 "$PARAMS/sprout-groth16.params")" == "b685d700c60328498fbde589c8c7c484c722b788b265b72af448a5bf0ee55b50" ]] || fail "Sprout Groth16 parameter hash mismatch"
+case "$MODE" in legacy|modern|all) ;; *) fail "invalid build selection: $MODE";; esac
+[[ -f "$FRAGMENT" ]] || fail "missing full-era adapter Makefile"
+if [[ "$MODE" == legacy || "$MODE" == all ]]; then
+  configured_sdk "$LEGACY_SDK"
+  [[ -f "$LEGACY_SOURCE" ]] || fail "missing legacy adapter source"
+  pinned_file "$LEGACY_ARCHIVE" 715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f
+  pinned_file "$PARAMS/sprout-verifying.key" 4bd498dae0aacfd8e98dc306338d017d9c08dd0918ead18172bd0aec2fc5df82
+  pinned_file "$PARAMS/sprout-proving.key" 8bc20a7f013b2b58970cddd2e7ea028975c88ae7ceb9259a5344a16bc2c0eef7
+fi
+if [[ "$MODE" == modern || "$MODE" == all ]]; then
+  configured_sdk "$ERA_SDK"
+  [[ -f "$ERA_SOURCE" && -f "$ERA_OFFLINE_POLICY" && -f "$ERA_LIFECYCLE_CHECK" ]] || fail "missing modern adapter or lifecycle sources"
+  pinned_file "$ERA_ARCHIVE" f821bdd35612b030c977798cbd13038cc6972eca925d9a66b979f0eb6993ca54
+fi
+pinned_file "$PARAMS/sapling-spend.params" 8e48ffd23abb3a5fd9c5589204f32d9c31285a04b78096ba40a79b75677efc13
+pinned_file "$PARAMS/sapling-output.params" 2f0ebbcbb9bb0bcffe95a397e7eba89c29eb4dde6191c339db88570e3f3fb0e4
+pinned_file "$PARAMS/sprout-groth16.params" b685d700c60328498fbde589c8c7c484c722b788b265b72af448a5bf0ee55b50
 
 mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd -- "$OUT_DIR" && pwd)"
 if [[ "$MODE" == legacy || "$MODE" == all ]]; then
-  legacy_observed="$(cd "$OUT_DIR" && pwd)/legacy-observed"
+  legacy_observed="$OUT_DIR/legacy-observed"
   python3 "$ROOT/scripts/legacy-era-sources.py" "$LEGACY_ARCHIVE" "$LEGACY_SDK" "$legacy_observed"
   legacy_src="$(cd "$LEGACY_SDK/src" && pwd)"
   make -C "$legacy_src" -f "$FRAGMENT" historical-era-adapter \
