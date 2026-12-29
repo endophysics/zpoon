@@ -167,6 +167,32 @@ ordinary proof, signature, tree, accounting and history checks. No change
 to V4 recovery, no adoption for V7, and no claim about side channels or the
 security of an encryption service.
 
+### Local JoinSplit authorization
+
+Append `--local-joinsplit-signature legacy|modern` or
+`--compare-joinsplit-signature legacy|modern` to `mixed_block_commitments_probe`,
+`historical_branch_probe`, `redjubjub_history`, `redpallas_history` or
+`pedersen_branch`. Without a flag the native route is unchanged. For installed
+Sprout comparisons also select `--local-sprout` before the signature flag.
+`legacy` selects 2.0.7 sodium 1.0.15 and refuses Canopy. `modern` selects
+4.1.1 patched sodium 1.0.18 before Canopy and ZIP 215 from Canopy. Authority
+comes from the deployment and prepared era, not the transaction format.
+
+Local input omits kind 2; comparison input supplies the exact associated
+native observation. Use the SDK adapter's `compare-signatures` command for
+both verdicts: the default `primitives` failure does not echo the attempted
+operation and is not sufficient for comparison. An authorization refusal
+precedes the recovery finisher. On success the signature check supplements,
+rather than replaces, the selected pure replay from the original cursor in
+concrete SHA and BLAKE modes.
+
+One transaction with JoinSplits needs one signature, not one per description.
+The local gate binds the ordered schedule and original
+bytes before accepting a result. Disagreement or missing support is a provider
+failure, never a fallback. Only an associated negative is a signature rejection.
+Proof, public-input, anchor-trace, frontier and other jobs retain their separate
+requirements. See [the proof boundaries](public-api.md#historical-joinsplit-signatures).
+
 ### Local Sprout construction
 
 On `redjubjub_history` or `redpallas_history`, add `--local-sprout` with

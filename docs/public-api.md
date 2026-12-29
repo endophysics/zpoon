@@ -174,6 +174,102 @@ Conditional negatives get one ordered pass if funded. A later operational
 stop preserves earlier diagnostic receipts without publishing a verdict for
 the candidate. See `tools/nu8_parallel_batch_focus.py` for the genuine V7
 comparison and separate test-only entropy controls.
+
+### Local arithmetic and one runtime budget
+
+`SpendBatch.localEquation_iff` identifies the executable Pallas fold with
+`chunkEquation`. `Opportunity.evaluateLocalWire_matches` uses the actual
+allocation and the preceding admitted history. `OwnedCollection.certified_issued_equation`
+identifies a conditional range with its retired request, ordered members and
+coefficient bytes. `OwnedSession.original_action_error_le` charges all issued
+attempts, not just completed calls. Its bound is `B(2^-128 + δ + μtransport)`
+under original plan coverage, conditional entropy coupling and delivered-reply
+association. There is no native arithmetic assumption for the local fold.
+
+The opt-in owner `tools/nu8_parallel_batch_owner.py` takes `Session(B)` with
+`0 ≤ B ≤ 1024`. It checks the active selection and reserves a slot under the
+same lock, before requesting entropy or issuing a chunk. A stale selection
+cannot complete an abandoned attempt. Abandonment, retry, worker failure
+and returning to the same parent never refund the slot. A new process starts
+a distinct session, not a continuation with restored credit. Across sessions
+charge their combined caps. The ledger, transport binding and OS randomness
+are implementation premises, not consequences of the Lean probability bound.
+
+The H601 pilot used **B = 8**, two original Actions and 192 logical coefficient
+bytes. The Darwin Lean worker and Linux x86_64 `reddsa` comparison saw the
+same draws. `python3 -B tools/nu8_parallel_batch_session.py check PACKET`
+replays observations; it neither samples again nor publishes. `NU8OwnedBatch`
+is a separate downstream Lean client. H601 readback is not a proof of plan
+coverage or a validity statement about a published block.
+
+## Historical JoinSplit signatures
+
+`Zcash.Primitives.Sha512` exposes `digest`, `digest_eq_spec`, `digest_size` and
+`digestLE_toNat`. Its EthLib port (CC0, revision
+`9b9654b59f3711584dca6b5e6d3b6605726b364b`) covers whole-message padding,
+chaining and serialization. Below 2^125 bytes the 128-bit length is exact;
+outside that domain the total extension records it modulo 2^128. The digest is
+64 standard-order bytes. Ed25519 reads those bytes as one little-endian integer
+after hashing the **original** R, key and signing message, not normalized points.
+
+`Zcash.Pools.Sprout.Statement.Ed25519.Verify` separates three decisions. All
+require S below the subgroup order. `verifyProtocol_eq_true_iff` uses full-group
+natural multiplication and the full challenge. Before Canopy the normative
+relation has eleven raw R exclusions and an exact equation. From Canopy, ZIP 215
+allows the specified noncanonical encodings and checks the cofactored equation.
+`verifyLegacy_eq_true_iff` instead models the deployed non-COMPAT sodium check:
+nonzero raw key, twelve raw R exclusions, reduced challenge and byte equality
+with canonical recomputed R. The extra exclusion is `2p+1`. The proven order
+of the standard base does not justify reducing scalars on arbitrary points.
+Legacy-to-protocol transfer requires challenge-action agreement. These are
+proofs about the Lean relations, not proofs of the C or Rust implementations.
+
+`Zcash.Chain.Historical.SproutLocalJoinSplit` exports `finishLocalSignatures_at`
+for the original transaction key, signature and signing digest at an installed
+site. `finishLocalSignaturesM_authorization` requires truthful staged hash and
+tree calls. `switchSproutLocalSignatures_authorization` handles retained edges
+from locally checked history. None requires native signature truth for a new
+local success. `finishLocalSignatures_statement` still requires the separate
+proof provider, indexed extraction and circuit correspondence. See the
+[worker modes](historical-validation.md#local-joinsplit-authorization) and
+`Sha512` and `SproutJoinSplit` downstream clients. These are historical
+checks only: configured NU8 retires these formats. No V7 JoinSplit
+authorization or post-activation Sprout installation is added.
+
+## Conditional Sprout lifecycle
+
+`Zcash.Chain.Historical.SproutLifecycle` follows one connected retained path.
+`SproutAssignments` chooses one satisfying assignment per original proof, not
+one per old slot. `SproutHistory.selectedLineage` follows the retained parent
+cache and the actual row-by-row, transaction-local map, including replacements,
+branching from an earlier root and reset at transaction boundaries. It does not
+substitute the current tree or search for equal bytes. The local path position
+and the creator's global installation ordinal can differ.
+
+`SproutAssignment.consume` ties both hidden and public accounting, the installed
+outputs and fresh ordered nullifier insertion to that assignment. Enforced
+paths give an indexed creator, a specific compression collision or an unfilled
+zero-leaf preimage. Only an unenforced zero-value slot may omit the path; its
+nullifier still counts. `SproutCreatorAt.openingSource` selects a previous block
+or an earlier JoinSplit in the same transaction. The 105-byte message binds the
+opening up to a concrete commitment collision; a common address need not give
+the same secret. `SproutAssignments.same_creator_collision` exposes the opening
+or address-PRF event needed for a repeat. Equal secret and rho are excluded at
+distinct connected slots by deterministic nullifier insertion, not PRF injectivity.
+
+`SproutCheckerRefines.publishLifecycle` retains common-prefix assignments and
+requires proof meanings only for the final `blocks.length` chronological edges
+of a successful switch. `lifecycleAfterRecovery` uses the healthy switch's own
+candidate count. Neither requires fresh extraction for retained JoinSplits.
+Failed switches retain the active branch, not its generation; mutually
+exclusive forks are not combined.
+The downstream `SproutLifecycle` and `SproutInterstitial` clients use only this
+public root. Witnesses and paths are proof inputs, never validator requests.
+**Historical PHGR/BCTV14 is unsound.** No successful compatibility check supplies
+knowledge soundness, extraction, a satisfying assignment or circuit correspondence.
+Groth16 also retains explicit proof, setup and circuit assumptions. Imported
+ancestry, hash exclusions and unrelated acceptance checks remain separate.
+
 ## Conditional Sapling lifecycle
 
 Historical and post-activation Spends share a position-based opening

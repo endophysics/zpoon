@@ -6,6 +6,23 @@ claims, and required scenarios. The [coverage view](consensus-coverage.md)
 is generated from it; neither this guide nor a passing receipt changes what
 the catalog requires.
 
+For a **scoped affected checkpoint** instead, include the role capsule's
+`capsule.py`, `index.json` and every listed `.tar.xz` sibling required by role
+`04`. Use the separately communicated index digest from a clean extraction:
+
+```sh
+python3 -I -S -B capsule.py read index.json "$INDEX_SHA256" 04
+```
+
+The checkpoint handoff lists its selected routes, original source and build
+identities, and any dependencies for re-execution separately. The role reader
+checks the included observations and helper closure; it does not run the native
+actors or certify either whole branch. There is no evidence-size cap: include
+causal inputs rather than trimming or splitting to meet an upload threshold.
+Keep arm64/aarch64 executable binaries out of the bundle, with their original
+build, architecture and observation identities retained. Selected x86_64 Linux
+actor bytes may be included as evidence and are not executed by the reader.
+
 For the optional [Ironwood formal route](ironwood.md), qualify the single
 library's public and linked roots before interpreting any comparison. The
 bounded comparison and its input lineage do not qualify a network upgrade.
@@ -1390,9 +1407,8 @@ The gate records fresh provider sessions after transport failures. The
 `boundary.stdin` batch interleaves authorized Orchard requests with individual
 failures, including matching versus foreign budgets. The reader re-derives
 the exact stream and checks all fields, including subsequent tree job IDs.
-Use the `.tar.xz` suffix for this capsule. It selects XZ compression so the
-complete module artifacts and elaborated environment fit under 200 MB.
-
+Use the `.tar.xz` suffix for this capsule and include the complete module
+artifacts and elaborated environment.
 ```sh
 (cd lean && lake build v7_state_probe +Tests.V7StateDependencies)
 cargo build --locked --offline --release --manifest-path crates/offline-native/Cargo.toml \
