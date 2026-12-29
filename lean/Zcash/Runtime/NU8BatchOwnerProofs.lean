@@ -359,6 +359,54 @@ private theorem lookup_prefix {a b : List α} {i : Nat} {x : α} (prefixOf : a <
   rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).choose]
   exact found
 
+/-- A debit is identified by the real ticket and the full frozen request. It
+does not require a draw, terminal row, or successful group answer. -/
+public structure Charge where
+  ticket : Ticket
+  request : ReservedChunk
+
+@[expose] public def State.HasCharge (s : State session cap) (charge : Charge) : Prop :=
+  charge.ticket.session = session ∧
+    s.owner.issued.toList[charge.ticket.sequence]? = some charge.request
+
+public theorem State.Continues.hasCharge {s next : State session cap} (path : s.Continues next)
+    (held : s.HasCharge charge) : next.HasCharge charge :=
+  ⟨held.1, lookup_prefix path.monotone.1 held.2⟩
+
+/-- Issue order concerns the command's own reservations. Legal concurrent
+uses can leave gaps, but cannot reuse an index or overwrite its request. -/
+public structure State.Charges (s next : State session cap) (trace : List Charge) : Prop where
+  history : s.Continues next
+  ordered : trace.Pairwise (fun a b => a.ticket.sequence < b.ticket.sequence)
+  lower : ∀ c ∈ trace, s.owner.issued.size ≤ c.ticket.sequence
+  issued : ∀ c ∈ trace, next.HasCharge c
+
+public theorem State.Charges.frame {s u v next : State session cap} {trace}
+    (own : u.Charges v trace) (before : s.Continues u) (after : v.Continues next) :
+    s.Charges next trace :=
+  ⟨before.trans (own.history.trans after), own.ordered,
+    fun c mem => Nat.le_trans (by simpa using before.monotone.1.length_le) (own.lower c mem),
+    fun c mem => after.hasCharge (own.issued c mem)⟩
+
+public theorem State.Charges.empty {s next : State session cap} (history : s.Continues next) :
+    s.Charges next [] :=
+  ⟨history, .nil, by simp, by simp⟩
+
+public theorem State.Charges.append {s u next : State session cap} {xs ys}
+    (first : s.Charges u xs) (rest : u.Charges next ys) : s.Charges next (xs ++ ys) := by
+  refine ⟨first.history.trans rest.history, List.pairwise_append.mpr ⟨first.ordered, rest.ordered, ?_⟩, ?_, ?_⟩
+  · intro a ha b hb
+    have lt := (List.getElem?_eq_some_iff.mp (first.issued a ha).2).choose
+    exact Nat.lt_of_lt_of_le (by simpa using lt) (rest.lower b hb)
+  · intro c mem
+    rcases List.mem_append.mp mem with mem | mem
+    · exact first.lower c mem
+    · exact Nat.le_trans (by simpa using first.history.monotone.1.length_le) (rest.lower c mem)
+  · intro c mem
+    rcases List.mem_append.mp mem with mem | mem
+    · exact rest.history.hasCharge (first.issued c mem)
+    · exact rest.issued c mem
+
 public theorem State.Continues.hasEntry {s next : State session cap} (path : s.Continues next)
     (entry : s.HasEntry e) : next.HasEntry e :=
   ⟨lookup_prefix path.monotone.1 entry.1, lookup_prefix path.monotone.2 entry.2⟩
@@ -469,15 +517,21 @@ private theorem LockModel.checkpoint_history {h : Handle} (model : LockModel h) 
   | none => exact State.Transition.same
   | some next => exact State.Transition.checkpoint active wrote
 
-private theorem LockModel.reserve_issued {h : Handle} (model : LockModel h) {t : Token p}
+private theorem reserve_step {s : State session cap} {live : Live} (active : s.live = some live) :
+    s.Step ((s.reserve live r).2.getD s) := by
+  cases wrote : (s.reserve live r).2 with
+  | none => exact State.Transition.same
+  | some next => exact State.Transition.reserve active wrote
+
+private theorem LockModel.reserve_history {h : Handle} (model : LockModel h) {t : Token p}
+    {result : Except Failure Ticket} (ran : reserve h t r u = .ok result v) :
+    (model.state u).Continues (model.state v) :=
+  model.live_history (fun _ _ active => reserve_step (r := r) active) ran
+
+private theorem LockModel.reserve_charge {h : Handle} (model : LockModel h) {t : Token p}
     (ran : reserve h t r u = .ok (.ok ticket) v) :
-    (model.state u).Continues (model.state v) ∧ (model.state v).owner.issued.toList[ticket.sequence]? = some r := by
-  obtain ⟨read,written,before,effect,after⟩ := model.live ran (by
-    intro state active current
-    change state.Step ((state.reserve active r).2.getD state)
-    cases change : (state.reserve active r).2 with
-    | none => exact State.Transition.same
-    | some next => exact State.Transition.reserve current change)
+    (model.state u).Charges (model.state v) [⟨ticket,r⟩] := by
+  obtain ⟨read,written,before,effect,after⟩ := model.live ran (fun _ _ active => reserve_step active)
   rcases effect with ⟨refused,_,_⟩ | ⟨l,active,_,result,rfl⟩
   · cases refused
   cases changed : (read.reserve l r).2 with
@@ -491,13 +545,30 @@ private theorem LockModel.reserve_issued {h : Handle} (model : LockModel h) {t :
     obtain ⟨issued,_,_,_,ok,_,reserved,shape⟩ := State.reserve_value changed
     have same := Except.ok.inj (result.symm.trans ok)
     subst issued
-    obtain ⟨_,_,_,_,slot⟩ := Owner.reserved reserved
-    have has : next.owner.issued.toList[ticket.sequence]? = some r := by
-      simpa [shape, Array.getElem?_toList] using slot
+    obtain ⟨sessionEq,seq,_,_,slot⟩ := Owner.reserved reserved
+    have has : next.HasCharge ⟨ticket,r⟩ :=
+      ⟨sessionEq, by simpa [shape, Array.getElem?_toList] using slot⟩
     change ((read.reserve l r).2.getD read).Continues (model.state v) at after
     rw [changed, Option.getD_some] at after
-    exact ⟨(before.later (State.Transition.reserve active changed)).trans after,
-      lookup_prefix after.monotone.1 has⟩
+    exact (show read.Charges next [⟨ticket,r⟩] from
+      ⟨.later .same (State.Transition.reserve active changed), by simp,
+        by intro c mem; obtain rfl := List.mem_singleton.mp mem; exact Nat.le_of_eq seq.symm,
+        by intro c mem; obtain rfl := List.mem_singleton.mp mem; exact has⟩).frame before after
+
+private theorem deliver_step {s : State session cap} {live : Live} {r : ReservedChunk}
+    {eq : r.opportunity.drawCount = n} (active : s.live = some live) :
+    s.Step ((s.deliver live ticket r left n eq history allocation).2.getD s) := by
+  cases run : s.deliver live ticket r left n eq history allocation with
+  | mk result next =>
+    cases next with
+    | none => exact State.Transition.same
+    | some next => exact State.Transition.deliver active run
+
+private theorem LockModel.deliver_history {h : Handle} (model : LockModel h) {t : Token p}
+    {r : ReservedChunk} {eq : r.opportunity.drawCount = n} {result : Except Failure (Completed r.opportunity r.mode)}
+    (ran : withLive h t (.error stale) (fun s live => s.deliver live ticket r left n eq history allocation) u =
+      .ok result v) : (model.state u).Continues (model.state v) :=
+  model.live_history (fun _ _ active => deliver_step active) ran
 
 private theorem LockModel.deliver_entries {h : Handle} (model : LockModel h) {t : Token p} {r : ReservedChunk}
     {eq : r.opportunity.drawCount = n} {done : Completed r.opportunity r.mode}
@@ -505,14 +576,7 @@ private theorem LockModel.deliver_entries {h : Handle} (model : LockModel h) {t 
     (ran : withLive h t (.error stale) (fun s live => s.deliver live ticket r left n eq history allocation) u =
       .ok (.ok done) v) :
     (model.state u).Continues (model.state v) ∧ ∀ e, done.answer.entry? = some e → (model.state v).HasEntry e := by
-  obtain ⟨read,written,before,effect,after⟩ := model.live ran (by
-    intro state active current
-    change state.Step ((state.deliver active ticket r left n eq history allocation).2.getD state)
-    cases change : state.deliver active ticket r left n eq history allocation with
-    | mk result next =>
-      cases next with
-      | none => exact State.Transition.same
-      | some next => exact State.Transition.deliver current change)
+  obtain ⟨read,written,before,effect,after⟩ := model.live ran (fun _ _ active => deliver_step active)
   rcases effect with ⟨refused,_,_⟩ | ⟨l,active,_,result,rfl⟩
   · cases refused
   cases changed : (read.deliver l ticket r left n eq history allocation).2 with
@@ -548,24 +612,51 @@ private theorem LockModel.deliver_entries {h : Handle} (model : LockModel h) {t 
       exact lookup_prefix before.monotone.1 issued
     · rw [rows, Array.getElem?_toList, number, ← ticketEq, seq, Array.getElem?_push_size, row]
 
-private theorem LockModel.chunk_entries {h : Handle} (model : LockModel h) {t : Token p} {r : ReservedChunk}
-    {done : Completed r.opportunity r.mode}
-    (ran : runChunk h t r left history u = .ok (.ok done) v) :
-    (model.state u).Continues (model.state v) ∧ ∀ e, done.answer.entry? = some e → (model.state v).HasEntry e := by
+private inductive ChunkTrace (h : Handle) (t : Token p) (r : ReservedChunk)
+    (u : ST.Internal.Void IO.RealWorld) : List Charge → Prop where
+  | refused (ran : reserve h t r u = .ok (.error e) a) : ChunkTrace h t r u []
+  | issued (ran : reserve h t r u = .ok (.ok ticket) a) : ChunkTrace h t r u [⟨ticket,r⟩]
+
+private theorem ChunkTrace.unique (first : ChunkTrace h t r u xs) (second : ChunkTrace h t r u ys) :
+    xs = ys := by
+  cases first with
+  | refused ran =>
+    cases second with
+    | refused => rfl
+    | issued issued => cases (EST.Out.ok.inj (ran.symm.trans issued)).1
+  | issued ran =>
+    cases second with
+    | refused refused => cases (EST.Out.ok.inj (ran.symm.trans refused)).1
+    | issued issued =>
+      cases Except.ok.inj (EST.Out.ok.inj (ran.symm.trans issued)).1
+      rfl
+
+private theorem LockModel.chunk_charges {h : Handle} (model : LockModel h) {t : Token p} {r : ReservedChunk}
+    {result : Except Failure (Completed r.opportunity r.mode)}
+    (ran : runChunk h t r left history u = .ok result v) :
+    ∃ cs, ChunkTrace h t r u cs ∧ (model.state u).Charges (model.state v) cs ∧
+      ∀ done, result = .ok done → ∀ e, done.answer.entry? = some e → (model.state v).HasEntry e := by
   unfold runChunk at ran
   obtain ⟨reserved,a,issue,ran⟩ := returned_bind ran
   cases reserved with
-  | error => cases ran
+  | error =>
+    cases ran
+    exact ⟨[], .refused issue, .empty (model.reserve_history issue), by simp⟩
   | ok ticket =>
+    have debit := model.reserve_charge issue
     obtain ⟨checked,b,check,ran⟩ := returned_bind ran
+    have checkpoint := model.checkpoint_history check
     cases checked with
-    | false => cases ran
+    | false =>
+      cases ran
+      exact ⟨_, .issued issue, debit.frame .same checkpoint, by simp⟩
     | true =>
       obtain ⟨bytes,c,fill,ran⟩ := returned_bind ran
-      obtain ⟨debit,found⟩ := model.reserve_issued issue
-      have held := (model.checkpoint_history check).trans (model.entropyFrame fill)
-      obtain ⟨settled, entries⟩ := model.deliver_entries (lookup_prefix held.monotone.1 found) ran
-      exact ⟨debit.trans (held.trans settled),entries⟩
+      have held := checkpoint.trans (model.entropyFrame fill)
+      refine ⟨_, .issued issue, debit.frame .same (held.trans (model.deliver_history ran)), ?_⟩
+      rintro done rfl
+      have found := held.hasCharge (debit.issued ⟨ticket,r⟩ (by simp))
+      exact (model.deliver_entries found.2 ran).2
 
 private theorem Collected.entries_cons {g : Parallel.SpendBatch.Group p} {s : Opportunity} {mode : Mode}
     (same : s.plan = p ∧ s.group.position = g.position) (head : ChunkAnswer s mode)
@@ -580,67 +671,160 @@ private theorem Collected.entries_cons {g : Parallel.SpendBatch.Group p} {s : Op
     | ok rem =>
       simpa [Collected.cons, Collected.entries, ChunkAnswer.entry?, Except.map, Eq.comm] using member
 
-private theorem LockModel.walk_entries {h : Handle} (model : LockModel h) {tok : Token p}
+/-- The witness grammar follows the reached chunk IO equations, including
+the final refusing chunk. An unentered suffix contributes no reservations. -/
+private def walkTrace (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p)
+    (admitted : g.WorkerAdmitted) (mode : Mode) (invocation : Nat)
+    (funded : mode = .strict → g.members.length ≤ h.config.quota.val)
+    (before chunks : List (List Member)) (exact : g.chunks h.config.width = before ++ chunks)
+    (prior : DrawHistory) (fits : prior.size ≤ before.flatten.length) (history : ByteArray) (left : Nat)
+    (u : ST.Internal.Void IO.RealWorld) (cs : List Charge) : Prop :=
+  match chunks with
+  | [] => cs = []
+  | head :: rest =>
+    let s : Opportunity := ⟨p, g, h.config.width, before, head, rest, exact, admitted.withinWorker,
+      admitted.admittedKeys, prior, fits⟩
+    let r : ReservedChunk := ⟨s, mode, h.config.quota, .local, invocation, ByteArray.empty, admitted, funded⟩
+    ∃ answer a first, runChunk h t r left history u = .ok answer a ∧ ChunkTrace h t r u first ∧
+      match answer with
+      | .error _ => cs = first
+      | .ok done =>
+        have nextFits : done.next.size ≤ (before ++ [head]).flatten.length := by
+          have draws : s.drawCount ≤ head.length := encodingPrefixLength_le head
+          simp only [done.grows, List.flatten_append, List.flatten_cons, List.flatten_nil,
+            List.append_nil, List.length_append]
+          exact Nat.add_le_add fits draws
+        ∃ tail, cs = first ++ tail ∧ walkTrace h t g admitted mode invocation funded
+          (before ++ [head]) rest
+          (by simpa only [List.append_assoc, List.singleton_append] using exact) done.next nextFits done.bytes
+          (left - done.answer.individualCost) a tail
+
+private theorem walkTrace_unique {h : Handle} {tok : Token p} {g : Parallel.SpendBatch.Group p}
+    {mode : Mode} {admitted : g.WorkerAdmitted} {chunks : List (List Member)}
+    {funded : mode = .strict → g.members.length ≤ h.config.quota.val}
+    {prior : DrawHistory} {fits : prior.size ≤ before.flatten.length}
+    {exact : g.chunks h.config.width = before ++ chunks}
+    (first : walkTrace h tok g admitted mode invocation funded before chunks exact prior fits history left u xs)
+    (second : walkTrace h tok g admitted mode invocation funded before chunks exact prior fits history left u ys) :
+    xs = ys := by
+  induction chunks generalizing before prior history left u xs ys with
+  | nil => exact first.trans second.symm
+  | cons head rest ih =>
+    obtain ⟨a,u₁,as,ran₁,cs₁,tail₁⟩ := first
+    obtain ⟨b,u₂,bs,ran₂,cs₂,tail₂⟩ := second
+    obtain ⟨rfl,rfl⟩ := EST.Out.ok.inj (ran₁.symm.trans ran₂)
+    have same := cs₁.unique cs₂
+    subst bs
+    cases a with
+    | error => exact tail₁.trans tail₂.symm
+    | ok done =>
+      obtain ⟨zs,rfl,tail₁⟩ := tail₁
+      obtain ⟨ws,rfl,tail₂⟩ := tail₂
+      exact congrArg (as ++ ·) (ih tail₁ tail₂)
+
+private theorem LockModel.walk_charges {h : Handle} (model : LockModel h) {tok : Token p}
     {g : Parallel.SpendBatch.Group p} {mode : Mode} {admitted : g.WorkerAdmitted} {chunks : List (List Member)}
     {funded : mode = .strict → g.members.length ≤ h.config.quota.val}
     {prior : DrawHistory} {fits : prior.size ≤ before.flatten.length}
-    {exact : g.chunks h.config.width = before ++ chunks} {out : Collected g mode chunks}
+    {exact : g.chunks h.config.width = before ++ chunks} {result : Except Failure (Collected g mode chunks)}
     (ran : walk h tok g admitted mode invocation funded before chunks exact prior fits history left u =
-        .ok (.ok out) v) :
-    (model.state u).Continues (model.state v) ∧ ∀ e ∈ out.entries, (model.state v).HasEntry e := by
-  induction chunks generalizing before prior history left u with
+        .ok result v) :
+    ∃ cs, walkTrace h tok g admitted mode invocation funded before chunks exact prior fits history left u cs ∧
+      (model.state u).Charges (model.state v) cs ∧
+      ∀ out, result = .ok out → ∀ e ∈ out.entries, (model.state v).HasEntry e := by
+  induction chunks generalizing before prior history left u v with
   | nil =>
     simp only [walk] at ran
     cases ran
-    exact ⟨.same, by cases mode <;> simp [Collected.nil, Collected.entries]⟩
+    refine ⟨[], rfl, .empty .same, ?_⟩
+    intro out eq
+    obtain rfl := Except.ok.inj eq
+    cases mode <;> simp [Collected.nil, Collected.entries]
   | cons head rest ih =>
     simp only [walk] at ran
     obtain ⟨done,a,chunk,ran⟩ := returned_bind ran
+    obtain ⟨first, seen, firstCharges, headEntries⟩ := model.chunk_charges chunk
     cases done with
-    | error => cases ran
+    | error =>
+      cases ran
+      exact ⟨first, ⟨_,_,first,chunk,seen,rfl⟩, firstCharges, by simp⟩
     | ok done =>
-      obtain ⟨more,b,restRan,ran⟩ := returned_bind ran
+      obtain ⟨more,_,restRan,ran⟩ := returned_bind ran
+      obtain ⟨tail, tailTrace, tailCharges, tailEntries⟩ := ih restRan
+      cases ran
+      refine ⟨first ++ tail, ⟨_,a,first,chunk,seen,tail,rfl,tailTrace⟩, firstCharges.append tailCharges, ?_⟩
       cases more with
-      | error => cases ran
-      | ok tail =>
-        cases ran
-        obtain ⟨first, headEntries⟩ := model.chunk_entries chunk
-        obtain ⟨later, tailEntries⟩ := ih restRan
-        refine ⟨first.trans later,fun e member => ?_⟩
+      | error => simp [Except.map]
+      | ok rem =>
+        rintro out eq e member
+        cases eq
         rcases Collected.entries_cons _ _ _ member with first | rest
-        · exact later.hasEntry (headEntries _ first)
-        · exact tailEntries _ rest
+        · exact tailCharges.history.hasEntry (headEntries _ rfl _ first)
+        · exact tailEntries _ rfl _ rest
 
-private theorem LockModel.collect_entries {h : Handle} (model : LockModel h) {t : Token p}
-    {g : Parallel.SpendBatch.Group p} {result : Sum (List Authorization.Shielded.Receipt) (Positive g)}
-    (ran : collect h t g mode invocation u = .ok (.ok result) v) :
-    (model.state u).Continues (model.state v) ∧
-      ∀ positive, result = .inr positive → ∀ e ∈ positive.entries, (model.state v).HasEntry e := by
+private def collectTrace (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p)
+    (mode : Mode) (invocation : Nat) (u : ST.Internal.Void IO.RealWorld) (cs : List Charge) : Prop :=
+  let enter := g.WorkerAdmitted ∧ (mode = .strict → g.members.length ≤ h.config.quota.val)
+  (¬ enter ∧ cs = []) ∨
+    (∃ (admitted : g.WorkerAdmitted) (funded : mode = .strict → g.members.length ≤ h.config.quota.val),
+      walkTrace h t g admitted mode invocation funded [] (g.chunks h.config.width) rfl
+        DrawHistory.empty (Nat.le_refl 0) ByteArray.empty h.config.quota.val u cs)
+
+private theorem collectTrace_unique {h : Handle} {t : Token p} {g : Parallel.SpendBatch.Group p}
+    (first : collectTrace h t g mode invocation u xs) (second : collectTrace h t g mode invocation u ys) :
+    xs = ys := by
+  rcases first with ⟨refused,rfl⟩ | ⟨admitted,funded,first⟩
+  · rcases second with ⟨_,rfl⟩ | ⟨admitted,funded,_⟩
+    · rfl
+    · exact (refused ⟨admitted,funded⟩).elim
+  · rcases second with ⟨refused,_⟩ | ⟨_,_,second⟩
+    · exact (refused ⟨admitted,funded⟩).elim
+    · exact walkTrace_unique first second
+
+private theorem LockModel.collect_charges {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {result : Except Failure (List Authorization.Shielded.Receipt ⊕ Positive g)}
+    (ran : collect h t g mode invocation u = .ok result v) :
+    ∃ cs, collectTrace h t g mode invocation u cs ∧ (model.state u).Charges (model.state v) cs ∧
+      ∀ pos, result = .ok (.inr pos) → ∀ e ∈ pos.entries, (model.state v).HasEntry e := by
   unfold collect at ran
-  split at ran <;> try cases ran
-  split at ran <;> try cases ran
-  split at ran <;> try cases ran
-  split at ran <;> try cases ran
-  split at ran <;> try cases ran
-  obtain ⟨out,w,walked,returned⟩ := returned_bind ran
+  split at ran
+  case isFalse no =>
+    cases ran
+    exact ⟨[], .inl ⟨fun ⟨admitted,_⟩ => no admitted.nonempty, rfl⟩, .empty .same, by simp⟩
+  split at ran
+  case isFalse no =>
+    cases ran
+    exact ⟨[], .inl ⟨fun ⟨admitted,_⟩ => no admitted.withinWorker, rfl⟩, .empty .same, by simp⟩
+  split at ran
+  case isFalse no =>
+    cases ran
+    exact ⟨[], .inl ⟨fun ⟨admitted,_⟩ => no (List.all_eq_true.mpr fun m mem =>
+      (NU8SpendBatch.keyAdmitted_iff m).mpr (admitted.admittedKeys m mem)), rfl⟩, .empty .same, by simp⟩
+  split at ran
+  case isFalse no =>
+    cases ran
+    exact ⟨[], .inl ⟨fun ⟨admitted,_⟩ => no (List.all_eq_true.mpr fun m mem =>
+      decide_eq_true (admitted.signatureSize m mem)), rfl⟩, .empty .same, by simp⟩
+  split at ran
+  case isFalse no =>
+    cases ran
+    exact ⟨[], .inl ⟨fun ⟨_,funded⟩ => no funded, rfl⟩, .empty .same, by simp⟩
+  obtain ⟨out,_,walked,returned⟩ := returned_bind ran
+  obtain ⟨cs, walkedTrace, debits, entries⟩ := model.walk_charges walked
+  cases returned
+  refine ⟨cs, .inr ⟨_,_,walkedTrace⟩, debits, ?_⟩
+  intro pos eq
   cases out with
-  | error => cases returned
+  | error => cases eq
   | ok out =>
-    obtain ⟨history,entries⟩ := model.walk_entries walked
-    have resultEq := (EST.Out.ok.inj returned).1
-    have worldEq := (EST.Out.ok.inj returned).2
-    subst v
-    refine ⟨history,?_⟩
-    rintro positive rfl
     cases mode with
-    | strict => cases resultEq
+    | strict => cases eq
     | conditional =>
       cases out with
-      | error => cases resultEq
+      | error => cases eq
       | ok slice =>
-        have same := Sum.inr.inj (Except.ok.inj resultEq)
-        subst positive
-        exact entries
+        cases eq
+        exact entries _ rfl
 
 private theorem entered_try {body : IO α} {handle : IO.Error → IO α}
     (ran : (try body catch e => handle e) u = .ok out v)
@@ -650,20 +834,40 @@ private theorem entered_try {body : IO α} {handle : IO.Error → IO α}
   | ok x w => simpa [EST.tryCatch, first] using ran
   | error e w => exact (noSuccess e w (by simpa [EST.tryCatch, first] using ran)).elim
 
-/-- Entries actually returned by the real group collector name the exact
-charged requests and finalized rows, including when later work is interleaved
-between locks. This conclusion requires no provider/entropy correctness. -/
-public theorem LockModel.run_entries {h : Handle} (model : LockModel h) {t : Token p}
-    {g : Parallel.SpendBatch.Group p} {pos : Positive g}
-    (ran : run h t g u = .ok (.ok (.inr pos)) v) :
-    (model.state u).Continues (model.state v) ∧ ∀ e ∈ pos.entries, (model.state v).HasEntry e := by
+/-- The exact command-local debit trace: extract only successful reservations
+from the actual recursive chunk commands, even on a refusing group return. -/
+public def ReachedCharges (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p)
+    (u : ST.Internal.Void IO.RealWorld) (cs : List Charge) : Prop :=
+  (∃ e a, startGroup h t u = .ok (.error e) a ∧ cs = []) ∨
+  (∃ mode invocation a, startGroup h t u = .ok (.ok (mode,invocation)) a ∧ collectTrace h t g mode invocation a cs)
+
+public theorem ReachedCharges.unique {h : Handle} {t : Token p} {g : Parallel.SpendBatch.Group p}
+    (first : ReachedCharges h t g u xs) (second : ReachedCharges h t g u ys) : xs = ys := by
+  rcases first with ⟨e,a,ran,rfl⟩ | ⟨mode,inv,a,ran,rest⟩
+  · rcases second with ⟨_,_,_,rfl⟩ | ⟨_,_,_,other,_⟩
+    · rfl
+    · cases (EST.Out.ok.inj (ran.symm.trans other)).1
+  · rcases second with ⟨_,_,other,_⟩ | ⟨mode',inv',a',other,rest'⟩
+    · cases (EST.Out.ok.inj (ran.symm.trans other)).1
+    · obtain ⟨same,rfl⟩ := EST.Out.ok.inj (ran.symm.trans other)
+      obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj same)
+      exact collectTrace_unique rest rest'
+
+public theorem LockModel.run_charges {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {result : Except Failure (List Authorization.Shielded.Receipt ⊕ Positive g)}
+    (ran : run h t g u = .ok result v) :
+    ∃ cs, ReachedCharges h t g u cs ∧ (model.state u).Charges (model.state v) cs ∧
+      ∀ pos, result = .ok (.inr pos) → ∀ e ∈ pos.entries, (model.state v).HasEntry e := by
   unfold run at ran
   obtain ⟨start,a,started,ran⟩ := returned_bind ran
+  have before := model.start_history started
   cases start with
-  | error => cases ran
+  | error e =>
+    cases ran
+    exact ⟨[], .inl ⟨e,_,started,rfl⟩, .empty before, by simp⟩
   | ok info =>
     obtain ⟨mode,invocation⟩ := info
-    obtain ⟨signal,endTry,observed,returned⟩ := returned_bind ran
+    obtain ⟨_,_,observed,returned⟩ := returned_bind ran
     have body := entered_try (handle := fun e => do
       retire h t
       let no ← throw e
@@ -671,27 +875,36 @@ public theorem LockModel.run_entries {h : Handle} (model : LockModel h) {t : Tok
         intro e w handler
         obtain ⟨⟨⟩,_,_,thrown⟩ := returned_bind handler
         cases thrown)
-    obtain ⟨checked,b,collected,tail⟩ := returned_bind body
+    obtain ⟨checked,_,collected,tail⟩ := returned_bind body
+    obtain ⟨cs,trace,paid,all⟩ := model.collect_charges collected
+    have reached : ReachedCharges h t g u cs := .inr ⟨mode,invocation,a,started,trace⟩
     cases checked with
     | error =>
-      obtain ⟨⟨⟩,_,_,rejected⟩ := returned_bind tail
+      obtain ⟨⟨⟩,_,retired,rejected⟩ := returned_bind tail
       cases rejected
       cases returned
-    | ok result =>
-      obtain ⟨settled,c,finished,gave⟩ := returned_bind tail
+      exact ⟨cs,reached,paid.frame before (model.retire_history retired),by simp⟩
+    | ok answer =>
+      obtain ⟨settled,_,finished,gave⟩ := returned_bind tail
+      have final := model.finish_history finished
       cases settled with
       | false =>
         cases gave
         cases returned
+        exact ⟨cs,reached,paid.frame before final,by simp⟩
       | true =>
         cases gave
-        have same : result = .inr pos := Except.ok.inj (EST.Out.ok.inj returned).1
-        have world := (EST.Out.ok.inj returned).2
-        subst v
-        obtain ⟨middle,all⟩ := model.collect_entries collected
-        have final := model.finish_history finished
-        exact ⟨(model.start_history started).trans (middle.trans final),
-          fun e member => final.hasEntry (all _ same e member)⟩
+        cases returned
+        exact ⟨cs,reached,paid.frame before final,fun pos eq e mem => final.hasEntry (all pos eq e mem)⟩
+
+/-- Entries actually returned by the real group collector name the exact
+charged requests and finalized rows. No provider/entropy correctness is required. -/
+public theorem LockModel.run_entries {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {pos : Positive g}
+    (ran : run h t g u = .ok (.ok (.inr pos)) v) :
+    (model.state u).Continues (model.state v) ∧ ∀ e ∈ pos.entries, (model.state v).HasEntry e := by
+  obtain ⟨_,_,charges,all⟩ := model.run_charges ran
+  exact ⟨charges.history, all pos rfl⟩
 
 /-- Joining a returned entry to a later actual snapshot takes only a chain
 of intervening owner steps, not a row/payload correspondence assumption. -/
