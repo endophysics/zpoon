@@ -73,13 +73,18 @@ retained V1 parent root during its history job. Preserve the existing
 rejection for that mismatch against a retained accepted parent, not for other
 native MMR refusals. A supplied root does not establish parent ancestry. -/
 @[no_expose]
-def readCompletion (prepared : Prepared) (receipts : List Receipt) : Except Error Completion :=
-  if exactFailedPrefix prepared prepared.jobs receipts then
+def readCompletionFor (prepared : Prepared) (jobs : List Job) (receipts : List Receipt) :
+    Except Error Completion :=
+  if exactFailedPrefix prepared jobs receipts then
     if receipts.getLast?.any (fun receipt => receipt.job.kind == .historyAppend) &&
         !retainedHeaderMismatch prepared then
       .error .nativeHistoryFailure
     else .error (.rejected .nativeInvalid)
-  else (completeReceipts prepared prepared.jobs receipts 0).mapError .rejected
+  else (completeReceipts prepared jobs receipts 0).mapError .rejected
+
+@[inline]
+def readCompletion (prepared : Prepared) (receipts : List Receipt) : Except Error Completion :=
+  readCompletionFor prepared prepared.jobs receipts
 
 def retainedPlan (before : State) (retained : Option Window) : Except Error (Plan Frontier) :=
   match retained, before.history with

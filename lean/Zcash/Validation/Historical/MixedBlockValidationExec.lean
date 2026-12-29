@@ -132,13 +132,29 @@ private def historyFailure : CheckedHistory.Error → Error
   | .rejected reason => .completion reason
   | error => .history error
 
+inductive ReceiptMode where
+  | native
+  | localOnly
+  deriving DecidableEq
+
+@[inline]
+def ReceiptMode.jobs (mode : ReceiptMode) (scope : Prepared) : List Job :=
+  match mode with
+  | .native => scope.prepared.jobs
+  | .localOnly => residualJobs scope
+
 /-- Only an exact failing Sapling append prefix is a refusal of the
 redundant comparison. Other failures stay with the receipt owner. -/
-def saplingRefused (prepared : Zcash.Validation.Historical.Prepared) (receipts : List Receipt) : Bool :=
+private def saplingRefusedFor (prepared : Zcash.Validation.Historical.Prepared)
+    (jobs : List Job) (receipts : List Receipt) : Bool :=
   match receipts.getLast? with
   | some receipt => receipt.job.kind == .saplingAppend && !receipt.ok &&
-      exactFailedPrefix prepared prepared.jobs receipts
+      exactFailedPrefix prepared jobs receipts
   | none => false
+
+@[no_expose]
+def saplingRefused (prepared : Zcash.Validation.Historical.Prepared) (receipts : List Receipt) : Bool :=
+  saplingRefusedFor prepared prepared.jobs receipts
 
 def compareSapling (native : Completion) (computed : TreeState) : Except Error Completion :=
   if computed = native.sapling then .ok { native with sapling := computed }
@@ -181,14 +197,19 @@ theorem selectSprout_none (scope : Prepared) (completed : Completion) :
 /-- An exact terminal Sprout refusal contradicts a successfully constructed
 local plan. An unrelated terminal refusal still belongs to the old receipt
 checker; an unattached receipt cannot be used to claim either kind of refusal. -/
-def checkSproutRefusal (scope : Prepared) (receipts : List Receipt) : Except Error Unit :=
+def checkSproutRefusalFor (mode : ReceiptMode) (scope : Prepared) (receipts : List Receipt) :
+    Except Error Unit :=
   match receipts.getLast? with
   | some receipt =>
     if (receipt.job.kind == .sproutAppend || receipt.job.kind == .sproutAnchorTrace) &&
-        !receipt.ok && exactFailedPrefix scope.prepared scope.prepared.jobs receipts then
+        !receipt.ok && exactFailedPrefix scope.prepared (mode.jobs scope) receipts then
       .error (.sproutNativeRefusal receipt.job.kind)
     else .ok ()
   | none => .ok ()
+
+@[inline]
+def checkSproutRefusal (scope : Prepared) (receipts : List Receipt) : Except Error Unit :=
+  checkSproutRefusalFor .native scope receipts
 
 structure NoteFinalization where
   selected : CheckedHistory.Selection
@@ -198,14 +219,15 @@ structure NoteFinalization where
 /-- Reject corrupt supplied caches before scheduling any note-tree work or
 interpreting a native append refusal as candidate invalidity. The exact
 receipt fold is reused for both redundant comparisons and MMR finalization. -/
-@[no_expose]
-def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFinalization := do
+private def planNotesFor (mode : ReceiptMode) (scope : Prepared) (receipts : List Receipt) :
+    Except Error NoteFinalization := do
   let selected ← (CheckedHistory.selectWindows scope.prepared).mapError historyFailure
   let inputs ← (NoteTreeValidation.prepare scope.prepared scope.commitments.projection).mapError .noteTree
-  if let some pool := NoteTreeValidation.failedAppend scope.prepared receipts then
+  let jobs := mode.jobs scope
+  if let some pool := NoteTreeValidation.failedAppendFor scope.prepared jobs receipts then
     throw (.noteTree (.nativeRefusal pool))
-  if saplingRefused scope.prepared receipts then throw (.saplingTree .nativeRefusal)
-  let native ← (CheckedHistory.readCompletion scope.prepared receipts).mapError historyFailure
+  if saplingRefusedFor scope.prepared jobs receipts then throw (.saplingTree .nativeRefusal)
+  let native ← (CheckedHistory.readCompletionFor scope.prepared jobs receipts).mapError historyFailure
   -- `finish` and `finishM` have already checked the authorization commitment.
   -- A contradiction in an otherwise successful reply is not a bad header.
   if !Sigops.agrees scope.commitments.projection scope.prepared receipts then throw .sigopsProvider
@@ -214,6 +236,10 @@ def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFi
   let _ ← (SaplingRecovery.check scope.commitments.projection scope.prepared receipts
     native.recovered).mapError .saplingRecovery
   pure ⟨selected, inputs, native⟩
+
+@[no_expose]
+def planNotes (scope : Prepared) (receipts : List Receipt) : Except Error NoteFinalization :=
+  planNotesFor .native scope receipts
 
 @[no_expose]
 def planHistory (checked : HeaderChecked) (notes : NoteFinalization) (completed : Completion) :
@@ -228,19 +254,33 @@ def joinSplitSha (requests : List Zcash.Primitives.Sha256.Batch.Request) :
     List Zcash.Primitives.Sha256.Batch.Reply :=
   requests.map fun request => ⟨request, (Zcash.Primitives.Sha256.hash request.input).val⟩
 
-/-- Checked construction precedes both MMR phases. Neither the old opaque
-append provider nor a caller chooses the installed tree values. -/
-@[no_expose]
-def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+private def checkModernFor (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    (scope : Prepared) (receipts : List Receipt) : Except SaplingAuthorization.Error Unit :=
+  match mode with
+  | .native => SaplingAuthorization.check blake scope.commitments.projection receipts
+  | .localOnly => .ok ()
+
+private def checkV4For (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    (scope : Prepared) (receipts : List Receipt) : Except SaplingAuthorization.Error Unit :=
+  match mode with
+  | .native => SaplingV4.check blake scope.prepared scope.commitments.projection receipts
+  | .localOnly => .ok ()
+
+private abbrev BoundAccepted (scope : Prepared) := { result : Accepted // result.checked.scope = scope }
+
+/-- Shared checked construction. The private local-only specialization has
+no authorization of its own; its caller must furnish the local checker. -/
+private def finishBound (mode : ReceiptMode)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
     (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt)
-    (sprout : Option (SproutReady scope) := none) : Except Error Accepted := do
+    (sprout : Option (SproutReady scope)) : Except Error (BoundAccepted scope) := do
   let checked ← checkHeader blake scope
   let computed ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen)
     (SaplingTreeValidation.plan scope.prepared scope.commitments.projection)).mapError .saplingTree
-  let notes ← planNotes scope receipts
-  let _ ← (SaplingAuthorization.check blake scope.commitments.projection receipts).mapError .saplingInputs
+  let notes ← planNotesFor mode scope receipts
+  let _ ← (checkModernFor mode blake scope receipts).mapError .saplingInputs
   let _ ← (ScriptExecution.check blake scope.commitments.projection scope.prepared receipts).mapError .scriptExecution
-  let _ ← (SaplingV4.check blake scope.prepared scope.commitments.projection receipts).mapError .saplingV4Inputs
+  let _ ← (checkV4For mode blake scope receipts).mapError .saplingV4Inputs
   let _ ← (JoinSplitPlan.check Zcash.Primitives.Sha256.hash blake scope.prepared
     scope.commitments.projection receipts).mapError .joinSplitInputs
   let modern ← (Zcash.Pools.Orchard.NoteTree.Plan.eval (combine sinsemilla)
@@ -251,7 +291,22 @@ def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Si
   let next ← (Plan.eval blake parent).mapError (fun e => .history (.history e))
   let installed ← (Plan.eval blake next).mapError (fun e => .history (.history e))
   let after ← installed.mapError historyFailure
-  pure ⟨checked, receipts, completed, after⟩
+  pure ⟨⟨⟨scope, checked.combined⟩, receipts, completed, after⟩, rfl⟩
+
+@[inline]
+private def finishFor (mode : ReceiptMode)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+    (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt)
+    (sprout : Option (SproutReady scope)) : Except Error Accepted :=
+  (finishBound mode blake sinsemilla pedersen scope receipts sprout).map Subtype.val
+
+/-- Checked construction precedes both MMR phases. Neither the old opaque
+append provider nor a caller chooses the installed tree values. -/
+@[no_expose]
+def finish (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+    (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt)
+    (sprout : Option (SproutReady scope) := none) : Except Error Accepted :=
+  finishFor .native blake sinsemilla pedersen scope receipts sprout
 
 /-- Execute the component header check through the associated BLAKE2b batch
 interface. Transport checking remains inside `combineM`; truthfulness is a
@@ -278,28 +333,37 @@ def noteContext (noteJob : Nat) (scope : Prepared) : NoteTreeStaged.Context :=
 def saplingContext (noteJob : Nat) (scope : Prepared) : SaplingTreeStaged.Context :=
   ⟨noteJob, scope.prepared.block.hash, scope.prepared.before.tip, scope.prepared.block.rawSha256⟩
 
-/-- The real dependency-ordered exchanges use the very same note-tree and
-history plans as pure construction. A refused round cannot feed the MMR. -/
-@[no_expose]
-def finishM [Monad m] (exchange : List Request → m (List Reply))
+private def checkModernForM [Monad m] (mode : ReceiptMode)
+    (exchange : List Request → m (List Reply)) (job : Nat)
+    (scope : Prepared) (receipts : List Receipt) : m (Except SaplingAuthorization.Error Unit) :=
+  match mode with
+  | .native => SaplingAuthorization.checkM exchange job scope.commitments.projection receipts
+  | .localOnly => pure (.ok ())
+
+private def checkV4ForM [Monad m] (mode : ReceiptMode)
+    (exchange : List Request → m (List Reply)) (job : Nat)
+    (scope : Prepared) (receipts : List Receipt) : m (Except SaplingAuthorization.Error Unit) :=
+  match mode with
+  | .native => SaplingV4.checkM exchange job scope.prepared scope.commitments.projection receipts
+  | .localOnly => pure (.ok ())
+
+private def finishBoundM [Monad m] (mode : ReceiptMode) (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
     (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
     (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt)
-    (sprout : Option (SproutReady scope) := none) : m (Except Error Accepted) :=
+    (sprout : Option (SproutReady scope)) : m (Except Error (BoundAccepted scope)) :=
   (do
     let checked ← ExceptT.mk (checkHeaderM exchange job scope)
     let tree ← ExceptT.mk ((·.mapError Error.saplingTreeTransport) <$>
       SaplingTreeStaged.run saplingExchange (saplingContext noteJob scope)
         (SaplingTreeValidation.plan scope.prepared scope.commitments.projection))
     let computed ← ExceptT.mk (pure (tree.mapError Error.saplingTree))
-    let notes ← ExceptT.mk (pure (planNotes scope receipts))
-    let _ ← ExceptT.mk ((·.mapError Error.saplingInputs) <$>
-      SaplingAuthorization.checkM exchange job scope.commitments.projection receipts)
+    let notes ← ExceptT.mk (pure (planNotesFor mode scope receipts))
+    let _ ← ExceptT.mk ((·.mapError Error.saplingInputs) <$> checkModernForM mode exchange job scope receipts)
     let _ ← ExceptT.mk ((·.mapError Error.scriptExecution) <$>
       ScriptExecution.checkM exchange job scope.commitments.projection scope.prepared receipts)
-    let _ ← ExceptT.mk ((·.mapError Error.saplingV4Inputs) <$>
-      SaplingV4.checkM exchange job scope.prepared scope.commitments.projection receipts)
+    let _ ← ExceptT.mk ((·.mapError Error.saplingV4Inputs) <$> checkV4ForM mode exchange job scope receipts)
     let _ ← ExceptT.mk ((·.mapError Error.joinSplitInputs) <$>
       JoinSplitPlan.checkM (fun requests => pure (joinSplitSha requests)) exchange job scope.prepared
         scope.commitments.projection receipts)
@@ -312,7 +376,28 @@ def finishM [Monad m] (exchange : List Request → m (List Reply))
     let next ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .parent parent)
     let installed ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .next next)
     let after ← ExceptT.mk (pure (installed.mapError historyFailure))
-    pure (⟨checked, receipts, completed, after⟩ : Accepted) : ExceptT Error m Accepted).run
+    pure ⟨⟨⟨scope, checked.combined⟩, receipts, completed, after⟩, rfl⟩ : ExceptT Error m (BoundAccepted scope)).run
+
+@[inline]
+private def finishForM [Monad m] (mode : ReceiptMode) (exchange : List Request → m (List Reply))
+    (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
+    (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
+    (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
+    (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt)
+    (sprout : Option (SproutReady scope)) : m (Except Error Accepted) :=
+  (·.map Subtype.val) <$> finishBoundM mode exchange historyExchange noteExchange saplingExchange
+    job noteJob scope receipts sprout
+
+/-- The real dependency-ordered exchanges use the very same note-tree and
+history plans as pure construction. A refused round cannot feed the MMR. -/
+@[no_expose]
+def finishM [Monad m] (exchange : List Request → m (List Reply))
+    (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
+    (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
+    (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
+    (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt)
+    (sprout : Option (SproutReady scope) := none) : m (Except Error Accepted) :=
+  finishForM .native exchange historyExchange noteExchange saplingExchange job noteJob scope receipts sprout
 
 /-- Pure selected completion of the already bound Sprout construction. -/
 def finishSprout (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
