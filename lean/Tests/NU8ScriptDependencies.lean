@@ -2912,6 +2912,8 @@ run_cmd do
     (``ConcreteSpend.ordinary, [``ConcreteSpend.nonzero, ``AnchorCut.originOrDiscrepancy,
       ``OutputOrigin.verify, ``VerifiedCreator.openingOrFailure]),
     (``OutputOrigin.verify, [``Zcash.Validation.Historical.UtxoProvenance.ConcreteV4OutputAt.extract,
+      ``Zcash.Validation.Historical.UtxoProvenance.SaplingOutputAt.selectRetainedCreator,
+      ``Zcash.Validation.Historical.UtxoProvenance.RetainedSaplingCreator.verify,
       ``OldOutputsAt.outputOpening, ``V7BundleAt.outputOpening]),
     (``ConcreteSpend.installedIndex, [``Insertion.global]),
     (``ConcreteSpend.checkedSteps, [``v7PairedInstalledNet, ``V7BundleAt.net, ``v7InstalledNet]),

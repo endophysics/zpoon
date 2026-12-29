@@ -127,7 +127,9 @@ image's checked transition, the original Spend and its resolved context.
 checks a separate binding message. Ordered proof extraction is conditional.
 `ConcreteSpend.nonzero` compares the chosen historical V4–V6 or suffix
 V5–V7 Output at its position, with path, point and commitment failure
-alternatives. A repeated root does not identify a unique history cut.
+alternatives. Creator verification and extraction concern the selected
+coordinate on the retained historical edge or the accepted suffix, not
+other histories. A repeated root does not identify a unique history cut.
 `zero` waives membership alone; `checkedSteps` ties the same assignment
 to the economic row. Freshness uses the current inventory, even for an
 old anchor. The validator never requests a private opening. These results
@@ -143,9 +145,11 @@ observations. `SaplingV4.check` and `checkM` compare each Spend's own
 anchor, the ordered proof inputs and the ZIP 243 common message, including
 the binding signature of a nonempty bundle with zero balance. This is not
 the V5/V6 shared-anchor layout. Verify the selected opening with
-`AcceptedV4SaplingLifecycle.matchCreator`; `publishedV4SaplingLifecycle`
-selects the installed Spend, not an arbitrary candidate. A modern Spend
-can use the same verified V4 creator. For zero value no origin is asserted.
+`RetainedV4SaplingLifecycle.matchCreator`; `publishedV4SaplingLifecycle`
+selects the installed Spend, not an arbitrary candidate. Both V4 and
+modern Spend consumers use the creator edge's parent, original bytes,
+receipt time and accepted result. Equal projected outputs on a different
+deployment cannot supply its call. For zero value no origin is asserted.
 
 `Zcash.Chain.Historical.SproutJoinSplit` connects the original transaction
 signature and each selected PHGR or Groth16 proof to both installed leaves,
