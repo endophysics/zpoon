@@ -81,7 +81,7 @@ theorem SproutAssignments.extend_retained {blake added}
   have lt : i < base.records.reverse.length := by
     obtain ⟨_, _, edgeAt, _⟩ := original
     exact (List.getElem?_eq_some_iff.mp edgeAt).1
-  simp only [SproutAssignments.extend, dif_pos lt, SproutAssignment.onPath, and_self]
+  simp only [SproutAssignments.extend, dite_eq_left lt, SproutAssignment.onPath, and_self]
 
 theorem SproutLifecycle.rewind {generation keys}
     (current : SproutLifecycle p script native circuit sha512 tip)
