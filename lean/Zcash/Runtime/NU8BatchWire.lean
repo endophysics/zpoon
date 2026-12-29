@@ -21,7 +21,7 @@ private def request (p : Parallel.Plan) (limits : Limits) (job : MixedShielded.J
     Except String (Request p) := do
   let (j,i) := job
   let packet ← NU8RedJubjub.request p.owner.session p.mixed limits i j
-  let group := (select p i).filter (fun g => !g.members.isEmpty && g.members.length ≤ 16)
+  let group := (select p i).filter Batch.eligible
   return ⟨j,i,if group.isSome then packet.setObjVal! "skipSpendAuth" (toJson true) else packet,group⟩
 
 private def wireError : String → Acceptance.Failure

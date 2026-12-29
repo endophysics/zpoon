@@ -90,6 +90,8 @@ theorem Answers.entries_positive (r : Answers p) (e : OwnedEntry) (found : e ∈
 
 def Answers.audited (r : Answers p) : Bool := r.shielded.any Reply.audited
 
+def eligible (g : Group p) : Bool := !g.members.isEmpty && g.members.length ≤ 16
+
 /-- Association consumes the exact source order. The dependent group has the
 same plan as the whole vector; its physical slot must equal the slot that
 is being discharged even if two bundles have the same encoded payload. -/
@@ -99,7 +101,7 @@ def check (i : Nat) (j : MixedShielded.Job) : Reply p → Except MixedShielded.F
       if e.receipts.all Receipt.accepted then .ok () else .error .invalid
     else .error .association
   | .aggregate g e _ =>
-    if g.position == i && Residual.associated g e then
+    if g.position == i && eligible g && Residual.associated g e then
       if e.accepted then .ok () else .error .invalid
     else .error .association
 
@@ -209,7 +211,7 @@ theorem scan_sound {p : Parallel.Plan} {i : Nat} {js : List MixedShielded.Job} {
           split at head
           · rename_i accepted
             simp only [Bool.and_eq_true] at checked
-            have same : g.position = i := beq_iff_eq.mp checked.1
+            have same : g.position = i := beq_iff_eq.mp checked.1.1
             have jEq : j = .modern g.modern := by
               have atJ := original 0 j rfl
               rw [Nat.add_zero,← same,group_at g] at atJ
