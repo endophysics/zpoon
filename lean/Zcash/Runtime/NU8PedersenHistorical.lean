@@ -147,8 +147,8 @@ private theorem finallyReturn {x : IO α} {cleanup : IO β}
     · cases ran
   · split at ran <;> cases ran
 
-private theorem captureMode {old scriptJob proj prep rows capture profile}
-    (ran : Returned (ScriptTrace.capture old scriptJob proj prep rows true false profile) capture) :
+private theorem captureMode {old scriptJob proj prep rows capture profile jobs}
+    (ran : Returned (ScriptTrace.capture old scriptJob proj prep rows true false profile jobs) capture) :
     capture.concrete = true := by
   obtain ⟨s,t,ran⟩ := ran
   unfold ScriptTrace.capture at ran
@@ -210,7 +210,7 @@ private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (Bra
           · simp only [equal, ↓reduceIte] at ran
             obtain ⟨capture,returned,ran⟩ := transportBind ran
             have captured : Returned (ScriptTrace.capture old.note.path job scope.commitments.projection
-                scope.prepared selected old.localHash false old.script) capture := by
+                scope.prepared selected old.localHash false old.script (BranchProbe.jobs old scope)) capture := by
               obtain ⟨s,t,ran⟩ := returned
               obtain ⟨step,w,attempt,rest⟩ := returned_bind ran
               change EST.tryCatch _ _ s = _ at attempt
@@ -321,8 +321,10 @@ private theorem branchReturned {b c x ok} {script : ScriptLocal.Profile}
 private theorem attemptReturned {old cap use c x ok}
     (ran : Returned (BranchProbe.attemptWith old cap use (localSprout := false) c x) (.ok ok)) :
     ∃ b, Returned (BranchProbe.backend old) b ∧
-      Returns ((if old.script.enabled then Branch.validateScriptsM (use b) old.script
-        else Branch.validateM (use b)) c x) (.ok ok) := by
+      Returns ((match old.localSapling with
+        | some keys => Branch.validateLocalM keys (use b) old.script false
+        | none => if old.script.enabled then Branch.validateScriptsM (use b) old.script
+          else Branch.validateM (use b)) c x) (.ok ok) := by
   obtain ⟨s,t,ran⟩ := ran
   unfold BranchProbe.attemptWith at ran
   by_cases blocked : c.generation ≥ cap
@@ -342,10 +344,17 @@ private theorem attemptReturned {old cap use c x ok}
       cases out with
       | error => cases (EST.Out.ok.inj done).1; simp at eq
       | ok result =>
-        have same := (EST.Out.ok.inj done).1
-        rcases eq with eq | eq
-        · cases eq; cases same; exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
-        · cases eq; cases same
+        cases result with
+        | error => cases (EST.Out.ok.inj done).1; simp at eq
+        | ok accepted =>
+          cases audit : accepted.localAuthorization <;> simp only [audit] at done
+          case' some =>
+            obtain ⟨⟨⟩,_,_,done⟩ := returned_bind done
+          all_goals
+            have same := (EST.Out.ok.inj done).1
+            rcases eq with eq | eq
+            · cases eq; cases same; exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
+            · cases eq; cases same
     · rename_i failure w halted
       obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
       obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
@@ -413,7 +422,9 @@ theorem observed {sha old p traces memo book budget session c x ok}
         exact (EST.Out.ok.inj ran).1
     subst out
     obtain ⟨b,ran,returned⟩ := attemptReturned ⟨_,_,entered⟩
-    obtain ⟨hs,hb,auth⟩ := backend providers ran
+    have native : Providers sha {old with localSapling := none} :=
+      ⟨providers.localHash, providers.sha, providers.resources⟩
+    obtain ⟨hs,hb,auth⟩ := backend native ran
     obtain ⟨scope,e,start,middle,done⟩ := branchReturned returned
     obtain ⟨eb,ei,en,es⟩ := wrapper (auth _ _) middle
     have prepared := NU8HistoricalStagedIO.prepare hb hs b.job c.active.state

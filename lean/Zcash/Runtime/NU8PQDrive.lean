@@ -555,8 +555,65 @@ private theorem eventMeter_refines (ctx limit body fuel count state events) :
     simp only [eventMeter, diagnosticEventsLoop, V7PQ.diagnoseLoop]
     split <;> constructor <;> rfl
   | succ fuel ih =>
+    have visit n s tail :
+        (eventMeter ctx limit body fuel n s tail).1 + 1 =
+          1 + diagnosticEventsLoop ctx limit body fuel n s tail ∧
+        (eventMeter ctx limit body fuel n s tail).2 = V7PQ.diagnoseLoop ctx limit body fuel n s tail :=
+      ⟨(congrArg (· + 1) (ih n s tail).1).trans (Nat.add_comm _ _), (ih n s tail).2⟩
     simp only [eventMeter, diagnosticEventsLoop, V7PQ.diagnoseLoop]
-    repeat' first | (solve | simp_all [Nat.add_comm]) | split
+    split
+    · exact ⟨rfl, rfl⟩
+    · cases Zcash.Pools.Transparent.Script.step body state.pc with
+      | none => exact ⟨rfl, rfl⟩
+      | some ins =>
+        dsimp only
+        generalize PQ.VM.advance ctx body state ins = step
+        generalize
+          PQ.VM.dispatch (fun _ _ => .done (.ok 0)) limit count ins.start ins.opcode step = plan
+        cases plan with
+        | done result =>
+          cases result with
+          | error => exact ⟨rfl, rfl⟩
+          | ok =>
+            cases step with
+            | hash => exact ⟨rfl, rfl⟩
+            | done result =>
+              cases result with
+              | error => exact ⟨rfl, rfl⟩
+              | ok next => exact ih count next events
+            | check _ sig resume =>
+              dsimp only
+              cases sig.isEmpty
+              · exact ⟨rfl, rfl⟩
+              · cases resume false with
+                | error => exact ⟨rfl, rfl⟩
+                | ok next => exact ih count next events
+        | hash =>
+          cases step <;> cases events <;> try exact ⟨rfl, rfl⟩
+          case hash.cons _ _ resume event tail =>
+            cases event with
+            | verify => exact ⟨rfl, rfl⟩
+            | hash _ _ _ output =>
+              dsimp only
+              cases PQ.VM.stackFailure (resume output) with
+              | some => exact ⟨rfl, rfl⟩
+              | none => exact visit count (resume output) tail
+        | verify =>
+          cases step <;> cases events <;> try exact ⟨rfl, rfl⟩
+          case check.cons _ _ resume event tail =>
+            cases event with
+            | hash => exact ⟨rfl, rfl⟩
+            | verify _ _ _ accepted =>
+              dsimp only
+              cases accepted
+              · exact ⟨rfl, rfl⟩
+              · cases resume true with
+                | error => exact ⟨rfl, rfl⟩
+                | ok next =>
+                  dsimp only
+                  cases PQ.VM.stackFailure next with
+                  | some => exact ⟨rfl, rfl⟩
+                  | none => exact visit (count + 1) next tail
 
 private theorem diagnosticEventsLoop_bound (ctx limit body fuel count state events) :
     diagnosticEventsLoop ctx limit body fuel count state events ≤ fuel := by

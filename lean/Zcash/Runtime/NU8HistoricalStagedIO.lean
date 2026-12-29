@@ -717,18 +717,24 @@ private theorem saplingRun {α : Type} {send} (law : ∀ q r, Returns (send q) r
     intro _
     exact success_pure _
 
-private theorem map_error {x : Transport (Except ε α)} {p : Except ε α}
-    (h : Success x p) (e : ε → δ) :
-    Success (Functor.map (·.mapError e) x)
-      (Functor.map (f := Id) (Except.mapError e) p) := by
+private theorem mapStage {x : Transport (Except ε α)} {p : Except ε α}
+    {f : Except ε α → Except δ β}
+    (refused : ∀ e b, f (.error e) ≠ .ok b) (h : Success x p) :
+    Success (Functor.map f x) (f p) := by
   intro a r
   obtain ⟨value,observed,done⟩ := transport_bind (x := x)
-    (f := fun b => pure (Except.mapError e b)) r
+    (f := fun b => pure (f b)) r
   cases value with
-  | error reason => cases pure_returns done
+  | error reason => exact (refused reason a (pure_returns done)).elim
   | ok v =>
     rw [h v observed]
     exact pure_returns done
+
+private theorem map_error {x : Transport (Except ε α)} {p : Except ε α}
+    (h : Success x p) (e : ε → δ) :
+    Success (Functor.map (·.mapError e) x)
+      (Functor.map (f := Id) (Except.mapError e) p) :=
+  mapStage (f := Except.mapError e) (by intro _ _ eq; cases eq) h
 
 private theorem liftedStage {x : Transport (Except ε α)} {p : Except ε α}
     {f : α → ExceptT ε Transport β} {g : α → ExceptT ε Id β}
@@ -758,7 +764,11 @@ theorem finish {send history note sapling} (blake : BlakeReplies send) (hash : H
     (j n scope rows) :
     Success (MixedBlockValidation.finishM send history note sapling j n scope rows)
       (ConcreteBlake.finishM (m := Id) ConcreteSinsemilla.exchange ConcretePedersen.exchange j n scope rows) := by
-  unfold ConcreteBlake.finishM MixedBlockValidation.finishM
+  unfold ConcreteBlake.finishM MixedBlockValidation.finishM MixedBlockValidation.finishForM
+  apply mapStage (f := fun r => r.map Subtype.val)
+  · intro _ _ eq
+    cases eq
+  unfold MixedBlockValidation.finishBoundM MixedBlockValidation.checkModernForM MixedBlockValidation.checkV4ForM
   apply liftedStage (checkHeader blake _ _)
   intro checked
   apply liftedStage (map_error (saplingRun pedersen _ _) _)
