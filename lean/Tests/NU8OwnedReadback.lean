@@ -56,6 +56,14 @@ example (r : ReservedChunk) (row : TicketReadback) (different : row.gate.quota �
   | true => exact (different (TicketReadback.checked_gate h).2.2.2.2.2.2.1).elim
 
 private def failureControls (base : System.FilePath) : IO Unit := do
+  let retry ← IO.ofExcept (Json.parse (← IO.FS.readFile (base / "preflight-retry.json")))
+  let retried ← IO.ofExcept (readClosedLedger retry)
+  unless retried.cap == 1 && retried.issued.length == 1 && retried.conditionalTickets == [0] &&
+      retried.acceptedGroups == [(2, [0])] do throw (IO.userError "preflight changed retry attribution")
+  let falseClaim ← IO.ofExcept (replaceFirst retry "reports" fun report =>
+    pure (report.setObjVal! "conditionalRanges" (toJson [[0, 2, 0]])))
+  if (readClosedLedger falseClaim).isOk then throw (IO.userError "preflight claimed the retry ticket")
+  IO.println "preflight transport-eof: no debit, retry owns ticket 0, borrowed range rejected"
   for cause in ["entropy", "draw-check", "abandoned"] do
     let raw ← IO.ofExcept (Json.parse (← IO.FS.readFile (base / (cause ++ ".json"))))
     let ledger ← IO.ofExcept (readClosedLedger raw)

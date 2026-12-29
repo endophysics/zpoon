@@ -14,7 +14,7 @@ import subprocess
 from threading import Lock
 from time import monotonic
 
-from lean_artifacts import PROJECT_MODULES
+from lean_artifacts import PROJECT_MODULES, checked_lean_toolchain
 from lean_header import imports_from, read_header
 from nu8_acceptance_exact import exact
 from nu8_parallel_batch_focus import ORIGINALS, _original
@@ -122,7 +122,7 @@ def _launch(stack, capture, lane, command, cwd):
 
 
 def _sources(source):
-    files = [CRATE / path for path in RUST_FILES]
+    files = [Path('toolchains.lock.toml'), *(CRATE / path for path in RUST_FILES)]
     # Seal the reader's transitive Python dependencies without importing any
     # module from the candidate source tree.
     files += [Path('tools') / (name + '.py') for name in (
@@ -259,12 +259,23 @@ class _ReadFrames:
         require(next(self.rows, None) is None, 'unassociated worker frames')
 
 
-def _identity(out, data):
+def _identity(out, source, data):
     lean, native = (data['launches'][name] for name in ('lean', 'native'))
+    binaries = lean['executables']
     require(lean['argv'] == ['lake', '--offline', 'env', 'lean', '--run', str(WORKER)] and lean['cwd'] == 'lean'
-            and lean['system'] in ('Darwin', 'Linux') and set(lean['executables']) == {'lake', 'lean'}
-            and all(re.fullmatch('[0-9a-f]{64}', entry['sha256']) and '4.37.1' in entry['version']
-                    and name == entry['binary'] for name, entry in lean['executables'].items()), 'Lean launch identity')
+            and set(binaries) == {'lake', 'lean'} and binaries['lean']['sha256'] != binaries['lake']['sha256']
+            and all(name == entry['binary'] and re.fullmatch('[0-9a-f]{64}', entry['sha256'])
+                    for name, entry in binaries.items()), 'Lean launch identity')
+    version = binaries['lean']['version']
+    pin = checked_lean_toolchain(source, version)
+    target = {('Darwin', 'arm64'): r'arm64-apple-darwin\d+(?:\.\d+)*',
+              ('Linux', 'x86_64'): 'x86_64-unknown-linux-gnu'}.get((lean['system'], lean['machine']))
+    release = re.escape(pin['release'].removeprefix('v'))
+    commit = pin['source_commit']
+    require(target and re.fullmatch(rf'Lean \(version {release}, {target}, commit {commit}, Release\)', version),
+            'Lean compiler target or build identity')
+    require(re.fullmatch(rf'Lake version [^ ]+\+{commit[:7]} \(Lean version {release}\)', binaries['lake']['version']),
+            'Lake build identity')
     with (out / NATIVE_ACTOR).open('rb') as stream:
         header = stream.read(20)
     require(header[:6] == b'\x7fELF\x02\x01' and header[18:20] == b'\x3e\x00', 'native launch architecture')
@@ -287,14 +298,14 @@ def check(out: Path, source: Path = ROOT):
     exact(data['format'], 2, 'pilot format')
     exact(data['sources'], _sources(source), 'pilot source seals')
     exact(data['files'], _seal_directory(out), 'pilot file seals')
-    _identity(out, data)
+    _identity(out, source, data)
     original = _original(out)
     exact(data['v7_source'], dict(file='cases/h601.raw', sha256=digest(out / 'h601.raw')), 'retained V7 identity')
     ledger = data['transcript']
     exact(ledger['cap'], 8, 'owned session cap')
     lean, native = (_ReadFrames(out, lane) for lane in ('lean', 'native'))
     summary = _check_session(ledger, data['groups'], list(_plans(original)), lean, native)
-    return dict(summary, nativeActor=data['launches']['native']['sha256'])
+    return dict(summary, nativeActor=data['launches']['native']['sha256'], leanActor=data['launches']['lean'])
 
 
 def _check_session(ledger, groups, expected, lean, native):

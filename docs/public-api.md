@@ -189,7 +189,12 @@ not just completed calls. Its bound is `B(2^-128 + δ + μtransport)`
 under original plan coverage, conditional entropy coupling and a bound on
 transport mismatch. `OwnedSession.readback` matches the entire recorded ticket
 row to the supplied coupling path; `collect` checks the actual individual
-vectors against the original roster before the guarantee applies. There is no native arithmetic assumption for the local fold.
+vectors against the original roster before the guarantee applies.
+`ClosedLedger.execution_bound` links the collector to the same contiguous
+`Execution.Observed` segment, entered-prefix resource limits and the original
+`Session.original_action_error_le` event. It also requires full typed job
+ownership: an encoded roster alone does not identify a prepared candidate.
+There is no native arithmetic assumption for the local fold.
 
 The opt-in owner `tools/nu8_parallel_batch_owner.py` takes `Session(B)` with
 `0 ≤ B ≤ 1024`. It checks the active selection and reserves a slot under the
@@ -205,7 +210,8 @@ invocation, and retires the channel after uncertain delivery. Only the key and
 roster gate runs before debit; the signature prefix belongs to the reserved
 slot. The owner checkpoints observed allocations and individual outcomes.
 `NU8SpendBatch.readClosedLedger` joins those observations in issue order,
-including charged losses and retries. Its selected roster is authenticated
+including charged losses and retries. Failure of transport before entry
+does not consume a ticket. Its selected roster is authenticated
 separately by the original V7 source check. A changed-message control is not
 an original authorization claim. JSON interpretation, live owner integrity,
 compiled code and OS entropy are external boundaries.

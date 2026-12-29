@@ -182,15 +182,21 @@ def cutoff(root, output):
     cutoff_check(output)
 
 
+def cutoff_driver(output):
+    expected = [f'{v}-{height}:pure=unsupportedNu8:staged=unsupportedNu8'
+                for v in ('v5', 'v6') for height in (600, 601)]
+    expected.extend(['raw-unflagged-7-600:preflight=format', 'v4-joinsplit-600:preflight=format'])
+    require((output / 'old.stdout').read_text().splitlines() == expected and not (output / 'old.stderr').read_bytes(),
+            'old-format capability results differ')
+    return expected
+
+
 def cutoff_check(output):
     require(load(output / 'commands.json') == {
         'commands': [['lake', 'build', 'historical_nu8_raw_probe', '+Tests.HistoricalSourceDomain'],
                      ['lake', 'env', 'lean', DRIVER], ['<raw-probe>']],
         'exit': [0, 0, 0], 'rawProbe': content(output / 'raw-probe')}, 'capability command identity differs')
-    expected = [f'{v}-{height}:pure=unsupportedNu8:staged=unsupportedNu8'
-                for v in ('v5', 'v6') for height in (600, 601)]
-    require((output / 'old.stdout').read_text().splitlines() == expected and not (output / 'old.stderr').read_bytes(),
-            'old-format capability results differ')
+    expected = cutoff_driver(output)
     ids = list(raw_cases(output / 'raw.stdout'))
     require(len(ids) == len(RAW_CASES) + 1 and set(ids) == set(RAW_CASES) | {'draft-registries'} and
             not (output / 'raw.stderr').read_bytes(), 'raw capability observations differ')

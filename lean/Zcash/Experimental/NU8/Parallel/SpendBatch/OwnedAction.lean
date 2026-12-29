@@ -114,7 +114,8 @@ private def collectSteps (g : Group p) (c : CollectionContext) (width : Width) (
         issued.members = xs ∧ issued.prior = prior ∧ issued.width = width ∧
         issued.plan.owner.session = p.owner.session ∧ issued.plan.owner.generation = p.owner.generation ∧
         issued.group.position = g.position ∧ issued.group.occurrence = g.occurrence ∧
-        issued.group.members = g.members then
+        issued.group.members = g.members ∧ issued.plan.owner.realization = p.owner.realization ∧
+        issued.plan.owner.limits = p.owner.limits then
       if checked : e.row.check e.request = true then
         let trial := e.trial
         match verdict : trial.sample.reply.verdict with
@@ -157,6 +158,306 @@ prefix remains visible in the session readback and range theorem. -/
   if g.members.isEmpty || decide (16 < g.members.length ∨ (mode = .strict ∧ quota.val < g.members.length)) then none
   else collectSteps g c width mode quota 0 quota.val DrawHistory.empty (g.chunks width)
     (entries.filter fun e => e.row.gate.epoch == c.invocation)
+
+/-- Work of a checked completed exchange. The actual individual vector,
+when present, is counted separately from the completed aggregate. -/
+def OwnedEntry.completedCharge (e : OwnedEntry) : ChunkWork Member.canDecode :=
+  ⟨e.row.members, .completed (parsedCoefficientCount Member.canDecode e.row.members),
+    match e.row.individual with
+    | .reply actual => actual.length
+    | _ => 0⟩
+
+private theorem OwnedEntry.completedCharge_eq {e : OwnedEntry} {xs : List Member}
+    (members : e.row.members = xs) (count : (match e.row.individual with
+      | .reply actual => actual.length
+      | _ => 0) = n) :
+    e.completedCharge = ⟨xs, .completed (parsedCoefficientCount Member.canDecode xs), n⟩ := by
+  subst xs n
+  rfl
+
+private theorem OwnedEntry.completed_readback {e : OwnedEntry} (checked : e.row.check e.request = true)
+    (verdict : e.trial.sample.reply.verdict = .ok bit) :
+    ∃ bytes, e.row.allocation = .bytes bytes ∧ e.row.aggregate = .reply e.trial.sample.reply ∧
+      bytes.size = 16 * e.completedCharge.aggregate.requested := by
+  have matched := TicketReadback.checked_matches checked e.latent
+  have delivered := not_not.mp (not_or.mp (e.trial.sample_matches_iff.mp matched)).2
+  have localVerdict : e.trial.expected.verdict = .ok bit := delivered ▸ verdict
+  change (e.trial.input.execute e.trial.latent).verdict = .ok bit at localVerdict
+  generalize inputEq : e.trial.input = input at localVerdict
+  cases input with
+  | allocation bytes extent =>
+    obtain ⟨allocation, delivered⟩ := TicketReadback.allocation_readback inputEq
+    exact ⟨bytes, allocation, delivered, by
+      simpa only [completedCharge, AggregateWork.completed, AggregateWork.requested,
+        TicketReadback.checked_members checked, Opportunity.drawCount, encodingPrefixLength,
+        parsedCoefficientCount, parsedMembers] using extent.symm⟩
+  | fillFailure needs =>
+    simp [LocalInput.execute, Opportunity.evaluateLocal_eq_evaluate, LocalInput.operations,
+      Opportunity.evaluate, needs] at localVerdict
+  | lostAllocation | unavailable | timeout | cancelled | abandoned | transport =>
+    simp [LocalInput.execute, Opportunity.evaluateLocal_eq_evaluate, LocalInput.operations,
+      Opportunity.evaluate] at localVerdict
+
+private structure StepsProjection {p : Parallel.Plan} (g : Group p) (width : Width)
+    (mode : Mode) (i quota : Nat) {prior chunks entries} (collected : OwnedCollection prior chunks entries) where
+  execution : Run g width mode i quota chunks
+  accounting : execution.Accounting Member.canDecode
+  individuals : execution.IndividualsMatch Member.individual
+  verdictExact : execution.verdict = collected.verdict
+  receiptsExact : execution.observedIndividuals = collected.observedIndividuals
+  chargesExact : accounting.charges = entries.map OwnedEntry.completedCharge
+  allocationExact : ∀ e ∈ entries,
+    ∃ bytes, e.row.allocation = .bytes bytes ∧ e.row.aggregate = .reply e.trial.sample.reply ∧
+      bytes.size = 16 * e.completedCharge.aggregate.requested
+  issued : ∀ o ∈ entries.map OwnedEntry.observation, o.sample.issued = o.opportunity.site
+  exchanges : (entries.map OwnedEntry.observation).map Observation.wireExchange = execution.aggregateExchanges
+  admittedKeys : ∀ m ∈ chunks.flatten, m.ActionKeyAdmitted
+
+private theorem OwnedEntry.site_eq {p : Parallel.Plan} {g : Group p} {e : OwnedEntry}
+    (owner : e.request.opportunity.plan.owner = p.owner)
+    (position : e.request.opportunity.group.position = g.position)
+    (widthEq : e.request.opportunity.width = width) (members : e.request.opportunity.members = xs)
+    (range : e.request.range = (i * width.val, xs.length)) :
+    e.request.opportunity.site = g.chunkSite width i xs := by
+  have ord : e.request.opportunity.before.length = i := by
+    apply Nat.eq_of_mul_eq_mul_right width.property.1
+    simpa only [ReservedChunk.range, widthEq] using congrArg Prod.fst range
+  simp only [Opportunity.site, Group.chunkSite, Group.owned, widthEq, members, ord, owner, position]
+
+private theorem OwnedEntry.completed_exchange {p : Parallel.Plan} {g : Group p} {e : OwnedEntry}
+    (site : e.request.opportunity.site = g.chunkSite width i xs)
+    (checked : e.row.check e.request = true) (verdict : e.trial.sample.reply.verdict = .ok bit) :
+    e.observation.wireExchange = (g.chunkSite width i xs, some (.ok (bit, 16 * e.request.opportunity.drawCount))) := by
+  have matched := TicketReadback.checked_matches checked e.latent
+  have bytes := (e.request.opportunity.completed (matched.2 ▸ verdict)).2.2
+  rw [← matched.2] at bytes
+  change e.trial.sample.reply.randomBytes = _ at bytes
+  simp only [Observation.wireExchange, Observation.wireReply, OwnedEntry.observation,
+    site, verdict, bytes, Option.map_some]
+
+private def observedAnswers (xs : List Member) (actual : List Bool) (agree : actual = xs.map Member.individual) :
+    Individuals xs where
+  receipts := List.zipWith Member.receipt xs actual
+  exactCalls := by
+    rw [agree, zipReceipts]
+    induction xs with
+    | nil => rfl
+    | cons => simp [serialReceipts, Member.receipt]
+
+private theorem prependAllocation {e : OwnedEntry} (checked : e.row.check e.request = true)
+    (verdict : e.trial.sample.reply.verdict = .ok bit)
+    (tail : ∀ x ∈ entries, ∃ bytes, x.row.allocation = .bytes bytes ∧
+      x.row.aggregate = .reply x.trial.sample.reply ∧ bytes.size = 16 * x.completedCharge.aggregate.requested) :
+    ∀ x ∈ e :: entries, ∃ bytes, x.row.allocation = .bytes bytes ∧
+      x.row.aggregate = .reply x.trial.sample.reply ∧ bytes.size = 16 * x.completedCharge.aggregate.requested := by
+  intro x mem
+  rcases List.mem_cons.mp mem with rfl | later
+  · exact OwnedEntry.completed_readback checked verdict
+  · exact tail x later
+
+private theorem prependIssued {e : OwnedEntry} (checked : e.row.check e.request = true)
+    (tail : ∀ o ∈ entries.map OwnedEntry.observation, o.sample.issued = o.opportunity.site) :
+    ∀ o ∈ (e :: entries).map OwnedEntry.observation, o.sample.issued = o.opportunity.site := by
+  intro o h
+  rcases List.mem_cons.mp h with rfl | later
+  · exact (TicketReadback.checked_matches checked _).1
+  · exact tail o later
+
+private theorem prependKeys {e : OwnedEntry} (members : e.request.opportunity.members = xs)
+    (tail : ∀ m ∈ chunks.flatten, m.ActionKeyAdmitted) :
+    ∀ m ∈ (xs :: chunks).flatten, m.ActionKeyAdmitted := by
+  intro m found
+  rcases List.mem_append.mp found with head | later
+  · have inPartition : m ∈ (e.request.opportunity.group.chunks e.request.opportunity.width).flatten := by
+      rw [e.request.opportunity.exact, List.flatten_append, List.flatten_cons]
+      exact List.mem_append_right _ (List.mem_append_left _ (members ▸ head))
+    exact e.request.admitted.admittedKeys m (by
+      simpa only [Group.chunks, partition_exact] using inPartition)
+  · exact tail m later
+
+private theorem collectedSteps_project {p : Parallel.Plan} {g : Group p} {width : Width}
+    {c : CollectionContext} {mode : Mode} {quota : Quota} {i remaining : Nat}
+    {prior : DrawHistory} {chunks : List (List Member)} {entries : List OwnedEntry}
+    {run : OwnedCollection prior chunks entries}
+    (collected : collectSteps g c width mode quota i remaining prior chunks entries = some run)
+    (accepted : run.verdict = .ok none)
+    (owner : ∀ e ∈ entries, e.request.opportunity.plan.owner = p.owner) :
+    Nonempty (StepsProjection g width mode i remaining run) := by
+  cases chunks with
+  | nil =>
+    cases entries with
+    | nil =>
+      cases collected
+      exact ⟨⟨.done, .done, trivial, rfl, rfl, rfl, by simp, by simp, rfl, by simp⟩⟩
+    | cons => contradiction
+  | cons xs chunks =>
+    cases entries with
+    | nil => contradiction
+    | cons e entries =>
+      simp only [collectSteps] at collected
+      split at collected
+      · rename_i context
+        obtain ⟨_, range, members, _, widthEq, _, _, position, _, _, _, _⟩ := context
+        split at collected
+        · rename_i checked
+          split at collected
+          · cases entries with
+            | nil => cases collected; contradiction
+            | cons => contradiction
+          · rename_i bit verdict
+            have matched := TicketReadback.checked_matches checked e.latent
+            have admit := (e.request.opportunity.completed (matched.2 ▸ verdict)).1
+            let history := e.request.opportunity.prior.append e.trial.sample.raw admit
+            have site := OwnedEntry.site_eq (owner _ List.mem_cons_self) position widthEq members range
+            have exchange := OwnedEntry.completed_exchange site checked verdict
+            let a : Aggregate g width i xs := ⟨bit, 16 * e.request.opportunity.drawCount⟩
+            have accounted := (Observation.completed_report (a := a) exchange matched).1
+            have rowMembers := (TicketReadback.checked_members checked).trans members
+            have ownerTail := fun x (mem : x ∈ entries) => owner x (List.mem_cons_of_mem _ mem)
+            split at collected
+            · rename_i positive
+              split at collected
+              · rename_i noIndividual
+                cases next : collectSteps g c width mode quota (i + 1) remaining history chunks entries with
+                | none => simp [history, next] at collected
+                | some tail =>
+                  simp only [history, next] at collected
+                  cases collected
+                  obtain ⟨seen⟩ := collectedSteps_project next accepted ownerTail
+                  exact ⟨{
+                    execution := .certified positive.1 ⟨a, positive.2⟩ seen.execution
+                    accounting := .certified accounted seen.accounting
+                    individuals := seen.individuals
+                    verdictExact := seen.verdictExact
+                    receiptsExact := seen.receiptsExact
+                    chargesExact := by
+                      simp only [Run.Accounting.charges, List.map_cons, seen.chargesExact,
+                        OwnedEntry.completedCharge_eq (n := 0) rowMembers (by simp only [noIndividual])]
+                    allocationExact := prependAllocation checked verdict seen.allocationExact
+                    issued := prependIssued checked seen.issued
+                    exchanges := by
+                      simp only [List.map_cons, exchange, seen.exchanges, Run.aggregateExchanges, a]
+                    admittedKeys := prependKeys members seen.admittedKeys }⟩
+              · contradiction
+            · rename_i notPositive
+              split at collected
+              · split at collected
+                · cases entries with
+                  | nil => cases collected; contradiction
+                  | cons => contradiction
+                · contradiction
+              · rename_i enough
+                split at collected
+                · cases entries with
+                  | nil => cases collected; contradiction
+                  | cons => contradiction
+                · cases entries with
+                  | nil => cases collected; contradiction
+                  | cons => contradiction
+                · rename_i actual observed
+                  have agree : actual = xs.map Member.individual := by
+                    simpa only [members] using TicketReadback.checked_individual checked observed
+                  have need : mode.needsIndividuals bit := by
+                    cases mode with
+                    | strict => trivial
+                    | conditional =>
+                      cases bit with
+                      | false => rfl
+                      | true => exact (notPositive ⟨rfl, rfl⟩).elim
+                  cases next : collectSteps g c width mode quota (i + 1) (remaining - xs.length) history chunks entries with
+                  | none => simp [history, next] at collected
+                  | some tail =>
+                    simp only [history, next] at collected
+                    cases collected
+                    have acceptedTail : tail.verdict = .ok none := by
+                      cases done : tail.verdict with
+                      | error => simp [OwnedCollection.prependIndividuals, done, Except.map] at accepted
+                      | ok failed =>
+                        simp only [OwnedCollection.prependIndividuals, done, Except.map,
+                          Except.ok.injEq, Option.or_eq_none_iff] at accepted
+                        rw [accepted.2]
+                    obtain ⟨seen⟩ := collectedSteps_project next acceptedTail ownerTail
+                    exact ⟨{
+                      execution := .individual a need (Nat.le_of_not_gt enough) (observedAnswers xs actual agree) seen.execution
+                      accounting := .individual accounted seen.accounting
+                      individuals := ⟨by
+                        change List.zipWith Member.receipt xs actual = serialReceipts Member.individual xs
+                        rw [agree, zipReceipts], seen.individuals⟩
+                      verdictExact := by simp only [Run.verdict, OwnedCollection.prependIndividuals,
+                        observedAnswers, seen.verdictExact]
+                      receiptsExact := by simp only [Run.observedIndividuals, OwnedCollection.prependIndividuals,
+                        observedAnswers, seen.receiptsExact]
+                      chargesExact := by
+                        simp only [Run.Accounting.charges, List.map_cons, seen.chargesExact,
+                          OwnedEntry.completedCharge_eq (n := xs.length) rowMembers (by
+                            simp only [observed, agree, List.length_map])]
+                      allocationExact := prependAllocation checked verdict seen.allocationExact
+                      issued := prependIssued checked seen.issued
+                      exchanges := by
+                        simp only [List.map_cons, exchange, seen.exchanges, Run.aggregateExchanges, a]
+                      admittedKeys := prependKeys members seen.admittedKeys }⟩
+        · contradiction
+      · contradiction
+termination_by chunks.length
+
+/-- A successful collector result is the existing execution on the same
+source group and exact exchanges. The accounting follows the returned
+individual vectors and the aggregate reports, not a second run. -/
+structure OwnedGroupRun.Projection {p : Parallel.Plan} {g : Group p} {width : Width}
+    {c : CollectionContext} {entries : List OwnedEntry} (run : OwnedGroupRun g width c entries)
+    {mode : Mode} {quota : Quota} where
+  execution : Execution g width mode quota
+  observed : execution.Observed
+    ((entries.filter fun e => e.row.gate.epoch == c.invocation).map OwnedEntry.observation)
+  individuals : execution.IndividualsMatch Member.individual
+  accounting : execution.Accounting Member.canDecode
+  accepted : execution.verdict = .ok none
+  receiptsExact : execution.observedIndividuals = run.observedIndividuals
+  chargesExact : accounting.charges =
+    (entries.filter fun e => e.row.gate.epoch == c.invocation).map OwnedEntry.completedCharge
+  allocationExact : ∀ e ∈ entries.filter (fun e => e.row.gate.epoch == c.invocation),
+    ∃ bytes, e.row.allocation = .bytes bytes ∧ e.row.aggregate = .reply e.trial.sample.reply ∧
+      bytes.size = 16 * e.completedCharge.aggregate.requested
+
+/-- The executable checks compare roster, scope coordinates, realization and
+limits. Structural owner equality additionally attributes the backing
+candidate; matching bytes or operational coordinates does not imply it. -/
+theorem OwnedGroupRun.project {p : Parallel.Plan} {g : Group p} {width : Width}
+    {c : CollectionContext} {entries : List OwnedEntry} {mode : Mode} {quota : Quota}
+    {run : OwnedGroupRun g width c entries} (collected : collect g width mode quota c entries = some run)
+    (accepted : run.verdict = .ok none)
+    (owner : ∀ e ∈ entries.filter (fun e => e.row.gate.epoch == c.invocation),
+      e.request.opportunity.plan.owner = p.owner) :
+    Nonempty (run.Projection (mode := mode) (quota := quota)) := by
+  unfold collect at collected
+  split at collected
+  · contradiction
+  · rename_i preflight
+    have checks := Bool.or_eq_false_iff.mp (Bool.eq_false_of_not_eq_true preflight)
+    have within := not_or.mp (of_decide_eq_false checks.2)
+    obtain ⟨seen⟩ := collectedSteps_project collected accepted owner
+    exact ⟨⟨seen.execution, {
+      nonempty := List.length_pos_iff.mpr (List.isEmpty_eq_false_iff.mp checks.1)
+      withinWorker := Nat.le_of_not_gt within.1
+      admittedKeys := by simpa only [Group.chunks, partition_exact] using seen.admittedKeys
+      preflight := fun strict => Nat.le_of_not_gt fun short => within.2 ⟨strict, short⟩
+      issued := seen.issued
+      exactExchanges := seen.exchanges
+      drawHistory := run.drawHistory }, seen.individuals, seen.accounting,
+      seen.verdictExact.trans accepted, seen.receiptsExact, seen.chargesExact, seen.allocationExact⟩⟩
+
+/-- An accepted projected execution for a contiguous invocation belongs to
+the existing original-Action event if that Action is invalid. -/
+theorem OwnedGroupRun.Projection.actionError {p : Parallel.Plan} {g : Group p} {width : Width}
+    {c : CollectionContext} {entries : List OwnedEntry} {quota : Quota}
+    {run : OwnedGroupRun g width c entries} (projection : run.Projection (mode := .conditional) (quota := quota))
+    {before after : List OwnedEntry}
+    (contiguous : entries = before ++ entries.filter (fun e => e.row.gate.epoch == c.invocation) ++ after)
+    {a : Action} (invalid : ¬ RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature) :
+    ActionError g width quota a (entries.map OwnedEntry.observation) :=
+  ⟨projection.execution, _, before.map OwnedEntry.observation, after.map OwnedEntry.observation,
+    by simpa only [List.map_append] using congrArg (List.map OwnedEntry.observation) contiguous,
+    projection.observed, projection.accepted, projection.individuals, invalid⟩
 
 private theorem collected_original_action {p : Parallel.Plan} {g : Group p} {i : Nat} {a : Action}
     {entries : List OwnedEntry} {c : CollectionContext} {width : Width}

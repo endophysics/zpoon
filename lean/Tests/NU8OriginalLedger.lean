@@ -3,13 +3,15 @@ module
 import all Zcash.Runtime.NU8Acceptance
 meta import Zcash.Runtime.NU8Acceptance
 import Zcash.Runtime.NU8RedJubjub
-import Zcash.Runtime.NU8SpendReadback
+public import Zcash.Runtime.NU8SpendReadback
 meta import Zcash.Runtime.NU8SpendReadback
 
 namespace Tests.NU8OriginalLedger
 
 open Lean Zcash.Experimental.NU8 Zcash.Experimental.NU8.Acceptance
 open Zcash.Experimental.NU8.Parallel.SpendBatch
+open Zcash.Experimental.NU8.Authorization.Shielded (Action)
+open Zcash.Primitives
 open Zcash.Runtime Zcash.Runtime.NU8SpendBatch
 open Zcash.Runtime.LegacyIdentity (decodeHex encodeHex)
 
@@ -78,7 +80,8 @@ private def prepare (parentDir originalDir : System.FilePath)
 private def width : Width := ⟨2, by decide, by decide⟩
 private def quota : Quota := ⟨0, by decide⟩
 
-private def reservation (g : Parallel.SpendBatch.Group p) (c : CollectionContext) : Option ReservedChunk := do
+private def reservation (g : Parallel.SpendBatch.Group p) (c : CollectionContext) :
+    Option {r : ReservedChunk // r.opportunity.plan = p} := do
   let admitted := fun (m : Member) => keyAdmitted m && decide (m.signature.size = 64)
   if h : 0 < g.members.length ∧ g.members.length ≤ 16 ∧ g.members.all admitted = true then
     have admits (m) (mem : m ∈ g.members) : m.ActionKeyAdmitted ∧ m.signature.size = 64 := by
@@ -87,9 +90,9 @@ private def reservation (g : Parallel.SpendBatch.Group p) (c : CollectionContext
     | [xs] =>
       let s : Opportunity := ⟨p, g, width, [], xs, [], parts, h.2.1, fun m mem => (admits m mem).1,
         DrawHistory.empty, Nat.le_refl 0⟩
-      return ⟨s, .conditional, quota, c.lane, c.invocation, c.requestBytes,
+      return ⟨⟨s, .conditional, quota, c.lane, c.invocation, c.requestBytes,
         ⟨h.1, h.2.1, fun m mem => (admits m mem).1, fun m mem => (admits m mem).2⟩,
-        fun impossible => by cases impossible⟩
+        fun impossible => by cases impossible⟩, rfl⟩
     | _ => none
   else none
 
@@ -141,71 +144,239 @@ private def checkTransport (dir : System.FilePath) (input plan : Json) : IO Unit
         (← reply.getObjVal? "result") == (← row.getObjVal? "aggregateReply") do
       throw "aggregate request/reply differs from the ledger checkpoint"
 
-/-- The probability statement is for a coupled experiment supplied by the
-consumer. A checked transcript is one coordinate, not evidence for the law
-or for source/recorder authenticity. -/
-private theorem originalAction {p : Parallel.Plan} {g : Parallel.SpendBatch.Group p} {ledger : ClosedLedger} {i : Nat}
-    {s : OwnedSession ledger.cap} {path : s.Coordinates} {c : CollectionContext}
-    {checked : CheckedGroup ledger s path g width quota c}
-    (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
-    (decoded : readClosedLedger raw = .ok ledger)
-    (accepted : ledger.accept s path g width quota c = some checked)
-    (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport) (law : s.Law δ μtransport) :
-    s.probability (OwnedActionError g width quota c a) ≤
-      (ledger.cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) :=
-  (ClosedLedger.original_action_error_le source selected decoded accepted δnonneg μnonneg law).2.2.2.1
+/-- Lay out each ideal `Fin` coordinate in exactly sixteen little-endian bytes. -/
+private def encodeAllocation (raw : Draws coefficientSpace n) : ByteArray :=
+  let slots := (byteDrawsEquiv n).symm raw
+  ⟨Array.ofFn fun i : Fin (16 * n) =>
+    UInt8.ofNat (slots ⟨i.val / 16, by have := i.isLt; omega⟩
+      ⟨i.val % 16, Nat.mod_lt _ (by decide)⟩).val⟩
 
-/-- Embed only the recorded coordinate. This row function is not a model
-of fresh draws, and is never supplied with a `Law` proof. -/
-private def observed (a : OwnedAttempt) (w : a.World) :
-    (cap : Nat) → Option (Sigma (@OwnedSession.Coordinates cap))
-  | 1 => some ⟨.issue a (fun _ => .stop), .issue w .stop⟩
-  | _ => none
+private theorem encodeAllocation_size (raw : Draws coefficientSpace n) :
+    16 * n = (encodeAllocation raw).size := by
+  simp [encodeAllocation, ByteArray.size]
 
-private def report (ledger : ClosedLedger) (g : Parallel.SpendBatch.Group p) (c : CollectionContext)
-    (r : ReservedChunk) : IO Unit := do
-  let [row] := ledger.issued | throw (IO.userError "expected one original ticket")
-  require ledger.controlTickets.isEmpty "unexpected primitive control"
-  let .bytes allocation := row.allocation | throw (IO.userError "original allocation not delivered")
-  if extent : 16 * r.opportunity.drawCount = allocation.size then
-    let a : OwnedAttempt := ⟨r, 0, fun _ => row⟩
-    let some ⟨s, path⟩ := observed a (r.opportunity.rawOfAllocation allocation extent, 0) ledger.cap
-      | throw (IO.userError "expected cap 1")
-    let some checked := ledger.accept s path g width quota c
-      | throw (IO.userError "original ledger replay or checked group collector failed")
-    let [entry] := checked.back.entries | throw (IO.userError "expected one checked entry")
-    let .allocation used _ := entry.trial.input | throw (IO.userError "checked entry has no delivered allocation")
-    require (used == allocation) "checked trial did not use the transported allocation"
-    let run := checked.run
-    let ranges := run.certified.map fun e => (e.request.range.1, e.request.range.2, e.row.sequence)
-    let actual ← match run.verdict with
-      | .ok none => pure "accepted"
-      | .ok (some _) => pure "rejected"
-      | .error _ => pure "refused"
-    require (actual == "accepted" && ranges == [(0, 2, 0)] && run.observedIndividuals.isEmpty &&
-        ledger.conditionalTickets == run.certified.map (·.row.sequence)) "unexpected original conditional verdict/ranges"
-    if claimed : 0 ∈ ledger.conditionalTickets then
-      have _equation := ledger.reported checked.replayed claimed
-      IO.println (Json.mkObj [("height", toJson (601 : Nat)), ("occurrence", toJson g.occurrence),
-        ("status", toJson actual), ("conditionalRanges", toJson (ranges.map fun (start, count, ticket) => [start, count, ticket])),
-        ("allocation", toJson (encodeHex used)), ("charged", toJson checked.back.entries.length),
-        ("cap", toJson ledger.cap), ("publication", toJson "none")]).compress
-    else throw (IO.userError "the checked equation ticket was not reported")
-  else throw (IO.userError "original allocation does not cover the entered prefix")
+private theorem decodeEncodeAllocation (raw : Draws coefficientSpace n) :
+    localDraws (encodeAllocation raw) n (encodeAllocation_size raw) = raw := by
+  rw [localDraws_eq_byteDraws]
+  apply (byteDrawsEquiv n).symm.injective
+  simp only [Equiv.symm_apply_apply]
+  funext j k
+  apply Fin.ext
+  have within : 16 * j.val + k.val < 16 * n := by have := j.isLt; have := k.isLt; omega
+  change ((encodeAllocation raw).data[16 * j.val + k.val]'(by
+    change 16 * j.val + k.val < (encodeAllocation raw).size
+    rwa [← encodeAllocation_size raw])).toNat = _
+  simp only [encodeAllocation, Array.getElem_ofFn]
+  have div : (16 * j.val + k.val) / 16 = j.val := by have := k.isLt; omega
+  have mod : (16 * j.val + k.val) % 16 = k.val := by have := k.isLt; omega
+  simp only [div, mod]
+  exact Nat.mod_eq_of_lt (Fin.isLt _)
+
+/-- Every world delivers exactly that coordinate's bytes to the executable
+local sampler. The sealed row and its aggregate bit are not inputs to this
+function. This one-slot example starts at empty group history. -/
+private def localAttempt (r : ReservedChunk) (session : Nat) : OwnedAttempt := ⟨r, 0, fun (raw, _) =>
+  let bytes := encodeAllocation raw
+  let t : LocalTrial r.opportunity :=
+    ⟨.allocation bytes (encodeAllocation_size raw), raw, .local⟩
+  let reply := t.expected
+  let individual := match reply.verdict with
+    | .error _ => .notRun
+    | .ok bit =>
+      if (r.mode == .strict || !bit) && r.opportunity.members.length ≤ r.quota.val then
+        .reply (r.opportunity.members.map Member.individual)
+      else .notRun
+  let gate : EntryGate := ⟨session, r.invocation, r.requestBytes, r.lane, r.range,
+    r.mode, r.quota, r.opportunity.width⟩
+  ⟨0, gate, r.opportunity.members, some r.opportunity.drawCount, some ByteArray.empty,
+    .bytes bytes, .reply reply, individual⟩⟩
+
+private def oneSlot (a : OwnedAttempt) (cap : Nat) (one : cap = 1) : OwnedSession cap :=
+  one.symm ▸ (.issue a (fun _ => .stop) : OwnedSession 1)
+
+private def oneCoordinate (a : OwnedAttempt) (w : a.World) (one : cap = 1) :
+    (oneSlot a cap one).Coordinates := by
+  subst cap
+  exact .issue w .stop
+
+private theorem oneSlotPlan (a : OwnedAttempt) (one : cap = 1)
+    (trace : (oneSlot a cap one).toSession.Trace os) (o : Observation) (mem : o ∈ os) :
+    o.opportunity.plan = a.request.opportunity.plan := by
+  subst cap
+  change (Session.step a.coupled (fun _ => .stop)).Trace os at trace
+  cases trace with
+  | step _ _ w tail =>
+    cases tail
+    exact congrArg (·.opportunity.plan) (List.mem_singleton.mp mem)
+
+/-- A separate deterministic control exercises the same model with an all-zero
+allocation. It must own its abort at that coordinate, and must not substitute
+for the original successful delivery at the captured coordinate. -/
+private def checkDrawCheck (input : Json) (r : ReservedChunk) (session : Nat)
+    (captured : r.opportunity.Raw) (used : ByteArray) : IO Unit := do
+  let control ← IO.ofExcept (readClosedLedger input)
+  let [row] := control.issued | throw (IO.userError "expected one draw-check control ticket")
+  let .bytes bytes := row.allocation | throw (IO.userError "draw-check control has no allocation")
+  require (control.cap == 1 && bytes.data.all (· == 0) && bytes != used &&
+    control.controlTickets.isEmpty && control.conditionalTickets.isEmpty) "not the zero-draw original control"
+  if extent : 16 * r.opportunity.drawCount = bytes.size then
+    let zeros := localDraws bytes r.opportunity.drawCount extent
+    let a := localAttempt r session
+    let alternate := a.row (zeros, 0)
+    require (alternate.allocation == .bytes bytes &&
+        alternate.aggregate == .reply ⟨.error .drawCheck, some bytes.size⟩ &&
+        alternate.individual == .notRun && alternate.check r) "alternate coordinate did not screen and abort"
+    let controlAttempt := localAttempt r control.session
+    let controlTree := oneSlot controlAttempt 1 rfl
+    require (controlTree.readback control.session (oneCoordinate controlAttempt (zeros, 0) rfl) [row]).isSome
+      "draw-check control did not match its own attempted coordinate"
+    let s := oneSlot a 1 rfl
+    require (s.readback session (oneCoordinate a (captured, 0) rfl) [alternate]).isNone
+      "another allocation replaced the ticket at the captured coordinate"
+  else throw (IO.userError "draw-check control allocation extent differs from the original prefix")
+
+/-- Successful terminal checking keeps the exact prepared selection, coupling
+coordinate and typed collector result together. It confers no publication. -/
+public structure OriginalResult (input : Json) (p : Parallel.Plan) where
+  private mk ::
+  group : Parallel.SpendBatch.Group p
+  selectedGroup : select p 0 = some group
+  action : Action
+  selectedAction : group.bundle.actions[0]? = some action
+  context : CollectionContext
+  width : Width
+  quota : Quota
+  ledger : ClosedLedger
+  decoded : readClosedLedger input = .ok ledger
+  session : OwnedSession ledger.cap
+  coordinate : session.Coordinates
+  checked : CheckedGroup ledger session coordinate group width quota context
+  accepted : ledger.accept session coordinate group width quota context = some checked
+  ownerExact : ∀ e ∈ checked.back.entries.filter (fun e => e.row.gate.epoch == context.invocation),
+    e.request.opportunity.plan.owner = p.owner
+  allocation : ByteArray
+  issuedAllocation : ledger.issued[0]?.map (·.allocation) = some (.bytes allocation)
+  reported : 0 ∈ ledger.conditionalTickets
+  certified : 0 ∈ checked.run.certified.map (·.row.sequence)
+
+/-- This equation is for the collector's own ticket and the original
+transported bytes, not just another evaluation on the same roster. -/
+@[expose] public def OriginalResult.ExactEquation (result : OriginalResult input p) : Prop :=
+  ∃ e ∈ result.checked.run.certified, result.checked.back.entries[0]? = some e ∧
+    ∃ (extent : 16 * e.request.opportunity.drawCount = result.allocation.size),
+      e.trial.input = .allocation result.allocation extent ∧
+      ∃ (full : e.request.opportunity.drawCount = e.request.opportunity.members.length)
+        (d : Fin e.request.opportunity.members.length → RedPallas.DecodedInputs),
+        (∀ j : Fin e.request.opportunity.members.length, e.request.opportunity.members[j.val].decode = some (d j)) ∧
+        signedMSM e.request.opportunity.members d (fun j => e.trial.sample.raw (Fin.cast full.symm j)) = .identity
+
+public theorem OriginalResult.equation (result : OriginalResult input p) : result.ExactEquation := by
+  obtain ⟨e, inRange, ticket⟩ := List.mem_map.mp result.certified
+  have entry := result.checked.back.certified_at_ticket inRange |>.1
+  rw [ticket] at entry
+  obtain ⟨_, e', atTicket, issued, _, _, _, _, _, ⟨bytes, extent, received, consumed⟩, equation⟩ :=
+    result.ledger.reported result.checked.replayed result.reported
+  have same := Option.some.inj (entry.symm.trans atTicket)
+  subst e'
+  have allocation : bytes = result.allocation := by
+    simpa [issued, received] using result.issuedAllocation
+  subst bytes
+  exact ⟨e, inRange, entry, extent, consumed, equation⟩
+
+/-- Assurance for Action 0 of the actual selected original group. Its local
+equation is exact; the error bound is unconditional over the declared
+experiment, not posterior after the captured success. Plan coverage and
+the law, including their applicability to the original runtime, are
+external. The checked capture proves no OS entropy or recorder fidelity. -/
+public theorem OriginalResult.guarantee (result : OriginalResult input p)
+    (source : p.Coverage sha q) (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport)
+    (law : result.session.Law δ μtransport) :
+    result.ExactEquation ∧
+    result.session.probability (OwnedActionError result.group result.width result.quota result.context result.action) ≤
+      (result.ledger.cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) ∧
+    result.session.toSession.probability (ActionError result.group result.width result.quota result.action) ≤
+      (result.ledger.cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) :=
+  ⟨result.equation, (ClosedLedger.original_action_error_le source result.selectedAction
+    result.decoded result.accepted δnonneg μnonneg law).2.2.2.1,
+    (ClosedLedger.execution_bound source result.selectedAction result.decoded result.accepted
+      result.ownerExact δnonneg μnonneg law).2.2⟩
+
+private def expectPlan (input : Json) : IO Json := do
+  let [plan] ← IO.ofExcept (input.getObjValAs? (List Json) "plans")
+    | throw (IO.userError "expected one original selection")
+  return plan
+
+public def checkOriginal (input drawCheck : Json) (p : Parallel.Plan) : IO (OriginalResult input p) := do
+  let plan ← expectPlan input
+  match decoded : readClosedLedger input with
+  | .error err => throw (IO.userError err)
+  | .ok ledger =>
+    match selectedGroup : select p 0 with
+    | none => throw (IO.userError "missing original H601 Ironwood group")
+    | some g =>
+      match selectedAction : g.bundle.actions[0]? with
+      | none => throw (IO.userError "missing original first Ironwood Action")
+      | some action => do
+        let c ← IO.ofExcept (checkSource g plan)
+        let some r := reservation g c | throw (IO.userError "original group did not admit its full chunk")
+        if one : ledger.cap = 1 then
+          require ledger.controlTickets.isEmpty "unexpected primitive control"
+          match issued : ledger.issued with
+          | [row] =>
+            match delivered : row.allocation with
+            | .bytes allocation =>
+              if extent : 16 * r.val.opportunity.drawCount = allocation.size then
+                let raw := localDraws allocation r.val.opportunity.drawCount extent
+                let a := localAttempt r.val ledger.session
+                let s := oneSlot a ledger.cap one
+                let coordinate := oneCoordinate a (raw, 0) one
+                match accepted : ledger.accept s coordinate g width quota c with
+                | none => throw (IO.userError "original ledger replay or checked group collector failed")
+                | some checked => do
+                  checkDrawCheck drawCheck r.val ledger.session raw allocation
+                  if reported : 0 ∈ ledger.conditionalTickets then
+                    if tickets : ledger.conditionalTickets = checked.run.certified.map (·.row.sequence) then
+                      return {
+                        group := g, selectedGroup, action, selectedAction, context := c, width, quota
+                        ledger, decoded, session := s, coordinate, checked, accepted, allocation, reported
+                        certified := tickets ▸ reported
+                        issuedAllocation := by simp [issued, delivered]
+                        ownerExact := by
+                          intro e mem
+                          have inTrace := List.mem_map_of_mem (f := OwnedEntry.observation) (List.mem_filter.mp mem).1
+                          exact congrArg (·.owner) ((oneSlotPlan a one checked.back.trace _ inTrace).trans r.property)
+                      }
+                    else throw (IO.userError "reported and certified tickets differ")
+                  else throw (IO.userError "the checked equation ticket was not reported")
+              else throw (IO.userError "original allocation does not cover the entered prefix")
+            | _ => throw (IO.userError "original allocation not delivered")
+          | _ => throw (IO.userError "expected one original ticket")
+        else throw (IO.userError "expected cap 1")
+
+private def report (result : OriginalResult input p) : IO Unit := do
+  -- Same source, generation and Action list, different typed worker limits.
+  let other := { p with owner := { p.owner with limits := { p.owner.limits with workers := p.owner.limits.workers + 1 } } }
+  let some alternate := select other 0 | throw (IO.userError "missing alternate owner selection")
+  require (alternate.members == result.group.members &&
+    (collect alternate result.width .conditional result.quota result.context result.checked.back.entries).isNone)
+    "collector accepted an identically encoded group with a different owner"
+  let run := result.checked.run
+  let ranges := run.certified.map fun e => [e.request.range.1, e.request.range.2, e.row.sequence]
+  require (ranges == [[0, 2, 0]] && run.observedIndividuals.isEmpty) "unexpected original conditional ranges"
+  IO.println (Json.mkObj [("height", toJson (601 : Nat)), ("occurrence", toJson result.group.occurrence),
+    ("status", toJson "accepted"), ("conditionalRanges", toJson ranges),
+    ("allocation", toJson (encodeHex result.allocation)), ("charged", toJson result.checked.back.entries.length),
+    ("cap", toJson result.ledger.cap), ("publication", toJson "none")]).compress
 
 public def _root_.main (args : List String) : IO Unit := do
   let [evidenceDir, originalDir, parentDir, sha, blake, native, pq, pqSha, lockSha, shielded] := args
     | throw (IO.userError "expected evidence-dir original-dir parent-dir sha blake native pq pq-sha lock-sha shielded")
   let evidenceDir : System.FilePath := evidenceDir
   let input ← readJson (evidenceDir / "session.json")
-  let ledger ← IO.ofExcept (readClosedLedger input)
-  let [plan] ← IO.ofExcept (input.getObjValAs? (List Json) "plans")
-    | throw (IO.userError "expected one original selection")
+  let drawCheck ← readJson (evidenceDir / "draw-check.json")
+  let plan ← expectPlan input
   checkTransport evidenceDir input plan
   let p ← prepare parentDir originalDir sha blake native pq pqSha lockSha shielded plan
-  let some g := select p 0 | throw (IO.userError "missing original H601 Ironwood group")
-  let c ← IO.ofExcept (checkSource g plan)
-  let some r := reservation g c | throw (IO.userError "original group did not admit its full chunk")
-  report ledger g c r
+  report (← checkOriginal input drawCheck p)
 
 end Tests.NU8OriginalLedger

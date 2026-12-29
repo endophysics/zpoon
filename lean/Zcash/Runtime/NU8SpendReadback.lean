@@ -154,7 +154,7 @@ private def readTicket (serial session : Nat) (plan row : Json) (chunk : Option 
 /-- Recompute the public verdict from the ordered deliveries. The raw report
 may not replace a failed fallback, label quota exhaustion a rejection, or
 claim a conditional range after its owner has been retired. -/
-private def checkReport (report : Json) (issued : Array Json) (cap used : Nat) : Except String Unit := do
+private def checkReport (report : Json) (issued : Array Json) (cap used entered : Nat) : Except String Unit := do
   let req ← report.getObjVal? "request"
   let (_, members) ← readMembers req
   let mode ← req.getObjValAs? String "mode"
@@ -170,7 +170,15 @@ private def checkReport (report : Json) (issued : Array Json) (cap used : Nat) :
   let mut refusal := if !conditional && remaining < members.length then some "quota" else none
   let mut positives := #[]
   let mut offset := 0
-  for chunk in (← report.getObjValAs? (Array Json) "chunks") do
+  let chunks ← report.getObjValAs? (Array Json) "chunks"
+  -- The key gate and native open precede reservation. These failures have
+  -- no ticket, even if the same source later enters under a new epoch.
+  if refusal.isNone && chunks.isEmpty && entered == 0 then
+    if let some cause := reason then
+      if ["transport-retired", "transport-io", "transport-frame", "transport-eof", "transport-timeout",
+          "lean-association", "lean-keys"].contains cause ||
+          (cause == "native-open" && (← laneOf report) == .compare) then refusal := reason
+  for chunk in chunks do
     let n ← chunk.getObjValAs? Nat "count"
     let ticket ← chunk.getObjValAs? (Option Nat) "ticket"
     let bit ← chunk.getObjValAs? (Option Bool) "aggregate"
@@ -266,7 +274,7 @@ public def readClosedLedger (ledger : Json) : Except String ClosedLedger := do
       entered := entered + 1
     if mode != "serial" && chunks.size > entered then throw "report for an unissued ticket"
     if let some r := report then
-      checkReport r issued cap tickets.size
+      checkReport r issued cap tickets.size entered
       let mut certified := #[]
       for range in (← r.getObjValAs? (List (List Nat)) "conditionalRanges") do
         let [_, _, serial] := range | throw "invalid positive range"
@@ -325,6 +333,34 @@ open Zcash.Experimental.NU8.Parallel (Plan)
 open Zcash.Experimental.NU8.Authorization.Shielded (Action)
 open Zcash.Primitives
 
+/-- A terminal invocation occupies one contiguous segment in issue order.
+Do not splice two runs with the same label around an intervening ticket. -/
+private def oneSegment (selected : α → Bool) (inside : Bool) : List α → Bool
+  | [] => true
+  | x :: xs =>
+    if selected x then oneSegment selected true xs
+    else if inside then !(xs.any selected) else oneSegment selected false xs
+
+private theorem segment_parts {selected : α → Bool} {xs : List α} {inside : Bool}
+    (ok : oneSegment selected inside xs = true) :
+    ∃ before after, xs = before ++ xs.filter selected ++ after ∧ (inside = true → before = []) := by
+  induction xs generalizing inside with
+  | nil => exact ⟨[], [], rfl, by simp⟩
+  | cons x xs ih =>
+    by_cases keep : selected x = true
+    · obtain ⟨before, after, cut, atHead⟩ := ih (inside := true) (by simpa [oneSegment, keep] using ok)
+      specialize atHead rfl
+      subst before
+      exact ⟨[], after, by simpa [List.filter_cons, keep] using congrArg (x :: ·) cut, by simp⟩
+    · cases inside with
+      | false =>
+        obtain ⟨before, after, cut, _⟩ := ih (inside := false) (by simpa [oneSegment, keep] using ok)
+        exact ⟨x :: before, after, by simpa [List.filter_cons, keep] using congrArg (x :: ·) cut, by simp⟩
+      | true =>
+        have empty : xs.filter selected = [] := by
+          apply List.filter_eq_nil_iff.mpr
+          simpa [oneSegment, keep, List.any_eq_true] using ok
+        exact ⟨[], x :: xs, by simp [keep, empty], by simp⟩
 /-- The selected original report must be accepted by both the terminal
 reader and the typed collector, with exactly the same certified tickets. -/
 public structure CheckedGroup (ledger : ClosedLedger) (s : OwnedSession ledger.cap) (path : s.Coordinates)
@@ -335,6 +371,8 @@ public structure CheckedGroup (ledger : ClosedLedger) (s : OwnedSession ledger.c
   collected : collect g width .conditional quota c back.entries = some run
   accepted : run.verdict = .ok none
   attributed : (c.invocation, run.certified.map (·.row.sequence)) ∈ ledger.acceptedGroups
+  interval : ∃ before after, back.entries = before ++
+    (back.entries.filter fun e => e.row.gate.epoch == c.invocation) ++ after
 
 public def ClosedLedger.accept (ledger : ClosedLedger) (s : OwnedSession ledger.cap) (path : s.Coordinates)
     (g : Zcash.Experimental.NU8.Parallel.SpendBatch.Group p) (width : Width) (quota : Quota) (c : CollectionContext) :
@@ -348,7 +386,11 @@ public def ClosedLedger.accept (ledger : ClosedLedger) (s : OwnedSession ledger.
       match verdict : run.verdict with
       | .ok none =>
         if reported : (c.invocation, run.certified.map (·.row.sequence)) ∈ ledger.acceptedGroups then
-          some ⟨back, run, seen, got, verdict, reported⟩
+          if single : oneSegment (fun e : OwnedEntry => e.row.gate.epoch == c.invocation) false back.entries then
+            some ⟨back, run, seen, got, verdict, reported, by
+              obtain ⟨before, after, cut, _⟩ := segment_parts single
+              exact ⟨before, after, cut⟩⟩
+          else none
         else none
       | _ => none
 
@@ -373,5 +415,40 @@ public theorem ClosedLedger.original_action_error_le {p : Plan} {g : Zcash.Exper
   obtain ⟨⟨_, _, seen, budget, valid⟩, errorBound⟩ :=
     OwnedSession.original_action_error_le source selected checked.replayed checked.collected δnonneg μnonneg law
   exact ⟨seen, budget, checked.attributed, errorBound, valid checked.accepted⟩
+
+/-- Consume the original `Execution` and session error event, not an
+independently chosen batch result. Full typed owner equality includes the
+prepared candidate, which is not recoverable from public JSON bytes. -/
+public theorem ClosedLedger.execution_bound {p : Plan} {g : Zcash.Experimental.NU8.Parallel.SpendBatch.Group p}
+    {a : Action} {i : Nat} {ledger : ClosedLedger} {s : OwnedSession ledger.cap} {path : s.Coordinates}
+    {width : Width} {quota : Quota} {c : CollectionContext}
+    {checked : CheckedGroup ledger s path g width quota c}
+    (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
+    (_decoded : readClosedLedger raw = .ok ledger)
+    (_accepted : ledger.accept s path g width quota c = some checked)
+    (owner : ∀ e ∈ checked.back.entries.filter (fun e => e.row.gate.epoch == c.invocation),
+      e.request.opportunity.plan.owner = p.owner)
+    (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport) (law : s.Law δ μtransport) :
+    let segment := (checked.back.entries.filter fun e => e.row.gate.epoch == c.invocation).map OwnedEntry.observation
+    (∃ (r : Execution g width .conditional quota) (work : Run.Accounting Member.canDecode r)
+        (before after : List Observation),
+      checked.back.entries.map OwnedEntry.observation = before ++ segment ++ after ∧
+      r.Observed segment ∧ r.IndividualsMatch Member.individual ∧ r.verdict = .ok none ∧
+      work.aggregateCalls ≤ (g.members.length + (width.val - 1)) / width.val ∧
+      work.individualMembers.length ≤ min quota.val r.attemptedMembers.length ∧
+      work.logicalCoefficientBytes ≤ 16 * r.attemptedMembers.length ∧
+      r.attemptedMembers.length ≤ g.members.length) ∧
+    (¬ RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature →
+        ActionError g width quota a (checked.back.entries.map OwnedEntry.observation)) ∧
+    s.toSession.probability (ActionError g width quota a) ≤
+      (ledger.cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) := by
+  obtain ⟨projection⟩ := OwnedGroupRun.project checked.collected checked.accepted owner
+  obtain ⟨before, after, cut⟩ := checked.interval
+  have mapped := congrArg (List.map OwnedEntry.observation) cut
+  simp only [List.map_append] at mapped
+  refine ⟨⟨projection.execution, projection.accounting, _, _, mapped, projection.observed,
+    projection.individuals, projection.accepted, projection.accounting.prefix_cost⟩, ?_,
+    Session.original_action_error_le _ source selected δnonneg μnonneg law⟩
+  exact projection.actionError cut
 
 end Zcash.Runtime.NU8SpendBatch
