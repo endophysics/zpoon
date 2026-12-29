@@ -845,6 +845,23 @@ This does not run extracted code, rebuild Lean modules or validate the
 availability of excluded native binaries. Use a matching independently
 selected checkout for both reader commands.
 
+For a **scoped affected checkpoint** instead, include the role capsule's
+`capsule.py`, `index.json` and every listed `.tar.xz` sibling required by role
+`04`. Use the separately communicated index digest from a clean extraction:
+
+```sh
+python3 -I -S -B capsule.py read index.json "$INDEX_SHA256" 04
+```
+
+The checkpoint handoff lists its selected routes, original source and build
+identities, and any dependencies for re-execution separately. The role reader
+checks the included observations and helper closure; it does not run the native
+actors or certify either whole branch. There is no evidence-size cap: include
+causal inputs rather than trimming or splitting to meet an upload threshold.
+Keep arm64/aarch64 executable binaries out of the bundle, with their original
+build, architecture and observation identities retained. Selected x86_64 Linux
+actor bytes may be included as evidence and are not executed by the reader.
+
 ## 4. Assemble the review handoff
 
 Supply an exact source archive or immutable checkout, including the selected

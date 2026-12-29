@@ -253,10 +253,10 @@ MANDATORY_CASES = {
         'WorkReferenceTests.test_header_framing', 'WorkReferenceTests.test_detached_exact_recheck',
     },
     "test_work_delivery.py": {
-        'DeliveryTest.test_roundtrip_inventory_and_modes', 'DeliveryTest.test_multiple_independently_hashed_parts',
+        'DeliveryTest.test_roundtrip_inventory_and_modes',
         'DeliveryTest.test_external_inventory_must_match_distribution', 'DeliveryTest.test_missing_sidecars_are_incomplete',
         'DeliveryTest.test_reject_substituted_index_or_archive', 'DeliveryTest.test_reject_traversal_links_and_modes_even_if_outer_hash_updated',
-        'DeliveryTest.test_reject_unexpected_binary_archive_and_symlink', 'DeliveryTest.test_limit_is_actual_compressed_size_and_cleans_failure',
+        'DeliveryTest.test_reject_unexpected_binary_archive_and_symlink',
         'DeliveryTest.test_destination_must_be_new_and_outside_campaign',
     },
     "test_seed_distribution.py": {
