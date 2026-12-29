@@ -366,7 +366,7 @@ theorem LocalSignatureCheckerRefines.publish {p script deployment check c keys b
     (done : (switchM check c keys blocks).failure = none) :
     LocalSignatureHistory p script deployment (switchM check c keys blocks).published.active := by
   cases cut : rewind c.generation c.active keys with
-  | error e => simp [switchM, cut, pure] at done
+  | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, pure] at done
   | ok base =>
     obtain ⟨history, old, discarded, _⟩ := prior.sprout.rewind cut
     have kept : LocalSignatureHistory p script deployment base := by
@@ -374,10 +374,12 @@ theorem LocalSignatureCheckerRefines.publish {p script deployment check c keys b
       rw [suffix_records discarded]
       exact List.mem_append_right _ mem
     cases built : rebuildM check ⟨base, c.generation⟩ 0 blocks with
-    | error e => simp [switchM, cut, built, bind, pure, settle] at done
+    | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, built, bind, pure,
+        settle, Zcash.Chain.Retained.settle] at done
     | ok work =>
       have newly := rebuild_localSignatures sound kept built
-      simp only [switchM, cut, built, bind, pure, settle]
+      simp only [switchM, Zcash.Chain.Retained.switchM, cut, built, bind, pure,
+        settle, Zcash.Chain.Retained.settle]
       split <;> exact newly
 
 theorem switchSproutLocalSignatures_history {p script mode c keys blocks}

@@ -1,7 +1,9 @@
 module
 import Tests.HistoricalSourceDomain
+import Zcash.Experimental.NU8.Policy.Preflight
 import Zcash.Validation.Historical.MixedBlockValidationExec
 meta import Tests.HistoricalSourceDomain
+meta import Zcash.Experimental.NU8.Policy.Preflight
 meta import Zcash.Validation.Historical.MixedBlockValidationExec
 
 open Zcash.Encoding.Fields Zcash.Validation.Historical
@@ -35,3 +37,37 @@ private def check (v6 : Bool) : IO Unit := do
 
 #eval check false
 #eval check true
+
+open Zcash.Experimental.NU8 in
+/-- Well-framed old transactions are refused by NU8 policy before any proof
+or signature check. In particular raw unflagged 7 is effective V2, not V7. -/
+private def checkRetired : IO Unit := do
+  let alias := ByteArray.mk #[7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let sprout := ByteArray.mk (#[4, 0, 0, 0x80, 0x85, 0x20, 0x2f, 0x89] ++
+    Array.replicate 20 0 ++ #[1] ++ Array.replicate (1698 + 96) 0)
+  let whole (bytes : ByteArray) : Cursor := ⟨bytes, 0, bytes.size⟩
+  let .ok (.old (.legacy (.effectiveV2 view)), endOfAlias) := Block.Wire.decodeTxPrefix (whole alias)
+    | throw (IO.userError "raw legacy 7 did not select the effective V2 body")
+  unless view.version.original == 7 && endOfAlias.position == alias.size do
+    throw (IO.userError "legacy 7 was rewritten or truncated")
+  let .ok (.old (.v4 view), endOfSprout) := Block.Wire.decodeTxPrefix (whole sprout)
+    | throw (IO.userError "V4 JoinSplit did not frame")
+  unless view.joinSplits.length == 1 && endOfSprout.position == sprout.size do
+    throw (IO.userError "V4 JoinSplit fixture did not include one complete description")
+  let base := nu8Parent.profile.consensus
+  let profile := { nu8Parent.profile with
+    profileSha256 := String.ofList (List.replicate 64 '0')
+    consensus := { base with
+      pow := { base.pow with powLimit := 2^240 }
+      subsidy := { base.subsidy with founders := #[⟨"unused", .empty⟩] } } }
+  let deployment : Policy.Deployment :=
+    { retained := { Policy.Retained.ofState nu8Parent with profile, history := some 0 } }
+  for (label, tx) in [("raw-unflagged-7", alias), ("v4-joinsplit", sprout)] do
+    let block := ByteArray.mk (Array.replicate 140 0 ++ #[0, 1]) ++ tx
+    match Policy.preflight deployment ⟨whole block, 0, 1, 2000⟩ with
+    | .error (.preflight "format") => IO.println s!"{label}-600:preflight=format"
+    | .error (.preflight reason) => throw (IO.userError s!"{label}: wrong NU8 preflight refusal {reason}")
+    | .error (.selection reason) => throw (IO.userError s!"{label}: fixture profile/parent refusal {reason.code}")
+    | _ => throw (IO.userError s!"{label}: missing NU8 format refusal")
+
+#eval checkRetired

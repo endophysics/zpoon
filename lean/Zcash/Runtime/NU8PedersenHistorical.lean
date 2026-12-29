@@ -195,53 +195,56 @@ private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (Bra
       exact truthfulSHA (p.sha _ _ _ ⟨s,u,observed⟩)
     | error e => cases e <;> cases result
   · intro scope rows e ran
-    obtain ⟨result,_,ran⟩ := transportBind ran
-    cases result with
-    | error => obtain ⟨_,_,ran⟩ := ran; cases ran
-    | ok n =>
+    cases gate : old.joinSplitSignatures <;> simp only [gate] at ran
+    all_goals
+      obtain ⟨selected,_,ran⟩ := transportBind ran
       obtain ⟨result,_,ran⟩ := transportBind ran
       cases result with
       | error => obtain ⟨_,_,ran⟩ := ran; cases ran
-      | ok m =>
-        by_cases equal : (n == m) = true
-        · simp only [equal, ↓reduceIte] at ran
-          obtain ⟨capture,returned,ran⟩ := transportBind ran
-          have captured : Returned (ScriptTrace.capture old.note.path job scope.commitments.projection
-              scope.prepared rows old.localHash false old.script) capture := by
-            obtain ⟨s,t,ran⟩ := returned
-            obtain ⟨step,w,attempt,rest⟩ := returned_bind ran
-            change EST.tryCatch _ _ s = _ at attempt
-            unfold EST.tryCatch at attempt
-            split at attempt
-            · rename_i result w observed
-              obtain ⟨value,u,actual,done⟩ := returned_bind observed
-              cases (EST.Out.ok.inj done).1.trans (EST.Out.ok.inj attempt).1
-              exact ⟨s,u,(Except.ok.inj (EST.Out.ok.inj rest).1) ▸ actual⟩
-            · dsimp only at attempt
+      | ok n =>
+        obtain ⟨result,_,ran⟩ := transportBind ran
+        cases result with
+        | error => obtain ⟨_,_,ran⟩ := ran; cases ran
+        | ok m =>
+          by_cases equal : (n == m) = true
+          · simp only [equal, ↓reduceIte] at ran
+            obtain ⟨capture,returned,ran⟩ := transportBind ran
+            have captured : Returned (ScriptTrace.capture old.note.path job scope.commitments.projection
+                scope.prepared selected old.localHash false old.script) capture := by
+              obtain ⟨s,t,ran⟩ := returned
+              obtain ⟨step,w,attempt,rest⟩ := returned_bind ran
+              change EST.tryCatch _ _ s = _ at attempt
+              unfold EST.tryCatch at attempt
               split at attempt
-              · cases attempt
-                cases rest
-              · obtain ⟨_,_,actual,_⟩ := returned_bind attempt
-                cases actual
-          have mode := captureMode (p.localHash ▸ captured)
-          cases challenge : old.scriptChallenge <;> simp only [challenge] at ran
-          case' some =>
-            obtain ⟨_,_,ran⟩ := transportBind ran
-            obtain ⟨_,_,ran⟩ := transportBind ran
-          all_goals
-            obtain ⟨checked,_,ran⟩ := transportBind ran
-            split at ran
-            · obtain ⟨_,failed,_⟩ := transportBind ran
-              obtain ⟨_,_,done⟩ := failed
-              cases done
-            · obtain ⟨rounds,_,ran⟩ := transportBind ran
-              have eq := pureReturn ran
-              subst e
-              exact ⟨captureBlake mode blake, by simpa only [p.localHash, ↓reduceIte] using historyLocal rounds⟩
-        · simp only [equal] at ran
-          obtain ⟨_,failed,_⟩ := transportBind ran
-          obtain ⟨_,_,failed⟩ := failed
-          cases failed
+              · rename_i result w observed
+                obtain ⟨value,u,actual,done⟩ := returned_bind observed
+                cases (EST.Out.ok.inj done).1.trans (EST.Out.ok.inj attempt).1
+                exact ⟨s,u,(Except.ok.inj (EST.Out.ok.inj rest).1) ▸ actual⟩
+              · dsimp only at attempt
+                split at attempt
+                · cases attempt
+                  cases rest
+                · obtain ⟨_,_,actual,_⟩ := returned_bind attempt
+                  cases actual
+            have mode := captureMode (p.localHash ▸ captured)
+            cases challenge : old.scriptChallenge <;> simp only [challenge] at ran
+            case' some =>
+              obtain ⟨_,_,ran⟩ := transportBind ran
+              obtain ⟨_,_,ran⟩ := transportBind ran
+            all_goals
+              obtain ⟨checked,_,ran⟩ := transportBind ran
+              split at ran
+              · obtain ⟨_,failed,_⟩ := transportBind ran
+                obtain ⟨_,_,done⟩ := failed
+                cases done
+              · obtain ⟨rounds,_,ran⟩ := transportBind ran
+                have eq := pureReturn ran
+                subst e
+                exact ⟨captureBlake mode blake, by simpa only [p.localHash, ↓reduceIte] using historyLocal rounds⟩
+          · simp only [equal] at ran
+            obtain ⟨_,failed,_⟩ := transportBind ran
+            obtain ⟨_,_,failed⟩ := failed
+            cases failed
 
 private theorem memoAnswer {memo : IO.Ref ProtocolSinsemilla.Memo} {req r}
     (ran : Returns (liftM (m := BaseIO) (memo.modifyGet (·.exchange req))) r) :
