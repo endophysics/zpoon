@@ -167,11 +167,11 @@ def maxSpend : SpendSeed :=
   ⟨path 0xffffffff 0x39ad, withTorsion group.valueBase, withTorsion group.provingBase,
     0xffffffffffffffff, high 0, high 2, high 4, high 6⟩
 
--- Mixed directions and fresh keys; neither the path nor the commitment is
--- inherited from an SDK or from a generated basis assignment.
+-- Mixed directions and fresh keys; zero randomizer leaves rk equal to ak.
+-- Neither the path nor the commitment is inherited from an SDK or a basis.
 def mixedSpend : SpendSeed :=
   ⟨path 0xa3672cf0 0x6316, group.provingBase, group.randomnessBase, 0x8190a70201230033,
-    0x6982, 0x2d0b, 0x9ca1, 0x83a5⟩
+    0x6982, 0x2d0b, 0, 0x83a5⟩
 
 -- The zero proving key yields an identity nk. The non-small authorization
 -- point cancels its randomizer in rk, and cv is identity independently.
