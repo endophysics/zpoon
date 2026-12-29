@@ -56,7 +56,9 @@ public def main (args : List String) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: options := args | return 2
   let (flags, tail) := options.span fun s =>
     ScriptLocal.isFlag s || ["--local-recovery-keys", "--local-recovery", "--local-sprout", "--local-sapling"].contains s
-  unless flags.eraseDups.length == flags.length do return 2
+  -- The branch probe also accepts the proof flag. Never let it discover
+  -- a different receipt policy after this recovery profile has been fixed.
+  unless flags.eraseDups.length == flags.length && !tail.contains "--local-sapling" do return 2
   let localSprout := flags.contains "--local-sprout"
   let some profile := ScriptLocal.select (flags.filter ScriptLocal.isFlag) | return 2
   let recovery ← match ((flags.erase "--local-sprout").erase "--local-sapling").filter (fun s => !ScriptLocal.isFlag s) with

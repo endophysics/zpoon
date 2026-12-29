@@ -254,17 +254,24 @@ def joinSplitSha (requests : List Zcash.Primitives.Sha256.Batch.Request) :
     List Zcash.Primitives.Sha256.Batch.Reply :=
   requests.map fun request => ⟨request, (Zcash.Primitives.Sha256.hash request.input).val⟩
 
+/-- Local-only completion has no native Sapling authorization slots. Check
+the whole residual inventory without reading any authorization payload. -/
+private def checkNoAttachment (attachment : Receipt → Option α) (receipts : List Receipt) :
+    Except SaplingAuthorization.Error Unit :=
+  if receipts.all (fun receipt => (attachment receipt).isNone) then .ok ()
+  else .error .association
+
 private def checkModernFor (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (scope : Prepared) (receipts : List Receipt) : Except SaplingAuthorization.Error Unit :=
   match mode with
   | .native => SaplingAuthorization.check blake scope.commitments.projection receipts
-  | .localOnly => .ok ()
+  | .localOnly => checkNoAttachment Receipt.saplingAuthorization receipts
 
 private def checkV4For (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (scope : Prepared) (receipts : List Receipt) : Except SaplingAuthorization.Error Unit :=
   match mode with
   | .native => SaplingV4.check blake scope.prepared scope.commitments.projection receipts
-  | .localOnly => .ok ()
+  | .localOnly => checkNoAttachment Receipt.saplingV4Authorization receipts
 
 private abbrev BoundAccepted (scope : Prepared) := { result : Accepted // result.checked.scope = scope }
 
@@ -338,15 +345,14 @@ private def checkModernForM [Monad m] (mode : ReceiptMode)
     (scope : Prepared) (receipts : List Receipt) : m (Except SaplingAuthorization.Error Unit) :=
   match mode with
   | .native => SaplingAuthorization.checkM exchange job scope.commitments.projection receipts
-  | .localOnly => pure (.ok ())
+  | .localOnly => pure (checkNoAttachment Receipt.saplingAuthorization receipts)
 
 private def checkV4ForM [Monad m] (mode : ReceiptMode)
     (exchange : List Request → m (List Reply)) (job : Nat)
     (scope : Prepared) (receipts : List Receipt) : m (Except SaplingAuthorization.Error Unit) :=
   match mode with
   | .native => SaplingV4.checkM exchange job scope.prepared scope.commitments.projection receipts
-  | .localOnly => pure (.ok ())
-
+  | .localOnly => pure (checkNoAttachment Receipt.saplingV4Authorization receipts)
 private def finishBoundM [Monad m] (mode : ReceiptMode) (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
