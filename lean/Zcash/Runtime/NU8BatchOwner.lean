@@ -1,0 +1,449 @@
+module
+
+public import Lean.Data.Json
+public import Zcash.Experimental.NU8.Parallel.SpendBatch.Publication
+import Std.Sync.Mutex
+import Zcash.Runtime.NU8SpendBatch
+import Zcash.Runtime.LegacyIdentity.Sha256
+
+namespace Zcash.Runtime.NU8BatchOwner
+
+open Lean Zcash.Experimental.NU8
+open Parallel.SpendBatch
+open Authorization.Shielded (Receipt)
+open Zcash.Runtime.LegacyIdentity (encodeHex)
+
+public structure Options where
+  cap : Nat
+  width : Width
+  quota : Quota
+  mode : Mode
+
+public def options : List String → Except String (Option Options × List String)
+  | "--spend-batch" :: name :: cap :: width :: quota :: rest => do
+    let mode ← match name with
+      | "conditional" => pure Mode.conditional
+      | "audit" => pure Mode.strict
+      | _ => throw "expected conditional or audit after --spend-batch"
+    let some cap := cap.toNat? | throw "expected SpendAuth attempt cap"
+    unless cap ≤ 1024 do throw "expected SpendAuth attempt cap 0..1024"
+    let some width := width.toNat? | throw "expected SpendAuth batch width"
+    let some quota := quota.toNat? | throw "expected SpendAuth group quota"
+    if fits : 0 < width ∧ width ≤ 16 then
+      return (some ⟨cap, ⟨width, fits⟩, ⟨min quota 16, Nat.min_le_right ..⟩, mode⟩, rest)
+    else throw "expected SpendAuth batch width 1..16"
+  | "--spend-batch" :: _ => .error "expected --spend-batch {conditional|audit} CAP WIDTH QUOTA"
+  | args => .ok (none, args)
+
+private structure Pending where
+  ticket : Ticket
+  row : TicketReadback
+
+private structure Live where
+  key : IO.Ref Unit
+  busy : Bool := false
+  pending : Option Pending := none
+
+private structure State (session cap : Nat) where
+  owner : BatchOwner session cap
+  mode : Option Mode
+  live : Option Live := none
+  invocation : Nat := 0
+  rows : Array TicketReadback := #[]
+
+public structure Handle where private mk ::
+  private session : Nat
+  private config : Options
+  private state : Std.Mutex (State session config.cap)
+  private acquire : Nat → IO ByteArray
+  private controlled : Bool
+
+/-- The private identity is fresh even when the exact original plan is retried.
+The plan index prevents a token for one candidate being used with another's group. -/
+public structure Token (_p : Parallel.Plan) where private mk ::
+  private key : IO.Ref Unit
+
+private def createWith (session : Nat) (o : Options) (acquire : Nat → IO ByteArray)
+    (controlled : Bool) : IO Handle := do
+  unless o.cap ≤ 1024 do throw (IO.userError "expected SpendAuth attempt cap 0..1024")
+  let state ← Std.Mutex.new (⟨Owner.start ReservedChunk session o.cap, some o.mode,
+    none, 0, #[]⟩ : State session o.cap)
+  return ⟨session, o, state, acquire, controlled⟩
+
+public def create (session : Nat) (o : Options) : IO Handle :=
+  createWith session o (fun n => IO.getRandomBytes n.toUSize) false
+
+/-- Controlled fault/ordering tests only. No CLI uses this constructor, and its
+reports explicitly distinguish the injected source from OS acquisition. -/
+public def createForTest (session : Nat) (o : Options) (acquire : Nat → IO ByteArray) : IO Handle :=
+  createWith session o acquire true
+
+private def State.finish (state : State session cap) (live : Live) (pending : Pending)
+    (row : TicketReadback) : Option (State session cap) := do
+  let (_, after) ← state.owner.retire pending.ticket
+  return { state with
+    owner := after
+    rows := state.rows.push row
+    live := some { live with pending := none } }
+
+private def State.retire (state : State session cap) (cause : TicketLoss) : State session cap :=
+  let settled := state.live.bind fun live => live.pending.bind fun pending =>
+    state.finish live pending { pending.row with
+      allocation := .missing cause, aggregate := .missing cause }
+  { settled.getD state with live := none }
+
+private def Live.matches (live : Live) (t : Token p) : BaseIO Bool := live.key.ptrEq t.key
+
+public def begin (h : Handle) (p : Parallel.Plan) : IO (Token p) := do
+  let key ← IO.mkRef ()
+  h.state.atomically do
+    modify fun state => { state.retire .abandoned with live := some { key } }
+  return ⟨key⟩
+
+public def retire (h : Handle) (t : Token p) : IO Unit := h.state.atomically do
+  let state ← get
+  if let some live := state.live then
+    if ← live.matches t then set (state.retire .cancelled)
+
+public def mode (h : Handle) : IO (Option Mode) := h.state.atomically do return (← get).mode
+
+/-- Disable or change batching without restoring any attempt credit or
+upgrading the assurance of previously returned evidence. -/
+public def setMode (h : Handle) (selected : Option Mode) : IO Unit := h.state.atomically do
+  modify fun state => if selected = state.mode then state
+    else { state.retire .abandoned with mode := selected }
+
+private def stale : Acceptance.Failure := .stale "SpendAuth batch stale generation"
+
+private def startGroup (h : Handle) (t : Token p) : IO (Except Acceptance.Failure (Mode × Nat)) :=
+  h.state.atomically do
+    let state ← get
+    let some live := state.live | return .error stale
+    unless ← live.matches t do return .error stale
+    unless p.owner.session = h.session do return .error stale
+    let some mode := state.mode | return .error (.unsupported "SpendAuth batching is disabled")
+    if live.busy then return .error (.operational "SpendAuth batch group already running")
+    set { state with invocation := state.invocation + 1, live := some { live with busy := true } }
+    return .ok (mode, state.invocation)
+
+private def finishGroup (h : Handle) (t : Token p) : IO Bool := h.state.atomically do
+  let state ← get
+  let some live := state.live | return false
+  unless ← live.matches t do return false
+  set { state with live := some { live with busy := false } }
+  return true
+
+private def reserve (h : Handle) (t : Token p) (request : ReservedChunk) : IO (Except Acceptance.Failure Unit) :=
+  h.state.atomically do
+    let state ← get
+    let some live := state.live | return .error stale
+    unless ← live.matches t do return .error stale
+    let gate : EntryGate := ⟨h.session, request.invocation, request.requestBytes, request.lane,
+      request.range, request.mode, request.quota, request.opportunity.width⟩
+    let some (ticket, owner) := state.owner.reserveEntered (some gate) (some request)
+      | return .error (.operational "SpendAuth batch attempt cap")
+    let row : TicketReadback := ⟨ticket.sequence, gate, request.opportunity.members, none, none,
+      .missing .notDispatched, .missing .notDispatched, .notRun⟩
+    set { state with owner, live := some { live with pending := some ⟨ticket, row⟩ } }
+    return .ok ()
+
+private def checkpoint (h : Handle) (t : Token p) (count : Nat) (history : ByteArray) : IO Bool :=
+  h.state.atomically do
+    let state ← get
+    let some live := state.live | return false
+    unless ← live.matches t do return false
+    let some pending := live.pending | return false
+    let row := { pending.row with «prefix» := some count, history := some history }
+    let live := { live with pending := some { pending with row } }
+    set { state with live := some live }
+    return true
+
+private def samplerError : SamplerAbort → Acceptance.Failure
+  | .fillFailure => .operational "SpendAuth batch entropy fill"
+  | .drawCheck => .operational "SpendAuth batch coefficient screening"
+  | .unavailable => .operational "SpendAuth batch local equation unavailable"
+  | _ => .operational "SpendAuth batch local equation transport"
+
+private def exactOps : Operations := ⟨.available, .exact⟩
+
+private inductive ChunkAnswer (s : Opportunity) : Mode → Type where
+  | audit (rs : List Receipt) (exact : rs = serialReceipts Member.individual s.members) : ChunkAnswer s .strict
+  | positive (e : OwnedEntry) (sample : NativeSample s)
+      (exact : e.observation = ⟨s, sample⟩) (yes : sample.reply.verdict = .ok true)
+      (matching : sample.Matches) : ChunkAnswer s .conditional
+
+private structure Completed (s : Opportunity) (mode : Mode) where
+  answer : ChunkAnswer s mode
+  next : DrawHistory
+  grows : next.size = s.prior.size + s.drawCount
+  bytes : ByteArray
+
+private def complete (r : ReservedChunk) (left : Nat) (count : Nat)
+    (countExact : r.opportunity.drawCount = count) (history : ByteArray)
+    (allocation : Except Unit ByteArray) (row : TicketReadback) :
+    TicketReadback × Except Acceptance.Failure (Completed r.opportunity r.mode) := Id.run do
+  let s := r.opportunity
+  let .ok bytes := allocation | return ({ row with allocation := .fillFailure }, .error (samplerError .fillFailure))
+  if size : 16 * count = bytes.size then
+    let raw := localDraws bytes count size
+    let reply := evaluateLocalCore s.members count s.prior raw exactOps
+    let row := { row with allocation := .bytes bytes, aggregate := .reply reply }
+    let sample : NativeSample s := ⟨fun i => raw (Fin.cast countExact i), exactOps, reply, s.site⟩
+    have extent : 16 * r.opportunity.drawCount = bytes.size := by rw [countExact]; exact size
+    have agrees : sample.Matches := by
+      cases countExact
+      exact s.evaluateLocal_matches raw exactOps
+    match found : reply.verdict with
+    | .error cause => return (row, .error (samplerError cause))
+    | .ok ok =>
+      have completedVerdict : (s.evaluate sample.raw sample.operations).verdict = .ok ok := agrees.2 ▸ found
+      let next := s.prior.append sample.raw (s.completed completedVerdict).1
+      let allBytes := history ++ bytes
+      match hmode : r.mode with
+      | .strict =>
+        let rs := serialReceipts Member.individual s.members
+        return ({ row with individual := .reply (rs.map Receipt.accepted) },
+          .ok ⟨hmode.symm ▸ ChunkAnswer.audit rs rfl, next, rfl, allBytes⟩)
+      | .conditional =>
+        if yes : ok = true then
+          let e : OwnedEntry := ⟨r, row, sample.raw⟩
+          have exactRead : e.observation = ⟨s, sample⟩ := by
+            simp only [e, row, OwnedEntry.observation, OwnedEntry.trial, TicketReadback.trial,
+              dite_eq_left extent, LocalTrial.sample, LocalInput.raw, LocalInput.operations]
+            cases countExact
+            rfl
+          return (row, .ok ⟨hmode.symm ▸ ChunkAnswer.positive e sample exactRead
+            (found.trans (congrArg Except.ok yes)) agrees, next, rfl, allBytes⟩)
+        else if left < s.members.length then
+          return (row, .error (.operational "SpendAuth batch fallback quota"))
+        else
+          let rs := serialReceipts Member.individual s.members
+          have notAll : s.members.all Member.individual ≠ true := by
+            intro valid
+            have all : s.evaluate sample.raw exactOps = _ :=
+              s.all_valid_positive sample.raw (s.completed completedVerdict).1 valid
+            have same : (s.evaluate sample.raw exactOps).verdict = .ok ok := completedVerdict
+            rw [all] at same
+            exact yes (Except.ok.inj same).symm
+          let row := { row with individual := .reply (rs.map Receipt.accepted) }
+          match first : firstRejected rs with
+          | some i => return (row, .error (.rejected s!"Ironwood SpendAuth Action {s.group.occurrence}:{i}"))
+          | none => (notAll ((firstRejected_none Member.individual _).mp first)).elim
+  else
+    let loss := TicketLoss.transport s!"allocation length {bytes.size}"
+    return ({ row with allocation := .missing loss, aggregate := .missing loss },
+      .error (.operational "SpendAuth batch entropy allocation size"))
+
+private def runChunk (h : Handle) (t : Token p) (r : ReservedChunk) (left : Nat)
+    (history : ByteArray) : IO (Except Acceptance.Failure (Completed r.opportunity r.mode)) := do
+  match ← reserve h t r with
+  | .error e => return .error e
+  | .ok () => pure ()
+  -- No signature prefix evaluation or entropy acquisition before the debit.
+  let n := r.opportunity.drawCount
+  unless ← checkpoint h t n history do return .error stale
+  let allocation ← if n = 0 then pure (.ok ByteArray.empty) else
+    try pure (.ok (← h.acquire (16 * n))) catch _ => pure (.error ())
+  -- Only pure, bounded local work runs under the lock. A lost or late fill
+  -- cannot read a different generation's row, run individuals or deliver.
+  h.state.atomically do
+    let state ← get
+    let some live := state.live | return .error stale
+    unless ← live.matches t do return .error stale
+    let some pending := live.pending | return .error stale
+    let (row, outcome) := complete r left n rfl history allocation pending.row
+    let some after := state.finish live pending row | return .error stale
+    set after
+    return outcome
+
+private structure PositiveSlice (g : Parallel.SpendBatch.Group p) (chunks : List (List Member)) where
+  observations : List Observation
+  ordered : observations.flatMap (fun o => o.opportunity.members) = chunks.flatten
+  bound : ∀ o ∈ observations, o.opportunity.plan = p ∧ o.opportunity.group.position = g.position
+  positive : ∀ o ∈ observations, o.sample.reply.verdict = .ok true
+  matching : ∀ o ∈ observations, o.sample.Matches
+  entries : List OwnedEntry
+  entriesExact : entries.map OwnedEntry.observation = observations
+
+private def Collected (g : Parallel.SpendBatch.Group p) (mode : Mode) (chunks : List (List Member)) : Type :=
+  match mode with
+  | .strict => { rs : List Receipt // rs = serialReceipts Member.individual chunks.flatten }
+  | .conditional => PositiveSlice g chunks
+
+private def Collected.nil (g : Parallel.SpendBatch.Group p) (mode : Mode) : Collected g mode [] := match mode with
+  | .strict => ⟨[], rfl⟩
+  | .conditional => ⟨[], rfl, by simp, by simp, by simp, [], rfl⟩
+
+private def Collected.cons {g : Parallel.SpendBatch.Group p} {s : Opportunity} {mode : Mode}
+    (same : s.plan = p ∧ s.group.position = g.position)
+    (head : ChunkAnswer s mode) (tail : Collected g mode chunks) : Collected g mode (s.members :: chunks) :=
+  match head with
+  | .audit rs exactReceipts =>
+    ⟨rs ++ tail.val, by simp [List.flatten_cons, serialReceipts, exactReceipts, tail.property]⟩
+  | .positive e sample exactEntry yes agree =>
+    { observations := ⟨s, sample⟩ :: tail.observations
+      ordered := by simp [tail.ordered]
+      bound := by
+        intro o member
+        rcases List.mem_cons.mp member with rfl | later
+        · exact same
+        · exact tail.bound o later
+      positive := by
+        intro o member
+        rcases List.mem_cons.mp member with rfl | later
+        · exact yes
+        · exact tail.positive o later
+      matching := by
+        intro o member
+        rcases List.mem_cons.mp member with rfl | later
+        · exact agree
+        · exact tail.matching o later
+      entries := e :: tail.entries
+      entriesExact := by simp [exactEntry, tail.entriesExact] }
+
+private def walk (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) (admitted : g.WorkerAdmitted)
+    (mode : Mode) (invocation : Nat) (funded : mode = .strict → g.members.length ≤ h.config.quota.val)
+    (before chunks : List (List Member)) (exact : g.chunks h.config.width = before ++ chunks)
+    (prior : DrawHistory) (fits : prior.size ≤ before.flatten.length) (history : ByteArray) (left : Nat) :
+    IO (Except Acceptance.Failure (Collected g mode chunks)) :=
+  match chunks with
+  | [] => pure (.ok (Collected.nil g mode))
+  | head :: rest => do
+    let s : Opportunity := ⟨p, g, h.config.width, before, head, rest, exact, admitted.withinWorker,
+      admitted.admittedKeys, prior, fits⟩
+    -- This lane has no wire request. Full typed ownership lives in `s`.
+    let r : ReservedChunk := ⟨s, mode, h.config.quota, .local, invocation, ByteArray.empty, admitted, funded⟩
+    match ← runChunk h t r left history with
+    | .error e => return .error e
+    | .ok done =>
+      have nextFits : done.next.size ≤ (before ++ [head]).flatten.length := by
+        have draws : s.drawCount ≤ head.length := encodingPrefixLength_le head
+        simp only [done.grows, List.flatten_append, List.flatten_cons, List.flatten_nil,
+          List.append_nil, List.length_append]
+        exact Nat.add_le_add fits draws
+      let more ← walk h t g admitted mode invocation funded (before ++ [head]) rest
+        (by simpa only [List.append_assoc, List.singleton_append] using exact) done.next nextFits done.bytes
+        (match mode with | .strict => left - head.length | .conditional => left)
+      return more.map (Collected.cons ⟨rfl, rfl⟩ done.answer)
+
+private def Collected.result (g : Parallel.SpendBatch.Group p) (width : Width) :
+    (mode : Mode) → Collected g mode (g.chunks width) → Sum (List Receipt) (Positive g)
+  | .strict, rs => .inl rs.val
+  | .conditional, r => .inr ⟨r.observations,
+      r.ordered.trans (partition_exact width g.members), r.bound, r.positive, r.matching, r.entries, r.entriesExact⟩
+
+private def collect (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) (mode : Mode) (invocation : Nat) :
+    IO (Except Acceptance.Failure (Sum (List Receipt) (Positive g))) := do
+  let members := g.members
+  if nonempty : 0 < members.length then
+    if within : members.length ≤ 16 then
+      if keys : members.all NU8SpendBatch.keyAdmitted = true then
+        if sizes : members.all (fun m => decide (m.signature.size = 64)) = true then
+          if funded : mode = .strict → members.length ≤ h.config.quota.val then
+            let admitted : g.WorkerAdmitted := ⟨nonempty, within,
+              fun m mem => (NU8SpendBatch.keyAdmitted_iff m).mp (List.all_eq_true.mp keys m mem),
+              fun m mem => of_decide_eq_true (List.all_eq_true.mp sizes m mem)⟩
+            let out ← walk h t g admitted mode invocation funded [] (g.chunks h.config.width) rfl
+              DrawHistory.empty (Nat.le_refl 0) ByteArray.empty h.config.quota.val
+            return out.map (Collected.result g h.config.width mode)
+          else return .error (.operational "SpendAuth strict audit quota")
+        else return .error (.provider "SpendAuth batch signature size")
+      else return .error (.rejected "Ironwood SpendAuth Action randomized key")
+    else return .error (.unsupported "SpendAuth batch group size")
+  else return .error (.unsupported "SpendAuth batch group size")
+
+public def run (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) :
+    IO (Except Acceptance.Failure (Sum (List Receipt) (Positive g))) := do
+  match ← startGroup h t with
+  | .error e => return .error e
+  | .ok (selected, invocation) =>
+    try
+      match ← collect h t g selected invocation with
+      | .error e =>
+        retire h t
+        return .error e
+      | .ok result =>
+        if ← finishGroup h t then return .ok result else return .error stale
+    catch e =>
+      retire h t
+      throw e
+
+/-- Terminal rows in issue order. An in-flight reservation is already charged
+but has no terminal row until it completes or is retired. -/
+public def sessionRows (h : Handle) : IO (List TicketReadback) := do
+  let rows ← h.state.atomically do return (← get).rows
+  return rows.toList
+
+/-- A single snapshot of the terminal readback and the actual typed issued
+requests. No reconstructed wire roster is used for ownership. -/
+public def sessionTrace (h : Handle) : IO (List (ReservedChunk × TicketReadback)) := do
+  let (issued, rows) ← h.state.atomically do
+    let state ← get
+    return (state.owner.issued, state.rows)
+  return issued.toList.zip rows.toList
+
+private def modeName : Option Mode → String
+  | none => "serial"
+  | some .strict => "audit"
+  | some .conditional => "conditional"
+
+private def abortName : SamplerAbort → String
+  | .unavailable => "unavailable"
+  | .transport => "transport"
+  | .fillFailure => "fillFailure"
+  | .drawCheck => "drawCheck"
+  | .underread => "underread"
+  | .overread => "overread"
+  | .wrongCall => "wrongCall"
+
+private def lossName : TicketLoss → String
+  | .timeout => "timeout"
+  | .cancelled => "cancelled"
+  | .abandoned => "abandoned"
+  | .notDispatched => "notDispatched"
+  | .transport _ => "transport"
+
+private def rowJson (r : ReservedChunk) (row : TicketReadback) : Json :=
+  let (aggregate, randomBytes, abort, loss) := match row.aggregate with
+    | .reply ⟨.ok bit, bytes⟩ => (some bit, bytes, none, none)
+    | .reply ⟨.error e, bytes⟩ => (none, bytes, some (abortName e), none)
+    | .missing e | .discarded _ e =>
+      let abort := match row.allocation with
+        | .fillFailure => "fillFailure"
+        | .unavailable => "unavailable"
+        | _ => lossName e
+      (none, none, some abort, some (match e with | .transport reason => reason | _ => lossName e))
+  let allocation := match row.allocation with | .bytes bs => some (encodeHex bs) | _ => none
+  let individual := match row.individual with | .reply values => some values | _ => none
+  Json.mkObj [
+    ("sequence", toJson row.sequence), ("generation", toJson r.opportunity.plan.owner.generation),
+    ("mode", toJson (modeName (some r.mode))), ("invocation", toJson r.invocation),
+    ("group", toJson r.opportunity.group.position), ("chunk", toJson r.opportunity.before.length),
+    ("members", toJson (row.members.map Member.index)), ("prefix", toJson row.prefix),
+    ("history", toJson (row.history.map encodeHex)), ("allocation", toJson allocation),
+    ("randomBytes", toJson randomBytes), ("aggregate", toJson aggregate), ("abort", toJson abort),
+    ("loss", toJson loss), ("individual", toJson individual)]
+
+public def report (h : Handle) : IO Json := do
+  let state ← h.state.atomically get
+  let rows := state.rows
+  let mut aggregateCalls := 0
+  let mut individualCalls := 0
+  let mut logicalCoefficientBytes := 0
+  let mut reports := #[]
+  for (request, row) in state.owner.issued.zip rows do
+    match row.aggregate with
+    | .missing _ => pure ()
+    | .reply _ | .discarded .. => aggregateCalls := aggregateCalls + 1
+    if let .reply values := row.individual then individualCalls := individualCalls + values.length
+    logicalCoefficientBytes := logicalCoefficientBytes + 16 * row.prefix.getD 0
+    reports := reports.push (rowJson request row)
+  return Json.mkObj [
+    ("session", toJson h.session), ("mode", toJson (modeName state.mode)),
+    ("entropy", toJson (if h.controlled then "controlled" else "os-after-freeze")),
+    ("cap", toJson h.config.cap), ("width", toJson h.config.width.val), ("quota", toJson h.config.quota.val),
+    ("attempts", toJson state.owner.issued.size), ("pending", toJson (state.owner.issued.size - rows.size)),
+    ("aggregateCalls", toJson aggregateCalls), ("individualCalls", toJson individualCalls),
+    ("logicalCoefficientBytes", toJson logicalCoefficientBytes), ("rows", .arr reports)]
+
+end Zcash.Runtime.NU8BatchOwner
