@@ -111,7 +111,7 @@ private def pedersen : LocalSapling where
 /-- Each mode keeps its own hash/tree choices. A signature check is an
 additional gate on the prepared receipts, never a replacement finisher. -/
 private def run (sha blake : String) (args : List String) (usage : IO UInt32)
-    (redJubjub : Option SignatureCheck := none) : IO UInt32 := do
+    (redJubjub : Option SignatureCheck := none) (localSaplingProofs : Bool := false) : IO UInt32 := do
   let (flags, rest) := args.span (·.startsWith "--")
   let some profile := ScriptLocal.select (flags.filter ScriptLocal.isFlag) | return ← usage
   unless flags.all (fun flag => ScriptLocal.isFlag flag || ["--redpallas-history", "--sinsemilla-history",
@@ -141,7 +141,7 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
     try
       serveCheckedHistory sha blake history notes genesis mode audit inventory
         (if pallas then some authorize else none) localNotes redJubjub equihash (if sapling then some pedersen else none)
-        (recovery.map fun selected => (selected.name, selected.recover)) profile sprout joinSplitSignatures
+        (recovery.map fun selected => (selected.name, selected.recover)) profile sprout joinSplitSignatures localSaplingProofs
       return 0
     finally
       notes.stop

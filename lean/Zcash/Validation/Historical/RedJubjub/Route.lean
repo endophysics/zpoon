@@ -103,8 +103,16 @@ structure Checked (source : Occurrence) where
   spends : Spends source plan
   binding : Binding source plan
 
-private def invalid (job : Job) (nativeOK : Bool) (i : Option Nat) : Error :=
-  if nativeOK then .disagreement job i else .invalid job i
+/-- Derive the original plan and check all its signatures without a receipt. -/
+@[no_expose]
+def checkOriginal (source : Occurrence) : Except Error (Checked source) := do
+  let b ← (build source).mapError (.fields source.job)
+  let p := b.val
+  let spent ← (checkSpends source.transaction.bytes p.message 0 p.spends source.component.spendAuthSigs)
+    |>.mapError (fun i => match i with | none => .association | some n => .invalid source.job (some n))
+  if h : Primitives.RedJubjub.verifyPoint group.randomnessBase p.bindingKey p.message.val source.bindingSignature = true then
+    return ⟨p, b.property.1, b.property.2, spent.down, (Primitives.RedJubjub.tx_iff _ _ _ _).mp h⟩
+  else throw (.invalid source.job none)
 
 /-- Calculate the local verdict first, including on an actually refused
 native signature. A failed native proof alone is not a local signature failure.
@@ -113,16 +121,13 @@ The provider input and successful markers are still compared exactly. -/
 def checkBundle (source : Occurrence) (r : Receipt) :
     Except Error {out : Checked source // r.saplingAuthorization = some (out.plan.batch source)} := do
   if r.job ≠ source.job then throw .association
-  let b ← (build source).mapError (.fields source.job)
-  let p := b.val
-  let spent ← (checkSpends source.transaction.bytes p.message 0 p.spends source.component.spendAuthSigs)
-    |>.mapError (fun i => match i with | none => .association | some n => invalid source.job r.ok (some n))
-  if h : Primitives.RedJubjub.verifyPoint group.randomnessBase p.bindingKey p.message.val source.bindingSignature = true then
-    if !r.ok then throw (.nativeItem source.job)
-    if compared : r.saplingAuthorization = some (p.batch source) then
-      return ⟨⟨p, b.property.1, b.property.2, spent.down, (Primitives.RedJubjub.tx_iff _ _ _ _).mp h⟩, compared⟩
-    else throw (.discrepancy source.job)
-  else throw (invalid source.job r.ok none)
+  let out ← (checkOriginal source).mapError fun
+    | .invalid job i => if r.ok then .disagreement job i else .invalid job i
+    | e => e
+  if !r.ok then throw (.nativeItem source.job)
+  if compared : r.saplingAuthorization = some (out.plan.batch source) then
+    return ⟨out, compared⟩
+  else throw (.discrepancy source.job)
 
 /-- Authenticate the entire response before attributing any local failure.
 Only the final failed job may terminate a prefix early. Full job equality
