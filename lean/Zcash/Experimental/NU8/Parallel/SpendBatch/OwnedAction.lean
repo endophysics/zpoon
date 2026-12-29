@@ -6,101 +6,181 @@ public import Zcash.Experimental.NU8.Parallel.SpendBatch.OwnedSession
 
 namespace Zcash.Experimental.NU8.Parallel.SpendBatch
 
-open Authorization.Shielded (Action)
+open Authorization.Shielded (Action Receipt)
 open Zcash.Primitives
 
-def Individuals.local (xs : List Member) : Individuals xs :=
-  ⟨serialReceipts Member.individual xs, by simp [serialReceipts, Member.receipt, Function.comp_def]⟩
-
-/-- Keep the collector's actual aggregate and interruption branches. Where
-an individual vector was visited, compute it using the local verifier. No
-vector is filled in for a certified chunk or an operational interruption. -/
-def Run.localIndividuals : Run g width mode i quota chunks → Run g width mode i quota chunks
-  | .done => .done
-  | .aggregateUnavailable cause => .aggregateUnavailable cause
-  | .quotaRefusal a need over => .quotaRefusal a need over
-  | .individualUnavailable a need room cause => .individualUnavailable a need room cause
-  | .individual (xs := xs) a need room _ tail =>
-    .individual a need room (Individuals.local xs) tail.localIndividuals
-  | .certified conditional cert tail => .certified conditional cert tail.localIndividuals
-
-theorem Run.localIndividuals_matches (r : Run g width mode i quota chunks) :
-    r.localIndividuals.IndividualsMatch Member.individual := by
-  induction r <;> simp_all [localIndividuals, IndividualsMatch, Individuals.local, Individuals.Matches,
-    serialReceipts]
-
-theorem Run.localIndividuals_exchanges (r : Run g width mode i quota chunks) :
-    r.localIndividuals.aggregateExchanges = r.aggregateExchanges := by
-  induction r <;> simp_all [localIndividuals, aggregateExchanges]
-
-/-- Only conditional short-circuits, not individually checked ranges.
-Keep the exact owning site and the reported logical-coefficient byte count. -/
-def Run.certifiedExchanges : Run g width mode i quota chunks → List (ChunkSite × Nat)
-  | .certified (xs := xs) _ c tail => (g.chunkSite width i xs, c.report.randomBytes) :: tail.certifiedExchanges
-  | .individual _ _ _ _ tail => tail.certifiedExchanges
-  | _ => []
-
-theorem Run.certified_exchange (r : Run g width mode i quota chunks) (h : (site, bytes) ∈ r.certifiedExchanges) :
-    (site, some (.ok (true, bytes))) ∈ r.aggregateExchanges := by
-  induction r with
-  | done | aggregateUnavailable | quotaRefusal | individualUnavailable => simp [certifiedExchanges] at h
-  | individual _ _ _ _ _ ih => exact List.mem_cons_of_mem _ (ih h)
-  | certified _ cert _ ih =>
-    rcases List.mem_cons.mp h with head | rest
-    · have siteSame := congrArg Prod.fst head
-      have bytesSame : bytes = cert.report.randomBytes := congrArg Prod.snd head
-      simp only [aggregateExchanges, List.mem_cons]
-      exact Or.inl (Prod.ext siteSame (by simp [cert.positive, bytesSame]))
-    · exact List.mem_cons_of_mem _ (ih rest)
-
-/-- Collector readback for one invocation of the selected group. Other
-invocations can interleave and consume their own slots. The sublist keeps
-this invocation's issue order; `GroupDraws` checks its group-global history.
-`run` describes actual branches, not a premise that the signatures passed. -/
-structure OwnedCollection {p : Parallel.Plan} (g : Group p) (width : Width) (mode : Mode) (quota : Quota)
-    (entries : List OwnedEntry) where
-  run : Execution g width mode quota
-  chunkEntries : List OwnedEntry
-  inOrder : List.Sublist chunkEntries entries
+/-- The selected original group supplies the canonical request. The epoch
+is the freeze identity, not a way to identify a group by matching payloads. -/
+structure CollectionContext where
+  invocation : Nat
   requestBytes : ByteArray
   lane : Lane
-  invocation : Nat
-  exactContext : ∀ e ∈ chunkEntries, e.request.requestBytes = requestBytes ∧
-    e.request.mode = mode ∧ e.request.quota = quota ∧ e.request.lane = lane ∧
-      e.request.invocation = invocation
-  admitted : g.WorkerAdmitted
-  funded : mode = .strict → g.members.length ≤ quota.val
-  association : ∀ e ∈ chunkEntries, ¬ e.trial.TransportMismatch
-  exchanges : (chunkEntries.map OwnedEntry.observation).map Observation.wireExchange = run.aggregateExchanges
-  drawHistory : GroupDraws DrawHistory.empty (chunkEntries.map OwnedEntry.observation)
 
-def OwnedCollection.localRun (c : OwnedCollection g width mode quota entries) : Execution g width mode quota :=
-  c.run.localIndividuals
+private def CollectionContext.allows (c : CollectionContext) (mode : Mode) (quota : Quota)
+    (r : ReservedChunk) : Prop :=
+  r.invocation = c.invocation ∧ r.requestBytes = c.requestBytes ∧ r.lane = c.lane ∧
+    r.mode = mode ∧ r.quota = quota
 
-theorem OwnedCollection.observed (c : OwnedCollection g width mode quota entries) :
-    c.localRun.Observed (c.chunkEntries.map OwnedEntry.observation) := by
-  refine ⟨c.admitted.nonempty, c.admitted.withinWorker, c.admitted.admittedKeys, c.funded, ?_, ?_, c.drawHistory⟩
-  · intro o present
-    obtain ⟨e, inGroup, rfl⟩ := List.mem_map.mp present
-    exact (e.trial.sample_matches_iff.mpr (c.association e inGroup)).1
-  · exact c.exchanges.trans c.run.localIndividuals_exchanges.symm
+private instance (c : CollectionContext) (mode : Mode) (quota : Quota) (r : ReservedChunk) :
+    Decidable (c.allows mode quota r) := inferInstanceAs (Decidable (_ ∧ _ ∧ _ ∧ _ ∧ _))
 
-theorem OwnedCollection.accepted_original_action {p : Parallel.Plan} {g : Group p} {i : Nat} {a : Action}
-    (c : OwnedCollection g width .conditional quota entries) (source : p.Coverage sha q)
-    (selected : g.bundle.actions[i]? = some a) (accepted : c.localRun.verdict = .ok none)
-    (safe : ¬ TranscriptBad (entries.map OwnedEntry.observation)) :
+structure OwnedCollection (prior : DrawHistory) (chunks : List (List Member)) (entries : List OwnedEntry) where
+  private mk ::
+  verdict : Except Refusal (Option Nat)
+  observedIndividuals : List Receipt
+  certified : List OwnedEntry
+  drawHistory : GroupDraws prior (entries.map OwnedEntry.observation)
+  certifiedExact : ∀ e ∈ certified, e ∈ entries ∧ e.request.mode = .conditional ∧
+    e.trial.sample.reply.verdict = .ok true
+  accepted : verdict = .ok none → ¬ TranscriptBad (entries.map OwnedEntry.observation) →
+    chunks.flatten.all Member.individual = true
+
+private theorem prependDraws {e : OwnedEntry} (same : e.request.opportunity.prior = prior)
+    (admit : Admitted e.request.opportunity.prior.values e.trial.sample.raw)
+    (tail : GroupDraws (e.request.opportunity.prior.append e.trial.sample.raw admit)
+      (entries.map OwnedEntry.observation)) :
+    GroupDraws prior ((e :: entries).map OwnedEntry.observation) := by
+  cases entries with
+  | nil => exact .last same
+  | cons next rest => exact .advance same admit tail
+
+private theorem tailSafe {e : OwnedEntry} (safe : ¬ TranscriptBad ((e :: es).map OwnedEntry.observation)) :
+    ¬ TranscriptBad (es.map OwnedEntry.observation) := by
+  rintro ⟨o, present, bad⟩
+  exact safe ⟨o, List.mem_cons_of_mem _ present, bad⟩
+
+private def OwnedCollection.refused {e : OwnedEntry} (same : e.request.opportunity.prior = prior)
+    (refusal : Refusal) (rest : List OwnedEntry) : Option (OwnedCollection prior chunks (e :: rest)) :=
+  match rest with
+  | [] => some ⟨.error refusal, [], [], .last same, by simp, fun impossible => by cases impossible⟩
+  | _ :: _ => none
+
+private def OwnedCollection.prependCertified {e : OwnedEntry} {xs : List Member}
+    (same : e.request.opportunity.prior = prior) (members : e.request.opportunity.members = xs)
+    (conditional : e.request.mode = .conditional) (yes : e.trial.sample.reply.verdict = .ok true)
+    (admit : Admitted e.request.opportunity.prior.values e.trial.sample.raw)
+    (tail : OwnedCollection (e.request.opportunity.prior.append e.trial.sample.raw admit) chunks entries) :
+    OwnedCollection prior (xs :: chunks) (e :: entries) where
+  verdict := tail.verdict
+  observedIndividuals := tail.observedIndividuals
+  certified := e :: tail.certified
+  drawHistory := prependDraws same admit tail.drawHistory
+  certifiedExact := by
+    intro x found
+    rcases List.mem_cons.mp found with rfl | found
+    · exact ⟨List.mem_cons_self, conditional, yes⟩
+    · exact ⟨List.mem_cons_of_mem _ (tail.certifiedExact x found).1, (tail.certifiedExact x found).2⟩
+  accepted := by
+    intro complete safe
+    have head : xs.all Member.individual = true := by
+      by_contra bad
+      exact safe ⟨e.observation, List.mem_cons_self, yes, members ▸ bad⟩
+    simpa [List.all_append, head] using tail.accepted complete (tailSafe safe)
+
+private theorem zipReceipts (xs : List Member) :
+    List.zipWith Member.receipt xs (xs.map Member.individual) = serialReceipts Member.individual xs := by
+  induction xs with
+  | nil => rfl
+  | cons x rest ih => simp [serialReceipts, ih]
+
+private def OwnedCollection.prependIndividuals {e : OwnedEntry} {xs : List Member}
+    (same : e.request.opportunity.prior = prior) (actual : List Bool)
+    (agree : actual = xs.map Member.individual)
+    (admit : Admitted e.request.opportunity.prior.values e.trial.sample.raw)
+    (tail : OwnedCollection (e.request.opportunity.prior.append e.trial.sample.raw admit) chunks entries) :
+    OwnedCollection prior (xs :: chunks) (e :: entries) :=
+  let receipts := List.zipWith Member.receipt xs actual
+  ⟨tail.verdict.map (firstRejected receipts |>.or ·), receipts ++ tail.observedIndividuals, tail.certified,
+    prependDraws same admit tail.drawHistory,
+    fun x found => ⟨List.mem_cons_of_mem _ (tail.certifiedExact x found).1, (tail.certifiedExact x found).2⟩, by
+      intro complete safe
+      cases done : tail.verdict with
+      | error cause => simp [done, Except.map] at complete
+      | ok failed =>
+        simp only [done, Except.map, Except.ok.injEq, Option.or_eq_none_iff] at complete
+        have head := (firstRejected_none Member.individual xs).mp (by
+          simpa only [receipts, agree, zipReceipts] using complete.1)
+        have endOk := done.trans (congrArg Except.ok complete.2)
+        simpa [List.all_append, head] using tail.accepted endOk (tailSafe safe)⟩
+
+private def collectSteps (g : Group p) (c : CollectionContext) (width : Width) (mode : Mode) (quota : Quota)
+    (i remaining : Nat) (prior : DrawHistory) (chunks : List (List Member)) (entries : List OwnedEntry) :
+    Option (OwnedCollection prior chunks entries) :=
+  match chunks, entries with
+  | [], [] => some ⟨.ok none, [], [], .stop, by simp, by simp⟩
+  | xs :: chunks, e :: entries => do
+    let issued := e.request.opportunity
+    if context : c.allows mode quota e.request ∧ e.request.range = (i * width.val, xs.length) ∧
+        issued.members = xs ∧ issued.prior = prior ∧ issued.width = width ∧
+        issued.plan.owner.session = p.owner.session ∧ issued.plan.owner.generation = p.owner.generation ∧
+        issued.group.position = g.position ∧ issued.group.occurrence = g.occurrence ∧
+        issued.group.members = g.members then
+      if checked : e.row.check e.request = true then
+        let trial := e.trial
+        match verdict : trial.sample.reply.verdict with
+        | .error cause => OwnedCollection.refused context.2.2.2.1 (.aggregate i cause.providerFailure) entries
+        | .ok bit =>
+          have exactReply := (TicketReadback.checked_matches checked e.latent).2
+          have admit := (e.request.opportunity.completed (exactReply ▸ verdict)).1
+          let history := e.request.opportunity.prior.append trial.sample.raw admit
+          if positive : mode = .conditional ∧ bit = true then
+            if e.row.individual = .notRun then
+              let tail ← collectSteps g c width mode quota (i + 1) remaining history chunks entries
+              some (tail.prependCertified context.2.2.2.1 context.2.2.1
+                (context.1.2.2.2.1.trans positive.1) (verdict.trans (congrArg Except.ok positive.2)) admit)
+            else none
+          else if remaining < xs.length then
+            if e.row.individual = .notRun then
+              OwnedCollection.refused context.2.2.2.1 (.quota i xs.length remaining) entries
+            else none
+          else match observed : e.row.individual with
+          | .notRun | .failure _ =>
+            OwnedCollection.refused context.2.2.2.1 (.individuals i .transport) entries
+          | .reply actual =>
+            let tail ← collectSteps g c width mode quota (i + 1) (remaining - xs.length) history chunks entries
+            have same : e.request.opportunity.members = xs := context.2.2.1
+            some (tail.prependIndividuals context.2.2.2.1 actual
+              (by simpa only [same] using TicketReadback.checked_individual checked observed) admit)
+      else none
+    else none
+  | _, _ => none
+
+abbrev OwnedGroupRun (g : Group p) (width : Width) (c : CollectionContext) (entries : List OwnedEntry) :=
+  OwnedCollection DrawHistory.empty (g.chunks width) (entries.filter fun e => e.row.gate.epoch == c.invocation)
+
+/-- Read the invocation's own tickets in issue order. An absent ticket at
+budget exhaustion is not invented as a collector reply. Such a partial
+prefix remains visible in the session readback and range theorem. -/
+@[no_expose] def collect (g : Group p) (width : Width) (mode : Mode) (quota : Quota)
+    (c : CollectionContext) (entries : List OwnedEntry) :
+    Option (OwnedGroupRun g width c entries) :=
+  if g.members.isEmpty || decide (16 < g.members.length ∨ (mode = .strict ∧ quota.val < g.members.length)) then none
+  else collectSteps g c width mode quota 0 quota.val DrawHistory.empty (g.chunks width)
+    (entries.filter fun e => e.row.gate.epoch == c.invocation)
+
+private theorem collected_original_action {p : Parallel.Plan} {g : Group p} {i : Nat} {a : Action}
+    {entries : List OwnedEntry} {c : CollectionContext} {width : Width}
+    (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
+    (run : OwnedGroupRun g width c entries)
+    (accepted : run.verdict = .ok none) (safe : ¬ TranscriptBad (entries.map OwnedEntry.observation)) :
     ∃ tx, p.owner.candidate.prepared.block.view.transactions[g.occurrence]? = some (.v7 tx) ∧
       RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature := by
-  refine c.localRun.accepted_original_action source c.observed ?_ accepted c.run.localIndividuals_matches selected
-  rintro ⟨o, present, bad⟩
-  exact safe ⟨o, (c.inOrder.map _).subset present, bad⟩
+  have passed : g.members.all Member.individual = true := by
+    rw [← partition_exact width g.members]
+    apply run.accepted accepted
+    rintro ⟨o, present, bad⟩
+    obtain ⟨e, inFilter, rfl⟩ := List.mem_map.mp present
+    exact safe ⟨e.observation, List.mem_map_of_mem (List.mem_filter.mp inFilter).1, bad⟩
+  have atMember : g.members[i]? = some (Member.ofAction i a) := by simp [g.member_at, selected]
+  obtain ⟨tx, _, _, _, _, _, _, original, _⟩ := g.v7_origin source
+  exact ⟨tx, original, g.valid_action selected atMember ((Member.individual_eq_true_iff _).mp
+    (List.all_eq_true.mp passed _ (List.mem_of_getElem? atMember)))⟩
 
-/-- The probability theorem consumes the same local verdict and the exact
-original occurrence. Its event is unconditional over the whole session.
-Use a sublist to support interleavings of independently entered groups. -/
-def OwnedActionError {p : Parallel.Plan} (g : Group p) (width : Width) (quota : Quota) (a : Action)
-    (entries : List OwnedEntry) : Prop :=
-  ∃ c : OwnedCollection g width .conditional quota entries, c.localRun.verdict = .ok none ∧
+/-- The actual, checked conditional collector is the acceptance event (not
+an independently selected execution or a posterior probability). -/
+def OwnedActionError {p : Parallel.Plan} (g : Group p) (width : Width) (quota : Quota)
+    (c : CollectionContext) (a : Action) (entries : List OwnedEntry) : Prop :=
+  ∃ run, collect g width .conditional quota c entries = some run ∧ run.verdict = .ok none ∧
     ¬ RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature
 
 open scoped BigOperators
@@ -109,7 +189,7 @@ noncomputable def OwnedSession.probability : OwnedSession cap → (List OwnedEnt
   | .stop, event => eventIndicator (event [])
   | .issue a next, event => 𝔼 w, (next w).probability fun rest => event (a.entry w :: rest)
 
-theorem OwnedSession.probability_projection (s : OwnedSession cap) (event : List Observation → Prop) :
+private theorem OwnedSession.probability_projection (s : OwnedSession cap) (event : List Observation → Prop) :
     s.probability (fun entries => event (entries.map OwnedEntry.observation)) = s.toSession.probability event := by
   induction s generalizing event with
   | stop => rfl
@@ -118,7 +198,7 @@ theorem OwnedSession.probability_projection (s : OwnedSession cap) (event : List
     exact congrArg (fun f : a.World → ℚ => 𝔼 w, f w)
       (funext fun w => ih w (fun rest => event (a.coupled.observation w :: rest)))
 
-theorem OwnedSession.probability_mono (s : OwnedSession cap) {event other : List OwnedEntry → Prop}
+private theorem OwnedSession.probability_mono (s : OwnedSession cap) {event other : List OwnedEntry → Prop}
     (le : ∀ entries, event entries → other entries) : s.probability event ≤ s.probability other := by
   induction s generalizing event other with
   | stop =>
@@ -131,86 +211,82 @@ theorem OwnedSession.probability_mono (s : OwnedSession cap) {event other : List
     simp only [probability, Fintype.expect_eq_sum_div_card]
     exact div_le_div_of_nonneg_right (Finset.sum_le_sum fun w _ => ih w (fun t => le (_ :: t))) (by positivity)
 
+/-- The public guarantee consumes the successful readback of the supplied
+terminal ledger and the verdict of its executable collector. Source
+coverage and the entropy/transport coupling law remain separate premises. -/
 theorem OwnedSession.original_action_error_le {p : Parallel.Plan} {g : Group p} {i : Nat}
-    (s : OwnedSession cap) (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
+    {s : OwnedSession cap} {a : Action} {c : CollectionContext} {width : Width} {quota : Quota}
+    {coordinates : s.Coordinates} {readback : s.Replay (Owner.start ReservedChunk session cap) rows}
+    {run : OwnedGroupRun g width c readback.entries}
+    (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
+    (replayed : s.readback session coordinates rows = some readback)
+    (collected : collect g width .conditional quota c readback.entries = some run)
     (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport) (law : s.Law δ μtransport) :
-    s.probability (OwnedActionError g width quota a) ≤
+    (s.readback session coordinates rows = some readback ∧
+      collect g width .conditional quota c readback.entries = some run ∧
+      s.toSession.Trace (readback.entries.map OwnedEntry.observation) ∧ rows.length ≤ cap ∧
+      (run.verdict = .ok none → ¬ TranscriptBad (readback.entries.map OwnedEntry.observation) →
+        ∃ tx, p.owner.candidate.prepared.block.view.transactions[g.occurrence]? = some (.v7 tx) ∧
+          RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature)) ∧
+    s.probability (OwnedActionError g width quota c a) ≤
       (cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) := by
-  refine (s.probability_mono (other := fun entries => TranscriptBad (entries.map OwnedEntry.observation)) ?_).trans ?_
-  · intro entries h
-    obtain ⟨c, accepted, invalid⟩ := h
-    by_contra safe
-    obtain ⟨_, _, valid⟩ := c.accepted_original_action source selected accepted safe
-    exact invalid valid
-  · rw [s.probability_projection]
-    exact s.toSession.false_accept_le δnonneg μnonneg (s.realizes law)
+  refine ⟨⟨replayed, collected, readback.trace, readback.length_le, ?_⟩, ?_⟩
+  · exact collected_original_action (c := c) source selected run
+  · refine (s.probability_mono (other := fun entries => TranscriptBad (entries.map OwnedEntry.observation)) ?_).trans ?_
+    · intro entries h
+      obtain ⟨run', _, success, invalid⟩ := h
+      by_contra safe
+      obtain ⟨_, _, valid⟩ := collected_original_action (c := c) source selected run' success safe
+      exact invalid valid
+    · rw [s.probability_projection]
+      exact s.toSession.false_accept_le δnonneg μnonneg law
 
-/-- For a contiguous collector invocation, the public existing result
-applies directly to the owned projection, with its local specialization. -/
-theorem OwnedSession.original_action_contiguous_le {p : Parallel.Plan} {g : Group p} {i : Nat}
-    (s : OwnedSession cap) (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
-    (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport) (law : s.Law δ μtransport) :
-    s.probability (fun es => ActionError g width quota a (es.map OwnedEntry.observation)) ≤
-      (cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) := by
-  rw [s.probability_projection]
-  exact s.toSession.original_action_error_le source selected δnonneg μnonneg (s.realizes law)
+/-- Identify a certified collector range by its original ticket, not by
+matching two aggregate Booleans or two equal chunk payloads. -/
+theorem OwnedSession.Replay.certified_at_ticket {p : Parallel.Plan} {g : Group p}
+    {s : OwnedSession cap} (readback : s.Replay (Owner.start ReservedChunk session cap) rows)
+    {width : Width} {c : CollectionContext} {run : OwnedGroupRun g width c readback.entries}
+    {e : OwnedEntry} (reported : e ∈ run.certified) :
+    readback.entries[e.row.sequence]? = some e ∧ e.request.mode = .conditional ∧
+      e.trial.sample.reply.verdict = .ok true := by
+  obtain ⟨selected, conditional, verdict⟩ := run.certifiedExact e reported
+  obtain ⟨i, within, found⟩ := List.mem_iff_getElem.mp (List.mem_filter.mp selected).1
+  have entry := List.getElem?_eq_some_iff.mpr ⟨within, found⟩
+  exact ⟨(readback.sequence_eq entry).symm ▸ entry, conditional, verdict⟩
 
-private theorem Observation.positive_wire {o : Observation}
-    (reply : o.wireReply = some (.ok (true, randomBytes))) :
-    o.sample.reply.verdict = .ok true ∧ o.sample.reply.randomBytes = some randomBytes := by
-  cases v : o.sample.reply.verdict with
-  | error err => simp [wireReply, v] at reply
-  | ok b => cases n : o.sample.reply.randomBytes <;> simp_all [wireReply]
-
-/-- Consume an exact reported conditional range even from an interrupted
-group. Exhaustion can stop before the next dispatch with the owner already
-full; this rule neither creates an opportunity for that refusal nor
-requires an invented completed collector run. -/
-theorem OwnerTranscript.reported_range_equation {i : Nat} {e : OwnedEntry}
-    (transcript : OwnerTranscript owner s entries) (entry : entries[i]? = some e)
-    (mode : e.request.mode = .conditional) (range : e.request.range = reported)
-    (aggregate : e.observation.wireReply = some (.ok (true, bytes))) :
-    owner.issued.toList[i]? = some e.request ∧ i ∈ owner.settled ∧
-      e.request.mode = .conditional ∧ e.request.range = reported ∧
-      (∃ allocation extent, e.trial.input = .allocation allocation extent) ∧
-      bytes = 16 * e.request.opportunity.drawCount ∧
-      e.request.opportunity.idealEquation e.trial.sample.raw := by
-  have yes := Observation.positive_wire aggregate
-  obtain ⟨_, _, _, _, _, _, authenticated⟩ := transcript.positiveReceipt i e entry yes.1
-  obtain ⟨allocation, meaning⟩ := e.trial.positive_equation authenticated yes.1
-  have correct := (e.trial.sample_matches_iff.mpr authenticated).2
-  have extent := (e.request.opportunity.completed (correct ▸ yes.1)).2.2
-  rw [← correct] at extent
-  exact ⟨transcript.at_issue entry, transcript.positive_settled entry yes.1, mode, range,
-    allocation, Option.some.inj (yes.2.symm.trans extent), meaning⟩
-
-/-- Read back a positive conditional range through the same actual issued
-slot and its byte allocation. The signed-MSM meaning is derived from the
-local evaluator; no trust in the comparison lane's native bit is used. -/
-theorem OwnedCollection.certified_issued_equation
-    (c : OwnedCollection g width .conditional quota entries)
-    (transcript : OwnerTranscript owner s entries)
-    (certified : (site, randomBytes) ∈ c.localRun.certifiedExchanges) :
-    ∃ i e, entries[i]? = some e ∧ owner.issued.toList[i]? = some e.request ∧ i ∈ owner.settled ∧
-      e.request.opportunity.site = site ∧ e.request.range = (site.ordinal * site.width.val, site.members.length) ∧
-      e.request.mode = .conditional ∧ randomBytes = 16 * e.request.opportunity.drawCount ∧
-      (∃ bytes extent, e.trial.input = .allocation bytes extent) ∧
-      (∃ (full : e.request.opportunity.drawCount = e.request.opportunity.members.length)
+/-- A positive delivered for this exact row proves the equation even if a
+later chunk was refused or the invocation was interrupted. -/
+theorem OwnedSession.Replay.reported_range_equation {s : OwnedSession cap} {i : Nat} {e : OwnedEntry}
+    (readback : s.Replay (Owner.start ReservedChunk session cap) rows)
+    (entry : readback.entries[i]? = some e) (positive : e.trial.sample.reply.verdict = .ok true) :
+    rows[i]? = some e.row ∧ readback.owner.issued.toList[i]? = some e.request ∧
+      e.row.sequence = i ∧ i ∈ readback.owner.settled ∧ e.row.gate.Allows session e.request ∧
+      e.row.aggregate = .reply ⟨.ok true, some (16 * e.request.opportunity.drawCount)⟩ ∧
+      (∃ allocation extent, e.row.allocation = .bytes allocation ∧ e.trial.input = .allocation allocation extent) ∧
+      ∃ (full : e.request.opportunity.drawCount = e.request.opportunity.members.length)
         (d : Fin e.request.opportunity.members.length → RedPallas.DecodedInputs),
         (∀ j : Fin e.request.opportunity.members.length, e.request.opportunity.members[j.val].decode = some (d j)) ∧
-        signedMSM e.request.opportunity.members d (fun j => e.trial.sample.raw (Fin.cast full.symm j)) = .identity) := by
-  have found := c.localRun.certified_exchange certified
-  rw [← c.observed.exactExchanges, List.map_map] at found
-  obtain ⟨e, inGroup, wire⟩ := List.mem_map.mp found
-  obtain ⟨i, within, atI⟩ := List.mem_iff_getElem.mp (c.inOrder.subset inGroup)
-  have getEntry : entries[i]? = some e := List.getElem?_eq_some_iff.mpr ⟨within, atI⟩
-  have actualSite : e.request.opportunity.site = site := congrArg Prod.fst wire
-  have reply : e.observation.wireReply = some (.ok (true, randomBytes)) := congrArg Prod.snd wire
-  have actualRange : e.request.range = (site.ordinal * site.width.val, site.members.length) :=
-    congrArg (fun c : ChunkSite => (c.ordinal * c.width.val, c.members.length)) actualSite
-  obtain ⟨issue, settled, mode, range, allocation, extent, eq⟩ :=
-    transcript.reported_range_equation getEntry (c.exactContext e inGroup).2.1 actualRange reply
-  exact ⟨i, e, getEntry, issue, settled, actualSite, range, mode, extent, allocation,
-    e.request.opportunity.idealEquation_iff_signedMSM _ |>.mp eq⟩
+        signedMSM e.request.opportunity.members d (fun j => e.trial.sample.raw (Fin.cast full.symm j)) = .identity := by
+  have present := List.mem_of_getElem? entry
+  have exactTrial : e.trial.sample.Matches := TicketReadback.checked_matches (readback.checked e present) e.latent
+  obtain ⟨⟨bytes, extent, used⟩, equation⟩ :=
+    e.trial.positive_equation (e.trial.sample_matches_iff.mp exactTrial) positive
+  obtain ⟨captured, delivered⟩ := TicketReadback.allocation_readback used
+  have logical := (e.request.opportunity.completed (exactTrial.2 ▸ positive)).2.2
+  rw [← exactTrial.2] at logical
+  have reply : e.trial.sample.reply = ⟨.ok true, some (16 * e.request.opportunity.drawCount)⟩ := by
+    cases fields : e.trial.sample.reply with
+    | mk verdict amount =>
+      rw [fields] at positive logical
+      change verdict = .ok true at positive
+      change amount = some (16 * e.request.opportunity.drawCount) at logical
+      cases positive
+      cases logical
+      rfl
+  have sequence := readback.sequence_eq entry
+  exact ⟨by simp [← readback.rowsExact, entry], readback.at_issue entry, sequence,
+    sequence ▸ readback.settled e present, readback.gates e present,
+    delivered.trans (congrArg AggregateReadback.reply reply),
+    ⟨bytes, extent, captured, used⟩, (e.request.opportunity.idealEquation_iff_signedMSM _).mp equation⟩
 
 end Zcash.Experimental.NU8.Parallel.SpendBatch

@@ -72,74 +72,74 @@ theorem beginOriginal_source {plan : Plan} {owner next : BatchOwner session cap}
       r.request.opportunity.group.v7_origin (r.planExact.symm ▸ source)
     exact ⟨r, readback, tx, by simpa only [r.planExact] using occurrence⟩
 
-/-- The embedding's source adapter supplies the allocation or a terminal
-failure, never a caller's aggregate bit. The owner returns the exact frozen
-request for this ticket and retires it before any result is reported. This
-pure client is not an OS entropy implementation. -/
-def finishOriginal (owner : BatchOwner session cap) (ticket : Ticket)
-    (source : (r : ReservedChunk) → LocalInput r.opportunity) : Option (OwnedEntry × BatchOwner session cap) := do
-  let (r, updated) ← owner.retire ticket
-  return (⟨r, ⟨source r, fun _ => 0, .local⟩⟩, updated)
+/-- The runtime owns the terminal rows, and separately authenticates the
+selected Plan and its canonical request. Callers must establish that the
+decoded rows came from this execution and that the compiled adapter ran
+this check; neither result follows from a JSON packet or compiler seal.
+`coordinates` and `law` are the separate per-opportunity entropy and
+transport coupling assumptions. No callback supplies an aggregate or
+individual result other than through the captured ticket row. -/
+def finishOriginal (tree : OwnedSession cap) (coordinates : tree.Coordinates)
+    (session : Nat) (rows : List TicketReadback) :=
+  tree.readback session coordinates rows
 
-theorem finishOriginal_exact {owner next : BatchOwner session cap} {source}
-    (done : finishOriginal owner ticket source = some (entry, next)) :
-    owner.retire ticket = some (entry.request, next) ∧ entry.trial.sample.Matches := by
-  cases retired : owner.retire ticket with
-  | none => simp [finishOriginal, retired] at done
-  | some out =>
-    obtain ⟨r, after⟩ := out
-    simp [finishOriginal, retired] at done
-    obtain ⟨rfl, rfl⟩ := done
-    exact ⟨rfl, LocalTrial.local_exact (source r) _⟩
+/-- A restore cannot replace a timeout before acquisition with a timeout
+after acquisition on the same retirement. Both wire rows are well formed,
+bind the same request and report no result, but only one owns these bytes. -/
+example (r : ReservedChunk) (session : Nat) :
+    let timeout : TicketReadback :=
+      ⟨0, ⟨session, r.invocation, r.requestBytes, r.lane, r.range⟩, r.opportunity.members,
+        none, none, .missing .timeout, .missing .timeout, .notRun⟩
+    let substituted := { timeout with
+      «prefix» := some r.opportunity.drawCount
+      history := some ByteArray.empty
+      allocation := .bytes ⟨Array.replicate (16 * r.opportunity.drawCount) 0⟩ }
+    let a : OwnedAttempt := ⟨r, 0, fun _ => timeout⟩
+    let next : a.World → OwnedSession 0 := fun _ => .stop
+    let tree := OwnedSession.issue a next
+    timeout.checkWire r.opportunity.members = true ∧ substituted.checkWire r.opportunity.members = true ∧
+      (finishOriginal tree (.issue (fun _ => 0, 0) .stop) session [timeout]).isSome = true ∧
+      finishOriginal tree (.issue (fun _ => 0, 0) .stop) session [substituted] = none := by
+  dsimp only
+  constructor
+  · simp [TicketReadback.checkWire, TicketReadback.checkRoster, ReservedChunk.range, TicketReadback.checkInput]
+  constructor
+  · have empty := decodeLocalHistory_eq_some ByteArray.empty DrawHistory.empty rfl (funext fun i => Fin.elim0 i)
+    simp [TicketReadback.checkWire, TicketReadback.checkRoster, ReservedChunk.range, TicketReadback.checkInput, empty,
+      ByteArray.size, Opportunity.drawCount]
+  constructor
+  · apply OwnedSession.readback_single
+    · simp [EntryGate.Allows]
+    · rfl
+    · simp [TicketReadback.check, TicketReadback.checkRoster, TicketReadback.checkInput,
+        EntryGate.Allows, ReservedChunk.range]
+  · apply OwnedSession.readback_rejects_substitution
+    intro same
+    have different := congrArg TicketReadback.allocation same
+    cases different
 
-/-- Explicit byte execution for a scoped experiment. `none` on a wrong
-allocation extent is an adapter refusal, not a signature failure. -/
-def evaluateIssued (r : ReservedChunk) (allocation : ByteArray) : Option SamplerReply :=
-  r.opportunity.evaluateLocalBytes allocation ⟨.available, .exact⟩
-
-theorem evaluateIssued_equation (r : ReservedChunk) (allocation : ByteArray)
-    (extent : 16 * r.opportunity.drawCount = allocation.size)
-    (yes : evaluateIssued r allocation = some ⟨.ok true, some allocation.size⟩) :
-    r.opportunity.idealEquation (r.opportunity.rawOfAllocation allocation extent) := by
-  unfold evaluateIssued at yes
-  rw [Opportunity.evaluateLocalBytes_matches _ _ extent] at yes
-  exact ((r.opportunity.completed (congrArg SamplerReply.verdict (Option.some.inj yes))).2.1).mpr rfl
-
-/-- Assurance for the very same selected Action whose range was certified:
-source occurrence, complete local acceptance outside the declared bad
-event, issued signed-MSM meaning, and the unconditional session bound are
-all separate conclusions. There is intentionally no publication result. -/
+/-- Assurance for the original Action, from the actual checked rows and
+the collector they produce. Replay is a terminal issue-order view; it
+does not authenticate the recorder, implement OS entropy, prove compiler
+correctness, or grant publication. -/
 theorem originalConditional {p : Plan} {g : SpendBatch.Group p} {a : Action} {i : Nat}
-    {owner : BatchOwner session cap} {tree : OwnedSession cap}
+    {tree : OwnedSession cap} {coordinates : tree.Coordinates}
+    {readback : tree.Replay (Owner.start ReservedChunk session cap) rows}
+    {width : Width} {context : CollectionContext} {quota : Quota}
+    {run : OwnedGroupRun g width context readback.entries}
     (source : p.Coverage sha q) (selected : g.bundle.actions[i]? = some a)
-    (collection : OwnedCollection g width .conditional quota entries)
-    (ledger : OwnerTranscript owner tree entries)
-    (memberOfRange : Member.ofAction i a ∈ site.members)
-    (range : (site, bytes) ∈ collection.localRun.certifiedExchanges)
-    (accepted : collection.localRun.verdict = .ok none)
+    (recorded : finishOriginal tree coordinates session rows = some readback)
+    (collected : collect g width .conditional quota context readback.entries = some run)
+    (accepted : run.verdict = .ok none)
     (δnonneg : 0 ≤ δ) (μnonneg : 0 ≤ μtransport) (law : tree.Law δ μtransport) :
-    tree.toSession.Trace (entries.map OwnedEntry.observation) ∧ entries.length ≤ cap ∧
-    tree.probability (OwnedActionError g width quota a) ≤
+    tree.toSession.Trace (readback.entries.map OwnedEntry.observation) ∧ rows.length ≤ cap ∧
+    tree.probability (OwnedActionError g width quota context a) ≤
       (cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μtransport) ∧
-    (∃ j entry, entries[j]? = some entry ∧ owner.issued.toList[j]? = some entry.request ∧
-      j ∈ owner.settled ∧ Member.ofAction i a ∈ entry.request.opportunity.members ∧
-      entry.request.range = (site.ordinal * site.width.val, site.members.length) ∧
-      (∃ allocation extent, entry.trial.input = .allocation allocation extent) ∧
-      ∃ (full : entry.request.opportunity.drawCount = entry.request.opportunity.members.length)
-        (d : Fin entry.request.opportunity.members.length → RedPallas.DecodedInputs),
-        (∀ k : Fin entry.request.opportunity.members.length,
-          entry.request.opportunity.members[k.val].decode = some (d k)) ∧
-        signedMSM entry.request.opportunity.members d
-          (fun k => entry.trial.sample.raw (Fin.cast full.symm k)) = .identity) ∧
-    (¬ TranscriptBad (entries.map OwnedEntry.observation) →
+    (¬ TranscriptBad (readback.entries.map OwnedEntry.observation) →
       ∃ tx, p.owner.candidate.prepared.block.view.transactions[g.occurrence]? = some (.v7 tx) ∧
         RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature) := by
-  obtain ⟨seen, budget⟩ := ledger.embed
-  refine ⟨seen, budget, tree.original_action_error_le source selected δnonneg μnonneg law, ?_, ?_⟩
-  · obtain ⟨j, entry, recorded, issue, settled, owningSite, actualRange, _, _, allocation, msm⟩ :=
-      collection.certified_issued_equation ledger range
-    have members : entry.request.opportunity.members = site.members := congrArg ChunkSite.members owningSite
-    exact ⟨j, entry, recorded, issue, settled, members ▸ memberOfRange, actualRange, allocation, msm⟩
-  · exact collection.accepted_original_action source selected accepted
+  obtain ⟨⟨_, _, seen, budget, valid⟩, errorBound⟩ :=
+    OwnedSession.original_action_error_le source selected recorded collected δnonneg μnonneg law
+  exact ⟨seen, budget, errorBound, valid accepted⟩
 
 end Downstream.NU8OwnedBatch

@@ -57,6 +57,9 @@ A failed/foreign echo may be retired by the owner using its own handle. -/
 @[no_expose] def close (state : Owner Request session cap) : Owner Request session cap :=
   { state with closed := true }
 
+@[simp] theorem start_issued (Request : Type) (session cap : Nat) :
+    (start Request session cap).issued = #[] := by simp [start]
+
 theorem refused (state : Owner Request session cap) : state.reserve none = none := by simp [reserve]
 
 theorem full (state : Owner Request session cap) (spent : state.issued.size = cap) (request : Request) :
@@ -125,6 +128,12 @@ theorem Step.monotone (step : Step state next) :
     exact ⟨by rw [ledger], fun j mem => by rw [settled]; exact List.mem_cons_of_mem _ mem⟩
   | close => simp [Owner.close]
   | refused => exact ⟨List.prefix_rfl, fun _ mem => mem⟩
+
+theorem Continues.trans (first : Continues source state) (later : Continues state next) :
+    Continues source next := by
+  induction later with
+  | same => exact first
+  | later _ step ih => exact .later ih step
 
 theorem Continues.monotone (history : Continues state next) :
     (state.issued.toList <+: next.issued.toList) ∧ (∀ j ∈ state.settled, j ∈ next.settled) := by
@@ -201,6 +210,7 @@ structure EntryGate where
   canonicalRequest : ByteArray
   lane : Lane
   range : Nat × Nat
+  deriving DecidableEq
 
 def EntryGate.Allows (gate : EntryGate) (session : Nat) (r : ReservedChunk) : Prop :=
   gate.session = session ∧ gate.epoch = r.invocation ∧ gate.canonicalRequest = r.requestBytes ∧
@@ -232,5 +242,16 @@ theorem Owner.entered (state next : BatchOwner session cap) (gate : EntryGate) (
   by_cases allowed : gate.Allows session r
   · exact ⟨allowed, by simpa [reserveEntered, allowed] using ok⟩
   · simp [reserveEntered, allowed, refused] at ok
+
+theorem Owner.start_entered_retired (r : ReservedChunk) (gate : EntryGate)
+    (allowed : gate.Allows session r) :
+    ∃ (ticket : Ticket) (opened after : BatchOwner session (cap + 1)),
+      (Owner.start ReservedChunk session (cap + 1)).reserveEntered (some gate) (some r) =
+        some (ticket, opened) ∧ ticket.sequence = 0 ∧ opened.retire ticket = some (r, after) := by
+  let opened : BatchOwner session (cap + 1) := ⟨#[r], Nat.succ_le_succ (Nat.zero_le cap), [], false⟩
+  let after : BatchOwner session (cap + 1) := { opened with settled := [0] }
+  exact ⟨⟨session, 0⟩, opened, after,
+    by simp [reserveEntered, reserve, start, opened, allowed],
+    rfl, by simp [retire, opened, after]⟩
 
 end Zcash.Experimental.NU8.Parallel.SpendBatch

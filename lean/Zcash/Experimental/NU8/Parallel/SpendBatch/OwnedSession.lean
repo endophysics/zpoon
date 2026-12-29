@@ -12,18 +12,19 @@ received bytes. Timeout, cancellation, abandonment and dispatch loss have
 the same model projection but remain different terminal runtime observations. -/
 inductive LocalInput (s : Opportunity) where
   | allocation (bytes : ByteArray) (extent : 16 * s.drawCount = bytes.size)
+  | lostAllocation (bytes : ByteArray) (extent : 16 * s.drawCount = bytes.size)
   | fillFailure (needsBytes : s.drawCount ≠ 0)
   | unavailable | timeout | cancelled | abandoned | transport
 
 def LocalInput.raw (latent : s.Raw) : LocalInput s → s.Raw
-  | .allocation bytes extent => s.rawOfAllocation bytes extent
+  | .allocation bytes extent | .lostAllocation bytes extent => s.rawOfAllocation bytes extent
   | _ => latent
 
 def LocalInput.operations : LocalInput s → Operations
   | .allocation .. => ⟨.available, .exact⟩
   | .fillFailure _ => ⟨.fillFailure, .exact⟩
   | .unavailable => ⟨.unavailable, .exact⟩
-  | .timeout | .cancelled | .abandoned | .transport => ⟨.transport, .exact⟩
+  | .lostAllocation .. | .timeout | .cancelled | .abandoned | .transport => ⟨.transport, .exact⟩
 
 def LocalInput.execute (input : LocalInput s) (latent : s.Raw) : SamplerReply :=
   s.evaluateLocal (input.raw latent) input.operations
@@ -42,7 +43,7 @@ theorem LocalInput.positive_allocation {input : LocalInput s} {latent : s.Raw}
   | allocation bytes extent => exact ⟨bytes, extent, rfl⟩
   | fillFailure needs =>
     simp [execute, Opportunity.evaluateLocal_eq_evaluate, operations, Opportunity.evaluate, needs] at yes
-  | unavailable | timeout | cancelled | abandoned | transport =>
+  | lostAllocation | unavailable | timeout | cancelled | abandoned | transport =>
     simp [execute, Opportunity.evaluateLocal_eq_evaluate, operations, Opportunity.evaluate] at yes
 
 /-- `local` is constructed from the reducer itself. `readback` represents a
@@ -92,55 +93,215 @@ theorem LocalTrial.positive_equation (t : LocalTrial s) (exactExchange : ¬ t.Tr
   exact ⟨LocalInput.positive_allocation (delivered ▸ yes),
     ((s.completed ((t.sample_matches_iff.mpr exactExchange).2 ▸ yes)).2.1).mpr rfl⟩
 
-structure OwnedAttempt where
-  request : ReservedChunk
-  auxiliary : Nat
-  input : request.opportunity.Raw × Fin (auxiliary + 1) → LocalInput request.opportunity
-  delivery : request.opportunity.Raw × Fin (auxiliary + 1) → LocalDelivery
+/-- The runtime captures these even when it cannot deliver a usable result.
+A missing reply and a reported invalid signature are different observations. -/
+inductive TicketLoss where
+  | timeout | cancelled | abandoned | notDispatched | transport (reason : String)
+  deriving DecidableEq
 
-abbrev OwnedAttempt.World (a : OwnedAttempt) := a.request.opportunity.Raw × Fin (a.auxiliary + 1)
+inductive AllocationReadback where
+  | bytes (value : ByteArray)
+  | fillFailure | unavailable | missing (cause : TicketLoss)
+  deriving DecidableEq
 
-def OwnedAttempt.trial (a : OwnedAttempt) (w : a.World) : LocalTrial a.request.opportunity :=
-  ⟨a.input w, w.1, a.delivery w⟩
+inductive AggregateReadback where
+  | reply (value : SamplerReply)
+  | missing (cause : TicketLoss)
+  | discarded (value : SamplerReply) (cause : TicketLoss)
+  deriving DecidableEq
 
-def OwnedAttempt.coupled (a : OwnedAttempt) : CoupledAttempt :=
-  ⟨a.request.opportunity, a.auxiliary, fun w => (a.trial w).sample⟩
+inductive IndividualReadback where
+  | notRun | reply (values : List Bool) | failure (reason : String)
+  deriving DecidableEq
 
-theorem OwnedAttempt.mismatch_eq (a : OwnedAttempt) : a.coupled.Mismatch =
-    fun w => (a.trial w).TransportMismatch := by
-  funext w
-  change (¬ (a.trial w).sample.Matches) = (a.trial w).TransportMismatch
-  exact propext (not_congr (a.trial w).sample_matches_iff |>.trans not_not)
+/-- Proof-free, exact ticket/operation data from the external collector.
+`members` are the actual entered arguments, not a second source of Actions.
+A checkpoint survives loss after allocation and before receipt delivery. -/
+structure TicketReadback where
+  sequence : Nat
+  gate : EntryGate
+  members : List Member
+  «prefix» : Option Nat
+  history : Option ByteArray
+  allocation : AllocationReadback
+  aggregate : AggregateReadback
+  individual : IndividualReadback
+  deriving DecidableEq
 
-theorem OwnedAttempt.local_mismatch_zero (a : OwnedAttempt) (inProcess : ∀ w, a.delivery w = .local) :
-    a.coupled.probability a.coupled.Mismatch = 0 := by
-  have empty : a.coupled.Mismatch = fun _ => False := by
-    funext w
-    have exactReply : (a.trial w).sample.Matches := by
-      simpa only [trial, inProcess w] using LocalTrial.local_exact (a.input w) w.1
-    exact propext (iff_false_intro (not_not_intro exactReply))
-  simp [empty, CoupledAttempt.probability, eventIndicator]
+namespace TicketReadback
 
-theorem OwnedAttempt.failed_no_deviation (a : OwnedAttempt) (w : a.World)
-    (failed : ¬ ∃ bytes extent, a.input w = .allocation bytes extent) :
-    ¬ a.coupled.Deviation w := by
-  change ¬ (a.trial w).sample.raw ≠ w.1
-  cases received : a.input w with
-  | allocation bytes extent => exact False.elim (failed ⟨bytes, extent, received⟩)
-  | fillFailure | unavailable | timeout | cancelled | abandoned | transport =>
-    cases seen : a.delivery w <;> simp [trial, LocalTrial.sample, LocalInput.raw, received, seen]
+def checkInput (row : TicketReadback) (count : Nat) (prior : Option DrawHistory) : Bool :=
+  let noIndividual := decide (row.individual = .notRun)
+  match row.allocation, row.aggregate with
+  | .bytes bytes, .reply reply =>
+    decide (row.prefix = some count) &&
+      (prior.any fun h => decide (evaluateLocalAllocation row.members h bytes ⟨.available, .exact⟩ = some reply)) &&
+      (match reply.verdict with | .ok _ => true | .error _ => noIndividual)
+  | .bytes bytes, .missing _ | .bytes bytes, .discarded .. =>
+    decide (row.prefix = some count ∧ bytes.size = 16 * count) && prior.isSome && noIndividual
+  | .fillFailure, .missing .notDispatched =>
+    decide (count ≠ 0 ∧ row.prefix = some count) && prior.isSome && noIndividual
+  | .unavailable, .missing .notDispatched =>
+    decide (row.prefix = some count) && prior.isSome && noIndividual
+  | .missing _, .missing _ =>
+    (match row.prefix, row.history with
+    | none, none => true
+    | some seen, some _ => decide (seen = count) && prior.isSome
+    | _, _ => false) && noIndividual
+  | _, _ => false
+
+def checkRoster (expectedMembers : List Member) (row : TicketReadback) (prior : Option DrawHistory) : Bool :=
+  decide (row.members = expectedMembers ∧ row.gate.range.2 = expectedMembers.length) &&
+    (match row.individual with
+    | .reply actual => decide (actual = expectedMembers.map Member.individual)
+    | _ => true) &&
+    row.checkInput (encodingPrefixLength expectedMembers) prior
+
+/-- Wire-only assurance against separately supplied expected chunk members.
+The typed replay also checks the gate and history against the frozen
+opportunity. -/
+def checkWire (expectedMembers : List Member) (row : TicketReadback) : Bool :=
+  row.checkRoster expectedMembers (row.history.bind decodeLocalHistory)
+
+instance : DecidableEq DrawHistory := fun a b =>
+  if size : a.size = b.size then
+    if values : ∀ i : Fin b.size, a.values (Fin.cast size.symm i) = b.values i then
+      isTrue (by
+        cases a with | mk as av aa =>
+        cases b with | mk bs bv ba =>
+        cases size
+        have eq : av = bv := funext values
+        cases eq
+        rfl)
+    else isFalse (fun eq => by cases eq; exact values fun _ => rfl)
+  else isFalse (fun eq => size (congrArg DrawHistory.size eq))
+
+/-- The expected gate carries the selected invocation's canonical whole
+roster and source context. The allocation checkpoint also carries the
+actual group history furnished to the worker. -/
+def check (request : ReservedChunk) (row : TicketReadback) : Bool :=
+  let prior := row.history.bind decodeLocalHistory
+  decide (row.gate.Allows row.gate.session request) &&
+    row.history.all (fun _ => decide (prior = some request.opportunity.prior)) &&
+    row.checkRoster request.opportunity.members prior
+
+def trial (row : TicketReadback) (s : Opportunity) (latent : s.Raw) : LocalTrial s :=
+  let noReply := fun (input : LocalInput s) => LocalTrial.mk input latent .local
+  match row.allocation, row.aggregate with
+  | .bytes bytes, .reply reply =>
+    if extent : 16 * s.drawCount = bytes.size then
+      ⟨.allocation bytes extent, latent, .readback s.site reply⟩
+    else noReply .transport
+  | .bytes bytes, _ =>
+    if extent : 16 * s.drawCount = bytes.size then
+      noReply (.lostAllocation bytes extent)
+    else noReply .transport
+  | .fillFailure, _ =>
+    if needs : s.drawCount ≠ 0 then noReply (.fillFailure needs) else noReply .transport
+  | .unavailable, _ => noReply .unavailable
+  | .missing .timeout, _ => noReply .timeout
+  | .missing .cancelled, _ => noReply .cancelled
+  | .missing .abandoned, _ => noReply .abandoned
+  | .missing _, _ => noReply .transport
+
+theorem checked_gate {r : ReservedChunk} {row : TicketReadback} (ok : row.check r = true) :
+    row.gate.Allows row.gate.session r := by
+  simp only [check, Bool.and_eq_true, decide_eq_true_eq] at ok
+  exact ok.1.1
+
+theorem checked_members {r : ReservedChunk} {row : TicketReadback} (ok : row.check r = true) :
+    row.members = r.opportunity.members := by
+  simp only [check, Bool.and_eq_true, checkRoster, decide_eq_true_eq] at ok
+  exact ok.2.1.1.1
+
+theorem checked_individual {r : ReservedChunk} {row : TicketReadback} (ok : row.check r = true)
+    (observed : row.individual = .reply actual) :
+    actual = r.opportunity.members.map Member.individual := by
+  simp only [check, Bool.and_eq_true, checkRoster, observed, decide_eq_true_eq] at ok
+  exact ok.2.1.2
+
+theorem checked_matches {r : ReservedChunk} {row : TicketReadback} (ok : row.check r = true)
+    (latent : r.opportunity.Raw) : (row.trial r.opportunity latent).sample.Matches := by
+  obtain ⟨sequence, gate, members, count, history, allocation, aggregate, individual⟩ := row
+  have same := checked_members ok
+  change members = r.opportunity.members at same
+  subst members
+  cases aggregate with
+  | missing cause | discarded _ cause =>
+    cases allocation with
+    | bytes =>
+      simp only [trial]
+      split <;> apply LocalTrial.local_exact
+    | fillFailure =>
+      simp only [trial]
+      split <;> apply LocalTrial.local_exact
+    | unavailable => exact LocalTrial.local_exact .unavailable latent
+    | missing loss => cases loss <;> apply LocalTrial.local_exact
+  | reply reply =>
+    cases allocation with
+    | fillFailure | unavailable | missing =>
+      simp [check, checkRoster, checkInput] at ok
+    | bytes bytes =>
+      cases history with
+      | none => simp [check, checkRoster, checkInput] at ok
+      | some history =>
+        simp only [check, checkRoster, checkInput, Option.all, Option.bind_some, Bool.and_eq_true,
+          decide_eq_true_eq] at ok
+        have decoded := ok.1.2
+        rw [decoded] at ok
+        have evaluated : r.opportunity.evaluateLocalBytes bytes ⟨.available, .exact⟩ = some reply := by
+          simpa only [Option.any_some, decide_eq_true_eq, Opportunity.evaluateLocalBytes] using ok.2.2.1.2
+        by_cases extent : 16 * r.opportunity.drawCount = bytes.size
+        · rw [Opportunity.evaluateLocalBytes_matches _ _ extent] at evaluated
+          simpa only [trial, dite_eq_left extent, NativeSample.Matches, LocalTrial.sample, LocalInput.raw,
+            LocalInput.operations, true_and] using (Option.some.inj evaluated).symm
+        · simp only [trial, dite_eq_right extent]
+          exact LocalTrial.local_exact .transport latent
+
+/-- A positive trial can only project the exact reply and allocation
+actually captured in this row. It cannot be filled in after retirement. -/
+theorem allocation_readback {s : Opportunity} {row : TicketReadback} {latent : s.Raw}
+    {bytes : ByteArray} {extent : 16 * s.drawCount = bytes.size}
+    (used : (row.trial s latent).input = .allocation bytes extent) :
+    row.allocation = .bytes bytes ∧ row.aggregate = .reply (row.trial s latent).sample.reply := by
+  obtain ⟨seq, gate, members, count, history, allocation, aggregate, individual⟩ := row
+  cases allocation with
+  | missing loss => cases loss <;> cases aggregate <;> cases used
+  | unavailable => cases aggregate <;> cases used
+  | fillFailure => cases aggregate <;> simp only [trial] at used <;> split at used <;> cases used
+  | bytes bytes' =>
+    cases aggregate <;> simp only [trial] at used <;> split at used <;> cases used
+    simp [trial, *, LocalTrial.sample]
+
+end TicketReadback
 
 structure OwnedEntry where
   request : ReservedChunk
-  trial : LocalTrial request.opportunity
+  row : TicketReadback
+  latent : request.opportunity.Raw
 
-def OwnedEntry.observation (entry : OwnedEntry) : Observation :=
-  ⟨entry.request.opportunity, entry.trial.sample⟩
+def OwnedEntry.trial (e : OwnedEntry) : LocalTrial e.request.opportunity :=
+  e.row.trial e.request.opportunity e.latent
 
-def OwnedAttempt.entry (a : OwnedAttempt) (w : a.World) : OwnedEntry := ⟨a.request, a.trial w⟩
+def OwnedEntry.observation (e : OwnedEntry) : Observation :=
+  ⟨e.request.opportunity, e.trial.sample⟩
 
-/-- Every step is an *issued* reservation before asking the source. It has a
-world even if the request times out, is cancelled, or never receives bytes.
+/-- The ideal coordinate and auxiliary finite space describe an external
+coupling, not a way to make up the observed allocation. Every world has a
+complete actual row, including possible deviation, loss and bad replies. -/
+structure OwnedAttempt where
+  request : ReservedChunk
+  auxiliary : Nat
+  row : request.opportunity.Raw × Fin (auxiliary + 1) → TicketReadback
+
+abbrev OwnedAttempt.World (a : OwnedAttempt) := a.request.opportunity.Raw × Fin (a.auxiliary + 1)
+
+def OwnedAttempt.entry (a : OwnedAttempt) (w : a.World) : OwnedEntry := ⟨a.request, a.row w, w.1⟩
+
+def OwnedAttempt.coupled (a : OwnedAttempt) : CoupledAttempt :=
+  ⟨a.request.opportunity, a.auxiliary, fun w => (a.entry w).trial.sample⟩
+
+/-- Every step is an issued reservation. A loss still consumes a world.
 Deterministic refusals have no worlds and leave the ledger unchanged. -/
 inductive OwnedSession : Nat → Type where
   | stop : OwnedSession cap
@@ -150,67 +311,142 @@ def OwnedSession.toSession : OwnedSession cap → Session cap
   | .stop => .stop
   | .issue a next => .step a.coupled (fun w => (next w).toSession)
 
-def OwnedSession.Law (δ μtransport : ℚ) : OwnedSession cap → Prop
-  | .stop => True
-  | .issue a next =>
-    a.coupled.probability a.coupled.Deviation ≤ δ ∧
-    a.coupled.probability (fun w => (a.trial w).TransportMismatch) ≤ μtransport ∧
-    ∀ w, (next w).Law δ μtransport
+def OwnedSession.Law (δ μtransport : ℚ) (s : OwnedSession cap) : Prop :=
+  s.toSession.Realizes δ μtransport
 
-/-- The arithmetic mismatch is eliminated by refinement. The finite-law
-coupling bound and any separate exchange/association mismatch remain. -/
-theorem OwnedSession.realizes (s : OwnedSession cap) (law : s.Law δ μtransport) :
-    s.toSession.Realizes δ μtransport := by
-  induction s with
-  | stop => trivial
-  | issue a next ih =>
-    refine ⟨law.1, ?_, fun w => ih w (law.2.2 w)⟩
-    rw [a.mismatch_eq]
-    exact law.2.1
+/-- The path supplies coupling coordinates only; it has no requests,
+retirements, observed results, or correspondence proofs. -/
+inductive OwnedSession.Coordinates : {cap : Nat} → OwnedSession cap → Type where
+  | stop : Coordinates (.stop : OwnedSession cap)
+  | issue {a : OwnedAttempt} {next : a.World → OwnedSession cap} (w : a.World)
+      (rest : Coordinates (next w)) : Coordinates (.issue a next)
 
-inductive OwnedSession.Trace : OwnedSession cap → List OwnedEntry → Prop where
-  | stop : Trace (.stop : OwnedSession cap) []
-  | issue (a : OwnedAttempt) (next : a.World → OwnedSession cap) (w : a.World)
-      (tail : Trace (next w) entries) : Trace (.issue a next) (a.entry w :: entries)
+/-- Checked, issue-order projection of a terminal ledger, not reconstruction
+of wall-clock order. A lost slot is settled here even if no reply ever
+arrived; its exact loss and any acquisition checkpoint remain in `rows`. -/
+structure OwnedSession.Replay (s : OwnedSession budget) (before : BatchOwner session cap)
+    (rows : List TicketReadback) where
+  private mk ::
+  owner : BatchOwner session cap
+  entries : List OwnedEntry
+  rowsExact : entries.map OwnedEntry.row = rows
+  trace : s.toSession.Trace (entries.map OwnedEntry.observation)
+  continues : before.Continues owner
+  issued : owner.issued.toList = before.issued.toList ++ entries.map OwnedEntry.request
+  checked : ∀ e ∈ entries, e.row.check e.request = true
+  gates : ∀ e ∈ entries, e.row.gate.Allows session e.request
+  settled : ∀ e ∈ entries, e.row.sequence ∈ owner.settled
+  numbered : ∀ (i : Nat) e, entries[i]? = some e → e.row.sequence = before.issued.size + i
 
-theorem OwnedSession.Trace.embed (trace : OwnedSession.Trace s entries) :
-    s.toSession.Trace (entries.map OwnedEntry.observation) := by
-  induction trace with
-  | stop => exact .stop
-  | issue a next w _ ih => exact .step a.coupled (fun v => (next v).toSession) w ih
+private def OwnedSession.replay (before : BatchOwner session cap) {s : OwnedSession budget}
+    (coordinates : s.Coordinates) (rows : List TicketReadback) : Option (s.Replay before rows) :=
+  match coordinates with
+  | .stop => match rows with
+    | [] => some ⟨before, [], rfl, .stop, .same, by simp, by simp, by simp, by simp, by simp⟩
+    | _ :: _ => none
+  | @Coordinates.issue _ a next w rest => match rows with
+    | [] => none
+    | row :: later => do
+      let e := a.entry w
+      if same : e.row = row then
+        if checked : row.check e.request = true then
+          match issue : before.reserveEntered (some row.gate) (some e.request) with
+          | none => none
+          | some (ticket, openOwner) =>
+            if number : ticket.sequence = row.sequence then
+              match done : openOwner.retire ticket with
+              | none => none
+              | some (_, after) => do
+                let tail ← replay after rest later
+                have entered := Owner.entered before openOwner row.gate e.request issue
+                have reserved := entered.2
+                have grew := Owner.reserved reserved
+                have retired := Owner.retired done
+                return ⟨tail.owner, e :: tail.entries, by simp [same, tail.rowsExact],
+                  .step a.coupled (fun v => (next v).toSession) w tail.trace,
+                  (Owner.Continues.later (.later .same (.issue reserved)) (.finish done)).trans tail.continues,
+                  by simp [tail.issued, retired.2.2.1, grew.2.2.1, Array.toList_push, List.append_assoc],
+                  by
+                    intro x mem
+                    rcases List.mem_cons.mp mem with rfl | later
+                    · simpa only [same] using checked
+                    · exact tail.checked x later,
+                  by
+                    intro x mem
+                    rcases List.mem_cons.mp mem with rfl | later
+                    · simpa only [same] using entered.1
+                    · exact tail.gates x later,
+                  by
+                    intro x mem
+                    rcases List.mem_cons.mp mem with rfl | later
+                    · apply tail.continues.monotone.2
+                      simp [same, ← number, retired.2.2.2]
+                    · exact tail.settled x later,
+                  by
+                    intro i x found
+                    cases i with
+                    | zero =>
+                      have hx := Option.some.inj found
+                      subst x
+                      simpa [same] using number.symm.trans grew.2.1
+                    | succ i =>
+                      have eq := tail.numbered i x found
+                      simpa [retired.2.2.1, grew.2.2.1, Nat.add_assoc, Nat.add_comm 1 i] using eq⟩
+            else none
+        else none
+      else none
 
-/-- The runtime readback must account for *all* issued slots, in reservation
-order, not completion order or successful-allocation order. Only returned
-positives need a completed receipt; lost or abandoned tickets remain charged.
-The constructor is an explicit assumption connecting external observations
-to the checked owner model, not an assertion about arbitrary Python logs. -/
-structure OwnerTranscript (owner : BatchOwner session cap) (s : OwnedSession cap)
-    (entries : List OwnedEntry) : Prop where
-  fromStart : (Owner.start ReservedChunk session cap).Continues owner
-  trace : s.Trace entries
-  exactIssued : owner.issued.toList = entries.map OwnedEntry.request
-  /-- The delivered positive belongs to an exact checked completion, not
-  just to a matching chunk index or a slot that happens to be retired. -/
-  positiveReceipt : ∀ i e, entries[i]? = some e → e.trial.sample.reply.verdict = .ok true →
-    ∃ (before after : BatchOwner session cap) (ticket : Ticket),
-      before.retire ticket = some (e.request, after) ∧ ticket.sequence = i ∧
-        after.Continues owner ∧ ¬ e.trial.TransportMismatch
+@[no_expose] def OwnedSession.readback (session : Nat) (s : OwnedSession cap) (coordinates : s.Coordinates)
+    (rows : List TicketReadback) : Option (s.Replay (Owner.start ReservedChunk session cap) rows) :=
+  OwnedSession.replay (Owner.start ReservedChunk session cap) coordinates rows
 
-theorem OwnerTranscript.embed {owner : BatchOwner session cap} {s : OwnedSession cap}
-    (transcript : OwnerTranscript owner s entries) :
-    s.toSession.Trace (entries.map OwnedEntry.observation) ∧ entries.length ≤ cap := by
-  have embedded := transcript.trace.embed
-  exact ⟨embedded, by simpa using embedded.length_le⟩
+theorem OwnedSession.Replay.length_le {s : OwnedSession budget} {before : BatchOwner session cap}
+    {rows : List TicketReadback} (readback : s.Replay before rows) :
+    rows.length ≤ budget := by
+  rw [← readback.rowsExact, List.length_map]
+  simpa using readback.trace.length_le
 
-theorem OwnerTranscript.positive_settled {e : OwnedEntry} {i : Nat}
-    (transcript : OwnerTranscript owner s entries) (atEntry : entries[i]? = some e)
-    (positive : e.trial.sample.reply.verdict = .ok true) : i ∈ owner.settled := by
-  obtain ⟨_, _, ticket, retired, seq, later, _⟩ := transcript.positiveReceipt i e atEntry positive
-  have taken := (Owner.retired retired).2.2.2
-  exact seq ▸ later.monotone.2 ticket.sequence (by simp [taken])
+theorem OwnedSession.Replay.sequence_eq {s : OwnedSession cap} {i : Nat} {e : OwnedEntry}
+    (readback : s.Replay (Owner.start ReservedChunk session cap) rows)
+    (found : readback.entries[i]? = some e) : e.row.sequence = i := by
+  simpa using readback.numbered i e found
 
-theorem OwnerTranscript.at_issue {e : OwnedEntry} {i : Nat} (transcript : OwnerTranscript owner s entries)
-    (atEntry : entries[i]? = some e) : owner.issued.toList[i]? = some e.request := by
-  rw [transcript.exactIssued, List.getElem?_map, atEntry, Option.map_some]
+theorem OwnedSession.Replay.at_issue {s : OwnedSession cap} {i : Nat} {e : OwnedEntry}
+    (readback : s.Replay (Owner.start ReservedChunk session cap) rows)
+    (found : readback.entries[i]? = some e) : readback.owner.issued.toList[i]? = some e.request := by
+  simp [readback.issued, Owner.start_issued, found]
+
+/-- A well-formed singleton is really replayable, including a terminal
+loss with no delivered reply. This uses the same reserve/retire as replay. -/
+theorem OwnedSession.readback_single (a : OwnedAttempt) (w : a.World)
+    (gate : (a.row w).gate.Allows session a.request) (number : (a.row w).sequence = 0)
+    (checked : (a.row w).check a.request = true) :
+    let s : OwnedSession (cap + 1) := .issue a (fun _ => .stop)
+    (s.readback session (.issue w .stop) [a.row w]).isSome = true := by
+  obtain ⟨ticket, opened, after, issue, first, done⟩ := Owner.start_entered_retired (cap := cap) _ _ gate
+  simp only [readback, replay, OwnedAttempt.entry, dite_eq_left rfl, dite_eq_left checked, number]
+  split
+  · rename_i refused
+    rw [issue] at refused
+    contradiction
+  · rename_i issued opened' found
+    have same := Prod.mk.inj (Option.some.inj (found.symm.trans issue))
+    obtain ⟨rfl, rfl⟩ := same
+    simp only [first, dite_eq_left True.intro]
+    split
+    · rename_i unavailable
+      rw [done] at unavailable
+      contradiction
+    · rfl
+
+/-- Same reservation and same terminal retirement are insufficient to
+replace any input or result. The public executable check reads the whole
+row at that ticket, including loss and exact allocation. -/
+theorem OwnedSession.readback_rejects_substitution
+    (a : OwnedAttempt) (next : a.World → OwnedSession cap) (w : a.World)
+    (rest : (next w).Coordinates) (substitute : TicketReadback)
+    (different : substitute ≠ a.row w) :
+    (OwnedSession.issue a next).readback session (.issue w rest) (substitute :: later) = none := by
+  simp [readback, replay, OwnedAttempt.entry, Ne.symm different]
 
 end Zcash.Experimental.NU8.Parallel.SpendBatch
