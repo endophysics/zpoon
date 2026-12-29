@@ -25,13 +25,16 @@ def noteTail (region : NoteRegion) : List RowFragment :=
   [fixedBits region.randomness, fixedBody region.randomness,
     ⟨region.addRow, region.addition.rows⟩]
 
+def outputPrefixRows (repr : RowFragment) : List RowFragment :=
+  [fixedBits outputValueRegion.value] ++ valueTail outputValueRegion ++
+    [⟨1265, checkedBaseRows outputLayout.diversifiedBase 1265⟩, repr]
+
 /-- The order here is the original enforcement order, not the auxiliary
     allocation order. No literal slices from the supplied matrix fill gaps. -/
 def outputSchedule : Option (List RowFragment) := do
-  let repr ← (System.Strict.ReprSite.mk 1285 1284 outputLayout.diversifiedBase).fragment
-  return [fixedBits outputValueRegion.value] ++ valueTail outputValueRegion ++
-    [⟨1265, checkedBaseRows outputLayout.diversifiedBase 1265⟩, repr,
-      ⟨2061, outputEpkBits.map boolean⟩, ⟨2313, outputEpkRows⟩,
+  let repr ← (HashRegions.noteBaseSite .output).fragment
+  return outputPrefixRows repr ++
+    [⟨2061, outputEpkBits.map boolean⟩, ⟨2313, outputEpkRows⟩,
       ⟨5580, outputLayout.recipientWord.toList.map boolean⟩,
       (HashRegions.noteSite .output).fragment] ++ noteTail outputNoteRegion ++
     [System.expose 7826 5 7819]
