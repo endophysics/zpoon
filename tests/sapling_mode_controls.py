@@ -21,6 +21,7 @@ def favorable_binding(frame, header):
     digest = lambda b: sha256(sha256(b).digest()).digest()
     history.equal([raw[1487], raw[36:68].hex(), raw[-64:].hex(), auth['ok'], payload['queued'], payload['validated']],
                   [1, digest(raw[1488:]).hex(), payload['bindingSignature'], True, True, True], 'original signed H8')
+    original = digest(raw[:1487])
     raw[-32] ^= 1
     payload['bindingSignature'] = raw[-64:].hex()
     raw[36:68] = digest(raw[1488:])
@@ -28,7 +29,6 @@ def favorable_binding(frame, header):
     # The supplied Equihash solution was mined on this exact TxID root.
     history.equal([sha256(header).hexdigest(), header[:108].hex()],
                   ['bc334ffa918960fe81e8060a01a25c9c748ef8fe19ddfb5dc2ce36eef6f0defa', raw[:108].hex()], 're-mined H8')
-    original = digest(raw[:1487])
     raw[:1487] = header
     block = digest(header)
     request.update(id='favorable-bad-binding', job=10, sourceHex=raw.hex())

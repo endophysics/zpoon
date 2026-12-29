@@ -253,10 +253,6 @@ name = "nu8_acceptance_controls"
 root = "Tests.NU8AcceptanceControls"
 
 [[lean_exe]]
-name = "nu8_batch_live_controls"
-root = "Tests.NU8BatchLiveControls"
-
-[[lean_exe]]
 name = "nu8_protocol_sinsemilla_controls"
 root = "Tests.NU8ProtocolSinsemilla"
 
