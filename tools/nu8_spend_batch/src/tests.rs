@@ -189,6 +189,39 @@ fn a_draw_cannot_be_reused_in_a_later_chunk() {
     assert_eq!(second.random_bytes, 16);
 }
 
+// Manual evidence lane: production has no switch for injecting coins. The
+// exercise uses the same frozen request and evaluator with a test-only source.
+#[test]
+#[ignore = "requires source-bound requests from the focused batch reader"]
+fn focused_entropy_replay() {
+    let dir = std::path::PathBuf::from(std::env::var_os("NU8_SPEND_BATCH_TEST_EVIDENCE").unwrap());
+    let input = BufReader::new(std::fs::File::open(dir.join("test.requests")).unwrap());
+    let mut replies = std::fs::File::create_new(dir.join("test.replies")).unwrap();
+    let mut calls = std::fs::File::create_new(dir.join("test.fills")).unwrap();
+    let mut requests = input.lines();
+    // Two chunks reuse the same nonzero draw; the next request receives zero;
+    // the last fill reports failure without returning usable bytes.
+    for byte in [Some(1), Some(0), None] {
+        let line = requests.next().unwrap().unwrap();
+        let frozen = FrozenRequest::parse(line.as_bytes()).unwrap();
+        let mut fills = Vec::new();
+        let mut result = frozen.evaluate(|dst| {
+            let fill_hex = byte.map(|value| {
+                dst.fill(value);
+                hex::encode(&*dst)
+            });
+            fills.push(json!({"requestedBytes": dst.len(), "provided": fill_hex}));
+            byte.ok_or(()).map(|_| ())
+        });
+        result.randomness = "test-injected-after-freeze";
+        serde_json::to_writer(&mut replies, &Reply::Evaluated(result)).unwrap();
+        writeln!(replies).unwrap();
+        serde_json::to_writer(&mut calls, &fills).unwrap();
+        writeln!(calls).unwrap();
+    }
+    assert!(requests.next().is_none());
+}
+
 #[test]
 fn one_use_adapter_requires_exact_word_consumption() {
     let mut history = DrawHistory::default();

@@ -15,7 +15,6 @@ from bonsai_session import Session
 from nu8_acceptance_campaign import wire
 from nu8_acceptance_exact import exact
 from nu8_acceptance_identity import dump, info
-import nu8_parallel_history as history
 from observations import canonical_hash
 from review_transport import load, require, unique
 
@@ -108,44 +107,59 @@ def reference(trial, reply):
     return [c['accepted'] for c in calls[1:-1]]
 
 
-def consume(request, reply, truth):
+def _require_echo(request, reply):
+    exact(reply['request'], request, 'certificate ownership and membership')
+
+
+def consume(request, reply, truth, *, encodings=None, test_draw_stop=None):
     """Separate conditional chunks from actually executed individual receipts.
 
     This qualification reader ALSO knows the independent answers. It reports
     disagreements in audit mode; it cannot bless a false aggregate positive.
     No output of this reader is an Acceptance.Answers or a publication ticket.
     """
-    mode, width, remaining = request['mode'], request['width'], request['quota']
+    mode, width, remaining = request['mode'], request['width'], min(request['quota'], 16)
     exact(set(reply), {'request', 'algorithm', 'randomness', 'status', 'reason', 'chunks'}, 'certificate fields')
-    exact(reply['request'], request, 'certificate ownership and membership')
-    exact([reply['algorithm'], reply['randomness']], [ALGORITHM, 'none' if mode == 'serial' else 'os-after-freeze'],
-          'algorithm or entropy provenance')
+    _require_echo(request, reply)
+    randomness = ('test-injected-after-freeze' if test_draw_stop is not None else
+                  'none' if mode == 'serial' else 'os-after-freeze')
+    exact([reply['algorithm'], reply['randomness']], [ALGORITHM, randomness], 'algorithm or entropy provenance')
     chunks = reply['chunks']
     offset = checks = fallback = randomized = discrepancies = 0
     conditional = []
-    exhausted = mode != 'conditional' and remaining < len(truth)
+    stop = 'quota' if mode != 'conditional' and remaining < len(truth) else None
     for c in chunks:
-        require(not exhausted and offset < len(truth), 'unissued aggregate or fallback')
+        require(stop is None and offset < len(truth), 'unissued aggregate or fallback')
         exact(set(c), CHUNK, 'chunk fields')
         part = truth[offset:offset+width]
         count = len(part)
         exact([c['start'], c['count']], [offset, count], 'missing or duplicated batch member')
+        for k in ('aggregateNs', 'individualNs'):
+            require(type(c[k]) is int and c[k] >= 0, 'invalid duration')
         aggregate = c['aggregate']
+        if test_draw_stop is not None and offset == test_draw_stop[0]:
+            exact([aggregate, c['randomBytes'], c['individual'], c['individualNs'],
+                   c['fallback'], c['discrepancy']],
+                  [None, test_draw_stop[1], [], 0, False, False], 'entropy failure before any individual checks')
+            stop = 'entropy'
+            continue
         if mode == 'serial':
             exact([aggregate, c['randomBytes'], c['aggregateNs']], [None, 0, 0], 'serial charge')
         else:
             require(type(aggregate) is bool, 'missing aggregate result')
-            # Every qualification signature has valid encodings, including the
-            # wrong-message controls. This is measured consumption, not entropy strength.
-            exact(c['randomBytes'], 16 * count, 'entropy debit')
-            randomized += count
-        for k in ('aggregateNs', 'individualNs'):
-            require(type(c[k]) is int and c[k] >= 0, 'invalid duration')
+            prefix = count if encodings is None else next(
+                (i for i in range(count) if not encodings[offset + i]), count)
+            # Logical consumption for a completed batch, not evidence of entropy strength.
+            exact(c['randomBytes'], 16 * prefix, 'entropy debit')
+            if prefix < count:
+                exact(aggregate, False, 'malformed signature accepted')
+            randomized += prefix
         need = mode != 'conditional' or not aggregate
-        exhausted = need and remaining < count
-        isolate = mode == 'conditional' and need and not exhausted
+        if need and remaining < count:
+            stop = 'quota'
+        isolate = mode == 'conditional' and need and stop is None
         exact(c['fallback'], isolate, 'suppressed or unissued fallback')
-        actual = part if need and not exhausted else []
+        actual = part if need and stop is None else []
         exact(c['individual'], actual, 'individual evidence or fabricated member result')
         if not actual:
             exact(c['individualNs'], 0, 'unissued individual check')
@@ -159,8 +173,9 @@ def consume(request, reply, truth):
         remaining -= len(actual)
         fallback += len(actual) if isolate else 0
         offset += count
-    require(exhausted or offset == len(truth), 'omitted chunk')
-    expected = ['operational', 'quota'] if exhausted else ['accepted' if all(truth) else 'rejected', None]
+    require(stop is not None or offset == len(truth), 'omitted chunk')
+    require(test_draw_stop is None or stop == 'entropy', 'expected draw stop was not reached')
+    expected = ['operational', stop] if stop is not None else ['accepted' if all(truth) else 'rejected', None]
     exact([reply['status'], reply['reason']], expected, 'operational vs semantic verdict')
     return dict(status=expected[0], reason=expected[1], conditionalRanges=conditional, individualChecks=checks,
                 fallbackChecks=fallback, aggregateMembers=randomized, discrepancies=discrepancies,
@@ -253,6 +268,8 @@ def check(out, paired, cases):
 
 
 def run(out, paired, cases, binary, individual):
+    import nu8_parallel_history as history
+
     prior = load(paired / 'identity.json')
     expected = prior['realization']['shielded']
     exact(info(individual), {k: expected[k] for k in ('bytes', 'sha256')}, 'individual executable changed')
@@ -272,6 +289,8 @@ def run(out, paired, cases, binary, individual):
 
 
 def main():
+    import nu8_parallel_history as history
+
     p = argparse.ArgumentParser(description=__doc__)
     modes = p.add_subparsers(dest='operation', required=True)
     for op in ('run', 'check'):
