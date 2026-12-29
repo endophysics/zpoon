@@ -146,6 +146,29 @@ def verify_attempt(attempt, raw, before, expected, generation, session, *, late=
              (expected['fee'], expected['saplingBalance']), 'same-occurrence fee and Sapling proposal')
 
 
+def anchor_registry(rows):
+    roots = frozenset(key for key, _ in rows)
+    same(sorted(rows), [[root, root] for root in sorted(roots)],
+         'duplicate key or nonidentity value in Sapling anchor registry')
+    return roots
+
+
+def register_sapling_root(roots, pools):
+    root = reverse(pools['sapling']['root'])
+    return roots if root in roots else roots | {root}
+
+
+def verify_anchors(observed, roots):
+    actual = anchor_registry(observed['historical']['maps']['saplingAnchors'])
+    same(actual, roots, 'installed complete Sapling anchor registry')
+
+
+def same_retained(before, after, scope):
+    fields = ('state', 'issued', 'height', 'tip', 'work', 'phase')
+    need(before['state'] is not None and before['issued'] is not None, 'missing retained baseline')
+    same(tuple(after[k] for k in fields), tuple(before[k] for k in fields), scope + ' changed retained state or issued history')
+
+
 def verify_installed(observed, raw, expected, history, activation):
     state = meta(observed)
     same((observed['nu8Activation'], state['height'], state['tip']),
@@ -157,15 +180,11 @@ def verify_installed(observed, raw, expected, history, activation):
     maps = observed['historical']['maps']
     nfs = sorted(reverse(n) for n in history.nullifiers)
     same(sorted(maps['saplingNullifiers']), [[n, n] for n in nfs], 'installed complete-prefix nullifier keys and values')
-    anchors = {pair[0]: pair[1] for pair in maps['saplingAnchors']}
-    for s in expected.get('spans', {}).get('spends', []):
-        anchor = reverse(s['anchor']['wire'])
-        same(anchors.get(anchor), anchor, 'eligible root is absent from installed registry')
     prefix_owner = dict(maps['prefix'])[expected['height']]
     same(prefix_owner, dict(height=expected['height'], blockHash=state['tip'], rawSha256=sha(raw)), 'installed original byte owner')
 
 
-def schedule(inputs, exchange, *, late, primary):
+def schedule(inputs, exchange, *, late, primary, anchors, generation_control=False):
     """One causal request grammar for the real worker and detached readback."""
     originals = {p.stem: p.read_bytes() for p in inputs.glob('*.raw')}
     expected = load(inputs / 'expected.json')
@@ -173,7 +192,10 @@ def schedule(inputs, exchange, *, late, primary):
     cut_height = expected[V4]['height'] - 1 if v4 else 599
     activation = cut_height + 1
     last = exchange()
-    same((last['status'], last['height']), ('checked', cut_height), 'original historical prefix did not replay')
+    same((last['status'], last['height'], last['issued']), ('checked', cut_height, []),
+         'original historical prefix did not replay')
+    retained = last
+    verify_anchors(last['state'], anchors['root'])
     states = {'root': last['state']}
     histories = {'root': primary}
     ranks = {'root': 0}
@@ -193,7 +215,10 @@ def schedule(inputs, exchange, *, late, primary):
         same(last['status'], status, f"{op} expected {status}; {[(a.get('status'), a.get('reason')) for a in last['attempts']]}")
         same(last['owner'][0], session, 'foreign selection session')
         if status != 'published':
-            same((last['tip'], last['height']), (before['tip'], before['height']), 'nonpublication changed live state')
+            same((last['tip'], last['height'], last['work'], last['phase']),
+                 (before['tip'], before['height'], before['work'], before['phase']), 'nonpublication changed live state')
+        if not observe:
+            same((last['state'], last['issued']), (None, None), 'unrequested state or issued history')
         return before, last
 
     def clone_history(parent):
@@ -219,6 +244,7 @@ def schedule(inputs, exchange, *, late, primary):
         verify_attempt(attempt, raw, states[parent], expected.get(name), before['owner'][1], session)
         _, result = send('inspect', 'checked', rank=ranks[name])
         states[name] = result['detail']
+        verify_anchors(states[name], anchors[name])
         history = clone_history(parent)
         height = meta(states[parent])['height'] + 1
         history.append(raw, height)
@@ -229,13 +255,20 @@ def schedule(inputs, exchange, *, late, primary):
         if name in expected:
             verify_installed(states[name], raw, expected[name], history, activation)
 
-    def publish(path, *, fail=False):
-        _, plan = send('plan', 'checked')
+    def plan_for(target, length, *, observe=False):
+        before, plan = send('plan', 'checked', observe=observe)
         ticket = plan['ticket']
-        target = path[-1][0]
         winner = max(scores, key=lambda n: (scores[n], -ranks[n]))
         same(target, winner, 'proposed path is not independently greatest-work')
-        same(ticket['rank'], ranks[winner], 'greatest-work publication selected wrong original branch')
+        same((ticket['rank'], ticket['owner'], plan['owner']),
+             (ranks[winner], before['owner'], before['owner']), 'greatest-work publication ticket owner')
+        same(plan['detail']['required'], length, 'wrong ticket replacement span')
+        return ticket, plan
+
+    def publish(path, *, fail=False):
+        nonlocal retained
+        target = path[-1][0]
+        ticket, _ = plan_for(target, len(path))
         before, result = send('publish', 'blocked' if fail else 'published', observe=True,
                               ticket=ticket['owner'], budget=len(path))
         same(len(result['attempts']), len(path), 'missing replacement attempt')
@@ -243,7 +276,11 @@ def schedule(inputs, exchange, *, late, primary):
         for i, ((name, parent), attempt) in enumerate(zip(path, result['attempts'], strict=True)):
             verify_attempt(attempt, originals[name], states[parent], expected.get(name), before['owner'][1] + i, session,
                            late=fail and i == len(path) - 1)
-        if not fail:
+        if fail:
+            same_retained(retained, result, 'late replacement refusal')
+            same(result['ticket'], None, 'late replacement did not consume saved ticket')
+        else:
+            verify_anchors(result['state'], anchors[target])
             parent = path[0][1]
             keep = 0 if parent == 'root' else next(i + 1 for i, row in enumerate(published) if row[0] == ranks[parent])
             published[keep:] = [[ranks[n], session, before['owner'][1] + i, frame(originals[n])['receivedAt']]
@@ -251,6 +288,7 @@ def schedule(inputs, exchange, *, late, primary):
             same(result['issued'], published, 'original chronological publication spine')
             same(result['state'], states[target], 'published state differs from checked original')
             same((result['tip'], int(result['work'])), (reverse(header(originals[target]).hex()), scores[target]), 'publication tip and work')
+            retained = result
         return ticket['owner'], result
 
     send('policy', 'checked', limits=dict(anchor='research', retainedFrom=cut_height, maxUndo=None))
@@ -258,18 +296,46 @@ def schedule(inputs, exchange, *, late, primary):
         admit(V4, 'root')
         publish([(V4, 'root')])
         return
+    if generation_control:
+        first, second, *_ = BASELINE_CASES
+        admit(first, 'root')
+        _, active = publish([(first, 'root')])
+        admit(second, first)
+        ticket, plan = plan_for(second, 1, observe=True)
+        same_retained(active, plan, 'live generation control plan')
+
+        # Detach to the already active rank: the spine, checked tips, policy
+        # and journal revision stay fixed while retire advances generation.
+        _, changed = send('detach', 'checked', observe=True, rank=ranks[first])
+        same_retained(plan, changed, 'same-tip detach')
+        owner = ticket['owner']
+        same(changed['owner'], [owner[0], owner[1] + 1, owner[2]], 'detach did not change generation alone')
+        same((changed['ticket'], changed['checked'], changed['notices']), (ticket, plan['checked'], plan['notices']),
+             'generation control lost saved ticket, journal or selected candidate')
+        same((changed['attempts'], changed['progress']), ([], 0), 'same-tip detach entered validation')
+
+        _, stale = send('publish', 'stale', observe=True, ticket=owner, budget=1)
+        same_retained(changed, stale, 'live generation mismatch refusal')
+        same((stale['rank'], stale['attempts'], stale['progress'], stale['owner'], stale['ticket'],
+              stale['checked'], stale['notices']),
+             (ticket['rank'], [], 0, changed['owner'], None, changed['checked'], changed['notices']),
+             'live saved ticket did not reach the generation mismatch without validation')
+        return
     spine = list(zip((*BASELINE_CASES, HISTORICAL), ('root', *BASELINE_CASES), strict=True))
     for child, parent in spine:
         admit(child, parent)
-    _, incumbent = publish(spine)
+    publish(spine)
     admit(SUFFIX, 'h602')
     admit(FIRST, SUFFIX)
     replacement = [(SUFFIX, 'h602'), (FIRST, SUFFIX)]
     if late:
         ticket, blocked = publish(replacement, fail=True)
-        same((blocked['state'], blocked['issued']), (incumbent['state'], incumbent['issued']), 'late replacement modified active state')
         before, stale = send('publish', 'stale', observe=True, ticket=ticket, budget=1)
-        same((stale['attempts'], stale['progress'], stale['owner']), ([], 0, before['owner']), 'stale publication reentered validation')
+        same_retained(blocked, stale, 'consumed-ticket refusal')
+        same((stale['attempts'], stale['progress'], stale['owner'], stale['rank'], stale['ticket'],
+              stale['checked'], stale['notices']),
+             ([], 0, before['owner'], None, None, blocked['checked'], blocked['notices']),
+             'consumed-ticket publication reentered validation')
     publish(replacement)
     admit(NEXT, FIRST)
     publish([(NEXT, FIRST)])
@@ -278,8 +344,48 @@ def schedule(inputs, exchange, *, late, primary):
     publish([(HEALTHY, NEXT)])
 
 
+def input_seals(inputs):
+    return {n: sha((inputs / n).read_bytes()) for n in ('profile.json', 'initialize.jsonl', 'advance.jsonl', 'expected.json')}
+
+
+def capture_selection(inputs, out, launch, timeout, *, generation_control=False):
+    from nu8_sapling_lifecycle_read import semantics
+    _, primary, _, anchors = semantics(inputs)
+    out.mkdir(parents=True, exist_ok=False)
+    save(out / 'launch.json', launch)
+    os.environ.update(launch['environment'])
+    with Session(launch['argv'], cwd=launch['cwd'], timeout=timeout, step_timeout=timeout, stdout_path=out / 'stdout.jsonl',
+                 stderr_path=out / 'stderr') as child, (out / 'requests.jsonl').open('xb') as sent:
+        def exchange(value=None):
+            if value is None:
+                return child.receive()
+            row = wire(value)
+            sent.write(row)
+            sent.flush()
+            return child.exchange(row)
+        schedule(inputs, exchange, late=launch['late'], primary=primary, anchors=anchors, generation_control=generation_control)
+        child.finish()
+    save(out / 'exit.json', dict(exit=0))
+
+
+def execute_generation(args):
+    launch = load(args.inputs / 'worker-production' / 'launch.json')
+    same((launch['late'], launch['prefixHeight']), (False, 599), 'not the original A600 production launch')
+    same(launch['inputSeals'], input_seals(args.inputs), 'changed production inputs')
+    argv = launch['argv']
+    same(program(Path(argv[0])), launch['worker'], 'changed production selector')
+    for identity in launch['providers'].values():
+        path, = (Path(arg) for arg in argv if Path(arg).name == identity['name'])
+        same(program(path), identity, 'changed production authority ' + identity['name'])
+    for name in ('profile.json', 'initialize.jsonl', 'advance.jsonl'):
+        path, = (Path(arg) for arg in argv if Path(arg).name == name)
+        same(sha(path.read_bytes()), launch['inputSeals'][name], 'changed actual production input ' + name)
+    for name, pin in launch['runtimeDependencies'].items():
+        same(sha((Path(launch['cwd']) / name).read_bytes()), pin, 'changed production runtime dependency ' + name)
+    capture_selection(args.inputs, args.out, launch, args.timeout, generation_control=True)
+
+
 def execute(args):
-    args.out.mkdir(parents=True, exist_ok=False)
     paths = {k: getattr(args,k) or args.providers / f'target-{slot}' / 'release' / exe
              for k, (slot, exe) in ROLE_LAYOUT.items()}
     identities = {k: program(p) for k, p in paths.items()}
@@ -296,27 +402,12 @@ def execute(args):
     cmd = [str(args.worker), *options, *(str(args.inputs / n) for n in ('profile.json', 'initialize.jsonl', 'advance.jsonl')),
            *(str(paths[k]) for k in ('sha', 'blake', 'native', 'pq')), identities['pq']['sha256'], lock,
            str(paths['shielded']), str(height)]
-    os.environ['LEAN_NUM_THREADS'] = '1'
-    save(args.out / 'launch.json', dict(argv=cmd, worker=program(args.worker), providers=identities,
+    launch = dict(argv=cmd, worker=program(args.worker), providers=identities,
         revision=args.revision, late=args.late, prefixHeight=height, cwd=str(deployment),
         runtimeDependencies={n: sha((deployment / n).read_bytes())
                              for n in (LOCK.as_posix(), 'tools/nu8_header_provider.py', 'tools/nu8_transport_exchange.py')},
-        environment={'LEAN_NUM_THREADS': '1'}, inputSeals={
-            n: sha((args.inputs / n).read_bytes()) for n in ('profile.json', 'initialize.jsonl', 'advance.jsonl', 'expected.json')}))
-    from nu8_sapling_lifecycle_read import build_history
-    primary = build_history(args.inputs)
-    with Session(cmd, cwd=deployment, timeout=args.timeout, step_timeout=args.timeout, stdout_path=args.out / 'stdout.jsonl',
-                 stderr_path=args.out / 'stderr') as child, (args.out / 'requests.jsonl').open('wb') as sent:
-        def exchange(value=None):
-            if value is None:
-                return child.receive()
-            row = wire(value)
-            sent.write(row)
-            sent.flush()
-            return child.exchange(row)
-        schedule(args.inputs, exchange, late=args.late, primary=primary)
-        child.finish()
-    save(args.out / 'exit.json', dict(exit=0))
+        environment={'LEAN_NUM_THREADS': '1'}, inputSeals=input_seals(args.inputs))
+    capture_selection(args.inputs, args.out, launch, args.timeout)
 
 
 def main():
@@ -325,6 +416,10 @@ def main():
     native = sub.add_parser('native')
     for k in ('inputs', 'shielded', 'transcript'):
         native.add_argument('--' + k, type=Path, required=True)
+    generation = sub.add_parser('generation', help='exercise a still-saved ticket against a new live generation')
+    for k in ('inputs', 'out'):
+        generation.add_argument('--' + k, type=lambda s: Path(s).resolve(), required=True)
+    generation.add_argument('--timeout', type=int, default=900)
     run = sub.add_parser('run')
     for k in ('inputs', 'out', 'worker', 'providers'):
         run.add_argument('--' + k, type=lambda s: Path(s).resolve(), required=True)
@@ -340,6 +435,8 @@ def main():
         save(args.transcript.with_suffix('.launch.json'), dict(
             argv=[str(args.shielded)], verifier=program(args.shielded), cases=result['cases'], exit=0))
         print(json.dumps(result, sort_keys=True))
+    elif args.operation == 'generation':
+        execute_generation(args)
     else:
         execute(args)
 

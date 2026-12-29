@@ -20,11 +20,12 @@ import nu8_acceptance_projection as projection
 import nu8_suffix as suffix
 from nu8_header_provider import verify
 from nu8_sapling_lifecycle_issue import (BASELINE_CASES, EPOCH, FIRST, HEALTHY, HISTORICAL,
-    NEXT, REPEAT, ROOT, SUFFIX, V4, candidate, cut, load, make_tx, modern_history,
+    NEXT, REPEAT, ROOT, SUFFIX, V4, candidate, cut, factory_input, load, make_tx, modern_history,
     previous_state, retarget, same_tree, save, signer_messages, subsidy, time_bits, verify_openings)
 from nu8_sapling_lifecycle_reference import (SaplingHistory, fixture_proof_openings, header, need, opening,
     original_blocks, original_rows, reverse, same, sha, witness_path)
-from nu8_sapling_lifecycle_worker import (compare_native, lines, native_checks, native_plan, raw_case, schedule)
+from nu8_sapling_lifecycle_worker import (anchor_registry, compare_native, input_seals, lines, native_checks,
+    native_plan, raw_case, register_sapling_root, schedule)
 from historical_nu63_evidence import HistoryFrontier
 from v7_state_tree_reference import Trees
 
@@ -63,10 +64,16 @@ def compare_historical_worker(root, requests, replies, prefix_end):
 
     def snapshot(first):
         h = first['state']['height']
+        anchors, page = [], 0
         for row in received:
             if row['outcome'] == 'snapshot_end':
-                return h
+                same(len(anchors), row['counts']['saplingAnchors'], 'incomplete historical Sapling registry')
+                return h, anchor_registry([[root, root] for root in anchors])
             same(row['outcome'], 'snapshot_page', 'malformed historical snapshot page')
+            if row['component'] == 'saplingAnchors':
+                same(row['ordinal'], page, 'historical Sapling registry page order')
+                page += 1
+                anchors.extend(row['entries'])
         raise ValueError('incomplete historical snapshot')
 
     for h, row in enumerate(lines(root / 'advance.jsonl'), 1):
@@ -74,7 +81,7 @@ def compare_historical_worker(root, requests, replies, prefix_end):
         raw = bytes.fromhex(block['request']['sourceHex'])
         first = next(sent)
         if first['command'] == 'snapshot':
-            same(snapshot(next(received)), h - 1, 'historical checkpoint is not the current cut')
+            same(snapshot(next(received))[0], h - 1, 'historical checkpoint is not the current cut')
             first = next(sent)
         same((first['command'], first['block']['rawSha256'], first['receivedAt']),
              ('prepare', sha(raw), block['receivedAt']), 'historical worker original prepare request')
@@ -88,9 +95,11 @@ def compare_historical_worker(root, requests, replies, prefix_end):
              ('accepted', h, reverse(header(raw).hex())), 'physical historical installed occurrence')
     same(h, prefix_end, 'historical worker accepted entire supplied prefix')
     same(next(sent)['command'], 'snapshot', 'final historical worker state snapshot request')
-    same(snapshot(next(received)), prefix_end, 'missing final historical state snapshot')
+    height, anchors = snapshot(next(received))
+    same(height, prefix_end, 'missing final historical state snapshot')
     same((next(sent)['command'], next(received)['outcome']), ('close', 'closed'), 'historical worker close')
     same((next(sent, None), next(received, None)), (None, None), 'surplus historical worker exchanges')
+    return anchors
 
 
 def compare_historical_native(root, execution, prefix_end):
@@ -148,7 +157,8 @@ def creator_receipt(root, origin):
     same((authorization['format'], authorization['queued'], authorization['validated']),
          (int(origin['format'][1]), True, True), 'historical creator verifier evidence')
     output = authorization['outputs'][origin['index']]
-    same((output['cmu'], output['proof']), (origin['cmu']['wire'], origin['proof']['wire']), 'historical creator original output proof')
+    same((output['cmu'], output['ephemeralKey'], output['proof']),
+         (origin['cmu']['wire'], origin['epk']['wire'], origin['proof']['wire']), 'historical creator original Output receipt')
 
 
 def semantics(root):
@@ -174,7 +184,8 @@ def semantics(root):
         historical = root / 'historical-worker'
     else:
         historical = root / 'refresh'
-    compare_historical_worker(root, historical / 'worker.stdin.raw', historical / 'worker.stdout.raw', activation - 1)
+    retained = compare_historical_worker(root, historical / 'worker.stdin.raw', historical / 'worker.stdout.raw',
+                                         activation - 1)
     compare_historical_native(root, historical, activation - 1)
     statepath = root / ('retained-parent.json' if v4 else 'retained-h599.json')
     start = previous_state(statepath)
@@ -183,6 +194,9 @@ def semantics(root):
     states = {'root': (orig, HistoryFrontier(EPOCH), start_pools, start['nsmValueBalance'], start['saplingValueBalance'])}
     profile_pin = sha((root / 'profile.json').read_bytes())
     original_state = load(statepath)['state']
+    if not v4:
+        same(anchor_registry(original_state['maps']['saplingAnchors']), retained, 'different retained Sapling registry')
+    anchors = {'root': retained}
     inventories = {'root': [projection._typed_legacy(c) for _, c in original_state['maps']['utxos']]}
     result = {}
     with Trees(transcript=load(root / 'compressions.json')) as oracle:
@@ -207,6 +221,7 @@ def semantics(root):
                                                        [r[4] for r in frames], [r[5] for r in frames])
                 inventories[current] = entries
                 states[current] = (h, mmr, pools, economics['reserve'], bal - sum(r[3][0] for r in frames))
+                anchors[current] = register_sapling_root(anchors[previous], pools)
             observed = load(root / 'retained-h602.json')
             hist, mmr, pools, reserve, bal = states['h602']
             same((hist.tip.hex(), mmr.cache(), pools, reserve, bal),
@@ -248,19 +263,25 @@ def semantics(root):
             if spans is not None:
                 same(spans, actual['spans'], 'claimed original spend/output occurrence')
                 old = actual['old']
-                for spec in old:
+                recovered = [actual['opening']] if name == HISTORICAL else actual['opening']['spends']
+                for spec, witness in zip(old, recovered, strict=True):
                     if spec.get('zero'):
                         continue
-                    origin = history.select(spec['position'], spec)
+                    origin = history.select(witness['position'], spec)
                     if origin['height'] < activation:
                         creator_receipt(root, origin)
                     else:
                         creator_name, = (n for n in result if result[n]['header'] == origin['block'])
                         same(expected[creator_name]['spans']['outputs'][origin['index']]['proof'], origin['proof'], 'suffix creator original Output proof')
+                        creator, = (w for w in expected[creator_name]['opening']['outputs'] if w['index'] == origin['index'])
+                        same(witness['opening'], creator['opening'], 'recovered opening differs from selected suffix Output')
                 if name == HISTORICAL:
                     o = actual['opening']
                     spec, = old
-                    same(o['opening']['cmu'], history.select(o['position'], spec)['cmu']['wire'], 'frozen creator opening')
+                    same(load(root / 'recover.json'), factory_input(history, actual['anchorCut'], old),
+                         'creator factory recovery input differs from original bytes or eligible leaves')
+                    same(load(root / 'recover.stdout.json'), [o], 'frozen creator opening differs from factory recovery output')
+                    same(o['opening']['cmu'], spec['cmu'], 'frozen creator opening')
                     same(o['opening']['value'], actual['spans']['balance'], 'frozen old value and contribution')
                     s, = spans['spends']
                     same(s['nf']['wire'], opening(o['opening'], spec['seed'], o['position']), 'frozen nullifier preimage')
@@ -270,6 +291,9 @@ def semantics(root):
                 else:
                     verify_openings(oracle, history, actual['anchorCut'], spans, old, actual['opening'], actual['destinations'])
                     source = NEXT if name == REPEAT else name
+                    same(load(root / 'factory' / f'{source}.json'),
+                         factory_input(history, actual['anchorCut'], old, name=source, outputs=actual['destinations']),
+                         'creator factory input differs from original bytes or eligible leaves')
                     replies = list(lines(root / 'factory' / f'{source}.jsonl'))
                     signed = replies[1] if name == NEXT else replies[-1]
                     same(txs[1], make_tx(int(spans['format'][1]), height, actual['fee'], signed['response']),
@@ -300,24 +324,25 @@ def semantics(root):
             same((actual['reserve'], actual['saplingBalance'], actual['mmr'], actual['sapling']),
                  (reserve_after, balance, mmr.cache(), pools['sapling']), 'independent installed state/economic expectation')
             states[name] = (history, mmr, pools, reserve_after, balance)
+            anchors[name] = register_sapling_root(anchors[parent], pools)
             result[name] = dict(header=header(raw).hex(), disposition='genuine original, independently reconstructed')
     if not v4:
         same(result[SUFFIX]['header'] == result[HISTORICAL]['header'], False, 'same-height branch omitted')
         same(states[HEALTHY][2]['sapling']['root'], states[NEXT][2]['sapling']['root'], 'repeated root omitted')
-    return result, orig, states
+    return result, orig, states, anchors
 
 
-def compare_worker(root, lane, history):
+def compare_worker(root, lane, history, anchors, *, generation_control=False):
     launch = load(lane / 'launch.json')
     same(load(lane / 'exit.json'), {'exit': 0}, 'worker execution not complete')
-    same(launch['inputSeals'], {n: sha((root / n).read_bytes()) for n in ('profile.json', 'initialize.jsonl', 'advance.jsonl', 'expected.json')}, 'worker original input seals')
+    same(launch['inputSeals'], input_seals(root), 'worker original input seals')
     requests = iter(lines(lane / 'requests.jsonl'))
     replies = iter(lines(lane / 'stdout.jsonl'))
     def exchange(q=None):
         if q is not None:
             same(next(requests), q, 'transport used foreign block, predecessor or command')
         return next(replies)
-    schedule(root, exchange, late=launch['late'], primary=deepcopy(history))
+    schedule(root, exchange, late=launch['late'], primary=history, anchors=anchors, generation_control=generation_control)
     same((next(requests, None), next(replies, None)), (None, None), 'surplus selection command/reply')
     return dict(binary=launch['worker'], revision=launch['revision'], lateComparison=launch['late'])
 
@@ -430,8 +455,9 @@ def freeze(root):
         shutil.copyfile(p, dest)
     for rel in ('crates/bonsai-native/Cargo.lock', 'crates/offline-native/Cargo.lock', 'crates/shielded-native/Cargo.lock'):
         dest = root / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / rel, dest)
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, dest)
     save(root / 'seal.json', file_seal(root))
 
 
@@ -444,16 +470,24 @@ def main():
     root = args.packet.resolve()
     if not args.seal:
         same(file_seal(root), load(root / 'seal.json'), 'missing, foreign or damaged evidence file')
-    source, history, states = semantics(root)
+    source, history, states, anchors = semantics(root)
     mutation = challenges(root, states)
     primitive = native_checks(root, root / 'native.jsonl')
     executions = []
     if not args.fixture_only:
         directories = sorted(p for p in root.glob('worker-*') if p.is_dir())
         need(bool(directories), 'no integrated selection worker execution; use --fixture-only for weaker claim')
-        executions = [compare_worker(root, lane, history) for lane in directories]
+        executions = [compare_worker(root, lane, history, anchors) for lane in directories]
         need(any(not x['lateComparison'] for x in executions), 'required production selection execution absent')
-        need(V4 in source or any(x['lateComparison'] for x in executions), 'required late replacement control absent')
+        if V4 not in source:
+            need(any(x['lateComparison'] for x in executions), 'required late replacement control absent')
+            control = root / 'generation-control'
+            same(load(control / 'launch.json'), load(root / 'worker-production' / 'launch.json'),
+                 'live generation control did not use the unmodified production launch')
+            actual = compare_worker(root, control, history, anchors, generation_control=True)
+            mutation.append(dict(challenge='live saved-ticket generation mismatch',
+                                 reached='production selector refused the still-saved ticket without validation or publication',
+                                 execution=actual))
     if args.seal:
         freeze(root)
     print(json.dumps(dict(status='read', source=source, native=primitive, worker=executions, challenges=mutation), sort_keys=True))

@@ -163,10 +163,18 @@ class SaplingHistory:
     def select(self, position, source):
         need(type(position) is int and 0 <= position < len(self.outputs), 'creator position outside cut')
         origin = self.outputs[position]
-        identity = ('height', 'ordinal', 'index', 'format', 'block', 'sourceSha256', 'txSpan', 'transactionSha256')
         if source is not None:
+            identity = ('height', 'ordinal', 'index', 'format', 'block', 'sourceSha256', 'txSpan',
+                        'transactionSha256', 'position')
             same({k: source[k] for k in identity}, {k: origin[k] for k in identity}, 'wrong creator occurrence')
+            payload = creator_payload(origin)
+            same({k: source[k] for k in payload}, payload, 'creator payload differs from original Output bytes')
         return origin
+
+
+def creator_payload(origin):
+    return dict(cmu=origin['cmu']['wire'], epk=origin['epk']['wire'],
+                compactCiphertext=origin['ciphertext']['wire'][:104])
 
 
 # Sapling protocol group hashing with the rigidity block, independently of the

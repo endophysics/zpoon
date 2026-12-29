@@ -19,7 +19,8 @@ import sys
 import nu8_acceptance_projection as projection
 from nu8_header_provider import verify
 from nu8_funded_prefix_mine import retarget
-from nu8_sapling_lifecycle_reference import SaplingHistory, header, need, opening, original_blocks, original_rows, reverse, same, sha, wire, witness_path
+from nu8_sapling_lifecycle_reference import (SaplingHistory, creator_payload, header, need, opening, original_blocks,
+    original_rows, reverse, same, sha, wire, witness_path)
 import nu8_shielded_fixtures as shielded
 import nu8_suffix as suffix
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySource
@@ -85,8 +86,7 @@ def selector(origin):
 
 
 def selected(origin, seed, value):
-    return selector(origin) | dict(seed=seed, value=value, zip212='on', cmu=origin['cmu']['wire'],
-        epk=origin['epk']['wire'], compactCiphertext=origin['ciphertext']['wire'][:104])
+    return selector(origin) | dict(seed=seed, value=value, zip212='on') | creator_payload(origin)
 
 
 def signer_messages(version, tx, coinbase, where):
@@ -151,15 +151,19 @@ def mine(a, name, raw):
     return mined + raw[1487:]
 
 
+def factory_input(history, anchor_cut, spends, *, name=None, outputs=()):
+    leaves = [o['cmu']['wire'] for o in history.outputs[:history.cuts[anchor_cut]]]
+    result = dict(leaves=leaves, spends=spends)
+    if name is not None:
+        result.update(outputs=[dict(seed=s, value=v) for s, v in outputs], proverSeed=sha(name.encode()))
+    return result
+
+
 def prove(a, name, history, spend_specs, outputs, arrangements):
     primary, *alternate = arrangements
-    witness_cut = primary['anchorCut']
-    count = history.cuts[witness_cut]
-    factory_input = dict(leaves=[o['cmu']['wire'] for o in history.outputs[:count]], spends=spend_specs,
-                         outputs=[dict(seed=s, value=v) for s, v in outputs], proverSeed=sha(name.encode()))
     directory = a.out / 'factory'
     directory.mkdir(exist_ok=True)
-    save(directory / f'{name}.json', factory_input)
+    save(directory / f'{name}.json', factory_input(history, primary['anchorCut'], spend_specs, name=name, outputs=outputs))
     with (directory / f'{name}.stderr').open('wb') as err, (directory / f'{name}.jsonl').open('wb') as tape:
         with subprocess.Popen([str(a.factory), str(directory / f'{name}.json')], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=err, env=a.prover_env) as proc:
@@ -386,7 +390,7 @@ def issue(a):
 
 def factory_recover(a, spend, history, anchor_cut):
     path = a.out / 'recover.json'
-    save(path, dict(leaves=[o['cmu']['wire'] for o in history.outputs[:history.cuts[anchor_cut]]], spends=[spend]))
+    save(path, factory_input(history, anchor_cut, [spend]))
     cmd = [str(a.factory), str(path), '--recover-only']
     call = subprocess.run(cmd, capture_output=True, env=a.prover_env, timeout=30)
     (a.out / 'recover.stderr').write_bytes(call.stderr)

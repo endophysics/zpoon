@@ -13,8 +13,9 @@ from pathlib import Path
 import shutil
 import sys
 
-BASE_PIN = '53aa900652f7c9d2f0e860cadd717970fb805b465ded86733c416e359f3509d2'
-BASE_ARCHIVE = '0a0384ad9188239b3266f816210170b48e90c33aae00a7277a97413793fe5129'
+# The corrected A600 packet seals the reader closure as well as the observations.
+BASE_PIN = '43b7936aee6185a956dc856300cb02e60a65f52513418d27a0fc6e55699ea164'
+BASE_ARCHIVE = 'e2e8d2a89e53b13e3fd8bba03792b7a58cce01981e8d38a1d1f65a765240fc12'
 SOURCE = (1, 120, 0xf4, 50000)  # tx ordinal in the new blocks, old leaf position, seed, value
 ACTIVATION = 600
 BASELINE = ('h600', 'h601', 'h602')
@@ -70,11 +71,12 @@ def operations(a):
     import nu8_shielded_fixtures as shielded
     import nu8_suffix as suffix
     from nu8_sapling_lifecycle_issue import (EPOCH, MAX, candidate, collect_commitment_openings, cut,
-        make_tx, modern_history, retarget, prove, save_case, selected, signer_messages,
+        factory_input, make_tx, modern_history, retarget, prove, save_case, selected, signer_messages,
         same_tree, subsidy, time_bits, verify_openings)
     from nu8_sapling_lifecycle_read import build_history, creator_receipt
     from nu8_sapling_lifecycle_reference import fixture_proof_openings, frame, header, original_rows, reverse, wire
-    from nu8_sapling_lifecycle_worker import compare_native, lines, meta, native_plan, raw_case, verify_attempt, verify_installed
+    from nu8_sapling_lifecycle_worker import (anchor_registry, compare_native, lines, meta, native_plan, raw_case,
+        register_sapling_root, verify_anchors, verify_attempt, verify_installed)
     from nu8_route_inputs import program
     from nu8_funded_prefix_mine import decode
     from v7_state_tree_reference import Trees
@@ -93,20 +95,23 @@ def operations(a):
         mmr, pools = HistoryFrontier(EPOCH), projection._pool_trees(stat)
         reserve, value = stat['nsmValueBalance'], stat['saplingValueBalance']
         inventory = [projection._typed_legacy(c) for _, c in state['maps']['utxos']]
+        anchors = {'root': anchor_registry(state['maps']['saplingAnchors'])}
+        roots = anchors['root']
         for h, n in enumerate(BASELINE, ACTIVATION):
             raw = raw_case(base, n)
             history.append(raw, h)
             mmr, pools = modern_history(mmr, pools, raw, h, oracle)
+            roots = anchors[n] = register_sapling_root(roots, pools)
             inventory, frames, _, _ = projection._project_transactions(inventory, projection._parsed(raw), h)
             econ = suffix.configured_economics(h, MAX, reserve, [x[4] for x in frames], [x[5] for x in frames])
             reserve, value = econ['reserve'], value - sum(row[3][0] for row in frames)
         retained = load(base / 'retained-h602.json')
         same(dict(height=602, tip=history.tip.hex(), mmr=mmr.cache(), pools=pools, reserve=reserve, saplingBalance=value),
              retained, 'reconstructed original H602')
-        return history, mmr, pools, reserve, value, inventory
+        return history, mmr, pools, reserve, value, inventory, anchors
 
     def proposed(oracle, issuing=False):
-        history, mmr, pools, reserve, value, inventory = prefix(oracle)
+        history, mmr, pools, reserve, value, inventory, anchors = prefix(oracle)
         ordinal, position, seed, amount = SOURCE
         historical = history.select(position, None)
         same((historical['height'], historical['format'], historical['ordinal'], historical['index']),
@@ -131,10 +136,12 @@ def operations(a):
                 raw = save_case(a, name, previous, mmr.cache()['root'], arrange, [cb, tx], history.recent)
             else:
                 raw = raw_case(out, name)
+                for spec in expected[name]['old']:
+                    history.select(spec['position'], spec)
+                same(expected[name]['old'], specs, 'original creator coordinate roster and fixture inputs')
                 same(load(out / 'factory' / f'{name}.json'),
-                     dict(leaves=[o['cmu']['wire'] for o in history.outputs[:history.cuts[anchor_cut]]], spends=specs,
-                          outputs=[dict(seed=s, value=v) for s, v in destinations], proverSeed=sha(name.encode())),
-                     'original factory input and ordered path domain')
+                     factory_input(history, anchor_cut, specs, name=name, outputs=destinations),
+                     'creator factory input differs from original bytes or eligible leaves')
                 unsigned, signed = list(lines(out / 'factory' / f'{name}.jsonl'))
                 same(unsigned['request'], {'messages': []}, 'unsigned fixture factory input')
                 record = signed['response']
@@ -168,6 +175,7 @@ def operations(a):
             history.append(raw, h)
             mmr, pools = modern_history(mmr, pools, raw, h, oracle)
             same_tree(pools['sapling'], history.tree(oracle, h).observe())
+            anchors[name] = register_sapling_root(anchors[parent], pools)
             value -= row['balance']
             reserve = next_reserve
             item = dict(height=h, parent=parent, sourceSha256=sha(raw), anchorCut=anchor_cut, spans=row,
@@ -185,7 +193,7 @@ def operations(a):
                          for w, (s, v) in zip(record['outputs'], destinations, strict=True)]
                 need(all((s['height'], s['ordinal'], s['format'], s['sourceSha256']) == (603, ordinal, 'v5', sha(raw))
                          for s in specs), 'not original V5 creator positions')
-        return generated
+        return generated, anchors
 
     def native(exchange, expectations):
         for name in CASES:
@@ -195,11 +203,12 @@ def operations(a):
             need(all(call['accepted'] for call in plan['calls']), 'independent signature equations')
             compare_native(request, exchange(request), plan, derived)
 
-    def schedule(exchange, expectations):
+    def schedule(exchange, expectations, anchors):
         reply = exchange()
         original = load(base / 'retained-h599.json')['state']['snapshot'][0]['state']
-        same((reply['status'], reply['height'], reply['tip'], int(reply['work'])),
-             ('checked', 599, original['tip'], int(original['chainWork'])), 'original historical ancestry replay')
+        same((reply['status'], reply['height'], reply['tip'], int(reply['work']), reply['issued']),
+             ('checked', 599, original['tip'], int(original['chainWork']), []), 'original historical ancestry replay')
+        verify_anchors(reply['state'], anchors['root'])
         history = build_history(base)
         session = reply['owner'][0]
         states, path = [reply['state']], []
@@ -228,6 +237,7 @@ def operations(a):
                 verify_attempt(attempt, raw, states[rank - 1], wanted, generation, session)
                 path.append([rank, session, generation, frame(raw)['receivedAt']])
             same(installed['issued'], path, 'chronological published original owner spine')
+            verify_anchors(installed['state'], anchors[(*BASELINE, *CASES)[ranks[-1] - 1]])
             same(installed['state'], states[ranks[-1]], 'publish differed from checked selected state')
             same(int(installed['work']), score, 'original cumulative chain work on published branch')
             return installed
@@ -244,6 +254,7 @@ def operations(a):
             verify_attempt(attempt, raw, states[-1], wanted, before['owner'][1], session)
             _, observed = send('inspect', 'checked', rank=i)
             states.append(observed['detail'])
+            verify_anchors(states[-1], anchors[name])
             history.append(raw, 599 + i)
             score += (1 << 256) // (decode(time_bits(raw)[1]) + 1)
             same(int(meta(states[-1])['chainWork']), score, 'original checked chain work')
@@ -261,7 +272,7 @@ def operations(a):
             argv[i] = str(input_dir / n)
         return argv
 
-    def operate(expectations):
+    def operate(expectations, anchors):
         lane = out / 'worker'
         lane.mkdir()
         argv = actor_arguments(base)
@@ -283,7 +294,7 @@ def operations(a):
                 sent.write(encoded)
                 sent.flush()
                 return child.exchange(encoded)
-            result = schedule(exchange, expectations)
+            result = schedule(exchange, expectations, anchors)
             child.finish()
         write(lane / 'exit.json', dict(exit=0, result=result))
 
@@ -301,7 +312,7 @@ def operations(a):
         out.mkdir()
         a.prover_env = os.environ | {'CARGO_BUILD_JOBS': '2', 'RAYON_NUM_THREADS': '2'}
         with Trees(a.native) as oracle:
-            expectations = proposed(oracle, issuing=True)
+            expectations, _ = proposed(oracle, issuing=True)
             write(out / 'compressions.json', oracle.export())
         write(out / 'expected.json', expectations)
         write(out / 'base.json', a.binding)
@@ -314,14 +325,16 @@ def operations(a):
         write(out / 'issuers.json', wanted_issuers)
     elif a.operation == 'run':
         same(load(out / 'base.json'), a.binding, 'delta does not bind supplied A600 base')
-        operate(load(out / 'expected.json'))
+        with Trees(transcript=load(out / 'compressions.json')) as oracle:
+            expectations, anchors = proposed(oracle)
+        operate(expectations, anchors)
     else:
         same(load(out / 'base.json'), a.binding, 'delta does not bind supplied A600 base')
         if not a.seal:
             same(load(out / 'seal.json'), seal(out), 'incomplete or altered V5 evidence delta')
         same(load(out / 'issuers.json'), wanted_issuers, 'original proving/mining identity')
         with Trees(transcript=load(out / 'compressions.json')) as oracle:
-            expectations = proposed(oracle)
+            expectations, anchors = proposed(oracle)
         for name, row in zip(CASES, lines(out / 'mining.jsonl'), strict=True):
             raw = raw_case(out, name)
             same((row['case'], row['exit'], row['stderr'], bytes.fromhex(row['stdout'].strip())),
@@ -353,7 +366,7 @@ def operations(a):
                 same(next(requests), request, 'actual selection command not bound to original source')
             return next(replies)
 
-        result = schedule(captured, expectations)
+        result = schedule(captured, expectations, anchors)
         same((next(requests, None), next(replies, None)), (None, None), 'surplus actual selection observation')
         same(load(lane / 'exit.json'), dict(exit=0, result=result), 'complete production publication')
         if a.seal:

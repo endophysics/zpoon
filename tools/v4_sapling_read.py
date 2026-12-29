@@ -1,10 +1,12 @@
 """Read a bounded original V4 Sapling packet, without executing its recorded commands."""
+from collections import Counter
 from copy import deepcopy
 from dataclasses import asdict
 from hashlib import file_digest, sha256
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import argparse
 import json
+import re
 
 from historical_capture import records
 from offline_config import strict_json
@@ -28,6 +30,11 @@ RECEIVED = 1_900_000_000  # All originals and fixtures are earlier; wall clock i
 ADAPTER = ('first-anchor', 'swapped-proof-signature', 'omit-binding-zero', 'omit-output-proof-message',
            'wrong-branch', 'format-v5', 'omit-v4-observation')
 ABSOLUTE = {'profile.json': PROFILE, 'prefix.index.jsonl': INDEX, 'blocks.jsonl': BLOCKS}
+NATIVE_REVISION = '134e13ffe33c63047529ece3f3e2de3928e3c4d5'
+NATIVE_PROGRAM = {'bytes': 78768320, 'sha256': '1e91f709581afded6197ac6e8bf8f43a3290f9e697c6910480da08422f0d2088'}
+PURE_OK = {'status': 'ok', 'completionEqual': True, 'stateEqual': True, 'headerEqual': True}
+PURE_REFUSED = {'status': 'staged-refused'}
+RECEIPT_REMOVAL = 'omitted-old-format-consumer'  # Immutable actor invocation ID.
 
 
 def load(path):
@@ -309,6 +316,8 @@ def check_links(meta, blocks, trace, per_height):
 
 
 def read_targeted(packet):
+    for tag, mode in (('indexed', '--sigops-prefix'), ('selected', '--primitives')):
+        check_targeted_launch(packet, f'{tag}-native', mode)
     document, prefix = original(packet / 'original')
     meta, blocks, bad = fixture(packet / 'fixture', document, prefix)
     consensus, trace = material(document, blocks)
@@ -397,9 +406,9 @@ def attempt(identifier, sequence, raw, receipts):
 
 
 def checked_controls(positive, prior):
-    plan = next(r for r in positive if FIELD in r)
+    plan, = [r for r in positive if FIELD in r]
     return [('copied-native-observation', [r | {FIELD: prior} if r is plan else r for r in positive]),
-            ('omitted-old-format-consumer', [r for r in positive if r is not plan])]
+            (RECEIPT_REMOVAL, [r for r in positive if r is not plan])]
 
 
 def worker_projection(block, source):
@@ -413,6 +422,92 @@ def worker_projection(block, source):
 
 def worker_tree(state):
     return {k: state[k] for k in ('saplingRoot', 'saplingLeafCount', 'saplingFrontier', 'saplingValueBalance')}
+
+
+def launch_path(value, *suffix):
+    need(type(value) is str, 'launch', 'original-path-type')
+    path = PurePosixPath(value)
+    need(path.is_absolute() and path.parts[-len(suffix):] == suffix and '..' not in path.parts
+         and str(path) == value, 'launch', '/'.join(suffix))
+    return path
+
+
+def native_command(argv, mode, native):
+    need(type(argv) is list and len(argv) == 6, 'launch', 'native-argv')
+    exact([argv[0], argv[1], argv[2], argv[4]], [native, mode, '--profile', '--prefix-index'],
+          'launch', 'native-route')
+    return (launch_path(argv[3], 'original', 'profile.json').parent.parent,
+            launch_path(argv[5], 'original', 'prefix.index.jsonl').parent.parent)
+
+
+def check_program(program, name):
+    exact(set(program), {'bytes', 'sha256'}, 'launch', name + '.identity')
+    need(type(program['bytes']) is int and program['bytes'] > 0 and type(program['sha256']) is str and
+         re.fullmatch('[a-f0-9]{64}', program['sha256']), 'launch', name + '.identity-value')
+
+
+def check_targeted_launch(packet, label, mode):
+    launch = load(packet / f'{label}.launch.json')
+    program = launch['program']
+    check_program(program, label)
+    exact([launch['exit'], launch['revision']], [0, NATIVE_REVISION if program == NATIVE_PROGRAM else None],
+          'launch', label + '.producer')
+    need(type(launch['arch']) is str and bool(launch['arch']), 'launch', label + '.architecture')
+    launch_path(launch['argv'][0], 'historical-canopy-reference')
+    roots = native_command(launch['argv'], mode, launch['argv'][0])
+    exact(roots[0], roots[1], 'launch', label + '.source-root')
+    exact(launch['streams'], {name: identity(packet / name)
+          for name in (f'{label}.{stream}.raw' for stream in ('stdin', 'stdout', 'stderr'))}, 'launch', label + '.streams')
+
+
+def check_checked_launch(directory):
+    launch = load(directory / 'launches.json')
+    argv = launch['checkedActor']
+    need(type(argv) is list and len(argv) == 8, 'launch', 'checked-actor-argv')
+    names = {0: 'redjubjub_history', 1: 'sha256-batch', 2: 'blake2b256-batch', 7: 'historical-canopy-reference'}
+    for i, name in names.items():
+        launch_path(argv[i], name)
+    exact([argv[3], argv[4], argv[6]], ['--local-redjubjub', '--local-sprout', '--note-tree'],
+          'launch', 'checked-actor-route')
+    root = launch_path(argv[5], 'checked', 'initialize.jsonl').parent.parent
+    executables = launch['executables']
+    exact(set(executables), set(names.values()) | {'historical_worker'}, 'launch', 'executable-inventory')
+    for name, program in executables.items():
+        check_program(program, name)
+    for label in ('indexed', 'selected'):
+        targeted = load(directory.parent / f'{label}-native.launch.json')
+        exact([launch['arch'], argv[7], executables[names[7]]],
+              [targeted['arch'], targeted['argv'][0], targeted['program']], 'launch', label + '.checked-producer')
+    exact(identity(directory / 'actor.stderr.raw')['bytes'], 0, 'launch', 'actor-stderr')
+    sessions = launch['sessions']
+    exact([s['label'] for s in sessions], ['modern', 'indexed', 'worker'], 'launch', 'session-order')
+    for session, mode in zip(sessions, ('--primitives', '--sigops-prefix', None), strict=True):
+        label = session['label']
+        command = session['command']
+        if mode is None:
+            worker, = command
+            launch_path(worker, 'historical_worker')
+        else:
+            exact(native_command(command, mode, argv[7]), (root, root), 'launch', label + '.source-root')
+        for stream in ('stdin', 'stdout', 'stderr'):
+            name = f'{label}.{stream}.raw'
+            exact(launch_path(session[stream]['path'], 'checked', name).parent.parent,
+                  root, 'launch', name + '.source-root')
+            exact(session[stream], identity(directory / name) | {'path': session[stream]['path']},
+                  'launch', name + '.identity')
+
+        requests = Counter()
+        jobs = receipts = 0
+        for request in rows(directory / f'{label}.stdin.raw'):
+            requests[request['command']] += 1
+            if request['command'] == 'execute':
+                jobs += len(request['jobs'])
+        if mode is not None:
+            receipts = sum(len(response.get('receipts', ())) for response in rows(directory / f'{label}.stdout.raw'))
+        exact(session['calls'], dict(requests), 'launch', label + '.calls')
+        exact(session['replies'], dict(requests), 'launch', label + '.replies')
+        exact([session['jobsSubmitted'], session['receiptsObserved']], [jobs, receipts],
+              'launch', label + '.work')
 
 
 def captured(directory, label):
@@ -488,6 +583,16 @@ def check_worker(packet, blocks, bad, meta, consensus, trace):
         exact([next(iterator, None) for iterator in session], [None, None], 'worker', 'excess-frames')
 
 
+def check_occurrences(observed, block):
+    fields = ('format', 'ordinal', 'span', 'txid')
+    occurrences = observed.get('occurrences')
+    need(type(occurrences) is list and all(type(row) is dict for row in occurrences),
+         'actor', 'occurrence-inventory')
+    exact([{k: row.get(k) for k in fields} for row in occurrences],
+          [dict(format=t.format, ordinal=i, span=list(t.interval), txid=t.txid)
+           for i, t in enumerate(block.transactions)], 'actor', 'occurrences')
+
+
 def check_actor(packet, blocks, bad, meta, consensus, trace):
     directory = packet / 'checked'
     attempts = iter(rows(directory / 'attempts.jsonl'))
@@ -497,16 +602,19 @@ def check_actor(packet, blocks, bad, meta, consensus, trace):
     exact(genesis['initialization']['blockHash'], trace.blocks[0].block_hash, 'actor', 'genesis-block')
     exact(initial['profileSha256'], PROFILE, 'actor', 'genesis-profile')
     exact(genesis['installed']['height'], 0, 'actor', 'genesis-installation')
+    exact('pureFinish' in genesis, False, 'actor', 'genesis-pure-finish')
+    exact([genesis.get('saplingSignatureMode'), genesis.get('sproutMode')],
+          ['local-redjubjub', 'local'], 'actor', 'genesis-routes')
     before, modern = genesis['installed'], genesis['modern']
     sequence = 0
     retained = {}
     controls = []
     statuses = {'zero-balance-binding': ('complete', 'historical-receipts'),
-                'omitted-old-format-consumer': ('association', 'redjubjub'),
+                RECEIPT_REMOVAL: ('association', 'redjubjub'),
                 'omit-binding-zero': ('provider', 'receipt-association'),
                 'format-v5': ('provider', 'sapling-inputs')}
 
-    def consume(row, identifier, raw, receipts=None):
+    def consume(row, identifier, raw, receipts=None, *, expected_jobs=None):
         nonlocal sequence, before, modern
         sequence += 1
         if receipts is None:
@@ -515,11 +623,15 @@ def check_actor(packet, blocks, bad, meta, consensus, trace):
         observed = next(outputs)
         exact([observed['provider'], observed['request'], observed['receivedAt'], observed['before']],
               ['lean-staged', row['request'], RECEIVED, before], 'actor', 'retained-parent-context')
+        exact([observed.get('saplingSignatureMode'), observed.get('sproutMode')],
+              ['local-redjubjub', 'local'], 'actor', 'checked-routes')
         outcome = observed.get('status')
         if identifier.startswith('h'):
             exact(outcome, 'ok', 'actor', identifier)
+            exact(observed.get('pureFinish'), PURE_OK, 'actor', 'pure-finish')
             exact(observed['preparedJobs'], [r['job'] for r in receipts], 'actor', 'complete-prepared-inventory')
             info = read_original(raw)
+            check_occurrences(observed, info)
             new = observed['installed']
             exact([new['height'], new['tip'], new['profileSha256']],
                   [int(identifier[1:]), info.block_hash, PROFILE], 'actor', 'original-installation')
@@ -527,9 +639,17 @@ def check_actor(packet, blocks, bad, meta, consensus, trace):
         else:
             reason = statuses.get(identifier, ('provider', 'sapling-v4-inputs'))
             exact((outcome, observed.get('kind'), observed.get('code')), ('refused', *reason), 'actor', identifier)
+            exact(observed.get('pureFinish'), PURE_REFUSED, 'actor', 'pure-finish')
+            exact('occurrences' in observed, False, 'actor', 'refused-occurrences')
             exact([observed['retained'], observed['installed'], observed['modern']],
                   [True, before, modern], 'actor', 'healthy-parent-retained')
-            controls.append({'id': identifier, 'stage': reason[0], 'code': reason[1], 'retained': True})
+            if expected_jobs is not None:
+                exact(observed['preparedJobs'], expected_jobs, 'actor', 'refused-prepared-inventory')
+            control = {'id': identifier, 'stage': reason[0], 'code': reason[1], 'retained': True}
+            if identifier == RECEIPT_REMOVAL:
+                exact(observed['saplingTrace'], [], 'actor', 'association-before-sapling')
+                control['scope'] = 'receipt-association-only'
+            controls.append(control)
         return observed, receipts
 
     previous_observation = None
@@ -545,7 +665,7 @@ def check_actor(packet, blocks, bad, meta, consensus, trace):
             scheduled = [(name, poisoned(name, positive, plan, raw)) for name in ADAPTER]
             scheduled.extend(checked_controls(positive, previous_observation))
             for variant, (name, receipts) in zip(current, scheduled, strict=True):
-                consume(variant, name, raw, receipts)
+                consume(variant, name, raw, receipts, expected_jobs=[r['job'] for r in positive])
         else:
             good = next(attempts)
         observed, receipts = consume(good, f'h{height}', raw)
@@ -589,6 +709,7 @@ def main():
         document, prefix = original(args.packet / 'original')
         meta, blocks, bad = fixture(args.packet / 'fixture', document, prefix)
         consensus, trace = material(document, blocks)
+        check_checked_launch(args.packet / 'checked')
         check_worker(args.packet, blocks, bad, meta, consensus, trace)
         result = check_actor(args.packet, blocks, bad, meta, consensus, trace)
         exact(load(args.packet / 'checked/readback.json'), result, 'readback', 'checked')
