@@ -1,6 +1,10 @@
 // Full-state early-era provider for the pinned zcashd 2.0.7 source. Its
 // verifier is authoritative for PHGR only; Sapling-era support here is raw
 // decoded-byte observation, not Sapling or Groth16 verification.
+#if defined(HAVE_CONFIG_H)
+#include "config/bitcoin-config.h"
+#endif
+
 #include "adapter_common.hpp"
 #include "legacy_phgr_observation.hpp"
 
