@@ -217,6 +217,13 @@ other pool checks remain separate.
 python3 -B tools/public_consumer.py --target SproutTree
 ```
 
+The standalone `historical_worker` is a different endpoint. Its
+`workerFinalize` checks job association and relies on native receipt
+results, including the append root. It does not compare the JoinSplit
+proof and signature observations with the source plan. The checked
+history claims above require the mixed finisher; a standalone replay
+alone does not establish them.
+
 ## Greatest-work selection
 
 `historical_branch_probe` can take ownership of an already checked prefix and
