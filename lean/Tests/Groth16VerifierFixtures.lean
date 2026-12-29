@@ -60,6 +60,14 @@ private def fixture (directory : System.FilePath) (id : String) (k : SaplingCirc
     let other : SaplingCircuitKind := match k with | .spend => .output | .output => .spend
     let otherKey ← checked s!"{id} other key" (selectedKey other)
     require (!verify otherKey.key explicit proof) s!"{id}: wrong-role key accepted"
+    let constant :: first :: rest := key.key.ic
+      | throw (IO.userError s!"{id}: missing IC terms")
+    require (!constant.projectiveEq first) s!"{id}: indistinguishable IC terms"
+    let changed := { key.key with ic := first :: first :: rest }
+    require ((accumulate changed.ic explicit).isSome) s!"{id}: changed IC has wrong arity"
+    require (!verify changed explicit proof && !(prepare changed).verify explicit proof)
+      s!"{id}: same-arity IC substitution accepted"
+    IO.println s!"{id}: same-arity IC substitution rejected by both verifiers"
     match checkSaplingProof key inputs (raw.push 0) with
     | .error (.proof .proofLength) => pure ()
     | _ => throw (IO.userError s!"{id}: trailing byte did not fail exact proof admission")
