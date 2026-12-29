@@ -238,17 +238,25 @@ knowledge security nor the Rust recorder and compiler are proved by these
 implications. The rule does not require the validator to obtain private
 assignments or change the default native balance path.
 
-For the converse import `Zcash.Pools.Sapling.Circuit.WitnessFamily`.
-`Catalogue.complete` covers combinations of commitment randomness and
-Output ephemeral secret or Spend authorization randomizer from compatible,
-independently checked bases. The hidden value, corresponding diversified
-base or authorization point, and the other semantic fields must agree at
-their shared ports. Fixed basis generation, readback and factor checks are
-required; the newly combined assignment is constructed, not assumed.
-`reanchor_supported` covers every field anchor for a certified zero-value
-Spend with the checked anchor wiring. This is not a totality claim for the
-builder over all possible mathematical openings.
+For construction, import `Zcash.Pools.Sapling.Circuit.WitnessConstruction`.
+`WitnessConstruction.check` compares the ordered system, including the
+primary density rows. Given that gate and a semantic witness,
+`spend_complete` and `output_complete` construct satisfying assignments
+with the supplied primary vector and exact witness readback. The Spend
+constructor takes a valid 32-level trace (`WitnessFill.SpendDomain`) and
+preserves each chosen 255-bit representative. It does not impose a
+canonical encoding or discard the trace on a zero-value Spend. The Output
+domain does not decode the recipient as a curve point.
 
+For represented public inputs, `spend_iff_assignment` and
+`output_iff_assignment` characterize existence of a satisfying assignment.
+`spend_domain_iff_assignment` also fixes the path trace. The downstream
+`SaplingConstruction` example applies arbitrary-assignment soundness to
+the builder's actual result. This is separate from transaction validation,
+SDK witness generation and extraction from historical proofs.
+
+`WitnessFamily.Catalogue.complete` remains a regression for the older,
+finite family of compatible bases.
 ## Sapling generator derivation and commitments
 
 `Zcash.Primitives.Jubjub.GroupHash` distinguishes one-shot `groupHash` from
