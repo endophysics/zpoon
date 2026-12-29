@@ -335,7 +335,39 @@ class Schedule:
             self.headers[active.height] = self.head
 
 
-def schedule(primary, alt, bad):
+    def select_child(self, init, child):
+        """Select the last edge again under a fresh ticket, not a stored state."""
+        base = self.active
+        gen = self.generation
+        frame = residual(child.frame, [j for j in job_list(child.frame) if j['kind'] != SAPLING])
+        revision = 0
+
+        def send(op, status, rank, *, issue=0, revise=0, progress=0, **fields):
+            nonlocal revision
+            self.commands.append(dict(op='work' + op, generation=self.generation, revision=revision,
+                                      observe=True, **fields))
+            self.generation += issue
+            revision += revise
+            active = child if progress else base
+            result = dict(status=status, rank=rank, generation=self.generation, revision=revision,
+                          height=active.height, tip=active.tip, progress=progress)
+            self.expected.append((f'{op}-{status}-{self.generation}', result, active, f'healthy-h{active.height}'))
+
+        send('Open', 'checked', 0, profile=init['profileId'], digest=init['profileSha256'],
+             genesis=init['block']['hash'], policy=dict(anchor='research', retainedFrom=0, maxUndo=None))
+        send('Receive', 'pending', 1, revise=1, parent=0, sourceHex=frame['request']['sourceHex'],
+             receivedAt=frame['receivedAt'])
+        send('Check', 'checked', 1, revise=1, issue=1, budget=1, block=frame)
+        self.accepted[gen + 1] = child
+        send('Plan', 'checked', 1)
+        send('Publish', 'stale', None, owner=[gen, revision], budget=1)
+        send('Publish', 'blocked', 1, owner=[self.generation, revision], budget=0, issue=1)
+        send('Plan', 'checked', 1)
+        send('Publish', 'published', 1, owner=[self.generation, revision], budget=1, issue=1, progress=1)
+        self.accepted[self.generation] = child
+
+
+def schedule(init, primary, alt, bad):
     s = Schedule(primary[0])
     for source in primary[1:431]:
         if source.height == 108:
@@ -360,7 +392,8 @@ def schedule(primary, alt, bad):
     s.do('copied-output-proof', h432, [alt], undo=undo, frame_override=substituted_proof(alt),
          code='local-sapling-proof', same_as='healthy-h432')
     s.do('select-genuine-v6-sibling', alt, [alt], undo=undo)
-    s.do('reapply-original-branch', h432, primary[429:], undo=[s.head], same_as='healthy-h432')
+    s.do('reapply-original-branch', h431, primary[429:432], undo=[s.head], same_as='healthy-h431')
+    s.select_child(init, h432)
     return s
 
 
@@ -437,6 +470,15 @@ def execute(args, init, schedule, output):
     (output / 'wrong-root.stdout').write_bytes(refusal.stdout)
     launch['wrongRoot'] = refusal.returncode
     launch['disabledProvider'] = denied.returncode
+    # A proof flag after the Equihash path used to split recovery and
+    # authorization policies. Reject it before opening the provider or genesis.
+    raw_genesis = output / 'genesis.raw'
+    raw_genesis.write_bytes(bytes.fromhex(init['consensus']['genesis']['rawHex']))
+    launch['lateProofFlag'] = {}
+    for recovery in ('--local-recovery-keys', '--local-recovery'):
+        late = [*command[:6], recovery, '--local-equihash', str(raw_genesis), '--local-sapling']
+        result = subprocess.run(late, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        launch['lateProofFlag'][recovery] = [result.returncode, result.stdout.decode(), result.stderr.decode()]
     launch['exit'] = with_actors(command, env, schedule.commands, output, args.timeout)
     (output / 'launch.json').write_text(wire(launch))
 
@@ -450,6 +492,18 @@ def check_states(schedule, primary, output):
     observed = {}
     for (label, expected, source, same_as), row in zip(schedule.expected, result, strict=True):
         equal({k: row[k] for k in expected}, expected, label + ': retained transaction outcome')
+        if 'revision' in expected:
+            equal(row['state'], observed[same_as]['state'], label + ': selected complete active state')
+            tips = sorted(row['checked'], key=lambda tip: tip['rank'])
+            known = [primary[431]] + ([primary[432]] if row['revision'] == 2 else [])
+            equal([(t['rank'], t['height'], t['tip'], t['status']) for t in tips],
+                  [(i, s.height, s.tip, 'checked') for i, s in enumerate(known)], label + ': retained tips')
+            for i, tip in enumerate(tips):
+                equal(tip['work'], observed[f'healthy-h{known[i].height}']['state']['snapshot'][0]['state']['chainWork'],
+                      label + ': retained work')
+            equal(row['work'], row['state']['snapshot'][0]['state']['chainWork'], label + ': active work')
+            observed[label] = row
+            continue
         if label == 'original-zero-balance-binding':
             equal([row['detail']['txIndex'], row['detail']['spend']], [1, None], label + ': exact Binding site')
         if label == 'copied-output-proof':
@@ -536,7 +590,7 @@ def check_trace(schedule, init, profile, output):
 
 
 def readback(output, init, primary, alt, bad, profile):
-    session = schedule(primary, alt, bad)
+    session = schedule(init, primary, alt, bad)
     with (output / 'branch.stdin.jsonl').open() as stream:
         for i, (record, expected) in enumerate(zip(stream, session.commands, strict=True)):
             equal(json.loads(record), expected, f'command {i} original body and residual input')
@@ -547,6 +601,9 @@ def readback(output, init, primary, alt, bad, profile):
     launch = json.loads((output / 'launch.json').read_text())
     equal([launch['mode'], launch['inputs'], launch['exit'], launch['disabledProvider']],
           ['local-sapling', FILES, 0, 64], 'actual selected provider and process disposition')
+    equal((output / 'genesis.raw').read_bytes().hex(), init['consensus']['genesis']['rawHex'], 'genesis bytes')
+    equal(launch['lateProofFlag'], {option: [2, '', ''] for option in ('--local-recovery-keys', '--local-recovery')},
+          'late local authorization must fail before recovery profile selection')
     command = launch['command']
     equal(command[:4], [launch['executables'][actor]['path'] for actor in
            ('pedersen_branch', 'sha256-batch', 'blake2b256-batch', 'residual-native')], 'retained actor roles')
@@ -567,7 +624,7 @@ def readback(output, init, primary, alt, bad, profile):
           'same original fixture witness, not extracted by actor')
     return dict(status='ok', commands=len(session.commands), nativeOperations=dict(Counter(launches[1:])),
                 actorExecuted=True, observed={k: {n: v[n] for n in ('status', 'generation', 'height', 'tip',
-                'progress', 'code', 'head')} for k, v in observed.items()})
+                'progress', 'code', 'head', 'revision', 'rank') if n in v} for k, v in observed.items()})
 
 
 def check(root, packet, source):
@@ -602,7 +659,7 @@ def main():
         elif not args.stage_only:
             parser.error('--' + flag + ' is required for live execution')
     init, primary, alt, bad = load(args.evidence)
-    session = schedule(primary, alt, bad)
+    session = schedule(init, primary, alt, bad)
     witness = fixture_witnesses(primary, alt)
     out = args.output
     out.mkdir(parents=True)
