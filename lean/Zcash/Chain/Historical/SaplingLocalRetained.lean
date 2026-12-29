@@ -85,6 +85,24 @@ theorem switchLocal_history {p localKeys c keys blocks} (before : RetainedLocal 
         fresh.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ fresh, LocalObserved p localKeys edge :=
   switchLocal_history_of before (fun _ _ _ done => validateLocal_source done) success
 
+/-- A rejected private suffix keeps the original history certificate. A
+healthy continuation runs under its own issued owner and appends exactly its
+checked result to that unchanged active path. -/
+theorem RetainedLocal.healthyAfterFailure {p localKeys c keys blocks input}
+    (before : RetainedLocal p localKeys c.active)
+    (failed : (switchM (validateLocal localKeys p) c keys blocks).failure ≠ none)
+    {ok : Checked (switchM (validateLocal localKeys p) c keys blocks).published input}
+    (healthy : validateLocal localKeys p (switchM (validateLocal localKeys p) c keys blocks).published input = .ok ok) :
+    (switchM (validateLocal localKeys p) c keys blocks).published.active = c.active ∧
+      RetainedLocal p localKeys (install ok).active := by
+  obtain ⟨kept, done⟩ := healthy_after_failure failed healthy
+  have retained : RetainedLocal p localKeys (switchM (validateLocal localKeys p) c keys blocks).published.active :=
+    kept.symm ▸ before
+  have succeeded := (switchLocal_history retained (keys := []) (blocks := [input])
+    (by rw [done])).1
+  rw [done] at succeeded
+  exact ⟨kept, succeeded⟩
+
 /-- Read a retained original ordinal. An inherited common-prefix edge is
 classified separately; a local edge has the precise parent certificate and
 the local acceptance facts needed to open the Spend/Output at that edge. -/
@@ -127,6 +145,26 @@ theorem retainedSaplingOutputEdge {sha hash path blocks position leaf site}
   cases owned : path.records.reverse[site.blockIndex]? with
   | none => simp [owned] at atBlock
   | some edge => exact ⟨edge, rfl, by simpa only [owned, Option.map_some, Option.some.injEq] using atBlock⟩
+
+/-- Resolve the physical path origin to the creator's exact prepared edge and
+branch-local parent history. Its prior/common classification prevents treating
+a native-prefix receipt as locally checked authorization. -/
+theorem RetainedLocal.creatorAt {p keys path blocks position leaf site}
+    (retained : RetainedLocal p keys path)
+    (origin : SaplingOutputAt p.sha p.blake blocks position leaf site)
+    (withinPath : blocks <+: occurrences path) :
+    ∃ edge : Edge, path.records.reverse[site.blockIndex]? = some edge ∧ occurrence edge = site.block ∧
+      ((∃ common, Certified p common ∧ common.records.reverse[site.blockIndex]? = some edge) ∨
+        ∃ (accepted : LocalAccepted keys), accepted.result = edge.result ∧
+          saplingRecord edge.before edge.source.raw accepted.result = site.block ∧
+          LocalHistory p.sha p.blake p.pedersen keys ((occurrences path).take site.blockIndex) edge.before ∧
+          LocalStep p.sha p.blake p.pedersen edge.before edge.source.raw edge.source.receivedAt accepted) := by
+  obtain ⟨edge, owned, same⟩ := retainedSaplingOutputEdge origin withinPath
+  refine ⟨edge, owned, same, ?_⟩
+  rcases retained.atEdge owned with common | ⟨prior, checked⟩
+  · exact .inl common
+  · obtain ⟨accepted, result, step⟩ := checked.localStep
+    exact .inr ⟨accepted, result, by simpa only [result, saplingRecord, occurrence, Edge.after] using same, prior, step⟩
 
 end Zcash.Chain.Historical.Branch
 

@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.SaplingLocalOccurrence
+public import Zcash.Chain.Historical.SaplingLifecycle.Opening
 
 @[expose] public section
 
@@ -132,6 +133,21 @@ theorem OpenedBundle.spend (opening : OpenedBundle accepted raw ordinal tx site 
     atWitness, meaning, site.spendEquation atInput, site.spendSigned atInput, eqs,
     nullifier.symm.trans eqs.nullifier, anchor, knownParent, freshParent, insertion⟩
 
+/-- Resolve an installed anchor from the actual parent's map. Equal roots
+can have more than one eligible registration; this does not assert uniqueness. -/
+theorem SpendLifecycle.someAnchor {spend : Spend} {i x}
+    (used : SpendLifecycle before blocks accepted.result raw ordinal index tx site spend c a i x)
+    {p} (history : LocalHistory sha hash p keys blocks before)
+    (initial : InitialRootAgreement p before.profile) :
+    ∃ (n : Nat) (cut : State), (anchorValues before.profile blocks)[n]? = some spend.anchor ∧
+      LocalHistory sha hash p keys (blocks.take n) cut ∧ cut.profile = before.profile ∧
+      cut.height = n ∧ cut.sapling.current.root = spend.anchor ∧ SaplingHistory.Inventory (blocks.take n) cut ∧
+      SaplingTreeAt p (blocks.take n) cut := by
+  obtain ⟨_, member⟩ := (history.mapInventory.anchors _ _).mp used.knownParent
+  obtain ⟨n, registered⟩ := List.getElem?_of_mem member
+  obtain ⟨cut, facts⟩ := history.recordedTree initial registered
+  exact ⟨n, cut, registered, facts⟩
+
 /-- No creator is claimed for a zero-value path exception. An ordinary path
 uses the chosen registered anchor cut in this exact branch. -/
 theorem SpendLifecycle.originOrCollision {spend : Spend} {i x}
@@ -182,5 +198,29 @@ theorem OpenedBundle.output (opening : OpenedBundle accepted raw ordinal tx site
     exact ⟨i, x, leaves, outputReadback step.source.preparation.commitments.projection atTx atOutput,
       atInput, atX, sx, atWitness, meaning, site.outputEquation atInput, canonical, encoded, represented,
       congrArg some same ▸ foundNode⟩
+
+/-- Compare the original creator opening and the spender at an already
+resolved path origin. The Output witness is from the creator's one ordered
+return; the caller cannot supply a different opening having the same `cmu`. -/
+theorem OpenedBundle.creatorOpeningOrFailure {p} {creator : SaplingOutputCoordinate}
+    {inputs : SpendInputs} {spender : SpendWitness}
+    (opening : OpenedBundle accepted raw creator.ordinal creator.tx site c r a)
+    (history : LocalHistory sha hash p keys blocks before) (step : LocalStep sha hash p before raw time accepted)
+    (initial : InitialRootAgreement p before.profile)
+    {cut : List AcceptedOccurrence}
+    (origin : SaplingOutputAt sha hash cut spender.path.position.toNat spender.oldCommitment.u creator)
+    (owner : saplingRecord before raw accepted.result = creator.block)
+    (meaning : SpendMeaning Coordinates.group Concrete.primitives inputs spender) :
+    accepted.result.commitments.projection.block = creator.block.block ∧
+    ∃ (o : OutputInputs) (x : R1CS.Assignment),
+      site.plan.outputs[creator.index]? = some o ∧ a.outputs[creator.index]? = some x ∧
+      (c.project a).outputs[creator.index]? = some (c.outputWitness x.get) ∧
+      (SaplingOpening.Agrees (c.outputWitness x.get) spender ∨
+        SaplingOpening.ExtractionAmbiguity (c.outputWitness x.get) spender ∨
+        SaplingOpening.BindingFailure (c.outputWitness x.get) spender) := by
+  obtain ⟨o, x, _, _, atInput, atX, _, witness, outputMeaning, _, decoded, _⟩ :=
+    opening.output history step initial origin.atOutput
+  exact ⟨congrArg AcceptedOccurrence.block owner, o, x, atInput, atX, witness,
+    SaplingOpening.openingOrFailure outputMeaning meaning decoded origin.encoded⟩
 
 end Zcash.Validation.Historical.SaplingGroth16
