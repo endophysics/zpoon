@@ -2197,6 +2197,10 @@ import all Zcash.Chain.Historical.SaplingLifecycle.Opening
 import all Zcash.Chain.Historical.SaplingLifecycle.Origin
 import all Zcash.Chain.Historical.SaplingLifecycle.OutputOpening
 import all Zcash.Chain.Historical.SaplingLifecycle.Path
+import all Zcash.Chain.Historical.SaplingLifecycle.Repeat
+import all Zcash.Chain.Historical.SaplingLifecycle.Retained
+import all Zcash.Chain.Historical.SaplingLifecycle.V4Accepted
+import all Zcash.Chain.Historical.SaplingLifecycle.V4Balance
 import all Zcash.Chain.Historical.SaplingLifecycle.V4Creator
 import all Zcash.Chain.Historical.SaplingProvenanceProofs
 import all Zcash.Chain.Historical.SaplingReadbackProofs
@@ -2905,6 +2909,12 @@ run_cmd do
     (``replacementEdge, [``retainedEdge, ``Acceptance.RetainedCore.switch_history,
       ``Acceptance.RetainedCore.atomic_failure]),
     (``RetainedEdge.selectSpends, [``selectSpends, ``selectSpend, ``v7BundleAt, ``spendStateAt]),
+    (``retainedEdge, [``SuffixChain.edge, ``SuffixChain.project]),
+    (``AcceptedSpend.anchorRegistration, [``AnchorCut.registration]),
+    (``AnchorCut.outputOrigin, [``Zcash.Validation.Historical.UtxoProvenance.SaplingOutputAt.selectRetainedCreator,
+      ``SuffixChain.edge]),
+    (``ConcreteSpend.nonzero, [``Parent.anchorCut, ``AnchorCut.originOrDiscrepancy, ``OutputOrigin.verify,
+      ``VerifiedCreator.openingOrFailure]),
     (``AcceptedSpend.extract, [``V7BundleAt.extract, ``V7SpendAt.extracted]),
     (``AcceptedSpend.localAuthority, [``V7BundleAt.protocolSpend]),
     (``V7BundleAt.protocolBinding, [``V7BundleAt.localVerified]),
@@ -2912,7 +2922,6 @@ run_cmd do
     (``ConcreteSpend.ordinary, [``ConcreteSpend.nonzero, ``AnchorCut.originOrDiscrepancy,
       ``OutputOrigin.verify, ``VerifiedCreator.openingOrFailure]),
     (``OutputOrigin.verify, [``Zcash.Validation.Historical.UtxoProvenance.ConcreteV4OutputAt.extract,
-      ``Zcash.Validation.Historical.UtxoProvenance.SaplingOutputAt.selectRetainedCreator,
       ``Zcash.Validation.Historical.UtxoProvenance.RetainedSaplingCreator.verify,
       ``OldOutputsAt.outputOpening, ``V7BundleAt.outputOpening]),
     (``ConcreteSpend.installedIndex, [``Insertion.global]),

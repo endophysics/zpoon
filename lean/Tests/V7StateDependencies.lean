@@ -2162,6 +2162,10 @@ import all Zcash.Chain.Historical.SaplingLifecycle.Opening
 import all Zcash.Chain.Historical.SaplingLifecycle.Origin
 import all Zcash.Chain.Historical.SaplingLifecycle.OutputOpening
 import all Zcash.Chain.Historical.SaplingLifecycle.Path
+import all Zcash.Chain.Historical.SaplingLifecycle.Repeat
+import all Zcash.Chain.Historical.SaplingLifecycle.Retained
+import all Zcash.Chain.Historical.SaplingLifecycle.V4Accepted
+import all Zcash.Chain.Historical.SaplingLifecycle.V4Balance
 import all Zcash.Chain.Historical.SaplingLifecycle.V4Creator
 import all Zcash.Chain.Historical.SaplingProvenanceProofs
 import all Zcash.Chain.Historical.SaplingReadbackProofs
