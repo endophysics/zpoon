@@ -381,7 +381,7 @@ private def LiveEffect (s : State session cap) (t : Token p) (stale : α)
     ∃ l, s.live = some l ∧ l.key = t.key ∧ (step s l).1 = result ∧ (step s l).2.getD s = written
 
 /-- Interpretation of the primitives for one actual mutex. At a linearization
-point the locked callback reads the projected state, uses reference identity
+point an owner callback from the transition grammar reads the projected state, uses reference identity
 (not plan equality), and installs exactly its optional update. Scheduling
 before or after the lock can include other legal steps on this owner. An
 entropy callback likewise may interleave owner operations; this makes no
@@ -391,10 +391,12 @@ public structure LockModel (h : Handle) where private mk ::
   private rooted : ∀ w, (State.initial h.session h.cap h.config.mode).Continues (state w)
   private atomic : ∀ {α} {step : State h.session h.cap → Update h.session h.cap α} {u v result},
     locked h step u = .ok result v →
+      (∀ s : State h.session h.cap, s.Step ((step s).2.getD s)) →
       ∃ read, (state u).Continues read ∧ (step read).1 = result ∧ ((step read).2.getD read).Continues (state v)
   private live : ∀ {α p} {t : Token p} {stale : α}
     {step : State h.session h.cap → Live → Update h.session h.cap α} {u v result},
     withLive h t stale step u = .ok result v →
+      (∀ (s : State h.session h.cap) (l : Live), s.live = some l → s.Step ((step s l).2.getD s)) →
       ∃ read written, (state u).Continues read ∧ LiveEffect read t stale step result written ∧
         written.Continues (state v)
   private entropyFrame : ∀ {n u v bytes}, acquire h n u = .ok bytes v → (state u).Continues (state v)
@@ -404,7 +406,7 @@ private theorem LockModel.live_history {h : Handle} (model : LockModel h)
     {t : Token p} {step : State h.session h.cap → Live → Update h.session h.cap α}
     (law : ∀ (s : State h.session h.cap) (l : Live), s.live = some l → s.Step ((step s l).2.getD s))
     (ran : withLive h t refused step u = .ok result v) : (model.state u).Continues (model.state v) := by
-  obtain ⟨read, written, before, actual, after⟩ := model.live ran
+  obtain ⟨read, written, before, actual, after⟩ := model.live ran law
   rcases actual with ⟨_,rfl,_⟩ | ⟨l,active,_,_,rfl⟩
   · exact before.trans after
   · exact (before.later (law _ _ active)).trans after
@@ -412,12 +414,12 @@ private theorem LockModel.live_history {h : Handle} (model : LockModel h)
 public theorem LockModel.begin_history {h : Handle} (model : LockModel h)
     (ran : begin h p u = .ok token v) : (model.state u).Continues (model.state v) := by
   obtain ⟨key,w,fresh,ran⟩ := returned_bind ran
-  obtain ⟨_,before,_,after⟩ := model.atomic ran
+  obtain ⟨_,before,_,after⟩ := model.atomic ran (fun _ => State.Transition.begin key)
   exact (((model.freshRefFrame fresh).trans before).later (State.Transition.begin key)).trans after
 
 public theorem LockModel.mode_history {h : Handle} (model : LockModel h) {selected : Option Mode}
     (ran : setMode h selected u = .ok () v) : (model.state u).Continues (model.state v) := by
-  obtain ⟨_,before,_,after⟩ := model.atomic ran
+  obtain ⟨_,before,_,after⟩ := model.atomic ran (fun _ => State.Transition.setMode selected)
   exact (before.later (State.Transition.setMode selected)).trans after
 
 public theorem LockModel.retire_history {h : Handle} (model : LockModel h) {t : Token p}
@@ -441,7 +443,7 @@ public theorem LockModel.trace_readback {h : Handle} (model : LockModel h)
     (ran : sessionTrace h u = .ok rows v) :
     ∃ read, (model.state u).Continues read ∧ read.trace = rows ∧ read.Continues (model.state v) := by
   obtain ⟨snap,w,captured,returned⟩ := returned_bind ran
-  obtain ⟨read,before,eq,after⟩ := model.atomic captured
+  obtain ⟨read,before,eq,after⟩ := model.atomic captured (fun _ => State.Transition.same)
   cases eq
   cases returned
   exact ⟨read,before,rfl,after⟩
@@ -470,7 +472,12 @@ private theorem LockModel.checkpoint_history {h : Handle} (model : LockModel h) 
 private theorem LockModel.reserve_issued {h : Handle} (model : LockModel h) {t : Token p}
     (ran : reserve h t r u = .ok (.ok ticket) v) :
     (model.state u).Continues (model.state v) ∧ (model.state v).owner.issued.toList[ticket.sequence]? = some r := by
-  obtain ⟨read,written,before,effect,after⟩ := model.live ran
+  obtain ⟨read,written,before,effect,after⟩ := model.live ran (by
+    intro state active current
+    change state.Step ((state.reserve active r).2.getD state)
+    cases change : (state.reserve active r).2 with
+    | none => exact State.Transition.same
+    | some next => exact State.Transition.reserve current change)
   rcases effect with ⟨refused,_,_⟩ | ⟨l,active,_,result,rfl⟩
   · cases refused
   cases changed : (read.reserve l r).2 with
@@ -498,7 +505,14 @@ private theorem LockModel.deliver_entries {h : Handle} (model : LockModel h) {t 
     (ran : withLive h t (.error stale) (fun s live => s.deliver live ticket r left n eq history allocation) u =
       .ok (.ok done) v) :
     (model.state u).Continues (model.state v) ∧ ∀ e, done.answer.entry? = some e → (model.state v).HasEntry e := by
-  obtain ⟨read,written,before,effect,after⟩ := model.live ran
+  obtain ⟨read,written,before,effect,after⟩ := model.live ran (by
+    intro state active current
+    change state.Step ((state.deliver active ticket r left n eq history allocation).2.getD state)
+    cases change : state.deliver active ticket r left n eq history allocation with
+    | mk result next =>
+      cases next with
+      | none => exact State.Transition.same
+      | some next => exact State.Transition.deliver current change)
   rcases effect with ⟨refused,_,_⟩ | ⟨l,active,_,result,rfl⟩
   · cases refused
   cases changed : (read.deliver l ticket r left n eq history allocation).2 with
