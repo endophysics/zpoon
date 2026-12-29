@@ -6871,7 +6871,7 @@
       "support": "partial",
       "unknown_gaps": ["The archive observation does not prove native parser fidelity, C++ SHA implementation correctness, later block validation, or the equivalence of mutation and duplicate IDs."],
       "provisions": [
-        {"container": "source:inherited:ibr-block-merkle:3", "path": "crates/historical-native/eras/legacy_era_adapter.cpp", "line_start": 821, "line_end": 849, "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:821-849", "digest": "2bf25b9619ff2f1006da750ec8f336bb71412bc328d7ebb9ff7e03c97396d0e7"}
+        {"container": "source:inherited:ibr-block-merkle:3", "path": "crates/historical-native/eras/legacy_era_adapter.cpp", "line_start": 825, "line_end": 853, "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:825-853", "digest": "2bf25b9619ff2f1006da750ec8f336bb71412bc328d7ebb9ff7e03c97396d0e7"}
       ],
       "rules": ["rule:inherited:block-merkle"]
     },
@@ -11021,7 +11021,7 @@
       "executors": [{"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.mutationAt"}, {"kind": "lean", "declaration": "Zcash.Commitments.TransactionMerkle.reduce"}],
       "claims": ["claim:commitments:historical-tail-mutation", "claim:commitments:historical-tail-mutation-tree"],
       "support": "implemented",
-      "provisions": [{"obligation": "obligation:inherited:historical-tail-mutation", "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:821-849"}],
+      "provisions": [{"obligation": "obligation:inherited:historical-tail-mutation", "locator": "crates/historical-native/eras/legacy_era_adapter.cpp:825-853"}],
       "unknown_gaps": ["The selected historical flag is not Zebra's duplicate-ID policy, the first-party Rust any-equal-sibling observation, a SHA collision theorem, or full block validity."]
     },
     {
