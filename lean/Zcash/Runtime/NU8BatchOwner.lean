@@ -44,19 +44,27 @@ private structure Live where
   busy : Bool := false
   pending : Option Pending := none
 
-private structure State (session cap : Nat) where
+public structure State (session cap : Nat) where private mk ::
   owner : BatchOwner session cap
-  mode : Option Mode
-  live : Option Live := none
-  invocation : Nat := 0
+  private mode : Option Mode
+  private live : Option Live := none
+  private invocation : Nat := 0
   rows : Array TicketReadback := #[]
 
+public def State.initial (session cap : Nat) (mode : Mode) : State session cap :=
+  ⟨Owner.start ReservedChunk session cap, some mode, none, 0, #[]⟩
+
+@[expose] public def State.trace (state : State session cap) : List (ReservedChunk × TicketReadback) :=
+  state.owner.issued.toList.zip state.rows.toList
+
 public structure Handle where private mk ::
-  private session : Nat
+  session : Nat
   private config : Options
   private state : Std.Mutex (State session config.cap)
   private acquire : Nat → IO ByteArray
   private controlled : Bool
+
+public def Handle.cap (h : Handle) : Nat := h.config.cap
 
 /-- The private identity is fresh even when the exact original plan is retried.
 The plan index prevents a token for one candidate being used with another's group. -/
@@ -66,8 +74,7 @@ public structure Token (_p : Parallel.Plan) where private mk ::
 private def createWith (session : Nat) (o : Options) (acquire : Nat → IO ByteArray)
     (controlled : Bool) : IO Handle := do
   unless o.cap ≤ 1024 do throw (IO.userError "expected SpendAuth attempt cap 0..1024")
-  let state ← Std.Mutex.new (⟨Owner.start ReservedChunk session o.cap, some o.mode,
-    none, 0, #[]⟩ : State session o.cap)
+  let state ← Std.Mutex.new (State.initial session o.cap o.mode)
   return ⟨session, o, state, acquire, controlled⟩
 
 public def create (session : Nat) (o : Options) : IO Handle :=
@@ -94,79 +101,99 @@ private def State.retire (state : State session cap) (cause : TicketLoss) : Stat
 
 private def Live.matches (live : Live) (t : Token p) : BaseIO Bool := live.key.ptrEq t.key
 
+private def State.begin (state : State session cap) (key : IO.Ref Unit) : State session cap :=
+  { state.retire .abandoned with live := some { key } }
+
+private def State.setMode (state : State session cap) (selected : Option Mode) : State session cap :=
+  if selected = state.mode then state else { state.retire .abandoned with mode := selected }
+
+private abbrev Update (session cap : Nat) (α : Type) := α × Option (State session cap)
+
+@[inline] private def locked (h : Handle) (step : State h.session h.config.cap → Update h.session h.config.cap α) :
+    IO α := h.state.atomically do
+  let (result, next) := step (← get)
+  if let some after := next then set after
+  return result
+
+@[inline] private def withLive (h : Handle) (t : Token p) (stale : α)
+    (step : State h.session h.config.cap → Live → Update h.session h.config.cap α) : IO α :=
+  h.state.atomically do
+    let state ← get
+    let some live := state.live | return stale
+    unless ← live.matches t do return stale
+    let (result, next) := step state live
+    if let some after := next then set after
+    return result
+
 public def begin (h : Handle) (p : Parallel.Plan) : IO (Token p) := do
   let key ← IO.mkRef ()
-  h.state.atomically do
-    modify fun state => { state.retire .abandoned with live := some { key } }
-  return ⟨key⟩
+  locked h fun state => (⟨key⟩, some (state.begin key))
 
-public def retire (h : Handle) (t : Token p) : IO Unit := h.state.atomically do
-  let state ← get
-  if let some live := state.live then
-    if ← live.matches t then set (state.retire .cancelled)
+public def retire (h : Handle) (t : Token p) : IO Unit :=
+  withLive h t () fun state _ => ((), some (state.retire .cancelled))
+
+private def State.claim (state : State session cap) (live : Live) : Update session cap Bool :=
+  if live.busy || live.pending.isSome then (false, none)
+  else (true, some {state with live := none})
 
 /-- Authorization does not escape its live generation between collection and
 the last candidate gate. Claim the still-current, fully settled owner once. -/
-public def claim (h : Handle) (t : Token p) : IO Bool := h.state.atomically do
-  let state ← get
-  let some live := state.live | return false
-  unless ← live.matches t do return false
-  if live.busy || live.pending.isSome then return false
-  set {state with live := none}
-  return true
+public def claim (h : Handle) (t : Token p) : IO Bool := withLive h t false State.claim
 
-public def mode (h : Handle) : IO (Option Mode) := h.state.atomically do return (← get).mode
+public def mode (h : Handle) : IO (Option Mode) := locked h fun state => (state.mode, none)
 
 /-- Disable or change batching without restoring any attempt credit or
 upgrading the assurance of previously returned evidence. -/
-public def setMode (h : Handle) (selected : Option Mode) : IO Unit := h.state.atomically do
-  modify fun state => if selected = state.mode then state
-    else { state.retire .abandoned with mode := selected }
+public def setMode (h : Handle) (selected : Option Mode) : IO Unit :=
+  locked h fun state => ((), some (state.setMode selected))
 
 private def stale : Acceptance.Failure := .stale "SpendAuth batch stale generation"
 
+private def State.startGroup (state : State session cap) (live : Live) (planSession : Nat) :
+    Update session cap (Except Acceptance.Failure (Mode × Nat)) := Id.run do
+  unless planSession = session do return (.error stale, none)
+  let some mode := state.mode | return (.error (.unsupported "SpendAuth batching is disabled"), none)
+  if live.busy then return (.error (.operational "SpendAuth batch group already running"), none)
+  return (.ok (mode, state.invocation),
+    some { state with invocation := state.invocation + 1, live := some { live with busy := true } })
+
 private def startGroup (h : Handle) (t : Token p) : IO (Except Acceptance.Failure (Mode × Nat)) :=
-  h.state.atomically do
-    let state ← get
-    let some live := state.live | return .error stale
-    unless ← live.matches t do return .error stale
-    unless p.owner.session = h.session do return .error stale
-    let some mode := state.mode | return .error (.unsupported "SpendAuth batching is disabled")
-    if live.busy then return .error (.operational "SpendAuth batch group already running")
-    set { state with invocation := state.invocation + 1, live := some { live with busy := true } }
-    return .ok (mode, state.invocation)
+  withLive h t (.error stale) fun state live => state.startGroup live p.owner.session
 
-private def finishGroup (h : Handle) (t : Token p) : IO Bool := h.state.atomically do
-  let state ← get
-  let some live := state.live | return false
-  unless ← live.matches t do return false
-  set { state with live := some { live with busy := false } }
-  return true
+private def State.finishGroup (state : State session cap) (live : Live) : State session cap :=
+  { state with live := some { live with busy := false } }
 
-private def reserve (h : Handle) (t : Token p) (request : ReservedChunk) : IO (Except Acceptance.Failure Unit) :=
-  h.state.atomically do
-    let state ← get
-    let some live := state.live | return .error stale
-    unless ← live.matches t do return .error stale
-    let gate : EntryGate := ⟨h.session, request.invocation, request.requestBytes, request.lane,
-      request.range, request.mode, request.quota, request.opportunity.width⟩
-    let some (ticket, owner) := state.owner.reserveEntered (some gate) (some request)
-      | return .error (.operational "SpendAuth batch attempt cap")
-    let row : TicketReadback := ⟨ticket.sequence, gate, request.opportunity.members, none, none,
-      .missing .notDispatched, .missing .notDispatched, .notRun⟩
-    set { state with owner, live := some { live with pending := some ⟨ticket, row⟩ } }
-    return .ok ()
+private def finishGroup (h : Handle) (t : Token p) : IO Bool :=
+  withLive h t false fun state live => (true, some (state.finishGroup live))
 
-private def checkpoint (h : Handle) (t : Token p) (count : Nat) (history : ByteArray) : IO Bool :=
-  h.state.atomically do
-    let state ← get
-    let some live := state.live | return false
-    unless ← live.matches t do return false
-    let some pending := live.pending | return false
-    let row := { pending.row with «prefix» := some count, history := some history }
-    let live := { live with pending := some { pending with row } }
-    set { state with live := some live }
-    return true
+private def State.reserve (state : State session cap) (live : Live) (request : ReservedChunk) :
+    Update session cap (Except Acceptance.Failure Ticket) := Id.run do
+  if live.pending.isSome then return (.error stale, none)
+  let gate : EntryGate := ⟨session, request.invocation, request.requestBytes, request.lane,
+    request.range, request.mode, request.quota, request.opportunity.width⟩
+  let some (ticket, owner) := state.owner.reserveEntered (some gate) (some request)
+    | return (.error (.operational "SpendAuth batch attempt cap"), none)
+  let row : TicketReadback := ⟨ticket.sequence, gate, request.opportunity.members, none, none,
+    .missing .notDispatched, .missing .notDispatched, .notRun⟩
+  return (.ok ticket, some { state with owner, live := some { live with pending := some ⟨ticket, row⟩ } })
+
+private def reserve (h : Handle) (t : Token p) (request : ReservedChunk) :
+    IO (Except Acceptance.Failure Ticket) :=
+  withLive h t (.error stale) fun state live => state.reserve live request
+
+private def Live.atTicket (live : Live) (ticket : Ticket) : Option Pending := do
+  let pending ← live.pending
+  if pending.ticket.sequence = ticket.sequence then some pending else none
+
+private def State.checkpoint (state : State session cap) (live : Live) (ticket : Ticket)
+    (count : Nat) (history : ByteArray) : Update session cap Bool := Id.run do
+  let some pending := live.atTicket ticket | return (false, none)
+  let row := { pending.row with «prefix» := some count, history := some history }
+  let live := { live with pending := some { pending with row } }
+  return (true, some { state with live := some live })
+
+private def checkpoint (h : Handle) (t : Token p) (ticket : Ticket) (count : Nat) (history : ByteArray) : IO Bool :=
+  withLive h t false fun state live => state.checkpoint live ticket count history
 
 private def samplerError : SamplerAbort → Acceptance.Failure
   | .fillFailure => .operational "SpendAuth batch entropy fill"
@@ -284,27 +311,31 @@ private theorem complete_positive (r : ReservedChunk) (left count : Nat)
              | (injection entry with same; subst e; exact ⟨rfl, rfl⟩))
     | split
 
+private def State.deliver (state : State session cap) (live : Live) (ticket : Ticket)
+    (r : ReservedChunk) (left : Nat) (count : Nat) (exact : r.opportunity.drawCount = count)
+    (history : ByteArray) (allocation : Except Unit ByteArray) :
+    Update session cap (Except Acceptance.Failure (Completed r.opportunity r.mode)) := Id.run do
+  let some pending := live.atTicket ticket | return (.error stale, none)
+  let (row, outcome) := complete r left count exact history allocation pending.row
+  let some after := state.finish live pending row | return (.error stale, none)
+  return (outcome, some after)
+
+private def acquire (h : Handle) (n : Nat) : IO (Except Unit ByteArray) :=
+  if n = 0 then pure (.ok ByteArray.empty) else do
+    try pure (.ok (← h.acquire (16 * n))) catch _ => pure (.error ())
+
 private def runChunk (h : Handle) (t : Token p) (r : ReservedChunk) (left : Nat)
     (history : ByteArray) : IO (Except Acceptance.Failure (Completed r.opportunity r.mode)) := do
   match ← reserve h t r with
   | .error e => return .error e
-  | .ok () => pure ()
-  -- No signature prefix evaluation or entropy acquisition before the debit.
-  let n := r.opportunity.drawCount
-  unless ← checkpoint h t n history do return .error stale
-  let allocation ← if n = 0 then pure (.ok ByteArray.empty) else
-    try pure (.ok (← h.acquire (16 * n))) catch _ => pure (.error ())
-  -- Only pure, bounded local work runs under the lock. A lost or late fill
-  -- cannot read a different generation's row, run individuals or deliver.
-  h.state.atomically do
-    let state ← get
-    let some live := state.live | return .error stale
-    unless ← live.matches t do return .error stale
-    let some pending := live.pending | return .error stale
-    let (row, outcome) := complete r left n rfl history allocation pending.row
-    let some after := state.finish live pending row | return .error stale
-    set after
-    return outcome
+  | .ok ticket =>
+    -- No signature prefix evaluation or entropy acquisition before the debit.
+    let n := r.opportunity.drawCount
+    unless ← checkpoint h t ticket n history do return .error stale
+    let allocation ← acquire h n
+    -- Only bounded local work runs under the lock. A late fill cannot
+    -- substitute either another generation or another reserved ticket.
+    withLive h t (.error stale) fun state live => state.deliver live ticket r left n rfl history allocation
 
 private structure PositiveSlice (g : Parallel.SpendBatch.Group p) (chunks : List (List Member)) where
   observations : List Observation
@@ -438,10 +469,8 @@ public def sessionRows (h : Handle) : IO (List TicketReadback) := do
 /-- A single snapshot of the terminal readback and the actual typed issued
 requests. No reconstructed wire roster is used for ownership. -/
 public def sessionTrace (h : Handle) : IO (List (ReservedChunk × TicketReadback)) := do
-  let (issued, rows) ← h.state.atomically do
-    let state ← get
-    return (state.owner.issued, state.rows)
-  return issued.toList.zip rows.toList
+  let state ← locked h fun state => (state, none)
+  return state.trace
 
 private def modeName : Option Mode → String
   | none => "serial"

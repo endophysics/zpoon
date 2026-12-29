@@ -49,6 +49,7 @@ PINS = {
     'legacy/h601.raw': 'f6f2124ecd4e811599414650685cef2cdce518b0bf8ad5f24034bfba4eba19cc',
     'legacy/h601-invalid-member.raw': 'a8e4c2ef812c8e40127a74ef3a42e7f0cde50ee0900bd7f003000ba669562c41',
     'legacy/h601-malformed-member.raw': '57b737652f57de2fa17e7671790dba6a156937be28c5edb0c67aca007ab6428e',
+    'legacy/h601-double-member.raw': 'f652fea7ba5480c94ea743909391cfbdb895fade4245218b021982f8e2577767',
     'legacy/controls.json': '8c5578081a9a2c4c12e63115ace1f2ba7664754b3a794556fce15f0a96cba0d3',
     'legacy/h602.raw': '3e8d4f9c5aeed5f01a10b10e3931517aa30db9f12139cbc619f05edd98de69bb',
     'legacy/h600-competing.raw': '5a11d2dd2e6510fed2a6063f81a585b5198d5d797f297cd63d26ff0cd8777feb',
@@ -190,7 +191,7 @@ def stage_inputs(out, source, prior, fork, controls):
     for name in ('profile.json', 'initialize.jsonl', 'advance.jsonl', 'h600.raw'):
         shutil.copyfile(prior / 'v7-source' / name, out / 'legacy' / name)
     shutil.copyfile(prior / '01-runtime/observed/h601.raw', out / 'legacy/h601.raw')
-    for name in ('controls.json', 'h601-invalid-member.raw', 'h601-malformed-member.raw'):
+    for name in ('controls.json', 'h601-invalid-member.raw', 'h601-malformed-member.raw', 'h601-double-member.raw'):
         shutil.copyfile(controls / name, out / 'legacy' / name)
     for name in ('h602', 'h600-competing', 'h602-wrong-subsidy'):
         (out / f'legacy/{name}.raw').write_bytes(bytes.fromhex(cases[name]['rawHex']))
@@ -320,15 +321,20 @@ def objects(inputs, domain):
         for label, replacement, commitment in (
             ('invalid', bytes([original[scalar] ^ 1]) + original[scalar + 1:scalar + 32],
              'e5220539c0682c8a556ab6c78cf47a826dfa8ef74b65f4d8aeed8740491a660e'),
+            ('double', bytes([original[scalar] ^ 1]) + original[scalar + 1:scalar + 32],
+             '134e3abe3bae1f0323147c7163f078be9674420f9adb5c657da5fb236f9662b6'),
             ('malformed', b'\xff' * 32, '401046f03be2093d3e90abe092322200b3fcf8d5f690bba749909a6c8ea9749f'),
         ):
             raw = (path / f'h601-{label}-member.raw').read_bytes()
             # Original effects, TxID root, proof and unrelated signatures are
             # untouched. Auth commitment was rebuilt, then the header mined.
+            body = bytearray(original[1487:])
+            body[scalar - 1487:scalar + 32 - 1487] = replacement
+            if label == 'double':
+                body[H601_ACTIONS[0][0] + 32 - 1487] ^= 1
             require(raw[:68] == original[:68] and raw[100:108] == original[100:108] and
                     raw[68:100].hex() == commitment and
-                    raw[1487:] == original[1487:scalar] + replacement + original[scalar + 32:],
-                    label + ' re-mined Action 1 control')
+                    raw[1487:] == body, label + ' re-mined Action control')
             blocks[label] = make_block(raw, 'h600')
     else:
         for branch in ('light', 'heavy'):
@@ -395,7 +401,7 @@ class Lane:
 LANES = {
     'serial': Lane('acceptance', 'legacy'),
     'mixed': Lane('acceptance', 'legacy', 'conditional', 6),
-    'quota': Lane('acceptance', 'legacy', 'audit', 2, 1, 0),
+    'quota': Lane('acceptance', 'legacy', 'audit', 2, 1, 1),
     'zero': Lane('acceptance', 'legacy', 'conditional', 0),
     'selection': Lane('selection', 'legacy', 'conditional', 3),
     'fork': Lane('selection', 'fork', 'conditional', 3),
@@ -450,8 +456,9 @@ def acceptance_script(name):
         yield switch('preflight-refusal', 'root', (h600, refuse), status='operational', reason=reason)
         if name == 'quota':
             yield mode('conditional-after-audit-refusal', 'conditional', 'root')
-            chunks = (Group((0,), True, 1), Group((1,), False, 1))
-            late = attempt('invalid', status='operational', reason=FALLBACK_QUOTA, groups=chunks)
+            # A funded rejection must not mask a later operational refusal.
+            chunks = (Group((0,), False, 1, (False,)), Group((1,), False, 1))
+            late = attempt('double', status='operational', reason=FALLBACK_QUOTA, groups=chunks)
             yield switch('late-fallback-refusal', 'root', (h600, late), status='operational', reason=late.reason)
         yield mode('deterministic-continuation', 'individual', 'root')
         yield switch('healthy-activation-and-spend', 'h601', (h600, h601))
