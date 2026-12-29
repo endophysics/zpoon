@@ -26,8 +26,10 @@ from sapling_lifecycle_witness import (
 from sapling_provenance_reference import source_events
 from sapling_reference import read_block as modern_plans
 from sapling_tree_reference import PerfectTree
+from utxo_provenance_reference import read_original
 from v4_sapling_reference import plans as v4_plans
 from v6_reference import _block
+from zip229_reference import authorization_tree, parse as parse_v6
 
 
 SAPLING = 6
@@ -97,7 +99,7 @@ class Source:
     def __init__(self, height, frame, parent):
         data = raw(frame)
         n = parent.count if parent else 0
-        self.spends, self.outputs, delta, self.transactions, span = source_events(data, height, n)
+        self.spends, self.outputs, delta, _, span = source_events(data, height, n)
         self.sha = sha256(data).hexdigest()
         self.tip = sha256(sha256(data[slice(*span)]).digest()).digest()[::-1].hex()
         self.height = height
@@ -166,52 +168,84 @@ def load(evidence):
     return init, primary, alt, bad
 
 
-def fixture_witness(creator, spender):
-    # These are published deterministic fixture inputs, not extracted witnesses
-    # or generic security claims. A single opening supplies path, nf and debit.
-    ak, nsk, nk, ivk = fixture_key(b'\xea' * 32)
-    created = [o for o in creator.outputs if o['transaction'] == 1]
-    raw_create = raw(creator.frame)
-    wire_outputs = [raw_create[slice(*o['span'])] for o in created]
-    (slot, opening), = [(i, o) for i, payload in enumerate(wire_outputs) if (o := incoming(payload, ivk)) is not None]
-    note = created[slot]
+def effects(source, transaction):
+    data = raw(source.frame)
+    return [(o, data[o['span'][0]:o['span'][0] + 756]) for o in source.outputs if o['transaction'] == transaction]
+
+
+def fixture_path(creator, creator_tx, seed, spender, spend_tx, cut, expected):
+    # Published deterministic fixture inputs, not extracted witnesses. Both
+    # the creator cut and the spend's actual parent are used independently.
+    ak, nsk, nk, ivk = fixture_key(bytes([seed]) * 32)
+    (note, opening), = [(o, v) for o, data in effects(creator, creator_tx) if (v := incoming(data, ivk)) is not None]
     value, position = opening['value'], note['position']
-    equal([slot, position, value], [1, 119, 50_000], 'nonzero original creator occurrence')
+    equal([note['output'], position, value], expected, 'nonzero original creator occurrence')
     gd, pkd = point(bytes.fromhex(opening['gd'])), bytes.fromhex(opening['pkd'])
     equal(enc(scale(gd, ivk)).hex(), pkd.hex(), 'same note address')
-    producer_outputs = output_equations(wire_outputs, fixture_draws(0xea, (gd, pkd))[2], slot, value)
-    equal({k: producer_outputs[slot][k] for k in ('rseed', 'cm', 'rcm', 'esk')},
-          {k: opening[k] for k in ('rseed', 'cm', 'rcm', 'esk')}, 'same creator opening')
     parent = spender.parent
-    previous = parent.leaves()
-    equal(previous[position], note, 'retained branch creator at exact position')
-    anchor, siblings = path_for(tuple(le(bytes.fromhex(o['cmu'])) for o in previous), position)
+    equal(parent.leaves()[position], note, 'retained branch creator at exact position')
+    leaves = tuple(le(bytes.fromhex(o['cmu'])) for o in cut.leaves())
+    anchor, siblings = path_for(leaves, position)
     cm = point(bytes.fromhex(opening['cm']))
-    equal(cm[0], le(bytes.fromhex(note['cmu'])), 'original creator commitment')
+    equal(cm[0], leaves[position], 'original creator commitment')
     walked, _ = walk(cm[0], position, siblings)
     equal(walked, anchor, 'original retained path')
-    old_anchor, _ = path_for(tuple(le(bytes.fromhex(o['cmu'])) for o in creator.leaves()), position)
-    require(old_anchor != anchor, 'parent path did not distinguish the Sapling cuts')
     _, nf = nfp(cm, position, nk)
     nf_display = nf[::-1].hex()
     require(nf_display not in parent.nullifiers and nf_display in spender.nullifiers, 'fresh nullifier effect')
-    occurrence, = spender.spends
-    equal([occurrence['transaction'], occurrence['spend'], occurrence['anchor'], occurrence['nullifier']],
-          [1, 0, raw_node(anchor)[::-1].hex(), nf_display], 'Spend belongs to this branch and source occurrence')
-    auth = batch(spender.frame, 1)
-    spend, = auth['spends']
-    equal([auth['format'], auth['anchor'], spend['nullifier']], [6, raw_node(anchor).hex(), nf.hex()], 'selected public inputs')
-    rcv, alpha, draws = fixture_draws(0xf5)
-    equal(value_commit(value, rcv).hex(), spend['cv'], 'same Spend opening')
-    equal(enc(add(ak, scale(_find_group_hash(b'', b'Zcash_G_'), alpha))).hex(), spend['rk'], 'randomized key of same Spend')
-    raw_spend = raw(spender.frame)
-    outputs = output_equations([raw_spend[slice(*o['span'])] for o in spender.outputs], draws)
-    equal([auth['balance'], parent.balance - spender.balance], [value - sum(o['value'] for o in outputs)] * 2,
-          'same occurrence hidden values and accounting effect')
-    return dict(creator=note, opening=opening, createdOutputs=producer_outputs, spend=occurrence, parent=parent.tip,
-                fork=spender.tip, anchor=raw_node(anchor).hex(), siblings=siblings, ak=enc(ak).hex(), nsk=nsk,
-                nk=enc(nk).hex(), ivk=ivk, value=value, rcv=rcv, alpha=alpha, outputs=outputs,
-                balanceBefore=parent.balance, balanceAfter=spender.balance)
+    occurrence, = [s for s in spender.spends if s['transaction'] == spend_tx and s['nullifier'] == nf_display]
+    equal(occurrence['anchor'], raw_node(anchor)[::-1].hex(), 'Spend belongs to this branch and source occurrence')
+    auth = batch(spender.frame, spend_tx)
+    spend = auth['spends'][occurrence['spend']]
+    equal([spend.get('anchor', auth.get('anchor')), spend['nullifier']],
+          [raw_node(anchor).hex(), nf.hex()], 'selected public inputs')
+    return dict(creator=note, creatorTip=creator.tip, opening=opening, spend=occurrence, parent=parent.tip,
+                fork=spender.tip, cut=cut.height, anchor=raw_node(anchor).hex(), siblings=siblings,
+                ak=enc(ak).hex(), nsk=nsk, nk=enc(nk).hex(), ivk=ivk)
+
+
+def fixture_witnesses(primary, alt):
+    original = fixture_path(primary[425], 1, 0xea, alt, 1, primary[428], [1, 119, 50_000])
+    creator = primary[425]
+    opening = original['opening']
+    gd, pkd = point(bytes.fromhex(opening['gd'])), bytes.fromhex(opening['pkd'])
+    created = output_equations([b for _, b in effects(creator, 1)], fixture_draws(0xea, (gd, pkd))[2], 1, 50_000)
+    equal({k: created[1][k] for k in ('rseed', 'cm', 'rcm', 'esk')},
+          {k: opening[k] for k in ('rseed', 'cm', 'rcm', 'esk')}, 'same creator opening')
+    original['createdOutputs'] = created
+    leaves = tuple(le(bytes.fromhex(o['cmu'])) for o in creator.leaves())
+    old_anchor, _ = path_for(leaves, original['creator']['position'])
+    require(raw_node(old_anchor).hex() != original['anchor'], 'parent path did not distinguish the Sapling cuts')
+
+    # V4's original two Spend inputs use different earlier roots. Keep each
+    # output occurrence and path tied to its own creator and insertion.
+    first = fixture_path(primary[429], 0, 0xa2, primary[431], 1, primary[429], [1, 123, 60_000])
+    second = fixture_path(primary[430], 0, 0xa4, primary[431], 1, primary[430], [0, 125, 80_000])
+    equal([first['spend']['spend'], second['spend']['spend']], [0, 1], 'V4 ordered distinct anchors')
+    payment = fixture_path(primary[429], 0, 0xa1, primary[432], 1, primary[429], [2, 124, 50_000])
+    further = fixture_path(primary[429], 0, 0xa3, primary[432], 2, primary[429], [0, 122, 70_000])
+    for source, witness, seed in [(alt, original, 0xf5), (primary[432], payment, 0xc1)]:
+        slot = witness['spend']['transaction']
+        auth = batch(source.frame, slot)
+        spend, = auth['spends']
+        value = witness['opening']['value']
+        rcv, alpha, draws = fixture_draws(seed)
+        if seed == 0xc1:
+            # H432 V5's captured fixture uses the opposite ordering of the
+            # two dummy addresses, with the same per-slot randomness draws.
+            draws = [(*recipient[:2], *d[2:]) for recipient, d in zip(reversed(draws), draws, strict=True)]
+        equal(value_commit(value, rcv).hex(), spend['cv'], 'same Spend opening')
+        ak = point(bytes.fromhex(witness['ak']))
+        equal(enc(add(ak, scale(_find_group_hash(b'', b'Zcash_G_'), alpha))).hex(), spend['rk'],
+              'randomized key of same Spend')
+        outputs = output_equations([b for _, b in effects(source, slot)], draws)
+        equal(auth['balance'], value - sum(o['value'] for o in outputs), 'same occurrence hidden values and signed balance')
+        witness.update(rcv=rcv, alpha=alpha, outputs=outputs, transactionNet=auth['balance'])
+    equal(alt.parent.balance - alt.balance, original['transactionNet'], 'installed V6 sibling debit')
+    equal(primary[431].balance - primary[432].balance, payment['transactionNet'] + batch(primary[432].frame, 2)['balance'],
+          'installed combined V5/V6 debit')
+    return dict(v6Sibling=original, v4Paths=[first, second], v5Payment=payment, v6Path=further,
+                balances={s.tip: s.balance for s in (alt.parent, alt, primary[431], primary[432])})
 
 
 def substituted_proof(source):
@@ -229,10 +263,16 @@ def substituted_proof(source):
     first, second = [o['proof'] for o in block['transactions'][1]['v6']['sapling']['outputs']]
     start, end = first['location']
     require(end - start == 192 and first['wireHex'] != second['wireHex'], 'distinct genuine Output proofs')
-    data = data[:start] + bytes.fromhex(second['wireHex']) + data[end:]
-    altered['request']['sourceHex'] = data.hex()
+    changed = data[:start] + bytes.fromhex(second['wireHex']) + data[end:]
+    old, new = read_original(data), read_original(changed)
+    equal([new.block_hash, [t.txid for t in new.transactions]],
+          [old.block_hash, [t.txid for t in old.transactions]], 'copied proof leaves original header and TXIDs intact')
+    bounds = old.transactions[1].interval
+    require(authorization_tree(parse_v6(changed, *bounds))['digest'] != authorization_tree(parse_v6(data, *bounds))['digest'],
+            'copied proof does not alter authorization')
+    altered['request']['sourceHex'] = changed.hex()
     for r in rows(altered):
-        r['job']['rawSha256'] = sha256(data).hexdigest()
+        r['job']['rawSha256'] = new.raw_sha256
     return altered
 
 
@@ -458,9 +498,18 @@ def expected_authorization(source, init, profile):
 
 def check_trace(schedule, init, profile, output):
     seen = set()
+    recovery = {}
+    pedersen = set()
     for row in records(output / 'branch.stderr.jsonl'):
         # The Pedersen stage emits its existing tree/recovery rows separately.
         if 'issued' not in row:
+            for site in row['recoveryKeysLocal']:
+                if site['pool'] != 'sapling':
+                    continue
+                require(site['match'] is True, 'concrete recovery disagreement')
+                recovery.setdefault(site['rawSha256'], set()).add(site['role'])
+            for call in row['saplingTreeTrace']:
+                pedersen.add(call['request']['rawSha256'])
             continue
         issued = row['issued']
         require(issued in schedule.accepted and issued not in seen, 'unassociated successful private edge')
@@ -474,6 +523,12 @@ def check_trace(schedule, init, profile, output):
             equal(row['localSapling'], expected_authorization(source, init, profile),
                   f'H{source.height} independently computed policy, source, digest, proofs and inputs')
     equal(sorted(seen), sorted(schedule.accepted), 'every successful private edge must have a trace')
+    for source in schedule.accepted.values():
+        if source.height in (108, 412):
+            require({'pkd', 'shared', 'epk'} <= recovery.get(source.sha, set()),
+                    f'H{source.height} missing concrete Sapling recovery key checks')
+        if source.height in (425, 431, 432):
+            require(source.sha in pedersen, f'H{source.height} missing concrete Sapling tree exchanges')
 
 
 def readback(output, init, primary, alt, bad, profile):
@@ -504,7 +559,7 @@ def readback(output, init, primary, alt, bad, profile):
             'non-residual provider invocation')
     observed = check_states(session, primary, output)
     check_trace(session, init, profile, output)
-    equal(json.loads((output / 'private-fixture-witness.json').read_text()), fixture_witness(primary[425], alt),
+    equal(json.loads((output / 'private-fixture-witness.json').read_text()), fixture_witnesses(primary, alt),
           'same original fixture witness, not extracted by actor')
     return dict(status='ok', commands=len(session.commands), nativeOperations=dict(Counter(launches[1:])),
                 actorExecuted=True, observed={k: {n: v[n] for n in ('status', 'generation', 'height', 'tip',
@@ -536,7 +591,7 @@ def main():
             parser.error('--' + flag + ' is required for live execution')
     init, primary, alt, bad = load(args.evidence)
     session = schedule(primary, alt, bad)
-    witness = fixture_witness(primary[425], alt)
+    witness = fixture_witnesses(primary, alt)
     out = args.output
     out.mkdir(parents=True)
     for name in FILES:
