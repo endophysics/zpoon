@@ -2,8 +2,9 @@
 """Targeted reader controls using genuine exchanges from the publication packet.
 
 Usage: python3 tools/nu8_parallel_batch_publication_tests.py PACKET
-Only temporary copies of replies are changed. This does not execute actors or
-use the packet's file seals to detect semantic mutations.
+Default: mutate temporary copies, without running actors or using file seals.
+The separate actor subcommand runs original and deliberately altered provider
+exchanges in one real worker session with local RedPallas comparison.
 """
 import argparse
 from copy import deepcopy
@@ -111,7 +112,7 @@ class PublicationReadback(unittest.TestCase):
                     reason = 'individual decisions'
                 elif control == 'leaked-local-individual':
                     row['redpallas'].append({'role': 'actionSignature', 'index': 0})
-                    reason = 'extra local individual'
+                    reason = 'local signature dispatch'
                 elif control == 'duplicate':
                     actions[1] = deepcopy(actions[0])
                 elif control == 'omitted':
@@ -243,6 +244,10 @@ def mutate_native(real, mode_file, evidence):
             calls.reverse()
         elif mode == 'substituted-message':
             calls[1]['args']['message'] = request['bundle']['actions'][0]['auth']['message']
+        elif mode == 'binding-bit':
+            equal([(c['role'], c['accepted']) for c in calls],
+                  [('aggregateProof', True), ('binding', True)], 'unmodified valid proof and Binding')
+            calls[1]['accepted'] = False
         elif mode == 'foreign-echo':
             request['scope']['owner']['generation'] -= 1
         else:
@@ -270,12 +275,12 @@ def run_worker_controls(args):
         wrapper.chmod(0o755)
         paths = {k: getattr(args, k).resolve() for k in ('acceptance', 'sha', 'blake', 'native', 'pq', 'shielded')}
         originals = packet / 'inputs/legacy'
-        argv = [str(paths['acceptance']), '--spend-batch', 'conditional', '1', '2', '0', '--legacy-h600',
+        argv = [str(paths['acceptance']), '--spend-batch', 'conditional', '3', '2', '2', '--local-redpallas', '--legacy-h600',
                 *(str(originals / n) for n in ('profile.json', 'initialize.jsonl', 'advance.jsonl')),
                 *(str(paths[k]) for k in ('sha', 'blake', 'native', 'pq')),
                 seal(paths['pq'])['sha256'], seal(source / LOCK)['sha256'], str(wrapper)]
         captures = {k: seal(p) for k, p in paths.items()}
-        (output / 'launch.json').write_bytes(wire(dict(actors=captures, argv=argv, controls=list(FAULTS))))
+        (output / 'launch.json').write_bytes(wire(dict(actors=captures, argv=argv, controls=[*FAULTS, 'binding-bit'])))
         mode.write_text('')
         with (output / 'requests.jsonl').open('xb') as sent, (output / 'replies.jsonl').open('xb') as received, \
                 (output / 'stderr.log').open('xb') as errors, subprocess.Popen(
@@ -284,14 +289,35 @@ def run_worker_controls(args):
             try:
                 pipe = Pipe(proc, received, 600)
 
-                def extend(parent, *names):
-                    line = wire(dict(op='switch', session=parent['session'], generation=parent['generation'],
-                                     detach=[], blocks=[blocks[n].frame() for n in names]))
+                def send(parent, **fields):
+                    line = wire(dict(session=parent['session'], generation=parent['generation'], **fields))
                     sent.write(line)
                     sent.flush()
                     proc.stdin.write(line)
                     proc.stdin.flush()
                     return pipe.read()
+
+                def extend(parent, name, detach=0):
+                    return send(parent, op='switch', detach=parent['issued'][:detach], blocks=[blocks[name].frame()])
+
+                def select(parent, name):
+                    out = send(parent, op='batchMode', mode=name)
+                    equal([out['status'], out['observed'], out['batch']['rows']],
+                          ['ok', parent['observed'], parent['batch']['rows']], 'mode change preserves history')
+                    return out
+
+                # The independently checked original H601 receipt binds every operand.
+                with (packet / 'lanes/serial/replies.jsonl').open('rb') as original:
+                    next(original)
+                    next(original)
+                    valid = decode(next(original))['attempts'][0]
+                check_attempt(valid, attempt('h601'), blocks['h601'], LANES['serial'],
+                              valid['scope']['session'], valid['generation'], 601, inputs[3])
+                binding = valid['shielded'][0]['response']['calls'][-1]['args']
+                expected = dict(job=0, transaction=3, pool='ironwood', version=7, role='binding',
+                                index=None, accepted=True, key=binding['key'], message=binding['message'],
+                                signature=binding['signature'])
+                variant = int(valid['shielded'][0]['request']['scope']['key'][-1])
 
                 boot = pipe.read()
                 current = extend(boot, 'h600')
@@ -305,19 +331,52 @@ def run_worker_controls(args):
                           [status, reason, 0, 600, 0, active], mutation + ' no authorization or publication')
                     failure, = current['attempts']
                     equal(failure['stages'], ['admitted', 'prepared', 'planned'], mutation + ' reached collector')
+                mode.write_text('binding-bit')
+                for name in ('conditional', 'audit'):
+                    if name == 'audit':
+                        current = select(current, name)
+                    current = extend(current, 'h601')
+                    equal([current['status'], current['reason'], current['progress'], current['height'],
+                           current['batch']['attempts'], current['observed']],
+                          ['provider', 'RedPallas disagreement', 0, 600, 0, active], name + ' Binding comparison')
+                    failure, = current['attempts']
+                    equal([failure['stages'], failure['redpallas']],
+                          [['admitted', 'prepared', 'planned'], [dict(expected, native=False, variant=variant)]],
+                          name + ' exact reached Binding and zero eligible individual work')
+
                 mode.write_text('')
-                healthy = extend(current, 'h601')
-                equal([healthy['status'], healthy['height'], healthy['batch']['attempts']],
-                      ['ok', 601, 1], 'healthy same-session continuation')
-                session = healthy['session']
-                trace, = healthy['attempts']
-                check_attempt(trace, positive(), blocks['h601'], LANES['mixed'], session, current['generation'], 601, inputs[3])
-                state_check(healthy['observed'], LANES['mixed'], inputs, 'h601', {})
+                strict = extend(current, 'invalid')
+                equal([strict['status'], strict['reason'], strict['height'], strict['observed'],
+                       strict['batch']['attempts'], strict['batch']['rows'][0]['individual']],
+                      ['rejected', 'shielded authorization', 600, active, 1, [True, False]], 'strict reached negative')
+                serial = extend(select(strict, 'individual'), 'invalid')
+                equal([serial['status'], serial['reason'], serial['height'], serial['observed'],
+                       serial['batch']['rows']],
+                      ['rejected', 'RedPallas signature', 600, active, strict['batch']['rows']],
+                      'same member rejected by the ordinary local verifier')
+                decisions = serial['attempts'][0]['redpallas']
+                equal([(r['index'], r['accepted'], r['native']) for r in decisions],
+                      [(0, True, True), (1, False, False)], 'same two ordered individual decisions')
+                current = serial
+                states = {}
+                for name, count, work in [('audit', 2, 4), ('conditional', 3, 4)]:
+                    current = select(current, name)
+                    healthy = extend(current, 'h601', detach=int(count == 3))
+                    equal([healthy['status'], healthy['height'], healthy['batch']['attempts'],
+                           healthy['batch']['individualCalls']], ['ok', 601, count, work],
+                          name + ' healthy continuation and individual work')
+                    trace, = healthy['attempts']
+                    check_attempt(trace, positive(audit=name == 'audit'), blocks['h601'], LANES['mixed'],
+                                  healthy['session'], current['generation'], 601, inputs[3],
+                                  local_pallas=[dict(expected, native=True, variant=variant)])
+                    state_check(healthy['observed'], LANES['mixed'], inputs, 'h601', states)
+                    current = healthy
                 equal(pipe.finish(), 0, 'controlled worker exit')
             finally:
                 if proc.poll() is None:
                     os.killpg(proc.pid, signal.SIGKILL)
-    return dict(controlledRefusals=FAULTS, healthyContinuation=601)
+    return dict(controlledRefusals=FAULTS, bindingDisagreement=['conditional', 'audit'],
+                negative=['audit', 'individual'], healthyContinuation=601)
 
 
 if __name__ == '__main__':

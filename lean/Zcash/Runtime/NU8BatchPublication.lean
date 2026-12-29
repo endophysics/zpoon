@@ -484,7 +484,7 @@ private theorem wire_owner_replies {plan} {h : NU8BatchOwner.Handle} {live : NU8
               cases result
               case' ok =>
                 by_cases accepted : observed.accepted = true
-                case' neg => simp only [observed,accepted,↓reduceIte] at visit
+                case' neg => simp only [observed,accepted] at visit
                 case' pos =>
                   simp only [observed,accepted] at visit
                   obtain ⟨outcome,callDone,reached,visit⟩ := returned_bind visit

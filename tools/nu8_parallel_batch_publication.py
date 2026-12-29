@@ -954,7 +954,7 @@ def recovery(trace, name, raw, occurrences):
     check_recovery(name, name, {'recovery': records}, raw, occurrences)
 
 
-def check_attempt(trace, expected, block, lane, session, generation, height, consensus):
+def check_attempt(trace, expected, block, lane, session, generation, height, consensus, *, local_pallas=()):
     from nu8_acceptance_scripts import charges, check_scripts
     from nu8_acceptance_stages import original_tx
     import nu8_acceptance_projection as projection
@@ -976,7 +976,7 @@ def check_attempt(trace, expected, block, lane, session, generation, height, con
     require(type(trace['treeJob']) is int and trace['treeJob'] > 0, name + ' allocated tree job')
     if 'batch' in trace:
         fields += ' batch redjubjub redpallas'
-        equal([trace['redjubjub'], trace['redpallas']], [[], []], name + ' no extra local individual dispatch')
+        equal([trace['redjubjub'], trace['redpallas']], [[], list(local_pallas)], name + ' local signature dispatch')
     success = expected.status == 'ok'
     fields += ' charges history recovery' if success else ' reason'
     if expected.reason:
