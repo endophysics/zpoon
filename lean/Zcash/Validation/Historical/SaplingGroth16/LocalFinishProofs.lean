@@ -72,6 +72,8 @@ structure LocalCompletion (blake : Blake2b256.Interpretation) (result : Accepted
     CheckedHistory.selectWindows result.prepared = .ok selected ∧
     CheckedHistory.planCompleted result.prepared selected result.completion result.checked.combined = .ok parent ∧
     Plan.eval blake parent = .ok next ∧ Plan.eval blake next = .ok (.ok result.after)
+  noSaplingAttachments : ∀ receipt ∈ result.receipts,
+    receipt.saplingV4Authorization = none ∧ receipt.saplingAuthorization = none
 
 /-- Original-byte preparation and local authorization composed with the real
 receipt fold, trees, and state. No native Sapling proof or signature verdict
@@ -113,6 +115,15 @@ private theorem finishLocal_shared {keys blake sinsemilla pedersen scope receipt
       cases passed
       exact attach_success checked (by simpa [finishLocal, checked, guard, bind, Except.bind, Except.mapError] using done)
 
+private theorem checkNoAttachment_sound {attachment : Receipt → Option α} {receipts : List Receipt}
+    (checked : MixedBlockValidation.checkNoAttachment attachment receipts = .ok ())
+    {receipt : Receipt} (present : receipt ∈ receipts) : attachment receipt = none := by
+  unfold MixedBlockValidation.checkNoAttachment at checked
+  split at checked
+  next all =>
+    exact Option.isNone_iff_eq_none.mp (List.all_eq_true.mp all receipt present)
+  next => contradiction
+
 private theorem finishLocal_steps {keys blake sinsemilla pedersen scope receipts accepted}
     {sprout : Option (SproutReady scope)}
     (done : finishLocal keys blake sinsemilla pedersen scope receipts sprout = .ok accepted) :
@@ -123,7 +134,7 @@ private theorem finishLocal_steps {keys blake sinsemilla pedersen scope receipts
         .ok accepted.result.after.sapling.current := by
   let result := accepted.result
   obtain ⟨notes, parent, next, native, header, bound, returned, planned, built, chosen, history,
-    first, last, tree, _, script, _, joinsplit⟩ :=
+    first, last, tree, modern, script, v4, joinsplit⟩ :=
     MixedBlockValidation.finishFor_success_checks .localOnly blake scope receipts result (finishLocal_shared done).1
   obtain ⟨windows, _, folded, _, ironwood, sapling⟩ := MixedBlockValidation.planNotesFor_success planned
   have sameNative := (NoteTreeValidation.plan_success built).1
@@ -140,7 +151,7 @@ private theorem finishLocal_steps {keys blake sinsemilla pedersen scope receipts
   dsimp only [result] at bound returned selected saplingInstalled
   refine ⟨bound, returned, ⟨MixedBlockValidation.checkHeader_success_source blake scope result.checked header,
     ⟨native, ?_, selected⟩, combined, installation, acceptPrepared_success_completion_rules _ _ _ installation,
-    ?_, ?_, ?_, ?_, ⟨notes.selected, parent, next, ?_, stages, first, last⟩⟩, ?_⟩
+    ?_, ?_, ?_, ?_, ⟨notes.selected, parent, next, ?_, stages, first, last⟩, ?_⟩, ?_⟩
   · have complete := (CheckedHistory.readCompletionFor_ok folded).2.trans (congrArg Except.ok sameNative.symm)
     simpa only [Accepted.prepared, bound, returned, MixedBlockValidation.ReceiptMode.jobs] using
       completeReceipts_success_source_completion _ _ _ _ _ complete
@@ -150,6 +161,9 @@ private theorem finishLocal_steps {keys blake sinsemilla pedersen scope receipts
   · simpa only [Accepted.commitments, Accepted.prepared, bound, returned] using script
   · simpa only [Accepted.commitments, Accepted.prepared, bound, returned] using joinsplit
   · simpa only [Accepted.prepared, bound] using windows
+  · intro receipt present
+    rw [returned] at present
+    exact ⟨checkNoAttachment_sound v4 present, checkNoAttachment_sound modern present⟩
   · simpa only [Accepted.prepared, Accepted.commitments, bound, saplingInstalled, selected.sapling_eq] using tree
 
 /-- A local result installs the same checked completion it returns. -/
@@ -158,6 +172,15 @@ theorem finishLocal_acceptPrepared {keys blake sinsemilla pedersen scope receipt
     (done : finishLocal keys blake sinsemilla pedersen scope receipts sprout = .ok accepted) :
     acceptPrepared accepted.result.prepared accepted.result.completion = .ok accepted.result.after :=
   (finishLocal_steps done).2.2.1.installation
+
+/-- Every residual receipt returned by pure local completion lacks both
+native Sapling authorization attachments. -/
+theorem finishLocal_noSaplingAttachments {keys blake sinsemilla pedersen scope receipts accepted}
+    {sprout : Option (SproutReady scope)}
+    (done : finishLocal keys blake sinsemilla pedersen scope receipts sprout = .ok accepted)
+    {receipt : Receipt} (present : receipt ∈ accepted.result.receipts) :
+    receipt.saplingV4Authorization = none ∧ receipt.saplingAuthorization = none :=
+  (finishLocal_steps done).2.2.1.noSaplingAttachments receipt present
 
 /-- The local append computes the precise tree installed in the returned state. -/
 theorem finishLocal_saplingTree {keys blake sinsemilla pedersen scope receipts accepted}
@@ -253,6 +276,31 @@ theorem finishLocalM_authorization_error [Monad m] {keys scope error}
       pure (.error (.authorization error)) := by
   simp only [finishLocalM, rejected]
 
+/-- Absence of both attachments on the returned staged receipts follows
+from the actual local guards, without trusting any primitive replies. -/
+theorem finishLocalM_noSaplingAttachments {keys}
+    (exchange : List Request → List Reply)
+    (history : HashCall → Request → Except HistoryStaged.Error (List Reply))
+    (notes : NoteTreeStaged.Request → Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))
+    (sapling : SaplingTreeStaged.Request → Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))
+    {job noteJob scope receipts} {accepted : LocalAccepted keys} {sprout : Option (SproutReady scope)}
+    (done : finishLocalM (m := Id) keys exchange history notes sapling job noteJob scope receipts sprout = .ok accepted)
+    {receipt : Receipt} (present : receipt ∈ accepted.result.receipts) :
+    receipt.saplingV4Authorization = none ∧ receipt.saplingAuthorization = none := by
+  cases checked : checkLocal keys scope with
+  | error error => simp [finishLocalM, checked, pure] at done
+  | ok inventory =>
+    cases guard : sproutGuard scope receipts sprout with
+    | error error => simp [finishLocalM, checked, guard, pure] at done
+    | ok passed =>
+      cases passed
+      have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
+      simp only [finishLocalM, checked, guard, mapId] at done
+      have staged := (attach_success checked done).1
+      obtain ⟨_, returned, modern, v4, _⟩ := MixedBlockValidation.finishForM_proofInputs .localOnly
+        exchange history notes sapling job noteJob scope receipts accepted.result staged
+      rw [returned] at present
+      exact ⟨checkNoAttachment_sound v4 present, checkNoAttachment_sound modern present⟩
 /-- Only the hash and tree transports needed by the shared completion need
 truth premises; the same local authorization runs in both versions. -/
 theorem finishLocalM_success_truthful (keys : Keys) (blake : Blake2b256.Interpretation)
