@@ -3,7 +3,7 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Acceptance
-public import Zcash.Runtime.NU8BatchPublication
+public import Zcash.Runtime.NU8PublicationExperiment
 
 open Zcash.Experimental.NU8
 open Acceptance Selection Parallel.SpendBatch
@@ -93,3 +93,12 @@ example {m v root} (x : BatchPublication v)
 #print axioms Zcash.Experimental.NU8.Selection.batch_publication_lifetime_error_le
 #print axioms Zcash.Experimental.NU8.Selection.adaptive_batch_publication_error_le
 #print axioms Zcash.Experimental.NU8.Selection.adaptive_batch_publication_lifetime_error_le
+#print axioms Zcash.Runtime.NU8BatchPublication.entered_exists
+#print axioms Zcash.Runtime.NU8BatchPublication.Closed.charged
+#print axioms Zcash.Runtime.NU8BatchPublication.Framed.paid
+#print axioms Zcash.Runtime.NU8BatchPublication.Execution.sound
+#print axioms Zcash.Runtime.NU8BatchPublication.Execution.greatest
+#print axioms Zcash.Runtime.NU8BatchPublication.worker_error_le
+#print axioms Zcash.Runtime.NU8BatchPublication.worker_lifetime_error_le
+#print axioms Zcash.Runtime.NU8BatchPublication.Execution.accepted
+#print axioms Zcash.Runtime.NU8BatchPublication.Execution.authorized

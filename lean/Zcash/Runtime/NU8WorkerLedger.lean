@@ -1,0 +1,213 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8BatchPublication
+import all Zcash.Experimental.NU8.Parallel.SpendBatch.PublicationProbability
+public import Zcash.Runtime.NU8OrdinaryReadback
+public import Zcash.Runtime.NU8BatchOwnerProofs
+public import Zcash.Experimental.NU8.Selection.LiveBook
+
+public section
+namespace Zcash.Runtime.NU8BatchPublication
+open Lean Zcash.Experimental.NU8 Acceptance Parallel.SpendBatch
+open Zcash.Runtime.Historical
+
+/-- One owner for all modes. The last world is the cut at which the whole
+session (not just successful answers) is observed. -/
+structure Deployment where
+  providers : NU8Acceptance.Providers
+  handle : NU8BatchOwner.Handle
+  selected : providers.batch = some handle
+  lock : NU8BatchOwner.LockModel handle
+  last : World
+
+def Deployment.Paid (d : Deployment) (e : OwnedEntry) : Prop :=
+  (d.lock.state d.last).HasEntry e ∧ e.trial.sample.Matches ∧ e.trial.sample.reply.verdict = .ok true
+
+/-- Couple the complete ordered ledger, including lost and competing work,
+not a list of winners. A pending final reservation must first be retired. -/
+structure Closed (d : Deployment) {session : OwnedSession cap} (path : session.Coordinates) : Prop where
+  budget : cap = d.handle.cap
+  observed : ∃ t, NU8BatchOwner.sessionTrace d.handle d.last =
+    .ok (path.entries.map fun e => (e.request,e.row)) t
+  extent : (d.lock.state d.last).owner.issued.size = path.entries.length
+
+/-- Every reservation from any earlier state occurs in the sampled path at
+its original sequence, even if it produced no accepted certificate. -/
+theorem Closed.charged {d : Deployment} {session : OwnedSession cap} {path : session.Coordinates}
+    (closed : Closed d path) {u : World} {i : Nat} {request : ReservedChunk}
+    (earlier : (d.lock.state u).Continues (d.lock.state d.last))
+    (charged : (d.lock.state u).owner.issued.toList[i]? = some request) :
+    ∃ e : OwnedEntry, path.entries[i]? = some e ∧ e.request = request := by
+  obtain ⟨_,observed⟩ := closed.observed
+  obtain ⟨snap,before,eq,_⟩ := d.lock.trace_readback observed
+  have lt : i < path.entries.length := by
+    rw [← closed.extent,← Array.length_toList]
+    exact Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp charged).choose earlier.monotone.1.length_le
+  have entry := List.getElem?_eq_getElem lt
+  have used : snap.trace[i]? = some (path.entries[i].request,path.entries[i].row) := by
+    rw [eq,List.getElem?_map,entry]; rfl
+  have seen := (List.getElem?_zip_eq_some.mp used).1
+  have kept := (earlier.trans before).monotone.1
+  obtain ⟨tail,kept⟩ := kept
+  rw [← kept,List.getElem?_append_left (List.getElem?_eq_some_iff.mp charged).choose,charged] at seen
+  exact ⟨_,entry,(Option.some.inj seen).symm⟩
+
+/-- The non-owner parts of a command cannot restore an older owner state.
+The post-world is required even for rejected or interrupted validation. -/
+structure Span (d : Deployment) (s t : World) : Prop where
+  during : (d.lock.state s).Continues (d.lock.state t)
+  rest : (d.lock.state t).Continues (d.lock.state d.last)
+
+private theorem paid_eq {x y : OwnedEntry} (req : x.request = y.request) (row : x.row = y.row)
+    (matched : x.trial.sample.Matches) (positive : x.trial.sample.reply.verdict = .ok true) :
+    x.observation = y.observation := by
+  obtain ⟨⟨bytes,extent,used⟩,_⟩ :=
+    x.trial.positive_equation (x.trial.sample_matches_iff.mp matched) positive
+  obtain ⟨allocated,returned⟩ := TicketReadback.allocation_readback used
+  cases x with
+  | mk a r u =>
+    cases y with
+    | mk b s v =>
+      change a = b at req
+      change r = s at row
+      subst b s
+      exact congrArg (Observation.mk a.opportunity) (delivered_sample_eq allocated returned extent u v)
+
+theorem Closed.embedded {d : Deployment} {session : OwnedSession cap} {path : session.Coordinates}
+    (closed : Closed d path) {e} (paid : d.Paid e) :
+    e.row.sequence < d.handle.cap ∧ e.observation ∈ path.observations := by
+  obtain ⟨_,observed⟩ := closed.observed
+  obtain ⟨issued,matched,positive⟩ := paid
+  have found := d.lock.entry_at_trace issued .same observed
+  rw [List.getElem?_map] at found
+  cases atIndex : path.entries[e.row.sequence]? with
+  | none => simp [atIndex] at found
+  | some seen =>
+    have same : (seen.request,seen.row) = (e.request,e.row) := by simpa [atIndex] using found
+    refine ⟨issued.index_lt, ?_⟩
+    rw [paid_eq (congrArg Prod.fst same.symm) (congrArg Prod.snd same.symm) matched positive]
+    exact List.mem_map_of_mem (List.mem_of_getElem? atIndex)
+
+/-- Interpret the actual nested return once. The only interleaving premise
+between the last owner call and claim is a sequence of legal transitions.
+In particular it need not assert any ticket, payload or publication fact. -/
+structure Framed (d : Deployment) {session q out}
+    {a : BatchReadback d.providers session d.handle q out} (r : Reached a)
+    (wire : WireReached d.providers d.handle a.configuration _ r.answers.shielded) : Prop where
+  hooks : a.configuration.HooksRead d.handle wire.live a.validated a.claiming
+  remaining : (d.lock.state a.claimed).Continues (d.lock.state d.last)
+  /-- `wire.owner_returned seen` already supplies the call. The extra
+  runtime premise is that it can be timed on this very owner timeline. -/
+  interleaving : ∀ group residual cert, .aggregate group residual cert ∈ r.answers.shielded →
+    ∃ u v, NU8BatchOwner.run d.handle wire.live group u = .ok (.ok (.inr cert)) v ∧
+      (d.lock.state v).Continues (d.lock.state a.claiming)
+
+theorem Framed.paid {d : Deployment} {session q out}
+    {a : BatchReadback d.providers session d.handle q out} {r : Reached a}
+    {wire : WireReached d.providers d.handle a.configuration _ r.answers.shielded}
+    (frame : Framed d r wire) : ∀ e ∈ out.assurance.entries, d.Paid e := by
+  have claim := a.owner_claim wire.live frame.hooks
+  have after := (d.lock.claim_history claim).trans frame.remaining
+  intro e member
+  have bound : e ∈ r.answers.shielded.flatMap Batch.Reply.entries := by
+    simpa only [r.assurance,Batch.Answers.entries] using member
+  obtain ⟨answer,seen,used⟩ := List.mem_flatMap.mp bound
+  cases answer with
+  | individual => simp [Batch.Reply.entries] at used
+  | aggregate group residual cert =>
+    obtain ⟨_,_,called,before⟩ := frame.interleaving _ _ _ seen
+    have held := (d.lock.run_entries called).2 e used
+    have installed := (before.trans after).hasEntry held
+    have event : e.observation ∈ cert.observations := by
+      rw [← cert.entriesExact]; exact List.mem_map_of_mem used
+    exact ⟨installed,cert.matching _ event,cert.positive _ event⟩
+
+/-- Only the branch selected in this worker world supplies primitive laws. -/
+inductive Entered (d : Deployment) (session : Nat) (traces : IO.Ref (Array Json))
+    (q : Scope) (out : Ready q) (s t : World) where
+  | ordinary {start} (mode : NU8BatchOwner.mode d.handle s = .ok none start)
+      (ran : ordinaryAttempt d.providers session traces q start = .ok (.ok out) t)
+      (receipt : Individual q out)
+  | opted {mode} (a : BatchReadback d.providers session d.handle q out)
+      (selected : NU8BatchOwner.mode d.handle s = .ok (some mode) a.workerAt)
+      (log : a.traceLog = traces) (finish : a.workerDone = t)
+      (r : Reached a) (wire : WireReached d.providers d.handle a.configuration _ r.answers.shielded)
+
+theorem entered_exists {d : Deployment} {session traces q out s t}
+    (ran : selectedAttempt d.providers session traces q s = .ok (.ok out) t) :
+    Nonempty (Entered d session traces q out s t) := by
+  unfold selectedAttempt NU8Acceptance.attemptSelected at ran
+  simp only [d.selected] at ran
+  obtain ⟨mode,u,selected,ran⟩ := returned_bind ran
+  cases mode with
+  | none =>
+    obtain ⟨receipt⟩ := ordinary_read ran
+    exact ⟨.ordinary selected ran receipt⟩
+  | some mode =>
+    obtain ⟨a,logs,start,finish⟩ := batch_returned_at (p := d.providers) (h := d.handle)
+      (session := session) (traces := traces) (q := q) ran
+    obtain ⟨r⟩ := a.reached
+    obtain ⟨wire⟩ := r.wire
+    exact ⟨.opted a (by rw [start]; exact selected) logs finish r wire⟩
+
+def Entered.Laws (m : Meaning) {d session traces q out s t} :
+    Entered d session traces q out s t → Prop
+  | .ordinary _ _ receipt => Individual.Laws m receipt
+  | .opted _ _ _ _ r w => Semantics m r ∧ Framed d r w
+
+theorem Entered.fact {m d session traces q out s t} (run : Entered d session traces q out s t)
+    (law : run.Laws m) : LivePath.ReadyFact m d.Paid out := by
+  cases run with
+  | ordinary _ _ receipt => exact Individual.fact (r := receipt) law _
+  | opted a mode log finish r w =>
+    change Semantics m r ∧ Framed d r w at law
+    exact ⟨law.2.paid, r.step law.1⟩
+
+/-- Interpretation concerns one reached execution at these exact endpoints,
+not all backends or all possible internal worlds producing the same output.
+`entered_exists` discharges the structural projection independently. -/
+def Interpreted (m : Meaning) {d : Deployment} {session traces q out s t}
+    (_ : selectedAttempt d.providers session traces q s = .ok (.ok out) t) : Prop :=
+  ∃ run : Entered d session traces q out s t, run.Laws m
+
+theorem interpreted_fact {m} {d : Deployment} {session traces q out s t}
+    {ran : selectedAttempt d.providers session traces q s = .ok (.ok out) t}
+    (laws : Interpreted m (d := d) ran) : LivePath.ReadyFact m d.Paid out := by
+  obtain ⟨run,law⟩ := laws
+  exact run.fact law
+
+/-- Per-command inputs to the production selection adapter. -/
+structure Invocation where
+  old : BranchProbe.Providers
+  log : IO.Ref (Array Json)
+  memo : Option (IO.Ref ProtocolSinsemilla.Memo)
+  budget : Nat
+
+abbrev Invocation.validators (i : Invocation) (d : Deployment) (book : Selection.Book) :=
+  selectedValidators i.old d.providers i.log i.memo book i.budget
+
+open Selection.LiveBook (Call)
+
+def Invocation.Laws (i : Invocation) (d : Deployment) (m : Meaning) (book : Selection.Book)
+    (call : Call) (s t : World) (ran : call.Returns (i.validators d book) s t) : Prop :=
+  match call, ran with
+  | .historical _ _ _ ok, _ => Zcash.Chain.Historical.Branch.Observed (Selection.primitives m).sha
+      (Selection.primitives m).blake (Selection.primitives m).sinsemilla (Selection.primitives m).pedersen
+      (Zcash.Chain.Historical.Branch.recorded ok)
+  | .modern session q out, ran => Interpreted m (d := d) (session := session) (traces := i.log) (q := q)
+      (out := out) (selected_modern (old := i.old) (memo := i.memo) (book := book) (budget := i.budget)
+        (p := d.providers) (session := session) (traces := i.log) (q := q) (out := out) (s := s) (t := t) ran).choose_spec
+
+theorem Invocation.fact {i : Invocation} {d m book call s t} {ran : call.Returns (i.validators d book) s t}
+    (law : i.Laws d m book call s t ran) : call.Facts m d.Paid := by
+  cases call with
+  | historical => exact law
+  | modern session q out =>
+    have hit := selected_modern (old := i.old) (memo := i.memo) (book := book) (budget := i.budget)
+      (p := d.providers) (session := session) (traces := i.log) (q := q) (out := out) (s := s) (t := t) ran
+    exact interpreted_fact (d := d) (ran := hit.choose_spec) law
+
+end Zcash.Runtime.NU8BatchPublication

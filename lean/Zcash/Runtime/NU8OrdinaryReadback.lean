@@ -64,7 +64,7 @@ private theorem individual_profile {b : Backend IO} {q out s t} (localTree : Boo
     · split at actual <;> cases actual
   · exact actual
 
-private theorem ordinary_read {p session traces q out s t}
+theorem ordinary_read {p session traces q out s t}
     (ran : ordinaryAttempt p session traces q s = .ok (.ok out) t) : Nonempty (Individual q out) := by
   unfold ordinaryAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing at ran
   dsimp only at ran
@@ -125,12 +125,6 @@ private theorem ordinary_read {p session traces q out s t}
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done
-
-/-- The selected individual execution is obtained from the successful call.
-No quantification over interchangeable backends agreeing on its outcome. -/
-noncomputable def individual {p session traces q out s t}
-    (ran : ordinaryAttempt p session traces q s = .ok (.ok out) t) : Individual q out :=
-  Classical.choice (ordinary_read ran)
 
 structure Individual.Laws (m : Meaning) {q out} (r : Individual q out) : Prop where
   hashes : Block.Batch.ShaSuccess m.sha (Block.Staged.shaChannel q.input.job r.backend.send)
