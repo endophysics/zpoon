@@ -2902,9 +2902,23 @@ open Zcash.Experimental.NU8 Zcash.Runtime
 open Authorization.ScriptLocal Acceptance.ScriptLocal NU8ScriptInstalled
 open Acceptance.SaplingLifecycle Acceptance.SaplingInputs
 
-run_cmd do
+private def checkTheorems (checks : List (Name × List Name)) : CommandElabM Unit := do
   let env ← getEnv
-  let checks := [
+  for (root, required) in checks do
+    let some (.thmInfo info) := env.find? root | throwError "not a theorem: {root}"
+    if [``attempt_installed_combined, ``PublishedEdge.installed_combined, ``replay_combined_meaning].contains root &&
+        forbiddenPremise [``ResidualScript, ``Acceptance.Evidence, ``Acceptance.Faithful,
+          ``Zcash.Validation.Historical.ScriptExecution.Truthful] info.type then
+      throwError "assumed covered Script evidence: {root}"
+    let used := dependencies env root
+    for dep in required do
+      unless used.contains dep do throwError "{root} omitted {dep}"
+    let axioms ← collectAxioms root
+    for axiomName in axioms do
+      unless [``Classical.choice, ``propext, ``Quot.sound].contains axiomName do
+        throwError "unreviewed axiom {axiomName}: {root}"
+    IO.println s!"NU8_SCRIPT_THEOREM {root} {info.type.hash} {axioms}"
+run_cmd checkTheorems [
     (``publishedEdges, [``Selection.publication, ``Acceptance.ProtocolPedersen.across, ``acrossEdge]),
     (``replacementEdge, [``retainedEdge, ``Acceptance.RetainedCore.switch_history,
       ``Acceptance.RetainedCore.atomic_failure]),
@@ -2926,7 +2940,9 @@ run_cmd do
       ``OldOutputsAt.outputOpening, ``V7BundleAt.outputOpening]),
     (``ConcreteSpend.installedIndex, [``Insertion.global]),
     (``ConcreteSpend.checkedSteps, [``v7PairedInstalledNet, ``V7BundleAt.net, ``v7InstalledNet]),
-    (``Parent.sameNoteInsertion, [``Parent.samePreimageInsertion]),
+    (``Parent.sameNoteInsertion, [``Parent.samePreimageInsertion])]
+
+run_cmd checkTheorems [
     (``Mode.hash_realization, [``Zcash.Validation.Historical.ScriptHashes.hash_eq_model]),
     (``V7Input.verification, [``Mode.verification]),
     (``OldInput.verification, [``Mode.verification]),
@@ -2955,21 +2971,6 @@ run_cmd do
     (``replayed_at, [``PublishedEdge, ``CheckedReplay.Along]),
     (``PublishedEdge.installed_combined, [``Checked.installed_combined]),
     (``replay_combined_meaning, [``historical_publication_truth, ``Checked.installed_combined, ``script_truth])]
-  for (root, required) in checks do
-    let some (.thmInfo info) := env.find? root | throwError "not a theorem: {root}"
-    if [``attempt_installed_combined, ``PublishedEdge.installed_combined, ``replay_combined_meaning].contains root &&
-        forbiddenPremise [``ResidualScript, ``Acceptance.Evidence, ``Acceptance.Faithful,
-          ``Zcash.Validation.Historical.ScriptExecution.Truthful] info.type then
-      throwError "assumed covered Script evidence: {root}"
-    let used := dependencies env root
-    for dep in required do
-      unless used.contains dep do throwError "{root} omitted {dep}"
-    let axioms ← collectAxioms root
-    for axiomName in axioms do
-      unless [``Classical.choice, ``propext, ``Quot.sound].contains axiomName do
-        throwError "unreviewed axiom {axiomName}: {root}"
-    IO.println s!"NU8_SCRIPT_THEOREM {root} {info.type.hash} {axioms}"
-
 run_cmd do
   let env ← getEnv
   for root in [``NU8Acceptance.run, ``NU8Selection.run] do
