@@ -9,7 +9,6 @@ import shlex
 import sys
 
 TARGET = "redjubjub_history"
-LINK_MEMBERS = {"link-inputs.json", "link.log", f"{TARGET}.rsp", f"{TARGET}.trace"}
 LINK_CONTROL = {"lean/lake-manifest.json", "lean/lakefile.toml", "lean/lean-toolchain", "toolchains.lock.toml",
                 "tools/LeanArtifactHashes.lean", "tools/JoinSplitLocal.lean"}
 # Original capture helper; the amended selected source is the reader, not the producer.
@@ -61,28 +60,29 @@ def platform(name):
     raise ValueError("unrecognized historical executable format: " + name)
 
 
-def linked(packet, source, runtime, identity):
+def linked(packet, source, runtime, identity, *, lanes=("primitive", "legacy", "modern"), target=TARGET):
     build = load(packet / "build.json")
     info = build["build"]
     # A previous build can be reused only when its actual inputs still match.
-    require(build["target"] == TARGET and re.fullmatch(r"[0-9a-f]{40}", build["revision"]) and
+    require(build["target"] == target and re.fullmatch(r"[0-9a-f]{40}", build["revision"]) and
             build["sha256"] == runtime["actor"]["sha256"] and info["exit"] == 0,
             "historical actor build/source identity")
     require("4.37.1" in build["toolchain"] and "6be762c4573d467cf3159beda61a8e74cc269a36" in build["toolchain"],
             "historical compiler identity")
-    require(info["evidence"].keys() == LINK_MEMBERS, "historical link evidence membership")
+    members = {"link-inputs.json", "link.log", f"{target}.rsp", f"{target}.trace"}
+    require(info["evidence"].keys() == members, "link evidence membership: " + target)
     link = packet / "link"
-    for name in LINK_MEMBERS:
-        require(identity(link / name) == info["evidence"][name], "historical link observation: " + name)
-    trace = load(link / f"{TARGET}.trace")
+    for name in members:
+        require(identity(link / name) == info["evidence"][name], "link observation: " + name)
+    trace = load(link / f"{target}.trace")
     trace_inputs = unique(trace["inputs"])
     command = shlex.split(trace["log"][0]["message"])
     require(trace["synthetic"] is False and command == info["linkCommand"] and
-            Path(command[-2]).name == TARGET and Path(command[-1].removeprefix("@")).name == f"{TARGET}.rsp",
+            Path(command[-2]).name == target and Path(command[-1].removeprefix("@")).name == f"{target}.rsp",
             "historical link command identity")
     link_info = unique(trace_inputs[info["module"] + ":linkInfo"])
     objects = unique(link_info["Module.moreLinkObjs"])
-    rsp = shlex.split((link / f"{TARGET}.rsp").read_text())
+    rsp = shlex.split((link / f"{target}.rsp").read_text())
     require(rsp[:len(objects)] == list(objects), "historical link response membership or order")
     modules = set()
     for name in objects:
@@ -105,7 +105,7 @@ def linked(packet, source, runtime, identity):
             require(row["sha256"] == build["inputs"][name]["sha256"], "linked historical module: " + module)
     os = platform(info["architecture"])
     arch = architecture(info["architecture"])
-    for lane in ("primitive", "legacy", "modern"):
+    for lane in lanes:
         launch = load(packet / lane / "launch.json")
         require(launch["os"] == os and architecture(launch["arch"]) == arch,
                 "historical launch/build platform mismatch: " + lane)

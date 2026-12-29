@@ -16,6 +16,8 @@ LANES = {
     "groth16-native": {"main"},
     "groth16-local": {"main"},
     "circuit": {"main"},
+    "sapling-setup": {"main"},
+    "sapling-history": {"main"},
     "mixed": {"main"},
     "main": {"main"},
     "nu8": {"nu8"},

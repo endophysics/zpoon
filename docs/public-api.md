@@ -73,7 +73,8 @@ combined H424 mixed-pool route. These results belong to the named revisions.
 | `Jubjub.decode`; `Zcash.Primitives.RedJubjub.verify` | Canonical encodings, full-group signed scaling, role-specific BLAKE2b-512 challenge, cofactored equation with literal bases. | `Jubjub.laws`, `verify_iff`, `challenge_eq`. Raw decoding is not Sapling input admission. No signing or unforgeability claim. | `redjubjub_client` checks the H429 V6 SpendAuth and Binding inputs and rejects a different message or role. This is not a block transition. |
 | `Zcash.Primitives.Jubjub.GroupHash`; `Zcash.Primitives.RedJubjub.Protocol` | Exact personalization, 64 ASCII beacon bytes, cofactor clearing, bounded counter search, named generators and six segment bases. | `Generator.derived`, `Role.base_derived`, `verifyPoint_protocol_iff`, `Use.protocolDerived`. The fixed identities require no external base agreement. No independence, random-oracle or universal success claim. | `sapling_grouphash_client` and the comparisons at `4ea2c8109bd2` cover the protocol specializations. |
 | `redjubjub_history --local-redjubjub` | Historical V5/V6, exact prepared inputs, original shared signing message, SpendAuth and derived Binding. V4 stays on its previous route. | `finishM_sound`, `Use.statements`, `Scope.installed`. Proof-batch soundness, circuit meanings, extraction, commitment assumptions and other gates remain. | H428/H429 Spend observations at `419242bf5b38` apply to the unchanged signature logic, not the new dispatcher. H108 at `6b2e08f9b730` reached V5 Binding and Action checks. |
-| [`--local-groth16`](#individual-sapling-proofs) | Original V5/V6 Spend and Output proofs, RedJubjub signatures and matched native combined receipt. | `Retained.saplingUse` and the indexed `Use` theorems recover local individual equations, not knowledge or a native per-proof verdict. | Mixed actor `1f04c1e886a7`: retained source cases and H107→H108 continuation. The SDK individual lane is separate. |
+| [`--local-sapling`](#individual-sapling-proofs) | Historical V4–V6 `redjubjub_history` and `pedersen_branch`; no native Sapling authorization job. | `validateExactLocal_sound`, `stagedLocal_success_source`, `LocalCompletion.noSaplingReceipt`. Prepared originals and residual provider meanings remain required. | `SaplingLocalPublic` consumes original-site and conditional lifecycle results. `delivery_combined.py` and `sapling_local_controls.py` check mixed execution and retained replacement. |
+| [`--local-groth16`](#individual-sapling-proofs) | Original V4–V6 Spend and Output proofs, RedJubjub signatures and matched native combined receipt. | `Retained.saplingUse` and the indexed `Use` theorems recover local individual equations, not knowledge or a native per-proof verdict. | Mixed actor `1f04c1e886a7`: retained source cases and H107→H108 continuation. The SDK individual lane is separate. |
 | [`SaplingCircuit.checkSystems`](#sapling-circuit-statements) | Public matrices and arbitrary satisfying assignments. This is not a runtime witness check. | `selectedCircuitOrdered` uses the concrete statement projection. Setup association, Rust capture fidelity and extraction remain separate. | `SaplingEquationCircuitClient` applies the V4 and V5/V6 consumers. `SaplingSelectedMatrices` uses SDK test assignments, not historical witnesses. |
 | `redjubjub_history … --local-pedersen`; `pedersen_branch` | Historical depth-32 tree, covered V5/V6 coinbase recovery `Gd` and note commitment. Original native receipt must still agree. | `Protocol.combine_eq`, `noteCommit_refines`, `ConcretePedersen.truthful`. Supplied parent validity, remaining recovery calls, decryption, Groth16 and authorization are separate. | `6b2e08f9b730`: H0–H425 combined and retained histories, altered `Gd`, commitment and append-root refusals, restoration and healthy reapplication. Branch replay does not enable every joint signature gate. |
 | [`SaplingAuthorityProofs`](#concrete-sapling-prfs-and-spend-authority) | Historical V5/V6 original indexed Spend; concrete `PRF^nf`, `CRH^ivk`, position mixing and authority equations. | `FixedSaplingStep.concreteSpend` indexes the same accepted row, accounting, freshness and insertion. `ConcreteSpendAt.witness` derives the nullifier and key equations under adapter, batch and verifier meanings. Retained anchor eligibility is not note creation or unique private position. No runtime private preimages. | `sapling_prf_client` and the conditional `sapling_authority_client`; fixture witness comparison is distinct from extracting a witness from a network block. |
@@ -192,19 +193,25 @@ Shared modules are reused, including `Base/Proofs/Except` without the four
 unused upstream lemmas. Hash-to-curve support for cofactor certificates is
 proof-only. The upstream Lake package, VCVio, consensus, BLS signatures and
 Ethereum precompiles are not selected.
-`Zcash.Validation.Historical.SaplingGroth16.checkOriginal` checks a
-single original V5/V6 inventory locally. The [history option](historical-validation.md#local-sapling-on-retained-branches)
-also compares the complete native batch receipt. `finish_sound` and
-`finishM_sound` connect that gate to checked completion.
-`Retained.saplingUse`, `Use.originalSpend` and `Use.originalOutput` keep
-the proof, public inputs, original transaction and index together.
-No native proof or signature soundness premise supplies those equations.
-Receipt association, the rest of historical validation, compiler and
-runtime fidelity, provider identity and public ancestry are separate.
+`Zcash.Validation.Historical.SaplingGroth16.checkLocal` selects every
+Sapling authorization site from the original prepared block. V4 uses its
+ZIP 243 branch, a separate anchor per Spend, and legacy nonce decoding
+before NU5 versus canonical decoding from NU5. V5/V6 use the original
+common signing digest and resolved context. Every nonempty bundle needs
+Binding, including output-only and zero-balance bundles.
 
-`SaplingEquationCircuit.checkV4` checks proofs against the existing
-per-Spend-anchor V4 plan. This is a separate consumer, not a change to
-the historical V4 signature rules or an assertion of V4 worker adoption.
+`finishLocal` and `finishLocalM` return the authorization with the actual
+accepted result. The ordinary candidate is not installed first. A local
+proof or signature failure cannot be overruled by a native receipt.
+`LocalCompletion.noSaplingReceipt` excludes those receipts; remaining jobs,
+including tree and recovery work, retain their own checks. See the
+[worker modes](historical-validation.md#local-sapling-on-retained-branches).
+
+The `--local-groth16` **comparison** path still needs a matching combined
+receipt. In the V5/V6 comparison API, `finish_sound`, `finishM_sound` and
+`Retained.saplingUse` bind individual equations to the underlying indices.
+The receipt is not a native per-proof verdict. Neither path establishes
+knowledge of a private witness.
 
 ## Sapling circuit statements
 
@@ -218,12 +225,14 @@ word; Merkle inputs retain their 255-bit representatives; zero value waives
 the root equality, not the nullifier. The leading one is confined to the
 primary vector and the constant IC term.
 
-`AcceptedUse.selectedCircuitOrdered` uses the actual V5/V6 local finish.
+`AcceptedUse.selectedCircuitOrdered` uses the V5/V6 comparison finish.
 `ConcreteSpendAt.selectedCircuitOpening` and
 `ConcreteOutputAt.selectedCircuitOpening` specialize it at original indices.
 `AcceptedV4SaplingUse.selectedCircuitOrdered` uses the separate V4 proof
-check. The remaining setup relation concerns the original key **and** the
-captured matrix, not their labels. The extractor must return satisfying
+check. The selected [setup relation](historical-validation.md#historical-sapling-setup-association)
+fixes the Bellman QAP and ordered commitments for the actual key, parameter
+file and captured matrix. `SaplingCircuit` is an ordinary downstream client.
+The historical algebraic relation is still a hypothesis. The extractor must return satisfying
 assignments for this transcript, ordered by the original plan. Neither
 knowledge security nor the Rust recorder and compiler are proved by these
 implications. The rule does not require the validator to obtain private

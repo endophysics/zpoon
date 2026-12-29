@@ -11,9 +11,10 @@ publish its candidate state.
 Main covers active and historically required rules within its documented
 scope. Historical workers can check Script hashes and ECDSA, Sapling trees,
 Sprout global and transaction-local trees, and deterministic Sapling V2 and
-Ironwood V3 coinbase recovery locally. The opt-in [Sapling proof gate](docs/public-api.md#individual-sapling-proofs)
-checks original V5/V6 Groth16 proofs and RedJubjub signatures individually
-before publication. A separate [Sapling lifecycle API](docs/public-api.md#conditional-sapling-lifecycle)
+Ironwood V3 coinbase recovery locally. The opt-in [local Sapling route](docs/public-api.md#individual-sapling-proofs)
+checks original V4–V6 Groth16 proofs and RedJubjub signatures without a
+native Sapling authorization receipt. The default and explicit comparison
+routes still use that receipt. The [Sapling lifecycle API](docs/public-api.md#conditional-sapling-lifecycle)
 relates V4–V6 Spends to verified earlier Outputs under explicit witness
 and security assumptions. [Local JoinSplit signature verification](docs/public-api.md#historical-joinsplit-signatures)
 uses the selected historical sodium or ZIP 215 equation on original bytes.

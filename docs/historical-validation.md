@@ -85,15 +85,48 @@ replacement, as well as the separate transparent sibling at H478.
 
 ### Local Sapling on retained branches
 
-`redjubjub_history SHA_BATCH BLAKE_BATCH --local-groth16 …` selects both
-local RedJubjub and local Groth16, not just signatures. Do not combine it
-with `--local-redjubjub`. It requires the same native combined batch receipt
-and rejects a negative, a missing or misassociated reply, or disagreement.
-Each V5/V6 proof check uses the original span at its own Spend or Output
-ordinal and the corresponding public inputs. An output-only bundle still
-needs its binding signature. No witness is requested. The report names this
-mode `local-groth16-with-native-combined-batch`; only an accepted finish
-may advance the retained state. This option does not change V4 validation.
+Select at most one Sapling authorization mode before `INITIALIZE`:
+
+| `redjubjub_history SHA_BATCH BLAKE_BATCH` | Authorization input and result |
+|---|---|
+| No authorization option | Ordinary receipt route with another selected history option. |
+| `--local-redjubjub` | Additional original V5/V6 SpendAuth and Binding equations. Native combined authorization still required. |
+| `--local-groth16` | V4–V6 individual proofs and signatures **and** the matching combined receipt. A missing, failed or mismatched comparison cannot authorize a block. |
+| `--local-sapling` | V4–V6 individual proofs and signatures, **no** Sapling batch receipt. Keep the original order of every other receipt. |
+
+V4 uses its original ZIP-243 digest and the anchor of **each** Spend. The
+prepared deployment selects legacy RedJubjub before NU5 and canonical
+RedJubjub from NU5, including when a V4 transaction appears after NU5.
+V5/V6 use the original bundle digest and the owning prepared previous
+outputs. Each proof uses its original span and ordered public inputs.
+An output-only bundle still requires its Binding signature. No private
+witness is requested at runtime.
+
+`Zcash.Chain.Historical.SaplingLocalSelected` exposes the accepted original
+equations and conditional lifecycle/accounting for the same ordered assignment.
+It does not prove or run extraction. Circuit correspondence uses the selected
+artifact; historical setup association, extraction, binding-opening security
+and the needed collision exclusions remain separate assumptions. The
+zero-value path exception does not imply note membership or a positive-value
+creator.
+For example, `--local-sapling --concrete-blake-history --local-pedersen
+--redpallas-history INITIALIZE --note-tree NATIVE` checks a mixed history.
+`preparedJobs` includes the original Sapling jobs. `receiptJobs` omits
+exactly kind 6. `localSapling` reports the proof spans, inputs, selected
+keys and signed bytes for each successfully checked site. Header, Script,
+Sprout, other pools, append and recovery receipts remain in scope. The
+native primitive service can enforce this separation with trailing
+`--without-sapling-batch`; submitting a Sapling job is then an operational
+error, not a consensus rejection. Duplicate or conflicting authorization
+options are usage errors.
+
+Use `pedersen_branch SHA BLAKE NATIVE INIT local --local-sapling` for
+retained replacement. The `local` positional argument selects the hash
+backend; it does not select local proof verification. Each reapplied edge
+is prepared against its own parent. A failed replacement does not publish
+its private prefix. Use `--local-recovery-keys` to include the supported
+recovery key checks. `tools/sapling_local_controls.py` consumes original
+receipt schedules, not regenerated signatures or imported state.
 
 `redjubjub_history --local-pedersen` and `pedersen_branch` check the empty
 Sapling root and frontier **before** reporting an initialized state, even
@@ -109,9 +142,8 @@ Sapling backend. Every attempt, including reapplication and selection, uses
 local Sapling compression. The usual append receipt must still match. Before a
 successful finish can become a checked edge, the checker recomputes the
 covered recovery `Gd` and `Commit` operations on that finish's own receipts.
-Decryption, other supplied primitive results and native proof checks remain
-external. Detaching an edge restores its checked parent; no tree is imported.
-
+Decryption, other supplied operations and proof checks not selected locally
+remain external. Detaching an edge restores its checked parent; no tree is imported.
 Standard output remains the branch protocol. Standard error records the
 ordered local rounds and recovery calls by allocated note job. `finished`
 reports whether the mixed finisher succeeded, not publication. Without

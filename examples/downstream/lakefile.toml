@@ -118,6 +118,9 @@ name = "V4SaplingInputs"
 name = "V4SaplingLifecycle"
 
 [[lean_lib]]
+name = "SaplingCircuit"
+
+[[lean_lib]]
 name = "SproutJoinSplit"
 
 [[lean_exe]]

@@ -8,6 +8,7 @@ for an independent opening/path/accounting check; the actor never sees them.
 """
 
 import argparse
+import sys
 from collections import Counter
 from copy import deepcopy
 from hashlib import file_digest, sha256
@@ -17,6 +18,9 @@ from pathlib import Path
 import shutil
 import subprocess
 from threading import Timer
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from sapling_lifecycle_witness import (
     add, compress, enc, fixture_draws, fixture_key, incoming, le, nfp,
@@ -463,20 +467,20 @@ def check_states(schedule, primary, output):
     return observed
 
 
-def expected_authorization(source, init, profile):
-    data = raw(source.frame)
-    old = v4_plans(data, init['profileSha256'], init['consensus'], source.height)
-    previous = {j['txIndex']: j['previousOutputs'] for j in job_list(source.frame) if j['kind'] == SAPLING}
-    modern = modern_plans(data, profile_bytes=profile, height=source.height, previous_outputs=previous)
+def expected_authorization(frame, height, init, profile):
+    data = raw(frame)
+    old = v4_plans(data, init['profileSha256'], init['consensus'], height)
+    previous = {j['txIndex']: j['previousOutputs'] for j in job_list(frame) if j['kind'] == SAPLING}
+    modern = modern_plans(data, profile_bytes=profile, height=height, previous_outputs=previous)
     by_tx = {
-        p.job['txIndex']: (p.observation, 'legacy' if source.height < init['consensus']['activations']['nu5'] else 'canonical',
+        p.job['txIndex']: (p.observation, 'legacy' if height < init['consensus']['activations']['nu5'] else 'canonical',
                           [s['fields']['proof'] for s in p.spans['spendSpans']],
                           [o['fields']['proof'] for o in p.spans['saplingOutputSpans']]) for p in old
     }
     by_tx.update({p.job['txIndex']: (p.observation, 'canonical', [s['proof'] for s in p.source_spans['spends']],
                                     [o['proof'] for o in p.source_spans['outputs']]) for p in modern})
     expected = []
-    for job in job_list(source.frame):
+    for job in job_list(frame):
         if job['kind'] != SAPLING:
             continue
         tx = job['txIndex']
@@ -520,7 +524,7 @@ def check_trace(schedule, init, profile, output):
         equal([r['job'] for r in row['localSapling']], [j for j in job_list(source.frame) if j['kind'] == SAPLING],
               'ordered locally checked jobs (not receipt inventory)')
         if source.height in OBSERVE:
-            equal(row['localSapling'], expected_authorization(source, init, profile),
+            equal(row['localSapling'], expected_authorization(source.frame, source.height, init, profile),
                   f'H{source.height} independently computed policy, source, digest, proofs and inputs')
     equal(sorted(seen), sorted(schedule.accepted), 'every successful private edge must have a trace')
     for source in schedule.accepted.values():
@@ -548,7 +552,7 @@ def readback(output, init, primary, alt, bad, profile):
            ('pedersen_branch', 'sha256-batch', 'blake2b256-batch', 'residual-native')], 'retained actor roles')
     equal([Path(command[4]).name, *command[5:]], ['initialize.jsonl',
            'local', '--local-sapling', '--local-recovery-keys'], 'retained route invocation')
-    equal(Path(command[3]).parent, Path(command[4]).parent, 'same session initialization and provider policy')
+    require(Path(command[3]).parent == Path(command[4]).parent, 'same session initialization and provider policy')
     equal(launch['executables']['residual-native']['sha256'], digest(output / 'residual-native'), 'provider gate identity')
     require(launch['wrongRoot'] != 0 and not (output / 'wrong-root.stdout').read_bytes() and
             b'initialize: sapling-empty-tree' in (output / 'wrong-root.stderr').read_bytes(), 'wrong root refusal')
@@ -568,12 +572,20 @@ def readback(output, init, primary, alt, bad, profile):
 
 def check(root, packet, source):
     """Detached delivery readback: consume sealed artifacts; never run an actor."""
-    del root
+    from delivery_read import identity, load as metadata, selection
+    from delivery_historical import linked
+    shared = root / selection(root)['checkpoint']['main']['packet']
+    runtime = metadata(shared / 'runtime.json')
+    actors = metadata(packet / 'launch.json')['executables']
+    for key, name in [('sha', 'sha256-batch'), ('blake', 'blake2b256-batch'), ('note', 'historical-canopy-reference')]:
+        equal(actors[name]['sha256'], runtime['providers'][key]['sha256'], 'different branch backend: ' + key)
+    branch = linked(packet, source, {'actor': {'sha256': actors['pedersen_branch']['sha256']}}, identity,
+                    target='pedersen_branch', lanes=())
     init, primary, alt, bad = load(packet / 'inputs')
     profile = (source / 'profiles/configured-regtest-nu7.json').read_bytes()
     result = readback(packet, init, primary, alt, bad, profile)
     equal(json.loads((packet / 'observed.json').read_text()), result, 'retained observation readback')
-    return result
+    return dict(history=result, actor=branch)
 
 
 def main():
