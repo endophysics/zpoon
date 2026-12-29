@@ -321,6 +321,12 @@ inductive OwnedSession.Coordinates : {cap : Nat} → OwnedSession cap → Type w
   | issue {a : OwnedAttempt} {next : a.World → OwnedSession cap} (w : a.World)
       (rest : Coordinates (next w)) : Coordinates (.issue a next)
 
+/-- All issued entries on this path, including lost and abandoned tickets,
+in reservation order. The raw coupling coordinates do not replace row data. -/
+def OwnedSession.Coordinates.entries : {s : OwnedSession cap} → s.Coordinates → List OwnedEntry
+  | _, .stop => []
+  | _, .issue (a := a) w rest => a.entry w :: rest.entries
+
 /-- Checked, issue-order projection of a terminal ledger, not reconstruction
 of wall-clock order. A lost slot is settled here even if no reply ever
 arrived; its exact loss and any acquisition checkpoint remain in `rows`. -/
@@ -399,6 +405,42 @@ private def OwnedSession.replay (before : BatchOwner session cap) {s : OwnedSess
 @[no_expose] def OwnedSession.readback (session : Nat) (s : OwnedSession cap) (coordinates : s.Coordinates)
     (rows : List TicketReadback) : Option (s.Replay (Owner.start ReservedChunk session cap) rows) :=
   OwnedSession.replay (Owner.start ReservedChunk session cap) coordinates rows
+
+private theorem OwnedSession.replay_entries {s : OwnedSession budget} {before : BatchOwner session cap}
+    {coordinates : s.Coordinates} {rows : List TicketReadback} {r : s.Replay before rows}
+    (ok : replay before coordinates rows = some r) : r.entries = coordinates.entries := by
+  induction coordinates generalizing before rows with
+  | stop =>
+    cases rows
+    · cases ok
+      rfl
+    · cases ok
+  | issue w rest ih =>
+    cases rows with
+    | nil => cases ok
+    | cons row later =>
+      simp only [replay] at ok
+      split at ok
+      · split at ok
+        · split at ok
+          · contradiction
+          · split at ok
+            · split at ok
+              · contradiction
+              · simp only [bind, Option.bind_eq_some_iff] at ok
+                obtain ⟨tail, done, same⟩ := ok
+                cases same
+                exact congrArg (List.cons _) (ih done)
+            · contradiction
+        · contradiction
+      · contradiction
+
+/-- A successful checked replay returns the entries of these very coordinates,
+not merely some trace with the same observations. -/
+theorem OwnedSession.readback_entries {s : OwnedSession cap} {coordinates : s.Coordinates}
+    {rows : List TicketReadback} {r : s.Replay (Owner.start ReservedChunk session cap) rows}
+    (ok : s.readback session coordinates rows = some r) : r.entries = coordinates.entries :=
+  replay_entries ok
 
 theorem OwnedSession.Replay.length_le {s : OwnedSession budget} {before : BatchOwner session cap}
     {rows : List TicketReadback} (readback : s.Replay before rows) :
