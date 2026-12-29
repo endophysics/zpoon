@@ -125,7 +125,13 @@ retained replacement. The `local` positional argument selects the hash
 backend; it does not select local proof verification. Each reapplied edge
 is prepared against its own parent. A failed replacement does not publish
 its private prefix. Use `--local-recovery-keys` to include the supported
-recovery key checks. `tools/sapling_local_controls.py` consumes original
+recovery key checks. Group these options **before** `--local-equihash GENESIS_RAW`.
+Only the accepted branch reply publishes state. On the mixed activation case,
+removing the authorization job moves recovery from prepared slot 4 to residual
+slot 3; its original job, output and recipient still identify the same insertion.
+V4 retains one native recovery result. V5/V6 support granular recovery replay;
+neither case needs a native Sapling authorization verdict in local-only mode.
+`tools/sapling_local_controls.py` consumes original
 receipt schedules, not regenerated signatures or imported state.
 
 `redjubjub_history --local-pedersen` and `pedersen_branch` check the empty
