@@ -18,6 +18,16 @@ theorem exactCompletion {keys sha hash sinsemilla pedersen before raw time recei
   have step := LocalStep.ofExact done
   exact ⟨step, step.source.toLocalCompletion.receiptJobs⟩
 
+-- A fabricated successful native batch cannot be smuggled into the accepted
+-- receipt vector, even if every genuine residual obligation is met.
+theorem refuseSurplusSapling {keys hash sinsemilla pedersen scope receipts}
+    {fake : Receipt} (surplus : fake ∈ receipts) (kind : fake.job.kind = .sapling) :
+    ¬ ∃ accepted, finishLocal keys hash sinsemilla pedersen scope receipts = .ok accepted := by
+  rintro ⟨accepted, done⟩
+  have observed : fake.job ∈ MixedBlockValidation.residualJobs scope :=
+    finishLocal_receiptJobs done ▸ List.mem_map_of_mem surplus
+  exact (Zcash.Validation.Historical.Prepared.mem_residualSaplingJobs.mp observed).2 kind
+
 -- A client can select V4, V5 or V6 by the original wire format. None
 -- requires a native Sapling verdict, a replacement plan or an extraction.
 #check LocalStep.v4Site
@@ -50,10 +60,17 @@ theorem consumeOpening {keys sha hash p before raw time blocks ordinal index tx 
   exact ⟨a, i, x, opened.returned, witness, opened.installedBalance step history.invariant⟩
 
 #check OpenedBundle.output
+#check OpenedBundle.creatorOpeningOrFailure
+#check SpendLifecycle.someAnchor
 #check SpendLifecycle.originOrCollision
+#check Zcash.Chain.Historical.Branch.RetainedLocal.creatorAt
+#check Zcash.Chain.Historical.Branch.RetainedLocal.healthyAfterFailure
 #check Zcash.Chain.Historical.Branch.switchLocal_history
 #check Zcash.Chain.Historical.Selection.publishLocal_history
 #print axioms exactCompletion
 #print axioms consumeOpening
+#print axioms refuseSurplusSapling
+#print axioms Zcash.Chain.Historical.Branch.RetainedLocal.creatorAt
+#print axioms Zcash.Chain.Historical.Branch.RetainedLocal.healthyAfterFailure
 
 end Tests.SaplingLocalPublic
