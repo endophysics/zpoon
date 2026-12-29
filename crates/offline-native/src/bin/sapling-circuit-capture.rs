@@ -58,7 +58,6 @@ impl Slot {
     }
 }
 
-#[derive(PartialEq, Eq)]
 struct Event {
     slot: Slot,
     index: usize,
@@ -239,118 +238,128 @@ fn save_shape(dir: &Path, kind: Kind, cs: &Recorder) -> io::Result<()> {
     save_projections(dir, kind, cs)
 }
 
-// Diagnostic selection, not a certificate. In particular these tags do not
-// identify the semantics of any wire or authorize omitting any constraint.
+// Wire layout of the locked SDK systems. These projections are hints, not a
+// certificate authorizing omission of any constraint. Diagnostic names never
+// participate; the reader checks the layout against the selected literal rows.
 struct Projections<'a> {
-    events: &'a [Event],
+    rows: &'a [Row],
+    n_input: usize,
+    n_aux: usize,
     writer: BufWriter<fs::File>,
 }
 
 impl Projections<'_> {
-    fn select(
+    fn entries(
         &mut self,
         tag: &str,
         slot: Slot,
-        count: usize,
-        reverse: bool,
-        matches: impl Fn(&str) -> bool,
+        indices: impl IntoIterator<Item = usize>,
     ) -> io::Result<()> {
-        let mut selected: Vec<_> = self.events.iter().filter(|e| e.slot == slot && matches(&e.name)).collect();
-        if count != 0 {
-            assert_eq!(selected.len(), count, "projection {tag}");
-        } else {
-            assert!(!selected.is_empty(), "projection {tag}");
-        }
-        if reverse {
-            selected.reverse();
-        }
-        for e in selected {
-            writeln!(self.writer, "{tag}\t{}\t{}", e.slot.name(), e.index)?;
+        for i in indices {
+            assert!(match slot {
+                Slot::Input => i < self.n_input,
+                Slot::Aux => i < self.n_aux,
+                Slot::Row => i < self.rows.len(),
+            }, "{tag}: projection index {i}");
+            writeln!(self.writer, "{tag}\t{}\t{i}", slot.name())?;
         }
         Ok(())
     }
 
-    fn bits(&mut self, tag: &str, scope: &str, n: usize, reverse: bool) -> io::Result<()> {
-        let prefix = format!("{scope}/bit ");
-        self.select(tag, Slot::Aux, n, reverse, |name| {
-            name.strip_prefix(&prefix)
-                .and_then(|tail| tail.strip_suffix("/boolean"))
-                .is_some_and(|i| i.bytes().all(|b| b.is_ascii_digit()))
-        })
+    fn packed(&self, row: usize, coordinate: usize) -> &[(Variable, Scalar)] {
+        let [a, b, c] = &self.rows[row];
+        let terms = c.as_ref();
+        assert!(a.as_ref().is_empty() && b.as_ref().is_empty());
+        assert_eq!(terms.len(), 256);
+        assert!(terms[255].0.get_unchecked() == Index::Aux(coordinate));
+        assert_eq!(terms[255].1, -Scalar::one());
+        &terms[..255]
     }
 
-    fn repr(&mut self, tag: &str, scope: &str) -> io::Result<()> {
-        self.bits(tag, &format!("{scope}/unpack v"), 255, true)?;
-        let sign = format!("{scope}/unpack u/bit 254/boolean");
-        self.select(tag, Slot::Aux, 1, false, |name| name == sign)
-    }
-
-    fn named(&mut self, tag: &str, slot: Slot, name: &str) -> io::Result<()> {
-        self.select(tag, slot, 1, false, |n| n == name)
-    }
-
-    fn prefix(&mut self, tag: &str, slot: Slot, prefix: &str) -> io::Result<()> {
-        self.select(tag, slot, 0, false, |n| n.starts_with(prefix))
+    fn repr(&mut self, tag: &str, u_pack: usize, u: usize) -> io::Result<()> {
+        // Strict decomposition intersperses helper bits; take the LE bit
+        // indices from the actual packing LC, not from allocation adjacency.
+        let mut repr = [0; 256];
+        let u_bits = self.packed(u_pack, u);
+        let v_bits = self.packed(u_pack + 388, u + 1);
+        let mut weight = Scalar::one();
+        for (i, (&(u_bit, a), &(v_bit, b))) in u_bits.iter().zip(v_bits).enumerate() {
+            assert!(a == weight && b == weight, "{tag}: packing coefficient");
+            let (Index::Aux(u_bit), Index::Aux(v_bit)) =
+                (u_bit.get_unchecked(), v_bit.get_unchecked())
+            else {
+                panic!("{tag}: non-auxiliary representation bit");
+            };
+            repr[i] = v_bit;
+            if i == 0 {
+                repr[255] = u_bit;
+            }
+            weight = weight.double();
+        }
+        self.entries(tag, Slot::Aux, repr)
     }
 }
 
 fn save_projections(dir: &Path, kind: Kind, cs: &Recorder) -> io::Result<()> {
     use Slot::{Aux, Input, Row};
-    let mut p = Projections { events: &cs.events, writer: open(dir, &format!("{}.projection.tsv", kind.name()))? };
-    p.select("primary", Input, cs.n_input, false, |_| true)?;
-    p.bits("value_bits", "value commitment/value", 64, false)?;
-    p.bits("rcv_bits", "value commitment/rcv", 252, false)?;
-    p.bits("rcm_bits", "rcm", 252, false)?;
-    p.named("gd_uv", Aux, "witness g_d/u/num")?;
-    p.named("gd_uv", Aux, "witness g_d/v/num")?;
-    p.repr("gd_repr_bits", "representation of g_d")?;
-    p.named("cm_uv", Aux, "randomization of note commitment/u3/num")?;
-    p.named("cm_uv", Aux, "randomization of note commitment/v3/num")?;
-    p.prefix("note_hash_rows", Row, "note content hash/")?;
-    p.prefix("density_rows", Row, "groth16 input density/")?;
+    let (shape, value, rcm, gd, gd_pack, cm, note) = match kind {
+        Kind::Output => ((6, 7821, 7833), 0, 6813, 1263, 1672, 7819, 5836),
+        Kind::Spend => ((8, 98638, 98785), 27812, 31605, 24539, 29514, 32611, 30679),
+    };
+    assert_eq!((cs.n_input, cs.n_aux, cs.rows.len()), shape);
+    let mut p = Projections {
+        rows: &cs.rows, n_input: cs.n_input, n_aux: cs.n_aux,
+        writer: open(dir, &format!("{}.projection.tsv", kind.name()))?,
+    };
+    p.entries("primary", Input, 0..cs.n_input)?;
+    p.entries("value_bits", Aux, value..value + 64)?;
+    p.entries("rcv_bits", Aux, value + 255..value + 507)?;
+    p.entries("rcm_bits", Aux, rcm..rcm + 252)?;
+    p.entries("gd_uv", Aux, gd..gd + 2)?;
+    p.repr("gd_repr_bits", gd_pack, gd)?;
+    p.entries("cm_uv", Aux, cm..cm + 2)?;
+    p.entries("note_hash_rows", Row, note..note + 982)?;
+    p.entries("density_rows", Row, cs.rows.len() - cs.n_input..cs.rows.len())?;
     match kind {
         Kind::Output => {
-            p.bits("esk_bits", "esk", 252, false)?;
-            p.bits("pkd_repr_bits", "pk_d bits of v", 255, false)?;
-            p.named("pkd_repr_bits", Aux, "pk_d bit of u/boolean")?;
-            p.prefix("epk_rows", Row, "epk computation/")?;
+            p.entries("esk_bits", Aux, 2058..2310)?;
+            p.entries("pkd_repr_bits", Aux, 5575..5831)?;
+            p.entries("epk_rows", Row, 2313..5578)?;
         }
         Kind::Spend => {
-            p.bits("ar_bits", "ar", 252, false)?;
-            p.bits("nsk_bits", "nsk", 252, false)?;
-            p.named("ak_uv", Aux, "ak/u/num")?;
-            p.named("ak_uv", Aux, "ak/v/num")?;
-            p.repr("ak_repr_bits", "representation of ak")?;
-            p.repr("nk_repr_bits", "representation of nk")?;
-            p.repr("pkd_repr_bits", "representation of pk_d")?;
-            p.repr("rho_repr_bits", "representation of rho")?;
-            p.prefix("blake_ivk_rows", Row, "computation of ivk/")?;
-            p.prefix("blake_nf_rows", Row, "nf computation/")?;
-            for (tag, scope) in [("blake_ivk_raw_bits", "computation of ivk"), ("blake_nf_raw_bits", "nf computation")] {
-                // Raw allocated XOR results, not necessarily the polarity of
-                // the returned Bellman Boolean. Order is LE word/bit order.
-                let first = format!("{scope}/final block/h[");
-                p.select(tag, Aux, 256, false, |n| {
-                    n.starts_with(&first) && n.contains("/second xor/") && n.ends_with("/xor result")
-                })?;
-            }
-            p.prefix("pack_nullifier_rows", Row, "pack nullifier/")?;
-            let root_name = "conditionally enforce correct root";
-            p.named("conditional_root", Row, root_name)?;
-            p.named("anchor_aux", Aux, "conditional anchor/num")?;
-            let root = cs.events.iter().find(|e| e.slot == Row && e.name == root_name).unwrap();
-            let (root_var, coeff) = cs.rows[root.index][0].as_ref()[0];
-            assert_eq!(coeff, Scalar::one());
-            let Index::Aux(root_aux) = root_var.get_unchecked() else { panic!("root aux") };
-            writeln!(p.writer, "root_aux\taux\t{root_aux}")?;
-            for i in 0..NOTE_COMMITMENT_TREE_DEPTH {
-                let level = format!("merkle tree hash {i}");
-                p.named("position_bits", Aux, &format!("{level}/position bit/boolean"))?;
-                p.named("path_siblings", Aux, &format!("{level}/path element/num"))?;
-                for (tag, side) in [("left", "ul"), ("right", "ur")] {
-                    p.bits(&format!("path_{tag}_bits.{i}"), &format!("{level}/{side} into bits"), 255, false)?;
-                }
-                p.prefix(&format!("path_rows.{i}"), Row, &format!("{level}/"))?;
+            p.entries("ar_bits", Aux, 21..273)?;
+            p.entries("nsk_bits", Aux, 1029..1281)?;
+            p.entries("ak_uv", Aux, 0..2)?;
+            p.repr("ak_repr_bits", 2419, 0)?;
+            p.repr("nk_repr_bits", 3195, 2029)?;
+            p.repr("pkd_repr_bits", 30290, 27810)?;
+            p.repr("rho_repr_bits", 77380, 76902)?;
+            p.entries("blake_ivk_rows", Row, 3584..24590)?;
+            p.entries("blake_nf_rows", Row, 77769..98775)?;
+            // Raw allocated XOR results, not necessarily the polarity of
+            // the returned Bellman Boolean. Order is LE word/bit order.
+            p.entries("blake_ivk_raw_bits", Aux, 24283..24539)?;
+            p.entries("blake_nf_raw_bits", Aux, 98382..98638)?;
+            p.entries("pack_nullifier_rows", Row, 98775..98777)?;
+            let conditional_root = 76893;
+            let [(root, a), (anchor, b)] = cs.rows[conditional_root][0].as_ref() else {
+                panic!("conditional root difference");
+            };
+            let (Index::Aux(root), Index::Aux(anchor)) = (root.get_unchecked(), anchor.get_unchecked()) else {
+                panic!("conditional root wires");
+            };
+            assert!(*a == Scalar::one() && *b == -Scalar::one());
+            p.entries("conditional_root", Row, [conditional_root])?;
+            p.entries("anchor_aux", Aux, [anchor])?;
+            p.entries("root_aux", Aux, [root])?;
+            for i in 0..usize::from(NOTE_COMMITMENT_TREE_DEPTH) {
+                let pos = cm + 2 + i * 1381;
+                let row = 32669 + i * 1382;
+                p.entries("position_bits", Aux, [pos])?;
+                p.entries("path_siblings", Aux, [pos + 1])?;
+                p.entries(&format!("path_left_bits.{i}"), Aux, pos + 4..pos + 259)?;
+                p.entries(&format!("path_right_bits.{i}"), Aux, pos + 259..pos + 514)?;
+                p.entries(&format!("path_rows.{i}"), Row, row..row + 1382)?;
             }
         }
     }
@@ -373,7 +382,8 @@ fn save_witness(
 ) -> io::Result<()> {
     let cs = Recorder::capture(circuit, true);
     assert_eq!((setup.n_input, setup.n_aux, setup.rows.len()), (cs.n_input, cs.n_aux, cs.rows.len()));
-    assert!(setup.events == cs.events, "allocation or annotation order changed");
+    assert!(setup.events.iter().map(|e| (e.slot, e.index))
+        .eq(cs.events.iter().map(|e| (e.slot, e.index))), "allocation or row order changed");
     for (i, (a, b)) in setup.rows.iter().zip(&cs.rows).enumerate() {
         assert!(
             a.iter().zip(b).all(|(a, b)| a.as_ref().len() == b.as_ref().len()

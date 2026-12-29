@@ -1,4 +1,4 @@
-"""Read the original Linux SDK capture without executing the producer or a prover."""
+"""Check a locked Linux SDK capture without executing the producer or a prover."""
 
 import argparse
 import hashlib
@@ -18,8 +18,6 @@ SHAPES = {
 IDENTITIES = {
     'output.r1cs': '007721a9218fbe9fc4108a9bcc1838cdeab1fbd75e03168fd1d54c1523f267a4',
     'spend.r1cs': '40df6ee9d33970dd05acdeb817715e910c806c751a4110dbad45f26c33938c6b',
-    'output.names.tsv': '897b860da3103cd6227b036744a7292ca15f6a3770da00f45762fd9a22cfd0d7',
-    'spend.names.tsv': 'eb74eb2360d08fcf703d4701e8c4680cbe4047b6624ea9712d7704669bfb4055',
     'output.projection.tsv': '04eb4b877a5af2deba23a319675f7c6e8f92d3556962ed2a8cc898f51f53ea3c',
     'spend.projection.tsv': 'effa972eab0fc7db1716eecf6b119e4fe2b8192e0ec4586c61ecdca3f89ac210',
 }
@@ -157,20 +155,42 @@ def field_values(path, header, n):
 
 
 def project(packet, kind, sizes):
-    names = {slot: [] for slot in sizes}
-    for line in (packet / f'{kind}.names.tsv').read_text(encoding='utf-8').splitlines():
-        slot, index, diagnostic = line.split('\t', 2)
-        require(int(index) == len(names[slot]), f'{kind}: nonsequential {slot}')
-        names[slot].append(diagnostic)
-    require(all(len(names[k]) == v for k, v in sizes.items()), f'{kind}: missing diagnostic events')
-    projections = {}
+    # The packet pins the exact projection bytes. Independently validate the
+    # shape needed by the reader, without opening the diagnostic names file.
+    aux = {'value_bits': 64, 'rcv_bits': 252, 'rcm_bits': 252,
+           'gd_uv': 2, 'gd_repr_bits': 256, 'cm_uv': 2, 'pkd_repr_bits': 256}
+    rows = {'note_hash_rows': 982, 'density_rows': sizes['input']}
+    if kind == 'output':
+        aux['esk_bits'] = 252
+        rows['epk_rows'] = 3265
+    else:
+        aux.update(ar_bits=252, nsk_bits=252, ak_uv=2, ak_repr_bits=256,
+                   nk_repr_bits=256, rho_repr_bits=256, blake_ivk_raw_bits=256,
+                   blake_nf_raw_bits=256, anchor_aux=1, root_aux=1,
+                   position_bits=32, path_siblings=32)
+        rows.update(blake_ivk_rows=21006, blake_nf_rows=21006,
+                    pack_nullifier_rows=2, conditional_root=1)
+        for depth in range(32):
+            aux[f'path_left_bits.{depth}'] = aux[f'path_right_bits.{depth}'] = 255
+            rows[f'path_rows.{depth}'] = 1382
+    shape = {'primary': ('input', sizes['input']),
+             **{k: ('aux', n) for k, n in aux.items()},
+             **{k: ('row', n) for k, n in rows.items()}}
+    projections = {tag: [] for tag in shape}
     for line in (packet / f'{kind}.projection.tsv').read_text(encoding='ascii').splitlines():
         tag, slot, index = line.split('\t')
         index = int(index)
-        require(0 <= index < sizes[slot], f'{kind}: projection index {tag}')
-        projections.setdefault(tag, []).append((slot, index))
-    require(projections['primary'] == [('input', i) for i in range(sizes['input'])], f'{kind}: primary projection')
-    return projections, names["row"]
+        require(tag in shape and slot == shape[tag][0] and 0 <= index < sizes[slot],
+                f'{kind}: projection slot/index {tag}')
+        projections[tag].append(index)
+    for tag, (_, n) in shape.items():
+        indices = projections[tag]
+        require(len(indices) == n and len(set(indices)) == n, f'{kind}: projection width/uniqueness {tag}')
+        if tag in rows:
+            require(all(i == indices[0] + j for j, i in enumerate(indices)), f'{kind}: row projection order {tag}')
+    require(projections['primary'] == list(range(sizes['input'])), f'{kind}: primary projection')
+    require(projections['density_rows'][0] == sizes['row'] - sizes['input'], f'{kind}: density projection')
+    return projections
 
 
 def check_witness(kind, case, obs, values, n_input, n_aux, n_rows, projections):
@@ -184,7 +204,7 @@ def check_witness(kind, case, obs, values, n_input, n_aux, n_rows, projections):
     w = obs['witnessSource']
 
     def projected(tag):
-        return [values[n_input + i] for slot, i in projections[tag] if slot == 'aux']
+        return [values[n_input + i] for i in projections[tag]]
 
     def bits(tag, n):
         bs = projected(tag)
@@ -228,15 +248,130 @@ def check_witness(kind, case, obs, values, n_input, n_aux, n_rows, projections):
             'publicRowChecksFromRun': controls, 'allRetainedEvaluationsRecomputed': True}
 
 
+ONE = (0, 0, 1)
+
+
+def aux_term(i, coeff=1):
+    return (1, i, coeff % FR)
+
+
+def bit_row(i):
+    return ([ONE, aux_term(i, -1)], [aux_term(i)], [])
+
+
+def packed_bits(indices):
+    return [aux_term(i, 1 << j) for j, i in enumerate(indices)]
+
+
+def pack_row(indices, out):
+    return ([], [], packed_bits(indices) + [aux_term(out, -1)])
+
+
+def public_link(slot, i):
+    return ([(0, slot, 1)], [ONE], [aux_term(i)])
+
+
+def addition_u(i):
+    return ([ONE, aux_term(i - 1)], [aux_term(i)], [aux_term(i - 3), aux_term(i - 2)])
+
+
+def literal_layout(kind, p):
+    """Literal layout checks for the projected boundary wires and control rows."""
+    bit_starts, public, gd_pack = {
+        'output': ({'value_bits': 0, 'rcv_bits': 255, 'esk_bits': 2061,
+                    'pkd_repr_bits': 5580, 'rcm_bits': 6818},
+                   ((1263, 1261), (1264, 1262), (5578, 5573), (5579, 5574)), 1672),
+        'spend': ({'value_bits': 27862, 'rcv_bits': 28117, 'ar_bits': 20,
+                   'nsk_bits': 1030, 'rcm_bits': 31661},
+                  ((1028, 1027), (1029, 1028), (29125, 29073), (29126, 29074)), 29514),
+    }[kind]
+    for tag, start in bit_starts.items():
+        for j, i in enumerate(p[tag]):
+            yield start + j, bit_row(i)
+    for slot, (row, i) in enumerate(public, 1):
+        yield row, public_link(slot, i)
+    for slot, row in enumerate(p['density_rows']):
+        yield row, ([(0, slot, 1)], [], [])
+
+    def repr_rows(tag, row, u, v):
+        *v_bits, sign = p[tag]
+        # Both strict decompositions have the same allocation schedule. The
+        # first LE u bit is the compression sign; helper bits are not packed.
+        u_bits = [i - 387 for i in v_bits]
+        require(u_bits[0] == sign and min(u_bits) >= 0, f'{kind}: representation sign {tag}')
+        yield row, pack_row(u_bits, u)
+        yield row + 388, pack_row(v_bits, v)
+
+    yield from repr_rows('gd_repr_bits', gd_pack, *p['gd_uv'])
+    if kind == 'output':
+        cmu = p['cm_uv'][0]
+        link = p['density_rows'][0] - 1
+        yield link - 2, addition_u(cmu)
+        yield link, public_link(5, cmu)
+        return
+
+    yield from repr_rows('ak_repr_bits', 2419, *p['ak_uv'])
+    yield from repr_rows('nk_repr_bits', 3195, 2029, 2030)
+    yield from repr_rows('pkd_repr_bits', 30290, 27810, 27811)
+    yield from repr_rows('rho_repr_bits', 77380, 76902, 76903)
+    root, = p['root_aux']
+    anchor, = p['anchor_aux']
+    root_row, = p['conditional_root']
+    yield root_row, ([aux_term(root), aux_term(anchor, -1)], packed_bits(p['value_bits']), [])
+    yield root_row + 1, public_link(5, anchor)
+
+    # The final BLAKE XOR allocations are not all returned with positive
+    # polarity. Check the literal LC (including each separate constant term).
+    inverted = 0xbe87787b42b533b3b05688c910e527b5a54ff53a3c6ef372bb67ae856b08e647
+    digest = p['blake_nf_raw_bits']
+    for slot, row, start, stop in zip((6, 7), p['pack_nullifier_rows'], (0, 254), (254, 256)):
+        terms = []
+        for j in range(start, stop):
+            weight = 1 << (j - start)
+            if (inverted >> j) & 1:
+                terms.extend([(0, 0, weight), aux_term(digest[j], -weight)])
+            else:
+                terms.append(aux_term(digest[j], weight))
+        yield row, (terms, [ONE], [(0, slot, 1)])
+
+    node = p['cm_uv'][0]
+    for depth, (position, sibling) in enumerate(zip(p['position_bits'], p['path_siblings'])):
+        path = p[f'path_rows.{depth}']
+        start, end = path[0], path[-1]
+        left, right = sibling + 1, sibling + 2
+        yield start, bit_row(position)
+        yield start + 1, ([aux_term(node), aux_term(sibling, -1)], [aux_term(position)],
+                          [aux_term(node), aux_term(left, -1)])
+        yield start + 2, ([aux_term(sibling), aux_term(node, -1)], [aux_term(position)],
+                          [aux_term(sibling), aux_term(right, -1)])
+        for offset, side, result in [(3, 'left', left), (259, 'right', right)]:
+            indices = p[f'path_{side}_bits.{depth}']
+            for j, i in enumerate(indices):
+                yield start + offset + j, bit_row(i)
+            yield start + offset + 255, pack_row(indices, result)
+        node = p['position_bits'][depth + 1] - 2 if depth + 1 < 32 else root
+        yield end - 1, addition_u(node)
+
+
 def check_shape(packet, kind):
     code, n_input, n_aux, n_rows, cases = SHAPES[kind]
     bound = n_input + n_aux
-    projections, row_names = project(packet, kind, {'input': n_input, 'aux': n_aux, 'row': n_rows})
-    boundary_rows = {}
-    if kind == 'spend':
-        base = 'merkle tree hash 0/ul into bits/'
-        pack = row_names.index(base + 'unpacking constraint')
-        boundary_rows = {row: [[], [], []] for row in range(pack - 255, pack + 1)}
+    projections = project(packet, kind, {'input': n_input, 'aux': n_aux, 'row': n_rows})
+    literal_rows = {}
+    for row, literal in literal_layout(kind, projections):
+        require(0 <= row < n_rows and row not in literal_rows, f'{kind}: projected literal row {row}')
+        literal_rows[row] = literal
+    if kind == 'output':
+        link = projections['density_rows'][0] - 1
+        controls = [('cmuPublicShift', (), [link]),
+                    ('cmuLinkedShift', ('cm_uv',), [link - 2])]
+    else:
+        controls = [('anchorLinkedShift', ('anchor_aux',), projections['conditional_root'])]
+    touches = {5: list(range(len(controls)))}
+    for j, (_, aux_tags, _) in enumerate(controls):
+        for name in aux_tags:
+            touches.setdefault(n_input + projections[name][0], []).append(j)
+    failed = [[[] for _ in cases] for _ in controls]
     tag = bytes((code,))
     counts = COUNT.pack(n_input) + COUNT.pack(n_aux)
     header = b'ZPR1CS01' + tag + counts + COUNT.pack(n_rows)
@@ -258,25 +393,32 @@ def check_shape(packet, kind):
     for row in range(n_rows):
         start_eval = 3 * row
         product = [1] * len(assignment)
+        literal = literal_rows.get(row)
+        deltas = None
         for column in range(3):
             n, = unpack_count(data, pos)
             pos += COUNT.size
             n_terms += n
-            if row >= n_rows - n_input:
-                require(n == (column == 0), f'{kind}: density row length')
+            if literal is not None:
+                require(n == len(literal[column]), f'{kind}: literal length at row {row}, column {column}')
             sums = [0] * len(assignment)
-            for _ in range(n):
+            for t in range(n):
                 slot, index = unpack_term(data, pos)
                 pos += TERM.size
                 coeff = integer(data[pos:pos + 32])
                 pos += 32
                 if slot not in (0, 1) or index >= (n_aux if slot else n_input) or coeff >= FR:
                     raise ValueError(f'{kind}: illegal literal term at row {row}')
-                if row >= n_rows - n_input:
-                    require((slot, index, coeff) == (0, row - n_rows + n_input, 1), f'{kind}: density row term')
-                if row in boundary_rows:
-                    boundary_rows[row][column].append((slot, index, coeff))
+                if literal is not None:
+                    require((slot, index, coeff) == literal[column][t],
+                            f'{kind}: literal term at row {row}, column {column}, term {t}')
                 i = index + (n_input if slot else 0)
+                hit = touches.get(i)
+                if hit is not None:
+                    if deltas is None:
+                        deltas = [[0, 0, 0] for _ in controls]
+                    for j in hit:
+                        deltas[j][column] += coeff
                 for j, a in enumerate(assignment):
                     sums[j] += a[i] * coeff
             for j, total in enumerate(sums):
@@ -288,65 +430,66 @@ def check_shape(packet, kind):
                         raise ValueError(f'{kind}: unsatisfied {cases[j]} assignment at row {row}')
                 else:
                     product[j] *= result
+        # By linearity, these deltas give the exact A/B/C evaluations after
+        # changing a wire by +1. Rows not touching a changed wire retain the
+        # satisfaction just checked above, including the input density tail.
+        if deltas is not None:
+            for j, (da, db, dc) in enumerate(deltas):
+                for k, e in enumerate(evaluations):
+                    a, b, c = e[start_eval:start_eval + 3]
+                    if ((a + da) * (b + db) - c - dc) % FR:
+                        failed[j][k].append(row)
     require(pos == len(data), f'{kind}: trailing or truncated R1CS bytes')
-    result = {'sha256': IDENTITIES[f'{kind}.r1cs'], 'primaryCount': n_input, 'auxiliaryCount': n_aux,
-              'rowCount': n_rows, 'literalTerms': n_terms, 'groth16DensityRows': n_input, 'cases': observations}
+    actual_controls = {}
+    for j, (name, aux_tags, expected) in enumerate(controls):
+        for case, rows in zip(cases, failed[j]):
+            require(rows == ([] if case == 'zero-waiver' else expected), f'{kind}-{case}: {name} rows: {rows}')
+        actual_controls[name] = {
+            'inputIncremented': 5,
+            'auxiliariesIncremented': {tag: projections[tag][0] for tag in aux_tags},
+            'failingRowsWithoutOmission': dict(zip(cases, failed[j])),
+        }
+    result = {'primaryCount': n_input, 'auxiliaryCount': n_aux, 'rowCount': n_rows, 'literalTerms': n_terms,
+              'groth16DensityRows': n_input, 'cases': observations, 'selectedMatrixControls': actual_controls}
     if kind == 'spend':
-        result['localNonStrictDecomposition'] = check_non_strict(boundary_rows, projections, assignment[0][n_input:])
+        result['localNonStrictDecomposition'] = check_non_strict(literal_rows, projections, assignment[0][n_input:])
     return result
 
 
 def check_non_strict(rows, projections, aux):
-    """Check the actual first left Merkle-input bit/pack equations only."""
-    indices = [i for slot, i in projections['path_left_bits.0'] if slot == 'aux']
-    start, end = min(rows), max(rows)
-    require(len(indices) == 255 and end - start == 255, 'Merkle decomposition width')
-    for row, i in zip(range(start, end), indices):
-        require(rows[row] == [[(0, 0, 1), (1, i, FR - 1)], [(1, i, 1)], []],
-                'actual first Merkle-input Boolean row')
-    lhs, rhs, packed = rows[end]
-    require(not lhs and not rhs and packed[:-1] == [(1, i, 1 << j) for j, i in enumerate(indices)],
-            'actual first Merkle-input packing row')
-    slot, packed_index, coeff = packed[-1]
-    require(slot == 1 and coeff == FR - 1, 'Merkle packing result wire')
-    value = aux[packed_index]
+    """Exercise the checked first left Merkle-input bit/packing slice."""
+    indices = projections['path_left_bits.0']
+    start = projections['path_rows.0'][0] + 3
+    pack = start + len(indices)
+    out = rows[pack][2][-1][1]
+    value = aux[out]
     # The nominal SDK witness takes the right branch at depth 0, so its
     # left packing input is the first sibling (1000).
     require(value == 1000 and sum(aux[i] << j for j, i in enumerate(indices)) == value,
             'nominal left Merkle representative')
     alternative = FR + value
-    require(alternative.bit_length() <= 255 and (alternative - value) % FR == 0,
-            'local noncanonical representative')
-    return {'packingRow': end, 'bitWidth': 255, 'sameResidue': str(value),
+    require(alternative.bit_length() <= 255, 'local noncanonical representative width')
+
+    def failures(bits, packed):
+        values = {**dict(zip(indices, bits)), out: packed}
+        failed = []
+        for r in range(start, pack + 1):
+            a, b, c = (sum((values[i] if slot else 1) * coeff for slot, i, coeff in lc) for lc in rows[r])
+            if (a * b - c) % FR:
+                failed.append(r)
+        return failed
+
+    for represented in (value, alternative):
+        bits = [(represented >> j) & 1 for j in range(len(indices))]
+        require(not failures(bits, value), 'local Merkle decomposition equivalence')
+    # Preserve the local packing equation while changing one bit to two.
+    bits = [2, *((value >> j) & 1 for j in range(1, len(indices)))]
+    failed = failures(bits, value + 2 - (value & 1))
+    require(failed == [start], 'local Merkle range control')
+    return {'packingRow': pack, 'bitWidth': 255, 'sameResidue': str(value),
             'differentBoundedRepresentatives': [str(value), str(alternative)],
+            'rangeControlFailingRows': failed,
             'scope': 'Actual local bit/packing equations only, not a second full Spend assignment.'}
-
-
-def check_toy_boundaries():
-    # These are toy rows, not omissions from the actual Sapling artifact.
-    def failures(bit, root, anchor, randomness, commitment, public):
-        residuals = {
-            'range': bit * (1 - bit),
-            'rootGuard': (root - anchor) * bit,
-            'publicLink': public - commitment,
-            'commitment': bit + 2 * randomness - commitment,
-        }
-        return [name for name, result in residuals.items() if result % FR]
-
-    cases = {
-        'unchangedPositive': ((1, 11, 11, 4, 9, 9), []),
-        'zeroRootWaiver': ((0, 11, 13, 4, 8, 8), []),
-        'rangeOmission': ((2, 11, 11, 4, 10, 10), ['range']),
-        'rootGuardOmission': ((1, 7, 11, 4, 9, 9), ['rootGuard']),
-        'publicLinkOmission': ((1, 11, 11, 4, 9, 8), ['publicLink']),
-        'commitmentOmission': ((1, 11, 11, 5, 9, 9), ['commitment']),
-    }
-    observed = {}
-    for case, (assignment, expected) in cases.items():
-        failed = failures(*assignment)
-        require(failed == expected, f'toy control {case}')
-        observed[case] = {'failingRowsWithoutOmission': failed}
-    return observed
 
 
 def check(root, packet, source):
@@ -355,9 +498,9 @@ def check(root, packet, source):
     require(packet.is_relative_to(root), 'capture packet must be bundle-local')
     hashes = check_hashes(packet)
     sdk = check_sdk(packet, source, hashes)
-    systems = {kind: check_shape(packet, kind) for kind in SHAPES}
-    return {'sdk': sdk, 'systems': systems, 'toyControlsOnly': check_toy_boundaries(),
-            'scope': 'Honest SDK assignments and exact byte identities; no arbitrary-assignment, setup, or extraction theorem.'}
+    systems = {kind: dict(check_shape(packet, kind), sha256=hashes[f'{kind}.r1cs']) for kind in SHAPES}
+    return {'sdk': sdk, 'systems': systems,
+            'scope': 'Honest SDK assignments, exact byte identities, and selected row controls; no arbitrary-assignment, setup, or extraction theorem.'}
 
 
 if __name__ == '__main__':

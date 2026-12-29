@@ -21,6 +21,8 @@ LANES = {
     "nu8": {"nu8"},
 }
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
+TRACKS = {"main", "nu8"}
+CONTRACT = "requirements/current-contract.json"
 
 
 def require(ok, message):
@@ -62,28 +64,35 @@ def selected_path(root, name, *, directory=False):
     return path
 
 
-def source_identity(root, track):
+def source_identity(root, track, ledger_seal, contract):
     source = selected_path(root, f"source/{track}", directory=True)
     ledger_path = selected_path(root, f"assurance/{track}/source.json")
     ledger = load(ledger_path)
-    require(type(ledger) is dict and "requirements/current-contract.json" in ledger,
+    require(type(ledger) is dict and CONTRACT in ledger,
             track + ": missing selected contract in source inventory")
+    require(ledger[CONTRACT] == {key: contract[key] for key in ("bytes", "sha256")},
+            track + ": different selected contract")
+    require(identity(ledger_path) == ledger_seal, track + ": different selected source ledger")
     actual = {p.relative_to(source).as_posix() for p in source.rglob("*") if p.is_file()}
     require(ledger.keys() == actual, track + ": different selected source membership")
     for name, seal in ledger.items():
         require(identity(selected_path(source, name)) == seal, track + ": different source identity: " + name)
-    return identity(ledger_path)
 
 
 def selection(root):
     delivery = load(root / "DELIVERY.json")
+    revisions = delivery["revisions"]
+    require(type(revisions) is dict and revisions and revisions.keys() <= TRACKS and
+            revisions.keys() == delivery["sourceLedgers"].keys() == delivery["selectedContracts"].keys(),
+            "invalid selected source track roster")
+    for track, revision in revisions.items():
+        require(isinstance(revision, str) and REVISION.fullmatch(revision), "missing source revision: " + track)
     lanes = delivery["checkpoint"]
     require(type(lanes) is dict and lanes and lanes.keys() <= LANES.keys(), "invalid checkpoint lane roster")
     for lane, row in lanes.items():
-        require(type(row) is dict and row.keys() == {"track", "packet", "reader"} and row["track"] in LANES[lane],
+        require(type(row) is dict and row.keys() == {"track", "packet", "reader"} and
+                row["track"] in LANES[lane] and row["track"] in revisions,
                 "invalid checkpoint selection: " + lane)
-        revision = delivery["revisions"][row["track"]]
-        require(isinstance(revision, str) and REVISION.fullmatch(revision), "missing source revision: " + lane)
     return delivery
 
 
@@ -100,11 +109,12 @@ def lane_observation(root, lane):
 
 def readback(root):
     delivery = selection(root)
-    sources, checkpoint = {}, {}
+    sources = delivery["sourceLedgers"]
+    for track, seal in sorted(sources.items()):
+        source_identity(root, track, seal, delivery["selectedContracts"][track])
+    checkpoint = {}
     for lane, row in sorted(delivery["checkpoint"].items()):
         track = row["track"]
-        if track not in sources:
-            sources[track] = source_identity(root, track)
         result = subprocess.run([sys.executable, "-I", "-S", "-B", str(root / "read_roles.py"), "lane", lane],
                                 cwd=root, env={"PATH": "", "LC_ALL": "C.UTF-8"}, capture_output=True)
         if result.returncode or result.stderr:
