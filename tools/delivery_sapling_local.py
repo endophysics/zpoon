@@ -67,7 +67,7 @@ def sibling_native(root, roles):
     return path, observed
 
 
-def _source(packet, actor, source, runs, roles):
+def package_config(packet, source, target=None):
     config = (packet / 'producer-lakefile.toml').read_bytes()
     require(digest(config) == PRODUCER_LAKEFILE, 'producer Lake configuration')
     producer = tomllib.loads(config.decode())
@@ -77,6 +77,14 @@ def _source(packet, actor, source, runs, roles):
         return {r['name']: {k: v for k, v in r.items() if k != 'globs'} for r in config['lean_lib']}
     require(producer['name'] == selected['name'] and producer['require'] == selected['require'] and
             libraries(producer).items() <= libraries(selected).items(), 'selected Lean package configuration')
+    if target is not None:
+        def entry(config):
+            return [r for r in config['lean_exe'] if r['name'] == target]
+        require(len(entry(producer)) == 1 and entry(producer) == entry(selected), f'{target} build target')
+
+
+def _source(packet, actor, source, runs, roles):
+    package_config(packet, source)
     summary = {}
     for kind, (revision, seal) in CLOSURES.items():
         path = packet / f'{kind}.closure.sha256'
