@@ -375,6 +375,49 @@ private def failedAs (expected : Failure) : Except Failure α → Bool
 
 private def limbs (first : UInt8) : ByteArray := ⟨(Array.replicate 16 (0 : UInt8)).set! 0 first⟩
 
+/-- Flip a low scalar bit in both original signatures for a nonpublishing
+collector control. The local verifier, quota checks and debits are unchanged. -/
+private def ownerFallbackControls (p : Parallel.Plan) : IO Unit := do
+  let some g := select p 0 | throw (IO.userError "missing original group for fallback controls")
+  let [first, second] := g.bundle.actions | throw (IO.userError "expected two original Actions")
+  let flip (bytes : ByteArray) (action : Action) :=
+    let i := action.auth.site.record.signature.start + 32
+    bytes.set! i (bytes[i]! ^^^ 1)
+  let bytes := flip (flip first.auth.site.owner.authCursor.bytes first) second
+  let mutate (action : Action) : Action :=
+    let owner := action.auth.site.owner
+    { action with auth.site.owner := { owner with envelope.cursor.bytes := bytes } }
+  let bundle := { g.bundle with actions := [mutate first, mutate second] }
+  let job := { g.modern with bundle := .protocol bundle }
+  let testPlan := { p with mixed.rows := [.modern [job]] }
+  let some bad := select testPlan 0 | throw (IO.userError "missing controlled fallback group")
+  let single : Width := ⟨1, by decide, by decide⟩
+  let one : Quota := ⟨1, by decide⟩
+  let two : Quota := ⟨2, by decide⟩
+  let rejected := Failure.rejected s!"Ironwood SpendAuth Action {bad.occurrence}:0"
+  let exhausted := Failure.operational "SpendAuth batch attempt cap"
+  let unbudgeted := Failure.operational "SpendAuth batch fallback quota"
+  for (cap, budget, expected, individuals) in [
+      (2, one, unbudgeted, [.reply [false], .notRun]),
+      (2, two, rejected, [.reply [false], .reply [false]]),
+      (1, two, exhausted, [.reply [false]])] do
+    let fills ← IO.mkRef (1 : UInt8)
+    let owner ← NU8BatchOwner.createForTest p.owner.session ⟨cap, single, budget, .conditional⟩ fun n => do
+      require (n == 16) "fallback control expected a decodable singleton"
+      let coefficient ← fills.modifyGet fun i => (i, i + 1)
+      return limbs coefficient
+    let token ← NU8BatchOwner.begin owner testPlan
+    require (failedAs expected (← NU8BatchOwner.run owner token bad) && !(← NU8BatchOwner.claim owner token))
+      s!"fallback did not respect refusal precedence for cap {cap}, quota {budget.val}"
+    let trace ← NU8BatchOwner.sessionTrace owner
+    let rows := trace.map Prod.snd
+    require (rows.map (·.sequence) == List.range cap &&
+      rows.map (fun row => row.members.map Member.index) == (List.range cap).map (fun i => [i]) &&
+      rows.map (·.individual) == individuals &&
+      rows.map (·.history) == (List.range cap).map (fun i => some (if i == 0 then ByteArray.empty else limbs 1)) &&
+      trace.all (fun (r,row) => row.check r && row.aggregate == .reply ⟨.ok false, some 16⟩))
+      "fallback lost ordered decisions, coefficient history or debits"
+
 /-- Controlled interleaving and entropy, on the original prepared H601 plan.
 This exercises the actual owner and reducer, not the pilot transport. -/
 private def ownerControls (p : Parallel.Plan) : IO Unit := do
@@ -469,6 +512,7 @@ public def _root_.main (args : List String) : IO Unit := do
   checkTransport evidenceDir input plan
   let p ← prepare parentDir originalDir sha blake native pq pqSha lockSha shielded plan
   ownerControls p
+  ownerFallbackControls p
   report (← checkOriginal input drawCheck p)
 
 end Tests.NU8OriginalLedger
