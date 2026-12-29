@@ -4,6 +4,7 @@ import all Zcash.Runtime.NU8Acceptance
 public import Zcash.Runtime.NU8Acceptance
 public import Zcash.Experimental.NU8.Selection.Exec
 import Zcash.Runtime.NU8ProtocolPedersen
+import Zcash.Runtime.NU8BatchOwner
 
 public section
 namespace Zcash.Runtime.NU8Selection
@@ -15,6 +16,7 @@ structure Session where
   book : Book
   saved : Option Ticket := none
   capacity : Nat := defaultCapacity
+  batch : Option NU8BatchOwner.Handle := none
 
 private def cost (t : Ticket) (limit : Nat) : Json := Json.mkObj [
   ("capacity", toJson limit), ("required", toJson t.required),
@@ -67,11 +69,12 @@ private def tip (i : Image) := match i.phase with
   | .historical s => s.tip.displayHex
   | .modern s => s.tip.displayHex
 
-private def describe (s : Book) (t : Tip) : Json := Json.mkObj [
+private def describe (s : Book) (showAssurance : Bool) (t : Tip) : Json := Json.mkObj ([
   ("rank",toJson t.rank),("height",toJson t.path.image.height),("tip",.str (tip t.path.image)),
   ("phase",.str (phase t.path.image)),("work",.str (toString (score t))),
   ("cut",toJson (ancestor s.current.active t.path)),
-  ("status",.str (label (assess s.journal.limits s.current.active t.path)))]
+  ("status",.str (label (assess s.journal.limits s.current.active t.path)))] ++
+  (if showAssurance then [("assurance",toJson (t.path.image.recent.map NU8Acceptance.describeAssurance))] else []))
 
 private def policy (j : Json) : Except String Limits := do
   let a ← j.getObjVal? "anchor"
@@ -106,15 +109,16 @@ private def report (r : NU8Prefix.Replay) (s : Session) (status : Status) (rank 
     (progress : Nat) (full : Bool) (attempts : Array Json) (extra : Json := .null) : IO Unit := do
   let active := s.book.current.active
   let observed ← if full then NU8Prefix.observe r active.image.phase.view else pure Json.null
-  let checked := if full then Json.arr (s.book.tips.toArray.map (describe s.book)) else .null
+  let checked := if full then Json.arr (s.book.tips.toArray.map (describe s.book s.batch.isSome)) else .null
   let issued := if full then toJson (active.frames.reverse.map fun f =>
     [f.request.rank,f.session,f.generation,f.request.block.source.receivedAt]) else .null
-  let result := Json.mkObj [("status",.str (label status)),("rank",toJson rank),
+  let assurance ← NU8Acceptance.assuranceFields s.batch active.image.recent
+  let result := Json.mkObj ([("status",.str (label status)),("rank",toJson rank),
     ("owner",writeOwner (owner s.book)),("notices",toJson s.book.journal.notices.length),
     ("height",toJson active.image.height),("phase",.str (phase active.image)),
     ("tip",.str (tip active.image)),("work",.str (toString active.image.work)),
     ("progress",toJson progress),("checked",checked),("issued",issued),("state",observed),
-    ("ticket",toJson (s.saved.map describeTicket)),("attempts",.arr attempts),("detail",extra)]
+    ("ticket",toJson (s.saved.map describeTicket)),("attempts",.arr attempts),("detail",extra)] ++ assurance)
   let out ← IO.getStdout
   out.putStrLn result.compress
   out.flush
@@ -124,7 +128,9 @@ scratch, checking every retained observation against the new contextual jobs. -/
 private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (traces : IO.Ref (Array Json)) (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
     (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
-    (budget : Nat) : Validators IO :=
+    (budget : Nat) (check : (p : NU8Acceptance.Providers) → Nat → IO.Ref (Array Json) →
+      NU8Acceptance.ExchangeMap → Zcash.Experimental.NU8.Acceptance.Retained.Checker IO := NU8Acceptance.attempt) :
+    Validators IO :=
   { historical := fun session c x =>
       withTree old.sapling tree c.generation traces fun sapling => do
       let action ← if memo.isSome then some <$> IO.mkRef #[] else pure none
@@ -149,7 +155,7 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
     modern := fun session q => do
       if q.input.job ≥ budget then return .error (.operational "attempt budget")
       withTree modern.sapling tree q.input.job traces fun sapling =>
-        NU8Acceptance.attempt {modern with sapling} session traces exchange q }
+        check {modern with sapling} session traces exchange q }
 
 private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
@@ -171,6 +177,11 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     pure next
   let refuse := fun st => reply session st none 0 .null
   unless key = owner s do return ← refuse .stale
+  if op == "batchMode" && obj.size == 4 then
+    let some h := session.batch | return ← refuse .blocked
+    let .ok mode := NU8Acceptance.batchMode j | return ← refuse .blocked
+    NU8BatchOwner.setMode h mode
+    return ← reply {session with book := attempted s, saved := none} .checked none 0 .null
   if op == "announce" && obj.size == 4 && (j.getObjValAs? Nat "advertised").isOk then
     return ← refuse .announced
   if op == "policy" && obj.size == 4 then
@@ -208,7 +219,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     | .error e => return ← refuse e
     | .ok next => return ← reply {session with book := next} .checked (some rank) 0 .null
   let .ok budget := j.getObjValAs? Nat "budget" | return ← refuse .blocked
-  let v := validators old modern traces exchange tree memo (s.current.generation + budget)
+  let v := validators old modern traces exchange tree memo (s.current.generation + budget) NU8Acceptance.attemptSelected
   if op == "check" && obj.size == 6 then
     let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
     let .ok x := j.getObjVal? "block" >>= candidate | return ← refuse .blocked
@@ -239,6 +250,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     | "--frame-bytes" :: n :: rest => (n.toNat?.getD 0,rest)
     | _ => (maxFrame,args)
   unless 1 ≤ limit && limit ≤ maxFrame do throw (IO.userError "invalid frame byte limit")
+  let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
   let (localSinsemilla,args) := NU8Acceptance.sinsemillaOption args
   let (redpallas,args) := NU8Acceptance.localOption localCheck args
   let (localRedJubjub,args) := NU8Acceptance.redjubjubOption args
@@ -254,7 +266,8 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩
     legacy (some height) (some monitor) localSinsemilla localPedersen script
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
-  let mut state : Session := {book := start replay.controller session ⟨.missing,0,none⟩}
+  let batch ← spendBatch.mapM (NU8BatchOwner.create session)
+  let mut state : Session := {book := start replay.controller session ⟨.missing,0,none⟩, batch}
   let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
     (← NoteTree.Backend.create native).supervise monitor, (← NoteTree.Backend.createSapling native).supervise monitor,
     true,← IO.mkRef replay.controller.generation,script,none,none⟩
@@ -262,7 +275,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
     ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,
-    workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode⟩
+    workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode,batch⟩
   let memo ← if localSinsemilla then some <$> IO.mkRef .empty else pure none
   try
     report replay state .checked (some 0) 0 true #[]

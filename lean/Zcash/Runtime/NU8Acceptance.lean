@@ -9,8 +9,10 @@ public import Zcash.Runtime.NU8Transparent
 public import Zcash.Runtime.NU8ParallelVM
 public import Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.TypedCoinReport
+public import Zcash.Runtime.NU8BatchOwner
 import Zcash.Runtime.NU8RedPallas
 import Zcash.Runtime.NU8RedJubjub
+import Zcash.Runtime.NU8BatchWire
 import Zcash.Runtime.NU8ProtocolPedersen
 import Zcash.Runtime.FeesProfile
 
@@ -66,6 +68,7 @@ structure Providers where
   localPedersen : Bool := false
   headerMode : HeaderMode := .native
   recoveryMode : NU8Recovery.Selection := {}
+  batch : Option NU8BatchOwner.Handle := none
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -164,8 +167,9 @@ private structure Engines where
     IO (Except String (List MixedShielded.Evidence × List Json))
   recovery : NU8Recovery.Selection → String → NU8ParallelWire.RecoveryCollector
 
-private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
-    (plan : MixedShielded.Plan) : IO (Except Failure Answers) := do
+private def withTransparent (run : Engines) (p : Providers) (session : Nat) (log : Log)
+    (c : Economics.Candidate) (next : NU8Transparent.Collected → IO (Except Failure α)) :
+    IO (Except Failure α) := do
   let job := c.original.input.job
   let id := s!"{session}:{job}"
   let original := Json.mkObj [("session",toJson session),("generation",toJson job),
@@ -191,44 +195,57 @@ private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : L
   match (Transparent.checkLocal p.scripts.legacy.script c.prepared p.scripts.pq.identity t.answers t.old).mapError
       transparentError with
   | .error e => return .error e
-  | .ok _ => pure ()
-  let shieldedTrace ← IO.mkRef []
-  let limits ← p.shieldedLimits.get
-  unless (MixedShielded.jobs plan).isEmpty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
-  let shieldedResult ← run.bundles limits p.shielded plan shieldedTrace
-  let rows ← shieldedTrace.get
-  unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
-  let (shielded,rows) ← match shieldedResult with
-    | .error "limit" => return .error (.operational "shielded representation")
-    | .error "timeout" => return .error (.operational "shielded timeout")
-    | .error "capability" => return .error (.operational "shielded capability")
-    | .error "unsupported" => return .error (.unsupported "shielded request")
-    | .error "operational" => return .error (.operational "shielded provider")
-    | .error "foreign" => return .error (.stale "shielded association")
-    | .error "invalid" => return .error (.rejected "shielded input")
-    | .error e => return .error (.provider ("shielded: " ++ e))
-    | .ok pair => pure pair
-  if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
-  match ← checkBeforeRecovery p log plan shielded with
-  | .error e => return .error e
-  | .ok _ => pure ()
-  let trace ← IO.mkRef []
-  let recovery ← run.recovery p.recoveryMode p.shielded c.job trace
-  let exchanges ← trace.get
-  log.modify (("recovery",toJson exchanges) :: ·)
-  return recovery.map fun replies => ⟨t.answers,t.old,shielded,replies⟩
+  | .ok _ => next t
 
-private def collect := collectWith ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.selected⟩
+private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
+    (plan : MixedShielded.Plan) : IO (Except Failure Answers) :=
+  withTransparent run p session log c fun t => do
+    let shieldedTrace ← IO.mkRef []
+    let limits ← p.shieldedLimits.get
+    unless (MixedShielded.jobs plan).isEmpty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
+    let shieldedResult ← run.bundles limits p.shielded plan shieldedTrace
+    let rows ← shieldedTrace.get
+    unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
+    let (shielded,rows) ← match shieldedResult with
+      | .error "limit" => return .error (.operational "shielded representation")
+      | .error "timeout" => return .error (.operational "shielded timeout")
+      | .error "capability" => return .error (.operational "shielded capability")
+      | .error "unsupported" => return .error (.unsupported "shielded request")
+      | .error "operational" => return .error (.operational "shielded provider")
+      | .error "foreign" => return .error (.stale "shielded association")
+      | .error "invalid" => return .error (.rejected "shielded input")
+      | .error e => return .error (.provider ("shielded: " ++ e))
+      | .ok pair => pure pair
+    if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
+    match ← checkBeforeRecovery p log plan shielded with
+    | .error e => return .error e
+    | .ok _ => pure ()
+    let trace ← IO.mkRef []
+    let recovery ← run.recovery p.recoveryMode p.shielded c.job trace
+    let exchanges ← trace.get
+    log.modify (("recovery",toJson exchanges) :: ·)
+    return recovery.map fun replies => ⟨t.answers,t.old,shielded,replies⟩
 
-private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Economics.Candidate)
-    (plan : MixedShielded.Plan) (localSignatures : Option NU8RedJubjub.Observers := none) :
-    IO (Except Failure Answers) := do
+private def ordinaryEngines : Engines := ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.selected⟩
+private def collect := collectWith ordinaryEngines
+
+private def realization (p : Providers) : Parallel.Realization :=
   let pq := p.scripts.pq
   let mode : Parallel.PQRealization := match pq.mode with
     | .native => .native
     | .localBonsai identity => .localBonsai identity
-  let impl : Parallel.Realization :=
-    ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded,p.scripts.legacy.script.name⟩
+  ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded,p.scripts.legacy.script.name⟩
+
+private def planLimits (p : Providers) (workers : Nat) : IO Parallel.Limits := do
+  let k ← p.shieldedLimits.get
+  return {
+    workers, oldTranscriptBytes := ← p.oldTranscriptLimit.get
+    shielded := ⟨k.requestBytes,k.outputBytes,k.stderrBytes,k.deadlineMs,k.itemBound⟩ }
+
+private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Economics.Candidate)
+    (plan : MixedShielded.Plan) (localSignatures : Option NU8RedJubjub.Observers := none) :
+    IO (Except Failure Answers) := do
+  let impl := realization p
   let k ← p.shieldedLimits.get
   let limits : Parallel.Limits := {
     workers, oldTranscriptBytes := ← p.oldTranscriptLimit.get
@@ -242,6 +259,70 @@ private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Ec
   finally
     let report ← pool.report
     log.modify (("parallel",report) :: ·)
+
+private def batchFullCheck (p : Providers) (observe : NU8RedJubjub.Observers) :
+    NU8BatchWire.ExtraCheck := fun i j e => do
+  if p.localRedJubjub && j.pool == .sapling then
+    let report := RedJubjub.checkJob i j e
+    observe.sapling report.observations
+    return report.result
+  else if j.pool != .sapling then
+    if let some action := observe.action then
+      let report := RedPallas.checkJob i j e
+      action report.observations
+      return report.result
+    else return .ok ()
+  else return .ok ()
+
+private def batchResidualCheck (observe : NU8RedJubjub.Observers) : NU8BatchWire.ExtraCheck :=
+  fun i j e => do
+    let some record := observe.action | return .ok ()
+    unless RedPallas.supported j do return .error (.unsupported "shielded signature variant")
+    let .ok prepared := Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j
+      | return .error (.provider "shielded concrete correspondence")
+    let some expected := prepared.expected | return .error (.provider "shielded concrete correspondence")
+    let calls := expected.calls.filter fun c => match c.role with
+      | .aggregateProof | .binding => true
+      | _ => false
+    unless calls == e.receipts.map (·.call) do return .error (.provider "shielded concrete correspondence")
+    let report := RedPallas.checkCalls i j calls e.receipts
+    record report.observations
+    return report.result
+
+private structure BatchLifetime where
+  claim : IO Bool
+  retire : IO Unit
+
+private def collectBatch (p : Providers) (h : NU8BatchOwner.Handle) (log : Log)
+    (observe : NU8RedJubjub.Observers) (lifetime : IO.Ref (Option BatchLifetime)) (plan : Parallel.Plan) :
+    IO (Except Failure (Batch.Answers plan)) := do
+  let c := plan.owner.candidate
+  let use (engines : Engines) := withTransparent engines p plan.owner.session log c fun t => do
+    let shieldedTrace ← IO.mkRef []
+    let limits ← p.shieldedLimits.get
+    unless plan.shielded.isEmpty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
+    let live ← NU8BatchOwner.begin h plan
+    lifetime.set (some ⟨NU8BatchOwner.claim h live,NU8BatchOwner.retire h live⟩)
+    let result ← NU8BatchWire.run h live limits p.shielded shieldedTrace (batchFullCheck p observe)
+      (batchResidualCheck observe)
+    let rows ← shieldedTrace.get
+    let es ← match result with
+      | .error e =>
+        unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
+        return .error e
+      | .ok es =>
+        log.modify (("shielded",toJson rows) :: ·)
+        pure es
+    let trace ← IO.mkRef []
+    let recovery ← engines.recovery p.recoveryMode p.shielded c.job trace
+    log.modify (("recovery",toJson (← trace.get)) :: ·)
+    return recovery.map fun replies => ⟨t.answers,t.old,es,replies⟩
+  match p.workers with
+  | none => use ordinaryEngines
+  | some _ =>
+    let pool ← NU8ParallelPool.create plan
+    try use ⟨NU8ParallelVM.collect pool,ordinaryEngines.bundles,NU8ParallelWire.recoverySelected pool⟩
+    finally log.modify (("parallel",← pool.report) :: ·)
 
 private def charges (v : Policy.Charges) : Json := .mkObj [
   ("total",toJson v.total),("p2sh",toJson v.p2sh),("pq",toJson v.pq),
@@ -259,8 +340,8 @@ state, validation algorithm or installation function. The production worker
 exposes no such knob on its command line or transport. -/
 abbrev ExchangeMap := Backend IO → Backend IO
 
-private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
-    (exchange : ExchangeMap) : Retained.Checker IO := fun q => do
+private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (exchange : ExchangeMap) (batch : Option NU8BatchOwner.Handle) : Retained.Checker IO := fun q => do
   -- These allocations associate the round with the original attempt.
   -- They update owners only: in local mode no Sapling stream is opened.
   let .ok job ← p.sapling.allocateJob | close p; return .error (.operational "Sapling round")
@@ -309,7 +390,26 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
     let rows ← observations.get
     log.modify (("redpallas", rows) :: ·)
     pure result
-  let result ← if p.localRedJubjub then do
+  let result ← if let some h := batch then do
+    let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree selected
+      (NU8ProtocolSinsemilla.observe a) else selected
+    let limits ← planLimits p (p.workers.getD 1)
+    let lifetime ← IO.mkRef none
+    let checked ← do
+      try
+        let result ← run (validateBatchM
+          ⟨selected,session,realization p,limits,collectBatch p h log observe lifetime⟩ q)
+        match result with
+        | .error e => pure (.error e)
+        | .ok ready =>
+          let some issued ← lifetime.get | return .error (.stale "SpendAuth batch missing owner")
+          if ← issued.claim then pure (.ok ready) else pure (.error (.stale "SpendAuth batch stale publication"))
+      finally
+        if let some issued ← lifetime.get then issued.retire
+    log.modify ([("batch",← NU8BatchOwner.report h),("redpallas",.arr (← redpallas.get)),
+      ("redjubjub",.arr (← redjubjub.get))] ++ ·)
+    pure checked
+  else if p.localRedJubjub then do
     let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree selected
       (NU8ProtocolSinsemilla.observe a) else selected
     let result ← run (validateM selected q)
@@ -347,6 +447,17 @@ private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json
   traces.modify (·.push (.mkObj (details ++ fields)))
   return result
 
+private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (exchange : ExchangeMap) : Retained.Checker IO := attemptUsing p session traces exchange none
+
+private def attemptSelected (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (exchange : ExchangeMap) : Retained.Checker IO := fun q =>
+  match p.batch with
+  | none => attempt p session traces exchange q
+  | some h => do
+    let mode ← NU8BatchOwner.mode h
+    attemptUsing p session traces exchange (if mode.isSome then some h else none) q
+
 private def exact (j : Json) (names : List String) : Except String Unit := do
   let obj ← j.getObj?
   unless obj.size == names.length && names.all (obj.contains ·) do throw "unexpected command fields"
@@ -357,10 +468,18 @@ private def input (j : Json) : Except String Retained.Input := do
   if receivedAt ≥ 2^64 then throw "receivedAt out of range"
   return ⟨← decodeHex (← j.getObjVal? "sourceHex"),receivedAt⟩
 
+private def batchMode (j : Json) : Except String (Option Parallel.SpendBatch.Mode) := do
+  match ← j.getObjValAs? String "mode" with
+  | "individual" => return none
+  | "audit" => return some .strict
+  | "conditional" => return some .conditional
+  | _ => throw "unknown batch mode"
+
 private inductive Operation where
   | change (handles : List Nat) (blocks : List Retained.Input)
   | prepare (block : Retained.Input)
   | resume (block : Retained.Input)
+  | batchMode (mode : Option Parallel.SpendBatch.Mode)
 
 private def decode (line : String) : Except String (Nat × Nat × Operation) := do
   if line.utf8ByteSize > 32*1024*1024 then throw "command limit"
@@ -379,15 +498,23 @@ private def decode (line : String) : Except String (Nat × Nat × Operation) := 
   | "resume" =>
     exact j ["op","session","generation","block"]
     return (session,g,.resume (← input (← j.getObjVal? "block")))
+  | "batchMode" =>
+    exact j ["op","session","generation","mode"]
+    return (session,g,.batchMode (← batchMode j))
   | _ => throw "unknown command"
 
 private def operate (check : Retained.Checker IO) (c : Retained.Controller) (pending : Option Retained.Pending)
-    (line : String) : IO (Retained.Outcome × Option Retained.Pending × Option Json) := do
+    (batch : Option NU8BatchOwner.Handle) (line : String) :
+    IO (Retained.Outcome × Option Retained.Pending × Option Json) := do
   let refuse (e : Failure) : Retained.Outcome := ⟨c,some e,0⟩
   let .ok (session,generation,op) := decode line | return (refuse (.operational "command"),pending,none)
   if session != c.session || generation != c.generation then
     return (refuse (.stale "session/generation"),pending,none)
   match op with
+  | .batchMode mode =>
+    let some h := batch | return (refuse (.operational "batch unavailable"),pending,none)
+    NU8BatchOwner.setMode h mode
+    return (⟨RetainedCore.retire c,none,0⟩,none,none)
   | .change ids blocks =>
     match Retained.selectHandles c ids with
     | .error e => return (refuse e,pending,none)
@@ -434,16 +561,29 @@ private def startup (r : NU8Prefix.Replay) (basis : Basis) :
     -- The genuine historical branch records remain untouched.
     return ({ r with initial := { r.initial with profile }, consensus }, { before with profile })
 
+private def describeAssurance (edge : RetainedCore.Edge) : Json :=
+  let a := edge.checked.assurance
+  let mode := if !a.batch.isEmpty then "conditional" else if a.audited then "audit" else "individual"
+  Json.mkObj [("generation",toJson edge.issued),("parent",.str edge.before.view.tip.displayHex),
+    ("mode",.str mode),("tickets",toJson a.tickets)]
+
+private def assuranceFields (batch : Option NU8BatchOwner.Handle) (edges : List RetainedCore.Edge) : IO Fields :=
+  match batch with
+  | none => pure []
+  | some h => do
+    return [("batch",← NU8BatchOwner.report h),("assurance",toJson (edges.map describeAssurance))]
+
 private def reply (basis : String) (r : NU8Prefix.Replay) (outcome : Retained.Outcome) (status : String)
-    (attempts : Array Json) (announced : Option Json) : IO Unit := do
+    (attempts : Array Json) (announced : Option Json) (batch : Option NU8BatchOwner.Handle) : IO Unit := do
   let c := outcome.published
   let mode := match c.active.state with | .historical _ => "historical" | .modern _ => "modern"
   let state := c.active.state.view
   let (kind,detail) := outcome.failure.elim (status,"") failure
-  let response := Json.mkObj [("basis",.str basis),("status",.str kind),("reason",.str detail),("session",toJson c.session),
+  let assurance ← assuranceFields batch c.active.records
+  let response := Json.mkObj ([("basis",.str basis),("status",.str kind),("reason",.str detail),("session",toJson c.session),
     ("generation",toJson c.generation),("phase",.str mode),("height",toJson state.height),
     ("issued",toJson (c.active.records.map (·.issued))),("progress",toJson outcome.progress),
-    ("observed",← NU8Prefix.observe r state),("attempts",.arr attempts),("announced",toJson announced)]
+    ("observed",← NU8Prefix.observe r state),("attempts",.arr attempts),("announced",toJson announced)] ++ assurance)
   let stdout ← IO.getStdout
   stdout.putStr (response.compress ++ "\n")
   stdout.flush
@@ -471,6 +611,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     (localCheck : Option LocalCheck := none) : IO Unit := do
   let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
+  let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
   let (localSinsemilla,args) := sinsemillaOption args
   let (redpallas,args) := localOption localCheck args
   let (localRedJubjub,args) := redjubjubOption args
@@ -497,6 +638,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
       if co.subsidy.fundingStreams.any (Economics.redirected co (before.height + 1))
       then "funded-history" else "historical"
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
+  let batch ← spendBatch.mapM (NU8BatchOwner.create session)
   let mut c := Retained.Controller.start session before
   let mut pending : Option Retained.Pending := none
   let limits ← IO.mkRef shieldedLimits
@@ -504,18 +646,18 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
-    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode⟩
+    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode,batch⟩
   try
-    reply label replay ⟨c,none,0⟩ "initialized" #[] none
+    reply label replay ⟨c,none,0⟩ "initialized" #[] none batch
     let stdin ← IO.getStdin
     repeat
       let line ← stdin.getLine
       if line.isEmpty then break
       let traces ← IO.mkRef #[]
-      let (outcome,next,job) ← operate (attempt p session traces exchange) c pending line
+      let (outcome,next,job) ← operate (attemptSelected p session traces exchange) c pending batch line
       c := outcome.published
       pending := next
-      reply label replay outcome "ok" (← traces.get) job
+      reply label replay outcome "ok" (← traces.get) job batch
   finally close p
 
 def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis)

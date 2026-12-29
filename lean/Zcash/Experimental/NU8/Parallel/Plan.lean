@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.Ready
+public import Zcash.Experimental.NU8.Acceptance.Preparation
 
 @[expose] public section
 

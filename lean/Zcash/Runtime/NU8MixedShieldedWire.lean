@@ -194,15 +194,38 @@ private def receipt (j : Json) : Except String Zcash.Experimental.NU8.Authorizat
   exactSize j 4
   return ⟨⟨← role j, ← args (← j.getObjVal? "args")⟩, ← (← j.getObjVal? "accepted").getBool?⟩
 
+private def decodeFailure (j : Json) (failure : Json) : Except String α := do
+  exactSize j 2
+  let request ← j.getObjVal? "request"
+  let category ← Zcash.Runtime.WireV7.AuthorizationWire.refusal request failure
+  throw category
+
+private def decodeCalls (payload : Json) : Except String Evidence := do
+  return ⟨← readWord (← payload.getObjVal? "derived"),
+    ← (← (← payload.getObjVal? "calls").getArr?).toList.mapM receipt⟩
+
 def decodeEvidence (j : Json) : Except String Evidence := do
   if let .ok failure := j.getObjVal? "failure" then
+    decodeFailure j failure
+  else
+    exactSize j 3
+    decodeCalls j
+
+/-- Kept separate from the complete decoder: a residual reply has no
+per-Action receipt and cannot satisfy an ordinary verification request. -/
+def decodeResidual (j : Json) : Except String Evidence := do
+  if let .ok failure := j.getObjVal? "failure" then
+    decodeFailure j failure
+  else
     exactSize j 2
-    let request ← j.getObjVal? "request"
-    let category ← Zcash.Runtime.WireV7.AuthorizationWire.refusal request failure
-    throw category
-  exactSize j 3
-  return ⟨← readWord (← j.getObjVal? "derived"),
-    ← (← (← j.getObjVal? "calls").getArr?).toList.mapM receipt⟩
+    let payload ← j.getObjVal? "residual"
+    exactSize payload 2
+    let e ← decodeCalls payload
+    match e.receipts with
+    | [proof,binding] =>
+      if proof.call.role == .aggregateProof && binding.call.role == .binding then pure e
+      else throw "residual roles"
+    | _ => throw "residual cardinality"
 
 def encode (limits : Limits) (p : Plan) : Except String (List Json) :=
   ((jobs p).mapM (requestJob limits p.prepared)).mapError

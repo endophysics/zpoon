@@ -1,9 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.Assembly
-public import Zcash.Experimental.NU8.Acceptance.Transparent
-public import Zcash.Experimental.NU8.Acceptance.MixedShieldedFinish
-public import Zcash.Experimental.NU8.Acceptance.Digest
+public import Zcash.Experimental.NU8.Acceptance.BatchEvidence
 
 @[expose] public section
 
@@ -34,9 +31,32 @@ structure Backend (m : Type → Type) where
   milestone : String → m Unit
   compare : MMR → m (Except Failure (Option MMR))
 
+structure BatchBackend (m : Type → Type) where
+  ordinary : Backend m
+  session : Nat
+  realization : Parallel.Realization
+  limits : Parallel.Limits
+  collect : (p : Parallel.Plan) → m (Except Failure (Batch.Answers p))
+
+/-- The issued journal is separate from the state installed by the consensus
+transition. Discarding a candidate does not rewind the live budget. -/
+structure Assurance where
+  entries : List Parallel.SpendBatch.OwnedEntry
+  audited : Bool
+  positive : ∀ e ∈ entries, e.trial.sample.reply.verdict = .ok true
+
+def Assurance.individual : Assurance := ⟨[], false, by simp⟩
+
+def Assurance.batch (a : Assurance) := a.entries.map Parallel.SpendBatch.OwnedEntry.observation
+
+def Assurance.tickets (a : Assurance) := a.entries.map (·.row.sequence)
+
 structure Ready (q : Scope) where private mk ::
   after : State
   charges : Policy.Charges
+  assurance : Assurance
+
+def Ready.batch (out : Ready q) := out.assurance.batch
 
 def transparentError : Transparent.Failure → Failure
   | .consensusPolicy e => Economics.classify e
@@ -55,31 +75,26 @@ def constructionError : Trees.RunError → Failure
   | .saplingProvider _ => .provider "Sapling compression"
   | .modernProvider _ => .provider "Action compression"
 
-structure Work where
-  header : HeaderRecord
-  effects : ShieldedState.Prepared
-  plan : MixedShielded.Plan
-
-def beginWithHeader (q : Scope) (c : Economics.Candidate)
-    (header : Except Failure HeaderRecord) : Except Failure Work := do
-  let h ← header
-  let p ← effects q.before c.prepared
-  let plan ← (MixedShielded.prepare c.prepared).mapError (.unsupported ∘ ("shielded schedule: " ++ ·))
-  return ⟨h,p,plan⟩
-
-def beginChecks (q : Scope) (c : Economics.Candidate) (reply : Header.Reply) : Except Failure Work :=
-  beginWithHeader q c (Header.check q c.prepared.block reply)
-
 structure Authorized where
   resources : Policy.PolicyChecked
   ledger : Economics.Checked
 
-def authorize (build : Authorization.PQ.Build) (c : Economics.Candidate) (w : Work)
-    (r : Answers) : Except Failure Authorized := do
-  let charged ← (Transparent.check c.prepared build r.scripts r.old).mapError transparentError
-  let _ ← (MixedShielded.finish w.plan r.shielded).mapError mixedError
-  let x ← Economics.finish c r.recovery
+def authorizeWith (build : Authorization.PQ.Build) (c : Economics.Candidate)
+    (scripts : Policy.Answers) (old : OldScript.Transcript)
+    (shielded : Except MixedShielded.Failure Unit) (recovery : Economics.Replies) :
+    Except Failure Authorized := do
+  let charged ← (Transparent.check c.prepared build scripts old).mapError transparentError
+  let _ ← shielded.mapError mixedError
+  let x ← Economics.finish c recovery
   return ⟨charged,x⟩
+
+def authorize (build : Authorization.PQ.Build) (c : Economics.Candidate) (w : Work)
+    (r : Answers) : Except Failure Authorized :=
+  authorizeWith build c r.scripts r.old (MixedShielded.finish w.plan r.shielded) r.recovery
+
+def authorizeBatch (build : Authorization.PQ.Build) (p : Parallel.Plan) (r : Batch.Answers p) :
+    Except Failure Authorized :=
+  authorizeWith build p.owner.candidate r.scripts r.old (Batch.finish p r.shielded) r.recovery
 
 def historyFor (q : Scope) (c : Economics.Candidate) (w : Work) (trees : TreesAt) : Except Failure MMR :=
   History.construct q.before c.prepared.block w.effects.rows
@@ -88,10 +103,10 @@ def historyFor (q : Scope) (c : Economics.Candidate) (w : Work) (trees : TreesAt
 /-- Internal only. No exported function accepting an arbitrary tree triple,
 MMR or ledger can produce a publication ticket. -/
 private def issue (q : Scope) (c : Economics.Candidate) (w : Work) (a : Authorized)
-    (trees : TreesAt) (mmr : MMR) : Except Failure (Ready q) :=
+    (trees : TreesAt) (mmr : MMR) (assurance : Assurance := .individual) : Except Failure (Ready q) :=
   if q.before.sprout.valueBalance = a.ledger.balances.physical.sprout then
     let pools := assemble q.before.asState w.effects trees
-    .ok ⟨child q c.prepared.block w.header pools a.ledger mmr,a.resources.charges⟩
+    .ok ⟨child q c.prepared.block w.header pools a.ledger mmr,a.resources.charges,assurance⟩
   else .error (.provider "Sprout ledger disagreement")
 
 private def admit (q : Scope) : Except Failure Unit :=
@@ -128,7 +143,10 @@ private def comparison (mmr : MMR) : Except Failure (Option MMR) → Except Fail
   | .ok none => .ok ()
   | .ok (some observed) => (History.compare mmr observed).map fun _ => ()
 
-@[no_expose] def validateM [Monad m] (backend : Backend m) (q : Scope) :
+/-- Each collector supplies only the authorization inputs to one common
+candidate pipeline. Issuance remains after the tree, history and comparison gates. -/
+private def validateWithM [Monad m] (backend : Backend m) (q : Scope)
+    (checked : (c : Economics.Candidate) → Work → m (Except Failure (Authorized × Assurance))) :
     m (Except Failure (Ready q)) := do
   let .ok () := admit q | return .error (domainFailure q)
   backend.milestone "admitted"
@@ -141,25 +159,49 @@ private def comparison (mmr : MMR) : Except Failure (Option MMR) → Except Fail
     | .error e => return .error e
     | .ok w =>
       backend.milestone "planned"
-      match ← backend.collect c w.plan with
+      match ← checked c w with
       | .error e => return .error e
-      | .ok r =>
-        backend.milestone "collected"
-        match authorize backend.build c w r with
-        | .error e => return .error e
-        | .ok a =>
-          backend.milestone "authorized"
-          match ← Trees.run backend.sapling backend.action (saplingContext q backend.treeJob c)
-              (actionContext q backend.treeJob c) w.effects.inputs with
-          | .error e => return .error (constructionError e)
-          | .ok trees =>
-            backend.milestone "built"
-            match historyFor q c w trees with
+      | .ok (a, assurance) =>
+        backend.milestone "authorized"
+        match ← Trees.run backend.sapling backend.action (saplingContext q backend.treeJob c)
+            (actionContext q backend.treeJob c) w.effects.inputs with
+        | .error e => return .error (constructionError e)
+        | .ok trees =>
+          backend.milestone "built"
+          match historyFor q c w trees with
+          | .error e => return .error e
+          | .ok mmr =>
+            backend.milestone "constructed"
+            match comparison mmr (← backend.compare mmr) with
             | .error e => return .error e
-            | .ok mmr =>
-              backend.milestone "constructed"
-              match comparison mmr (← backend.compare mmr) with
-              | .error e => return .error e
-              | .ok _ => return issue q c w a trees mmr
+            | .ok _ => return issue q c w a trees mmr assurance
+
+private def readOrdinary [Monad m] (backend : Backend m) (c : Economics.Candidate) (w : Work) :
+    m (Except Failure (Authorized × Assurance)) := do
+  match ← backend.collect c w.plan with
+  | .error e => return .error e
+  | .ok r =>
+    backend.milestone "collected"
+    return (authorize backend.build c w r).map (·,Assurance.individual)
+
+@[no_expose] def validateM [Monad m] (backend : Backend m) (q : Scope) :
+    m (Except Failure (Ready q)) :=
+  validateWithM backend q (readOrdinary backend)
+
+private def readBatch [Monad m] (backend : BatchBackend m) (c : Economics.Candidate) (w : Work) :
+    m (Except Failure (Authorized × Assurance)) := do
+  let p := Parallel.Plan.ofPrepared backend.session backend.realization backend.limits c w.plan
+  match ← backend.collect p with
+  | .error e => return .error e
+  | .ok r =>
+    backend.ordinary.milestone "collected"
+    return (authorizeBatch backend.ordinary.build p r).map (·,⟨r.entries,r.audited,r.entries_positive⟩)
+
+/-- The only conditional issuance path: the collector cannot supply either a
+replacement plan or candidate. Strict collection produces real receipts, so
+the installed edge carries no conditional event in that mode. -/
+@[no_expose] def validateBatchM [Monad m] (backend : BatchBackend m) (q : Scope) :
+    m (Except Failure (Ready q)) :=
+  validateWithM backend.ordinary q (readBatch backend)
 
 end Zcash.Experimental.NU8.Acceptance

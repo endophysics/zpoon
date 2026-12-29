@@ -56,7 +56,7 @@ private def prepare (parentDir originalDir : System.FilePath)
     (← Zcash.Runtime.Historical.NoteTree.Backend.createSapling native).strict,
     (← Zcash.Runtime.Historical.NoteTree.Backend.create native).strict,
     shielded, #["python3", "-I", "-S", "-B", "tools/nu8_header_provider.py"], ← IO.mkRef 60000,
-    ← IO.mkRef k, ← IO.mkRef NU8OldScript.maxTranscriptBytes, some 2, none, true, true, false, .native, {}⟩
+    ← IO.mkRef k, ← IO.mkRef NU8OldScript.maxTranscriptBytes, some 2, none, true, true, false, .native, {}, none⟩
   try
     let parent ← unwrap "original H600 parent" (← NU8Acceptance.attempt providers sourceSession (← IO.mkRef #[]) id
       (scope before replay.controller.generation h600))
@@ -411,6 +411,22 @@ private def ownerControls (p : Parallel.Plan) : IO Unit := do
     lost.aggregate == .missing .abandoned && lost.prefix == some 2 && lost.check abandoned &&
     delivered.check issued && delivered.individual == .notRun && cert.tickets == [1])
     "loss/readback detached from its charged invocation or positive retry ran individuals"
+  let [first,second] := delivered.members | throw (IO.userError "expected two distinct Action occurrences")
+  let substituted : Member := {first with index := second.index}
+  let foreignIndex : Member := {second with index := first.index}
+  for roster in [[first], [first,first], [second,first], [first,substituted], [first,foreignIndex]] do
+    require (!({delivered with members := roster} : TicketReadback).check issued)
+      "omitted, duplicated, reordered or substituted physical Action read back as the original ticket"
+
+  let claimant ← NU8BatchOwner.createForTest session ⟨1, width, quota, .conditional⟩
+    (fun _ => pure (limbs 4 ++ limbs 5))
+  let openToken ← NU8BatchOwner.begin claimant p
+  let .ok (.inr _) ← NU8BatchOwner.run claimant openToken g
+    | throw (IO.userError "original H601 publication claim did not finish")
+  let sameParent ← NU8BatchOwner.begin claimant p
+  require (!(← NU8BatchOwner.claim claimant openToken) && (← NU8BatchOwner.claim claimant sameParent) &&
+    !(← NU8BatchOwner.claim claimant sameParent) && (← NU8BatchOwner.sessionRows claimant).length == 1)
+    "superseded or already claimed batch generation authorized publication"
 
   let single : Width := ⟨1, by decide, by decide⟩
   let audit ← NU8BatchOwner.createForTest session ⟨2, single, ⟨1, by decide⟩, .strict⟩

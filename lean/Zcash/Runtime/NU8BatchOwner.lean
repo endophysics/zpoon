@@ -105,6 +105,16 @@ public def retire (h : Handle) (t : Token p) : IO Unit := h.state.atomically do
   if let some live := state.live then
     if ← live.matches t then set (state.retire .cancelled)
 
+/-- Authorization does not escape its live generation between collection and
+the last candidate gate. Claim the still-current, fully settled owner once. -/
+public def claim (h : Handle) (t : Token p) : IO Bool := h.state.atomically do
+  let state ← get
+  let some live := state.live | return false
+  unless ← live.matches t do return false
+  if live.busy || live.pending.isSome then return false
+  set {state with live := none}
+  return true
+
 public def mode (h : Handle) : IO (Option Mode) := h.state.atomically do return (← get).mode
 
 /-- Disable or change batching without restoring any attempt credit or
