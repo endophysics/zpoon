@@ -138,7 +138,7 @@ private theorem accounting {m q child build c work replies a trees mmr i row v d
 
 /-- The original public Spend supplies the exact insertion and an eligible
 parent cut. No proof meaning, hidden amount or authentication path is needed. -/
-structure SpendStateAt (m : Meaning) (past : Branch.Path) (recent : List Occurrence) (q : Scope)
+structure SpendStateAt (m : Meaning) (past : Branch.Path) (recent : List SuffixOccurrence) (q : Scope)
     (child : State) (c : Economics.Candidate) (work : Work) (i j : Nat)
     (r : Coins.Resolved) (v : Joined) (owned : V7Sapling)
     (effect : Zcash.Pools.Sapling.WireV5.Spend.View) (a : Zcash.Encoding.Fields.Span) : Prop where

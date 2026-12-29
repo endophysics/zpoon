@@ -16,7 +16,7 @@ def issuedScope (edge : RetainedCore.Edge) : Scope :=
 requests would not identify the accepted child at a non-tip position. -/
 private theorem pairedHistory {m past tip} (start : Fidelity m (embed past.state))
     (active : Active m past tip) :
-    ∃ xs, Chain m (embed past.state) xs tip.state.view ∧
+    ∃ xs, SuffixChain m (embed past.state) xs tip.state.view ∧
       xs.map (fun x => (x.request,x.child)) = tip.records.map (fun e => (issuedScope e,e.checked.after)) := by
   induction active with
   | root atStart =>
@@ -25,7 +25,7 @@ private theorem pairedHistory {m past tip} (start : Fidelity m (embed past.state
     exact ⟨[],.origin,rfl⟩
   | next _ _ sound ih =>
     obtain ⟨xs,trace,order⟩ := ih
-    obtain ⟨_,_,_,_,_,_,_,step⟩ := sound (trace.fidelity start)
+    obtain ⟨_,_,_,_,_,_,_,step⟩ := sound (trace.project.fidelity start)
     exact ⟨_,.next trace step,congrArg (_ :: ·) order⟩
 
 /-- Reopen one exact retained edge. Its state maps, only the history before
@@ -39,8 +39,8 @@ structure RetainedEdge (m : Meaning) (past : Branch.Path) (records : List Retain
     Source (ProtocolPedersen.meaning m) (issuedScope edge) edge.checked.after
 
 theorem retainedEdge {m past tip n edge}
-    (fixed : UtxoProvenance.FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash
-      Zcash.Primitives.Pedersen.Protocol.tree (Branch.occurrences past) past.state)
+    (fixed : Branch.BranchHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla
+      Zcash.Primitives.Pedersen.Protocol.tree past)
     (initial : SaplingTreeValidation.InitialRootAgreement Zcash.Primitives.Pedersen.Protocol.tree past.state.profile)
     (start : Fidelity (ProtocolPedersen.meaning m) (embed past.state))
     (active : Active (ProtocolPedersen.meaning m) past tip) (hit : tip.records[n]? = some edge) :
@@ -56,7 +56,7 @@ theorem retainedEdge {m past tip n edge}
     obtain ⟨qEq,sEq⟩ := Prod.mk.inj eq
     obtain ⟨within,read⟩ := List.getElem?_eq_some_iff.mp found
     have drop : xs.drop n = e :: xs.drop (n+1) := by rw [List.drop_eq_getElem_cons within,read]
-    obtain ⟨prior,build,c,w,r,a,trees,mmr,step,_,_,_⟩ := Chain.edge trace n drop
+    obtain ⟨prior,build,c,w,r,a,trees,mmr,step,_⟩ := SuffixChain.edge trace n drop
     have tail := congrArg (List.drop (n+1)) pairs
     rw [← List.map_drop,← List.map_drop] at tail
     exact ⟨hit,_,qEq ▸ (show Parent m past _ e.request.before from ⟨fixed,initial,start,prior⟩),tail,
@@ -70,15 +70,15 @@ theorem acrossEdge {m pr root image n edge}
     (hit : image.recent[n]? = some edge) : RetainedEdge m image.past image.recent n edge := by
   have active : image.recent ≠ [] := by intro nil; simp [nil] at hit
   have base : ConcretePedersen.checkProfile image.past.state.profile = true := across.certified.deployment ▸ profile
-  exact retainedEdge (m := m) across.certified.past.sapling ((ConcretePedersen.profile_iff _).mp base)
+  exact retainedEdge (m := m) across.certified.past ((ConcretePedersen.profile_iff _).mp base)
     (across.activation active).2.2 across.certified.suffix hit
 
 /-- The selected replacement is the actual atomic switch, including the
 rechecked original suffix; a refused switch retains its old mathematical
 history, while a live old-generation handle is always retired. -/
 theorem replacementEdge {m past c hs inputs n edge} {check : RetainedCore.Checker Id}
-    (fixed : UtxoProvenance.FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash
-      Zcash.Primitives.Pedersen.Protocol.tree (Branch.occurrences past) past.state)
+    (fixed : Branch.BranchHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla
+      Zcash.Primitives.Pedersen.Protocol.tree past)
     (initial : SaplingTreeValidation.InitialRootAgreement Zcash.Primitives.Pedersen.Protocol.tree past.state.profile)
     (start : Fidelity (ProtocolPedersen.meaning m) (embed past.state))
     (active : Active (ProtocolPedersen.meaning m) past c.active)

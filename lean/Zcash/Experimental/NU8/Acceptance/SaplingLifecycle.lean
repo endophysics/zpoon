@@ -12,7 +12,7 @@ open Zcash.Transaction.Digest.V7 (Joined)
 /-- The caller starts at the transaction index in the accepted original
 block. Its resolver row, bounded original envelope and proof job need not
 be supplied. A local Spend index refers to that envelope's actual owner. -/
-def SpendSelection (m : Meaning) (past : Branch.Path) (recent : List Occurrence) (q : Scope)
+def SpendSelection (m : Meaning) (past : Branch.Path) (recent : List SuffixOccurrence) (q : Scope)
     (child : State) (c : Economics.Candidate) (work : Work) (replies : Answers) : Prop :=
   ∀ (i : Nat) tx, c.prepared.block.view.transactions[i]? = some (.v7 tx) →
     ∃ row view digests, c.prepared.proposal.rows[i]? = some row ∧

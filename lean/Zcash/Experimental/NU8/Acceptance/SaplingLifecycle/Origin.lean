@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.History
+public import Zcash.Chain.Historical.SaplingLifecycle.Retained
 
 @[expose] public section
 
@@ -10,6 +11,7 @@ open Zcash.Types Zcash.Chain.Historical Zcash.Validation.Historical UtxoProvenan
 open Zcash.Pools.Sapling.Statement
 open Zcash.Pools.Sapling.NoteTree (Node referenceRoot PathCollision concreteCompression)
 open Zcash.Primitives.Pedersen.Protocol (tree onCurve_ne_uncommitted)
+open Zcash.Primitives.Blake2b256.Model (hash)
 open CheckedHistory (AcceptedOccurrence)
 open ShieldedState (Bundle Events Site Field)
 
@@ -125,32 +127,23 @@ private theorem sourceSlot {m q s build c w r a trees mmr i}
   have eq := Option.some.inj (atRow.symm.trans selected)
   exact ⟨tx,atTx,by simpa only [Block.Resolver.occurrence,ord,src,eq] using original⟩
 
-/-- The output and its verification can bind to the same transition,
-with its plan and receipts indexed by that transition's actual parameters. -/
-structure OutputTransition (m : Meaning) (position : Nat) (leaf : Node) (e : Occurrence)
-    (i j : Nat) (tx : Block.Wire.Tx) (row : Coins.Resolved) (o : Zcash.Pools.Sapling.WireV5.Output.View)
+/-- The suffix creator is selected by block split, transaction index and
+Output index. The same transition supplies the original resolver proposal,
+actual call schedule and replies, and the absolute installed tree position. -/
+structure ModernOutputAt (m : Meaning) (past : Branch.Path) (suffix : List SuffixOccurrence)
+    (position : Nat) (leaf : Node) (e : SuffixOccurrence) (i j : Nat)
+    (tx : Block.Wire.Tx) (row : Coins.Resolved) (o : Zcash.Pools.Sapling.WireV5.Output.View)
     (build : Authorization.PQ.Build) (c : Economics.Candidate) (w : Work) (r : Answers)
     (a : Authorized) (trees : TreesAt) (mmr : MMR) (old : Leaves) : Prop where
+  selected : ∃ newer earlier, suffix = newer ++ e :: earlier ∧
+    Parent m past earlier e.request.before
   step : Transition (ProtocolPedersen.meaning m) e.request e.child build c w r a trees mmr
-  rows : e.rows = c.prepared.proposal.rows
-  events : e.events = w.effects.rows
-  block : e.block = c.prepared.block
+  transcript : e = SuffixOccurrence.ofTransition e.request c w r e.child
   rowAt : c.prepared.proposal.rows[i]? = some row
   output : ProtocolPedersen.OutputAt e.request e.child c w old tx row.frame i j o leaf
   absolute : ProtocolPedersen.outputPosition e.request c i j = position
 
-/-- The suffix creator is selected by block split, transaction index and
-Output index, with the original resolver proposal, actual authorization
-result, and exact absolute installed tree position retained. -/
-structure ModernOutputAt (m : Meaning) (past : Branch.Path) (suffix : List Occurrence)
-    (position : Nat) (leaf : Node) (e : Occurrence) (i j : Nat)
-    (tx : Block.Wire.Tx) (row : Coins.Resolved) (o : Zcash.Pools.Sapling.WireV5.Output.View) : Prop where
-  selected : ∃ newer earlier, suffix = newer ++ e :: earlier ∧
-    Parent m past earlier e.request.before
-  transition : ∃ build c w r a trees mmr old,
-    OutputTransition m position leaf e i j tx row o build c w r a trees mmr old
-
-private theorem locateBlock {old : List AcceptedOccurrence} {xs : List Occurrence} {n : Nat} {cmu : Hash32}
+private theorem locateBlock {old : List AcceptedOccurrence} {xs : List SuffixOccurrence} {n : Nat} {cmu : Hash32}
     (hit : (commitments old xs)[n]? = some cmu) :
     (SaplingHistory.commitments old)[n]? = some cmu ∨
     ∃ newer e earlier offset, xs = newer ++ e :: earlier ∧ n = (commitments old earlier).length + offset ∧
@@ -168,11 +161,11 @@ private theorem locateBlock {old : List AcceptedOccurrence} {xs : List Occurrenc
       rw [List.getElem?_append_right after] at hit
       exact .inr ⟨[],e,xs,_,rfl,(Nat.add_sub_of_le after).symm,hit⟩
 
-theorem Chain.edge {m start xs s e earlier} (trace : Chain m start xs s) (n : Nat)
+theorem SuffixChain.edge {m start xs s e earlier} (trace : SuffixChain m start xs s) (n : Nat)
     (hit : xs.drop n = e :: earlier) :
-    Chain m start earlier e.request.before ∧
+    SuffixChain m start earlier e.request.before ∧
       ∃ build c w r a trees mmr, Transition m e.request e.child build c w r a trees mmr ∧
-        e.rows = c.prepared.proposal.rows ∧ e.events = w.effects.rows ∧ e.block = c.prepared.block := by
+        e = SuffixOccurrence.ofTransition e.request c w r e.child := by
   induction trace generalizing n with
   | origin => simp at hit
   | @next prior q out build c w r a trees mmr trace step ih =>
@@ -180,16 +173,18 @@ theorem Chain.edge {m start xs s e earlier} (trace : Chain m start xs s) (n : Na
     | zero =>
       have eq := List.cons.inj (show _ :: prior = e :: earlier from hit)
       obtain ⟨rfl,rfl⟩ := eq
-      exact ⟨trace,build,c,w,r,a,trees,mmr,step,rfl,rfl,rfl⟩
+      exact ⟨trace,build,c,w,r,a,trees,mmr,step,rfl⟩
     | succ n => exact ih n hit
 
 private theorem modernOutput {m past suffix s newer e earlier n off leaf} (parent : Parent m past suffix s)
     (split : suffix = newer ++ e :: earlier) (position : n = (commitments (Branch.occurrences past) earlier).length + off)
     (found : (commitmentsOf e)[off]? = some (encodeBase leaf)) :
-    ∃ i j tx row o, ModernOutputAt m past suffix n leaf e i j tx row o := by
-  obtain ⟨trace,build,c,w,r,a,trees,mmr,step,rows,events,block⟩ :=
-    Chain.edge (e := e) (earlier := earlier) parent.chain newer.length (by simp [split])
-  have prior : Parent m past earlier e.request.before := ⟨parent.fixed,parent.initial,parent.start,trace⟩
+    ∃ i j tx row o build c w r a trees mmr old,
+      ModernOutputAt m past suffix n leaf e i j tx row o build c w r a trees mmr old := by
+  obtain ⟨trace,build,c,w,r,a,trees,mmr,step,transcript⟩ :=
+    SuffixChain.edge (e := e) (earlier := earlier) parent.chain newer.length (by simp [split])
+  have events : e.events = w.effects.rows := congrArg (fun x : SuffixOccurrence => x.events) transcript
+  have prior : Parent m past earlier e.request.before := ⟨parent.history,parent.initial,parent.start,trace⟩
   obtain ⟨old, rep, enc⟩ := prior.represented
   have lifted : ∃ site, (ShieldedState.commitments .sapling w.effects.rows)[off]? = some site ∧
       site.field.value = encodeBase leaf := by
@@ -228,38 +223,40 @@ private theorem modernOutput {m past suffix s newer e earlier n off leaf} (paren
   simp only [List.length_map] at size
   have absolute : ProtocolPedersen.outputPosition e.request c i j = n := by
     rw [ProtocolPedersen.outputPosition,parentCount,size,← offsetEq,position]
-  exact ⟨i,j,tx,row,o,⟨newer,earlier,split,prior⟩,
-    build,c,w,r,a,trees,mmr,old,⟨step,rows,events,block,atRow,sameLeaf ▸ installed,absolute⟩⟩
+  exact ⟨i,j,tx,row,o,build,c,w,r,a,trees,mmr,old,
+    ⟨⟨newer,earlier,split,prior⟩,step,transcript,atRow,sameLeaf ▸ installed,absolute⟩⟩
 
 /-- The prefix and suffix alternatives retain different original-byte
 adapters. Neither tries to reinterpret a historical V4 transaction as V5. -/
 inductive OutputOrigin (m : Meaning) (past : Branch.Path) (old : List AcceptedOccurrence)
-    (suffix : List Occurrence) (n : Nat) (leaf : Node) : Prop where
-  | historical {site cut} (trace : FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash tree old cut)
-      (initial : SaplingTreeValidation.InitialRootAgreement tree cut.profile)
-      (source : SaplingOutputAt m.sha Zcash.Primitives.Blake2b256.Model.hash old n leaf site) :
+    (suffix : List SuffixOccurrence) (n : Nat) (leaf : Node) : Prop where
+  | historical {site edge call} (source : SaplingOutputAt m.sha hash old n leaf site)
+      (retained : RetainedSaplingCreator m.sha hash past old site edge call) :
       OutputOrigin m past old suffix n leaf
-  | modern {e i j tx row o} (source : ModernOutputAt m past suffix n leaf e i j tx row o) :
+  | modern {e i j tx row o build c w r a trees mmr prior}
+      (source : ModernOutputAt m past suffix n leaf e i j tx row o build c w r a trees mmr prior) :
       OutputOrigin m past old suffix n leaf
 
 theorem AnchorCut.outputOrigin {m past recent s anchor old suffix n leaf}
     (parent : Parent m past recent s) (cut : AnchorCut m past recent anchor old suffix)
     (found : (commitments old suffix)[n]? = some (encodeBase leaf)) : OutputOrigin m past old suffix n leaf := by
   cases cut.source with
-  | historical _ trace profile _ _ =>
+  | historical _ trace _ _ _ =>
     obtain ⟨site,source⟩ := trace.byteOrigin (by simpa [commitments] using found)
-    exact .historical trace (profile ▸ parent.initial) source
-  | modern split trace root =>
+    obtain ⟨edge,call,retained⟩ := source.selectRetainedCreator parent.history (List.take_prefix _ _) parent.initial
+    exact .historical source retained
+  | modern _ trace _ =>
     rcases locateBlock found with historical | ⟨newer,e,earlier,off,split',position,hit⟩
     · obtain ⟨site,source⟩ := parent.fixed.byteOrigin historical
-      exact .historical parent.fixed parent.initial source
-    · obtain ⟨i,j,tx,row,o,source⟩ := modernOutput
-        (show Parent m past _ _ from ⟨parent.fixed,parent.initial,parent.start,trace⟩) split' position hit
+      obtain ⟨edge,call,retained⟩ := source.selectRetainedCreator parent.history ⟨[],List.append_nil _⟩ parent.initial
+      exact .historical source retained
+    · obtain ⟨i,j,tx,row,o,build,c,w,r,a,trees,mmr,prior,source⟩ := modernOutput
+        (show Parent m past _ _ from ⟨parent.history,parent.initial,parent.start,trace⟩) split' position hit
       exact .modern source
 
 /-- A local Pedersen discrepancy on these particular path queries and
 reference leaves, not a hypothesis of canonical circuit inputs. -/
-def PathDiscrepancy (old : List AcceptedOccurrence) (suffix : List Occurrence) (w : SpendWitness) : Prop :=
+def PathDiscrepancy (old : List AcceptedOccurrence) (suffix : List SuffixOccurrence) (w : SpendWitness) : Prop :=
   ∃ leaves, leaves.map encodeBase = commitments old suffix ∧
     PathCollision tree Concrete.primitives leaves w.path w.oldCommitment.u
 

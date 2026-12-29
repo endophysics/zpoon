@@ -2,6 +2,7 @@ module
 
 public import Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory
 public import Zcash.Chain.Historical.SaplingLifecycle.Origin
+public import Zcash.Chain.Historical.BranchHistoryProofs
 
 @[expose] public section
 
@@ -12,6 +13,29 @@ open Zcash.Pools.Sapling.Statement (encodeBase decodeBase decodeBase_encodeBase)
 open Zcash.Pools.Sapling.NoteTree (Node referenceRoot depth)
 open Zcash.Primitives.Pedersen.Protocol (tree)
 open CheckedHistory (AcceptedOccurrence)
+
+/-- The general ancestry record projects away the authorization transcript.
+The lifecycle history retains it from the same accepted transition, so a
+matching block and child cannot substitute another plan or receipt list. -/
+structure SuffixOccurrence extends Occurrence where
+  plan : MixedShielded.Plan
+  shielded : List MixedShielded.Evidence
+
+def SuffixOccurrence.ofTransition (q : Scope) (c : Economics.Candidate) (w : Work) (r : Answers)
+    (out : State) : SuffixOccurrence :=
+  ⟨⟨q,c.prepared.proposal.rows,w.effects.rows,c.prepared.block,out⟩,w.plan,r.shielded⟩
+
+inductive SuffixChain (m : Meaning) (start : State) : List SuffixOccurrence → State → Prop where
+  | origin : SuffixChain m start [] start
+  | next {prior q out build c w r a trees mmr} : SuffixChain m start prior q.before →
+      Transition m q out build c w r a trees mmr →
+      SuffixChain m start (SuffixOccurrence.ofTransition q c w r out :: prior) out
+
+theorem SuffixChain.project {m start xs s} (h : SuffixChain m start xs s) :
+    Chain m start (xs.map SuffixOccurrence.toOccurrence) s := by
+  induction h with
+  | origin => exact .origin
+  | next _ step ih => exact .next ih step
 
 /-- Retention is newest-first; the two Sapling streams and root registrations
 are oldest-first. In particular neither stream is cut by an MMR reset. -/
@@ -28,50 +52,54 @@ theorem chronological_append (read : α → List β) (newer earlier : List α) :
     chronological read (newer ++ earlier) = chronological read earlier ++ chronological read newer := by
   simp [chronological, List.reverse_append]
 
-def commitmentsOf (e : Occurrence) : List Hash32 :=
+def commitmentsOf (e : SuffixOccurrence) : List Hash32 :=
   (ShieldedState.commitments .sapling e.events).map (·.field.value)
 
-def keysOf (e : Occurrence) : List Hash32 := ShieldedState.Inventory.keys .sapling e.events
+def keysOf (e : SuffixOccurrence) : List Hash32 := ShieldedState.Inventory.keys .sapling e.events
 
-def rootsOf (e : Occurrence) : List Hash32 := [e.child.sapling.current.root]
+def rootsOf (e : SuffixOccurrence) : List Hash32 := [e.child.sapling.current.root]
 
-def commitments (old : List AcceptedOccurrence) (recent : List Occurrence) : List Hash32 :=
+def commitments (old : List AcceptedOccurrence) (recent : List SuffixOccurrence) : List Hash32 :=
   SaplingHistory.commitments old ++ chronological commitmentsOf recent
 
-def keys (old : List AcceptedOccurrence) (recent : List Occurrence) : List Hash32 :=
+def keys (old : List AcceptedOccurrence) (recent : List SuffixOccurrence) : List Hash32 :=
   SaplingHistory.nullifiers old ++ chronological keysOf recent
 
 def roots (profile : Zcash.Network.Historical.Profile) (old : List AcceptedOccurrence)
-    (recent : List Occurrence) : List Hash32 :=
+    (recent : List SuffixOccurrence) : List Hash32 :=
   SaplingHistory.anchorValues profile old ++ chronological rootsOf recent
 
-@[simp] theorem commitments_cons (old : List AcceptedOccurrence) (e : Occurrence) (recent : List Occurrence) :
+@[simp] theorem commitments_cons (old : List AcceptedOccurrence) (e : SuffixOccurrence) (recent : List SuffixOccurrence) :
     commitments old (e :: recent) = commitments old recent ++ commitmentsOf e := by
   simp [commitments, List.append_assoc]
 
-@[simp] theorem keys_cons (old : List AcceptedOccurrence) (e : Occurrence) (recent : List Occurrence) :
+@[simp] theorem keys_cons (old : List AcceptedOccurrence) (e : SuffixOccurrence) (recent : List SuffixOccurrence) :
     keys old (e :: recent) = keys old recent ++ keysOf e := by
   simp [keys, List.append_assoc]
 
 @[simp] theorem roots_cons (profile : Zcash.Network.Historical.Profile) (old : List AcceptedOccurrence)
-    (e : Occurrence) (recent : List Occurrence) :
+    (e : SuffixOccurrence) (recent : List SuffixOccurrence) :
     roots profile old (e :: recent) = roots profile old recent ++ rootsOf e := by
   simp [roots, List.append_assoc]
 
 /-- The state installed by the connected parent history, not a purported
 snapshot at the selected Spend's (possibly much older) anchor. -/
-structure Parent (m : Meaning) (past : Branch.Path) (recent : List Occurrence) (s : State) : Prop where
-  fixed : FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash tree
-    (Branch.occurrences past) past.state
+structure Parent (m : Meaning) (past : Branch.Path) (recent : List SuffixOccurrence) (s : State) : Prop where
+  history : Branch.BranchHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla tree past
   initial : SaplingTreeValidation.InitialRootAgreement tree past.state.profile
   start : Fidelity (ProtocolPedersen.meaning m) (embed past.state)
-  chain : Chain (ProtocolPedersen.meaning m) (embed past.state) recent s
+  chain : SuffixChain (ProtocolPedersen.meaning m) (embed past.state) recent s
+
+theorem Parent.fixed {m past recent s} (parent : Parent m past recent s) :
+    FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash tree
+      (Branch.occurrences past) past.state :=
+  parent.history.sapling
 
 theorem Parent.next {m past recent q s build c w r a trees mmr}
     (parent : Parent m past recent q.before)
     (step : Transition (ProtocolPedersen.meaning m) q s build c w r a trees mmr) :
-    Parent m past (⟨q,c.prepared.proposal.rows,w.effects.rows,c.prepared.block,s⟩ :: recent) s :=
-  ⟨parent.fixed,parent.initial,parent.start,.next parent.chain step⟩
+    Parent m past (SuffixOccurrence.ofTransition q c w r s :: recent) s :=
+  ⟨parent.history,parent.initial,parent.start,.next parent.chain step⟩
 
 theorem stepFresh {m q s build c w r a trees mmr}
     (step : Transition m q s build c w r a trees mmr) :
@@ -100,7 +128,7 @@ theorem Parent.inventory {m past recent s} (parent : Parent m past recent s) :
     exact ⟨fun k v => (stepKeys step k v).trans (after k v), distinct⟩
 
 private theorem representChain {m past xs s old}
-    (trace : Chain (ProtocolPedersen.meaning m) (embed past.state) xs s)
+    (trace : SuffixChain (ProtocolPedersen.meaning m) (embed past.state) xs s)
     (base : Represents (ProtocolPedersen.meaning m) (embed past.state) old)
     (ordered : old.sapling.map encodeBase = SaplingHistory.commitments (Branch.occurrences past)) :
     ∃ ys, Represents (ProtocolPedersen.meaning m) s ys ∧
@@ -134,7 +162,7 @@ theorem Parent.tree {m past recent s} (parent : Parent m past recent s) :
 historical source is the prescribed initial root. A modern registration owns
 its exact accepted child and precedes every edge in `newer`. -/
 inductive AnchorSource (m : Meaning) (past : Branch.Path) (anchor : Hash32) :
-    List Occurrence → List AcceptedOccurrence → List Occurrence → Prop where
+    List SuffixOccurrence → List AcceptedOccurrence → List SuffixOccurrence → Prop where
   | historical {recent n cut}
       (registered : (SaplingHistory.anchorValues past.state.profile (Branch.occurrences past))[n]? = some anchor)
       (trace : FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash tree
@@ -144,7 +172,7 @@ inductive AnchorSource (m : Meaning) (past : Branch.Path) (anchor : Hash32) :
       AnchorSource m past anchor recent ((Branch.occurrences past).take n) []
   | modern {recent newer original earlier}
       (records : recent = newer ++ original :: earlier)
-      (trace : Chain (ProtocolPedersen.meaning m) (embed past.state) (original :: earlier) original.child)
+      (trace : SuffixChain (ProtocolPedersen.meaning m) (embed past.state) (original :: earlier) original.child)
       (root : original.child.sapling.current.root = anchor) :
       AnchorSource m past anchor recent (Branch.occurrences past) (original :: earlier)
 
@@ -155,8 +183,8 @@ theorem AnchorSource.extend {m past anchor recent old suffix e}
   | @modern newer original earlier records trace root =>
     exact .modern (newer := e :: newer) (congrArg (e :: ·) records) trace root
 
-structure AnchorCut (m : Meaning) (past : Branch.Path) (recent : List Occurrence)
-    (anchor : Hash32) (old : List AcceptedOccurrence) (suffix : List Occurrence) : Prop where
+structure AnchorCut (m : Meaning) (past : Branch.Path) (recent : List SuffixOccurrence)
+    (anchor : Hash32) (old : List AcceptedOccurrence) (suffix : List SuffixOccurrence) : Prop where
   source : AnchorSource m past anchor recent old suffix
   tree : ∃ leaves : List Node, leaves.map encodeBase = commitments old suffix ∧
     leaves.length ≤ Zcash.Pools.Orchard.NoteTree.capacity depth ∧ encodeBase (referenceRoot tree leaves) = anchor
@@ -181,8 +209,8 @@ theorem Parent.historicalCut {m past recent s n anchor} (parent : Parent m past 
   exact ⟨.historical registered trace profile height root,leaves,by simpa [commitments] using encoded,
     tree_bound rep,(tree_root rep).trans root⟩
 
-theorem Chain.drop {m start xs s e earlier} (trace : Chain m start xs s) (n : Nat)
-    (hit : xs.drop n = e :: earlier) : Chain m start (e :: earlier) e.child := by
+theorem SuffixChain.drop {m start xs s e earlier} (trace : SuffixChain m start xs s) (n : Nat)
+    (hit : xs.drop n = e :: earlier) : SuffixChain m start (e :: earlier) e.child := by
   induction trace generalizing n with
   | origin => simp at hit
   | @next prior q out build c w r a trees mmr trace step ih =>
@@ -198,31 +226,53 @@ other accepted registrations share that root. -/
 theorem Parent.modernCut {m past recent s newer e earlier} (parent : Parent m past recent s)
     (records : recent = newer ++ e :: earlier) :
     AnchorCut m past recent e.child.sapling.current.root (Branch.occurrences past) (e :: earlier) := by
-  have trace := Chain.drop (e := e) (earlier := earlier) parent.chain newer.length (by simp [records])
+  have trace := SuffixChain.drop (e := e) (earlier := earlier) parent.chain newer.length (by simp [records])
   obtain ⟨leaves, enc, rep⟩ := (show Parent m past (e :: earlier) e.child from
-    ⟨parent.fixed,parent.initial,parent.start,trace⟩).tree
+    ⟨parent.history,parent.initial,parent.start,trace⟩).tree
   exact ⟨.modern records trace rfl,leaves,enc,tree_bound rep,tree_root rep⟩
 
+/-- Choose a particular registration in the parent, not a purported tree
+snapshot or a root assumed to identify a unique history. -/
+inductive AnchorRegistration (past : Branch.Path) (recent : List SuffixOccurrence) (anchor : Hash32) :
+    List AcceptedOccurrence → List SuffixOccurrence → Prop where
+  | historical {n}
+      (registered : (SaplingHistory.anchorValues past.state.profile (Branch.occurrences past))[n]? = some anchor) :
+      AnchorRegistration past recent anchor ((Branch.occurrences past).take n) []
+  | modern {newer e earlier}
+      (records : recent = newer ++ e :: earlier) (root : e.child.sapling.current.root = anchor) :
+      AnchorRegistration past recent anchor (Branch.occurrences past) (e :: earlier)
+
+theorem AnchorCut.registration {m past recent anchor old suffix} (cut : AnchorCut m past recent anchor old suffix) :
+    AnchorRegistration past recent anchor old suffix := by
+  cases cut.source with
+  | historical registered => exact .historical registered
+  | modern records _ root => exact .modern records root
+
+theorem Parent.anchorCut {m past recent s anchor old suffix} (parent : Parent m past recent s)
+    (choice : AnchorRegistration past recent anchor old suffix) : AnchorCut m past recent anchor old suffix := by
+  cases choice with
+  | historical registered => exact parent.historicalCut registered
+  | modern records root => exact root ▸ parent.modernCut records
+
 private theorem anchors_at {m past xs s key value}
-    (fixed : FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash tree
-      (Branch.occurrences past) past.state)
+    (history : Branch.BranchHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla tree past)
     (initial : SaplingTreeValidation.InitialRootAgreement tree past.state.profile)
     (start : Fidelity (ProtocolPedersen.meaning m) (embed past.state))
-    (chain : Chain (ProtocolPedersen.meaning m) (embed past.state) xs s)
-    (raw : registered .sapling (embed past.state) key xs = some value) :
+    (chain : SuffixChain (ProtocolPedersen.meaning m) (embed past.state) xs s)
+    (raw : registered .sapling (embed past.state) key (xs.map SuffixOccurrence.toOccurrence) = some value) :
     value = key ∧ key ∈ roots past.state.profile (Branch.occurrences past) xs ∧
       ∃ old suffix, AnchorCut m past xs key old suffix := by
   induction chain with
   | origin =>
-    obtain ⟨same,n,_,reg,_⟩ := fixed.anchorTree initial raw
+    obtain ⟨same,n,_,reg,_⟩ := history.sapling.anchorTree initial raw
     exact ⟨same,by simpa [roots] using List.mem_of_getElem? reg,_,_,
-      (show Parent m past [] (embed past.state) from ⟨fixed,initial,start,.origin⟩).historicalCut reg⟩
+      (show Parent m past [] (embed past.state) from ⟨history,initial,start,.origin⟩).historicalCut reg⟩
   | @next prior q out build c w r a trees mmr trace step ih =>
-    let e : Occurrence := ⟨q,c.prepared.proposal.rows,w.effects.rows,c.prepared.block,out⟩
+    let e := SuffixOccurrence.ofTransition q c w r out
     change (if e.child.sapling.current.root = key then some e.child.sapling.current.root
-      else registered .sapling (embed past.state) key prior) = some value at raw
+      else registered .sapling (embed past.state) key (prior.map SuffixOccurrence.toOccurrence)) = some value at raw
     by_cases same : e.child.sapling.current.root = key
-    · have h : Parent m past (e :: prior) e.child := ⟨fixed,initial,start,.next trace step⟩
+    · have h : Parent m past (e :: prior) e.child := ⟨history,initial,start,.next trace step⟩
       exact ⟨(Option.some.inj (by simpa only [ite_eq_left same] using raw)).symm.trans same,
         by rw [roots_cons]; exact List.mem_append_right _ (List.mem_singleton.mpr same.symm),
         _,_,same ▸ h.modernCut (newer := []) (e := e) rfl⟩
@@ -233,7 +283,7 @@ theorem Parent.anchorsExact {m past xs s} (parent : Parent m past xs s) :
     ShieldedInventory.Exact s.sapling.anchors (roots past.state.profile (Branch.occurrences past) xs) := by
   intro key value
   change (ShieldedState.Pool.sapling.parent s.asState).anchors[key]? = some value ↔ _
-  rw [(parent.chain.pool_lookup .sapling key).1]
+  rw [(parent.chain.project.pool_lookup .sapling key).1]
   have base := (SaplingHistory.inventory parent.fixed.mixed.sourceShieldedHistory).anchors
   have trace := parent.chain
   clear parent
@@ -242,9 +292,9 @@ theorem Parent.anchorsExact {m past xs s} (parent : Parent m past xs s) :
     change past.state.sapling.anchors[key]? = some value ↔ _
     simpa [roots] using base key value
   | @next prior q out build c w r a trees mmr trace step ih =>
-    let e : Occurrence := ⟨q,c.prepared.proposal.rows,w.effects.rows,c.prepared.block,out⟩
+    let e := SuffixOccurrence.ofTransition q c w r out
     change (if e.child.sapling.current.root = key then some e.child.sapling.current.root
-      else registered .sapling (embed past.state) key prior) = some value ↔
+      else registered .sapling (embed past.state) key (prior.map SuffixOccurrence.toOccurrence)) = some value ↔
       value = key ∧ key ∈ roots past.state.profile (Branch.occurrences past) (e :: prior)
     rw [roots_cons, List.mem_append]
     by_cases same : e.child.sapling.current.root = key
@@ -256,7 +306,7 @@ theorem Parent.anchor {m past xs s key value} (parent : Parent m past xs s)
     (lookup : s.sapling.anchors[key]? = some value) :
     value = key ∧ key ∈ roots past.state.profile (Branch.occurrences past) xs ∧
       ∃ old suffix, AnchorCut m past xs key old suffix :=
-  anchors_at parent.fixed parent.initial parent.start parent.chain
-    ((parent.chain.pool_lookup .sapling key).1.symm.trans lookup)
+  anchors_at parent.history parent.initial parent.start parent.chain
+    ((parent.chain.project.pool_lookup .sapling key).1.symm.trans lookup)
 
 end Zcash.Experimental.NU8.Acceptance.SaplingLifecycle

@@ -17,7 +17,7 @@ open SaplingAuthorization (Witnesses)
 /-- The selected original Spend, before interpreting a proof witness. Both
 signed contexts, the exact typed plan rows and receipts, and the same parent
 history belong to one reached transition. -/
-structure AcceptedSpend (m : Meaning) (past : Branch.Path) (recent : List Occurrence) (q : Scope)
+structure AcceptedSpend (m : Meaning) (past : Branch.Path) (recent : List SuffixOccurrence) (q : Scope)
     (child : State) (c : Economics.Candidate) (work : Work) (replies : Answers)
     (i j : Nat) (tx : Zcash.Transaction.V7.Envelope.View) (row : Coins.Resolved) (v : Joined)
     (s : Computed) (bs : List Bundle) (k : Nat) (b : SaplingPlan) (rep : SaplingRepresentation)
@@ -26,6 +26,7 @@ structure AcceptedSpend (m : Meaning) (past : Branch.Path) (recent : List Occurr
   verifier : V7SpendAt i row v s b rep e j effect x
   state : SpendStateAt m past recent q child c work i j row v b.source effect a
   anchor : decodeBase (ShieldedState.anchorValue b.source.owner.authCursor.bytes a) = some (rep.spend x).anchor
+  parent : Parent m past recent q.before
 
 theorem selectSpend {m past recent q child build c work replies authorized trees mmr} {i j : Nat}
     {tx : Zcash.Transaction.V7.Envelope.View} {row : Coins.Resolved} {v : Joined} {digests}
@@ -43,9 +44,18 @@ theorem selectSpend {m past recent q child build c work replies authorized trees
   obtain ⟨a, span, decoded⟩ := use.anchorAt selected
   have ord : row.frame.request.ordinal = i := congrArg Coins.Occurrence.ordinal use.source.coins.request
   exact ⟨s,bs,k,b,rep,e,x,a,owned,use,selected,
-    spendStateAt parent step atRow ord body use.owner atEffect span,decoded⟩
+    spendStateAt parent step atRow ord body use.owner atEffect span,decoded,parent⟩
 
 variable {m past recent q child c work replies i j tx row v s bs k b rep e effect x a}
+
+/-- The checked Spend supplies an eligible registration in its actual
+parent. A client may also select a different eligible registration of the
+same anchor explicitly, without identifying two cuts by root equality. -/
+theorem AcceptedSpend.anchorRegistration
+    (accepted : AcceptedSpend m past recent q child c work replies i j tx row v s bs k b rep e effect x a) :
+    ∃ old suffix, AnchorRegistration past recent (ShieldedState.anchorValue b.source.owner.authCursor.bytes a) old suffix := by
+  obtain ⟨old,suffix,cut⟩ := accepted.state.cut
+  exact ⟨old,suffix,cut.registration⟩
 
 /-- Both the zero and nonzero branches use this one ordered proof assignment.
 Binding, when needed for stronger accounting, is a separate premise. -/
@@ -86,23 +96,24 @@ failure or an original creator with its associated Output witness. The zero
 case needs none of those creator proof laws to derive its state consequences. -/
 theorem ConcreteSpend.nonzero {old suffix model}
     (spend : ConcreteSpend accepted extract assignment w)
-    (parent : Parent m past recent q.before)
-    (anchor : AnchorCut m past recent (ShieldedState.anchorValue b.source.owner.authCursor.bytes a) old suffix)
-    (positive : w.value ≠ 0) (laws : CreatorLaws m model) :
+    (anchor : AnchorRegistration past recent (ShieldedState.anchorValue b.source.owner.authCursor.bytes a) old suffix)
+    (positive : w.value ≠ 0)
+    (laws : CreatorLaws m model past old suffix w.path.position.toNat w.oldCommitment.u) :
     PathDiscrepancy old suffix w ∨ ∃ creator,
       VerifiedCreator m model past old suffix w.path.position.toNat w.oldCommitment.u creator ∧
       (SaplingOpening.Agrees creator w ∨ SaplingOpening.ExtractionAmbiguity creator w ∨
         SaplingOpening.BindingFailure creator w) := by
-  rcases anchor.originOrDiscrepancy parent accepted.anchor spend.meaning positive with origin | discrepancy
+  have cut := accepted.parent.anchorCut anchor
+  rcases cut.originOrDiscrepancy accepted.parent accepted.anchor spend.meaning positive with origin | discrepancy
   · obtain ⟨creator, verified⟩ := origin.verify laws
     exact .inr ⟨creator,verified,verified.openingOrFailure spend.meaning⟩
   · exact .inl discrepancy
 
 theorem ConcreteSpend.ordinary {old suffix model}
     (spend : ConcreteSpend accepted extract assignment w)
-    (parent : Parent m past recent q.before)
-    (anchor : AnchorCut m past recent (ShieldedState.anchorValue b.source.owner.authCursor.bytes a) old suffix)
-    (positive : w.value ≠ 0) (laws : CreatorLaws m model)
+    (anchor : AnchorRegistration past recent (ShieldedState.anchorValue b.source.owner.authCursor.bytes a) old suffix)
+    (positive : w.value ≠ 0)
+    (laws : CreatorLaws m model past old suffix w.path.position.toNat w.oldCommitment.u)
     (noCollision : ¬ PathDiscrepancy old suffix w)
     (unambiguous : ∀ creator, VerifiedCreator m model past old suffix w.path.position.toNat w.oldCommitment.u creator →
       ¬ SaplingOpening.ExtractionAmbiguity creator w)
@@ -110,7 +121,7 @@ theorem ConcreteSpend.ordinary {old suffix model}
       ¬ SaplingOpening.BindingFailure creator w) :
     ∃ creator, VerifiedCreator m model past old suffix w.path.position.toNat w.oldCommitment.u creator ∧
       SaplingOpening.Agrees creator w := by
-  obtain ⟨creator,verified,outcome⟩ := (spend.nonzero parent anchor positive laws).resolve_left noCollision
+  obtain ⟨creator,verified,outcome⟩ := (spend.nonzero anchor positive laws).resolve_left noCollision
   exact ⟨creator,verified,outcome.resolve_right (fun failure => failure.elim (unambiguous _ verified) (binding _ verified))⟩
 
 /-- Zero waives membership only. There is no claim of an allocated position
@@ -158,7 +169,7 @@ theorem ConcreteSpend.checkedSteps {extract assignment w build auth trees mmr}
 Spend index in the *child* history. This can later be compared with another
 selected insertion using `Parent.samePreimageInsertion`. -/
 theorem ConcreteSpend.installedIndex (spend : ConcreteSpend accepted extract assignment w) :
-    let next : Occurrence := ⟨q,c.prepared.proposal.rows,work.effects.rows,c.prepared.block,child⟩
+    let next := SuffixOccurrence.ofTransition q c work replies child
     (keys (Branch.occurrences past) (next :: recent))[
       (keys (Branch.occurrences past) recent).length + spendOffset work.effects.rows i j]? =
       some (Concrete.derive w).nullifier := by
