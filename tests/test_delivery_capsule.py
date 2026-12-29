@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess as sp
 import sys
@@ -447,6 +448,16 @@ class Matrix:
 
 
 class ObjectDeliveryTest(unittest.TestCase):
+    def test_terminator_crosses_record(self):
+        # Header and aligned payload leave one block for a two-block terminator.
+        raw = b"x" * (tarfile.RECORDSIZE - 3 * tarfile.BLOCKSIZE + 1)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "boundary.tar.xz"
+            packet(path, {"member": raw})
+            out = Path(temp) / "expanded"
+            runpy.run_path(str(CAPSULE))["extract"](path, out, {"member": dict(bytes=len(raw), sha256=sha(raw))})
+            self.assertEqual((out / "member").read_bytes(), raw)
+
     def test_detached_matrix(self):
         with tempfile.TemporaryDirectory(prefix="zpoon-object-controls-") as temp:
             Matrix(self, Path(temp).resolve()).exercise()

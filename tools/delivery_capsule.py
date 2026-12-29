@@ -219,9 +219,11 @@ def headers(raw):
 
 
 def extract(path, destination, files):
-    expected_size = sum(f["bytes"] for f in files.values())
-    # USTAR regular headers and per-member alignment, plus tar end-of-record padding.
-    limit = expected_size + len(files) * 1024 + tarfile.RECORDSIZE
+    # A two-block terminator can cross into a new record even when all
+    # regular members fit in the preceding one.
+    block = tarfile.BLOCKSIZE
+    framed = 2 * block + sum(block + f["bytes"] + (-f["bytes"] % block) for f in files.values())
+    limit = framed + (-framed % tarfile.RECORDSIZE)
     pending = set(files)
     with path.open("rb") as compressed, io.BufferedReader(LimitedXz(compressed, limit)) as raw:
         for member in headers(raw):
