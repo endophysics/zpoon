@@ -2,7 +2,6 @@ module
 
 public import Zcash.Validation.Historical.RecoveryKeysProofs
 public import Zcash.Chain.Historical.SaplingRecoveryProofs
-import all Zcash.Chain.Historical.SaplingRecoveryProofs
 
 @[expose] public section
 
@@ -48,44 +47,19 @@ theorem saplingSelected {v r} {p : SaplingPrimitives} {profile}
   obtain ⟨composition, ledger⟩ := observed.poolComposition history.poolHistory.1
   obtain ⟨_, _, _, _, _, finished⟩ := observed.noteCompletion
   have shapes := composition.accepted.exactReceiptShapes
-  have gate := (checkedPools shapes checked).1
+  have gate := (checkedPools (mode := .native) shapes checked).1
   have ordinary := MixedBlockValidation.finish_sapling_recovery finished
-  have foreign : (result.receipts.any fun r => r.job.kind != .coinbaseRecovery && !r.saplingRecovery.isEmpty) = false := by
-    unfold SaplingRecovery.check at ordinary
-    split at ordinary
-    · contradiction
-    · rename_i absent
-      simpa using absent
-  unfold SaplingRecovery.check at ordinary
-  simp only [foreign, Bool.false_eq_true, ite_false, selected, ite_eq_right nonempty, response] at ordinary
-  split at ordinary
-  · next bound =>
-    obtain ⟨enabled, version, branch, scheduled, boundJob, success, summary⟩ := bound
-    have notEmpty : (componentOf v).outputs.isEmpty = false := List.isEmpty_eq_false_iff.mpr nonempty
-    have rows : saplingRowsM silent r.job v result.prepared.block.rawSha256 0 (componentOf v).outputs
-        r.saplingRecovery r.recoveredOutputs profile.sapling = .ok () := by
-      change checkSaplingM silent ⟨result.commitments, result.checked.scope.selected, result.prepared⟩
-        result.receipts profile = .ok () at gate
-      simpa [checkSaplingM, foreign, selected, notEmpty, response, success, enabled, version, branch, scheduled,
-        boundJob] using gate
-    obtain ⟨count, outputCount, entries⟩ := saplingRows_exact covered rows
-    rw [summary] at outputCount entries
-    have head := SaplingRecovery.selected_iff.mp selected
-    obtain ⟨tx, source, first, shape, original, same, index, within⟩ :=
-      SaplingAuthorization.owner_from_outputs composition head nonempty
-    obtain ⟨_, _, _, _, _, _, money, ⟨cb, cbHead, funding⟩, _⟩ := composition.original.2.2.2.2
-    have sameTx : cb = tx := Option.some.inj (cbHead.symm.trans first)
-    subst cb
-    refine ⟨⟨head, same ▸ original.bytes, ⟨source, original, same, index, within⟩, enabled, version,
+  obtain ⟨enabled, version, branch, scheduled, boundJob, success, summary, inventory, replay, entries⟩ :=
+    saplingSelectedRows gate ordinary selected nonempty response covered
+  have head := SaplingRecovery.selected_iff.mp selected
+  obtain ⟨tx, source, first, shape, original, same, index, within⟩ :=
+    SaplingAuthorization.owner_from_outputs composition head nonempty
+  obtain ⟨_, _, _, _, _, _, money, ⟨cb, cbHead, funding⟩, _⟩ := composition.original.2.2.2.2
+  have sameTx : cb = tx := Option.some.inj (cbHead.symm.trans first)
+  subst cb
+  exact ⟨⟨head, same ▸ original.bytes, ⟨source, original, same, index, within⟩, enabled, version,
       branch, scheduled, response, SaplingRecovery.position shapes scheduled response, boundJob, success, summary,
-      ⟨count, outputCount, ?_⟩, ?_, money, tx, first, shape, funding⟩, entries, composition, ledger⟩
-    · intro i a found
-      obtain ⟨t, o, n, trace, output, entry, _, _⟩ := entries found
-      exact ⟨t, o, n, trace, output, by simpa only [Nat.zero_add] using entry⟩
-    · intro i a found
-      obtain ⟨t, o, n, trace, output, entry, plain, _⟩ := entries found
-      exact ⟨t, o, n, trace, output, entry, plain⟩
-  · contradiction
+      inventory, replay, money, tx, first, shape, funding⟩, entries, composition, ledger⟩
 
 open Zcash.Pools.Sapling.Recovery (keyPrimitives KeyResidual) in
 theorem saplingInstalled {v r} {p : SaplingPrimitives}
@@ -121,7 +95,7 @@ theorem ironwoodSelected {v r} {p : IronwoodPrimitives} {profile}
   obtain ⟨composition, ledger⟩ := observed.poolComposition history.poolHistory.1
   obtain ⟨_, _, _, _, _, finished⟩ := observed.noteCompletion
   have shapes := composition.accepted.exactReceiptShapes
-  have gate := (checkedPools shapes checked).2
+  have gate := (checkedPools (mode := .native) shapes checked).2
   have ordinary := MixedBlockValidation.finish_recovery finished
   have foreign : (result.receipts.any fun r => r.job.kind != .ironwoodCoinbaseRecovery && !r.ironwoodRecovery.isEmpty) = false := by
     unfold IronwoodRecovery.check at ordinary

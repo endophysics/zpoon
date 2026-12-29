@@ -2,6 +2,7 @@ module
 
 public import Zcash.Validation.Historical.RecoveryKeys
 public import Zcash.Validation.Historical.MixedBlockValidationProofs
+public import Zcash.Validation.Historical.SaplingRecoveryProofs
 public import Zcash.Pools.Sapling.Recovery.KeysProofs
 public import Zcash.Pools.Orchard.Recovery.KeysProofs
 
@@ -220,21 +221,66 @@ theorem failedSummary {scope : MixedBlockValidation.Prepared} {receipts : List R
   rw [failedPrefix bound profile, sapling]
   simp [checkTerminal, ironwood, last, negative, summary]
 
-/-- On the actual successful receipt sequence neither pool's check can be
-    skipped. Receipt ordering and positivity come from the normal fold. -/
-theorem checkedPools {scope : MixedBlockValidation.Prepared} {receipts profile}
-    (shape : ExactNativeReceiptShapes scope.prepared scope.prepared.jobs receipts)
-    (ok : check scope receipts profile = .ok ()) :
-    checkSaplingM silent scope receipts profile = .ok () ∧ checkIronwoodM silent scope receipts profile = .ok () := by
+/-- The selected successful receipt sequence cannot skip either replay. -/
+theorem checkedPools {scope : MixedBlockValidation.Prepared} {receipts profile mode}
+    (shape : ExactNativeReceiptShapes scope.prepared (mode.jobs scope) receipts)
+    (ok : check scope receipts profile mode = .ok ()) :
+    checkSaplingM silent scope receipts profile mode = .ok () ∧
+      checkIronwoodM silent scope receipts profile mode = .ok () := by
   obtain ⟨binding, success⟩ := positiveShape shape
-  cases s : checkSaplingM silent scope receipts profile with
-  | error e => simp [check, checkM, MixedBlockValidation.ReceiptMode.jobs, binding, success, jobs_refl, s] at ok
+  cases s : checkSaplingM silent scope receipts profile mode with
+  | error e => simp [check, checkM, binding, success, jobs_refl, s] at ok
   | ok u =>
     cases u
-    cases i : checkIronwoodM silent scope receipts profile with
+    cases i : checkIronwoodM silent scope receipts profile mode with
     | error e =>
-      simp [check, checkM, MixedBlockValidation.ReceiptMode.jobs, checkTerminal, binding, success, jobs_refl, s, i] at ok
+      simp [check, checkM, checkTerminal, binding, success, jobs_refl, s, i] at ok
     | ok u => cases u; exact ⟨rfl, rfl⟩
+
+open Zcash.Pools.Sapling.Recovery in
+/-- The concrete gate authenticates the same rows as the completion check.
+    The latter establishes scheduling and installation, not operation truth. -/
+theorem saplingSelectedRows {scope : MixedBlockValidation.Prepared} {receipts profile mode v r outputs}
+    {p : Primitives}
+    (gate : checkSaplingM silent scope receipts profile mode = .ok ())
+    (ordinary : SaplingRecovery.check scope.commitments.projection scope.prepared receipts outputs = .ok ())
+    (selected : SaplingRecovery.selected scope.commitments.projection = some v)
+    (nonempty : (componentOf v).outputs ≠ []) (response : SaplingRecovery.responses receipts = [r])
+    (covered : ∀ t ∈ r.saplingRecovery, Covers profile.sapling p t.calls) :
+    scope.prepared.effective.sapling.coinbaseNotes = true ∧
+    scope.prepared.effective.sapling.plaintextVersion = 2 ∧ v.branch = branchId scope.prepared.era ∧
+    SaplingRecovery.jobs scope.prepared = [r.job] ∧ r.job = SaplingRecovery.expected scope.prepared ∧
+    r.ok = true ∧ r.recoveredOutputs = outputs ∧
+    SaplingRecovery.Inventory (keyPrimitives p) v scope.prepared.block.rawSha256 r.saplingRecovery outputs ∧
+    SaplingRecovery.Replayed (keyPrimitives p) v scope.prepared.block.rawSha256 0 (componentOf v).outputs
+      r.saplingRecovery outputs ∧
+    SaplingEntries p v scope.prepared.block.rawSha256 0 (componentOf v).outputs
+      r.saplingRecovery outputs profile.sapling := by
+  unfold SaplingRecovery.check at ordinary
+  split at ordinary
+  · contradiction
+  · rename_i absent
+    have foreign : (receipts.any fun r => r.job.kind != .coinbaseRecovery && !r.saplingRecovery.isEmpty) = false := by
+      simpa using absent
+    simp only [selected, ite_eq_right nonempty, response] at ordinary
+    split at ordinary
+    · next bound =>
+      obtain ⟨enabled, version, branch, scheduled, boundJob, success, summary⟩ := bound
+      have notEmpty := List.isEmpty_eq_false_iff.mpr nonempty
+      have rows : saplingRowsM silent r.job v scope.prepared.block.rawSha256 0 (componentOf v).outputs
+          r.saplingRecovery r.recoveredOutputs profile.sapling = .ok () := by
+        simpa [checkSaplingM, foreign, selected, notEmpty, response, success, enabled, version, branch, scheduled,
+          boundJob] using gate
+      obtain ⟨count, outputCount, entries⟩ := saplingRows_exact covered rows
+      rw [summary] at outputCount entries
+      refine ⟨enabled, version, branch, scheduled, boundJob, success, summary, ⟨count, outputCount, ?_⟩, ?_, entries⟩
+      · intro i a found
+        obtain ⟨t, o, n, trace, output, entry, _, _⟩ := entries found
+        exact ⟨t, o, n, trace, output, by simpa only [Nat.zero_add] using entry⟩
+      · intro i a found
+        obtain ⟨t, o, n, trace, output, entry, plain, _⟩ := entries found
+        exact ⟨t, o, n, trace, output, entry, plain⟩
+    · contradiction
 
 /-- The normal finisher is not bypassed by the key profile. -/
 theorem finish_checked {hash sinsemilla pedersen scope receipts result profile}
