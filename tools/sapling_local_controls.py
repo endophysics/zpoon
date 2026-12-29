@@ -12,6 +12,7 @@ import sys
 from collections import Counter
 from copy import deepcopy
 from hashlib import file_digest, sha256
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,7 @@ from zip229_reference import authorization_tree, parse as parse_v6
 
 
 SAPLING = 6
+SIBLING = 'select-genuine-v6-sibling'
 ATTEMPTS = '04-history/packet/v4/checked/attempts.jsonl'
 FILES = {
     ATTEMPTS: '104dc7f6c0eaa7fbf5f146a60a44b4830dc5f85da1ab0706683889624628ac25',
@@ -133,6 +135,7 @@ class Source:
               [tree.count, tree.root, tree.frontier, self.balance], f'H{self.height} original-source tree and balance')
         equal(snapshot['maps']['saplingNullifiers'], [[key, key] for key in sorted(self.nullifiers)],
               f'H{self.height} exact Sapling nullifier insertion')
+        return tree
 
 
 def load(evidence):
@@ -155,6 +158,8 @@ def load(evidence):
         require(all(r['ok'] is True for r in rows(f)), f'H{h} capture is not healthy')
         primary.append(Source(h, f, primary[-1]))
     alt = Source(429, other['retainedAttempt'], primary[428])
+    equal(other['acceptance']['parent'], dict(height=428, blockHash=alt.parent.tip, rawSha256=alt.parent.sha),
+          'pinned sibling parent')
     equal(other['acceptance']['selected'], dict(height=429, blockHash=alt.tip, rawSha256=alt.sha), 'pinned sibling selection')
     bad = Source(431, frames['zero-balance-binding'], primary[430])
     require(alt.tip != primary[429].tip and bad.tip != primary[431].tip, 'distinct fork bytes')
@@ -290,7 +295,8 @@ def foreign_recovery(source):
 
 
 class Schedule:
-    def __init__(self, genesis):
+    def __init__(self, init, genesis):
+        self.init = init
         self.generation = 0
         self.head = None
         self.active = genesis
@@ -335,7 +341,7 @@ class Schedule:
             self.headers[active.height] = self.head
 
 
-    def select_child(self, init, child):
+    def select_child(self, child):
         """Select the last edge again under a fresh ticket, not a stored state."""
         base = self.active
         gen = self.generation
@@ -353,8 +359,8 @@ class Schedule:
                           height=active.height, tip=active.tip, progress=progress)
             self.expected.append((f'{op}-{status}-{self.generation}', result, active, f'healthy-h{active.height}'))
 
-        send('Open', 'checked', 0, profile=init['profileId'], digest=init['profileSha256'],
-             genesis=init['block']['hash'], policy=dict(anchor='research', retainedFrom=0, maxUndo=None))
+        send('Open', 'checked', 0, profile=self.init['profileId'], digest=self.init['profileSha256'],
+             genesis=self.init['block']['hash'], policy=dict(anchor='research', retainedFrom=0, maxUndo=None))
         send('Receive', 'pending', 1, revise=1, parent=0, sourceHex=frame['request']['sourceHex'],
              receivedAt=frame['receivedAt'])
         send('Check', 'checked', 1, revise=1, issue=1, rank=1, budget=1, block=frame)
@@ -368,7 +374,7 @@ class Schedule:
 
 
 def schedule(init, primary, alt, bad):
-    s = Schedule(primary[0])
+    s = Schedule(init, primary[0])
     for source in primary[1:431]:
         if source.height == 108:
             s.do('foreign-recovery-context', source.parent, [source], frame_override=foreign_recovery(source),
@@ -391,9 +397,9 @@ def schedule(init, primary, alt, bad):
     undo = [s.headers[h] for h in (432, 431, 430, 429)]
     s.do('copied-output-proof', h432, [alt], undo=undo, frame_override=substituted_proof(alt),
          code='local-sapling-proof', same_as='healthy-h432')
-    s.do('select-genuine-v6-sibling', alt, [alt], undo=undo)
+    s.do(SIBLING, alt, [alt], undo=undo)
     s.do('reapply-original-branch', h431, primary[429:432], undo=[s.head], same_as='healthy-h431')
-    s.select_child(init, h432)
+    s.select_child(h432)
     return s
 
 
@@ -483,6 +489,95 @@ def execute(args, init, schedule, output):
     (output / 'launch.json').write_text(wire(launch))
 
 
+def _snapshot_entries(state, component):
+    return [entry for page in state['snapshot'][1:-1] if page['component'] == component
+            for entry in page['entries']]
+
+
+def _edge_receipt(source, kind):
+    receipt, = (r for r in rows(source.frame) if r['job']['kind'] == kind)
+    return receipt
+
+
+def _check_anchor_set(state, roots, label):
+    keys = sorted(roots)
+    equal(_snapshot_entries(state, 'saplingAnchors'), keys, label + ': Sapling anchors snapshot')
+    equal(state['maps']['saplingAnchors'], [[key, key] for key in keys], label + ': Sapling anchors map')
+
+
+def _check_sibling_state(state, parent, source, common, init, tree):
+    from historical_nu63_evidence import BRANCH, HistoryEpoch, HistoryFrontier, history_source
+    from historical_script_branch import snapshot
+    from utxo_provenance_reference import replay_original
+
+    label = SIBLING
+    consensus = init['consensus']
+    activation = consensus['activations']
+    subsidy = consensus['subsidy']
+    height = source.height
+    genesis = consensus['genesis']
+
+    # Register exactly the common lineage's original append results, then the
+    # alternate root computed from original commitments. No installed anchor
+    # inventory (including the abandoned H429) supplies expected keys.
+    roots = {genesis['emptySaplingRoot']}
+    frontier = genesis['emptySaplingFrontier']
+    for block in common[activation['sapling']:]:
+        receipt = _edge_receipt(block, 7)
+        equal(receipt['job']['saplingFrontier'], frontier, 'original Sapling append lineage')
+        frontier = receipt['saplingFrontier']
+        roots.add(receipt['saplingRoot'])
+    _check_anchor_set(parent, roots, f'{label} parent')
+    require(all(spend['anchor'] in roots for spend in source.spends), label + ': original Spend anchors')
+    _check_anchor_set(state, roots | {tree.root}, label)
+
+    selected = raw(source.frame)
+    lineage = replay_original(chain((raw(block.frame) for block in common), (selected,)),
+                              genesis=bytes.fromhex(genesis['rawHex']), maturity=subsidy['coinbaseMaturity'],
+                              max_money=subsidy['maxMoney'])
+    profile = {k: init[k] for k in ('profileId', 'profileSha256', 'zebraCompatible', 'consensus')}
+    # Exact live coin types/values, transparent balance, original prefix,
+    # retained headers/work, deployment, and consistency of all map views.
+    snapshot(state, lineage, height, profile, label, actor=True)
+
+    sibling = history_source(selected)
+    require(all(tx.format == 'v6' for tx in lineage.blocks[-1].transactions) and sibling.action_counts == (0, 0),
+            label + ': original sibling must have no Sprout, Orchard or Ironwood effects')
+    before, after = (x['snapshot'][0]['state'] for x in (parent, state))
+    for pool, kind in (('sprout', 4), ('orchard', 12), ('ironwood', 16)):
+        for suffix in ('Anchors', 'Nullifiers'):
+            key = pool + suffix
+            equal(state['maps'][key], parent['maps'][key], label + ': unchanged ' + key)
+        receipt = _edge_receipt(source.parent, kind)
+        for suffix in ('Root', 'Frontier', 'LeafCount', 'ValueBalance'):
+            key = pool + suffix
+            equal(after[key], receipt[key] if suffix in ('Root', 'Frontier') else before[key],
+                  label + ': preserved ' + key)
+
+    # This edge has neither a deferred stream nor a lockbox/NSM transition.
+    require(activation['nu6_2'] < height < activation['nu7'] and not any(
+        stream['startHeight'] <= height < stream['endHeight'] and stream['recipients'][0]['kind'] == 'deferred'
+        for stream in subsidy['fundingStreams']), label + ': unexpected deferred or reserve policy')
+    equal(after['deferredValueBalance'], before['deferredValueBalance'], label + ': deferred balance')
+    equal([state['nsmRaw'], after['nsmValueBalance']], [parent['nsmRaw'], before['nsmValueBalance']],
+          label + ': reserve before NU7')
+
+    # Rebuild the current ZIP 221 epoch from original headers/transactions and
+    # original prefix append receipts, using the reconstructed sibling roots.
+    epoch = HistoryEpoch(3, BRANCH)
+    history = HistoryFrontier(epoch)
+    for block in common[activation['nu6_3']:]:
+        words = tuple(bytes.fromhex(_edge_receipt(block, kind)[key])[::-1]
+                      for kind, key in ((7, 'saplingRoot'), (12, 'orchardRoot'), (16, 'ironwoodRoot')))
+        history = history.append(history_source(raw(block.frame)).leaf(block.height, words, epoch))
+    equal({**before['history'], 'peaks': _snapshot_entries(parent, 'historyPeaks')},
+          history.cache(), label + ': original parent history root and peaks')
+    words = tuple(bytes.fromhex(root)[::-1] for root in (tree.root, after['orchardRoot'], after['ironwoodRoot']))
+    history = history.append(sibling.leaf(height, words, epoch))
+    equal({**after['history'], 'peaks': _snapshot_entries(state, 'historyPeaks')},
+          history.cache(), label + ': original sibling history root and peaks')
+
+
 def check_states(schedule, primary, output):
     result = iter(records(output / 'branch.stdout.jsonl'))
     initial = next(result)
@@ -515,7 +610,10 @@ def check_states(schedule, primary, output):
                 equal(row['state'], observed[same_as]['state'], label + ': complete active-state equality')
             observed[label] = row
             if expected['status'] == 'ok' and same_as is None:
-                source.observe(row['state'])
+                tree = source.observe(row['state'])
+                if label == SIBLING:
+                    _check_sibling_state(row['state'], observed[f'h{source.parent.height}']['state'],
+                                         source, primary[:source.height], schedule.init, tree)
         else:
             equal(row['state'], None, label + ': no snapshot requested')
     return observed
@@ -622,9 +720,18 @@ def readback(output, init, primary, alt, bad, profile):
     check_trace(session, init, profile, output)
     equal(json.loads((output / 'private-fixture-witness.json').read_text()), fixture_witnesses(primary, alt),
           'same original fixture witness, not extracted by actor')
+    summary = {k: {n: v[n] for n in ('status', 'generation', 'height', 'tip', 'progress', 'code', 'head',
+                                    'revision', 'rank') if n in v} for k, v in observed.items()}
+    sibling = observed[SIBLING]['state']
+    summary[SIBLING]['state'] = {
+        **sibling['snapshot'][0]['state'],
+        'storedNsmValueBalance': sibling['nsmRaw'],
+        'counts': sibling['snapshot'][-1]['counts'],
+        'saplingAnchors': _snapshot_entries(sibling, 'saplingAnchors'),
+        'saplingNullifiers': _snapshot_entries(sibling, 'saplingNullifiers'),
+    }
     return dict(status='ok', commands=len(session.commands), nativeOperations=dict(Counter(launches[1:])),
-                actorExecuted=True, observed={k: {n: v[n] for n in ('status', 'generation', 'height', 'tip',
-                'progress', 'code', 'head', 'revision', 'rank') if n in v} for k, v in observed.items()})
+                actorExecuted=True, observed=summary)
 
 
 def check(root, packet, source):
