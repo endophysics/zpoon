@@ -27,7 +27,7 @@ MISSING = frozenset(("main", "nu8", "nu8-2", "prior-common", "prior-history", "p
 def retained_readback(base, index, temporary):
     members = c["decode"](c["read_metadata"](base / "readback-index.json"))
     for row in members.values():
-        c["validate_seal"](row, c["CAP"])
+        c["validate_seal"](row)
     c["extract"](base / "readback.tar.xz", temporary, members)
     receipt = c["decode"](c["read_metadata"](temporary / "relocation.json"))
     selected = DETACHED["index.json"]

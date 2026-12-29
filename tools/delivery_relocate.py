@@ -119,7 +119,7 @@ def relocate(bundle, pin, output, role, base_path, denials):
     files = {path.name: c["seal"](path) for path in output.iterdir()}
     target = output / "readback.tar.xz"
     c["write_group"](target, output, files, scanned_baseline=False)
-    c["validate_seal"](packet := c["seal"](target), c["CAP"])
+    c["validate_seal"](packet := c["seal"](target))
     (output / "readback-index.json").write_bytes(c["encoded"](dict(archive=packet, files=files)))
     print(c["encoded"](dict(selection=pin, readback=packet, result=result.returncode)).decode(), end="")
     return result.returncode
