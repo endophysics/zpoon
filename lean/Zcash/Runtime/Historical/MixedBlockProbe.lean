@@ -1401,32 +1401,31 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let preflightFailure := if !finalizeDecode.isOk then some (plain ("provider", "equihash-receipt"))
       else if let some (.error error) := equihashCheck then some (equihashFailure error)
       else none
+    -- A signature refusal precedes the finisher. Only admitted rows may be
+    -- replayed as a recovery failure; standalone inputs omit the signature rows.
     let admitted : Except Refusal ((scope : MixedBlockValidation.Prepared) ×
-        Option (MixedBlockValidation.SproutReady scope)) := do
+        Option (MixedBlockValidation.SproutReady scope) × List Zcash.Primitives.Historical.Receipt) := do
       let scope ← preparation
       if let some e := preflightFailure then throw e
-      if localSprout then
-        let ready ← (MixedBlockValidation.prepareSprout scope).mapError validationFailure
-        pure ⟨scope, some ready⟩
-      else pure ⟨scope, none⟩
+      let sprout ← if localSprout then
+          some <$> (MixedBlockValidation.prepareSprout scope).mapError validationFailure
+        else pure none
+      let rows ← match joinSplitSignatures with
+        | none => pure receipts
+        | some mode => (MixedBlockValidation.localSignatureReceipts mode scope receipts).mapError validationFailure
+      pure ⟨scope, sprout, rows⟩
     let result ← match admitted with
-      | .ok ⟨scope, sprout⟩ =>
+      | .ok ⟨scope, sprout, rows⟩ =>
         let authorization := if redPallas.isSome || redJubjub.isSome then
           some (checkSignatures finalize scope redPallas redJubjub readback jubjubReadback localKeys.isSome)
         else none
-        let normalized : Except Refusal _ := match joinSplitSignatures with
-          | none => .ok receipts
-          | some mode => (MixedBlockValidation.localSignatureReceipts mode scope receipts).mapError validationFailure
-        match normalized with
-        | .error refusal => pure (.error refusal)
-        | .ok rows =>
-          (finish history notes rounds noteRounds exchange source.job scope rows challenge scriptReport replay
-            concrete localSha authorization localNotes localRecovery keyRecovery profile sprout).run
+        (finish history notes rounds noteRounds exchange source.job scope rows challenge scriptReport replay
+          concrete localSha authorization localNotes localRecovery keyRecovery profile sprout).run
       | .error refusal => pure (.error refusal)
     let elapsed := (← IO.monoNanosNow) - started
     let replayAction : IO (Option Json) := do
       match replay, admitted, result with
-      | some recorder, .ok ⟨scope, sprout⟩, .ok accepted =>
+      | some recorder, .ok ⟨scope, sprout, _⟩, .ok accepted =>
         unless profile.check accepted.receipts do throw (IO.userError "pure Script primitive disagreement")
         for (check, name) in [(redPallas, "RedPallas"), (redJubjub, "RedJubjub")] do
           if let some check := check then
@@ -1440,20 +1439,30 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
           let (recovered, observation) := route.recover scope accepted.receipts
           unless recovered.isOk && observation == (← out.get) do
             throw (IO.userError "pure Sapling recovery differs from staged result")
-        let direct ← if let some mode := joinSplitSignatures then do
-          let (hash, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
-            (localNotes.map (·.meaning)) (localSapling.map (·.meaning)))
-          let hash := if concrete then Zcash.Primitives.Blake2b256.Model.hash else hash
+        -- Recompute the authorization on the enriched receipts, then run
+        -- the selected pure validator, including its original-cursor checks.
+        if let some mode := joinSplitSignatures then
           let supplied := JoinSplitSignatures.replayReceipts mode accepted.receipts
-          pure ((MixedBlockValidation.finishLocalSignatures mode hash sinsemilla pedersen scope supplied sprout)
-            |>.mapError fun e => (validationFailure e).failure.2)
-        else if let some ready := sprout then do
+          let .ok signed := MixedBlockValidation.localSignatureReceipts mode scope supplied
+            | throw (IO.userError "pure JoinSplit authorization refused")
+          unless signed = accepted.receipts do throw (IO.userError "pure JoinSplit receipts differ")
+        let compareResult := fun (direct : Except String MixedBlockValidation.Accepted) => do
+          let pureAccepted ← IO.ofExcept (direct.mapError ("pure finish replay: " ++ ·))
+          let completion := sameCompletion pureAccepted.completion accepted.completion
+          let after := sameStateFields pureAccepted.after accepted.after
+          let header := pureAccepted.checked.combined == accepted.checked.combined
+          unless completion && after && header do
+            throw (IO.userError "pure finish replay differs from staged result")
+          pure (Json.mkObj [("status", toJson "ok"), ("completionEqual", toJson completion),
+            ("stateEqual", toJson after), ("headerEqual", toJson header)])
+        if let some ready := sprout then
           let (hash, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
             (localNotes.map (·.meaning)) (localSapling.map (·.meaning)))
           let hash := if concrete then Zcash.Primitives.Blake2b256.Model.hash else hash
-          pure ((MixedBlockValidation.finishSprout hash sinsemilla pedersen scope ready accepted.receipts).mapError
-            fun _ => "local Sprout finisher refused")
-        else if localNotes.isSome || localSapling.isSome then do
+          let checked ← compareResult ((MixedBlockValidation.finishSprout hash sinsemilla pedersen scope ready
+            accepted.receipts).mapError fun _ => "local Sprout finisher refused")
+          if !concrete || joinSplitSignatures.isNone then return some checked
+        let direct ← if localNotes.isSome || localSapling.isSome then do
           let (hash, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
             (localNotes.map (·.meaning)) (localSapling.map (·.meaning)))
           if localSha then
@@ -1474,24 +1483,15 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         else do
           let attempt ← IO.ofExcept (← SaplingTreePureReplay.replay recorder scope accepted.receipts)
           pure (attempt.mapError fun _ => "pure finisher refused")
-        match direct with
-        | .error reason => throw (IO.userError ("pure finish replay: " ++ reason))
-        | .ok pureAccepted =>
-          let completion := sameCompletion pureAccepted.completion accepted.completion
-          let after := sameStateFields pureAccepted.after accepted.after
-          let header := pureAccepted.checked.combined == accepted.checked.combined
-          unless completion && after && header do
-            throw (IO.userError "pure finish replay differs from staged result")
-          pure <| some (Json.mkObj [("status", toJson "ok"), ("completionEqual", toJson completion),
-            ("stateEqual", toJson after), ("headerEqual", toJson header)])
-      | some recorder, .ok ⟨scope, sprout⟩, .error refusal =>
+        some <$> compareResult direct
+      | some recorder, .ok ⟨scope, sprout, rows⟩, .error refusal =>
         -- A failed preflight never entered the finisher or recorded its inputs.
         if !recovery || localSapling.isSome || localKeys.isSome || sprout.isSome then
           pure <| some (Json.mkObj [("status", toJson "staged-refused")])
         else do
           -- Recovery failures precede Script evaluation. Use the same input
           -- receipts and require the exact pure failure, not just any refusal.
-          let attempt ← IO.ofExcept (← SaplingTreePureReplay.replay recorder scope receipts)
+          let attempt ← IO.ofExcept (← SaplingTreePureReplay.replay recorder scope rows)
           let .error error := attempt | throw (IO.userError "pure finisher accepted rejected recovery")
           let direct := validationFailure error
           unless direct.failure == refusal.failure && direct.detail == refusal.detail &&
