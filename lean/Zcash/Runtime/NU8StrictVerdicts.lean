@@ -2,6 +2,7 @@ module
 
 import all Init.System.IO
 import all Init.System.ST
+import all Lean.Data.Json.Basic
 import all Zcash.Experimental.NU8.Acceptance.BatchEvidence
 import all Zcash.Experimental.NU8.Acceptance.RedPallas.Check
 import all Zcash.Experimental.NU8.Acceptance.Ready
@@ -17,6 +18,7 @@ public import Zcash.Experimental.NU8.Acceptance.BatchAuditIO
 public import Zcash.Experimental.NU8.Acceptance.RedPallas.Trace
 public import Zcash.Runtime.NU8BatchPublication
 public import Zcash.Runtime.NU8StrictCollector
+import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8BatchPublication
 import all Zcash.Runtime.NU8StrictCollector
 import all Zcash.Runtime.NU8RedPallas
@@ -45,13 +47,18 @@ height, tip, or a successful status. Audit metadata is not consensus state. -/
 /-- Agreement of primitive replies at this physical position. The residual
 provider does not supply SpendAuth bits; the ordinary provider's separate
 spend decisions are compared only when the owner completes that call. -/
-structure RowPrimitives (r : Request p) (packet : Json) (serial : MixedShielded.Evidence) : Prop where
+structure RowPrimitives {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    (calls : List (OwnerCall h live)) (r : Request p) (packet : Json) (serial : MixedShielded.Evidence) : Prop where
+  /-- Native decoding admitted the original Action inputs. The local decoder
+  may still refuse operationally, but does not disagree on malformed input. -/
+  source : ∀ reason, Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization r.job ≠ .error (.rejected reason)
+  /-- The native full decoder checks source keys, independently of signatures. -/
+  keys : ∀ g, r.group = some g → g.members.all NU8SpendBatch.keyAdmitted = true
   full : ∀ e, r.group = none → decodeEvidence packet = .ok e → serial = e
   residual : ∀ g e proof binding, r.group = some g → decodeResidual packet = .ok e →
     e.receipts = [proof,binding] → ∃ spends, serial = ⟨e.derived,proof :: spends ++ [binding]⟩ ∧
       spends.map Receipt.call = g.members.map Member.call
-  individual : ∀ (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
-    (call : OwnerCall h live) e proof binding spends rs,
+  individual : ∀ (call : OwnerCall h live), call ∈ calls → ∀ e proof binding spends rs,
     r.group = some call.group → decodeResidual packet = .ok e → e.receipts = [proof,binding] →
     serial = ⟨e.derived,proof :: spends ++ [binding]⟩ → call.result = .ok (.inl rs) →
     spends.map Receipt.accepted = call.group.members.map Member.individual
@@ -111,46 +118,108 @@ private theorem serialReceipts_bits (ms : List Member) :
     (serialReceipts Member.individual ms).map Receipt.accepted = ms.map Member.individual := by
   simp [serialReceipts,List.map_map,Function.comp_def,Member.receipt]
 
-/-- A stop at an unpaired operation is not a verdict comparison. Its full
-failure is retained separately from a negative authorization decision. -/
-inductive Lane where
-  | requests | exchange | decoder | association | extra | owner
-  deriving DecidableEq
+/-- Resource, provider, capability and stale outcomes are not completed
+consensus rejections, even when their diagnostics mention authorization. -/
+@[expose] def Refusal (f : Failure) : Prop := ∀ reason, f ≠ .rejected reason
 
-/-- The operation that refused to supply a paired shielded verdict. In
-particular, the post-owner Boolean check is not a refusal when its
-associated receipt is negative. -/
-inductive WireRefusal (p : Parallel.Plan) : Lane → Failure → Prop
-  | request (found : NU8BatchWire.requestsFor p limits = .error e) :
-      WireRefusal p .requests (NU8BatchWire.wireFailure "unsupported")
-  | exchange {trace : IO.Ref (List Json)}
-      (found : NU8MixedShieldedWire.collectWithTrace limits native packets trace s = .ok (.error e) t) :
-      WireRefusal p .exchange (NU8BatchWire.wireFailure e)
-  | fullDecoder (found : decodeEvidence packet = .error e) :
-      WireRefusal p .decoder (NU8BatchWire.wireFailure e)
-  | residualDecoder (found : decodeResidual packet = .error e) :
-      WireRefusal p .decoder (NU8BatchWire.wireFailure e)
-  | residualCardinality {e : MixedShielded.Evidence} (found : decodeResidual packet = .ok e)
-      (cards : ¬ ∃ x y, e.receipts = [x,y]) :
-      WireRefusal p .decoder (.provider "residual cardinality")
-  | association (found : Batch.check i j (row : Batch.Reply p) = .error .association) :
-      WireRefusal p .association (mixedError .association)
-  | residualAssociation (found : Batch.Residual.associated (g : Batch.Group p) e = false) :
-      WireRefusal p .association (mixedError .association)
-  | extra {action : NU8BatchWire.ExtraCheck} (found : action i j e s = .ok (.error f) t) :
-      WireRefusal p .extra f
-  | owner {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p} (call : OwnerCall h live)
-      (found : call.result = .error f) : WireRefusal p .owner f
+private theorem refusal_or_rejected (f : Failure) : Refusal f ∨ ∃ reason, f = .rejected reason := by
+  cases f
+  case rejected rule => exact .inr ⟨rule,rfl⟩
+  all_goals exact .inl (by simp [Refusal])
 
-/-- Classification of a reached row, before any equality of scans or final
-verdicts. `negative` records an associated false receipt. -/
+private theorem checkCalls_negative {i j cs rs reason}
+    (ran : (RedPallas.checkCalls i j cs rs).result = .error (.rejected reason)) :
+    rs.all Receipt.accepted = false := by
+  induction cs generalizing rs with
+  | nil => cases rs <;> simp [RedPallas.checkCalls,RedPallas.mismatch,RedPallas.stop] at ran
+  | cons c cs ih =>
+    cases rs with
+    | nil => simp [RedPallas.checkCalls,RedPallas.mismatch,RedPallas.stop] at ran
+    | cons r rs =>
+      cases h : RedPallas.operation i j c with
+      | none =>
+        cases hr : r.accepted <;> simp_all [RedPallas.checkCalls,RedPallas.stop]
+      | some op =>
+        cases hv : op.verify <;> cases hr : r.accepted <;>
+          simp_all [RedPallas.checkCalls]
+
+private theorem checkJob_negative {i j e reason}
+    (prepare : ∀ r, Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected r))
+    (ran : (RedPallas.checkJob i j e).result = .error (.rejected reason)) :
+    MixedShielded.association j e = true ∧ e.receipts.all Receipt.accepted = false := by
+  unfold RedPallas.checkJob at ran
+  split at ran
+  · cases hp : Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j with
+    | error f =>
+      simp only [hp,RedPallas.stop,Except.error.injEq] at ran
+      exact (prepare reason (ran ▸ hp)).elim
+    | ok prepared =>
+      simp only [hp] at ran
+      split at ran
+      · rename_i assoc
+        simp only [Bool.and_eq_true] at assoc
+        have associated := assoc.2
+        cases hx : prepared.expected with
+        | some x =>
+          simp only [hx] at ran
+          exact ⟨associated,checkCalls_negative ran⟩
+        | none =>
+          simp only [hx] at ran
+          split at ran
+          · split at ran
+            · cases ran
+            · exact ⟨associated,by simp_all⟩
+          · simp [RedPallas.mismatch,RedPallas.stop] at ran
+      · simp [RedPallas.mismatch,RedPallas.stop] at ran
+  · simp [RedPallas.stop] at ran
+
+private theorem batchFull_negative {p h} {config : NU8StrictCollector.BatchCollector p h} {i j e s t reason}
+    (off : p.localRedJubjub = false)
+    (prepare : ∀ r, Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected r))
+    (ran : config.full i j e s = .ok (.error (.rejected reason)) t) :
+    MixedShielded.association j e = true ∧ e.receipts.all Receipt.accepted = false := by
+  by_cases action : (j.pool != .sapling) = true
+  · cases observer : config.observe.action with
+    | none =>
+      simp only [NU8StrictCollector.BatchCollector.full,NU8Acceptance.batchFullCheck,
+        off,Bool.false_and,Bool.false_eq_true,action,↓reduceIte,observer] at ran
+      cases ran
+    | some observe =>
+      simp only [NU8StrictCollector.BatchCollector.full,NU8Acceptance.batchFullCheck,
+        off,Bool.false_and,Bool.false_eq_true,action,↓reduceIte,observer] at ran
+      obtain ⟨_,_,_,ran⟩ := returned_bind ran
+      exact checkJob_negative prepare (EST.Out.ok.inj ran).1
+  · simp only [NU8StrictCollector.BatchCollector.full,NU8Acceptance.batchFullCheck,
+      off,Bool.false_and,Bool.false_eq_true,action,↓reduceIte] at ran
+    cases ran
+
+private theorem batchResidual_negative {p h} {config : NU8StrictCollector.BatchCollector p h} {i j e s t reason}
+    (ran : config.residual i j e s = .ok (.error (.rejected reason)) t) :
+    e.receipts.all Receipt.accepted = false := by
+  cases observer : config.observe.action <;>
+    simp only [NU8StrictCollector.BatchCollector.residual,NU8Acceptance.batchResidualCheck,observer] at ran
+  · cases ran
+  by_cases supported : RedPallas.supported j = true <;>
+    simp only [supported,↓reduceIte] at ran
+  · cases pre : Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j <;> simp only [pre] at ran
+    · cases ran
+    rename_i prepared
+    cases expected : prepared.expected <;> simp only [expected] at ran
+    · cases ran
+    split at ran
+    · obtain ⟨_,_,_,ran⟩ := returned_bind ran
+      exact checkCalls_negative (EST.Out.ok.inj ran).1
+    · cases ran
+  · cases ran
+
 private inductive RowVerdict (p : Parallel.Plan) (e : MixedShielded.Evidence) (j : MixedShielded.Job) :
     Except Failure (Batch.Reply p) → Prop
   | good (associated : MixedShielded.association j e = true)
       (positive : e.receipts.all Receipt.accepted = true) : RowVerdict p e j (.ok (.individual e mark))
   | negative (associated : MixedShielded.association j e = true)
-      (negative : e.receipts.all Receipt.accepted = false) : RowVerdict p e j (.error (mixedError .invalid))
-  | stopped (refusal : WireRefusal p lane f) : RowVerdict p e j (.error f)
+      (negative : e.receipts.all Receipt.accepted = false) (semantic : f = .rejected reason) :
+      RowVerdict p e j (.error f)
+  | stopped (refusal : Refusal f) : RowVerdict p e j (.error f)
 
 private theorem check_individual {p : Parallel.Plan} {r : Request p} {e mark} :
     RowVerdict p e r.job (NU8BatchWire.checkedReply r (.individual e mark)) := by
@@ -158,11 +227,10 @@ private theorem check_individual {p : Parallel.Plan} {r : Request p} {e mark} :
   cases associated : MixedShielded.association r.job e with
   | false =>
     simp [associated,Except.map,Except.mapError]
-    exact .stopped (.association (i := r.position) (j := r.job) (row := .individual e mark)
-      (by simp [Batch.check,associated]))
+    exact .stopped (by simp [Refusal,mixedError])
   | true =>
     cases positive : e.receipts.all Receipt.accepted with
-    | false => simp [associated,positive,Except.map,Except.mapError]; exact .negative associated positive
+    | false => simp [associated,positive,Except.map,Except.mapError]; exact .negative associated positive rfl
     | true => simp [associated,positive,Except.map,Except.mapError]; exact .good associated positive
 
 private theorem residualFalse {e : Batch.Residual} {spends : List Receipt} (negative : e.accepted = false) :
@@ -170,109 +238,275 @@ private theorem residualFalse {e : Batch.Residual} {spends : List Receipt} (nega
   cases hp : e.proof.accepted <;> cases hb : e.binding.accepted <;>
     simp_all [Batch.Residual.accepted,List.all_append]
 
-set_option maxHeartbeats 700000 in
-private theorem compareVisit {p : Parallel.Plan} {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
-    {full residual r packet s t out calls serial}
-    (ran : Visit h live full residual r packet s t out calls)
-    (primitive : RowPrimitives r packet serial)
+private theorem wire_failure_refusal {e : String} (noninvalid : e ≠ "invalid") :
+    Refusal (NU8BatchWire.wireFailure e) := by
+  intro reason
+  unfold NU8BatchWire.wireFailure NU8BatchWire.wireError
+  split <;> simp_all
+
+private theorem request_field_noninvalid (j : Json) : j.getObjVal? "request" ≠ .error "invalid" := by
+  cases j <;> unfold Json.getObjVal?
+  case obj kvs =>
+    change (match kvs.get? "request" with
+      | some v => Except.ok v
+      | none => Except.error "property not found: request") ≠ Except.error "invalid"
+    split
+    · intro no; cases no
+    · intro no
+      exact (by decide : "property not found: request" ≠ "invalid") (Except.error.inj no)
+  all_goals
+    intro no
+    exact (by decide : "object expected" ≠ "invalid") (Except.error.inj no)
+
+private theorem frame_loop_noninvalid (replies : List (Json × String × Json)) (out : List Json) :
+    (do
+      for (job,line,reply) in replies do
+        if line != reply.compress then throw "malformed"
+        if (← reply.getObjVal? "request") != job then throw "foreign"
+      return out : Except String (List Json)) ≠ .error "invalid" := by
+  induction replies with
+  | nil => simp [List.forIn_nil,bind,pure,Except.bind,Except.pure]
+  | cons step steps ih =>
+    obtain ⟨job,line,reply⟩ := step
+    have malformed : (throw "malformed" : Except String Unit) = .error "malformed" := rfl
+    have foreign : (throw "foreign" : Except String Unit) = .error "foreign" := rfl
+    by_cases lineBad : (line != reply.compress) = true
+    · simp only [List.forIn_cons, lineBad, ↓reduceIte, malformed, bind, Except.bind]
+      intro eq
+      exact (by decide : "malformed" ≠ "invalid") (Except.error.inj eq)
+    · cases h : reply.getObjVal? "request" with
+      | error e =>
+        simp only [List.forIn_cons, lineBad, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, h]
+        exact fun eq => request_field_noninvalid reply (h.trans (congrArg Except.error (Except.error.inj eq)))
+      | ok response =>
+        by_cases no : (response != job) = true
+        · simp only [List.forIn_cons,lineBad,Bool.false_eq_true,↓reduceIte,bind,Except.bind,h,no,foreign]
+          intro eq
+          exact (by decide : "foreign" ≠ "invalid") (Except.error.inj eq)
+        · simpa only [List.forIn_cons,lineBad,Bool.false_eq_true,↓reduceIte,bind,Except.bind,h,no,pure,Except.pure]
+            using ih
+
+private theorem exchange_noninvalid {lim native packets trace s t}
+    (ran : NU8MixedShieldedWire.collectWithTrace lim native packets trace s = .ok (.error e) t) :
+    e ≠ "invalid" := by
+  intro invalid
+  subst e
+  unfold NU8MixedShieldedWire.collectWithTrace at ran
+  obtain ⟨received,_,exchanged,ran⟩ := returned_bind ran
+  have shape : received ≠ .error "invalid" := by
+    intro bad
+    cases bad
+    unfold NU8MixedShieldedWire.exchange at exchanged
+    by_cases empty : packets.isEmpty = true <;> simp only [empty,Bool.false_eq_true,↓reduceIte] at exchanged
+    · cases exchanged
+    cases framed : NU8Framing.pack lim.requestBytes 0 [] packets <;> simp only [framed] at exchanged
+    case refused => exact (by decide : "limit" ≠ "invalid") (Except.error.inj (EST.Out.ok.inj exchanged).1)
+    case ready =>
+      unfold NU8MixedShieldedWire.process at exchanged
+      obtain ⟨result,_,_,exchanged⟩ := returned_bind exchanged
+      cases result with
+      | error err =>
+        exact (by decide : "capability" ≠ "invalid") (Except.error.inj (EST.Out.ok.inj exchanged).1)
+      | ok response =>
+        change (if response.exitCode != 0 || !response.stderr.isEmpty then
+            pure (.error (match response.exitCode.toNat with
+              | 11 => "capability" | 12 => "timeout" | 14 => "limit" | _ => "provider"))
+          else if response.stdout.utf8ByteSize > lim.outputBytes then pure (.error "limit")
+          else pure (.ok response.stdout) : IO NU8MixedShieldedWire.Packet) _ = _ at exchanged
+        split at exchanged
+        · split at exchanged
+          all_goals
+            have wrong := Except.error.inj (EST.Out.ok.inj exchanged).1
+            exact (show _ ≠ _ from by decide) wrong
+        · split at exchanged
+          · exact (by decide : "limit" ≠ "invalid") (Except.error.inj (EST.Out.ok.inj exchanged).1)
+          · cases exchanged
+  have refusal : (NU8MixedShieldedWire.frames packets received).result ≠ .error "invalid" := by
+    cases received with
+    | error e => simpa [NU8MixedShieldedWire.frames] using shape
+    | ok stream =>
+      by_cases empty : packets.isEmpty = true
+      · simp [NU8MixedShieldedWire.frames,empty]
+      · let lines := stream.splitOn "\n"
+        let replies := (packets.zip lines).map fun (job,line) =>
+          (job,line,(Json.parse line).toOption.getD (.str line))
+        let loop : Except String (List Json) := do
+          for (job,line,reply) in replies do
+            if line != reply.compress then throw "malformed"
+            if (← reply.getObjVal? "request") != job then throw "foreign"
+          return replies.map (·.2.2)
+        simp only [NU8MixedShieldedWire.frames,empty,Bool.false_eq_true,↓reduceIte]
+        change (if (lines.getLast? != some "" || lines.length != packets.length + 1) = true
+          then (do throw "cardinality"; loop) else loop) ≠ .error "invalid"
+        split
+        · intro bad
+          exact (by decide : "cardinality" ≠ "invalid") (Except.error.inj bad)
+        · exact frame_loop_noninvalid _ _
+  by_cases empty : (NU8MixedShieldedWire.frames packets received).rows.isEmpty = true <;>
+    simp only [empty,↓reduceIte] at ran
+  · exact (refusal (EST.Out.ok.inj ran).1).elim
+  · obtain ⟨_,_,_,ran⟩ := returned_bind ran
+    exact (refusal (EST.Out.ok.inj ran).1).elim
+
+@[expose] def selectedDecode (r : Request p) (packet : Json) : Except String MixedShielded.Evidence :=
+  if r.group.isSome then decodeResidual packet else decodeEvidence packet
+
+structure PacketPrimitives {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    (calls : List (OwnerCall h live)) (r : Request p) (packet native : Json) : Prop where
+  auditValid : ∀ a, selectedDecode r packet = .ok a → decodeEvidence native ≠ .error "invalid"
+  ordinaryValid : ∀ a, decodeEvidence native = .ok a → selectedDecode r packet ≠ .error "invalid"
+  evidence : ∀ e, decodeEvidence native = .ok e → RowPrimitives calls r packet e
+
+private theorem RowPrimitives.restrict {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {calls subset : List (OwnerCall h live)} {r : Request p} {packet e}
+    (found : RowPrimitives calls r packet e) (included : ∀ c ∈ subset, c ∈ calls) :
+    RowPrimitives subset r packet e :=
+  ⟨found.source,found.keys,found.full,found.residual,
+    fun c mem => found.individual c (included c mem)⟩
+
+set_option maxHeartbeats 1000000 in
+private theorem compareVisit {p : Parallel.Plan} {provider h}
+    {config : NU8StrictCollector.BatchCollector provider h} {live : NU8BatchOwner.Token p}
+    {r packet s t out calls serial native}
+    (ran : Visit h live config.full config.residual r packet s t out calls)
+    (primitives : PacketPrimitives calls r packet native)
+    (ordinary : decodeEvidence native = .ok serial)
+    (off : provider.localRedJubjub = false)
     (onStart : ∀ call ∈ calls, NU8BatchOwner.StrictStart h live call.atWorld)
     (groupSlot : ∀ g, r.group = some g → r.job = .modern g.modern) :
     RowVerdict p serial r.job out := by
+  have primitive := primitives.evidence _ ordinary
+  have valid := primitives.ordinaryValid _ ordinary
   cases ran with
-  | fullDecode slot decoded => exact .stopped (.fullDecoder decoded)
-  | residualDecode slot decoded => exact .stopped (.residualDecoder decoded)
-  | residualCards slot decoded cards => exact .stopped (.residualCardinality decoded cards)
-  | residualForeign slot decoded cards associated => exact .stopped (.residualAssociation associated)
-  | residualCheck slot decoded cards associated reached => exact .stopped (.extra reached)
+  | fullDecode slot decoded =>
+    exact .stopped (wire_failure_refusal (by simpa [selectedDecode,slot,decoded] using valid))
+  | residualDecode slot decoded =>
+    exact .stopped (wire_failure_refusal (by simpa [selectedDecode,slot,decoded] using valid))
+  | residualCards => exact .stopped (by simp [Refusal])
+  | residualForeign => exact .stopped (by simp [Refusal,mixedError])
+  | residualCheck slot decoded cards associated reached =>
+    rename_i g e proof binding f
+    rcases refusal_or_rejected f with stop | ⟨reason,rfl⟩
+    · exact .stopped stop
+    obtain ⟨spends,same,order⟩ := primitive.residual _ _ _ _ slot decoded cards
+    have rejected := batchResidual_negative reached
+    rw [cards] at rejected
+    have no : (Batch.Residual.mk e.derived proof binding).accepted = false := by
+      simpa [Batch.Residual.accepted] using rejected
+    have assoc := residualAssociated (g := g) (e := ⟨e.derived,proof,binding⟩) associated order
+    have falseReceipt := residualFalse (e := ⟨e.derived,proof,binding⟩) (spends := spends) no
+    rw [same,groupSlot _ slot]
+    exact .negative assoc falseReceipt rfl
   | fullCheck slot decoded reached =>
     rw [primitive.full _ slot decoded]
     rename_i e decision
     cases decision with
-    | error => exact .stopped (.extra reached)
+    | error f =>
+      rcases refusal_or_rejected f with stop | ⟨reason,rfl⟩
+      · exact .stopped stop
+      obtain ⟨associated,negative⟩ := batchFull_negative off primitive.source reached
+      exact .negative associated negative rfl
     | ok u => cases u; exact check_individual
   | residualNegative slot decoded cards associated reached negative =>
-    obtain ⟨spends,same,order⟩ := primitive.residual _ _ _ _ slot decoded cards
+    rename_i g e proof binding
+    obtain ⟨spends,same,order⟩ := primitive.residual g e proof binding slot decoded cards
+    have assoc := residualAssociated (g := g) (e := ⟨e.derived,proof,binding⟩) associated order
+    have no := residualFalse (e := ⟨e.derived,proof,binding⟩) (spends := spends) negative
     rw [same,groupSlot _ slot]
-    have assoc := residualAssociated associated order
-    have no := residualFalse (spends := spends) negative
-    exact .negative assoc no
+    exact .negative assoc no (show mixedError .invalid = .rejected "shielded authorization" from rfl)
   | owner call slot decoded cards associated reached accepted =>
     cases outcome : call.result with
-    | error => exact .stopped (.owner call outcome)
+    | error f =>
+      rcases refusal_or_rejected f with stop | ⟨reason,rfl⟩
+      · exact .stopped stop
+      have actual : NU8BatchOwner.run h live call.group call.atWorld = .ok (.error (.rejected reason)) call.afterWorld :=
+        outcome ▸ call.returned
+      have no := NU8BatchOwner.run_strict_key_rejection (onStart call (by simp)) actual
+      rw [primitive.keys _ slot] at no
+      contradiction
     | ok answer =>
       have actual : NU8BatchOwner.run h live call.group call.atWorld = .ok (.ok answer) call.afterWorld :=
         outcome ▸ call.returned
       have exactReceipts := NU8BatchOwner.run_strict_receipts (onStart call (by simp)) actual
       subst answer
       obtain ⟨spends,same,order⟩ := primitive.residual _ _ _ _ slot decoded cards
-      have bits := primitive.individual h live call _ _ _ _ _ slot decoded cards same outcome
+      have bits := primitive.individual call (by simp) _ _ _ _ _ slot decoded cards same outcome
       have receiptEq := receipts_equal (order.trans (serialReceipts_calls _).symm)
         (bits.trans (serialReceipts_bits _).symm)
       rw [same,receiptEq]
       exact check_individual
 
-/-- A comparable return is either the reached associated negative or the
-complete vector of matched individual decisions. The third constructor
-retains an exact failure and the phase at which observation was withheld. -/
+/-- Either all reached individual decisions match, an associated native
+receipt is negative, or this audit execution returned a nonsemantic stop. -/
 inductive WireVerdict (p : Parallel.Plan) : List MixedShielded.Job → Nat → List MixedShielded.Evidence →
     Except Failure (List (Batch.Reply p)) → Prop
   | completed (reached : Batch.AuditRows p i jobs serial (.ok rows)) : WireVerdict p jobs i serial (.ok rows)
   | rejected (reached : Batch.AuditRows p i jobs serial (.error .invalid)) :
-      WireVerdict p jobs i serial (.error (mixedError .invalid))
-  | stopped (refusal : WireRefusal p lane f) : WireVerdict p jobs i serial (.error f)
+      WireVerdict p jobs i serial (.error (.rejected reason))
+  | stopped (refusal : Refusal f) : WireVerdict p jobs i serial (.error f)
 
-/-- The serial evidence behind a semantic early strict rejection does not
-need a successful suffix (or a reached owner if the residual is negative). -/
 theorem WireVerdict.serial_rejected {p jobs i serial}
     (h : Batch.AuditRows p i jobs serial (.error .invalid)) :
     MixedShielded.scan jobs serial = .error .invalid := h.scan_eq.symm
 
-private theorem compareVisits {p : Parallel.Plan} {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
-    {full residual steps s t out calls i jobs serial}
-    (ran : Visits h live full residual steps s t out calls)
+private theorem compareVisits {p : Parallel.Plan} {provider h}
+    {config : NU8StrictCollector.BatchCollector provider h} {live : NU8BatchOwner.Token p}
+    {steps s t out calls i jobs serial} {packets : List Json}
+    (ran : Visits h live config.full config.residual steps s t out calls)
+    (off : provider.localRedJubjub = false)
     (ordered : steps.map (fun step => (step.1.job,step.1.position)) = jobs.zipIdx i)
-    (count : steps.length = serial.length)
-    (primitives : ∀ (k : Nat) r packet e, steps[k]? = some (r,packet) → serial[k]? = some e →
-      RowPrimitives r packet e)
+    (count : steps.length = packets.length) (decoded : packets.mapM decodeEvidence = .ok serial)
+    (primitives : ∀ (k : Nat) r packet native, steps[k]? = some (r,packet) → packets[k]? = some native →
+      PacketPrimitives calls r packet native)
     (onStart : ∀ call ∈ calls, NU8BatchOwner.StrictStart h live call.atWorld)
     (groups : ∀ step ∈ steps, ∀ g, step.1.group = some g → step.1.job = .modern g.modern) :
     WireVerdict p jobs i serial out := by
-  induction ran generalizing jobs serial i with
+  induction ran generalizing jobs serial i packets with
   | nil =>
-    cases jobs <;> cases serial <;> simp_all
+    cases jobs <;> cases packets <;> simp_all
+    cases decoded
     exact .completed .nil
   | @stop r packet s t f calls rest head =>
     cases jobs with
     | nil => simp at ordered
     | cons j jobs =>
-      cases serial with
+      cases packets with
       | nil => simp at count
-      | cons e es =>
+      | cons native more =>
+        obtain ⟨e,es,d,_,rfl⟩ := EthLib.Base.mapM_cons_ok.mp decoded
         simp only [List.map_cons,List.zipIdx_cons,List.cons.injEq,Prod.mk.injEq] at ordered
         obtain ⟨⟨rfl,pos⟩,tailOrder⟩ := ordered
-        have pair := compareVisit head (primitives 0 r packet e rfl rfl) onStart
+        have pair := compareVisit head (primitives 0 r packet native rfl rfl) d off onStart
           (groups (r,packet) (List.mem_cons_self ..))
         cases pair with
-        | negative associated no =>
+        | negative associated no semantic =>
+          subst f
           exact .rejected (.negative (mark := false) (by simp [Batch.check,associated,no]))
         | stopped lane => exact .stopped lane
   | @next r packet s t answer first rest u out later head tail ih =>
     cases jobs with
     | nil => simp at ordered
     | cons j jobs =>
-      cases serial with
+      cases packets with
       | nil => simp at count
-      | cons e es =>
+      | cons native more =>
+        obtain ⟨e,es,d,ds,rfl⟩ := EthLib.Base.mapM_cons_ok.mp decoded
         simp only [List.map_cons,List.zipIdx_cons,List.cons.injEq,Prod.mk.injEq] at ordered
         obtain ⟨⟨rfl,pos⟩,tailOrder⟩ := ordered
-        have pair := compareVisit head (primitives 0 r packet e rfl rfl)
-          (fun call mem => onStart call (List.mem_append_left _ mem))
+        have prim := primitives 0 r packet native rfl rfl
+        have pair := compareVisit head
+          { auditValid := prim.auditValid, ordinaryValid := prim.ordinaryValid
+            evidence := fun e decoded => (prim.evidence e decoded).restrict
+              (fun _ => List.mem_append_left _) }
+          d off (fun call mem => onStart call (List.mem_append_left _ mem))
           (groups (r,packet) (List.mem_cons_self ..))
         cases pair with
         | good associated yes =>
-          have tailVerdict := ih tailOrder (by simpa using count)
-            (fun k r packet e atStep atEvidence => primitives (k+1) r packet e
-              (by simpa using atStep) (by simpa using atEvidence))
+          have tailVerdict := ih tailOrder (by simpa using count) ds
+            (fun k r packet e atStep atEvidence =>
+              let prim := primitives (k+1) r packet e (by simpa using atStep) (by simpa using atEvidence)
+              { auditValid := prim.auditValid, ordinaryValid := prim.ordinaryValid
+                evidence := fun e decoded => (prim.evidence e decoded).restrict (fun _ => List.mem_append_right _) })
             (fun call mem => onStart call (List.mem_append_right _ mem))
             (fun step mem => groups step (List.mem_cons_of_mem _ mem))
           cases tailVerdict with
@@ -282,93 +516,205 @@ private theorem compareVisits {p : Parallel.Plan} {h : NU8BatchOwner.Handle} {li
             exact .rejected (.next (mark := false) (by simp [Batch.check,associated,yes]) reached)
           | stopped lane => exact .stopped lane
 
-private theorem ordinary_length {limits native trace plan s es report t}
-    (ran : NU8MixedShieldedWire.runWithTrace limits native plan trace s = .ok (.ok (es,report)) t) :
-    es.length = (MixedShielded.jobs plan).length := by
-  unfold NU8MixedShieldedWire.runWithTrace at ran
-  cases encoded : NU8MixedShieldedWire.encode limits plan with
-  | error e => simp only [encoded] at ran; cases ran
-  | ok reqs =>
-    simp only [encoded] at ran
-    obtain ⟨received,u,exchange,ran⟩ := returned_bind ran
-    cases decoded : NU8MixedShieldedWire.evidence received with
-    | error f => simp only [decoded] at ran; cases ran
-    | ok evidence =>
-      simp only [decoded] at ran
-      obtain ⟨_,_,_,ran⟩ := returned_bind ran
-      cases ran
-      cases received with
-      | error e => simp [NU8MixedShieldedWire.evidence,bind,Except.bind,Except.mapError] at decoded
-      | ok packets =>
-        unfold NU8MixedShieldedWire.evidence at decoded
-        cases checked : packets.mapM decodeEvidence with
-        | error f =>
-          simp [checked,bind,Except.bind,Except.mapError] at decoded
-        | ok rs =>
-          have same : rs = es := by simpa [checked,bind,Except.bind,Except.mapError] using decoded
-          subst rs
-          rw [EthLib.Base.mapM_ok_length checked,NU8BatchWire.packets_length exchange]
-          unfold NU8MixedShieldedWire.encode at encoded
-          cases h : (MixedShielded.jobs plan).mapM
-              (NU8MixedShieldedWire.requestJob limits plan.prepared) with
-          | error => simp [h,Except.mapError] at encoded
-          | ok requests =>
-            have same : requests = reqs := by simpa [h,Except.mapError] using encoded
-            subst requests
-            exact EthLib.Base.mapM_ok_length h
+open NU8StrictCollector
 
-/-- Agreement of the selected provider's reached full and residual exchanges.
-Only corresponding physical responses are compared. No scan result or
-association/coverage promise is supplied by the caller. -/
-def Exchanges (p : Parallel.Plan) (limits : NU8MixedShieldedWire.Limits) (native : String)
-    (trace : IO.Ref (List Json)) (entered : World) (serial : List MixedShielded.Evidence) : Prop :=
-  ∀ reqs packets next, NU8BatchWire.requestsFor p limits = .ok reqs →
-    NU8MixedShieldedWire.collectWithTrace limits native (reqs.map (·.packet)) trace entered = .ok (.ok packets) next →
-    ∀ (k : Nat) (r : Request p) packet e, (reqs.zip packets)[k]? = some (r,packet) → serial[k]? = some e →
-      RowPrimitives r packet e
+/-- Raw, framed packets of the actual native exchange, before `mapM` can
+discard earlier successful decodes or the particular rejected packet. -/
+structure NativePackets {p session log c plan s} (native : NativeShielded p session log c plan s) where private mk ::
+  requests : List Json
+  packets : List Json
+  encoded : NU8MixedShieldedWire.encode native.limits plan = .ok requests
+  exchanged : ∃ t, NU8MixedShieldedWire.collectWithTrace native.limits p.shielded requests native.trace native.entered =
+    .ok (.ok packets) t
+
+private theorem native_packets {p session log c plan s} (native : NativeShielded p session log c plan s)
+    (relevant : native.answer = .error "invalid" ∨ ∃ es rows, native.answer = .ok (es,rows)) :
+    ∃ observed : NativePackets native,
+      match native.answer with
+      | .error _ => observed.packets.mapM decodeEvidence = .error "invalid"
+      | .ok (es,_) => observed.packets.mapM decodeEvidence = .ok es := by
+  have ran := native.wire
+  unfold NU8MixedShieldedWire.runWithTrace at ran
+  cases encoded : NU8MixedShieldedWire.encode native.limits plan with
+  | error e =>
+    simp only [encoded] at ran
+    rcases relevant with invalid | ⟨_,_,ok⟩
+    · rw [invalid] at ran
+      have eq := Except.error.inj (EST.Out.ok.inj ran).1
+      unfold NU8MixedShieldedWire.encode at encoded
+      simp only [Except.mapError] at encoded
+      split at encoded <;> simp_all
+      split at encoded <;> simp_all
+    · rw [ok] at ran; cases ran
+  | ok requests =>
+    simp only [encoded] at ran
+    obtain ⟨received,t,exchanged,ran⟩ := returned_bind ran
+    have relevantDecoded : NU8MixedShieldedWire.evidence received = .error "invalid" ∨
+        ∃ es, NU8MixedShieldedWire.evidence received = .ok es := by
+      cases h : NU8MixedShieldedWire.evidence received with
+      | ok es => exact .inr ⟨_,rfl⟩
+      | error f =>
+        simp only [h] at ran
+        have eq := (EST.Out.ok.inj ran).1
+        rcases relevant with bad | ⟨_,_,ok⟩
+        · rw [bad] at eq
+          cases eq
+          exact .inl rfl
+        · rw [ok] at eq; cases eq
+    cases received with
+    | error e =>
+      simp only [NU8MixedShieldedWire.evidence,Except.mapError,bind,Except.bind] at relevantDecoded
+      split at relevantDecoded <;> simp_all
+    | ok packets =>
+      refine ⟨⟨requests,packets,encoded,⟨t,exchanged⟩⟩,?_⟩
+      unfold NU8MixedShieldedWire.evidence at ran
+      cases decoded : packets.mapM decodeEvidence with
+      | ok evidence =>
+        simp only [Except.mapError,bind,Except.bind,decoded] at ran
+        obtain ⟨_,_,_,ran⟩ := returned_bind ran
+        rw [← (EST.Out.ok.inj ran).1]
+      | error f =>
+        simp only [Except.mapError,bind,Except.bind,decoded] at ran
+        rcases relevant with invalid | ⟨_,_,ok⟩
+        · rw [invalid] at ran ⊢
+          have same := Except.error.inj (EST.Out.ok.inj ran).1
+          split at same <;> simp_all
+        · rw [ok] at ran
+          cases ran
+
+private theorem NativePackets.length_eq {p session log c plan s} {native : NativeShielded p session log c plan s}
+    (observed : NativePackets native) : observed.packets.length = (MixedShielded.jobs plan).length := by
+  obtain ⟨_,exchanged⟩ := observed.exchanged
+  rw [NU8BatchWire.packets_length exchanged]
+  have encoded := observed.encoded
+  unfold NU8MixedShieldedWire.encode at encoded
+  cases h : (MixedShielded.jobs plan).mapM (NU8MixedShieldedWire.requestJob native.limits plan.prepared) with
+  | error => simp [h,Except.mapError] at encoded
+  | ok requests =>
+    have same : requests = observed.requests := by simpa [h,Except.mapError] using encoded
+    rw [← same]
+    exact EthLib.Base.mapM_ok_length h
 
 /-- Mode stability applies only at the starts actually reached by this wire
 invocation. It does not impose an immutable mode on the handle in all worlds. -/
-def StrictCalls {p : Parallel.Plan} (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
+@[expose] def StrictCalls {p : Parallel.Plan} (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
     (limits : NU8MixedShieldedWire.Limits) (native : String) (trace : IO.Ref (List Json))
     (full residual : NU8BatchWire.ExtraCheck) (s : World) : Prop :=
   ∀ t result calls, NU8BatchWire.RunTrace h live limits native trace full residual s t result calls →
     ∀ call ∈ calls, NU8BatchOwner.StrictStart h live call.atWorld
 
-/-- Compose two actual wire returns. Neither `AuditRows` nor equal scans are
-assumed: the proof uses the actual owner start mode, packet framing, the
-frozen original job positions, and matching primitive replies only. A
-batch-only stop (including a draw-screening failure) is not a serial verdict. -/
-theorem wire_audit_serial {p : Parallel.Plan} {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
-    {limits native trace full residual s t r serialLimits serialTrace o u es report}
-    (audited : NU8BatchWire.run h live limits native trace full residual s = .ok r t)
-    (ordinary : NU8MixedShieldedWire.runWithTrace serialLimits native p.mixed serialTrace o = .ok (.ok (es,report)) u)
-    (matched : Exchanges p limits native trace s es)
-    (strict : StrictCalls h live limits native trace full residual s) :
-    WireVerdict p p.shielded 0 es r := by
-  obtain ⟨calls,actual⟩ := NU8BatchWire.wire_returned audited
-  have reached := strict t r calls actual
-  cases actual with
-  | requests refused => exact .stopped (.request refused)
-  | exchange built refused => exact .stopped (.exchange refused)
-  | rows built received visited =>
-    rename_i reqs packets next
-    have packetCount := NU8BatchWire.packets_length received
-    simp only [List.length_map] at packetCount
-    have lefts := List.map_fst_zip (l₁ := reqs) (l₂ := packets) (by omega)
-    have order := NU8BatchWire.requests_ordered built
-    have count := ordinary_length ordinary
-    have allOrder : (reqs.zip packets).map (fun step => (step.1.job,step.1.position)) = p.shielded.zipIdx := by
-      calc
-        _ = ((reqs.zip packets).map Prod.fst).map (fun r => (r.job,r.position)) := by rw [List.map_map]; rfl
-        _ = _ := by rw [lefts,order]
-    have keepCount := congrArg List.length allOrder
-    simp only [List.length_map,List.length_zipIdx] at keepCount
-    apply compareVisits visited allOrder (keepCount.trans count.symm)
-      (matched _ _ _ built received) reached
-    intro step member g slot
+/-- Compare physical packet positions of the reached wire invocations. The
+owner receipt law applies to the actual reached owner-call vector only. -/
+@[expose] def Exchanges {p h} {config : BatchCollector p h} {plan s log o}
+    (audit : ActiveBatch config plan s)
+    {native : NativeShielded p plan.owner.session log plan.owner.candidate plan.mixed o}
+    (ordinary : NativePackets native) : Prop :=
+  ∀ reqs packets next calls, NU8BatchWire.requestsFor plan audit.limits = .ok reqs →
+    NU8MixedShieldedWire.collectWithTrace audit.limits p.shielded (reqs.map (·.packet)) audit.trace audit.wireAt =
+      .ok (.ok packets) next →
+    Visits h audit.live config.full config.residual (reqs.zip packets) next audit.wireDone audit.wireResult calls →
+    ∀ (k : Nat) (r : Request plan) packet n, (reqs.zip packets)[k]? = some (r,packet) →
+      ordinary.packets[k]? = some n → PacketPrimitives calls r packet n
+
+private theorem wire_order {p : Parallel.Plan} {lim native ref s t reqs packets}
+    (built : NU8BatchWire.requestsFor p lim = .ok reqs)
+    (received : NU8MixedShieldedWire.collectWithTrace lim native (reqs.map (·.packet)) ref s = .ok (.ok packets) t) :
+    (reqs.zip packets).map (fun step => (step.1.job,step.1.position)) = p.shielded.zipIdx ∧
+    ∀ step ∈ reqs.zip packets, ∀ g, step.1.group = some g → step.1.job = .modern g.modern := by
+  have packetCount := NU8BatchWire.packets_length received
+  simp only [List.length_map] at packetCount
+  have lefts := List.map_fst_zip (l₁ := reqs) (l₂ := packets) (by omega)
+  have order := NU8BatchWire.requests_ordered built
+  constructor
+  · calc
+      _ = ((reqs.zip packets).map Prod.fst).map (fun r => (r.job,r.position)) := by rw [List.map_map]; rfl
+      _ = _ := by rw [lefts,order]
+  · intro step member g slot
     have atRequest : step.1 ∈ reqs := lefts ▸ List.mem_map_of_mem member
     exact NU8BatchWire.requests_group built atRequest slot
+
+private theorem wire_audit_serial {p h} {config : BatchCollector p h} {plan s log o}
+    (audited : ActiveBatch config plan s)
+    {native : NativeShielded p plan.owner.session log plan.owner.candidate plan.mixed o}
+    (ordinary : NativePackets native) {es}
+    (decoded : ordinary.packets.mapM decodeEvidence = .ok es)
+    (off : p.localRedJubjub = false)
+    (matched : Exchanges audited ordinary)
+    (strict : StrictCalls h audited.live audited.limits p.shielded audited.trace config.full config.residual audited.wireAt) :
+    WireVerdict plan plan.shielded 0 es audited.wireResult := by
+  obtain ⟨calls,actual⟩ := NU8BatchWire.wire_returned audited.wire
+  have reached := strict _ _ calls actual
+  generalize beginning : audited.wireAt = entered at actual
+  generalize ending : audited.wireDone = exited at actual
+  generalize eq : audited.wireResult = value at actual ⊢
+  cases actual with
+  | requests refused => exact .stopped (by simp [Refusal,NU8BatchWire.wireFailure,NU8BatchWire.wireError])
+  | exchange built refused => exact .stopped (wire_failure_refusal (exchange_noninvalid refused))
+  | rows built received visited =>
+    have ⟨order,groups⟩ := wire_order built received
+    have count := congrArg List.length order
+    simp only [List.length_map,List.length_zipIdx] at count
+    exact compareVisits visited off order (count.trans ordinary.length_eq.symm) decoded
+      (matched _ _ _ _ built (beginning.symm ▸ received) (ending.symm ▸ eq.symm ▸ visited)) reached groups
+
+private theorem visit_decoded {p : Parallel.Plan} {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual r packet s t out calls}
+    (seen : Visit h live full residual r packet s t out calls) :
+    ∀ rows, out = .ok rows → ∃ e, selectedDecode r packet = .ok e := by
+  cases seen
+  case fullCheck slot decoded reached =>
+    exact fun _ _ => ⟨_,by simpa only [selectedDecode,slot,Option.isSome,Bool.false_eq_true,ite_false] using decoded⟩
+  case owner call slot decoded cards associated reached accepted =>
+    exact fun _ _ => ⟨_,by simpa only [selectedDecode,slot,Option.isSome,ite_true] using decoded⟩
+  all_goals simp
+
+private theorem visits_decoded {p : Parallel.Plan} {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual steps s t out calls}
+    (seen : Visits h live full residual steps s t out calls) :
+    ∀ rows, out = .ok rows → ∀ (k : Nat) r packet, steps[k]? = some (r,packet) →
+      ∃ e, selectedDecode r packet = .ok e := by
+  induction seen with
+  | nil => simp
+  | stop => simp
+  | @next r packet s t row first _ _ out later head tail ih =>
+    intro rows result k a b found
+    cases out with
+    | error => cases result
+    | ok rs =>
+      cases k with
+      | zero =>
+        have same : (r,packet) = (a,b) := Option.some.inj found
+        cases same
+        exact visit_decoded head _ rfl
+      | succ k => exact ih rs rfl k a b found
+
+private theorem wire_not_native_input {p h} {config : BatchCollector p h} {plan s log o rows}
+    (audit : ActiveBatch config plan s) (ok : audit.wireResult = .ok rows)
+    {native : NativeShielded p plan.owner.session log plan.owner.candidate plan.mixed o}
+    (ordinary : NativePackets native) (matched : Exchanges audit ordinary)
+    (bad : ordinary.packets.mapM decodeEvidence = .error "invalid") : False := by
+  obtain ⟨k,inside,negative,_⟩ := EthLib.Base.mapM_error bad
+  obtain ⟨calls,trace⟩ := NU8BatchWire.wire_returned audit.wire
+  rw [ok] at trace
+  generalize beginning : audit.wireAt = entered at trace
+  generalize ending : audit.wireDone = exited at trace
+  cases trace with
+  | rows built received visited =>
+    rename_i reqs packets next
+    obtain ⟨order,_⟩ := wire_order built received
+    have count := congrArg List.length order
+    simp only [List.length_map,List.length_zipIdx] at count
+    have nativeCount := ordinary.length_eq
+    change ordinary.packets.length = plan.shielded.length at nativeCount
+    have atIdx : k < (reqs.zip packets).length := by omega
+    have found := List.getElem?_eq_getElem atIdx
+    revert found
+    generalize (reqs.zip packets)[k] = step
+    rcases step with ⟨r,packet⟩
+    intro found
+    obtain ⟨e,decoded⟩ := visits_decoded visited _ rfl _ _ _ found
+    exact (matched _ _ _ _ built (beginning.symm ▸ received) (ending.symm ▸ ok.symm ▸ visited) _ _ _ _ found
+      (List.getElem?_eq_getElem inside)).auditValid _ decoded negative
 
 private theorem ordinaryPallasPositive {i jobs es}
     (checked : (RedPallas.scan i jobs es).result = .ok ()) : MixedShielded.scan jobs es = .ok () := by
@@ -517,45 +863,43 @@ theorem strict_worker_source {m p session traces h q out}
   obtain ⟨r⟩ := a.reached
   exact strict_source r (strict a r) (meaning a r) prior
 
-open NU8StrictCollector
-
-/-- Availability is not consensus equivalence. The failed stage and
-its exact diagnostic are retained instead of equating independent stops. -/
-inductive CollectorStop : Failure → Prop
-  | transparent (found : PrefixStop (@NU8Transparent.collect) p session c f) : CollectorStop f
-  | wire (found : WireRefusal p lane f) : CollectorStop f
-  | recovery (found : NU8Recovery.selected mode native job ref s = .ok (.error f) t) :
-      CollectorStop f
-  | native {logRef : Log} (found : ordinary p session logRef c plan s = .ok (.error f) t) : CollectorStop f
-  | local (found : (RedPallas.inspect plan es).result = .error f) : CollectorStop f
-
+/-- Value-level classifier used by the actual collector comparison. An early
+audit rejection can still be paired with ordinary *collection* success:
+the reached negative is retained for the ordinary authorization finisher. -/
 inductive CollectionVerdict (build : Authorization.PQ.Build) (p : Parallel.Plan) :
     Except Failure (Batch.Answers p) → Except Failure Answers → Prop
   | matched (rows : Batch.AuditCollection build p strict serial) :
       CollectionVerdict build p strict serial
-  | localNegative (same : verdict f = mixedError .invalid) :
-      CollectionVerdict build p (.error (mixedError .invalid)) (.error f)
-  | strictStop (stop : CollectorStop f) :
-      CollectionVerdict build p (.error f) serial
-  | ordinaryStop (stop : CollectorStop f) : CollectionVerdict build p strict (.error f)
+  | earlyNegative (passed : Transparent.check p.owner.candidate.prepared build a.scripts a.old = .ok checked)
+      (rows : Batch.AuditRows p 0 p.shielded a.shielded (.error .invalid)) :
+      CollectionVerdict build p (.error (.rejected reason)) (.ok a)
+  | rejected : CollectionVerdict build p (.error (.rejected first)) (.error (.rejected second))
+  | strictStop (stop : Refusal f) : CollectionVerdict build p (.error f) serial
+  | ordinaryStop (stop : Refusal f) : CollectionVerdict build p strict (.error f)
 
-/-- Agreement of reached exchanges, scoped to the same frozen candidate.
-Disagreement within the local comparison remains a provider failure; no
-hypothesis asserts that the comparison passes. -/
-structure PrimitiveComparisons (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle)
-    (plan : Parallel.Plan) : Prop where
-  scripts : ∀ o a,
-    ScriptsObserved (@NU8Transparent.collect) p plan.owner.session plan.owner.candidate o →
-    ScriptsObserved (@NU8Transparent.collect) p plan.owner.session plan.owner.candidate a →
-    a.answers = o.answers ∧ a.old = o.old
-  owner : ∀ {strict} (active : ActiveBatch p h plan strict),
-    StrictCalls h active.live active.limits p.shielded active.trace active.full active.residual active.wireAt
-  shielded : ∀ {strict} (active : ActiveBatch p h plan strict) lim ref s t es log,
-    NU8MixedShieldedWire.runWithTrace lim p.shielded plan.mixed ref s = .ok (.ok (es,log)) t →
-    Exchanges plan active.limits p.shielded active.trace active.wireAt es
-  recovery : ∀ r₁ r₂ s₁ s₂ t₁ t₂ a b,
-    let run := NU8Recovery.selected p.recoveryMode p.shielded plan.owner.candidate.job
-    run r₁ s₁ = .ok (.ok a) t₁ → run r₂ s₂ = .ok (.ok b) t₂ → a = b
+/-- Compare only the exchanges actually reached by these two invocations.
+A stopped primitive need not supply an answer; successful and negative
+recovery decisions are both covered when the two recovery exchanges complete. -/
+structure PrimitiveComparisons {p h} (config : BatchCollector p h) (plan : Parallel.Plan)
+    (log : Log) (s o : World) : Prop where
+  scripts : ∀ (a : ScriptsAt p plan.owner.session plan.owner.candidate (config.run plan) s)
+    (b : ScriptsAt p plan.owner.session plan.owner.candidate
+      (ordinary p plan.owner.session log plan.owner.candidate plan.mixed) o),
+    a.reply.answers = b.reply.answers ∧ a.reply.old = b.reply.old
+  owner : ∀ (active : ActiveBatch config plan s),
+    StrictCalls h active.live active.limits p.shielded active.trace config.full config.residual active.wireAt
+  shielded : ∀ (active : ActiveBatch config plan s)
+    (native : NativeShielded p plan.owner.session log plan.owner.candidate plan.mixed o)
+    (packets : NativePackets native), Exchanges active packets
+  /-- Source input decoding agrees on malformed-input rejection; no assumption
+  is made that the selected local signature verification passes. -/
+  source : ∀ (native : NativeShielded p plan.owner.session log plan.owner.candidate plan.mixed o)
+    es rows, native.answer = .ok (es,rows) → ∀ j ∈ plan.shielded,
+      ∀ reason, Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected reason)
+  recovery : ∀ (a : RecoveryAt p plan.owner.candidate.job (config.run plan) s)
+    (b : RecoveryAt p plan.owner.candidate.job (ordinary p plan.owner.session log plan.owner.candidate plan.mixed) o),
+    a.answer = b.answer ∨
+    (∃ f, a.answer = .error f ∧ Refusal f) ∨ (∃ f, b.answer = .error f ∧ Refusal f)
 
 private theorem transparent_checked {profile prep build scripts old checked}
     (ok : (Transparent.checkLocal profile prep build scripts old).mapError transparentError = .ok checked) :
@@ -569,88 +913,219 @@ private theorem transparent_checked {profile prep build scripts old checked}
       assumption
     · cases ok
 
-/-- Build the ordinary/strict collector comparison from actual script,
-shielded and recovery exchange decisions. This is the native authorization
-lane (no RedPallas wrapper); a negative may short-circuit audit before
-recovery. -/
+private theorem collector_errors {build p f g} :
+    CollectionVerdict build p (.error f) (.error g) := by
+  rcases refusal_or_rejected f with stop | ⟨_,rfl⟩
+  · exact .strictStop stop
+  rcases refusal_or_rejected g with stop | ⟨_,rfl⟩
+  · exact .ordinaryStop stop
+  · exact .rejected
+
+private theorem same_script_gate {p} {c : Economics.Candidate} {a b : NU8Transparent.Collected}
+    (answers : a.answers = b.answers) (old : a.old = b.old) :
+    scriptGate p c a = scriptGate p c b := by unfold scriptGate; rw [answers,old]
+
+private theorem audit_positive {p i js es out} (reached : Batch.AuditRows p i js es out) :
+    ∀ rows, out = .ok rows → MixedShielded.scan js es = .ok () := by
+  induction reached with
+  | nil => simp [MixedShielded.scan]
+  | negative => simp
+  | residualNegative => simp
+  | @next i j e mark js es out checked tail ih =>
+    intro rows returned
+    cases out with
+    | error => cases returned
+    | ok rs =>
+      unfold Batch.check at checked
+      cases associated : MixedShielded.association j e <;> cases bits : e.receipts.all Receipt.accepted <;>
+        simp_all [MixedShielded.scan]
+
+private theorem pallas_positive_not_rejected {jobs es start reason}
+    (source : ∀ j ∈ jobs, ∀ reason,
+      Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected reason))
+    (positive : MixedShielded.scan jobs es = .ok ())
+    (localReturn : (RedPallas.scan start jobs es).result = .error (.rejected reason)) : False := by
+  induction jobs generalizing start es with
+  | nil => cases es <;> simp [RedPallas.scan,RedPallas.mismatch,RedPallas.stop] at localReturn
+  | cons j js ih =>
+    cases es with
+    | nil => simp [RedPallas.scan,RedPallas.mismatch,RedPallas.stop] at localReturn
+    | cons e es =>
+      have head : MixedShielded.association j e = true ∧ e.receipts.all Receipt.accepted = true ∧
+          MixedShielded.scan js es = .ok () := by
+        unfold MixedShielded.scan at positive
+        split at positive <;> try cases positive
+        split at positive <;> try cases positive
+        exact ⟨by assumption,by assumption,positive⟩
+      obtain ⟨_,yes,tail⟩ := head
+      rw [RedPallas.scan,RedPallas.Report.before] at localReturn
+      cases job : (RedPallas.checkJob start j e).result with
+      | error f =>
+        simp only [job,Except.error.injEq] at localReturn
+        subst f
+        rw [(checkJob_negative (source _ (by simp)) job).2] at yes
+        contradiction
+      | ok u =>
+        cases u
+        exact ih (fun job mem => source job (List.mem_cons_of_mem _ mem)) tail (by simpa only [job] using localReturn)
+
+private theorem guard_positive_not_rejected {p plan es reason}
+    (source : ∀ j ∈ MixedShielded.jobs plan, ∀ reason,
+      Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected reason))
+    (positive : MixedShielded.finish plan es = .ok ())
+    (negative : nativeGuard p plan es = .error (.rejected reason)) : False := by
+  unfold nativeGuard NU8Acceptance.shieldedCheck at negative
+  split at negative
+  · exact pallas_positive_not_rejected source positive negative
+  · split at negative
+    · simp [positive,Except.mapError] at negative
+    · cases negative
+
+private theorem audit_return_error {p h} {config : BatchCollector p h} {plan s strict}
+    (active : ActiveBatch config plan s)
+    (tail : match active.wireResult with
+      | .error f => strict = .error f
+      | .ok rows => RecoveryTail p plan.owner.candidate.job (config.run plan) s
+          (·.map fun replies => ⟨active.scripts.reply.answers,active.scripts.reply.old,rows,replies⟩) strict)
+    (ordinaryInvalid : ∀ rows, active.wireResult = .ok rows → False) :
+    ∃ f, strict = .error f := by
+  cases eq : active.wireResult with
+  | error f => exact ⟨f,by simpa only [eq] using tail⟩
+  | ok rows => exact (ordinaryInvalid rows eq).elim
+
+set_option maxHeartbeats 1500000 in
 theorem native_collectors {p h} {config : BatchCollector p h} {plan s t o u log strict serial}
-    (configured : p.workers = none)
+    (configured : p.workers = none) (off : p.localRedJubjub = false)
     (audited : config.run plan s = .ok strict t)
     (ordinaryRun : ordinary p plan.owner.session log plan.owner.candidate plan.mixed o = .ok serial u)
-    (laws : PrimitiveComparisons p h plan) :
+    (laws : PrimitiveComparisons config plan log s o) :
     CollectionVerdict p.scripts.pq.identity plan strict serial := by
-  cases serial with
-  | error => exact .ordinaryStop (.native ordinaryRun)
-  | ok a =>
-    rcases batch_reached configured audited with ⟨f,stop,rfl⟩ | reached
-    · exact .strictStop (.transparent stop)
-    obtain ⟨active⟩ := reached
-    obtain ⟨observed,realRecovery⟩ := ordinary_inputs ordinaryRun
-    obtain ⟨lim,ref,ws,wt,log,observed⟩ := observed
-    have pairing := wire_audit_serial active.wire observed
-      (laws.shielded active _ _ _ _ _ _ observed) (laws.owner active)
-    obtain ⟨ordinaryScripts,seenScripts,ordinaryAnswers,ordinaryOld⟩ := ordinary_scripts ordinaryRun
-    obtain ⟨sameAnswers,sameOld⟩ := laws.scripts ordinaryScripts active.scripts seenScripts active.observed
-    have matchesAnswers : a.scripts = active.scripts.answers := ordinaryAnswers.trans sameAnswers.symm
-    have matchesOld : a.old = active.scripts.old := ordinaryOld.trans sameOld.symm
-    have passed : Transparent.check plan.owner.candidate.prepared p.scripts.pq.identity
-        a.scripts a.old = .ok active.checked := by
-      rw [matchesAnswers,matchesOld]
-      exact transparent_checked active.transparent
-    generalize out : active.wireResult = value at pairing
+  rcases batch_reached configured audited with ⟨f,stop,rfl⟩ | ⟨batchScripts,f,batchGate,rfl⟩ | ⟨active,batchTail⟩
+  · exact .strictStop stop
+  · rcases ordinary_reached ordinaryRun with ⟨f,stop,rfl⟩ | ⟨serialScripts,g,serialGate,rfl⟩ | ⟨native,_⟩
+    · exact .ordinaryStop stop
+    · exact collector_errors
+    · have eq := same_script_gate (p := p) (c := plan.owner.candidate) (laws.scripts batchScripts native.scripts).1
+          (laws.scripts batchScripts native.scripts).2
+      rw [batchGate,native.transparent] at eq
+      cases eq
+  rcases ordinary_reached ordinaryRun with ⟨f,stop,rfl⟩ | ⟨serialScripts,g,serialGate,rfl⟩ | ⟨native,serialTail⟩
+  · exact .ordinaryStop stop
+  · have eq := same_script_gate (p := p) (c := plan.owner.candidate) (laws.scripts active.scripts serialScripts).1
+        (laws.scripts active.scripts serialScripts).2
+    rw [active.transparent,serialGate] at eq
+    cases eq
+  obtain ⟨sameAnswers,sameOld⟩ := laws.scripts active.scripts native.scripts
+  cases nativeOut : native.answer with
+  | error err =>
+    rw [nativeOut] at serialTail
+    subst serial
+    by_cases invalid : err = "invalid"
+    · subst err
+      obtain ⟨observed,decoded⟩ := native_packets native (.inl nativeOut)
+      rw [nativeOut] at decoded
+      obtain ⟨_,rfl⟩ := audit_return_error active batchTail
+        (fun _ ok => wire_not_native_input active ok observed (laws.shielded active native observed) decoded)
+      exact collector_errors
+    · exact .ordinaryStop (by
+        intro reason
+        unfold nativeWireFailure
+        split <;> simp_all)
+  | ok payload =>
+    obtain ⟨es,report⟩ := payload
+    obtain ⟨observed,decoded⟩ := native_packets native (.inr ⟨_,_,nativeOut⟩)
+    rw [nativeOut] at decoded serialTail
+    dsimp only at decoded serialTail
+    have pairing := wire_audit_serial active observed decoded off (laws.shielded active native observed)
+      (laws.owner active)
+    generalize wireOut : active.wireResult = value at pairing batchTail
     cases pairing with
-    | rejected reached =>
-      have failed := active.tail
-      rw [out,BatchTail] at failed
-      exact failed.symm ▸ CollectionVerdict.matched (.negative passed reached)
-    | stopped lane =>
-      have failed := active.tail
-      rw [out,BatchTail] at failed
-      exact failed.symm ▸ CollectionVerdict.strictStop (.wire lane)
-    | completed reached =>
-      rename_i rows
-      have tail := active.tail
-      rw [out,BatchTail] at tail
-      obtain ⟨rec₁,s₁,t₁,reply,run₁,ret⟩ := tail
-      cases reply with
-      | error f => exact ret.symm ▸ CollectionVerdict.strictStop (.recovery run₁)
-      | ok replies =>
-        obtain ⟨rec₂,s₂,t₂,run₂⟩ := realRecovery a rfl
-        have same := laws.recovery rec₁ rec₂ s₁ s₂ t₁ t₂ _ _ run₁ run₂
-        have built : strict = .ok ⟨a.scripts,a.old,rows,a.recovery⟩ := by
-          simpa only [Except.map,← matchesAnswers,← matchesOld,same] using ret
-        cases a
-        exact built.symm ▸ CollectionVerdict.matched (.complete reached)
+    | stopped refused => exact batchTail.symm ▸ CollectionVerdict.strictStop refused
+    | rejected negative =>
+      rw [batchTail]
+      cases guard : nativeGuard p plan.mixed es with
+      | error f =>
+        rw [guard] at serialTail
+        exact serialTail.symm ▸ collector_errors
+      | ok guardUnit =>
+        cases guardUnit
+        rw [guard] at serialTail
+        cases serialTail with
+        | returned recovery =>
+          cases eq : recovery.answer with
+          | error f => simpa [eq,Except.map] using (collector_errors (build := p.scripts.pq.identity) (p := plan))
+          | ok replies =>
+            simp only [Except.map]
+            exact .earlyNegative (transparent_checked native.transparent) negative
+    | completed complete =>
+      have positive : MixedShielded.finish plan.mixed es = .ok () := audit_positive complete _ rfl
+      have source := laws.source native _ _ nativeOut
+      cases guard : nativeGuard p plan.mixed es with
+      | error f =>
+        rw [guard] at serialTail
+        subst serial
+        rcases refusal_or_rejected f with stop | ⟨reason,rfl⟩
+        · exact .ordinaryStop stop
+        · exact (guard_positive_not_rejected source positive guard).elim
+      | ok guardUnit =>
+        cases guardUnit
+        rw [guard] at serialTail
+        cases batchTail with
+        | returned first =>
+          cases serialTail with
+          | returned second =>
+            rcases laws.recovery first second with same | ⟨f,err,stop⟩ | ⟨f,err,stop⟩
+            · rw [same,sameAnswers,sameOld]
+              cases eq : second.answer with
+              | error f => exact collector_errors
+              | ok replies => exact .matched (.complete complete)
+            · rw [err]; exact .strictStop stop
+            · rw [err]; exact .ordinaryStop stop
+
+private theorem ordinary_source {p h} {config : BatchCollector p h} {plan log s o a t}
+    (laws : PrimitiveComparisons config plan log s o)
+    (ordinaryRun : ordinary p plan.owner.session log plan.owner.candidate plan.mixed o = .ok (.ok a) t) :
+    ∀ j ∈ plan.shielded, ∀ reason,
+      Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected reason) := by
+  rcases ordinary_reached ordinaryRun with ⟨_,_,no⟩ | ⟨_,_,_,no⟩ | ⟨active,tail⟩
+  · cases no
+  · cases no
+  cases eq : active.answer with
+  | error => rw [eq] at tail; cases tail
+  | ok pair =>
+    obtain ⟨es,rows⟩ := pair
+    exact laws.source _ _ _ eq
 
 /-- The selected local RedPallas wrapper (also used by local Sinsemilla)
-preserves successful individual evidence and can report an early semantic
-rejection instead of the native finisher's negative. Provider diagnostics
-do not participate in normalization. -/
+preserves successful individual evidence. A paired false decision may be
+reported earlier, but a provider disagreement is still a nonsemantic stop. -/
 theorem local_collectors {p h} {config : BatchCollector p h} {plan s t o u log observer strict serial}
-    (configured : p.workers = none)
+    (configured : p.workers = none) (off : p.localRedJubjub = false)
     (audited : config.run plan s = .ok strict t)
     (ordinaryRun : localOrdinary p plan.owner.session log observer plan.owner.candidate plan.mixed o = .ok serial u)
-    (laws : PrimitiveComparisons p h plan) :
+    (laws : PrimitiveComparisons config plan log s o) :
     CollectionVerdict p.scripts.pq.identity plan strict serial := by
-  rcases local_returned ordinaryRun with ⟨_,f,actual,rfl⟩ | ⟨_,a,nativeRun,inspected⟩
-  · exact .ordinaryStop (.native actual)
-  have paired := native_collectors configured audited nativeRun laws
-  cases checked : (RedPallas.inspect plan.mixed a.shielded).result with
-  | ok v =>
-    cases v
-    simpa [inspected,checked,Except.map] using paired
-  | error f =>
-    have refused : serial = .error f := by simpa [checked,Except.map] using inspected
-    rw [refused]
-    cases paired with
-    | matched rows =>
-      cases rows with
-      | complete => exact .ordinaryStop (.local checked)
-      | negative passed rows =>
-        by_cases same : verdict f = mixedError .invalid
-        · exact .localNegative same
-        · exact .ordinaryStop (.local checked)
-    | strictStop stage => exact .strictStop stage
+  obtain ⟨_,native,nativeRun,rfl⟩ := local_returned ordinaryRun
+  have paired := native_collectors configured off audited nativeRun laws
+  cases native with
+  | error f => exact paired
+  | ok a =>
+    cases checked : (RedPallas.inspect plan.mixed a.shielded).result with
+    | ok v =>
+      cases v
+      simpa only [Except.bind,checked,Except.map] using paired
+    | error f =>
+      simp only [Except.bind,checked,Except.map]
+      rcases refusal_or_rejected f with stop | ⟨reason,rfl⟩
+      · exact .ordinaryStop stop
+      cases paired with
+      | matched rows =>
+        cases rows with
+        | complete complete =>
+          exact (pallas_positive_not_rejected (ordinary_source laws nativeRun) (audit_positive complete _ rfl) checked).elim
+        | negative => exact .rejected
+      | earlyNegative => exact .rejected
+      | strictStop stop => exact .strictStop stop
 
 open ShieldedState
 
@@ -706,41 +1181,51 @@ structure SharedIO (audit normal : Backend IO) (q : Scope) (past : World → Wor
     Batch.PairedIO past Eq (run audit) (run normal)
   compare : ∀ mmr, Batch.PairedIO past Eq (audit.compare mmr) (normal.compare mmr)
 
-/-- The same semantic verdict includes the exact complete accepted state.
-An independent refusal preserves the original `Failure` on its lane, even
-if the other execution completes. This statement does not equate transport
-availability or interrupted IO transitions. -/
-inductive ValidationVerdict {q : Scope} :
+/-- Classification of the two returned values without their execution indices.
+Different first failing rules still give the same semantic rejection decision. -/
+inductive VerdictComparison {q : Scope} :
     Except Failure (Ready q) → Except Failure (Ready q) → Prop
-  | agreed (same : result strict = result serial) : ValidationVerdict strict serial
-  | auditStopped (stop : CollectorStop f) (different : result (q := q) (.error f) ≠ result serial) :
-      ValidationVerdict (.error f) serial
-  | ordinaryStopped (stop : CollectorStop f) (different : result strict ≠ result (q := q) (.error f)) :
-      ValidationVerdict strict (.error f)
+  | agreed (same : result strict = result serial) : VerdictComparison strict serial
+  | rejected : VerdictComparison (.error (.rejected first)) (.error (.rejected second))
+  | auditStopped (stop : Refusal f) : VerdictComparison (.error f) serial
+  | ordinaryStopped (stop : Refusal f) : VerdictComparison strict (.error f)
 
-private theorem audit_stop {q : Scope} {f} {serial : Except Failure (Ready q)}
-    (stop : CollectorStop f) : ValidationVerdict (.error f) serial := by
-  by_cases eq : result (q := q) (.error f) = result serial
-  · exact .agreed eq
-  · exact .auditStopped stop eq
-
-private theorem ordinary_stop {q : Scope} {f} {strict : Except Failure (Ready q)}
-    (stop : CollectorStop f) : ValidationVerdict strict (.error f) := by
-  by_cases eq : result strict = result (q := q) (.error f)
-  · exact .agreed eq
-  · exact .ordinaryStopped stop eq
+/-- A verdict comparison of the actual selected validator executions.
+Refusals retain their exact failure and invocation, but do not participate
+in consensus agreement. Both successful results retain the full state. -/
+structure ValidationVerdict {q : Scope} (audit ordinary : IO (Except Failure (Ready q)))
+    (s o t u : World) (strict serial : Except Failure (Ready q)) : Prop where private mk ::
+  audited : audit s = .ok strict t
+  checked : ordinary o = .ok serial u
+  comparison : VerdictComparison strict serial
 
 theorem ValidationVerdict.state_eq {q : Scope} {a b : Ready q}
-    (matched : ValidationVerdict (.ok a) (.ok b)) : a.after = b.after := by
-  cases matched with
+    {audit serialIO : IO (Except Failure (Ready q))}
+    (matched : ValidationVerdict (q := q) audit serialIO s o t u (.ok a) (.ok b)) : a.after = b.after := by
+  cases matched.comparison with
   | agreed same => exact Except.ok.inj same
 
 theorem ValidationVerdict.transfer_source {q : Scope} {a b : Ready q} {m}
-    (matched : ValidationVerdict (.ok a) (.ok b)) (source : Source m q a.after) :
+    {audit serialIO : IO (Except Failure (Ready q))}
+    (matched : ValidationVerdict (q := q) audit serialIO s o t u (.ok a) (.ok b)) (source : Source m q a.after) :
     Source m q b.after := matched.state_eq ▸ source
 
+theorem ValidationVerdict.audit_rejected_not_success {q : Scope} {b : Ready q}
+    {audit serialIO : IO (Except Failure (Ready q))}
+    (matched : ValidationVerdict (q := q) audit serialIO s o t u (.error (.rejected reason)) (.ok b)) : False := by
+  cases matched.comparison with
+  | agreed same => cases same
+  | auditStopped stop => exact stop reason rfl
+
+theorem ValidationVerdict.ordinary_rejected_not_success {q : Scope} {a : Ready q}
+    {audit serialIO : IO (Except Failure (Ready q))}
+    (matched : ValidationVerdict (q := q) audit serialIO s o t u (.ok a) (.error (.rejected reason))) : False := by
+  cases matched.comparison with
+  | agreed same => cases same
+  | ordinaryStopped stop => exact stop reason rfl
+
 private def Compares (past : World → World → Prop) (x y : IO (Except Failure (Ready q))) : Prop :=
-  ∀ {s o a b t u}, past s o → x s = .ok a t → y o = .ok b u → ValidationVerdict a b
+  ∀ {s o a b t u}, past s o → x s = .ok a t → y o = .ok b u → VerdictComparison a b
 
 private theorem cmpBind {past : World → World → Prop} {same : α → β → Prop}
     {x : IO α} {y : IO β} {next : α → IO (Except Failure (Ready q))}
@@ -754,6 +1239,18 @@ private theorem cmpBind {past : World → World → Prop} {same : α → β → 
   obtain ⟨matchHead,states⟩ := head start strict ordinary
   exact tail first second matchHead states done finish
 
+private theorem cmpReached {past : World → World → Prop} {same : α → β → Prop}
+    {x : IO α} {y : IO β} {next : α → IO (Except Failure (Ready q))}
+    {serial : β → IO (Except Failure (Ready q))} {s o a b t u}
+    (head : ∀ {i j ss oo}, x s = .ok i ss → y o = .ok j oo → same i j ∧ past ss oo)
+    (tail : ∀ a b, same a b → Compares past (next a) (serial b))
+    (strict : (x >>= next) s = .ok a t) (ordinary : (y >>= serial) o = .ok b u) :
+    VerdictComparison a b := by
+  obtain ⟨first,s',strict,done⟩ := returned_bind strict
+  obtain ⟨second,o',ordinary,finish⟩ := returned_bind ordinary
+  obtain ⟨matchHead,states⟩ := head strict ordinary
+  exact tail first second matchHead states done finish
+
 private theorem cmpSame {past : World → World → Prop} {x y : IO α}
     {next serial : α → IO (Except Failure (Ready q))}
     (head : Batch.PairedIO past Eq x y) (tail : ∀ a, Compares past (next a) (serial a)) :
@@ -761,7 +1258,7 @@ private theorem cmpSame {past : World → World → Prop} {x y : IO α}
   cmpBind head (fun a _ eq => eq ▸ tail a)
 
 private theorem cmpPure {past : World → World → Prop} {a b : Except Failure (Ready q)}
-    (same : ValidationVerdict a b) : Compares past (pure a) (pure b) := by
+    (same : VerdictComparison a b) : Compares past (pure a) (pure b) := by
   intro _ _ _ _ _ _ _ left right
   exact (EST.Out.ok.inj left).1 ▸ (EST.Out.ok.inj right).1 ▸ same
 
@@ -772,49 +1269,97 @@ private theorem run_header {audit normal q past} (laws : SharedIO audit normal q
   · exact Batch.pairedPure rfl
   · exact Batch.pairedMap (laws.header _) _
 
-private theorem validator_comparison {b : BatchBackend IO} {serialBackend : Backend IO} {q past}
+/-- The selected validator reached collection for `c,w` from this starting
+world, after actual admission, preparation, header, and planned milestones. -/
+structure CollectorEntry (backend : Backend IO) (q : Scope) (start : World)
+    (c : Economics.Candidate) (w : Work) (entered : World) : Prop where
+  admitted : Supported q
+  prepared : Economics.staged backend.send q = .ok c
+  path : ∃ (a b h : World) (header : Except Failure Zcash.Validation.Historical.HeaderRecord),
+    backend.milestone "admitted" start = .ok () a ∧
+    backend.milestone "prepared" a = .ok () b ∧
+    Header.checkM backend.header q c.prepared.block b = .ok header h ∧
+    beginWithHeader q c header = .ok w ∧
+    backend.milestone "planned" h = .ok () entered
+
+private theorem validator_comparison {b : BatchBackend IO} {serialBackend : Backend IO} {q past s o t u strict serial}
     (shared : SharedIO b.ordinary serialBackend q past)
-    (collects : ∀ c (w : Work), Economics.staged b.ordinary.send q = .ok c →
-      (∃ head, beginWithHeader q c head = .ok w) →
+    (collects : ∀ c (w : Work) ss oo, CollectorEntry b.ordinary q s c w ss →
+      CollectorEntry serialBackend q o c w oo →
       let plan := Parallel.Plan.ofPrepared b.session b.realization b.limits c w.plan
-      Batch.PairedIO past (CollectionVerdict b.ordinary.build plan) (b.collect plan) (serialBackend.collect c w.plan)) :
-    Compares past (validateBatchM b q) (validateM serialBackend q) := by
-  unfold validateBatchM validateM validateWithM
-  split
-  · apply cmpSame (shared.milestone "admitted")
-    intro _
-    rw [← shared.preparation]
+      ∀ a r tt uu, past ss oo →
+      b.collect plan ss = .ok a tt → serialBackend.collect c w.plan oo = .ok r uu →
+      CollectionVerdict b.ordinary.build plan a r ∧ past tt uu)
+    (start : past s o) (audited : validateBatchM b q s = .ok strict t)
+    (ordinaryRun : validateM serialBackend q o = .ok serial u) :
+    VerdictComparison strict serial := by
+  unfold validateBatchM validateWithM at audited
+  unfold validateM validateWithM at ordinaryRun
+  cases admitted : admit q with
+  | error e =>
+    simp only [admitted] at audited ordinaryRun
+    exact .agreed (congrArg result ((Batch.return_value audited).symm.trans (Batch.return_value ordinaryRun)))
+  | ok admittedUnit =>
+    cases admittedUnit
+    simp only [admitted] at audited ordinaryRun
+    have domain : Supported q := by
+      unfold admit at admitted
+      split at admitted <;> first | assumption | cases admitted
+    obtain ⟨⟨⟩,s₁,strictAdmit,audited⟩ := returned_bind audited
+    obtain ⟨⟨⟩,o₁,serialAdmit,ordinaryRun⟩ := returned_bind ordinaryRun
+    have paired₁ := ((shared.milestone "admitted") start strictAdmit serialAdmit).2
+    rw [← shared.preparation] at ordinaryRun
     cases prep : Economics.staged b.ordinary.send q with
-    | error e => exact cmpPure (.agreed rfl)
+    | error e =>
+      simp only [prep] at audited ordinaryRun
+      exact .agreed (congrArg result ((Batch.return_value audited).symm.trans (Batch.return_value ordinaryRun)))
     | ok c =>
-      apply cmpSame (shared.milestone "prepared")
-      intro _
-      apply cmpSame (run_header shared c.prepared.block)
-      intro header
+      simp only [prep] at audited ordinaryRun
+      obtain ⟨⟨⟩,s₂,strictPrep,audited⟩ := returned_bind audited
+      obtain ⟨⟨⟩,o₂,serialPrep,ordinaryRun⟩ := returned_bind ordinaryRun
+      have paired₂ := ((shared.milestone "prepared") paired₁ strictPrep serialPrep).2
+      obtain ⟨header,s₃,strictHeader,audited⟩ := returned_bind audited
+      obtain ⟨other,o₃,serialHeader,ordinaryRun⟩ := returned_bind ordinaryRun
+      obtain ⟨rfl,paired₃⟩ := run_header shared c.prepared.block paired₂ strictHeader serialHeader
       cases planned : beginWithHeader q c header with
-      | error e => exact cmpPure (.agreed rfl)
+      | error e =>
+        simp only [planned] at audited ordinaryRun
+        exact .agreed (congrArg result ((Batch.return_value audited).symm.trans (Batch.return_value ordinaryRun)))
       | ok w =>
-        apply cmpSame (shared.milestone "planned")
-        intro _
-        unfold readBatch readOrdinary
-        simp only [Batch.ioBindAssoc]
-        apply cmpBind (collects c w prep ⟨header,planned⟩)
+        simp only [planned] at audited ordinaryRun
+        obtain ⟨⟨⟩,s₄,strictPlanned,audited⟩ := returned_bind audited
+        obtain ⟨⟨⟩,o₄,serialPlanned,ordinaryRun⟩ := returned_bind ordinaryRun
+        have paired₄ := ((shared.milestone "planned") paired₃ strictPlanned serialPlanned).2
+        have strictEntry : CollectorEntry b.ordinary q s c w s₄ :=
+          ⟨domain,prep,_,_,_,_,strictAdmit,strictPrep,strictHeader,planned,strictPlanned⟩
+        have ordinaryEntry : CollectorEntry serialBackend q o c w o₄ :=
+          ⟨domain,shared.preparation ▸ prep,_,_,_,_,serialAdmit,serialPrep,serialHeader,planned,serialPlanned⟩
+        unfold readBatch at audited
+        unfold readOrdinary at ordinaryRun
+        simp only [Batch.ioBindAssoc] at audited ordinaryRun
+        refine cmpReached (fun a b => collects c w s₄ o₄ strictEntry ordinaryEntry _ _ _ _ paired₄ a b) ?_
+          audited ordinaryRun
         intro collected original related
         rw [← shared.build]
         cases related with
-        | localNegative same =>
+        | rejected =>
           simp only [Batch.ioPureBind]
-          apply cmpPure (q := q)
-          apply ValidationVerdict.agreed
-          exact congrArg Except.error same.symm
+          exact cmpPure .rejected
+        | earlyNegative passed rows =>
+          have auth := (Batch.AuditCollection.negative passed rows).authorize_eq
+          simp only [Except.bind] at auth
+          simp only [Batch.ioBindAssoc,Batch.ioPureBind,← auth,Except.map]
+          intro _ _ _ _ _ _ _ left right
+          obtain ⟨⟨⟩,_,_,finished⟩ := returned_bind right
+          exact (Batch.return_value left) ▸ (Batch.return_value finished) ▸ VerdictComparison.rejected
         | strictStop stage =>
           simp only [Batch.ioPureBind]
           intro _ _ _ _ _ _ _ left _
-          exact (EST.Out.ok.inj left).1 ▸ audit_stop stage
+          exact (EST.Out.ok.inj left).1 ▸ VerdictComparison.auditStopped stage
         | ordinaryStop stop =>
           simp only [Batch.ioPureBind]
           intro _ _ _ _ _ _ _ _ right
-          exact (EST.Out.ok.inj right).1 ▸ ordinary_stop stop
+          exact (EST.Out.ok.inj right).1 ▸ VerdictComparison.ordinaryStopped stop
         | matched related =>
           have auth := related.authorize_eq
           cases related with
@@ -859,15 +1404,19 @@ private theorem validator_comparison {b : BatchBackend IO} {serialBackend : Back
                   cases comparison mmr compared with
                   | error => exact cmpPure (.agreed rfl)
                   | ok _ => exact cmpPure (.agreed (congrArg (·.mapError verdict) (issue_state _ _)))
-  · exact cmpPure (.agreed rfl)
 
 /-- Applicable primitive premises after actual preparation and header checks.
 The group and each call are derived from that indexed plan. -/
-@[expose] def PreparedPrimitives (b : BatchBackend IO) (p : NU8Acceptance.Providers)
-    (h : NU8BatchOwner.Handle) (q : Scope) : Prop :=
-  ∀ c (w : Work), Economics.staged b.ordinary.send q = .ok c →
-    (∃ head, beginWithHeader q c head = .ok w) →
-    PrimitiveComparisons p h (Parallel.Plan.ofPrepared b.session b.realization b.limits c w.plan)
+@[expose] def PreparedPrimitives (config : NU8BatchPublication.Configuration) (p : NU8Acceptance.Providers)
+    (h : NU8BatchOwner.Handle) (session : Nat) (mode : OrdinaryMode) (log : Log)
+    (serial : Backend IO) (q : Scope) (past : World → World → Prop) (s o : World) : Prop :=
+  let b := config.backend p session h
+  ∀ c (w : Work) ss oo,
+    CollectorEntry b.ordinary q s c w ss → CollectorEntry serial q o c w oo →
+    let plan := Parallel.Plan.ofPrepared b.session b.realization b.limits c w.plan
+    ∀ a r t u, past ss oo →
+      b.collect plan ss = .ok a t → mode.collect p session log c w.plan oo = .ok r u →
+      PrimitiveComparisons (BatchCollector.ofConfiguration config p h) plan log ss oo
 
 /-- Frame the external effects of collection independently of its result.
 For instance the relation may forget strict-only journal and observation
@@ -883,33 +1432,37 @@ writes while retaining the surrounding provider state. -/
 configured production collectors. The only inter-lane collection premises
 compare reached scripts, shielded calls and recovery exchanges, and frame
 the external worlds. A matched early local rejection need not have the same
-diagnostic as the audit rejection. -/
+diagnostic as the audit rejection. `off` selects the native/RedPallas/
+Sinsemilla ordinary collection family, not the separate local-RedJubjub
+collector. `strict_worker_source` does not exclude that opt-in path. -/
 theorem validateIO_strict_serial {p : NU8Acceptance.Providers} {h session config mode log serialBackend q past s o t u strict serial}
-    (configured : p.workers = none)
+    (configured : p.workers = none) (off : p.localRedJubjub = false)
     (normal : serialBackend.collect = OrdinaryMode.collect mode p session log)
     (shared : SharedIO (NU8BatchPublication.Configuration.backend config p session h).ordinary serialBackend q past)
-    (primitives : PreparedPrimitives (config.backend p session h) p h q)
+    (primitives : PreparedPrimitives config p h session mode log serialBackend q past s o)
     (frame : CollectorFrame (config.backend p session h) (OrdinaryMode.collect mode p session log) past)
     (start : past s o)
     (audited : validateBatchM (NU8BatchPublication.Configuration.backend config p session h) q s = .ok strict t)
     (ordinaryRun : validateM serialBackend q o = .ok serial u) :
-    ValidationVerdict strict serial := by
+    ValidationVerdict (validateBatchM (config.backend p session h) q) (validateM serialBackend q)
+      s o t u strict serial := by
+  refine ⟨audited,ordinaryRun,?_⟩
   apply validator_comparison shared _ start audited ordinaryRun
-  intro c w prepared planned
+  intro c w s' o' strictEntry ordinaryEntry
   dsimp only
-  intro s' o' a b t' u' pastAt left right
+  intro a b t' u' pastAt left right
   have paired := frame c w s' o' t' u' a b pastAt left (normal ▸ right)
+  have laws := primitives c w s' o' strictEntry ordinaryEntry a b t' u' pastAt left (normal ▸ right)
   rw [← batch_backend] at left
   rw [normal] at right
-  have laws := primitives c w prepared planned
   refine ⟨?_,paired⟩
   rw [backend_build]
   cases mode with
   | native =>
-    apply native_collectors (o := o') (u := u') (log := log) configured left _ laws
+    apply native_collectors (o := o') (u := u') (log := log) configured off left _ laws
     simpa only [backend_session, OrdinaryMode.collect, Parallel.Plan.ofPrepared] using right
   | localPallas observe =>
-    apply local_collectors (o := o') (u := u') (log := log) (observer := observe) configured left _ laws
+    apply local_collectors (o := o') (u := u') (log := log) (observer := observe) configured off left _ laws
     simpa only [backend_session, OrdinaryMode.collect, Parallel.Plan.ofPrepared] using right
 
 end Zcash.Runtime.NU8StrictVerdicts
