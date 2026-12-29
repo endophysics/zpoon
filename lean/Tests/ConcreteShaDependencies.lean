@@ -2064,6 +2064,7 @@ import all Zcash.Pools.Sapling.Recovery.Concrete
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sprout.Statement.Ed25519
 import all Zcash.Pools.Sprout.Statement.Ed25519.Arithmetic
+import all Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Curve
 import all Zcash.Pools.Sprout.Statement.Ed25519.Decode
 import all Zcash.Pools.Sprout.Statement.Ed25519.Encoding

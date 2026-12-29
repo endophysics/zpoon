@@ -38,7 +38,7 @@ public import Zcash.Transaction.Identity.V6.Exec
 public import Zcash.Transaction.AuthorizationCommitment.V6.Exec
 public import Zcash.Transaction.SignatureDigest.V6.Exec
 public import Zcash.Primitives.Sha256.Batch.Local
-public import Zcash.Primitives.Sha512
+public import Zcash.Primitives.Sha512.Bytes
 public import Zcash.Primitives.Blake2b256.Exec
 public import Zcash.Primitives.Blake2b256.Batch.Exec
 public import Zcash.Primitives.Blake2b512.Exec

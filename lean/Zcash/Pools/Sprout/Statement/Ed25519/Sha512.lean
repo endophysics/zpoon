@@ -1,7 +1,7 @@
 module
 
-public import Zcash.Pools.Sprout.Statement.Ed25519
-public import Zcash.Primitives.Sha512.Bytes
+public import Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
+public import Zcash.Primitives.Sha512
 
 @[expose] public section
 
@@ -9,10 +9,7 @@ namespace Zcash.Pools.Sprout.Statement.Ed25519
 
 open Zcash.Encoding.Fields (littleEndianValue)
 open Zcash.Validation.Historical.JoinSplitPlan (SignatureInput)
-open Zcash.Primitives.Sha512 (digest digestLE digestLE_toNat StandardDomain)
-
-/-- SHA-512 with the little-endian interpretation expected by the Ed25519 statement. -/
-def concreteSha512 : Sha512 := digestLE
+open Zcash.Primitives.Sha512 (digest digestLE_toNat StandardDomain)
 
 /-- The actual 96-byte SHA-512 preimage is original R, original key, then the original signing message. -/
 theorem challengeMessage_size {input : SignatureInput} (formed : WellFormed input) :

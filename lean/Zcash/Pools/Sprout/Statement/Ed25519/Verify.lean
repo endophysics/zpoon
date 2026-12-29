@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Pools.Sprout.Statement.Ed25519.Profiles
-public import Zcash.Pools.Sprout.Statement.Ed25519.Sha512
+public import Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
 
 @[expose] public section
 

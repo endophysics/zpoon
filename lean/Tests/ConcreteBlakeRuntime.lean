@@ -2049,7 +2049,6 @@ import all Qq.SortLocalDecls
 import all Qq.Typ
 import all Zcash.Accounting.Amount
 import all Zcash.Accounting.Arithmetic
-import all Zcash.Accounting.ArithmeticProofs
 import all Zcash.Accounting.Historical
 import all Zcash.Accounting.Historical.Exec
 import all Zcash.Accounting.Historical.Nsm
@@ -2080,7 +2079,6 @@ import all Zcash.Encoding.Fields.CompositionExec
 import all Zcash.Encoding.Fields.CompositionSpec
 import all Zcash.Encoding.Fields.Exec
 import all Zcash.Encoding.Fields.LittleEndian
-import all Zcash.Encoding.Fields.Proofs
 import all Zcash.Encoding.Fields.Spec
 import all Zcash.Encoding.Words.Exec
 import all Zcash.Encoding.Words.Spec
@@ -2139,6 +2137,7 @@ import all Zcash.Pools.Sprout.NoteTree.Codec
 import all Zcash.Pools.Sprout.NoteTree.Compression
 import all Zcash.Pools.Sprout.Statement.Ed25519
 import all Zcash.Pools.Sprout.Statement.Ed25519.Arithmetic
+import all Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Curve
 import all Zcash.Pools.Sprout.Statement.Ed25519.Decode
 import all Zcash.Pools.Sprout.Statement.Ed25519.Encoding
@@ -2146,7 +2145,6 @@ import all Zcash.Pools.Sprout.Statement.Ed25519.Field
 import all Zcash.Pools.Sprout.Statement.Ed25519.FieldPrime
 import all Zcash.Pools.Sprout.Statement.Ed25519.Profiles
 import all Zcash.Pools.Sprout.Statement.Ed25519.Scale
-import all Zcash.Pools.Sprout.Statement.Ed25519.Sha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Sqrt
 import all Zcash.Pools.Sprout.Statement.Ed25519.Verify
 import all Zcash.Pools.Sprout.Statement.Primitives

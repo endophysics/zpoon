@@ -2109,6 +2109,7 @@ import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sprout.Statement.Ed25519
 import all Zcash.Pools.Sprout.Statement.Ed25519.Arithmetic
+import all Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Curve
 import all Zcash.Pools.Sprout.Statement.Ed25519.Decode
 import all Zcash.Pools.Sprout.Statement.Ed25519.Encoding
@@ -2116,7 +2117,6 @@ import all Zcash.Pools.Sprout.Statement.Ed25519.Field
 import all Zcash.Pools.Sprout.Statement.Ed25519.FieldPrime
 import all Zcash.Pools.Sprout.Statement.Ed25519.Profiles
 import all Zcash.Pools.Sprout.Statement.Ed25519.Scale
-import all Zcash.Pools.Sprout.Statement.Ed25519.Sha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Sqrt
 import all Zcash.Pools.Sprout.Statement.Ed25519.Verify
 import all Zcash.Pools.Sprout.Statement.Primitives

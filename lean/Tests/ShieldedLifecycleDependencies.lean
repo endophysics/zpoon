@@ -8,7 +8,7 @@ import all Tests.ConcreteBlakeRuntime
 import Zcash.Chain.Historical.SaplingLifecycle
 import Zcash.Chain.Historical.SproutLifecycle
 import Zcash.Pools.Sprout.Statement.Ed25519.ScaleOrder
-import Zcash.Primitives.Sha512
+import Zcash.Pools.Sprout.Statement.Ed25519.Sha512
 import Zcash.Validation.Historical.JoinSplitPlan
 import Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.RedPallas.Session
@@ -2260,6 +2260,7 @@ import all Zcash.Pools.Sprout.NoteTree.Proofs
 import all Zcash.Pools.Sprout.Statement.Agreement
 import all Zcash.Pools.Sprout.Statement.Ed25519
 import all Zcash.Pools.Sprout.Statement.Ed25519.Arithmetic
+import all Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Curve
 import all Zcash.Pools.Sprout.Statement.Ed25519.Decode
 import all Zcash.Pools.Sprout.Statement.Ed25519.Encoding

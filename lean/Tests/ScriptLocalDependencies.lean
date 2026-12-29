@@ -2231,6 +2231,7 @@ import all Zcash.Pools.Sapling.Statement.JubjubOrder
 import all Zcash.Pools.Sapling.Statement.ProtocolBases
 import all Zcash.Pools.Sprout.Statement.Ed25519
 import all Zcash.Pools.Sprout.Statement.Ed25519.Arithmetic
+import all Zcash.Pools.Sprout.Statement.Ed25519.ConcreteSha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Curve
 import all Zcash.Pools.Sprout.Statement.Ed25519.Decode
 import all Zcash.Pools.Sprout.Statement.Ed25519.Encoding
