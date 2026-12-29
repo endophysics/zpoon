@@ -99,7 +99,7 @@ private def runtimeFinish (history : History.Backend) (trees : TreeBackends) (ke
   let rounds ← IO.mkRef #[]
   let notes ← IO.mkRef #[]
   let readback ← IO.mkRef (.arr #[])
-  let gate := checkSignatures data.finalize scope none (some (authorizeGroth16 keys)) none (some readback) false
+  let gate := checkSignatures data.finalize scope scope.prepared.jobs none (some (authorizeGroth16 keys)) none (some readback) false
   let result ← (finish history trees rounds notes (fun batch => pure (ConcreteBlake.exchange batch))
     job scope rows (authorization := some gate)).run
   return (result, Json.mkObj [("originalInventory", ← readback.get), ("historyTrace", .arr (← rounds.get)),
