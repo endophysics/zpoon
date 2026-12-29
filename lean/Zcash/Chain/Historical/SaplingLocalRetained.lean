@@ -52,7 +52,9 @@ theorem RetainedLocal.rewind {p keys path generation handles base}
     | common prefixHistory => exact .common (rewind_cut prefixHistory success).1
     | @step parent issued input result prior seen =>
       by_cases good : applicable generation result.after ⟨issued, input, parent.state, result⟩ handle = true
+      · simp only [Branch.rewind, Zcash.Chain.Retained.rewind, undo, good, ↓reduceIte] at success
         exact ih prior success
+      · simp [Branch.rewind, Zcash.Chain.Retained.rewind, undo, good] at success
 theorem Suffix.localHistory {p keys base fresh tip} (suffix : Suffix base fresh tip)
     (common : RetainedLocal p keys base) (checked : ∀ edge ∈ fresh, LocalObserved p keys edge) :
     RetainedLocal p keys tip := by
