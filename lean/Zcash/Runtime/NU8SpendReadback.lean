@@ -1,0 +1,257 @@
+module
+
+public import Zcash.Experimental.NU8.Parallel.SpendBatch.OwnedAction
+public import Zcash.Runtime.NU8SpendBatch
+import Zcash.Runtime.LegacyIdentity.Sha256
+
+namespace Zcash.Runtime.NU8SpendBatch
+
+open Lean Zcash.Experimental.NU8.Parallel.SpendBatch
+open Zcash.Runtime.LegacyIdentity (decodeHex)
+
+/-- Only the delivered positive counts, never a discarded worker reply. -/
+public def deliveredPositive (row : TicketReadback) : Bool :=
+  match row.allocation, row.aggregate with
+  | .bytes bytes, .reply ⟨.ok true, _⟩ => decide (16 * encodingPrefixLength row.members = bytes.size)
+  | _, _ => false
+
+/-- Read the owner's sealed transcript, not the pilot summary. Sequence numbers
+are local to this session. A control consumes a real slot even if no original
+Action theorem is applicable to the changed message. -/
+public structure ClosedLedger where
+  session : Nat
+  cap : Nat
+  issued : List TicketReadback
+  controlTickets : List Nat
+  conditionalTickets : List Nat
+  delivered : ∀ i ∈ conditionalTickets, issued[i]?.any deliveredPositive = true
+
+private def loss : String → TicketLoss
+  | "transport-timeout" => .timeout
+  | "cancelled" => .cancelled
+  | "abandoned" => .abandoned
+  | cause => .transport cause
+
+private def readTrial (j : Json) (cause : String) :
+    Except String (Option Nat × Option ByteArray × AllocationReadback) := do
+  if j == .null then return (none, none, .missing (loss cause))
+  let n ← j.getObjValAs? Nat "prefix"
+  let prior ← decodeHex (← j.getObjVal? "history")
+  let raw ← j.getObjVal? "allocation"
+  if raw == .null then return (some n, some prior, .unavailable)
+  return (some n, some prior, .bytes (← decodeHex raw))
+
+private def readAggregate (j : Json) (outcome : String) : Except String AggregateReadback := do
+  if j == .null then
+    if outcome == "equation" || outcome == "draw-check" then throw "missing worker verdict"
+    return .missing (if outcome == "entropy" then .notDispatched else loss outcome)
+  if let .ok error := j.getObjVal? "error" then
+    if outcome == "equation" || outcome == "draw-check" then throw "worker error is not an equation"
+    return .missing (.transport (← error.getStr?))
+  let count ← j.getObjValAs? (Option Nat) "randomBytes"
+  let result ← j.getObjValAs? (Option Bool) "aggregate"
+  let abort ← j.getObjValAs? (Option String) "abort"
+  let verdict : Except SamplerAbort Bool ← match result, abort with
+    | some b, none => pure (.ok b)
+    | none, some "drawCheck" => pure (.error .drawCheck)
+    | none, some "unavailable" => pure (.error .unavailable)
+    | none, some "fillFailure" => pure (.error .fillFailure)
+    | none, some "transport" => pure (.error .transport)
+    | none, some "underread" => pure (.error .underread)
+    | none, some "overread" => pure (.error .overread)
+    | none, some "wrongCall" => pure (.error .wrongCall)
+    | none, some "allocationSize" => throw "unexpected allocation extent"
+    | _, _ => throw "malformed aggregate receipt"
+  let reply := SamplerReply.mk verdict count
+  if outcome == "equation" || outcome == "draw-check" then
+    unless (outcome == "equation" && abort.isNone) ||
+        (outcome == "draw-check" && abort == some "drawCheck") do throw "contradictory aggregate terminal state"
+    return .reply reply
+  return .discarded reply (loss outcome)
+
+private def individualReply (chunk : Json) : Except String IndividualReadback := do
+  let values ← chunk.getObjValAs? (List Bool) "individual"
+  let error ← chunk.getObjValAs? (Option String) "individualError"
+  match values, error with
+  | [], none => return .notRun
+  | [], some e => return .failure e
+  | _, none => return .reply values
+  | _, some _ => throw "ambiguous individual result"
+
+private def laneOf (plan : Json) : Except String Lane := do
+  match ← plan.getObjValAs? String "lane" with
+  | "local" => return .local
+  | "compare" => return .compare
+  | _ => throw "unknown equation lane"
+
+/-- Only fields from the frozen selection, never an edited report or a
+subsequent retry. `epoch` distinguishes two identical selections. -/
+public def frozenBytes (plan : Json) : Except String ByteArray := do
+  let fields ← ["parent", "lane", "sourceKind", "request"].mapM plan.getObjVal?
+  return (toJson fields).compress.toUTF8
+
+private def readTicket (serial session : Nat) (plan row : Json) (chunk : Option Json)
+    (expectedStart : Nat) (prior : ByteArray) : Except String TicketReadback := do
+  let epoch ← plan.getObjValAs? Nat "epoch"
+  let request ← plan.getObjVal? "request"
+  let width ← request.getObjValAs? Nat "width"
+  let mode ← request.getObjValAs? String "mode"
+  let (base, members) ← readMembers request
+  let part := (members.drop expectedStart).take width
+  unless base == 0 && width > 0 && width ≤ 16 && !part.isEmpty &&
+      (mode == "conditional" || mode == "audit") do throw "invalid entered range"
+  if mode == "audit" && (← request.getObjValAs? Nat "quota") < members.length then
+    throw "underfunded strict issuance"
+  let start ← row.getObjValAs? Nat "start"
+  let count ← row.getObjValAs? Nat "count"
+  unless start == expectedStart && count == part.length && (← row.getObjValAs? Nat "serial") == serial &&
+      (← row.getObjVal? "plan") == (← plan.getObjVal? "plan") && (← laneOf row) == (← laneOf plan) do
+    throw "reservation differs from the frozen chunk"
+  let cause ← row.getObjValAs? String "outcome"
+  let (n, history, allocation) ← readTrial (← row.getObjVal? "trial") cause
+  if let some bytes := history then
+    unless bytes == prior do throw "substituted coefficient history"
+  let observed ← row.getObjVal? "aggregateReply"
+  let aggregate ← readAggregate observed cause
+  if cause == "equation" || cause == "draw-check" then
+    let completed ← row.getObjVal? "equation"
+    let trial ← row.getObjVal? "trial"
+    for key in ["allocation", "prefix"] do
+      unless (← completed.getObjVal? key) == (← trial.getObjVal? key) do throw "different trial at retirement"
+    for key in ["aggregate", "randomBytes"] do
+      unless (← completed.getObjVal? key) == (← observed.getObjVal? key) do throw "different worker result at retirement"
+    let reason ← completed.getObjValAs? (Option String) "reason"
+    unless reason == (if cause == "equation" then none else some "draw-check") do throw "different retirement reason"
+  let individual ← match chunk with
+    | some detail => do
+      unless (← detail.getObjValAs? Nat "ticket") == serial && (← detail.getObjValAs? Nat "start") == start &&
+          (← detail.getObjValAs? Nat "count") == count do throw "foreign collector ticket"
+      let reported ← detail.getObjValAs? (Option Bool) "aggregate"
+      let actual := match aggregate with | .reply ⟨.ok b, _⟩ => some b | _ => none
+      unless reported == actual do throw "collector/worker aggregate disagreement"
+      individualReply detail
+    | none => do
+      unless cause == "abandoned" do throw "missing entered chunk"
+      pure .notRun
+  let gate : EntryGate := ⟨session, epoch, ← frozenBytes plan, ← laneOf plan, start, count⟩
+  let ticket : TicketReadback := ⟨serial, gate, part, n, history, allocation, aggregate, individual⟩
+  unless TicketReadback.checkWire part ticket do throw "ticket failed local equation or individual readback"
+  return ticket
+
+private def checkReports (session : String) (plans reports : Array Json) :
+    Except String (Array (Option Json)) := do
+  let mut byEpoch := Array.replicate plans.size (none : Option Json)
+  for report in reports do
+    let epoch ← report.getObjValAs? Nat "epoch"
+    let some plan := plans[epoch - 1]? | throw "unknown report epoch"
+    unless epoch != 0 && byEpoch[epoch - 1]?.join.isNone && (← report.getObjValAs? String "session") == session &&
+        (← report.getObjValAs? String "publication") == "none" do throw "unowned or repeated report"
+    for key in ["epoch", "plan", "parent", "sourceKind", "request", "lane"] do
+      unless (← report.getObjVal? key) == (← plan.getObjVal? key) do throw "changed report selection"
+    let req ← plan.getObjVal? "request"
+    let conditional := (← req.getObjValAs? String "mode") == "conditional"
+    let stale := (← report.getObjValAs? (Option String) "reason") == some "stale-binding"
+    let mut positives := #[]
+    for chunk in (← report.getObjValAs? (Array Json) "chunks") do
+      let ticket ← chunk.getObjValAs? (Option Nat) "ticket"
+      if (← req.getObjValAs? String "mode") == "serial" then
+        unless ticket.isNone do throw "serial ticket"
+      else
+        unless ticket.isSome do throw "uncharged chunk"
+      if conditional && !stale && (← chunk.getObjValAs? (Option Bool) "aggregate") == some true then
+        positives := positives.push (toJson (← ["start", "count", "ticket"].mapM chunk.getObjVal?))
+    unless (← report.getObjVal? "conditionalRanges") == .arr positives do throw "unowned positive range"
+    byEpoch := byEpoch.set! (epoch - 1) (some report)
+  return byEpoch
+
+/-- Join reservations in issue order to frozen plans and to independently
+ordered terminal reports. Never insert an extra observation for an unentered
+quota/budget refusal. Caller authenticates the original source and the ledger. -/
+public def readClosedLedger (ledger : Json) : Except String ClosedLedger := do
+  let id ← ledger.getObjValAs? String "session"
+  let raw ← decodeHex (.str id)
+  let session := raw.data.foldl (fun (n : Nat) b => n * 256 + b.toNat) 0
+  let cap ← ledger.getObjValAs? Nat "cap"
+  let plans ← ledger.getObjValAs? (Array Json) "plans"
+  let issued ← ledger.getObjValAs? (Array Json) "issued"
+  unless raw.size == 16 && cap ≤ 1024 && issued.size ≤ cap && (← ledger.getObjValAs? Bool "closed") do
+    throw "unsettled or over-budget session"
+  let reports ← checkReports id plans (← ledger.getObjValAs? (Array Json) "reports")
+  let mut tickets := #[]
+  let mut controls := #[]
+  let mut positives := #[]
+  for plan in plans, report in reports, pos in [:plans.size] do
+    let epoch := pos + 1
+    unless (← plan.getObjValAs? Nat "epoch") == epoch do throw "unordered plan ledger"
+    let mut start := 0
+    let mut prior := ByteArray.empty
+    let mut terminal := false
+    let chunks ← match report with
+      | none => pure #[]
+      | some r => r.getObjValAs? (Array Json) "chunks"
+    let mode ← (← plan.getObjVal? "request").getObjValAs? String "mode"
+    let mut entered := 0
+    for serial in [tickets.size:issued.size] do
+      let row := issued[serial]!
+      if (← row.getObjValAs? Nat "epoch") != epoch then break
+      unless !terminal && (← row.getObjValAs? String "session") == id do throw "unowned or post-failure issuance"
+      let ticket ← readTicket serial session plan row chunks[entered]? start prior
+      let kind ← plan.getObjValAs? String "sourceKind"
+      if kind == "primitive-control" then controls := controls.push ticket.sequence
+      else unless kind == "original" do throw "unknown source domain"
+      match ticket.aggregate, ticket.allocation with
+      | .reply ⟨.ok _, _⟩, .bytes b => prior := prior ++ b
+      | _, _ => terminal := true
+      start := start + ticket.gate.range.2
+      tickets := tickets.push ticket
+      entered := entered + 1
+    if mode != "serial" && chunks.size > entered then throw "report for an unissued ticket"
+    if let some r := report then
+      for range in (← r.getObjValAs? (List (List Nat)) "conditionalRanges") do
+        let [_, _, serial] := range | throw "invalid positive range"
+        positives := positives.push serial
+  unless tickets.size == issued.size do throw "unassociated reservation"
+  let rows := tickets.toList
+  if h : positives.toList.all (fun i => rows[i]?.any deliveredPositive) = true then
+    return ⟨session, cap, rows, controls.toList, positives.toList, List.all_eq_true.mp h⟩
+  else throw "reported positive is not a delivered equation"
+
+/-- Replay every decoded row against the externally selected original plans
+and the actual coupling coordinates, not a second list of observations. -/
+public def ClosedLedger.replay (ledger : ClosedLedger) (s : OwnedSession ledger.cap) (path : s.Coordinates) :=
+  s.readback ledger.session path ledger.issued
+
+private theorem delivered_trial (e : OwnedEntry) (checked : e.row.check e.request = true)
+    (yes : deliveredPositive e.row = true) : e.trial.sample.reply.verdict = .ok true := by
+  have same := TicketReadback.checked_members checked
+  unfold deliveredPositive at yes
+  split at yes
+  · rename_i bytes count alloc reply
+    rw [same, decide_eq_true_eq] at yes
+    have extent : 16 * e.request.opportunity.drawCount = bytes.size := yes
+    simp only [OwnedEntry.trial, TicketReadback.trial, alloc, reply, dite_eq_left extent, LocalTrial.sample]
+  · contradiction
+
+/-- Every conditional range reported by this terminal ledger comes from
+its own charged and retired row, even if a later reservation was refused. -/
+public theorem ClosedLedger.reported {ledger : ClosedLedger} {s : OwnedSession ledger.cap}
+    {path : s.Coordinates} {back : s.Replay (Owner.start ReservedChunk ledger.session ledger.cap) ledger.issued}
+    (recorded : ledger.replay s path = some back) (claimed : i ∈ ledger.conditionalTickets) :
+    ledger.issued.length ≤ ledger.cap ∧
+    ∃ e, back.entries[i]? = some e ∧ ledger.issued[i]? = some e.row ∧
+      back.owner.issued.toList[i]? = some e.request ∧ e.row.sequence = i ∧ i ∈ back.owner.settled ∧
+      (∃ allocation extent, e.trial.input = .allocation allocation extent) ∧
+      ∃ (full : e.request.opportunity.drawCount = e.request.opportunity.members.length)
+        (d : Fin e.request.opportunity.members.length → Zcash.Primitives.RedPallas.DecodedInputs),
+        (∀ j : Fin e.request.opportunity.members.length, e.request.opportunity.members[j.val].decode = some (d j)) ∧
+        signedMSM e.request.opportunity.members d (fun j => e.trial.sample.raw (Fin.cast full.symm j)) = .identity := by
+  have yes := ledger.delivered i claimed
+  rw [← back.rowsExact, List.getElem?_map] at yes
+  cases found : back.entries[i]? with
+  | none => simp [found] at yes
+  | some e =>
+    simp only [found, Option.map_some, Option.any_some] at yes
+    have hit := delivered_trial e (back.checked e (List.mem_of_getElem? found)) yes
+    exact ⟨back.length_le, e, found, back.reported_range_equation found hit⟩
+
+end Zcash.Runtime.NU8SpendBatch

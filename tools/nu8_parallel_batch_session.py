@@ -154,7 +154,7 @@ def _sources(source):
     files += [Path('lean') / name for name in ('lean-toolchain', 'lakefile.toml', 'lake-manifest.json')]
     # Include the actual import graph, including private and interpreter edges.
     # External packages are identified by the locked manifest in both environments.
-    pending = ['.'.join(WORKER.with_suffix('').parts)]
+    pending = ['.'.join(WORKER.with_suffix('').parts), 'Tests.NU8OwnedReadback']
     seen = set()
     while pending:
         module = pending.pop()

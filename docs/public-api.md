@@ -179,12 +179,14 @@ comparison and separate test-only entropy controls.
 
 `SpendBatch.localEquation_iff` identifies the executable Pallas fold with
 `chunkEquation`. `Opportunity.evaluateLocalWire_matches` uses the actual
-allocation and the preceding admitted history. `OwnedCollection.certified_issued_equation`
+allocation and the preceding admitted history. `ClosedLedger.reported`
 identifies a conditional range with its retired request, ordered members and
 coefficient bytes. `OwnedSession.original_action_error_le` charges all issued
 attempts, not just completed calls. Its bound is `B(2^-128 + δ + μtransport)`
-under original plan coverage, conditional entropy coupling and delivered-reply
-association. There is no native arithmetic assumption for the local fold.
+under original plan coverage, conditional entropy coupling and a bound on
+transport mismatch. `OwnedSession.readback` matches the entire recorded ticket
+row to the supplied coupling path; `collect` checks the actual individual
+vectors against the original roster before the guarantee applies. There is no native arithmetic assumption for the local fold.
 
 The opt-in owner `tools/nu8_parallel_batch_owner.py` takes `Session(B)` with
 `0 ≤ B ≤ 1024`. It checks the active selection and reserves a slot under the
@@ -195,11 +197,23 @@ a distinct session, not a continuation with restored credit. Across sessions
 charge their combined caps. The ledger, transport binding and OS randomness
 are implementation premises, not consequences of the Lean probability bound.
 
+The pipe serializes complete exchanges, correlates the actor's reply with the
+invocation, and retires the channel after uncertain delivery. Only the key and
+roster gate runs before debit; the signature prefix belongs to the reserved
+slot. The owner checkpoints observed allocations and individual outcomes.
+`NU8SpendBatch.readClosedLedger` joins those observations in issue order,
+including charged losses and retries. Its selected roster is authenticated
+separately by the original V7 source check. A changed-message control is not
+an original authorization claim. JSON interpretation, live owner integrity,
+compiled code and OS entropy are external boundaries.
+
 The H601 pilot used **B = 8**, two original Actions and 192 logical coefficient
 bytes. The Darwin Lean worker and Linux x86_64 `reddsa` comparison saw the
 same draws. `python3 -B tools/nu8_parallel_batch_session.py check PACKET`
-replays observations; it neither samples again nor publishes. `NU8OwnedBatch`
-is a separate downstream Lean client. H601 readback is not a proof of plan
+replays observations; it neither samples again nor publishes. From `lean/`, run
+`lake --offline env lean --run Tests/NU8OwnedReadback.lean PACKET/run.json`
+to compare reservations, draw history and delivered values with local arithmetic.
+`NU8OwnedBatch` is the public typed Plan consumer. H601 readback is not a proof of plan
 coverage or a validity statement about a published block.
 
 ## Historical JoinSplit signatures
