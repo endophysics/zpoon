@@ -2902,7 +2902,7 @@ open Zcash.Experimental.NU8 Zcash.Runtime
 open Authorization.ScriptLocal Acceptance.ScriptLocal NU8ScriptInstalled
 open Acceptance.SaplingLifecycle Acceptance.SaplingInputs
 
-private def checkTheorems (checks : List (Name × List Name)) : CommandElabM Unit := do
+private meta def checkTheorems (checks : List (Name × List Name)) : CommandElabM Unit := do
   let env ← getEnv
   for (root, required) in checks do
     let some (.thmInfo info) := env.find? root | throwError "not a theorem: {root}"
@@ -2918,6 +2918,7 @@ private def checkTheorems (checks : List (Name × List Name)) : CommandElabM Uni
       unless [``Classical.choice, ``propext, ``Quot.sound].contains axiomName do
         throwError "unreviewed axiom {axiomName}: {root}"
     IO.println s!"NU8_SCRIPT_THEOREM {root} {info.type.hash} {axioms}"
+
 run_cmd checkTheorems [
     (``publishedEdges, [``Selection.publication, ``Acceptance.ProtocolPedersen.across, ``acrossEdge]),
     (``replacementEdge, [``retainedEdge, ``Acceptance.RetainedCore.switch_history,
