@@ -607,6 +607,16 @@ an offline observation is not re-execution on the reader's host. See
 
 ### Sapling batch boundary
 
+For [local proof comparison](public-api.md#individual-sapling-proofs),
+a positive combined receipt is still required by the history worker but
+is **not** interpreted as an individual proof result. The SDK individual
+comparison is separate: `groth16` 0.2.2 verifies the decoded Spend or Output
+against the corresponding `zcash_proofs` 0.31.0 key and ordered explicit
+field elements. The Lean checker uses the original verifying-key prefixes,
+not an SDK success bit, a setup regenerated from the circuit or an unverified
+prepared key. Both native and local checks can reject; neither repairs the
+other's result.
+
 `historical-canopy-reference` compares the original Sapling interval with
 the selected Zebra bundle before passing that bundle and the common ALL
 message to `sapling-crypto` 0.9.0. `check_bundle` only queues; `validate`

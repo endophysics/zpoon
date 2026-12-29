@@ -85,6 +85,16 @@ replacement, as well as the separate transparent sibling at H478.
 
 ### Local Sapling on retained branches
 
+`redjubjub_history SHA_BATCH BLAKE_BATCH --local-groth16 …` selects both
+local RedJubjub and local Groth16, not just signatures. Do not combine it
+with `--local-redjubjub`. It requires the same native combined batch receipt
+and rejects a negative, a missing or misassociated reply, or disagreement.
+Each V5/V6 proof check uses the original span at its own Spend or Output
+ordinal and the corresponding public inputs. An output-only bundle still
+needs its binding signature. No witness is requested. The report names this
+mode `local-groth16-with-native-combined-batch`; only an accepted finish
+may advance the retained state. This option does not change V4 validation.
+
 `redjubjub_history --local-pedersen` and `pedersen_branch` check the empty
 Sapling root and frontier **before** reporting an initialized state, even
 without local Equihash. A mismatched profile fails initialization. For local

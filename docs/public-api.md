@@ -171,6 +171,32 @@ imports historical validation. Before any local signature diagnosis, the
 receipt prefix must match the prepared jobs, including the complete ordered
 previous outputs; a foreign context is an association failure.
 
+## Individual Sapling proofs
+
+Import `Zcash.Primitives.Groth16.Verifier`. `checkSelectedSaplingProof`
+uses the built-in historical key for the typed Spend or Output, the seven
+or five explicit inputs and the exact 192-byte proof. The IC constant is
+added once, outside that list. `decodeProof_iff` and `decodeKey_iff`
+characterize exact encodings; `decodeKeyPrefix_iff` explicitly allows the
+remaining parameter file. `PreparedKey.verify_iff` and
+`checkSaplingProof_iff` conclude the individual reduced-pairing equation.
+They do not construct witnesses. The BLS12-381 implementation uses the
+pinned [EthLib port](../lean/vendor/NOTICE), not a pairing service.
+
+`Zcash.Validation.Historical.SaplingGroth16.checkOriginal` checks a
+single original V5/V6 inventory locally. The [history option](historical-validation.md#local-sapling-on-retained-branches)
+also compares the complete native batch receipt. `finish_sound` and
+`finishM_sound` connect that gate to checked completion.
+`Retained.saplingUse`, `Use.originalSpend` and `Use.originalOutput` keep
+the proof, public inputs, original transaction and index together.
+No native proof or signature soundness premise supplies those equations.
+Receipt association, the rest of historical validation, compiler and
+runtime fidelity, provider identity and public ancestry are separate.
+
+`SaplingEquationCircuit.checkV4` checks proofs against the existing
+per-Spend-anchor V4 plan. This is a separate consumer, not a change to
+the historical V4 signature rules or an assertion of V4 worker adoption.
+
 ## Sapling generator derivation and commitments
 
 `Zcash.Primitives.Jubjub.GroupHash` distinguishes one-shot `groupHash` from
