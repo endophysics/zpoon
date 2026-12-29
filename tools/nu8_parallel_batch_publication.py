@@ -8,6 +8,7 @@ runs archived binaries or accepts an archived result as a worker input.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 from itertools import chain
@@ -15,13 +16,16 @@ import json
 import os
 from pathlib import Path
 import select
+import shlex
 import shutil
 import subprocess
+import sys
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FORMAT = 'nu8-spend-batch-publication-v1'
+FORMAT = 'nu8-spend-batch-publication-v2'
 LOCK = 'crates/bonsai-native/Cargo.lock'
 SUFFIX = 'fixtures/nu8-acceptance/suffix.json'
 PROFILE = 'fixtures/nu8-acceptance/configured-regtest-nu8-history.json'
@@ -30,7 +34,8 @@ SOURCE_FILES = (CHECKER, SUFFIX, PROFILE, LOCK, 'lean/lean-toolchain', 'lean/lak
                 'lean/lake-manifest.json', 'toolchains.lock.toml',
                 'lean/Zcash/Runtime/NU8Acceptance.lean', 'lean/Zcash/Runtime/NU8Selection.lean',
                 'lean/Zcash/Runtime/NU8BatchOwner.lean', 'lean/Zcash/Runtime/NU8BatchWire.lean',
-                'tools/nu8_header_provider.py', 'tools/nu8_transport_exchange.py')
+                'tools/nu8_header_provider.py', 'tools/nu8_recovery_exchange.py',
+                'tools/nu8_transport_exchange.py')
 PINNED_ACTORS = {
     'sha': 'd99c805afda044758e3eaf5ccc985c2488145f516a22a91dc1776b16833994ea',
     'blake': '6f12f96cdcb2010d27f041f8ce4f8ef789332e7def2ba29f80651137ac8e8bdf',
@@ -93,6 +98,10 @@ STATE_SEALS = {
 CAP = 'SpendAuth batch attempt cap'
 AUDIT_QUOTA = 'SpendAuth strict audit quota'
 FALLBACK_QUOTA = 'SpendAuth batch fallback quota'
+RECOVERY_ERROR = 'recovery error'
+RECOVERY_CONTROL = 'controlled-h602-recovery-refusal'
+RECOVERY_CONTROL_FILE = 'recovery-control.json'
+RECOVERY_REFUSAL = {'error': RECOVERY_CONTROL}
 FINAL_STAGES = ['admitted', 'prepared', 'planned', 'collected', 'authorized', 'built', 'constructed']
 
 
@@ -396,13 +405,17 @@ class Lane:
     cap: int = 0
     width: int = 2
     quota: int = 2
+    recovery_control: bool = False
 
 
 LANES = {
     'serial': Lane('acceptance', 'legacy'),
-    'mixed': Lane('acceptance', 'legacy', 'conditional', 6),
+    'mixed': Lane('acceptance', 'legacy', 'conditional', 8, recovery_control=True),
     'quota': Lane('acceptance', 'legacy', 'audit', 2, 1, 1),
     'zero': Lane('acceptance', 'legacy', 'conditional', 0),
+    'strict-cap-initial': Lane('acceptance', 'legacy', 'audit', 1, 1, 2),
+    'strict-cap-depleted': Lane('acceptance', 'legacy', 'audit', 3, 1, 2),
+    'strict-cap-equal': Lane('acceptance', 'legacy', 'audit', 2, 1, 2),
     'selection': Lane('selection', 'legacy', 'conditional', 3),
     'fork': Lane('selection', 'fork', 'conditional', 3),
 }
@@ -445,11 +458,29 @@ def acceptance_script(name):
         yield mode('instruction-is-not-promotion', 'audit', 'h601')
         yield switch('rechecked-strict', 'h601', (positive(audit=True),), 1)
         yield mode('opt-back-in', 'conditional', 'h601')
-        yield switch('last-slot-positive', 'h601', (positive(),), 1)
+        recoverable = positive('h602')
+        refused = attempt('h602', status='provider', reason=RECOVERY_ERROR, groups=recoverable.groups)
+        yield switch('conditional-recovery-refusal', 'h601', (refused,), status='provider', reason=RECOVERY_ERROR)
+        yield switch('conditional-recovery-continuation', 'h602', (recoverable,))
+        yield switch('last-slot-positive', 'h601', (positive(),), 2)
         spent = attempt('h601', status='operational', reason=CAP, omitted=True)
         yield switch('exhausted-replacement', 'h601', (spent,), 1, status='operational', reason=CAP)
         yield mode('default-keeps-prior-risk', 'individual', 'h601')
         yield switch('healthy-after-exhaustion', 'h602', (h602,))
+    elif name.startswith('strict-cap-'):
+        strict = attempt('h601', groups=(Group((0,), prefix=1, individuals=(True,)),
+                                         Group((1,), prefix=1, individuals=(True,))))
+        refuse = attempt('h601', status='operational', reason=CAP, omitted=True)
+        yield switch('activation', 'h600', (h600,))
+        if name != 'strict-cap-initial':
+            yield switch('funded-two-chunk-audit', 'h601', (strict,))
+        if name != 'strict-cap-equal':
+            depleted = name == 'strict-cap-depleted'
+            active = 'h601' if depleted else 'h600'
+            yield switch('strict-cap-preflight-refusal', active, (refuse,), int(depleted),
+                         status='operational', reason=CAP)
+            yield mode('deterministic-continuation', 'individual', active)
+            yield switch('healthy-after-cap-refusal', 'h601', (h601,), int(depleted))
     else:
         reason = AUDIT_QUOTA if name == 'quota' else CAP
         refuse = attempt('h601', status='operational', reason=reason, omitted=True)
@@ -480,10 +511,9 @@ def selection_script(name):
     def plan(label):
         return event(label, 'plan')
 
-    def publish(label, attempts, *, plan_label, status='published', progress=None, budget=1024, stale_owner=None):
-        return event(label, 'publish', status, attempts=attempts,
-                     progress=len(attempts) if progress is None else progress,
-                     ticket=plan_label, budget=budget, stale_owner=stale_owner)
+    def publish(label, attempts, *, plan_label, status='published', budget=1024, stale_owner=None, stale_ticket=None):
+        return event(label, 'publish', status, attempts=attempts, progress=len(attempts),
+                     ticket=plan_label, budget=budget, stale_owner=stale_owner, stale_ticket=stale_ticket)
 
     limits = {'anchor': 'research', 'retainedFrom': 0, 'maxUndo': None}
     yield event('research', 'policy', limits=limits)
@@ -538,8 +568,15 @@ def selection_script(name):
         yield plan('heavier-pruned')
         yield event('exact-shared-cut', 'policy', limits={**limits, 'retainedFrom': 505, 'maxUndo': 97})
         yield plan('shorter-more-work')
+        # The historical suffix rebuilds privately, then the modern H600
+        # validator refuses before its first operation at this budget.
+        yield publish('interrupt-heavier-after-private-progress', heavy, plan_label='shorter-more-work',
+                      status='blocked', budget=len(heavy))
+        yield plan('replan-shorter-more-work')
+        yield publish('retired-cross-activation-ticket', (), plan_label='replan-shorter-more-work',
+                      status='stale', stale_ticket='shorter-more-work')
         active = h600.name
-        yield publish('switch-across-activation', (*heavy, h600), plan_label='shorter-more-work')
+        yield publish('switch-across-activation', (*heavy, h600), plan_label='replan-shorter-more-work')
         active = 'heavy599'
         yield event('rollback-winner', 'detach', rank=ranks['heavy599'])
         yield plan('reapply-winner')
@@ -555,6 +592,8 @@ def invocation(lane, actors, sources):
     argv = ['@' + lane.worker]
     if lane.mode is not None:
         argv += ['--spend-batch', lane.mode, str(lane.cap), str(lane.width), str(lane.quota)]
+    if lane.recovery_control:
+        argv += ['--recovery-worker', '@recovery-control']
     if lane.domain == 'legacy':
         argv.append('--legacy-h600')
     argv += ['inputs/' + lane.domain + '/' + f for f in ('profile.json', 'initialize.jsonl', 'advance.jsonl')]
@@ -577,7 +616,8 @@ def request(step, lane, blocks, previous, history):
             old = fields.pop('stale_owner')
             if old:
                 owner = history[old]['owner']
-            fields['ticket'] = history[fields['ticket']]['ticket']['owner']
+            ticket = fields.pop('stale_ticket') or fields['ticket']
+            fields['ticket'] = history[ticket]['ticket']['owner']
         return wire(dict(fields, op=step.op, observe=step.observe, owner=owner))
     if step.op == 'switch':
         fields['blocks'] = [blocks[name].frame() for name in fields['blocks']]
@@ -614,16 +654,47 @@ class Pipe:
         return self.process.wait(timeout=10)
 
 
+def run_recovery_control(actor, receipt):
+    """Pass through the real native exchange; control only the first H602 reply."""
+    sent = sys.stdin.buffer.read()
+    request = decode(sent)
+    equal([request['recovery'], request['rawSha256']], ['ironwood-v3', PINS['legacy/h602.raw']],
+          'controlled original H602 recovery request')
+    result = subprocess.run([actor], input=sent, stdout=subprocess.PIPE, check=True, timeout=30)
+    delivered = result.stdout
+    if not receipt.exists():
+        original = decode(delivered)
+        require(original['ok'] is True and
+                len(request['actions']) == len(original['ironwoodRecovery']) == len(original['recoveredOutputs']) == 2,
+                'controlled nonempty genuine H602 recovery')
+        refused = wire(RECOVERY_REFUSAL)
+        with receipt.open('xb') as stream:
+            stream.write(wire(dict(control=RECOVERY_CONTROL, request=request,
+                                   originalFrame=delivered.decode(), deliveredFrame=refused.decode())))
+        delivered = refused
+    sys.stdout.buffer.write(delivered)
+
+
 def run_lane(out, name, source, paths, argv, inputs, timeout):
     out.mkdir()
     lane = LANES[name]
     blocks = inputs[0]
-    launch = [str(paths[a[1:]]) if a.startswith('@') else str(out.parent.parent / a) if a.startswith('inputs/') else a
-              for a in argv]
-    with (out / 'requests.jsonl').open('xb') as sent, (out / 'replies.jsonl').open('xb') as replied, \
-            (out / 'stderr.log').open('xb') as errors, \
-            subprocess.Popen(launch, cwd=source, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=errors, start_new_session=True, env={**os.environ, 'LEAN_NUM_THREADS': '1'}) as process:
+    with ExitStack() as stack:
+        if lane.recovery_control:
+            wrapper = Path(stack.enter_context(TemporaryDirectory())) / 'recovery-control'
+            command = [sys.executable, '-B', str(Path(__file__).resolve()), '--recovery-control',
+                       str(paths['shielded']), str(out / RECOVERY_CONTROL_FILE)]
+            wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + '\n')
+            wrapper.chmod(0o755)
+            paths = {**paths, 'recovery-control': wrapper}
+        launch = [str(paths[a[1:]]) if a.startswith('@') else str(out.parent.parent / a) if a.startswith('inputs/') else a
+                  for a in argv]
+        sent = stack.enter_context((out / 'requests.jsonl').open('xb'))
+        replied = stack.enter_context((out / 'replies.jsonl').open('xb'))
+        errors = stack.enter_context((out / 'stderr.log').open('xb'))
+        process = stack.enter_context(subprocess.Popen(
+            launch, cwd=source, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=errors, start_new_session=True, env={**os.environ, 'LEAN_NUM_THREADS': '1'}))
         try:
             pipe = Pipe(process, replied, timeout)
             latest = first = pipe.read()
@@ -653,7 +724,7 @@ def run_lane(out, name, source, paths, argv, inputs, timeout):
                     if process.poll() is None:
                         process.kill()
     equal(code, 0, name + ' process exit')
-    return {'argv': argv, 'exit': code, 'files': {p.name: seal(p) for p in sorted(out.iterdir())}}
+    return {'argv': argv, 'exit': code, 'files': lane_files(out, lane)}
 
 
 def keys(obj, names, label):
@@ -772,7 +843,7 @@ def state_check(state, lane, inputs, name, image_cache):
         expected = FORK_STATE_SEALS.get(name)
     if expected is not None:
         equal(stamp, expected, name + ' independently recorded whole state')
-    equal(image_cache.setdefault((lane.domain, name), stamp), stamp, name + ' rollback/replay whole state')
+    equal(image_cache.setdefault(('state', lane.domain, name), stamp), stamp, name + ' rollback/replay whole state')
     return stamp
 
 
@@ -937,8 +1008,10 @@ def construction(trace, name, height, scope_owner):
           name + ' independently reconstructed MMR')
 
 
-def recovery(trace, name, raw, occurrences):
+def recovery(trace, name, raw, occurrences, *, refused=False):
     from nu8_acceptance_stages import check_recovery
+    from nu8_recoverable import recovery_request
+    from nu8_acceptance_projection import BRANCH
 
     exchanges = trace['recovery']
     require(type(exchanges) is list, name + ' recovery exchanges')
@@ -951,7 +1024,28 @@ def recovery(trace, name, raw, occurrences):
               [exchange['response'], exchange['requestBytes'], exchange['responseBytes']],
               name + ' recovery framing and byte accounting')
         records.append({k: exchange[k] for k in ('exit', 'request', 'response')})
-    check_recovery(name, name, {'recovery': records}, raw, occurrences)
+    if refused:
+        source = recovery_request(BRANCH, raw, bytes.fromhex(occurrences[0]['rawHex']))
+        equal(records, [dict(exit=0, request=source, response=RECOVERY_REFUSAL)],
+              name + ' exact controlled recovery refusal after original nonempty input')
+    else:
+        check_recovery(name, name, {'recovery': records}, raw, occurrences)
+
+
+def check_recovery_control(receipt, trace, raw):
+    from nu8_acceptance_stages import check_recovery
+    from nu8_acceptance_projection import _parsed
+
+    label = RECOVERY_CONTROL
+    keys(receipt, 'control request originalFrame deliveredFrame', label)
+    equal([receipt['control'], receipt['request'], receipt['deliveredFrame']],
+          [label, trace['request'], trace['responseFrame']], label + ' recorded vs delivered exchange')
+    frame = receipt['originalFrame']
+    require(type(frame) is str and frame.endswith('\n') and '\n' not in frame[:-1], label + ' native frame')
+    original = decode(frame)
+    check_recovery(label, 'h602', {'recovery': [dict(exit=0, request=receipt['request'], response=original)]},
+                   raw, _parsed(raw)['occurrences'])
+    return original
 
 
 def check_attempt(trace, expected, block, lane, session, generation, height, consensus, *, local_pallas=()):
@@ -978,7 +1072,10 @@ def check_attempt(trace, expected, block, lane, session, generation, height, con
         fields += ' batch redjubjub redpallas'
         equal([trace['redjubjub'], trace['redpallas']], [[], list(local_pallas)], name + ' local signature dispatch')
     success = expected.status == 'ok'
-    fields += ' charges history recovery' if success else ' reason'
+    refused_recovery = expected.reason == RECOVERY_ERROR
+    fields += ' charges history' if success else ' reason'
+    if success or refused_recovery:
+        fields += ' recovery'
     if expected.reason:
         equal(trace['reason'], expected.reason, name + ' rejection attribution')
     if not success:
@@ -1013,8 +1110,9 @@ def check_attempt(trace, expected, block, lane, session, generation, height, con
     # same-block dependency. The comparator reconstructs the full VM events.
     check_scripts(name, name, trace, occurrences, frames, rows, broad=True)
     shielded(trace, expected, raw, occurrences, rows, q, cut, scope)
+    if success or refused_recovery:
+        recovery(trace, name, raw, occurrences, refused=refused_recovery)
     if success:
-        recovery(trace, name, raw, occurrences)
         equal(trace['charges'], charges(frames, rows, trace['transparent']['pq']), name + ' exact script charges')
         construction(trace, name, height, scope)
 
@@ -1168,7 +1266,7 @@ class Replay:
                                     modern=self.inputs[4][winner][0] >= 600),
                        dict(capacity=1024, required=required, withinCapacity=True)],
                       label + ' greatest work, tie and cutoff selection')
-                if label == 'shorter-more-work':
+                if label in ('shorter-more-work', 'replan-shorter-more-work'):
                     end_light, work_light, *_ = self.inputs[4]['live-h602']
                     end_heavy, work_heavy, *_ = self.inputs[4][winner]
                     require(winner == 'heavy600' and end_heavy < end_light and work_heavy > work_light and cut == 0,
@@ -1219,15 +1317,24 @@ class Replay:
 FILES = ('requests.jsonl', 'replies.jsonl', 'stderr.log')
 
 
-def lane_files(root):
-    require({p.name for p in root.iterdir()} == set(FILES), 'lane file roster: ' + root.name)
-    return {f: seal(root / f) for f in FILES}
+def lane_files(root, lane):
+    files = (*FILES, RECOVERY_CONTROL_FILE) if lane.recovery_control else FILES
+    require({p.name for p in root.iterdir()} == set(files), 'lane file roster: ' + root.name)
+    return {f: seal(root / f) for f in files}
 
 
 def read_line(stream):
     line = stream.readline(32 * 1024 * 1024 + 1)
     require(line.endswith(b'\n'), 'missing, truncated or overlong worker response')
     return decode(line)
+
+
+def check_publication_ticket(step, row, history):
+    if step.progress:
+        equal(row['ticket'], None, 'used publication ticket retired')
+    elif step.fields['stale_ticket']:
+        equal([row['rank'], row['ticket']], [None, history[step.fields['ticket']]['ticket']],
+              'retired ticket cannot consume the fresh plan')
 
 
 def check_lane(out, name, inputs, images):
@@ -1237,12 +1344,28 @@ def check_lane(out, name, inputs, images):
         check_start(last, lane, inputs)
         replay = Replay(lane, inputs, last, images)
         history = {}
+        original_recovery = None
         for step in steps(name):
             equal_line = request(step, lane, inputs[0], last, history)
             require(sent.readline() == equal_line, name + '/' + step.label + ': missing or changed worker request')
             last = read_line(received)
             try:
                 replay.consume(step, last)
+                if step.label == 'conditional-recovery-refusal':
+                    attempt_trace, = last['attempts']
+                    exchange, = attempt_trace['recovery']
+                    original_recovery = check_recovery_control(
+                        decode((out / RECOVERY_CONTROL_FILE).read_bytes()), exchange, inputs[0]['h602'].raw)
+                for expected, trace in zip(step.attempts, last['attempts'], strict=True):
+                    if expected.name == 'h602' and expected.status == 'ok':
+                        exchange, = trace['recovery']
+                        if step.label == 'conditional-recovery-continuation':
+                            equal(exchange['response'], original_recovery, 'healthy original H602 recovery result')
+                        stamp = hx(wire(exchange))
+                        equal(stamp, images.setdefault(('recovery', lane.domain, 'h602'), stamp),
+                              'H602 exact recovery independent of execution mode')
+                if step.op == 'publish':
+                    check_publication_ticket(step, last, history)
             except (ValueError, KeyError, TypeError) as err:
                 raise ValueError(f'{name}/{step.label}: {err}') from err
             history[step.label] = {k: last.get(k) for k in ('owner', 'ticket')}
@@ -1296,7 +1419,7 @@ def check(root, packet=None, source=None):
     for name, lane in LANES.items():
         path = out / 'lanes' / name
         saved = manifest['lanes'][name]
-        equal(saved, dict(argv=invocation(lane, manifest['actors'], manifest['sources']), exit=0, files=lane_files(path)),
+        equal(saved, dict(argv=invocation(lane, manifest['actors'], manifest['sources']), exit=0, files=lane_files(path, lane)),
               name + ' worker execution association')
         result = check_lane(path, name, inputs[lane.domain], images)
         require(result['session'] not in sessions, 'session restart reused an old owner')
@@ -1323,7 +1446,10 @@ def run(args):
               'retry must use the same selected workers, native actors and sources')
     else:
         out.mkdir(parents=True, exist_ok=False)
-        stage_inputs(out / 'inputs', source, args.prior, args.fork, args.controls)
+        if args.inputs is not None:
+            shutil.copytree(args.inputs, out / 'inputs')
+        else:
+            stage_inputs(out / 'inputs', source, args.prior, args.fork, args.controls)
         (out / 'lanes').mkdir()
         manifest = dict(format=FORMAT, actors=actors, sources=source_ids, lanes={})
         manifest_path.write_bytes(wire(manifest))
@@ -1352,7 +1478,10 @@ def main():
     capture = sub.add_parser('run', help='run named worker lanes against the pinned source inputs')
     capture.add_argument('--out', type=Path, required=True)
     capture.add_argument('--source', type=Path, default=ROOT)
-    for name in ('prior', 'fork', 'controls', *PINNED_ACTORS):
+    capture.add_argument('--inputs', type=Path, help='reuse the inputs directory from a selected publication packet')
+    for name in ('prior', 'fork', 'controls'):
+        capture.add_argument('--' + name, type=Path)
+    for name in PINNED_ACTORS:
         capture.add_argument('--' + name, type=Path, required=True)
     for program in ('acceptance', 'selection'):
         capture.add_argument('--' + program, type=Path)
@@ -1362,9 +1491,18 @@ def main():
     read.add_argument('--out', type=Path, required=True)
     read.add_argument('--source', type=Path, default=ROOT)
     args = parser.parse_args()
-    answer = run(args) if args.operation == 'run' else check(args.out, source=args.source.resolve())
+    if args.operation == 'run':
+        staging = (args.prior, args.fork, args.controls)
+        if not (all(staging) if args.inputs is None else not any(staging)):
+            capture.error('use either --inputs or all of --prior, --fork and --controls')
+        answer = run(args)
+    else:
+        answer = check(args.out, source=args.source.resolve())
     print(json.dumps(answer, sort_keys=True, indent=2, allow_nan=False))
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) == 4 and sys.argv[1] == '--recovery-control':
+        run_recovery_control(sys.argv[2], Path(sys.argv[3]))
+    else:
+        main()

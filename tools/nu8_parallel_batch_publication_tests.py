@@ -8,6 +8,7 @@ exchanges in one real worker session with local RedPallas comparison.
 """
 import argparse
 from copy import deepcopy
+from dataclasses import replace
 import os
 from pathlib import Path
 import shlex
@@ -18,8 +19,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from nu8_parallel_batch_publication import (
-    LOCK, Group, LANES, Pipe, ROOT, attempt, batch_report, check_attempt, check_lane,
-    checked_inputs, decode, equal, positive, seal, state_check, steps, wire,
+    LOCK, Group, LANES, Pipe, RECOVERY_CONTROL, RECOVERY_REFUSAL, ROOT, attempt, batch_report,
+    check_attempt, check_lane, check_publication_ticket, check_recovery_control, checked_inputs,
+    decode, equal, positive, recovery, request, seal, state_check, steps, wire,
 )
 
 
@@ -213,6 +215,91 @@ class PublicationReadback(unittest.TestCase):
                          'replacing a count with a boolean')
         with self.assertRaisesRegex(ValueError, 'duplicate JSON key'):
             decode(b'{"attempts":2,"attempts":0}\n')
+
+
+class JointObservationReadback(unittest.TestCase):
+    def reply(self, lane, label):
+        with (PACKET / 'lanes' / lane / 'replies.jsonl').open('rb') as f:
+            next(f)
+            for step, line in zip(steps(lane), f):
+                if step.label == label:
+                    return decode(line)
+        self.fail(f'missing recorded {lane}/{label}')
+
+    def test_controlled_recovery_preserves_genuine_exchange_and_nonempty_input(self):
+        from nu8_acceptance_projection import _parsed
+
+        block = (PACKET / 'inputs/legacy/h602.raw').read_bytes()
+        source = self.reply('serial', 'healthy-h602')['attempts'][0]
+        original, = source['recovery']
+        frame = wire(RECOVERY_REFUSAL)
+        exchange = dict(original, response=RECOVERY_REFUSAL, responseFrame=frame.decode(),
+                        responseBytes=len(frame))
+        receipt = dict(control=RECOVERY_CONTROL, request=original['request'],
+                       originalFrame=original['responseFrame'], deliveredFrame=frame.decode())
+        occurrences = _parsed(block)['occurrences']
+        recovery(source, 'h602', block, occurrences)
+        recovery({'recovery': [exchange]}, 'h602', block, occurrences, refused=True)
+        self.assertEqual(check_recovery_control(receipt, exchange, block), original['response'])
+        empty = dict(exchange['request'], actions=[])
+        for name, trace in [('missing', []), ('success', [original]),
+                            ('empty', [dict(exchange, request=empty, requestBytes=len(wire(empty)))])]:
+            with self.subTest(control=name):
+                with self.assertRaisesRegex(ValueError, 'exact controlled recovery refusal'):
+                    recovery({'recovery': trace}, 'h602', block, occurrences, refused=True)
+        with self.assertRaisesRegex(ValueError, 'recorded vs delivered'):
+            check_recovery_control(dict(receipt, deliveredFrame=original['responseFrame']), exchange, block)
+        with self.assertRaisesRegex(ValueError, 'recovery response'):
+            check_recovery_control(dict(receipt, originalFrame=frame.decode()), exchange, block)
+
+    def test_retired_ticket_cannot_replace_or_consume_the_live_plan(self):
+        relevant = {step.label: step for step in steps('selection')}
+        blocked = self.reply('selection', 'rebuild-blocked-after-activation')
+        old = self.reply('selection', 'short-rebuild')
+        fresh = self.reply('selection', 'fresh-rebuild')
+        history = {'short-rebuild': old, 'fresh-rebuild': fresh}
+        retry = replace(relevant['owner-aba-refused'],
+                        fields=dict(relevant['owner-aba-refused'].fields, stale_owner=None, stale_ticket='short-rebuild'))
+        sent = decode(request(retry, LANES['selection'], {}, fresh, history))
+        self.assertEqual((sent['owner'], sent['ticket']), (fresh['owner'], old['owner']))
+        stale = self.reply('selection', 'owner-aba-refused')
+        check_publication_ticket(relevant['rebuild-blocked-after-activation'], blocked, history)
+        check_publication_ticket(retry, stale, history)
+        with self.assertRaisesRegex(ValueError, 'used publication ticket retired'):
+            check_publication_ticket(relevant['rebuild-blocked-after-activation'], dict(blocked, ticket=old['ticket']), history)
+        with self.assertRaisesRegex(ValueError, 'cannot consume the fresh plan'):
+            check_publication_ticket(retry, dict(stale, ticket=None), history)
+
+    def test_strict_cap_preflight_refuses_even_one_valid_charged_prefix(self):
+        strict = self.reply('mixed', 'rechecked-strict')['batch']
+        first = strict['rows'][-1]
+        gen = first['generation']
+        left, right = first['allocation'][:32], first['allocation'][32:]
+        full = (Group((0,), prefix=1, individuals=(True,)), Group((1,), prefix=1, individuals=(True,)))
+
+        def chunk(generation, sequence, index, history, allocation):
+            return dict(first, sequence=sequence, generation=generation, invocation=first['invocation'] + generation - gen,
+                        chunk=index, members=[index], prefix=1, history=history, allocation=allocation,
+                        randomBytes=16, individual=[True])
+
+        def report(lane, rows):
+            n = len(rows)
+            return dict(strict, cap=lane.cap, width=1, quota=2, attempts=n, aggregateCalls=n,
+                        individualCalls=n, logicalCoefficientBytes=16 * n, rows=rows)
+
+        audited = [chunk(gen, 0, 0, '', left), chunk(gen, 1, 1, left, right)]
+        equal_cap = LANES['strict-cap-equal']
+        batch_report(report(equal_cap, audited), equal_cap, strict['session'], 'audit', [],
+                     [(gen, full)], 'exact fit')
+        for label, earlier in (('initial', []), ('depleted', audited)):
+            with self.subTest(label=label):
+                lane = LANES['strict-cap-' + label]
+                good = report(lane, earlier)
+                batch_report(good, lane, strict['session'], 'audit', earlier, [(gen + 1, ())], label)
+                prefix = chunk(gen + 1, len(earlier), 0, '', left)
+                with self.assertRaisesRegex(ValueError, 'charged extent'):
+                    batch_report(report(lane, [*earlier, prefix]), lane, strict['session'], 'audit', earlier,
+                                 [(gen + 1, ())], label)
 
 
 # These controls mutate only responses from the selected real native actor.
