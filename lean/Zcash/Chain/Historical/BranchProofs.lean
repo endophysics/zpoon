@@ -221,10 +221,10 @@ theorem rebuild_suffix {check : Checker Id} {observed : Edge → Prop}
     exact ⟨[], by simpa using path, rfl, by simp⟩
   | cons x rest ih =>
     cases h : check work x with
-    | error e => simp [rebuildM, h, bind, pure] at success
+    | error e => simp [rebuildM, Zcash.Chain.Retained.rebuildM, h, bind, pure] at success
     | ok accepted =>
       have tail : rebuildM check (install accepted) (progress + 1) rest = .ok result := by
-        simpa [rebuildM, h, bind, pure] using success
+        simpa [rebuildM, Zcash.Chain.Retained.rebuildM, h, bind, pure] using success
       have next : Suffix base (earlier ++ [recorded accepted]) (install accepted).active := .next path
       obtain ⟨later, built, sources, checked⟩ := ih next tail
       refine ⟨recorded accepted :: later, by simpa using built, by simp [sources, recorded], ?_⟩
@@ -244,15 +244,15 @@ theorem switch_observed_suffix {check : Checker Id} {observed : Edge → Prop}
       Suffix base fresh (switchM check c keys blocks).published.active ∧
       fresh.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ fresh, observed edge := by
   cases cut : rewind c.generation c.active keys with
-  | error e => simp [switchM, cut, pure] at success
+  | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, pure] at success
   | ok base =>
     cases h : rebuildM check ⟨base, c.generation⟩ 0 blocks with
-    | error e => simp [switchM, cut, bind, pure, h, settle] at success
+    | error e => simp [switchM, Zcash.Chain.Retained.switchM, cut, bind, pure, h, settle, Zcash.Chain.Retained.settle] at success
     | ok result =>
       obtain ⟨fresh, built, sources, checked⟩ := rebuild_suffix sound (base := base) .here h
       simp only [List.nil_append] at built
       refine ⟨base, fresh, rfl, ?_, sources, checked⟩
-      simp only [switchM, cut, bind, pure, h, settle]
+      simp only [switchM, Zcash.Chain.Retained.switchM, cut, bind, pure, h, settle, Zcash.Chain.Retained.settle]
       split <;> exact built
 
 theorem switchLocal_source {p : Interpreters} {localKeys c keys blocks}

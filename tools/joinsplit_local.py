@@ -443,12 +443,12 @@ def linux_compare(packet, lane, targets):
     return supplied_rows, result, negative
 
 
-def run(path, argv, inputs, cwd, dependencies):
+def run(path, argv, inputs, cwd, dependencies, *, timeout=180):
     path.mkdir()
     write(path / "stdin.jsonl", inputs)
     started = monotonic_ns()
     with (path / "stdin.jsonl").open("rb") as i, (path / "stdout.jsonl").open("xb") as o, (path / "stderr").open("xb") as e:
-        result = subprocess.run(argv, stdin=i, stdout=o, stderr=e, cwd=cwd, env={**os.environ, **ENV}, timeout=180)
+        result = subprocess.run(argv, stdin=i, stdout=o, stderr=e, cwd=cwd, env={**os.environ, **ENV}, timeout=timeout)
     write(path / "launch.json", [dict(argv=argv, cwd=str(cwd), os=platform.system(), arch=platform.machine(),
                                       elapsedNs=monotonic_ns() - started,
                                       environment=ENV, exit=result.returncode, executable=identity(Path(argv[0])),

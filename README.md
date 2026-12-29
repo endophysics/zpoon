@@ -20,9 +20,12 @@ connects selected V7 Spends to verified historical and modern Outputs.
 Historical workers also support [local JoinSplit signatures](docs/public-api.md#historical-joinsplit-signatures)
 and a [conditional Sprout lifecycle](docs/public-api.md#conditional-sprout-lifecycle).
 This does not extend the format to V7 or imply PHGR knowledge soundness.
-The separate [SpendAuth batching pilot](docs/public-api.md#quantified-ironwood-spendauth-batching)
-checks the signed aggregate locally and charges every issued attempt to
-one session cap on frozen Ironwood Action lists. It does not publish blocks or replace individual authorization.
+The [conditional SpendAuth mode](docs/public-api.md#quantified-ironwood-spendauth-batching)
+can publish a checked candidate without individual checks for a positive
+eligible Ironwood V7 group. The default remains individual. Strict audit
+also checks every member. Historical [local Sapling](docs/public-api.md#individual-sapling-proofs)
+uses the shared V4–V6 Groth16 and signature implementation. This does not
+replace native V7 proofs or change the V7 per-site signing messages.
 The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.

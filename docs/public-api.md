@@ -80,6 +80,9 @@ tree checked before genesis publication. Neither is a post-activation run.
 | `Zcash.Primitives.Jubjub.GroupHash`; `Zcash.Primitives.RedJubjub.Protocol` | Exact 64 ASCII beacon bytes and eight-byte domain, canonical decode, cofactor clearing and bounded first-success counter. | `Generator.derived`, `Role.base_derived`, `Use.protocolDerived` specialize the fixed bases without an external agreement premise. No independence, random-oracle or universal success claim. | Shared fixed-base and six-segment derivations from `4ea2c8109bd2`; `sapling_grouphash_client` executes a binary search input and checks literal outputs. |
 | `redjubjub_history … --local-pedersen`; `pedersen_branch` | Historical canonical depth-32 tree and V5/V6 funding `Gd` and note-commitment replay. | `Protocol.combine_eq`, `noteCommit_refines`, `ConcretePedersen.truthful`. The surrounding validator still needs the original receipt, decryption, other recovery calls and proof meanings. | `9b479746f845` reached a nonempty Sapling tree, H108 recovery and the funding gate, then H109. No local V7 tree claim. |
 | `nu8_acceptance` / `nu8_selection --local-redjubjub` | Configured V5/V6 shared and V7 per-site Sapling messages, exact spent contexts, ordered SpendAuth and recomputed Binding key. | `NU8RedJubjub.collected` relates the serial and parallel receipt collector to the ordered checks. `Installed.inventory`, `validateM_installed`, `publication` and `CheckedInputs.protocolSignature` cover validation and use. Native observations, Groth16, circuit semantics, other authorization, recovery, header, tree and certified-parent conditions remain. | `d67480abe422`: mixed legacy/PQ, V6 withdrawal and two-Spend zero-balance V7. `5761577f5e6d`: combined parallel and selection with local Sinsemilla, RedPallas and Bonsai. `13301009b9aa`: relinked collector, combined serial, parallel and replacement. No post-activation Equihash or policy change. |
+| [`--local-sapling`](#individual-sapling-proofs) | Historical V4–V6 `redjubjub_history` and `pedersen_branch`; no native Sapling authorization job. | `validateExactLocal_sound`, `stagedLocal_success_source`, `LocalCompletion.noSaplingReceipt`. Prepared originals and residual provider meanings remain required. | `SaplingLocalPublic` consumes original-site and conditional lifecycle results. `delivery_combined.py` and `sapling_local_controls.py` check mixed execution and retained replacement. |
+| `--local-groth16` | Historical V4–V6 comparison only, matched native combined receipt required. | Original proof, role, inputs, ordinal and Binding. Not witness extraction. | `SaplingCircuit` checks the shared selected setup and historical opening API. |
+| [`--spend-batch conditional` / `audit`](#quantified-ironwood-spendauth-batching) | Configured NU8 acceptance and retained selection. Only eligible V7 Ironwood SpendAuth groups. | Conditional publication outside charged bad events; audit checks each member. Proof, Binding and other sites stay separate. | `nu8_parallel_batch_publication.py` records the actual controller, work and published state. |
 | `redjubjub_history SHA BLAKE --local-redjubjub …` | Historical V5/V6 original Spend and binding sites only; full prepared-job association before attribution. V4 stays on its prior route. | `finish_sound`, `finishM_sound`, `Use.statements` and `Scope.installed` derive the local signatures; native Groth16, circuit interpretation, extraction/security and commitment premises remain. | `redjubjub_balance` uses the indexed theorem. J-E locally checked a genuine V5 binding and Action sites; the wrong reported binding key retained H107 and the original H108 and H109 then installed. Prior V5/V6 Spend observations keep their original identities. |
 | `mixed_block_commitments_probe … --local-equihash GENESIS_RAW`; `historical_branch_probe … --local-equihash GENESIS_RAW` | Historical `(200,9)` or `(48,5)`. Exact genesis and candidate header bytes, checked solution and counted work. Omit the option for the native-only solution route. | `checkCandidate_source`, `localEquihashInstalled`, `localEquihashGreatest`. Header receipt and target, median time, difficulty, Merkle root, sigops, availability, accepted-origin and other provider premises remain. Neither a source-check failure nor a local-time deferral implies a bad Equihash solution. | `equihash_client` checks both original header profiles. J-E checks H0–H109 with an enabled original-header gate. Historical option does not compute post-activation Equihash. |
 | `nu8_acceptance` / `nu8_selection --local-equihash` | Configured post-activation NU8. The counted verifier checks the complete original header and solution at the admitted `(200,9)` or `(48,5)` profile. The historical prefix is separate. | The local exchange removes the external solution meaning. `NU8EquihashPublication.attempt_installed`, `publication_certified` and `publication_source` compose it with both local trees and signature gates. Contextual target, work, difficulty and time, deployment, proof and recovery meanings, and certified histories still apply. `--compare-equihash` requires an associated agreeing native result; it cannot supply the local verdict. | The explicit `NU8EquihashRuntime` proof client selects the retained publication endpoint. Native/default and opt-in worker results keep their producer identities. The `(48,5)` component checks do not constitute a configured replacement run. |
@@ -116,16 +119,99 @@ do not authenticate the live public chain. The old `maintenance/index.json`
 capsules retain their original identities (including `no_mathlib` where
 recorded) and are not current qualification.
 
+## Individual Sapling proofs
+
+Import `Zcash.Primitives.Groth16.Verifier`. `checkSelectedSaplingProof`
+uses the built-in historical key for the typed Spend or Output, the seven
+or five explicit inputs and the exact 192-byte proof. The IC constant is
+added once, outside that list. `decodeProof_iff` and `decodeKey_iff`
+characterize exact encodings; `decodeKeyPrefix_iff` explicitly allows the
+remaining parameter file. `PreparedKey.verify_iff` and
+`checkSaplingProof_iff` conclude the individual reduced-pairing equation.
+They do not construct witnesses. The BLS12-381 implementation uses the
+[EthLib port](https://github.com/ethereum/EthLib/tree/ed875221f0708d5dd52096020423ddbc54185de3)
+([CC0-1.0](../lean/Zcash/Primitives/EthLib/LICENSE-CC0)), not a pairing service.
+The field tower, groups, compression and pairing include the proof dependencies
+of `PairingAte`, `G2Compress` and `G2Subgroup`. Imports gain the
+`Zcash.Primitives` prefix; namespaces and the Mathlib pin are unchanged.
+Shared modules are reused, including `Base/Proofs/Except` without the four
+unused upstream lemmas. Hash-to-curve support for cofactor certificates is
+proof-only. The upstream Lake package, VCVio, consensus, BLS signatures and
+Ethereum precompiles are not selected.
+`Zcash.Validation.Historical.SaplingGroth16.checkLocal` selects every
+Sapling authorization site from the original prepared block. V4 uses its
+ZIP 243 branch, a separate anchor per Spend, and legacy nonce decoding
+before NU5 versus canonical decoding from NU5. V5/V6 use the original
+common signing digest and resolved context. Every nonempty bundle needs
+Binding, including output-only and zero-balance bundles.
+
+`finishLocal` and `finishLocalM` return the authorization with the actual
+accepted result. The ordinary candidate is not installed first. A local
+proof or signature failure cannot be overruled by a native receipt.
+`LocalCompletion.noSaplingReceipt` excludes those receipts; remaining jobs,
+including tree and recovery work, retain their own checks. See the
+[worker modes](historical-validation.md#local-sapling-on-retained-branches).
+
+The `--local-groth16` **comparison** path still needs a matching combined
+receipt. In the V5/V6 comparison API, `finish_sound`, `finishM_sound` and
+`Retained.saplingUse` bind individual equations to the underlying indices.
+The receipt is not a native per-proof verdict. Neither path establishes
+knowledge of a private witness.
+
+## Sapling circuit statements
+
+Import `Zcash.Chain.Historical.SaplingSelectedCircuit`. Supply the decoded
+Spend and Output artifacts to `SaplingCircuit.checkSystems` once, not as
+part of transaction validation. `Circuit.spend_sound` and
+`Circuit.output_sound` recover the public vector and the concrete statement
+from **any** satisfying assignment of a matching system. The same field
+lookup supplies all witness projections. The Output recipient is a 256-bit
+word; Merkle inputs retain their 255-bit representatives; zero value waives
+the root equality, not the nullifier. The leading one is confined to the
+primary vector and the constant IC term.
+
+`AcceptedUse.selectedCircuitOrdered` uses the V5/V6 comparison finish.
+`ConcreteSpendAt.selectedCircuitOpening` and
+`ConcreteOutputAt.selectedCircuitOpening` specialize it at original indices.
+`AcceptedV4SaplingUse.selectedCircuitOrdered` uses the separate V4 proof
+check. The selected [setup relation](historical-validation.md#historical-sapling-setup-association)
+fixes the Bellman QAP and ordered commitments for the actual key, parameter
+file and captured matrix. `SaplingCircuit` is an ordinary downstream client.
+The historical algebraic relation is still a hypothesis. The extractor must return satisfying
+assignments for this transcript, ordered by the original plan. Neither
+knowledge security nor the Rust recorder and compiler are proved by these
+implications. The rule does not require the validator to obtain private
+assignments or change the default native balance path.
+
+Historical interfaces do not change the post-activation V7 Sapling
+contract. V7 retains native Groth16, separate messages per signature site,
+and its own historical-to-experimental deployment checks.
+
 ## Quantified Ironwood SpendAuth batching
 
-`Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified` is an opt-in proof API,
-not a route to consensus publication. `NU8QuantifiedBatch.selectedAction`
-consumes an original V7 Action in a frozen, post-NU6.3 Ironwood group. A
-completed conditional success with matching genuine individual replies implies
-its concrete RedPallas validity **outside** `TranscriptBad`. A positive aggregate
-is not an individual receipt. The default serial path, strict audit and all
-consensus publication still require individual verification. Proof and Binding
-calls are separate. No aggregate signature format is introduced.
+`nu8_acceptance` and `nu8_selection` take `--spend-batch conditional CAP WIDTH QUOTA`
+or `--spend-batch audit CAP WIDTH QUOTA` before the deployment arguments.
+Without this option, publication continues to require individual checks.
+For `batchMode`, per-session preflight and revalidation, see the
+[worker contract](nu8-consumers.md#opt-in-ironwood-spendauth-batching).
+`Selection.BatchPublication.sound` derives greatest work over the retained
+eligible tips and installed-state certification outside `TranscriptBad`.
+`batch_publication_error_le` joins every used positive to the issued request
+and row in the owned session. `batch_publication_lifetime_error_le` charges
+the sum of the session caps, truncated at one. Both require source/provider
+refinement, live readback and conditional coupling, not global independence.
+
+`tools/nu8_parallel_batch_publication.py` records and reconsumes real worker
+sessions. The older `SpendBatch.Quantified` pilot below does not publish.
+
+A positive conditional result skips the eligible individual SpendAuth
+calls. Its source conclusion requires absence of the relevant batch bad
+events, not an assertion that the worker tested that absence. Strict audit
+preflights the whole cost and checks the members. A negative aggregate
+requires ordered individual fallback for attribution. Insufficient quota,
+failed entropy or transport, and stale ownership cannot publish. Proof
+and Binding remain checked on the same candidate; neither Orchard nor
+V5/V6 Ironwood becomes eligible. No signature format changes.
 
 The locked `reddsa` 0.6.1 and `pasta_curves` 0.6.1 comparison uses the original
 R, verification key and message, personalized BLAKE2b-512, and the negative of
@@ -136,7 +222,7 @@ pairs of little-endian 64-bit words, low first. Zero or a duplicate anywhere
 in this group aborts without resampling. A malformed suffix cannot give a
 positive but can consume a nonempty prefix. Failure to fill, an unexpected RNG
 call or consumption count, lost transport and insufficient quota are operational,
-not evidence of an invalid signature. The worker is stateless across requests:
+not evidence of an invalid signature. This comparison actor is stateless across requests:
 the caller must compare the complete issued owner, generation and ordered sites.
 
 For `N = 2^128`, `h` distinct admitted earlier coefficients and `m` current
@@ -153,8 +239,8 @@ and provider operations complete. The separate ideal draw-abort bound is
 and restarts. Conditioning on the full past, freeze the inputs before fresh
 coins. With per-node coupling deviation at most δ and native exchange/equation
 mismatch at most μ, the bound is `B(2^-128 + δ + μ)`. The ideal one-group
-bound is `2^-124`; an example cap of 1,024 attempts gives `2^-118`. This cap
-is a caller obligation, not a global worker limit. No unlimited-retry guarantee,
+bound is `2^-124`; an example cap of 1,024 attempts gives `2^-118`. The pilot assumes a cap. The publishing worker enforces its configured
+cap (0–1,024) within a session, not across processes. No unlimited-retry guarantee,
 native arithmetic proof or OS entropy inference follows from the byte count.
 
 `Run.Accounting.prefix_cost` bounds aggregate calls by `ceil(n/width)`, ordered
@@ -175,8 +261,7 @@ stop preserves earlier diagnostic receipts without publishing a verdict for
 the candidate. See `tools/nu8_parallel_batch_focus.py` for the genuine V7
 comparison and separate test-only entropy controls.
 
-### Local arithmetic and one runtime budget
-
+### Local arithmetic and the standalone pilot budget
 `SpendBatch.localEquation_iff` identifies the executable Pallas fold with
 `chunkEquation`. `Opportunity.evaluateLocalWire_matches` uses the actual
 allocation and the preceding admitted history. `ClosedLedger.reported`

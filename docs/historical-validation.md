@@ -82,7 +82,50 @@ parent. Re-mining the header changes the occurrence, not the transaction's
 authorization context. The gate checks rollback, legal reuse and H110 on the
 replacement, as well as the separate transparent sibling at H478.
 
-### Local Sapling on historical retained branches
+### Local Sapling on retained branches
+
+Select at most one Sapling authorization mode before `INITIALIZE`:
+
+| `redjubjub_history SHA_BATCH BLAKE_BATCH` | Authorization input and result |
+|---|---|
+| No authorization option | Ordinary receipt route with another selected history option. |
+| `--local-redjubjub` | Additional original V5/V6 SpendAuth and Binding equations. Native combined authorization still required. |
+| `--local-groth16` | V4–V6 individual proofs and signatures **and** the matching combined receipt. A missing, failed or mismatched comparison cannot authorize a block. |
+| `--local-sapling` | V4–V6 individual proofs and signatures, **no** Sapling batch receipt. Keep the original order of every other receipt. |
+
+V4 uses its original ZIP-243 digest and the anchor of **each** Spend. The
+prepared deployment selects legacy RedJubjub before NU5 and canonical
+RedJubjub from NU5, including when a V4 transaction appears after NU5.
+V5/V6 use the original bundle digest and the owning prepared previous
+outputs. Each proof uses its original span and ordered public inputs.
+An output-only bundle still requires its Binding signature. No private
+witness is requested at runtime.
+
+`Zcash.Chain.Historical.SaplingLocalSelected` exposes the accepted original
+equations and conditional lifecycle/accounting for the same ordered assignment.
+It does not prove or run extraction. Circuit correspondence uses the selected
+artifact; historical setup association, extraction, binding-opening security
+and the needed collision exclusions remain separate assumptions. The
+zero-value path exception does not imply note membership or a positive-value
+creator.
+For example, `--local-sapling --concrete-blake-history --local-pedersen
+--redpallas-history INITIALIZE --note-tree NATIVE` checks a mixed history.
+`preparedJobs` includes the original Sapling jobs. `receiptJobs` omits
+exactly kind 6. `localSapling` reports the proof spans, inputs, selected
+keys and signed bytes for each successfully checked site. Header, Script,
+Sprout, other pools, append and recovery receipts remain in scope. The
+native primitive service can enforce this separation with trailing
+`--without-sapling-batch`; submitting a Sapling job is then an operational
+error, not a consensus rejection. Duplicate or conflicting authorization
+options are usage errors.
+
+Use `pedersen_branch SHA BLAKE NATIVE INIT local --local-sapling` for
+retained replacement. The `local` positional argument selects the hash
+backend; it does not select local proof verification. Each reapplied edge
+is prepared against its own parent. A failed replacement does not publish
+its private prefix. Use `--local-recovery-keys` to include the supported
+recovery key checks. `tools/sapling_local_controls.py` consumes original
+receipt schedules, not regenerated signatures or imported state.
 
 `redjubjub_history --local-pedersen` and `pedersen_branch` check the empty
 Sapling root and frontier **before** reporting an initialized state, even
@@ -95,12 +138,38 @@ takes the historical branch commands. `local` or `native` chooses the hash
 backend, not the Sapling backend. The target uses local compression, compares
 the resulting tree with the append receipt and checks the covered recovery
 `Gd` and `Commit` operations before issuing a checked edge. The checks run
-again on reapplication. Decryption, other supplied primitive results and
-native proofs remain external. Standard error records the ordered rounds
+again on reapplication. Decryption, other supplied operations and
+proof checks not selected locally remain external. Standard error records the ordered rounds
 by note job. `finished` reports whether the mixed finisher succeeded;
 without local keys the Pedersen-only check can still veto that success.
 Read the controller's standard output for the actual publication. This is
 not a post-activation NU8 tree or recovery mode.
+
+### Historical Sapling setup association
+
+`SaplingEquationCircuit.selection keys artifact` fixes the concrete setup
+relation for both proof roles. It is not a predicate the verifier caller
+can choose. The independent proof equation still runs without setup or
+private-witness inputs. The accepted-opening theorems use the setup
+hypothesis and a separate transcript-indexed extraction assumption.
+
+`Zcash.Pools.Sapling.Circuit.HistoricalSetup.check` is an offline public
+admission check. Supply the immutable Spend or Output matrix capture and
+the complete historical parameter file, not just its verification-key
+prefix. It checks both SHA-256 digests, the exact selected key bytes, the
+public density suffix and query layout, the H and L lengths against the
+matrix, and exact public beta and delta cross-group equations. The
+recorder already includes the density rows; QAP interpolation uses one
+copy, with zero padding to the next power of two.
+
+Historical setup is **partially checked**, not certified. For each
+publicly admitted file, `HistoricalSetup.Algebraic` is the remaining
+hypothesis: one set of field scalars (unit gamma) must give all six fixed
+key points, the ordered IC points, and the complete H, L, A and two B
+queries when applied to the captured matrix's Bellman QAP. The public
+checks neither evaluate this existential nor derive any historical secret.
+Matrix capture fidelity, proof extraction and ceremony secrecy remain
+separate. No setup check is added to the per-transaction validation path.
 
 ### Local recovery keys
 

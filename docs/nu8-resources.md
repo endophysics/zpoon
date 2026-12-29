@@ -252,6 +252,26 @@ builds; H602 from 4/4/8 to 2/2/4. Both retain two cached signing executions.
 The reuse key is the same occurrence, view, ordered spent coins, branch and
 selected sites inside one call, never just a TxID. No timing speedup is inferred.
 
+## SpendAuth publication budgets
+
+`--spend-batch conditional CAP WIDTH QUOTA` and the `audit` variant add
+an explicit session budget, not a throughput guarantee. Each eligible
+post-NU6.3 Ironwood V7 group is bound to the prepared candidate, including
+the ordered sites and their distinct messages. The conditional route can
+save the individual calls on a positive aggregate. Audit and negative
+fallback still need individual work. Neither route removes proof, Binding,
+other authorization, economic, tree, recovery or header checks.
+
+A reservation stays charged across failed candidates, retirement, rollback
+and retry. Switching modes does not upgrade the assurance of a retained
+edge. For the selected experiment the per-session upper bound is
+`min(1, CAP × (2^-128 + δ + μtransport))`. Sum the applicable caps across
+sessions, capped at one; a process restart does not reset a lifetime claim.
+This assumes conditional coupling given the full past, faithful transport,
+a live owner and the compiled implementation. It is not a claim about OS
+entropy quality, network-wide selection, durable commits or concurrent
+linearizability.
+
 ## Operational accounting
 
 The historical start has 1,281 UTXOs, 113 header-work entries, a 600-element
