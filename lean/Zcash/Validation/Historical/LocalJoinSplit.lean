@@ -9,7 +9,7 @@ public import Zcash.Validation.Historical.JoinSplitPlan.Ed25519
 namespace Zcash.Validation.Historical.MixedBlockValidation
 
 open JoinSplitPlan (LocalSignatureMode Ed25519Adapter)
-open Zcash.Primitives.Historical (Receipt)
+open Zcash.Primitives.Historical (Job Receipt)
 open Zcash.Pools.Orchard.NoteTree (Sinsemilla)
 open Zcash.Pools.Sapling.NoteTree (Pedersen)
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
@@ -18,10 +18,10 @@ open Zcash.Commitments.History (HashCall)
 /-- The selected actor uses this gate before passing the exact vector on to
 Script enrichment and the maintained mixed finisher. Only the signature rows
 are replaced; no proof, tree, or recovery meaning is supplied here. -/
-def localSignatureReceipts (mode : LocalSignatureMode) (scope : Prepared) (supplied : List Receipt) :
-    Except Error (List Receipt) :=
+def localSignatureReceipts (mode : LocalSignatureMode) (scope : Prepared) (supplied : List Receipt)
+    (jobs : List Job := scope.prepared.jobs) : Except Error (List Receipt) :=
   (JoinSplitPlan.normalizeSignatures Ed25519Adapter.verify mode scope.prepared
-    scope.commitments.projection supplied).mapError .joinSplitInputs
+    scope.commitments.projection supplied jobs).mapError .joinSplitInputs
 
 /-- The selected pure route runs the same operation before ordinary
 completion. Existing callers of `finish` keep the old native behavior. -/

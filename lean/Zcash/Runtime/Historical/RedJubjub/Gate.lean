@@ -3,7 +3,8 @@ module
 import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.LegacyIdentity.Sha256
-import Zcash.Validation.Historical.SaplingGroth16.Route
+public import Zcash.Validation.Historical.SaplingGroth16.LocalFinish
+import all Zcash.Validation.Historical.RedJubjub.Route
 
 open Lean Zcash.Primitives.Historical Zcash.Runtime.Historical
 open Zcash.Validation.Historical Zcash.Validation.Historical.RedJubjub
@@ -36,7 +37,7 @@ private def proofRows {α : Type} (spans : List Zcash.Encoding.Fields.Span) (row
   .arr ((spans.zip rows).zipIdx.toArray.map fun ((span, row), index) => Json.mkObj
     ([("ordinal", toJson index), ("span", toJson #[span.start, span.stop])] ++ fields row))
 
-private def observation (item : Sigma Checked) (proofs : Bool := false) : Json :=
+private def observation (item : Sigma Checked) (proofs : Bool := false) (localOnly : Bool := false) : Json :=
   let source := item.fst
   let plan := item.snd.plan
   let batch := plan.batch source
@@ -48,15 +49,41 @@ private def observation (item : Sigma Checked) (proofs : Bool := false) : Json :
     ("spends", .arr (batch.spends.zipIdx.toArray.map fun (row, index) => Json.mkObj [
       ("index", toJson index), ("rk", hex row.rk.toWireBytes), ("signature", hex row.signature)])),
     ("bindingSignature", hex source.bindingSignature)] ++
-    if proofs then [
-      ("nativeComparison", toJson "matched-combined-sapling-batch"),
+    if proofs then
+      (if localOnly then [("format", toJson batch.format), ("signaturePolicy", toJson "canonical")]
+        else [("nativeComparison", toJson "matched-combined-sapling-batch")]) ++ [
       ("spendProofs", proofRows source.component.spendProofs batch.spends fun row =>
         [("keySha256", toJson batch.spendKeySha256), ("proof", hex row.proof), ("inputs", toJson row.inputs)]),
       ("outputProofs", proofRows source.component.outputProofs batch.outputs fun row =>
         [("keySha256", toJson batch.outputKeySha256), ("proof", hex row.proof), ("inputs", toJson row.inputs)])]
     else []
 
-private def authorize : SignatureCheck := fun _ scope rows =>
+private def v4Observation {keys : SaplingGroth16.Keys} {source : SaplingV4.Occurrence}
+    (checked : SaplingGroth16.V4Inventory keys source) (compared : Bool := false) : Json :=
+  let inputs := SaplingV4.batch checked.plan source
+  let hex := fun b => toJson (Zcash.Runtime.LegacyIdentity.encodeHex b)
+  Json.mkObj <| [
+    ("job", ((Protocol.encodeJobs [source.job]).getArrVal? 0).toOption.getD .null),
+    ("format", toJson inputs.format), ("branchId", toJson inputs.branchId),
+    ("signaturePolicy", toJson (match source.policy with | .legacy => "legacy" | .canonical => "canonical")),
+    ("bindingKey", hex inputs.bindingKey.toWireBytes), ("sighash", hex inputs.sighash),
+    ("bindingSignature", hex inputs.bindingSignature),
+    ("spends", .arr (inputs.spends.zipIdx.toArray.map fun (row, index) => Json.mkObj [
+      ("index", toJson index), ("rk", hex row.rk.toWireBytes), ("signature", hex row.signature),
+      ("anchor", hex row.anchor.toWireBytes)])),
+    ("spendProofs", proofRows (source.transaction.spends.map (·.proofSpan)) inputs.spends fun row =>
+      [("keySha256", toJson inputs.spendKeySha256), ("proof", hex row.proof), ("inputs", toJson row.inputs)]),
+    ("outputProofs", proofRows (source.transaction.saplingOutputs.map (·.proofSpan)) inputs.outputs fun row =>
+      [("keySha256", toJson inputs.outputKeySha256), ("proof", hex row.proof), ("inputs", toJson row.inputs)])] ++
+    if compared then [("nativeComparison", toJson "matched-combined-sapling-batch")] else []
+
+private def localObservation {keys : SaplingGroth16.Keys} {scope : MixedBlockValidation.Prepared}
+    (checked : SaplingGroth16.LocalChecked keys scope) : Json :=
+  .arr (checked.sites.toArray.map fun site => match site with
+    | .v4 _ proof => v4Observation proof
+    | .modern source proof => observation ⟨source, proof.signatures⟩ true true)
+
+private def authorize : SignatureCheck := fun _ scope _ rows =>
   match RedJubjub.check scope rows with
   | .error e =>
     let owner := match e with
@@ -75,17 +102,57 @@ private def grothFailure (kind : String) (job : Job)
   | .proof circuit index error => atJob kind "groth16-proof" job [
       ("role", toJson (role circuit)), ("ordinal", toJson index), ("checkError", toJson (reprStr error))]
 
-private def authorizeGroth16 (keys : SaplingGroth16.Keys) : SignatureCheck := fun _ scope rows =>
-  match SaplingGroth16.check keys scope rows with
-  | .ok items =>
-    (.arr (items.toArray.map fun ⟨source, checked⟩ => observation ⟨source, checked.signatures⟩ true), .ok ())
-  | .error e => (.arr #[], .error (match e with
-    | .association => (none, plain ("association", "groth16"))
-    | .localRefused job error => (some job, grothFailure "proof-invalid" job error)
-    | .disagreement job error => (some job, grothFailure "disagreement" job error)
-    | .nativeRefused job code => (some job, atJob "provider" "sapling-combined-batch" job
-        [("nativeCode", toJson (Protocol.nativeCodeJson code))])
-    | .batchMismatch job => (some job, atJob "provider" "sapling-batch-discrepancy" job)
-    | .validation e => (none, validationFailure e)))
+private def compareFailure : SaplingGroth16.Error → Option Job × Refusal
+  | .association => (none, plain ("association", "groth16"))
+  | .localRefused job error => (some job, grothFailure "proof-invalid" job error)
+  | .disagreement job error => (some job, grothFailure "disagreement" job error)
+  | .nativeRefused job code => (some job, atJob "provider" "sapling-combined-batch" job
+      [("nativeCode", toJson (Protocol.nativeCodeJson code))])
+  | .batchMismatch job => (some job, atJob "provider" "sapling-batch-discrepancy" job)
+  | .validation e => (none, validationFailure e)
+
+/-- Both verdicts belong to the same original prepared site. Legacy V4
+still selects its own deployment policy and per-Spend anchors. -/
+private def compareSite (keys : SaplingGroth16.Keys) (scope : MixedBlockValidation.Prepared)
+    (job : Job) (r : Receipt) : Except SaplingGroth16.Error (Option Json) := do
+  if job.kind != .sapling then return none
+  let projection := scope.commitments.projection
+  if let some tx := SaplingV4.candidate projection job then
+    let some source := SaplingV4.preflight scope.prepared projection job tx | throw .association
+    let checked ← (SaplingGroth16.checkOriginalV4 keys source).mapError fun e =>
+      if r.ok then .disagreement job e else .localRefused job e
+    if !r.ok then throw (.nativeRefused job r.code)
+    unless r.saplingV4Authorization = some (SaplingV4.batch checked.plan source) do
+      throw (.batchMismatch job)
+    return some (v4Observation checked true)
+  else
+    let some source := SaplingAuthorization.select projection job | throw .association
+    let checked ← SaplingGroth16.compareBundle keys.verify source r
+    return some (observation ⟨source, checked.val.signatures⟩ true)
+
+private def authorizeGroth16 (keys : SaplingGroth16.Keys) : SignatureCheck := fun _ scope jobs rows =>
+  let decide : Except SaplingGroth16.Error (List Json) := do
+    unless RedJubjub.scheduled jobs rows do throw .association
+    (jobs.zip rows).filterMapM fun (job, row) => compareSite keys scope job row
+  match decide with
+  | .ok items => (.arr items.toArray, .ok ())
+  | .error e => (.arr #[], .error (compareFailure e))
+
+private def useLocal (keys : SaplingGroth16.Keys) : LocalAuthorization where
+  staged := fun blake history notes sapling job noteJob scope receipts sprout => do
+    match ← SaplingGroth16.finishLocalM keys blake history notes sapling job noteJob scope receipts sprout with
+    | .ok accepted => return .ok (accepted.result, localObservation accepted.authorization)
+    | .error (.validation e) => return .error e
+    | .error (.authorization (.association job)) => throw (atJob "association" "local-sapling" job)
+    | .error (.authorization (.authorization job e)) => throw (grothFailure "proof-invalid" job e)
+  replay := fun hash sinsemilla pedersen scope receipts sprout => do
+    let accepted ← (SaplingGroth16.finishLocal keys hash sinsemilla pedersen scope receipts sprout).mapError
+      fun _ => "local Sapling finisher refused"
+    return accepted.result
+
+private def selectedKeys : IO SaplingGroth16.Keys := do
+  let load := fun kind => IO.ofExcept ((Zcash.Primitives.Groth16.selectedKey kind).mapError fun e =>
+    s!"selected Sapling {role kind} verifying key: {reprStr e}")
+  pure ⟨← load .spend, ← load .output⟩
 
 end Zcash.Runtime.Historical.RedJubjub

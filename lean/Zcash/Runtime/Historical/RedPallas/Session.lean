@@ -58,19 +58,18 @@ private def failure : RedPallas.Error → Refusal
 /-- A recognized terminal native failure ends the attachment stream. Check
     every reached Action against the original prepared jobs, but never demand
     a report for an unexecuted job. This is not a full inventory certificate. -/
-private def inspectReached (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)
+private def inspectReached (scope : MixedBlockValidation.Prepared) (jobs : List Job) (receipts : List Receipt)
     (reports : Attachments) : Decision :=
-  if exactFailedPrefix scope.prepared scope.prepared.jobs receipts then
-    match collect scope (scope.prepared.jobs.take receipts.length) receipts reports with
-    | .error e => ⟨[], .error e⟩
-    | .ok items => ⟨items, checkItems items⟩
-  else RedPallas.inspect scope receipts reports
+  let reached := if exactFailedPrefix scope.prepared jobs receipts then jobs.take receipts.length else jobs
+  match collect scope reached receipts reports with
+  | .error e => ⟨[], .error e⟩
+  | .ok items => ⟨items, checkItems items⟩
 
-private def authorize : SignatureCheck := fun finalize scope receipts =>
+private def authorize : SignatureCheck := fun finalize scope jobs receipts =>
   match attachments finalize receipts with
   | .error error => (.arr #[], .error (none, error))
   | .ok reports =>
-    let checked := inspectReached scope receipts reports
+    let checked := inspectReached scope jobs receipts reports
     let rows := checked.items.toArray.map fun item => Json.mkObj [
       ("job", ((Protocol.encodeJobs [item.job]).getArrVal? 0).toOption.getD .null),
       ("actionAuthorization", Pallas.Transport.sdkJson item.inputs)]
@@ -108,10 +107,11 @@ private def pedersen : LocalSapling where
   meaning := Zcash.Primitives.Pedersen.Protocol.tree
   recover := Pedersen.recover
 
-/-- Each mode keeps its own hash/tree choices. A signature check is an
-additional gate on the prepared receipts, never a replacement finisher. -/
+/-- Each mode keeps its own hash/tree choices. Signature comparisons inspect
+the selected receipt vector; the local-only route uses its own finisher. -/
 private def run (sha blake : String) (args : List String) (usage : IO UInt32)
-    (redJubjub : Option SignatureCheck := none) (localSaplingProofs : Bool := false) : IO UInt32 := do
+    (redJubjub : Option SignatureCheck := none) (localSaplingProofs : Bool := false)
+    (localAuth : Option LocalAuthorization := none) : IO UInt32 := do
   let (flags, rest) := args.span (·.startsWith "--")
   let some profile := ScriptLocal.select (flags.filter ScriptLocal.isFlag) | return ← usage
   unless flags.all (fun flag => ScriptLocal.isFlag flag || ["--redpallas-history", "--sinsemilla-history",
@@ -129,7 +129,8 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
   let recovery : Option RecoveryMode := if complete then some .complete else if keys then some .keys else none
   let pallas := flags.contains "--redpallas-history" || orchard
   if shaMode && blakeMode then return ← usage
-  unless pallas || redJubjub.isSome || sapling || sprout || recovery.isSome || profile.enabled do return ← usage
+  unless pallas || redJubjub.isSome || localAuth.isSome || sapling || sprout || recovery.isSome || profile.enabled do
+    return ← usage
   let mode := if shaMode then "--concrete-sha-history" else if blakeMode then "--concrete-blake-history" else "--checked-history"
   let genesis :: "--note-tree" :: native :: extra := rest | return ← usage
   let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return ← usage
@@ -141,7 +142,9 @@ private def run (sha blake : String) (args : List String) (usage : IO UInt32)
     try
       serveCheckedHistory sha blake history notes genesis mode audit inventory
         (if pallas then some authorize else none) localNotes redJubjub equihash (if sapling then some pedersen else none)
-        (recovery.map fun selected => (selected.name, selected.recover)) profile sprout joinSplitSignatures localSaplingProofs
+        (recovery.map fun selected => (selected.name, fun scope rows receiptMode => selected.recover scope rows receiptMode))
+        profile sprout joinSplitSignatures
+        localSaplingProofs localAuth
       return 0
     finally
       notes.stop

@@ -75,11 +75,11 @@ def answer (backend : ScriptBackend.Backend) (batches : Batches)
 def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
     (projection : MixedBlockProjection.Projection) (prepared : Prepared) (receipts : List Receipt)
     (concrete : Bool := false) (localSha : Bool := false)
-    (hash160 : Option (IO.Ref (Array VM.Event)) := none) (profile : ScriptLocal.Profile := {}) :
-    IO (List Receipt) := do
+    (hash160 : Option (IO.Ref (Array VM.Event)) := none) (profile : ScriptLocal.Profile := {})
+    (jobs : List Job := prepared.jobs) : IO (List Receipt) := do
   -- A malformed or refused native frame must reach the usual completion
   -- guard unchanged. Never request work on a foreign previous-output vector.
-  unless receipts.all (·.ok) && receipts.map (·.job) == prepared.jobs do return receipts
+  unless receipts.all (·.ok) && receipts.map (·.job) == jobs do return receipts
   let mut result := #[]
   let mut failed := false
   for r in receipts do
@@ -118,12 +118,12 @@ structure Capture where
 
 def capture (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
     (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false)
-    (localSha : Bool := false) (profile : ScriptLocal.Profile := {}) : IO Capture := do
+    (localSha : Bool := false) (profile : ScriptLocal.Profile := {}) (jobs : List Job := prepared.jobs) : IO Capture := do
   let provider ← ScriptBackend.Backend.create path
   try
     let batches ← IO.mkRef #[]
     let hash160 ← IO.mkRef #[]
-    let enriched ← attach provider batches job projection prepared receipts concrete localSha (some hash160) profile
+    let enriched ← attach provider batches job projection prepared receipts concrete localSha (some hash160) profile jobs
     return ⟨enriched, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false, localSha || profile.enabled, ← hash160.get⟩
   finally
     provider.stop

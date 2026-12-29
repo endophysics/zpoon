@@ -206,7 +206,7 @@ theorem failedPrefix {scope : MixedBlockValidation.Prepared} {receipts}
       match checkSaplingM silent scope receipts profile with
       | .error e => .error (.saplingRecovery e)
       | .ok () => checkTerminal receipts (checkIronwoodM silent scope receipts profile) := by
-  simp only [check, checkM, bound, Bool.or_true, ite_true, bind, pure]
+  simp only [check, checkM, MixedBlockValidation.ReceiptMode.jobs, bound, Bool.or_true, ite_true, bind, pure]
   rfl
 
 /-- A foreign summary is a provider fault, not the native job's negative verdict. -/
@@ -228,11 +228,12 @@ theorem checkedPools {scope : MixedBlockValidation.Prepared} {receipts profile}
     checkSaplingM silent scope receipts profile = .ok () ∧ checkIronwoodM silent scope receipts profile = .ok () := by
   obtain ⟨binding, success⟩ := positiveShape shape
   cases s : checkSaplingM silent scope receipts profile with
-  | error e => simp [check, checkM, binding, success, jobs_refl, s] at ok
+  | error e => simp [check, checkM, MixedBlockValidation.ReceiptMode.jobs, binding, success, jobs_refl, s] at ok
   | ok u =>
     cases u
     cases i : checkIronwoodM silent scope receipts profile with
-    | error e => simp [check, checkM, checkTerminal, binding, success, jobs_refl, s, i] at ok
+    | error e =>
+      simp [check, checkM, MixedBlockValidation.ReceiptMode.jobs, checkTerminal, binding, success, jobs_refl, s, i] at ok
     | ok u => cases u; exact ⟨rfl, rfl⟩
 
 /-- The normal finisher is not bypassed by the key profile. -/

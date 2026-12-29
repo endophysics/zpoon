@@ -110,9 +110,9 @@ def BoundReceipt.signatureError (verify : Ed25519Adapter → SignatureInput → 
 
 def normalizeSignatures (verify : Ed25519Adapter → SignatureInput → Bool)
     (mode : LocalSignatureMode) (prepared : Prepared) (projection : MixedBlockProjection.Projection)
-    (receipts : List Receipt) : Except Error (List Receipt) := do
+    (receipts : List Receipt) (jobs : List Job := prepared.jobs) : Except Error (List Receipt) := do
   let calls ← authorizations prepared projection
-  let bound ← bindReceipts prepared mode prepared.jobs calls receipts
+  let bound ← bindReceipts prepared mode jobs calls receipts
   if let some error := bound.findSome? (BoundReceipt.signatureError verify mode.deployment prepared.era) then
     throw error
   pure (bound.map BoundReceipt.receipt)

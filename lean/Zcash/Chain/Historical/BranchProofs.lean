@@ -2,6 +2,7 @@ module
 
 public import Zcash.Chain.Historical.BranchExec
 public import Zcash.Chain.Historical.BranchLedgerProofs
+public import Zcash.Validation.Historical.SaplingGroth16.LocalFinishProofs
 
 @[expose] public section
 
@@ -47,6 +48,54 @@ theorem staged_observed {p : Interpreters} {backend : Backend Id} {c x} {ok : Ch
   dsimp only at done
   rw [same] at done
   exact .staged backend.sha backend.blake st bt _ ht _ nt _ pt backend.job _ planned count bounded ready done
+
+/-- Local evidence at the exact installed edge. The two tree interpretations
+are fixed by the selected checker, not by a post-publication witness choice. -/
+def LocalObserved (p : Interpreters) (keys : SaplingGroth16.Keys) (edge : Edge) : Prop :=
+  ∃ accepted : SaplingGroth16.LocalAccepted keys,
+    accepted.result = edge.result ∧
+    SaplingGroth16.LocalSource p.sha p.blake edge.before ⟨edge.source.raw, 0, edge.source.raw.size⟩
+      edge.source.receivedAt accepted ∧
+    Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine p.pedersen)
+      (SaplingTreeValidation.plan edge.result.prepared edge.result.commitments.projection) =
+        .ok edge.after.sapling.current
+
+theorem validateLocal_source {keys p c x} {ok : Checked c x}
+    (success : validateLocal keys p c x = .ok ok) : LocalObserved p keys (recorded ok) := by
+  obtain ⟨scope, accepted, ready, done, same⟩ := validateLocal_steps success
+  refine ⟨accepted, same, ?_, ?_⟩
+  · exact SaplingGroth16.finishLocal_success_source
+      (MixedBlockValidation.prepare_success_source _ _ _ _ _ scope ready)
+      (MixedBlockValidation.prepare_success_preparation _ _ _ _ _ scope ready) done
+  · simpa only [recorded, Edge.after, same] using SaplingGroth16.finishLocal_saplingTree done
+
+theorem staged_local_source {p : Interpreters} {keys} {backend : Backend Id} {script localSprout c x}
+    {ok : Checked c x} (success : validateLocalM keys backend script localSprout c x = .ok ok)
+    {plan : MixedBlockProjection.Plan}
+    (planned : MixedBlockProjection.planExact ⟨x.source.raw, 0, x.source.raw.size⟩ = .ok plan)
+    (count : MixedBlockCommitments.checkCount plan.view.transactions.length = .ok ())
+    (bounded : MixedBlockCommitments.Staged.ResourceBound plan)
+    (st : ∀ req, Sha256.Batch.Truthful p.sha req (backend.sha req))
+    (bt : ∀ req, Blake2b256.Batch.Truthful p.blake req (backend.blake req))
+    (truth : ∀ scope, prepareM backend c x.source = .ok scope →
+      let a : Exchanges Id := backend.authorize scope x.receipts
+      a.blake = backend.blake ∧
+      (∀ call req replies, a.history call req = .ok replies → Blake2b256.Batch.Truthful p.blake [req] replies) ∧
+      NoteTreeStaged.Truthful p.sinsemilla a.note ∧ SaplingTreeStaged.Truthful p.pedersen a.sapling) :
+    LocalObserved p keys (recorded ok) := by
+  obtain ⟨scope, sprout, accepted, ready, done, sameResult⟩ := validateLocalM_steps success
+  obtain ⟨same, ht, nt, pt⟩ := truth scope ready
+  dsimp only at done
+  rw [same] at done
+  let calls := backend.authorize scope x.receipts
+  have pureDone := SaplingGroth16.finishLocalM_success_truthful keys p.blake backend.blake bt calls.history ht
+    calls.note nt calls.sapling pt backend.job calls.noteJob scope calls.receipts accepted done
+  refine ⟨accepted, sameResult, ?_, ?_⟩
+  · exact SaplingGroth16.finishLocal_success_source
+      (MixedBlockValidation.prepareExactM_success_source p.sha p.blake backend.sha backend.blake st bt
+        backend.job c.active.state planned count bounded x.source.receivedAt scope ready)
+      (MixedBlockValidation.prepareExactM_success_preparation ready) pureDone
+  · simpa only [recorded, Edge.after, sameResult] using SaplingGroth16.finishLocal_saplingTree pureDone
 
 theorem construction {p : Interpreters} {check : Checker Id} {c x} {ok : Checked c x}
     (sound : Refines p check) (certified : Certified p c.active) (success : check c x = .ok ok) :
@@ -156,6 +205,62 @@ theorem switch_success {p : Interpreters} {check : Checker Id} (sound : Refines 
       simp only [switchM, Zcash.Chain.Retained.switchM, cut, bind, pure, h, settle, Zcash.Chain.Retained.settle]
       split <;> refine ⟨built.history certified, ?_, base, old, fresh, certified, discarded, built, sources⟩ <;>
         simp only [retire] at * <;> omega
+
+/-- Attach an edge predicate to the exact chronological suffix that was
+actually installed, without requiring the removed native Sapling verdict. -/
+theorem rebuild_suffix {check : Checker Id} {observed : Edge → Prop}
+    (sound : ∀ c x (ok : Checked c x), check c x = .ok ok → observed (recorded ok))
+    {base earlier progress blocks result} {work : Controller} (path : Suffix base earlier work.active)
+    (success : rebuildM check work progress blocks = .ok result) :
+    ∃ later, Suffix base (earlier ++ later) result.active ∧
+      later.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ later, observed edge := by
+  induction blocks generalizing earlier work progress with
+  | nil =>
+    change Except.ok work = _ at success
+    cases success
+    exact ⟨[], by simpa using path, rfl, by simp⟩
+  | cons x rest ih =>
+    cases h : check work x with
+    | error e => simp [rebuildM, h, bind, pure] at success
+    | ok accepted =>
+      have tail : rebuildM check (install accepted) (progress + 1) rest = .ok result := by
+        simpa [rebuildM, h, bind, pure] using success
+      have next : Suffix base (earlier ++ [recorded accepted]) (install accepted).active := .next path
+      obtain ⟨later, built, sources, checked⟩ := ih next tail
+      refine ⟨recorded accepted :: later, by simpa using built, by simp [sources, recorded], ?_⟩
+      intro edge member
+      rcases List.mem_cons.mp member with rfl | inTail
+      · exact sound work x accepted h
+      · exact checked edge inTail
+
+/-- Only successfully checked private work becomes a new suffix. A caller
+may supply a staged refinement to this theorem, but never a replacement
+result or an authorization witness detached from the checker invocation. -/
+theorem switch_observed_suffix {check : Checker Id} {observed : Edge → Prop}
+    (sound : ∀ c x (ok : Checked c x), check c x = .ok ok → observed (recorded ok))
+    {c : Controller} {keys blocks}
+    (success : (switchM check c keys blocks).failure = none) :
+    ∃ base fresh, rewind c.generation c.active keys = .ok base ∧
+      Suffix base fresh (switchM check c keys blocks).published.active ∧
+      fresh.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ fresh, observed edge := by
+  cases cut : rewind c.generation c.active keys with
+  | error e => simp [switchM, cut, pure] at success
+  | ok base =>
+    cases h : rebuildM check ⟨base, c.generation⟩ 0 blocks with
+    | error e => simp [switchM, cut, bind, pure, h, settle] at success
+    | ok result =>
+      obtain ⟨fresh, built, sources, checked⟩ := rebuild_suffix sound (base := base) .here h
+      simp only [List.nil_append] at built
+      refine ⟨base, fresh, rfl, ?_, sources, checked⟩
+      simp only [switchM, cut, bind, pure, h, settle]
+      split <;> exact built
+
+theorem switchLocal_source {p : Interpreters} {localKeys c keys blocks}
+    (success : (switchM (validateLocal localKeys p) c keys blocks).failure = none) :
+    ∃ base fresh, rewind c.generation c.active keys = .ok base ∧
+      Suffix base fresh (switchM (validateLocal localKeys p) c keys blocks).published.active ∧
+      fresh.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ fresh, LocalObserved p localKeys edge :=
+  switch_observed_suffix (fun _ _ _ h => validateLocal_source h) success
 
 /-- Independent replay judgement: success of the original validator at each
 step, with the exact receipt vector and context, but no controller or journal. -/
@@ -302,7 +407,7 @@ theorem resume_monotone (check : Checker Id) (c : Controller) (plan : Pending) (
   split <;> try exact Nat.le_succ _
   split <;> try exact Nat.le_succ _
   generalize switchM check c [] [live.response] = answer at *
-  unfold releaseLive
+  simp only [releaseLive, Bool.false_eq_true, ↓reduceIte]
   split
   · split
     · split <;> first | exact newer | simp [retire]

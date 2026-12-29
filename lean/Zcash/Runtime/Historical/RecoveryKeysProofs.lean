@@ -96,35 +96,37 @@ private theorem ironwoodRows (log : Observe (StateM σ)) (job v digest i as ts o
         cases answer <;> repeat' first | exact keepPure | exact ih _ _ _ | split
     · exact keepPure
 
-private theorem saplingGate (log : Observe (StateM σ)) (scope receipts profile) :
-    Keeps (checkSaplingM log scope receipts profile) (checkSaplingM silent scope receipts profile) := by
+private theorem saplingGate (log : Observe (StateM σ)) (scope receipts profile mode) :
+    Keeps (checkSaplingM log scope receipts profile mode) (checkSaplingM silent scope receipts profile mode) := by
   simp only [checkSaplingM]
   repeat' first | exact keepPure | exact saplingRows _ _ _ _ _ _ _ _ _ | split
 
-private theorem ironwoodGate (log : Observe (StateM σ)) (scope receipts profile) :
-    Keeps (checkIronwoodM log scope receipts profile) (checkIronwoodM silent scope receipts profile) := by
+private theorem ironwoodGate (log : Observe (StateM σ)) (scope receipts profile mode) :
+    Keeps (checkIronwoodM log scope receipts profile mode) (checkIronwoodM silent scope receipts profile mode) := by
   simp only [checkIronwoodM]
   repeat' first | exact keepPure | exact ironwoodRows _ _ _ _ _ _ _ _ _ | split
 
 /-- The stateful decision is independent of every log update. In particular
     an owned refusal cannot become permission to use a native answer. -/
-public theorem checkM_decision (log : Observe (StateM σ)) (scope receipts) (s : σ) (profile : Profile := {}) :
-    (checkM log scope receipts profile s).1 = check scope receipts profile := by
-  suffices same : Keeps (checkM log scope receipts profile) (checkM silent scope receipts profile) from same s
-  unfold checkM
+public theorem checkM_decision (log : Observe (StateM σ)) (scope receipts) (s : σ) (profile : Profile := {})
+    (mode : MixedBlockValidation.ReceiptMode := .native) :
+    (checkM log scope receipts profile mode s).1 = check scope receipts profile mode := by
+  suffices same : Keeps (checkM log scope receipts profile mode) (checkM silent scope receipts profile mode) from same s
+  simp only [checkM]
   split
-  · apply keepBind (saplingGate _ _ _ _)
+  · apply keepBind (saplingGate _ _ _ _ _)
     intro answer
     cases answer with
     | error => exact keepPure
-    | ok => exact keepBind (ironwoodGate _ _ _ _) (fun _ => keepPure)
+    | ok => exact keepBind (ironwoodGate _ _ _ _ _) (fun _ => keepPure)
   · exact keepPure
 
 /-- The concrete observer passed by both historical workers returns exactly
     the check used by the pure, staged and retained-edge consumers. -/
-public theorem recover_eq_check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (profile : Profile := {}) :
-    (recover scope receipts profile).1 = check scope receipts profile := by
+public theorem recover_eq_check (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (profile : Profile := {})
+    (mode : MixedBlockValidation.ReceiptMode := .native) :
+    (recover scope receipts profile mode).1 = check scope receipts profile mode := by
   unfold recover StateT.run
-  exact checkM_decision _ _ _ _ profile
+  exact checkM_decision _ _ _ _ profile mode
 
 end Zcash.Runtime.Historical.RecoveryKeys

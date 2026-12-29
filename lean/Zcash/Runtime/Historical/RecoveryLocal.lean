@@ -18,7 +18,8 @@ def RecoveryMode.profile : RecoveryMode → Zcash.Validation.Historical.Recovery
   | .keys => {}
   | .complete => Zcash.Validation.Historical.RecoveryLocal.profile
 
-def RecoveryMode.recover (mode : RecoveryMode) (scope receipts) :=
-  RecoveryKeys.recover scope receipts mode.profile
+def RecoveryMode.recover (mode : RecoveryMode) (scope receipts)
+    (selection : Zcash.Validation.Historical.MixedBlockValidation.ReceiptMode := .native) :=
+  RecoveryKeys.recover scope receipts mode.profile selection
 
 end Zcash.Runtime.Historical

@@ -41,6 +41,7 @@ private def failureDetail (e : Branch.Failure) : Json :=
     | .prepare _ => ("prepare", "validation")
     | .finish (.completion .receipt) => ("finish", "receipt")
     | .finish _ => ("finish", "validation")
+    | .localSapling .. => ("finish", "local-sapling")
     | .provider => ("operational", "provider")
     | .resource => ("operational", "resource")
     | .stale | .record | .unavailable => ("operational", "context")

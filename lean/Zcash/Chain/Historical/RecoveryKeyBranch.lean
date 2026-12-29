@@ -32,7 +32,7 @@ def validateRecoveryWith (p : Interpreters) (profile : RecoveryKeys.Profile) : C
   | .error e => .error (.prepare e)
   | .ok scope => match RecoveryKeys.finish p.blake p.sinsemilla p.pedersen scope x.receipts profile with
     | .error e => .error (.finish e)
-    | .ok result => .ok (Checked.mk result)
+    | .ok result => .ok (Checked.mk result none)
 
 /-- Check the authorized receipts, not the unaugmented candidate receipts.
 The inspector sees the selected finisher's verdict, including local refusals. -/
@@ -47,7 +47,7 @@ def validateRecoveryWithM [Monad m] (backend : Backend m) (profile : RecoveryKey
     calls.inspect result
     match result with
     | .error e => return .error (.finish e)
-    | .ok accepted => return .ok (Checked.mk accepted)
+    | .ok accepted => return .ok (Checked.mk accepted none)
 
 /-- The original key-only checkers still accept the controller and candidate
     immediately after their backend, including under partial application. -/

@@ -3,6 +3,7 @@ module
 public import Zcash.Runtime.Historical.BranchRuntime
 import Zcash.Runtime.Historical.SelectionProbe
 import Zcash.Runtime.Historical.WitnessProbe
+import all Zcash.Runtime.Historical.RedJubjub.Gate
 
 namespace Zcash.Runtime.Historical.BranchProbe
 open Lean Zcash.Types Zcash.Validation.Historical Zcash.Chain.Historical.Branch
@@ -36,7 +37,7 @@ private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (k
 
 private def reply (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
     (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {})
-    (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) : IO Unit := do
+    (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) (localSapling : Bool := false) : IO Unit := do
   let c := result.published
   let s := c.active.state
   let status := if starting then "initialized" else if result.failure.isSome then "refused" else "ok"
@@ -67,7 +68,13 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
         if starting || result.failure.isSome || result.progress == 0 then []
         else c.active.records.head?.toList.map (fun edge =>
           ("joinSplitSignatures", JoinSplitSignatures.observations mode edge.result))
-  let row := Json.mkObj <| signatureFields ++ [("status", .str status), ("generation", toJson c.generation), ("height", toJson s.height),
+  let saplingFields := if localSapling then ("saplingProofMode", toJson "local-sapling") ::
+    (match result.failure with
+     | some (.localSapling job error) => [("detail", localSaplingDetail job error)]
+     | _ => [])
+    else []
+  let row := Json.mkObj <| signatureFields ++ saplingFields ++ [
+    ("status", .str status), ("generation", toJson c.generation), ("height", toJson s.height),
     ("tip", hash s.tip), ("progress", toJson result.progress), ("head", toJson (c.active.records.head?.map Edge.issued)),
     ("code", .str ((result.failure.map code).getD "ok")), ("state", state),
     ("occurrence", occurrence), ("issued", toJson log.issued), ("captured", captured),
@@ -105,7 +112,7 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
     let .ok block := (envelope.getObjVal? "response").bind readCandidate | return refuse .record
     let selected ← if op == "deliver" then do pure (← capture.get).plan else pure plan
     let some active := selected | return refuse .stale
-    let result ← resumeM check c active ⟨owner, block⟩
+    let result ← resumeM check c active ⟨owner, block⟩ p.localSapling.isSome
     return (result, if result.published.generation == c.generation then plan else none)
   | "advance", [_] =>
     unless obj.size == 4 do return refuse .record
@@ -186,6 +193,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
   let mut publication : Option WitnessProbe.Publication := none
   let capture ← IO.mkRef ({} : Capture)
   reply initial consensus ⟨c, none, 0⟩ true none true (joinSplitSignatures := p.joinSplitSignatures)
+    (localSapling := p.localSapling.isSome)
   let reader ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
   for _ in [:4096] do
     let incoming ← reader.readFrame
@@ -228,7 +236,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
     plan := next
     let log ← if trial then capture.get else pure {}
     reply initial consensus result ((json.bind (·.getObjValAs? Bool "observe")).toOption.getD true)
-      plan false log p.joinSplitSignatures
+      plan false log p.joinSplitSignatures p.localSapling.isSome
   throw (IO.userError "branch session request limit")
 
 private def runWith (extend : Backend Transport → Backend Transport)
@@ -237,13 +245,16 @@ private def runWith (extend : Backend Transport → Backend Transport)
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
   let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return 2
-  let original ← match extra with
+  let choices := extra.filter (· == "--local-sapling")
+  unless choices.length ≤ 1 do return 2
+  let original ← match extra.erase "--local-sapling" with
     | [] => pure none
     | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
     | _ => return 2
+  let keys ← if choices.isEmpty then pure none else some <$> RedJubjub.selectedKeys
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
     ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none,
-    joinSplitSignatures⟩
+    joinSplitSignatures, keys⟩
   try
     serve p init original extend checkProfile localSprout
     return 0
