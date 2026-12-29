@@ -166,9 +166,16 @@ private def State.finishGroup (state : State session cap) (live : Live) : State 
 private def finishGroup (h : Handle) (t : Token p) : IO Bool :=
   withLive h t false fun state live => (true, some (state.finishGroup live))
 
+private abbrev State.auditShort (state : State session cap) (request : ReservedChunk) : Prop :=
+  request.mode = .strict ∧ request.opportunity.before.isEmpty ∧
+    cap < state.owner.issued.size + (request.opportunity.after.length + 1)
+
 private def State.reserve (state : State session cap) (live : Live) (request : ReservedChunk) :
     Update session cap (Except Acceptance.Failure Ticket) := Id.run do
   if live.pending.isSome then return (.error stale, none)
+  -- Budget the entire strict group at its first reservation. Another group
+  -- cannot spend from this owner without superseding this busy token.
+  if state.auditShort request then return (.error (.operational "SpendAuth batch attempt cap"), none)
   let gate : EntryGate := ⟨session, request.invocation, request.requestBytes, request.lane,
     request.range, request.mode, request.quota, request.opportunity.width⟩
   let some (ticket, owner) := state.owner.reserveEntered (some gate) (some request)

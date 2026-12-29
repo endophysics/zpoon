@@ -114,5 +114,6 @@ example {d : Deployment} {session : Nat} {logs : IO.Ref (Array Json)} {q : Scope
   rw [failedElsewhere] at ran
   cases ran
 
+#print axioms NU8BatchOwner.LockModel.run_underfunded_audit
 #print axioms worker_wire_timeline
 #print axioms Closed.worker_failure_charges

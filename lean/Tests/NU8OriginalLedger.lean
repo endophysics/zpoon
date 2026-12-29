@@ -418,6 +418,43 @@ private def ownerFallbackControls (p : Parallel.Plan) : IO Unit := do
       trace.all (fun (r,row) => row.check r && row.aggregate == .reply ⟨.ok false, some 16⟩))
       "fallback lost ordered decisions, coefficient history or debits"
 
+private def strictAttemptControls (p : Parallel.Plan) : IO Unit := do
+  let some g := select p 0 | throw (IO.userError "missing original group for strict attempt controls")
+  let width : Width := ⟨1, by decide, by decide⟩
+  let quota : Quota := ⟨2, by decide⟩
+  require ((g.chunks width).map (·.map Member.index) == [[0], [1]])
+    "strict attempt controls require the two original H601 chunks"
+  for (cap, used) in [(1, 0), (2, 2), (3, 2)] do
+    let fills ← IO.mkRef (0 : Nat)
+    let owner ← NU8BatchOwner.createForTest p.owner.session ⟨cap, width, quota, .strict⟩ fun n => do
+      require (n == 16) "expected one coefficient per strict chunk"
+      let i ← fills.modifyGet fun i => (i, i + 1)
+      return limbs (UInt8.ofNat (i + 1))
+    let token ← NU8BatchOwner.begin owner p
+    if used > 0 then
+      let .ok (.inl receipts) ← NU8BatchOwner.run owner token g
+        | throw (IO.userError s!"strict group with {cap} slots did not complete")
+      let trace ← NU8BatchOwner.sessionTrace owner
+      require (receipts.map (·.accepted) == [true, true] &&
+        trace.map (fun (_, row) => row.sequence) == [0, 1] &&
+        trace.all (fun (r, row) => row.check r && row.prefix == some 1 &&
+          row.aggregate == .reply ⟨.ok true, some 16⟩ && row.individual == .reply [true]) &&
+        (← fills.get) == used)
+        "funded strict group lost an original decision or charge"
+    let before ← NU8BatchOwner.report owner
+    let count := before.getObjValAs? Nat
+    require (count "attempts" == .ok used && count "pending" == .ok 0 &&
+      count "aggregateCalls" == .ok used && count "individualCalls" == .ok used &&
+      count "logicalCoefficientBytes" == .ok (16 * used))
+      "strict audit report disagrees with the initial or depleted budget"
+    if cap != used then
+      require (failedAs (.operational "SpendAuth batch attempt cap") (← NU8BatchOwner.run owner token g) &&
+        (← NU8BatchOwner.report owner) == before && (← fills.get) == used &&
+        !(← NU8BatchOwner.claim owner token))
+        s!"strict group started an underfunded prefix with {cap - used} attempt left"
+    else
+      require (← NU8BatchOwner.claim owner token) "exactly funded strict group did not settle"
+
 /-- Controlled interleaving and entropy, on the original prepared H601 plan.
 This exercises the actual owner and reducer, not the pilot transport. -/
 private def ownerControls (p : Parallel.Plan) : IO Unit := do
@@ -513,6 +550,7 @@ public def _root_.main (args : List String) : IO Unit := do
   let p ← prepare parentDir originalDir sha blake native pq pqSha lockSha shielded plan
   ownerControls p
   ownerFallbackControls p
+  strictAttemptControls p
   report (← checkOriginal input drawCheck p)
 
 end Tests.NU8OriginalLedger

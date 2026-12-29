@@ -3,8 +3,9 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8BatchOwner
+import all Zcash.Runtime.NU8StrictOwner
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.OwnedLedger
-public import Zcash.Runtime.NU8BatchOwner
+public import Zcash.Runtime.NU8StrictOwner
 public import Zcash.Experimental.NU8.Acceptance.ReadyIO
 
 namespace Zcash.Runtime.NU8BatchOwner
@@ -154,6 +155,12 @@ private theorem Live.atTicket_some {pending : Pending} (ok : live.atTicket ticke
       exact ⟨rfl, same⟩
     · simp [Live.atTicket, found, bind, same] at ok
 
+private theorem State.reserve_audit_short {s : State session cap} {r : ReservedChunk}
+    (empty : live.pending = none) (short : s.auditShort r) :
+    s.reserve live r = (.error (.operational "SpendAuth batch attempt cap"), none) := by
+  simp only [State.reserve, empty, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, if_pos short]
+  rfl
+
 private theorem State.reserve_value {s : State session cap} {r : ReservedChunk}
     (ok : (s.reserve live r).2 = some next) : ∃ ticket owner gate,
       live.pending = none ∧ (s.reserve live r).1 = .ok ticket ∧ gate.Allows session r ∧
@@ -169,13 +176,16 @@ private theorem State.reserve_value {s : State session cap} {r : ReservedChunk}
   cases empty : live.pending with
   | some p => simp [State.reserve, empty] at ok
   | none =>
+    by_cases short : s.auditShort r
+    · rw [State.reserve_audit_short empty short] at ok
+      cases ok
     cases entered : s.owner.reserveEntered (some gate) (some r) with
-    | none => simp [State.reserve, empty, gateEq, entered] at ok
+    | none => simp [State.reserve, empty, short, gateEq, entered] at ok
     | some pair =>
       obtain ⟨ticket,owner⟩ := pair
       obtain ⟨allowed, reserved⟩ := Owner.entered _ _ _ _ entered
-      simp [State.reserve, empty, gateEq, entered] at ok
-      exact ⟨ticket,owner,gate,rfl,by simp [State.reserve, empty, gateEq, entered],allowed,reserved,ok.symm⟩
+      simp [State.reserve, empty, short, gateEq, entered] at ok
+      exact ⟨ticket,owner,gate,rfl,by simp [State.reserve, empty, short, gateEq, entered],allowed,reserved,ok.symm⟩
 
 private theorem State.reserve_valid (ok : s.Valid) (active : s.live = some live)
     (done : (s.reserve live r).2 = some next) : next.Valid := by
@@ -538,9 +548,7 @@ private theorem LockModel.reserve_charge {h : Handle} (model : LockModel h) {t :
   | none =>
     have impossible : read.reserve l r = (.ok ticket, none) := Prod.ext result changed
     simp only [State.reserve, Id.run, pure] at impossible
-    split at impossible
-    · cases impossible
-    · split at impossible <;> cases impossible
+    repeat' split at impossible <;> try cases impossible
   | some next =>
     obtain ⟨issued,_,_,_,ok,_,reserved,shape⟩ := State.reserve_value changed
     have same := Except.ok.inj (result.symm.trans ok)
@@ -554,6 +562,22 @@ private theorem LockModel.reserve_charge {h : Handle} (model : LockModel h) {t :
       ⟨.later .same (State.Transition.reserve active changed), by simp,
         by intro c mem; obtain rfl := List.mem_singleton.mp mem; exact Nat.le_of_eq seq.symm,
         by intro c mem; obtain rfl := List.mem_singleton.mp mem; exact has⟩).frame before after
+
+private theorem LockModel.no_short_audit_reservation {h : Handle} (model : LockModel h) {t : Token p}
+    (short : (model.state u).auditShort r)
+    (ran : reserve h t r u = .ok (.ok ticket) v) : False := by
+  obtain ⟨read,_,before,effect,_⟩ := model.live ran (fun _ _ active => reserve_step active)
+  rcases effect with ⟨refused,_,_⟩ | ⟨l,_,_,result,_⟩
+  · cases refused
+  obtain ⟨strict,first,underfunded⟩ := short
+  have spent : (model.state u).owner.issued.size ≤ read.owner.issued.size := by
+    simpa using before.monotone.1.length_le
+  have short : read.auditShort r :=
+    ⟨strict, first, underfunded.trans_le (Nat.add_le_add_right spent _)⟩
+  change (read.reserve l r).1 = .ok ticket at result
+  cases pending : l.pending with
+  | none => rw [State.reserve_audit_short pending short] at result; cases result
+  | some _ => simp [State.reserve, pending] at result
 
 private theorem deliver_step {s : State session cap} {live : Live} {r : ReservedChunk}
     {eq : r.opportunity.drawCount = n} (active : s.live = some live) :
@@ -896,6 +920,56 @@ public theorem LockModel.run_charges {h : Handle} (model : LockModel h) {t : Tok
         cases gave
         cases returned
         exact ⟨cs,reached,paid.frame before final,fun pos eq e mem => final.hasEntry (all pos eq e mem)⟩
+
+private theorem LockModel.walk_underfunded_audit {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {admitted : g.WorkerAdmitted} {chunks : List (List Member)}
+    {exact : g.chunks h.config.width = [] ++ chunks}
+    {funded : Mode.strict = .strict → g.members.length ≤ h.config.quota.val}
+    (short : h.cap < (model.state a).owner.issued.size + chunks.length)
+    (walked : walkTrace h t g admitted .strict invocation funded [] chunks exact
+      DrawHistory.empty (Nat.le_refl 0) ByteArray.empty h.config.quota.val a cs) :
+    cs = [] := by
+  cases chunks with
+  | nil => exact walked
+  | cons head rest =>
+    obtain ⟨out,_,_,chunkRan,first,tail⟩ := walked
+    cases first with
+    | refused failed =>
+      -- A refusing first reservation has no continuation to the second chunk.
+      unfold runChunk at chunkRan
+      obtain ⟨_,_,reserveRan,resultRan⟩ := returned_bind chunkRan
+      obtain ⟨rfl,rfl⟩ := EST.Out.ok.inj (reserveRan.symm.trans failed)
+      cases resultRan
+      exact tail
+    | issued reserved =>
+      exact (model.no_short_audit_reservation ⟨rfl,rfl,short⟩ reserved).elim
+
+/-- Aggregate attempts needed by a complete strict group at this owner's width. -/
+public def Handle.auditAttempts (h : Handle) (g : Parallel.SpendBatch.Group p) : Nat :=
+  (g.chunks h.config.width).length
+
+/-- If the live strict owner's remaining budget cannot fund the whole group,
+the actual call reaches no debit of its own. The ledger may still advance
+through other legal interleavings. -/
+public theorem LockModel.run_underfunded_audit {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {result : Except Failure (List Authorization.Shielded.Receipt ⊕ Positive g)}
+    (strict : StrictStart h t u)
+    (short : h.cap < (model.state u).owner.issued.size + h.auditAttempts g)
+    (ran : run h t g u = .ok result v) :
+    ReachedCharges h t g u [] ∧ (model.state u).Charges (model.state v) [] := by
+  obtain ⟨cs,trace,paid,_⟩ := model.run_charges ran
+  have empty : cs = [] := by
+    rcases trace with ⟨_,_,_,rfl⟩ | ⟨mode,invocation,a,started,collected⟩
+    · rfl
+    have := strict mode invocation a started
+    subst mode
+    rcases collected with ⟨_, rfl⟩ | ⟨_,_,walked⟩
+    · rfl
+    have spent : (model.state u).owner.issued.size ≤ (model.state a).owner.issued.size := by
+      simpa using (model.start_history started).monotone.1.length_le
+    exact model.walk_underfunded_audit (short.trans_le (Nat.add_le_add_right spent _)) walked
+  subst cs
+  exact ⟨trace,paid⟩
 
 /-- Entries actually returned by the real group collector name the exact
 charged requests and finalized rows. No provider/entropy correctness is required. -/
