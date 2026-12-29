@@ -181,8 +181,11 @@ comparison and separate test-only entropy controls.
 `chunkEquation`. `Opportunity.evaluateLocalWire_matches` uses the actual
 allocation and the preceding admitted history. `ClosedLedger.reported`
 identifies a conditional range with its retired request, ordered members and
-coefficient bytes. `OwnedSession.original_action_error_le` charges all issued
-attempts, not just completed calls. Its bound is `B(2^-128 + δ + μtransport)`
+coefficient bytes. `ClosedLedger.accept` runs the session replay and group
+collector, matching the original invocation, mode, width, effective quota and
+ordered conditional ranges. `ClosedLedger.original_action_error_le` consumes
+the decoded ledger and this checked result. It charges the entire session cap,
+not just completed calls. Its bound is `B(2^-128 + δ + μtransport)`
 under original plan coverage, conditional entropy coupling and a bound on
 transport mismatch. `OwnedSession.readback` matches the entire recorded ticket
 row to the supplied coupling path; `collect` checks the actual individual
@@ -213,9 +216,11 @@ same draws. `python3 -B tools/nu8_parallel_batch_session.py check PACKET`
 replays observations; it neither samples again nor publishes. From `lean/`, run
 `lake --offline env lean --run Tests/NU8OwnedReadback.lean PACKET/run.json`
 to compare reservations, draw history and delivered values with local arithmetic.
-`NU8OwnedBatch` is the public typed Plan consumer. H601 readback is not a proof of plan
-coverage or a validity statement about a published block.
-
+`NU8OwnedBatch` is the public typed Plan consumer. `Tests/NU8OriginalLedger.lean`
+uses the prepared H600 parent and the original H601 group in a separate
+one-slot run. It joins the transported allocation and reply to the original
+roster and consumes the checked group. This readback is not a proof of plan
+coverage, entropy quality or validity of a published block.
 ## Historical JoinSplit signatures
 
 `Zcash.Primitives.Sha512` exposes `digest`, `digest_eq_spec`, `digest_size` and
