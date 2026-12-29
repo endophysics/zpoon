@@ -3,6 +3,7 @@ module
 public import Zcash.Chain.Historical.SproutExec
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Runtime.Historical.JoinSplitSignatures
 public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
@@ -24,6 +25,7 @@ public structure Providers where
   script : ScriptLocal.Profile := {}
   scriptChallenge : Option String := none
   localSprout : Bool := false
+  joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none
 
 public abbrev Transport := ExceptT Failure IO
 
@@ -46,6 +48,9 @@ public def backend (p : Providers) : IO (Backend Transport) := do
     | .error _ => return .error .provider
     | .ok replies => return .ok replies
   let authorize : MixedBlockValidation.Prepared → List Receipt → Transport (Exchanges Transport) := fun scope receipts => do
+    let receipts ← match p.joinSplitSignatures with
+      | none => pure receipts
+      | some mode => ExceptT.mk (pure ((MixedBlockValidation.localSignatureReceipts mode scope receipts).mapError .finish))
     let .ok noteJob ← liftM p.note.allocateJob | throw Failure.resource
     let .ok saplingJob ← liftM p.sapling.allocateJob | throw Failure.resource
     unless noteJob == saplingJob do throw Failure.provider
@@ -113,7 +118,7 @@ public def withEquihash (backend : Backend Transport) : Backend Transport :=
 Advance/switch deliberately reuse observations: `validateM` freshly prepares
 the whole buffer and its checker matches the ordered full jobs, including
 previous outputs. Script and staged primitive exchanges run anew. -/
-public def candidate (frame : Json) : Except String Candidate := do
+public def candidateWith (mode : Option JoinSplitPlan.LocalSignatureMode) (frame : Json) : Except String Candidate := do
   let request ← frame.getObjVal? "request"
   let raw ← LegacyIdentity.decodeHex (← request.getObjVal? "sourceHex")
   let receivedAt ← frame.getObjValAs? Nat "receivedAt"
@@ -122,9 +127,11 @@ public def candidate (frame : Json) : Except String Candidate := do
       (← request.getObjValAs? Nat "start") == 0 && (← request.getObjValAs? Nat "limit") == raw.size &&
       (← request.getObjVal? "parentHistoryRoot") == .null && receivedAt < 2^64 && raw.size ≤ 2100000 do
     throw "expected exact original frame"
-  let .ok receipts := Protocol.decodeFinalizeFrame (← frame.getObjVal? "finalize").compress
+  let .ok receipts := JoinSplitSignatures.decode mode (← frame.getObjVal? "finalize").compress
     | throw "invalid receipt envelope"
   return ⟨⟨raw, receivedAt⟩, receipts⟩
+
+public def candidate (frame : Json) : Except String Candidate := candidateWith none frame
 
 private def mapJson {α β} (rows : List (α × β)) (key : α → Json) (value : β → Json) : Json :=
   .arr (rows.toArray.map fun (k, v) => .arr #[key k, value v])
@@ -183,6 +190,9 @@ public def code : Failure → String
   | .finish .sproutCurrentComparison => "sprout-current-comparison"
   | .finish .sproutTraceComparison => "sprout-trace-comparison"
   | .finish (.saplingV4Inputs _) => "sapling-v4-inputs"
+  | .finish (.joinSplitInputs (.localSignatureUnsupported _)) => "joinsplit-signature-unsupported"
+  | .finish (.joinSplitInputs (.localSignatureDisagreement ..)) => "joinsplit-signature-disagreement"
+  | .finish (.joinSplitInputs (.localSignatureInvalid ..)) => "joinsplit-signature"
   | .finish (.joinSplitInputs _) => "joinsplit-inputs"
   | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"

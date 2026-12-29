@@ -7,6 +7,7 @@ public import Zcash.Runtime.Historical.SaplingTree
 public import Zcash.Runtime.Historical.SaplingTreePureReplay
 public import Zcash.Runtime.Historical.ScriptProbe
 public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Runtime.Historical.JoinSplitSignatures
 public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.SignatureDigest.Blake2b
 public import Zcash.Validation.Historical.ConcreteRecovery
@@ -383,6 +384,13 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .joinSplitInputs (.source tx) => attributed tx ("source", "joinsplit-inputs")
   | .joinSplitInputs (.signatureDigest tx) => attributed tx ("source", "joinsplit-signature-digest")
   | .joinSplitInputs (.signature tx) => attributed tx ("provider", "joinsplit-inputs")
+  | .joinSplitInputs (.localSignatureUnsupported tx) => attributed tx ("capability", "joinsplit-signature")
+  | .joinSplitInputs (.localSignatureDisagreement tx adapter input) =>
+      { attributed tx ("provider", "joinsplit-signature-disagreement") with
+        detail := some (JoinSplitSignatures.signatureDetail tx adapter input) }
+  | .joinSplitInputs (.localSignatureInvalid tx adapter input) =>
+      { attributed tx ("complete", "joinsplit-signature") with
+        detail := some (JoinSplitSignatures.signatureDetail tx adapter input) }
   | .joinSplitInputs (.proof tx index) =>
       { attributed tx ("provider", "joinsplit-inputs") with detail := some (toJson index) }
   | .joinSplitInputs .receipt => plain ("provider", "joinsplit-inputs")
@@ -1294,7 +1302,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (redPallas : Option SignatureCheck := none) (localNotes : Option LocalNotes := none)
     (redJubjub : Option SignatureCheck := none) (localEquihash : Option System.FilePath := none)
     (localSapling : Option LocalSapling := none) (localKeys : Option (String × LocalRecoveryKeys) := none)
-    (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false) : IO Unit := do
+    (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false)
+    (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
@@ -1307,6 +1316,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   let selection := (if localEquihash.isSome then [("equihashMode", toJson "local")] else []) ++
     (if profile.enabled then [("scriptMode", toJson profile.name)] else []) ++
     (if localSprout then [("sproutMode", toJson "local")] else []) ++
+    (joinSplitSignatures.toList.map (fun mode => ("joinSplitSignatureMode", toJson (JoinSplitSignatures.name mode)))) ++
     (if redJubjub.isSome then [("saplingSignatureMode", toJson "local-redjubjub")] else []) ++
     (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")] else []) ++
     (if localSapling.isSome then [("saplingTreeMode", toJson "local-pedersen"),
@@ -1348,7 +1358,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         source.cursor.position == 0 && source.cursor.limit == source.cursor.bytes.size do
       throw (IO.userError "raw history requires an exact original block and fresh sequential job")
     let finalize ← ioResult (frame.getObjVal? "finalize")
-    let finalizeDecode := Protocol.decodeFinalizeFrame finalize.compress
+    let finalizeDecode := JoinSplitSignatures.decode joinSplitSignatures finalize.compress
     let receipts ← match finalizeDecode with
       | .ok receipts => pure receipts
       | .error (.malformed reason) =>
@@ -1378,6 +1388,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       pure (route.2, out))
     let replay ← if localKeys.isSome || localSapling.isSome || localNotes.isSome || redPallas.isSome ||
         redJubjub.isSome || localSha || profile.enabled || (concrete && selected) || pureSelection == some "all" ||
+        (joinSplitSignatures.isSome && preparation.toOption.any (fun scope => scope.prepared.sproutCommitments != 0)) ||
         (localSprout && preparation.toOption.any (fun scope => scope.prepared.sproutCommitments != 0)) ||
           (pureSelection.map (fun ids => (ids.splitOn ",").contains source.id)).getD false then
       some <$> SaplingTreePureReplay.create
@@ -1403,8 +1414,14 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         let authorization := if redPallas.isSome || redJubjub.isSome then
           some (checkSignatures finalize scope redPallas redJubjub readback jubjubReadback localKeys.isSome)
         else none
-        (finish history notes rounds noteRounds exchange source.job scope receipts challenge scriptReport replay
-          concrete localSha authorization localNotes localRecovery keyRecovery profile sprout).run
+        let normalized : Except Refusal _ := match joinSplitSignatures with
+          | none => .ok receipts
+          | some mode => (MixedBlockValidation.localSignatureReceipts mode scope receipts).mapError validationFailure
+        match normalized with
+        | .error refusal => pure (.error refusal)
+        | .ok rows =>
+          (finish history notes rounds noteRounds exchange source.job scope rows challenge scriptReport replay
+            concrete localSha authorization localNotes localRecovery keyRecovery profile sprout).run
       | .error refusal => pure (.error refusal)
     let elapsed := (← IO.monoNanosNow) - started
     let replayAction : IO (Option Json) := do
@@ -1423,7 +1440,14 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
           let (recovered, observation) := route.recover scope accepted.receipts
           unless recovered.isOk && observation == (← out.get) do
             throw (IO.userError "pure Sapling recovery differs from staged result")
-        let direct ← if let some ready := sprout then do
+        let direct ← if let some mode := joinSplitSignatures then do
+          let (hash, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
+            (localNotes.map (·.meaning)) (localSapling.map (·.meaning)))
+          let hash := if concrete then Zcash.Primitives.Blake2b256.Model.hash else hash
+          let supplied := JoinSplitSignatures.replayReceipts mode accepted.receipts
+          pure ((MixedBlockValidation.finishLocalSignatures mode hash sinsemilla pedersen scope supplied sprout)
+            |>.mapError fun e => (validationFailure e).failure.2)
+        else if let some ready := sprout then do
           let (hash, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
             (localNotes.map (·.meaning)) (localSapling.map (·.meaning)))
           let hash := if concrete then Zcash.Primitives.Blake2b256.Model.hash else hash
@@ -1531,13 +1555,16 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         pure <| [("status", toJson "ok")] ++ (← sigopFields (mode == "--sigops-history") accepted) ++
           (if script then [("scriptTrace", ScriptTrace.traceJson accepted.receipts)] else []) ++
           (if localSprout then [("sproutCompletion", Protocol.sproutCompletionJson accepted.completion)] else []) ++
+          (joinSplitSignatures.toList.map (fun mode =>
+            ("joinSplitSignatures", JoinSplitSignatures.observations mode accepted))) ++
           (if recovery then [("saplingRecovered", .arr (accepted.completion.recovered.toArray.map
             Protocol.recoveredJson))] else []) ++
           (if ironwood || localKeys.isSome then [("ironwoodRecovered", .arr (accepted.completion.ironwoodRecovered.toArray.map
             Protocol.recoveredJson))] else []) ++ resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure <| [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))] ++
-          (if localSprout then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
+          (if localSprout || joinSplitSignatures.isSome then
+             [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
            else if ironwood || recovery || redPallas.isSome || redJubjub.isSome then [("detail", refusal.detail.getD .null)]
            else if scriptReport.isSome then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
            else [])
@@ -1546,6 +1573,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
 
 private def usage : IO UInt32 := do
   IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--sapling-recovery-history|--ironwood-history|--concrete-blake-history|--concrete-sha-history) INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]]"
+  IO.eprintln "checked history options: [--local-joinsplit-signature legacy|modern | --compare-joinsplit-signature legacy|modern]"
   return 2
 
 private def checkedHistoryOptions (mode : String) (extra : List String) (localSapling : Bool := false) :
@@ -1573,10 +1601,12 @@ def run (args : List String) : IO UInt32 := do
               mode == "--ironwood-history" || mode == "--sapling-tree-history" || mode == "--script-history" ||
               mode == "--sapling-recovery-history" || mode == "--concrete-blake-history" ||
               mode == "--concrete-sha-history" do return ← usage
+          let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return ← usage
           let some (localEquihash, audit, inventory) := checkedHistoryOptions mode extra | return ← usage
           let notes ← TreeBackends.create notePath
           try
             serveCheckedHistory sha blake history notes genesis mode audit inventory (localEquihash := localEquihash)
+              (joinSplitSignatures := joinSplitSignatures)
             return 0
           finally
             notes.stop

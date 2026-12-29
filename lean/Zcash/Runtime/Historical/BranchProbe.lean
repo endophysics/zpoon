@@ -35,7 +35,8 @@ private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (k
     return ← attemptWith provider (if kind == "resource" then last else last + 1) realize work x
 
 private def reply (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
-    (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {}) : IO Unit := do
+    (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {})
+    (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) : IO Unit := do
   let c := result.published
   let s := c.active.state
   let status := if starting then "initialized" else if result.failure.isSome then "refused" else "ok"
@@ -51,7 +52,22 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
       pure <| Json.mkObj [("owner", toJson saved.generation), ("sourceHex", .str (Protocol.hexOfBytes saved.source.raw)),
         ("current", toJson (current c saved saved.generation saved.source)),
         ("receivedAt", toJson saved.source.receivedAt), ("parent", parent), ("jobs", Protocol.encodeJobs saved.jobs)]
-  let row := Json.mkObj [("status", .str status), ("generation", toJson c.generation), ("height", toJson s.height),
+  let signatureFields := match joinSplitSignatures with
+    | none => []
+    | some mode =>
+      let detail := match result.failure with
+        | some (.finish (.joinSplitInputs (.localSignatureDisagreement tx adapter input))) =>
+          [("kind", toJson "provider"), ("ordinal", toJson tx),
+            ("detail", JoinSplitSignatures.signatureDetail tx adapter input)]
+        | some (.finish (.joinSplitInputs (.localSignatureInvalid tx adapter input))) =>
+          [("kind", toJson "complete"), ("ordinal", toJson tx),
+            ("detail", JoinSplitSignatures.signatureDetail tx adapter input)]
+        | _ => []
+      [("joinSplitSignatureMode", toJson (JoinSplitSignatures.name mode))] ++ detail ++
+        if starting || result.failure.isSome || result.progress == 0 then []
+        else c.active.records.head?.toList.map (fun edge =>
+          ("joinSplitSignatures", JoinSplitSignatures.observations mode edge.result))
+  let row := Json.mkObj <| signatureFields ++ [("status", .str status), ("generation", toJson c.generation), ("height", toJson s.height),
     ("tip", hash s.tip), ("progress", toJson result.progress), ("head", toJson (c.active.records.head?.map Edge.issued)),
     ("code", .str ((result.failure.map code).getD "ok")), ("state", state),
     ("occurrence", occurrence), ("issued", toJson log.issued), ("captured", captured),
@@ -72,7 +88,8 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
   unless (frame.getObjValAs? Bool "observe").isOk do return refuse .record
   let some rows := (frame.getObjValAs? (List Json) "blocks").toOption | return refuse .record
   if rows.length > 1024 then return refuse .resource
-  let .ok blocks := rows.mapM candidate | return refuse .record
+  let readCandidate := candidateWith p.joinSplitSignatures
+  let .ok blocks := rows.mapM readCandidate | return refuse .record
   let check := attemptWith p (c.generation + 1024) realize
   match op, blocks with
   | "prepare", [block] =>
@@ -85,7 +102,7 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
     let .ok fields := envelope.getObj? | return refuse .record
     unless obj.size == 5 && fields.size == 2 do return refuse .record
     let .ok owner := envelope.getObjValAs? Nat "owner" | return refuse .stale
-    let .ok block := (envelope.getObjVal? "response").bind candidate | return refuse .record
+    let .ok block := (envelope.getObjVal? "response").bind readCandidate | return refuse .record
     let selected ← if op == "deliver" then do pure (← capture.get).plan else pure plan
     let some active := selected | return refuse .stale
     let result ← resumeM check c active ⟨owner, block⟩
@@ -168,7 +185,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
   let mut selection : Option SelectionProbe.Session := none
   let mut publication : Option WitnessProbe.Publication := none
   let capture ← IO.mkRef ({} : Capture)
-  reply initial consensus ⟨c, none, 0⟩ true none true
+  reply initial consensus ⟨c, none, 0⟩ true none true (joinSplitSignatures := p.joinSplitSignatures)
   let reader ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
   for _ in [:4096] do
     let incoming ← reader.readFrame
@@ -195,7 +212,8 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
       continue
     -- Selection owns the controller once opened; direct operations cannot bypass it.
     if selection.isSome || (op.any (·.startsWith "work") && plan.isNone) then
-      selection ← SelectionProbe.operate candidate (fun limit => attemptWith p limit realize) (observe initial consensus)
+      selection ← SelectionProbe.operate (candidateWith p.joinSplitSignatures)
+        (fun limit => attemptWith p limit realize) (observe initial consensus)
         c selection (json.toOption.getD .null)
       if let some run := selection then c := run.book.current
       publication := none
@@ -209,7 +227,8 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
     c := result.published
     plan := next
     let log ← if trial then capture.get else pure {}
-    reply initial consensus result ((json.bind (·.getObjValAs? Bool "observe")).toOption.getD true) plan false log
+    reply initial consensus result ((json.bind (·.getObjValAs? Bool "observe")).toOption.getD true)
+      plan false log p.joinSplitSignatures
   throw (IO.userError "branch session request limit")
 
 private def runWith (extend : Backend Transport → Backend Transport)
@@ -217,12 +236,14 @@ private def runWith (extend : Backend Transport → Backend Transport)
     (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
+  let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return 2
   let original ← match extra with
     | [] => pure none
     | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
     | _ => return 2
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
-    ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none, localSprout⟩
+    ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none, localSprout,
+    joinSplitSignatures⟩
   try
     serve p init original extend checkProfile
     return 0
