@@ -27,6 +27,11 @@ leanOptions = {pp.unicode.fun = true, autoImplicit = false, relaxedAutoImplicit 
 allowNonModules = true
 
 [[lean_lib]]
+name = "EthLib"
+srcDir = "vendor"
+globs = ["EthLib.+"]
+
+[[lean_lib]]
 name = "Ironwood"
 srcDir = "vendor"
 globs = ["Ironwood.+"]
