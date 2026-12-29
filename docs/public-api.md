@@ -197,6 +197,40 @@ runtime fidelity, provider identity and public ancestry are separate.
 per-Spend-anchor V4 plan. This is a separate consumer, not a change to
 the historical V4 signature rules or an assertion of V4 worker adoption.
 
+## Sapling circuit statements
+
+Import `Zcash.Chain.Historical.SaplingSelectedCircuit`. Supply the decoded
+Spend and Output artifacts to `SaplingCircuit.checkSystems` once, not as
+part of transaction validation. `Circuit.spend_sound` and
+`Circuit.output_sound` recover the public vector and the concrete statement
+from **any** satisfying assignment of a matching system. The same field
+lookup supplies all witness projections. The Output recipient is a 256-bit
+word; Merkle inputs retain their 255-bit representatives; zero value waives
+the root equality, not the nullifier. The leading one is confined to the
+primary vector and the constant IC term.
+
+`AcceptedUse.selectedCircuitOrdered` uses the actual V5/V6 local finish.
+`ConcreteSpendAt.selectedCircuitOpening` and
+`ConcreteOutputAt.selectedCircuitOpening` specialize it at original indices.
+`AcceptedV4SaplingUse.selectedCircuitOrdered` uses the separate V4 proof
+check. The remaining setup relation concerns the original key **and** the
+captured matrix, not their labels. The extractor must return satisfying
+assignments for this transcript, ordered by the original plan. Neither
+knowledge security nor the Rust recorder and compiler are proved by these
+implications. The rule does not require the validator to obtain private
+assignments or change the default native balance path.
+
+For the converse import `Zcash.Pools.Sapling.Circuit.WitnessFamily`.
+`Catalogue.complete` covers combinations of commitment randomness and
+Output ephemeral secret or Spend authorization randomizer from compatible,
+independently checked bases. The hidden value, corresponding diversified
+base or authorization point, and the other semantic fields must agree at
+their shared ports. Fixed basis generation, readback and factor checks are
+required; the newly combined assignment is constructed, not assumed.
+`reanchor_supported` covers every field anchor for a certified zero-value
+Spend with the checked anchor wiring. This is not a totality claim for the
+builder over all possible mathematical openings.
+
 ## Sapling generator derivation and commitments
 
 `Zcash.Primitives.Jubjub.GroupHash` distinguishes one-shot `groupHash` from
