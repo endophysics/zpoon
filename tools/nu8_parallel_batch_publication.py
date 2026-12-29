@@ -1,0 +1,1164 @@
+#!/usr/bin/env python3
+"""Capture/reconsume the opt-in NU8 publication and selection workers.
+
+The `run` action uses freshly built workers and the supplied native actors.
+`check` is offline, accepts a relocated packet and selected source, and never
+runs archived binaries or accepts an archived result as a worker input.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from hashlib import file_digest, sha256
+from itertools import chain
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+from time import monotonic
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FORMAT = 'nu8-spend-batch-publication-v1'
+LOCK = 'crates/bonsai-native/Cargo.lock'
+SUFFIX = 'fixtures/nu8-acceptance/suffix.json'
+PROFILE = 'fixtures/nu8-acceptance/configured-regtest-nu8-history.json'
+CHECKER = 'tools/nu8_parallel_batch_publication.py'
+SOURCE_FILES = (CHECKER, SUFFIX, PROFILE, LOCK, 'lean/lean-toolchain', 'lean/lakefile.toml',
+                'lean/lake-manifest.json', 'toolchains.lock.toml',
+                'lean/Zcash/Runtime/NU8Acceptance.lean', 'lean/Zcash/Runtime/NU8Selection.lean',
+                'lean/Zcash/Runtime/NU8BatchOwner.lean', 'lean/Zcash/Runtime/NU8BatchWire.lean',
+                'tools/nu8_header_provider.py', 'tools/nu8_transport_exchange.py')
+PINNED_ACTORS = {
+    'sha': 'd99c805afda044758e3eaf5ccc985c2488145f516a22a91dc1776b16833994ea',
+    'blake': '6f12f96cdcb2010d27f041f8ce4f8ef789332e7def2ba29f80651137ac8e8bdf',
+    'native': '883e662fbeeec11721462e8aec87f13278e1416940b7b9406d8e57dda4a52420',
+    'pq': 'e0899378b5ed7a61a2e9b3d8188385b794a23893059bbdc7d08ca367379de492',
+    'shielded': '412dfe8bc8dee0a089cd748c7a38f0aa1a9106c4681271350518ca58b393057e',
+}
+ACTOR_NAMES = dict(acceptance='nu8_acceptance', selection='nu8_selection', sha='sha256-batch',
+                   blake='blake2b256-batch', native='historical-canopy-reference',
+                   pq='bonsai-native', shielded='shielded-native')
+PINS = {
+    'legacy/profile.json': 'f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e',
+    'legacy/initialize.jsonl': '1f5cbda8e0e0e43d425578c078ba265feb8056af09dfa33e4c578c3300b1ec76',
+    'legacy/advance.jsonl': 'd8121dfeb72beff4de4cf244e25e7039e1ae07aff373b5f1ce13a230f378a65f',
+    'legacy/h600.raw': '9f19a2f41112f040a6ae4420fffb78b8c5b5af8e45f0394837581074bfd15735',
+    'legacy/h601.raw': 'f6f2124ecd4e811599414650685cef2cdce518b0bf8ad5f24034bfba4eba19cc',
+    'legacy/h601-invalid-member.raw': 'a8e4c2ef812c8e40127a74ef3a42e7f0cde50ee0900bd7f003000ba669562c41',
+    'legacy/h601-malformed-member.raw': '57b737652f57de2fa17e7671790dba6a156937be28c5edb0c67aca007ab6428e',
+    'legacy/controls.json': '8c5578081a9a2c4c12e63115ace1f2ba7664754b3a794556fce15f0a96cba0d3',
+    'legacy/h602.raw': '3e8d4f9c5aeed5f01a10b10e3931517aa30db9f12139cbc619f05edd98de69bb',
+    'legacy/h600-competing.raw': '5a11d2dd2e6510fed2a6063f81a585b5198d5d797f297cd63d26ff0cd8777feb',
+    'legacy/h602-wrong-subsidy.raw': '6b7163908d3b5ebf06c79d545275167a0b89f5a00cb53af8f33911b20c559dc6',
+    'fork/profile.json': 'f141fbf0cd34475fb7a7a960f18d3964a564ea55f36f885d06a8d8f800e93bc7',
+    'fork/initialize.jsonl': '593bee63dce9fc7066da480cdbaa105663ea7026dbed6e28a5ae3d3a8dd95bf1',
+    'fork/advance.jsonl': 'f5ab08facb46c43957290299550098dceeb233d5a6b1194e6e8ff7615c90861d',
+    'fork/light.jsonl': 'cbfaa63edfe2dcfb9acbd3a56ea7bfba507ec106d0558c79b15f621bc9dc8729',
+    'fork/heavy.jsonl': '17e9d112f657b4c4fa08bc1f97f2e0ece0a463afaafca81dab9b01d2c2bbe88d',
+    'fork/live-h600.raw': 'ebbffd0b2b58c276e4bd03f29abda06e1928629ec856b72eb696a996db739107',
+    'fork/live-h601.raw': '5f8ff662677d5bf4665d667040ad04020c148d4002db1321f412bca8e83ce4fb',
+    'fork/live-h602.raw': 'e22957a3c8463e225b53e423e89fa1f4e669963def102f3e51632e63047a343c',
+    'fork/heavy600.raw': 'da601a38bcd3ea9c27f11cafdaed0ef4eea89db95ce146880a194045150e5780',
+}
+# Prior authentic original-byte readback: V7 transaction occurrence 3, Ironwood
+# variant 0. Fix the two original site messages independently of this worker.
+H601_ACTIONS = (
+    (10979, 'c41d9984e29085892ba582b0c97c2da235ebe322f8d1c6868dc43f4bda2cbab0',
+     '4f5ca5d8e953fe6a97386e09e512d22e00d613d91301054126f93e3e9565ef96'),
+    (11045, 'd81216fece019f3f26e3094be245ea51ad15493b170a04683e2408ca2e13402f',
+     'b704476434788aa3397446ac1cc6292eabd7705813a09b672e16170d19e141c2'),
+)
+H602_ACTIONS = (
+    (10535, '9c80bbb843c6a830ab64a3fd5972df2b7be1ccea48961d3218627faa590f34a0',
+     'a1dafb2846e5982f7c55acb026febc3c588b192700546a9c724d6760c49152ac'),
+    (10601, '18d84588393082564c0fbccb3067fd69d2bf41e11e1b669831034be9d9c0bd0f',
+     '0daae568cf39afe87113ef5ca576950f3d715342daf1ea698ffc5cb80d15a7ae'),
+)
+STATE_SEALS = {
+    # Full consensus observations from independently qualified original
+    # transactions, from the transition-queries Campaign, never worker inputs.
+    ('legacy', 'root'): '9e160c6e5dbcfc4ea128d75bf903f6250ad70a479e49611509205db0ac9ce958',
+    ('legacy', 'h600'): '3aafcfd52a70493884b260fd0b965461add175785380de9a780c8166948a56a4',
+    ('legacy', 'h601'): '8e4b73f756063d740662b6366e59094d062e90f1bb2bb3654a10626a3943cffa',
+    ('legacy', 'h602'): '2dec4cc9366e0638e7d1231e4553513739c88998553b209380a513130d3c213d',
+    ('legacy', 'h600-competing'): 'acccea3d5e1f11ed401722f4ab6ee53b6549440b353099446a67d82d6e16dbc9',
+    ('fork', 'live-h602'): '73ca9b9d3a6c8c641578d038c2cd60d75fe2f9ad8f23a17871103de3cafd4e4a',
+    ('fork', 'heavy600'): 'e0886ed2289a8c251e47d96efc4f03438941cbee8d4de24eef0000ed4d752584',
+}
+
+CAP = 'SpendAuth batch attempt cap'
+AUDIT_QUOTA = 'SpendAuth strict audit quota'
+FALLBACK_QUOTA = 'SpendAuth batch fallback quota'
+FINAL_STAGES = ['admitted', 'prepared', 'planned', 'collected', 'authorized', 'built', 'constructed']
+
+
+def require(ok, label):
+    if not ok:
+        raise ValueError(label)
+
+
+def wire(value):
+    return (json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+
+
+def equal(actual, expected, label):
+    require(wire(actual) == wire(expected), label)
+
+
+def unique(items):
+    result = dict(items)
+    require(len(items) == len(result), 'duplicate JSON key')
+    return result
+
+
+def nonfinite(value):
+    raise ValueError('nonfinite JSON value: ' + value)
+
+
+def decode(blob):
+    return json.loads(blob, object_pairs_hook=unique, parse_constant=nonfinite)
+
+
+def seal(path):
+    with path.open('rb') as stream:
+        return {'bytes': path.stat().st_size, 'sha256': file_digest(stream, 'sha256').hexdigest()}
+
+
+def hx(raw):
+    return sha256(raw).hexdigest()
+
+
+def hex_bytes(text, width):
+    require(type(text) is str and len(text) == 2 * width, 'encoded byte extent')
+    result = bytes.fromhex(text)
+    require(result.hex() == text, 'noncanonical encoded bytes')
+    return result
+
+
+def word(raw, start):
+    return int.from_bytes(raw[start:start + 4], 'little')
+
+
+def header(raw):
+    # The pinned fixture solution is Equihash (200,9).
+    require(raw[140:143] == b'\xfd\x40\x05' and len(raw) > 1487, 'source header framing')
+    return sha256(sha256(raw[:1487]).digest()).digest()[::-1].hex()
+
+
+def work(raw):
+    bits = word(raw, 104)
+    exponent, mantissa = bits >> 24, bits & 0x7fffff
+    target = (mantissa >> (8 * (3 - exponent)) if exponent <= 3
+              else mantissa << (8 * (exponent - 3)))
+    require(not bits & 0x800000 and 0 < target < (1 << 256), 'source nBits')
+    return (1 << 256) // (target + 1)
+
+
+@dataclass(frozen=True)
+class Block:
+    raw: bytes
+    clock: int
+    parent: str = ''
+    historical_frame: dict | None = None
+
+    def frame(self, *, candidate=False):
+        if candidate and self.historical_frame is not None:
+            return self.historical_frame
+        return {'sourceHex': self.raw.hex(), 'receivedAt': self.clock}
+
+
+def make_block(raw, parent):
+    return Block(raw, word(raw, 100), parent)
+
+
+def walk(path, start):
+    with path.open('rb') as lines:
+        for h, row in enumerate(map(decode, lines), start):
+            require(row['op'] == 'advance' and row['generation'] == h - 1, 'source replay order')
+            one, = row['blocks']
+            yield h, Block(bytes.fromhex(one['request']['sourceHex']), one['receivedAt'], historical_frame=one)
+
+
+def stage_inputs(out, source, prior, fork, controls):
+    legacy = source / SUFFIX
+    cases = {c['id']: c for c in decode(legacy.read_bytes())['cases']}
+    for domain in ('legacy', 'fork'):
+        (out / domain).mkdir(parents=True)
+    for name in ('profile.json', 'initialize.jsonl', 'advance.jsonl', 'h600.raw'):
+        shutil.copyfile(prior / 'v7-source' / name, out / 'legacy' / name)
+    shutil.copyfile(prior / '01-runtime/observed/h601.raw', out / 'legacy/h601.raw')
+    for name in ('controls.json', 'h601-invalid-member.raw', 'h601-malformed-member.raw'):
+        shutil.copyfile(controls / name, out / 'legacy' / name)
+    for name in ('h602', 'h600-competing', 'h602-wrong-subsidy'):
+        (out / f'legacy/{name}.raw').write_bytes(bytes.fromhex(cases[name]['rawHex']))
+    shutil.copyfile(source / PROFILE, out / 'fork/profile.json')
+    shutil.copyfile(fork / 'LivePrefix/initialize.jsonl', out / 'fork/initialize.jsonl')
+    with (fork / 'LivePrefix/advance.jsonl').open('rb') as light, \
+            (out / 'fork/advance.jsonl').open('wb') as prefix, (out / 'fork/light.jsonl').open('wb') as tail:
+        for i, line in enumerate(light):
+            (prefix if i < 505 else tail).write(line)
+    with (fork / 'Deployment/fork/advance.jsonl').open('rb') as heavy, (out / 'fork/heavy.jsonl').open('wb') as tail:
+        for i, line in enumerate(heavy):
+            if i >= 505:
+                tail.write(line)
+    for h in (600, 601, 602):
+        name = f'live-h{h}.raw'
+        shutil.copyfile(fork / 'MixedFixtures' / name, out / 'fork' / name)
+    (out / 'fork/heavy600.raw').write_bytes(bytes.fromhex((fork / 'Deployment/fork/h600.hex').read_text()))
+
+
+def objects(inputs, domain):
+    path = inputs / domain
+    co = decode((path / 'profile.json').read_bytes())['consensus']
+    init = decode((path / 'initialize.jsonl').read_bytes())
+    equal(init['consensus'], co, domain + ' deployment')
+    equal(init['profileSha256'], PINS[domain + '/profile.json'], domain + ' genesis seal')
+    if domain == 'legacy':
+        require(co['activations'].get('nu8') is None, 'expected explicit legacy activation overlay')
+        co['activations']['nu8'] = 600
+    equal(co['activations']['nu8'], 600, 'H600 activation')
+    genesis = bytes.fromhex(co['genesis']['rawHex'])
+    prefix = []
+    total = 0
+    for h, block in chain([(0, Block(genesis, word(genesis, 100)))], walk(path / 'advance.jsonl', 1)):
+        raw = block.raw
+        bh = header(raw)
+        if prefix:
+            require(raw[4:36][::-1].hex() == prefix[-1][1]['blockHash'], 'original prefix ancestry')
+        else:
+            equal([bh, hx(raw)], [init['block']['hash'], init['block']['rawSha256']], 'genesis original')
+        total += work(raw)
+        prefix.append([h, {'height': h, 'blockHash': bh, 'rawSha256': hx(raw)}])
+    root_height = 599 if domain == 'legacy' else 505
+    equal(len(prefix), root_height + 1, 'replay extent')
+    if domain == 'legacy':
+        parents = {'h600': 'root', 'h601': 'h600', 'h602': 'h601',
+                   'h600-competing': 'root', 'h602-wrong-subsidy': 'h601'}
+    else:
+        parents = {'live-h600': 'light599', 'live-h601': 'live-h600', 'live-h602': 'live-h601',
+                   'heavy600': 'heavy599'}
+    blocks = {name: make_block((path / f'{name}.raw').read_bytes(), parent) for name, parent in parents.items()}
+    if domain == 'legacy':
+        original = blocks['h601'].raw
+        scalar = H601_ACTIONS[1][0] + 32
+        for label, replacement, commitment in (
+            ('invalid', bytes([original[scalar] ^ 1]) + original[scalar + 1:scalar + 32],
+             'e5220539c0682c8a556ab6c78cf47a826dfa8ef74b65f4d8aeed8740491a660e'),
+            ('malformed', b'\xff' * 32, '401046f03be2093d3e90abe092322200b3fcf8d5f690bba749909a6c8ea9749f'),
+        ):
+            raw = (path / f'h601-{label}-member.raw').read_bytes()
+            # Original effects, TxID root, proof and unrelated signatures are
+            # untouched. Auth commitment was rebuilt, then the header mined.
+            require(raw[:68] == original[:68] and raw[100:108] == original[100:108] and
+                    raw[68:100].hex() == commitment and
+                    raw[1487:] == original[1487:scalar] + replacement + original[scalar + 32:],
+                    label + ' re-mined Action 1 control')
+            blocks[label] = make_block(raw, 'h600')
+    else:
+        for branch in ('light', 'heavy'):
+            tail = list(walk(path / (branch + '.jsonl'), 506))
+            equal(len(tail), 94, branch + ' original historical suffix extent')
+            for h, block in tail:
+                blocks[branch + str(h)] = Block(block.raw, block.clock, 'root' if h == 506 else branch + str(h - 1),
+                                               block.historical_frame)
+    derived = {'root': (len(prefix) - 1, total, prefix[-1][1]['blockHash'], prefix[-1][1]['rawSha256'])}
+
+    def derive(name):
+        if name not in derived:
+            block = blocks[name]
+            h, score, expect, _ = derive(block.parent)
+            equal(block.raw[4:36][::-1].hex(), expect, name + ' original parent')
+            derived[name] = (h + 1, score + work(block.raw), header(block.raw), hx(block.raw))
+        return derived[name]
+
+    for name in blocks:
+        derive(name)
+    return blocks, prefix, total, co, derived
+
+
+@dataclass(frozen=True)
+class Group:
+    members: tuple[int, ...] = (0, 1)
+    aggregate: bool = True
+    prefix: int = 2
+    individuals: tuple[bool, ...] | None = None
+
+
+@dataclass(frozen=True)
+class Attempt:
+    name: str
+    status: str = 'ok'
+    reason: str = ''
+    groups: tuple[Group, ...] = ()
+    omitted: bool = False  # residual proof and Binding request in place of full SpendAuth
+
+
+@dataclass(frozen=True)
+class Step:
+    label: str
+    op: str
+    status: str
+    active: str
+    fields: dict
+    attempts: tuple[Attempt, ...] = ()
+    progress: int = 0
+    observe: bool = True
+    reason: str = ''
+
+
+@dataclass(frozen=True)
+class Lane:
+    worker: str
+    domain: str
+    mode: str | None = None
+    cap: int = 0
+    width: int = 2
+    quota: int = 2
+
+
+LANES = {
+    'serial': Lane('acceptance', 'legacy'),
+    'mixed': Lane('acceptance', 'legacy', 'conditional', 6),
+    'quota': Lane('acceptance', 'legacy', 'audit', 2, 1, 0),
+    'zero': Lane('acceptance', 'legacy', 'conditional', 0),
+    'selection': Lane('selection', 'legacy', 'conditional', 3),
+    'fork': Lane('selection', 'fork', 'conditional', 3),
+}
+
+
+def attempt(name, *, status='ok', reason='', groups=(), omitted=False):
+    return Attempt(name, status, reason, groups, omitted or bool(groups))
+
+
+def positive(name='h601', *, audit=False):
+    return attempt(name, groups=(Group(individuals=(True, True) if audit else None),))
+
+
+def switch(label, active, attempts=(), detach=0, status='ok', reason=''):
+    progress = sum(a.status == 'ok' for a in attempts)
+    return Step(label, 'switch', status, active,
+                {'detach': detach, 'blocks': [a.name for a in attempts]}, tuple(attempts), progress, reason=reason)
+
+
+def mode(label, name, active, *, selection=False):
+    return Step(label, 'batchMode', 'checked' if selection else 'ok', active, {'mode': name})
+
+
+def acceptance_script(name):
+    h600, h601, h602 = map(attempt, ('h600', 'h601', 'h602'))
+    if name == 'serial':
+        yield switch('activation', 'h600', (h600,))
+        yield switch('original-h601', 'h601', (h601,))
+        yield switch('healthy-h602', 'h602', (h602,))
+        yield switch('same-height-sibling', 'h600-competing', (attempt('h600-competing'),), 3)
+    elif name == 'mixed':
+        for label, size in (('invalid', 2), ('malformed', 1)):
+            negative = attempt(label, status='rejected', reason='Ironwood SpendAuth Action 3:1',
+                               groups=(Group(aggregate=False, prefix=size, individuals=(True, False)),))
+            yield switch('reject-' + label, 'root', (h600, negative), status='rejected', reason=negative.reason)
+        early = attempt('h602-wrong-subsidy', status='rejected', reason='funding')
+        yield switch('late-abort', 'root', (h600, positive(), early), status='rejected', reason=early.reason)
+        yield switch('activation', 'h600', (h600,))
+        yield switch('last-but-two-positive', 'h601', (positive(),))
+        yield mode('instruction-is-not-promotion', 'audit', 'h601')
+        yield switch('rechecked-strict', 'h601', (positive(audit=True),), 1)
+        yield mode('opt-back-in', 'conditional', 'h601')
+        yield switch('last-slot-positive', 'h601', (positive(),), 1)
+        spent = attempt('h601', status='operational', reason=CAP, omitted=True)
+        yield switch('exhausted-replacement', 'h601', (spent,), 1, status='operational', reason=CAP)
+        yield mode('default-keeps-prior-risk', 'individual', 'h601')
+        yield switch('healthy-after-exhaustion', 'h602', (h602,))
+    else:
+        reason = AUDIT_QUOTA if name == 'quota' else CAP
+        refuse = attempt('h601', status='operational', reason=reason, omitted=True)
+        yield switch('preflight-refusal', 'root', (h600, refuse), status='operational', reason=reason)
+        if name == 'quota':
+            yield mode('conditional-after-audit-refusal', 'conditional', 'root')
+            chunks = (Group((0,), True, 1), Group((1,), False, 1))
+            late = attempt('invalid', status='operational', reason=FALLBACK_QUOTA, groups=chunks)
+            yield switch('late-fallback-refusal', 'root', (h600, late), status='operational', reason=late.reason)
+        yield mode('deterministic-continuation', 'individual', 'root')
+        yield switch('healthy-activation-and-spend', 'h601', (h600, h601))
+        yield switch('healthy-sibling', 'h600-competing', (attempt('h600-competing'),), 2)
+
+
+def selection_script(name):
+    active = 'root'
+    ranks = {'root': 0}
+
+    def event(label, op, status='checked', *, observe=True, attempts=(), progress=0, **fields):
+        return Step(label, op, status, active, fields, tuple(attempts), progress, observe)
+
+    def admit(a, parent):
+        rank = ranks[a.name] = len(ranks)
+        yield event('receive-' + a.name, 'receive', 'pending', observe=False, parent=ranks[parent], notice=a.name)
+        yield event('check-' + a.name, 'check', observe=False, attempts=(a,), rank=rank, block=a.name, budget=1)
+
+    def plan(label):
+        return event(label, 'plan')
+
+    def publish(label, attempts, *, plan_label, status='published', progress=None, budget=1024, stale_owner=None):
+        return event(label, 'publish', status, attempts=attempts,
+                     progress=len(attempts) if progress is None else progress,
+                     ticket=plan_label, budget=budget, stale_owner=stale_owner)
+
+    limits = {'anchor': 'research', 'retainedFrom': 0, 'maxUndo': None}
+    yield event('research', 'policy', limits=limits)
+    if name == 'selection':
+        h600, rival, h601 = attempt('h600'), attempt('h600-competing'), positive()
+        yield from admit(rival, 'root')
+        yield from admit(h600, 'root')
+        yield plan('same-work-tie')
+        active = rival.name
+        yield publish('first-seen-sibling', (rival,), plan_label='same-work-tie')
+        ranks['h601'] = len(ranks)
+        yield event('receive-h601', 'receive', 'pending', observe=False, parent=ranks['h600'], notice='h601')
+        yield event('foreign-on-h601-notice', 'check', 'stale', rank=ranks['h601'], block='invalid', budget=1)
+        yield event('check-h601', 'check', observe=False, attempts=(h601,), rank=ranks['h601'], block='h601', budget=1)
+        yield event('checked-spend-state', 'inspect', rank=ranks['h601'])
+        yield plan('before-retirement')
+        active = 'root'
+        yield event('rollback-through-activation', 'detach', rank=0)
+        yield publish('old-ticket-refused', (), plan_label='before-retirement', status='stale')
+        yield plan('short-rebuild')
+        yield publish('rebuild-blocked-after-activation', (h600,), plan_label='short-rebuild', status='blocked', budget=1)
+        yield plan('fresh-rebuild')
+        yield publish('owner-aba-refused', (), plan_label='fresh-rebuild', status='stale', stale_owner='short-rebuild')
+        active = 'h601'
+        yield publish('installed-spend-state', (h600, h601), plan_label='fresh-rebuild')
+        yield mode('retained-conditional-on-audit-mode', 'audit', active, selection=True)
+        yield plan('same-checked-edge')
+        yield publish('no-relabel-no-redraw', (), plan_label='same-checked-edge')
+        active = 'root'
+        yield event('back-to-same-root', 'detach', rank=0)
+        yield plan('reissue-in-audit-mode')
+        active = 'h601'
+        yield publish('audit-fresh-attempt', (h600, positive(audit=True)), plan_label='reissue-in-audit-mode')
+    else:
+        light = tuple(attempt(f'light{h}') for h in range(506, 600))
+        heavy = tuple(attempt(f'heavy{h}') for h in range(506, 600))
+        # These funded originals use a V6 Ironwood bundle. The shorter
+        # greater-work scenario tests activation plus exclusion, not batching.
+        l600, l601, l602 = map(attempt, ('live-h600', 'live-h601', 'live-h602'))
+        h600 = attempt('heavy600')
+        for branch, tail in ((light, (l600, l601, l602)), (heavy, (h600,))):
+            parent = 'root'
+            for a in (*branch, *tail):
+                yield from admit(a, parent)
+                parent = a.name
+            yield event('inspect-' + parent, 'inspect', rank=ranks[parent])
+            if branch == light:
+                yield plan('only-longer-light')
+                active = l602.name
+                yield publish('longer-before-heavier-arrives', (*light, *tail), plan_label='only-longer-light')
+        yield event('retain-from-506', 'policy', limits={**limits, 'retainedFrom': 506})
+        yield plan('heavier-pruned')
+        yield event('exact-shared-cut', 'policy', limits={**limits, 'retainedFrom': 505, 'maxUndo': 97})
+        yield plan('shorter-more-work')
+        active = h600.name
+        yield publish('switch-across-activation', (*heavy, h600), plan_label='shorter-more-work')
+        active = 'heavy599'
+        yield event('rollback-winner', 'detach', rank=ranks['heavy599'])
+        yield plan('reapply-winner')
+        active = h600.name
+        yield publish('reapplied-winner', (h600,), plan_label='reapply-winner')
+
+
+def steps(name):
+    return selection_script(name) if LANES[name].worker == 'selection' else acceptance_script(name)
+
+
+def invocation(lane, actors, sources):
+    argv = ['@' + lane.worker]
+    if lane.mode is not None:
+        argv += ['--spend-batch', lane.mode, str(lane.cap), str(lane.width), str(lane.quota)]
+    if lane.domain == 'legacy':
+        argv.append('--legacy-h600')
+    argv += ['inputs/' + lane.domain + '/' + f for f in ('profile.json', 'initialize.jsonl', 'advance.jsonl')]
+    argv += ['@sha', '@blake', '@native', '@pq', actors['pq']['sha256'], sources[LOCK]['sha256'], '@shielded']
+    if lane.worker == 'selection':
+        argv.append('599' if lane.domain == 'legacy' else '505')
+    return argv
+
+
+def request(step, lane, blocks, previous, history):
+    fields = dict(step.fields)
+    if lane.worker == 'selection':
+        owner = previous['owner']
+        if step.op in ('receive', 'check'):
+            key = 'notice' if step.op == 'receive' else 'block'
+            fields[key] = blocks[fields[key]].frame(candidate=step.op == 'check')
+        if step.op == 'publish':
+            old = fields.pop('stale_owner')
+            if old:
+                owner = history[old]['owner']
+            fields['ticket'] = history[fields['ticket']]['ticket']['owner']
+        return wire(dict(fields, op=step.op, observe=step.observe, owner=owner))
+    if step.op == 'switch':
+        fields['blocks'] = [blocks[name].frame() for name in fields['blocks']]
+        fields['detach'] = previous['issued'][:fields['detach']]
+    return wire(dict(fields, op=step.op, session=previous['session'], generation=previous['generation']))
+
+
+class Pipe:
+    def __init__(self, process, capture, timeout):
+        self.process, self.capture, self.timeout = process, capture, timeout
+        self.buffer = bytearray()
+
+    def read(self):
+        deadline = monotonic() + self.timeout
+        fd = self.process.stdout.fileno()
+        while (end := self.buffer.find(b'\n')) < 0:
+            require(len(self.buffer) < 32 * 1024 * 1024, 'worker response exceeds frame limit')
+            require(select.select([fd], [], [], max(0, deadline - monotonic()))[0], 'worker output deadline')
+            chunk = os.read(fd, 65536)
+            require(chunk, 'worker closed before the expected reply; see stderr')
+            self.buffer.extend(chunk)
+        line = bytes(self.buffer[:end + 1])
+        del self.buffer[:end + 1]
+        self.capture.write(line)
+        self.capture.flush()
+        return decode(line)
+
+    def finish(self):
+        self.process.stdin.close()
+        fd = self.process.stdout.fileno()
+        require(not self.buffer and select.select([fd], [], [], 10)[0],
+                'worker did not close its output')
+        require(not os.read(fd, 1), 'unassociated worker response')
+        return self.process.wait(timeout=10)
+
+
+def run_lane(out, name, source, paths, argv, inputs, timeout):
+    out.mkdir()
+    lane = LANES[name]
+    blocks = inputs[0]
+    launch = [str(paths[a[1:]]) if a.startswith('@') else str(out.parent.parent / a) if a.startswith('inputs/') else a
+              for a in argv]
+    with (out / 'requests.jsonl').open('xb') as sent, (out / 'replies.jsonl').open('xb') as replied, \
+            (out / 'stderr.log').open('xb') as errors, \
+            subprocess.Popen(launch, cwd=source, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=errors, start_new_session=True, env={**os.environ, 'LEAN_NUM_THREADS': '1'}) as process:
+        try:
+            pipe = Pipe(process, replied, timeout)
+            latest = first = pipe.read()
+            check_start(first, lane, inputs)
+            history = {}
+            for step in steps(name):
+                encoded = request(step, lane, blocks, latest, history)
+                sent.write(encoded)
+                sent.flush()
+                process.stdin.write(encoded)
+                process.stdin.flush()
+                latest = pipe.read()
+                require(latest.get('status') == step.status,
+                        f'{name}/{step.label}: expected {step.status}, got {latest.get("status")}: '
+                        f'{latest.get("reason", "")}; see {out}')
+                # Only small owner/ticket data are needed to build later inputs.
+                history[step.label] = {k: latest.get(k) for k in ('owner', 'ticket')}
+            code = pipe.finish()
+        finally:
+            if process.returncode is None:
+                import signal
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    equal(code, 0, name + ' process exit')
+    return {'argv': argv, 'exit': code, 'files': {p.name: seal(p) for p in sorted(out.iterdir())}}
+
+
+def keys(obj, names, label):
+    require(type(obj) is dict and obj.keys() == set(names.split()), label + ' fields')
+
+
+def numbers(values):
+    require(type(values) is list and all(type(x) is int and x >= 0 for x in values), 'natural array')
+    return values
+
+
+def dec(value):
+    if type(value) is str and value.isascii() and value.isdecimal() and str(int(value)) == value:
+        return int(value)
+    require(type(value) is int and value >= 0, 'noncanonical natural')
+    return value
+
+
+def path_to(blocks, tip):
+    ordered = []
+    while tip != 'root':
+        ordered.append(tip)
+        tip = blocks[tip].parent
+    return ordered[::-1]
+
+
+def common(a, b):
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            return i
+    return min(len(a), len(b))
+
+
+def observe_history(inputs, name):
+    blocks, prefix, total, _, derived = inputs
+    if name == 'root':
+        return len(prefix) - 1, total, prefix
+    height, score, _, _ = derived[name]
+    ext = []
+    for key in path_to(blocks, name):
+        h, _, blockid, fingerprint = derived[key]
+        ext.append([h, {'height': h, 'blockHash': blockid, 'rawSha256': fingerprint}])
+    return height, score, prefix + ext
+
+
+def state_check(state, lane, inputs, name, image_cache):
+    keys(state, 'historical entries fdldf decision nu8Activation stop', name + ' complete state')
+    old = state['historical']
+    keys(old, 'snapshot modern maps profile headerWork nsmRaw saplingActive', name + ' historical projection')
+    keys(old['maps'], 'prefix utxos sproutAnchors sproutNullifiers saplingAnchors saplingNullifiers '
+         'orchardAnchors orchardNullifiers ironwoodAnchors ironwoodNullifiers', name + ' full maps')
+    height, total, history = observe_history(inputs, name)
+    summary = old['snapshot'][0]['state']
+    equal([state['nu8Activation'], state['decision'], state['stop'], old['profile']['consensus'],
+           old['profile']['profileSha256'], summary['height'], summary['tip'], summary['chainWork'],
+           summary['nsmValueBalance'], old['maps']['prefix']],
+          [600, 'decision:nu8-conformance-2026-12-21', None, inputs[3],
+           PINS[lane.domain + '/profile.json'], height, history[-1][1]['blockHash'], str(total),
+           old['nsmRaw'], history], name + ' deployed full original prefix')
+    if height >= 600:
+        equal([summary['history']['branchId'], summary['history']['leafCount']], [1122054290, height - 599],
+              name + ' NU8 history reset')
+    else:
+        equal(state['fdldf'], 0, 'pre-activation second lockbox')
+    payload = wire(state)
+    stamp = hx(payload)
+    expected = STATE_SEALS.get((lane.domain, name))
+    if expected is not None:
+        equal(stamp, expected, name + ' independently recorded whole state')
+    equal(image_cache.setdefault((lane.domain, name), stamp), stamp, name + ' rollback/replay whole state')
+    return stamp
+
+
+def check_start(row, lane, inputs):
+    status = 'initialized' if lane.worker == 'acceptance' else 'checked'
+    height = len(inputs[1]) - 1
+    equal([row['status'], row['phase'], row['height'], row['progress'], row['issued'], row['attempts']],
+          [status, 'historical', height, 0, [], []], 'startup replay result')
+    if lane.worker == 'selection':
+        equal(numbers(row['owner'])[1:], [height, 0], 'startup selection owner')
+    else:
+        equal(row['generation'], 0, 'startup acceptance generation')
+
+
+def same_prefix(actual, previous, label):
+    equal(actual[:len(previous)], previous, label + ' immutable charged rows')
+
+
+def check_group(row, expected, *, gen, mode, seq, chunk, history, label):
+    keys(row, 'sequence generation mode invocation group chunk members prefix history allocation '
+         'randomBytes aggregate abort loss individual', label + ' batch row')
+    equal([row['sequence'], row['generation'], row['mode'], row['group'], row['chunk'], row['members'],
+           row['prefix'], row['history'], row['randomBytes'], row['aggregate'], row['abort'], row['loss'],
+           row['individual']],
+          [seq, gen, mode, 0, chunk, list(expected.members), expected.prefix, history.hex(),
+           16 * expected.prefix, expected.aggregate, None, None,
+           list(expected.individuals) if expected.individuals is not None else None], label + ' batch row')
+    require(type(row['invocation']) is int and row['invocation'] >= 0, label + ' invocation identity')
+    allocation = hex_bytes(row['allocation'], 16 * expected.prefix)
+    joined = history + allocation
+    words = [joined[i:i + 16] for i in range(0, len(joined), 16)]
+    require(len(set(words)) == len(words) and bytes(16) not in words, label + ' coefficient screening')
+    return joined
+
+
+def batch_report(report, lane, session, mode, previous, planned, label):
+    keys(report, 'session mode entropy cap width quota attempts pending aggregateCalls individualCalls '
+         'logicalCoefficientBytes rows', label + ' batch ledger')
+    rows = report['rows']
+    count = len(rows)
+    require(type(rows) is list and count <= lane.cap, label + ' attempted beyond cap')
+    equal([report['session'], report['mode'], report['entropy'], report['cap'], report['width'],
+           report['quota'], report['attempts'], report['pending'], report['aggregateCalls']],
+          [session, mode, 'os-after-freeze', lane.cap, lane.width, lane.quota, count, 0, count],
+          label + ' batch totals')
+    same_prefix(rows, previous, label)
+    equal(count, len(previous) + sum(len(groups) for _, groups in planned), label + ' charged extent')
+    index = len(previous)
+    for gen, groups in planned:
+        history = b''
+        invocation = None
+        for chunk, g in enumerate(groups):
+            row = rows[index]
+            history = check_group(row, g, gen=gen, mode=mode, seq=index, chunk=chunk, history=history, label=label)
+            if invocation is None:
+                invocation = row['invocation']
+                if index:
+                    require(invocation > rows[index - 1]['invocation'], label + ' recycled group invocation')
+            else:
+                equal(row['invocation'], invocation, label + ' chunk reparented to unrelated invocation')
+            index += 1
+    equal([report['individualCalls'], report['logicalCoefficientBytes']],
+          [sum(len(r['individual'] or []) for r in rows), sum(16 * r['prefix'] for r in rows)],
+          label + ' batch individual and coefficient work')
+    return rows
+
+
+def signature_call(call, role, index, auth, key, label):
+    keys(call, 'role index args accepted', label + ' call')
+    equal(call, dict(role=role, index=index, args=dict(kind='signature', key=key, **auth), accepted=True),
+          label + ' exact individual signature invocation')
+
+
+def shielded(attempt_trace, expected, block, session, generation):
+    name, raw = expected.name, block.raw
+    cases = {
+        'h601': (7, 3, H601_ACTIONS), 'invalid': (7, 3, H601_ACTIONS), 'malformed': (7, 3, H601_ACTIONS),
+        'h602': (7, 0, H602_ACTIONS), 'live-h602': (6, 0, None),
+    }
+    frames = attempt_trace.get('shielded', [])
+    if name not in cases:
+        equal(frames, [], name + ' no eligible or ineligible shielded exchange')
+        return
+    version, ordinal, sites = cases[name]
+    require(type(frames) is list and len(frames) == 1, name + ' one reached shielded bundle')
+    frame = frames[0]
+    keys(frame, 'request response', name + ' shielded')
+    request, response = frame['request'], frame['response']
+    equal(response['request'], request, name + ' exact shielded echo')
+    scope, bundle = request['scope'], request['bundle']
+    equal([request['pool'], request['revision'], dec(scope['ordinal']), dec(scope['job']), len(bundle['actions'])],
+          ['ironwood', 'PostNu6_3', ordinal, generation, 2], name + ' source-derived grouping domain')
+    if expected.omitted:
+        keys(request, 'scope pool revision bundle skipSpendAuth', name + ' residual request')
+        equal(request['skipSpendAuth'], True, name + ' explicit opt-in omission')
+        keys(response, 'request residual', name + ' residual response')
+        keys(response['residual'], 'calls derived', name + ' residual payload')
+        payload = response['residual']
+    else:
+        keys(request, 'scope pool revision bundle', name + ' full authorization request')
+        keys(response, 'request calls derived', name + ' full authorization response')
+        payload = response
+    if version == 7:
+        equal(scope['key'], ['4', '0'], name + ' original V7 Ironwood variant')
+        start, stop = map(dec, scope['source'])
+        effect_start, effect_stop = map(dec, scope['effect'][1])
+        require(1487 < start <= effect_start < effect_stop <= stop <= len(raw), name + ' original effect span')
+        equal(word(raw, start) & 0x7fffffff, 7, name + ' original envelope version')
+        require(len(scope['records']) == 3, name + ' one span per original action/binding')
+        for action, (offset, key, msg), (info, sig) in zip(bundle['actions'], sites, scope['records'][:2], strict=True):
+            equal([list(map(dec, info)), list(map(dec, sig)), action['rk'], action['auth']],
+                  [[offset - 1, offset], [offset, offset + 64], key,
+                   {'message': msg, 'signature': raw[offset:offset + 64].hex()}],
+                  name + ' exact ordered original Action occurrence and message')
+            require(bytes.fromhex(key) in raw[effect_start:effect_stop], name + ' key from original effect')
+        begin, end = map(dec, scope['records'][-1][-1])
+        equal(bundle['binding']['signature'], raw[begin:end].hex(), name + ' original Binding span')
+    else:
+        start, stop = dec(scope['start']), dec(scope['stop'])
+        equal([word(raw, start) & 0x7fffffff, scope['source']], [6, raw[start:stop].hex()],
+              name + ' historical original (ineligible despite same pool and curve)')
+    if 'owner' in scope or expected.omitted:
+        owner = scope['owner']
+        equal([owner['session'], owner['generation'], owner['block'], owner['fingerprint'], owner['original'],
+               owner['jobIndex'], owner['transaction'], owner['version']],
+              [session, generation, header(raw), hx(raw), raw[start:stop].hex(), 0, ordinal, version],
+              name + ' shielded candidate owner')
+    calls = payload['calls']
+    equal([(c['role'], c['index']) for c in calls],
+          [['aggregateProof', None]] + ([] if expected.omitted else [['actionSignature', 0], ['actionSignature', 1]])
+          + [['binding', None]], name + ' reached proof / individual / Binding inventory')
+    proof = calls[0]
+    keys(proof, 'role index args accepted', name + ' proved')
+    keys(proof['args'], 'kind proof instances', name + ' proof operands')
+    equal([proof['args']['kind'], proof['args']['proof'], proof['accepted']], ['proof', bundle['proof'], True],
+          name + ' ordinary proof gate')
+    for i, (action, call) in enumerate(zip(bundle['actions'], calls[1:-1])):
+        signature_call(call, 'actionSignature', i, action['auth'], action['rk'], name)
+    hex_bytes(payload['derived'], 32)
+    signature_call(calls[-1], 'binding', None, bundle['binding'], payload['derived'], name)
+    if expected.omitted:
+        require(all(r['role'] != 'actionSignature' for r in attempt_trace.get('redpallas', [])),
+                name + ' unexpected local individual verification')
+
+
+def check_attempt(trace, expected, block, lane, session, generation, height):
+    name, raw = expected.name, block.raw
+    fingerprint = hx(raw)
+    equal([trace['generation'], trace['height'], trace['parent'], trace['profile'], trace['receivedAt'], trace['status']],
+          [generation, height, raw[4:36][::-1].hex(), PINS[lane.domain + '/profile.json'], block.clock,
+           expected.status], name + ' attempted original parent, deployment, owner or outcome')
+    if height < 600:
+        equal([trace['session'], trace['raw']], [session, fingerprint], name + ' historical original')
+        require('batch' not in trace, name + ' historical batch allocation')
+        return
+    if expected.reason:
+        equal(trace['reason'], expected.reason, name + ' rejection attribution')
+    if expected.reason == 'funding':
+        equal([trace['earlySource'], trace['stages']], [fingerprint, ['admitted']], name + ' economic refusal stage')
+        require('shielded' not in trace, name + ' early refusal reached shielded work')
+        return
+    if name in ('h601', 'invalid', 'malformed', 'h602', 'live-h602'):
+        equal(trace['scope'], dict(block=header(raw), fingerprint=fingerprint, generation=generation, session=session),
+              name + ' prepared original bytes / owner')
+    equal(trace['equihash'], {'request': {'job': generation, 'n': 200, 'k': 9, 'raw': raw[:1487].hex()}, 'valid': True},
+          name + ' ordinary exact header gate')
+    equal(trace['stages'], FINAL_STAGES if expected.status == 'ok' else FINAL_STAGES[:3],
+          name + ' authorization/construction barrier')
+    shielded(trace, expected, block, session, generation)
+    if name in ('h601', 'invalid', 'malformed'):
+        require(len(trace['transparent']['legacy']) == 2 and len(trace['old']) == 1,
+                name + ' unrelated modern and historical transparent work reached')
+    if name in ('h602', 'live-h602'):
+        require(len(trace['transparent']['pq']) == 1 and len(trace['recovery']) == 1,
+                name + ' healthy PQ and output recovery reached')
+    if expected.status == 'ok':
+        require(type(trace['charges']) is dict and 'history' in trace and
+                isinstance(trace['sapling'], list) and isinstance(trace['action'], list),
+                name + ' completed economic/state construction gates')
+
+
+def assurance_for(mode, trace, expected, rows):
+    return {'generation': trace['generation'], 'parent': trace['parent'],
+            'mode': ('audit' if mode == 'audit' else 'conditional') if expected.groups else 'individual',
+            # Audit evidence has actual individual decisions, not conditional
+            # risk tickets. Its charged attempt remains in the session ledger.
+            'tickets': [r['sequence'] for r in rows if r['generation'] == trace['generation']]
+            if expected.groups and mode == 'conditional' else []}
+
+
+def state_for(row, lane):
+    return row['state' if lane.worker == 'selection' else 'observed']
+
+
+class Replay:
+    """Derive expected ownership and fork plans independently from the issued originals."""
+
+    def __init__(self, lane, inputs, startup, images):
+        self.lane, self.inputs, self.images = lane, inputs, images
+        self.selection = lane.worker == 'selection'
+        self.blocks, self.prefix = inputs[:2]
+        self.root = len(self.prefix) - 1
+        self.session = dec(numbers(startup['owner'])[0] if self.selection else startup['session'])
+        self.generation = self.root if self.selection else 0
+        self.revision = 0
+        self.mode = lane.mode
+        self.rows = []
+        self.active = []
+        self.assurance = []
+        self.ranks = {'root': 0}
+        self.tips = {'root': []}
+        self.limits = {'anchor': None, 'retainedFrom': 0, 'maxUndo': None}
+        self.prepared_state = {}
+        self.publications = 0
+        self.check_public(startup, 'root', True, 'startup')
+        self.check_ledger(startup, (), 'startup')
+
+    def check_public(self, row, active, observed, label):
+        height, total, ancestry = observe_history(self.inputs, active)
+        equal([row['height'], row['phase']], [height, 'modern' if height >= 600 else 'historical'], label + ' active cut')
+        if self.selection:
+            equal([row['owner'], row['work'], row['tip'], row['notices']],
+                  [[self.session, self.generation, self.revision], str(total), ancestry[-1][1]['blockHash'],
+                   len(self.ranks) - 1], label + ' selected state and owner')
+            if observed:
+                equal(row['issued'], [[self.ranks[name], self.session, gen, self.blocks[name].clock]
+                                     for name, gen in self.active], label + ' active occurrence sequence')
+            else:
+                equal([row['state'], row['checked'], row['issued']], [None, None, None], label + ' bounded reply')
+        else:
+            equal([row['session'], row['generation'], row['issued']],
+                  [self.session, self.generation, [gen for _, gen in reversed(self.active)]],
+                  label + ' installed acceptance generations')
+        if observed:
+            stamp = state_check(state_for(row, self.lane), self.lane, self.inputs, active, self.images)
+            if self.selection and active in self.prepared_state:
+                equal(stamp, self.prepared_state[active], label + ' checked branch vs installed full state')
+        if self.lane.mode is None:
+            require('assurance' not in row and 'batch' not in row, label + ' unchanged serial wire')
+        else:
+            equal(row['assurance'], self.assurance, label + ' retained original assurance and ticket provenance')
+
+    def check_ledger(self, row, plans, label):
+        if self.lane.mode is not None:
+            self.rows = batch_report(row['batch'], self.lane, self.session, self.mode or 'serial', self.rows, plans, label)
+
+    def cut(self, tip):
+        return common(list(name for name, _ in self.active), path_to(self.blocks, tip))
+
+    def eligible(self, tip):
+        retained, undo = self.limits['retainedFrom'], self.limits['maxUndo']
+        n = self.cut(tip)
+        if retained > self.root + n:
+            return 'pruned'
+        return 'horizon' if undo is not None and undo < len(self.active) - n else 'checked'
+
+    def ranked(self, row, label):
+        tips = {t['rank']: t for t in row['checked']}
+        equal(len(tips), len(row['checked']), label + ' duplicate retained rank')
+        require(tips.keys() == {self.ranks[t] for t in self.tips}, label + ' retained candidate roster')
+        for tip, assurance in self.tips.items():
+            height, total, blockid, _ = self.inputs[4][tip]
+            equal(tips[self.ranks[tip]],
+                  dict(rank=self.ranks[tip], height=height, tip=blockid, work=str(total),
+                       phase='modern' if height >= 600 else 'historical', cut=self.root + self.cut(tip),
+                       status=self.eligible(tip), assurance=assurance),
+                  label + ' original rank/work/policy/provenance: ' + tip)
+        if self.limits['anchor'] is None:
+            return None
+        choices = [tip for tip in self.tips if self.eligible(tip) == 'checked']
+        return min(choices, key=lambda tip: (-self.inputs[4][tip][1], self.ranks[tip]))
+
+    def consume(self, step, row):
+        label = step.label
+        equal([row['status'], row['progress'], len(row['attempts'])],
+              [step.status, step.progress, len(step.attempts)], label + ' verdict/progress/extent')
+        if not self.selection:
+            equal(row['reason'], step.reason, label + ' acceptance reason')
+        check_from = self.generation
+        planned = []
+        for i, (trace, expected) in enumerate(zip(row['attempts'], step.attempts, strict=True)):
+            gen = check_from + i
+            height = self.inputs[4][expected.name][0]
+            check_attempt(trace, expected, self.blocks[expected.name], self.lane, self.session, gen, height)
+            if 'batch' in trace:
+                # The attempt snapshot must agree with the committed prefix of
+                # the outer ledger and cannot borrow a later attempt's rows.
+                prefix_count = len(self.rows) + sum(len(groups) for _, groups in planned) + len(expected.groups)
+                equal(trace['batch']['rows'], row['batch']['rows'][:prefix_count], label + ' attempt-to-session join')
+                batch_report(trace['batch'], self.lane, self.session, self.mode or 'serial', self.rows,
+                             [*planned, (gen, expected.groups)], label + ' attempt ledger')
+            else:
+                require(not self.mode or height < 600, label + ' missing live attempt batch report')
+            planned.append((gen, expected.groups))
+        if step.op == 'batchMode':
+            self.mode = None if step.fields['mode'] == 'individual' else step.fields['mode']
+        self.check_ledger(row, planned, label)
+        accepted = [(a.name, t['generation']) for a, t in zip(step.attempts, row['attempts'], strict=True) if a.status == 'ok']
+        added = [
+            assurance_for(self.mode, trace, a, self.rows)
+            for a, trace in reversed(list(zip(step.attempts, row['attempts'], strict=True)))
+            if a.status == 'ok' and trace['height'] >= 600
+        ]
+        if self.selection:
+            self.install_selection(step, row, accepted, added)
+        elif step.op == 'batchMode':
+            self.generation += 1
+        else:
+            self.generation += len(step.attempts) or 1
+            if row['status'] == 'ok':
+                keep = len(self.active) - step.fields['detach']
+                self.active = self.active[:keep] + accepted
+                self.assurance = added + self.assurance[step.fields['detach']:]
+                self.publications += bool(accepted)
+        equal([name for name, _ in self.active], path_to(self.blocks, step.active), label + ' selected original path')
+        self.check_public(row, step.active, step.observe, label)
+        if self.selection and step.observe:
+            winner = self.ranked(row, label)
+            if step.op == 'plan':
+                cut = self.cut(winner)
+                wanted = self.ranks[winner]
+                required = len(path_to(self.blocks, winner)) - cut
+                equal([row['rank'], row['ticket'], row['detail']],
+                      [wanted, dict(owner=row['owner'], rank=wanted, cut=self.root + cut, length=cut,
+                                    modern=self.inputs[4][winner][0] >= 600),
+                       dict(capacity=1024, required=required, withinCapacity=True)],
+                      label + ' greatest work, tie and cutoff selection')
+                if label == 'shorter-more-work':
+                    end_light, work_light, *_ = self.inputs[4]['live-h602']
+                    end_heavy, work_heavy, *_ = self.inputs[4][winner]
+                    require(winner == 'heavy600' and end_heavy < end_light and work_heavy > work_light and cut == 0,
+                            'fork must distinguish greatest work from height across activation')
+
+    def install_selection(self, step, row, accepted, added):
+        op, fields = step.op, step.fields
+        if op == 'policy':
+            self.limits = fields['limits']
+            self.revision += 1
+        elif op == 'receive':
+            name = fields['notice']
+            self.ranks[name] = len(self.ranks)
+            equal(row['rank'], self.ranks[name], step.label + ' stored physical rank')
+            self.revision += 1
+        elif op == 'check' and step.status == 'checked':
+            (name, _), = accepted
+            equal(row['rank'], fields['rank'], step.label + ' completed rank')
+            self.tips[name] = added + self.tips[self.blocks[name].parent]
+            self.generation += 1
+            self.revision += 1
+        elif op == 'inspect':
+            name = next(k for k, v in self.ranks.items() if v == fields['rank'])
+            equal(row['rank'], fields['rank'], step.label + ' inspected rank')
+            self.prepared_state[name] = state_check(row['detail'], self.lane, self.inputs, name, self.images)
+        elif op == 'detach':
+            cut = len(path_to(self.blocks, step.active))
+            self.active = self.active[:cut]
+            count = max(0, self.root + cut - 599)
+            self.assurance = self.assurance[-count:] if count else []
+            self.generation += 1
+        elif op == 'publish' and step.status != 'stale':
+            # Publication reruns the chosen suffix; a no-op preserves the
+            # assurance already installed, independently of the current mode.
+            count = len(step.attempts) + (step.status == 'blocked')
+            self.generation += count or 1
+            if step.status == 'published':
+                keep = self.cut(step.active)
+                retained = max(0, self.root + keep - 599)
+                self.active = self.active[:keep] + accepted
+                self.assurance = added + (self.assurance[-retained:] if retained else [])
+                self.publications += bool(accepted)
+        elif op == 'batchMode':
+            self.generation += 1
+            self.revision += 1
+
+
+FILES = ('requests.jsonl', 'replies.jsonl', 'stderr.log')
+
+
+def lane_files(root):
+    require({p.name for p in root.iterdir()} == set(FILES), 'lane file roster: ' + root.name)
+    return {f: seal(root / f) for f in FILES}
+
+
+def read_line(stream):
+    line = stream.readline(32 * 1024 * 1024 + 1)
+    require(line.endswith(b'\n'), 'missing, truncated or overlong worker response')
+    return decode(line)
+
+
+def check_lane(out, name, inputs, images):
+    lane = LANES[name]
+    with (out / 'requests.jsonl').open('rb') as sent, (out / 'replies.jsonl').open('rb') as received:
+        last = read_line(received)
+        check_start(last, lane, inputs)
+        replay = Replay(lane, inputs, last, images)
+        history = {}
+        for step in steps(name):
+            equal_line = request(step, lane, inputs[0], last, history)
+            require(sent.readline() == equal_line, name + '/' + step.label + ': missing or changed worker request')
+            last = read_line(received)
+            try:
+                replay.consume(step, last)
+            except (ValueError, KeyError, TypeError) as err:
+                raise ValueError(f'{name}/{step.label}: {err}') from err
+            history[step.label] = {k: last.get(k) for k in ('owner', 'ticket')}
+        require(not sent.read(1) and not received.read(1), name + ': extraneous exchanges')
+    return dict(session=replay.session, installed=last['height'], publications=replay.publications,
+                cap=lane.cap, attempts=len(replay.rows),
+                individualCalls=sum(len(r['individual'] or []) for r in replay.rows),
+                coefficientBytes=sum(16 * r['prefix'] for r in replay.rows))
+
+
+def provenance(source):
+    return {name: seal(source / name) for name in SOURCE_FILES}
+
+
+def checked_inputs(out):
+    require({str(p.relative_to(out)) for p in out.rglob('*') if p.is_file()} == set(PINS), 'original input roster')
+    for name, pin in PINS.items():
+        equal(seal(out / name)['sha256'], pin, name + ' original input seal')
+    return {domain: objects(out, domain) for domain in ('legacy', 'fork')}
+
+
+def actor_records(records):
+    require(records.keys() == ACTOR_NAMES.keys(), 'actor roster')
+    for name, row in records.items():
+        keys(row, 'file bytes sha256', name + ' actor identity')
+        require(row['file'] == ACTOR_NAMES[name] and type(row['bytes']) is int and row['bytes'] > 0,
+                name + ' real actor identity')
+        hex_bytes(row['sha256'], 32)
+        if name in PINNED_ACTORS:
+            equal(row['sha256'], PINNED_ACTORS[name], name + ' exact actor')
+
+
+def check(root, packet=None, source=None):
+    """Existing delivery lane signature `check(root, packet, source)`; no imports from the packet."""
+    out = Path(root) if packet is None else Path(root) / packet
+    source = ROOT if source is None else Path(root) / source
+    require(seal(Path(__file__).resolve()) == seal(source / CHECKER), 'selected reader identity')
+    manifest = decode((out / 'run.json').read_bytes())
+    keys(manifest, 'format actors sources lanes', 'publication manifest')
+    equal([manifest['format'], manifest['sources']], [FORMAT, provenance(source)], 'selected worker sources')
+    actor_records(manifest['actors'])
+    require(manifest['lanes'].keys() == LANES.keys(), 'missing or substituted publication lane')
+    inputs = checked_inputs(out / 'inputs')
+    images = {}
+    report = {}
+    sessions = set()
+    for name, lane in LANES.items():
+        path = out / 'lanes' / name
+        saved = manifest['lanes'][name]
+        equal(saved, dict(argv=invocation(lane, manifest['actors'], manifest['sources']), exit=0, files=lane_files(path)),
+              name + ' worker execution association')
+        result = check_lane(path, name, inputs[lane.domain], images)
+        require(result['session'] not in sessions, 'session restart reused an old owner')
+        sessions.add(result['session'])
+        report[name] = result
+    require({p.name for p in (out / 'lanes').iterdir()} == set(LANES), 'unexpected lane directory')
+    return dict(scope='configured fixture publication/retained selection; fresh sessions, observed not lifetime guarantees',
+                format=FORMAT, actors=manifest['actors'], lanes=report,
+                experimentCap=sum(lane.cap for lane in LANES.values()),
+                conditionalGuarantee='conditional only, outside the union of charged batch bad events')
+
+
+def run(args):
+    source, out = args.source.resolve(), args.out.resolve()
+    paths = {k: (getattr(args, k) or (source / 'lean/.lake/build/bin' / ACTOR_NAMES[k])).resolve()
+             for k in ACTOR_NAMES}
+    actors = {k: {'file': path.name, **seal(path)} for k, path in paths.items()}
+    actor_records(actors)
+    source_ids = provenance(source)
+    manifest_path = out / 'run.json'
+    if manifest_path.exists():
+        manifest = decode(manifest_path.read_bytes())
+        equal([manifest['format'], manifest['actors'], manifest['sources']], [FORMAT, actors, source_ids],
+              'retry must use the same selected workers, native actors and sources')
+    else:
+        out.mkdir(parents=True, exist_ok=False)
+        stage_inputs(out / 'inputs', source, args.prior, args.fork, args.controls)
+        (out / 'lanes').mkdir()
+        manifest = dict(format=FORMAT, actors=actors, sources=source_ids, lanes={})
+        manifest_path.write_bytes(wire(manifest))
+    inputs = checked_inputs(out / 'inputs')
+    wanted = args.lanes if args.lanes is not None else (name for name in LANES if name not in manifest['lanes'])
+    for name in wanted:
+        require(name not in manifest['lanes'], name + ' already captured; do not repeat it')
+        lane = LANES[name]
+        output = out / 'lanes' / name
+        # A failed lane retains exact partial streams. Move it out of the
+        # packet, then ask for this named lane only; completed lanes are reused.
+        require(not output.exists(), 'move incomplete lane outside the packet before retry: ' + str(output))
+        receipt = run_lane(output, name, source, paths,
+                           invocation(lane, actors, source_ids), inputs[lane.domain], args.timeout)
+        manifest['lanes'][name] = receipt
+        manifest_path.write_bytes(wire(manifest))
+        check_lane(output, name, inputs[lane.domain], {})
+    if manifest['lanes'].keys() == LANES.keys():
+        return check(out, source=source)
+    return {'captured': sorted(manifest['lanes']), 'remaining': sorted(LANES.keys() - manifest['lanes'].keys())}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='operation', required=True)
+    capture = sub.add_parser('run', help='run named worker lanes against the pinned source inputs')
+    capture.add_argument('--out', type=Path, required=True)
+    capture.add_argument('--source', type=Path, default=ROOT)
+    for name in ('prior', 'fork', 'controls', *PINNED_ACTORS):
+        capture.add_argument('--' + name, type=Path, required=True)
+    for program in ('acceptance', 'selection'):
+        capture.add_argument('--' + program, type=Path)
+    capture.add_argument('--lanes', nargs='+', choices=LANES)
+    capture.add_argument('--timeout', type=int, default=600, help='seconds per worker reply, including initial replay')
+    read = sub.add_parser('check', help='reconsume a complete, relocated publication packet')
+    read.add_argument('--out', type=Path, required=True)
+    read.add_argument('--source', type=Path, default=ROOT)
+    args = parser.parse_args()
+    answer = run(args) if args.operation == 'run' else check(args.out, source=args.source.resolve())
+    print(json.dumps(answer, sort_keys=True, indent=2, allow_nan=False))
+
+
+if __name__ == '__main__':
+    main()
