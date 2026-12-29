@@ -3,11 +3,11 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Acceptance
-import all Zcash.Runtime.NU8PedersenHistorical
 import all Zcash.Runtime.NU8RedJubjubAttempt
 import all Zcash.Experimental.NU8.Acceptance.BatchProofs
 import Zcash.Runtime.NU8ProtocolPedersen
 import all Zcash.Runtime.NU8RedJubjubCollector
+import all Zcash.Runtime.NU8BatchWire
 public import Zcash.Experimental.NU8.Selection.BatchPublication
 public import Zcash.Runtime.NU8BatchWire
 public import Zcash.Runtime.NU8Acceptance
@@ -77,11 +77,15 @@ successful claim of the hooks read by the worker immediately afterwards. -/
 structure BatchReadback (p : NU8Acceptance.Providers) (session : Nat) (h : NU8BatchOwner.Handle)
     (q : Scope) (out : Ready q) where private mk ::
   configuration : Configuration
+  traceLog : IO.Ref (Array Json)
+  workerAt : World
+  workerDone : World
   entered : World
   validated : World
   claiming : World
   claimed : World
   private hooks : NU8Acceptance.BatchLifetime
+  private attempted : NU8Acceptance.attemptUsing p session traceLog id (some h) q workerAt = .ok (.ok out) workerDone
   validation : validateBatchM (configuration.backend p session h) q entered = .ok (.ok out) validated
   private loaded : (configuration.lifetime.get : IO _) validated = .ok (some hooks) claiming
   private claim : hooks.claim claiming = .ok true claimed
@@ -116,11 +120,13 @@ theorem BatchReadback.owner_claim {p session h q out plan} (a : BatchReadback p 
   have same := Option.some.inj (EST.Out.ok.inj (read.symm.trans a.loaded)).1
   simpa only [← same,lifetimeHooks] using a.claim
 
-/-- In particular, even before interpreting the reference, the worker
-returned only after the actual loaded claim action returned true. -/
+/-- The actual claim action obtained from the worker's private lifetime cell. -/
+def BatchReadback.claimAction {p session h q out} (a : BatchReadback p session h q out) : IO Bool :=
+  a.hooks.claim
+
 theorem BatchReadback.claim_returned {p session h q out} (a : BatchReadback p session h q out) :
-    ∃ call : IO Bool, call a.claiming = .ok true a.claimed :=
-  ⟨a.hooks.claim,a.claim⟩
+    a.claimAction a.claiming = .ok true a.claimed :=
+  a.claim
 
 theorem BatchReadback.session_eq {p session h q out} (a : BatchReadback p session h q out) :
     a.backend.session = session := by
@@ -142,10 +148,25 @@ theorem BatchReadback.build_eq {p session h q out} (a : BatchReadback p session 
   cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
     simp only [BatchReadback.backend,Configuration.backend,hp,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
 
-private theorem checked_attempt {p session traces h q out}
-    (ok : Returned (NU8Acceptance.attemptUsing p session traces id (some h) q) (.ok out)) :
-    Nonempty (BatchReadback p session h q out) := by
-  obtain ⟨s,t,ran⟩ := ok
+set_option linter.auxLemma false in
+private theorem finally_at {x : IO α} {cleanup : IO β} {s t : World}
+    (ran : tryFinally x cleanup s = .ok a t) : ∃ w, x s = .ok a w := by
+  obtain ⟨pair,_,ran,done⟩ := returned_bind
+    (x := MonadFinally.tryFinally' x (fun _ => cleanup)) (f := fun p => pure p.1) ran
+  have result : pair.1 = a := (EST.Out.ok.inj done).1
+  simp only [MonadFinally.tryFinally',instMonadFinallyEIO._aux_1] at ran
+  split at ran
+  · rename_i value w got
+    split at ran
+    · have valueEq : value = pair.1 := congrArg Prod.fst (EST.Out.ok.inj ran).1
+      exact ⟨w,(valueEq.trans result) ▸ got⟩
+    · cases ran
+  · split at ran <;> cases ran
+
+private theorem checked_attempt {p session traces h q out start finish}
+    (returned : NU8Acceptance.attemptUsing p session traces id (some h) q start = .ok (.ok out) finish) :
+    ∃ a : BatchReadback p session h q out, a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish := by
+  have ran := returned
   unfold NU8Acceptance.attemptUsing at ran
   dsimp only at ran
   obtain ⟨job,_,_,go⟩ := returned_bind ran
@@ -165,7 +186,7 @@ private theorem checked_attempt {p session traces h q out}
         obtain ⟨saplingSignatures,_,_,go⟩ := returned_bind go
         obtain ⟨actionSignatures,_,_,go⟩ := returned_bind go
         obtain ⟨limits,_,_,go⟩ := returned_bind go
-        obtain ⟨lifetime,u,_,go⟩ := returned_bind go
+        obtain ⟨lifetime,validateAt,_,go⟩ := returned_bind go
         let config : Configuration := ⟨job,sapling,action,stages,log,saplingSignatures,actionSignatures,
           limits,lifetime⟩
         obtain ⟨terminal,w,claim,tail⟩ := returned_bind go
@@ -195,7 +216,7 @@ private theorem checked_attempt {p session traces h q out}
               obtain ⟨_,_,_,tail⟩ := returned_bind tail -- success details
               obtain ⟨_,_,_,last⟩ := returned_bind tail -- report success
               exact (EST.Out.ok.inj last).1
-        obtain ⟨s,t,claim⟩ := NU8PedersenHistorical.finallyReturn ⟨u,w,claim⟩
+        obtain ⟨_,claim⟩ := finally_at claim
         obtain ⟨candidate,validatedWorld,ran,claim⟩ := returned_bind claim
         cases candidate with
         | error f =>
@@ -220,8 +241,9 @@ private theorem checked_attempt {p session traces h q out}
               have validated := NU8RedJubjub.catch_success ran
               change (if p.localPedersen then ProtocolPedersen.withProfile q
                 (validateBatchM (config.backend p session h) q)
-                else validateBatchM (config.backend p session h) q) s = .ok (.ok out) validatedWorld at validated
-              refine ⟨⟨config,s,validatedWorld,u,v,owner,?_,loaded,claimedCall⟩⟩
+                else validateBatchM (config.backend p session h) q) validateAt = .ok (.ok out) validatedWorld at validated
+              refine ⟨⟨config,traces,start,finish,validateAt,validatedWorld,u,v,owner,returned,?_,loaded,claimedCall⟩,
+                rfl,rfl,rfl⟩
               split at validated
               · unfold ProtocolPedersen.withProfile at validated
                 split at validated
@@ -243,10 +265,21 @@ implementation or a worker available without a live owner. -/
 def batchAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json))
     (h : NU8BatchOwner.Handle) : Retained.Checker IO := NU8Acceptance.attemptUsing p session traces id (some h)
 
+theorem BatchReadback.attempt_returned {p session h q out} (a : BatchReadback p session h q out) :
+    batchAttempt p session a.traceLog h q a.workerAt = .ok (.ok out) a.workerDone :=
+  a.attempted
+
+theorem batch_returned_at {p session traces h q out start finish}
+    (ok : batchAttempt p session traces h q start = .ok (.ok out) finish) :
+    ∃ a : BatchReadback p session h q out, a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish :=
+  checked_attempt ok
+
 theorem batch_returned {p session traces h q out}
     (ok : Returned (batchAttempt p session traces h q) (.ok out)) :
-    Nonempty (BatchReadback p session h q out) :=
-  checked_attempt ok
+    Nonempty (BatchReadback p session h q out) := by
+  obtain ⟨_,_,ran⟩ := ok
+  obtain ⟨a,_,_,_⟩ := batch_returned_at ran
+  exact ⟨a⟩
 
 /-- The plan, header, typed answers and state construction reached by the
 configured backend that actually validated the child. -/
@@ -327,9 +360,10 @@ private theorem collected_wire {p h config plan r}
   dsimp only at ok
   split at ok
   case' h_2 =>
-    obtain ⟨s,t,ok⟩ := ok
+    obtain ⟨s,_,ok⟩ := ok
     obtain ⟨_,u,_,afterPool⟩ := returned_bind ok
-    replace ok := NU8PedersenHistorical.finallyReturn ⟨u,t,afterPool⟩
+    obtain ⟨v,used⟩ := finally_at afterPool
+    have ok : Returned _ (Except.ok r : Except Failure (Batch.Answers plan)) := ⟨u,v,used⟩
   all_goals
     obtain ⟨_,s,t,ok⟩ := withTransparent_returned ok
     obtain ⟨trace,_,_,ok⟩ := returned_bind ok
@@ -363,6 +397,164 @@ private theorem collected_wire {p h config plan r}
 theorem Reached.wire {p session h q out} {a : BatchReadback p session h q out} (r : Reached a) :
     Nonempty (WireReached p h a.configuration _ r.answers.shielded) :=
   collected_wire r.collected
+
+private def OwnerReplies (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token plan)
+    (rows : List (Batch.Reply plan)) : Prop :=
+  ∀ (group : Batch.Group plan) (residual : Batch.Residual) (cert : Positive group),
+    .aggregate group residual cert ∈ rows → Returned (NU8BatchOwner.run h live group) (.ok (.inr cert))
+
+private theorem OwnerReplies.push_individual {plan h live} {initial : Array (Batch.Reply plan)}
+    (old : OwnerReplies h live initial.toList) (evidence : MixedShielded.Evidence) (mark : Bool) :
+    OwnerReplies h live (initial.push (.individual evidence mark)).toList := by
+  intro group residual cert seen
+  simp only [Array.toList_push,List.mem_append,List.mem_singleton] at seen
+  rcases seen with found | impossible
+  · exact old group residual cert found
+  · cases impossible
+
+private theorem io_bind_assoc {x : IO α} {f : α → IO β} {g : β → IO γ} {s : World} :
+    ((x >>= f) >>= g) s = (x >>= fun a => f a >>= g) s := by
+  change EST.bind (EST.bind x f) g s = EST.bind x (fun a => EST.bind (f a) g) s
+  cases hx : x s <;> simp only [EST.bind,hx]
+
+private theorem wire_owner_replies {plan} {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token plan}
+    {limits native trace full residual s t rows}
+    (ran : NU8BatchWire.run h live limits native trace full residual s = .ok (.ok rows) t) :
+    OwnerReplies h live rows := by
+  unfold NU8BatchWire.run at ran
+  dsimp only at ran
+  cases requestResult : plan.shielded.zipIdx.mapM (NU8BatchWire.request plan limits)
+  case error e => simp only [requestResult] at ran; cases ran
+  case' ok requests => simp only [requestResult] at ran
+  obtain ⟨received,s,receivedCall,ran⟩ := returned_bind ran
+  clear receivedCall
+  cases received with
+  | error e => cases ran
+  | ok packets =>
+    replace ran := NU8RedJubjub.skipPure ran
+    generalize requests.zip packets = steps at ran
+    generalize empty : (#[] : Array (Batch.Reply plan)) = initial at ran
+    have old : OwnerReplies h live initial.toList := by
+      subst initial
+      simp [OwnerReplies]
+    clear empty
+    induction steps generalizing s initial with
+    | nil =>
+      cases (EST.Out.ok.inj ran).1
+      exact old
+    | cons step steps ih =>
+      obtain ⟨request,packet⟩ := step
+      simp only [List.forIn_cons] at ran
+      rw [io_bind_assoc] at ran
+      obtain ⟨step,w,visit,rest⟩ := returned_bind ran
+      cases groupAt : request.group
+      case' none =>
+        simp only [groupAt] at visit
+        cases decoded : NU8MixedShieldedWire.decodeEvidence packet
+        case' error => simp only [decoded] at visit
+        case' ok evidence =>
+          simp only [decoded] at visit
+          replace visit := NU8RedJubjub.skipPure visit
+          obtain ⟨result,_,_,visit⟩ := returned_bind visit
+          cases result
+          case' ok =>
+            replace visit := NU8RedJubjub.skipPure visit
+            cases checked : Batch.check request.position request.job (.individual evidence false : Batch.Reply plan)
+            case' error => simp only [checked] at visit
+            case' ok =>
+              simp only [checked] at visit
+              cases (EST.Out.ok.inj visit).1
+              exact ih _ _ rest (old.push_individual _ _)
+      case' some group =>
+        simp only [groupAt] at visit
+        cases decoded : NU8MixedShieldedWire.decodeResidual packet
+        case' error => simp only [decoded] at visit
+        case' ok evidence =>
+          simp only [decoded] at visit
+          replace visit := NU8RedJubjub.skipPure visit
+          match cards : evidence.receipts with
+          | [proof,binding] =>
+            simp only [cards] at visit
+            let observed : Batch.Residual := ⟨evidence.derived,proof,binding⟩
+            by_cases associated : Batch.Residual.associated group observed = true
+            case' neg => simp only [observed,associated] at visit
+            case' pos =>
+              simp only [observed,associated] at visit
+              by_cases accepted : observed.accepted = true
+              case' neg => simp only [observed,accepted,↓reduceIte] at visit
+              case' pos =>
+                simp only [observed,accepted] at visit
+                obtain ⟨result,callAt,_,visit⟩ := returned_bind visit
+                cases result
+                case' ok =>
+                  obtain ⟨outcome,callDone,reached,visit⟩ := returned_bind visit
+                  cases outcome
+                  case' ok answer =>
+                    cases answer
+                    case' inl receipts =>
+                      replace visit := NU8RedJubjub.skipPure visit
+                      cases checked : Batch.check request.position request.job
+                        (.individual ⟨evidence.derived,proof :: receipts ++ [binding]⟩ true : Batch.Reply plan)
+                      case' error => simp only [checked] at visit
+                      case' ok =>
+                        simp only [checked] at visit
+                        cases (EST.Out.ok.inj visit).1
+                        exact ih _ _ rest (old.push_individual _ _)
+                    case' inr certificate =>
+                      replace visit := NU8RedJubjub.skipPure visit
+                      cases checked : Batch.check request.position request.job
+                        (.aggregate group ⟨evidence.derived,proof,binding⟩ certificate)
+                      case' error => simp only [checked] at visit
+                      case' ok =>
+                        simp only [checked] at visit
+                        cases (EST.Out.ok.inj visit).1
+                        apply ih _ _ rest
+                        intro g e cert seen
+                        simp only [Array.toList_push,List.mem_append,List.mem_singleton] at seen
+                        rcases seen with found | exactRow
+                        · exact old g e cert found
+                        · cases exactRow
+                          exact ⟨callAt,callDone,reached⟩
+            all_goals
+              cases (EST.Out.ok.inj visit).1
+              cases rest
+          | [] | [_] | _ :: _ :: _ :: _ =>
+            simp only [cards] at visit
+            cases (EST.Out.ok.inj visit).1
+            cases rest
+      all_goals
+        cases (EST.Out.ok.inj visit).1
+        cases rest
+
+/-- Each used aggregate certificate came from an actual `run` on the same
+owner/token, with the exact indexed positive returned by the wire loop. -/
+theorem WireReached.owner_returned {p h config plan rows} (w : WireReached p h config plan rows)
+    {group : Batch.Group plan} {residual : Batch.Residual} {cert : Positive group}
+    (seen : .aggregate group residual cert ∈ rows) :
+    Returned (NU8BatchOwner.run h w.live group) (.ok (.inr cert)) :=
+  wire_owner_replies w.answered group residual cert seen
+
+/-- Every used row/request pair belongs to a positive returned by the live
+owner on this candidate. This is the owner-call input to the ledger
+adequacy theorem, not an assertion about an arbitrary actor snapshot. -/
+theorem WireReached.entry_returned {p h config plan rows} (w : WireReached p h config plan rows)
+    {entry : OwnedEntry} (found : entry ∈ rows.flatMap Batch.Reply.entries) :
+    ∃ (group : Batch.Group plan) (cert : Positive group), entry ∈ cert.entries ∧
+      Returned (NU8BatchOwner.run h w.live group) (.ok (.inr cert)) := by
+  obtain ⟨answer,seen,member⟩ := List.mem_flatMap.mp found
+  cases answer with
+  | individual => simp [Batch.Reply.entries] at member
+  | aggregate group residual cert => exact ⟨group,cert,member,w.owner_returned seen⟩
+
+theorem Reached.owner_entries {p session h q out} {a : BatchReadback p session h q out}
+    (r : Reached a) :
+    ∃ w : WireReached p h a.configuration _ r.answers.shielded,
+      ∀ entry ∈ out.assurance.entries,
+        ∃ (group : Batch.Group _) (cert : Positive group), entry ∈ cert.entries ∧
+          Returned (NU8BatchOwner.run h w.live group) (.ok (.inr cert)) := by
+  obtain ⟨w⟩ := r.wire
+  refine ⟨w,fun entry found => w.entry_returned ?_⟩
+  simpa only [r.assurance,Batch.Answers.entries] using found
 
 theorem Reached.header_returned {p session h q out} {a : BatchReadback p session h q out}
     (r : Reached a) :
@@ -399,22 +591,31 @@ structure Semantics (m : Meaning) {p session h q out} {a : BatchReadback p sessi
   observations : Batch.Boundary m p.scripts.pq.identity _ r.answers
   trees : Trees.construct m.pedersen m.sinsemilla r.work.effects.inputs = .ok r.trees
 
+private theorem BatchReadback.hashes {m : Meaning} {p session h q out}
+    (a : BatchReadback p session h q out) (sha : m.sha = Digest.sha) :
+    Block.Batch.ShaSuccess m.sha (Block.Staged.shaChannel q.input.job a.backend.ordinary.send) := by
+  rw [sha,a.hash_eq]
+  exact Digest.truth Digest.sha q.input.job
+
 theorem Reached.sound {m p session h q out} {a : BatchReadback p session h q out}
     (r : Reached a) (law : Semantics m r) (prior : Fidelity m q.before)
     (outside : ¬ TranscriptBad out.batch) : Source m q out.after := by
-  have hashes : Block.Batch.ShaSuccess m.sha (Block.Staged.shaChannel q.input.job a.backend.ordinary.send) := by
-    rw [law.sha,a.hash_eq]
-    exact Digest.truth Digest.sha q.input.job
   have safe : ¬ TranscriptBad r.answers.observations := by
     simpa [Ready.batch,Assurance.batch,r.assurance,r.answers.entries_exact] using outside
   have executed : Execution m.sha m.pedersen m.sinsemilla a.backend.ordinary.build q
       r.reply r.answers.counterfactual out r.candidate r.work r.authorized r.trees r.history :=
-    ⟨r.stages.domain,Economics.staged_sound hashes r.stages.prepared,r.stages.plan,
+    ⟨r.stages.domain,Economics.staged_sound (a.hashes law.sha) r.stages.prepared,r.stages.plan,
       Batch.authorize_counterfactual r.authorization safe,law.trees,r.stages.history,r.stages.same,
       r.stages.result,r.stages.charges⟩
   have boundary := a.build_eq.symm ▸ law.observations
   exact ⟨_,_,_,_,_,_,_,executed.sound prior (r.header_sound law.header)
     (boundary.interpreted (Batch.authorize_checked r.authorization))⟩
+
+theorem Reached.step {m p session h q out} {a : BatchReadback p session h q out}
+    (r : Reached a) (law : Semantics m r) (outside : ¬ TranscriptBad out.batch) :
+    Selection.ModernStep m q out.after := by
+  exact Selection.staged_step_exact r.stages.domain (Economics.staged_sound (a.hashes law.sha) r.stages.prepared)
+    r.stages.plan (r.header_sound law.header) r.stages.result (fun prior => r.sound law prior outside)
 
 /-- Interpret an actual configured opt-in worker return. Its live claim and
 final validation are obtained by readback, not required as laws. -/
@@ -431,21 +632,34 @@ theorem batch_worker_sound {m p session traces h q out}
 successful return necessarily passed its one-shot live owner claim *after*
 the real indexed validator returned the exact same `Ready`. No report or
 result readback can replace it between the claim and publication. -/
+theorem worker_readback_at {p session traces q out s t}
+    (ok : selectedAttempt p session traces q s = .ok (.ok out) t) :
+    (∃ start, ordinaryAttempt p session traces q start = .ok (.ok out) t) ∨
+      ∃ (h : NU8BatchOwner.Handle) (mode : Mode) (a : BatchReadback p session h q out),
+        p.batch = some h ∧ NU8BatchOwner.mode h s = .ok (some mode) a.workerAt ∧
+        a.traceLog = traces ∧ a.workerDone = t := by
+  have ran := ok
+  unfold selectedAttempt NU8Acceptance.attemptSelected at ran
+  cases selected : p.batch with
+  | none => exact Or.inl ⟨s,by simpa only [selected,ordinaryAttempt] using ran⟩
+  | some h =>
+    simp only [selected] at ran
+    obtain ⟨mode,u,readMode,after⟩ := returned_bind ran
+    cases mode with
+    | none => exact Or.inl ⟨u,after⟩
+    | some mode =>
+      obtain ⟨a,logs,start,finish⟩ := checked_attempt after
+      exact Or.inr ⟨h,mode,a,rfl,by rw [start]; exact readMode,logs,finish⟩
+
 theorem worker_readback {p session traces q out}
     (ok : Returned (selectedAttempt p session traces q) (.ok out)) :
     Returned (ordinaryAttempt p session traces q) (.ok out) ∨
       ∃ h, p.batch = some h ∧ (∃ mode, Returned (NU8BatchOwner.mode h) (some mode)) ∧
         Nonempty (BatchReadback p session h q out) := by
   obtain ⟨s,t,ran⟩ := ok
-  unfold selectedAttempt NU8Acceptance.attemptSelected at ran
-  cases selected : p.batch with
-  | none => exact Or.inl ⟨s,t,by simpa only [selected,ordinaryAttempt] using ran⟩
-  | some h =>
-    simp only [selected] at ran
-    obtain ⟨mode,u,readMode,after⟩ := returned_bind ran
-    cases mode with
-    | none => exact Or.inl ⟨u,t,after⟩
-    | some mode => exact Or.inr ⟨h,rfl,⟨mode,s,u,readMode⟩,checked_attempt ⟨u,t,after⟩⟩
+  rcases worker_readback_at ran with ⟨start,ordinary⟩ | ⟨h,mode,a,selected,modeCall,_,_⟩
+  · exact Or.inl ⟨start,t,ordinary⟩
+  · exact Or.inr ⟨h,selected,⟨mode,s,a.workerAt,modeCall⟩,⟨a⟩⟩
 
 /-- An IO branch consumer supplies ordinary source preservation separately.
 The branch proof uses the opt-in meaning only after observing that this

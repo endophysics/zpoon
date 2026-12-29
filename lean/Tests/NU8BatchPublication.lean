@@ -77,6 +77,9 @@ example {m v root} (x : BatchPublication v)
 #print axioms Zcash.Runtime.NU8BatchPublication.batch_returned
 #print axioms Zcash.Runtime.NU8BatchPublication.BatchReadback.owner_claim
 #print axioms Zcash.Runtime.NU8BatchPublication.Reached.wire
+#print axioms Zcash.Runtime.NU8BatchPublication.Reached.owner_entries
+#print axioms Zcash.Runtime.NU8BatchPublication.Reached.step
+#print axioms Zcash.Runtime.NU8BatchPublication.worker_readback_at
 #print axioms Zcash.Runtime.NU8BatchPublication.batch_worker_sound
 #print axioms Zcash.Runtime.NU8BatchPublication.worker_readback
 #print axioms Zcash.Runtime.NU8BatchPublication.worker_source
