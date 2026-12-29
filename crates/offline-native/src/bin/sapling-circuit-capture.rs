@@ -401,10 +401,10 @@ fn save_witness(
     assert!(!matches_primary(kind, expected, &changed));
     assert!(!matches_primary(kind, expected, &assignment.input[1..]));
     assert!(!matches_primary(other, expected, &assignment.input));
+    changed[0] = assignment.input[0];
     changed.push(Scalar::one());
     assert!(!matches_primary(kind, expected, &changed));
     changed.pop();
-    changed.copy_from_slice(&assignment.input);
     let i = if kind == Kind::Spend { 6 } else { 1 };
     changed.swap(i, i + 1);
     assert!(!matches_primary(kind, expected, &changed));
