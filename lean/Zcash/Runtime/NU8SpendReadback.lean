@@ -236,11 +236,14 @@ private theorem delivered_trial (e : OwnedEntry) (checked : e.row.check e.reques
 its own charged and retired row, even if a later reservation was refused. -/
 public theorem ClosedLedger.reported {ledger : ClosedLedger} {s : OwnedSession ledger.cap}
     {path : s.Coordinates} {back : s.Replay (Owner.start ReservedChunk ledger.session ledger.cap) ledger.issued}
-    (recorded : ledger.replay s path = some back) (claimed : i ∈ ledger.conditionalTickets) :
+    (_recorded : ledger.replay s path = some back) (claimed : i ∈ ledger.conditionalTickets) :
     ledger.issued.length ≤ ledger.cap ∧
     ∃ e, back.entries[i]? = some e ∧ ledger.issued[i]? = some e.row ∧
       back.owner.issued.toList[i]? = some e.request ∧ e.row.sequence = i ∧ i ∈ back.owner.settled ∧
-      (∃ allocation extent, e.trial.input = .allocation allocation extent) ∧
+      e.row.gate.Allows ledger.session e.request ∧
+      e.row.aggregate = .reply ⟨.ok true, some (16 * e.request.opportunity.drawCount)⟩ ∧
+      (∃ allocation extent, e.row.allocation = .bytes allocation ∧
+        e.trial.input = .allocation allocation extent) ∧
       ∃ (full : e.request.opportunity.drawCount = e.request.opportunity.members.length)
         (d : Fin e.request.opportunity.members.length → Zcash.Primitives.RedPallas.DecodedInputs),
         (∀ j : Fin e.request.opportunity.members.length, e.request.opportunity.members[j.val].decode = some (d j)) ∧
@@ -252,6 +255,6 @@ public theorem ClosedLedger.reported {ledger : ClosedLedger} {s : OwnedSession l
   | some e =>
     simp only [found, Option.map_some, Option.any_some] at yes
     have hit := delivered_trial e (back.checked e (List.mem_of_getElem? found)) yes
-    exact ⟨back.length_le, e, found, back.reported_range_equation found hit⟩
+    exact ⟨back.length_le, e, rfl, back.reported_range_equation found hit⟩
 
 end Zcash.Runtime.NU8SpendBatch
