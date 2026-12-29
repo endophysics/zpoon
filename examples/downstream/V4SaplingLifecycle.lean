@@ -55,28 +55,59 @@ theorem modernSpendCreator {sha hash sinsemilla path heightIndex edge ordinal in
     (initial : InitialRootAgreement tree edge.before.profile) (positive : w.value ≠ 0)
     (noCollision : ¬ SaplingPathCollision (((Branch.occurrences path).take heightIndex).take n) w)
     {v4 : SaplingV4.ProofModel}
-    (events : ∀ site creator, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
+    (events : ∀ site creatorEdge creator, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
       w.path.position.toNat w.oldCommitment.u site →
-      SelectedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n) site creator →
+      RetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) site creatorEdge creator →
       SaplingCreatorEvents (model.creatorModel v4) creator) :
-    ∃ site creator assignment opening,
-      VerifiedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
-        w.oldCommitment.u site creator (model.creatorModel v4) assignment opening ∧
-      (∀ projection (v4View : Zcash.Transaction.V4.View),
-        MixedBlockProjection.Source sha hash ⟨site.block.raw, 0, site.block.raw.size⟩ projection →
-        projection.view.transactions[site.ordinal]? = some (.v4 v4View) →
+    ∃ site creatorEdge creator assignment opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
+        w.oldCommitment.u site creatorEdge creator (model.creatorModel v4) assignment opening ∧
+      (∀ v4View : Zcash.Transaction.V4.View,
+        creatorEdge.result.commitments.projection.view.transactions[site.ordinal]? = some (.v4 v4View) →
         ∃ source receipt plan, creator.verification = .v4 source receipt plan ∧ source.transaction = v4View ∧
           v4.proofs ⟨source, receipt, plan⟩ = some assignment ∧
-          model.algorithms.outputProof outputKey creator.inputs.instanceValues (creator.proof.extract site.block.raw) ∧
+          model.algorithms.outputProof outputKey creator.inputs.instanceValues (creator.proof.extract creatorEdge.source.raw) ∧
           OutputMeaning Coordinates.group Concrete.primitives creator.inputs opening) := by
-  obtain ⟨site, origin⟩ := (selected.accepted.originOrCollision anchor positive).resolve_right noCollision
-  obtain ⟨creator, assignment, opening, certified, _⟩ :=
-    selected.accepted.matchCreator anchor initial origin (events site · origin)
-  refine ⟨site, creator, assignment, opening, certified, ?_⟩
-  intro projection v4View original indexed
-  obtain ⟨source, receipt, plan, exactV4, transaction⟩ := certified.callAt.v4 original indexed
-  have returned := certified.returned
+  obtain ⟨site, creatorEdge, creator, assignment, opening, certified, _⟩ :=
+    selected.matchCreator anchor initial positive noCollision events
+  refine ⟨site, creatorEdge, creator, assignment, opening, certified, ?_⟩
+  intro v4View indexed
+  obtain ⟨source, receipt, plan, exactV4, transaction⟩ := certified.callAt.v4 indexed
+  have returned := certified.verified.returned
   rw [exactV4] at returned
-  exact ⟨source, receipt, plan, exactV4, transaction, returned, certified.opening.verifiedProof, certified.meaning⟩
+  exact ⟨source, receipt, plan, exactV4, transaction, returned,
+    certified.callAt.raw ▸ certified.verified.opening.verifiedProof, certified.verified.meaning⟩
+
+/-- A V4 Spend's positive ordinary case keeps both full edges and the
+conditional ledger delta of its own witness assignment. -/
+theorem ordinaryV4Spend {sha hash sinsemilla path heightIndex edge ordinal index tx view spend call model alg red ws w n cut}
+    {creatorModel : SaplingCreatorModel}
+    (selected : RetainedV4SaplingLifecycle sha hash sinsemilla path heightIndex edge ordinal index tx view spend call model alg red ws w)
+    (anchor : RetainedSaplingAnchor sha hash ((Branch.occurrences path).take heightIndex) edge.before
+      spend.anchor call.inputs.anchor n cut)
+    (initial : InitialRootAgreement tree edge.before.profile) (positive : w.value ≠ 0)
+    (noCollision : ¬ SaplingPathCollision (((Branch.occurrences path).take heightIndex).take n) w)
+    (events : ∀ site creatorEdge creator, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
+      w.path.position.toNat w.oldCommitment.u site →
+      RetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) site creatorEdge creator →
+      SaplingCreatorEvents creatorModel creator)
+    (unambiguous : ∀ site creatorEdge creator assignment opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
+        w.oldCommitment.u site creatorEdge creator creatorModel assignment opening → ¬ SaplingOpening.ExtractionAmbiguity opening w)
+    (binding : ∀ site creatorEdge creator assignment opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
+        w.oldCommitment.u site creatorEdge creator creatorModel assignment opening → ¬ SaplingOpening.BindingFailure opening w) :
+    ∃ site creatorEdge creator assignment opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
+        w.oldCommitment.u site creatorEdge creator creatorModel assignment opening ∧
+      SaplingOpening.Agrees opening w ∧ edge.before.sapling.nullifiers[spend.nullifier]? = none ∧
+      (∀ previous, (PoolEffects.sourceContributions tx previous).sapling.delta = -ws.net) ∧
+      let txs := edge.result.commitments.projection.block.transactions
+      edge.after.sapling.valueBalance = edge.before.sapling.valueBalance -
+        ((txs.take ordinal).map Transaction.saplingBalance).sum - ws.net -
+        ((txs.drop (ordinal + 1)).map Transaction.saplingBalance).sum := by
+  obtain ⟨site, creatorEdge, creator, assignment, opening, verified, agrees, fresh, _, _, _, delta, installed⟩ :=
+    selected.consume anchor initial positive noCollision events unambiguous binding
+  exact ⟨site, creatorEdge, creator, assignment, opening, verified, agrees, fresh, delta, installed⟩
 
 end Downstream.V4SaplingLifecycle

@@ -57,21 +57,23 @@ theorem ordinary {sha hash sinsemilla path heightIndex edge ordinal index tx tra
     (positive : w.value ≠ 0)
     (noCollision : ¬ SaplingPathCollision (((Branch.occurrences path).take heightIndex).take n) w)
     {v4 : SaplingV4.ProofModel}
-    (events : ∀ site creator, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
+    (events : ∀ site creatorEdge creator, SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
       w.path.position.toNat w.oldCommitment.u site →
-      SelectedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n)
-        site creator → SaplingCreatorEvents (model.creatorModel v4) creator)
-    (unambiguous : ∀ site creator inventory opening,
-      VerifiedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
-        w.oldCommitment.u site creator (model.creatorModel v4) inventory opening → ¬ SaplingOpening.ExtractionAmbiguity opening w)
-    (binding : ∀ site creator inventory opening,
-      VerifiedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
-        w.oldCommitment.u site creator (model.creatorModel v4) inventory opening → ¬ SaplingOpening.BindingFailure opening w) :
+      RetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        site creatorEdge creator → SaplingCreatorEvents (model.creatorModel v4) creator)
+    (unambiguous : ∀ site creatorEdge creator inventory opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
+        w.oldCommitment.u site creatorEdge creator (model.creatorModel v4) inventory opening →
+      ¬ SaplingOpening.ExtractionAmbiguity opening w)
+    (binding : ∀ site creatorEdge creator inventory opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) w.path.position.toNat
+        w.oldCommitment.u site creatorEdge creator (model.creatorModel v4) inventory opening →
+      ¬ SaplingOpening.BindingFailure opening w) :
     let blocks := (Branch.occurrences path).take heightIndex
     let txs := edge.result.commitments.projection.block.transactions
-    ∃ cut site creator inventory opening,
+    ∃ cut site creatorEdge creator inventory opening,
       RetainedSaplingAnchor sha hash blocks edge.before spend.anchor call.inputs.anchor n cut ∧
-      VerifiedSaplingCreator sha hash (blocks.take n) w.path.position.toNat w.oldCommitment.u site creator
+      VerifiedRetainedSaplingCreator sha hash path (blocks.take n) w.path.position.toNat w.oldCommitment.u site creatorEdge creator
         (model.creatorModel v4) inventory opening ∧
       SaplingOpening.Agrees opening w ∧ edge.before.sapling.nullifiers[spend.nullifier]? = none ∧
       spend.nullifier = (Concrete.derive w).nullifier ∧
@@ -82,17 +84,16 @@ theorem ordinary {sha hash sinsemilla path heightIndex edge ordinal index tx tra
         ((txs.take ordinal).map Transaction.saplingBalance).sum - ws.net -
         ((txs.drop (ordinal + 1)).map Transaction.saplingBalance).sum := by
   obtain ⟨cut, atCut⟩ := selected.accepted.anchorChoice initial registered
-  obtain ⟨site, creator, inventory, opening, verified, agrees, fresh, _, _, nf, sig, _, _, installed⟩ :=
-    selected.accepted.consume atCut initial positive noCollision events unambiguous binding
-  exact ⟨cut, site, creator, inventory, opening, atCut, verified, agrees, fresh, nf, sig,
+  obtain ⟨site, creatorEdge, creator, inventory, opening, verified, agrees, fresh, _, nf, sig, _, _, installed⟩ :=
+    selected.consume atCut initial positive noCollision events unambiguous binding
+  exact ⟨cut, site, creatorEdge, creator, inventory, opening, atCut, verified, agrees, fresh, nf, sig,
     selected.accepted.transactionAccounting.2.1, installed⟩
 
--- A sibling at the same index (or absent altogether) cannot be selected,
--- even when its prefix and observed step are otherwise valid.
-example {sha hash blocks site creator}
-    (discarded : blocks[site.blockIndex]? ≠ some site.block) :
-    ¬ SelectedSaplingCreator sha hash blocks site creator :=
-  fun selected => discarded selected.atBlock
+-- A detached edge at the same coordinate cannot replace the retained one.
+example {sha hash path blocks site edge creator}
+    (discarded : path.records.reverse[site.blockIndex]? ≠ some edge) :
+    ¬ RetainedSaplingCreator sha hash path blocks site edge creator :=
+  fun selected => discarded selected.owned
 
 /-- Compare an already certified Spend against a later Spend in the added
 suffix without re-extracting the earlier call, assignment or witness. -/

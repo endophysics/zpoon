@@ -43,8 +43,9 @@ structure SaplingCreatorCall where
   inputs : OutputInputs
   proof : Span
 
-/-- The selected creator call is a row of the block at this exact history
-index, with its own parent history and verification transcript. -/
+/-- The Output call at an index in a projected history. This certifies a
+matching fixed execution; the projection alone does not identify a branch
+edge. Use `RetainedSaplingCreator` when the actual edge is available. -/
 structure SelectedSaplingCreator (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
     (blocks : List AcceptedOccurrence) (site : SaplingOutputCoordinate) (call : SaplingCreatorCall) : Prop where
   atBlock : blocks[site.blockIndex]? = some site.block
@@ -142,24 +143,30 @@ variable {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
   {ordinal index : Nat} {tx : Transaction} {transaction : TxView} {spend : Zcash.Pools.Sapling.Spend}
   {call : SaplingSpendCall} {model : BalanceModel} {assignment : Witnesses} {w : SpendWitness}
 
-theorem SaplingOutputAt.selectCreator {position leaf site}
+/-- Select the original Output row of a specified checked execution. Its
+parent, receipt time and accepted result are preserved in the selected call. -/
+theorem SaplingOutputAt.selectCreatorAtStep {position leaf site}
     (origin : SaplingOutputAt sha hash blocks position leaf site)
-    (history : FixedSaplingHistory sha hash tree blocks before) (initial : InitialRootAgreement tree before.profile) :
-    ∃ call, SelectedSaplingCreator sha hash blocks site call := by
+    (prior : FixedSaplingHistory sha hash tree (blocks.take site.blockIndex) before)
+    (observed : FixedSaplingStep sha hash tree before site.block.raw time result)
+    (owner : saplingRecord before site.block.raw result = site.block)
+    (initial : InitialRootAgreement tree before.profile) :
+    ∃ call, call.parent = before ∧ call.time = time ∧ call.result = result ∧
+      SelectedSaplingCreator sha hash blocks site call := by
   obtain ⟨projection, _, original, _, _, ⟨view, atView, atRow⟩, _, _⟩ := origin.original
-  obtain ⟨parent, time, result, prior, observed, owner, profile⟩ := history.outputOwner origin.atBlock
   have indexed := saplingSourceView_unique original observed.observation.source.1.1.commitments.projection ▸ atView
   have atTx : result.commitments.projection.block.transactions[site.ordinal]? = some site.tx := by
     rw [show result.commitments.projection.block = site.block.block from congrArg AcceptedOccurrence.block owner]
     exact origin.atTx
   have modern (transaction : TxView)
       (indexed : result.commitments.projection.view.transactions[site.ordinal]? = some transaction.supported) :
-      ∃ call, SelectedSaplingCreator sha hash blocks site call := by
+      ∃ call, call.parent = before ∧ call.time = time ∧ call.result = result ∧
+        SelectedSaplingCreator sha hash blocks site call := by
     obtain ⟨source, receipt, plan, inputs, proof, selected⟩ :=
-      observed.concreteOutput prior (profile ▸ initial) atTx indexed origin.atOutput
-    refine ⟨⟨parent, time, result, .modern source receipt plan, inputs, proof⟩, origin.atBlock, prior,
-      observed, owner, ?_⟩
-    change ConcreteOutputAt sha hash (blocks.take site.blockIndex) parent site.block.raw time result site.ordinal site.index
+      observed.concreteOutput prior initial atTx indexed origin.atOutput
+    refine ⟨⟨before, time, result, .modern source receipt plan, inputs, proof⟩, rfl, rfl, rfl,
+      origin.atBlock, prior, observed, owner, ?_⟩
+    change ConcreteOutputAt sha hash (blocks.take site.blockIndex) before site.block.raw time result site.ordinal site.index
       site.tx source.transaction site.cmu source receipt plan inputs proof
     rw [selected.accounting.same]
     exact selected
@@ -169,10 +176,20 @@ theorem SaplingOutputAt.selectCreator {position leaf site}
   | v4 =>
     obtain ⟨source, receipt, plan, inputs, row, selected⟩ :=
       observed.concreteV4Output prior atTx indexed origin.atOutput
-    exact ⟨⟨parent, time, result, .v4 source receipt plan, inputs, row.proofSpan⟩, origin.atBlock, prior,
-      observed, owner, ⟨row, selected.use.transaction.symm ▸ selected, rfl⟩⟩
+    exact ⟨⟨before, time, result, .v4 source receipt plan, inputs, row.proofSpan⟩, rfl, rfl, rfl,
+      origin.atBlock, prior, observed, owner, ⟨row, selected.use.transaction.symm ▸ selected, rfl⟩⟩
   | v5 view => exact modern (.v5 view) indexed
   | v6 view => exact modern (.v6 view) indexed
+
+/-- Select an execution in the scope of a projected historical witness.
+For a retained path, select against its full chronological edges instead. -/
+theorem SaplingOutputAt.selectCreator {position leaf site}
+    (origin : SaplingOutputAt sha hash blocks position leaf site)
+    (history : FixedSaplingHistory sha hash tree blocks before) (initial : InitialRootAgreement tree before.profile) :
+    ∃ call, SelectedSaplingCreator sha hash blocks site call := by
+  obtain ⟨_, _, _, prior, observed, owner, profile⟩ := history.outputOwner origin.atBlock
+  obtain ⟨call, _, _, _, selected⟩ := origin.selectCreatorAtStep prior observed owner (profile ▸ initial)
+  exact ⟨call, selected⟩
 
 theorem SaplingOutputAt.verifyCreator {position leaf site creator} {model : SaplingCreatorModel}
     (origin : SaplingOutputAt sha hash blocks position leaf site)
