@@ -203,10 +203,11 @@ public:
         ECC_Start();
         try {
             const boost::filesystem::path dir(params);
-            for (const ParameterFile& parameter : profile.parameters) (void)profile.ParameterPath(dir, parameter.name);
-            const boost::filesystem::path spend = dir / "sapling-spend.params";
-            const boost::filesystem::path output = dir / "sapling-output.params";
-            const boost::filesystem::path sprout = dir / "sprout-groth16.params";
+            // The profile also binds PHGR parameters for other actors, but
+            // 4.1.1 cannot load or verify PHGR proofs.
+            const auto spend = profile.ParameterPath(dir, "sapling-spend.params");
+            const auto output = profile.ParameterPath(dir, "sapling-output.params");
+            const auto sprout = profile.ParameterPath(dir, "sprout-groth16.params");
             sprout_vk = SproutVerificationKey(sprout);
             const auto a = spend.native(), b = output.native(), c = sprout.native();
             librustzcash_init_zksnark_params(reinterpret_cast<const codeunit*>(a.c_str()), a.size(), reinterpret_cast<const codeunit*>(b.c_str()), b.size(), reinterpret_cast<const codeunit*>(c.c_str()), c.size());
