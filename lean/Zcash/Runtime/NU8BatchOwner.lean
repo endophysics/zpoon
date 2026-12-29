@@ -181,6 +181,20 @@ private inductive ChunkAnswer (s : Opportunity) : Mode → Type where
   | positive (e : OwnedEntry) (sample : NativeSample s)
       (exact : e.observation = ⟨s, sample⟩) (yes : sample.reply.verdict = .ok true)
       (matching : sample.Matches) : ChunkAnswer s .conditional
+  | fallback (firstRejected : Nat) : ChunkAnswer s .conditional
+
+private def ChunkAnswer.individualCost {s : Opportunity} {mode : Mode} : ChunkAnswer s mode → Nat
+  | .positive .. => 0
+  | .audit .. | .fallback .. => s.members.length
+
+private def ChunkAnswer.entry? {mode : Mode} : ChunkAnswer s mode → Option OwnedEntry
+  | .positive e .. => some e
+  | .audit .. | .fallback .. => none
+
+private theorem ChunkAnswer.entry?_cast {mode mode' : Mode} (h : mode = mode') (a : ChunkAnswer s mode) :
+    (h ▸ a : ChunkAnswer s mode').entry? = a.entry? := by
+  cases h
+  rfl
 
 private structure Completed (s : Opportunity) (mode : Mode) where
   answer : ChunkAnswer s mode
@@ -237,12 +251,38 @@ private def complete (r : ReservedChunk) (left : Nat) (count : Nat)
             exact yes (Except.ok.inj same).symm
           let row := { row with individual := .reply (rs.map Receipt.accepted) }
           match first : firstRejected rs with
-          | some i => return (row, .error (.rejected s!"Ironwood SpendAuth Action {s.group.occurrence}:{i}"))
+          | some i => return (row, .ok ⟨hmode.symm ▸ ChunkAnswer.fallback i, next, rfl, allBytes⟩)
           | none => (notAll ((firstRejected_none Member.individual _).mp first)).elim
   else
     let loss := TicketLoss.transport s!"allocation length {bytes.size}"
     return ({ row with allocation := .missing loss, aggregate := .missing loss },
       .error (.operational "SpendAuth batch entropy allocation size"))
+
+private theorem complete_row (r : ReservedChunk) (left count : Nat)
+    (countExact : r.opportunity.drawCount = count) (history : ByteArray)
+    (allocation : Except Unit ByteArray) (row : TicketReadback) :
+    let out := (complete r left count countExact history allocation row).1
+    out.sequence = row.sequence ∧ out.gate = row.gate ∧ out.members = row.members := by
+  simp only [complete, Id.run]
+  repeat' first | exact ⟨rfl, rfl, rfl⟩ | contradiction | split
+
+private theorem complete_positive (r : ReservedChunk) (left count : Nat)
+    (countExact : r.opportunity.drawCount = count) (history : ByteArray)
+    (allocation : Except Unit ByteArray) (row : TicketReadback)
+    {done : Completed r.opportunity r.mode} {e : OwnedEntry}
+    (returned : (complete r left count countExact history allocation row).2 = .ok done)
+    (entry : done.answer.entry? = some e) :
+    e.request = r ∧ e.row = (complete r left count countExact history allocation row).1 := by
+  revert returned
+  simp only [complete, Id.run]
+  repeat' first
+    | (intro h; contradiction)
+    | (intro h; injection h with same; subst done
+       change (Eq.ndrec _ _ : ChunkAnswer r.opportunity r.mode).entry? = some e at entry
+       rw [ChunkAnswer.entry?_cast] at entry
+       first | contradiction
+             | (injection entry with same; subst e; exact ⟨rfl, rfl⟩))
+    | split
 
 private def runChunk (h : Handle) (t : Token p) (r : ReservedChunk) (left : Nat)
     (history : ByteArray) : IO (Except Acceptance.Failure (Completed r.opportunity r.mode)) := do
@@ -275,14 +315,20 @@ private structure PositiveSlice (g : Parallel.SpendBatch.Group p) (chunks : List
   entries : List OwnedEntry
   entriesExact : entries.map OwnedEntry.observation = observations
 
+/-- An individual rejection in conditional mode is a completed decision, not
+a refusal to collect. It is returned only after every chunk has completed. -/
 private def Collected (g : Parallel.SpendBatch.Group p) (mode : Mode) (chunks : List (List Member)) : Type :=
   match mode with
   | .strict => { rs : List Receipt // rs = serialReceipts Member.individual chunks.flatten }
-  | .conditional => PositiveSlice g chunks
+  | .conditional => Except Nat (PositiveSlice g chunks)
+
+private def Collected.entries : {mode : Mode} → Collected g mode chunks → List OwnedEntry
+  | .strict, _ | .conditional, .error _ => []
+  | .conditional, .ok r => r.entries
 
 private def Collected.nil (g : Parallel.SpendBatch.Group p) (mode : Mode) : Collected g mode [] := match mode with
   | .strict => ⟨[], rfl⟩
-  | .conditional => ⟨[], rfl, by simp, by simp, by simp, [], rfl⟩
+  | .conditional => .ok ⟨[], rfl, by simp, by simp, by simp, [], rfl⟩
 
 private def Collected.cons {g : Parallel.SpendBatch.Group p} {s : Opportunity} {mode : Mode}
     (same : s.plan = p ∧ s.group.position = g.position)
@@ -290,26 +336,28 @@ private def Collected.cons {g : Parallel.SpendBatch.Group p} {s : Opportunity} {
   match head with
   | .audit rs exactReceipts =>
     ⟨rs ++ tail.val, by simp [List.flatten_cons, serialReceipts, exactReceipts, tail.property]⟩
+  | .fallback i => .error i
   | .positive e sample exactEntry yes agree =>
-    { observations := ⟨s, sample⟩ :: tail.observations
-      ordered := by simp [tail.ordered]
-      bound := by
-        intro o member
-        rcases List.mem_cons.mp member with rfl | later
-        · exact same
-        · exact tail.bound o later
-      positive := by
-        intro o member
-        rcases List.mem_cons.mp member with rfl | later
-        · exact yes
-        · exact tail.positive o later
-      matching := by
-        intro o member
-        rcases List.mem_cons.mp member with rfl | later
-        · exact agree
-        · exact tail.matching o later
-      entries := e :: tail.entries
-      entriesExact := by simp [exactEntry, tail.entriesExact] }
+    (show Except Nat _ from tail).map fun rest =>
+      { observations := ⟨s, sample⟩ :: rest.observations
+        ordered := by simp [rest.ordered]
+        bound := by
+          intro o member
+          rcases List.mem_cons.mp member with rfl | later
+          · exact same
+          · exact rest.bound o later
+        positive := by
+          intro o member
+          rcases List.mem_cons.mp member with rfl | later
+          · exact yes
+          · exact rest.positive o later
+        matching := by
+          intro o member
+          rcases List.mem_cons.mp member with rfl | later
+          · exact agree
+          · exact rest.matching o later
+        entries := e :: rest.entries
+        entriesExact := by simp [exactEntry, rest.entriesExact] }
 
 private def walk (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) (admitted : g.WorkerAdmitted)
     (mode : Mode) (invocation : Nat) (funded : mode = .strict → g.members.length ≤ h.config.quota.val)
@@ -333,14 +381,17 @@ private def walk (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) (a
         exact Nat.add_le_add fits draws
       let more ← walk h t g admitted mode invocation funded (before ++ [head]) rest
         (by simpa only [List.append_assoc, List.singleton_append] using exact) done.next nextFits done.bytes
-        (match mode with | .strict => left - head.length | .conditional => left)
+        (left - done.answer.individualCost)
+      -- A later operational refusal takes precedence over any collected rejection.
       return more.map (Collected.cons ⟨rfl, rfl⟩ done.answer)
 
 private def Collected.result (g : Parallel.SpendBatch.Group p) (width : Width) :
-    (mode : Mode) → Collected g mode (g.chunks width) → Sum (List Receipt) (Positive g)
-  | .strict, rs => .inl rs.val
-  | .conditional, r => .inr ⟨r.observations,
-      r.ordered.trans (partition_exact width g.members), r.bound, r.positive, r.matching, r.entries, r.entriesExact⟩
+    (mode : Mode) → Collected g mode (g.chunks width) →
+      Except Acceptance.Failure (Sum (List Receipt) (Positive g))
+  | .strict, rs => .ok (.inl rs.val)
+  | .conditional, .error i => .error (.rejected s!"Ironwood SpendAuth Action {g.occurrence}:{i}")
+  | .conditional, .ok r => .ok (.inr ⟨r.observations,
+      r.ordered.trans (partition_exact width g.members), r.bound, r.positive, r.matching, r.entries, r.entriesExact⟩)
 
 private def collect (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) (mode : Mode) (invocation : Nat) :
     IO (Except Acceptance.Failure (Sum (List Receipt) (Positive g))) := do
@@ -355,7 +406,7 @@ private def collect (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p)
               fun m mem => of_decide_eq_true (List.all_eq_true.mp sizes m mem)⟩
             let out ← walk h t g admitted mode invocation funded [] (g.chunks h.config.width) rfl
               DrawHistory.empty (Nat.le_refl 0) ByteArray.empty h.config.quota.val
-            return out.map (Collected.result g h.config.width mode)
+            return out.bind (Collected.result g h.config.width mode)
           else return .error (.operational "SpendAuth strict audit quota")
         else return .error (.provider "SpendAuth batch signature size")
       else return .error (.rejected "Ironwood SpendAuth Action randomized key")
