@@ -10,14 +10,17 @@ suffice, without assuming that any future read contains owner hooks. -/
 example {d : Deployment} {site : WorkerSite} {c : Configuration} {start fresh : World}
     (allocated : c.FreshLifetime d site start fresh)
     (refLaws : ∀ {α} (ref : IO.Ref α) (initial : α),
-      site.Enters d (IO.mkRef initial : IO (IO.Ref α)) start →
+      site.Enters d .allocate (IO.mkRef initial : IO (IO.Ref α)) start →
       (IO.mkRef initial : IO (IO.Ref α)) start = .ok ref fresh →
       ∃ value : World → α, value fresh = initial ∧
-        (∀ {β} {x : IO β} {s}, AwayFromLifetime d site x → site.Enters d x s → value (workerExit (x s)) = value s) ∧
-        (∀ {s}, site.Enters d (ref.get : IO α) s → match (ref.get : IO α) s with
+        (∀ {kind β} {x : IO β} {s}, AwayFromLifetime d site kind x → site.Enters d kind x s →
+          value (workerExit (x s)) = value s) ∧
+        (∀ {s}, site.Enters d (.load c) (ref.get : IO α) s → match (ref.get : IO α) s with
           | .ok seen t => seen = value s ∧ value t = value s
           | .error _ t => value t = value s) ∧
-        (∀ written {s}, site.Enters d (ref.set written : IO Unit) s → match (ref.set written : IO Unit) s with
+        (∀ {p} (token : NU8BatchOwner.Token p) written {s},
+          site.Enters d (.install c token) (ref.set written : IO Unit) s →
+          match (ref.set written : IO Unit) s with
           | .ok _ t => value t = written
           | .error _ t => value t = value s)) :
     Nonempty (LifetimeModel d site c fresh) := by
@@ -35,7 +38,7 @@ example {d : Deployment} {site : WorkerSite} {c : Configuration} {start fresh : 
   · intro p token s reached
     obtain ⟨payload, decoded, action⟩ := writeAction token
     rw [action] at reached ⊢
-    have law := write payload reached
+    have law := write token payload reached
     cases returned : (ref.set payload : IO Unit) s <;> simp only [returned] at law ⊢
     · exact (congrArg decode law).trans decoded
     · exact congrArg decode law
@@ -59,6 +62,57 @@ example {d : Deployment} {session : OwnedSession cap} {path : session.Coordinate
       ∀ c ∈ cs, ∃ e : OwnedEntry, path.entries[c.ticket.sequence]? = some e ∧ e.request = c.request := by
   obtain ⟨cs, reached, _, embedded⟩ := closed.worker_failure_charges frame refused later
   exact ⟨cs, reached, embedded⟩
+
+/-- A typed Sapling allocation refusal needs only the three actual passive
+history steps. Even a failing wire for the same deployment in another world
+does not impose a wire-return obligation on this visit. -/
+example {d : Deployment} {session : Nat} {logs : IO.Ref (Array Json)} {q : Scope}
+    {start opened refusedAt finish other otherDone : World}
+    (enabled : NU8BatchOwner.mode d.handle start = .ok (some mode) opened)
+    (refused : d.providers.sapling.allocateJob opened = .ok (.error reason) refusedAt)
+    (closed : workerClose d refusedAt = .ok () finish)
+    (modeHistory : PassiveAt d (NU8BatchOwner.mode d.handle) start)
+    (roundHistory : PassiveAt d d.providers.sapling.allocateJob opened)
+    (closeHistory : PassiveAt d (workerClose d) refusedAt)
+    (token : NU8BatchOwner.Token plan) (limits log config)
+    (failedElsewhere : NU8BatchWire.run d.handle token limits d.providers.shielded log
+      (workerFull d config) (workerResidual d config) other = .error fault otherDone) :
+    ∃ frame : FailureFrame d session logs q start,
+      reachedWorkerWire frame = [] ∧ (d.lock.state start).Charges (d.lock.state finish) [] ∧
+        ¬ (WorkerSite.mk session logs q start).Enters d (.wire token limits log config)
+          (NU8BatchWire.run d.handle token limits d.providers.shielded log
+            (workerFull d config) (workerResidual d config)) other := by
+  let site : WorkerSite := ⟨session, logs, q, start⟩
+  have ops := WorkerSite.sapling_refusal_operations (s := site) enabled refused
+  have law : ∀ op ∈ site.operations d, op.kind = .passive ∧ PassiveAt d op.action op.start := by
+    intro op seen
+    rw [ops] at seen
+    rcases List.mem_cons.mp seen with rfl | seen
+    · exact ⟨rfl, modeHistory⟩
+    rcases List.mem_cons.mp seen with rfl | seen
+    · exact ⟨rfl, roundHistory⟩
+    cases List.mem_singleton.mp seen
+    exact ⟨rfl, closeHistory⟩
+  let frame : FailureFrame d session logs q start := ScopedFailureFrame.ofPassiveOperations law
+  have timeline := worker_wire_timeline frame (WorkerSite.sapling_refusal_return (s := site) enabled refused closed)
+  have noCalls : reachedWorkerWire frame = [] := by
+    cases calls : reachedWorkerWire frame with
+    | nil => rfl
+    | cons call rest =>
+      have seen : call ∈ reachedWorkerWire frame := by rw [calls]; exact .head _
+      have reached := timeline.entered seen
+      exact (WorkerOperationKind.noConfusion (show call.operationKind = .passive from (law _ reached).1))
+  obtain ⟨cs, trace, charges⟩ := timeline.charges frame
+  have zero {calls : List (FailedWireCall d)} {cs} (trace : CommandCharges d calls cs)
+      (empty : calls = []) : cs = [] := by
+    cases trace with
+    | nil => rfl
+    | wire => simp at empty
+  refine ⟨frame, noCalls, zero trace noCalls ▸ charges, ?_⟩
+  intro demands
+  obtain ⟨_, _, ran⟩ := frame.wireReturns token limits log config demands
+  rw [failedElsewhere] at ran
+  cases ran
 
 #print axioms worker_wire_timeline
 #print axioms Closed.worker_failure_charges

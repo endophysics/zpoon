@@ -19,33 +19,12 @@ abbrev WorkerOutput (α : Type) := EST.Out IO.Error IO.RealWorld α
 
 private abbrev exit {α : Type} := @workerExit α
 
-/-- A subaction entered by following the actual IO control flow from `root`.
-In particular, bind and exception continuations require a return equation. -/
-inductive EnteredAt (root : IO α) (start : World) : {β : Type} → IO β → World → Prop where
-  | here : EnteredAt root start root start
-  | bindFirst {x : IO β} {f : β → IO γ} :
-      EnteredAt root start (x >>= f) u → EnteredAt root start x u
-  | bindNext {x : IO β} {f : β → IO γ} :
-      EnteredAt root start (x >>= f) u → x u = .ok a v → EnteredAt root start (f a) v
-  | tryBody {x : IO β} {f : IO.Error → IO β} :
-      EnteredAt root start (try x catch e => f e) u → EnteredAt root start x u
-  | catchNext {x : IO β} {f : IO.Error → IO β} :
-      EnteredAt root start (try x catch e => f e) u → x u = .error e v →
-        EnteredAt root start (f e) v
-  | finallyBody {x : IO β} {cleanup : IO γ} :
-      EnteredAt root start (tryFinally x cleanup) u → EnteredAt root start x u
-  | finallyNext {x : IO β} {cleanup : IO γ} :
-      EnteredAt root start (tryFinally x cleanup) u → EnteredAt root start cleanup (workerExit (x u))
-
 /-- The selected attempt, including its initial IO world. -/
 structure WorkerSite where
   session : Nat
   logs : IO.Ref (Array Json)
   scope : Scope
   start : World
-
-abbrev WorkerSite.Enters (s : WorkerSite) (d : Deployment) (x : IO α) (u : World) :=
-  EnteredAt (selectedAttempt d.providers s.session s.logs s.scope) s.start x u
 
 /-- A non-owner operation does not change the accounted history other than
 through legal interleaving. Both IO exit forms have an after-world. -/
@@ -76,33 +55,8 @@ abbrev FailedWireCall.action {d : Deployment} (c : FailedWireCall d) :=
   NU8BatchWire.run d.handle c.token c.limits d.providers.shielded c.log
     (workerFull d c.config) (workerResidual d c.config)
 
-/-- The gaps between reached wire calls consist of legal owner steps, not
-assumed preservation of any command-local charge. -/
-inductive WireTimeline (d : Deployment) (site : WorkerSite) :
-    World → List (FailedWireCall d) → World → Prop where
-  | passive : (d.lock.state u).Continues (d.lock.state v) → WireTimeline d site u [] v
-  | wire (c : FailedWireCall d) (entered : site.Enters d c.action c.start) :
-      WireTimeline d site u calls c.start → (d.lock.state c.finish).Continues (d.lock.state v) →
-      WireTimeline d site u (calls ++ [c]) v
-
-private theorem WireTimeline.after {d : Deployment} {calls : List (FailedWireCall d)}
-    (a : WireTimeline d site u calls v)
-    (b : (d.lock.state v).Continues (d.lock.state w)) : WireTimeline d site u calls w := by
-  cases a with
-  | passive past => exact .passive (past.trans b)
-  | wire call entered past future => exact .wire call entered past (future.trans b)
-
-private theorem WireTimeline.append {d : Deployment} {xs ys : List (FailedWireCall d)}
-    (a : WireTimeline d site u xs v) (b : WireTimeline d site v ys w) :
-    WireTimeline d site u (xs ++ ys) w := by
-  induction b with
-  | passive more => simpa only [List.append_nil] using a.after more
-  | wire call entered previous future ih =>
-    simpa only [List.append_assoc] using WireTimeline.wire call entered ih future
-
 /-- Reads and updates are restricted to worker log and limit types: neither
-the owner mutex state nor the lifetime cell is covered. `Enters` additionally
-restricts both these operations and fresh allocation to the actual worker. -/
+the owner mutex state nor the lifetime cell is covered. -/
 inductive WorkerRef : Type → Prop where
   | jsonArray : WorkerRef (Array Json)
   | strings : WorkerRef (Array String)
@@ -115,16 +69,6 @@ def workerClose (d : Deployment) : IO Unit := NU8Acceptance.close d.providers
 
 def Configuration.installLifetime (c : Configuration) (d : Deployment) (token : NU8BatchOwner.Token plan) :
     IO Unit := c.lifetime.set (some (lifetimeHooks d.handle token))
-
-/-- Reached allocation of the lifetime cell used by this configuration. -/
-def Configuration.FreshLifetime (c : Configuration) (d : Deployment) (site : WorkerSite)
-    (u v : World) : Prop :=
-  let make := (IO.mkRef none : IO (IO.Ref (Option NU8Acceptance.BatchLifetime)))
-  site.Enters d make u ∧ make u = .ok c.lifetime v
-
-/-- Site of an actual read of this configuration's lifetime reference. -/
-def Configuration.ReadsLifetime (c : Configuration) (d : Deployment) (site : WorkerSite) (u : World) : Prop :=
-  site.Enters d (c.lifetime.get : IO _) u
 
 /-- Public representation of the two stored actions; neither is run by a
 read. The representation places no restriction on the actions themselves. -/
@@ -140,25 +84,6 @@ def Configuration.readLifetime (c : Configuration) (u : World) : WorkerOutput Li
 
 abbrev ownerLifetime (d : Deployment) (token : NU8BatchOwner.Token plan) : LifetimeValue :=
   some (NU8BatchOwner.claim d.handle token, NU8BatchOwner.retire d.handle token)
-
-/-- Connect the public lifetime observations to IO-reference semantics
-without exposing the worker's private payload representation. -/
-theorem Configuration.lifetime_reference (c : Configuration) (d : Deployment) :
-    ∃ (α : Type) (ref : IO.Ref α) (initial : α) (decode : α → LifetimeValue),
-      decode initial = none ∧
-      (∀ {site u v}, c.FreshLifetime d site u v ↔
-        site.Enters d (IO.mkRef initial : IO (IO.Ref α)) u ∧
-          (IO.mkRef initial : IO (IO.Ref α)) u = .ok ref v) ∧
-      (∀ {site u}, c.ReadsLifetime d site u ↔ site.Enters d (ref.get : IO α) u) ∧
-      (∀ u, c.readLifetime u = match (ref.get : IO α) u with
-        | .ok value v => .ok (decode value) v
-        | .error e v => .error e v) ∧
-      (∀ {p} (token : NU8BatchOwner.Token p), ∃ value, decode value = ownerLifetime d token ∧
-        c.installLifetime d token = (ref.set value : IO Unit)) := by
-  refine ⟨_, c.lifetime, none, lifetimeValue, rfl, fun {_ _ _} => Iff.rfl,
-    fun {_ _} => Iff.rfl, fun _ => rfl, ?_⟩
-  intro p token
-  exact ⟨some (lifetimeHooks d.handle token), rfl, rfl⟩
 
 /-- The exact non-owner call sites of the opted-in branch, plus the opaque
 ordinary worker branch. All are additionally restricted by `WorkerSite.Enters`. -/
@@ -194,16 +119,471 @@ inductive NonOwnerOp (d : Deployment) (site : WorkerSite) : {α : Type} → IO �
   | compare (c : Configuration) (mmr) :
       NonOwnerOp d site ((c.backend d.providers site.session d.handle).ordinary.compare mmr)
 
+/-- Distinguish the role of a primitive even if its IO action is extensionally
+equal to one that serves a different role. -/
+inductive WorkerOperationKind where
+  | passive | allocate | claim | retire
+  | begin (plan : Parallel.Plan)
+  | wire {plan : Parallel.Plan} (token : NU8BatchOwner.Token plan) (limits : NU8MixedShieldedWire.Limits)
+      (log : IO.Ref (List Json)) (config : Configuration)
+  | install (config : Configuration) {plan : Parallel.Plan} (token : NU8BatchOwner.Token plan)
+  | load (config : Configuration)
+
+abbrev FailedWireCall.operationKind {d : Deployment} (c : FailedWireCall d) : WorkerOperationKind :=
+  .wire c.token c.limits c.log c.config
+
 /-- Reached operations other than lifetime reads or writes. Owner primitives
 may advance the owner state but must not overwrite the worker's fresh cell. -/
-inductive AwayFromLifetime (d : Deployment) (site : WorkerSite) : {α : Type} → IO α → Prop where
-  | other : NonOwnerOp d site x → AwayFromLifetime d site x
-  | begin (p) : AwayFromLifetime d site (NU8BatchOwner.begin d.handle p)
-  | claim (token : NU8BatchOwner.Token p) : AwayFromLifetime d site (NU8BatchOwner.claim d.handle token)
-  | retire (token : NU8BatchOwner.Token p) : AwayFromLifetime d site (NU8BatchOwner.retire d.handle token)
+inductive AwayFromLifetime (d : Deployment) (site : WorkerSite) :
+    WorkerOperationKind → {α : Type} → IO α → Prop where
+  | other : NonOwnerOp d site x → AwayFromLifetime d site .passive x
+  | begin (p) : AwayFromLifetime d site (.begin p) (NU8BatchOwner.begin d.handle p)
+  | claim (token : NU8BatchOwner.Token p) : AwayFromLifetime d site .claim (NU8BatchOwner.claim d.handle token)
+  | retire (token : NU8BatchOwner.Token p) : AwayFromLifetime d site .retire (NU8BatchOwner.retire d.handle token)
   | wire (token : NU8BatchOwner.Token p) (limits log config) :
-      AwayFromLifetime d site (NU8BatchWire.run d.handle token limits d.providers.shielded log
+      AwayFromLifetime d site (.wire token limits log config) (NU8BatchWire.run d.handle token limits d.providers.shielded log
         (workerFull d config) (workerResidual d config))
+
+private abbrev makeLifetime : IO (IO.Ref (Option NU8Acceptance.BatchLifetime)) := IO.mkRef none
+
+private def withHooks (c : Configuration) (empty : IO α)
+    (use : NU8Acceptance.BatchLifetime → IO α) : IO α := do
+  match ← c.lifetime.get with
+  | some hooks => use hooks
+  | _ => empty
+
+private theorem io_bind_at (x : IO α) (k : α → IO β) (u : World) :
+    (x >>= k) u = match x u with
+    | .ok a v => k a v
+    | .error e v => .error e v := by
+  change EST.bind x k u = _
+  unfold EST.bind
+  cases x u <;> rfl
+
+/-- The concrete decomposition is indexed by the worker action it interprets,
+and by the configuration whose lifetime cell is in scope. No rule takes an
+equality of IO actions as permission to add a subprogram to the selected tree. -/
+private inductive Program (d : Deployment) (site : WorkerSite) :
+    Option Configuration → {α : Type} → IO α → Type 1 where
+  | pure (a : α) : Program d site life (pure a : IO α)
+  | bind {x : IO α} {f : α → IO β} :
+      (first : Program d site life x) → (rest : ∀ a, Program d site life (f a)) → Program d site life (x >>= f)
+  | skip {a : α} {f : α → IO β} :
+      Program d site life (f a) → Program d site life ((pure a : IO α) >>= f)
+  | catchIO {x : IO α} {f : IO.Error → IO α} :
+      Program d site life x → (∀ e, Program d site life (f e)) →
+        Program d site life (try x catch e => f e)
+  | finallyIO {x : IO α} {cleanup : IO β} :
+      (first : Program d site life x) → (last : Program d site life cleanup) →
+        Program d site life (tryFinally x cleanup)
+  | passive : NonOwnerOp d site x → Program d site life x
+  | begin (p) : Program d site life (NU8BatchOwner.begin d.handle p)
+  | wire (token : NU8BatchOwner.Token p) (limits log config) :
+      Program d site life (NU8BatchWire.run d.handle token limits d.providers.shielded log
+        (workerFull d config) (workerResidual d config))
+  | allocate {f : IO.Ref (Option NU8Acceptance.BatchLifetime) → IO α}
+      (config : IO.Ref (Option NU8Acceptance.BatchLifetime) → Configuration)
+      (cell : ∀ ref, (config ref).lifetime = ref)
+      (next : ∀ ref, Program d site (some (config ref)) (f ref)) :
+      Program d site none (makeLifetime >>= f)
+  | install (c : Configuration) (token : NU8BatchOwner.Token p) :
+      Program d site (some c) (c.installLifetime d token)
+  | claim (c : Configuration) {noHooks : IO α} {next : Bool → IO α}
+      (empty : Program d site (some c) noHooks) (claimed : ∀ b, Program d site (some c) (next b)) :
+      Program d site (some c) (withHooks c noHooks fun hooks => hooks.claim >>= next)
+  | retire (c : Configuration) : Program d site (some c) (withHooks c (pure ()) (·.retire))
+
+variable {d : Deployment} {site : WorkerSite}
+
+local macro "program_ref" : tactic =>
+  `(tactic| first
+    | exact Program.passive (.makeRef _)
+    | exact Program.passive (.readRef (by constructor) _)
+    | exact Program.passive (.setRef (by constructor) _ _)
+    | exact Program.passive (.modifyRef (by constructor) _ _))
+
+private def Program.withTransparent {engines : NU8Acceptance.Engines} {logs : NU8Acceptance.Log}
+    {next : NU8Transparent.Collected → IO (Except Failure α)}
+    (scripts : ∀ id packet prepared bound,
+      NonOwnerOp d site (engines.scripts d.providers.scripts id packet prepared bound))
+    (tail : ∀ t, Program d site life (next t)) :
+    Program d site life (NU8Acceptance.withTransparent engines d.providers session logs candidate next) := by
+  unfold NU8Acceptance.withTransparent
+  dsimp only
+  split
+  · apply Program.bind (by program_ref); intro _
+    apply Program.bind (by program_ref); intro bound
+    apply Program.bind (Program.passive (scripts _ _ _ bound)); intro answer
+    cases answer with
+    | error e => cases e <;>
+        first | apply Program.bind (by program_ref); intro _; exact .pure _ | exact .pure _
+    | ok observed =>
+      by_cases empty : observed.old.records.isEmpty = true <;> simp only [empty, ↓reduceIte]
+      case' neg => apply Program.bind (by program_ref); intro _
+      all_goals
+        apply Program.skip
+        apply Program.bind (by program_ref); intro _
+        split
+        · exact .pure _
+        · exact tail observed
+  · exact .pure _
+
+private noncomputable def Program.collect (config : Configuration) (plan : Parallel.Plan) :
+    Program d site (some config) (NU8Acceptance.collectBatch d.providers d.handle config.log
+      (config.observe d.providers) config.lifetime plan) := by
+  unfold NU8Acceptance.collectBatch
+  dsimp only
+  split
+  case' h_1 => apply Program.withTransparent NonOwnerOp.ordinaryScripts
+  case' h_2 =>
+    apply Program.bind (Program.passive (.pool plan)); intro pool
+    apply Program.finallyIO
+    case last =>
+      apply Program.bind (Program.passive (.poolReport pool)); intro _
+      program_ref
+    apply Program.withTransparent (NonOwnerOp.parallelScripts pool)
+  all_goals
+    intro t
+    apply Program.bind (by program_ref); intro trace
+    apply Program.bind (by program_ref); intro limits
+    by_cases empty : plan.shielded.isEmpty = true <;> simp only [empty, ↓reduceIte]
+    case' neg => apply Program.bind (by program_ref); intro _
+    all_goals
+      apply Program.bind (Program.begin plan); intro token
+      apply Program.bind (Program.install config token); intro _
+      apply Program.bind (Program.wire token limits trace config); intro result
+      apply Program.bind (by program_ref); intro rows
+      cases result with
+      | error e =>
+        by_cases empty : rows.isEmpty = true <;> simp only [empty, ↓reduceIte]
+        · exact .pure _
+        · apply Program.bind (by program_ref); intro _
+          exact .pure _
+      | ok replies =>
+        apply Program.bind (by program_ref); intro _
+        apply Program.skip
+        apply Program.bind (by program_ref); intro recoveryTrace
+        apply Program.bind (Program.passive (by first
+          | exact .ordinaryRecovery _ recoveryTrace
+          | exact .parallelRecovery _ _ recoveryTrace))
+        intro _
+        apply Program.bind (by program_ref); intro _
+        apply Program.bind (by program_ref); intro _
+        exact .pure _
+
+private theorem Configuration.collect_eq {p : NU8Acceptance.Providers} (c : Configuration) (session : Nat)
+    (h : NU8BatchOwner.Handle) :
+    (c.backend p session h).collect = NU8Acceptance.collectBatch p h c.log (c.observe p) c.lifetime :=
+  rfl
+
+private noncomputable def Program.validate (c : Configuration) :
+    Program d site (some c) (validateBatchM (c.backend d.providers site.session d.handle) site.scope) := by
+  unfold validateBatchM validateWithM
+  split
+  case' h_2 => exact .pure _
+  apply Program.bind (Program.passive (.milestone c "admitted")); intro _
+  split
+  case' h_1 => exact .pure _
+  rename_i _ candidate _
+  apply Program.bind (Program.passive (.milestone c "prepared")); intro _
+  apply Program.bind (Program.passive (.header c _)); intro header
+  split
+  case' h_1 => exact .pure _
+  rename_i _ work _
+  apply Program.bind (Program.passive (.milestone c "planned")); intro _
+  apply Program.bind
+  case first =>
+    unfold readBatch
+    dsimp only
+    rw [Configuration.collect_eq]
+    apply Program.bind (Program.collect c _); intro answer
+    cases answer with
+    | error => exact .pure _
+    | ok =>
+      apply Program.bind (Program.passive (.milestone c "collected")); intro _
+      exact .pure _
+  intro checked
+  cases checked with
+  | error => exact .pure _
+  | ok pair =>
+    obtain ⟨auth, assurance⟩ := pair
+    apply Program.bind (Program.passive (.milestone c "authorized")); intro _
+    apply Program.bind (Program.passive (.trees c candidate work)); intro built
+    cases built with
+    | error => exact .pure _
+    | ok trees =>
+      apply Program.bind (Program.passive (.milestone c "built")); intro _
+      split
+      case' h_1 => exact .pure _
+      apply Program.bind (Program.passive (.milestone c "constructed")); intro _
+      apply Program.bind (Program.passive (.compare c _)); intro answer
+      split <;> exact .pure _
+
+private noncomputable def Program.batchRun (c : Configuration) :
+    Program d site (some c) (show IO (Except Failure (Ready site.scope)) from try
+      if d.providers.localPedersen then
+        ProtocolPedersen.withProfile site.scope (validateBatchM (c.backend d.providers site.session d.handle) site.scope)
+      else validateBatchM (c.backend d.providers site.session d.handle) site.scope
+      catch _ => Pure.pure (.error (.operational "native exchange"))) := by
+  apply Program.catchIO _ (fun _ => .pure _)
+  split
+  · unfold ProtocolPedersen.withProfile
+    split
+    · exact Program.validate c
+    · split <;> exact .pure _
+  · exact Program.validate c
+
+set_option maxHeartbeats 600000 in
+private noncomputable def Program.attempt :
+    Program d site none (batchAttempt d.providers site.session site.logs d.handle site.scope) := by
+  unfold batchAttempt NU8Acceptance.attemptUsing
+  dsimp only
+  apply Program.bind (Program.passive .allocateSapling); intro job
+  cases job with
+  | error =>
+    apply Program.bind (Program.passive .close); intro _
+    exact .pure _
+  | ok job =>
+    apply Program.bind (Program.passive .allocateAction); intro paired
+    cases paired with
+    | error =>
+      apply Program.bind (Program.passive .close); intro _
+      exact .pure _
+    | ok paired =>
+      by_cases pairedOk : (job == paired) = true <;> simp only [pairedOk, ↓reduceIte]
+      case' neg =>
+        apply Program.bind (Program.passive .close); intro _
+        exact .pure _
+      apply Program.bind (by program_ref); intro sapling
+      apply Program.bind (by program_ref); intro action
+      apply Program.bind (by program_ref); intro stages
+      apply Program.bind (by program_ref); intro logs
+      apply Program.bind (by program_ref); intro saplingSigs
+      apply Program.bind (by program_ref); intro actionSigs
+      apply Program.bind
+      case first =>
+        unfold NU8Acceptance.planLimits
+        apply Program.bind (by program_ref); intro _
+        apply Program.bind (by program_ref); intro _
+        exact .pure _
+      intro limits
+      apply Program.allocate (fun lifetime => ⟨job,sapling,action,stages,logs,saplingSigs,actionSigs,limits,lifetime⟩)
+        (fun _ => rfl)
+      intro lifetime
+      apply Program.bind
+      · apply Program.finallyIO
+        case last => exact Program.retire _
+        apply Program.bind (Program.batchRun _)
+        intro result
+        cases result with
+        | error => exact .pure _
+        | ok ready =>
+          apply Program.claim _
+          · exact .pure _
+          · intro claimed
+            split <;> exact .pure _
+      · intro terminal
+        cases terminal with
+        | error => exact .pure _
+        | ok checked =>
+          simp only [EarlyReturn.runK]
+          apply Program.bind (Program.passive .report); intro _
+          apply Program.bind (by program_ref); intro _
+          apply Program.bind (by program_ref); intro _
+          apply Program.bind (by program_ref); intro _
+          apply Program.skip
+          apply Program.bind (by program_ref); intro _
+          apply Program.bind (by program_ref); intro _
+          apply Program.bind (by program_ref); intro _
+          apply Program.bind (by program_ref); intro _
+          cases checked with
+          | error =>
+            apply Program.bind (Program.passive .close); intro _
+            apply Program.skip
+            apply Program.bind (by program_ref); intro _
+            exact .pure _
+          | ok =>
+            apply Program.skip
+            apply Program.bind (by program_ref); intro _
+            exact .pure _
+
+private def selectedIO (d : Deployment) (site : WorkerSite) : IO (Except Failure (Ready site.scope)) := do
+  match ← NU8BatchOwner.mode d.handle with
+  | none => ordinaryAttempt d.providers site.session site.logs site.scope
+  | some _ => batchAttempt d.providers site.session site.logs d.handle site.scope
+
+private theorem selected_io :
+    selectedAttempt d.providers site.session site.logs site.scope = selectedIO d site := by
+  unfold selectedAttempt NU8Acceptance.attemptSelected selectedIO
+  rw [d.selected]
+  have branch : (fun mode : Option Mode => NU8Acceptance.attemptUsing d.providers site.session site.logs id
+      (if mode.isSome then some d.handle else none) site.scope) =
+    (fun mode => match mode with
+      | none => ordinaryAttempt d.providers site.session site.logs site.scope
+      | some _ => batchAttempt d.providers site.session site.logs d.handle site.scope) := by
+    funext mode
+    cases mode <;> rfl
+  exact congrArg (fun next => NU8BatchOwner.mode d.handle >>= next) branch
+
+private noncomputable def Program.selected : Program d site none (selectedIO d site) :=
+  .bind (.passive .readMode) fun
+    | none => .passive .ordinary
+    | some _ => Program.attempt
+
+/-- The action and world at one primitive occurrence in the selected worker. -/
+structure WorkerOperation where
+  kind : WorkerOperationKind
+  Result : Type
+  action : IO Result
+  start : World
+
+private def Program.operations {x : IO α} (program : Program d site life x) (u : World) : List WorkerOperation :=
+  match program with
+  | .pure _ => []
+  | .bind (x := first) head next => head.operations u ++
+      match first u with
+      | .error .. => []
+      | .ok a v => (next a).operations v
+  | .skip tail => tail.operations u
+  | .catchIO (x := body) first handler => first.operations u ++
+      match body u with
+      | .ok .. => []
+      | .error e v => (handler e).operations v
+  | .finallyIO (x := body) first cleanup => first.operations u ++ cleanup.operations (exit (body u))
+  | .allocate _ _ next => ⟨.allocate, _, makeLifetime, u⟩ ::
+      match makeLifetime u with
+      | .error .. => []
+      | .ok ref v => (next ref).operations v
+  | .claim c empty claimed => ⟨.load c, _, c.lifetime.get, u⟩ ::
+      match (c.lifetime.get : IO _) u with
+      | .error .. => []
+      | .ok none v => empty.operations v
+      | .ok (some hooks) v => ⟨.claim, _, hooks.claim, v⟩ ::
+          match hooks.claim v with
+          | .error .. => []
+          | .ok b w => (claimed b).operations w
+  | .retire c => ⟨.load c, _, c.lifetime.get, u⟩ ::
+      match (c.lifetime.get : IO _) u with
+      | .ok (some hooks) v => [⟨.retire, _, hooks.retire, v⟩]
+      | _ => []
+  | .passive _ => [⟨.passive, _, x, u⟩]
+  | .begin plan => [⟨.begin plan, _, x, u⟩]
+  | .install c token => [⟨.install c token, _, x, u⟩]
+  | .wire token limits log config => [⟨.wire token limits log config, _, x, u⟩]
+
+private theorem Program.operations_bind {x : IO α} {f : α → IO β}
+    (first : Program d site life x) (rest : ∀ a, Program d site life (f a)) (u : World) :
+    (Program.bind first rest).operations u = first.operations u ++
+      match x u with
+      | .error .. => []
+      | .ok a v => (rest a).operations v := by simp only [Program.operations]
+
+/-- The primitive trail is fixed before any frame is supplied. Arguments and
+worlds come from the return equations of the selected worker's earlier steps. -/
+noncomputable def WorkerSite.operations (s : WorkerSite) (d : Deployment) : List WorkerOperation :=
+  (Program.selected (d := d) (site := s)).operations s.start
+
+@[expose] def WorkerSite.Enters (s : WorkerSite) (d : Deployment) (kind : WorkerOperationKind)
+    (x : IO α) (u : World) : Prop :=
+  ⟨kind, α, x, u⟩ ∈ s.operations d
+
+/-- A failed Sapling round allocation stops the opted-in worker before any
+lifetime or wire operation; cleanup is still entered. -/
+theorem WorkerSite.sapling_refusal_operations {d : Deployment} {s : WorkerSite}
+    (enabled : NU8BatchOwner.mode d.handle s.start = .ok (some mode) u)
+    (refused : d.providers.sapling.allocateJob u = .ok (.error reason) v) :
+    s.operations d = [⟨.passive, _, NU8BatchOwner.mode d.handle, s.start⟩,
+      ⟨.passive, _, d.providers.sapling.allocateJob, u⟩, ⟨.passive, _, workerClose d, v⟩] := by
+  unfold WorkerSite.operations Program.selected
+  erw [Program.operations_bind, enabled]
+  change _ ++ (Program.attempt (d := d) (site := s)).operations u = _
+  unfold Program.attempt
+  erw [Program.operations_bind, refused]
+  change [⟨.passive, _, NU8BatchOwner.mode d.handle, s.start⟩] ++
+    ([⟨.passive, _, d.providers.sapling.allocateJob, u⟩] ++
+      (Program.bind (.passive (.close (d := d) (site := s)))
+        (fun _ => .pure (.error (.operational "Sapling round") : Except Failure (Ready s.scope)))).operations v) = _
+  rw [Program.operations_bind]
+  cases workerClose d v <;> rfl
+
+theorem WorkerSite.sapling_refusal_return {d : Deployment} {s : WorkerSite}
+    (enabled : NU8BatchOwner.mode d.handle s.start = .ok (some mode) u)
+    (refused : d.providers.sapling.allocateJob u = .ok (.error reason) v)
+    (closed : workerClose d v = .ok () w) :
+    selectedAttempt d.providers s.session s.logs s.scope s.start = .ok (.error (.operational "Sapling round")) w := by
+  rw [selected_io]
+  unfold selectedIO
+  rw [io_bind_at, enabled]
+  change batchAttempt d.providers s.session s.logs d.handle s.scope u = _
+  unfold batchAttempt NU8Acceptance.attemptUsing
+  dsimp only
+  rw [io_bind_at, refused]
+  change ((workerClose d >>= fun _ => pure _) : IO (Except Failure (Ready s.scope))) v = _
+  rw [io_bind_at, closed]
+  rfl
+
+/-- The gaps between reached wire calls consist of legal owner steps, not
+assumed preservation of any command-local charge. -/
+inductive WireTimeline (d : Deployment) (site : WorkerSite) :
+    World → List (FailedWireCall d) → World → Prop where
+  | passive : (d.lock.state u).Continues (d.lock.state v) → WireTimeline d site u [] v
+  | wire (c : FailedWireCall d) (entered : site.Enters d c.operationKind c.action c.start) :
+      WireTimeline d site u calls c.start → (d.lock.state c.finish).Continues (d.lock.state v) →
+      WireTimeline d site u (calls ++ [c]) v
+
+theorem WireTimeline.entered {d : Deployment} {calls : List (FailedWireCall d)} {c : FailedWireCall d}
+    (timeline : WireTimeline d site u calls v) (seen : c ∈ calls) :
+    site.Enters d c.operationKind c.action c.start := by
+  induction timeline with
+  | passive => exact (List.not_mem_nil seen).elim
+  | wire next entered _ _ ih =>
+    rcases List.mem_append.mp seen with earlier | last
+    · exact ih earlier
+    · cases List.mem_singleton.mp last
+      exact entered
+
+private theorem WireTimeline.after {d : Deployment} {calls : List (FailedWireCall d)}
+    (a : WireTimeline d site u calls v)
+    (b : (d.lock.state v).Continues (d.lock.state w)) : WireTimeline d site u calls w := by
+  cases a with
+  | passive past => exact .passive (past.trans b)
+  | wire call entered past future => exact .wire call entered past (future.trans b)
+
+private theorem WireTimeline.append {d : Deployment} {xs ys : List (FailedWireCall d)}
+    (a : WireTimeline d site u xs v) (b : WireTimeline d site v ys w) :
+    WireTimeline d site u (xs ++ ys) w := by
+  induction b with
+  | passive more => simpa only [List.append_nil] using a.after more
+  | wire call entered previous future ih =>
+    simpa only [List.append_assoc] using WireTimeline.wire call entered ih future
+
+/-- Reached allocation of the lifetime cell used by this configuration. -/
+def Configuration.FreshLifetime (c : Configuration) (d : Deployment) (site : WorkerSite)
+    (u v : World) : Prop :=
+  site.Enters d .allocate makeLifetime u ∧ makeLifetime u = .ok c.lifetime v
+
+/-- Site of an actual read of this configuration's lifetime reference. -/
+def Configuration.ReadsLifetime (c : Configuration) (d : Deployment) (site : WorkerSite) (u : World) : Prop :=
+  site.Enters d (.load c) (c.lifetime.get : IO _) u
+
+/-- Connect the public lifetime observations to IO-reference semantics
+without exposing the worker's private payload representation. -/
+theorem Configuration.lifetime_reference (c : Configuration) (d : Deployment) :
+    ∃ (α : Type) (ref : IO.Ref α) (initial : α) (decode : α → LifetimeValue),
+      decode initial = none ∧
+      (∀ {site u v}, c.FreshLifetime d site u v ↔
+        site.Enters d .allocate (IO.mkRef initial : IO (IO.Ref α)) u ∧
+          (IO.mkRef initial : IO (IO.Ref α)) u = .ok ref v) ∧
+      (∀ {site u}, c.ReadsLifetime d site u ↔ site.Enters d (.load c) (ref.get : IO α) u) ∧
+      (∀ u, c.readLifetime u = match (ref.get : IO α) u with
+        | .ok value v => .ok (decode value) v
+        | .error e v => .error e v) ∧
+      (∀ {p} (token : NU8BatchOwner.Token p), ∃ value, decode value = ownerLifetime d token ∧
+        c.installLifetime d token = (ref.set value : IO Unit)) := by
+  refine ⟨_, c.lifetime, none, lifetimeValue, rfl, fun {_ _ _} => Iff.rfl,
+    fun {_ _} => Iff.rfl, fun _ => rfl, ?_⟩
+  intro p token
+  exact ⟨some (lifetimeHooks d.handle token), rfl, rfl⟩
 
 /-- Allocation/read/write and isolation laws for this invocation's fresh cell.
 A model licenses only operations entered by this worker. In particular it says
@@ -211,12 +591,12 @@ nothing about reads in other executions, or any intermediate writes by them. -/
 structure LifetimeModel (d : Deployment) (site : WorkerSite) (c : Configuration) (fresh : World) where
   value : World → LifetimeValue
   initialized : value fresh = none
-  isolated : ∀ {α} {x : IO α} {u}, AwayFromLifetime d site x → site.Enters d x u →
+  isolated : ∀ {kind α} {x : IO α} {u}, AwayFromLifetime d site kind x → site.Enters d kind x u →
     value (workerExit (x u)) = value u
   read : ∀ {u}, c.ReadsLifetime d site u → match c.readLifetime u with
     | .ok h v => h = value u ∧ value v = value u
     | .error _ v => value v = value u
-  set : ∀ {p} (token : NU8BatchOwner.Token p) {u}, site.Enters d (c.installLifetime d token) u →
+  set : ∀ {p} (token : NU8BatchOwner.Token p) {u}, site.Enters d (.install c token) (c.installLifetime d token) u →
     match c.installLifetime d token u with
     | .ok _ v => value v = ownerLifetime d token
     | .error _ v => value v = value u
@@ -274,27 +654,31 @@ inductive WireVisitsOp {d : Deployment} {w : FailedWireCall d} :
 return normally at the listed boundaries; typed worker failures are allowed.
 The lifetime model is constructed only after reaching the actual allocation. -/
 structure ScopedFailureFrame (d : Deployment) (site : WorkerSite) : Prop where
-  passive : ∀ {α} {x : IO α} {u}, NonOwnerOp d site x → site.Enters d x u → PassiveAt d x u
+  passive : ∀ {α} {x : IO α} {u}, NonOwnerOp d site x → site.Enters d .passive x u → PassiveAt d x u
+  allocate : ∀ {α} (initial : α) {u}, site.Enters d .allocate (IO.mkRef initial : IO (IO.Ref α)) u →
+    PassiveAt d (IO.mkRef initial : IO (IO.Ref α)) u
   lifetime : ∀ (c : Configuration) {u v}, c.FreshLifetime d site u v → Nonempty (LifetimeModel d site c v)
   readLifetime : ∀ (c : Configuration) {u}, c.ReadsLifetime d site u →
     (d.lock.state u).Continues (d.lock.state (workerExit (c.readLifetime u)))
   setLifetime : ∀ (c : Configuration) {p} (token : NU8BatchOwner.Token p) {u},
-    site.Enters d (c.installLifetime d token) u → PassiveAt d (c.installLifetime d token) u
-  beginReturns : ∀ p {u}, site.Enters d (NU8BatchOwner.begin d.handle p) u →
+    site.Enters d (.install c token) (c.installLifetime d token) u → PassiveAt d (c.installLifetime d token) u
+  beginReturns : ∀ p {u}, site.Enters d (.begin p) (NU8BatchOwner.begin d.handle p) u →
     ∃ token v, NU8BatchOwner.begin d.handle p u = .ok token v
-  claimReturns : ∀ {p} (token : NU8BatchOwner.Token p) {u}, site.Enters d (NU8BatchOwner.claim d.handle token) u →
+  claimReturns : ∀ {p} (token : NU8BatchOwner.Token p) {u},
+    site.Enters d .claim (NU8BatchOwner.claim d.handle token) u →
     ∃ claimed v, NU8BatchOwner.claim d.handle token u = .ok claimed v
-  retireReturns : ∀ {p} (token : NU8BatchOwner.Token p) {u}, site.Enters d (NU8BatchOwner.retire d.handle token) u →
+  retireReturns : ∀ {p} (token : NU8BatchOwner.Token p) {u},
+    site.Enters d .retire (NU8BatchOwner.retire d.handle token) u →
     ∃ v, NU8BatchOwner.retire d.handle token u = .ok () v
   wireReturns : ∀ {p} (token : NU8BatchOwner.Token p) limits log config {u},
     let x := NU8BatchWire.run d.handle token limits d.providers.shielded log (workerFull d config)
       (workerResidual d config)
-    site.Enters d x u → ∃ answer v, x u = .ok answer v
-  wireExchange : ∀ (w : FailedWireCall d), site.Enters d w.action w.start →
+    site.Enters d (.wire token limits log config) x u → ∃ answer v, x u = .ok answer v
+  wireExchange : ∀ (w : FailedWireCall d), site.Enters d w.operationKind w.action w.start →
     ∀ {requests}, NU8BatchWire.requestsFor w.plan w.limits = .ok requests →
       PassiveAt d (NU8MixedShieldedWire.collectWithTrace w.limits d.providers.shielded
         (requests.map (·.packet)) w.log) w.start
-  wireCheck : ∀ (w : FailedWireCall d), site.Enters d w.action w.start →
+  wireCheck : ∀ (w : FailedWireCall d), site.Enters d w.operationKind w.action w.start →
     ∀ {requests packets u calls x s}, NU8BatchWire.requestsFor w.plan w.limits = .ok requests →
       NU8MixedShieldedWire.collectWithTrace w.limits d.providers.shielded (requests.map (·.packet)) w.log w.start =
         .ok (.ok packets) u →
@@ -304,109 +688,71 @@ structure ScopedFailureFrame (d : Deployment) (site : WorkerSite) : Prop where
 abbrev FailureFrame (d : Deployment) (session : Nat) (logs : IO.Ref (Array Json)) (q : Scope) (u : World) :=
   ScopedFailureFrame d ⟨session, logs, q, u⟩
 
+/-- A trail made of passive operations needs only their individual history
+laws. No return equations are required for operations outside this trail. -/
+theorem ScopedFailureFrame.ofPassiveOperations
+    (law : ∀ op ∈ site.operations d, op.kind = .passive ∧ PassiveAt d op.action op.start) :
+    ScopedFailureFrame d site := by
+  have tag {kind α} {x : IO α} {u} (seen : site.Enters d kind x u) : kind = .passive := (law _ seen).1
+  refine ⟨fun _ seen => (law _ seen).2, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro _ _ _ seen; cases tag seen
+  · intro _ _ _ allocated; cases tag allocated.1
+  · intro _ _ seen; cases tag seen
+  · intro _ _ _ _ seen; cases tag seen
+  · intro _ _ seen; cases tag seen
+  · intro _ _ _ seen; cases tag seen
+  · intro _ _ _ seen; cases tag seen
+  · intro _ _ _ _ _ _
+    dsimp only
+    intro seen
+    cases tag seen
+  · intro _ seen; cases tag seen
+  · intro _ seen; cases tag seen
+
 /-- The verifier learns lifetime contents from initialization and the actual
 installation step, never by assuming that a future read contains owner hooks. -/
-private inductive Binding (d : Deployment) (site : WorkerSite) (c : Configuration) : LifetimeValue → Prop where
-  | empty : Binding d site c none
-  | installed (token : NU8BatchOwner.Token p) (entered : site.Enters d (c.installLifetime d token) u)
-      (ran : c.installLifetime d token u = .ok () v) : Binding d site c (ownerLifetime d token)
+private inductive Binding (d : Deployment) : LifetimeValue → Prop where
+  | empty : Binding d none
+  | installed (token : NU8BatchOwner.Token p) : Binding d (ownerLifetime d token)
 
-private structure Tracking (d : Deployment) (site : WorkerSite) where
-  Holds : World → Prop
-  keep : ∀ {α} {x : IO α} {u}, AwayFromLifetime d site x → site.Enters d x u →
-    Holds u → Holds (exit (x u))
+private inductive Tracking (d : Deployment) (site : WorkerSite) : Option Configuration → Type where
+  | before : Tracking d site none
+  | lifetime : LifetimeModel d site c fresh → Tracking d site (some c)
 
-private def Tracking.before (d : Deployment) (site : WorkerSite) : Tracking d site :=
-  ⟨fun _ => True, fun _ _ _ => trivial⟩
+private def Tracking.Holds (g : Tracking d site life) (u : World) : Prop :=
+  match g with
+  | .before => True
+  | .lifetime m => Binding d (m.value u)
 
-private def Tracking.lifetime {d site c fresh} (m : LifetimeModel d site c fresh) : Tracking d site :=
-  ⟨fun u => Binding d site c (m.value u), fun op entered h => m.isolated op entered ▸ h⟩
+private theorem Tracking.keep (g : Tracking d site life) (op : AwayFromLifetime d site kind x)
+    (entered : site.Enters d kind x u) (h : g.Holds u) : g.Holds (exit (x u)) := by
+  cases g with
+  | before => trivial
+  | lifetime m =>
+    change Binding d (m.value (exit (x u)))
+    rw [m.isolated op entered]
+    exact h
 
-variable {d : Deployment} {site : WorkerSite}
+/-- Audit the actual worker while extending its concrete wire timeline. -/
+private structure Audit (g : Tracking d site life) (u v : World) where
+  calls : List (FailedWireCall d)
+  timeline : WireTimeline d site u calls v
+  held : g.Holds v
 
--- Use a data witness: each reached wire contributes exactly one call.
-private def Tracks (g : Tracking d site) (x : IO α) : Type :=
-  ∀ u, site.Enters d x u → g.Holds u →
-    {calls : List (FailedWireCall d) // WireTimeline d site u calls (exit (x u)) ∧ g.Holds (exit (x u))}
+private def Audit.passive {g : Tracking d site life} (h : (d.lock.state u).Continues (d.lock.state v))
+    (safe : g.Holds v) : Audit g u v := ⟨[], .passive h, safe⟩
 
-private def Tracks.passive {g : Tracking d site} (frame : ScopedFailureFrame d site) (op : NonOwnerOp d site x) :
-    Tracks g x :=
-  fun _ entered h => ⟨[], .passive (frame.passive op entered), g.keep (.other op) entered h⟩
+private def Audit.append {g : Tracking d site life} (a : Audit g u v) (b : Audit g v w) : Audit g u w :=
+  ⟨a.calls ++ b.calls, a.timeline.append b.timeline, b.held⟩
 
-private def Tracks.pure {g : Tracking d site} {a : α} : Tracks g (pure a : IO α) :=
-  fun _ _ h => ⟨[], .passive .same, h⟩
-
-private def Tracks.skip {g : Tracking d site} {a : α} {f : α → IO β} (tail : Tracks g (f a)) :
-    Tracks g ((Pure.pure a : IO α) >>= f) :=
-  fun u entered h => tail u (.bindNext entered rfl) h
-
-private def Tracks.bindReached {g : Tracking d site} {x : IO α} {f : α → IO β} (first : Tracks g x)
-    (rest : ∀ a u v, x u = .ok a v → site.Enters d x u → site.Enters d (f a) v → g.Holds v →
-      {calls // WireTimeline d site v calls (exit (f a v)) ∧ g.Holds (exit (f a v))}) :
-    Tracks g (x >>= f) := by
-  intro u entered h
-  obtain ⟨calls, first, held⟩ := first u (.bindFirst entered) h
-  change {calls // WireTimeline d site u calls (exit (EST.bind x f u)) ∧ g.Holds (exit (EST.bind x f u))}
-  cases eq : x u with
-  | error e v =>
-    simp only [eq, EST.bind, exit, workerExit] at first held ⊢
-    exact ⟨calls, first, held⟩
-  | ok a v =>
-    simp only [eq, EST.bind, exit, workerExit] at first held ⊢
-    obtain ⟨tail, last, done⟩ := rest a u v eq (.bindFirst entered) (.bindNext entered eq) held
-    exact ⟨calls ++ tail, first.append last, done⟩
-
-private def Tracks.bind {g : Tracking d site} {x : IO α} {f : α → IO β} (first : Tracks g x)
-    (rest : ∀ a, Tracks g (f a)) : Tracks g (x >>= f) :=
-  first.bindReached fun a _ v _ _ => rest a v
-
-private def Tracks.catch {g : Tracking d site} {x : IO α} {f : IO.Error → IO α} (first : Tracks g x)
-    (rest : ∀ e, Tracks g (f e)) : Tracks g (try x catch e => f e) := by
-  intro u entered h
-  obtain ⟨calls, first, held⟩ := first u (.tryBody entered) h
-  change {calls // WireTimeline d site u calls (exit (EST.tryCatch x f u)) ∧ g.Holds (exit (EST.tryCatch x f u))}
-  cases eq : x u with
-  | ok a v =>
-    simp only [EST.tryCatch, eq, exit, workerExit] at first held ⊢
-    exact ⟨calls, first, held⟩
-  | error e v =>
-    simp only [EST.tryCatch, eq, exit, workerExit] at first held ⊢
-    obtain ⟨tail, last, done⟩ := rest e v (.catchNext entered eq) held
-    exact ⟨calls ++ tail, first.append last, done⟩
-
-set_option linter.auxLemma false in
-private def Tracks.finally {g : Tracking d site} {x : IO α} {cleanup : IO β} (first : Tracks g x)
-    (last : Tracks g cleanup) : Tracks g (tryFinally x cleanup) := by
-  intro u entered h
-  obtain ⟨calls, tracked, held⟩ := first u (.finallyBody entered) h
-  obtain ⟨tail, done, safe⟩ := last (exit (x u)) (.finallyNext entered) held
-  change {cs // WireTimeline d site u cs (exit (EST.bind _ _ u)) ∧ g.Holds (exit (EST.bind _ _ u))}
-  simp only [MonadFinally.tryFinally', instMonadFinallyEIO._aux_1, EST.bind]
-  cases eq : x u <;> simp only [eq, exit, workerExit] at tracked done safe ⊢
-  all_goals
-    rename_i value w
-    cases hx : cleanup w <;> simp only [hx] at done safe ⊢
-    all_goals exact ⟨calls ++ tail, tracked.append done, safe⟩
-
-local macro "tracking_ref " frame:term : tactic =>
-  `(tactic| first
-    | exact Tracks.passive $frame (.makeRef _)
-    | exact Tracks.passive $frame (.readRef (by constructor) _)
-    | exact Tracks.passive $frame (.setRef (by constructor) _ _)
-    | exact Tracks.passive $frame (.modifyRef (by constructor) _ _))
-
-private def Tracks.begin {g : Tracking d site} (frame : ScopedFailureFrame d site) (p : Parallel.Plan) :
-    Tracks g (NU8BatchOwner.begin d.handle p) := by
-  intro u entered h
-  refine ⟨[], .passive ?_, g.keep (.begin p) entered h⟩
-  obtain ⟨_,_,ran⟩ := frame.beginReturns p entered
-  simpa only [ran, exit, workerExit] using d.lock.begin_history ran
-
-private noncomputable def Tracks.wire {g : Tracking d site} (frame : ScopedFailureFrame d site) {plan}
-    (token : NU8BatchOwner.Token plan) limits log config :
-    Tracks g (NU8BatchWire.run d.handle token limits d.providers.shielded log
-      (workerFull d config) (workerResidual d config)) := by
-  intro u entered h
+private def Audit.wire {g : Tracking d site life} (frame : ScopedFailureFrame d site)
+    (token : NU8BatchOwner.Token p) limits log config
+    (entered : site.Enters d (.wire token limits log config)
+      (NU8BatchWire.run d.handle token limits d.providers.shielded log
+      (workerFull d config) (workerResidual d config)) u)
+    (h : g.Holds u) :
+    Audit g u (exit (NU8BatchWire.run d.handle token limits d.providers.shielded log
+      (workerFull d config) (workerResidual d config) u)) := by
   have kept := g.keep (.wire token limits log config) entered h
   cases ran : NU8BatchWire.run d.handle token limits d.providers.shielded log
       (workerFull d config) (workerResidual d config) u with
@@ -416,31 +762,27 @@ private noncomputable def Tracks.wire {g : Tracking d site} (frame : ScopedFailu
     rw [ran] at total
     cases total
   | ok result v =>
-    let call : FailedWireCall d := ⟨plan,token,limits,log,config,u,v,result,ran⟩
+    let call : FailedWireCall d := ⟨p,token,limits,log,config,u,v,result,ran⟩
     exact ⟨[call], .wire call entered (.passive .same) .same, by
       simpa only [ran, exit, workerExit] using kept⟩
 
-private def Tracks.install (frame : ScopedFailureFrame d site) (m : LifetimeModel d site c fresh)
-    (token : NU8BatchOwner.Token p) : Tracks (Tracking.lifetime m) (c.installLifetime d token) := by
-  intro u entered h
-  refine ⟨[], .passive (frame.setLifetime c token entered), ?_⟩
+private def Audit.install (frame : ScopedFailureFrame d site) (m : LifetimeModel d site c fresh)
+    (token : NU8BatchOwner.Token p) (entered : site.Enters d (.install c token) (c.installLifetime d token) u)
+    (h : (Tracking.lifetime m).Holds u) :
+    Audit (.lifetime m) u (exit (c.installLifetime d token u)) := by
+  refine .passive (frame.setLifetime c token entered) ?_
   have set := m.set token entered
-  cases eq : c.installLifetime d token u with
-  | ok a v =>
-    cases a
-    simp only [eq, exit, workerExit, Tracking.lifetime] at set ⊢
-    exact set ▸ Binding.installed token entered eq
-  | error e v =>
-    simp only [eq, exit, workerExit, Tracking.lifetime] at set ⊢
-    exact set ▸ h
+  cases eq : c.installLifetime d token u <;> simp only [eq, exit, workerExit, Tracking.Holds] at set ⊢
+  · exact set ▸ Binding.installed token
+  · exact set ▸ h
 
-private def Tracks.load (frame : ScopedFailureFrame d site) (m : LifetimeModel d site c fresh) :
-    Tracks (Tracking.lifetime m) (c.lifetime.get : IO _) := by
-  intro u entered h
+private def Audit.load (frame : ScopedFailureFrame d site) (m : LifetimeModel d site c fresh)
+    (entered : c.ReadsLifetime d site u) (h : (Tracking.lifetime m).Holds u) :
+    Audit (.lifetime m) u (exit ((c.lifetime.get : IO _) u)) := by
   have passive := frame.readLifetime c entered
   have read := m.read entered
-  refine ⟨[], .passive ?_, ?_⟩ <;> cases eq : (c.lifetime.get : IO _) u <;>
-    simp only [Configuration.readLifetime, eq, exit, workerExit, Tracking.lifetime] at passive read ⊢
+  refine .passive ?_ ?_ <;> cases eq : (c.lifetime.get : IO _) u <;>
+    simp only [Configuration.readLifetime, eq, exit, workerExit, Tracking.Holds] at passive read ⊢
   · exact passive
   · exact passive
   · rw [read.2]; exact h
@@ -448,292 +790,209 @@ private def Tracks.load (frame : ScopedFailureFrame d site) (m : LifetimeModel d
 
 private theorem loaded_binding (m : LifetimeModel d site c fresh)
     (entered : c.ReadsLifetime d site u) (loaded : (c.lifetime.get : IO _) u = .ok (some hooks) v)
-    (h : (Tracking.lifetime m).Holds v) :
+    (h : (Tracking.lifetime m).Holds u) :
     ∃ (p : Parallel.Plan) (token : NU8BatchOwner.Token p), hooks = lifetimeHooks d.handle token := by
   have read := m.read entered
   simp only [Configuration.readLifetime, loaded, lifetimeValue, Option.map_some] at read
-  have binding : Binding d site c (some (hooks.claim, hooks.retire)) := by
-    rw [read.1, ← read.2]
-    exact h
+  have binding : Binding d (some (hooks.claim, hooks.retire)) := by rw [read.1]; exact h
   generalize eq : some (hooks.claim, hooks.retire) = value at binding
   cases binding with
   | empty => cases eq
-  | installed token _ _ =>
+  | installed token =>
     have same := Option.some.inj eq
     refine ⟨_,token,?_⟩
     cases hooks
     cases same
     rfl
 
-private def Tracks.withTransparent {g : Tracking d site} {engines : NU8Acceptance.Engines} {logs : NU8Acceptance.Log}
-    {next : NU8Transparent.Collected → IO (Except Failure α)} (frame : ScopedFailureFrame d site)
-    (scripts : ∀ id packet prepared bound,
-      NonOwnerOp d site (engines.scripts d.providers.scripts id packet prepared bound))
-    (tail : ∀ t, Tracks g (next t)) :
-    Tracks g (NU8Acceptance.withTransparent engines d.providers session logs candidate next) := by
-  unfold NU8Acceptance.withTransparent
-  dsimp only
-  split
-  · apply Tracks.bind (by tracking_ref frame); intro _
-    apply Tracks.bind (by tracking_ref frame); intro bound
-    apply Tracks.bind (Tracks.passive frame (scripts _ _ _ bound)); intro answer
-    cases answer with
-    | error e => cases e <;>
-        first | apply Tracks.bind (by tracking_ref frame); intro _; exact Tracks.pure | exact Tracks.pure
-    | ok observed =>
-      by_cases empty : observed.old.records.isEmpty = true <;> simp only [empty, ↓reduceIte]
-      case' neg => apply Tracks.bind (by tracking_ref frame); intro _
-      all_goals
-        apply Tracks.skip
-        apply Tracks.bind (by tracking_ref frame); intro _
-        split
-        · exact Tracks.pure
-        · exact tail observed
-  · exact Tracks.pure
-
-private noncomputable def Tracks.collect {d : Deployment} (frame : ScopedFailureFrame d site)
-    {config : Configuration} (m : LifetimeModel d site config fresh) (plan : Parallel.Plan) :
-    Tracks (Tracking.lifetime m) (NU8Acceptance.collectBatch d.providers d.handle config.log (config.observe d.providers)
-      config.lifetime plan) := by
-  unfold NU8Acceptance.collectBatch
-  dsimp only
-  split
-  case' h_1 => apply Tracks.withTransparent frame NonOwnerOp.ordinaryScripts
-  case' h_2 =>
-    apply Tracks.bind (Tracks.passive frame (.pool plan)); intro pool
-    apply Tracks.finally
-    case last =>
-      apply Tracks.bind (Tracks.passive frame (.poolReport pool)); intro _
-      tracking_ref frame
-    apply Tracks.withTransparent frame (NonOwnerOp.parallelScripts pool)
-  all_goals
-    intro t
-    apply Tracks.bind (by tracking_ref frame); intro trace
-    apply Tracks.bind (by tracking_ref frame); intro limits
-    by_cases empty : plan.shielded.isEmpty = true <;> simp only [empty, ↓reduceIte]
-    case' neg => apply Tracks.bind (by tracking_ref frame); intro _
-    all_goals
-      apply Tracks.bind (Tracks.begin frame plan); intro token
-      apply Tracks.bind (Tracks.install frame m token); intro _
-      apply Tracks.bind (Tracks.wire frame token limits trace config); intro result
-      apply Tracks.bind (by tracking_ref frame); intro rows
-      cases result with
-      | error e =>
-        by_cases empty : rows.isEmpty = true <;> simp only [empty, ↓reduceIte]
-        · exact Tracks.pure
-        · apply Tracks.bind (by tracking_ref frame); intro _
-          exact Tracks.pure
-      | ok replies =>
-        apply Tracks.bind (by tracking_ref frame); intro _
-        apply Tracks.skip
-        apply Tracks.bind (by tracking_ref frame); intro recoveryTrace
-        apply Tracks.bind (Tracks.passive frame (by first
-          | exact .ordinaryRecovery _ recoveryTrace
-          | exact .parallelRecovery _ _ recoveryTrace))
-        intro _
-        apply Tracks.bind (by tracking_ref frame); intro _
-        apply Tracks.bind (by tracking_ref frame); intro _
-        exact Tracks.pure
-
-private theorem Configuration.collect_eq {p : NU8Acceptance.Providers} (c : Configuration) (session : Nat)
-    (h : NU8BatchOwner.Handle) :
-    (c.backend p session h).collect = NU8Acceptance.collectBatch p h c.log (c.observe p) c.lifetime :=
-  rfl
-
-private noncomputable def Tracks.validate (frame : ScopedFailureFrame d site) {c : Configuration}
-    (m : LifetimeModel d site c fresh) :
-    Tracks (Tracking.lifetime m) (validateBatchM (c.backend d.providers site.session d.handle) site.scope) := by
-  unfold validateBatchM validateWithM
-  split
-  case' h_2 => exact Tracks.pure
-  apply Tracks.bind (Tracks.passive frame (.milestone c "admitted")); intro _
-  split
-  case' h_1 => exact Tracks.pure
-  rename_i _ candidate _
-  apply Tracks.bind (Tracks.passive frame (.milestone c "prepared")); intro _
-  apply Tracks.bind (Tracks.passive frame (.header c _)); intro header
-  split
-  case' h_1 => exact Tracks.pure
-  rename_i _ work _
-  apply Tracks.bind (Tracks.passive frame (.milestone c "planned")); intro _
-  apply Tracks.bind
-  case first =>
-    unfold readBatch
-    dsimp only
-    rw [Configuration.collect_eq]
-    apply Tracks.bind (Tracks.collect frame m _); intro answer
-    cases answer with
-    | error => exact Tracks.pure
-    | ok =>
-      apply Tracks.bind (Tracks.passive frame (.milestone c "collected")); intro _
-      exact Tracks.pure
-  intro checked
-  cases checked with
-  | error => exact Tracks.pure
-  | ok pair =>
-    obtain ⟨auth, assurance⟩ := pair
-    apply Tracks.bind (Tracks.passive frame (.milestone c "authorized")); intro _
-    apply Tracks.bind (Tracks.passive frame (.trees c candidate work)); intro built
-    cases built with
-    | error => exact Tracks.pure
-    | ok trees =>
-      apply Tracks.bind (Tracks.passive frame (.milestone c "built")); intro _
-      split
-      case' h_1 => exact Tracks.pure
-      apply Tracks.bind (Tracks.passive frame (.milestone c "constructed")); intro _
-      apply Tracks.bind (Tracks.passive frame (.compare c _)); intro answer
-      split <;> exact Tracks.pure
-
-private def Tracks.claim {g : Tracking d site} (frame : ScopedFailureFrame d site) (token : NU8BatchOwner.Token plan) :
-    Tracks g (NU8BatchOwner.claim d.handle token) := by
-  intro u entered h
-  refine ⟨[], .passive ?_, g.keep (.claim token) entered h⟩
+private def Audit.claim {g : Tracking d site life} (frame : ScopedFailureFrame d site)
+    (token : NU8BatchOwner.Token plan) (entered : site.Enters d .claim (NU8BatchOwner.claim d.handle token) u)
+    (h : g.Holds u) : Audit g u (exit (NU8BatchOwner.claim d.handle token u)) := by
+  refine .passive ?_ (g.keep (.claim token) entered h)
   obtain ⟨_,_,ran⟩ := frame.claimReturns token entered
   simpa only [ran, exit, workerExit] using d.lock.claim_history ran
 
-private def Tracks.retire {g : Tracking d site} (frame : ScopedFailureFrame d site) (token : NU8BatchOwner.Token plan) :
-    Tracks g (NU8BatchOwner.retire d.handle token) := by
-  intro u entered h
-  refine ⟨[], .passive ?_, g.keep (.retire token) entered h⟩
+private def Audit.retire {g : Tracking d site life} (frame : ScopedFailureFrame d site)
+    (token : NU8BatchOwner.Token plan) (entered : site.Enters d .retire (NU8BatchOwner.retire d.handle token) u)
+    (h : g.Holds u) : Audit g u (exit (NU8BatchOwner.retire d.handle token u)) := by
+  refine .passive ?_ (g.keep (.retire token) entered h)
   obtain ⟨_,ran⟩ := frame.retireReturns token entered
   simpa only [ran, exit, workerExit] using d.lock.retire_history ran
 
-private noncomputable def Tracks.batchRun (frame : ScopedFailureFrame d site) {c : Configuration}
-    (m : LifetimeModel d site c fresh) :
-    Tracks (Tracking.lifetime m) (show IO (Except Failure (Ready site.scope)) from try
-      if d.providers.localPedersen then
-        ProtocolPedersen.withProfile site.scope (validateBatchM (c.backend d.providers site.session d.handle) site.scope)
-      else validateBatchM (c.backend d.providers site.session d.handle) site.scope
-      catch _ => Pure.pure (.error (.operational "native exchange"))) := by
-  apply Tracks.catch _ (fun _ => Tracks.pure)
-  split
-  · unfold ProtocolPedersen.withProfile
-    split
-    · exact Tracks.validate frame m
-    · split <;> exact Tracks.pure
-  · exact Tracks.validate frame m
+private abbrev Covered (d : Deployment) (site : WorkerSite) (ops : List WorkerOperation) :=
+  ∀ ⦃op⦄, op ∈ ops → op ∈ site.operations d
+
+private theorem Covered.head (h : Covered d site (op :: rest)) : op ∈ site.operations d :=
+  h (.head _)
+
+private theorem Covered.tail (h : Covered d site (op :: rest)) : Covered d site rest :=
+  fun _ seen => h (.tail _ seen)
+
+private theorem Covered.left {xs ys : List WorkerOperation} (h : Covered d site (xs ++ ys)) : Covered d site xs :=
+  fun _ seen => h (List.mem_append_left _ seen)
+
+private theorem Covered.right {xs ys : List WorkerOperation} (h : Covered d site (xs ++ ys)) : Covered d site ys :=
+  fun _ seen => h (List.mem_append_right _ seen)
+
+set_option linter.auxLemma false in
+private theorem finally_exit (x : IO α) (cleanup : IO β) (u : World) :
+    exit (tryFinally x cleanup u) = exit (cleanup (exit (x u))) := by
+  change exit (EST.bind _ _ u) = _
+  simp only [MonadFinally.tryFinally', instMonadFinallyEIO._aux_1, EST.bind]
+  cases x u <;> simp only [exit, workerExit]
+  all_goals
+    rename_i value w
+    cases cleanup w <;> rfl
 
 set_option maxHeartbeats 600000 in
-private noncomputable def Tracks.attempt (frame : ScopedFailureFrame d site) :
-    Tracks (Tracking.before d site) (batchAttempt d.providers site.session site.logs d.handle site.scope) := by
-  unfold batchAttempt NU8Acceptance.attemptUsing
-  dsimp only
-  apply Tracks.bind (Tracks.passive frame .allocateSapling); intro job
-  cases job with
-  | error =>
-    apply Tracks.bind (Tracks.passive frame .close); intro _
-    exact Tracks.pure
-  | ok job =>
-    apply Tracks.bind (Tracks.passive frame .allocateAction); intro paired
-    cases paired with
-    | error =>
-      apply Tracks.bind (Tracks.passive frame .close); intro _
-      exact Tracks.pure
-    | ok paired =>
-      by_cases pairedOk : (job == paired) = true <;> simp only [pairedOk, ↓reduceIte]
-      case' neg =>
-        apply Tracks.bind (Tracks.passive frame .close); intro _
-        exact Tracks.pure
-      apply Tracks.bind (by tracking_ref frame); intro sapling
-      apply Tracks.bind (by tracking_ref frame); intro action
-      apply Tracks.bind (by tracking_ref frame); intro stages
-      apply Tracks.bind (by tracking_ref frame); intro logs
-      apply Tracks.bind (by tracking_ref frame); intro saplingSigs
-      apply Tracks.bind (by tracking_ref frame); intro actionSigs
-      apply Tracks.bind
-      case first =>
-        unfold NU8Acceptance.planLimits
-        apply Tracks.bind (by tracking_ref frame); intro _
-        apply Tracks.bind (by tracking_ref frame); intro _
-        exact Tracks.pure
-      intro limits
-      apply Tracks.bindReached (by tracking_ref frame)
-      intro lifetime freshAt freshDone fresh allocated tailEntered _
-      let c : Configuration := ⟨job,sapling,action,stages,logs,saplingSigs,actionSigs,limits,lifetime⟩
-      let m := Classical.choice (frame.lifetime c ⟨allocated, fresh⟩)
-      have initial : (Tracking.lifetime m).Holds freshDone := by
-        change Binding d site c (m.value freshDone)
+private noncomputable def Program.audit (frame : ScopedFailureFrame d site)
+    {x : IO α} (program : Program d site life x) :
+    (g : Tracking d site life) → (u : World) →
+    Covered d site (program.operations u) → g.Holds u → Audit g u (exit (x u)) :=
+  match program with
+  | .pure _ => fun _ _ _ h => .passive .same h
+  | .bind (x := first) (f := next) head tail => fun g u covered h => by
+    have ranHead := head.audit frame g u (by
+      simp only [Program.operations] at covered
+      exact covered.left) h
+    change Audit g u (exit (EST.bind first next u))
+    cases eq : first u with
+    | error e v =>
+      simpa only [EST.bind, eq, exit, workerExit] using ranHead
+    | ok a v =>
+      simp only [eq, exit, workerExit] at ranHead
+      simp only [Program.operations, eq] at covered
+      simpa only [EST.bind, eq] using ranHead.append ((tail a).audit frame g v covered.right ranHead.held)
+  | .skip tail => fun g u covered h => tail.audit frame g u covered h
+  | .catchIO (x := action) (f := catchNext) body handler => fun g u covered h => by
+    have first := body.audit frame g u (by
+      simp only [Program.operations] at covered
+      exact covered.left) h
+    change Audit g u (exit (EST.tryCatch action catchNext u))
+    cases eq : action u with
+    | ok a v =>
+      simpa only [EST.tryCatch, eq, exit, workerExit] using first
+    | error e v =>
+      simp only [eq, exit, workerExit] at first
+      simp only [Program.operations, eq] at covered
+      simpa only [EST.tryCatch, eq] using first.append ((handler e).audit frame g v covered.right first.held)
+  | .finallyIO (x := body) first last => fun g u covered h => by
+    simp only [Program.operations] at covered
+    rw [finally_exit]
+    let head := first.audit frame g u covered.left h
+    exact head.append (last.audit frame g (exit (body u)) covered.right head.held)
+  | .passive op => fun g _ covered h =>
+    .passive (frame.passive op covered.head) (g.keep (.other op) covered.head h)
+  | .begin p => fun g _ covered h => by
+    refine .passive ?_ (g.keep (.begin p) covered.head h)
+    obtain ⟨_,_,ran⟩ := frame.beginReturns p covered.head
+    simpa only [ran, exit, workerExit] using d.lock.begin_history ran
+  | .wire token limits log config => fun _ _ covered h => .wire frame token limits log config covered.head h
+  | .allocate (f := next) config cell tail => fun g u covered h => by
+    simp only [Program.operations] at covered
+    have entered : site.Enters d .allocate makeLifetime u := covered.head
+    have legal := frame.allocate none entered
+    change Audit g u (exit (EST.bind makeLifetime next u))
+    cases eq : makeLifetime u with
+    | error e v =>
+      simp only [PassiveAt, eq, EST.bind, exit, workerExit] at legal ⊢
+      exact .passive legal (by cases g; trivial)
+    | ok ref v =>
+      have fresh : (config ref).FreshLifetime d site u v := ⟨entered, by rw [cell]; exact eq⟩
+      let m := Classical.choice (frame.lifetime (config ref) fresh)
+      have initial : (Tracking.lifetime m).Holds v := by
+        change Binding d (m.value v)
         rw [m.initialized]
         exact .empty
-      suffices tracked : Tracks (Tracking.lifetime m) _ by
-        obtain ⟨calls, ran, _⟩ := tracked freshDone tailEntered initial
-        exact ⟨calls, ran, trivial⟩
-      apply Tracks.bind
-      · apply Tracks.finally
-        case last =>
-          apply Tracks.bindReached (Tracks.load frame m)
-          intro read u v loaded readAt retireAt h
-          cases read with
-          | none => exact Tracks.pure v retireAt h
-          | some hooks =>
-            let hit := loaded_binding m readAt loaded h
-            let token := hit.choose_spec.choose
-            have same := hit.choose_spec.choose_spec
-            rw [same] at retireAt ⊢
-            exact Tracks.retire frame token v retireAt h
-        apply Tracks.bind (Tracks.batchRun frame m)
-        intro result
-        cases result with
-        | error => exact Tracks.pure
-        | ok ready =>
-          apply Tracks.bindReached (Tracks.load frame m)
-          intro read u v loaded readAt claimAt h
-          cases read with
-          | none => exact Tracks.pure v claimAt h
-          | some hooks =>
-            let hit := loaded_binding m readAt loaded h
-            let token := hit.choose_spec.choose
-            have same := hit.choose_spec.choose_spec
-            rw [same] at claimAt ⊢
-            refine Tracks.bind (Tracks.claim frame token) ?_ v claimAt h
-            intro result
-            split <;> exact Tracks.pure
-      · intro terminal
-        cases terminal with
-        | error => exact Tracks.pure
-        | ok checked =>
-          simp only [EarlyReturn.runK]
-          apply Tracks.bind (Tracks.passive frame .report); intro _
-          apply Tracks.bind (by tracking_ref frame); intro _
-          apply Tracks.bind (by tracking_ref frame); intro _
-          apply Tracks.bind (by tracking_ref frame); intro _
-          apply Tracks.skip
-          apply Tracks.bind (by tracking_ref frame); intro _
-          apply Tracks.bind (by tracking_ref frame); intro _
-          apply Tracks.bind (by tracking_ref frame); intro _
-          apply Tracks.bind (by tracking_ref frame); intro _
-          cases checked with
-          | error =>
-            apply Tracks.bind (Tracks.passive frame .close); intro _
-            apply Tracks.skip
-            apply Tracks.bind (by tracking_ref frame); intro _
-            exact Tracks.pure
-          | ok =>
-            apply Tracks.skip
-            apply Tracks.bind (by tracking_ref frame); intro _
-            exact Tracks.pure
+      simp only [eq] at covered
+      have later := (tail ref).audit frame (.lifetime m) v covered.tail initial
+      simp only [PassiveAt, eq, workerExit] at legal
+      simp only [EST.bind, eq]
+      exact ⟨later.calls, by
+        simpa only [List.nil_append] using (.passive legal : WireTimeline d site u [] v).append later.timeline,
+        by cases g; trivial⟩
+  | .install _ token => fun g _ covered h => by
+    cases g with
+    | lifetime m => exact .install frame m token covered.head h
+  | .claim c empty claimed => fun g u covered h => by
+    cases g with
+    | lifetime m =>
+      simp only [Program.operations] at covered
+      have entered : c.ReadsLifetime d site u := covered.head
+      have loaded := Audit.load frame m entered h
+      cases eq : (c.lifetime.get : IO _) u with
+      | error e v =>
+        simpa only [withHooks, io_bind_at, eq, exit, workerExit] using loaded
+      | ok val v =>
+        simp only [eq, exit, workerExit] at loaded
+        cases val with
+        | none =>
+          simp only [eq] at covered
+          simpa only [withHooks, io_bind_at, eq] using
+            loaded.append (empty.audit frame (.lifetime m) v covered.tail loaded.held)
+        | some hooks =>
+          let witness := loaded_binding m entered eq h
+          let token := witness.choose_spec.choose
+          have same : hooks = lifetimeHooks d.handle token := witness.choose_spec.choose_spec
+          simp only [eq] at covered
+          have reaches : site.Enters d .claim hooks.claim v := covered.tail.head
+          have owner : site.Enters d .claim (NU8BatchOwner.claim d.handle token) v := by
+            simpa only [same, lifetimeHooks] using reaches
+          have tried : Audit (.lifetime m) v (exit (hooks.claim v)) := by
+            simpa only [same, lifetimeHooks] using Audit.claim frame token owner loaded.held
+          cases ran : hooks.claim v with
+          | error e w =>
+            simpa only [withHooks, io_bind_at, eq, ran, exit, workerExit] using loaded.append tried
+          | ok b w =>
+            simp only [ran, exit, workerExit] at tried
+            simp only [ran] at covered
+            have rest := (claimed b).audit frame (.lifetime m) w covered.tail.tail tried.held
+            simpa only [withHooks, io_bind_at, eq, ran] using (loaded.append tried).append rest
+  | .retire c => fun g u covered h => by
+    cases g with
+    | lifetime m =>
+      simp only [Program.operations] at covered
+      have entered : c.ReadsLifetime d site u := covered.head
+      have loaded := Audit.load frame m entered h
+      cases eq : (c.lifetime.get : IO _) u with
+      | error e v =>
+        simpa only [withHooks, io_bind_at, eq, exit, workerExit] using loaded
+      | ok val v =>
+        simp only [eq, exit, workerExit] at loaded
+        cases val with
+        | none =>
+          simp only [withHooks, io_bind_at, eq]
+          exact loaded
+        | some hooks =>
+          let witness := loaded_binding m entered eq h
+          let token := witness.choose_spec.choose
+          have same : hooks = lifetimeHooks d.handle token := witness.choose_spec.choose_spec
+          simp only [eq] at covered
+          have reaches : site.Enters d .retire hooks.retire v := covered.tail.head
+          have owner : site.Enters d .retire (NU8BatchOwner.retire d.handle token) v := by
+            simpa only [same, lifetimeHooks] using reaches
+          have tried : Audit (.lifetime m) v (exit (hooks.retire v)) := by
+            simpa only [same, lifetimeHooks] using Audit.retire frame token owner loaded.held
+          simpa only [withHooks, io_bind_at, eq] using loaded.append tried
+termination_by structural program
 
-private noncomputable def Tracks.selected (frame : ScopedFailureFrame d site) :
-    Tracks (Tracking.before d site) (selectedAttempt d.providers site.session site.logs site.scope) := by
-  unfold selectedAttempt NU8Acceptance.attemptSelected
-  simp only [d.selected]
-  apply Tracks.bind (Tracks.passive frame .readMode)
-  intro selected
-  cases selected with
-  | none => exact Tracks.passive frame .ordinary
-  | some => exact Tracks.attempt frame
+private noncomputable def auditWorker (frame : ScopedFailureFrame d site) :
+    Audit (Tracking.before (d := d) (site := site)) site.start
+      (exit (selectedAttempt d.providers site.session site.logs site.scope site.start)) := by
+  rw [selected_io]
+  exact Program.selected.audit frame .before site.start (fun _ h => h) trivial
 
 /-- Proof-only projection from the actual worker's IO equations. The
 combinators record each reached wire call before following the continuation;
 later failure or retirement does not remove it. -/
 noncomputable def reachedWorkerWire (frame : FailureFrame d session logs q u) : List (FailedWireCall d) :=
-  (Tracks.selected frame u .here trivial).val
+  (auditWorker frame).calls
 
 theorem worker_wire_timeline (frame : FailureFrame d session logs q u)
     {result : Except Failure (Ready q)}
     (ran : selectedAttempt d.providers session logs q u = .ok result v) :
     WireTimeline d ⟨session, logs, q, u⟩ u (reachedWorkerWire frame) v := by
-  simpa only [reachedWorkerWire, ran, exit, workerExit] using (Tracks.selected frame u .here trivial).property.1
+  simpa only [reachedWorkerWire, ran, exit, workerExit] using (auditWorker frame).timeline
 
 open NU8BatchOwner (Charge ReachedCharges)
 
@@ -802,7 +1061,7 @@ def FailedWireCall.Charges {d : Deployment} (w : FailedWireCall d) (cs : List Ch
     OwnerCharges d.handle w.token calls cs
 
 theorem FailedWireCall.charges {d : Deployment} (frame : ScopedFailureFrame d site) (w : FailedWireCall d)
-    (entered : site.Enters d w.action w.start) :
+    (entered : site.Enters d w.operationKind w.action w.start) :
     ∃ cs, w.Charges cs ∧ (d.lock.state w.start).Charges (d.lock.state w.finish) cs := by
   obtain ⟨calls, wire⟩ := NU8BatchWire.wire_returned w.returned
   suffices ∃ cs, OwnerCharges d.handle w.token calls cs ∧
