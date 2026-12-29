@@ -49,6 +49,17 @@ adapters require their original configured SDKs and runtime libraries.
 Rust providers offline. Pass `--source-archives DIR` if the original tarballs
 live separately. The original 104-block Sprout regression ships in the checkout.
 
+For a detached Sprout signature comparison, launch either full adapter with
+`compare-signatures --profile FILE --params DIR` instead of `primitives`.
+Send the same schema-v2 JSONL requests. A typed kind-2 `joinsplit_signature`
+failure includes the same `sproutSignature` observation as a success: the
+selected format, branch and revision, and the exact public key, signature
+and sighash bytes supplied to the verifier. This does not change the
+verdict, binding checks, or stop-at-first-failure receipt prefix. Operational
+errors do not include an observation. Keep using `primitives` for checked
+installation; its output is unchanged. The legacy adapter still does not
+verify Groth16, and the modern adapter does not verify PHGR.
+
 Rebuild `historical-era-legacy` from the current checkout for the mandatory
 block byte components. The all-V1 lane uses `projectHeader: true` to observe
 the original nonce and solution. The `effective-v2-sprout-component` and

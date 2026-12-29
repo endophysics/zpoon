@@ -42,12 +42,13 @@ inline std::string SproutVerificationKey(const boost::filesystem::path& paramete
 }
 
 inline bool VerifyJoinSplitSignature(const CTransaction& tx, const uint256& digest,
-                                     uint32_t branch, bool canopy, UniValue& observation) {
+                                     uint32_t branch, bool canopy, bool compare_signatures, UniValue& observation) {
     // Same switch as 4.1.1 ContextualCheckTransaction. Do not normalize R or A.
     const auto verify = canopy ? &librustzcash_zebra_crypto_sign_verify_detached : &crypto_sign_verify_detached;
     const auto* key = tx.joinSplitPubKey.bytes;
     const auto* signature = tx.joinSplitSig.bytes;
-    if (verify(signature, digest.begin(), 32, key) != 0) return false;
+    const bool ok = verify(signature, digest.begin(), 32, key) == 0;
+    if (!ok && !compare_signatures) return false;
     observation.setObject();
     observation.pushKV("source", "sprout-signature-v1");
     observation.pushKV("format", Number(tx.fOverwintered ? tx.nVersion : 2));
@@ -56,7 +57,7 @@ inline bool VerifyJoinSplitSignature(const CTransaction& tx, const uint256& dige
     observation.pushKV("publicKey", HexStr(key, key + ED25519_VERIFICATION_KEY_LEN));
     observation.pushKV("signature", HexStr(signature, signature + ED25519_SIGNATURE_LEN));
     observation.pushKV("sighash", HexStr(digest.begin(), digest.end()));
-    return true;
+    return ok;
 }
 
 // The C++ API consumes a JSDescription and key, not individual scalar rows.
