@@ -19,15 +19,15 @@ def favorable_binding(frame, header):
     payload = auth['saplingV4Authorization']
     raw = bytearray.fromhex(request['sourceHex'])
     digest = lambda b: sha256(sha256(b).digest()).digest()
-    history.equal([raw[1487], raw[36:68], raw[-64:].hex(), auth['ok'], payload['queued'], payload['validated']],
-                  [1, digest(raw[1488:]), payload['bindingSignature'], True, True, True], 'original signed H8')
+    history.equal([raw[1487], raw[36:68].hex(), raw[-64:].hex(), auth['ok'], payload['queued'], payload['validated']],
+                  [1, digest(raw[1488:]).hex(), payload['bindingSignature'], True, True, True], 'original signed H8')
     raw[-32] ^= 1
     payload['bindingSignature'] = raw[-64:].hex()
     raw[36:68] = digest(raw[1488:])
     header_row['merkleRoot'] = raw[36:68][::-1].hex()
     # The supplied Equihash solution was mined on this exact TxID root.
-    history.equal([sha256(header).hexdigest(), header[:108]],
-                  ['bc334ffa918960fe81e8060a01a25c9c748ef8fe19ddfb5dc2ce36eef6f0defa', raw[:108]], 're-mined H8')
+    history.equal([sha256(header).hexdigest(), header[:108].hex()],
+                  ['bc334ffa918960fe81e8060a01a25c9c748ef8fe19ddfb5dc2ce36eef6f0defa', raw[:108].hex()], 're-mined H8')
     original = digest(raw[:1487])
     raw[:1487] = header
     block = digest(header)
@@ -42,7 +42,7 @@ def favorable_binding(frame, header):
     person = b'ZcashHistory' + state['branchId'].to_bytes(4, 'little')
     def root():
         return blake2b(entry[1:148], person=person, digest_size=32).digest()[::-1].hex()
-    history.equal([entry[1:33], root()], [original, state['root']], 'original H8 history')
+    history.equal([entry[1:33].hex(), root()], [original.hex(), state['root']], 'original H8 history')
     entry[1:33] = block
     state['root'], peak['entry'] = root(), entry.hex()
     return challenged
