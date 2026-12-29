@@ -120,3 +120,20 @@ example {config : Zcash.Runtime.NU8BatchPublication.Configuration}
     (ordinaryRun : validateM normal q o = .ok b u) :
     ValidationVerdict (validateBatchM (config.backend p session h) q) (validateM normal q) s o t u a b :=
   validateIO_strict_serial bounded off collector shared providers frame start strictRun ordinaryRun
+
+open Zcash.Runtime.NU8StrictAdapters
+
+-- Use the configured collector, including scheduled or local signature
+-- checking, without postulating the verdict of either collector.
+example {audit normal : Zcash.Runtime.NU8BatchPublication.Configuration} {p h session ref q past s o t u strict ordinary}
+    (shared : SharedIO (audit.backend p session h).ordinary (selectedBackend normal p session h ref) q past)
+    (primitives : PreparedSelected audit p h session normal.log (configuredObservers normal p)
+      (selectedBackend normal p session h ref) q past s o)
+    (frame : CollectorFrame (audit.backend p session h)
+      (selectedCollect p session normal.log (configuredObservers normal p) (Zcash.Runtime.NU8RedPallas.observe ref)) past)
+    (start : past s o)
+    (strictRun : validateBatchM (audit.backend p session h) q s = .ok strict t)
+    (ordinaryRun : validateM (selectedBackend normal p session h ref) q o = .ok ordinary u) :
+    ValidationVerdict (validateBatchM (audit.backend p session h) q)
+      (validateM (selectedBackend normal p session h ref) q) s o t u strict ordinary :=
+  validateIO_strict_selected configured_selected shared primitives frame start strictRun ordinaryRun

@@ -204,16 +204,24 @@ return. It recovers the ordered reservations of the reached wire calls,
 including earlier successful groups and the charged part of a late refusal.
 The caller supplies the frame of this invocation, the legal continuation
 from the returned world, and the complete session close, not a debit list.
-This covers typed failures, not an unobserved process crash.
+The frame ranges over the tagged operations entered by the selected worker:
+an early Sapling allocation refusal reaches cleanup but no wire or lifetime
+operation. This covers typed failures, not an unobserved process crash.
 
-For serial native, local RedPallas or local Sinsemilla collection (without
-the separate local RedJubjub collector),
-`NU8StrictVerdicts.validateIO_strict_serial` compares the actual validator
-returns under matched primitive decisions at reached calls and a frame
-for external effects. It compares the full installed state and treats
-a local RedPallas rejection and the corresponding shielded rejection as
-the same semantic verdict. It distinguishes independent provider and
-operational stops. `strict_worker_source` needs strict mode at each reached
+`NU8StrictAdapters.validateIO_strict_selected` compares the actual validator
+returns with serial or parallel collection, including local RedJubjub,
+RedPallas and Sinsemilla. Use `configured_selected` for the worker's ordinary
+collector. `PreparedSelected` relates the script replies, shielded packets
+at reached positions, local source decoding and recovery replies. It also
+requires strict mode at the reached owner calls. The comparison needs the
+common pipeline and a frame for external effects; it does not assume either
+collector's verdict. Success compares the full installed state. Two semantic
+rejections may report different reasons, for example `shielded authorization`
+and `shielded input`. Provider disagreements and operational stops remain
+separate. `NU8StrictVerdicts.validateIO_strict_serial` is the narrower serial
+comparison without local RedJubjub.
+
+`strict_worker_source` needs strict mode at each reached
 owner start and the primitive meanings, but no batch bad-event exclusion.
 These are IO equations, not a verification of JSON parsing, the OS or the
 compiler. Primitive observations must have their stated meanings. The
