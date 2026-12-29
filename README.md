@@ -13,8 +13,12 @@ scope. Historical workers can check Script hashes and ECDSA, Sapling trees,
 Sprout global and transaction-local trees, and deterministic Sapling V2 and
 Ironwood V3 coinbase recovery locally. A separate [Sapling lifecycle API](docs/public-api.md#conditional-sapling-lifecycle)
 relates V4–V6 Spends to verified earlier Outputs under explicit witness
-and security assumptions. Historical JoinSplit checks bind original proof
-and signature inputs; PHGR compatibility does not imply knowledge soundness. The validator does not recover private witnesses.
+and security assumptions. [Local JoinSplit signature verification](docs/public-api.md#historical-joinsplit-signatures)
+uses the selected historical sodium or ZIP 215 equation on original bytes.
+The [conditional Sprout lifecycle](docs/public-api.md#conditional-sprout-lifecycle)
+distinguishes installed outputs from the leaves of a transaction-local anchor.
+PHGR compatibility does not imply knowledge soundness. The validator does
+not recover private witnesses.
 Configured NU8/V7 acceptance is opt-in on the experimental branch. The
 [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
@@ -70,6 +74,9 @@ revision `9ced3fcf25487425bc74e0e9d62fa59829b3f5a1`. The frozen reference model
 and BLAKE2s compression code adapt the earlier `ethereum/EthLib` revision
 `c91b04a0b688c48d4f01601b1bf62c2bc9a9f896`. Both retain the original
 [CC0-1.0 notice](lean/Zcash/Primitives/Blake2b256/Compression/LICENSE-CC0).
+The [SHA-512 implementation and whole-message refinement](lean/Zcash/Primitives/Sha512)
+adapt `ethereum/EthLib` at `9b9654b59f3711584dca6b5e6d3b6605726b364b`
+under its [CC0-1.0 notice](lean/Zcash/Primitives/EthLib/LICENSE-CC0).
 The SHA-256 implementation, model and proofs include an extraction from
 `pure-algebra/lean4-hash` at `ab7eda433f0390fde7aa240189761540c9744c79`
 ([MIT, The Fold Lab](lean/Zcash/Primitives/Sha256/Fips/LICENSE-MIT);

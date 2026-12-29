@@ -371,6 +371,10 @@ _FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
 _IRONWOOD_TARGET = "ironwood_client"
 _EQUIHASH_TARGET = "equihash_client"
 _DOWNSTREAM_IMPORTS = {
+    "Sha512": (
+        ("Zcash.Primitives.Sha512", "ordinary", True),
+        ("Zcash.Primitives.EthLib.Base.Hex", "ordinary", False),
+    ),
     "SaplingLifecycle": (
         ("Zcash.Chain.Historical.SaplingLifecycle", "ordinary", True),
         ("Zcash.Chain.Historical.SaplingLifecycle.Path", "meta", False),
@@ -385,7 +389,9 @@ _DOWNSTREAM_IMPORTS = {
 _HISTORICAL_PROOFS = {
     "V4SaplingInputs": "Zcash.Validation.Historical.SaplingV4Meaning",
     "V4SaplingLifecycle": "Zcash.Chain.Historical.SaplingLifecycle",
-    "SproutJoinSplit": "Zcash.Chain.Historical.SproutJoinSplit",
+    "SproutJoinSplit": "Zcash.Chain.Historical.SproutLocalJoinSplit",
+    "SproutLifecycle": "Zcash.Chain.Historical.SproutLifecycle",
+    "SproutInterstitial": "Zcash.Chain.Historical.SproutLifecycle",
 }
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, *_DOWNSTREAM_IMPORTS, *_HISTORICAL_PROOFS}
 _LINKED_STARTUP_TIMEOUT = 30
@@ -456,7 +462,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", "grouphash_client",
                   "sapling_grouphash_client", "sapling_prf_client", "recovery_keys_client",
                   "chacha20poly1305_client", "recovery_commitment_client", _EQUIHASH_TARGET,
-                  "poseidon_client") and any(
+                  "poseidon_client", "Sha512") and any(
             name.startswith(("Zcash.Validation.", "Zcash.Chain.")) for name in nodes):
         raise ValueError(f"primitive client imported validation orchestration: {target}")
     return nodes

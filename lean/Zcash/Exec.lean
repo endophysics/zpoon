@@ -38,6 +38,7 @@ public import Zcash.Transaction.Identity.V6.Exec
 public import Zcash.Transaction.AuthorizationCommitment.V6.Exec
 public import Zcash.Transaction.SignatureDigest.V6.Exec
 public import Zcash.Primitives.Sha256.Batch.Local
+public import Zcash.Primitives.Sha512
 public import Zcash.Primitives.Blake2b256.Exec
 public import Zcash.Primitives.Blake2b256.Batch.Exec
 public import Zcash.Primitives.Blake2b512.Exec
@@ -89,6 +90,7 @@ public import Zcash.Validation.Historical.SaplingAuthorizationExec
 public import Zcash.Validation.Historical.SaplingV4Exec
 public import Zcash.Validation.Historical.JoinSplitPlan.Staged
 public import Zcash.Pools.Sprout.Statement.Relation
+public import Zcash.Pools.Sprout.Statement.Ed25519.Verify
 public import Zcash.Validation.Historical.SaplingTreeValidation
 public import Zcash.Pools.Sapling.NoteTree.Compression
 public import Zcash.Validation.Historical.IronwoodRecoveryExec
