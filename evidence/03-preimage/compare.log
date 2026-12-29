@@ -1,0 +1,7 @@
+output-nominal: exact assignment (6 primary, 7821 auxiliary), all 7833 rows hold
+output-zero: exact assignment (6 primary, 7821 auxiliary), all 7833 rows hold
+output-max-high: exact assignment (6 primary, 7821 auxiliary), all 7833 rows hold
+spend-nominal: exact assignment (8 primary, 98638 auxiliary), all 98785 rows hold
+spend-zero-waiver: exact assignment (8 primary, 98638 auxiliary), all 98785 rows hold
+spend-zero-waiver noncanonical: replaced last running-node representative by x+q, preserved the public queue, all rows hold
+spend-max-high: exact assignment (8 primary, 98638 auxiliary), all 98785 rows hold

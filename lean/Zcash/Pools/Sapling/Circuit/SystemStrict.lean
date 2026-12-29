@@ -141,9 +141,72 @@ def ReprSite.compile (site : ReprSite) : Option (Block × Block) := do
   let v ← Strict.compile (site.firstAux + u.gates.length) site.point.y
   pure (u, v)
 
+def ReprSite.ports (site : ReprSite) : Option (List Var) := do
+  let (u, v) ← site.compile
+  let sign ← u.bits.head?
+  pure (v.bits ++ [sign])
+
 def ReprSite.fragment (site : ReprSite) : Option RowFragment := do
   let (u, v) ← site.compile
   pure ⟨site.firstRow, u.rows ++ v.rows⟩
+
+/-- Check the two strictly allocated coordinate representations and the exact
+    wire list for the exported `v` bits followed by the parity wire of `u`. -/
+def checkCompiledPorts (result : Option (Block × Block)) (row : Nat)
+    (system : R1CS.System) (ports : List Var) : Bool :=
+  match result with
+  | none => false
+  | some (u, v) =>
+    match u.bits.head? with
+    | none => false
+    | some sign =>
+      decide (ports = v.bits ++ [sign]) && accepts u.gates u.bits [] && accepts v.gates v.bits [] &&
+        (RowFragment.mk row (u.rows ++ v.rows)).check system
+
+def ReprSite.checkPorts (site : ReprSite) (system : R1CS.System) (ports : List Var) : Bool :=
+  checkCompiledPorts site.compile site.firstRow system ports
+
+theorem checkCompiledPorts_data (result : Option (Block × Block)) (row : Nat) (s : R1CS.System)
+    (ports : List Var) (hc : checkCompiledPorts result row s ports = true) :
+    ∃ (u v : Block) (sign : Var), result = some (u, v) ∧ u.bits.head? = some sign ∧
+      ports = v.bits ++ [sign] ∧ accepts u.gates u.bits [] = true ∧ accepts v.gates v.bits [] = true ∧
+      (RowFragment.mk row (u.rows ++ v.rows)).check s = true := by
+  unfold checkCompiledPorts at hc
+  cases result with
+  | none => exact Bool.noConfusion hc
+  | some pair =>
+    obtain ⟨u, v⟩ := pair
+    simp only at hc
+    cases hsign : u.bits.head? with
+    | none => rw [hsign] at hc; exact Bool.noConfusion hc
+    | some sign =>
+      rw [hsign] at hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      rcases hc with ⟨⟨⟨hp, htu⟩, htv⟩, hm⟩
+      exact ⟨u, v, sign, rfl, hsign, hp, htu, htv, hm⟩
+
+theorem ReprSite.ports_boolean (site : ReprSite) (s : R1CS.System) (a : Assignment)
+    (h : Satisfied s a) (ports : List Var) (hc : site.checkPorts s ports = true) :
+    ∀ x ∈ ports, IsBit a.get x := by
+  obtain ⟨u, v, sign, _, hsign, hp, htu, htv, hm⟩ :=
+    checkCompiledPorts_data site.compile site.firstRow s ports hc
+  have hsign' : sign ∈ u.bits := by
+    cases e : u.bits with
+    | nil => simp [e] at hsign
+    | cons i is =>
+      have hi : i = sign := Option.some.inj (by simpa only [e, List.head?_cons] using hsign)
+      exact List.mem_cons.mpr (.inl hi.symm)
+  have hh := (RowFragment.mk site.firstRow (u.rows ++ v.rows)).holds s a h hm
+  have hu := (u.bits_and_coordinate a.get (get_one h) htu
+    (fun r hr => hh r (List.mem_append_left _ hr))).1
+  have hv := (v.bits_and_coordinate a.get (get_one h) htv
+    (fun r hr => hh r (List.mem_append_right _ hr))).1
+  intro x hx
+  rw [hp, List.mem_append] at hx
+  rcases hx with hx | hx
+  · exact hv x hx
+  · obtain rfl : x = sign := List.mem_singleton.mp hx
+    exact hu _ hsign'
 
 def outputSites : List ReprSite := [⟨1285, 1284, ⟨.aux 1263, .aux 1264⟩⟩]
 
