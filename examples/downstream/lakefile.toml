@@ -115,6 +115,9 @@ name = "NU8SaplingLifecycle"
 name = "NU8QuantifiedBatch"
 
 [[lean_lib]]
+name = "NU8BatchPublication"
+
+[[lean_lib]]
 name = "NU8PallasComposition"
 
 [[lean_lib]]
