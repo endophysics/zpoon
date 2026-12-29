@@ -4,6 +4,17 @@ Import `Zcash.Experimental.NU8.Resources` for the pure model and
 `Zcash.Runtime.NU8ExecutionWork` for the production collector refinement.
 Neither changes block validity, provider deadlines, fork choice or deployment readiness.
 
+## Opt-in SpendAuth budget
+
+`nu8_acceptance` and `nu8_selection` use the [same limits](nu8-consumers.md#opt-in-ironwood-spendauth-batching).
+One ticket covers one chunk, not one block. Up to 16 coefficients of 16 bytes
+are requested per chunk. The cap of 1,024 includes failed attempts, competing
+branches and discarded suffixes. It is not a limit on all worker memory or
+on the number of blocks a process may validate. Width and quota are distinct:
+width 1, quota 1 can fund the first negative singleton, but a second negative
+must refuse operationally, even after an individual rejection. No prefix is
+published. Count fresh sessions separately in a lifetime bound.
+
 ## Capacity decision for the maintained routes
 
 **The local work bound is not a universal capacity guarantee.** The collector

@@ -84,6 +84,15 @@ replacement, as well as the separate transparent sibling at H478.
 
 ### Local Sapling on retained branches
 
+| Worker and compatible choices | Reached checks and residuals | What can publish |
+|---|---|---|
+| `redjubjub_history --local-sapling --concrete-blake-history --local-pedersen --redpallas-history` | V4–V6 local Sapling; local history hashing, Sapling tree and applicable Action signatures. Keep external SHA, other pools’ proof checks and residual recovery. | Deterministic mixed history; no kind 6 job in the receipt schedule. |
+| `redjubjub_history --local-groth16` | Same original proof and signature equations **plus** native batch comparison. Even a favorable reply cannot override a failing Binding signature. | Deterministic, only on agreement. |
+| `pedersen_branch … local --local-sapling [--local-recovery-keys]` | Local Sapling and Pedersen on every fresh replacement; compare residual appends and replay supported recovery operations. | Atomic retained publication, including greatest-work selection. Private checks alone do not install a branch. |
+| `nu8_acceptance` / `nu8_selection` without batching | Configured activation and descendants. Ordinary individual decisions; optional local signature/tree checks. Native V7 Groth16, separate per-site messages. | Deterministic acceptance / retained selection. Historical prefix and pre-activation replay still use the NU8 native-receipt policy. |
+| Same workers with `--spend-batch audit CAP WIDTH QUOTA` | V7 Ironwood SpendAuth only. Preflight individual funding; run aggregates and check individuals. Keep proof, Binding, transparent, recovery, economic and tree gates. | Deterministic on completed checks, not guaranteed to complete whenever ordinary verification does. |
+| Same workers with `--spend-batch conditional CAP WIDTH QUOTA` | Skip individuals only on eligible positives. Fund negative fallback in order. Other sites and residual gates unchanged. | Conditional acceptance and selection. No credit refund or assurance upgrade on mode change, rollback or reuse. |
+
 Select at most one Sapling authorization mode before `INITIALIZE`:
 
 | `redjubjub_history SHA_BATCH BLAKE_BATCH` | Authorization input and result |

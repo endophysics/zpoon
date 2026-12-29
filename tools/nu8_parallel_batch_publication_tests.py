@@ -180,12 +180,12 @@ class PublicationReadback(unittest.TestCase):
         a, b = bytes([1] * 16).hex(), bytes([2] * 16).hex()
         row = dict(sequence=0, generation=generation, mode='conditional', invocation=6, group=0,
                    chunk=0, members=[0], prefix=1, history='', allocation=a, randomBytes=16,
-                   aggregate=True, abort=None, loss=None, individual=None)
-        rows = [row, dict(row, sequence=1, chunk=1, members=[1], history=a, allocation=b, aggregate=False)]
+                   aggregate=False, abort=None, loss=None, individual=[False])
+        rows = [row, dict(row, sequence=1, chunk=1, members=[1], history=a, allocation=b, individual=None)]
         report = dict(session=session, mode='conditional', entropy='os-after-freeze', cap=2,
-                      width=1, quota=0, attempts=2, pending=0, aggregateCalls=2, individualCalls=0,
+                      width=1, quota=1, attempts=2, pending=0, aggregateCalls=2, individualCalls=1,
                       logicalCoefficientBytes=32, rows=rows)
-        plan = [(generation, (Group((0,), True, 1), Group((1,), False, 1)))]
+        plan = [(generation, (Group((0,), False, 1, (False,)), Group((1,), False, 1)))]
         batch_report(report, lane, session, 'conditional', [], plan, 'two ordered chunks')
         for control in ('repeated', 'zero', 'fresh-history', 'forged-truth', 'other-group'):
             with self.subTest(control=control):
@@ -199,7 +199,7 @@ class PublicationReadback(unittest.TestCase):
                     next_row['history'] = b
                 elif control == 'forged-truth':
                     next_row['individual'] = [True]
-                    damaged['individualCalls'] = 1
+                    damaged['individualCalls'] = 2
                 else:
                     next_row['invocation'] += 1
                 with self.assertRaisesRegex(ValueError, 'coefficient screening|batch row|unrelated invocation'):
