@@ -36,12 +36,14 @@ def spendTail (s : Tape) (input : SpendInputs) (w : SpendWitness) (currents : Wi
   let s := spendTailBeforeNf s input w currents
   s.push (System.nfValues s.get)
 
+def spendNoteLane (s : Tape) (w : SpendWitness) : Tape :=
+  (s.pedersen (HashRegions.noteSite .spend)).noteRandomization spendNoteRegion w.noteRandomness
+
 /-- All Spend allocations in global advice order. -/
 def spendTape (input : SpendInputs) (w : SpendWitness) (currents : WitnessFill.Currents)
     (ak gd : Affine) : Tape :=
   let s := spendPrefix input w ak gd
-  let s := (s.pedersen (HashRegions.noteSite .spend)).noteRandomization spendNoteRegion w.noteRandomness
-  spendTail s input w currents
+  spendTail (spendNoteLane s w) input w currents
 
 /-- Build from a semantic witness and its independent path representatives.
     No SDK auxiliary values or successful-solver antecedent are used. -/
