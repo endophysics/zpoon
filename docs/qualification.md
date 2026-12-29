@@ -784,6 +784,10 @@ No V7 Script execution is claimed.
 
 ## 3. Run the registered checks
 
+These are the gates for registered qualification, not the [edit loop](development.md#edit-loop)
+or the [affected integration checkpoint](development.md#integration-checkpoint).
+Do not relabel a focused checkpoint as complete bounded qualification.
+
 Use the [native setup and fixture recipes](native-checks.md) to provision
 Linux, the pinned tools and Zebra, and `INPUTS`, the root of the corpora,
 adapters, parameters, and upstream source archives. Use the profile to
@@ -792,20 +796,29 @@ the checked predecessor bytes and indexes; the producer's writable state
 is not a replay input.
 
 Set `ZPOON_EXPECTED_CONTRACT_SHA256` to the independently selected digest.
-Run the focused command once per required integration `PROFILE` selector.
-Use one fresh `RUN` directory for the session; each command uses its own
-new child directory.
+Select a single `PROFILE` for the registered integration lane or run the
+complete bounded suite to qualify all required profiles. The integration
+command already runs the full pure `check` preflight; don't repeat that
+preflight separately for the same selected source and contract. Each command
+that writes observations uses a fresh child of `RUN`.
+
+For the pure CI gates (no native inputs):
 
 ```sh
 : "${ZPOON_EXPECTED_CONTRACT_SHA256:?set the selected contract digest}"
 export ZPOON_EXPECTED_CONTRACT_SHA256
 RUN=$(mktemp -d)
-python3 -B tools/zpoon.py config check
-python3 -B tools/zpoon.py docs --check
+python3 -B tools/zpoon.py consumer
 python3 -B tools/zpoon.py check
+python3 -B tools/zpoon.py docs --check
+python3 -B tools/zpoon.py adversarial --tier fast --run-dir "$RUN/fast"
+```
+
+For provisioned qualification, select the required scope:
+
+```sh
 python3 -B tools/zpoon.py verify --suite integration --profile "$PROFILE" \
   --inputs "$INPUTS" --run-dir "$RUN/$PROFILE"
-python3 -B tools/zpoon.py adversarial --tier fast --run-dir "$RUN/fast"
 python3 -B tools/zpoon.py verify --suite bounded --inputs "$INPUTS" --run-dir "$RUN/bounded"
 ```
 

@@ -37,6 +37,16 @@ class BoundaryControls(unittest.TestCase):
             public_consumer.check_visibility(self.consumer)
             positive.assert_called_once()
 
+    def test_local_cli_refuses_mixed_valid_and_unknown_targets(self):
+        root = public_consumer.ROOT
+        result = subprocess.run(
+            [sys.executable, "-B", "tools/zpoon.py", "consumer",
+             "--target", "sha256_client", "--target", "not_a_client"],
+            cwd=root, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("not_a_client", result.stderr)
+        self.assertNotIn("consumer binding", result.stdout)
+
     def test_isolated_negative_references_ignore_wording(self):
         self.check([result(diagnostic(text="first wording")), result(diagnostic(text="different wording"))])
 

@@ -13,14 +13,12 @@ the Lean version selected by [`lean/lean-toolchain`](../lean/lean-toolchain):
 git submodule update --init --recursive
 elan toolchain install "$(cat lean/lean-toolchain)"
 (cd lean && lake exe cache get $(python3 -B ../tools/module_audits.py --mathlib-cache))
-(cd lean && lake build)
 ```
 
 The cache command fetches artifacts for the locked mathematical imports.
 An uncached build can instead compile those modules locally. Do not update
-the lock to obtain a cache hit. `lake build` includes the Pallas and
-Ironwood public entries, not their JSON workers. See [Pallas](public-api.md#concrete-pallas)
-and [Ironwood](ironwood.md) for external clients, audits and native boundaries.
+the lock to obtain a cache hit. Keep the worktree's `.lake` state between
+edits; build the modules you need rather than the package defaults.
 
 For Rust and native provider work, use the toolchain in
 [`rust-toolchain.toml`](../rust-toolchain.toml) and follow the
@@ -48,14 +46,76 @@ not paths or rules. Before replacing a fingerprint, verify the checksum in
 against the file in `lean/vendor/`. Run `printf %s "$checksum" | betterleaks
 fingerprint` with the lowercase hexadecimal checksum and reinstall the hook.
 
-## Check the setup
+## Edit loop
+
+Build the changed Lean modules and their dependencies, run the affected public
+client, and select the behavioral test for the edited rule. For example, for
+SHA-256 and its V1 transaction identity consumer:
 
 ```sh
-python3 tools/zpoon.py check
-python3 tools/zpoon.py docs --check
+(cd lean && lake --offline --no-ansi build +Zcash.Primitives.Sha256.Proofs)
+python3 -B tools/zpoon.py consumer --target sha256_client
+python3 -B tests/test_concrete_sha_vectors.py EvidenceControls.test_coupled_wrong_digest_is_not_accepted
 ```
 
-The first command builds and checks the Lean library and examples. The second
-checks that the generated coverage documentation is current. See the
-[command reference](../README.md#commands) for targeted checks and the
-[contributor workflow](architecture.md#adding-a-rule-or-revision) for consensus changes.
+Repeat `--target` to select more ordinary executables from
+[`examples/public/lakefile.toml`](../examples/public/lakefile.toml).
+The driver still checks the pinned package and resolved imports and runs each
+selected example both interpreted and compiled. With no `--target` it checks
+the entire ordinary client inventory. For a proof-only client, select its
+Lake target after provisioning the [downstream package](public-api.md), e.g.
+`(cd examples/downstream && lake --offline build SproutJoinSplit)`. Use
+`python3 -B tools/public_consumer.py --target SproutJoinSplit` for the
+network-isolated installation check on macOS with `sandbox-exec`. These are
+different checks: a local build does not claim installation isolation.
+
+## Integration checkpoint
+
+At a coherent change, build the affected public proof and executable consumers
+and run the applicable theorem/private dependency audit once. The existing
+SHA-256 audit runs when Lake elaborates this test module, for example:
+
+```sh
+(cd lean && lake --offline --no-ansi build +Tests.ConcreteShaDependencies)
+```
+
+Audit the named claims, their actual private dependencies and any executable
+substitutions; compilation alone is not an axiom check. Keep compiler
+diagnostics visible and do not accept new `sorry` or unapproved axioms in the
+claimed closure. For runtime changes, run a small source-matched positive,
+a relevant refusal and healthy continuation through the real caller. Keep the
+original inputs, expected-result provenance, actor identity and responses
+together. An infrastructure failure or zero executed cases is not a
+successful refusal.
+
+Choose reruns by dependency impact. A proof-only change can require a new
+audit without rerunning an unchanged executable. A reader-only change can
+require reconsumption without new producer execution. Share pinned parameters,
+histories and compiled dependencies rather than rebuilding them for each caller.
+When a selected contract changes, use the existing
+[changed-closure export](qualification.md#2-select-the-contract) with an
+authenticated base where available. It distinguishes audit and link changes
+and does not rerun qualification. `contract diff` reports changes; it is not a
+passing contract gate. Check the affected coverage view with
+`python3 -B tools/zpoon.py docs --check`.
+
+## Extended assurance
+
+Use the full commands deliberately, for the claims they check:
+
+| Command (`python3 -B tools/zpoon.py …`) | Scope |
+| --- | --- |
+| `consumer` | All ordinary interpreted and compiled public examples. |
+| `check` | Full selected integrity contract, downstream clients, endpoint audits, and registered pure controls. |
+| `adversarial --tier fast` | Registered fast cases and semantic mutants; still required by consensus CI. |
+| `verify --suite integration --profile PROFILE` | Full registered lane for one provisioned profile, including its pure preflight; not the short feature checkpoint. |
+| `verify --suite bounded` | Complete bounded qualification, with its registered native profiles and mandatory controls. |
+| `adversarial --tier extended` / `replay` | Broader manually selected cases or bounded-resource historical replay with the required provisioned inputs. |
+
+A complete uncached environment export or detached pair read is also explicit.
+Public CI still runs the complete ordinary public clients, pure verification,
+generated docs check and fast adversarial gate; a focused developer result
+does not replace them. Use [qualification](qualification.md) and
+[native setup](native-checks.md) for the registered runs. Report what actually
+ran and which earlier observations were reused or reconsumed, with their
+original bindings. Name deferred or blocked work without a full-pass label.

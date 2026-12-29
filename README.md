@@ -26,9 +26,10 @@ comparable; faster Lean execution is not evidence of network throughput.
 
 First [prepare the checkout](docs/development.md#prepare-a-git-checkout),
 including Lean 4.37.1 and the pinned Lake dependencies. Then run
-`python3 -B tools/zpoon.py consumer` from the repository root.
-It runs the [public examples](docs/public-api.md) interpreted and compiled,
-without native providers, proving parameters, a database or a block corpus.
+`python3 -B tools/zpoon.py consumer --target sha256_client` from the repository
+root. It checks SHA-256, SHA256d and a V1 transaction identity in an interpreted
+and a compiled [public client](docs/public-api.md), without native providers,
+proving parameters, a database or a block corpus.
 For your own Lake package, use the [consumer guide](docs/public-api.md):
 
 ```lean
@@ -46,6 +47,16 @@ of the ordinary umbrella or a replacement for consensus checks.
 See [development setup](docs/development.md), [test obligations](docs/test-obligations.md),
 [historical validation](docs/historical-validation.md) and
 [native check setup](docs/native-checks.md) for deeper checks.
+
+## Development and verification
+
+Build the changed Lean modules, run the affected client, and run the test for
+the edited rule. At an [integration checkpoint](docs/development.md#integration-checkpoint),
+audit the changed proof and private dependency closure and exercise the real
+affected route. Full contract and downstream checks, broad adversarial runs,
+historical replay, and detached review are [explicit assurance runs](docs/development.md#extended-assurance),
+not part of the edit loop. The mandatory CI and bounded qualification gates
+keep their existing scope.
 
 ## License
 
