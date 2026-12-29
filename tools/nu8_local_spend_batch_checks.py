@@ -79,8 +79,7 @@ def main():
         ])
 
     root = Path(__file__).resolve().parents[1]
-    command = ["lake", "--offline", "env", "lean", "--run",
-               "Zcash/Experimental/NU8/Parallel/SpendBatch/LocalWorker.lean"]
+    command = ["lake", "--offline", "env", "lean", "--run", "Tests/NU8LocalSpendWorker.lean"]
     result = subprocess.run(command, cwd=root / "lean", check=True, text=True, capture_output=True,
                             input="".join(json.dumps(request) + "\n" for _, request, _ in cases), timeout=30)
     if result.stderr:

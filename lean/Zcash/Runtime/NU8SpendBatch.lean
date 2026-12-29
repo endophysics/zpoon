@@ -3,13 +3,10 @@ module
 public import Zcash.Experimental.NU8.Parallel.SpendBatch.LocalExperiment
 import Zcash.Runtime.Historical.Frames
 import Zcash.Runtime.LegacyIdentity.Sha256
-meta import Zcash.Experimental.NU8.Parallel.SpendBatch.LocalExperiment
-meta import Zcash.Runtime.Historical.Frames
-meta import Zcash.Runtime.LegacyIdentity.Sha256
 
-namespace Zcash.Experimental.NU8.Parallel.SpendBatch.LocalWorker
+namespace Zcash.Runtime.NU8SpendBatch
 
-open Lean Zcash.Types Zcash.Primitives
+open Lean Zcash.Types Zcash.Primitives Zcash.Experimental.NU8.Parallel.SpendBatch
 open Zcash.Runtime.LegacyIdentity (decodeHex)
 open Zcash.Runtime.Historical.Frames (Reader)
 
@@ -111,8 +108,4 @@ public def serve : IO Unit := do
     output.putStrLn reply.compress
     output.flush
 
-end Zcash.Experimental.NU8.Parallel.SpendBatch.LocalWorker
-
-/-- Invoke from `lean/` with `lake --offline env lean --run
-    Zcash/Experimental/NU8/Parallel/SpendBatch/LocalWorker.lean`. -/
-public def main : IO Unit := Zcash.Experimental.NU8.Parallel.SpendBatch.LocalWorker.serve
+end Zcash.Runtime.NU8SpendBatch

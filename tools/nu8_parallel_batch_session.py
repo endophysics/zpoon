@@ -13,13 +13,15 @@ from shutil import copyfile
 import subprocess
 from time import monotonic
 
+from lean_artifacts import PROJECT_MODULES
+from lean_header import imports_from, read_header
 from nu8_parallel_batch_focus import ORIGINALS, _original
 from nu8_parallel_batch_owner import Plan, Session, WorkerError, canonical
 from review_transport import digest, load, require, unique
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATE = Path('tools/nu8_spend_batch')
-WORKER = Path('Zcash/Experimental/NU8/Parallel/SpendBatch/LocalWorker.lean')
+WORKER = Path('Tests/NU8LocalSpendWorker.lean')
 RUST_FILES = ('Cargo.toml', 'Cargo.lock', 'src/main.rs', 'src/compare.rs', 'src/entropy.rs', 'src/tests.rs')
 NATIVE_ACTOR = 'native-linux-x86_64'
 TIMEOUT = 45
@@ -98,10 +100,22 @@ def _sources(source):
         'nu8_parallel_batch_session_tests',
         'delivery_batch', 'redpallas/nu8_route_compare', 'redpallas/primitive', 'orchard_action_reference',
         'review_transport', 'nu8_acceptance_exact', 'nu8_acceptance_identity', 'nu8_acceptance_campaign',
-        'observations', 'bonsai_session')]
-    files += [Path('lean/lean-toolchain')]
-    files += [p.relative_to(source) for p in (source / 'lean' / WORKER.parent).glob('*.lean')
-              if p.name.startswith('Local')]
+        'observations', 'bonsai_session', 'lean_header', 'lean_artifacts')]
+    files += [Path('lean') / name for name in ('lean-toolchain', 'lakefile.toml', 'lake-manifest.json')]
+    # Include the actual import graph, including private and interpreter edges.
+    # External packages are identified by the locked manifest in both environments.
+    pending = ['.'.join(WORKER.with_suffix('').parts)]
+    seen = set()
+    while pending:
+        module = pending.pop()
+        if module in seen:
+            continue
+        seen.add(module)
+        owner = PROJECT_MODULES.get(module.partition('.')[0])
+        if owner is not None:
+            path = Path('lean', owner, *module.split('.')).with_suffix('.lean')
+            files.append(path)
+            pending.extend(imports_from(read_header((source / path).read_text()), module))
     require(Path('lean') / WORKER in files, 'Lean worker source must be present')
     return {str(p): digest(source / p) for p in sorted(files)}
 
