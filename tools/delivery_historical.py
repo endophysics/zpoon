@@ -12,7 +12,8 @@ TARGET = "redjubjub_history"
 LINK_MEMBERS = {"link-inputs.json", "link.log", f"{TARGET}.rsp", f"{TARGET}.trace"}
 LINK_CONTROL = {"lean/lake-manifest.json", "lean/lakefile.toml", "lean/lean-toolchain", "toolchains.lock.toml",
                 "tools/LeanArtifactHashes.lean", "tools/JoinSplitLocal.lean"}
-RUNTIME_PROVIDERS = {"note": "historical-canopy-reference", "sha": "sha256-batch", "blake": "blake2b256-batch"}
+# Original capture helper; the amended selected source is the reader, not the producer.
+CAPTURE_READER = {"bytes": 37495, "sha256": "34a1a178cd9aa0ec95f4011c6293f29508c164f5f53c8f15e52dd6ebb172c6cf"}
 PROVIDER_INPUTS = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
                    "crates/offline-native/Cargo.toml", "crates/offline-native/Cargo.lock",
                    "crates/offline-native/src/historical/main.rs", "crates/validation-core/Cargo.toml",
@@ -112,7 +113,7 @@ def linked(packet, source, runtime, identity):
                 identity=identity(packet / "build.json"), actor=runtime["actor"])
 
 
-def providers(root, packet, lane_source, runtime, actor, identity):
+def providers(root, packet, lane_source, runtime, actor, identity, names):
     folder = packet / "providers"
     build_info = (folder / "build-info").read_text().splitlines()
     supplied = load(folder / "providers.json")
@@ -142,19 +143,22 @@ def providers(root, packet, lane_source, runtime, actor, identity):
                   (folder / "SHA256SUMS").read_text().splitlines()))
     architectures = unique((name, arch.strip()) for name, arch in (line.split(":", 1) for line in
                            (folder / "architectures").read_text().splitlines()))
-    require(pins.keys() == architectures.keys() and runtime["providers"].keys() == RUNTIME_PROVIDERS.keys(),
+    require(pins.keys() == architectures.keys() and runtime["providers"].keys() == names.keys(),
             "historical provider inventory")
     by_name = unique((Path(name).name, name) for name in pins)
-    for slot, filename in RUNTIME_PROVIDERS.items():
-        name = by_name[filename]
+    routes = {slot: by_name[filename] for slot, filename in names.items()}
+    for slot, name in routes.items():
+        route = Path(name)
+        require(not route.is_absolute() and ".." not in route.parts and name == route.as_posix(),
+                "nonportable historical provider route: " + name)
         seal = runtime["providers"][slot]
         native, worker = architectures[name], actor["architecture"]
         require(pins[name] == seal["sha256"] and platform(native) == platform(worker) and
-                architecture(native) == architecture(worker), "historical provider identity: " + filename)
+                architecture(native) == architecture(worker), "historical provider identity: " + name)
     return dict(revision=supplied["revision"], track=track, sourceRevision=revision,
                 sourceLedger=identity(source_ledger), source=identity(folder / "providers.json"),
-                architectures={slot: architectures[by_name[name]] for slot, name in RUNTIME_PROVIDERS.items()},
-                executables=runtime["providers"])
+                architectures={slot: architectures[name] for slot, name in routes.items()},
+                executables=runtime["providers"]), routes
 
 
 def comparisons(packet, source, identity):
@@ -189,10 +193,11 @@ def check(root, packet, source):
     names = {path.name for path in (packet / "tools").iterdir()}
     require(names == set(semantic["TOOLS"]), "historical reader helper membership")
     for name in semantic["TOOLS"]:
-        require(identity(packet / "tools" / name) == identity(original_tools / name), "historical reader helper identity: " + name)
+        expected = CAPTURE_READER if name == "joinsplit_local.py" else identity(original_tools / name)
+        require(identity(packet / "tools" / name) == expected, "historical reader helper identity: " + name)
     runtime = load(packet / "runtime.json")
     actor = linked(packet, source, runtime, identity)
-    provider = providers(root, packet, source, runtime, actor, identity)
+    provider, routes = providers(root, packet, source, runtime, actor, identity, semantic["PROVIDER_NAMES"])
     comparison = comparisons(packet, source, identity)
-    observation = semantic["check"](packet)
+    observation = semantic["check"](packet, provider_paths=routes)
     return dict(actor=actor, providers=provider, comparisons=comparison, history=observation)

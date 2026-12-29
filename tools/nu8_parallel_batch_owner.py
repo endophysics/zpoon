@@ -7,11 +7,14 @@ import re
 from secrets import token_hex
 from threading import Lock
 
+from nu8_acceptance_exact import exact
 from review_transport import require
 
 DRAW_BYTES = 16
 MAX_MEMBERS = 16
 _MODES = {'serial', 'audit', 'conditional'}
+_ABORTS = {'allocationSize', 'unavailable', 'transport', 'fillFailure', 'drawCheck',
+           'underread', 'overread', 'wrongCall'}
 
 
 def canonical(value):
@@ -115,6 +118,7 @@ class Session:
         self._closed = False
         self._plans = []
         self._issued = []
+        self._reports = []
 
     def _retire(self):
         if self._active is not None and self._active.pending is not None:
@@ -145,8 +149,10 @@ class Session:
     def transcript(self):
         with self._lock:
             # Snapshot before releasing the lock; never expose ledger references.
-            return json.loads(canonical(dict(session=self._id, cap=self._cap, closed=self._closed,
-                                             plans=self._plans, issued=self._issued)))
+            snapshot = json.loads(canonical(dict(session=self._id, cap=self._cap, closed=self._closed,
+                                                 plans=self._plans, issued=self._issued)))
+            snapshot['reports'] = [json.loads(report) for report in self._reports]
+            return snapshot
 
     def _check(self, binding):
         if self._active is not binding or binding.ended:
@@ -164,9 +170,17 @@ class Session:
             ticket = _Ticket(len(self._issued), start, min(binding.width, binding.size - start))
             self._issued.append(dict(session=self._id, plan=self._plans[binding.epoch - 1]['plan'], epoch=binding.epoch,
                                      serial=ticket.serial, start=ticket.start, count=ticket.count,
-                                     lane=binding.plan.lane, outcome='issued', equation=None))
+                                     lane=binding.plan.lane, outcome='issued', equation=None,
+                                     trial=None, aggregateReply=None))
             binding.pending = ticket
             return ticket
+
+    def _checkpoint(self, binding, ticket, **observation):
+        with self._lock:
+            self._check(binding)
+            if binding.pending is not ticket:
+                raise Refusal('wrong-ticket')
+            self._issued[ticket.serial].update(observation)
 
     def _finish(self, binding, ticket, outcome, equation):
         with self._lock:
@@ -202,6 +216,7 @@ class Session:
                 if self._active is not binding:
                     report.update(status='operational', reason='stale-binding', conditionalRanges=[])
                 binding.ended = True
+                self._reports.append(canonical(report))
             return report
         finally:
             with self._lock:
@@ -215,8 +230,8 @@ class Session:
         request = json.loads(plan.request)
         members, mode, width = (request[k] for k in ('members', 'mode', 'width'))
         quota = min(request['quota'], MAX_MEMBERS)
-        report = dict(session=self._id, epoch=binding.epoch, plan=plan.seal, request=request,
-                      parent=plan.parent, lane=plan.lane, sourceKind=plan.source_kind,
+        identity = dict(session=self._id, epoch=binding.epoch, plan=plan.seal)
+        report = dict(**identity, request=request, parent=plan.parent, lane=plan.lane, sourceKind=plan.source_kind,
                       status='accepted', reason=None, chunks=[], conditionalRanges=[], publication='none')
 
         def stop(reason):
@@ -229,40 +244,45 @@ class Session:
             return stop('quota')
 
         try:
-            # Key/role/identity are preflight for the complete roster. `prefix`
-            # decodes only, even when this roster will not enter an aggregate.
-            _prefix(lean, members)
+            # Admit only the roster keys before reserving signature decoding.
+            keys = [dict(index=m['index'], key=m['key']) for m in members]
+            admitted = bound_result(lean_frame(identity, 'keys', keys), lean)
+            if set(admitted) != {'admitted'} or admitted['admitted'] is not True:
+                raise WorkerError('lean-keys')
             if plan.lane == 'compare':
-                opening = dict(session=self._id, epoch=binding.epoch, plan=plan.seal, request=request)
-                if native is None or native(opening) != opening:
+                self._owns(binding)
+                opening = dict(**identity, request=request)
+                if native is None or canonical(native(opening)) != canonical(opening):
                     raise WorkerError('native-open')
-        except WorkerError as err:
+        except (Refusal, WorkerError) as err:
             return stop(str(err))
 
         history = b''
         for start in range(0, len(members), width):
             part = members[start:start + width]
             count = len(part)
-            chunk = dict(start=start, count=count, ticket=None, aggregate=None, individual=[], fallback=False,
-                         discrepancy=False)
+            chunk = dict(start=start, count=count, ticket=None, aggregate=None, individual=[],
+                         individualError=None, fallback=False, discrepancy=False)
             try:
                 self._owns(binding)
                 if mode != 'serial':
                     # No chunk-dependent draw or invocation ahead of the linearization point.
                     ticket = self._issue(binding)
                     chunk['ticket'] = ticket.serial
-                    step = dict(session=self._id, epoch=binding.epoch, plan=report['plan'],
-                                serial=ticket.serial, start=start, count=count)
-                    equation = None
+                    report['chunks'].append(chunk)
+                    step = dict(**identity, serial=ticket.serial, start=start, count=count)
+
+                    def checkpoint(**observation):
+                        self._checkpoint(binding, ticket, **observation)
+
                     try:
-                        equation = _equation(lean, native if plan.lane == 'compare' else None, step, part, history)
+                        equation = _equation(lean, native if plan.lane == 'compare' else None,
+                                             step, part, history, checkpoint)
                     except WorkerError as err:
                         self._finish(binding, ticket, str(err), err.observation)
-                        report['chunks'].append(chunk)
                         return stop(str(err))
                     self._finish(binding, ticket, equation['reason'] or 'equation', equation)
                     chunk['aggregate'] = equation['aggregate']
-                    report['chunks'].append(chunk)
                     if equation['reason'] is not None:
                         return stop(equation['reason'])
                     history += bytes.fromhex(equation['allocation'])
@@ -273,7 +293,11 @@ class Session:
                     if quota < count:
                         return stop('quota')
                     self._owns(binding)
-                    actual = _individual(lean, part)
+                    try:
+                        actual = _individual(lean, identity, part, chunk['ticket'])
+                    except WorkerError as err:
+                        chunk['individualError'] = str(err)
+                        raise
                     quota -= count
                     chunk.update(individual=actual, fallback=mode == 'conditional',
                                  discrepancy=aggregate is not None and aggregate != all(actual))
@@ -289,23 +313,45 @@ class Session:
         return report
 
 
-def _prefix(lean, members):
-    reply = lean(dict(operation='prefix', members=members))
+def lean_frame(identity, operation, members, *, serial=None, **data):
+    invocation = {k: identity[k] for k in ('session', 'epoch', 'plan')}
+    invocation.update(operation=operation, serial=serial, start=members[0]['index'], count=len(members))
+    return dict(invocation=invocation, request=dict(operation=operation, members=members, **data))
+
+
+def checked_result(frame, response):
+    if (type(response) is not dict or set(response) != {'invocation', 'result'}
+            or type(response['result']) is not dict):
+        raise WorkerError('lean-association')
+    try:
+        exact(response['invocation'], frame['invocation'], 'lean-association')
+    except ValueError as err:
+        raise WorkerError(str(err)) from err
+    return response['result']
+
+
+def bound_result(frame, lean):
+    return checked_result(frame, lean(frame))
+
+
+def _prefix(lean, step, members):
+    reply = bound_result(lean_frame(step, 'prefix', members, serial=step['serial']), lean)
     if set(reply) != {'prefix'} or type(reply['prefix']) is not int or not 0 <= reply['prefix'] <= len(members):
         raise WorkerError('lean-prefix')
     return reply['prefix']
 
 
-def _individual(lean, members):
-    reply = lean(dict(operation='individual', members=members))
+def _individual(lean, identity, members, serial):
+    reply = bound_result(lean_frame(identity, 'individual', members, serial=serial), lean)
     if (set(reply) != {'individual'} or not isinstance(reply['individual'], list)
             or len(reply['individual']) != len(members) or any(type(x) is not bool for x in reply['individual'])):
         raise WorkerError('lean-individual')
     return reply['individual']
 
 
-def _equation(lean, native, step, members, history):
-    prefix = _prefix(lean, members)
+def _equation(lean, native, step, members, history, checkpoint):
+    prefix = _prefix(lean, step, members)
+    checkpoint()  # Check the ticket again before requesting an allocation.
     expected = DRAW_BYTES * prefix
     observed = None
     if native is None:
@@ -328,17 +374,32 @@ def _equation(lean, native, step, members, history):
                     native=observed)
     try:
         if allocation is not None:
-            if not _hex(allocation, expected):
+            if not isinstance(allocation, str) or len(allocation) % 2 or re.fullmatch('[0-9a-f]*', allocation) is None:
+                raise WorkerError('allocation-size')
+        prior = history.hex()
+        checkpoint(trial=dict(prefix=prefix, allocation=allocation, history=prior))
+        if allocation is not None:
+            if len(allocation) != 2 * expected:
                 raise WorkerError('allocation-size')
             equation['randomBytes'] = expected
             if observed is not None and observed['reason'] == 'rng-contract':
                 raise WorkerError('rng-contract')
-            frame = dict(operation='aggregate', members=members, allocation=allocation, history=history.hex())
-            result = lean(frame)
-            if (set(result) != {'aggregate', 'randomBytes', 'abort'} or type(result['randomBytes']) is not int
-                    or result['randomBytes'] != expected):
+            frame = lean_frame(step, 'aggregate', members, serial=step['serial'], allocation=allocation, history=prior)
+            result = bound_result(frame, lean)
+            if set(result) == {'error'} and type(result['error']) is str:
+                checkpoint(aggregateReply=result)
+                raise WorkerError('lean-equation')
+            if set(result) != {'aggregate', 'randomBytes', 'abort'}:
                 raise WorkerError('lean-allocation')
-            aggregate, abort = result['aggregate'], result['abort']
+            aggregate, count, abort = (result[k] for k in ('aggregate', 'randomBytes', 'abort'))
+            if not ((abort is None and type(aggregate) is bool)
+                    or (type(abort) is str and abort in _ABORTS and aggregate is None)):
+                raise WorkerError('lean-equation')
+            if count is not None and (type(count) is not int or count < 0):
+                raise WorkerError('lean-allocation')
+            checkpoint(aggregateReply=result)
+            if count != expected:
+                raise WorkerError('lean-allocation')
             if abort is None and type(aggregate) is bool and (prefix == len(members) or not aggregate):
                 equation.update(aggregate=aggregate, reason=None)
             elif abort == 'drawCheck' and aggregate is None:

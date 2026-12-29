@@ -32,26 +32,39 @@ private def readMember (j : Json) : Except String Member := do
   let signature ← readBytes j "signature" 64
   return ⟨index, Hash32.ofWireBytes32 key.val key.property, message, signature.val⟩
 
-public def keyAdmitted (m : Member) : Bool :=
-  match Pallas.decodeBytes m.key.toWireBytes with
+private def admittedKey (key : Hash32) : Bool :=
+  match Pallas.decodeBytes key.toWireBytes with
   | some (.affine ..) => true
   | _ => false
 
+public def keyAdmitted (m : Member) : Bool := admittedKey m.key
+
 public theorem keyAdmitted_iff (m : Member) : keyAdmitted m = true ↔ m.ActionKeyAdmitted := by
   cases h : Pallas.decodeBytes m.key.toWireBytes with
-  | none => simp [keyAdmitted, Member.ActionKeyAdmitted, h]
-  | some vk => cases vk <;> simp [keyAdmitted, Member.ActionKeyAdmitted, h]
+  | none => simp [keyAdmitted, admittedKey, Member.ActionKeyAdmitted, h]
+  | some vk => cases vk <;> simp [keyAdmitted, admittedKey, Member.ActionKeyAdmitted, h]
 
-private def readMembers (j : Json) : Except String (Nat × List Member) := do
+private def readRoster (j : Json) (read : Json → Except String α) (index : α → Nat) :
+    Except String (Nat × List α) := do
   let rows ← j.getObjValAs? (List Json) "members"
   unless 0 < rows.length && rows.length ≤ 16 do throw "expected 1–16 members"
-  let members ← rows.mapM readMember
+  let members ← rows.mapM read
   let some first := members.head? | throw "expected 1–16 members"
-  let start := first.index
-  unless start + members.length ≤ 16 && members.map Member.index == List.range' start members.length do
+  let start := index first
+  unless start + members.length ≤ 16 && members.map index == List.range' start members.length do
     throw "member indices must form a source-ordered chunk within the 16-member group limit"
+  return (start, members)
+
+public def readMembers (j : Json) : Except String (Nat × List Member) := do
+  let (start, members) ← readRoster j readMember Member.index
   unless members.all keyAdmitted do throw "invalid Action randomized key"
   return (start, members)
+
+private def readKeyEntry (j : Json) : Except String (Nat × Hash32) := do
+  exactFields j ["index", "key"]
+  let index ← j.getObjValAs? Nat "index"
+  let key ← readBytes j "key" 32
+  return (index, Hash32.ofWireBytes32 key.val key.property)
 
 private def abortName : SamplerAbort → String
   | .unavailable => "unavailable"
@@ -74,6 +87,11 @@ private def aggregateReply (r : Option SamplerReply) : Json :=
     a public randomness service or a consensus publication endpoint. -/
 public def evaluate (j : Json) : Except String Json := do
   match ← j.getObjValAs? String "operation" with
+  | "keys" =>
+    exactFields j ["operation", "members"]
+    let (_, roster) ← readRoster j readKeyEntry Prod.fst
+    unless roster.all (fun (_, key) => admittedKey key) do throw "invalid Action randomized key"
+    return Json.mkObj [("admitted", toJson true)]
   | "prefix" =>
     exactFields j ["operation", "members"]
     let (_, members) ← readMembers j
@@ -94,17 +112,28 @@ public def evaluate (j : Json) : Except String Json := do
     return aggregateReply (evaluateLocalAllocation members prior allocation ⟨.available, .exact⟩)
   | _ => throw "unknown local operation"
 
+private def errorReply (reason : String) : Json := Json.mkObj [("error", toJson reason)]
+
+private def evaluateInvocation (j : Json) : Except String Json := do
+  exactFields j ["invocation", "request"]
+  let invocation ← j.getObjVal? "invocation"
+  let request ← j.getObjVal? "request"
+  let result := match evaluate request with
+    | .ok response => response
+    | .error e => errorReply e
+  return Json.mkObj [("invocation", invocation), ("result", result)]
+
 public def serve : IO Unit := do
   let reader ← Reader.ofStream (← IO.getStdin) (16 * 1024)
   let output ← IO.getStdout
   repeat
     let reply ← match ← reader.readFrame with
       | .ok none => break
-      | .error e => pure (Json.mkObj [("error", toJson e)])
+      | .error e => pure (errorReply e)
       | .ok (some line) =>
-        pure <| match Json.parse line >>= evaluate with
+        pure <| match Json.parse line >>= evaluateInvocation with
         | .ok response => response
-        | .error e => Json.mkObj [("error", toJson e)]
+        | .error e => errorReply e
     output.putStrLn reply.compress
     output.flush
 

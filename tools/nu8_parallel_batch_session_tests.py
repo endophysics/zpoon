@@ -4,17 +4,19 @@ from contextlib import ExitStack
 from dataclasses import replace
 from io import BytesIO
 import json
+import os
 from pathlib import Path
+from select import select
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Barrier, Event
+from threading import Barrier, Event, local
 import unittest
 from unittest.mock import patch
 
 from nu8_parallel_batch_focus import _original
-from nu8_parallel_batch_owner import Plan, Refusal, Session, _Ticket, canonical
-from nu8_parallel_batch_session import Frames, ROOT, WORKER, _launch
+from nu8_parallel_batch_owner import Plan, Refusal, Session, WorkerError, _Ticket, canonical
+from nu8_parallel_batch_session import Frames, ROOT, WORKER, _ReadFrames, _check_session, _launch
 
 
 class OwnedSessionTests(unittest.TestCase):
@@ -45,6 +47,9 @@ class OwnedSessionTests(unittest.TestCase):
             result = self.run_group(owner, self.plan('serial', 1, 2))
         self.assertEqual([c['individual'] for c in result['chunks']], [[True], [True]])
         self.assertEqual(owner.transcript()['issued'], [])
+        sent = [json.loads(row)['request'] for row in (self.out / 'lean.requests').read_bytes().splitlines()]
+        self.assertEqual([r['operation'] for r in sent], ['keys', 'keys', 'individual', 'individual'])
+        self.assertTrue(all(set(m) == {'index', 'key'} for r in sent[:2] for m in r['members']))
 
     def test_last_slot_is_atomic_and_wrong_ticket_cannot_complete(self):
         owner = Session(1)
@@ -73,20 +78,42 @@ class OwnedSessionTests(unittest.TestCase):
 
     def test_timeout_retry_and_owner_restart(self):
         owner = Session(2)
-        p = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.buffer.read()'],
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        frames = Frames(p, BytesIO(), BytesIO())
-        try:
+        self.stack.enter_context(patch('nu8_parallel_batch_owner.os.urandom', return_value=bytes(range(1, 33))))
+        with ExitStack() as stack:
+            read_end, write_end = os.pipe()
+            stack.callback(os.close, write_end)
+            try:
+                # The child forwards a genuine reply only after the parent releases it.
+                command = ('import os, sys; sys.stdin.buffer.readline(); '
+                           'out = sys.stdout.buffer; out.write(os.fdopen(int(sys.argv[1]), "rb").readline()); '
+                           'out.flush(); sys.stdin.buffer.read()')
+                p = subprocess.Popen([sys.executable, '-c', command, str(read_end)], pass_fds=(read_end,),
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            finally:
+                os.close(read_end)
+            sent, received = BytesIO(), BytesIO()
+            frames = Frames(p, sent, received)
+            stack.callback(frames.close)
+            delayed = None
+
             def timeout_aggregate(request):
-                return (frames if request['operation'] == 'aggregate' else self.worker())(request)
+                nonlocal delayed
+                response = self.worker()(request)
+                if request['invocation']['operation'] != 'aggregate':
+                    return response
+                delayed = response
+                with patch('nu8_parallel_batch_session.TIMEOUT', 0.05):
+                    return frames(request)
 
             plan = self.plan()
-            self.worker()(dict(operation='prefix', members=json.loads(plan.request)['members']))
-            with patch('nu8_parallel_batch_session.TIMEOUT', 0.05):
-                lost = owner.run(owner.select(plan), timeout_aggregate)
+            lost = owner.run(owner.select(plan), timeout_aggregate)
             self.assertEqual((lost['reason'], lost['conditionalRanges']), ('transport-timeout', []))
-        finally:
-            frames.close()
+            os.write(write_end, canonical(delayed) + b'\n')
+            self.assertTrue(select([p.stdout], [], [], 5)[0], 'late reply did not reach retired pipe')
+            with self.assertRaisesRegex(WorkerError, 'transport-retired'):
+                frames(dict(invocation=delayed['invocation'], request={}))
+            self.assertEqual(len(sent.getvalue().splitlines()), 1)
+            self.assertEqual(received.getvalue(), b'')
         retried = self.run_group(owner, plan)
         self.assertEqual(retried['conditionalRanges'], [[0, 2, 1]])
         self.assertEqual(self.run_group(owner, plan)['reason'], 'attempt-budget')
@@ -95,9 +122,14 @@ class OwnedSessionTests(unittest.TestCase):
             owner.select(plan)
         fresh = Session(1)
         self.assertNotEqual(fresh.transcript()['session'], owner.transcript()['session'])
-        lost_record, _ = owner.transcript()['issued']
+        transcript = owner.transcript()
+        lost_record, _ = transcript['issued']
         self.assertEqual((lost_record['outcome'], lost_record['equation']['randomBytes']),
                          ('transport-timeout', 32))
+        self.assertEqual(lost_record['trial']['allocation'], lost_record['equation']['allocation'])
+        self.assertIsNone(lost_record['aggregateReply'])
+        self.assertEqual(transcript['reports'][0], lost)
+        self.assertEqual(lost['chunks'][0]['ticket'], lost_record['serial'])
 
     def test_abandon_rollback_and_same_tip_return(self):
         owner = Session(1)
@@ -107,7 +139,7 @@ class OwnedSessionTests(unittest.TestCase):
         lean = self.worker()
 
         def blocked(request):
-            if request['operation'] == 'aggregate':
+            if request['invocation']['operation'] == 'aggregate':
                 inflight.set()
                 if not release.wait(5):
                     raise AssertionError('missing completion release')
@@ -129,6 +161,114 @@ class OwnedSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, 'stale-binding'):
             owner.run(original, lean)
         self.assertEqual([e['outcome'] for e in owner.transcript()['issued']], ['abandoned'])
+
+    def test_overlapping_selections_cannot_consume_each_others_replies(self):
+        owner = Session(2)
+        plan = self.plan()
+        old_handle = owner.select(plan)
+        lean = self.worker()
+        wrong = json.loads(plan.request)
+        wrong['quota'] = 2
+        wrong['members'][0]['message'] = wrong['members'][1]['message']
+        control = replace(plan, request=canonical(wrong), source_kind='primitive-control')
+        pending, contending, release = Event(), Event(), Event()
+        delayed = local()
+
+        def gate_read(incoming, outgoing, errors, timeout):
+            if incoming and getattr(delayed, 'active', False):
+                pending.set()
+                if not release.wait(5):
+                    raise AssertionError('missing overlap release')
+            return select(incoming, outgoing, errors, timeout)
+
+        def old(frame):
+            delayed.active = frame['invocation']['operation'] == 'aggregate'
+            return lean(frame)
+
+        def new(frame):
+            contending.set()
+            return lean(frame)
+
+        with (patch('nu8_parallel_batch_session.select.select', side_effect=gate_read),
+              patch('nu8_parallel_batch_owner.os.urandom', return_value=bytes(range(1, 33))),
+              ThreadPoolExecutor(2) as pool):
+            first = pool.submit(owner.run, old_handle, old)
+            try:
+                self.assertTrue(pending.wait(15))
+                second = pool.submit(owner.run, owner.select(control), new)
+                self.assertTrue(contending.wait(5))
+                self.assertTrue(lean.lock.locked())
+            finally:
+                release.set()
+            abandoned = first.result(timeout=15)
+            rejected = second.result(timeout=15)
+        self.assertEqual((abandoned['reason'], abandoned['conditionalRanges']), ('stale-binding', []))
+        self.assertEqual((rejected['status'], rejected['conditionalRanges']), ('rejected', []))
+        self.assertEqual(rejected['chunks'][0]['individual'], [False, True])
+        retired, current = owner.transcript()['issued']
+        self.assertEqual((retired['outcome'], retired['trial']['allocation'], retired['aggregateReply']),
+                         ('abandoned', bytes(range(1, 33)).hex(), None))
+        self.assertIs(current['aggregateReply']['aggregate'], False)
+
+        previous_keys = json.loads((self.out / 'lean.replies').read_bytes().splitlines()[0])
+        other = Session(1)
+        mismatched = other.run(other.select(plan), lambda _: previous_keys)
+        self.assertEqual(mismatched['reason'], 'lean-association')
+        self.assertEqual(other.transcript()['issued'], [])
+
+    def test_offline_reader_rejects_integral_aggregate_boolean_and_boolean_ticket(self):
+        owner = Session(1)
+        plan = self.plan()
+        with patch('nu8_parallel_batch_owner.os.urandom', return_value=bytes(range(1, 33))):
+            report = self.run_group(owner, plan)
+        owner.close()
+        (self.out / 'native.requests').touch()
+        (self.out / 'native.replies').touch()
+
+        def readback(ledger):
+            return _check_session(ledger, [dict(name='offline', report=report)],
+                                  [('offline', plan, [True, True], [2], None)],
+                                  _ReadFrames(self.out, 'lean'), _ReadFrames(self.out, 'native'))
+
+        self.assertEqual(readback(owner.transcript())['aggregateOpportunities'], 1)
+        mutated_ledger = owner.transcript()
+        mutated_ledger['issued'][0]['epoch'] = True
+        with self.assertRaisesRegex(ValueError, 'linearized ticket and exact result association'):
+            readback(mutated_ledger)
+
+        reply_path = self.out / 'lean.replies'
+        replies = [json.loads(row) for row in reply_path.read_bytes().splitlines()]
+        aggregate, = [r for r in replies if r['invocation']['operation'] == 'aggregate']
+        aggregate['result']['aggregate'] = 1
+        reply_path.write_bytes(b''.join(canonical(r) + b'\n' for r in replies))
+        with self.assertRaisesRegex(ValueError, 'same Lean equation receipt'):
+            readback(owner.transcript())
+
+    def test_individual_reports_hold_exact_delivery_or_failure(self):
+        owner = Session(1)
+        plan = self.plan('audit', 2, 2)
+
+        def lose_individual(frame):
+            if frame['invocation']['operation'] == 'individual':
+                raise WorkerError('transport-eof')
+            return self.worker()(frame)
+
+        with patch('nu8_parallel_batch_owner.os.urandom', return_value=bytes(range(1, 33))):
+            lost = owner.run(owner.select(plan), lose_individual)
+        delivered = self.run_group(owner, self.plan('serial', 2, 2))
+        snapshot = owner.transcript()
+        self.assertEqual(snapshot['reports'], [lost, delivered])
+        failed, = lost['chunks']
+        [issued] = snapshot['issued']
+        self.assertEqual((lost['reason'], failed['individualError'], failed['individual'], failed['ticket']),
+                         ('transport-eof', 'transport-eof', [], issued['serial']))
+        self.assertTrue(issued['aggregateReply']['aggregate'])
+        delivered['chunks'][0]['individual'][0] = False
+        snapshot['reports'][1]['chunks'][0]['individual'].clear()
+        snapshot['issued'][0]['trial']['allocation'] = None
+        reread = owner.transcript()
+        self.assertEqual(reread['reports'][1]['chunks'][0]['individual'], [True, True])
+        self.assertEqual(reread['issued'][0]['trial']['allocation'], issued['equation']['allocation'])
 
     def test_zero_and_repeated_allocations_within_and_across_chunks(self):
         for width, fills, expected, reasons in (

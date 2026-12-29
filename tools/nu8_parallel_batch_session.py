@@ -11,12 +11,14 @@ import select
 import shlex
 from shutil import copyfile
 import subprocess
+from threading import Lock
 from time import monotonic
 
 from lean_artifacts import PROJECT_MODULES
 from lean_header import imports_from, read_header
+from nu8_acceptance_exact import exact
 from nu8_parallel_batch_focus import ORIGINALS, _original
-from nu8_parallel_batch_owner import Plan, Session, WorkerError, canonical
+from nu8_parallel_batch_owner import Plan, Session, WorkerError, canonical, checked_result, lean_frame
 from review_transport import digest, load, require, unique
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,53 +36,79 @@ class Frames:
     def __init__(self, process, request_log, reply_log):
         self.process, self.request_log, self.reply_log = process, request_log, reply_log
         self.buffer = bytearray()
+        self.lock = Lock()
+        self.retired = False
         os.set_blocking(process.stdin.fileno(), False)
         os.set_blocking(process.stdout.fileno(), False)
 
     def __call__(self, request):
+        with self.lock:
+            if self.retired:
+                raise WorkerError('transport-retired')
+            complete = False
+            try:
+                response = self._exchange(request)
+                if 'invocation' in request:
+                    checked_result(request, response)
+                complete = True
+                return response
+            except OSError as err:
+                raise WorkerError('transport-io') from err
+            except ValueError as err:
+                raise WorkerError('transport-frame') from err
+            finally:
+                # A partially written request or unread reply may still reach
+                # the pipe. Never let a later exchange inherit that channel.
+                if not complete:
+                    self.retired = True
+
+    def _exchange(self, request):
         encoded = canonical(request) + b'\n'
         self.request_log.write(encoded)
         self.request_log.flush()
         deadline = monotonic() + TIMEOUT
-        try:
-            incoming, outgoing = self.process.stdout.fileno(), self.process.stdin.fileno()
-            sent = 0
-            while sent < len(encoded):
-                if not select.select([], [outgoing], [], max(0, deadline - monotonic()))[1]:
-                    raise WorkerError('transport-timeout')
-                sent += os.write(outgoing, memoryview(encoded)[sent:])
-            while (stop := self.buffer.find(b'\n')) < 0:
-                if len(self.buffer) >= MAX_FRAME:
-                    raise WorkerError('transport-frame')
-                if not select.select([incoming], [], [], max(0, deadline - monotonic()))[0]:
-                    raise WorkerError('transport-timeout')
-                part = os.read(incoming, min(4096, MAX_FRAME - len(self.buffer)))
-                if not part:
-                    raise WorkerError('transport-eof')
-                self.buffer.extend(part)
-            row = self.buffer[:stop + 1]
-            del self.buffer[:stop + 1]
-            self.reply_log.write(row)
-            self.reply_log.flush()
-            response = json.loads(row, object_pairs_hook=unique)
-            if not isinstance(response, dict):
+        incoming, outgoing = self.process.stdout.fileno(), self.process.stdin.fileno()
+        sent = 0
+        while sent < len(encoded):
+            if not select.select([], [outgoing], [], max(0, deadline - monotonic()))[1]:
+                raise WorkerError('transport-timeout')
+            sent += os.write(outgoing, memoryview(encoded)[sent:])
+        while (stop := self.buffer.find(b'\n')) < 0:
+            if len(self.buffer) >= MAX_FRAME:
                 raise WorkerError('transport-frame')
-            return response
-        except OSError as err:
-            raise WorkerError('transport-io') from err
-        except ValueError as err:
-            raise WorkerError('transport-frame') from err
+            if not select.select([incoming], [], [], max(0, deadline - monotonic()))[0]:
+                raise WorkerError('transport-timeout')
+            part = os.read(incoming, min(4096, MAX_FRAME - len(self.buffer)))
+            if not part:
+                raise WorkerError('transport-eof')
+            self.buffer.extend(part)
+        row = self.buffer[:stop + 1]
+        del self.buffer[:stop + 1]
+        self.reply_log.write(row)
+        self.reply_log.flush()
+        response = json.loads(row, object_pairs_hook=unique)
+        if not isinstance(response, dict):
+            raise WorkerError('transport-frame')
+        return response
 
     def close(self):
-        self.process.stdin.close()
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
-        extra = self.buffer + self.process.stdout.read()
-        self.process.stdout.close()
-        require(self.process.returncode == 0 and not extra, 'worker failed or emitted an unassociated frame')
+        with self.lock:
+            retired = self.retired
+            self.retired = True
+            if retired:
+                self.process.kill()
+            self.process.stdin.close()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+            try:
+                if not retired:
+                    require(self.process.returncode == 0 and not self.buffer and not self.process.stdout.read(),
+                            'worker failed or emitted an unassociated frame')
+            finally:
+                self.process.stdout.close()
 
 
 def _launch(stack, capture, lane, command, cwd):
@@ -95,12 +123,34 @@ def _launch(stack, capture, lane, command, cwd):
 
 def _sources(source):
     files = [CRATE / path for path in RUST_FILES]
+    # Seal the reader's transitive Python dependencies without importing any
+    # module from the candidate source tree.
     files += [Path('tools') / (name + '.py') for name in (
-        'nu8_parallel_batch', 'nu8_parallel_batch_focus', 'nu8_parallel_batch_owner', 'nu8_parallel_batch_session',
-        'nu8_parallel_batch_session_tests',
-        'delivery_batch', 'redpallas/nu8_route_compare', 'redpallas/primitive', 'orchard_action_reference',
-        'review_transport', 'nu8_acceptance_exact', 'nu8_acceptance_identity', 'nu8_acceptance_campaign',
-        'observations', 'bonsai_session', 'lean_header', 'lean_artifacts')]
+        'bonsai_session', 'delivery_batch', 'fees_cases', 'fees_reference', 'historical_capture',
+        'historical_note_tree_reference', 'historical_nu5_evidence', 'historical_nu63_evidence',
+        'historical_nu6_evidence', 'historical_v5_bytes', 'integrity', 'ironwood_recovery_reference',
+        'lean_artifacts', 'lean_header', 'lean_owners', 'mixed_block_reference', 'mutation_module_closure',
+        'nu8_acceptance_audit', 'nu8_acceptance_bundles', 'nu8_acceptance_campaign', 'nu8_acceptance_exact',
+        'nu8_acceptance_identity', 'nu8_acceptance_negatives', 'nu8_acceptance_projection',
+        'nu8_acceptance_reader', 'nu8_acceptance_reader_controls', 'nu8_acceptance_scripts',
+        'nu8_acceptance_stages', 'nu8_acceptance_trees', 'nu8_deployment_reference', 'nu8_funded_prefix_mine',
+        'nu8_funded_prefix_verify', 'nu8_header_provider', 'nu8_local_spend_batch_checks',
+        'nu8_parallel_batch', 'nu8_parallel_batch_focus',
+        'nu8_parallel_batch_owner', 'nu8_parallel_batch_session', 'nu8_parallel_batch_session_tests',
+        'nu8_recoverable', 'nu8_suffix', 'observations', 'offline_config', 'orchard_action_reference',
+        'pallas/historical_checked', 'pallas/history_cases', 'qualification', 'redpallas/nu8_route_compare',
+        'redpallas/primitive', 'review_transport', 'sapling_reference', 'sapling_tree_component',
+        'sapling_tree_reference', 'sapling_tree_vectors', 'script_sigops_reference', 'source_identity',
+        'sprout_cases', 'typed_coin_cases', 'typed_coin_legacy', 'typed_coin_mutations',
+        'typed_coin_qualification', 'typed_coin_reference', 'typed_coin_review', 'upgrade_identities',
+        'v5_cases', 'v6_reference', 'v7_action_observer', 'v7_authorization_cases',
+        'v7_authorization_evidence', 'v7_authorization_faults', 'v7_authorization_mutations',
+        'v7_authorization_qualification', 'v7_authorization_reference', 'v7_block_reference',
+        'v7_digest_audit', 'v7_digest_cases', 'v7_digest_json', 'v7_digest_mutations',
+        'v7_digest_preservation', 'v7_digest_qualification', 'v7_digest_reference', 'v7_digest_review',
+        'v7_legacy_cases', 'v7_legacy_reference', 'v7_native_mutations', 'v7_pq_reference',
+        'v7_reference', 'v7_shielded_cases', 'v7_shielded_reference', 'v7_state_tree_reference',
+        'v7_transparent_cases', 'v7_transparent_reference', 'zip229_reference', 'zip244_reference')]
     files += [Path('lean') / name for name in ('lean-toolchain', 'lakefile.toml', 'lake-manifest.json')]
     # Include the actual import graph, including private and interpreter edges.
     # External packages are identified by the locked manifest in both environments.
@@ -183,7 +233,7 @@ def run(out, retained, v7, native_host, native_program):
                 report = session.run(handle, lean)
             groups.append(dict(name=name, report=report))
     session.close()
-    data = dict(format=1, sources=_sources(ROOT), files=_seal_directory(out), launches=launches,
+    data = dict(format=2, sources=_sources(ROOT), files=_seal_directory(out), launches=launches,
                 v7_source=dict(file='cases/h601.raw', sha256=digest(v7 / 'cases/h601.raw')),
                 transcript=session.transcript(), groups=groups)
     (out / 'run.json').write_bytes(canonical(data) + b'\n')
@@ -201,6 +251,9 @@ class _ReadFrames:
         pair = next(self.rows, None)
         require(pair is not None and pair[0] == canonical(request), 'unassociated worker request')
         return json.loads(pair[1], object_pairs_hook=unique)
+
+    def expect(self, request, response, label):
+        exact(self(request), response, label)
 
     def end(self):
         require(next(self.rows, None) is None, 'unassociated worker frames')
@@ -231,94 +284,110 @@ def _identity(out, data):
 
 def check(out: Path, source: Path = ROOT):
     data = load(out / 'run.json')
-    require(data['format'] == 1 and data['sources'] == _sources(source) and data['files'] == _seal_directory(out), 'pilot file and source seals')
+    exact(data['format'], 2, 'pilot format')
+    exact(data['sources'], _sources(source), 'pilot source seals')
+    exact(data['files'], _seal_directory(out), 'pilot file seals')
     _identity(out, data)
     original = _original(out)
-    require(data['v7_source'] == dict(file='cases/h601.raw', sha256=digest(out / 'h601.raw')), 'retained V7 identity')
+    exact(data['v7_source'], dict(file='cases/h601.raw', sha256=digest(out / 'h601.raw')), 'retained V7 identity')
     ledger = data['transcript']
-    require(ledger['cap'] == 8 and ledger['closed'] is True and re.fullmatch('[0-9a-f]{32}', ledger['session']), 'owned session identity')
-    reports = data['groups']
-    records = ledger['issued']
-    expected = list(_plans(original))
-    require(len(records) == ledger['cap'] and len(reports) == len(ledger['plans']) == len(expected), 'bounded covered session')
+    exact(ledger['cap'], 8, 'owned session cap')
     lean, native = (_ReadFrames(out, lane) for lane in ('lean', 'native'))
+    summary = _check_session(ledger, data['groups'], list(_plans(original)), lean, native)
+    return dict(summary, nativeActor=data['launches']['native']['sha256'])
+
+
+def _check_session(ledger, groups, expected, lean, native):
+    require(type(ledger) is dict and set(ledger) == {'session', 'cap', 'closed', 'plans', 'issued', 'reports'},
+            'owned ledger fields')
+    session = ledger['session']
+    exact(ledger['closed'], True, 'closed owned session')
+    require(type(session) is str and re.fullmatch('[0-9a-f]{32}', session), 'owned session identity')
+    records = ledger['issued']
+    require(len(records) == ledger['cap'] and len(groups) == len(ledger['plans']) == len(expected), 'bounded covered session')
+    exact(ledger['reports'], [group['report'] for group in groups], 'immutable delivered reports')
+
+    def expect_lean(scope, operation, members, result, label, **data):
+        frame = lean_frame(scope, operation, members, **data)
+        lean.expect(frame, dict(invocation=frame['invocation'], result=result), label)
+
     serial = draws = individuals = 0
     counts = {}
-    for epoch, ((name, plan, truth, prefixes, stop), selected, result) in enumerate(zip(expected, ledger['plans'], reports, strict=True), 1):
+    for epoch, ((name, plan, truth, prefixes, stop), selected, result) in enumerate(zip(expected, ledger['plans'], groups, strict=True), 1):
         request = plan.checked()
         identity = dict(epoch=epoch, plan=plan.seal, request=request, parent=plan.parent, lane=plan.lane, sourceKind=plan.source_kind)
-        require(selected == identity and result['name'] == name, 'selected source, plan and mode')
-        report = result['report']
-        require(all(report[k] == v for k, v in identity.items()) and report['session'] == ledger['session']
-                and report['publication'] == 'none', 'report ownership or publication')
+        exact(selected, identity, 'selected source, plan and mode')
+        scope = dict(session=session, epoch=epoch, plan=plan.seal)
         status = 'operational' if stop else ('accepted' if all(truth) else 'rejected')
-        require((report['status'], report['reason']) == (status, stop), 'semantic verdict vs operational refusal')
         members, mode, width, quota = (request[k] for k in ('members', 'mode', 'width', 'quota'))
-        chunks = report['chunks']
-        require(len(chunks) == (len(members) if mode == 'serial' else len(prefixes)), 'entered chunk count')
         if name != 'strict-underquota':
-            require(lean(dict(operation='prefix', members=members)) == {'prefix': 1 if name == 'malformed-after-valid-prefix' else 2}, 'Lean complete roster preflight')
+            keys = [dict(index=m['index'], key=m['key']) for m in members]
+            expect_lean(scope, 'keys', keys, dict(admitted=True), 'Lean complete roster key preflight')
         if plan.lane == 'compare':
-            opening = dict(session=ledger['session'], epoch=epoch, plan=plan.seal, request=request)
-            require(native(opening) == opening, 'native frozen roster')
+            opening = dict(**scope, request=request)
+            native.expect(opening, opening, 'native frozen roster')
         history = []
         positive = []
-        for i, chunk in enumerate(chunks):
+        chunks = []
+        entered = (len(members) + width - 1) // width if mode == 'serial' else len(prefixes)
+        for i in range(entered):
             start = i * width
             part = members[start:start + width]
             count = len(part)
-            require([chunk['start'], chunk['count']] == [start, count], 'entered exact range')
-            aggregate = None
+            aggregate = ticket = None
             if mode != 'serial':
-                eq = records[serial]['equation']
-                require(records[serial] == dict(session=ledger['session'], epoch=epoch, plan=plan.seal,
-                                                serial=serial, start=start, count=count, lane=plan.lane,
-                                                outcome='equation', equation=eq) and chunk['ticket'] == serial,
-                        'linearized ticket and exact result association')
+                ticket = serial
+                step = dict(**scope, serial=ticket, start=start, count=count)
                 prefix = prefixes[i]
-                require(lean(dict(operation='prefix', members=part)) == {'prefix': prefix}, 'Lean exact prefix')
-                allocation = eq['allocation']
+                expect_lean(scope, 'prefix', part, dict(prefix=prefix), 'Lean exact prefix', serial=ticket)
+                allocation = records[ticket]['equation']['allocation']
+                require(type(allocation) is str and len(allocation) == prefix * 32 and re.fullmatch('[0-9a-f]*', allocation),
+                        'exact allocation extent')
                 current = [allocation[k:k + 32] for k in range(0, len(allocation), 32)]
+                require(len(set(history + current)) == len(history + current) and '0' * 32 not in current, 'screened allocation')
                 aggregate = all(truth[start:start + count])
-                require(eq['prefix'] == prefix and eq['reason'] is None and eq['aggregate'] is aggregate
-                        and eq['randomBytes'] == prefix * 16 and len(allocation) == prefix * 32
-                        and re.fullmatch('[0-9a-f]*', allocation) and len(set(history + current)) == len(history + current)
-                        and '0' * 32 not in current, 'exact screened allocation')
-                require(lean(dict(operation='aggregate', members=part, allocation=allocation, history=''.join(history)))
-                        == dict(aggregate=aggregate, randomBytes=prefix * 16, abort=None), 'same Lean equation receipt')
+                random_bytes = prefix * 16
+                prior = ''.join(history)
+                aggregate_reply = dict(aggregate=aggregate, randomBytes=random_bytes, abort=None)
+                expect_lean(scope, 'aggregate', part, aggregate_reply, 'same Lean equation receipt',
+                            serial=ticket, allocation=allocation, history=prior)
                 history.extend(current)
-                draws += prefix * 16
+                draws += random_bytes
                 if mode == 'conditional' and aggregate:
-                    positive.append([start, count, serial])
+                    positive.append([start, count, ticket])
+                observed = None
                 if plan.lane == 'compare':
-                    step = dict(session=ledger['session'], epoch=epoch, plan=plan.seal, serial=serial, start=start, count=count)
                     observed = native(step)
-                    native_chunk = observed['chunk']
-                    require(observed == eq['native'] and observed['step'] == step and observed['reason'] is None
-                            and [observed[k] for k in ('allocation', 'prefix', 'rngBytes')] == [allocation, prefix, prefix*16]
-                            and [native_chunk[k] for k in ('start', 'count', 'aggregate', 'individual', 'fallback', 'discrepancy', 'randomBytes')]
-                            == [start, count, aggregate, truth[start:start + count], False, False, prefix*16], 'same native equation, allocation and ordered roster')
-                else:
-                    require(eq['native'] is None, 'local verdict must not use native implementation')
+                    timings = {k: observed['chunk'][k] for k in ('aggregateNs', 'individualNs')}
+                    require(all(type(t) is int and t >= 0 for t in timings.values()), 'native nonnegative timings')
+                    native_chunk = dict(start=start, count=count, aggregate=aggregate,
+                                        individual=truth[start:start + count], fallback=False, discrepancy=False,
+                                        randomBytes=random_bytes, **timings)
+                    exact(observed, dict(step=step, chunk=native_chunk, prefix=prefix, allocation=allocation,
+                                         rngBytes=random_bytes, reason=None), 'same native equation, allocation and ordered roster')
+                eq = dict(prefix=prefix, allocation=allocation, randomBytes=random_bytes, aggregate=aggregate,
+                          reason=None, native=observed)
+                trial = dict(prefix=prefix, allocation=allocation, history=prior)
+                exact(records[ticket], dict(**step, lane=plan.lane, outcome='equation', equation=eq,
+                                            trial=trial, aggregateReply=aggregate_reply),
+                      'linearized ticket and exact result association')
                 serial += 1
-            else:
-                require(chunk['ticket'] is None, 'serial check cannot spend an aggregate opportunity')
             checks = truth[start:start + count] if (mode != 'conditional' or not aggregate) and quota >= count else []
-            require(chunk['aggregate'] is aggregate and chunk['individual'] == checks
-                    and chunk['fallback'] is (bool(checks) and mode == 'conditional') and chunk['discrepancy'] is False,
-                    'strict/fallback coverage')
             if checks:
-                require(lean(dict(operation='individual', members=part)) == dict(individual=checks), 'Lean individual receipt')
+                expect_lean(scope, 'individual', part, dict(individual=checks), 'Lean individual receipt', serial=ticket)
                 quota -= count
                 individuals += count
-        require(report['conditionalRanges'] == positive, 'aggregate-only ranges from their own issued equations')
+            chunks.append(dict(start=start, count=count, ticket=ticket, aggregate=aggregate, individual=checks,
+                               individualError=None, fallback=bool(checks) and mode == 'conditional', discrepancy=False))
+        report = dict(**identity, session=session, status=status, reason=stop, chunks=chunks,
+                      conditionalRanges=positive, publication='none')
+        exact(result, dict(name=name, report=report), 'delivered report and coverage')
         counts[name] = dict(status=status, reason=stop, attempts=len(prefixes), conditionalRanges=positive)
     require(serial == len(records), 'unassociated issued attempt')
     lean.end()
     native.end()
-    return dict(session=ledger['session'], cap=ledger['cap'], aggregateOpportunities=serial, randomBytes=draws,
-                individualChecks=individuals, nativeActor=data['launches']['native']['sha256'],
-                groups=counts, publication='none')
+    return dict(session=session, cap=ledger['cap'], aggregateOpportunities=serial, randomBytes=draws,
+                individualChecks=individuals, groups=counts, publication='none')
 
 
 def main():

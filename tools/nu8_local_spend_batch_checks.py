@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from nu8_acceptance_exact import exact
+
 
 def retained(path, identity):
     data = path.read_bytes()
@@ -32,6 +34,7 @@ def main():
         members[0][field] == members[1][field] for field in ("key", "message")
     ):
         raise ValueError("expected the two original distinct key/message occurrences")
+    keys = {"operation": "keys", "members": [{k: m[k] for k in ("index", "key")} for m in members]}
     prefix = {"operation": "prefix", "members": members}
     individual = {"operation": "individual", "members": members}
     fills = retained(args.focus / "test.fills", run["processes"]["test"]["files"]["fills"])
@@ -47,6 +50,10 @@ def main():
     middle = [*malformed, {**members[0], "index": 2}]
     no_prefix = [{**malformed[1], "index": 0}, {**members[0], "index": 1}]
     cases = [
+        ("original-keys", keys, {"admitted": True}),
+        ("keys-refuse-signature-payload", {**keys, "members": members}, {"error": "missing or unexpected fields"}),
+        ("keys-refuse-identity", {**keys, "members": [{"index": 0, "key": "00" * 32}]},
+         {"error": "invalid Action randomized key"}),
         ("original-prefix", prefix, {"prefix": 2}),
         ("original-equation", batch, reply(True, 32)),
         ("original-individuals", individual, {"individual": [True, True]}),
@@ -78,16 +85,22 @@ def main():
             (f"wrong-message-{i}-individuals", {**individual, "members": wrong}, {"individual": expected}),
         ])
 
+    exchanges = []
+    for epoch, (name, request, result) in enumerate(cases, 1):
+        invocation = dict(session="0" * 32, epoch=epoch, plan=block_hash, operation=request["operation"], serial=None,
+                          start=request["members"][0]["index"] if request["members"] else 0,
+                          count=len(request["members"]))
+        exchanges.append((name, dict(invocation=invocation, request=request), dict(invocation=invocation, result=result)))
+
     root = Path(__file__).resolve().parents[1]
     command = ["lake", "--offline", "env", "lean", "--run", "Tests/NU8LocalSpendWorker.lean"]
     result = subprocess.run(command, cwd=root / "lean", check=True, text=True, capture_output=True,
-                            input="".join(json.dumps(request) + "\n" for _, request, _ in cases), timeout=30)
+                            input="".join(json.dumps(request) + "\n" for _, request, _ in exchanges), timeout=30)
     if result.stderr:
         raise RuntimeError(result.stderr)
-    for (name, request, expected), line in zip(cases, result.stdout.splitlines(), strict=True):
+    for (name, request, expected), line in zip(exchanges, result.stdout.splitlines(), strict=True):
         observed = json.loads(line)
-        if observed != expected:
-            raise AssertionError(f"{name}: expected {expected}, got {observed}")
+        exact(observed, expected, name)
         print(json.dumps({"case": name, "source": block_hash, "request": request, "reply": observed}))
 
 
