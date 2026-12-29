@@ -2,6 +2,7 @@ module
 
 import all Zcash.Runtime.NU8Acceptance
 meta import Zcash.Runtime.NU8Acceptance
+import Zcash.Runtime.NU8BatchOwner
 import Zcash.Runtime.NU8RedJubjub
 public import Zcash.Runtime.NU8SpendReadback
 meta import Zcash.Runtime.NU8SpendReadback
@@ -368,6 +369,80 @@ private def report (result : OriginalResult input p) : IO Unit := do
     ("allocation", toJson (encodeHex result.allocation)), ("charged", toJson result.checked.back.entries.length),
     ("cap", toJson result.ledger.cap), ("publication", toJson "none")]).compress
 
+private def failedAs (expected : Failure) : Except Failure α → Bool
+  | .error actual => actual == expected
+  | .ok _ => false
+
+private def limbs (first : UInt8) : ByteArray := ⟨(Array.replicate 16 (0 : UInt8)).set! 0 first⟩
+
+/-- Controlled interleaving and entropy, on the original prepared H601 plan.
+This exercises the actual owner and reducer, not the pilot transport. -/
+private def ownerControls (p : Parallel.Plan) : IO Unit := do
+  let some g := select p 0 | throw (IO.userError "missing original group for owner controls")
+  let session := p.owner.session
+  let stale := Failure.stale "SpendAuth batch stale generation"
+  let exhausted := Failure.operational "SpendAuth batch attempt cap"
+  let hook ← IO.mkRef (pure () : IO Unit)
+  let next ← IO.mkRef (none : Option (NU8BatchOwner.Token p))
+  let owner ← NU8BatchOwner.createForTest session ⟨2, width, quota, .conditional⟩ fun n => do
+    require (n == 32) "unexpected H601 coefficient prefix"
+    (← hook.get)
+    return limbs 1 ++ limbs 2
+  let old ← NU8BatchOwner.begin owner p
+  hook.set do
+    hook.set (pure ())
+    require (failedAs (.operational "SpendAuth batch group already running") (← NU8BatchOwner.run owner old g))
+      "a second group entered during the controlled entropy call"
+    next.set (some (← NU8BatchOwner.begin owner p))
+  require (failedAs stale (← NU8BatchOwner.run owner old g)) "superseded fill authorized its old generation"
+  let some retry ← next.get | throw (IO.userError "missing re-entry into the same plan")
+  NU8BatchOwner.retire owner old
+  require (failedAs stale (← NU8BatchOwner.run owner old g)) "stale token was revived by the same plan"
+  let .ok (.inr cert) ← NU8BatchOwner.run owner retry g
+    | throw (IO.userError "original H601 conditional retry did not complete")
+  NU8BatchOwner.setMode owner none
+  NU8BatchOwner.setMode owner (some .conditional)
+  require (failedAs stale (← NU8BatchOwner.run owner retry g)) "mode switch revived the previous token"
+  let fresh ← NU8BatchOwner.begin owner p
+  require (failedAs exhausted (← NU8BatchOwner.run owner fresh g)) "retirement or mode change restored attempt credit"
+  let [(abandoned, lost), (issued, delivered)] ← NU8BatchOwner.sessionTrace owner
+    | throw (IO.userError "expected the abandoned and successful charged tickets")
+  require (abandoned.invocation != issued.invocation && lost.allocation == .missing .abandoned &&
+    lost.aggregate == .missing .abandoned && lost.prefix == some 2 && lost.check abandoned &&
+    delivered.check issued && delivered.individual == .notRun && cert.tickets == [1])
+    "loss/readback detached from its charged invocation or positive retry ran individuals"
+
+  let single : Width := ⟨1, by decide, by decide⟩
+  let audit ← NU8BatchOwner.createForTest session ⟨2, single, ⟨1, by decide⟩, .strict⟩
+    (fun _ => throw (IO.userError "strict underquota requested entropy"))
+  let auditToken ← NU8BatchOwner.begin audit p
+  require (failedAs (.operational "SpendAuth strict audit quota") (← NU8BatchOwner.run audit auditToken g) &&
+    (← NU8BatchOwner.sessionRows audit).isEmpty) "strict audit entered an underfunded prefix"
+
+  let screened := Failure.operational "SpendAuth batch coefficient screening"
+  for (coefficient, cap) in [(0, 1), (3, 2)] do
+    let controlled ← NU8BatchOwner.createForTest session ⟨cap, single, quota, .conditional⟩
+      (fun _ => pure (limbs coefficient))
+    let token ← NU8BatchOwner.begin controlled p
+    require (failedAs screened (← NU8BatchOwner.run controlled token g))
+      "zero or earlier-group duplicate coefficient did not abort"
+    let rows ← NU8BatchOwner.sessionTrace controlled
+    let some (_, refused) := rows.getLast? | throw (IO.userError "missing charged draw refusal")
+    require (rows.length == cap && rows.all (fun (r, row) => row.check r && row.individual == .notRun) &&
+      refused.aggregate == .reply ⟨.error .drawCheck, some 16⟩ &&
+      refused.history == some (if cap == 1 then ByteArray.empty else limbs coefficient))
+      "sampling refusal lost its exact allocation, prior history or attempt charge"
+
+  let failed ← NU8BatchOwner.createForTest session ⟨1, width, quota, .conditional⟩
+    (fun _ => throw (IO.userError "controlled fill refused"))
+  let token ← NU8BatchOwner.begin failed p
+  require (failedAs (.operational "SpendAuth batch entropy fill") (← NU8BatchOwner.run failed token g))
+    "fill refusal was interpreted as a signature verdict"
+  let [(request, row)] ← NU8BatchOwner.sessionTrace failed | throw (IO.userError "fill refusal lost its charge")
+  require (row.check request && row.allocation == .fillFailure && row.individual == .notRun &&
+    row.aggregate == .missing .notDispatched && failedAs stale (← NU8BatchOwner.run failed token g))
+    "fill refusal did not retire the generation and preserve the terminal row"
+
 public def _root_.main (args : List String) : IO Unit := do
   let [evidenceDir, originalDir, parentDir, sha, blake, native, pq, pqSha, lockSha, shielded] := args
     | throw (IO.userError "expected evidence-dir original-dir parent-dir sha blake native pq pq-sha lock-sha shielded")
@@ -377,6 +452,7 @@ public def _root_.main (args : List String) : IO Unit := do
   let plan ← expectPlan input
   checkTransport evidenceDir input plan
   let p ← prepare parentDir originalDir sha blake native pq pqSha lockSha shielded plan
+  ownerControls p
   report (← checkOriginal input drawCheck p)
 
 end Tests.NU8OriginalLedger
