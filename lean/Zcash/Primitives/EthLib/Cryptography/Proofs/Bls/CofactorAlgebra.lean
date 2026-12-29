@@ -1,0 +1,280 @@
+module
+
+public import Zcash.Primitives.EthLib.Cryptography.Proofs.Bls.TwistFrobenius
+
+/-!
+# Proofs: the algebra of the cofactor clearing of `G2`
+
+The source is RFC 9380, Appendix G.3.
+
+- The endomorphism `psi` applied twice is `psi2`.
+- `psi2` applied three times negates a point.
+- The cofactor clearing is a group homomorphism on the twist, since `psi` is one.
+- The cofactor clearing maps a point of order dividing `r` to one of order dividing `r`.
+-/
+
+@[expose] public section
+
+namespace EthLib.Cryptography.Bls.HashToCurve
+
+open EthLib.Cryptography.Bls
+
+/-- The norm of the first constant of `psi` is the constant of `psi2`. -/
+theorem c1Psi_norm : (c1Psi : Fp2) * c1Psi.conjugate = c1Psi2 := by
+  decide_eq_at_model [map_c1Psi, map_c1Psi2]
+
+/-- The norm of the second constant of `psi` is `-1`. -/
+theorem c2Psi_norm : (c2Psi : Fp2) * c2Psi.conjugate = -1 := by
+  decide_eq_at_model [map_c2Psi]
+
+private theorem psi_noninf (P : G2) (hz : P.z.isZero = false) :
+    psi P = { x := c1Psi * P.x.conjugate, y := c2Psi * P.y.conjugate, z := P.z.conjugate } := by
+  unfold psi
+  rw [hz]
+  rfl
+
+private theorem psi2_noninf (P : G2) (hz : P.z.isZero = false) :
+    psi2 P = { x := c1Psi2 * P.x, y := -P.y, z := P.z } := by
+  unfold psi2
+  rw [hz]
+  rfl
+
+private theorem psi_z_isZero (P : G2) (hz : P.z.isZero = false) : (psi P).z.isZero = false := by
+  rw [psi_noninf P hz]
+  exact (Fp2.conjugate_isZero _).trans hz
+
+/-- The optimized `psi2` map equals two applications of `psi` (`RFC 9380 Appendix G.3`). -/
+theorem psi_psi_eq_psi2 (P : G2) : psi (psi P) = psi2 P := by
+  cases hz : P.z.isZero with
+  | true => simp [psi, psi2, hz]
+  | false =>
+    rw [psi_noninf _ (psi_z_isZero P hz), psi_noninf P hz, psi2_noninf P hz]
+    dsimp only
+    simp only [Fp2.conjugate_mul, Fp2.conjugate_conjugate, ← mul_assoc, c1Psi_norm, c2Psi_norm,
+      neg_one_mul]
+
+/-- On a finite point, three applications of `psi2` give its negation. -/
+theorem psi2_cube_noninf (P : G2) (hz : P.z.isZero = false) :
+    psi2 (psi2 (psi2 P)) = G2.neg P := by
+  have hx : (c1Psi2 : Fp2) * (c1Psi2 * (c1Psi2 * P.x)) = P.x := by
+    linear_combination P.x * c1Psi2_cube
+  rw [psi2_noninf P hz, psi2_noninf (⟨c1Psi2 * P.x, -P.y, P.z⟩ : G2) hz,
+    psi2_noninf (⟨c1Psi2 * (c1Psi2 * P.x), - -P.y, P.z⟩ : G2) hz]
+  dsimp only
+  rw [hx, neg_neg]
+  rfl
+
+private theorem isZero_eq_of_projectiveEq {p q : G2} (h : p.projectiveEq q = true) :
+    p.z.isZero = q.z.isZero := by
+  simp only [G1.projectiveEq, Fp2.fieldOps_isZero] at h
+  by_cases hp : p.z.isZero = true
+  · rw [ite_eq_left hp] at h
+    exact hp.trans h.symm
+  · rw [ite_eq_right hp] at h
+    by_cases hq : q.z.isZero = true
+    · rw [ite_eq_left hq] at h
+      cases h
+    · exact (Bool.eq_false_iff.mpr hp).trans (Bool.eq_false_iff.mpr hq).symm
+
+/-- Affine coordinate normalization is invariant under projective equality. -/
+theorem toAffine_eq_of_projectiveEq {p q : G2} (h : p.projectiveEq q = true) :
+    p.toAffine = q.toAffine := by
+  have hi := isZero_eq_of_projectiveEq h
+  by_cases hp : p.z.isZero = true
+  · have hq : q.z.isZero = true := hi.symm.trans hp
+    simp [G1.toAffine, hp, hq]
+  · have hq : ¬q.z.isZero = true := fun hq => hp (hi.trans hq)
+    have hp0 : p.z ≠ 0 := fun hz => hp (Fp2.isZero_iff.mpr hz)
+    have hq0 : q.z ≠ 0 := fun hz => hq (Fp2.isZero_iff.mpr hz)
+    simp only [G1.projectiveEq, Fp2.fieldOps_isZero, Fp2.fieldOps_beq] at h
+    rw [ite_eq_right hp, ite_eq_right hq, Bool.and_eq_true,
+      Fp2.beq_iff_eq, Fp2.beq_iff_eq] at h
+    simp only [G1.toAffine, Fp2.fieldOps_isZero]
+    rw [ite_eq_right hp, ite_eq_right hq]
+    change (p.x * (p.z⁻¹ * p.z⁻¹), p.y * (p.z⁻¹ * p.z⁻¹ * p.z⁻¹)) =
+      (q.x * (q.z⁻¹ * q.z⁻¹), q.y * (q.z⁻¹ * q.z⁻¹ * q.z⁻¹))
+    apply Prod.ext
+    · field_simp
+      linear_combination h.1
+    · field_simp
+      linear_combination h.2
+
+/-- `psi` respects projective equality, including at infinity. -/
+theorem psi_projectiveEq_of_projectiveEq {p q : G2} (h : p.projectiveEq q = true) :
+    (psi p).projectiveEq (psi q) = true := by
+  have hi := isZero_eq_of_projectiveEq h
+  by_cases hp : p.z.isZero = true
+  · have hq := hi.symm.trans hp
+    simpa [psi, hp, hq] using h
+  · have hq : ¬q.z.isZero = true := fun hq => hp (hi.trans hq)
+    have hpf := Bool.eq_false_iff.mpr hp
+    have hqf := Bool.eq_false_iff.mpr hq
+    simp only [G1.projectiveEq, Fp2.fieldOps_isZero, Fp2.fieldOps_beq, hpf, hqf,
+      Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Fp2.beq_iff_eq] at h
+    rw [psi_noninf p hpf, psi_noninf q hqf]
+    simp only [G1.projectiveEq, Fp2.fieldOps_isZero, Fp2.fieldOps_beq, Fp2.conjugate_isZero, hpf,
+      hqf, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Fp2.beq_iff_eq]
+    have h1 := congrArg Fp2.conjugate h.1
+    have h2 := congrArg Fp2.conjugate h.2
+    simp only [Fp2.conjugate_mul] at h1 h2
+    exact ⟨by linear_combination c1Psi * h1, by linear_combination c2Psi * h2⟩
+
+/-- On valid representatives `psi` depends only on the elliptic-curve group element. -/
+theorem psi_toPoint_eq_of_toPoint_eq {p q : G2} (hp : G2.Valid p) (hq : G2.Valid q)
+    (h : G2.toPoint p = G2.toPoint q) :
+    G2.toPoint (psi p) = G2.toPoint (psi q) :=
+  (G2.projectiveEq_eq_true_iff_toPoint_eq (psi_valid hp) (psi_valid hq)).mp
+    (psi_projectiveEq_of_projectiveEq ((G2.projectiveEq_eq_true_iff_toPoint_eq hp hq).mpr h))
+
+/-- `psi` commutes with Jacobian negation on all representatives. -/
+theorem psi_neg (p : G2) : psi (G2.neg p) = G2.neg (psi p) := by
+  by_cases hz : p.z.isZero = true
+  · simp [psi, G2.neg, hz]
+  · have hf : p.z.isZero = false := Bool.eq_false_iff.mpr hz
+    have hnf : (G2.neg p).z.isZero = false := hf
+    rw [psi_noninf _ hnf, psi_noninf p hf]
+    change (⟨_, c2Psi * Fp2.conjugate (-p.y), _⟩ : G2) = ⟨_, -(c2Psi * p.y.conjugate), _⟩
+    rw [Fp2.conjugate_neg, mul_neg]
+    rfl
+
+/-- On valid points `psi` commutes with group negation. -/
+theorem psi_toPoint_neg {p : G2} (hp : G2.Valid p) :
+    G2.toPoint (psi (G2.neg p)) = -G2.toPoint (psi p) := by
+  rw [psi_neg, G2.toPoint_neg (psi_valid hp)]
+
+/-- `psi2` respects projective equality, including at infinity. -/
+theorem psi2_projectiveEq_of_projectiveEq {p q : G2} (h : p.projectiveEq q = true) :
+    (psi2 p).projectiveEq (psi2 q) = true := by
+  rw [← psi_psi_eq_psi2 p, ← psi_psi_eq_psi2 q]
+  exact psi_projectiveEq_of_projectiveEq (psi_projectiveEq_of_projectiveEq h)
+
+/-- On valid representatives `psi2` depends only on the elliptic-curve group element. -/
+theorem psi2_toPoint_eq_of_toPoint_eq {p q : G2} (hp : G2.Valid p) (hq : G2.Valid q)
+    (h : G2.toPoint p = G2.toPoint q) :
+    G2.toPoint (psi2 p) = G2.toPoint (psi2 q) := by
+  rw [← psi_psi_eq_psi2 p, ← psi_psi_eq_psi2 q]
+  exact psi_toPoint_eq_of_toPoint_eq (psi_valid hp) (psi_valid hq)
+    (psi_toPoint_eq_of_toPoint_eq hp hq h)
+
+/-- On valid points `psi2` commutes with group negation. -/
+theorem psi2_toPoint_neg {p : G2} (hp : G2.Valid p) :
+    G2.toPoint (psi2 (G2.neg p)) = -G2.toPoint (psi2 p) := by
+  rw [psi2_neg, G2.toPoint_neg (psi2_valid hp)]
+
+/-- Three applications of `psi2` are projectively equal to `G2.neg P` for every `P`. -/
+theorem psi2_cube_projectiveEq_neg (P : G2) :
+    (psi2 (psi2 (psi2 P))).projectiveEq (G2.neg P) = true := by
+  cases hz : P.z.isZero with
+  | true =>
+    have hpsi2 : psi2 P = P := by simp [psi2, hz]
+    rw [hpsi2, hpsi2, hpsi2]
+    unfold G1.projectiveEq
+    simp [G2.neg, hz]
+  | false =>
+    rw [psi2_cube_noninf P hz]
+    exact G2.projectiveEq_refl _
+
+/-- On valid twist points, three applications of `psi2` act as group negation. -/
+theorem psi2_cube_toPoint {P : G2} (hP : G2.Valid P) :
+    G2.toPoint (psi2 (psi2 (psi2 P))) = -G2.toPoint P := by
+  have hpeq := psi2_cube_projectiveEq_neg P
+  have heq := (G2.projectiveEq_eq_true_iff_toPoint_eq
+    (psi2_valid (psi2_valid (psi2_valid hP))) (G2.valid_neg hP)).mp hpeq
+  rw [heq, G2.toPoint_neg hP]
+
+/-- Six applications of `psi` are projectively equal to `G2.neg P`. -/
+theorem psi_six_projectiveEq_neg (P : G2) :
+    (psi (psi (psi (psi (psi (psi P)))))).projectiveEq (G2.neg P) = true := by
+  rw [psi_psi_eq_psi2, psi_psi_eq_psi2, psi_psi_eq_psi2]
+  exact psi2_cube_projectiveEq_neg P
+
+/-- On valid twist points, six applications of `psi` act as group negation. -/
+theorem psi_six_toPoint {P : G2} (hP : G2.Valid P) :
+    G2.toPoint (psi (psi (psi (psi (psi (psi P)))))) = -G2.toPoint P := by
+  rw [psi_psi_eq_psi2, psi_psi_eq_psi2, psi_psi_eq_psi2]
+  exact psi2_cube_toPoint hP
+
+/-- Multiplication by the negative BLS parameter acts as `-[|x|]` in `G2.curve.toAffine.Point`. -/
+theorem toPoint_mulNegX {P : G2} (hP : G2.Valid P) :
+    G2.toPoint (mulNegX P) = -(blsX • G2.toPoint P) := by
+  rw [mulNegX, G2.toPoint_neg (G2.valid_mulNat hP _), G2.toPoint_mulNat hP]
+
+/-- Group expression computed by `clearCofactor` (`RFC 9380 Appendix G.3`) on valid twist points. -/
+theorem clearCofactor_group_expression {P : G2} (hP : G2.Valid P) :
+    G2.toPoint (clearCofactor P) =
+      G2.toPoint (psi2 P.double) - G2.toPoint (psi P) +
+      (blsX * blsX + blsX) • G2.toPoint P -
+      blsX • G2.toPoint (psi P) - G2.toPoint P := by
+  unfold clearCofactor
+  rw [G2.toPoint_add (G2.valid_add (G2.valid_add
+    (G2.valid_add (psi2_valid (G2.valid_double hP)) (G2.valid_neg (psi_valid hP)))
+    (mulNegX_valid (G2.valid_add (mulNegX_valid hP) (psi_valid hP))))
+    (G2.valid_neg (mulNegX_valid hP))) (G2.valid_neg hP)]
+  rw [G2.toPoint_add (G2.valid_add
+    (G2.valid_add (psi2_valid (G2.valid_double hP)) (G2.valid_neg (psi_valid hP)))
+    (mulNegX_valid (G2.valid_add (mulNegX_valid hP) (psi_valid hP))))
+    (G2.valid_neg (mulNegX_valid hP))]
+  rw [G2.toPoint_add
+    (G2.valid_add (psi2_valid (G2.valid_double hP)) (G2.valid_neg (psi_valid hP)))
+    (mulNegX_valid (G2.valid_add (mulNegX_valid hP) (psi_valid hP)))]
+  rw [G2.toPoint_add (psi2_valid (G2.valid_double hP)) (G2.valid_neg (psi_valid hP)),
+    G2.toPoint_neg (psi_valid hP), G2.toPoint_neg (mulNegX_valid hP),
+    G2.toPoint_neg hP, toPoint_mulNegX (G2.valid_add (mulNegX_valid hP) (psi_valid hP)),
+    G2.toPoint_add (mulNegX_valid hP) (psi_valid hP), toPoint_mulNegX hP]
+  module
+
+/-! ## Subgroup preservation on `r`-torsion and the `cofactorHom` endomorphism -/
+
+/-- `psi` maps a point of order dividing `r` to one of order dividing `r`. -/
+theorem psi_modulus_smul {P : G2} (hP : G2.Valid P) (hs : Fr.modulus • G2.toPoint P = 0) :
+    Fr.modulus • G2.toPoint (psi P) = 0 := by
+  rw [TwistFrobenius.toPoint_psi hP, ← map_nsmul, hs, map_zero]
+
+/-- `psi2` maps a point of order dividing `r` to one of order dividing `r`. -/
+theorem psi2_modulus_smul {P : G2} (hP : G2.Valid P) (hs : Fr.modulus • G2.toPoint P = 0) :
+    Fr.modulus • G2.toPoint (psi2 P) = 0 := by
+  rw [← psi_psi_eq_psi2]
+  exact psi_modulus_smul (psi_valid hP) (psi_modulus_smul hP hs)
+
+/-- The cofactor clearing maps a point of order dividing `r` to one of order dividing `r`. -/
+theorem clearCofactor_modulus_smul {P : G2} (hP : G2.Valid P)
+    (h0 : Fr.modulus • G2.toPoint P = 0) : Fr.modulus • G2.toPoint (clearCofactor P) = 0 := by
+  rw [clearCofactor_group_expression hP]
+  have h1 := psi_modulus_smul hP h0
+  have hd : Fr.modulus • G2.toPoint P.double = 0 := by
+    rw [G2.toPoint_double hP, nsmul_add, h0, zero_add]
+  have h2 := psi2_modulus_smul (G2.valid_double hP) hd
+  simp only [nsmul_sub, nsmul_add, h0, h1, h2]
+  rw [smul_comm Fr.modulus (blsX * blsX + blsX),
+    smul_comm Fr.modulus blsX, h0, h1]
+  simp
+
+/-- The homomorphism `2 * psi^2 + (x - 1) * psi + (x^2 - x - 1)` computed by `clearCofactor`. -/
+noncomputable def cofactorHom : G2.curve.toAffine.Point →+ G2.curve.toAffine.Point :=
+  TwistFrobenius.hom.comp TwistFrobenius.hom + TwistFrobenius.hom.comp TwistFrobenius.hom -
+    TwistFrobenius.hom + (blsX * blsX + blsX) • AddMonoidHom.id _ -
+    blsX • TwistFrobenius.hom - AddMonoidHom.id _
+
+/-- `clearCofactor` refines `cofactorHom` on all valid twist points. -/
+theorem toPoint_clearCofactor {P : G2} (hP : G2.Valid P) :
+    G2.toPoint (clearCofactor P) = cofactorHom (G2.toPoint P) := by
+  rw [clearCofactor_group_expression hP, ← psi_psi_eq_psi2,
+    TwistFrobenius.toPoint_psi (psi_valid (G2.valid_double hP)),
+    TwistFrobenius.toPoint_psi (G2.valid_double hP), G2.toPoint_double hP,
+    map_add, map_add, TwistFrobenius.toPoint_psi hP]
+  rfl
+
+/-- `clearCofactor` respects `G2.add` on all valid twist representatives. -/
+theorem toPoint_clearCofactor_add {P Q : G2} (hP : G2.Valid P) (hQ : G2.Valid Q) :
+    G2.toPoint (clearCofactor (G2.add P Q)) =
+      G2.toPoint (clearCofactor P) + G2.toPoint (clearCofactor Q) := by
+  rw [toPoint_clearCofactor (G2.valid_add hP hQ), G2.toPoint_add hP hQ,
+    map_add, toPoint_clearCofactor hP, toPoint_clearCofactor hQ]
+
+/-- `clearCofactor` commutes with scalar multiplication on all valid twist points. -/
+theorem toPoint_clearCofactor_mulNat {P : G2} (hP : G2.Valid P) (n : Nat) :
+    G2.toPoint (clearCofactor (P.mulNat n)) = n • G2.toPoint (clearCofactor P) := by
+  rw [toPoint_clearCofactor (G2.valid_mulNat hP n), G2.toPoint_mulNat hP,
+    map_nsmul, toPoint_clearCofactor hP]
+
+end EthLib.Cryptography.Bls.HashToCurve

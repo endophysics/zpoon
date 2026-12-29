@@ -1,6 +1,6 @@
 module
 
-public import EthLib.Cryptography.Bls.Pairing
+public import Zcash.Primitives.EthLib.Cryptography.Bls.Pairing
 
 /-! Concrete BLS12-381 arithmetic for Zcash. This leaf does not check point
 admission and does not import proof machinery. Bellman proof and key encoding
