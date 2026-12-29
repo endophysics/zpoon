@@ -36,14 +36,8 @@ private theorem selectedHistory_install {blake : Zcash.Primitives.Blake2b256.Int
     ∃ candidate built,
       CheckedHistory.candidateLeaf prepared completed selection.next = .ok candidate ∧
       CheckedHistory.install prepared completed built = .ok after := by
-  simp only [CheckedHistory.planCompleted, CheckedHistory.bind_ok, CheckedHistory.require_ok,
-    CheckedHistory.mapError_ok, CheckedHistory.exists_unit, pure, Except.pure, Except.ok.injEq] at planned
-  obtain ⟨_, _, _, _, _, _, candidate, candidateOk, parentEq⟩ := planned
-  subst parent
-  simp only [Plan.eval_bind, Plan.eval, CheckedHistory.bind_ok, Except.ok.injEq] at first
-  obtain ⟨retained, _, rfl⟩ := first
-  simp only [Plan.eval_bind, Plan.eval, CheckedHistory.bind_ok, Except.ok.injEq] at last
-  obtain ⟨built, _, installed⟩ := last
+  obtain ⟨_, candidate, _, built, _, _, _, candidateOk, _, _, installed⟩ :=
+    CheckedHistory.planCompleted_success_stages planned first last
   exact ⟨candidate, built, candidateOk, installed⟩
 
 private theorem foldShapes {prepared : Zcash.Validation.Historical.Prepared} {jobs receipts sigops completed}

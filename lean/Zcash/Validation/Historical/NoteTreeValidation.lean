@@ -12,7 +12,7 @@ namespace Zcash.Validation.Historical.NoteTreeValidation
 
 open Zcash.Pools.Orchard.NoteTree
 open Zcash.Pools.Orchard.Statement (decodeBase encodeBase)
-open Zcash.Primitives.Historical (Receipt)
+open Zcash.Primitives.Historical (Job Receipt)
 open NoteTreeOccurrences (Pool Occurrence fromOriginal)
 open NoteTreeStaged (Program)
 
@@ -113,12 +113,16 @@ def plan (inputs : Inputs) (native : Completion) : Program (Except Error Complet
 /-- Only a refusal associated with the exact native plan is classified as a
 redundant comparison-provider failure. Shape and unrelated rejection reasons
 stay with the historical receipt owner. -/
-def failedAppend (prepared : Prepared) (receipts : List Receipt) : Option Pool :=
-  if exactFailedPrefix prepared prepared.jobs receipts then
+def failedAppendFor (prepared : Prepared) (jobs : List Job) (receipts : List Receipt) : Option Pool :=
+  if exactFailedPrefix prepared jobs receipts then
     match receipts.getLast?.map (fun (receipt : Receipt) => receipt.job.kind) with
     | some .orchardAppend => some .orchard
     | some .ironwoodAppend => some .ironwood
     | _ => none
   else none
+
+@[inline]
+def failedAppend (prepared : Prepared) (receipts : List Receipt) : Option Pool :=
+  failedAppendFor prepared prepared.jobs receipts
 
 end Zcash.Validation.Historical.NoteTreeValidation

@@ -23,6 +23,11 @@ structure Prepared where
   selected : Policy
   prepared : Zcash.Validation.Historical.Prepared
 
+/-- The native dispatch inventory for local Sapling authorization. The
+prepared scope itself retains the original, unfiltered job list. -/
+def residualJobs (scope : Prepared) : List Job :=
+  scope.prepared.residualSaplingJobs
+
 /-- The history-and-authorization header component checked before receipt
 completion. `combined = none` records that the selected pre-NU5 rule does not
 have this component. -/

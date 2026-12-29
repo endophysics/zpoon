@@ -12,6 +12,18 @@ open Zcash.Upgrades.Historical
 open Zcash.Commitments.Historical
 open Zcash.Primitives.Historical
 
+/-- The ordered receipt obligations left after checking Sapling proof and
+signature authorization locally. Recovery and the Sapling tree append are
+distinct jobs and remain in this inventory. -/
+def Prepared.residualSaplingJobs (prepared : Prepared) : List Job :=
+  prepared.jobs.filter fun job => job.kind != .sapling
+
+@[simp]
+theorem Prepared.mem_residualSaplingJobs {prepared : Prepared} {job : Job} :
+    job ∈ prepared.residualSaplingJobs ↔ job ∈ prepared.jobs ∧ job.kind ≠ .sapling := by
+  simp only [Prepared.residualSaplingJobs, List.mem_filter]
+  exact and_congr_right (fun _ => by cases job.kind <;> decide)
+
 /-- The receipt-side description of a recovered Sapling output. This is a
 proposition over the projected output rather than a call to the finalization
 checker. -/

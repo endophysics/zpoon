@@ -130,13 +130,18 @@ private theorem formatUsesIronwood {era : Era}
 The header is checked against that retained state. The leaf uses the pool
 results of this completion, which are exactly the roots installed for every
 represented pool. The only history hash meaning is `hash`. -/
-theorem finalize_epoch_step {hash : Interpretation} {prepared : Prepared} {receipts : List Receipt}
-    {after : State} {blocks : List AcceptedOccurrence} (raw : ByteArray)
+private theorem completed_epoch_step {hash : Interpretation} {prepared : Prepared} {completed : Completion}
+    {after : State} {blocks : List AcceptedOccurrence} {selected : Selection}
+    {old : Plan Frontier} {candidate : Option (Window × Node)} {retained : Frontier}
+    {built : Option Zcash.Commitments.Historical.History} (raw : ByteArray)
     (prior : HistoryOf hash blocks prepared.before)
-    (accepted : finalize hash prepared receipts = .ok after) :
+    (choice : selectWindows prepared = .ok selected)
+    (oldPlan : retainedPlan prepared.before selected.retained = .ok old)
+    (made : candidateLeaf prepared completed selected.next = .ok candidate)
+    (reconstructed : Plan.eval hash old = .ok retained)
+    (newRun : Plan.eval hash (nextPlan (prepared.before.height + 1) retained candidate) = .ok built)
+    (installOk : install prepared completed built = .ok after) :
     HistoryOf hash (blocks ++ [⟨raw, prepared.block, prepared.before.height + 1, PoolRoots.ofState after⟩]) after := by
-  obtain ⟨selected, completed, old, candidate, retained, built, choice, _, _,
-    oldPlan, made, reconstructed, newRun, installOk⟩ := finalize_success_stages accepted
   obtain ⟨stored, installed⟩ := install_sound installOk
   have effects := acceptPrepared_success_completion_effects _ _ _ installed
   have policy := selectWindows_sound choice
@@ -194,6 +199,29 @@ theorem finalize_epoch_step {hash : Interpretation} {prepared : Prepared} {recei
           (oldLeaves ++ [leaf]) := by
         simpa only [List.drop_append_of_le_length fits] using segment.append singleton
       exact ⟨history, oldLeaves ++ [leaf], stored, grown, cache _ grown tree⟩
+
+/-- Both checked MMR phases extend the actual parent interpretation, whether
+the completion used native or local Sapling authorization. -/
+theorem planCompleted_epoch_step {hash : Interpretation} {prepared : Prepared} {completed : Completion}
+    {after : State} {blocks : List AcceptedOccurrence} {selected : Selection} {required : Option Hash32}
+    {parent : Plan (Plan (Except Error State))} {next : Plan (Except Error State)} (raw : ByteArray)
+    (prior : HistoryOf hash blocks prepared.before)
+    (choice : selectWindows prepared = .ok selected)
+    (planned : planCompleted prepared selected completed required = .ok parent)
+    (first : Plan.eval hash parent = .ok next) (last : Plan.eval hash next = .ok (.ok after)) :
+    HistoryOf hash (blocks ++ [⟨raw, prepared.block, prepared.before.height + 1, PoolRoots.ofState after⟩]) after := by
+  obtain ⟨_, _, _, _, _, _, oldPlan, made, reconstructed, newRun, installOk⟩ :=
+    planCompleted_success_stages planned first last
+  exact completed_epoch_step raw prior choice oldPlan made reconstructed newRun installOk
+
+theorem finalize_epoch_step {hash : Interpretation} {prepared : Prepared} {receipts : List Receipt}
+    {after : State} {blocks : List AcceptedOccurrence} (raw : ByteArray)
+    (prior : HistoryOf hash blocks prepared.before)
+    (accepted : finalize hash prepared receipts = .ok after) :
+    HistoryOf hash (blocks ++ [⟨raw, prepared.block, prepared.before.height + 1, PoolRoots.ofState after⟩]) after := by
+  obtain ⟨_, _, _, _, _, _, choice, _, _, oldPlan, made, reconstructed, newRun, installOk⟩ :=
+    finalize_success_stages accepted
+  exact completed_epoch_step raw prior choice oldPlan made reconstructed newRun installOk
 
 /-- Ordered observation of the actual checked route. This is not a second
 chain transition rule: it records successful initialization, the existing

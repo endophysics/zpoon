@@ -180,14 +180,21 @@ theorem candidateWindow_format {prepared : Prepared} {selected : Selection} {can
   rw [windowAt, era] at actual
   exact (window_some actual).1
 
+theorem readCompletionFor_ok {prepared : Prepared} {jobs : List Job} {receipts : List Receipt}
+    {completed : Completion} (read : readCompletionFor prepared jobs receipts = .ok completed) :
+    exactFailedPrefix prepared jobs receipts = false ∧
+      completeReceipts prepared jobs receipts 0 = .ok completed := by
+  cases failed : exactFailedPrefix prepared jobs receipts
+  · exact ⟨rfl, mapError_ok.mp (by
+      simpa only [readCompletionFor, failed, Bool.false_eq_true, ↓reduceIte] using read)⟩
+  · simp only [readCompletionFor, failed, ↓reduceIte] at read
+    split at read <;> contradiction
+
 theorem readCompletion_ok {prepared : Prepared} {receipts : List Receipt} {completed : Completion}
     (read : readCompletion prepared receipts = .ok completed) :
     exactFailedPrefix prepared prepared.jobs receipts = false ∧
-      completeReceipts prepared prepared.jobs receipts 0 = .ok completed := by
-  cases failed : exactFailedPrefix prepared prepared.jobs receipts
-  · exact ⟨rfl, mapError_ok.mp (by simpa only [readCompletion, failed, Bool.false_eq_true, ↓reduceIte] using read)⟩
-  · simp only [readCompletion, failed, ↓reduceIte] at read
-    split at read <;> contradiction
+      completeReceipts prepared prepared.jobs receipts 0 = .ok completed :=
+  readCompletionFor_ok read
 
 /-- Once receipt association and the header check pass, malformed redundant
 history stops execution before either construction plan can run. -/
@@ -236,6 +243,30 @@ theorem planFinalization_success {prepared : Prepared} {receipts : List Receipt}
     simp [prepareFinalization, planFinalization, planCompleted, bind, Except.bind, pure, Except.pure, Except.mapError,
       chosen, read, require, header, completedOk, retained, candidateOk]⟩
 
+/-- Invert the two history phases independently of the source of the already
+checked completion. This binds installation to the exact selected leaf. -/
+theorem planCompleted_success_stages {hash : Zcash.Primitives.Blake2b256.Interpretation}
+    {prepared : Prepared} {selected : Selection} {completed : Completion} {required : Option Hash32}
+    {parent : Plan (Plan (Except Error State))} {next : Plan (Except Error State)} {after : State}
+    (planned : planCompleted prepared selected completed required = .ok parent)
+    (first : Plan.eval hash parent = .ok next) (last : Plan.eval hash next = .ok (.ok after)) :
+    ∃ old candidate retained built,
+      required.all (fun value => completed.blockCommitment == some value) = true ∧
+      expectedCommitment prepared completed.sapling.root completed.blockCommitment = true ∧
+      retainedPlan prepared.before selected.retained = .ok old ∧
+      candidateLeaf prepared completed selected.next = .ok candidate ∧
+      Plan.eval hash old = .ok retained ∧
+      Plan.eval hash (nextPlan (prepared.before.height + 1) retained candidate) = .ok built ∧
+      install prepared completed built = .ok after := by
+  simp only [planCompleted, bind_ok, require_ok, mapError_ok, exists_unit,
+    pure, Except.pure, Except.ok.injEq] at planned
+  obtain ⟨combined, header, _, _, old, oldOk, candidate, candidateOk, rfl⟩ := planned
+  simp only [Plan.eval_bind, Plan.eval, bind_ok, Except.ok.injEq] at first
+  obtain ⟨retained, previous, rfl⟩ := first
+  simp only [Plan.eval_bind, Plan.eval, bind_ok, Except.ok.injEq] at last
+  obtain ⟨built, advanced, installed⟩ := last
+  exact ⟨old, candidate, retained, built, combined, header, oldOk, candidateOk, previous, advanced, installed⟩
+
 /-- Successful pure execution exposes the concrete receipt fold, ancestor
 reconstruction and next construction passed through the exact installation
 check. None of these is an arbitrary callback result. -/
@@ -256,16 +287,11 @@ theorem finalize_success_stages {hash : Zcash.Primitives.Blake2b256.Interpretati
   obtain ⟨paired, phasePlan, outerEq⟩ := (bind_ok _ _ _).mp staged
   simp only [planFinalization, bind_ok, pure, Except.pure, Except.ok.injEq] at phasePlan
   obtain ⟨selected, selectedOk, completed, completedOk, phases, phasesOk, rfl⟩ := phasePlan
-  simp only [planCompleted, Option.all, bind_ok, require_ok, mapError_ok,
-    exists_unit, pure, Except.pure, Except.ok.injEq, true_and] at phasesOk
-  obtain ⟨commitment, _, _, old, oldOk, candidate, candidateOk, rfl⟩ := phasesOk
   cases outerEq
-  simp only [Plan.eval_bind, Plan.eval, bind_ok, Except.ok.injEq] at parentRun
-  obtain ⟨retained, parentRun, rfl⟩ := parentRun
-  simp only [Plan.eval_bind, Plan.eval, bind_ok, Except.ok.injEq] at nextRun
-  obtain ⟨built, nextRun, rfl⟩ := nextRun
+  obtain ⟨old, candidate, retained, built, _, commitment, oldOk, candidateOk, parentRun, nextRun, installed⟩ :=
+    planCompleted_success_stages phasesOk parentRun (nextRun.trans (congrArg Except.ok accepted))
   exact ⟨selected, completed, old, candidate, retained, built, selectedOk, completedOk,
-    commitment, oldOk, candidateOk, parentRun, nextRun, accepted⟩
+    commitment, oldOk, candidateOk, parentRun, nextRun, installed⟩
 
 /-- All the pre-existing pure admission and state-effect proofs apply to a
 checked acceptance: the redundant receipt must agree exactly with Lean. -/
