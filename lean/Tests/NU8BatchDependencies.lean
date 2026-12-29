@@ -2461,6 +2461,9 @@ run_cmd do
     (``Observation.completed_report, [``Opportunity.completed]),
     (``Run.Accounting.prefix_cost, [``Execution.prefix_call_bounds, ``partition_length,
       ``Run.Accounting.aggregate_cost, ``Run.Accounting.individual_cost]),
+    (``Evaluation.prefix_cost, [``Run.Accounting.prefix_cost]),
+    (``Evaluation.strict_quota_refusal, [``Evaluation.eq_quotaRefused, ``Group.v7_origin]),
+    (``Evaluation.Observed.length_eq, [``Execution.Observed.length_eq]),
     (``Execution.strict_complete_individual_cost, [``Run.strict_complete_individual_cost]),
     (``Session.selected_budget_ideal_bound, [``Session.false_accept_le])]
   for (root, required) in checks do

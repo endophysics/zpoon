@@ -30,12 +30,13 @@ comparable; faster Lean execution is not evidence of network throughput.
 ## Try the public library
 
 First [prepare the checkout](docs/development.md#prepare-a-git-checkout),
-including Lean 4.37.1 and the pinned Lake dependencies. Then run
-`python3 -B tools/zpoon.py consumer` from the repository root.
-It runs the [ordinary public examples](docs/public-api.md) interpreted and
-compiled, without native providers, proving parameters, a database or a
-block corpus. Build the [experimental consumer aggregate](docs/nu8-consumers.md)
-separately.
+including Lean 4.37.1 and the pinned Lake dependencies. For NU8 work, the
+[edit loop](docs/development.md#edit-loop) checks the changed Lean module,
+the affected downstream client, and a focused behavioral example.
+
+To run all [ordinary public examples](docs/public-api.md) interpreted and
+compiled, use `python3 -B tools/zpoon.py consumer` from the repository root.
+It needs no native providers, proving parameters, database or block corpus.
 For your own Lake package, use the [consumer guide](docs/public-api.md):
 
 ```lean
@@ -53,6 +54,15 @@ of the ordinary umbrella or a replacement for consensus checks.
 See [NU8 clients](docs/nu8-consumers.md), [development setup](docs/development.md),
 [test obligations](docs/test-obligations.md), [historical validation](docs/historical-validation.md)
 and [native check setup](docs/native-checks.md) for deeper checks.
+
+## Development and verification
+
+At an [integration checkpoint](docs/development.md#integration-checkpoint),
+audit the affected proof and private dependencies and exercise the changed
+caller. Build the opt-in aggregate `NU8Consumer` when the shared NU8 client
+surface is affected or as part of [extended assurance](docs/development.md#extended-assurance),
+not after every edit. The registered CI and qualification gates keep their
+existing scope.
 
 ## License
 

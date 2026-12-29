@@ -162,11 +162,18 @@ individual calls by the smaller of remaining group quota and attempted members,
 and logical allocation by 16 times the attempted prefix length. Filled and
 fully consumed coefficients may be fewer; these are not physical OS read or
 memory bounds. Group size and width are 1–16; a natural quota saturates at 16.
-Serial and strict preflight a full pass. Conditional negatives get one ordered
-pass if funded. A later operational stop preserves earlier diagnostic receipts
-without publishing a verdict for the candidate. See the downstream target
-`NU8QuantifiedBatch` and `tools/nu8_parallel_batch_focus.py` for the genuine
-V7 comparison and separate test-only entropy controls.
+Serial and strict preflight a full pass. For an admitted original Ironwood
+request, `Evaluation.strict_quota_refusal` proves that an underfunded audit
+returns operational quota refusal before entering any chunk: no attempted
+chunks, aggregate or individual checks, logical coefficient bytes, accepted
+ranges, or invalid-Action attribution. `Evaluation.prefix_cost` includes
+that zero-work path and preserves the existing bounds once the run enters.
+`NU8QuantifiedBatch.twoMemberAuditQuotaOne` shows that even an affordable
+first chunk does not start when the whole two-member audit is underfunded.
+Conditional negatives get one ordered pass if funded. A later operational
+stop preserves earlier diagnostic receipts without publishing a verdict for
+the candidate. See `tools/nu8_parallel_batch_focus.py` for the genuine V7
+comparison and separate test-only entropy controls.
 ## Conditional Sapling lifecycle
 
 Historical and post-activation Spends share a position-based opening

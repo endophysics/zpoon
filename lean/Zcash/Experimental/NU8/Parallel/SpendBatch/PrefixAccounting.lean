@@ -231,4 +231,42 @@ theorem prefix_cost {r : Execution g width mode quota} (a : Run.Accounting encod
   simpa only [Group.chunks, partition_exact] using r.attemptedMembers_prefix.length_le
 
 end Run.Accounting
+
+/-- Preflight creates no work evidence. Once entered, all accounting
+evidence is that of the original source-indexed execution. -/
+def Evaluation.Accounting (encodingValid : Member → Bool) : Evaluation g width mode quota → Type
+  | .quotaRefused _ _ => Unit
+  | .entered _ r => Run.Accounting encodingValid r
+
+structure Evaluation.Work where
+  aggregateCalls : Nat
+  individualMembers : List Member
+  requestedCoefficients : Nat
+  filledCoefficients : Nat
+  drawnCoefficients : Nat
+
+def Evaluation.Work.logicalCoefficientBytes (work : Evaluation.Work) : Nat :=
+  16 * work.requestedCoefficients
+
+def Evaluation.work (e : Evaluation g width mode quota) (a : e.Accounting encodingValid) :
+    Evaluation.Work :=
+  match e with
+  | .quotaRefused _ _ => ⟨0, [], 0, 0, 0⟩
+  | .entered _ _ => ⟨a.aggregateCalls, a.individualMembers, a.requestedCoefficients,
+      a.filledCoefficients, a.drawnCoefficients⟩
+
+/-- The ceiling applies to all admitted requests, including preflight
+refusal. The entered case uses the existing prefix accounting unchanged. -/
+theorem Evaluation.prefix_cost (e : Evaluation g width mode quota)
+    (a : e.Accounting encodingValid) :
+    let work := e.work a
+    let attempted := e.attemptedChunks.flatten.length
+    work.aggregateCalls ≤ (g.members.length + (width.val - 1)) / width.val ∧
+      work.individualMembers.length ≤ min quota.val attempted ∧
+      work.logicalCoefficientBytes ≤ 16 * attempted ∧ attempted ≤ g.members.length := by
+  cases e with
+  | quotaRefused => simp [Evaluation.work, Evaluation.Work.logicalCoefficientBytes,
+      Evaluation.attemptedChunks]
+  | entered _ r => exact Run.Accounting.prefix_cost (r := r) a
+
 end Zcash.Experimental.NU8.Parallel.SpendBatch

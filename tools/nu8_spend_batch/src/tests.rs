@@ -154,21 +154,27 @@ fn malformed_signature_encodings_are_semantic_rejections() {
 
 #[test]
 fn entropy_failure_is_operational_before_individual_verification() {
-    let line = serde_json::to_vec(&request("audit", 2, 2)).unwrap();
-    for (fill, bytes) in [(None, 0), (Some(0), 32), (Some(1), 32)] {
+    for (width, fill, bytes) in [(2, None, 0), (1, Some(0), 16), (2, Some(1), 32)] {
+        let line = serde_json::to_vec(&request("audit", width, 2)).unwrap();
+        let mut fills = 0;
         let result = FrozenRequest::parse(&line).unwrap().evaluate(|dst| {
+            fills += 1;
+            assert_eq!(dst.len(), width * 16);
             let byte = fill.ok_or(())?;
             dst.fill(byte);
             Ok(())
         });
+        assert_eq!(fills, 1);
         assert_eq!(result.status, Status::Operational);
         assert_eq!(result.reason, Some(OperationalReason::Entropy));
         let [chunk] = result.chunks.as_slice() else {
-            panic!("expected the attempted chunk")
+            panic!("expected only the first attempted chunk")
         };
+        assert_eq!((chunk.start, chunk.count), (0, width));
         assert_eq!(chunk.aggregate, None);
         assert_eq!(chunk.random_bytes, bytes);
         assert!(chunk.individual.is_empty());
+        assert!(!chunk.fallback && !chunk.discrepancy);
     }
 }
 

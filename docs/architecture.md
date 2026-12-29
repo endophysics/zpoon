@@ -157,8 +157,13 @@ runtime I/O loops in the toolchain lock are audited separately.
    from provider capability. Specify transition ordering and what state survives.
 4. Add any native projection or primitive contract. Exercise before/at/after,
    rejected inputs, nonmutation, and the applicable reference implementation.
-5. Follow [network upgrade qualification](qualification.md) to select the
-   contract, run the scoped and bounded checks, and retain review evidence.
+5. Start with the [edit loop](development.md#edit-loop): changed Lean
+   modules, affected public client, and the behavioral test for the edited rule.
+   At the [integration checkpoint](development.md#integration-checkpoint),
+   audit the affected claim closure and exercise the changed caller. Select
+   the contract and run applicable registered gates per
+   [network upgrade qualification](qualification.md); broad campaigns are
+   not edit-loop prerequisites.
 
 Lean owns the public upgrade identities, labels, and order. `Genesis` is
 height zero only; `Sprout` denotes the positive pre-Overwinter interval, not

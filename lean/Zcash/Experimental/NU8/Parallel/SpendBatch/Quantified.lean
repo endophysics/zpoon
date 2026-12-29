@@ -80,6 +80,48 @@ theorem Execution.Observed.worker_budget {r : Execution g width mode quota} {obs
     (seen : r.Observed obs) : obs.length ≤ 16 :=
   seen.length_eq.le.trans (r.source_call_bounds.1.trans seen.withinWorker)
 
+/-- The original roster has passed the worker's request checks. The group
+supplies exact indexed Actions, typed keys/messages and bounded width/quota;
+preflight does not require the signature encodings or equations to pass. -/
+structure Group.WorkerAdmitted (g : Group p) : Prop where
+  nonempty : 0 < g.members.length
+  withinWorker : g.members.length ≤ 16
+  admittedKeys : ∀ m ∈ g.members, m.ActionKeyAdmitted
+  signatureSize : ∀ m ∈ g.members, m.signature.size = 64
+
+/-- The preflight branch has no aggregate exchanges to observe. Once entered,
+the old correspondence (including group-global draw history) is unchanged. -/
+inductive Evaluation.Observed {p : Parallel.Plan} {g : Group p} {width : Width} {mode : Mode}
+    {quota : Quota} : Evaluation g width mode quota → List Observation → Prop where
+  | quotaRefused {audit : mode = .strict} {short : quota.val < g.members.length}
+      (admitted : g.WorkerAdmitted) : Observed (.quotaRefused audit short) []
+  | entered {r : Execution g width mode quota} {obs : List Observation}
+      (seen : r.Observed obs) : Observed (.entered seen.preflight r) obs
+
+theorem Evaluation.Observed.length_eq {e : Evaluation g width mode quota} {obs : List Observation}
+    (seen : e.Observed obs) : obs.length = e.attemptedChunks.length := by
+  cases seen with
+  | quotaRefused => rfl
+  | entered seen => exact seen.length_eq.trans (Run.attemptedChunks_length _).symm
+
+/-- An admitted, source-owned audit with insufficient group quota has one
+outcome: operational quota refusal before the first slot. There is neither
+an invalid-Action attribution nor a positive (even partial) chunk result. -/
+theorem Evaluation.strict_quota_refusal {p : Parallel.Plan} {g : Group p} {width : Width}
+    {quota : Quota} {sha q} (source : p.Coverage sha q) (admitted : g.WorkerAdmitted)
+    (short : quota.val < g.members.length) :
+    (∃ tx, p.owner.candidate.prepared.block.view.transactions[g.occurrence]? = some (.v7 tx)) ∧
+    ∃ e : Evaluation g width .strict quota,
+      (∀ other : Evaluation g width .strict quota, other = e) ∧ e.Observed [] ∧
+      e.verdict = .error (.preflightQuota g.members.length quota.val) ∧
+      e.invalidAction = none ∧ e.acceptedRanges = [] ∧
+      e.attemptedChunks = [] ∧ e.observedIndividuals = [] ∧
+      ∃ a : e.Accounting Member.canDecode, e.work a = ⟨0, [], 0, 0, 0⟩ ∧
+        (e.work a).logicalCoefficientBytes = 0 := by
+  obtain ⟨tx, _, _, _, _, _, _, original, _⟩ := g.v7_origin source
+  exact ⟨⟨tx, original⟩, .quotaRefused rfl short, fun e => e.eq_quotaRefused rfl short,
+    .quotaRefused admitted, rfl, rfl, rfl, rfl, rfl, (), rfl, rfl⟩
+
 private theorem Run.exchange_job (r : Run g width mode i quota chunks)
     {entry} (mem : entry ∈ r.aggregateExchanges) : entry.1.job = g.id := by
   induction r with

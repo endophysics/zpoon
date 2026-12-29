@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 from time import monotonic_ns
 
@@ -30,6 +31,8 @@ ORIGINALS = {
 }
 SCOPE = 'isolated original Action inputs and primitive controls; no block installation or individual evidence from aggregate success'
 TEST_ARGV = ['--ignored', '--exact', 'tests::focused_entropy_replay']
+EXECUTABLE_ARGS = {'production': [], 'test': TEST_ARGV}
+BUILD_IDENTITIES = 'build-executables.json'
 TEST_FILES = ('requests', 'replies', 'fills', 'stdout', 'stderr')
 exact = batch.exact
 
@@ -97,6 +100,8 @@ def _cases(original):
     first, second = quota['members']
     first['message'], second['message'] = second['message'], first['message']
     production.append(Case('later-chunk-quota-exhaustion', quota, (False, False), 'operational'))
+    production.append(Case('audit-quota-before-first-chunk', original.issue('audit', 1, 1),
+                           (True, True), 'operational'))
     issued = original.issue('conditional', 2, 0)
     stale = deepcopy(issued)
     stale['group']['generation'] -= 1
@@ -107,8 +112,8 @@ def _cases(original):
     test = [
         Case('duplicate-across-chunks', original.issue('conditional', 1, 0), (True, True),
              'operational', test_draw_stop=(1, 16), test_fills=((16, 1), (16, 1))),
-        Case('zero-draw', original.issue('audit', 2, 2), (True, True), 'operational',
-             test_draw_stop=(0, 32), test_fills=((32, 0),)),
+        Case('zero-draw', original.issue('audit', 1, 2), (True, True), 'operational',
+             test_draw_stop=(0, 16), test_fills=((16, 0),)),
         Case('provider-failure', original.issue('audit', 2, 2), (True, True), 'operational',
              test_draw_stop=(0, 0), test_fills=((32, None),)),
     ]
@@ -119,11 +124,11 @@ def _rows(cases):
     return [(c.label, c.request) for c in cases]
 
 
-def _test_run(out, cases, binary):
+def _test_run(out, cases, argv):
     (out / 'test.requests').write_bytes(b''.join(batch.wire(c.request) for c in cases))
     started = monotonic_ns()
     with (out / 'test.stdout').open('xb') as stdout, (out / 'test.stderr').open('xb') as stderr:
-        result = subprocess.run([binary, *TEST_ARGV], cwd=ROOT, timeout=15, stdout=stdout, stderr=stderr,
+        result = subprocess.run(argv, cwd=ROOT, timeout=15, stdout=stdout, stderr=stderr,
                                 env=dict(os.environ, NU8_SPEND_BATCH_TEST_EVIDENCE=str(out)), check=True)
     return dict(exit=result.returncode, elapsedNs=monotonic_ns() - started,
                 files={k: batch.info(out / ('test.' + k)) for k in TEST_FILES})
@@ -154,14 +159,32 @@ def _sources():
         'tools/orchard_action_reference.py', 'tools/redpallas/primitive.py', 'tools/redpallas/nu8_route_compare.py')}}
 
 
+def _executables(build):
+    require(isinstance(build, dict) and build.keys() == EXECUTABLE_ARGS.keys(),
+            'focused build executable inventory')
+    result = {}
+    for lane, args in EXECUTABLE_ARGS.items():
+        record = build[lane]
+        require(isinstance(record, dict) and record.keys() == {'path', 'bytes', 'sha256'} and
+                isinstance(record['path'], str) and Path(record['path']).is_absolute() and
+                type(record['bytes']) is int and record['bytes'] > 0 and
+                isinstance(record['sha256'], str) and re.fullmatch('[0-9a-f]{64}', record['sha256']),
+                'focused build executable identity: ' + lane)
+        result[lane] = dict(argv=[record['path'], *args], bytes=record['bytes'], sha256=record['sha256'])
+    return result
+
+
 def check(out):
+    run = load(out / 'run.json')
+    build = out / BUILD_IDENTITIES
+    # Paths identify historical selections; replay neither opens nor runs them.
+    exact(run.get('buildIdentities'), batch.info(build), 'focused build identity seal')
+    exact(run.get('executables'), _executables(load(build)), 'focused executable inventory or build identity')
     original = _original(out)
     cases = _cases(original)
-    run = load(out / 'run.json')
     exact([run['algorithm'], run['archiveSha256'], run['sources']], [batch.ALGORITHM, ARCHIVE, _sources()],
           'focused execution identity or sources')
     exact(set(run['processes']), set(cases), 'process inventory')
-    exact(run['executables']['test']['argv'][1:], TEST_ARGV, 'test executable scope')
 
     @cache
     def individual(key, message, signature):
@@ -194,24 +217,31 @@ def check(out):
     return report
 
 
-def run(out, retained, binary, test_binary):
+def run(out, retained, binary, test_binary, build_identities):
+    build = build_identities.read_bytes()
+    executables = _executables(json.loads(build, object_pairs_hook=unique))
+
+    def verify_selected_binaries():
+        for lane, path in [('production', binary), ('test', test_binary)]:
+            actual = dict(argv=[str(path), *EXECUTABLE_ARGS[lane]], **batch.info(path))
+            exact(actual, executables[lane], 'batch executable versus independent build: ' + lane)
+
+    verify_selected_binaries()
     out.mkdir(parents=True, exist_ok=False)
+    (out / BUILD_IDENTITIES).write_bytes(build)
     for name, (path, line, _) in ORIGINALS.items():
         with (retained / path).open('rb') as stream:
             original = stream.read() if line is None else next(islice(stream, line - 1, line))
         (out / name).write_bytes(original)
     cases = _cases(_original(out))
     sources = _sources()
-    identities = {lane: batch.info(path) for lane, path in [('production', binary), ('test', test_binary)]}
     processes = {'production': batch._execute(out, 'production', _rows(cases['production']), binary),
-                 'test': _test_run(out, cases['test'], test_binary)}
-    executables = {}
-    for lane, argv in [('production', [str(binary)]), ('test', [str(test_binary), *TEST_ARGV])]:
-        exact(batch.info(argv[0]), identities[lane], 'batch executable drift: ' + lane)
-        executables[lane] = dict(argv=argv, **identities[lane])
+                 'test': _test_run(out, cases['test'], executables['test']['argv'])}
+    verify_selected_binaries()
     host = dict(system=platform.platform(), machine=platform.machine(), python=platform.python_version())
     batch.dump(out / 'run.json', dict(algorithm=batch.ALGORITHM, archiveSha256=ARCHIVE, host=host,
-                                      sources=sources, executables=executables, processes=processes))
+                                      sources=sources, executables=executables, processes=processes,
+                                      buildIdentities=batch.info(out / BUILD_IDENTITIES)))
     result = check(out)
     batch.dump(out / 'comparison.json', result)
     return result
@@ -223,11 +253,11 @@ def main():
     for name in ('run', 'check'):
         op = commands.add_parser(name)
         op.add_argument('--out', required=True, type=Path)
-    for name in ('retained', 'binary', 'test-binary'):
+    for name in ('retained', 'binary', 'test-binary', 'build-identities'):
         commands.choices['run'].add_argument('--' + name, required=True, type=Path)
     args = parser.parse_args()
     out = args.out.resolve()
-    result = (run(out, args.retained, args.binary.resolve(), args.test_binary.resolve())
+    result = (run(out, args.retained, args.binary.resolve(), args.test_binary.resolve(), args.build_identities)
               if args.operation == 'run' else check(out))
     print(json.dumps({lane: sum(s['lane'] == lane for s in result['samples']) for lane in ('production', 'test')}))
 

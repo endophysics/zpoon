@@ -28,4 +28,21 @@ theorem selectedAction {p sha q} {g : SpendBatch.Group p} {width : Width} {quota
   intro run obs seen outside accepted individuals
   exact run.accepted_original_action source seen outside accepted individuals selected
 
+/-- The worker's two-member width-one audit with quota one refuses the
+whole roster before the individually affordable first chunk can start. -/
+theorem twoMemberAuditQuotaOne {p sha q} {g : SpendBatch.Group p} (source : p.Coverage sha q)
+    (admitted : g.WorkerAdmitted) (two : g.members.length = 2) :
+    ∃ e : Evaluation g ⟨1, by decide⟩ .strict ⟨1, by decide⟩,
+      e.Observed [] ∧ e.verdict = .error (.preflightQuota 2 1) ∧
+      e.acceptedRanges = [] ∧ e.invalidAction = none ∧ e.attemptedChunks = [] ∧
+      ∃ a : e.Accounting Member.canDecode,
+        (e.work a).aggregateCalls = 0 ∧ (e.work a).individualMembers = [] ∧
+        (e.work a).logicalCoefficientBytes = 0 := by
+  have short : (1 : Nat) < g.members.length := by rw [two]; decide
+  obtain ⟨_, e, _, seen, verdict, invalid, ranges, attempts, _, a, work, bytes⟩ :=
+    Evaluation.strict_quota_refusal (width := ⟨1, by decide⟩) (quota := ⟨1, by decide⟩)
+      source admitted short
+  exact ⟨e, seen, by simpa only [two] using verdict, ranges, invalid, attempts, a,
+    congrArg Evaluation.Work.aggregateCalls work, congrArg Evaluation.Work.individualMembers work, bytes⟩
+
 end Downstream.NU8QuantifiedBatch

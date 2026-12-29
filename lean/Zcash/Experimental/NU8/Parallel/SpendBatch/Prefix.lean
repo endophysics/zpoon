@@ -278,4 +278,59 @@ theorem Execution.strict_complete_individual_cost (r : Execution g width .strict
     r.observedIndividuals.length = g.members.length ∧ r.individualBound = g.members.length := by
   simpa only [Group.chunks, partition_exact] using Run.strict_complete_individual_cost r complete
 
+/-- Unlike a refusal in the chunk loop, a group quota refusal has no chunk
+ordinal. `needed` and `available` describe the whole frozen roster. -/
+inductive EvaluationRefusal where
+  | preflightQuota (needed available : Nat)
+  | entered (reason : Refusal)
+  deriving DecidableEq, Repr
+
+/-- An admitted batch request either stops at strict quota preflight or
+enters the unchanged chunk grammar. Conditional mode never takes this
+preflight exit. Admission and transport are separate from this quota test. -/
+inductive Evaluation (g : Group p) (width : Width) (mode : Mode) (quota : Quota) where
+  | quotaRefused (audit : mode = .strict) (short : quota.val < g.members.length)
+  | entered (funded : mode = .strict → g.members.length ≤ quota.val)
+      (run : Execution g width mode quota)
+
+theorem Evaluation.eq_quotaRefused (e : Evaluation g width mode quota)
+    (audit : mode = .strict) (short : quota.val < g.members.length) :
+    e = .quotaRefused audit short := by
+  cases e with
+  | quotaRefused => rfl
+  | entered funded _ => exact False.elim (Nat.not_le_of_lt short (funded audit))
+
+def Evaluation.verdict : Evaluation g width mode quota → Except EvaluationRefusal (Option Nat)
+  | .quotaRefused _ _ => .error (.preflightQuota g.members.length quota.val)
+  | .entered _ r => r.verdict.mapError .entered
+
+/-- Only a completed rejection is attributed to an invalid Action. An
+operational outcome may still carry earlier diagnostic receipts. -/
+def Evaluation.invalidAction (e : Evaluation g width mode quota) : Option Nat :=
+  match e.verdict with
+  | .ok j => j
+  | .error _ => none
+
+def Evaluation.attemptedChunks : Evaluation g width mode quota → List (List Member)
+  | .quotaRefused _ _ => []
+  | .entered _ r => r.attemptedChunks
+
+def Evaluation.observedIndividuals : Evaluation g width mode quota → List Receipt
+  | .quotaRefused _ _ => []
+  | .entered _ r => r.observedIndividuals
+
+/-- Diagnostic `(start, count)` ranges with a positive chunk result. These
+are neither receipts for certified chunks nor a partial group acceptance. -/
+def Evaluation.acceptedRanges : Evaluation g width mode quota → List (Nat × Nat)
+  | .quotaRefused _ _ => []
+  | .entered _ r => positiveRanges r
+where
+  positiveRanges : {i remaining : Nat} → {chunks : List (List Member)} →
+      Run g width mode i remaining chunks → List (Nat × Nat)
+    | i, _, _, .individual (xs := xs) _ _ _ answers tail =>
+      if answers.receipts.all Receipt.accepted then (i * width.val, xs.length) :: positiveRanges tail
+      else positiveRanges tail
+    | i, _, _, .certified (xs := xs) _ _ tail => (i * width.val, xs.length) :: positiveRanges tail
+    | _, _, _, _ => []
+
 end Zcash.Experimental.NU8.Parallel.SpendBatch
