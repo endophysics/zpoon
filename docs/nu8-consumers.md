@@ -190,16 +190,27 @@ not just the tickets that appear on the winning branch. `worker_error_le`
 and `worker_lifetime_error_le` bound any incorrect result of those executions;
 the consumer supplies neither a list of winners nor a per-winner ticket map.
 
+`Execution.timeline` also follows successful speculative checks before a
+later refusal, and the final failed check. Command histories record the
+initial and final worlds and permit only legal owner transitions between
+calls. A policy change uses `configure`; a batch-mode change consumes the
+current generation. Neither can restore an old controller. Given the
+per-invocation reference frames, `Execution.charges` locates every debit
+in order in the closed session. `Closed.retry_charges` separates the
+indices of a refused switch from all fresh work on a retry.
+
 `Closed.worker_failure_charges` starts from a failed `selectedAttempt`
 return. It recovers the ordered reservations of the reached wire calls,
 including earlier successful groups and the charged part of a late refusal.
-The caller supplies a frame for non-owner effects, the legal continuation
+The caller supplies the frame of this invocation, the legal continuation
 from the returned world, and the complete session close, not a debit list.
 This covers typed failures, not an unobserved process crash.
 
-For the serial worker, `NU8StrictVerdicts.validateIO_strict_serial` compares
-the two actual validator returns under matched primitive decisions and a
-frame for external effects. It compares the full installed state and treats
+For serial native, local RedPallas or local Sinsemilla collection (without
+the separate local RedJubjub collector),
+`NU8StrictVerdicts.validateIO_strict_serial` compares the actual validator
+returns under matched primitive decisions at reached calls and a frame
+for external effects. It compares the full installed state and treats
 a local RedPallas rejection and the corresponding shielded rejection as
 the same semantic verdict. It distinguishes independent provider and
 operational stops. `strict_worker_source` needs strict mode at each reached
