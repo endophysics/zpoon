@@ -25,7 +25,7 @@ if sys.flags.isolated:
 
 from joinsplit_reference import branch_at, require, transaction
 from mixed_block_reference import evaluate
-from sprout_tree_reference import read as read_frontier
+from sprout_tree_reference import construct, original as original_sprout, read as read_frontier
 
 MANIFESTS = {
     "sprout": "71d5d6a1b13c9045ffbacd373edd9ee2e78e4fb0743c1d259d8721ef1e35c6eb",
@@ -359,12 +359,12 @@ def linux_compare(packet, lane, targets):
                     "Linux selected positive did not complete")
             target = targets[name]
             exact(signature["job"], target["job"], "foreign Linux signature job")
-            original = {r["job"]["kind"]: r for r in target["receipts"] if r["job"]["kind"] in (2, 5, 8, 4)}
-            exact(signature, original[2], "Linux and original signature observations differ")
+            compare = (2, 8) if lane == "legacy" else (2, 5, 8, 4)
+            selected = [r for r in receipts if r["job"]["kind"] in compare]
+            exact(selected, [r for r in target["receipts"] if r["job"]["kind"] in compare],
+                  "Linux signature, trace or other selected observations differ from original jobs")
             consume = (2,) if lane == "legacy" else (5, 8, 4)
-            selected = {r["job"]["kind"]: r for r in receipts if r["job"]["kind"] in consume}
-            exact(selected, {k: original[k] for k in consume}, "Linux non-signature observations differ from prepared jobs")
-            supplied_rows[name] = selected
+            supplied_rows[name] = {r["job"]["kind"]: r for r in selected if r["job"]["kind"] in consume}
             seen.append((name, failed))
         elif command == "close":
             exact(got["outcome"], "closed", "Linux actor did not close")
@@ -413,17 +413,59 @@ def old_states(packet, targets):
     return states | {"h106": targets["h106"]["tree"]}
 
 
+def check_installed_trace(frame, report):
+    name = frame["request"]["id"]
+    receipts = [r for r in frame["finalize"]["receipts"] if r["job"]["kind"] == 8]
+    tree = report["sproutCompletion"]
+    exact([job for job in report["preparedJobs"] if job["kind"] == 8],
+          [r["job"] for r in receipts], f"{name}: displaced Sprout trace job")
+    if not receipts:
+        exact(tree["trace"], [], f"{name}: installed Sprout trace without a kind-8 job")
+        return
+
+    # Kind 8 is block-scoped; each event, not the job, names its JoinSplit.
+    receipt, = receipts
+    job = receipt["job"]
+    exact(tree["trace"], receipt["anchorTrace"],
+          f"{name}: installed Sprout trace differs from associated kind-8 response")
+    source = original_sprout(bytes.fromhex(frame["request"]["sourceHex"]))
+    block_keys = ("blockHash", "parentHash", "rawSha256")
+    exact(fields(job, *block_keys, "height", "profileSha256", "txIndex", "joinSplitIndex"),
+          fields(source, *block_keys) | fields(report["installed"], "height", "profileSha256")
+          | {"txIndex": 0, "joinSplitIndex": 0}, f"{name}: foreign block-scoped trace job")
+    for tx in source["transactions"]:
+        if tx["splits"]:
+            i = tx["txIndex"]
+            exact(report["occurrences"][i], source["occurrences"][i], f"{name}: displaced trace transaction")
+            exact(report["block"]["transactions"][i]["joinSplits"], tx["splits"],
+                  f"{name}: changed public JoinSplit inputs")
+
+    current = read_frontier(bytes.fromhex(job["sproutFrontier"])).observe()
+    anchors = [anchor | {"leafCount": read_frontier(bytes.fromhex(anchor["frontier"])).count}
+               for anchor in job["sproutAnchorTrees"]]
+    built = construct(source, current, anchors, selection="replace")
+    trace = [fields(row, "txIndex", "joinSplitIndex", "inputRoot", "inputFrontier", "outputRoot", "outputFrontier")
+             for row in built["trace"]]
+    require(bool(trace), f"{name}: kind-8 job without original JoinSplits")
+    exact(fields(receipt, "ok", "code", "anchorTrace"), {"ok": True, "code": "ok", "anchorTrace": trace},
+          f"{name}: kind-8 response differs from ordered original JoinSplits")
+    exact(fields(tree, "root", "frontier", "leafCount"), built["global"],
+          f"{name}: installed Sprout current tree differs from original append")
+
+
 def check_history(packet, lane, targets, dependencies, state, executable, native):
     path = packet / lane
     launch = check_launch(path, dependencies, executable)
+    mode = "compare" if lane == "legacy" else "local"
+    modes = {"sproutMode": "local", "joinSplitSignatureMode": mode}
     command, sha, blake, sprout, initialize, note_flag, _, join_split, authority = launch["argv"]
     exact([Path(command).name, Path(sha).name, Path(blake).name, sprout, Path(initialize).name,
            note_flag, join_split, authority],
           ["redjubjub_history", "sha256-batch", "blake2b256-batch", "--local-sprout", "initialize.jsonl",
-           "--note-tree", "--compare-joinsplit-signature" if lane == "legacy" else "--local-joinsplit-signature", lane],
-          f"{lane}: wrong executable route")
+           "--note-tree", f"--{mode}-joinsplit-signature", lane], f"{lane}: wrong executable route")
     replies = iter(rows(path / "stdout.jsonl"))
     genesis = next(replies)
+    exact(fields(genesis, *modes), modes, f"{lane}: wrong reported genesis modes")
     before, modern = genesis["installed"], genesis["modern"]
     original_genesis = load(packet / INITIALIZE[lane])["block"]["hash"]
     exact([genesis["initialization"]["outcome"], before["height"], before["tip"], before["profileSha256"]],
@@ -435,12 +477,14 @@ def check_history(packet, lane, targets, dependencies, state, executable, native
     for want, sent, got in zip(frames(packet, lane, native), rows(path / "stdin.jsonl"), replies, strict=True):
         name = want["request"]["id"]
         exact(sent, want, f"{name}: displaced original request/receipts")
+        exact(fields(got, *modes), modes, f"{name}: wrong reported history modes")
         exact(fields(got, "request", "receivedAt", "before", "provider"),
               fields(want, "request", "receivedAt") | {"before": before, "provider": "lean-staged"},
               f"{name}: misplaced source/result")
         if name in refused:
             exact([got["status"], got["kind"], got["code"]], ["refused", *refused[name]], f"{name}: wrong failure boundary")
             exact([got["retained"], got["installed"], got["modern"]], [True, before, modern], f"{name}: published on failure")
+            require("sproutCompletion" not in got, f"{name}: refused block reported Sprout completion")
             if name == "provider-mismatch":
                 target = targets["original-101"]
                 ordinal = target["owner"]["txIndex"]
@@ -453,6 +497,7 @@ def check_history(packet, lane, targets, dependencies, state, executable, native
         header = want["finalize"]["receipts"][0]["job"]
         exact([got["status"], *fields(got["installed"], "height", "tip", "profileSha256").values()],
               ["ok", before["height"] + 1, header["blockHash"], header["profileSha256"]], f"{name}: original not installed")
+        check_installed_trace(want, got)
         before, modern = got["installed"], got["modern"]
         if name not in targets:
             continue
