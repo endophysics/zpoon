@@ -170,7 +170,8 @@ outside `TranscriptBad` for the published positives. The runtime cannot
 test this exception. `Selection.BatchPublication.sound` additionally uses
 the eligible contenders' events, not just the installed suffix's events.
 The session readback checks exact typed requests and ticket rows; only then
-do `batch_publication_error_le` and `batch_publication_lifetime_error_le`
+do `adaptive_batch_publication_error_le` and
+`adaptive_batch_publication_lifetime_error_le`
 bound incorrect publication by the smaller of one and the one-session
 bound or the sum of the session bounds. Per-session cost is
 `CAP × (2^-128 + δ + μtransport)` under fresh conditional coupling after

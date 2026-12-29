@@ -27,17 +27,16 @@ theorem retainedState {m v root} (x : BatchPublication v)
 
 /-- Closed typed readback is a condition on an experiment containing actual
 publication returns. Failed or losing candidates do not replenish its cap. -/
-theorem retainedSessionBudget {m root v cap} (s : OwnedSession cap) (id : Nat)
-    (rows : s.Coordinates → List TicketReadback) (outcomes : s.Coordinates → List (BatchPublication v))
-    (history : ∀ path x, x ∈ outcomes path → Registry.Sound v (primitives m) root x.before ∧
-      Valid v root x.before.current.session x.before.current.active)
-    (laws : RefinesOutside m v)
+theorem retainedSessionBudget {m root cap} (s : OwnedSession cap) (id : Nat)
+    (rows : s.Coordinates → List TicketReadback) (outcomes : s.Coordinates → List RealizedPublication)
+    (history : ∀ path x, x ∈ outcomes path → Registry.Sound x.1 (primitives m) root x.2.before ∧
+      Valid x.1 root x.2.before.current.session x.2.before.current.active ∧ RefinesOutside m x.1)
     (live : ∀ path x, x ∈ outcomes path → ∃ replay, s.readback id path (rows path) = some replay ∧
-      ∀ e ∈ x.entries, (rows path)[e.row.sequence]? = some e.row ∧
+      ∀ e ∈ x.2.entries, (rows path)[e.row.sequence]? = some e.row ∧
         replay.owner.issued.toList[e.row.sequence]? = some e.request)
     {δ μ : ℚ} (entropy : 0 ≤ δ) (transport : 0 ≤ μ) (coupling : s.Law δ μ) :
-    s.pathProbability (fun path => IncorrectPublication (outcomes path) (BatchPublication.Authorized m root)) ≤
+    s.pathProbability (fun path => IncorrectPublication (outcomes path) (fun x => x.2.Authorized m root)) ≤
       min 1 ((cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μ)) :=
-  batch_publication_error_le s id rows outcomes history laws live entropy transport coupling
+  adaptive_batch_publication_error_le s id rows outcomes history live entropy transport coupling
 
 end Downstream.NU8BatchPublication

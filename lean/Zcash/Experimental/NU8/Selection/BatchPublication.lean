@@ -1,5 +1,7 @@
 module
 
+import all Init.System.IO
+import all Init.System.ST
 public import Zcash.Experimental.NU8.Selection.Managed
 public import Zcash.Experimental.NU8.Selection.ReplayIO
 public import Zcash.Experimental.NU8.Acceptance.BatchProofs
@@ -150,6 +152,42 @@ theorem batch_publication_lifetime_error_le {m root} {limits} (s : SequentialSes
   obtain ⟨registry,current⟩ := history path x seen
   exact x.sound registry current laws safe
 
+/-- On different coupled paths the observed validators can deliver different
+answers to the same frozen request. Do not fix their realized results before
+the experiment samples the coefficients. -/
+abbrev RealizedPublication := Σ validators : Validators Id, BatchPublication validators
+
+theorem adaptive_batch_publication_error_le {m root} {cap : Nat} (s : OwnedSession cap) (session : Nat)
+    (rows : s.Coordinates → List TicketReadback) (outcomes : s.Coordinates → List RealizedPublication)
+    (history : ∀ path x, x ∈ outcomes path → Registry.Sound x.1 (primitives m) root x.2.before ∧
+      Valid x.1 root x.2.before.current.session x.2.before.current.active ∧ RefinesOutside m x.1)
+    (live : ∀ path x, x ∈ outcomes path → ∃ replay, s.readback session path (rows path) = some replay ∧
+      ∀ e ∈ x.2.entries, (rows path)[e.row.sequence]? = some e.row ∧
+        replay.owner.issued.toList[e.row.sequence]? = some e.request)
+    {δ μ : ℚ} (entropy : 0 ≤ δ) (transport : 0 ≤ μ) (coupling : s.Law δ μ) :
+    s.pathProbability (fun path => IncorrectPublication (outcomes path) (fun x => x.2.Authorized m root)) ≤
+      min 1 ((cap : ℚ) * (1 / (coefficientSpace : ℚ) + δ + μ)) := by
+  apply s.readback_publication_error_le session rows outcomes (fun x => x.2.events) _ ?_ ?_ entropy transport coupling
+  · intro path x seen
+    obtain ⟨replay,ok,tickets⟩ := live path x seen
+    exact ⟨replay,ok,replay.uses_of_positive_rows x.2.entries tickets x.2.entries_positive⟩
+  · intro path x seen safe
+    obtain ⟨registry,current,laws⟩ := history path x seen
+    exact x.2.sound registry current laws safe
+
+theorem adaptive_batch_publication_lifetime_error_le {m root limits} (s : SequentialSessions limits)
+    (outcomes : s.Coordinates → List RealizedPublication)
+    (history : ∀ path x, x ∈ outcomes path → Registry.Sound x.1 (primitives m) root x.2.before ∧
+      Valid x.1 root x.2.before.current.session x.2.before.current.active ∧ RefinesOutside m x.1)
+    (live : ∀ path x, x ∈ outcomes path → ∀ o ∈ x.2.events, path.ReadbackContains o)
+    (coupling : s.Law) :
+    s.probability (fun path => IncorrectPublication (outcomes path) (fun x => x.2.Authorized m root)) ≤
+      min 1 (limits.map SessionLimits.errorCap).sum := by
+  apply s.readback_publication_error_le outcomes (fun x => x.2.events) _ live ?_ coupling
+  intro path x seen safe
+  obtain ⟨registry,current,laws⟩ := history path x seen
+  exact x.2.sound registry current laws safe
+
 /-- Each fresh modern edge in a real IO replay has the source consequence for
 its exact `Ready`, conditioned on predecessor fidelity. Historical edges
 retain their existing indexed checked return. -/
@@ -225,5 +263,33 @@ theorem publishIO_batch_source {m v book key result}
   have same : result.book.current.active = next.active := by rw [installed]; split <;> rfl
   exact ⟨tip,base,next,(Registry.nomination selected).1,keyEq,cut,
     replayed.batch_source readback (by simpa only [same] using safe),same,agrees⟩
+
+/-- Refusal at the actual IO publication boundary preserves both consensus
+state and its exact active assurance spine. Independent owner effects,
+including retained attempt debits, are not rolled back. -/
+theorem publishIO_batch_refused {v book key result}
+    (ran : Returned (publishM v book key) result) (failed : result.status ≠ .published) :
+    result.book.current.active = book.current.active ∧ result.book.tips = book.tips := by
+  obtain ⟨_,_,executed⟩ := ran
+  unfold publishM at executed
+  cases nominated : nominate book with
+  | error f =>
+    simp only [nominated] at executed
+    cases executed
+    exact ⟨rfl,rfl⟩
+  | ok tip =>
+    by_cases issued : key = ticket book tip
+    · simp only [nominated,issued,↓reduceIte] at executed
+      obtain ⟨out,_,_,finished⟩ := returned_bind executed
+      cases finished
+      cases refused : out.failure with
+      | some e => simp [finish,refused]
+      | none =>
+        by_cases same : Matches out.published.active tip.path
+        · exact (failed (by simp [finish,refused,same])).elim
+        · simp [finish,refused,same]
+    · simp only [nominated,issued,↓reduceIte] at executed
+      cases executed
+      exact ⟨rfl,rfl⟩
 
 end Zcash.Experimental.NU8.Selection

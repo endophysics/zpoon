@@ -32,5 +32,8 @@ example {m v root} (x : BatchPublication v)
 #print axioms Zcash.Experimental.NU8.Acceptance.Batch.validateIO_sound
 #print axioms Zcash.Experimental.NU8.Selection.BatchPublication.sound
 #print axioms Zcash.Experimental.NU8.Selection.publishIO_batch_source
+#print axioms Zcash.Experimental.NU8.Selection.publishIO_batch_refused
 #print axioms Zcash.Experimental.NU8.Selection.batch_publication_error_le
 #print axioms Zcash.Experimental.NU8.Selection.batch_publication_lifetime_error_le
+#print axioms Zcash.Experimental.NU8.Selection.adaptive_batch_publication_error_le
+#print axioms Zcash.Experimental.NU8.Selection.adaptive_batch_publication_lifetime_error_le
