@@ -215,7 +215,7 @@ registered anchor **occurrence**, not a unique height inferred from a root.
 
 For positive old value, `RetainedSaplingAnchor.originOrCollision` gives
 an original Output or a path-compression discrepancy. Concrete Jubjub
-commitments exclude the padding value. `AcceptedSaplingLifecycle.consume`
+commitments exclude the padding value. `RetainedSaplingLifecycle.consume`
 requires verifier events only for the indexed V4/V5/V6 creator in the
 selected prefix. It uses that call's ordered proof extraction, not a
 creator binding-key extraction or an extractor for discarded siblings.
@@ -240,9 +240,11 @@ observations. `SaplingV4.check` and `checkM` compare each Spend's own
 anchor, the ordered proof inputs and the ZIP 243 common message, including
 the binding signature of a nonempty bundle with zero balance. This is not
 the V5/V6 shared-anchor layout. Verify the selected opening with
-`AcceptedV4SaplingLifecycle.matchCreator`; `publishedV4SaplingLifecycle`
-selects the installed Spend, not an arbitrary candidate. A modern Spend
-can use the same verified V4 creator. For zero value no origin is asserted.
+`RetainedV4SaplingLifecycle.matchCreator`; `publishedV4SaplingLifecycle`
+selects the installed Spend, not an arbitrary candidate. Both V4 and
+modern Spend consumers use the creator edge's parent, original bytes,
+receipt time and accepted result. Equal projected outputs on a different
+deployment cannot supply its call. For zero value no origin is asserted.
 
 `Zcash.Chain.Historical.SproutJoinSplit` connects the original transaction
 signature and each selected PHGR or Groth16 proof to both installed leaves,
