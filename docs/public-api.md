@@ -502,6 +502,7 @@ the bound-header and publication theorems; it does not run a worker.
 
 ```sh
 python3 -B tools/public_consumer.py --target NU8EquihashRuntime
+python3 -B tools/public_consumer.py --target NU8WorkerPublication
 ```
 
 See [configured NU8 consumers](nu8-consumers.md) for mode selection and

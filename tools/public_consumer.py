@@ -388,8 +388,10 @@ _NU8_PEDERSEN_TARGET = "NU8ProtocolPedersen"
 _NU8_RECOVERY_TARGET = "NU8LocalRecovery"
 _NU8_SCRIPT_TARGET = "NU8ScriptLocal"
 _NU8_SCRIPT_BRIDGE = "Zcash.Experimental.NU8.Acceptance.ScriptLocalSource"
-_NU8_EQUIHASH_PUBLICATION_TARGET = "NU8EquihashRuntime"
-_NU8_EQUIHASH_PUBLICATION = "Zcash.Runtime.NU8EquihashPublication"
+_PUBLICATION_BRIDGES = {
+    "NU8EquihashRuntime": "Zcash.Runtime.NU8EquihashPublication",
+    "NU8WorkerPublication": "Zcash.Runtime.NU8PublicationExperiment",
+}
 _HISTORICAL_IMPORTS = {
     "Sha512": (
         ("Zcash.Primitives.Sha512", "ordinary", True),
@@ -427,7 +429,7 @@ _PROOF_CLIENTS = _HISTORICAL_PROOFS | _NU8_PROOFS
 _DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET,
                            *_HISTORICAL_IMPORTS}
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
-                     _NU8_EQUIHASH_PUBLICATION_TARGET, *_DOWNSTREAM_EXECUTABLES, *_PROOF_CLIENTS}
+                     *_PUBLICATION_BRIDGES, *_DOWNSTREAM_EXECUTABLES, *_PROOF_CLIENTS}
 _EXPERIMENTAL_BRIDGES = {
     **_NU8_PROOFS,
     _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
@@ -474,7 +476,7 @@ _PUBLIC_TARGETS = {
     **{target: (target, ()) for target in _HISTORICAL_IMPORTS},
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition",
-                        "NU8ProtocolSinsemilla", _NU8_EQUIHASH_PUBLICATION_TARGET, *_PROOF_CLIENTS)
+                        "NU8ProtocolSinsemilla", *_PUBLICATION_BRIDGES, *_PROOF_CLIENTS)
 
 
 def local_targets(client: Path) -> tuple[str, ...]:
@@ -493,7 +495,7 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    bridge = _NU8_EQUIHASH_PUBLICATION if target == _NU8_EQUIHASH_PUBLICATION_TARGET else None
+    bridge = _PUBLICATION_BRIDGES.get(target)
     nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)

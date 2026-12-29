@@ -29,7 +29,7 @@ class InventoryControls(unittest.TestCase):
         self.root = Path(self.temp.name)
         for name in ("lakefile.toml", "NU8Consumer.lean", "HistoricalPoseidon.lean", "V7Lifecycle.lean"):
             shutil.copyfile(HERE / name, self.root / name)
-        for name in inventory.REVIEWED | {"NU8EquihashRuntime"} | inventory.OPT_IN_EXECUTABLES:
+        for name in inventory.REVIEWED | {"NU8EquihashRuntime", "NU8WorkerPublication"} | inventory.OPT_IN_EXECUTABLES:
             (self.root / f"{name}.lean").touch()
 
     def aggregate(self, old, new):
@@ -174,7 +174,7 @@ class InventoryControls(unittest.TestCase):
         path = self.root / "lakefile.toml"
         original = path.read_text()
         for name in ("NU8Consumer", "NU8ProtocolPedersen", "NU8PedersenRuntime",
-                     "NU8EquihashRuntime", "NU8ScriptLocal", "V7Envelope", "V7Lifecycle", "HistoricalPoseidon"):
+                     "NU8EquihashRuntime", "NU8WorkerPublication", "NU8ScriptLocal", "V7Envelope", "V7Lifecycle", "HistoricalPoseidon"):
             with self.subTest(name=name):
                 path.write_text(original.replace('defaultTargets = [', f'defaultTargets = ["{name}", '))
                 with self.assertRaises(ValueError):

@@ -623,10 +623,14 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
             public_consumer.scan_target(example, root, "public_client")
 
     def test_equihash_publication_requires_its_explicit_ordinary_bridge(self):
-        target = "NU8EquihashRuntime"
+        self.publication_bridge("NU8EquihashRuntime", "Zcash.Runtime.NU8EquihashPublication")
+
+    def test_worker_publication_requires_its_explicit_ordinary_bridge(self):
+        self.publication_bridge("NU8WorkerPublication", "Zcash.Runtime.NU8PublicationExperiment")
+
+    def publication_bridge(self, target, bridge):
         repo = public_consumer.ROOT
         example = repo / "examples/downstream" / f"{target}.lean"
-        bridge = "Zcash.Runtime.NU8EquihashPublication"
         options = {"git_url": None, "ironwood_job": None}
         self.assertNotIn(target, public_consumer._select_targets((), **options))
         selected, = public_consumer._select_targets((target,), **options)

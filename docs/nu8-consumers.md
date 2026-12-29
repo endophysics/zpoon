@@ -180,6 +180,24 @@ execution remain premises; there is no native SpendAuth aggregate
 arithmetic or global independence premise. This is not a durability or
 network-wide best-chain claim.
 
+For the live workers, use `python3 -B tools/public_consumer.py --target NU8WorkerPublication`.
+`NU8BatchPublication.Execution` starts at the historical root and records
+`switchM`/`resumeM` or the retained book commands, including `completeM`
+and `publishM` with the production validators. `Execution.greatest`
+certifies the returned image and eligible competition outside their events.
+`Closed.charged` locates every earlier debit in the complete closed session,
+not just the tickets that appear on the winning branch. `worker_error_le`
+and `worker_lifetime_error_le` bound any incorrect result of those executions;
+the consumer supplies neither a list of winners nor a per-winner ticket map.
+
+These are IO equations, not a verification of JSON parsing, the OS or the
+compiler. Primitive observations must have their stated meanings. The
+mutex, token identities, lifetime cell and ordering of nested calls must
+be faithfully interpreted on one live owner. The final ledger must include
+all requests and terminal outcomes in order (settle pending losses first).
+The fresh conditional law is on that whole path, including intervening work.
+A missing or untrusted close is not evidence that the budget was unused.
+
 ## Protocol-derived Equihash
 
 Both workers accept `--local-equihash` or `--compare-equihash` after the
