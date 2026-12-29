@@ -504,11 +504,35 @@ _HISTORY_SIGNATURE_APIS = _HISTORY_RECOVERY_APIS | {
     "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
     "Zcash.Validation.Historical.ConcreteSinsemilla",
 }
+# Branch validation uses the proof-carrying RedJubjub primitive, not the
+# original-block correspondence proofs. Keep every other generic layer rule
+# in place, even for paths through this primitive.
+_SAPLING_SIGNATURE = frozenset({"Zcash.Primitives.RedJubjub"})
+_SAPLING_SIGNATURE_USERS = {
+    "Zcash.Exec", "Zcash.Runtime.Historical.BranchMain",
+    "Zcash.Chain.Historical.BranchExec", "Zcash.Chain.Historical.SelectionExec",
+    "Zcash.Chain.Historical.SproutExec", "Zcash.Chain.Historical.ScriptLocalExec",
+    "Zcash.Chain.Historical.Witness.ObserverExec",
+}
+_SIGNATURE_CODEC_PROOFS = {
+    "Zcash.Encoding.Words.Proofs", "Zcash.Encoding.Fields.Proofs",
+    "Zcash.Encoding.Fields.CompositionProofs", "Zcash.Encoding.Fields.LocalityProofs",
+    "Zcash.Primitives.Blake2b512.Proofs", "Zcash.Primitives.Blake2b.Proofs",
+    "Zcash.Primitives.Blake2b.CompressionProofs",
+}
+# The two pure proof-carrying inputs to the opt-in worker are the local
+# evaluator and the ledger of reservations. The second traversal below also
+# checks private and meta imports which bypass either of those APIs.
+_NU8_BATCH_APIS = _SAPLING_SIGNATURE | {
+    "Zcash.Experimental.NU8.Parallel.SpendBatch.LocalExperiment",
+    "Zcash.Experimental.NU8.Parallel.SpendBatch.OwnedLedger",
+}
 _PALLAS_PROOF_CONSUMERS = {
-    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS,
+    **dict.fromkeys(_SAPLING_SIGNATURE_USERS, _SAPLING_SIGNATURE),
+    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE,
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
-    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | {
+    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | _SAPLING_SIGNATURE | {
         "Zcash.Validation.Historical.RedJubjub.Route",
     },
     # Replay decodes compressed points via the proved Pallas wire codec.
@@ -519,10 +543,11 @@ _PALLAS_PROOF_CONSUMERS = {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
     "Zcash.Runtime.NU8EconomicsProbe": _NU8_RECOVERY_OPERATIONS,
-    "Zcash.Runtime.NU8AcceptanceProbe": _NU8_HEADER_OPERATIONS,
-    "Zcash.Runtime.NU8SelectionMain": _NU8_HEADER_OPERATIONS,
-    "Zcash.Runtime.NU8Pallas.Transition": _NU8_HEADER_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
-    "Zcash.Runtime.NU8Pallas.Qualify": _NU8_LOCAL_OPERATIONS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
+    "Zcash.Experimental.NU8.Selection.Exec": _NU8_BATCH_APIS,
+    "Zcash.Runtime.NU8AcceptanceProbe": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS,
+    "Zcash.Runtime.NU8SelectionMain": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS,
+    "Zcash.Runtime.NU8Pallas.Transition": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
+    "Zcash.Runtime.NU8Pallas.Qualify": _NU8_LOCAL_OPERATIONS | _SAPLING_SIGNATURE | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
 }
 
 
@@ -539,7 +564,9 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
                       for target in ("Zcash.Experimental", "Zcash.Transaction.V7", "Zcash.Transaction.Digest.V7")}
     pairs |= {(name, theorem) for name in execs for theorem in proofs
               # Constructive termination/arithmetic helpers are below the checkers.
-              if theorem != "Zcash.Accounting.ArithmeticProofs" and name not in _PALLAS_PROOF_CONSUMERS}
+              if theorem != "Zcash.Accounting.ArithmeticProofs" and
+              (name not in _PALLAS_PROOF_CONSUMERS or
+               (name in _SAPLING_SIGNATURE_USERS and theorem not in _SIGNATURE_CODEC_PROOFS))}
     pairs.update((name, "Tests") for name in PHYSICAL_PREFIXES)
     pairs.update((name, "Zcash") for name in PORT_PREFIXES)
     if "Zcash.Primitives.Ironwood" in modules:

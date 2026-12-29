@@ -10,36 +10,6 @@ open Zcash.Types Zcash.Pools.Sapling Zcash.Pools.Sapling.Statement
 open Zcash.Primitives.Historical Zcash.Primitives.Blake2b256
 open SaplingAuthorization (Algorithms Fields Plan Rows spendKey outputKey)
 
-/-- ZIP 216 identifies two extra pre-NU5 representations of zero-u points.
-The canonical equivalent is used solely to interpret the point, never in the
-challenge. No role requires the nonce to be non-small-order. -/
-def Nonce (policy : SignaturePolicy) (red : RedJubjubPrimitives) (raw : Hash32) (r : Point) : Prop :=
-  ∃ repr : Hash32, red.decodePoint repr = some r ∧ r.Decodes repr ∧
-    (repr = raw ∨ policy = .legacy ∧
-      ((raw.value = 2^255 + 1 ∧ repr.value = 1) ∨
-        (raw.value = 2^255 + jubjubQ - 1 ∧ repr.value = jubjubQ - 1)))
-
-/-- The selected original signature is exactly R || S. The signature
-challenge commits its original R bytes, and the equation is cofactored.
-Neither the nonce nor the binding key receives a new admission guard. -/
-def SignatureValid (policy : SignaturePolicy) (g : GroupOps) (red : RedJubjubPrimitives)
-    (generator key : Point) (message : Digest) (signature : ByteArray) : Prop :=
-  signature.size = 64 ∧
-    ∃ (r : Point) (rBytes : Hash32) (s : Nat),
-      Hash32.ofWireBytes (signature.extract 0 32) = some rBytes ∧
-      Nonce policy red rBytes r ∧ r.WellFormed ∧
-      s = Zcash.Encoding.Fields.littleEndianValue signature 32 32 ∧ s < jubjubR ∧
-      g.scale 8 (g.add (g.add (g.neg (g.scale (Int.ofNat s) generator)) r)
-        (g.scale (Int.ofNat (red.challenge rBytes key.representation message).val) key)) = g.identity
-
-def SpendValid (policy : SignaturePolicy) (g : GroupOps) (red : RedJubjubPrimitives)
-    (key : Point) (message : Digest) (signature : ByteArray) : Prop :=
-  SignatureValid policy g red g.spendBase key message signature
-
-def BindingValid (policy : SignaturePolicy) (g : GroupOps) (red : RedJubjubPrimitives)
-    (key : Point) (message : Digest) (signature : ByteArray) : Prop :=
-  SignatureValid policy g red g.randomnessBase key message signature
-
 /-- The strict SDK's positive signature meaning is valid on both sides of
 NU5. This is intentionally not an equivalence of rejection languages. -/
 theorem SignatureValid.of_canonical (policy : SignaturePolicy) {g red generator key message signature}

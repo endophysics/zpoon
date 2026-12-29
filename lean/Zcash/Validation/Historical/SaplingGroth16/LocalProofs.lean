@@ -3,6 +3,7 @@ module
 public import Zcash.Primitives.Groth16.Verifier
 public import Zcash.Validation.Historical.SaplingGroth16.Local
 public import Zcash.Chain.Historical.SaplingCircuitBalance
+public import Zcash.Validation.Historical.SaplingV4Meaning
 
 @[expose] public section
 
@@ -13,6 +14,13 @@ open Zcash.Pools.Sapling Zcash.Pools.Sapling.Statement
 open Zcash.Primitives Zcash.Primitives.Historical
 open SaplingAuthorization (Plan Rows Witnesses Ordered)
 open SaplingCircuit
+
+/-- Apply the independent ZIP 243 source specification using the original
+wire grammar already established by preparation. -/
+theorem V4Inventory.sourcePlan {keys : Keys} {source : SaplingV4.Occurrence} (checked : V4Inventory keys source)
+    (wire : Zcash.Transaction.V4.ViewWireSpec source.transaction.cursor source.transaction source.transaction.next) :
+    SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash source checked.plan :=
+  ⟨checked.fields, (SaplingV4.message_iff wire).mp checked.message⟩
 
 /-- The extractor is indexed by the exact verification site: the complete
 prepared job, original bytes and views, and the derived verification plan.
