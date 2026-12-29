@@ -94,8 +94,8 @@ async fn run(arguments: Vec<OsString>) -> Result<(), String> {
     let mode = arguments.first().and_then(|argument| argument.to_str());
     if matches!(mode, Some("--primitives" | "--sigops-prefix")) {
         let prefix_only = mode == Some("--sigops-prefix");
-        let (profile, prefix_index) = parse_primitive_arguments(arguments.into_iter().skip(1))?;
-        return run_primitives(profile, prefix_index, prefix_only).await;
+        let (profile, prefix_index, allow_sapling_batch) = parse_primitive_arguments(arguments.into_iter().skip(1))?;
+        return run_primitives(profile, prefix_index, prefix_only, allow_sapling_batch).await;
     }
     let arguments = parse_arguments(arguments.into_iter())?;
     let mut engine = Engine::initialize(&arguments).await;
@@ -1132,7 +1132,12 @@ struct SnapshotPage<'a> {
     entries: &'a [Value],
 }
 
-async fn run_primitives(profile: PathBuf, prefix_index: Option<PathBuf>, prefix_only: bool) -> Result<(), String> {
+async fn run_primitives(
+    profile: PathBuf,
+    prefix_index: Option<PathBuf>,
+    prefix_only: bool,
+    allow_sapling_batch: bool,
+) -> Result<(), String> {
     let mut session = if prefix_only {
         let index = prefix_index.as_deref().ok_or("--sigops-prefix requires --prefix-index")?;
         nu5_primitives::Session::configured_prefix(&profile, index)
@@ -1210,7 +1215,7 @@ async fn run_primitives(profile: PathBuf, prefix_index: Option<PathBuf>, prefix_
                     continue;
                 };
                 match &session {
-                    Ok(session) => match session.execute(&jobs).await {
+                    Ok(session) => match session.execute(&jobs, allow_sapling_batch).await {
                         Ok(reply) => write_frame(&mut stdout, reply)?,
                         Err(error) => write_frame(&mut stdout, primitive_operational("execute", &error))?,
                     },
@@ -1235,13 +1240,19 @@ fn primitive_operational(stage: &str, code: &str) -> Value {
     })
 }
 
-fn parse_primitive_arguments(arguments: impl Iterator<Item = OsString>) -> Result<(PathBuf, Option<PathBuf>), String> {
-    let arguments = arguments.collect::<Vec<_>>();
+fn parse_primitive_arguments(
+    arguments: impl Iterator<Item = OsString>,
+) -> Result<(PathBuf, Option<PathBuf>, bool), String> {
+    let mut arguments = arguments.collect::<Vec<_>>();
+    let allow_sapling_batch = arguments.last().is_none_or(|flag| flag != "--without-sapling-batch");
+    if !allow_sapling_batch {
+        arguments.pop();
+    }
     match arguments.as_slice() {
-        [flag, profile] if flag == "--profile" => Ok((profile.into(), None)),
+        [flag, profile] if flag == "--profile" => Ok((profile.into(), None, allow_sapling_batch)),
         [flag, profile, index_flag, index] if flag == "--profile" && index_flag == "--prefix-index" =>
-            Ok((profile.into(), Some(index.into()))),
-        _ => Err("--primitives requires --profile PATH [--prefix-index PATH]".into()),
+            Ok((profile.into(), Some(index.into()), allow_sapling_batch)),
+        _ => Err("--primitives requires --profile PATH [--prefix-index PATH] [--without-sapling-batch]".into()),
     }
 }
 

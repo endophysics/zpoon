@@ -41,6 +41,7 @@ use offline_native::project_historical_block;
 
 const MAX_BLOCK_BYTES: usize = 2_000_000;
 const MAX_JOBS: usize = 4_096;
+const SAPLING_BATCH_JOB_KIND: u64 = 6;
 const HISTORY_V1_ENTRY_BYTES: usize = 180;
 const HISTORY_V2_ENTRY_BYTES: usize = 253;
 const HISTORY_V3_ENTRY_BYTES: usize = 326;
@@ -199,7 +200,11 @@ impl Session {
         Ok(reply(json!({ "block": projection })))
     }
 
-    pub(super) async fn execute(&self, jobs: &Value) -> Result<Value, String> {
+    pub(super) async fn execute(
+        &self,
+        jobs: &Value,
+        allow_sapling_batch: bool,
+    ) -> Result<Value, String> {
         let candidate = self
             .candidate
             .as_ref()
@@ -209,6 +214,13 @@ impl Session {
             .ok_or_else(|| "jobs must be an array".to_owned())?;
         if jobs.len() > MAX_JOBS {
             return Err("jobs exceeds primitive service bound".into());
+        }
+        // Refuse the submitted schedule before executing anything. An
+        // earlier terminal failure must not mask a requested Sapling batch.
+        if !allow_sapling_batch
+            && jobs.iter().any(|job| job.get("kind").and_then(Value::as_u64) == Some(SAPLING_BATCH_JOB_KIND))
+        {
+            return Err("sapling_batch_disabled".into());
         }
 
         let mut receipts = Vec::with_capacity(jobs.len());
@@ -253,7 +265,7 @@ impl Session {
             3 => Err("PHGR is outside the supported primitive domain".into()),
             4 => self.sprout_append(candidate, job),
             5 => self.sprout_groth16(candidate, job, upgrade),
-            6 => self.sapling(candidate, job, upgrade),
+            SAPLING_BATCH_JOB_KIND => self.sapling(candidate, job, upgrade),
             7 => self.sapling_append(candidate, job),
             8 => self.sprout_anchor_trace(candidate, job),
             9 => self.history_append(candidate, job, upgrade),
