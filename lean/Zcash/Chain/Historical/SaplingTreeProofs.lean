@@ -64,6 +64,29 @@ variable {sha : Sha256.Interpretation} {blake : Blake2b256.Interpretation} {pede
 
 /-- Syntax, local geometry, the exact source inventory and two independent
 root checks follow even for a supplied state without known ancestors. -/
+theorem computedSapling_cache
+    (binding : result.prepared.before = before)
+    (computed : Plan.eval (combine pedersen)
+      (SaplingTreeValidation.plan result.prepared result.commitments.projection) = .ok result.after.sapling.current) :
+    ∃ input, SaplingTreeValidation.InputSource result.prepared result.commitments.projection input ∧
+      input.parent = before.sapling.current ∧
+      input.leaves.length ≤ SaplingTreeStaged.maxCommitments ∧
+      encodeBase (Plan.eval (combine pedersen) SaplingTreeValidation.emptyRoots).root = input.initialRoot ∧
+      encodeBase (Plan.eval (combine pedersen) (input.frontier.root
+        (SaplingTreeStaged.Site.parent (input.frontier.count - 1))
+        (Plan.eval (combine pedersen) SaplingTreeValidation.emptyRoots))) =
+          input.parent.root ∧
+      Plan.eval (combine pedersen) (SaplingTreeValidation.build input) = .ok result.after.sapling.current := by
+  have built := computed
+  unfold SaplingTreeValidation.plan at built
+  cases ready : SaplingTreeValidation.prepare result.prepared result.commitments.projection with
+  | error e => rw [ready] at built; cases built
+  | ok input =>
+    rw [ready] at built
+    obtain ⟨source, bound⟩ := SaplingTreeValidation.prepare_sound ready
+    obtain ⟨initial, parent⟩ := SaplingTreeValidation.build_checkedRoot built
+    exact ⟨input, source, source.parent.trans (congrArg (·.sapling.current) binding), bound, initial, parent, built⟩
+
 theorem SaplingInstallation.cache
     (step : SaplingInstallation sha blake pedersen before cursor receivedAt result) :
     ∃ input, SaplingTreeValidation.InputSource result.prepared result.commitments.projection input ∧
@@ -74,24 +97,19 @@ theorem SaplingInstallation.cache
         (SaplingTreeStaged.Site.parent (input.frontier.count - 1))
         (Plan.eval (combine pedersen) SaplingTreeValidation.emptyRoots))) =
           input.parent.root ∧
-      Plan.eval (combine pedersen) (SaplingTreeValidation.build input) = .ok result.after.sapling.current := by
-  have built := step.computed
-  unfold SaplingTreeValidation.plan at built
-  cases ready : SaplingTreeValidation.prepare result.prepared result.commitments.projection with
-  | error e => rw [ready] at built; cases built
-  | ok input =>
-    rw [ready] at built
-    obtain ⟨source, bound⟩ := SaplingTreeValidation.prepare_sound ready
-    obtain ⟨initial, parent⟩ := SaplingTreeValidation.build_checkedRoot built
-    have same : result.prepared.before = before := step.source.1.binding.1
-    exact ⟨input, source, source.parent.trans (congrArg (·.sapling.current) same), bound, initial, parent, built⟩
+      Plan.eval (combine pedersen) (SaplingTreeValidation.build input) = .ok result.after.sapling.current :=
+  computedSapling_cache step.source.1.binding.1 step.computed
 
-theorem SaplingInstallation.extendsTree
-    (step : SaplingInstallation sha blake pedersen before cursor receivedAt result)
+/-- This tree extension reads no authorization receipt. The actual checked
+append and original prepared-parent binding suffice. -/
+theorem computedSapling_extendsTree
+    (binding : result.prepared.before = before)
+    (computed : Plan.eval (combine pedersen)
+      (SaplingTreeValidation.plan result.prepared result.commitments.projection) = .ok result.after.sapling.current)
     (parent : TreeRepresents pedersen earlier before.sapling.current) :
     SourceSaplingExtension pedersen earlier before.sapling.current result.commitments.projection
       result.after.sapling.current := by
-  obtain ⟨input, source, same, _, _, _, built⟩ := step.cache
+  obtain ⟨input, source, same, _, _, _, built⟩ := computedSapling_cache binding computed
   have prior : TreeRepresents pedersen earlier input.parent := same.symm ▸ parent
   have next := SaplingTreeValidation.build_represents prior source.format built
   refine ⟨input.leaves, ?_, next, ?_, ?_⟩
@@ -101,6 +119,13 @@ theorem SaplingInstallation.extendsTree
     simp only [oldCount, newCount, List.length_append]
   · intro empty
     exact (SaplingTreeValidation.build_empty empty built).trans same
+
+theorem SaplingInstallation.extendsTree
+    (step : SaplingInstallation sha blake pedersen before cursor receivedAt result)
+    (parent : TreeRepresents pedersen earlier before.sapling.current) :
+    SourceSaplingExtension pedersen earlier before.sapling.current result.commitments.projection
+      result.after.sapling.current :=
+  computedSapling_extendsTree step.source.1.binding.1 step.computed parent
 
 /-- Every physical occurrence supplies the node at that exact new position.
 In particular equal bytes at other ordinals are not alternative witnesses. -/

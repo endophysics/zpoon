@@ -39,7 +39,7 @@ structure AcceptedV4SaplingUse (sha : Sha256.Interpretation) (hash : Blake2b256.
   composition : SourceMixedPoolComposition sha hash before raw time result
   ledger : SourceLedgerDelta before result.commitments.projection.block result.prepared.feeTotal result.after
 
-private theorem v4Fields {sha hash cursor} {projection : MixedBlockProjection.Projection}
+theorem v4Fields {sha hash cursor} {projection : MixedBlockProjection.Projection}
     {ordinal : Nat} {tx : Transaction} {view : Zcash.Transaction.V4.View}
     (original : MixedBlockProjection.Source sha hash cursor projection)
     (atTx : projection.block.transactions[ordinal]? = some tx)
