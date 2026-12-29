@@ -372,6 +372,62 @@ theorem stitch_spend_projection (base value key : Assignment) :
     rfl
   · exact curr
 
+def readData : (kind : SaplingCircuitKind) → (Var → Fr) → Data kind
+  | .output, σ => outputWitness σ
+  | .spend, σ => (spendWitness σ, spendLayout.merkle.map (·.readCurrent σ))
+
+theorem get_zero_outside {system : R1CS.System} {a : Assignment} (h : a.Fits system)
+    (x : Var) (hx : ¬ x.InBounds system.primaryCount system.auxCount) : a.get x = 0 := by
+  cases x with
+  | primary j =>
+    change ¬ j < system.primaryCount at hx
+    have e : a.primary.size ≤ j := h.1.symm ▸ Nat.le_of_not_gt hx
+    simp [Assignment.get, Array.getElem?_eq_none e]
+  | aux j =>
+    change ¬ j < system.auxCount at hx
+    have e : a.aux.size ≤ j := h.2.1.symm ▸ Nat.le_of_not_gt hx
+    simp [Assignment.get, Array.getElem?_eq_none e]
+
+theorem Catalogue.get_eq_lookup {kind : SaplingCircuitKind} {artifact : Artifact.Validated kind}
+    {values keys : Nat} (cat : Catalogue artifact values keys) (v : Fin values) (k : Fin keys) :
+    (cat.assignment v k).get = cat.lookup v k := by
+  funext x
+  by_cases hx : x.InBounds artifact.system.primaryCount artifact.system.auxCount
+  · rw [artifact.primaryCount] at hx
+    exact System.materialize_agrees _ _ _ (combined_public cat.base (cat.value v) (cat.key k)) hx
+  · rw [get_zero_outside (cat.construct v k).2.2.1 x hx]
+    simp [Catalogue.lookup, stitch, get_zero_outside cat.base.satisfied.2.1 x hx,
+      get_zero_outside (cat.value v).satisfied.2.1 x hx, get_zero_outside (cat.key k).satisfied.2.1 x hx]
+
+def Catalogue.Domain {kind : SaplingCircuitKind} {artifact : Artifact.Validated kind}
+    {values keys : Nat} (cat : Catalogue artifact values keys) (input : kind.Inputs)
+    (data : Data kind) : Prop :=
+  ∃ (v : Fin values) (k : Fin keys), input = cat.input v k ∧ data = cat.data v k
+
+/-- An opening in the mathematical catalogue domain has a fresh assignment
+    with exact public inputs and the same projected semantic witness. Only
+    the fixed, generated basis points are validated; the fresh assignment
+    uses the proved row-level transport and needs no checker result. -/
+theorem Catalogue.complete {kind : SaplingCircuitKind} {artifact : Artifact.Validated kind}
+    {values keys : Nat} (cat : Catalogue artifact values keys)
+    (baseRead : readData kind cat.base.assignment.get = cat.base.data)
+    (valueRead : ∀ v, readData kind (cat.value v).assignment.get = (cat.value v).data)
+    (keyRead : ∀ k, readData kind (cat.key k).assignment.get = (cat.key k).data)
+    (input : kind.Inputs) (data : Data kind) (h : cat.Domain input data) :
+    ∃ a : Assignment, a.publicInputs = kind.primary input ∧ readData kind a.get = data ∧
+      Satisfied artifact.system a := by
+  obtain ⟨v, k, rfl, rfl⟩ := h
+  refine ⟨cat.assignment v k, (cat.construct v k).1, ?_, (cat.construct v k).2⟩
+  rw [cat.get_eq_lookup v k]
+  have hh : readData kind (cat.lookup v k) =
+        combinedData (readData kind cat.base.assignment.get)
+          (readData kind (cat.value v).assignment.get) (readData kind (cat.key k).assignment.get) := by
+    cases kind
+    · exact stitch_spend_projection cat.base.assignment (cat.value v).assignment (cat.key k).assignment
+    · exact stitch_output_projection cat.base.assignment (cat.value v).assignment (cat.key k).assignment
+  rw [hh, baseRead, valueRead, keyRead]
+  rfl
+
 def anchorLane : Cut := ⟨76805, 76806, 5, 6⟩
 
 def rootConstraint : Constraint :=
@@ -455,5 +511,28 @@ theorem reanchor_complete (artifact : Artifact.Validated .spend) (base : Basis a
       apply (GadgetRows.inputize_holds σ h1 ..).mpr
       rfl
     · simp [anchorDensity, Constraint.Holds]
+
+theorem reanchor_semantic (i : SpendInputs) (w : SpendWitness) (currents : WitnessFill.Currents)
+    (anchor : BaseField) (h : WitnessFill.SpendDomain i w currents) (hz : w.value = 0) :
+    WitnessFill.SpendDomain (reanchorInput i anchor) w currents := by
+  obtain ⟨⟨hi, hw, hr⟩, root, path, _⟩ := h
+  exact ⟨⟨hi, hw, hr.noteCommitment, .inl hz, hr.valueCommitment, hr.baseNonSmall,
+    hr.authorizationNonSmall, hr.nullifierIntegrity, hr.spendAuthority, hr.addressIntegrity⟩,
+    root, path, .inl hz⟩
+
+/-- State the infinite anchor family directly in terms of the semantic zero
+    value. The readback obligation is on the one immutable generated basis,
+    not on the new anchor or on the result of its construction. -/
+theorem reanchor_supported (artifact : Artifact.Validated .spend) (base : Basis artifact)
+    (shape : checkAnchor artifact = true) (anchor : BaseField)
+    (readbase : readData .spend base.assignment.get = base.data)
+    (meaning : Meaning base.input base.data) (zero : base.data.1.value = 0) :
+    (reanchor base anchor).publicInputs = SaplingCircuitKind.spend.primary (reanchorInput base.input anchor) ∧
+      Satisfied artifact.system (reanchor base anchor) ∧
+      Meaning (kind := .spend) (reanchorInput base.input anchor) base.data := by
+  have hz : System.captureValue .spend base.assignment.get = 0 :=
+    (congrArg (fun data : Data .spend => data.1.value) readbase).trans zero
+  have h := reanchor_complete artifact base shape anchor hz
+  exact ⟨h.1, h.2, reanchor_semantic base.input _ _ anchor meaning zero⟩
 
 end Zcash.Pools.Sapling.Circuit.WitnessFamily
