@@ -190,8 +190,15 @@ Sprout comparisons also select `--local-sprout` before the signature flag.
 comes from the deployment and prepared era, not the transaction format.
 
 Local input omits kind 2; comparison input supplies the exact associated
-native observation. One transaction with JoinSplits needs one signature, not
-one per description. The local gate binds the ordered schedule and original
+native observation. Use the SDK adapter's `compare-signatures` command for
+both verdicts: the default `primitives` failure does not echo the attempted
+operation and is not sufficient for comparison. An authorization refusal
+precedes the recovery finisher. On success the signature check supplements,
+rather than replaces, the selected pure replay from the original cursor in
+concrete SHA and BLAKE modes.
+
+One transaction with JoinSplits needs one signature, not one per description.
+The local gate binds the ordered schedule and original
 bytes before accepting a result. Disagreement or missing support is a provider
 failure, never a fallback. Only an associated negative is a signature rejection.
 Proof, public-input, anchor-trace, frontier and other jobs retain their separate

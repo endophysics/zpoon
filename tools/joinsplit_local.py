@@ -50,6 +50,7 @@ TOOLS = ("JoinSplitLocal.lean", "joinsplit_local.py", "joinsplit_reference.py", 
          "v4_signature_digest_cases.py", "zip229_reference.py", "zip244_reference.py")
 SELECTED = {"original-101": (101, "legacy", 2, "sodium1015"),
             "original-102": (102, "legacy", 2, "sodium1015"),
+            "h101": (101, "modern", 4, "sodium1018-zcash-patches"),
             "h106": (106, "modern", 4, "zip215"),
             "h431": (431, "modern", 4, "zip215")}
 PURE_OK = {"status": "ok", "completionEqual": True, "stateEqual": True, "headerEqual": True}
@@ -162,7 +163,7 @@ def modern_frames(packet, selected_only=False):
     for row in rows(packet / "v4/checked/attempts.jsonl"):
         name = row["request"]["id"]
         if selected_only:
-            if name in ("h106", "h431"):
+            if name in SELECTED:
                 yield row
             continue
         if name.startswith("h") and name[1:].isdecimal():
@@ -189,7 +190,7 @@ def supplied(frame, native):
     return frame | {"finalize": completion | {"receipts": receipts}}
 
 
-def frames(packet, lane, native):
+def frames(packet, lane, native, negative):
     if lane == "legacy":
         original = [supplied(frame, native) for frame in legacy_frames(packet)]
         bad, = [block for row in rows(packet / "sprout/legacy-installed/retained.stdin.jsonl")
@@ -202,7 +203,10 @@ def frames(packet, lane, native):
         changed = receipts[:auth] + [receipts[auth] | {"ok": False, "code": "joinsplit_signature"}]
         mismatch = frame | {"request": frame["request"] | {"id": "provider-mismatch"},
                             "finalize": frame["finalize"] | {"receipts": changed}}
-        schedule = [*original[:100], mismatch, control_failed(bad, 3, "phgr"), *original[100:]]
+        schedule = [*original[:100], mismatch]
+        if negative is not None:
+            schedule.append(negative)
+        schedule.extend([control_failed(bad, 3, "phgr"), *original[100:]])
     else:
         schedule = (supplied(frame, native) for frame in modern_frames(packet))
     for ordinal, frame in enumerate(schedule, 1):
@@ -230,11 +234,12 @@ def plans(packet):
                              owner=owner, occurrence=occurrence, job=signature["job"],
                              receipts=frame["finalize"]["receipts"],
                              jobs=[r["job"] for r in frame["finalize"]["receipts"]])
-        if name == "h106":
+        if name in ("h101", "h106"):
             tree_row, = [r for r in frame["finalize"]["receipts"] if r["job"]["kind"] == 4]
             tree = read_frontier(bytes.fromhex(tree_row["sproutFrontier"])).observe()
-            exact(tree["root"], tree_row["sproutRoot"], "original H106 tree root")
+            exact(tree["root"], tree_row["sproutRoot"], f"original {name} tree root")
             targets[name]["tree"] = tree
+        if name == "h106":
             exact([r["job"]["kind"] for r in frame["finalize"]["receipts"]],
                   [0, 1, 6, 10, 1, 6, 1, 2, 5, 8, 4, 7, 9], "Canopy V4 mixed authorization inventory")
         if name == "h431":
@@ -247,7 +252,7 @@ def plans(packet):
 
 
 def primitive_cases(packet, targets):
-    h101, h102, canopy, v4 = (targets[key]["input"] for key in SELECTED)
+    h101, h102, canopy, v4 = (targets[key]["input"] for key in ("original-101", "original-102", "h106", "h431"))
     base = packet / "sprout/mixed-primitives"
     raw = (base / "one-authorization-zeroed.raw").read_bytes()
     source = dict(id="zero-joinsplit-signature", job=0, sourceHex=raw.hex(), start=0, limit=len(raw),
@@ -281,23 +286,45 @@ LINUX_SOURCE = {"legacy": "0512e9eb00f97172346e0fac854625d59771e4f7",
                 "modern": "6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d"}
 
 
+def rejected_legacy(packet, target, raw, jobs, receipts):
+    """The actual verifier-negative sibling, not a toggled positive or stale header."""
+    original, = [f for f in legacy_frames(packet) if f["request"]["id"] == "original-101"]
+    old = bytes.fromhex(original["request"]["sourceHex"])
+    _, stop = target["occurrence"]["span"]
+    # Effective V2: the transaction ends with the signature. The controlled
+    # regtest fixture refreshes only the Merkle root, nonce and solution.
+    exact([len(raw), raw[:36], raw[68:108], raw[177:]],
+          [len(old), old[:36], old[68:108], old[177:stop-64] + bytes(64) + old[stop:]],
+          "negative changed more than H101 signature and dependent header fields")
+    request = original["request"] | {"id": "invalid-101", "sourceHex": raw.hex()}
+    frame = original | {"request": request, "finalize": original["finalize"] | {"receipts": receipts}}
+    expected, owner, _ = source_plan(frame, packet / PROFILES["legacy"], 101, 2)
+    changed = fields(owner, "blockHash", "rawSha256")
+    exact(jobs, [job | changed for job in target["jobs"]], "foreign negative candidate jobs")
+    exact([row["ok"] for row in receipts], [True, True, True, False], "wrong negative reached prefix")
+    exact(receipts[-1]["sproutSignature"], expected["signature"], "wrong negative signature observation")
+    exact(expected["signature"], target["receipts"][3]["sproutSignature"] | {"signature": "00" * 64},
+          "H101 signing input changed")
+    return frame
+
+
 def linux_compare(packet, lane, targets):
     """Read the actual native exchange, not a local verdict renamed Linux."""
     path = packet / "linux" / lane
     if not path.exists():
-        return {}, {"status": "not supplied"}
+        return {}, {"status": "not supplied"}, None
     launch = load(path / "launch.json")
     exact([launch["exit"], launch["architecture"], launch["streams"], launch["sourcePin"]],
           [0, "x86_64", stream_identity(path), LINUX_SOURCE[lane]], f"{lane}: foreign or failed Linux launch")
     profile = identity(packet / PROFILES[lane])
-    if lane == "legacy":
-        exact([launch["host"], launch["dependencies"]["profile"]], ["agent-linux", profile], "foreign legacy deployment")
-    else:
-        exact([launch["platform"], launch["profile"]], ["Linux", profile], "foreign modern deployment")
-    wanted = ("original-101", "original-102") if lane == "legacy" else ("h106",)
+    exact(fields(launch, "host", "platform", "profile", "command"),
+          dict(host="agent-linux", platform="Linux", profile=profile, command="compare-signatures"),
+          f"{lane}: foreign signature comparison deployment")
+    exact(launch["argv"][-6:-4], [launch["executable"]["path"], launch["command"]], "wrong comparison command")
+    wanted = ("original-101", "original-102") if lane == "legacy" else ("h101", "h106")
     by_source = {targets[name]["owner"]["rawSha256"]: name for name in wanted}
     supplied_rows, seen = {}, []
-    projected, failed = None, False
+    projected, raw, failed, negative = None, None, False, None
     exchange = zip(rows(path / "stdin.jsonl"), rows(path / "stdout.jsonl"), strict=True)
     hello, welcome = next(exchange)
     exact(hello, {"schemaVersion": 2, "command": "hello"}, "missing Linux hello")
@@ -313,7 +340,8 @@ def linux_compare(packet, lane, targets):
         if command == "hello":
             check_hello(got)
         elif command == "project":
-            projected = sha256(bytes.fromhex(sent["rawBlock"])).hexdigest()
+            raw = bytes.fromhex(sent["rawBlock"])
+            projected = sha256(raw).hexdigest()
             if lane == "modern" and projected == unavailable:
                 exact(got["outcome"], "operational", "H431 projection capability")
                 require(got["code"].startswith("rawBlock parse failed: Unknown transaction format"),
@@ -342,19 +370,18 @@ def linux_compare(packet, lane, targets):
                 target = targets["original-101" if lane == "legacy" else "h106"]
                 exact([signature["code"], signature["proofs"], receipts[-1]],
                       ["joinsplit_signature", 0, signature], "Linux negative did not end at signature")
+                require(not failed, "duplicate comparison refusal")
                 if lane == "legacy":
-                    source_frame, = [f for f in legacy_frames(packet) if f["request"]["id"] == "original-101"]
-                    raw = bytes.fromhex(source_frame["request"]["sourceHex"])
-                    _, stop = target["occurrence"]["span"]
-                    altered = sha256(raw[:stop - 64] + bytes(64) + raw[stop:]).hexdigest()
-                    exact(job, target["job"] | {"rawSha256": altered}, "Linux negative changed more than H101 signature")
+                    negative = rejected_legacy(packet, target, raw, sent["jobs"], receipts)
                 else:
-                    exact(job, target["job"] | {"height": target["owner"]["height"] - 1},
-                          "not the same original H106 bytes under previous rules")
+                    height = target["owner"]["height"] - 1
+                    exact(job, target["job"] | {"height": height}, "not the same original H106 bytes under previous rules")
+                    frame, = [f for f in modern_frames(packet, selected_only=True) if f["request"]["id"] == "h106"]
+                    expected, _, _ = source_plan(frame, packet / PROFILES[lane], height, 4)
+                    exact(signature["sproutSignature"], expected["signature"], "wrong pre-Canopy operation")
                 failed = True
                 continue
-            if name is None:
-                continue
+            require(name is not None, "foreign positive signature comparison")
             require(signature["ok"] is True and len(receipts) == len(sent["jobs"]),
                     "Linux selected positive did not complete")
             target = targets[name]
@@ -363,6 +390,9 @@ def linux_compare(packet, lane, targets):
             selected = [r for r in receipts if r["job"]["kind"] in compare]
             exact(selected, [r for r in target["receipts"] if r["job"]["kind"] in compare],
                   "Linux signature, trace or other selected observations differ from original jobs")
+            if name == "h101":
+                seen.append((name, failed))
+                continue
             consume = (2,) if lane == "legacy" else (5, 8, 4)
             supplied_rows[name] = {r["job"]["kind"]: r for r in selected if r["job"]["kind"] in consume}
             seen.append((name, failed))
@@ -372,14 +402,15 @@ def linux_compare(packet, lane, targets):
             closed = True
             break
     require(closed, "missing Linux close")
-    exact(set(supplied_rows), set(wanted), "Linux comparison missed an original case")
+    exact({name for name, _ in seen}, set(wanted), "Linux comparison missed an original case")
     require(seen[-1] == (wanted[-1], True), "Linux healthy continuation not reached after associated refusal")
     result = dict(status="fresh Linux observation, independently reconsumed", executable=launch["executable"],
                   sourcePin=LINUX_SOURCE[lane], host=launch["host"], architecture=launch["architecture"],
                   consumed={name: list(rows) for name, rows in supplied_rows.items()},
-                  separatelyAgreed=["h106 signature (locally supplied instead)"] if lane == "modern" else [],
+                  refusalConsumed=[0, 1, 1, 2] if negative is not None else [],
+                  separatelyAgreed=["h101 and h106 signatures (locally supplied instead)"] if lane == "modern" else [],
                   outsideScope=["H431: 4.1.1 cannot project or execute that later-era block"] if lane == "modern" else [])
-    return supplied_rows, result
+    return supplied_rows, result, negative
 
 
 def run(path, argv, inputs, cwd, dependencies):
@@ -410,7 +441,7 @@ def old_states(packet, targets):
         if name in targets and row["status"] == "ok":
             state = row["state"]["snapshot"][0]["state"]
             states[name] = dict(root=state["sproutRoot"], frontier=state["sproutFrontier"], leafCount=state["sproutLeafCount"])
-    return states | {"h106": targets["h106"]["tree"]}
+    return states | {name: targets[name]["tree"] for name in ("h101", "h106")}
 
 
 def check_installed_trace(frame, report):
@@ -453,7 +484,7 @@ def check_installed_trace(frame, report):
           f"{name}: installed Sprout current tree differs from original append")
 
 
-def check_history(packet, lane, targets, dependencies, state, executable, native):
+def check_history(packet, lane, targets, dependencies, state, executable, native, negative):
     path = packet / lane
     launch = check_launch(path, dependencies, executable)
     mode = "compare" if lane == "legacy" else "local"
@@ -472,9 +503,10 @@ def check_history(packet, lane, targets, dependencies, state, executable, native
           ["initialized", 0, original_genesis, dependencies["profile"]["sha256"]],
           "not the original genesis session")
     refused = {"provider-mismatch": ("provider", "joinsplit-signature-disagreement"),
+               "invalid-101": ("complete", "joinsplit-signature"),
                "malformed-phgr": ("complete", "historical-receipts")}
     observations = []
-    for want, sent, got in zip(frames(packet, lane, native), rows(path / "stdin.jsonl"), replies, strict=True):
+    for want, sent, got in zip(frames(packet, lane, native, negative), rows(path / "stdin.jsonl"), replies, strict=True):
         name = want["request"]["id"]
         exact(sent, want, f"{name}: displaced original request/receipts")
         exact(fields(got, *modes), modes, f"{name}: wrong reported history modes")
@@ -485,13 +517,16 @@ def check_history(packet, lane, targets, dependencies, state, executable, native
             exact([got["status"], got["kind"], got["code"]], ["refused", *refused[name]], f"{name}: wrong failure boundary")
             exact([got["retained"], got["installed"], got["modern"]], [True, before, modern], f"{name}: published on failure")
             require("sproutCompletion" not in got, f"{name}: refused block reported Sprout completion")
-            if name == "provider-mismatch":
+            if name in ("provider-mismatch", "invalid-101"):
+                exact(got["pureFinish"], {"status": "staged-refused"}, "signature gate did not stop before completion")
                 target = targets["original-101"]
                 ordinal = target["owner"]["txIndex"]
-                exact(got["preparedJobs"], target["jobs"], "disagreement is not for the selected original")
-                exact([got["ordinal"], got["detail"]], [ordinal, {"txIndex": ordinal, **fields(
-                    target["input"], "adapter", "revision", "publicKey", "signature", "sighash")}],
-                    "disagreement attributed to a different operation")
+                terminal = sent["finalize"]["receipts"][-1]
+                changed = fields(terminal["job"], "blockHash", "rawSha256")
+                exact(got["preparedJobs"], [job | changed for job in target["jobs"]], "foreign signature refusal")
+                exact([got["ordinal"], got["detail"]], [ordinal, {"txIndex": ordinal, "adapter": "sodium1015",
+                    **fields(terminal["sproutSignature"], "revision", "publicKey", "signature", "sighash")}],
+                    "signature refusal attributed to a different operation")
             observations.append(dict(id=name, status="refused", kind=got["kind"], code=got["code"]))
             continue
         header = want["finalize"]["receipts"][0]["job"]
@@ -559,9 +594,10 @@ def check(packet):
                                 verdicts={name: valid for name, _, valid in cases}),
               "linuxComparisons": {}}
     for lane in ("legacy", "modern"):
-        native, provenance = linux_compare(packet, lane, targets)
+        native, provenance, negative = linux_compare(packet, lane, targets)
         result["linuxComparisons"][lane] = provenance
-        result[lane] = check_history(packet, lane, targets, dependencies(packet, lane), states, runtime["actor"], native)
+        result[lane] = check_history(packet, lane, targets, dependencies(packet, lane), states,
+                                     runtime["actor"], native, negative)
     return result
 
 
@@ -596,11 +632,11 @@ def capture_history(options, name, targets, argv):
         dest.mkdir(parents=True)
         for artifact in ("launch.json", "stdin.jsonl", "stdout.jsonl", "stderr"):
             shutil.copyfile(source / artifact, dest / artifact)
-    native, _ = linux_compare(packet, name, targets)
+    native, _, negative = linux_compare(packet, name, targets)
     mode = "compare" if name == "legacy" else "local"
     command = [argv["actor"], argv["sha"], argv["blake"], "--local-sprout", str(packet / INITIALIZE[name]),
                "--note-tree", argv["note"], f"--{mode}-joinsplit-signature", name]
-    run(packet / name, command, frames(packet, name, native), options.project, dependencies(packet, name))
+    run(packet / name, command, frames(packet, name, native, negative), options.project, dependencies(packet, name))
 
 
 def capture(options):
@@ -623,7 +659,7 @@ def main():
                       help="Lean root of the linked coherent checkout")
     for name in ("legacy", "modern"):
         live.add_argument("--linux-" + name, type=lambda path: Path(path).resolve(strict=True),
-                          help=f"source-matched Linux {name} exchange directory (raw streams plus launch.json)")
+                          help=f"Linux {name} compare-signatures exchange (raw streams plus launch.json)")
     options = cli.parse_args()
     print(wire(capture(options) if options.mode == "capture" else check(options.packet)).decode(), end="")
 
