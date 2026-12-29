@@ -210,6 +210,79 @@ def stage_inputs(out, source, prior, fork, controls):
     (out / 'fork/heavy600.raw').write_bytes(bytes.fromhex((fork / 'Deployment/fork/h600.hex').read_text()))
 
 
+    prepare_fork(out, controls)
+
+
+# The original deployment corpus predates typed Sprout/V4 details. Keep its
+# raw blocks, receipt verdicts, jobs, clock and state oracle immutable. The
+# pre-NU5 authority uses the same applicability rule as nu8_funded_prefix;
+# seven later native calls were refreshed against the live deployment.
+FORK_QUERIES = {'requests.jsonl': 'fd6a71c5f6cea6cc071d7c4faf964b3730618fa41311e355247e05f373423d34',
+                'replies.jsonl': '32370c17c87da6a8fa90c0ec3840fbe94653425f3c451d9fc588f8cb217a6121'}
+
+
+def early_rules(path):
+    consensus = decode(path.read_bytes())['consensus']
+    consensus['activations'].pop('nu8', None)
+    consensus.pop('nu7')
+    streams = consensus['subsidy']['fundingStreams']
+    consensus['subsidy']['fundingStreams'] = [s for s in streams if s['startHeight'] < 108]
+    return consensus
+
+
+def fork_replay(inputs):
+    legacy, fork = inputs / 'legacy', inputs / 'fork'
+    equal(early_rules(legacy / 'profile.json'), early_rules(fork / 'profile.json'), 'pre-NU5 deployment semantics')
+    for name, digest in FORK_QUERIES.items():
+        equal(seal(fork / name)['sha256'], digest, 'fresh historical authorization exchange')
+    sent, received = (iter(map(decode, (fork / name).read_bytes().splitlines())) for name in FORK_QUERIES)
+
+    def exchange(command, **request):
+        equal(next(sent), dict(schemaVersion=2, command=command, **request), 'fork refresh request')
+        got = next(received)
+        equal(got['outcome'], 'closed' if command == 'close' else 'ok', 'fork refresh response')
+        return got
+
+    pin = PINS['fork/profile.json']
+    equal(exchange('hello')['profileSha256'], pin, 'fork refresh profile')
+    fields = {2: 'sproutSignature', 5: 'sproutProof', 6: 'saplingV4Authorization'}
+    with (legacy / 'advance.jsonl').open('rb') as prior, (fork / 'advance.jsonl').open('rb') as original:
+        for h, row in enumerate(map(decode, original), 1):
+            frame, = row['blocks']
+            old = frame['finalize']['receipts']
+            selected = [r for r in old if r['job']['kind'] in fields and 'saplingAuthorization' not in r]
+            if h < 108:
+                base, = decode(next(prior))['blocks']
+                equal(frame['request']['sourceHex'], base['request']['sourceHex'], 'pre-NU5 original block')
+                jobs = [r['job'] for r in base['finalize']['receipts']]
+                require(all(j['profileSha256'] == PINS['legacy/profile.json'] for j in jobs), 'original job profile')
+                equal([r['job'] for r in old], [dict(j, profileSha256=pin) for j in jobs], 'pre-NU5 job schedule')
+                fresh = [dict(r, job=dict(r['job'], profileSha256=pin)) for r in base['finalize']['receipts']
+                         if r['job']['kind'] in fields]
+            elif selected:
+                raw = frame['request']['sourceHex']
+                block = exchange('project', rawBlock=raw)['block']
+                equal(block['rawSha256'], hx(bytes.fromhex(raw)), 'refreshed source')
+                fresh = exchange('execute', jobs=[r['job'] for r in selected])['receipts']
+            else:
+                fresh = []
+            for previous, latest in zip(selected, fresh, strict=True):
+                key = fields[previous['job']['kind']]
+                extra = latest.pop(key)
+                equal(latest, previous, f'H{h}: changed historical verdict or context')
+                previous[key] = extra
+            yield wire(row)
+    exchange('close')
+    require(next(sent, None) is None and next(received, None) is None, 'unassociated fork exchanges')
+
+
+def prepare_fork(inputs, controls):
+    for name in FORK_QUERIES:
+        shutil.copyfile(controls / 'fork-inputs' / name, inputs / 'fork' / name)
+    with (inputs / 'fork/replay.jsonl').open('xb') as replay:
+        replay.writelines(fork_replay(inputs))
+
+
 def objects(inputs, domain):
     path = inputs / domain
     co = decode((path / 'profile.json').read_bytes())['consensus']
@@ -478,6 +551,8 @@ def invocation(lane, actors, sources):
     if lane.domain == 'legacy':
         argv.append('--legacy-h600')
     argv += ['inputs/' + lane.domain + '/' + f for f in ('profile.json', 'initialize.jsonl', 'advance.jsonl')]
+    if lane.domain == 'fork':
+        argv[-1] = 'inputs/fork/replay.jsonl'
     argv += ['@sha', '@blake', '@native', '@pq', actors['pq']['sha256'], sources[LOCK]['sha256'], '@shielded']
     if lane.worker == 'selection':
         argv.append('599' if lane.domain == 'legacy' else '505')
@@ -561,12 +636,15 @@ def run_lane(out, name, source, paths, argv, inputs, timeout):
                 history[step.label] = {k: latest.get(k) for k in ('owner', 'ticket')}
             code = pipe.finish()
         finally:
-            if process.returncode is None:
+            if process.poll() is None:
                 import signal
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                except PermissionError:
+                    if process.poll() is None:
+                        process.kill()
     equal(code, 0, name + ' process exit')
     return {'argv': argv, 'exit': code, 'files': {p.name: seal(p) for p in sorted(out.iterdir())}}
 
@@ -1056,9 +1134,13 @@ def provenance(source):
 
 
 def checked_inputs(out):
-    require({str(p.relative_to(out)) for p in out.rglob('*') if p.is_file()} == set(PINS), 'original input roster')
+    extra = {'fork/replay.jsonl', *('fork/' + name for name in FORK_QUERIES)}
+    require({str(p.relative_to(out)) for p in out.rglob('*') if p.is_file()} == set(PINS) | extra, 'original input roster')
     for name, pin in PINS.items():
         equal(seal(out / name)['sha256'], pin, name + ' original input seal')
+    with (out / 'fork/replay.jsonl').open('rb') as f:
+        for line, want in zip(f, fork_replay(out), strict=True):
+            equal(line == want, True, 'deployed historical prefix outside the checked receipt extension')
     return {domain: objects(out, domain) for domain in ('legacy', 'fork')}
 
 
