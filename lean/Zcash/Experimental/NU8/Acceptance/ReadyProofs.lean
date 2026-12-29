@@ -179,23 +179,23 @@ private theorem issue_state {q c w a trees mmr} (first second : Assurance) :
 authorization decisions produce the same state verdict, not the same audit
 or conditional journal. -/
 private theorem validateM_authorization_agrees (b : BatchBackend Id) (q : Scope)
-    (agrees : ∀ c w, (readBatch b c w).map Prod.fst = (readOrdinary b.ordinary c w).map Prod.fst) :
+    (agrees : ∀ c w, Economics.staged b.ordinary.send q = .ok c →
+      beginWithHeader q c (Header.checkM b.ordinary.header q c.prepared.block) = .ok w →
+      (readBatch b c w).map Prod.fst = (readOrdinary b.ordinary c w).map Prod.fst) :
     (validateBatchM b q).map Ready.after = (validateM b.ordinary q).map Ready.after := by
   simp only [validateBatchM,validateM,validateWithM,bind,pure]
   cases domain : admit q with
-  | error => simp [domain]
-  | ok unit =>
-    cases unit
-    simp only [domain]
+  | error => rfl
+  | ok admitted =>
+    cases admitted
     cases prep : Economics.staged b.ordinary.send q with
-    | error => simp [prep]
+    | error => rfl
     | ok c =>
-      simp only [prep]
       cases planned : beginWithHeader q c (Header.checkM b.ordinary.header q c.prepared.block) with
       | error => simp [planned]
       | ok w =>
         simp only [planned]
-        have same := agrees c w
+        have same := agrees c w prep planned
         cases first : readBatch b c w with
         | error f =>
           cases second : readOrdinary b.ordinary c w <;> simp_all [Except.map]
@@ -205,9 +205,9 @@ private theorem validateM_authorization_agrees (b : BatchBackend Id) (q : Scope)
           | ok right =>
             obtain ⟨a, cert⟩ := left
             obtain ⟨other, journal⟩ := right
-            simp only [first,second,Except.map,Except.ok.injEq,Prod.fst] at same
+            simp only [first,second,Except.map,Except.ok.injEq] at same
             subst other
-            simp only [first,second]
+            simp only
             split <;> try rfl
             split <;> try rfl
             split <;> try rfl

@@ -91,23 +91,123 @@ theorem authorize_audit_serial (build : Authorization.PQ.Build) (c : Economics.C
   rw [scan_individual]
   rfl
 
-/-- Subject to matched provider observations, completed strict audit and
-ordinary individual authorization have identical state verdicts. The
-hypothesis compares the primitive collection, not the candidate verdict. -/
+/-- Compare just the reached rows of a completed strict audit with the
+ordinary provider's individual observations. The strict collector checks
+each row before returning it; the ordinary native collector can return even
+a negative receipt for its later finisher. The suffix after such a receipt
+does not participate in this comparison. -/
+inductive AuditRows (p : Parallel.Plan) :
+    Nat → List MixedShielded.Job → List MixedShielded.Evidence →
+      Except MixedShielded.Failure (List (Reply p)) → Prop
+  | nil : AuditRows p i [] [] (.ok [])
+  | next (checked : check i j (.individual e mark : Reply p) = .ok ())
+      (tail : AuditRows p (i+1) js es result) :
+      AuditRows p i (j :: js) (e :: es) (result.map (.individual e mark :: ·))
+  | negative (checked : check i j (.individual e mark : Reply p) = .error .invalid) :
+      AuditRows p i (j :: js) (e :: es) (.error .invalid)
+  | residualNegative {g : Group p} {e : Residual} {spends : List Receipt}
+      (slot : g.position = i) (eligible : eligible g = true)
+      (associated : Residual.associated g e = true) (negative : e.accepted = false)
+      (ordinary : MixedShielded.association (.modern g.modern)
+        ⟨e.derived,e.proof :: (spends ++ [e.binding])⟩ = true) :
+      AuditRows p i (.modern g.modern :: js) (⟨e.derived,e.proof :: (spends ++ [e.binding])⟩ :: es)
+        (.error .invalid)
+
+private theorem ordinary_cons {p} (i j e mark js es) :
+    (check i j (.individual e mark : Reply p)).bind (fun _ => MixedShielded.scan js es) =
+      MixedShielded.scan (j :: js) (e :: es) := by
+  simp only [MixedShielded.scan,check]
+  split <;> try rfl
+  split <;> rfl
+
+/-- On original jobs, the ordinary ordered scan cannot continue past the
+first strict negative. This also covers a negative proof or Binding receipt
+that prevents the strict collector from even asking for SpendAuth decisions. -/
+theorem AuditRows.scan_eq {p i js es result} (matched : AuditRows p i js es result) :
+    result.bind (scan i js) = MixedShielded.scan js es := by
+  induction matched with
+  | nil => rfl
+  | @next i j e mark js es result checked tail ih =>
+    rw [← ordinary_cons (p := p) i j e mark, checked]
+    cases result <;> simpa [Except.map,Except.bind,scan,checked,bind] using ih
+  | @negative i j e mark js es checked =>
+    rw [← ordinary_cons (p := p) i j e mark, checked]
+    rfl
+  | @residualNegative i js es g e spends _ _ _ negative ordinary =>
+    have invalid : (e.proof :: (spends ++ [e.binding])).all Receipt.accepted = false := by
+      cases h : e.proof.accepted <;> cases b : e.binding.accepted <;>
+        simp_all [Residual.accepted]
+    simp only [Except.bind,MixedShielded.scan,ordinary,invalid,↓reduceIte,Bool.false_eq_true]
+
+/-- Only primitive observations and reached gates are matched. In particular
+`negative` pairs an early strict error with a *successful ordinary
+collection* containing a negative and therefore not yet authorized row.
+Matching recovery is needed only if every shielded row passed. -/
+inductive AuditCollection (build : Authorization.PQ.Build) (p : Parallel.Plan) :
+    Except Failure (Answers p) → Except Failure Acceptance.Answers → Prop
+  | commonRefusal (failure : Failure) : AuditCollection build p (.error failure) (.error failure)
+  | complete (matched : AuditRows p 0 p.shielded es (.ok rows)) :
+      AuditCollection build p (.ok ⟨scripts,old,rows,recovery⟩) (.ok ⟨scripts,old,es,recovery⟩)
+  | negative (transparent : Transparent.check p.owner.candidate.prepared build r.scripts r.old = .ok checked)
+      (matched : AuditRows p 0 p.shielded r.shielded (.error .invalid)) :
+      AuditCollection build p (.error (mixedError .invalid)) (.ok r)
+
+/-- A negative primitive is a consensus refusal only after the actual row
+association has checked. The other receipts need not all be positive. -/
+theorem AuditRows.negative_of_receipt {p : Parallel.Plan} {i j js e es}
+    (associated : MixedShielded.association j e = true)
+    (mark : Bool) {receipt : Receipt} (seen : receipt ∈ e.receipts)
+    (negative : receipt.accepted = false) :
+    AuditRows p i (j :: js) (e :: es) (.error .invalid) := by
+  apply AuditRows.negative (mark := mark)
+  have notAll : e.receipts.all Receipt.accepted ≠ true := by
+    intro all
+    rw [List.all_eq_true.mp all receipt seen] at negative
+    contradiction
+  simp [check,associated,notAll]
+
+/-- Internal decisions are compared without equating assurance journals,
+which have different operational interpretations. -/
+theorem AuditCollection.authorize_eq {build c w session realization limits strict ordinary}
+    (matched : AuditCollection build (Parallel.Plan.ofPrepared session realization limits c w.plan)
+      strict ordinary) :
+    strict.bind (authorizeBatch build _) = ordinary.bind (authorize build c w) := by
+  cases matched with
+  | commonRefusal => rfl
+  | complete rows =>
+    have shielded := rows.scan_eq
+    change finish _ _ = MixedShielded.finish w.plan _ at shielded
+    simp only [Except.bind,authorizeBatch,authorize]
+    rw [shielded]
+    rfl
+  | @negative checked r passed rows =>
+    have shielded := rows.scan_eq
+    have rejected : MixedShielded.finish w.plan _ = .error .invalid := shielded.symm
+    simp only [Except.bind,authorize,authorizeWith,rejected]
+    change Transparent.check c.prepared build r.scripts r.old = .ok checked at passed
+    rw [passed]
+    rfl
+
+private theorem keep_authorization (decision : Except Failure Authorized) (assurance : Assurance) :
+    ((decision.map (·,assurance)).map Prod.fst) = decision := by
+  cases decision <;> rfl
+
+/-- Under matched reached primitives, the default and strict validator
+agree on completed decisions and the full installed state. Availability,
+transport, interrupted runs and audit debits are not asserted equivalent. -/
 theorem validate_audit_serial (b : BatchBackend Id) (q : Scope)
-    (mark : MixedShielded.Evidence → Bool)
-    (matched : ∀ c (w : Work),
-      b.collect (Parallel.Plan.ofPrepared b.session b.realization b.limits c w.plan) =
-        (b.ordinary.collect c w.plan).map (fun r => Answers.individuals r mark)) :
+    (matched : ∀ c (w : Work), Economics.staged b.ordinary.send q = .ok c →
+      beginWithHeader q c (Header.checkM b.ordinary.header q c.prepared.block) = .ok w →
+      AuditCollection b.ordinary.build (Parallel.Plan.ofPrepared b.session b.realization b.limits c w.plan)
+        (b.collect (Parallel.Plan.ofPrepared b.session b.realization b.limits c w.plan))
+        (b.ordinary.collect c w.plan)) :
     (validateBatchM b q).map Ready.after = (validateM b.ordinary q).map Ready.after := by
   apply validateM_authorization_agrees
-  intro c w
-  simp only [readBatch,readOrdinary,matched,bind,pure]
-  cases observed : b.ordinary.collect c w.plan with
-  | error e => rfl
-  | ok r =>
-    simp only [Except.map,authorize_audit_serial]
-    cases authorize b.ordinary.build c w r <;> rfl
+  intro c w prepared planned
+  have h := (matched c w prepared planned).authorize_eq
+  simp only [readBatch,readOrdinary,bind,pure]
+  split <;> split <;> simp_all [Except.bind,keep_authorization]
+  all_goals first | exact h | rfl
 
 private theorem reply_at {p : Parallel.Plan} {r : Answers p} {i : Nat} {e : MixedShielded.Evidence}
     (atE : r.counterfactual.shielded[i]? = some e) :
