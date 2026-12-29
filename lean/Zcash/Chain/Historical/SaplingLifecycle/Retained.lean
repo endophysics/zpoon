@@ -17,6 +17,55 @@ open Zcash.Pools.Orchard.NoteTree (Sinsemilla)
 open SaplingTreeValidation (InitialRootAgreement)
 open SaplingAuthorization (Algorithms BalanceModel Witnesses)
 open ActionAuthorization (TxView)
+open CheckedHistory (AcceptedOccurrence)
+
+/-- The creator of an indexed Output in a prefix of a retained path. A
+matching projection is insufficient: this call uses the original bytes,
+parent, receipt time and complete accepted result of the indexed edge. -/
+structure RetainedSaplingCreator (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
+    (path : Branch.Path) (blocks : List AcceptedOccurrence) (site : SaplingOutputCoordinate)
+    (edge : Branch.Edge) (call : SaplingCreatorCall) : Prop where
+  withinPath : blocks <+: Branch.occurrences path
+  owned : path.records.reverse[site.blockIndex]? = some edge
+  parent : call.parent = edge.before
+  raw : site.block.raw = edge.source.raw
+  time : call.time = edge.source.receivedAt
+  result : call.result = edge.result
+  projected : SelectedSaplingCreator sha hash blocks site call
+
+/-- Identify the V4 creator directly from the retained edge's own view. -/
+theorem RetainedSaplingCreator.v4 {sha hash path blocks site edge call view}
+    (selected : RetainedSaplingCreator sha hash path blocks site edge call)
+    (indexed : edge.result.commitments.projection.view.transactions[site.ordinal]? = some (.v4 view)) :
+    ∃ source receipt plan, call.verification = .v4 source receipt plan ∧ source.transaction = view :=
+  selected.projected.v4 selected.projected.observed.observation.source.1.1.commitments.projection
+    (selected.result.symm ▸ indexed)
+
+structure VerifiedRetainedSaplingCreator (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
+    (path : Branch.Path) (blocks : List AcceptedOccurrence) (position : Nat) (leaf : BaseField)
+    (site : SaplingOutputCoordinate) (edge : Branch.Edge) (call : SaplingCreatorCall)
+    (model : SaplingCreatorModel) (assignment : Witnesses) (w : OutputWitness) : Prop where
+  callAt : RetainedSaplingCreator sha hash path blocks site edge call
+  verified : VerifiedSaplingCreator sha hash blocks position leaf site call model assignment w
+
+theorem RetainedSaplingCreator.verify {sha hash path blocks position leaf site edge call model}
+    (selected : RetainedSaplingCreator sha hash path blocks site edge call)
+    (origin : SaplingOutputAt sha hash blocks position leaf site)
+    (events : SaplingCreatorEvents model call) :
+    ∃ assignment w, VerifiedRetainedSaplingCreator sha hash path blocks position leaf site edge call model assignment w := by
+  obtain ⟨assignment, w, verified⟩ := origin.verifyCreator selected.projected events
+  exact ⟨assignment, w, selected, verified⟩
+
+theorem VerifiedRetainedSaplingCreator.openingOrFailure {sha hash path blocks site edge call model assignment opening}
+    {inputs : SpendInputs} {w : SpendWitness}
+    (creator : VerifiedRetainedSaplingCreator sha hash path blocks w.path.position.toNat w.oldCommitment.u
+      site edge call model assignment opening)
+    (spend : SpendMeaning Coordinates.group Concrete.primitives inputs w) :
+    SaplingOpening.Agrees opening w ∨ SaplingOpening.ExtractionAmbiguity opening w ∨
+      SaplingOpening.BindingFailure opening w := by
+  have leaf := (decodeBase_encodeBase w.oldCommitment.u).trans (congrArg some creator.verified.commitment.symm)
+  rw [← creator.verified.origin.encoded] at leaf
+  exact SaplingOpening.openingOrFailure creator.verified.meaning spend leaf creator.verified.origin.encoded
 
 /-- The selected original edge and its original parent are taken from one
 particular certified chronological path, not identified by a matching root. -/
@@ -37,7 +86,8 @@ variable {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation} {sinse
 private theorem retainedObservation (history : Branch.BranchHistory sha hash sinsemilla tree path)
     (owned : path.records.reverse[heightIndex]? = some edge) :
     FixedSaplingHistory sha hash tree ((Branch.occurrences path).take heightIndex) edge.before ∧
-      FixedSaplingStep sha hash tree edge.before edge.source.raw edge.source.receivedAt edge.result := by
+      FixedSaplingStep sha hash tree edge.before edge.source.raw edge.source.receivedAt edge.result ∧
+      edge.before.profile = path.state.profile := by
   induction history with
   | genesis _ => simp at owned
   | @step parent issued input result prior seen ih =>
@@ -46,7 +96,8 @@ private theorem retainedObservation (history : Branch.BranchHistory sha hash sin
     · rw [List.getElem?_append_left earlier] at owned
       have fits : heightIndex ≤ (parent.records.reverse.map Branch.occurrence).length := by simpa using earlier.le
       simp only [Branch.occurrences, List.reverse_cons, List.map_append, List.take_append_of_le_length fits]
-      exact ih owned
+      obtain ⟨history, observed, profile⟩ := ih owned
+      exact ⟨history, observed, profile.trans seen.sapling.frame.1.symm⟩
     · have last : heightIndex = parent.records.reverse.length := by
         have lt := (List.getElem?_eq_some_iff.mp owned).1
         simp only [List.length_append, List.length_singleton] at lt
@@ -57,7 +108,45 @@ private theorem retainedObservation (history : Branch.BranchHistory sha hash sin
       have size : parent.records.reverse.length = (parent.records.reverse.map Branch.occurrence).length := by simp
       simp only [Branch.occurrences, List.reverse_cons, List.map_append]
       rw [List.take_append_of_le_length size.le, List.take_of_length_le size.ge]
-      exact ⟨prior.sapling, seen.sapling⟩
+      exact ⟨prior.sapling, seen.sapling, seen.sapling.frame.1.symm⟩
+
+/-- A prefix can restrict eligible Output coordinates but cannot change which
+full edge is retained at one of those coordinates. -/
+theorem SaplingOutputAt.selectRetainedCreator {blocks position leaf site}
+    (origin : SaplingOutputAt sha hash blocks position leaf site)
+    (history : Branch.BranchHistory sha hash sinsemilla tree path)
+    (withinPath : blocks <+: Branch.occurrences path)
+    (initial : InitialRootAgreement tree path.state.profile) :
+    ∃ edge call, RetainedSaplingCreator sha hash path blocks site edge call := by
+  have within := (List.getElem?_eq_some_iff.mp origin.atBlock).1
+  obtain ⟨suffix, same⟩ := withinPath
+  have atBlock : (Branch.occurrences path)[site.blockIndex]? = some site.block := by
+    rw [← same, List.getElem?_append_left within]
+    exact origin.atBlock
+  have take : (Branch.occurrences path).take site.blockIndex = blocks.take site.blockIndex := by
+    rw [← same, List.take_append_of_le_length within.le]
+  simp only [Branch.occurrences, List.getElem?_map] at atBlock
+  cases owned : path.records.reverse[site.blockIndex]? with
+  | none => simp [owned] at atBlock
+  | some edge =>
+    have occurrence : Branch.occurrence edge = site.block := by simpa only [owned, Option.map_some, Option.some.injEq] using atBlock
+    have raw : site.block.raw = edge.source.raw := congrArg AcceptedOccurrence.raw occurrence.symm
+    obtain ⟨prior, observed, profile⟩ := retainedObservation history owned
+    have owner : saplingRecord edge.before site.block.raw edge.result = site.block := by
+      rw [raw]
+      exact occurrence
+    obtain ⟨call, parent, time, result, selected⟩ :=
+      origin.selectCreatorAtStep (take ▸ prior) (raw.symm ▸ observed) owner (profile.symm ▸ initial)
+    exact ⟨edge, call, ⟨suffix, same⟩, owned, parent, raw, time, result, selected⟩
+
+/-- Select an Output in the actual retained path, without a Spend or a
+publication premise. -/
+theorem retainedSaplingCreator {position leaf site}
+    (history : Branch.BranchHistory sha hash sinsemilla tree path)
+    (initial : InitialRootAgreement tree path.state.profile)
+    (origin : SaplingOutputAt sha hash (Branch.occurrences path) position leaf site) :
+    ∃ edge call, RetainedSaplingCreator sha hash path (Branch.occurrences path) site edge call :=
+  origin.selectRetainedCreator history ⟨[], List.append_nil _⟩ initial
 
 /-- Select the actual original Spend in a retained edge. The history used
 for its anchor and accounting is the edge's prefix, not the later tip. -/
@@ -71,7 +160,7 @@ theorem retainedSaplingLifecycle (history : Branch.BranchHistory sha hash sinsem
     (events : SaplingEventsAt model hash edge.result edge.source.raw ordinal) :
     ∃ call assignment w,
       RetainedSaplingLifecycle sha hash sinsemilla path heightIndex edge ordinal index tx transaction spend call model assignment w := by
-  obtain ⟨prior, observed⟩ := retainedObservation history owned
+  obtain ⟨prior, observed, _⟩ := retainedObservation history owned
   obtain ⟨call, assignment, w, accepted⟩ := observed.lifecycle prior initial atTx indexed atRow concrete protocol events
   exact ⟨call, assignment, w, history, owned, accepted⟩
 
@@ -194,24 +283,90 @@ theorem excludesSameNote {j edge' ord' i' tx' view' spend' call' model' ws' w'}
   selected.excludesRepeat other distinct
     (SaplingNullifier.sameNotePreimage opening otherOpening atPosition otherAtPosition keys)
 
+/-- At the Spend's chosen historical registration, obtain the creator's
+original verification transcript and opening without assuming events for
+any other execution with the same projected block. -/
+theorem matchCreator {n cut} {v4 : SaplingV4.ProofModel}
+    (atCut : RetainedSaplingAnchor sha hash ((Branch.occurrences path).take heightIndex) edge.before
+      spend.anchor call.inputs.anchor n cut)
+    (initial : InitialRootAgreement tree edge.before.profile) (positive : w.value ≠ 0)
+    (noCollision : ¬ SaplingPathCollision (((Branch.occurrences path).take heightIndex).take n) w)
+    (events : ∀ site creatorEdge creator,
+      SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site →
+      RetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) site creatorEdge creator →
+      SaplingCreatorEvents (model.creatorModel v4) creator) :
+    ∃ site creatorEdge creator ws opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site creatorEdge creator (model.creatorModel v4) ws opening ∧
+      (SaplingOpening.Agrees opening w ∨ SaplingOpening.ExtractionAmbiguity opening w ∨ SaplingOpening.BindingFailure opening w) := by
+  obtain ⟨site, origin⟩ := (selected.accepted.originOrCollision atCut positive).resolve_right noCollision
+  have profile := (retainedObservation selected.history selected.owned).2.2
+  obtain ⟨creatorEdge, creator, chosen⟩ :=
+    origin.selectRetainedCreator selected.history ((List.take_prefix _ _).trans (List.take_prefix _ _)) (profile ▸ initial)
+  obtain ⟨ws, opening, verified⟩ := chosen.verify origin (events site creatorEdge creator origin chosen)
+  exact ⟨site, creatorEdge, creator, ws, opening, verified, verified.openingOrFailure selected.accepted.meaning⟩
+
+/-- Ordinary opening and accounting use the same selected Spend assignment,
+with verification premises scoped to its actual retained creator. -/
+theorem consume {n cut} {v4 : SaplingV4.ProofModel}
+    (atCut : RetainedSaplingAnchor sha hash ((Branch.occurrences path).take heightIndex) edge.before
+      spend.anchor call.inputs.anchor n cut)
+    (initial : InitialRootAgreement tree edge.before.profile) (positive : w.value ≠ 0)
+    (noCollision : ¬ SaplingPathCollision (((Branch.occurrences path).take heightIndex).take n) w)
+    (events : ∀ site creatorEdge creator,
+      SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site →
+      RetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) site creatorEdge creator →
+      SaplingCreatorEvents (model.creatorModel v4) creator)
+    (unambiguous : ∀ site creatorEdge creator ws opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site creatorEdge creator (model.creatorModel v4) ws opening →
+      ¬ SaplingOpening.ExtractionAmbiguity opening w)
+    (binding : ∀ site creatorEdge creator ws opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site creatorEdge creator (model.creatorModel v4) ws opening →
+      ¬ SaplingOpening.BindingFailure opening w) :
+    ∃ site creatorEdge creator ws opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site creatorEdge creator (model.creatorModel v4) ws opening ∧
+      SaplingOpening.Agrees opening w ∧ edge.before.sapling.nullifiers[spend.nullifier]? = none ∧
+      Concrete.SpendEquations call.inputs w ∧ spend.nullifier = (Concrete.derive w).nullifier ∧
+      RedJubjub.SpendValid Coordinates.group model.red call.inputs.rk call.plan.message (call.signature.extract edge.source.raw) ∧
+      AccountedSaplingUse sha hash ((Branch.occurrences path).take heightIndex) edge.before edge.source.raw
+        edge.source.receivedAt edge.result ordinal tx transaction call.source call.receipt call.plan ∧
+      tx.saplingBalance = assignment.net ∧
+      let txs := edge.result.commitments.projection.block.transactions
+      edge.after.sapling.valueBalance = edge.before.sapling.valueBalance -
+        ((txs.take ordinal).map Transaction.saplingBalance).sum - assignment.net -
+        ((txs.drop (ordinal + 1)).map Transaction.saplingBalance).sum := by
+  obtain ⟨site, creatorEdge, creator, ws, opening, verified, outcome⟩ :=
+    selected.matchCreator atCut initial positive noCollision events
+  have agree := outcome.resolve_right fun failure =>
+    failure.elim (unambiguous _ _ _ _ _ verified) (binding _ _ _ _ _ verified)
+  have accepted := selected.accepted
+  exact ⟨site, creatorEdge, creator, ws, opening, verified, agree, accepted.freshParent, accepted.equations,
+    accepted.nullifier, accepted.signatureValid, accepted.selected.accounting, accepted.transactionAccounting.1,
+    accepted.installedBalance⟩
+
 /-- Two verified uses of the same original creator call get the same indexed
 opening from the same extractor. Its creator position is inherited from the
 shared chronological path even if the Spends chose different anchor cuts. -/
 theorem excludesVerifiedSameNote {j edge' ord' i' tx' view' spend' call' ws' w'}
     (other : RetainedSaplingLifecycle sha hash sinsemilla path j edge' ord' i' tx' view' spend' call' model ws' w')
     (distinct : (⟨heightIndex, ordinal, index⟩ : SaplingRepeat.Coordinate) ≠ ⟨j, ord', i'⟩)
-    {n n' : Nat} {site : SaplingOutputCoordinate} {creator : SaplingCreatorCall} {a b : Witnesses}
+    {n n' : Nat} {site : SaplingOutputCoordinate} {creatorEdge : Branch.Edge} {creator : SaplingCreatorCall} {a b : Witnesses}
     {first second : OutputWitness} {v4 : SaplingV4.ProofModel}
-    (creation : VerifiedSaplingCreator sha hash (((Branch.occurrences path).take heightIndex).take n)
-      w.path.position.toNat w.oldCommitment.u site creator (model.creatorModel v4) a first)
-    (otherCreation : VerifiedSaplingCreator sha hash (((Branch.occurrences path).take j).take n')
-      w'.path.position.toNat w'.oldCommitment.u site creator (model.creatorModel v4) b second)
+    (creation : VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+      w.path.position.toNat w.oldCommitment.u site creatorEdge creator (model.creatorModel v4) a first)
+    (otherCreation : VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take j).take n')
+      w'.path.position.toNat w'.oldCommitment.u site creatorEdge creator (model.creatorModel v4) b second)
     (opening : SaplingOpening.Agrees first w) (otherOpening : SaplingOpening.Agrees second w')
     (keys : SaplingNullifier.KeyConsistent w w') : False := by
-  have sameAssignment := Option.some.inj (creation.returned.symm.trans otherCreation.returned)
-  have atSecond := otherCreation.opening.atWitness
+  have sameAssignment := Option.some.inj (creation.verified.returned.symm.trans otherCreation.verified.returned)
+  have atSecond := otherCreation.verified.opening.atWitness
   rw [← sameAssignment] at atSecond
-  have sameOpening := Option.some.inj (creation.opening.atWitness.symm.trans atSecond)
+  have sameOpening := Option.some.inj (creation.verified.opening.atWitness.symm.trans atSecond)
   have liftPosition {m k : Nat} {pos : Nat} {leaf : BaseField}
       (origin : SaplingOutputAt sha hash (((Branch.occurrences path).take m).take k) pos leaf site) :
       saplingPosition ((Branch.occurrences path).take site.blockIndex) site.block.block site.ordinal site.index = pos := by
@@ -220,7 +375,7 @@ theorem excludesVerifiedSameNote {j edge' ord' i' tx' view' spend' call' ws' w'}
     have leK : site.blockIndex ≤ k := by omega
     have leM : site.blockIndex ≤ m := by omega
     simpa only [List.take_take, Nat.min_eq_left (Nat.le_min.mpr ⟨leK, leM⟩)] using origin.positionEq
-  have samePosition := (liftPosition otherCreation.origin).symm.trans (liftPosition creation.origin)
+  have samePosition := (liftPosition otherCreation.verified.origin).symm.trans (liftPosition creation.verified.origin)
   exact selected.excludesSameNote other distinct opening (sameOpening.symm ▸ otherOpening) rfl samePosition keys
 
 end RetainedSaplingLifecycle
@@ -251,7 +406,7 @@ theorem retainedV4SaplingLifecycle (history : Branch.BranchHistory sha hash sins
     (events : SaplingV4EventsAt v4Model alg red sha hash edge.before edge.source.raw edge.source.receivedAt edge.result ordinal tx view) :
     ∃ call ws w,
       RetainedV4SaplingLifecycle sha hash sinsemilla path heightIndex edge ordinal index tx view spend call v4Model alg red ws w := by
-  obtain ⟨prior, observed⟩ := retainedObservation history owned
+  obtain ⟨prior, observed, _⟩ := retainedObservation history owned
   obtain ⟨call, ws, w, accepted⟩ := observed.lifecycleV4 prior initial atTx indexed atRow events
   exact ⟨call, ws, w, history, owned, accepted⟩
 
@@ -314,6 +469,69 @@ theorem excludesRepeat {j edge' ord' i' tx' view' spend' call' model' alg' red' 
   SaplingRepeat.excludesRepeat selected.history.inventories.1 selected.insertion other.insertion distinct
     selected.accepted.nullifier other.accepted.nullifier
 
+/-- Select and verify the actual creator for this V4 Spend's own anchor.
+The creator proof assumptions concern only its exact retained call. -/
+theorem matchCreator {n cut} {creatorModel : SaplingCreatorModel}
+    (atCut : RetainedSaplingAnchor sha hash ((Branch.occurrences path).take heightIndex) edge.before
+      spend.anchor v4Call.inputs.anchor n cut)
+    (initial : InitialRootAgreement tree edge.before.profile) (positive : w.value ≠ 0)
+    (noCollision : ¬ SaplingPathCollision (((Branch.occurrences path).take heightIndex).take n) w)
+    (events : ∀ site creatorEdge creator,
+      SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site →
+      RetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) site creatorEdge creator →
+      SaplingCreatorEvents creatorModel creator) :
+    ∃ site creatorEdge creator ws opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site creatorEdge creator creatorModel ws opening ∧
+      (SaplingOpening.Agrees opening w ∨ SaplingOpening.ExtractionAmbiguity opening w ∨ SaplingOpening.BindingFailure opening w) := by
+  obtain ⟨site, origin⟩ := (selected.accepted.originOrCollision atCut positive).resolve_right noCollision
+  have profile := (retainedObservation selected.history selected.owned).2.2
+  obtain ⟨creatorEdge, creator, chosen⟩ :=
+    origin.selectRetainedCreator selected.history ((List.take_prefix _ _).trans (List.take_prefix _ _)) (profile ▸ initial)
+  obtain ⟨ws, opening, verified⟩ := chosen.verify origin (events site creatorEdge creator origin chosen)
+  exact ⟨site, creatorEdge, creator, ws, opening, verified, verified.openingOrFailure selected.accepted.meaning⟩
+
+/-- The ordinary V4 case reads the selected creator opening, and accounts
+for the same witness assignment that supplied the retained Spend. -/
+theorem consume {n cut} {creatorModel : SaplingCreatorModel}
+    (atCut : RetainedSaplingAnchor sha hash ((Branch.occurrences path).take heightIndex) edge.before
+      spend.anchor v4Call.inputs.anchor n cut)
+    (initial : InitialRootAgreement tree edge.before.profile) (positive : w.value ≠ 0)
+    (noCollision : ¬ SaplingPathCollision (((Branch.occurrences path).take heightIndex).take n) w)
+    (events : ∀ site creatorEdge creator,
+      SaplingOutputAt sha hash (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site →
+      RetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n) site creatorEdge creator →
+      SaplingCreatorEvents creatorModel creator)
+    (unambiguous : ∀ site creatorEdge creator ws opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site creatorEdge creator creatorModel ws opening →
+      ¬ SaplingOpening.ExtractionAmbiguity opening w)
+    (binding : ∀ site creatorEdge creator ws opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site creatorEdge creator creatorModel ws opening →
+      ¬ SaplingOpening.BindingFailure opening w) :
+    ∃ site creatorEdge creator ws opening,
+      VerifiedRetainedSaplingCreator sha hash path (((Branch.occurrences path).take heightIndex).take n)
+        w.path.position.toNat w.oldCommitment.u site creatorEdge creator creatorModel ws opening ∧
+      SaplingOpening.Agrees opening w ∧ edge.before.sapling.nullifiers[spend.nullifier]? = none ∧
+      Concrete.SpendEquations v4Call.inputs w ∧ spend.nullifier = (Concrete.derive w).nullifier ∧
+      SaplingV4.SpendValid v4Call.transcript.source.policy Coordinates.group red v4Call.inputs.rk
+        v4Call.transcript.plan.message (v4Call.row.spendAuthSigSpan.extract edge.source.raw) ∧
+      (∀ previous, (PoolEffects.sourceContributions tx previous).sapling.delta = -assignment.net) ∧
+      let txs := edge.result.commitments.projection.block.transactions
+      edge.after.sapling.valueBalance = edge.before.sapling.valueBalance -
+        ((txs.take ordinal).map Transaction.saplingBalance).sum - assignment.net -
+        ((txs.drop (ordinal + 1)).map Transaction.saplingBalance).sum := by
+  obtain ⟨site, creatorEdge, creator, ws, opening, verified, outcome⟩ :=
+    selected.matchCreator atCut initial positive noCollision events
+  have agree := outcome.resolve_right fun failure =>
+    failure.elim (unambiguous _ _ _ _ _ verified) (binding _ _ _ _ _ verified)
+  have accepted := selected.accepted
+  exact ⟨site, creatorEdge, creator, ws, opening, verified, agree, accepted.freshParent, accepted.equations,
+    accepted.nullifier, accepted.signatureValid, accepted.transactionAccounting.2, accepted.installedBalance⟩
+
 end RetainedV4SaplingLifecycle
 
 end V4
@@ -327,11 +545,11 @@ theorem publishedSaplingCreator {p : Branch.Interpreters} {root : Branch.Path} {
     (initial : InitialRootAgreement tree (Selection.publish check s key).book.current.active.state.profile)
     (origin : SaplingOutputAt p.sha p.blake (Branch.occurrences (Selection.publish check s key).book.current.active)
       position leaf site) :
-    ∃ call, SelectedSaplingCreator p.sha p.blake
-      (Branch.occurrences (Selection.publish check s key).book.current.active) site call := by
+    let path := (Selection.publish check s key).book.current.active
+    ∃ edge call, RetainedSaplingCreator p.sha p.blake path (Branch.occurrences path) site edge call := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, checked, _⟩ := Selection.publication managed sound success
   have history : Branch.BranchHistory p.sha p.blake p.sinsemilla tree (Selection.publish check s key).book.current.active :=
     fixed ▸ checked
-  exact origin.selectCreator history.sapling initial
+  exact retainedSaplingCreator history initial origin
 
 end Zcash.Validation.Historical.UtxoProvenance
