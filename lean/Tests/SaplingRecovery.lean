@@ -2195,7 +2195,6 @@ import all Zcash.Validation.Historical.SaplingRecoveryProofs
 import all Zcash.Validation.Historical.SaplingTreeOccurrenceProofs
 import all Zcash.Validation.Historical.SaplingTreePreparationProofs
 import all Zcash.Validation.Historical.SaplingTreeValidationProofs
-import all Zcash.Validation.Historical.SaplingV4Meaning
 import all Zcash.Validation.Historical.ScriptEcdsa
 import all Zcash.Validation.Historical.ScriptHashes
 import all Zcash.Validation.Historical.ScriptLocal
