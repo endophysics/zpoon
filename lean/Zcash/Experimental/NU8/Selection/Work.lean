@@ -157,7 +157,7 @@ structure Certified (m : Meaning) (root : Branch.Path) (i : Image) : Prop where
   suffix : Active m i.past i.suffix
   total : SourceTotal i.past (i.recent.map RetainedCore.Edge.source) i.work
 
-private theorem initial {m root} (h : Branch.Certified (primitives m) root) : Certified m root ⟨root,[]⟩ :=
+theorem Certified.initial {m root} (h : Branch.Certified (primitives m) root) : Certified m root ⟨root,[]⟩ :=
   ⟨⟨[],.here⟩,h,rfl,rfl,by simp,.root rfl,.base (Zcash.Chain.Historical.Selection.stored_total h)⟩
 
 variable {m : Meaning} {v : Validators Id} {root : Branch.Path} {session : Nat}
@@ -169,46 +169,60 @@ def Image.batchEntries (i : Image) : List OwnedEntry := i.recent.flatMap (·.che
 theorem Image.batchEntries_exact (i : Image) : i.batchEntries.map OwnedEntry.observation = i.batch := by
   simp only [Image.batchEntries,Image.batch,List.map_flatMap,Ready.batch,Assurance.batch]
 
+theorem advanceHistorical {c : Controller} {x : Request} {old : Branch.Checked (historicalParent c) x.block}
+    (prior : Certified m root c.active.image)
+    (lane : route c.active.image = .ok .historical)
+    (obs : Branch.Observed (primitives m).sha (primitives m).blake
+      (primitives m).sinsemilla (primitives m).pedersen (Branch.recorded old)) :
+    Certified m root ⟨(Branch.install old).active,[]⟩ ∧
+      c.active.image.work < (⟨(Branch.install old).active,[]⟩ : Image).work := by
+  have installed : Branch.Certified (primitives m) (Branch.install old).active := .step prior.past obs
+  obtain ⟨es,fwd⟩ := prior.forward
+  have profile := (Branch.journal_of_source obs.source).profile_preserved.trans prior.deployment
+  refine ⟨⟨⟨es ++ [Branch.recorded old],.next fwd obs⟩,installed,profile,profile,
+    by simp,.root rfl,.base (Zcash.Chain.Historical.Selection.stored_total installed)⟩,?_⟩
+  have empty := (route_old lane).1
+  have strict := Zcash.Chain.Historical.Selection.edge_strict obs.source
+  simp only [Image.work,Image.phase,empty]
+  exact strict
+
+theorem advanceModern {c : Controller} {x} {ok : Ready (modernScope c x)}
+    (prior : Certified m root c.active.image)
+    (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
+    (st : ModernStep m (modernScope c x) ok.after) :
+    Certified m root (extend c.active.image c.generation x.block.source ok) ∧
+      c.active.image.work < (extend c.active.image c.generation x.block.source ok).work := by
+  obtain ⟨w,contribution,eq⟩ := st.work
+  change ok.after.chainWork = c.active.image.phase.view.chainWork + w at eq
+  rw [← work_view] at eq
+  have score : (extend c.active.image c.generation x.block.source ok).work =
+      c.active.image.work + w := eq
+  have positive := contribution.positive
+  refine ⟨⟨prior.forward,prior.past,prior.deployment,
+    st.profile.trans ((profile_view _).symm.trans prior.profile),?_,
+    .next prior.suffix ok st.sound,?_⟩,by rw [score]; omega⟩
+  · intro _
+    obtain ⟨a,admissible,_,alternatives⟩ := route_new lane
+    rcases alternatives with ⟨empty,cut,_⟩ | ⟨nonempty,_⟩
+    · have activation := admissible.2.1.1
+      rw [← cut] at activation
+      have domain := st.supported.1
+      simp only [modernScope,scope,Image.height,Image.profile,Image.phase,empty,
+        RetainedCore.Phase.view] at domain activation
+      exact ⟨activation,domain⟩
+    · exact prior.cut nonempty
+  · rw [score]
+    exact .step prior.total contribution
+
 private theorem advanceWith {c : Controller} {x i}
     (historical : Branch.Refines (primitives m) (v.historical c.session))
     (modern : ∀ q ok, v.modern c.session q = .ok ok → ok.batch ⊆ i.batch → ModernStep m q ok.after)
     (prior : Certified m root c.active.image) (step : Issued v c x i) :
     Certified m root i ∧ c.active.image.work < i.work := by
   cases step with
-  | historical old lane checked =>
-    have obs := historical _ _ _ checked
-    have ext := Branch.construction historical prior.past checked
-    obtain ⟨es,fwd⟩ := prior.forward
-    have profile := ext.1.profile_preserved.trans prior.deployment
-    refine ⟨⟨⟨es ++ [Branch.recorded old],.next fwd obs⟩,ext.2.1,profile,profile,
-      by simp,.root rfl,.base (Zcash.Chain.Historical.Selection.stored_total ext.2.1)⟩,?_⟩
-    have empty := (route_old lane).1
-    have strict := Zcash.Chain.Historical.Selection.edge_strict obs.source
-    simp only [Image.work,Image.phase,empty]
-    exact strict
+  | historical old lane checked => exact advanceHistorical prior lane (historical _ _ _ checked)
   | modern ok lane _ checked =>
-    have st := modern _ _ checked (fun _ found => List.mem_append_left _ found)
-    obtain ⟨w,contribution,eq⟩ := st.work
-    change ok.after.chainWork = c.active.image.phase.view.chainWork + w at eq
-    rw [← work_view] at eq
-    have score : (extend c.active.image c.generation x.block.source ok).work =
-        c.active.image.work + w := eq
-    have positive := contribution.positive
-    refine ⟨⟨prior.forward,prior.past,prior.deployment,
-      st.profile.trans ((profile_view _).symm.trans prior.profile),?_,
-      .next prior.suffix ok st.sound,?_⟩,by rw [score]; omega⟩
-    · intro _
-      obtain ⟨a,admissible,_,alternatives⟩ := route_new lane
-      rcases alternatives with ⟨empty,cut,_⟩ | ⟨nonempty,_⟩
-      · have activation := admissible.2.1.1
-        rw [← cut] at activation
-        have domain := st.supported.1
-        simp only [modernScope,scope,Image.height,Image.profile,Image.phase,empty,
-          RetainedCore.Phase.view] at domain activation
-        exact ⟨activation,domain⟩
-      · exact prior.cut nonempty
-    · rw [score]
-      exact .step prior.total contribution
+    exact advanceModern (x := x) prior lane (modern _ _ checked (fun _ found => List.mem_append_left _ found))
 
 theorem advance {c : Controller} {x i} (laws : Refines m v) (prior : Certified m root c.active.image)
     (step : Issued v c x i) : Certified m root i ∧ c.active.image.work < i.work :=
@@ -230,7 +244,7 @@ theorem Valid.certified_outside {p} (h : Valid v root session p)
     (base : Branch.Certified (primitives m) root) (laws : RefinesOutside m v)
     (safe : ¬ TranscriptBad p.image.batch) : Certified m root p.image := by
   induction h with
-  | start => exact initial base
+  | start => exact Certified.initial base
   | @next prior generation x trace ok checked ih =>
     have step := issued checked
     have before : ¬ TranscriptBad prior.image.batch := by
@@ -242,7 +256,7 @@ theorem Valid.certified_outside {p} (h : Valid v root session p)
 theorem Valid.certified {p} (h : Valid v root session p)
     (base : Branch.Certified (primitives m) root) (laws : Refines m v) : Certified m root p.image := by
   induction h with
-  | start => exact initial base
+  | start => exact Certified.initial base
   | next _ _ success ih => exact (advance laws ih (issued success)).1
 
 /-- The journal and the two checked spines contain exactly the same ordered
