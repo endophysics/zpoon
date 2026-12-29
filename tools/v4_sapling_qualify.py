@@ -9,15 +9,13 @@ import shutil
 import subprocess
 
 from orchard_action_context import _session
-from v4_sapling_read import (ABSOLUTE, ADAPTER, FIELD, PARENT, PROFILE, RECEIVED, SELECTED, TARGETED,
+from v4_sapling_read import (ABSOLUTE, ADAPTER, FIELD, NATIVE_PROGRAM, NATIVE_REVISION, PARENT, PROFILE,
+    RECEIVED, SELECTED, TARGETED,
     attempt, bad_native, check_actor, check_bundles, checked_controls, dump, exact, fixture, frame, identity,
     check_history_source, load, material, original, poisoned, read_targeted, success, target_plan, wire,
     worker_projection, worker_tree)
 from v4_sapling_reference import check_job
 from utxo_provenance_reference import read_original
-
-NATIVE_REVISION = '134e13ffe33c63047529ece3f3e2de3928e3c4d5'
-NATIVE_RUN_SHA256 = '1e91f709581afded6197ac6e8bf8f43a3290f9e697c6910480da08422f0d2088'
 
 
 def native_argv(native, mode, packet):
@@ -53,7 +51,7 @@ def targeted(packet, native, blocks, bad, consensus, trace, env):
         program = identity(native)
         dump(packet / f'{tag}-native.launch.json', dict(argv=argv, exit=result.returncode,
              program=program, arch=platform.machine(),
-             revision=NATIVE_REVISION if program['sha256'] == NATIVE_RUN_SHA256 else None,
+             revision=NATIVE_REVISION if program == NATIVE_PROGRAM else None,
              streams={p.name: identity(p) for p in (sent, got, err)}))
     dump(packet / 'selected.json', read_targeted(packet))
 
