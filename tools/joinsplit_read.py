@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from hashlib import sha256
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import signal
 import subprocess
@@ -13,7 +12,7 @@ import sys
 import tarfile
 import tempfile
 from joinsplit_controls import controls
-from joinsplit_qualification import equal, identity, legacy, lines, load, mixed, mutation, primitive, require, wire
+from joinsplit_qualification import digest, equal, identity, legacy, load, mixed, mutation, primitive, require, select, wire
 from joinsplit_reference import GROTH16_SHA256, PHGR_SHA256
 
 EVIDENCE_PACKETS = ("phgr-primitives", "funded-primitives", "mixed-primitives",
@@ -24,6 +23,23 @@ READER_MODULES = ("joinsplit_reference.py", "joinsplit_fixture.py", "joinsplit_f
                   "v3_cases.py", "v4_cases.py", "utxo_provenance_reference.py",
                   "mixed_block_reference.py", "zip229_reference.py", "zip244_reference.py",
                   "observations.py", "source_identity.py", "upgrade_identities.py")
+
+MAX_ARCHIVE_BYTES = 200_000_000
+ARM64 = "Mach-O 64-bit executable arm64"
+# Original campaign build records and independent identities of the shared
+# native providers. An inventory reseal cannot change which actor ran a lane.
+BUILD_RECORDS = {
+    "provenance/legacy-build.json": "f650b9f3e2bdaa6a17b862fc3052643d40982ab7843e76aeae7045739a40043e",
+    "provenance/main-actors.json": "ece1527d4043904910d1d721189c179e8ad4815ebaa73fbad27fa2ef341adc12",
+    "provenance/prover-build.json": "f9222319ff382f1d25491ad586b673fe3ed962f069177ab768184a73ecb181ce",
+    "mutation/build.json": "5f3c897acc264920b4a2fd12973c6713c2dec41a53dcc77f9b04932eeaa3fd91",
+}
+MODERN = dict(bytes=78768320, sha256="1e91f709581afded6197ac6e8bf8f43a3290f9e697c6910480da08422f0d2088", type=ARM64)
+BRANCH_PROVIDERS = dict(
+    note_worker=MODERN,
+    sha=dict(bytes=622256, sha256="d99c805afda044758e3eaf5ccc985c2488145f516a22a91dc1776b16833994ea", type=ARM64),
+    blake=dict(bytes=642976, sha256="6f12f96cdcb2010d27f041f8ce4f8ef789332e7def2ba29f80651137ac8e8bdf", type=ARM64),
+)
 
 
 def excluded_executable(path: Path) -> bool:
@@ -41,8 +57,43 @@ def _record_excluded(path: Path, rel: str) -> dict:
             **identity(path)}
 
 
-def bundle(evidence: Path, tools: Path, archive: Path, *, origin_rev: str, origin_source: str) -> dict:
+def _pack(stage: Path, archive: Path) -> dict:
     archive.parent.mkdir(parents=True, exist_ok=True)
+    total = 0
+    # Host tar can synthesize AppleDouble companions outside the sealed inventory.
+    with tarfile.open(archive, "x:xz", format=tarfile.USTAR_FORMAT, preset=2) as output:
+        for item in sorted(stage.rglob("*")):
+            if item.is_file():
+                header = tarfile.TarInfo(item.relative_to(stage).as_posix())
+                header.size = item.stat().st_size
+                total += header.size
+                require(total <= MAX_ARCHIVE_BYTES, "uncompressed capsule exceeds 200MB limit")
+                with item.open("rb") as stream:
+                    output.addfile(header, stream)
+    info = identity(archive)
+    require(info["bytes"] <= MAX_ARCHIVE_BYTES, "compressed capsule exceeds 200MB limit")
+    return {"archive": str(archive), **info}
+
+
+def _unpack(archive: Path, stage: Path) -> None:
+    require(archive.stat().st_size <= MAX_ARCHIVE_BYTES, "compressed capsule exceeds 200MB limit")
+    total = 0
+    with tarfile.open(archive, "r|xz") as capsule:
+        for member in capsule:
+            rel = PurePosixPath(member.name)
+            require(member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and member.size >= 0
+                    and rel.parts and not rel.is_absolute() and ".." not in rel.parts
+                    and member.name == rel.as_posix() and "\\" not in member.name,
+                    f"unsafe capsule member: {member.name}")
+            total += member.size
+            require(total <= MAX_ARCHIVE_BYTES, "uncompressed capsule exceeds 200MB limit")
+            path = stage.joinpath(*rel.parts)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with capsule.extractfile(member) as source, path.open("xb") as target:
+                shutil.copyfileobj(source, target)
+
+
+def bundle(evidence: Path, tools: Path, archive: Path, *, origin_rev: str, origin_source: str) -> dict:
     with tempfile.TemporaryDirectory() as stage_dir:
         stage = Path(stage_dir)
         reader_dir = stage / "tools"
@@ -85,17 +136,61 @@ def bundle(evidence: Path, tools: Path, archive: Path, *, origin_rev: str, origi
             "artifacts": inventory,
         }
         (stage / "manifest.json").write_bytes(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")
-        # Host tar can synthesize AppleDouble companions outside the sealed inventory.
-        with tarfile.open(archive, "x:xz", format=tarfile.USTAR_FORMAT, preset=2) as output:
-            for item in sorted(stage.rglob("*")):
-                if item.is_file():
-                    header = tarfile.TarInfo(item.relative_to(stage).as_posix())
-                    header.size = item.stat().st_size
-                    with item.open("rb") as stream:
-                        output.addfile(header, stream)
-    info = identity(archive)
-    require(info["bytes"] <= 200_000_000, f"compressed capsule exceeds 200MB limit: {info['bytes']}")
-    return {"archive": str(archive), **info}
+        return _pack(stage, archive)
+
+
+def reissue(original: Path, tools: Path, archive: Path, *, reader_rev: str) -> dict:
+    """Replace only the maintained reader sources, not campaign data or its origin."""
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        _unpack(original, stage)
+        path = stage / "manifest.json"
+        manifest = load(path)
+        for name in ("joinsplit_read.py", "joinsplit_qualification.py"):
+            target = stage / "tools" / name
+            shutil.copyfile(tools / name, target)
+            manifest["tools"][name] = identity(target)
+        manifest["readback"] = {"readerRevision": reader_rev, "originalCapsule": identity(original)}
+        path.write_bytes(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")
+        return _pack(stage, archive)
+
+
+def _campaign_builds(ev: Path) -> dict:
+    builds = {}
+    for rel, pin in BUILD_RECORDS.items():
+        path = ev / rel
+        equal(identity(path)["sha256"], pin, f"foreign campaign build record: {rel}")
+        builds[rel] = load(path)
+    return builds
+
+
+def _check_campaign_launches(ev: Path, builds: dict) -> None:
+    def check(rel, actor, args):
+        launch = load(ev / rel)
+        equal(launch["executable"], actor, f"wrong campaign executable: {rel}")
+        equal([PurePosixPath(arg).name for arg in launch["argv"]], args, f"wrong campaign command: {rel}")
+        return launch
+
+    legacy = {**builds["provenance/legacy-build.json"]["program"], "type": ARM64}
+    actors = builds["provenance/main-actors.json"]["programs"]
+    retained_args = ["pedersen_branch", "sha256-batch", "blake2b256-batch", "historical-canopy-reference",
+                     "initialize.jsonl", "native", "--local-sprout", "--local-equihash", "0000000000.raw"]
+    for lane in ("phgr-primitives/calls", "legacy-installed/legacy-native"):
+        check(lane + "/launch.json", legacy,
+              ["historical-era-legacy", "primitives", "--profile", "profile.json", "--params", "parameters"])
+    for lane in ("funded-primitives", "mixed-primitives"):
+        check(f"{lane}/calls/launch.json", MODERN,
+              ["historical-canopy-reference", "--primitives", "--profile", "profile.json", "--prefix-index", "prefix.index.jsonl"])
+    for program, path, args in (
+        ("historical_worker", "historical-worker/launch.json", ["historical_worker"]),
+        ("pedersen_branch", "retained.launch.json", retained_args),
+    ):
+        actor = actors[program]
+        launch = check(f"legacy-installed/{path}", {**select(actor, ("bytes", "sha256")), "type": actor["architecture"]}, args)
+        if program == "pedersen_branch":
+            equal(launch["providers"], BRANCH_PROVIDERS, "wrong retained campaign providers")
+    mutant = check("mutation/mutant.launch.json", builds["mutation/build.json"]["executable"], retained_args)
+    equal(mutant["providers"], BRANCH_PROVIDERS, "wrong mutant campaign providers")
 
 
 def read(root: Path, *, skip_manifest: bool = False) -> dict:
@@ -121,6 +216,10 @@ def read(root: Path, *, skip_manifest: bool = False) -> dict:
     for item in ev.rglob("*"):
         if item.is_file() and excluded_executable(item):
             raise ValueError(f"relocated bundle unexpectedly contains executable: {item}")
+    builds = _campaign_builds(ev)
+    _check_campaign_launches(ev, builds)
+    equal(identity(ev / "provenance/sprout-verifying.key"), {"bytes": 1449, "sha256": PHGR_SHA256},
+          "wrong campaign PHGR verification key")
     phgr = primitive(ev / "phgr-primitives", "phgr")
     funded = primitive(ev / "funded-primitives", "funded")
     mixed_res = mixed(ev / "mixed-primitives")
@@ -137,18 +236,9 @@ def read(root: Path, *, skip_manifest: bool = False) -> dict:
           [f"JoinSplit {i}: pinned prover and proof verification completed" for i in range(3)], "missing prover/verifier observations")
     require(len(comp["statements"]) == 3 and comp["exit"] == 0 and comp["architecture"] == "arm64"
             and comp["publicKey"] == (component / "joinsplit-pubkey.bin").read_bytes().hex(), "component mismatch")
-    provenance = load(ev / "provenance/prover-build.json")
+    provenance = builds["provenance/prover-build.json"]
     equal(provenance["program"], comp["prover"], "proof fixture producer did not use measured executable")
     equal(provenance["source"], identity(Path(__file__).with_name("joinsplit_fixture.rs")), "foreign proof fixture source")
-    build = load(ev / "provenance/legacy-build.json")
-    equal({k: build["program"][k] for k in ("bytes", "sha256")},
-          {k: load(ev / "legacy-installed/legacy-native/launch.json")["executable"][k] for k in ("bytes", "sha256")},
-          "legacy install did not use recorded worker build")
-    actors = load(ev / "provenance/main-actors.json")["programs"]
-    for program, path in (("historical_worker", "historical-worker/launch.json"), ("pedersen_branch", "retained.launch.json")):
-        equal({k: actors[program][k] for k in ("bytes", "sha256")},
-              {k: load(ev / "legacy-installed" / path)["executable"][k] for k in ("bytes", "sha256")},
-              "wrong integrated actor build")
     return {
         "scope": "clean offline readback only (0 native executions during read)",
         "nativeExecutionsDuringRead": 0,
@@ -185,6 +275,11 @@ def _run() -> None:
     pack.add_argument("--tools", type=Path, default=Path(__file__).resolve().parent)
     pack.add_argument("--origin-rev", required=True)
     pack.add_argument("--origin-source", required=True)
+    rev = sub.add_parser("reissue")
+    rev.add_argument("original", type=Path)
+    rev.add_argument("archive", type=Path)
+    rev.add_argument("--tools", type=Path, default=Path(__file__).resolve().parent)
+    rev.add_argument("--reader-rev", required=True)
     check = sub.add_parser("read")
     check.add_argument("root", type=Path)
     check.add_argument("--raw-evidence", action="store_true")
@@ -196,6 +291,9 @@ def _run() -> None:
     if args.command == "bundle":
         print(json.dumps(bundle(args.evidence.resolve(), args.tools.resolve(), args.archive.resolve(),
                                 origin_rev=args.origin_rev, origin_source=args.origin_source), sort_keys=True))
+    elif args.command == "reissue":
+        print(json.dumps(reissue(args.original.resolve(), args.tools.resolve(), args.archive.resolve(),
+                                 reader_rev=args.reader_rev), sort_keys=True))
     elif args.command == "clean-check":
         print(json.dumps(clean_check(args.archive), sort_keys=True))
     elif args.command == "challenge":
@@ -204,57 +302,112 @@ def _run() -> None:
         print(json.dumps(read(args.root, skip_manifest=args.raw_evidence), sort_keys=True))
 
 
+def _relocated_read(stage: Path) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-B", str(stage / "tools/joinsplit_read.py"), "read", str(stage)],
+                          cwd=stage, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC"},
+                          capture_output=True, text=True, timeout=300)
+
+
 def clean_check(archive: Path) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
-        subprocess.run(["tar", "-xJf", str(archive.resolve()), "-C", str(stage)], check=True)
-        out = subprocess.check_output([sys.executable, str(stage / "tools/joinsplit_read.py"), "read", str(stage)],
-                                      cwd=str(stage), env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC",
-                                                           "PYTHONDONTWRITEBYTECODE": "1"}, text=True, timeout=300)
-        return json.loads(out)
+        _unpack(archive, stage)
+        result = _relocated_read(stage)
+        require(result.returncode == 0, f"clean relocated reader failed:\n{result.stderr}")
+        return json.loads(result.stdout)
 
 
 def challenge(archive: Path) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
-        subprocess.run(["tar", "-xJf", str(archive.resolve()), "-C", str(stage)], check=True)
+        _unpack(archive, stage)
         manifest_path = stage / "manifest.json"
         base_manifest = manifest_path.read_bytes()
-        manifest = load(manifest_path)
-        target = stage / "evidence/mixed-primitives"
-        responses, launch = (target / "calls" / name for name in ("stdout.jsonl", "launch.json"))
-        baseline_responses, baseline_launch = responses.read_bytes(), launch.read_bytes()
+        ev = stage / "evidence"
+        mixed_calls = ev / "mixed-primitives/calls"
         report = {}
 
         def expect(name: str, message: str):
+            result = _relocated_read(stage)
+            last_line = result.stderr.rstrip().splitlines()[-1:]  # no stderr if the reader wrongly accepted
+            equal((result.returncode, result.stdout, last_line),
+                  (1, "", ["ValueError: " + message]), f"{name}: reader did not reject for the semantic reason")
+            report[name] = message
+
+        def reseal(name, message, edits):
+            originals = {path: path.read_bytes() for path in edits}
+            manifest = json.loads(base_manifest)
+            members = {entry["path"]: entry for entry in manifest["artifacts"]["present"]}
             try:
-                read(stage)
-            except ValueError as exc:
-                equal(str(exc), message, "reader challenge reached another failure")
-                report[name] = message
+                for path, content in edits.items():
+                    path.write_bytes(content)
+                    members[path.relative_to(ev).as_posix()].update(identity(path))
+                manifest_path.write_bytes(wire(manifest))
+                expect(name, message)
+            finally:
+                for path, content in originals.items():
+                    path.write_bytes(content)
+                manifest_path.write_bytes(base_manifest)
+
+        def stream(name, message, rel, row_number, mutate):
+            responses = ev / rel
+            rows = responses.read_bytes().splitlines(keepends=True)
+            row = json.loads(rows[row_number])
+            mutate(row)
+            rows[row_number] = wire(row)
+            raw = b"".join(rows)
+            # The launch seal and outer inventory must both agree with the new bytes.
+            if responses.name == "stdout.jsonl":
+                launch = responses.with_name("launch.json")
+                log = load(launch)
+                entry = log["streams"]
+                field = "stdout.jsonl"
             else:
-                raise ValueError(f"{name}: reader accepted contradictory evidence")
+                launch = responses.with_suffix("").with_suffix(".launch.json")
+                entry = log = load(launch)
+                field = "stdout"
+            entry[field] = {"bytes": len(raw), "sha256": digest(raw)}
+            reseal(name, message, {responses: raw, launch: wire(log)})
 
-        def seal_change(path: Path):
-            key = str(path.relative_to(stage / "evidence"))
-            [entry] = [row for row in manifest["artifacts"]["present"] if row["path"] == key]
-            entry.update(identity(path))
+        mixed_stream = "mixed-primitives/calls/stdout.jsonl"
 
-        # Refresh both stream and outer manifest digests, so the contradiction
-        # can only be caught by the independent original-byte comparison.
-        observed = lines(baseline_responses)
-        observed[2]["receipts"][3]["sproutProof"] = observed[2]["receipts"][1]["sproutProof"]
-        responses.write_bytes(b"".join(map(wire, observed)))
-        log = load(launch)
-        log["streams"]["stdout.jsonl"] = identity(responses)
-        launch.write_bytes(wire(log))
-        for path in (responses, launch):
-            seal_change(path)
-        manifest_path.write_bytes(wire(manifest))
-        expect("rehashedEqualCountForeignProof", "proof call 1:2 differs from original")
-        responses.write_bytes(baseline_responses)
-        launch.write_bytes(baseline_launch)
-        manifest_path.write_bytes(base_manifest)
+        def foreign_proof(row):
+            row["receipts"][3]["sproutProof"] = row["receipts"][1]["sproutProof"]
+
+        def failed_proof(row):
+            row["receipts"][-1]["sproutProof"] = row["receipts"][1]["sproutProof"]
+
+        def authorization_count(row):
+            row["receipts"][0]["proofs"] = 1
+
+        def continued_after_failure(row):
+            with (ev / mixed_stream).open("rb") as native:
+                for _ in range(2):
+                    native.readline()
+                positive = json.loads(native.readline())
+            row["receipts"].append(positive["receipts"][1])
+
+        stream("rehashedEqualCountForeignProof", "proof call 1:2 differs from original", mixed_stream, 2, foreign_proof)
+        stream("rehashedFailedProofObservation", "failed native call reported a success-only observation", mixed_stream, 6, failed_proof)
+        stream("rehashedAuthorizationProofCount", "transaction authorization performed proof work", mixed_stream, 2, authorization_count)
+        stream("rehashedWorkAfterFailure", "missing, surplus or resumed native work after failure", mixed_stream, 4, continued_after_failure)
+
+        launch = mixed_calls / "launch.json"
+        record = load(launch)
+        record["executable"] = load(ev / "phgr-primitives/calls/launch.json")["executable"]
+        reseal("rehashedSwappedExecutable", "wrong campaign executable: mixed-primitives/calls/launch.json",
+               {launch: wire(record)})
+
+        def stale_height(row):
+            row["height"] -= 1
+
+        def changed_retained_state(row):
+            row["state"]["nsmRaw"] += 1
+
+        stream("rehashedRetainedHeight", "retained ok reply differs at generation 105",
+               "legacy-installed/retained.stdout.jsonl", -1, stale_height)
+        stream("rehashedFailedReplacementPublishedState", "retained state changed after real PHGR failure",
+               "legacy-installed/retained.stdout.jsonl", -2, changed_retained_state)
 
         absent = stage / "evidence/phgr-primitives/H102.raw"
         material = absent.read_bytes()
@@ -262,6 +415,7 @@ def challenge(archive: Path) -> dict:
         expect("missingRequiredOriginal", "missing, repeated, or foreign packet member")
         absent.write_bytes(material)
 
+        manifest = json.loads(base_manifest)
         del manifest["tools"]["sprout_tree_reference.py"]
         manifest_path.write_bytes(wire(manifest))
         expect("missingHelperFromResealedInventory", "missing or surplus reader helpers")
