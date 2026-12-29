@@ -342,14 +342,14 @@ class Schedule:
         frame = residual(child.frame, [j for j in job_list(child.frame) if j['kind'] != SAPLING])
         revision = 0
 
-        def send(op, status, rank, *, issue=0, revise=0, progress=0, **fields):
+        def send(op, status, expected_rank, *, issue=0, revise=0, progress=0, **fields):
             nonlocal revision
             self.commands.append(dict(op='work' + op, generation=self.generation, revision=revision,
                                       observe=True, **fields))
             self.generation += issue
             revision += revise
             active = child if progress else base
-            result = dict(status=status, rank=rank, generation=self.generation, revision=revision,
+            result = dict(status=status, rank=expected_rank, generation=self.generation, revision=revision,
                           height=active.height, tip=active.tip, progress=progress)
             self.expected.append((f'{op}-{status}-{self.generation}', result, active, f'healthy-h{active.height}'))
 
@@ -357,7 +357,7 @@ class Schedule:
              genesis=init['block']['hash'], policy=dict(anchor='research', retainedFrom=0, maxUndo=None))
         send('Receive', 'pending', 1, revise=1, parent=0, sourceHex=frame['request']['sourceHex'],
              receivedAt=frame['receivedAt'])
-        send('Check', 'checked', 1, revise=1, issue=1, budget=1, block=frame)
+        send('Check', 'checked', 1, revise=1, issue=1, rank=1, budget=1, block=frame)
         self.accepted[gen + 1] = child
         send('Plan', 'checked', 1)
         send('Publish', 'stale', None, owner=[gen, revision], budget=1)
