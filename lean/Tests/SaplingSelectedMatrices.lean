@@ -1,4 +1,7 @@
+module
+
 import Zcash.Chain.Historical.SaplingSelectedCircuit
+meta import Zcash.Chain.Historical.SaplingSelectedCircuit
 
 open Zcash.Pools.Sapling Zcash.Pools.Sapling.Circuit Zcash.Validation.Historical.SaplingCircuit
 
@@ -18,7 +21,7 @@ private def checked {k : SaplingCircuitKind} (m : Artifact.Validated k) (dir : S
 
 /-- Run once per synthesis, not once per proof. These inputs are artificial
     circuit witnesses; a live transaction never supplies an assignment. -/
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   let [root] := args | throw (IO.userError "supply the SDK capture directory")
   let out ← load root .output "output"
   let spend ← load root .spend "spend"

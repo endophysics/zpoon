@@ -183,8 +183,15 @@ characterize exact encodings; `decodeKeyPrefix_iff` explicitly allows the
 remaining parameter file. `PreparedKey.verify_iff` and
 `checkSaplingProof_iff` conclude the individual reduced-pairing equation.
 They do not construct witnesses. The BLS12-381 implementation uses the
-pinned [EthLib port](../lean/vendor/NOTICE), not a pairing service.
-
+[EthLib port](https://github.com/ethereum/EthLib/tree/ed875221f0708d5dd52096020423ddbc54185de3)
+([CC0-1.0](../lean/Zcash/Primitives/EthLib/LICENSE-CC0)), not a pairing service.
+The field tower, groups, compression and pairing include the proof dependencies
+of `PairingAte`, `G2Compress` and `G2Subgroup`. Imports gain the
+`Zcash.Primitives` prefix; namespaces and the Mathlib pin are unchanged.
+Shared modules are reused, including `Base/Proofs/Except` without the four
+unused upstream lemmas. Hash-to-curve support for cofactor certificates is
+proof-only. The upstream Lake package, VCVio, consensus, BLS signatures and
+Ethereum precompiles are not selected.
 `Zcash.Validation.Historical.SaplingGroth16.checkOriginal` checks a
 single original V5/V6 inventory locally. The [history option](historical-validation.md#local-sapling-on-retained-branches)
 also compares the complete native batch receipt. `finish_sound` and

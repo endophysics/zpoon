@@ -1,6 +1,11 @@
+module
+
 import Zcash.Pools.Sapling.Circuit.ArtifactWire
 import Zcash.Pools.Sapling.Circuit.SystemStrict
 import Zcash.Runtime.LegacyIdentity.Sha256
+meta import Zcash.Pools.Sapling.Circuit.ArtifactWire
+meta import Zcash.Pools.Sapling.Circuit.SystemStrict
+meta import Zcash.Runtime.LegacyIdentity.Sha256
 
 open Lean Zcash.Pools.Sapling Zcash.Pools.Sapling.Statement
 open Zcash.Pools.Sapling.Circuit
@@ -128,7 +133,7 @@ private def toyControls : IO Unit := do
   IO.println "toy row controls: exact multiplicity, zero terms, bounds, canonical field, tag, and endpoint"
 
 /-- Supply the directory of the real SDK recorder artifacts, not a local fallback. -/
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "usage: SaplingCircuitArtifact <sdk-capture-dir>")
   toyControls
   runKind .output (dir ++ "/output")

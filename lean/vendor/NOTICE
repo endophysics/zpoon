@@ -58,15 +58,3 @@ Same source paths. Polynomial support ported to the selected Mathlib API.
 Fields/PrattCertificate retains the shared list certificate and its proof
 (section New), not the generator. Module port and import
 Mathlib.Tactic.NormNum.Prime.
-
-https://github.com/ethereum/EthLib
-ed875221f0708d5dd52096020423ddbc54185de3 (CC0-1.0)
-Ported to Zcash/Primitives/EthLib, beside the existing CC0 notice.
-Module names gain the Zcash.Primitives prefix; namespaces are unchanged.
-Shared modules already in that tree are reused, including Base/Proofs/Except
-(the pinned source's four extra, unused lemmas are not needed).
-Selected executable BLS12-381 field tower, groups, compression and pairing,
-with the transitive proof closure of PairingAte, G2Compress and G2Subgroup.
-Cofactor certificate witnesses import hash-to-curve support only on the proof side.
-No upstream Lake package, VCVio, consensus, BLS signature or Ethereum
-precompile API is selected. This port uses the existing Mathlib pin.
