@@ -117,13 +117,13 @@ def CollectorPath.log : CollectorPath p → Log
   | .native _ log .. => log
   | .batch config _ => config.log
 
-def CollectorPath.select : CollectorPath p → IO CollectorEngine
+noncomputable def CollectorPath.select : CollectorPath p → IO CollectorEngine
   | .native .. => pure .serial
   | .batch _ plan => match p.workers with
     | none => pure .serial
     | some _ => CollectorEngine.parallel <$> NU8ParallelPool.create plan
 
-private def scriptPrefix (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
+private noncomputable def scriptPrefix (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
     (scripts : ScriptEngine) : IO (Option NU8Transparent.Collected) := do
   let job := c.original.input.job
   let id := s!"{session}:{job}"
@@ -140,7 +140,8 @@ private def scriptPrefix (p : Providers) (session : Nat) (log : Log) (c : Econom
     ("old",.arr (t.old.records.toArray.map oldRecord))] ++ ·)
   return some t
 
-def CollectorPath.scripts (path : CollectorPath p) : IO (Option (CollectorEngine × NU8Transparent.Collected)) := do
+/-- Proof-only projection ending just before the transparent gate. -/
+noncomputable def CollectorPath.scripts (path : CollectorPath p) : IO (Option (CollectorEngine × NU8Transparent.Collected)) := do
   let engine ← path.select
   let reply ← scriptPrefix p path.session path.log path.candidate engine.scripts
   return reply.map fun t => (engine,t)
@@ -226,14 +227,14 @@ def BatchCollector.full {p h} (config : BatchCollector p h) : NU8BatchWire.Extra
 def BatchCollector.residual {p h} (config : BatchCollector p h) : NU8BatchWire.ExtraCheck :=
   batchResidualCheck config.observe
 
-def shieldedPrefix (p : Providers) (empty : Bool) :
+noncomputable def shieldedPrefix (p : Providers) (empty : Bool) :
     IO (NU8MixedShieldedWire.Limits × IO.Ref (List Json)) := do
   let trace ← IO.mkRef []
   let limits ← p.shieldedLimits.get
   unless empty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
   return (limits,trace)
 
-def batchPrefix {p h} (config : BatchCollector p h) (plan : Parallel.Plan) :
+noncomputable def batchPrefix {p h} (config : BatchCollector p h) (plan : Parallel.Plan) :
     IO (NU8BatchOwner.Token plan × NU8MixedShieldedWire.Limits × IO.Ref (List Json)) := do
   let (limits,trace) ← shieldedPrefix p plan.shielded.isEmpty
   let live ← NU8BatchOwner.begin h plan
@@ -243,13 +244,13 @@ def batchPrefix {p h} (config : BatchCollector p h) (plan : Parallel.Plan) :
 private def logShielded (log : Log) (rows : List Json) : IO Unit :=
   log.modify (("shielded",toJson rows) :: ·)
 
-def batchWireLog (log : Log) (trace : IO.Ref (List Json)) (result : Except Failure α) : IO Unit := do
+noncomputable def batchWireLog (log : Log) (trace : IO.Ref (List Json)) (result : Except Failure α) : IO Unit := do
   let rows ← trace.get
   match result with
   | .error _ => unless rows.isEmpty do logShielded log rows
   | .ok _ => logShielded log rows
 
-def nativeWireLog (log : Log) (trace : IO.Ref (List Json)) : IO Unit := do
+noncomputable def nativeWireLog (log : Log) (trace : IO.Ref (List Json)) : IO Unit := do
   let rows ← trace.get
   unless rows.isEmpty do logShielded log rows
 
@@ -342,7 +343,7 @@ theorem NativeShielded.unique {p session log candidate plan start}
   subst logB
   rfl
 
-def nativeRecoveryPrefix (p : Providers) (log : Log) (plan : MixedShielded.Plan)
+noncomputable def nativeRecoveryPrefix (p : Providers) (log : Log) (plan : MixedShielded.Plan)
     (es : List MixedShielded.Evidence) (rows : List Json) : IO (Option (IO.Ref (List Json))) := do
   if rows.isEmpty then logShielded log rows
   let .ok () ← checkBeforeRecovery p log plan es | return none
@@ -379,7 +380,7 @@ private theorem RecoveryEntry.unique {p} {path : CollectorPath p} {start engine 
       have eq := EST.Out.ok.inj (leftReady.symm.trans rightReady)
       exact ⟨rfl, Option.some.inj eq.1, eq.2⟩
 
-def logRecovery (log : Log) (trace : IO.Ref (List Json)) : IO Unit := do
+noncomputable def logRecovery (log : Log) (trace : IO.Ref (List Json)) : IO Unit := do
   log.modify (("recovery",toJson (← trace.get)) :: ·)
 
 /-- A selected recovery exchange, from the concrete wire and post-wire
