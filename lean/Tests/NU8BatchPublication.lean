@@ -1,9 +1,56 @@
 module
 
-public import Zcash.Experimental.NU8.Selection.BatchPublication
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Runtime.NU8Acceptance
+public import Zcash.Runtime.NU8BatchPublication
 
 open Zcash.Experimental.NU8
 open Acceptance Selection Parallel.SpendBatch
+open Zcash.Runtime Zcash.Runtime.NU8BatchPublication
+
+private def LocalHeaderValid (request : Header.Request) : Prop :=
+  (ProtocolEquihash.evaluate request).reply request = .result request true
+
+private theorem localHeaderLaw (command : Array String) (deadline : IO.Ref Nat) :
+    HeaderLaw LocalHeaderValid .lean command deadline := by
+  intro session log request returned
+  obtain ⟨s,t,ran⟩ := returned
+  change ProtocolEquihash.exchange (NU8Acceptance.observeEquihash session log) request none s =
+    .ok (.result request true) t at ran
+  unfold ProtocolEquihash.exchange at ran
+  obtain ⟨⟨⟩,_,_,reply⟩ := returned_bind ran
+  exact (EST.Out.ok.inj reply).1
+
+/-- Selecting the local header checker admits a specific validity predicate
+that rejects malformed headers. No law is required for another backend
+with the same final result, or even for another header implementation. -/
+example {m : Meaning} {p : NU8Acceptance.Providers} {session traces h q out}
+    (mode : p.headerMode = .lean) (sha : m.sha = Digest.sha)
+    (header : m.equihash = LocalHeaderValid)
+    (ok : Returned (batchAttempt p session traces h q) (.ok out))
+    (prior : Fidelity m q.before) (safe : ¬ TranscriptBad out.batch)
+    (observations : ∀ (a : BatchReadback p session h q out) (r : Reached a),
+      Batch.Boundary m p.scripts.pq.identity _ r.answers)
+    (trees : ∀ (a : BatchReadback p session h q out) (r : Reached a),
+      ShieldedState.Trees.construct m.pedersen m.sinsemilla r.work.effects.inputs = .ok r.trees) :
+    Source m q out.after ∧ ¬ m.equihash ⟨0,ByteArray.empty,0,0⟩ := by
+  refine ⟨batch_worker_sound prior ok (fun a r => ⟨sha,?_,observations a r,trees a r⟩) safe,?_⟩
+  · rw [mode,header]
+    exact localHeaderLaw p.headerCommand p.headerDeadline
+  · rw [header]
+    intro invalid
+    cases invalid
+
+/-- Branch source preservation uses the worker's actual split, with an
+individual meaning premise for ordinary returns only. -/
+example {m p session traces q out}
+    (ok : Returned (selectedAttempt p session traces q) (.ok out))
+    (ordinary : Returned (ordinaryAttempt p session traces q) (.ok out) → Preserves m q out.after)
+    (batch : ∀ h, p.batch = some h →
+      ∀ (a : BatchReadback p session h q out) (r : Reached a), Semantics m r)
+    (safe : ¬ TranscriptBad out.batch) : Preserves m q out.after :=
+  worker_source ok ordinary batch safe
 
 /-- Use the actual indexed acceptance return; no caller-side roster or
 counterfactual receipt reconstruction is part of this consumer. -/
@@ -27,6 +74,12 @@ example {m v root} (x : BatchPublication v)
   obtain ⟨t,maximum,_,_,_,state,_⟩ := x.sound registry current laws safe
   exact ⟨t,maximum,state⟩
 
+#print axioms Zcash.Runtime.NU8BatchPublication.batch_returned
+#print axioms Zcash.Runtime.NU8BatchPublication.BatchReadback.owner_claim
+#print axioms Zcash.Runtime.NU8BatchPublication.Reached.wire
+#print axioms Zcash.Runtime.NU8BatchPublication.batch_worker_sound
+#print axioms Zcash.Runtime.NU8BatchPublication.worker_readback
+#print axioms Zcash.Runtime.NU8BatchPublication.worker_source
 #print axioms Zcash.Experimental.NU8.Acceptance.Batch.validate_audit_serial
 #print axioms Zcash.Experimental.NU8.Acceptance.Batch.validate_sound
 #print axioms Zcash.Experimental.NU8.Acceptance.Batch.validateIO_sound
