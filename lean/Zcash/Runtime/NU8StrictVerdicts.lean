@@ -365,13 +365,17 @@ private theorem RowPrimitives.restrict {h : NU8BatchOwner.Handle} {live : NU8Bat
     fun c mem => found.individual c (included c mem)⟩
 
 set_option maxHeartbeats 1000000 in
-private theorem compareVisit {p : Parallel.Plan} {provider h}
+private theorem compareVisitUsing {p : Parallel.Plan} {provider h}
     {config : NU8StrictCollector.BatchCollector provider h} {live : NU8BatchOwner.Token p}
     {r packet s t out calls serial native}
     (ran : Visit h live config.full config.residual r packet s t out calls)
     (primitives : PacketPrimitives calls r packet native)
     (ordinary : decodeEvidence native = .ok serial)
-    (off : provider.localRedJubjub = false)
+    {source : MixedShielded.Job → MixedShielded.Evidence → Prop} (localSource : source r.job serial)
+    (fullNegative : ∀ {i j e s t reason}, source j e →
+      (∀ r, Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected r)) →
+      config.full i j e s = .ok (.error (.rejected reason)) t →
+      MixedShielded.association j e = true ∧ e.receipts.all Receipt.accepted = false)
     (onStart : ∀ call ∈ calls, NU8BatchOwner.StrictStart h live call.atWorld)
     (groupSlot : ∀ g, r.group = some g → r.job = .modern g.modern) :
     RowVerdict p serial r.job out := by
@@ -398,13 +402,14 @@ private theorem compareVisit {p : Parallel.Plan} {provider h}
     rw [same,groupSlot _ slot]
     exact .negative assoc falseReceipt rfl
   | fullCheck slot decoded reached =>
-    rw [primitive.full _ slot decoded]
+    have same := primitive.full _ slot decoded
+    rw [same]
     rename_i e decision
     cases decision with
     | error f =>
       rcases refusal_or_rejected f with stop | ⟨reason,rfl⟩
       · exact .stopped stop
-      obtain ⟨associated,negative⟩ := batchFull_negative off primitive.source reached
+      obtain ⟨associated,negative⟩ := fullNegative (same ▸ localSource) primitive.source reached
       exact .negative associated negative rfl
     | ok u => cases u; exact check_individual
   | residualNegative slot decoded cards associated reached negative =>
@@ -449,15 +454,30 @@ theorem WireVerdict.serial_rejected {p jobs i serial}
     (h : Batch.AuditRows p i jobs serial (.error .invalid)) :
     MixedShielded.scan jobs serial = .error .invalid := h.scan_eq.symm
 
-private theorem compareVisits {p : Parallel.Plan} {provider h}
+/-- A packet decoded or checked at a position reached by the typed audit
+loop. Merely receiving the rest of the frame does not visit its packets. -/
+inductive VisitPrefix {p : Parallel.Plan} (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
+    (full residual : NU8BatchWire.ExtraCheck) : List (Request p × Json) → World → Nat → Prop
+  | here (head : Visit h live full residual r packet s t out calls) :
+      VisitPrefix h live full residual ((r,packet)::rest) s 0
+  | later (head : Visit h live full residual r packet s t (.ok answer) calls)
+      (tail : VisitPrefix h live full residual rest t k) :
+      VisitPrefix h live full residual ((r,packet)::rest) s (k+1)
+
+private theorem compareVisitsUsing {p : Parallel.Plan} {provider h}
     {config : NU8StrictCollector.BatchCollector provider h} {live : NU8BatchOwner.Token p}
     {steps s t out calls i jobs serial} {packets : List Json}
     (ran : Visits h live config.full config.residual steps s t out calls)
-    (off : provider.localRedJubjub = false)
+    {source : MixedShielded.Job → MixedShielded.Evidence → Prop}
+    (fullNegative : ∀ {i j e s t reason}, source j e →
+      (∀ r, Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected r)) →
+      config.full i j e s = .ok (.error (.rejected reason)) t →
+      MixedShielded.association j e = true ∧ e.receipts.all Receipt.accepted = false)
     (ordered : steps.map (fun step => (step.1.job,step.1.position)) = jobs.zipIdx i)
     (count : steps.length = packets.length) (decoded : packets.mapM decodeEvidence = .ok serial)
     (primitives : ∀ (k : Nat) r packet native, steps[k]? = some (r,packet) → packets[k]? = some native →
-      PacketPrimitives calls r packet native)
+      VisitPrefix h live config.full config.residual steps s k →
+      PacketPrimitives calls r packet native ∧ (∀ e, decodeEvidence native = .ok e → source r.job e))
     (onStart : ∀ call ∈ calls, NU8BatchOwner.StrictStart h live call.atWorld)
     (groups : ∀ step ∈ steps, ∀ g, step.1.group = some g → step.1.job = .modern g.modern) :
     WireVerdict p jobs i serial out := by
@@ -476,7 +496,8 @@ private theorem compareVisits {p : Parallel.Plan} {provider h}
         obtain ⟨e,es,d,_,rfl⟩ := EthLib.Base.mapM_cons_ok.mp decoded
         simp only [List.map_cons,List.zipIdx_cons,List.cons.injEq,Prod.mk.injEq] at ordered
         obtain ⟨⟨rfl,pos⟩,tailOrder⟩ := ordered
-        have pair := compareVisit head (primitives 0 r packet native rfl rfl) d off onStart
+        obtain ⟨prim,localSource⟩ := primitives 0 r packet native rfl rfl (.here head)
+        have pair := compareVisitUsing head prim d (localSource e d) fullNegative onStart
           (groups (r,packet) (List.mem_cons_self ..))
         cases pair with
         | negative associated no semantic =>
@@ -493,20 +514,22 @@ private theorem compareVisits {p : Parallel.Plan} {provider h}
         obtain ⟨e,es,d,ds,rfl⟩ := EthLib.Base.mapM_cons_ok.mp decoded
         simp only [List.map_cons,List.zipIdx_cons,List.cons.injEq,Prod.mk.injEq] at ordered
         obtain ⟨⟨rfl,pos⟩,tailOrder⟩ := ordered
-        have prim := primitives 0 r packet native rfl rfl
-        have pair := compareVisit head
+        obtain ⟨prim,localSource⟩ := primitives 0 r packet native rfl rfl (.here head)
+        have pair := compareVisitUsing head
           { auditValid := prim.auditValid, ordinaryValid := prim.ordinaryValid
             evidence := fun e decoded => (prim.evidence e decoded).restrict
               (fun _ => List.mem_append_left _) }
-          d off (fun call mem => onStart call (List.mem_append_left _ mem))
+          d (localSource e d) fullNegative
+          (fun call mem => onStart call (List.mem_append_left _ mem))
           (groups (r,packet) (List.mem_cons_self ..))
         cases pair with
         | good associated yes =>
           have tailVerdict := ih tailOrder (by simpa using count) ds
-            (fun k r packet e atStep atEvidence =>
-              let prim := primitives (k+1) r packet e (by simpa using atStep) (by simpa using atEvidence)
-              { auditValid := prim.auditValid, ordinaryValid := prim.ordinaryValid
-                evidence := fun e decoded => (prim.evidence e decoded).restrict (fun _ => List.mem_append_right _) })
+            (fun k r packet e atStep atEvidence reached =>
+              let prim := primitives (k+1) r packet e (by simpa using atStep) (by simpa using atEvidence) (.later head reached)
+              ⟨{ auditValid := prim.1.auditValid, ordinaryValid := prim.1.ordinaryValid
+                 evidence := fun e decoded => (prim.1.evidence e decoded).restrict (fun _ => List.mem_append_right _) },
+                prim.2⟩)
             (fun call mem => onStart call (List.mem_append_right _ mem))
             (fun step mem => groups step (List.mem_cons_of_mem _ mem))
           cases tailVerdict with
@@ -654,8 +677,11 @@ private theorem wire_audit_serial {p h} {config : BatchCollector p h} {plan s lo
     have ⟨order,groups⟩ := wire_order built received
     have count := congrArg List.length order
     simp only [List.length_map,List.length_zipIdx] at count
-    exact compareVisits visited off order (count.trans ordinary.length_eq.symm) decoded
-      (matched _ _ _ _ built (beginning.symm ▸ received) (ending.symm ▸ eq.symm ▸ visited)) reached groups
+    exact compareVisitsUsing visited (source := fun _ _ => True)
+      (fun _ => batchFull_negative off) order (count.trans ordinary.length_eq.symm) decoded
+      (fun k r packet n step response _ =>
+        ⟨matched _ _ _ _ built (beginning.symm ▸ received) (ending.symm ▸ eq.symm ▸ visited)
+          k r packet n step response,fun _ _ => trivial⟩) reached groups
 
 private theorem visit_decoded {p : Parallel.Plan} {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
     {full residual r packet s t out calls}
