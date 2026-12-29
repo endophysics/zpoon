@@ -410,6 +410,7 @@ _HISTORICAL_IMPORTS = {
 }
 _HISTORICAL_PROOFS = {
     "SaplingCircuit": "Zcash.Chain.Historical.SaplingSelectedCircuit",
+    "SaplingConstruction": "Zcash.Pools.Sapling.Circuit.WitnessConstruction",
     "V4SaplingInputs": "Zcash.Validation.Historical.SaplingV4Meaning",
     "V4SaplingLifecycle": "Zcash.Chain.Historical.SaplingLifecycle",
     "SproutJoinSplit": "Zcash.Chain.Historical.SproutLocalJoinSplit",

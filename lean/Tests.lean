@@ -93,6 +93,7 @@ import Tests.SproutLifecycleComposition
 import Tests.SaplingBalancePremises
 import Tests.BellmanQAP
 import Tests.SaplingSetupAlgebra
+import Tests.SaplingSemanticProofClient
 import Tests.IronwoodRecovery
 import Tests.SaplingRecovery
 
