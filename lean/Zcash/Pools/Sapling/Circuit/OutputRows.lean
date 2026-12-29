@@ -90,7 +90,7 @@ theorem output_ephemeral_of_rows {s : System} {a : Assignment} (hs : Satisfied s
   obtain ⟨b, bs, eq⟩ := List.ne_nil_iff_exists_cons.mp ne
   have hmuls := hm'.1
   rw [eq] at hmuls
-  have hout := mul_reads a.get h1 b bs hgd (eq ▸ hb) hmuls
+  have hout := mul_reads a.get h1 b bs hgd (eq ▸ hb) (fun _ => false) hmuls
   have heqa : ((outputWitness a.get).ephemeralSecret.val : Nat) = bitsNat ((b :: bs).map (readBit ∘ a.get)) := by
     change (readWord a.get outputLayout.ephemeralSecret).toNat = _
     rw [readWord_toNat, ← eq]

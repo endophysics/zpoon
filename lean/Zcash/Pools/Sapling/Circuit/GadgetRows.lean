@@ -73,10 +73,15 @@ def double (p out : XY) (T A C : Var) : List Constraint := [
   ⟨[term one, term C], wire out.x, [term A, term A]⟩,
   ⟨[term one, term C (-1)], wire out.y, [term T, term A (-1), term A (-1)]⟩]
 
-/-- This selection is used by variable-base multiplication on allocated bits. -/
-def select (p out : XY) (b : Var) : List Constraint := [
-  ⟨wire p.x, wire b, wire out.x⟩,
-  ⟨wire p.y, wire b, [term out.y, term one (-1), term b]⟩]
+/-- Variable-base multiplication consumes Bellman Boolean expressions.
+    `Not` changes both the selection and the complementary expression. -/
+def select (p out : XY) (b : Var) (inverted : Bool := false) : List Constraint :=
+  let choose := if inverted then [term one, term b (-1)] else wire b
+  let complement := if inverted then [term out.y, term b (-1)] else [term out.y, term one (-1), term b]
+  [⟨wire p.x, choose, wire out.x⟩, ⟨wire p.y, choose, complement⟩]
+
+def readSelect (σ : Var → Fr) (inverted : Var → Bool) (b : Var) : Bool :=
+  if inverted b then !readBit (σ b) else readBit (σ b)
 
 def reverse (a b : Var) (out : XY) (s : Var) : List Constraint := [
   ⟨[term a, term b (-1)], wire s, [term a, term out.x (-1)]⟩,
@@ -151,11 +156,16 @@ theorem double_holds (σ : Var → Fr) (h1 : σ one = 1) (p out : XY) (T A C : V
 
 theorem select_holds (σ : Var → Fr) (h1 : σ one = 1) (p out : XY) (b : Var)
     (a : Affine) (ax : a.x = σ p.x) (ay : a.y = σ p.y)
-    (hb : bit (readBit (σ b)) = σ b) :
-    Holds σ (select p out b) ↔
-      σ out.x = (if readBit (σ b) then a else 0).x ∧ σ out.y = (if readBit (σ b) then a else 0).y := by
+    (hb : bit (readBit (σ b)) = σ b) (inverted : Var → Bool) :
+    Holds σ (select p out b (inverted b)) ↔
+      σ out.x = (if readSelect σ inverted b then a else 0).x ∧
+        σ out.y = (if readSelect σ inverted b then a else 0).y := by
   rw [← EdwardsGadget.select_rows]
-  simp [select, Constraint.Holds, h1, ax, ay, hb, sub_eq_add_neg, neg_add_rev, add_comm]
+  cases hinv : inverted b
+  · simp [select, readSelect, hinv, Constraint.Holds, h1, ax, ay, hb, sub_eq_add_neg, neg_add_rev, add_comm]
+  · have e : bit (!readBit (σ b)) = 1 - σ b := by
+      cases br : readBit (σ b) <;> simp [br, bit] at hb ⊢ <;> rw [← hb] <;> simp
+    simp [select, readSelect, hinv, Constraint.Holds, h1, ax, ay, e, sub_eq_add_neg]
 
 theorem inputize_holds (σ : Var → Fr) (h1 : σ one = 1) (p x : Var) :
     (inputize p x).Holds σ ↔ σ p = σ x := by

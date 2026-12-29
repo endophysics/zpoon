@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Pools.Sapling.Circuit.GadgetRows
+public import Zcash.Pools.Sapling.Statement.Proofs
 
 @[expose] public section
 
@@ -103,5 +104,53 @@ def spendLayout : SpendLayout :=
 def outputWitness (σ : Var → Fr) : OutputWitness := outputLayout.witness σ
 
 def spendWitness (σ : Var → Fr) : SpendWitness := spendLayout.witness σ
+
+/-- Point and field readback are offset by exactly the leading one, never
+    by an additional input slot. -/
+theorem primary_get {a : Assignment} {xs : List Fr} (h : a.publicInputs = xs) (i : Nat) :
+    a.get (.primary i) = xs[i]?.getD 0 := by
+  change (a.primary[i]?).getD 0 = _
+  rw [← Array.getElem?_toList, ← h]
+  rfl
+
+theorem read_public_point {σ : Var → Fr} {p : Point} (idx : Nat) (hc : p.Canonical)
+    (hu : σ (.primary idx) = Jubjub.toField p.u)
+    (hv : σ (.primary (idx + 1)) = Jubjub.toField p.v) :
+    (XY.mk (.primary idx) (.primary (idx+1))).read σ = p := by
+  refine Jubjub.ext_canonical (Jubjub.point_canonical _ _) hc ?_ ?_
+  · apply Jubjub.toField_injective
+    simpa only [GadgetRows.XY.read_x] using hu
+  · apply Jubjub.toField_injective
+    simpa only [GadgetRows.XY.read_y] using hv
+
+theorem output_public_readback {a : Assignment} {i : OutputInputs} (hi : i.Domain)
+    (h : a.publicInputs = SaplingCircuitKind.output.primary i) :
+    (XY.mk (.primary 1) (.primary 2)).read a.get = i.cv ∧
+    (XY.mk (.primary 3) (.primary 4)).read a.get = i.ephemeralKey ∧
+    Jubjub.ofField (a.get (.primary 5)) = i.cmu := by
+  refine ⟨read_public_point 1 hi.1.2 (primary_get h 1) (primary_get h 2),
+    read_public_point 3 hi.2.2 (primary_get h 3) (primary_get h 4), ?_⟩
+  have hc : a.get (.primary 5) = Jubjub.toField i.cmu := primary_get h 5
+  rw [hc, Jubjub.ofField_toField]
+
+/-- Spend nullifier reconstruction includes the high two bits and rejects
+    replacing the two limbs by a single Fr residue. -/
+theorem spend_public_readback {a : Assignment} {i : SpendInputs} (hi : i.Domain)
+    (h : a.publicInputs = SaplingCircuitKind.spend.primary i) :
+    (XY.mk (.primary 1) (.primary 2)).read a.get = i.rk ∧
+    (XY.mk (.primary 3) (.primary 4)).read a.get = i.cv ∧
+    Jubjub.ofField (a.get (.primary 5)) = i.anchor ∧
+    BitVec.ofNat 256 ((a.get (.primary 6)).val + 2^254 * (a.get (.primary 7)).val) = i.nullifier := by
+  refine ⟨read_public_point 1 hi.2.2 (primary_get h 1) (primary_get h 2),
+    read_public_point 3 hi.1.2 (primary_get h 3) (primary_get h 4), ?_, ?_⟩
+  · have hc : a.get (.primary 5) = Jubjub.toField i.anchor := primary_get h 5
+    rw [hc, Jubjub.ofField_toField]
+  · have lo : a.get (.primary 6) = Jubjub.toField (baseOfNat (i.nullifier.value % 2^254)) := primary_get h 6
+    have hi : a.get (.primary 7) = Jubjub.toField (baseOfNat (i.nullifier.value / 2^254)) := primary_get h 7
+    have val (x : BaseField) : (Jubjub.toField x).val = x.val :=
+      congrArg Fin.val (Jubjub.ofField_toField x)
+    rw [lo, hi, val, val, nullifier_reconstruction]
+    apply BitVec.eq_of_toNat_eq
+    exact Nat.mod_eq_of_lt i.nullifier.isLt
 
 end Zcash.Pools.Sapling.Circuit
