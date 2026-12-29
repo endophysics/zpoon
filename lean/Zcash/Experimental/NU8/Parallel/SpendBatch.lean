@@ -281,7 +281,7 @@ def Certificate.NoBadEvent (c : Certificate g width i xs) (native : NativeBounda
   c.Trusted native → xs.all individual = true
 
 inductive ProviderFailure where
-  | entropy | unavailable | transport
+  | entropy | unavailable | transport | rngContract
   deriving DecidableEq, Repr
 
 inductive Refusal where
@@ -404,7 +404,7 @@ theorem Execution.strict_equivalent (r : Execution g width .strict quota)
       r.verdict = .ok (firstRejected (serialReceipts individual g.members)) := by
   simpa only [Group.chunks, partition_exact] using Run.strict_equivalent r agrees complete
 
-private theorem firstRejected_none (individual : Member → Bool) (xs : List Member) :
+theorem firstRejected_none (individual : Member → Bool) (xs : List Member) :
     firstRejected (serialReceipts individual xs) = none ↔ xs.all individual = true := by
   induction xs with
   | nil => simp [firstRejected, serialReceipts]
