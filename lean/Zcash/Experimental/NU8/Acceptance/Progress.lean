@@ -66,7 +66,7 @@ theorem Admitted.authorized {m q x plan build r c} (s : Admitted m q x plan buil
   refine ⟨by rw [d.prepared]; exact ShieldedPreparation.planned_complete t.schedule,
     ⟨⟨(x.view q).flight.context,x.block.fingerprint,x.block.headerId,charges (x.view q) r.scripts⟩,ledger⟩,
     ?_,candidate⟩
-  simp only [authorize,d.prepared,scripts,shielded,finish,Except.mapError,bind,Except.bind,pure,Except.pure]
+  simp only [authorize,authorizeWith,d.prepared,scripts,shielded,finish,Except.mapError,bind,Except.bind,pure,Except.pure]
   rfl
 
 /-- Both maintained routes produce exactly the prescribed state, including

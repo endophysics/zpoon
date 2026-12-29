@@ -81,7 +81,7 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
     Families run p c plan result := by
   revert result t
   change Returns (NU8Acceptance.collectWith run p session log c plan) s _
-  unfold NU8Acceptance.collectWith
+  unfold NU8Acceptance.collectWith NU8Acceptance.withTransparent
   dsimp only
   split
   · rename_i coins decoded
@@ -179,7 +179,7 @@ theorem CheckedAnswers.redPallas_at {observe a build c w auth} (h : CheckedAnswe
     {i : Nat} {j : MixedShielded.Job} {e : MixedShielded.Evidence}
     (job : (MixedShielded.jobs w.plan)[i]? = some j) (answer : a.shielded[i]? = some e) :
     RedPallas.Checked i j e := by
-  simp only [authorize,bind_ok,map_ok,pure_ok] at authorized
+  simp only [authorize,authorizeWith,bind_ok,map_ok,pure_ok] at authorized
   obtain ⟨_,_,⟨⟩,finished,_,_,_⟩ := authorized
   obtain ⟨e',atReply,associated,_⟩ := (MixedShielded.finish_sound finished).at job
   rw [answer] at atReply

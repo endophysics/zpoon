@@ -420,6 +420,7 @@ _NU8_PROOFS = {
     "NU8SaplingInputs": "Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening",
     "NU8SaplingLifecycle": "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle",
     "NU8QuantifiedBatch": "Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified",
+    "NU8BatchPublication": "Zcash.Experimental.NU8.Selection.BatchPublication",
 }
 _PROOF_CLIENTS = _HISTORICAL_PROOFS | _NU8_PROOFS
 _DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET,

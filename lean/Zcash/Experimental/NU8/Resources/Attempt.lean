@@ -128,7 +128,7 @@ def budget (sha : Sha256.Interpretation) (q : Scope) (source : Option Policy.Pre
 
 theorem erases {sha} {b : Backend Id} {q} (send : b.send = Digest.send sha) :
     (run sha b q).result = validateM (m := Id) b q := by
-  simp only [run,validateM,bind,pure,send]
+  simp only [run,validateM,validateWithM,readOrdinary,bind,pure,send]
   cases admit q with
   | error => rfl
   | ok u =>

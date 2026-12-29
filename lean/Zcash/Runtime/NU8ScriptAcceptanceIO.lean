@@ -196,7 +196,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {session q out s t}
 private theorem ordinary_attempt {p session traces q out s t} (notJubjub : p.localRedJubjub = false)
     (mode : ProductionObserver p) (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
     Nonempty (Checked p session q out) := by
-  unfold productionAttempt NU8Acceptance.attempt at returned
+  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing at returned
   dsimp only at returned
   obtain ⟨job,_,_,go⟩ := returned_bind returned
   cases job with

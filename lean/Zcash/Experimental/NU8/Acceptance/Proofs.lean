@@ -1,5 +1,4 @@
 module
-
 public import Zcash.Experimental.NU8.Acceptance.ReadyProofs
 
 @[expose] public section
@@ -28,7 +27,7 @@ private theorem begin_exact {q c reply w} (ok : beginChecks q c reply = .ok w) :
 private theorem authorized_exact {build c w r a} (ok : authorize build c w r = .ok a) :
     Transparent.check c.prepared build r.scripts r.old = .ok a.resources ∧
     MixedShielded.finish w.plan r.shielded = .ok () ∧ Economics.finish c r.recovery = .ok a.ledger := by
-  simp only [authorize,bind_ok,map_ok,pure_ok] at ok
+  simp only [authorize,authorizeWith,bind_ok,map_ok,pure_ok] at ok
   obtain ⟨resources,check,⟨⟩,shield,x,ledger,rfl⟩ := ok
   exact ⟨check,shield,ledger⟩
 

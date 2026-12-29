@@ -55,7 +55,7 @@ succeed. `Ready` includes the logical charge. Private timing is not compared. -/
 theorem validation (b : Backend Id) (q : Scope) (other : Collect)
     (same : ∀ c w, AtDemand q b c w → other c w.plan = b.collect c w.plan) :
     validateM (m := Id) {b with collect := other} q = validateM (m := Id) b q := by
-  simp only [validateM,bind,pure]
+  simp only [validateM,validateWithM,readOrdinary,bind,pure]
   cases h : admit q with
   | error => rfl
   | ok u =>

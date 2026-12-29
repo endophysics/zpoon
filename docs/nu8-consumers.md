@@ -126,6 +126,59 @@ conditions remain wherever used. Neither these facts nor the runtime trace
 prove signature security, proof-key authenticity, native proof refinement,
 public ancestry or liveness.
 
+## Opt-in Ironwood SpendAuth batching
+
+The `nu8_acceptance` and `nu8_selection` workers accept
+`--spend-batch {conditional|audit} CAP WIDTH QUOTA` before the usual provider
+arguments. Omit it for individual verification (the default). `CAP` is
+0–1024 for the entire worker session, `WIDTH` is 1–16, and the per-group
+individual quota saturates at 16. The opt-in provider must support the
+separate Ironwood proof-and-Binding residual operation. Its reply is not a
+complete authorization reply.
+
+Only selected modern V7 Ironwood SpendAuth groups of 1–16 Actions are
+eligible. A conditional positive discharges those exact original sites
+without an individual call. A negative enters ordered individual fallback
+only when funded; only a genuine individual negative attributes an invalid
+Action. Audit runs the aggregate and obtains all individual decisions,
+with whole-group quota preflight. Attempt cap, coefficient-screening and
+provider failures are operational refusals. Proofs (including the bundle's
+aggregate proof), Binding signatures, other pools, recovery, balances, trees
+and header/history checks are not replaced by SpendAuth batching.
+
+In an enabled worker, send `batchMode` with `mode` set to `individual`,
+`audit` or `conditional` and the normal live owner fields. The command
+invalidates previously issued work or a saved publication plan. It does
+not refund opportunities, change the active consensus state, or relabel
+retained edges. Rebuilding a suffix runs the newly selected policy from
+its own parent; an unchanged common prefix preserves its existing
+assurance. Reusing an accepted prefix is not a new experiment or
+individual revalidation. A fresh worker has a new session, not restored
+credit for the same lifetime risk claim.
+
+Enabled replies report the session's charged tickets and work in `batch`,
+and the active modern edges' assurance in `assurance` (newest first).
+A `conditional` edge lists the exact positive ticket sequences used for
+that edge. Timed out, rejected, abandoned, and competing candidate work
+remains in the session ledger. Negative outcomes never install the
+speculative state. Selection compares only eligible checked retained tips,
+using the existing greatest cumulative work and tie policy.
+
+`Acceptance.Batch.validate_sound` uses the real prepared candidate and
+concludes the corresponding serial source transition and returned state
+outside `TranscriptBad` for the published positives. The runtime cannot
+test this exception. `Selection.BatchPublication.sound` additionally uses
+the eligible contenders' events, not just the installed suffix's events.
+The session readback checks exact typed requests and ticket rows; only then
+do `batch_publication_error_le` and `batch_publication_lifetime_error_le`
+bound incorrect publication by the smaller of one and the one-session
+bound or the sum of the session bounds. Per-session cost is
+`CAP × (2^-128 + δ + μtransport)` under fresh conditional coupling after
+the full past. OS entropy, live owner and readback integrity, and compiled
+execution remain premises; there is no native SpendAuth aggregate
+arithmetic or global independence premise. This is not a durability or
+network-wide best-chain claim.
+
 ## Protocol-derived Equihash
 
 Both workers accept `--local-equihash` or `--compare-equihash` after the

@@ -60,7 +60,7 @@ theorem PreparedSource.deferred {m q x} (s : PreparedSource m q x)
   have deferred : Header.checkM (m := Id) b.header q c.prepared.block = Except.error .timeDeferred := by
     rw [demand.prepared]
     exact Header.Admissible.checkM_deferred _ _ _ _ s.header early b.header
-  simp only [validateM, admit, s.domain, ↓reduceIte, bind, pure, sha, staged, deferred,
+  simp only [validateM, validateWithM, admit, s.domain, ↓reduceIte, bind, pure, sha, staged, deferred,
     beginWithHeader, Except.bind]
 
 end Zcash.Experimental.NU8.Acceptance

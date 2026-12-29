@@ -8,7 +8,7 @@ public import Zcash.Chain.Historical.SelectionProofs
 @[expose] public section
 
 namespace Zcash.Experimental.NU8.Selection
-open Zcash.Chain.Historical Acceptance Zcash.Primitives
+open Zcash.Chain.Historical Acceptance Zcash.Primitives Parallel.SpendBatch ShieldedState
 open Zcash.Transaction.V7.Shielded.Laws (bind_ok map_ok pure_ok)
 
 /-- Shared hash/tree interpretations; historical authorization is a separate
@@ -25,27 +25,35 @@ structure ModernStep (m : Meaning) (q : Scope) (s : State) : Prop where
 
 /-- The arithmetic readback does not require an arbitrary state's tree or
 MMR representation. Full source soundness additionally uses that invariant. -/
-theorem staged_step {m : Meaning} {q : Scope} {b : Backend Id} {ok : Ready q}
-    (truth : Faithful m q b) (success : validateM b q = .ok ok) : ModernStep m q ok.after := by
-  obtain ⟨c,w,a,trees,mmr,r,_,ran⟩ := validateM_steps truth.hashes truth.sapling truth.action success
-  have start := ran.checked
+theorem staged_step_exact {m : Meaning} {q : Scope} {header c w} {a : Authorized} {trees mmr out}
+    (domain : Supported q) (prepared : Economics.PreparedFrom m.sha q c)
+    (start : beginChecks q c header = .ok w)
+    (honest : ∀ owner, header = Header.Reply.result owner true → m.equihash owner)
+    (installed : out = child q c.prepared.block w.header (assemble q.before.asState w.effects trees) a.ledger mmr)
+    (sound : Preserves m q out) : ModernStep m q out := by
   simp only [beginChecks,beginWithHeader,bind_ok,map_ok,pure_ok] at start
   obtain ⟨header,checked,e,_,plan,_,he⟩ := start
   have same : header = w.header := congrArg Work.header he
-  have hw := Header.check_sound m.equihash q c.prepared.block _ _ (truth.header _) checked
+  have hw := Header.check_sound m.equihash q c.prepared.block _ _ honest checked
   obtain ⟨_,_,_,_,_,_,bits,work⟩ := hw
   rw [bits] at work
-  have original := original_of_prepared ran.domain ran.prepared
+  have original := original_of_prepared domain prepared
   have wire := original.bytes.wire
   have extent : q.input.cursor.position = 0 ∧ q.input.cursor.limit = q.input.cursor.bytes.size :=
-    ⟨ran.domain.2.2.2.2.2.2.1,ran.domain.2.2.2.2.2.2.2.1⟩
+    ⟨domain.2.2.2.2.2.2.1,domain.2.2.2.2.2.2.2.1⟩
   have exactCursor : q.input.cursor = ⟨q.input.cursor.bytes,0,q.input.cursor.bytes.size⟩ := by
     obtain ⟨pos,lim⟩ := extent
     conv => rhs; rw [← pos,← lim]
   rw [exactCursor] at wire
-  refine ⟨ran.domain,by rw [ran.result]; rfl,by rw [ran.result]; rfl,
-    ⟨header.work,⟨c.prepared.block.view,wire,work⟩,?_⟩,fun prior => validateM_sound prior truth success⟩
-  rw [ran.result,same]; rfl
+  refine ⟨domain,by rw [installed]; rfl,by rw [installed]; rfl,
+    ⟨header.work,⟨c.prepared.block.view,wire,work⟩,?_⟩,sound⟩
+  rw [installed,same]; rfl
+
+theorem staged_step {m : Meaning} {q : Scope} {b : Backend Id} {ok : Ready q}
+    (truth : Faithful m q b) (success : validateM b q = .ok ok) : ModernStep m q ok.after := by
+  obtain ⟨c,w,a,trees,mmr,r,_,ran⟩ := validateM_steps truth.hashes truth.sapling truth.action success
+  exact staged_step_exact ran.domain ran.prepared ran.checked (truth.header _) ran.result
+    (fun prior => validateM_sound prior truth success)
 
 structure Refines (m : Meaning) (v : Validators Id) : Prop where
   historical : ∀ session, Branch.Refines (primitives m) (v.historical session)
@@ -154,12 +162,22 @@ private theorem initial {m root} (h : Branch.Certified (primitives m) root) : Ce
 
 variable {m : Meaning} {v : Validators Id} {root : Branch.Path} {session : Nat}
 
-theorem advance {c : Controller} {x i} (laws : Refines m v) (prior : Certified m root c.active.image)
-    (step : Issued v c x i) : Certified m root i ∧ c.active.image.work < i.work := by
+def Image.batch (i : Image) : List Observation := i.recent.flatMap (·.checked.batch)
+
+def Image.batchEntries (i : Image) : List OwnedEntry := i.recent.flatMap (·.checked.assurance.entries)
+
+theorem Image.batchEntries_exact (i : Image) : i.batchEntries.map OwnedEntry.observation = i.batch := by
+  simp only [Image.batchEntries,Image.batch,List.map_flatMap,Ready.batch,Assurance.batch]
+
+private theorem advanceWith {c : Controller} {x i}
+    (historical : Branch.Refines (primitives m) (v.historical c.session))
+    (modern : ∀ q ok, v.modern c.session q = .ok ok → ok.batch ⊆ i.batch → ModernStep m q ok.after)
+    (prior : Certified m root c.active.image) (step : Issued v c x i) :
+    Certified m root i ∧ c.active.image.work < i.work := by
   cases step with
   | historical old lane checked =>
-    have obs := laws.historical c.session _ _ _ checked
-    have ext := Branch.construction (laws.historical c.session) prior.past checked
+    have obs := historical _ _ _ checked
+    have ext := Branch.construction historical prior.past checked
     obtain ⟨es,fwd⟩ := prior.forward
     have profile := ext.1.profile_preserved.trans prior.deployment
     refine ⟨⟨⟨es ++ [Branch.recorded old],.next fwd obs⟩,ext.2.1,profile,profile,
@@ -169,7 +187,7 @@ theorem advance {c : Controller} {x i} (laws : Refines m v) (prior : Certified m
     simp only [Image.work,Image.phase,empty]
     exact strict
   | modern ok lane _ checked =>
-    have st := laws.modern c.session _ _ checked
+    have st := modern _ _ checked (fun _ found => List.mem_append_left _ found)
     obtain ⟨w,contribution,eq⟩ := st.work
     change ok.after.chainWork = c.active.image.phase.view.chainWork + w at eq
     rw [← work_view] at eq
@@ -191,6 +209,35 @@ theorem advance {c : Controller} {x i} (laws : Refines m v) (prior : Certified m
       · exact prior.cut nonempty
     · rw [score]
       exact .step prior.total contribution
+
+theorem advance {c : Controller} {x i} (laws : Refines m v) (prior : Certified m root c.active.image)
+    (step : Issued v c x i) : Certified m root i ∧ c.active.image.work < i.work :=
+  advanceWith (laws.historical c.session) (fun q ok h _ => laws.modern c.session q ok h) prior step
+
+structure RefinesOutside (m : Meaning) (v : Validators Id) : Prop where
+  historical : ∀ session, Branch.Refines (primitives m) (v.historical session)
+  modern : ∀ session q ok, v.modern session q = .ok ok → ¬ TranscriptBad ok.batch → ModernStep m q ok.after
+
+private theorem Issued.batch_mono {c x i} (step : Issued v c x i) :
+    c.active.image.batch ⊆ i.batch := by
+  cases step with
+  | historical proof lane checked =>
+    simp [Image.batch,(route_old lane).1]
+  | modern ready lane empty checked =>
+    exact fun _ found => List.mem_append_right _ found
+
+theorem Valid.certified_outside {p} (h : Valid v root session p)
+    (base : Branch.Certified (primitives m) root) (laws : RefinesOutside m v)
+    (safe : ¬ TranscriptBad p.image.batch) : Certified m root p.image := by
+  induction h with
+  | start => exact initial base
+  | @next prior generation x trace ok checked ih =>
+    have step := issued checked
+    have before : ¬ TranscriptBad prior.image.batch := by
+      rintro ⟨o,found,bad⟩
+      exact safe ⟨o,step.batch_mono found,bad⟩
+    exact (advanceWith (laws.historical session) (fun q out h sub =>
+      laws.modern session q out h (fun ⟨o,present,bad⟩ => safe ⟨o,sub present,bad⟩)) (ih before) step).1
 
 theorem Valid.certified {p} (h : Valid v root session p)
     (base : Branch.Certified (primitives m) root) (laws : Refines m v) : Certified m root p.image := by

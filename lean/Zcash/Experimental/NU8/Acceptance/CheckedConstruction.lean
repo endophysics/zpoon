@@ -148,7 +148,7 @@ theorem issue_progress {m q x plan r b c e a}
   refine ⟨ticket,?_,?_,post⟩
   · simp only [validate,validateGuarded,admitted,bind,Except.bind,pureOk,first,authorized,built,
       Except.mapError,historyOk,issueOk]
-  · simp only [validateM,admitted,bind,pure,real.send,stageOk,second,opened,collected,
-      authorized,staged,historyOk,real.compare,comparison,issueOk]
+  · simp only [validateM,validateWithM,readOrdinary,admitted,bind,pure,real.send,stageOk,second,opened,collected,
+      authorized,Except.map,staged,historyOk,real.compare,comparison,issueOk]
 
 end Zcash.Experimental.NU8.Acceptance
