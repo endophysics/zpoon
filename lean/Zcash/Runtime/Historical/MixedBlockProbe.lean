@@ -1303,7 +1303,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (redJubjub : Option SignatureCheck := none) (localEquihash : Option System.FilePath := none)
     (localSapling : Option LocalSapling := none) (localKeys : Option (String × LocalRecoveryKeys) := none)
     (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false)
-    (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) : IO Unit := do
+    (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none)
+    (localSaplingProofs : Bool := false) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
@@ -1318,6 +1319,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (if localSprout then [("sproutMode", toJson "local")] else []) ++
     (joinSplitSignatures.toList.map (fun mode => ("joinSplitSignatureMode", toJson (JoinSplitSignatures.name mode)))) ++
     (if redJubjub.isSome then [("saplingSignatureMode", toJson "local-redjubjub")] else []) ++
+    (if localSaplingProofs then [("saplingProofMode", toJson "local-groth16-with-native-combined-batch")] else []) ++
     (if localNotes.isSome then [("noteMode", toJson "local-sinsemilla")] else []) ++
     (if localSapling.isSome then [("saplingTreeMode", toJson "local-pedersen"),
       ("saplingRecoveryMode", toJson "local-pedersen")] else []) ++
