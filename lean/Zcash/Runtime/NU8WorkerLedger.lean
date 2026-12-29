@@ -23,7 +23,7 @@ structure Deployment where
   lock : NU8BatchOwner.LockModel handle
   last : World
 
-def Deployment.Paid (d : Deployment) (e : OwnedEntry) : Prop :=
+@[expose] def Deployment.Paid (d : Deployment) (e : OwnedEntry) : Prop :=
   (d.lock.state d.last).HasEntry e ∧ e.trial.sample.Matches ∧ e.trial.sample.reply.verdict = .ok true
 
 /-- Couple the complete ordered ledger, including lost and competing work,
@@ -54,12 +54,6 @@ theorem Closed.charged {d : Deployment} {session : OwnedSession cap} {path : ses
   obtain ⟨tail,kept⟩ := kept
   rw [← kept,List.getElem?_append_left (List.getElem?_eq_some_iff.mp charged).choose,charged] at seen
   exact ⟨_,entry,(Option.some.inj seen).symm⟩
-
-/-- The non-owner parts of a command cannot restore an older owner state.
-The post-world is required even for rejected or interrupted validation. -/
-structure Span (d : Deployment) (s t : World) : Prop where
-  during : (d.lock.state s).Continues (d.lock.state t)
-  rest : (d.lock.state t).Continues (d.lock.state d.last)
 
 private theorem paid_eq {x y : OwnedEntry} (req : x.request = y.request) (row : x.row = y.row)
     (matched : x.trial.sample.Matches) (positive : x.trial.sample.reply.verdict = .ok true) :
@@ -153,7 +147,7 @@ theorem entered_exists {d : Deployment} {session traces q out s t}
     obtain ⟨wire⟩ := r.wire
     exact ⟨.opted a (by rw [start]; exact selected) logs finish r wire⟩
 
-def Entered.Laws (m : Meaning) {d session traces q out s t} :
+@[expose] def Entered.Laws (m : Meaning) {d session traces q out s t} :
     Entered d session traces q out s t → Prop
   | .ordinary _ _ receipt => Individual.Laws m receipt
   | .opted _ _ _ _ r w => Semantics m r ∧ Framed d r w
@@ -169,7 +163,7 @@ theorem Entered.fact {m d session traces q out s t} (run : Entered d session tra
 /-- Interpretation concerns one reached execution at these exact endpoints,
 not all backends or all possible internal worlds producing the same output.
 `entered_exists` discharges the structural projection independently. -/
-def Interpreted (m : Meaning) {d : Deployment} {session traces q out s t}
+@[expose] def Interpreted (m : Meaning) {d : Deployment} {session traces q out s t}
     (_ : selectedAttempt d.providers session traces q s = .ok (.ok out) t) : Prop :=
   ∃ run : Entered d session traces q out s t, run.Laws m
 
@@ -191,7 +185,7 @@ abbrev Invocation.validators (i : Invocation) (d : Deployment) (book : Selection
 
 open Selection.LiveBook (Call)
 
-def Invocation.Laws (i : Invocation) (d : Deployment) (m : Meaning) (book : Selection.Book)
+@[expose] def Invocation.Laws (i : Invocation) (d : Deployment) (m : Meaning) (book : Selection.Book)
     (call : Call) (s t : World) (ran : call.Returns (i.validators d book) s t) : Prop :=
   match call, ran with
   | .historical _ _ _ ok, _ => Zcash.Chain.Historical.Branch.Observed (Selection.primitives m).sha
@@ -200,6 +194,20 @@ def Invocation.Laws (i : Invocation) (d : Deployment) (m : Meaning) (book : Sele
   | .modern session q out, ran => Interpreted m (d := d) (session := session) (traces := i.log) (q := q)
       (out := out) (selected_modern (old := i.old) (memo := i.memo) (book := book) (budget := i.budget)
         (p := d.providers) (session := session) (traces := i.log) (q := q) (out := out) (s := s) (t := t) ran).choose_spec
+
+/-- A modern validator can perform supervision between a successful worker
+return and its own return. A client can use the actual worker endpoint;
+it need not guess the witness chosen by `selected_modern`. -/
+theorem Invocation.modern {i : Invocation} {d : Deployment} {m book session q out s t w}
+    (ran : (Call.modern session q out).Returns (i.validators d book) s t)
+    (worker : selectedAttempt d.providers session i.log q s = .ok (.ok out) w)
+    (laws : Interpreted m (d := d) worker) :
+    i.Laws d m book (.modern session q out) s t ran := by
+  have actual := selected_modern (old := i.old) (memo := i.memo) (book := book) (budget := i.budget)
+    (p := d.providers) (session := session) (traces := i.log) (q := q) (out := out) (s := s) (t := t) ran
+  have same := (EST.Out.ok.inj (worker.symm.trans actual.choose_spec)).2
+  subst w
+  exact laws
 
 theorem Invocation.fact {i : Invocation} {d m book call s t} {ran : call.Returns (i.validators d book) s t}
     (law : i.Laws d m book call s t ran) : call.Facts m d.Paid := by

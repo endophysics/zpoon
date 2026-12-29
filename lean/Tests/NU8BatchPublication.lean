@@ -104,3 +104,9 @@ example {m v root} (x : BatchPublication v)
 #print axioms Zcash.Runtime.NU8BatchPublication.Execution.authorized
 #print axioms Zcash.Runtime.NU8BatchOwner.LockModel.run_charges
 #print axioms Zcash.Runtime.NU8BatchPublication.Closed.worker_failure_charges
+#print axioms Zcash.Runtime.NU8BatchPublication.Invocation.modern
+#print axioms Zcash.Runtime.NU8BatchPublication.Execution.incorrect
+#print axioms Zcash.Runtime.NU8BatchPublication.Execution.timeline
+#print axioms Zcash.Runtime.NU8BatchPublication.Execution.charges
+#print axioms Zcash.Runtime.NU8BatchPublication.Execution.refusedSwitch
+#print axioms Zcash.Runtime.NU8BatchPublication.Closed.retry_charges
