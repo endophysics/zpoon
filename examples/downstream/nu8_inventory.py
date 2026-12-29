@@ -14,6 +14,7 @@ REVIEWED = frozenset({
     "V7Legacy", "V7PQ", "V7Block", "NU8Policy", "NU8Acceptance", "V7State",
     "Zip219", "FeesNsm", "NU8DeploymentSelection", "NU8PallasComposition",
     "NU8RedPallasComposition", "NU8ProtocolSinsemilla", "NU8ProtocolPedersen", "NU8PedersenRuntime",
+    "V4SaplingInputs", "V4SaplingLifecycle", "SproutJoinSplit", "NU8SaplingInputs", "NU8SaplingLifecycle",
 })
 OPT_IN_EXECUTABLES = frozenset({"NU8ScriptLocal"})
 

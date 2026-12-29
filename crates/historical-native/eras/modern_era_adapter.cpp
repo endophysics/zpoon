@@ -498,13 +498,10 @@ private:
         }
         UniValue trace(UniValue::VARR);
         for (size_t txi = 0; txi < current.block.vtx.size(); ++txi) {
-            std::map<uint256, SproutMerkleTree> intermediates;
+            TransactionSproutAnchors anchorsForTx;
             for (size_t j = 0; j < current.block.vtx[txi].vJoinSplit.size(); ++j) {
                 const JSDescription& js = current.block.vtx[txi].vJoinSplit[j];
-                const auto historical = trees.find(js.anchor);
-                const auto intermediate = intermediates.find(js.anchor);
-                const SproutMerkleTree* selected = historical != trees.end() ? &historical->second :
-                    intermediate != intermediates.end() ? &intermediate->second : nullptr;
+                const auto* selected = anchorsForTx.find(js.anchor, trees);
                 if (!selected) return Receipt(job, false, "sprout_anchor");
                 SproutMerkleTree next = *selected;
                 for (const uint256& cm : js.commitments) next.append(cm);
@@ -517,7 +514,7 @@ private:
                 item.pushKV("outputRoot", output_root.GetHex());
                 item.pushKV("outputFrontier", Hex(Encode(next)));
                 trace.push_back(item);
-                if (!trees.count(output_root)) intermediates.emplace(output_root, std::move(next));
+                anchorsForTx.remember(output_root, std::move(next));
             }
         }
         return Receipt(job, true, "ok", 0, "", false, "", "", "", "", 0, 0, 0, &trace);

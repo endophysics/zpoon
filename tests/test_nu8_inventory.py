@@ -77,6 +77,11 @@ class InventoryControls(unittest.TestCase):
         with self.assertRaises(ValueError):
             inventory.check(self.root)
 
+    def test_historical_and_nu8_lifecycle_are_not_interchangeable(self):
+        self.aggregate("import NU8SaplingLifecycle\n", "import V4SaplingLifecycle\n")
+        with self.assertRaisesRegex(ValueError, "experimental consumer imports differ"):
+            inventory.check(self.root)
+
     def test_commented_out_import(self):
         self.aggregate("import V7Envelope\n", "/-\nimport V7Envelope\n-/\n")
         with self.assertRaises(ValueError):

@@ -4,10 +4,30 @@
 #include "adapter_common.hpp"
 #include "primitives/transaction.h"
 #include "proof_verifier.h"
+#include "zcash/IncrementalMerkleTree.hpp"
+#include <map>
 #include <librustzcash.h>
 #include <sodium.h>
 
 namespace historical_eras {
+
+// coins.cpp: the first intermediate tree shadows even an equal-root
+// parent entry, and the intermediate map lives for one transaction.
+class TransactionSproutAnchors {
+    std::map<uint256, SproutMerkleTree> intermediates;
+public:
+    const SproutMerkleTree* find(const uint256& root,
+                               const std::map<uint256, SproutMerkleTree>& parents) const {
+        const auto local = intermediates.find(root);
+        if (local != intermediates.end()) return &local->second;
+        const auto parent = parents.find(root);
+        return parent == parents.end() ? nullptr : &parent->second;
+    }
+
+    void remember(const uint256& root, SproutMerkleTree&& tree) {
+        intermediates.emplace(root, std::move(tree));
+    }
+};
 
 inline std::string SproutVerificationKey(const boost::filesystem::path& parameters) {
     // The pinned Groth16 parameters begin with the serialized verifying key.
