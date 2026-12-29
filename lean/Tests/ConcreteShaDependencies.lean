@@ -2072,7 +2072,6 @@ import all Zcash.Pools.Sprout.Statement.Ed25519.Field
 import all Zcash.Pools.Sprout.Statement.Ed25519.FieldPrime
 import all Zcash.Pools.Sprout.Statement.Ed25519.Profiles
 import all Zcash.Pools.Sprout.Statement.Ed25519.Scale
-import all Zcash.Pools.Sprout.Statement.Ed25519.Sha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Sqrt
 import all Zcash.Pools.Sprout.Statement.Ed25519.Verify
 import all Zcash.Pools.Sprout.Statement.Primitives
@@ -2102,10 +2101,6 @@ import all Zcash.Primitives.Equihash.Blocks
 import all Zcash.Primitives.Equihash.Codec
 import all Zcash.Primitives.Equihash.Exec
 import all Zcash.Primitives.Equihash.Spec
-import all Zcash.Primitives.EthLib.Base.ByteOrder
-import all Zcash.Primitives.EthLib.Base.List
-import all Zcash.Primitives.EthLib.Base.Proofs.ByteOrder
-import all Zcash.Primitives.EthLib.Base.Proofs.List
 import all Zcash.Primitives.EthLib.Cryptography.Proofs.PowMod
 import all Zcash.Primitives.ScriptHash.Padding
 import all Zcash.Primitives.Sha256.Batch.Concrete
@@ -2113,12 +2108,8 @@ import all Zcash.Primitives.Sha256.Batch.Local
 import all Zcash.Primitives.Sha256.Fips.Bridge
 import all Zcash.Primitives.Sha256.Model
 import all Zcash.Primitives.Sha256.Proofs
-import all Zcash.Primitives.Sha512
 import all Zcash.Primitives.Sha512.Bytes
 import all Zcash.Primitives.Sha512.Internal.Exec
-import all Zcash.Primitives.Sha512.Internal.Padding
-import all Zcash.Primitives.Sha512.Internal.PrimeRoots
-import all Zcash.Primitives.Sha512.Internal.Refinement
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.JoinSplitSignatures

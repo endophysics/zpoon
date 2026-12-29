@@ -2239,7 +2239,6 @@ import all Zcash.Pools.Sprout.Statement.Ed25519.Field
 import all Zcash.Pools.Sprout.Statement.Ed25519.FieldPrime
 import all Zcash.Pools.Sprout.Statement.Ed25519.Profiles
 import all Zcash.Pools.Sprout.Statement.Ed25519.Scale
-import all Zcash.Pools.Sprout.Statement.Ed25519.Sha512
 import all Zcash.Pools.Sprout.Statement.Ed25519.Sqrt
 import all Zcash.Pools.Sprout.Statement.Ed25519.Verify
 import all Zcash.Pools.Sprout.Statement.Primitives
@@ -2378,12 +2377,8 @@ import all Zcash.Primitives.Sha256.Batch.Local
 import all Zcash.Primitives.Sha256.Fips.Bridge
 import all Zcash.Primitives.Sha256.Model
 import all Zcash.Primitives.Sha256.Proofs
-import all Zcash.Primitives.Sha512
 import all Zcash.Primitives.Sha512.Bytes
 import all Zcash.Primitives.Sha512.Internal.Exec
-import all Zcash.Primitives.Sha512.Internal.Padding
-import all Zcash.Primitives.Sha512.Internal.PrimeRoots
-import all Zcash.Primitives.Sha512.Internal.Refinement
 import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.Historical.BranchRuntime
