@@ -3,14 +3,17 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from posixpath import normpath
 from struct import Struct
 import tarfile
 import tomllib
+from urllib.parse import unquote
 
 
 FR = 0x73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFFFFF00000001
-CAPTURE_SOURCE = Path('crates/offline-native/src/bin/sapling-circuit-capture.rs')
+PRODUCER_DIR = Path('crates/offline-native')
+CAPTURE_SOURCE = PRODUCER_DIR / 'src/bin/sapling-circuit-capture.rs'
 SHAPES = {
     'output': (1, 6, 7821, 7833, ('nominal', 'zero', 'max-high')),
     'spend': (0, 8, 98638, 98785, ('nominal', 'zero-waiver', 'max-high')),
@@ -70,6 +73,36 @@ def check_hashes(packet):
     return seen
 
 
+def _recorder_root(graph, label, package, directory, bin_path, platform, features):
+    roots = graph['roots']
+    units = graph['units']
+    require(len(roots) == 1 and type(roots[0]) is int and 0 <= roots[0] < len(units),
+            f'{label} must have one recorder root')
+    index = roots[0]
+    root = units[index]
+    location, _, fragment = root['pkg_id'].rpartition('#')
+    prefix = 'path+file://'
+    package_dir = PurePosixPath(unquote(location.removeprefix(prefix)))
+    name, version = package['name'], package['version']
+    require(location.startswith(prefix + '/') and package_dir.name == directory
+            and fragment == (version if directory == name else f'{name}@{version}'),
+            f'{label} recorder root package')
+    target = root['target']
+    require(root['platform'] == platform and root['mode'] == 'build' and root['features'] == features
+            and target['name'] == CAPTURE_SOURCE.stem and target['kind'] == target['crate_types'] == ['bin']
+            and target['edition'] == package['edition'], f'{label} recorder root build target')
+    # The graph describes the producer's filesystem, not the reader's.
+    require(normpath(target['src_path']) == normpath(package_dir / bin_path), f'{label} recorder root source')
+
+    direct = {}
+    for dep in root['dependencies']:
+        alias, i = dep['extern_crate_name'], dep['index']
+        require(alias not in direct and type(i) is int and 0 <= i < len(units),
+                f'{label} recorder direct dependency: {alias}')
+        direct[alias] = i
+    return index, direct
+
+
 def check_sdk(packet, source, hashes):
     sdk = read_json(packet / 'SDK.json')
     require(sdk['format'] == 'zpoon-sapling-sdk-capture-v1', 'SDK receipt type')
@@ -87,13 +120,16 @@ def check_sdk(packet, source, hashes):
         elf = stream.read(20)
     require(elf[:6] == b'\x7fELF\x02\x01' and elf[18:20] == b'\x3e\x00', 'capture executable architecture')
     for suffix in ('toml', 'lock'):
-        require(sha(source / 'crates' / 'offline-native' / f'Cargo.{suffix}') == hashes[f'producer-Cargo.{suffix}'],
+        require(sha(source / PRODUCER_DIR / f'Cargo.{suffix}') == hashes[f'producer-Cargo.{suffix}'],
                 f'original offline-native Cargo.{suffix}')
 
-    def lock(name):
+    def cargo(name):
         with (packet / name).open('rb') as stream:
-            entries = tomllib.load(stream)['package']
-        return {(p['name'], p['version'], p['source']): p['checksum'] for p in entries if 'source' in p}
+            return tomllib.load(stream)
+
+    def lock(name):
+        return {(p['name'], p['version'], p['source']): p['checksum']
+                for p in cargo(name)['package'] if 'source' in p}
 
     producer_lock = lock('producer-Cargo.lock')
     capture_lock = lock('capture-Cargo.lock')
@@ -114,8 +150,34 @@ def check_sdk(packet, source, hashes):
 
     # --unit-graph records target and host feature contexts separately, unlike
     # a union of the features printed by `cargo metadata` across all contexts.
+    require({'producer-units.json', 'capture-units.json'} <= hashes.keys(), 'SDK unit graphs must be sealed')
     producer = read_json(packet / 'producer-units.json')
     capture = read_json(packet / 'capture-units.json')
+    manifest = cargo('capture-Cargo.toml')
+    bins = manifest['bin']
+    bin_path = PurePosixPath('..') / CAPTURE_SOURCE.as_posix()
+    require(manifest['package']['name'] == CAPTURE_SOURCE.stem and len(bins) == 1
+            and bins[0]['name'] == CAPTURE_SOURCE.stem and PurePosixPath(bins[0]['path']) == bin_path,
+            'capture manifest recorder binary')
+    capture_root, direct = _recorder_root(capture, 'capture', manifest['package'], 'capture-build',
+                                         bin_path, sdk['target'], [])
+    _, producer_direct = _recorder_root(producer, 'producer', cargo('producer-Cargo.toml')['package'],
+                                       PRODUCER_DIR.name, CAPTURE_SOURCE.relative_to(PRODUCER_DIR),
+                                       sdk['target'], sdk['producerFeatures'])
+
+    # Only normal dependencies are linked into this binary; the manifest's
+    # build-dependencies pin feature contexts without being recorder externs.
+    declared = {name.replace('-', '_'): spec for name, spec in manifest['dependencies'].items()}
+    require(direct.keys() == declared.keys(), 'capture recorder direct dependency inventory')
+    for alias, i in direct.items():
+        spec = declared[alias]
+        name, version = spec['package'], spec['version'].removeprefix('=')
+        u = capture['units'][i]
+        require(spec['version'] == f'={version}' and (name, version, REGISTRY) in capture_lock
+                and u['pkg_id'] == f'{REGISTRY}#{name}@{version}' and u['mode'] == 'build'
+                and u['platform'] == sdk['target'] and u['target']['name'] == name.replace('-', '_')
+                and u['target']['kind'] == u['target']['crate_types'] == ['lib']
+                and set(u['features']) == set(spec['features']), f'capture recorder direct dependency: {alias}')
 
     def layout(graph, i):
         u = graph['units'][i]
@@ -126,16 +188,27 @@ def check_sdk(packet, source, hashes):
         return layout(graph, i), frozenset((d['extern_crate_name'], layout(graph, d['index'])) for d in deps)
 
     selected = {unit(producer, i) for i in range(len(producer['units']))}
-    captured = {unit(capture, i) for i in range(len(capture['units'])) if i not in capture['roots']}
+    captured = {unit(capture, i) for i in range(len(capture['units'])) if i != capture_root}
     require(captured <= selected, 'capture has a different SDK unit or dependency edge')
+    require(all(pkg != f"{REGISTRY}#zcash_proofs@{RELEASES['zcash_proofs']}"
+                for (pkg, _, mode, platform, _), _ in captured if platform == sdk['target'] and mode == 'build'),
+            'capture must not build the historical parameter provider')
     targeted = {}
-    for (pkg, _, mode, platform, features), _ in captured:
-        if platform == sdk['target'] and mode == 'build':
-            name_version = pkg.rsplit('#', 1)[-1]
-            for name in RELEASES:
-                if name_version == f'{name}@{RELEASES[name]}':
-                    targeted[name] = list(features)
-    require(set(targeted) == RELEASES.keys() - {'zcash_proofs'}, 'selected captured SDK crates')
+    for name, version in RELEASES.items():
+        if name == 'zcash_proofs':
+            continue
+        alias = name.replace('-', '_')
+        require(alias in direct and alias in producer_direct, f'recorder direct SDK dependency: {name}')
+        capture_index, producer_index = direct[alias], producer_direct[alias]
+        sdk_unit = capture['units'][capture_index]
+        require(sdk_unit['pkg_id'] == f'{REGISTRY}#{name}@{version}'
+                and unit(capture, capture_index) == unit(producer, producer_index),
+                f'recorder direct SDK dependency: {name}')
+        for target in (sdk_unit['target'], producer['units'][producer_index]['target']):
+            dep_source = PurePosixPath(target['src_path'])
+            require(dep_source.is_absolute() and dep_source.parts[-3:] == (f'{name}-{version}', 'src', 'lib.rs'),
+                    f'recorder direct SDK source: {name}')
+        targeted[name] = sdk_unit['features']
     return {
         'target': sdk['target'], 'rustRelease': sdk['rustRelease'],
         'producerLockSha256': sdk['producerLockSha256'], 'captureLockSha256': sdk['captureLockSha256'],
