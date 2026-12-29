@@ -16,6 +16,7 @@ import V4SaplingLifecycle
 import SproutJoinSplit
 import NU8SaplingInputs
 import NU8SaplingLifecycle
+import NU8QuantifiedBatch
 import NU8PallasComposition
 import NU8RedPallasComposition
 import NU8ProtocolSinsemilla

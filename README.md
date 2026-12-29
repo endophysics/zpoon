@@ -18,6 +18,9 @@ workers separately support V1–V6 Script and local Sapling V2 and Ironwood V3
 coinbase recovery. The [conditional Sapling lifecycle](docs/public-api.md#conditional-sapling-lifecycle)
 connects selected V7 Spends to verified historical and modern Outputs.
 Historical JoinSplit compatibility does not imply PHGR knowledge soundness.
+The separate [SpendAuth batching pilot](docs/public-api.md#quantified-ironwood-spendauth-batching)
+bounds randomized verification error and fallback work on frozen Ironwood
+Action lists. It does not publish blocks or replace individual authorization.
 The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.

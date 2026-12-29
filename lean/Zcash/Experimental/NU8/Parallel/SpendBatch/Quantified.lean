@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Parallel.SpendBatch.Composition
-public import Zcash.Experimental.NU8.Parallel.SpendBatch.Prefix
+public import Zcash.Experimental.NU8.Parallel.SpendBatch.PrefixAccounting
 public import Zcash.Experimental.NU8.Parallel.SpendBatch.CountingAbort
 public import Zcash.Experimental.NU8.Parallel.SpendBatch.CountingBytes
 
@@ -62,6 +62,12 @@ inductive GroupDraws : DrawHistory → List Observation → Prop where
     aggregate provider exchanges of that execution in order, and actually
     uses group-global draw history. No individual receipt is manufactured. -/
 structure Execution.Observed (r : Execution g width mode quota) (observations : List Observation) : Prop where
+  nonempty : 0 < g.members.length
+  withinWorker : g.members.length ≤ 16
+  admittedKeys : ∀ m ∈ g.members, m.ActionKeyAdmitted
+  /-- Strict quota rejection is a preflight failure, before the first aggregate. -/
+  preflight : mode = .strict → g.members.length ≤ quota.val
+  issued : ∀ o ∈ observations, o.sample.issued = o.opportunity.site
   exactExchanges : observations.map Observation.wireExchange = r.aggregateExchanges
   drawHistory : GroupDraws DrawHistory.empty observations
 
@@ -71,8 +77,31 @@ theorem Execution.Observed.length_eq {r : Execution g width mode quota} {obs : L
   simpa only [List.length_map, r.aggregateExchanges_length] using this
 
 theorem Execution.Observed.worker_budget {r : Execution g width mode quota} {obs : List Observation}
-    (seen : r.Observed obs) (size : g.members.length ≤ 16) : obs.length ≤ 16 :=
-  seen.length_eq.le.trans (r.source_call_bounds.1.trans size)
+    (seen : r.Observed obs) : obs.length ≤ 16 :=
+  seen.length_eq.le.trans (r.source_call_bounds.1.trans seen.withinWorker)
+
+private theorem Run.exchange_job (r : Run g width mode i quota chunks)
+    {entry} (mem : entry ∈ r.aggregateExchanges) : entry.1.job = g.id := by
+  induction r with
+  | done => contradiction
+  | aggregateUnavailable | quotaRefusal | individualUnavailable =>
+    simp only [Run.aggregateExchanges, List.mem_singleton] at mem
+    subst entry
+    rfl
+  | individual _ _ _ _ _ ih | certified _ _ _ ih =>
+    rcases List.mem_cons.mp mem with rfl | later
+    · rfl
+    · exact ih later
+
+/-- A stateless worker echo for another generation or shielded position
+cannot be used here, even if its key, message and signature are identical. -/
+theorem Execution.Observed.owned {p} {g : Group p} {r : Execution g width mode quota}
+    {obs : List Observation} (seen : r.Observed obs) {o} (mem : o ∈ obs) :
+    o.sample.issued.job = ⟨p.owner, .shielded, g.position⟩ := by
+  have entry := List.mem_map_of_mem (f := Observation.wireExchange) mem
+  rw [seen.exactExchanges] at entry
+  rw [seen.issued o mem, ← g.owned]
+  exact r.exchange_job entry
 
 private theorem Observation.completed_of_wire {o : Observation} {b : Bool} {n : Nat}
     (reply : o.wireReply = some (.ok (b, n))) :

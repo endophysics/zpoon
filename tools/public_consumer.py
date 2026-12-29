@@ -407,17 +407,18 @@ _HISTORICAL_PROOFS = {
     "V4SaplingLifecycle": "Zcash.Chain.Historical.SaplingLifecycle",
     "SproutJoinSplit": "Zcash.Chain.Historical.SproutJoinSplit",
 }
-_NU8_SAPLING_PROOFS = {
+_NU8_PROOFS = {
     "NU8SaplingInputs": "Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening",
     "NU8SaplingLifecycle": "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle",
+    "NU8QuantifiedBatch": "Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified",
 }
-_PROOF_CLIENTS = _HISTORICAL_PROOFS | _NU8_SAPLING_PROOFS
+_PROOF_CLIENTS = _HISTORICAL_PROOFS | _NU8_PROOFS
 _DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET,
                            *_HISTORICAL_IMPORTS}
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
                      _NU8_EQUIHASH_PUBLICATION_TARGET, *_DOWNSTREAM_EXECUTABLES, *_PROOF_CLIENTS}
 _EXPERIMENTAL_BRIDGES = {
-    **_NU8_SAPLING_PROOFS,
+    **_NU8_PROOFS,
     _IRONWOOD_TARGET: "Zcash.Experimental.NU8.Acceptance.Ironwood",
     _NU8_RED_JUBJUB_TARGET: "Zcash.Experimental.NU8.Acceptance.RedJubjub",
     _NU8_PEDERSEN_TARGET: "Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory",

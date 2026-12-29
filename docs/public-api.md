@@ -116,6 +116,57 @@ do not authenticate the live public chain. The old `maintenance/index.json`
 capsules retain their original identities (including `no_mathlib` where
 recorded) and are not current qualification.
 
+## Quantified Ironwood SpendAuth batching
+
+`Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified` is an opt-in proof API,
+not a route to consensus publication. `NU8QuantifiedBatch.selectedAction`
+consumes an original V7 Action in a frozen, post-NU6.3 Ironwood group. A
+completed conditional success with matching genuine individual replies implies
+its concrete RedPallas validity **outside** `TranscriptBad`. A positive aggregate
+is not an individual receipt. The default serial path, strict audit and all
+consensus publication still require individual verification. Proof and Binding
+calls are separate. No aggregate signature format is introduced.
+
+The locked `reddsa` 0.6.1 and `pasta_curves` 0.6.1 comparison uses the original
+R, verification key and message, personalized BLAKE2b-512, and the negative of
+the individual residual in the signed MSM. The Action key has a separate
+nonidentity guard. After parsing the group, the worker allocates 16 bytes per
+encoding-valid prefix member. It screens the whole allocation before serving
+pairs of little-endian 64-bit words, low first. Zero or a duplicate anywhere
+in this group aborts without resampling. A malformed suffix cannot give a
+positive but can consume a nonempty prefix. Failure to fill, an unexpected RNG
+call or consumption count, lost transport and insufficient quota are operational,
+not evidence of an invalid signature. The worker is stateless across requests:
+the caller must compare the complete issued owner, generation and ordered sites.
+
+For `N = 2^128`, `h` distinct admitted earlier coefficients and `m` current
+draws (`h + m ≤ 16`), there are `N^m` equiprobable raw vectors and
+`(N-h-1) · … · (N-h-m)` admitted ones. The prime-order nonzero residual has
+at most one completing coefficient after fixing the others. The ideal false
+positive probability is at most `1/N` raw and `1/(N-h-m)` conditional on passing
+the draw checks, **not** conditional on seeing a positive. Singleton invalid
+and malformed equations have zero error. All-valid inputs succeed when screening
+and provider operations complete. The separate ideal draw-abort bound is
+`(m(h+1) + m(m-1)/2)/N`.
+
+`Session.original_action_error_le` charges each opportunity, including retries
+and restarts. Conditioning on the full past, freeze the inputs before fresh
+coins. With per-node coupling deviation at most δ and native exchange/equation
+mismatch at most μ, the bound is `B(2^-128 + δ + μ)`. The ideal one-group
+bound is `2^-124`; an example cap of 1,024 attempts gives `2^-118`. This cap
+is a caller obligation, not a global worker limit. No unlimited-retry guarantee,
+native arithmetic proof or OS entropy inference follows from the byte count.
+
+`Run.Accounting.prefix_cost` bounds aggregate calls by `ceil(n/width)`, ordered
+individual calls by the smaller of remaining group quota and attempted members,
+and logical allocation by 16 times the attempted prefix length. Filled and
+fully consumed coefficients may be fewer; these are not physical OS read or
+memory bounds. Group size and width are 1–16; a natural quota saturates at 16.
+Serial and strict preflight a full pass. Conditional negatives get one ordered
+pass if funded. A later operational stop preserves earlier diagnostic receipts
+without publishing a verdict for the candidate. See the downstream target
+`NU8QuantifiedBatch` and `tools/nu8_parallel_batch_focus.py` for the genuine
+V7 comparison and separate test-only entropy controls.
 ## Conditional Sapling lifecycle
 
 Historical and post-activation Spends share a position-based opening

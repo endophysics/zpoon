@@ -37,6 +37,10 @@ import Tests.NU8RecoveryAssumptions
 import Tests.NU8LocalRecoveryDependencies
 import Tests.NU8ScriptDependencies
 import Tests.NU8SaplingLifecycle
+import Tests.NU8SpendBatch
+import Tests.NU8BatchPrefix
+import Tests.NU8QuantifiedBatch
+import Tests.NU8BatchDependencies
 import Tests.NU8ScriptReadback
 import Tests.Zip244Coupled
 import Tests.Zip244History

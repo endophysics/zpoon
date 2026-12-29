@@ -14,14 +14,15 @@ structure NativeSample (s : Opportunity) where
   raw : s.Raw
   operations : Operations
   reply : SamplerReply
-  /-- The exchange is from the exact selected worker, group and chunk. -/
-  exactExchange : Prop
+  /-- Actual issued operation, including the owning plan, generation and
+      ordered members. Even a lost response has an issued operation. -/
+  issued : ChunkSite
 
 /-- The native equation/decoder/allocation correspondence is a boundary,
     not proved by the ideal finite experiment. Operational faults which
     agree with the model are not native-equation mismatches. -/
 def NativeSample.Matches (actual : NativeSample s) : Prop :=
-  actual.exactExchange ∧ actual.reply = s.evaluate actual.raw actual.operations
+  actual.issued = s.site ∧ actual.reply = s.evaluate actual.raw actual.operations
 
 structure Observation where
   opportunity : Opportunity

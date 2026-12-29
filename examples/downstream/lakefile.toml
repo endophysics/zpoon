@@ -112,6 +112,9 @@ name = "NU8SaplingInputs"
 name = "NU8SaplingLifecycle"
 
 [[lean_lib]]
+name = "NU8QuantifiedBatch"
+
+[[lean_lib]]
 name = "NU8PallasComposition"
 
 [[lean_lib]]
