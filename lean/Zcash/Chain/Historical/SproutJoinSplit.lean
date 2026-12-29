@@ -128,7 +128,7 @@ theorem CheckedJoinSplit.source {blake accepted tx row}
   obtain ⟨inventory, ok, selected⟩ := checked.inventory
   exact JoinSplitPlan.proof_source (JoinSplitPlan.check_success ok).1 selected checked.row
 
-theorem completion_pair {prepared : Zcash.Validation.Historical.Prepared} {jobs receipts sigops completed}
+private theorem completion_pair {prepared : Zcash.Validation.Historical.Prepared} {jobs receipts sigops completed}
     (fold : SourceReceiptCompletion prepared jobs receipts sigops completed)
     {r : Receipt} (member : r ∈ receipts) : (r.job, r) ∈ jobs.zip receipts := by
   induction jobs generalizing receipts sigops completed with
