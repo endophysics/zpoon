@@ -36,10 +36,10 @@ end SaplingCircuit
     verdict or native batch soundness is an assumption of this implication. -/
 theorem SaplingAuthorization.AcceptedUse.selectedCircuitOrdered {scope result raw source receipt plan keys}
     (site : AcceptedUse Blake2b256.hash result raw source receipt plan)
-    (done : SaplingGroth16.Finished keys scope result) {associated : SetupAssociation} {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection associated keys artifact).Setup)
+    (done : SaplingGroth16.Finished keys scope result) {artifact}
+    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
     {returns : Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns (transcript source receipt plan)
+    (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
     ∃ a, returns (transcript source receipt plan) = some a ∧ SatisfiedRows artifact plan a ∧
       Ordered Coordinates.group Concrete.primitives plan (projectAssignment a) :=
@@ -51,10 +51,10 @@ namespace UtxoProvenance
     come from the V4 occurrence; signature interpretation stays separate. -/
 theorem AcceptedV4SaplingUse.selectedCircuitOrdered {sha hash before raw time result ordinal tx view source receipt plan keys}
     (site : AcceptedV4SaplingUse sha hash before raw time result ordinal tx view source receipt plan)
-    (run : V4Computed keys source plan) {associated : SetupAssociation} {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection associated keys artifact).Setup)
+    (run : V4Computed keys source plan) {artifact}
+    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
     {returns : SaplingV4.Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns ⟨source, receipt, plan⟩
+    (extract : ProofExtraction (selection keys artifact) returns ⟨source, receipt, plan⟩
       plan source.circuitProofBytes) :
     ∃ a, returns ⟨source, receipt, plan⟩ = some a ∧ SatisfiedRows artifact plan a ∧
       Ordered Coordinates.group Concrete.primitives plan (projectAssignment a) :=
@@ -66,10 +66,10 @@ theorem ConcreteSpendAt.selectedCircuitOpening {sha blocks before raw time resul
     source receipt plan inputs proof signature scope keys}
     (site : ConcreteSpendAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction spend
       source receipt plan inputs proof signature)
-    (done : SaplingGroth16.Finished keys scope result) {associated : SetupAssociation} {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection associated keys artifact).Setup)
+    (done : SaplingGroth16.Finished keys scope result) {artifact}
+    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
     {returns : Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns (transcript source receipt plan)
+    (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
     ∃ a x, returns (transcript source receipt plan) = some a ∧ SatisfiedRows artifact plan a ∧
       Ordered Coordinates.group Concrete.primitives plan (projectAssignment a) ∧
@@ -84,14 +84,14 @@ theorem ConcreteOutputAt.selectedCircuitOpening {sha blocks before raw time resu
     source receipt plan inputs proof scope keys}
     (site : ConcreteOutputAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
-    (done : SaplingGroth16.Finished keys scope result) {associated : SetupAssociation} {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection associated keys artifact).Setup)
+    (done : SaplingGroth16.Finished keys scope result) {artifact}
+    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
     {returns : Transcript → Option Assignments}
-    (extract : ProofExtraction (selection associated keys artifact) returns (transcript source receipt plan)
+    (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
     ∃ a x, returns (transcript source receipt plan) = some a ∧ SatisfiedRows artifact plan a ∧
       a.outputs[index]? = some x ∧ SatisfiesInput (artifact .output) inputs x ∧
-      SaplingOutputOpening (circuitOutputCheck (selection associated keys artifact)) raw index inputs.cmu inputs proof
+      SaplingOutputOpening (circuitOutputCheck (selection keys artifact)) raw index inputs.cmu inputs proof
         (projectAssignment a).outputs (outputWitness x.get) ∧
       decodeBase cmu = some ((Concrete.primitives.noteCommit (outputWitness x.get).noteRandomness
         (outputWitness x.get).diversifiedBase.representation (outputWitness x.get).transmissionKey
