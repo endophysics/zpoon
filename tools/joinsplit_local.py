@@ -25,7 +25,7 @@ if sys.flags.isolated:
 
 from joinsplit_reference import branch_at, require, transaction
 from mixed_block_reference import _header, evaluate
-from sprout_tree_reference import construct, original as original_sprout, read as read_frontier
+from sprout_tree_reference import Frontier, construct, original as original_sprout, read as read_frontier
 
 MANIFESTS = {
     "sprout": "71d5d6a1b13c9045ffbacd373edd9ee2e78e4fb0743c1d259d8721ef1e35c6eb",
@@ -87,6 +87,16 @@ def exact(actual, expected, label):
 
 def fields(row, *keys):
     return {key: row[key] for key in keys}
+
+
+def block_projection(raw, digest):
+    end, header = _header(raw, 0, len(raw))
+    block_hash = sha256(sha256(memoryview(raw)[:end]).digest()).digest()[::-1].hex()
+    return dict(hash=block_hash, parentHash=header["parentHash"], rawSha256=digest, rawSize=len(raw))
+
+
+def block_job_source(projection):
+    return dict(blockHash=projection["hash"], **fields(projection, "parentHash", "rawSha256"))
 
 
 def manifest(packet, role):
@@ -351,14 +361,19 @@ def linux_compare(packet, lane, targets):
             exact(got["outcome"], "operational", "H431 projection capability")
             require(got["code"].startswith("rawBlock parse failed: Unknown transaction format"),
                     "unexpected H431 projection diagnostic")
-        else:
-            exact([got["outcome"], got["block"]["rawSha256"]], ["ok", digest], "Linux projection changed original")
-        return raw
+            return
+        projection = block_projection(raw, digest)
+        label = f"{lane}: {case}: Linux projected block identity differs from original"
+        exact(got["outcome"], "ok", label)
+        exact(fields(got["block"], *projection), projection, label)
+        return raw, block_job_source(projection) | {"profileSha256": profile["sha256"]}
 
-    def execute(case, jobs=None, failure=None):
+    def execute(case, source, jobs=None, failure=None):
         sent, got = step("execute", case, "jobs")
         if jobs is not None:
             exact(sent["jobs"], jobs, f"{lane}: Linux comparison inventory: {case} jobs")
+        for job in sent["jobs"]:
+            exact(fields(job, *source), source, f"{case}: Linux job differs from projected original")
         receipts = got["receipts"]
         require(got["outcome"] == "ok" and bool(receipts), f"{case}: Linux call did not execute")
         reached = len(receipts)
@@ -373,11 +388,11 @@ def linux_compare(packet, lane, targets):
     compare = (2, 8) if lane == "legacy" else (2, 5, 8, 4)
     consume = (2,) if lane == "legacy" else (5, 8, 4)
 
-    def positive(name):
+    def positive(name, source):
         target = targets[name]
         want = [r for r in target["receipts"] if r["job"]["kind"] in compare]
         jobs = target["jobs"] if lane == "legacy" else [r["job"] for r in want]
-        _, receipts = execute(name, jobs)
+        _, receipts = execute(name, source, jobs)
         selected = [r for r in receipts if r["job"]["kind"] in compare]
         exact(selected, want, "Linux signature, trace or other selected observations differ from original jobs")
         return {r["job"]["kind"]: r for r in selected if r["job"]["kind"] in consume}
@@ -388,29 +403,29 @@ def linux_compare(packet, lane, targets):
     negative = None
     supplied_rows = {}
     if lane == "legacy":
-        raw = project("invalid-101")
-        jobs, receipts = execute("invalid-101", failure="joinsplit_signature")
+        raw, source = project("invalid-101")
+        jobs, receipts = execute("invalid-101", source, failure="joinsplit_signature")
         negative = rejected_legacy(packet, targets["original-101"], raw, jobs, receipts)
         for name in ("original-101", "original-102"):
-            project(name)
-            supplied_rows[name] = positive(name)
+            _, source = project(name)
+            supplied_rows[name] = positive(name, source)
     else:
-        project("h101")
-        positive("h101")
+        _, source = project("h101")
+        positive("h101", source)
         hello("canopy")
-        project("h106")
-        positive("h106")
+        _, source = project("h106")
+        positive("h106", source)
         target = targets["h106"]
         height = target["owner"]["height"] - 1
-        _, (signature,) = execute("h106 pre-Canopy", [target["job"] | {"height": height}], "joinsplit_signature")
+        _, (signature,) = execute("h106 pre-Canopy", source, [target["job"] | {"height": height}], "joinsplit_signature")
         frame, = [f for f in modern_frames(packet, selected_only=True) if f["request"]["id"] == "h106"]
         expected, _, _ = source_plan(frame, packet / PROFILES[lane], height, 4)
         exact(fields(signature, "proofs", "sproutSignature"), dict(proofs=0, sproutSignature=expected["signature"]),
               "wrong pre-Canopy operation")
         trace, = [job for job in target["jobs"] if job["kind"] == 8]
-        _, (refusal,) = execute("h106 missing anchor", [trace | {"sproutAnchorTrees": []}], "sprout_anchor")
+        _, (refusal,) = execute("h106 missing anchor", source, [trace | {"sproutAnchorTrees": []}], "sprout_anchor")
         exact(refusal["anchorTrace"], [], "H106 missing anchor produced a trace")
-        supplied_rows["h106"] = positive("h106")
+        supplied_rows["h106"] = positive("h106", source)
         project("h431")
         sent, got = step("execute", "h431", "jobs")
         exact(sent["jobs"], [targets["h431"]["job"]], "foreign H431 capability probe")
@@ -459,44 +474,48 @@ def old_states(packet, targets):
     return states | {name: targets[name]["tree"] for name in ("h101", "h106")}
 
 
-def check_installed_trace(frame, report, raw):
+def check_installed_sprout(frame, report, raw, owner, current):
     name = frame["request"]["id"]
-    receipts = [r for r in frame["finalize"]["receipts"] if r["job"]["kind"] == 8]
+    receipts = [r for r in frame["finalize"]["receipts"] if r["job"]["kind"] in (4, 8)]
     tree = report["sproutCompletion"]
-    exact([job for job in report["preparedJobs"] if job["kind"] == 8],
-          [r["job"] for r in receipts], f"{name}: displaced Sprout trace job")
-    if not receipts:
+    exact([job for job in report["preparedJobs"] if job["kind"] in (4, 8)],
+          [r["job"] for r in receipts], f"{name}: displaced Sprout append or trace job")
+    scope = owner | dict(txIndex=0, joinSplitIndex=0, sproutFrontier=current["frontier"])
+    for receipt in receipts:
+        exact(fields(receipt["job"], *scope), scope, f"{name}: foreign block-scoped Sprout receipt")
+    append, = [r for r in receipts if r["job"]["kind"] == 4]
+    traces = [r for r in receipts if r["job"]["kind"] == 8]
+    if not traces:
         exact(tree["trace"], [], f"{name}: installed Sprout trace without a kind-8 job")
-        return
+        expected = current
+    else:
+        # Kind 8 is block-scoped; each event, not the job, names its JoinSplit.
+        receipt, = traces
+        exact(tree["trace"], receipt["anchorTrace"],
+              f"{name}: installed Sprout trace differs from associated kind-8 response")
+        source = original_sprout(raw)
+        for tx in source["transactions"]:
+            if tx["splits"]:
+                i = tx["txIndex"]
+                exact(report["occurrences"][i], source["occurrences"][i], f"{name}: displaced trace transaction")
+                exact(report["block"]["transactions"][i]["joinSplits"], tx["splits"],
+                      f"{name}: changed public JoinSplit inputs")
 
-    # Kind 8 is block-scoped; each event, not the job, names its JoinSplit.
-    receipt, = receipts
-    job = receipt["job"]
-    exact(tree["trace"], receipt["anchorTrace"],
-          f"{name}: installed Sprout trace differs from associated kind-8 response")
-    source = original_sprout(raw)
-    block_keys = ("blockHash", "parentHash", "rawSha256")
-    exact(fields(job, *block_keys, "height", "profileSha256", "txIndex", "joinSplitIndex"),
-          fields(source, *block_keys) | fields(report["installed"], "height", "profileSha256")
-          | {"txIndex": 0, "joinSplitIndex": 0}, f"{name}: foreign block-scoped trace job")
-    for tx in source["transactions"]:
-        if tx["splits"]:
-            i = tx["txIndex"]
-            exact(report["occurrences"][i], source["occurrences"][i], f"{name}: displaced trace transaction")
-            exact(report["block"]["transactions"][i]["joinSplits"], tx["splits"],
-                  f"{name}: changed public JoinSplit inputs")
+        anchors = [anchor | {"leafCount": read_frontier(bytes.fromhex(anchor["frontier"])).count}
+                   for anchor in receipt["job"]["sproutAnchorTrees"]]
+        built = construct(source, current, anchors, selection="replace")
+        trace = [fields(row, "txIndex", "joinSplitIndex", "inputRoot", "inputFrontier", "outputRoot", "outputFrontier")
+                 for row in built["trace"]]
+        require(bool(trace), f"{name}: kind-8 job without original JoinSplits")
+        exact(fields(receipt, "ok", "code", "anchorTrace"), {"ok": True, "code": "ok", "anchorTrace": trace},
+              f"{name}: kind-8 response differs from ordered original JoinSplits")
+        expected = built["global"]
 
-    current = read_frontier(bytes.fromhex(job["sproutFrontier"])).observe()
-    anchors = [anchor | {"leafCount": read_frontier(bytes.fromhex(anchor["frontier"])).count}
-               for anchor in job["sproutAnchorTrees"]]
-    built = construct(source, current, anchors, selection="replace")
-    trace = [fields(row, "txIndex", "joinSplitIndex", "inputRoot", "inputFrontier", "outputRoot", "outputFrontier")
-             for row in built["trace"]]
-    require(bool(trace), f"{name}: kind-8 job without original JoinSplits")
-    exact(fields(receipt, "ok", "code", "anchorTrace"), {"ok": True, "code": "ok", "anchorTrace": trace},
-          f"{name}: kind-8 response differs from ordered original JoinSplits")
-    exact(fields(tree, "root", "frontier", "leafCount"), built["global"],
-          f"{name}: installed Sprout current tree differs from original append")
+    exact(fields(append, "ok", "code", "sproutRoot", "sproutFrontier"),
+          dict(ok=True, code="ok", sproutRoot=expected["root"], sproutFrontier=expected["frontier"]),
+          f"{name}: kind-4 response differs from original append")
+    exact(fields(tree, *expected), expected, f"{name}: installed Sprout current tree differs from original append")
+    return expected
 
 
 def check_history(packet, lane, targets, dependencies, state, executable, native, negative, provider_paths):
@@ -521,6 +540,7 @@ def check_history(packet, lane, targets, dependencies, state, executable, native
     initial = dict(height=0, tip=original_genesis, profileSha256=profile)
     exact([genesis["initialization"]["outcome"], fields(before, *state_keys), fields(modern, *state_keys)],
           ["initialized", initial, initial], "not the original genesis session")
+    current = Frontier().observe()
     refused = {"provider-mismatch": ("provider", "joinsplit-signature-disagreement"),
                "invalid-101": ("complete", "joinsplit-signature"),
                "malformed-phgr": ("complete", "historical-receipts")}
@@ -549,20 +569,16 @@ def check_history(packet, lane, targets, dependencies, state, executable, native
             observations.append(dict(id=name, status="refused", kind=got["kind"], code=got["code"]))
             continue
         raw = bytes.fromhex(want["request"]["sourceHex"])
-        end, header = _header(raw, 0, len(raw))
-        block_hash = sha256(sha256(memoryview(raw)[:end]).digest()).digest()[::-1].hex()
-        digest = sha256(raw).hexdigest()
-        projection = dict(hash=block_hash, parentHash=header["parentHash"], rawSha256=digest, rawSize=len(raw))
+        projection = block_projection(raw, sha256(raw).hexdigest())
         exact(fields(got["block"], *projection), projection, f"{name}: projected block identity differs from original")
-        installed = dict(height=before["height"] + 1, tip=block_hash, profileSha256=profile)
+        installed = dict(height=before["height"] + 1, tip=projection["hash"], profileSha256=profile)
+        owner = block_job_source(projection) | fields(installed, "height", "profileSha256")
         job = want["finalize"]["receipts"][0]["job"]
-        exact(fields(job, "height", "blockHash", "parentHash", "rawSha256", "profileSha256"),
-              dict(height=installed["height"], blockHash=block_hash, parentHash=before["tip"],
-                   rawSha256=digest, profileSha256=profile), f"{name}: header job differs from original continuation")
+        exact(fields(job, *owner), owner, f"{name}: header job differs from original continuation")
         exact([got["status"], projection["parentHash"], fields(got["installed"], *state_keys),
                fields(got["modern"], *state_keys)],
               ["ok", before["tip"], installed, installed], f"{name}: original not installed")
-        check_installed_trace(want, got, raw)
+        current = check_installed_sprout(want, got, raw, owner, current)
         before, modern = got["installed"], got["modern"]
         if name not in targets:
             continue

@@ -139,6 +139,12 @@ def controls(base, pin):
         sent, got = [(linux / name).read_bytes().splitlines(keepends=True) for name in ("stdin.jsonl", "stdout.jsonl")]
         h106_project, = (i for i, line in enumerate(sent) if (raw := json.loads(line).get("rawBlock")) and
                          hashlib.sha256(bytes.fromhex(raw)).hexdigest() == h106["source"]["rawSha256"])
+        projection = json.loads(got[h106_project])
+        block = projection["block"]
+        changed = wire(projection | {"block": block | {"hash": block["parentHash"]}})
+        cases.append(("h106-contradictory-linux-projection", stream_edits("linux/modern", {
+            "stdout.jsonl": b"".join([*got[:h106_project], changed, *got[h106_project + 1:]])}),
+            "modern: h106: Linux projected block identity differs from original"))
         h431_project, = (i for i, line in enumerate(got) if
                          json.loads(line).get("code", "").startswith("rawBlock parse failed: Unknown transaction format"))
         for stream in (sent, got):
@@ -149,13 +155,26 @@ def controls(base, pin):
 
         lines = (original / packet / "modern/stdout.jsonl").read_bytes().splitlines(keepends=True)
         ordinal, = (i for i, raw in enumerate(lines) if json.loads(raw).get("request", {}).get("id") == "h106")
-        row = json.loads(lines[ordinal])
+        original_line = lines[ordinal]
+        row = json.loads(original_line)
         lines[ordinal] = wire(row | {"block": row["block"] | {"hash": row["before"]["tip"]}})
         cases.append(("h106-contradictory-block", stream_edits("modern", {"stdout.jsonl": b"".join(lines)}),
                       "h106: projected block identity differs from original"))
         lines[ordinal] = wire(row | {"sproutCompletion": row["sproutCompletion"] | {"trace": []}})
         cases.append(("h106-omitted-trace", stream_edits("modern", {"stdout.jsonl": b"".join(lines)}),
                       "h106: installed Sprout trace differs from associated kind-8 response"))
+        lines[ordinal] = original_line
+
+        ordinal, = (i for i, raw in enumerate(lines) if json.loads(raw).get("request", {}).get("id") == "h107")
+        row = json.loads(lines[ordinal])
+        lines[ordinal] = wire(row | {"sproutCompletion": row["sproutCompletion"] | {"leafCount": 0}})
+        cases.append(("h107-contradictory-installed-count", stream_edits("modern", {"stdout.jsonl": b"".join(lines)}),
+                      "h107: installed Sprout current tree differs from original append"))
+        jobs = [job | {"blockHash": row["before"]["tip"]} if job["kind"] == 4 else job
+                for job in row["preparedJobs"]]
+        lines[ordinal] = wire(row | {"preparedJobs": jobs})
+        cases.append(("h107-displaced-append", stream_edits("modern", {"stdout.jsonl": b"".join(lines)}),
+                      "h107: displaced Sprout append or trace job"))
         with ThreadPoolExecutor(max_workers=3) as executor:
             evidence = dict(executor.map(lambda case: readback(*case), cases))
         return dict(base=pin, readers=readers, controls=evidence)
