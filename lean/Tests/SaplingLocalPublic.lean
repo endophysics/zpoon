@@ -77,6 +77,21 @@ structure InstalledUse {keys} (sha : Sha256.Interpretation) (hash : Blake2b256.I
       TreeRepresents p leaves accepted.result.after.sapling.current ∧ leaves[position]? = some i.cmu ∧
       SaplingOutputAt sha hash (blocks ++ [next]) position i.cmu ⟨blocks.length, next, ordinal, tx, index, cmu⟩
 
+/-- State the caller's three events independently of the library structure.
+Adding any further premise to its constructor must break this client. -/
+def OpeningEvents {keys artifact} (site : LocalSite keys) (c : Correspondence artifact)
+    (r : BalanceReturns LocalTranscript) : Prop :=
+  (site.BindingValid → ∃ k, r.binding site.transcript = some k ∧
+    Coordinates.group.scale 8 site.plan.bindingKey =
+      Coordinates.group.scale 8 (Coordinates.group.scale (Int.ofNat k.val) Coordinates.group.randomnessBase)) ∧
+  (∀ a k, r.assignments site.transcript = some a → r.binding site.transcript = some k →
+    r.paired site.transcript (c.project a) k) ∧
+  (∀ a k, r.assignments site.transcript = some a → r.binding site.transcript = some k →
+    r.paired site.transcript (c.project a) k →
+    ¬ DistinctValueOpenings Coordinates.group site.plan.bindingKey
+      (residual (c.project a).spends (c.project a).outputs site.balance)
+      (totalRandomness (c.project a).spends (c.project a).outputs) k)
+
 /-- Security assumptions are for the derived site, not a way to select it.
 The local equations require neither extraction nor native Sapling truth. -/
 structure ExactUse {keys} (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation)
@@ -84,7 +99,7 @@ structure ExactUse {keys} (sha : Sha256.Interpretation) (hash : Blake2b256.Inter
     (raw : ByteArray) (ordinal : Nat) (tx : Transaction) (site : LocalSite keys) : Prop where
   equations : OriginalEquations accepted raw ordinal tx site
   installed : ∀ {artifact} (matrices : checkSystems artifact = true)
-    {r : BalanceReturns LocalTranscript}, (selection keys artifact).Setup → site.BalanceSecurity (selected matrices) r →
+    {r : BalanceReturns LocalTranscript}, (selection keys artifact).Setup → OpeningEvents site (selected matrices) r →
     ProofExtraction (selection keys artifact) r.assignments site.transcript site.plan site.proofBytes →
     ∃ a, r.assignments site.transcript = some a ∧
       InstalledUse sha hash p before blocks accepted raw ordinal tx site a (selected matrices)
@@ -105,7 +120,7 @@ private theorem selectedExactUse {keys sha hash p before blocks raw time ordinal
     obtain ⟨bytes, exactBytes, valid⟩ := site.outputEquation atInput
     exact ⟨i, bytes, atInput, decoded, exactBytes, valid⟩
   · intro artifact matrices r setup events extract
-    obtain ⟨a, opened⟩ := found.openSelected matrices setup events extract
+    obtain ⟨a, opened⟩ := found.openSelected matrices setup ⟨events.1, events.2.1, events.2.2⟩ extract
     refine ⟨a, opened.returned, opened.installedBalance step history.invariant, ?_, ?_⟩
     · intro index spend atSpend
       obtain ⟨i, x, used⟩ := opened.spend history step atSpend
@@ -214,7 +229,7 @@ theorem consumeOpening {keys sha hash p before raw time blocks ordinal index tx 
     (atSpend : tx.saplingSpends[index]? = some spend)
     (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
     {r : BalanceReturns LocalTranscript}
-    (events : site.BalanceSecurity (selected matrices) r)
+    (events : OpeningEvents site (selected matrices) r)
     (extract : ProofExtraction (selection keys artifact) r.assignments site.transcript site.plan site.proofBytes) :
     ∃ a i x, r.assignments site.transcript = some a ∧
       SpendLifecycle before blocks accepted.result raw ordinal index tx site spend (selected matrices) a i x ∧

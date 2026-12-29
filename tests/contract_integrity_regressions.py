@@ -443,6 +443,22 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for entry in ("RedJubjub.Route", "RedPallas.Route", "Pallas.Plan", "ConcreteSinsemilla"):
             self.check_proof_path("Zcash.Runtime.Historical.RedJubjub.Main", "Zcash.Validation.Historical." + entry)
 
+    def test_sapling_signature_proofs_require_the_primitive(self):
+        for root in ("Zcash.Exec", "Zcash.Chain.Historical.BranchExec",
+                     "Zcash.Runtime.Historical.BranchMain", "Zcash.Runtime.Historical.PedersenBranch",
+                     "Zcash.Runtime.Historical.RedJubjub.Main"):
+            with self.subTest(root=root):
+                self.check_proof_path(root, "Zcash.Primitives.RedJubjub")
+        # Unlike codec readback, block-source correspondence never belongs
+        # in a pure executable, even behind the checked primitive.
+        proof = "Zcash.Block.Supported.Proofs"
+        api = "Zcash.Primitives.RedJubjub"
+        modules = [{"module": "Zcash.Exec", "imports": [{"module": api}]},
+                   {"module": api, "imports": [{"module": proof}]}, {"module": proof, "imports": []}]
+        policy = integrity.selected_import_policy(["Zcash.Exec", api, proof], [])
+        self.assertTrue(any("forbids Zcash.Exec -> " + api + " -> " + proof in e
+                            for e in integrity.check_import_graph({"modules": modules}, {"forbidden": policy["forbidden"]})))
+
     def test_pedersen_proofs_must_enter_through_the_local_validation_api(self):
         for root in ("RedPallas.Main", "RedJubjub.Main", "PedersenBranch"):
             with self.subTest(root=root):

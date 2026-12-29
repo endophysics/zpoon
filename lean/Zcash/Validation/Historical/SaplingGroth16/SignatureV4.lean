@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Primitives.RedJubjub
-public import Zcash.Validation.Historical.SaplingV4Meaning
+public import Zcash.Validation.Historical.SaplingV4Exec
 
 @[expose] public section
 

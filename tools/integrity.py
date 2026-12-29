@@ -494,8 +494,25 @@ _HISTORY_SIGNATURE_APIS = _HISTORY_RECOVERY_APIS | {
     "Zcash.Validation.Historical.RedPallas.Route", "Zcash.Validation.Historical.Pallas.Plan",
     "Zcash.Validation.Historical.ConcreteSinsemilla",
 }
+# Branch validation uses the proof-carrying RedJubjub primitive, not the
+# original-block correspondence proofs. Keep every other generic layer rule
+# in place, even for paths through this primitive.
+_SAPLING_SIGNATURE = frozenset({"Zcash.Primitives.RedJubjub"})
+_SAPLING_SIGNATURE_USERS = {
+    "Zcash.Exec", "Zcash.Runtime.Historical.BranchMain",
+    "Zcash.Chain.Historical.BranchExec", "Zcash.Chain.Historical.SelectionExec",
+    "Zcash.Chain.Historical.SproutExec", "Zcash.Chain.Historical.ScriptLocalExec",
+    "Zcash.Chain.Historical.Witness.ObserverExec",
+}
+_SIGNATURE_CODEC_PROOFS = {
+    "Zcash.Encoding.Words.Proofs", "Zcash.Encoding.Fields.Proofs",
+    "Zcash.Encoding.Fields.CompositionProofs", "Zcash.Encoding.Fields.LocalityProofs",
+    "Zcash.Primitives.Blake2b512.Proofs", "Zcash.Primitives.Blake2b.Proofs",
+    "Zcash.Primitives.Blake2b.CompressionProofs",
+}
 _PALLAS_PROOF_CONSUMERS = {
-    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS,
+    **dict.fromkeys(_SAPLING_SIGNATURE_USERS, _SAPLING_SIGNATURE),
+    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE,
     # The canonical point codec carries its word and field readback proofs.
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     # Replay decodes compressed points via the proved Pallas wire codec.
@@ -506,7 +523,7 @@ _PALLAS_PROOF_CONSUMERS = {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
     "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
-    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | {
+    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | _SAPLING_SIGNATURE | {
         "Zcash.Validation.Historical.RedJubjub.Route",
     },
 }
@@ -521,7 +538,9 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
     pairs = {(name, "Zcash.Runtime") for name in pure}
     pairs |= {(name, theorem) for name in execs for theorem in proofs
               # Constructive termination/arithmetic helpers are below the checkers.
-              if theorem != "Zcash.Accounting.ArithmeticProofs" and name not in _PALLAS_PROOF_CONSUMERS}
+              if theorem != "Zcash.Accounting.ArithmeticProofs" and
+              (name not in _PALLAS_PROOF_CONSUMERS or
+               (name in _SAPLING_SIGNATURE_USERS and theorem not in _SIGNATURE_CODEC_PROOFS))}
     pairs.update((name, "Tests") for name in PHYSICAL_PREFIXES)
     pairs.update((name, "Zcash") for name in PORT_PREFIXES)
     if "Zcash.Primitives.Ironwood" in modules:

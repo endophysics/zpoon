@@ -71,13 +71,6 @@ structure V4Inventory (keys : Keys) (source : SaplingV4.Occurrence) where
   outputProofs : ProofRows keys.Computed source.transaction.bytes .output plan.outputs
     (source.transaction.saplingOutputs.map (·.proofSpan))
 
-/-- Apply the independent ZIP 243 source specification using the original
-wire grammar already established by preparation. -/
-theorem V4Inventory.sourcePlan {keys : Keys} {source : SaplingV4.Occurrence} (checked : V4Inventory keys source)
-    (wire : Zcash.Transaction.V4.ViewWireSpec source.transaction.cursor source.transaction source.transaction.next) :
-    SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash source checked.plan :=
-  ⟨checked.fields, (SaplingV4.message_iff wire).mp checked.message⟩
-
 /-- Verify a selected original V4 occurrence, independent of all provider
 receipts. In particular, output-only bundles still require Binding. -/
 @[no_expose]
