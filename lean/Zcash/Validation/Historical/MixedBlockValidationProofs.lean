@@ -741,6 +741,7 @@ private theorem finishForM_proofInputs (mode : ReceiptMode)
     (accepted : finishForM (m := Id) mode exchange historyExchange noteExchange saplingExchange job noteJob
         scope receipts sprout = .ok result) :
     result.checked.scope = scope ∧ result.receipts = receipts ∧
+      checkModernForM (m := Id) mode exchange job scope receipts = .ok () ∧
       checkV4ForM (m := Id) mode exchange job scope receipts = .ok () ∧
       ∃ inventory, JoinSplitPlan.checkM (m := Id) joinSplitSha exchange job scope.prepared
         scope.commitments.projection receipts = .ok inventory := by
@@ -771,6 +772,7 @@ private theorem finishForM_proofInputs (mode : ReceiptMode)
           cases modern : checkModernForM (m := Id) mode exchange job scope receipts with
           | error e => simp [header, trees, notes, modern] at finished
           | ok u =>
+            cases u
             cases scripts : ScriptExecution.checkM (m := Id) exchange job scope.commitments.projection
                 scope.prepared receipts with
             | error e => simp [header, trees, notes, modern, scripts] at finished
@@ -786,7 +788,7 @@ private theorem finishForM_proofInputs (mode : ReceiptMode)
                   simp only [header, trees, notes, modern, scripts, v4, sproutGate] at finished
                   repeat' first | contradiction | split at finished
                   cases finished
-                  exact ⟨rfl, rfl, rfl, ⟨inventory, rfl⟩⟩
+                  exact ⟨rfl, rfl, rfl, rfl, ⟨inventory, rfl⟩⟩
 
 /-- The actual staged exchanges passed both new comparisons on the same
 prepared source and receipts. This inversion requires no exchange truth. -/
@@ -803,8 +805,9 @@ theorem finishM_proofInputs
       SaplingV4.checkM (m := Id) exchange job scope.prepared scope.commitments.projection receipts = .ok () ∧
       ∃ inventory, JoinSplitPlan.checkM (m := Id) joinSplitSha exchange job scope.prepared
         scope.commitments.projection receipts = .ok inventory :=
-  finishForM_proofInputs .native exchange historyExchange noteExchange saplingExchange
-    job noteJob scope receipts result accepted
+  let ⟨bound, returned, _, v4, joinsplit⟩ := finishForM_proofInputs .native exchange historyExchange
+    noteExchange saplingExchange job noteJob scope receipts result accepted
+  ⟨bound, returned, v4, joinsplit⟩
 
 private theorem checkModernForM_sound (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (exchange : List Request → List Reply) (truth : ∀ reqs, Truthful blake reqs (exchange reqs))
@@ -813,7 +816,7 @@ private theorem checkModernForM_sound (mode : ReceiptMode) (blake : Zcash.Primit
     checkModernFor mode blake scope receipts = .ok () := by
   cases mode
   · exact SaplingAuthorization.checkM_sound blake exchange truth job _ receipts done
-  · rfl
+  · exact done
 
 private theorem checkV4ForM_sound (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (exchange : List Request → List Reply) (truth : ∀ reqs, Truthful blake reqs (exchange reqs))
@@ -822,7 +825,7 @@ private theorem checkV4ForM_sound (mode : ReceiptMode) (blake : Zcash.Primitives
     checkV4For mode blake scope receipts = .ok () := by
   cases mode
   · exact SaplingV4.checkM_sound blake exchange truth job _ _ _ done
-  · rfl
+  · exact done
 
 private theorem proofInputs_sound (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (exchange : List Request → List Reply) (truth : ∀ reqs, Truthful blake reqs (exchange reqs))
@@ -871,15 +874,16 @@ private theorem finishForM_success_truthful (mode : ReceiptMode) (blake : Zcash.
     {sprout : Option (SproutReady scope)}
     (accepted : finishForM (m := Id) mode exchange historyExchange noteExchange saplingExchange job noteJob scope receipts sprout = .ok result) :
     finishFor mode blake sinsemilla pedersen scope receipts sprout = .ok result := by
-  obtain ⟨_, _, v4Pass, inventory, jsPass⟩ :=
+  obtain ⟨_, _, modernPass, v4Pass, inventory, jsPass⟩ :=
     finishForM_proofInputs mode exchange historyExchange noteExchange saplingExchange job noteJob scope receipts result accepted
+  have sapling := checkModernForM_sound mode blake exchange truth job scope receipts modernPass
   have v4 := checkV4ForM_sound mode blake exchange truth job scope receipts v4Pass
   have js := JoinSplitPlan.checkM_sound Zcash.Primitives.Sha256.hash blake joinSplitSha exchange
     (Zcash.Primitives.Sha256.Batch.ideal_truthful _) truth job _ _ _ inventory jsPass
   have truthfulHeader := checkHeaderM_truthful blake exchange truth job scope
   have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
   simp only [finishForM, finishBoundM, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont,
-    ExceptT.pure, pure, mapId, truthfulHeader, v4Pass, jsPass] at accepted
+    ExceptT.pure, pure, mapId, truthfulHeader, modernPass, v4Pass, jsPass] at accepted
   cases header : checkHeader blake scope with
   | error error => simp [header] at accepted
   | ok checked =>
@@ -898,12 +902,6 @@ private theorem finishForM_success_truthful (mode : ReceiptMode) (blake : Zcash.
     cases notesEq : planNotesFor mode scope receipts with
     | error error => simp [header, notesEq] at accepted
     | ok notes =>
-      have passed : checkModernForM (m := Id) mode exchange job scope receipts = .ok () := by
-        cases gate : checkModernForM (m := Id) mode exchange job scope receipts with
-        | error e => simp [header, notesEq, gate] at accepted
-        | ok u => cases u; rfl
-      have sapling := checkModernForM_sound mode blake exchange truth job scope receipts passed
-      rw [passed] at accepted
       have executed : ScriptExecution.checkM (m := Id) exchange job scope.commitments.projection
           scope.prepared receipts = .ok () := by
         cases gate : ScriptExecution.checkM (m := Id) exchange job scope.commitments.projection
