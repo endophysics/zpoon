@@ -83,8 +83,10 @@ python3 -B tools/public_consumer.py --target IronwoodLocalAcceptanceClient --tar
 The second client uses the legacy import `Zcash.Runtime.Historical.LocalPublication`.
 `attemptWithLocalIronwood_completed` uses the actual configured worker’s IO
 return and per-call provider exchanges. Successful completion records the
-residual shapes; their meanings additionally require `LocalIOResidual` for
-the jobs actually issued. `publishLocalIronwoodM` checks the fresh suffix
+residual shapes. Signature truth additionally requires authenticated replies
+for the particular successful attempt or replayed edge, and the per-site
+representation law. A malformed reply in a refused attempt is not a premise
+of the next successful attempt. `publishLocalIronwoodM` checks the fresh suffix
 of the returned publication, retaining the ticket, rewind and greatest-work
 comparison. A nonpublishing return does not install private progress.
 `publishLocalIronwoodM_healthyAfterFailure` uses the returned book in the same

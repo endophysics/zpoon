@@ -748,6 +748,12 @@ successful worker returns, rather than a caller-supplied pure checker result.
 candidate. `publishLocalIronwoodM` reads the actual `publishM` result and
 fresh suffix. Greatest work is over the eligible retained set. The retry
 example uses the book returned by the failed operation in the same execution.
+`redjubjub_history` uses a different IO entry point. Its publication proof
+reads the staged local inventories, the selected pure replay and the state
+returned to the next step. It covers both the local-only and comparison
+routes. Signature-only replies have no attached native proof; comparison
+still needs the full native verification and the local proof.
+
 Resource bounds, truthful primitive exchanges, previous history and the
 semantics of remaining native jobs are separate premises.
 
