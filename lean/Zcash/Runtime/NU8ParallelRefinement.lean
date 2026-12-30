@@ -17,7 +17,7 @@ open Zcash.Pools.Transparent.Script NU8ParallelResults NU8ParallelPool NU8Parall
 still interpreted by the original consumer. No ready state is stored here. -/
 structure Observations where
   scripts : Except NU8Transparent.CollectFailure (Policy.Answers × OldScript.Transcript)
-  bundles : Except String (List MixedShielded.Evidence)
+  bundles : Except Failure (List MixedShielded.Evidence)
   recovery : Except Failure Economics.Replies
 
 def scriptError : NU8Transparent.CollectFailure → Failure
@@ -25,21 +25,11 @@ def scriptError : NU8Transparent.CollectFailure → Failure
   | .provider e => .provider e
   | .oldPlan _ => .provider "old script collection"
 
-def bundleError : String → Failure
-  | "limit" => .operational "shielded representation"
-  | "timeout" => .operational "shielded timeout"
-  | "capability" => .operational "shielded capability"
-  | "unsupported" => .unsupported "shielded request"
-  | "operational" => .operational "shielded provider"
-  | "foreign" => .stale "shielded association"
-  | "invalid" => .rejected "shielded input"
-  | e => .provider ("shielded: " ++ e)
-
 def replay (build : PQ.Build) (c : Economics.Candidate) (x : Observations)
     (script : Zcash.Validation.Historical.ScriptLocal.Profile := {}) : Except Failure Answers := do
   let (answers,old) ← x.scripts.mapError scriptError
   let _ ← (Transparent.checkLocal script c.prepared build answers old).mapError transparentError
-  let es ← x.bundles.mapError bundleError
+  let es ← x.bundles
   return ⟨answers,old,es,← x.recovery⟩
 
 /-- A real demand is indexed by the exact source cut. No premise about a

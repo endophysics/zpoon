@@ -2,9 +2,11 @@ module
 
 import all Init.System.ST
 import all Init.System.IO
+import all Zcash.Runtime.NU8LocalSapling
 import all Zcash.Runtime.NU8MixedShieldedWire
 import all Zcash.Runtime.NU8ParallelWire
 import all Zcash.Runtime.NU8DriverReplies
+public import Zcash.Runtime.NU8LocalSapling
 public import Zcash.Runtime.NU8ParallelResults
 public import Zcash.Runtime.NU8DriverReplies
 
@@ -271,5 +273,103 @@ theorem scheduled {pool : Pool} {k exe packet s p r t log} (handles : Handles)
         obtain ⟨_,_,_,ran⟩ := thenIO ran
         cases ran
         cases evidence (frames qs (stream k.outputBytes 0 [] (qs.map packet))).result <;> rfl
+
+private def sends (slots : List NU8LocalSapling.Slot) : List Send :=
+  slots.filterMap fun s => s.packet.map fun q => (s.job,q)
+
+/-- The native dispatch in the selected local collector is built from its
+own preflight, not the ordinary all-pool wire encoding. -/
+@[no_expose] def localRequests (session : Nat) (p : MixedShielded.Plan) (k : Limits) : Except Failure (List Send) :=
+  (NU8LocalSapling.schedule session p k).map sends
+
+private def slotOf (session : Nat) (p : MixedShielded.Plan) (k : Limits)
+    (source : MixedShielded.Job × Nat) : Except Failure NU8LocalSapling.Slot := do
+  let (job,i) := source
+  if job.pool == .sapling then return ⟨job,i,none⟩
+  let q ← (NU8RedJubjub.request session p k i job).mapError NU8LocalSapling.wireFailure
+  return ⟨job,i,some q⟩
+
+/-- Only non-Sapling occurrences are sent to the native authorization
+provider, in source order and with their *unfiltered* job indexes. -/
+theorem localRequests_exact (session : Nat) (p : MixedShielded.Plan) (k : Limits) :
+    localRequests session p k =
+      ((MixedShielded.jobs p).zipIdx.filter fun source => !(source.1.pool == .sapling)).mapM
+        (fun source => ((NU8RedJubjub.request session p k source.2 source.1).mapError
+          NU8LocalSapling.wireFailure).map (source.1, ·)) := by
+  unfold localRequests NU8LocalSapling.schedule
+  change ((MixedShielded.jobs p).zipIdx.mapM (slotOf session p k)).map sends = _
+  generalize (MixedShielded.jobs p).zipIdx = source
+  induction source with
+  | nil => rfl
+  | cons ji tail ih =>
+    obtain ⟨job,i⟩ := ji
+    cases sapling : (job.pool == .sapling) with
+    | true =>
+      simp only [List.mapM_cons,List.filter_cons,slotOf,sapling,Bool.not_true,
+        Bool.false_eq_true,↓reduceIte,pure,Except.pure,bind,Except.bind]
+      rw [← ih]
+      cases tail.mapM (slotOf session p k) <;> rfl
+    | false =>
+      simp only [List.mapM_cons,List.filter_cons,slotOf,sapling,Bool.not_false,
+        Bool.false_eq_true,↓reduceIte]
+      rw [← ih]
+      cases request : NU8RedJubjub.request session p k i job with
+      | error e => simp only [request,Except.mapError,bind,Except.bind,Except.map]
+      | ok q =>
+        simp only [request,Except.mapError,pure,Except.pure,bind,Except.bind,Except.map]
+        cases tail.mapM (slotOf session p k) <;> rfl
+
+/-- Preflight refuses without issuing, or the actual pool wave joins before
+any source-ordered local authorization can be consumed. The raw store
+includes speculative replies, even if a later local check refuses. -/
+def LocalIssued (pool : Pool) (session : Nat) (k : Limits) (native : String)
+    (p : MixedShielded.Plan) (out : Except Failure (List MixedShielded.Evidence × List Json)) : Prop :=
+  match localRequests session p k with
+  | .error e => out = .error e
+  | .ok jobs =>
+    if admit k.requestBytes 0 (jobs.map Prod.snd) then
+      ∃ s t packets waves final,
+        NU8ParallelDispatch.Executed (driver pool "shielded" site (fetch k native) k.outputBytes)
+          (pool.plan.owner.limits.workers - 1) 0 jobs {} s waves final t ∧
+        NU8ParallelDispatch.Summary (driver pool "shielded" site (fetch k native) k.outputBytes)
+          pool.plan.owner.limits.workers 0 jobs {} waves final
+          (fun job r => Emitted (fetch k native) job r.reply) ∧
+        Produced pool "shielded" jobs (fetch k native) k.outputBytes packets
+          (waves.flatten.map fun e => e.reply.reply) ∧
+        (∀ e, packets = .error e → out = .error (.operational "parallel shielded"))
+    else out = .error (NU8LocalSapling.wireFailure "limit")
+
+theorem local_scheduled {pool session observe keys localTrace k native p log s out t}
+    (handles : Handles) (positive : 0 < pool.plan.owner.limits.workers)
+    (ran : NU8LocalSapling.run session (some pool) observe keys localTrace k native p log s = .ok out t) :
+    LocalIssued pool session k native p out := by
+  unfold NU8LocalSapling.run at ran
+  unfold LocalIssued localRequests
+  cases built : NU8LocalSapling.schedule session p k with
+  | error e => rw [built] at ran; cases ran; rfl
+  | ok slots =>
+    rw [built] at ran
+    obtain ⟨_,_,accepted,ran⟩ := thenIO ran
+    cases accepted
+    simp only [Except.map]
+    cases fits : admit k.requestBytes 0 ((sends slots).map Prod.snd) with
+    | false =>
+      simp only [Bool.false_eq_true,↓reduceIte]
+      simp only [sends] at fits
+      simp only [fits,Bool.false_eq_true,↓reduceIte] at ran
+      exact (EST.Out.ok.inj ran).1.symm
+    | true =>
+      simp only [↓reduceIte]
+      simp only [sends] at fits
+      simp only [fits,↓reduceIte] at ran
+      obtain ⟨_,_,_,ran⟩ := thenIO ran
+      obtain ⟨_,start,_,ran⟩ := thenIO ran
+      obtain ⟨packets,handoff,issued,ran⟩ := thenIO ran
+      obtain ⟨waves,final,execution,summary,produced⟩ := run_with_ledger handles positive issued
+      refine ⟨start,handoff,packets,waves,final,execution,summary,produced,?_⟩
+      intro e failed
+      subst packets
+      obtain ⟨_,_,_,ran⟩ := thenIO ran
+      exact (EST.Out.ok.inj ran).1.symm
 
 end Zcash.Runtime.NU8ParallelWireIO

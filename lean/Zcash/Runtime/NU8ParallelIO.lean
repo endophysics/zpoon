@@ -8,6 +8,7 @@ import all Zcash.Runtime.NU8Recovery
 import all Zcash.Runtime.NU8ParallelWire
 import all Zcash.Runtime.NU8DriverWork
 import all Zcash.Runtime.NU8DriverReplies
+public import Zcash.Runtime.NU8LocalSapling
 public import Zcash.Runtime.NU8ParallelRefinement
 public import Zcash.Runtime.NU8ParallelScriptIO
 public import Zcash.Runtime.NU8ParallelRecoveryIO
@@ -17,42 +18,61 @@ namespace Zcash.Runtime.NU8ParallelIO
 open Lean Zcash.Experimental.NU8 Acceptance NU8ParallelRefinement NU8CostIO
 open NU8DriverReplies (Returns ret bindIO)
 
-/-- The actual code between plan allocation and diagnostic publication.
-The serial case reduces to `NU8DriverWork.production`. -/
-private def engines : Option NU8ParallelPool.Pool → NU8Acceptance.Engines
-  | none => ⟨@NU8Transparent.collect,NU8MixedShieldedWire.runWithTrace,NU8Recovery.selected⟩
-  | some pool => ⟨NU8ParallelVM.collect pool,NU8ParallelWire.shielded pool,NU8ParallelWire.recoverySelected pool⟩
-
 abbrev Result := Except Failure Answers
 abbrev Scripts := Except NU8Transparent.CollectFailure NU8Transparent.Collected
-abbrev Bundles := Except String (List MixedShielded.Evidence × List Json)
+abbrev Bundles := Except Failure (List MixedShielded.Evidence × List Json)
+abbrev LocalAuthorization :=
+  Zcash.Validation.Historical.SaplingGroth16.Keys × NU8RedJubjub.Observers × NU8LocalSapling.Trace
 
 structure Context where
   providers : NU8Acceptance.Providers
   session : Nat
   log : NU8DriverWork.Log
   pool : Option NU8ParallelPool.Pool
+  comparison : Option NU8RedJubjub.Observers := none
+  authorization : Option LocalAuthorization := none
+
+/-- Only the bundle engine changes with the authorization route; the
+transparent and recovery engines depend solely on scheduling. -/
+private def engines (u : Context) : NU8Acceptance.Engines :=
+  let bundles := match u.authorization with
+    | some (keys,observe,trace) => NU8LocalSapling.run u.session u.pool observe keys trace
+    | none => NU8Acceptance.nativeBundles (match u.comparison with
+        | some observe => NU8RedJubjub.run u.session u.pool observe
+        | none => match u.pool with
+          | none => NU8MixedShieldedWire.runWithTrace
+          | some pool => NU8ParallelWire.shielded pool)
+  match u.pool with
+  | none => ⟨@NU8Transparent.collect,bundles,NU8Recovery.selected⟩
+  | some pool => ⟨NU8ParallelVM.collect pool,bundles,NU8ParallelWire.recoverySelected pool⟩
 
 def execute (u : Context) (c : Economics.Candidate) (plan : MixedShielded.Plan) : IO Result :=
-  NU8Acceptance.collectWith (engines u.pool) u.providers u.session u.log c plan
+  NU8Acceptance.collectWith (engines u) u.providers u.session u.log c plan
 
 theorem serial_execution (p session log c plan) :
-    execute ⟨p,session,log,none⟩ c plan = NU8DriverWork.production p session log c plan := by
-  unfold execute NU8DriverWork.production NU8Acceptance.collect
-  rfl
+    execute ⟨p,session,log,none,none,none⟩ c plan = NU8DriverWork.production p session log c plan := by
+  simp only [execute,engines,NU8DriverWork.production,NU8Acceptance.collect,NU8Acceptance.ordinaryEngines]
 
 def original (u : Context) (c : Economics.Candidate) := Json.mkObj [
   ("session",toJson u.session),("generation",toJson c.original.input.job),
   ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
 
 def scripts (u : Context) (c : Economics.Candidate) (cap : Nat) :=
-  (engines u.pool).scripts u.providers.scripts s!"{u.session}:{c.original.input.job}" (original u c) c.prepared cap
+  (engines u).scripts u.providers.scripts s!"{u.session}:{c.original.input.job}" (original u c) c.prepared cap
 
 def bundles (u : Context) (p : MixedShielded.Plan) (k : NU8MixedShieldedWire.Limits) (log : IO.Ref (List Json)) :=
-  (engines u.pool).bundles k u.providers.shielded p log
+  (engines u).bundles k u.providers.shielded p log
+
+theorem local_bundles {u : Context} {keys observe localTrace p k} {log : IO.Ref (List Json)}
+    (selected : u.authorization = some (keys,observe,localTrace)) :
+    bundles u p k log =
+      NU8LocalSapling.run u.session u.pool observe keys localTrace k u.providers.shielded p log := by
+  unfold bundles engines
+  rw [selected]
+  cases u.pool <;> rfl
 
 def recover (u : Context) (c : Economics.Candidate) (log : IO.Ref (List Json)) :=
-  (engines u.pool).recovery u.providers.recoveryMode u.providers.shielded c.job log
+  (engines u).recovery u.providers.recoveryMode u.providers.shielded c.job log
 
 def Emitted (x : IO α) (a : α) : Prop := ∃ before after, x before = .ok a after
 
@@ -88,12 +108,13 @@ theorem ordered_native {u p c x} (native : u.providers.recoveryMode.mode = .nati
     cases bundles <;> simp [orderedReplay,native_shielded_verdict native,Except.bind]
 
 theorem shielded_verdict_selected {u p es}
-    (mode : u.providers.recoveryMode.mode ≠ .native) (jubjub : u.providers.localRedJubjub = false) :
+    (mode : u.providers.recoveryMode.mode ≠ .native) (jubjub : u.providers.localRedJubjub = false)
+    (nativeSapling : u.providers.localSapling = none) :
     shieldedVerdict u p es =
       if u.providers.localSinsemilla || u.providers.redpallas.isSome then (RedPallas.inspect p es).result
       else (MixedShielded.finish p es).mapError mixedError := by
   simp [shieldedVerdict,NU8Acceptance.shieldedCheck,NU8Acceptance.pallasBeforeRecovery,
-    NU8Acceptance.gateBeforeRecovery,bne,mode,jubjub]
+    NU8Acceptance.gateBeforeRecovery,bne,mode,jubjub,nativeSapling]
   split <;> rfl
 
 private theorem shielded_return {u p es verdict}
@@ -112,10 +133,10 @@ shielded refusal has the reached shielded evidence and no recovery exchange. -/
 inductive Captured (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) :
     Nat → Option NU8MixedShieldedWire.Limits → Observations → Prop where
   | stopped {cap a e} (sa : Emitted (scripts u c cap) a) (stop : gate u c a = .error e) :
-    Captured u c p cap none ⟨strip a,.error "unreached",.error e⟩
+    Captured u c p cap none ⟨strip a,.error e,.error e⟩
   | refused {cap a k log e} (sa : Emitted (scripts u c cap) a) (next : gate u c a = .ok ())
       (sb : Emitted (bundles u p k log) (.error e)) :
-    Captured u c p cap (some k) ⟨strip a,.error e,.error (bundleError e)⟩
+    Captured u c p cap (some k) ⟨strip a,.error e,.error e⟩
   | shieldedRefused {cap a k log es rows e} (sa : Emitted (scripts u c cap) a)
       (next : gate u c a = .ok ()) (sb : Emitted (bundles u p k log) (.ok (es,rows)))
       (stop : shieldedVerdict u p es = .error e) :
@@ -150,7 +171,7 @@ private theorem stopped {u c p cap a e} (sa : Emitted (scripts u c cap) a) (stop
 
 private theorem refuse {u c p cap t k log e} (sa : Emitted (scripts u c cap) (.ok t))
     (next : gate u c (.ok t) = .ok ()) (sb : Emitted (bundles u p k log) (.error e)) :
-    Explained u c p (.error (bundleError e)) := by
+    Explained u c p (.error e) := by
   refine ⟨_,_,_,.refused sa next sb,?_⟩
   simp only [gate,orderedReplay,replay,strip,Except.map,Except.mapError,bind,Except.bind] at next ⊢
   split at next <;> simp_all [pure,Except.pure]
@@ -216,12 +237,7 @@ private theorem factor (u : Context) (c : Economics.Candidate) (p : MixedShielde
       case' neg => refine bindIO ?_; intro _ _
     all_goals
       cases b with
-      | error e =>
-        have fail := refuse sa next sb
-        simp only [bundleError] at fail
-        split at fail <;> try exact ret fail
-        split <;> simp_all
-        exact ret fail
+      | error e => exact ret (refuse sa next sb)
       | ok pair =>
         obtain ⟨es,rs⟩ := pair
         refine pureIO ?_
@@ -267,6 +283,80 @@ theorem Captured.shielded_refusal {u c p cap k x es failure}
     cases packets
     cases checked.symm.trans denied
 
+theorem Captured.bundle_result {u c p cap k x}
+    (seen : Captured u c p cap (some k) x) :
+    ∃ log a, a.map Prod.fst = x.bundles ∧ Emitted (bundles u p k log) a := by
+  cases seen with
+  | refused _ _ actual => exact ⟨_,_,rfl,actual⟩
+  | shieldedRefused _ _ actual _ => exact ⟨_,_,rfl,actual⟩
+  | complete _ _ actual _ _ => exact ⟨_,_,rfl,actual⟩
+
+/-- The issued waves include all joined speculative work, even when the
+local collector fails and no recovery continuation is entered. -/
+theorem Captured.local_issuance {u c p cap k x pool keys observe localTrace}
+    (selected : u.authorization = some (keys,observe,localTrace))
+    (route : u.pool = some pool) (handles : NU8ParallelPool.Handles)
+    (positive : 0 < pool.plan.owner.limits.workers)
+    (seen : Captured u c p cap (some k) x) :
+    ∃ a : Bundles, a.map Prod.fst = x.bundles ∧
+      NU8ParallelWireIO.LocalIssued pool u.session k u.providers.shielded p a := by
+  obtain ⟨log,a,evidence,started⟩ := seen.bundle_result
+  rw [local_bundles selected,route] at started
+  obtain ⟨_,_,ran⟩ := started
+  exact ⟨a,evidence,NU8ParallelWireIO.local_scheduled handles positive ran⟩
+
+/-- Successful bundle evidence is the original result of the selected
+collector, whether or not its successor reached recovery. -/
+theorem Captured.bundle_entry {u c p cap quota x es}
+    (seen : Captured u c p cap quota x) (packets : x.bundles = .ok es) :
+    ∃ k log rows, quota = some k ∧ Emitted (bundles u p k log) (.ok (es,rows)) := by
+  cases seen with
+  | stopped => cases packets
+  | refused => cases packets
+  | shieldedRefused _ _ actual _ =>
+    cases packets
+    exact ⟨_,_,_,rfl,actual⟩
+  | complete _ _ actual _ _ =>
+    cases packets
+    exact ⟨_,_,_,rfl,actual⟩
+
+/-- A bundle-engine refusal (including a local Sapling rejection) is the
+first shielded result and cannot be replaced by a recovery response. -/
+theorem Captured.bundle_refusal {u c p cap k x e}
+    (seen : Captured u c p cap (some k) x) (denied : x.bundles = .error e) :
+    x.recovery = .error e ∧ ∃ log, Emitted (bundles u p k log) (.error e) := by
+  cases seen with
+  | refused _ _ actual =>
+    cases denied
+    exact ⟨rfl,_,actual⟩
+  | shieldedRefused => cases denied
+  | complete => cases denied
+
+private theorem replay_evidence {u c p x a} (ok : orderedReplay u c p x = .ok a) :
+    x.bundles = .ok a.shielded := by
+  unfold orderedReplay replay at ok
+  cases hs : x.scripts with
+  | error e => simp only [hs,Except.mapError,bind,Except.bind] at ok; cases ok
+  | ok scripts =>
+    obtain ⟨scripts,old⟩ := scripts
+    simp only [hs,Except.mapError,bind,Except.bind] at ok
+    cases checked : Transparent.checkLocal u.providers.scripts.legacy.script c.prepared
+        u.providers.scripts.pq.identity scripts old with
+    | error e => simp only [checked] at ok; cases ok
+    | ok accepted =>
+      simp only [checked] at ok
+      cases hb : x.bundles with
+      | error e => simp only [hb] at ok; cases ok
+      | ok es =>
+        simp only [hb] at ok
+        cases hv : shieldedVerdict u p es with
+        | error e => simp only [hv] at ok; cases ok
+        | ok yes =>
+          simp only [hv] at ok
+          cases hr : x.recovery with
+          | error e => simp only [hr] at ok; cases ok
+          | ok recovery => simp only [hr,pure,Except.pure] at ok; cases ok; rfl
+
 /-- A successful recovery result is from the actual source-bound collector
 call, and the selected shielded verdict was already successful. -/
 theorem Captured.recovery_entry {u c p cap k x r}
@@ -310,8 +400,10 @@ def limits (pool : Pool) : NU8MixedShieldedWire.Limits :=
   let k := pool.plan.owner.limits.shielded
   ⟨k.requestBytes,k.outputBytes,k.stderrBytes,k.deadlineMs,k.itemBound⟩
 
-def ctx (pool : Pool) (v : NU8Acceptance.Providers) (scheduled : Bool) (log : NU8DriverWork.Log) : Context :=
-  ⟨v,pool.plan.owner.session,log,if scheduled then some pool else none⟩
+def ctx (pool : Pool) (v : NU8Acceptance.Providers) (scheduled : Bool) (log : NU8DriverWork.Log)
+    (comparison : Option NU8RedJubjub.Observers := none)
+    (authorization : Option LocalAuthorization := none) : Context :=
+  ⟨v,pool.plan.owner.session,log,if scheduled then some pool else none,comparison,authorization⟩
 
 def identity (pool : Pool) (c : Economics.Candidate) := s!"{pool.plan.owner.session}:{c.original.input.job}"
 
@@ -323,8 +415,10 @@ def realization (p : NU8Acceptance.Providers) : Parallel.Realization :=
   ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded,p.scripts.legacy.script.name⟩
 
 def scheduledCall (v : NU8Acceptance.Providers) (session workers : Nat)
-    (log : NU8DriverWork.Log) (c : Economics.Candidate) (p : MixedShielded.Plan) :=
-  NU8Acceptance.schedule v session workers log c p
+    (log : NU8DriverWork.Log) (c : Economics.Candidate) (p : MixedShielded.Plan)
+    (comparison : Option NU8RedJubjub.Observers := none)
+    (authorization : Option LocalAuthorization := none) :=
+  NU8Acceptance.schedule v session workers log c p comparison authorization
 
 private theorem after_cleanup {x : IO α} {cleanup : IO Unit} {s out t}
     (h : tryFinally x cleanup s = .ok out t) : ∃ w, x s = .ok out w ∧ cleanup w = .ok () t := by
@@ -351,14 +445,14 @@ private theorem created {plan pool s t} (h : create plan s = .ok pool t) :
 
 /-- Eliminate the real scheduled wrapper, including its report finalizer,
 not just a hypothetical invocation of the selected engines. -/
-theorem schedule_execution {v session width log c p s out t}
+theorem schedule_execution {v session width log c p comparison authorization s out t}
     (coins : (TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent
       c.prepared.proposal).isOk)
-    (ran : scheduledCall v session width log c p s = .ok out t) :
+    (ran : scheduledCall v session width log c p comparison authorization s = .ok out t) :
     ∃ pool : Pool, pool.plan.owner.session = session ∧ pool.plan.owner.candidate = c ∧
       pool.plan.mixed = p ∧ pool.plan.owner.realization = realization v ∧
       pool.plan.owner.limits.workers = width ∧ 0 < width ∧ width ≤ 8 ∧
-      ∃ r : Run (ctx pool v true log) c p, r.result = out := by
+      ∃ r : Run (ctx pool v true log comparison authorization) c p, r.result = out := by
   unfold scheduledCall NU8Acceptance.schedule at ran
   obtain ⟨k,_,_,ran⟩ := NU8ParallelWireIO.thenIO ran
   obtain ⟨cap,_,_,ran⟩ := NU8ParallelWireIO.thenIO ran
@@ -369,7 +463,49 @@ theorem schedule_execution {v session width log c p s out t}
   refine ⟨pool,session_eq,by rw [plan]; rfl,by rw [plan]; rfl,by rw [plan]; rfl,by rw [plan]; rfl,
     positive,bounded,⟨u,w,out,?_,?_⟩,rfl⟩
   · simpa only [ctx,session_eq] using coins
-  · unfold execute ctx; simp only [session_eq]; exact body
+  · unfold execute ctx engines
+    simp only [session_eq,↓reduceIte]
+    cases authorization with
+    | none => cases comparison <;> exact body
+    | some chosen =>
+      obtain ⟨keys,observe,trace⟩ := chosen
+      exact body
+
+/-- A successful scheduled local collection installed the evidence from the
+pool-backed local gate on this candidate's exact plan, with the selected
+session, keys and observers. Neither a native Sapling verdict nor a
+caller-supplied evidence list is involved in this readback. -/
+theorem scheduled_local_evidence {v session width log c p keys observe localTrace s a t}
+    (coins : (TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent
+      c.prepared.proposal).isOk)
+    (ran : scheduledCall v session width log c p none (some (keys,observe,localTrace)) s = .ok (.ok a) t) :
+    ∃ pool : Pool, pool.plan.owner.session = session ∧ pool.plan.owner.candidate = c ∧
+      pool.plan.mixed = p ∧ pool.plan.owner.realization = realization v ∧
+      pool.plan.owner.limits.workers = width ∧ 0 < width ∧ width ≤ 8 ∧
+      ∃ k trace rows, Emitted (NU8LocalSapling.run session (some pool) observe keys localTrace
+        k v.shielded p trace) (.ok (a.shielded,rows)) := by
+  obtain ⟨pool,sessionEq,owner,plan,impl,workers,pos,bounded,run,same⟩ := schedule_execution coins ran
+  obtain ⟨_,_,_,trace,out⟩ := captured run.coins run.ran
+  obtain ⟨k,log,rows,_,actual⟩ := trace.bundle_entry (replay_evidence (out.trans same))
+  rw [local_bundles rfl] at actual
+  simp only [ctx,sessionEq,↓reduceIte] at actual
+  exact ⟨pool,sessionEq,owner,plan,impl,workers,pos,bounded,k,log,rows,actual⟩
+
+/-- The same successful scheduled result also fixes the native residual wave,
+including its admitted quota, ordered slots, and completed joins. -/
+theorem scheduled_local_issuance {v session width log c p keys observe localTrace s a t}
+    (handles : Handles)
+    (coins : (TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent
+      c.prepared.proposal).isOk)
+    (ran : scheduledCall v session width log c p none (some (keys,observe,localTrace)) s = .ok (.ok a) t) :
+    ∃ pool : Pool, pool.plan.owner.session = session ∧ pool.plan.owner.candidate = c ∧
+      pool.plan.mixed = p ∧ pool.plan.owner.realization = realization v ∧
+      pool.plan.owner.limits.workers = width ∧ 0 < width ∧ width ≤ 8 ∧
+      ∃ k rows, NU8ParallelWireIO.LocalIssued pool session k v.shielded p (.ok (a.shielded,rows)) := by
+  obtain ⟨pool,sessionEq,owner,plan,impl,workers,pos,bounded,k,_,rows,_,_,actual⟩ :=
+    scheduled_local_evidence coins ran
+  exact ⟨pool,sessionEq,owner,plan,impl,workers,pos,bounded,k,rows,
+    NU8ParallelWireIO.local_scheduled handles (workers.symm ▸ pos) actual⟩
 
 /-- Per-input VM behavior and raw process observations. No receipt list,
 result store, logical cut, family equality, or physical debit is supplied. -/
@@ -397,7 +533,7 @@ abbrev Environment.script (e : Environment c p) := e.providers.scripts.legacy.sc
 def Environment.cap (e : Environment c p) := e.pool.plan.owner.limits.oldTranscriptBytes
 def Environment.model (e : Environment c p) : Observations :=
   ⟨NU8ParallelSerial.interpret c.prepared e.build e.cap e.inputs.leaves,
-    NU8ParallelWireIO.interpret (limits e.pool) p e.packet,
+    (NU8ParallelWireIO.interpret (limits e.pool) p e.packet).mapError NU8LocalSapling.wireFailure,
     NU8ParallelRecoveryIO.interpret c.job e.raw⟩
 
 structure Execution (b : Backend Id) (other : Collect) (c : Economics.Candidate) (p : MixedShielded.Plan)
@@ -447,16 +583,29 @@ private theorem script {e : Environment c p} {mode log a}
     obtain ⟨eq,rows⟩ := NU8ParallelScriptIO.collect e.handles e.workers.1 (e.tasks log) ran
     exact ⟨eq,fun _ => rows⟩
 
+private theorem native_bundle_return {collect limits native p trace s a t}
+    (ran : NU8Acceptance.nativeBundles collect limits native p trace s = .ok a t) :
+    ∃ r w, collect limits native p trace s = .ok r w ∧
+      a.map Prod.fst = (r.map Prod.fst).mapError NU8LocalSapling.wireFailure := by
+  unfold NU8Acceptance.nativeBundles at ran
+  obtain ⟨r,w,call,done⟩ := NU8ParallelWireIO.thenIO ran
+  cases done
+  exact ⟨r,_,call,by cases r <;> rfl⟩
+
 private theorem bundle {e : Environment c p} {mode log trace a}
     (sb : Emitted (bundles (ctx e.pool e.providers mode log) p (limits e.pool) trace) a) :
     a.map Prod.fst = e.model.bundles ∧ (mode = true → ∃ rows,
       NU8ParallelWireIO.Entered e.pool (limits e.pool) e.providers.shielded p e.packet rows) := by
   obtain ⟨s,t,ran⟩ := sb
   cases mode with
-  | false => exact ⟨NU8ParallelWireIO.reference e.transport ran,by simp⟩
+  | false =>
+    obtain ⟨_,_,call,eq⟩ := native_bundle_return ran
+    exact ⟨eq.trans (congrArg (·.mapError NU8LocalSapling.wireFailure)
+      (NU8ParallelWireIO.reference e.transport call)),Bool.noConfusion⟩
   | true =>
-    obtain ⟨eq,rows⟩ := NU8ParallelWireIO.scheduled e.handles e.workers.1 e.transport ran
-    exact ⟨eq,fun _ => rows⟩
+    obtain ⟨_,_,call,eq⟩ := native_bundle_return ran
+    obtain ⟨interpreted,rows⟩ := NU8ParallelWireIO.scheduled e.handles e.workers.1 e.transport call
+    exact ⟨eq.trans (congrArg (·.mapError NU8LocalSapling.wireFailure) interpreted),fun _ => rows⟩
 
 private theorem default_recovery (exe : String) :
     NU8Recovery.selected ⟨.native, none⟩ exe = NU8Recovery.collect exe := by
