@@ -39,6 +39,7 @@ theorem historicalSaplingOpenings {m past recent q child c work replies i j tx r
     (registered : (SaplingHistory.anchorValues past.state.profile (Branch.occurrences past))[n]? =
       some (ShieldedState.anchorValue b.source.owner.authCursor.bytes a))
     (positive : w.value ≠ 0)
+    (nativeAncestry : Branch.BranchHistory m.sha hash m.sinsemilla Zcash.Primitives.Pedersen.Protocol.tree past)
     (events : ∀ {coordinate edge call},
       SaplingOutputAt m.sha hash ((Branch.occurrences past).take n) w.path.position.toNat w.oldCommitment.u coordinate →
       RetainedSaplingCreator m.sha hash past ((Branch.occurrences past).take n) coordinate edge call →
@@ -53,7 +54,7 @@ theorem historicalSaplingOpenings {m past recent q child c work replies i j tx r
       (∀ creator, Verified creator → ¬ SaplingOpening.BindingFailure creator w) →
       ∃ creator, Verified creator ∧ SaplingOpening.Agrees creator w) := by
   have laws : CreatorLaws m model past ((Branch.occurrences past).take n) [] w.path.position.toNat w.oldCommitment.u := by
-    refine ⟨events, ?_, ?_⟩
+    refine ⟨nativeAncestry, events, ?_, ?_⟩
     · intro e i j v row o build c work replies auth trees mmr leaves job slot answer inputs origin
       obtain ⟨newer,earlier,split,_⟩ := origin.selected
       simp at split

@@ -104,7 +104,7 @@ theorem ConcreteSpend.nonzero {old suffix model}
       (SaplingOpening.Agrees creator w ∨ SaplingOpening.ExtractionAmbiguity creator w ∨
         SaplingOpening.BindingFailure creator w) := by
   have cut := accepted.parent.anchorCut anchor
-  rcases cut.originOrDiscrepancy accepted.parent accepted.anchor spend.meaning positive with origin | discrepancy
+  rcases cut.originOrDiscrepancy accepted.parent laws.nativeAncestry accepted.anchor spend.meaning positive with origin | discrepancy
   · obtain ⟨creator, verified⟩ := origin.verify laws
     exact .inr ⟨creator,verified,verified.openingOrFailure spend.meaning⟩
   · exact .inl discrepancy

@@ -27,6 +27,7 @@ of one chosen cut. Each route is guarded by the original creator coordinate,
 its retained edge or suffix transition, and that creator's exact call. -/
 structure CreatorLaws (m : Meaning) (model : CreatorModel) (past : Branch.Path)
     (old : List AcceptedOccurrence) (suffix : List SuffixOccurrence) (pos : Nat) (leaf : Node) : Prop where
+  nativeAncestry : Branch.BranchHistory m.sha hash m.sinsemilla Zcash.Primitives.Pedersen.Protocol.tree past
   historical : ∀ {site edge call}, SaplingOutputAt m.sha hash old pos leaf site →
     RetainedSaplingCreator m.sha hash past old site edge call → SaplingCreatorEvents model.historical call
   oldSuffix : ∀ {e i j v row o build c work replies a trees mmr oldLeaves job slot answer inputs},

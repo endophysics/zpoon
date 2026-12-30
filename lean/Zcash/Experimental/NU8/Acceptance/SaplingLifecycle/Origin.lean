@@ -237,22 +237,47 @@ inductive OutputOrigin (m : Meaning) (past : Branch.Path) (old : List AcceptedOc
       (source : ModernOutputAt m past suffix n leaf e i j tx row o build c w r a trees mmr prior) :
       OutputOrigin m past old suffix n leaf
 
-theorem AnchorCut.outputOrigin {m past recent s anchor old suffix n leaf}
+/-- Creator coordinates before reading any authorization verdict. Both
+authorization modes use this one ordered projection of the anchor cut. -/
+inductive PhysicalOutput (m : Meaning) (past : Branch.Path) (old : List AcceptedOccurrence)
+    (suffix : List SuffixOccurrence) (n : Nat) (leaf : Node) : Prop where
+  | historical {site} (source : SaplingOutputAt m.sha hash old n leaf site)
+      (withinPath : old <+: Branch.occurrences past) : PhysicalOutput m past old suffix n leaf
+  | modern {e i j tx row o build c w r a trees mmr prior}
+      (source : ModernOutputAt m past suffix n leaf e i j tx row o build c w r a trees mmr prior) :
+      PhysicalOutput m past old suffix n leaf
+
+theorem AnchorCut.physicalOutput {m past recent s anchor old suffix n leaf}
     (parent : Parent m past recent s) (cut : AnchorCut m past recent anchor old suffix)
-    (found : (commitments old suffix)[n]? = some (encodeBase leaf)) : OutputOrigin m past old suffix n leaf := by
+    (found : (commitments old suffix)[n]? = some (encodeBase leaf)) : PhysicalOutput m past old suffix n leaf := by
   cases cut.source with
   | historical _ trace _ _ _ =>
     obtain ⟨site,source⟩ := trace.byteOrigin (by simpa [commitments] using found)
-    obtain ⟨edge,call,retained⟩ := source.selectRetainedCreator parent.history (List.take_prefix _ _) parent.initial
-    exact .historical source retained
+    exact .historical source (List.take_prefix _ _)
   | modern _ trace _ =>
     rcases locateBlock found with historical | ⟨newer,e,earlier,off,split',position,hit⟩
-    · obtain ⟨site,source⟩ := parent.fixed.byteOrigin historical
-      obtain ⟨edge,call,retained⟩ := source.selectRetainedCreator parent.history ⟨[],List.append_nil _⟩ parent.initial
-      exact .historical source retained
+    · obtain ⟨site,source⟩ := parent.history.byteOrigin historical
+      exact .historical source ⟨[],List.append_nil _⟩
     · obtain ⟨i,j,tx,row,o,build,c,w,r,a,trees,mmr,prior,source⟩ := modernOutput
         (show Parent m past _ _ from ⟨parent.history,parent.initial,parent.start,trace⟩) split' position hit
       exact .modern source
+
+theorem PhysicalOutput.nativeOrigin {m past old suffix n leaf}
+    (physical : PhysicalOutput m past old suffix n leaf)
+    (history : Branch.BranchHistory m.sha hash m.sinsemilla tree past)
+    (initial : SaplingTreeValidation.InitialRootAgreement tree past.state.profile) :
+    OutputOrigin m past old suffix n leaf := by
+  cases physical with
+  | historical source withinPath =>
+    obtain ⟨_,_,retained⟩ := source.selectRetainedCreator history withinPath initial
+    exact .historical source retained
+  | modern source => exact .modern source
+
+theorem AnchorCut.outputOrigin {m past recent s anchor old suffix n leaf}
+    (parent : Parent m past recent s) (cut : AnchorCut m past recent anchor old suffix)
+    (history : Branch.BranchHistory m.sha hash m.sinsemilla Zcash.Primitives.Pedersen.Protocol.tree past)
+    (found : (commitments old suffix)[n]? = some (encodeBase leaf)) : OutputOrigin m past old suffix n leaf :=
+  (cut.physicalOutput parent found).nativeOrigin history parent.initial
 
 /-- A local Pedersen discrepancy on these particular path queries and
 reference leaves, not a hypothesis of canonical circuit inputs. -/
@@ -260,11 +285,11 @@ def PathDiscrepancy (old : List AcceptedOccurrence) (suffix : List SuffixOccurre
   ∃ leaves, leaves.map encodeBase = commitments old suffix ∧
     PathCollision tree Concrete.primitives leaves w.path w.oldCommitment.u
 
-theorem AnchorCut.originOrDiscrepancy {m past recent s anchor old suffix inputs w}
+theorem AnchorCut.physicalOriginOrDiscrepancy {m past recent s anchor old suffix inputs w}
     (parent : Parent m past recent s) (cut : AnchorCut m past recent anchor old suffix)
     (decoded : decodeBase anchor = some inputs.anchor)
     (meaning : SpendMeaning Coordinates.group Concrete.primitives inputs w) (positive : w.value ≠ 0) :
-    OutputOrigin m past old suffix w.path.position.toNat w.oldCommitment.u ∨ PathDiscrepancy old suffix w := by
+    PhysicalOutput m past old suffix w.path.position.toNat w.oldCommitment.u ∨ PathDiscrepancy old suffix w := by
   obtain ⟨leaves, encoded, bound, root⟩ := cut.tree
   rw [← root,decodeBase_encodeBase] at decoded
   have valid := meaning.2.2.pathValidity.resolve_left positive
@@ -272,8 +297,17 @@ theorem AnchorCut.originOrDiscrepancy {m past recent s anchor old suffix inputs 
   rcases Zcash.Pools.Sapling.NoteTree.pathOrigin concreteCompression bound valid with allocated | collision | padding
   · have found : (commitments old suffix)[w.path.position.toNat]? = some (encodeBase w.oldCommitment.u) := by
       rw [← encoded, List.getElem?_map, allocated.leaf, Option.map_some]
-    exact .inl (cut.outputOrigin parent found)
+    exact .inl (cut.physicalOutput parent found)
   · exact .inr ⟨leaves,encoded,collision⟩
   · exact (onCurve_ne_uncommitted meaning.2.1.2.2.1.1 padding.2).elim
+
+theorem AnchorCut.originOrDiscrepancy {m past recent s anchor old suffix inputs w}
+    (parent : Parent m past recent s) (cut : AnchorCut m past recent anchor old suffix)
+    (history : Branch.BranchHistory m.sha hash m.sinsemilla Zcash.Primitives.Pedersen.Protocol.tree past)
+    (decoded : decodeBase anchor = some inputs.anchor)
+    (meaning : SpendMeaning Coordinates.group Concrete.primitives inputs w) (positive : w.value ≠ 0) :
+    OutputOrigin m past old suffix w.path.position.toNat w.oldCommitment.u ∨ PathDiscrepancy old suffix w :=
+  (cut.physicalOriginOrDiscrepancy parent decoded meaning positive).imp
+    (fun physical => physical.nativeOrigin history parent.initial) id
 
 end Zcash.Experimental.NU8.Acceptance.SaplingLifecycle

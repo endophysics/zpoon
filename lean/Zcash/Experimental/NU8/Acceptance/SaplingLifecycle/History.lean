@@ -3,6 +3,7 @@ module
 public import Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory
 public import Zcash.Chain.Historical.SaplingLifecycle.Origin
 public import Zcash.Chain.Historical.BranchHistoryProofs
+public import Zcash.Chain.Historical.SaplingLocalHistory
 
 @[expose] public section
 
@@ -82,18 +83,59 @@ def roots (profile : Zcash.Network.Historical.Profile) (old : List AcceptedOccur
     roots profile old (e :: recent) = roots profile old recent ++ rootsOf e := by
   simp [roots, List.append_assoc]
 
+/-- Either historical checker can supply the original chronological records
+of this same activation parent. No proof receipts are reconstructed. -/
+inductive HistoricalPrefix (m : Meaning) (blocks : List AcceptedOccurrence)
+    (state : Zcash.Validation.Historical.State) : Prop where
+  | native : FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash tree blocks state →
+      HistoricalPrefix m blocks state
+  | localOnly {localKeys} : SaplingGroth16.LocalHistory m.sha Zcash.Primitives.Blake2b256.Model.hash
+      tree localKeys blocks state → HistoricalPrefix m blocks state
+
+namespace HistoricalPrefix
+
+variable {m blocks state}
+
+theorem maps (h : HistoricalPrefix m blocks state) : SaplingHistory.MapInventory blocks state := by
+  cases h with
+  | native trace => exact SaplingHistory.map_inventory trace.mixed.sourceShieldedHistory
+  | localOnly trace => exact trace.mapInventory
+
+theorem treeAt (h : HistoricalPrefix m blocks state) (initial : SaplingTreeValidation.InitialRootAgreement tree state.profile) :
+    SaplingTreeAt tree blocks state := by
+  cases h with
+  | native trace => exact trace.tree initial
+  | localOnly trace => exact trace.treeAt initial
+
+theorem byteOrigin (h : HistoricalPrefix m blocks state) {n : Nat} {leaf : Node}
+    (found : (SaplingHistory.commitments blocks)[n]? = some (encodeBase leaf)) :
+    SaplingByteOrigin m.sha Zcash.Primitives.Blake2b256.Model.hash blocks n leaf := by
+  cases h with
+  | native trace => exact trace.byteOrigin found
+  | localOnly trace => exact saplingByteOrigin_of_lookup (fun atBlock => trace.originalAt atBlock) found
+
+theorem recordedTree (h : HistoricalPrefix m blocks state)
+    (initial : SaplingTreeValidation.InitialRootAgreement tree state.profile) {n anchor}
+    (registered : (SaplingHistory.anchorValues state.profile blocks)[n]? = some anchor) :
+    ∃ cut, HistoricalPrefix m (blocks.take n) cut ∧ cut.profile = state.profile ∧ cut.height = n ∧
+      cut.sapling.current.root = anchor ∧ SaplingTreeAt tree (blocks.take n) cut := by
+  cases h with
+  | native trace =>
+    obtain ⟨cut, prior, profile, height, root, _, atTree⟩ := trace.recordedTree initial registered
+    exact ⟨cut, .native prior, profile, height, root, atTree⟩
+  | localOnly trace =>
+    obtain ⟨cut, prior, profile, height, root, _, atTree⟩ := trace.recordedTree initial registered
+    exact ⟨cut, .localOnly prior, profile, height, root, atTree⟩
+
+end HistoricalPrefix
+
 /-- The state installed by the connected parent history, not a purported
 snapshot at the selected Spend's (possibly much older) anchor. -/
 structure Parent (m : Meaning) (past : Branch.Path) (recent : List SuffixOccurrence) (s : State) : Prop where
-  history : Branch.BranchHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla tree past
+  history : HistoricalPrefix m (Branch.occurrences past) past.state
   initial : SaplingTreeValidation.InitialRootAgreement tree past.state.profile
   start : Fidelity (ProtocolPedersen.meaning m) (embed past.state)
   chain : SuffixChain (ProtocolPedersen.meaning m) (embed past.state) recent s
-
-theorem Parent.fixed {m past recent s} (parent : Parent m past recent s) :
-    FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash tree
-      (Branch.occurrences past) past.state :=
-  parent.history.sapling
 
 theorem Parent.next {m past recent q s build c w r a trees mmr}
     (parent : Parent m past recent q.before)
@@ -115,7 +157,7 @@ theorem stepKeys {m q s build c w r a trees mmr}
 theorem Parent.inventory {m past recent s} (parent : Parent m past recent s) :
     ShieldedInventory.Exact s.sapling.nullifiers (keys (Branch.occurrences past) recent) ∧
       (keys (Branch.occurrences past) recent).Nodup := by
-  have base := SaplingHistory.inventory parent.fixed.mixed.sourceShieldedHistory
+  have base := parent.history.maps
   have trace := parent.chain
   clear parent
   induction trace with
@@ -148,7 +190,7 @@ theorem Parent.represented {m past recent s} (parent : Parent m past recent s) :
     ∃ ys, Represents (ProtocolPedersen.meaning m) s ys ∧
       ys.sapling.map encodeBase = commitments (Branch.occurrences past) recent := by
   obtain ⟨start, h⟩ := parent.start
-  obtain ⟨old, encoded, rep⟩ := parent.fixed.tree parent.initial
+  obtain ⟨old, encoded, rep⟩ := parent.history.treeAt parent.initial
   exact representChain parent.chain (old := ⟨old,start.orchard,start.ironwood⟩)
     ⟨rep,h.orchard,h.ironwood,h.mmr⟩ encoded
 
@@ -165,8 +207,7 @@ inductive AnchorSource (m : Meaning) (past : Branch.Path) (anchor : Hash32) :
     List SuffixOccurrence → List AcceptedOccurrence → List SuffixOccurrence → Prop where
   | historical {recent n cut}
       (registered : (SaplingHistory.anchorValues past.state.profile (Branch.occurrences past))[n]? = some anchor)
-      (trace : FixedSaplingHistory m.sha Zcash.Primitives.Blake2b256.Model.hash tree
-        ((Branch.occurrences past).take n) cut)
+      (trace : HistoricalPrefix m ((Branch.occurrences past).take n) cut)
       (profile : cut.profile = past.state.profile) (height : cut.height = n)
       (root : cut.sapling.current.root = anchor) :
       AnchorSource m past anchor recent ((Branch.occurrences past).take n) []
@@ -205,7 +246,7 @@ the same cut. -/
 theorem Parent.historicalCut {m past recent s n anchor} (parent : Parent m past recent s)
     (registered : (SaplingHistory.anchorValues past.state.profile (Branch.occurrences past))[n]? = some anchor) :
     AnchorCut m past recent anchor ((Branch.occurrences past).take n) [] := by
-  obtain ⟨cut, trace, profile, height, root, _, leaves, encoded, rep⟩ := parent.fixed.recordedTree parent.initial registered
+  obtain ⟨cut, trace, profile, height, root, leaves, encoded, rep⟩ := parent.history.recordedTree parent.initial registered
   exact ⟨.historical registered trace profile height root,leaves,by simpa [commitments] using encoded,
     tree_bound rep,(tree_root rep).trans root⟩
 
@@ -255,7 +296,7 @@ theorem Parent.anchorCut {m past recent s anchor old suffix} (parent : Parent m 
   | modern records root => exact root ▸ parent.modernCut records
 
 private theorem anchors_at {m past xs s key value}
-    (history : Branch.BranchHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla tree past)
+    (history : HistoricalPrefix m (Branch.occurrences past) past.state)
     (initial : SaplingTreeValidation.InitialRootAgreement tree past.state.profile)
     (start : Fidelity (ProtocolPedersen.meaning m) (embed past.state))
     (chain : SuffixChain (ProtocolPedersen.meaning m) (embed past.state) xs s)
@@ -264,8 +305,10 @@ private theorem anchors_at {m past xs s key value}
       ∃ old suffix, AnchorCut m past xs key old suffix := by
   induction chain with
   | origin =>
-    obtain ⟨same,n,_,reg,_⟩ := history.sapling.anchorTree initial raw
-    exact ⟨same,by simpa [roots] using List.mem_of_getElem? reg,_,_,
+    have atAnchor : past.state.sapling.anchors[key]? = some value := raw
+    obtain ⟨same, member⟩ := (history.maps.anchors key value).mp atAnchor
+    obtain ⟨n, reg⟩ := List.getElem?_of_mem member
+    exact ⟨same,by simpa [roots] using member,_,_,
       (show Parent m past [] (embed past.state) from ⟨history,initial,start,.origin⟩).historicalCut reg⟩
   | @next prior q out build c w r a trees mmr trace step ih =>
     let e := SuffixOccurrence.ofTransition q c w r out
@@ -284,7 +327,7 @@ theorem Parent.anchorsExact {m past xs s} (parent : Parent m past xs s) :
   intro key value
   change (ShieldedState.Pool.sapling.parent s.asState).anchors[key]? = some value ↔ _
   rw [(parent.chain.project.pool_lookup .sapling key).1]
-  have base := (SaplingHistory.inventory parent.fixed.mixed.sourceShieldedHistory).anchors
+  have base := parent.history.maps.anchors
   have trace := parent.chain
   clear parent
   induction trace with

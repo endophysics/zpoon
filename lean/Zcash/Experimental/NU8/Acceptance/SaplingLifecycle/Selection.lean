@@ -2,6 +2,7 @@ module
 
 public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.SpendState
 public import Zcash.Experimental.NU8.Selection.Proofs
+public import Zcash.Chain.Historical.SaplingLocalRetained
 
 @[expose] public section
 
@@ -39,8 +40,7 @@ structure RetainedEdge (m : Meaning) (past : Branch.Path) (records : List Retain
     Source (ProtocolPedersen.meaning m) (issuedScope edge) edge.checked.after
 
 theorem retainedEdge {m past tip n edge}
-    (fixed : Branch.BranchHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla
-      Zcash.Primitives.Pedersen.Protocol.tree past)
+    (fixed : HistoricalPrefix m (Branch.occurrences past) past.state)
     (initial : SaplingTreeValidation.InitialRootAgreement Zcash.Primitives.Pedersen.Protocol.tree past.state.profile)
     (start : Fidelity (ProtocolPedersen.meaning m) (embed past.state))
     (active : Active (ProtocolPedersen.meaning m) past tip) (hit : tip.records[n]? = some edge) :
@@ -70,8 +70,19 @@ theorem acrossEdge {m pr root image n edge}
     (hit : image.recent[n]? = some edge) : RetainedEdge m image.past image.recent n edge := by
   have active : image.recent ≠ [] := by intro nil; simp [nil] at hit
   have base : ConcretePedersen.checkProfile image.past.state.profile = true := across.certified.deployment ▸ profile
-  exact retainedEdge (m := m) across.certified.past ((ConcretePedersen.profile_iff _).mp base)
+  exact retainedEdge (m := m) (.native across.certified.past.sapling) ((ConcretePedersen.profile_iff _).mp base)
     (across.activation active).2.2 across.certified.suffix hit
+
+/-- At a local activation cut the same indexed modern trace is reopened
+using the checked historical path, without requiring native certification
+of those historical Sapling authorization jobs. -/
+theorem retainedLocalEdge {m past tip n edge localKeys}
+    (historical : Branch.RetainedLocal (Selection.primitives (ProtocolPedersen.meaning m)) localKeys past)
+    (initial : SaplingTreeValidation.InitialRootAgreement Zcash.Primitives.Pedersen.Protocol.tree past.state.profile)
+    (start : Fidelity (ProtocolPedersen.meaning m) (embed past.state))
+    (active : Active (ProtocolPedersen.meaning m) past tip) (hit : tip.records[n]? = some edge) :
+    RetainedEdge m past tip.records n edge :=
+  retainedEdge (.localOnly historical.sapling) initial start active hit
 
 /-- The selected replacement is the actual atomic switch, including the
 rechecked original suffix; a refused switch retains its old mathematical
@@ -92,7 +103,7 @@ theorem replacementEdge {m past c hs inputs n edge} {check : RetainedCore.Checke
   have switched : Active (ProtocolPedersen.meaning m) past (RetainedCore.switchM check c hs inputs).published.active :=
     RetainedCore.switch_history (check := check) sound active
   have newGeneration := RetainedCore.switch_fresh check c hs inputs
-  exact ⟨retainedEdge fixed initial start switched hit,
+  exact ⟨retainedEdge (.native fixed.sapling) initial start switched hit,
     fun _ _ => by simp [RetainedCore.applicable,RetainedCore.handle,Nat.ne_of_lt newGeneration],
     RetainedCore.atomic_failure (check := check)⟩
 
