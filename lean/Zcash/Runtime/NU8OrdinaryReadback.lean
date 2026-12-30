@@ -48,7 +48,8 @@ private theorem individual_read {b : Backend IO} {q out s t}
     have same : checked = a := congrArg Prod.fst eq
     exact ⟨⟨b,c,w,r,reply,a,trees,mmr,⟨s,t,ok⟩,
       ⟨stages.domain,stages.prepared,stages.observedHeader,stages.plan,⟨u,l,collect⟩,
-        by rw [← same]; exact auth,stages.built,stages.history,stages.same,stages.result,stages.charges⟩,
+        by rw [← same]; exact auth,stages.built,stages.history,stages.same,stages.result,stages.charges,
+        stages.locals⟩,
       (congrArg Prod.snd eq).symm⟩⟩
 
 private theorem individual_profile {b : Backend IO} {q out s t} (localTree : Bool)
@@ -68,6 +69,9 @@ theorem ordinary_read {p session traces q out s t}
     (ran : ordinaryAttempt p session traces q s = .ok (.ok out) t) : Nonempty (Individual q out) := by
   unfold ordinaryAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing at ran
   dsimp only at ran
+  by_cases conflict : (p.localRedJubjub && p.localSapling.isSome) = true <;>
+    simp only [conflict,↓reduceIte] at ran
+  case' pos => cases ran
   obtain ⟨job,_,_,go⟩ := returned_bind ran
   cases job with
   | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
@@ -78,50 +82,53 @@ theorem ordinary_read {p session traces q out s t}
     | ok paired =>
       by_cases pairedOk : (job == paired) = true
       · simp only [pairedOk,↓reduceIte] at go
-        iterate 6 obtain ⟨_,_,_,go⟩ := returned_bind go
-        by_cases red : p.localRedJubjub = true <;> simp only [red,↓reduceIte] at go
-        · obtain ⟨result,_,checked,tail⟩ := returned_bind go
-          iterate 2 obtain ⟨_,_,_,tail⟩ := returned_bind tail
-          by_cases report : (p.localSinsemilla || p.redpallas.isSome) = true <;> simp only [report,↓reduceIte] at tail
+        iterate 7 obtain ⟨_,_,_,go⟩ := returned_bind go
+        by_cases selectedSapling : (p.localRedJubjub || p.localSapling.isSome) = true
+        · simp only [selectedSapling,↓reduceIte] at go
+          obtain ⟨result,_,checked,tail⟩ := returned_bind go
+          by_cases red : p.localRedJubjub = true <;> simp only [red,↓reduceIte] at tail
           case' pos => iterate 2 obtain ⟨_,_,_,tail⟩ := returned_bind tail
-          all_goals replace tail := NU8RedJubjub.skipPure tail
           all_goals
+            by_cases report : (p.localSinsemilla || p.redpallas.isSome) = true <;>
+              simp only [report,↓reduceIte] at tail
+            case' pos => iterate 2 obtain ⟨_,_,_,tail⟩ := returned_bind tail
+          all_goals
+            replace tail := NU8RedJubjub.skipPure tail
             iterate 4 obtain ⟨_,_,_,tail⟩ := returned_bind tail
-            cases result with
-            | error f =>
-              obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
+            split at tail
+            case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+            all_goals
               replace tail := NU8RedJubjub.skipPure tail
-              obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-              cases tail
-            | ok ready =>
-              replace tail := NU8RedJubjub.skipPure tail
-              obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-              cases tail
-              exact individual_profile p.localPedersen checked
-        · by_cases preflight : NU8Acceptance.gateBeforeRecovery p = true <;> simp only [preflight,↓reduceIte] at go
+              cases result
+              case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+              all_goals
+                replace tail := NU8RedJubjub.skipPure tail
+                obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
+                cases tail <;> exact individual_profile p.localPedersen checked
+        · simp only [selectedSapling] at go
+          by_cases preflight : NU8Acceptance.gateBeforeRecovery p = true <;> simp only [preflight,↓reduceIte] at go
           case' neg =>
             by_cases tree : p.localSinsemilla = true <;> simp only [tree,↓reduceIte] at go
             case' neg => cases selected : p.redpallas <;> simp only [selected] at go
           all_goals
             obtain ⟨result,_,checked,tail⟩ := returned_bind go
             iterate 4 obtain ⟨_,_,_,tail⟩ := returned_bind tail
-            cases result with
-            | error f =>
-              obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
+            split at tail
+            case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+            all_goals
               replace tail := NU8RedJubjub.skipPure tail
-              obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-              cases tail
-            | ok ready =>
-              replace tail := NU8RedJubjub.skipPure tail
-              obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-              cases tail
-              first
-              | exact individual_profile p.localPedersen checked
-              | obtain ⟨_,_,_,checked⟩ := returned_bind checked
-                obtain ⟨r,_,valid,logged⟩ := returned_bind checked
-                iterate 2 obtain ⟨_,_,_,logged⟩ := returned_bind logged
-                rw [(EST.Out.ok.inj logged).1] at valid
-                exact individual_profile p.localPedersen valid
+              cases result
+              case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+              all_goals
+                replace tail := NU8RedJubjub.skipPure tail
+                obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
+                cases tail <;> first
+                  | exact individual_profile p.localPedersen checked
+                  | obtain ⟨_,_,_,checked⟩ := returned_bind checked
+                    obtain ⟨r,_,valid,logged⟩ := returned_bind checked
+                    iterate 2 obtain ⟨_,_,_,logged⟩ := returned_bind logged
+                    rw [(EST.Out.ok.inj logged).1] at valid
+                    exact individual_profile p.localPedersen valid
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done

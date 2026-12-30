@@ -8,8 +8,11 @@ import all Zcash.Experimental.NU8.Acceptance.BatchProofs
 import Zcash.Runtime.NU8ProtocolPedersen
 import all Zcash.Runtime.NU8RedJubjubCollector
 import all Zcash.Runtime.NU8BatchWire
+import Zcash.Runtime.NU8LocalSaplingProofs
+public import Zcash.Experimental.NU8.Acceptance.SaplingLocal
+import Zcash.Experimental.NU8.Acceptance.ProtocolEquihashProofs
 public import Zcash.Experimental.NU8.Selection.BatchPublication
-public import Zcash.Runtime.NU8BatchWire
+public import Zcash.Runtime.NU8BatchWireTrace
 public import Zcash.Runtime.NU8Acceptance
 public import Zcash.Runtime.NU8RedJubjubAttempt
 
@@ -31,6 +34,7 @@ structure Configuration where private mk ::
   private stages : IO.Ref (Array String)
   log : IO.Ref (List (String × Json))
   private saplingSignatures : IO.Ref (Array Json)
+  private localSapling : NU8LocalSapling.Trace
   private actionSignatures : IO.Ref (Array Json)
   limits : Parallel.Limits
   private lifetime : IO.Ref (Option NU8Acceptance.BatchLifetime)
@@ -41,20 +45,32 @@ private def Configuration.observe (c : Configuration) (p : NU8Acceptance.Provide
    if p.localSinsemilla || p.redpallas.isSome then some (fun rows =>
      unless rows.isEmpty do c.actionSignatures.modify (· ++ rows.toArray.map NU8RedPallas.render)) else none⟩
 
+/-- The selected Sapling gate uses this attempt's key material and trace. -/
+def Configuration.saplingGate (c : Configuration) (p : NU8Acceptance.Providers) (plan : Parallel.Plan) :
+    Option NU8LocalSapling.Gate :=
+  p.localSapling.map fun keys => NU8LocalSapling.check keys plan.owner.session plan.mixed c.localSapling
+
 /-- Bind the underlying backend, the validator's session, and the collector
 to the actual attempt's providers, allocations, and live owner. The worker
 decomposition below checks this definition against the entered call. -/
 def Configuration.backend (c : Configuration) (p : NU8Acceptance.Providers) (session : Nat)
     (h : NU8BatchOwner.Handle) : BatchBackend IO :=
   let observe := c.observe p
-  let collect := if p.localRedJubjub then
-    match p.workers with
-    | none => NU8Acceptance.collectWith
-        ⟨@NU8Transparent.collect,NU8RedJubjub.run session none observe,NU8Recovery.selected⟩ p session c.log
-    | some workers => fun candidate plan => NU8Acceptance.schedule p session workers c.log candidate plan (some observe)
-    else match p.workers with
-      | none => NU8Acceptance.collect p session c.log
-      | some workers => fun candidate plan => NU8Acceptance.schedule p session workers c.log candidate plan
+  let collect := match p.localSapling with
+    | some keys => match p.workers with
+      | none => NU8Acceptance.collectWith {NU8Acceptance.ordinaryEngines with
+          bundles := NU8LocalSapling.run session none observe keys c.localSapling} p session c.log
+      | some workers => fun candidate plan =>
+          NU8Acceptance.schedule p session workers c.log candidate plan none (some (keys,observe,c.localSapling))
+    | none =>
+      if p.localRedJubjub then
+        match p.workers with
+        | none => NU8Acceptance.collectComparison session observe p session c.log
+        | some workers => fun candidate plan => NU8Acceptance.schedule p session workers c.log candidate plan (some observe)
+      else
+        match p.workers with
+        | none => NU8Acceptance.collect p session c.log
+        | some workers => fun candidate plan => NU8Acceptance.schedule p session workers c.log candidate plan
   let base : Backend IO := {
     send := Digest.send Digest.sha,
     header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session c.log,
@@ -70,7 +86,8 @@ def Configuration.backend (c : Configuration) (p : NU8Acceptance.Providers) (ses
     ProtocolPedersen.withLocalTree base (NU8ProtocolPedersen.observe c.saplingLog) else base
   let selected := if p.localSinsemilla then
     ProtocolSinsemilla.withLocalTree sapling (NU8ProtocolSinsemilla.observe c.actionLog) else sapling
-  ⟨selected,session,NU8Acceptance.realization p,c.limits,NU8Acceptance.collectBatch p h c.log observe c.lifetime⟩
+  ⟨selected,session,NU8Acceptance.realization p,c.limits,
+    NU8Acceptance.collectBatch p h c.log observe c.localSapling c.lifetime⟩
 
 /-- The selected validation result, its actual configured backend, and the
 successful claim of the hooks read by the worker immediately afterwards. -/
@@ -169,6 +186,9 @@ private theorem checked_attempt {p session traces h q out start finish}
   have ran := returned
   unfold NU8Acceptance.attemptUsing at ran
   dsimp only at ran
+  by_cases conflict : (p.localRedJubjub && p.localSapling.isSome) = true <;>
+    simp only [conflict,↓reduceIte] at ran
+  case' pos => cases ran
   obtain ⟨job,_,_,go⟩ := returned_bind ran
   cases job with
   | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
@@ -184,11 +204,12 @@ private theorem checked_attempt {p session traces h q out start finish}
         obtain ⟨stages,_,_,go⟩ := returned_bind go
         obtain ⟨log,_,_,go⟩ := returned_bind go
         obtain ⟨saplingSignatures,_,_,go⟩ := returned_bind go
+        obtain ⟨checkedSapling,_,_,go⟩ := returned_bind go
         obtain ⟨actionSignatures,_,_,go⟩ := returned_bind go
         obtain ⟨limits,_,_,go⟩ := returned_bind go
         obtain ⟨lifetime,validateAt,_,go⟩ := returned_bind go
-        let config : Configuration := ⟨job,sapling,action,stages,log,saplingSignatures,actionSignatures,
-          limits,lifetime⟩
+        let config : Configuration := ⟨job,sapling,action,stages,log,saplingSignatures,checkedSapling,
+          actionSignatures,limits,lifetime⟩
         obtain ⟨terminal,w,claim,tail⟩ := returned_bind go
         have installed : EarlyReturn.runK terminal id id = .ok out := by
           cases terminal with
@@ -206,16 +227,16 @@ private theorem checked_attempt {p session traces h q out start finish}
             obtain ⟨_,_,_,tail⟩ := returned_bind tail -- Sapling operations
             obtain ⟨_,_,_,tail⟩ := returned_bind tail -- Action operations
             obtain ⟨_,_,_,tail⟩ := returned_bind tail -- stages
-            cases checked with
-            | error f =>
-              obtain ⟨_,_,_,tail⟩ := returned_bind tail -- close after refusal
-              obtain ⟨_,_,_,tail⟩ := returned_bind tail -- failure details
-              obtain ⟨_,_,_,last⟩ := returned_bind tail -- report failure
-              cases last
-            | ok ready =>
-              obtain ⟨_,_,_,tail⟩ := returned_bind tail -- success details
-              obtain ⟨_,_,_,last⟩ := returned_bind tail -- report success
-              exact (EST.Out.ok.inj last).1
+            split at tail
+            case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail -- local Sapling diagnostics
+            all_goals
+              replace tail := NU8RedJubjub.skipPure tail
+              cases checked
+              case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail -- close after refusal
+              all_goals
+                replace tail := NU8RedJubjub.skipPure tail
+                obtain ⟨_,_,_,last⟩ := returned_bind tail -- report
+                exact (EST.Out.ok.inj last).1
         obtain ⟨_,claim⟩ := finally_at claim
         obtain ⟨candidate,validatedWorld,ran,claim⟩ := returned_bind claim
         cases candidate with
@@ -351,10 +372,14 @@ structure WireReached (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle) (
   wireDone : World
   began : NU8BatchOwner.begin h plan beginAt = .ok live installAt
   installed : config.HooksWritten h live installAt wireAt
-  answered : NU8BatchWire.run h live limits p.shielded trace full residual wireAt = .ok (.ok rows) wireDone
+  answered : NU8BatchWire.run h live limits p.shielded trace full residual
+    (config.saplingGate p plan) wireAt = .ok (.ok rows) wireDone
+
+abbrev WireReached.saplingGate {p h config plan rows} (_ : WireReached p h config plan rows) :
+    Option NU8LocalSapling.Gate := config.saplingGate p plan
 
 private theorem collected_wire {p h config plan r}
-    (ok : Returned (NU8Acceptance.collectBatch p h config.log (config.observe p) config.lifetime plan)
+    (ok : Returned (NU8Acceptance.collectBatch p h config.log (config.observe p) config.localSapling config.lifetime plan)
       (.ok r)) : Nonempty (WireReached p h config plan r.shielded) := by
   unfold NU8Acceptance.collectBatch at ok
   dsimp only at ok
@@ -398,141 +423,122 @@ theorem Reached.wire {p session h q out} {a : BatchReadback p session h q out} (
     Nonempty (WireReached p h a.configuration _ r.answers.shielded) :=
   collected_wire r.collected
 
-private def OwnerReplies (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token plan)
-    (rows : List (Batch.Reply plan)) : Prop :=
-  ∀ (group : Batch.Group plan) (residual : Batch.Residual) (cert : Positive group),
-    .aggregate group residual cert ∈ rows → Returned (NU8BatchOwner.run h live group) (.ok (.inr cert))
+private theorem WireReached.local_checked {p h config plan rows} (w : WireReached p h config plan rows)
+    (selected : p.localSapling = some keys) {i j}
+    (jobAt : plan.shielded[i]? = some j) (sapling : j.pool = .sapling) :
+    ∃ e, rows[i]? = some (.individual (.localSapling e) false) ∧
+      LocalSaplingCheck.run keys (LocalSaplingCheck.owner plan.owner.session plan.mixed.prepared i) j =
+        .ok (some e) := by
+  obtain ⟨_,reached⟩ := NU8BatchWire.wire_returned w.answered
+  simp only [Configuration.saplingGate,selected,Option.map_some] at reached
+  obtain ⟨_,row,_,_,ran⟩ := reached.local_at jobAt sapling
+  obtain ⟨e,rfl,checked⟩ := NU8LocalSapling.checked ran sapling
+  exact ⟨e,row,checked⟩
 
-private theorem OwnerReplies.push_individual {plan h live} {initial : Array (Batch.Reply plan)}
-    (old : OwnerReplies h live initial.toList) (evidence : MixedShielded.Evidence) (mark : Bool) :
-    OwnerReplies h live (initial.push (.individual evidence mark)).toList := by
-  intro group residual cert seen
-  simp only [Array.toList_push,List.mem_append,List.mem_singleton] at seen
-  rcases seen with found | impossible
-  · exact old group residual cert found
-  · cases impossible
+theorem Reached.locals {p session h q out} {a : BatchReadback p session h q out}
+    (r : Reached a) :
+    out.localSapling = r.answers.shielded.filterMap Batch.Reply.local? := by
+  have authorized := r.authorization
+  simp only [authorizeBatch,authorizeWith,bind_ok,map_ok,pure_ok] at authorized
+  obtain ⟨_,_,⟨⟩,_,_,_,issued⟩ := authorized
+  exact r.stages.locals.trans (congrArg Authorized.localSapling issued).symm
 
-private theorem io_bind_assoc {x : IO α} {f : α → IO β} {g : β → IO γ} {s : World} :
-    ((x >>= f) >>= g) s = (x >>= fun a => f a >>= g) s := by
-  change EST.bind (EST.bind x f) g s = EST.bind x (fun a => EST.bind (f a) g) s
-  cases hx : x s <;> simp only [EST.bind,hx]
+/-- The locally checked row is included in the published evidence at its
+actual candidate/position, after the owner's association gate in `Ready`. -/
+theorem Reached.local_owner {p session h q out} {a : BatchReadback p session h q out}
+    (r : Reached a) {i j reply e}
+    (jobAt : (MixedShielded.jobs r.work.plan)[i]? = some j)
+    (replyAt : r.answers.shielded[i]? = some reply) (localEvidence : reply.local? = some e) :
+    e ∈ out.localSapling ∧
+      e.owner = LocalSaplingCheck.owner e.owner.session r.work.plan.prepared i ∧
+      LocalSaplingCheck.select j = .ok (some e.site) := by
+  have checked := MixedShielded.owners_at (Batch.finish_owners (Batch.authorize_checked r.authorization))
+    jobAt replyAt
+  simp only [Nat.zero_add,localEvidence,MixedShielded.owned,Bool.and_eq_true,decide_eq_true_eq] at checked
+  rw [r.locals]
+  exact ⟨List.mem_filterMap.mpr ⟨reply,List.mem_of_getElem? replyAt,localEvidence⟩,
+    checked.1,LocalSaplingCheck.Evidence.selected checked.2⟩
 
-private theorem wire_owner_replies {plan} {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token plan}
-    {limits native trace full residual s t rows}
-    (ran : NU8BatchWire.run h live limits native trace full residual s = .ok (.ok rows) t) :
-    OwnerReplies h live rows := by
-  unfold NU8BatchWire.run at ran
-  dsimp only at ran
-  cases requestResult : plan.shielded.zipIdx.mapM (NU8BatchWire.request plan limits)
-  case error e => simp only [requestResult] at ran; cases ran
-  case' ok requests => simp only [requestResult] at ran
-  obtain ⟨received,s,receivedCall,ran⟩ := returned_bind ran
-  clear receivedCall
-  cases received with
-  | error e => cases ran
-  | ok packets =>
-    replace ran := NU8RedJubjub.skipPure ran
-    generalize requests.zip packets = steps at ran
-    generalize empty : (#[] : Array (Batch.Reply plan)) = initial at ran
-    have old : OwnerReplies h live initial.toList := by
-      subst initial
-      simp [OwnerReplies]
-    clear empty
-    induction steps generalizing s initial with
-    | nil =>
-      cases (EST.Out.ok.inj ran).1
-      exact old
-    | cons step steps ih =>
-      obtain ⟨request,packet⟩ := step
-      simp only [List.forIn_cons] at ran
-      rw [io_bind_assoc] at ran
-      obtain ⟨step,w,visit,rest⟩ := returned_bind ran
-      cases groupAt : request.group
-      case' none =>
-        simp only [groupAt] at visit
-        cases decoded : NU8MixedShieldedWire.decodeEvidence packet
-        case' error => simp only [decoded] at visit
-        case' ok evidence =>
-          simp only [decoded] at visit
-          replace visit := NU8RedJubjub.skipPure visit
-          obtain ⟨result,_,_,visit⟩ := returned_bind visit
-          cases result
-          case' ok =>
-            replace visit := NU8RedJubjub.skipPure visit
-            cases checked : Batch.check request.position request.job (.individual evidence false : Batch.Reply plan)
-            case' error => simp only [checked] at visit
-            case' ok =>
-              simp only [checked] at visit
-              cases (EST.Out.ok.inj visit).1
-              exact ih _ _ rest (old.push_individual _ _)
-      case' some group =>
-        simp only [groupAt] at visit
-        cases decoded : NU8MixedShieldedWire.decodeResidual packet
-        case' error => simp only [decoded] at visit
-        case' ok evidence =>
-          simp only [decoded] at visit
-          replace visit := NU8RedJubjub.skipPure visit
-          match cards : evidence.receipts with
-          | [proof,binding] =>
-            simp only [cards] at visit
-            let observed : Batch.Residual := ⟨evidence.derived,proof,binding⟩
-            by_cases associated : Batch.Residual.associated group observed = true
-            case' neg => simp only [observed,associated] at visit
-            case' pos =>
-              simp only [observed,associated] at visit
-              obtain ⟨result,callAt,_,visit⟩ := returned_bind visit
-              cases result
-              case' ok =>
-                by_cases accepted : observed.accepted = true
-                case' neg => simp only [observed,accepted] at visit
-                case' pos =>
-                  simp only [observed,accepted] at visit
-                  obtain ⟨outcome,callDone,reached,visit⟩ := returned_bind visit
-                  cases outcome
-                  case' ok answer =>
-                    cases answer
-                    case' inl receipts =>
-                      replace visit := NU8RedJubjub.skipPure visit
-                      cases checked : Batch.check request.position request.job
-                        (.individual ⟨evidence.derived,proof :: receipts ++ [binding]⟩ true : Batch.Reply plan)
-                      case' error => simp only [checked] at visit
-                      case' ok =>
-                        simp only [checked] at visit
-                        cases (EST.Out.ok.inj visit).1
-                        exact ih _ _ rest (old.push_individual _ _)
-                    case' inr certificate =>
-                      replace visit := NU8RedJubjub.skipPure visit
-                      cases checked : Batch.check request.position request.job
-                        (.aggregate group ⟨evidence.derived,proof,binding⟩ certificate)
-                      case' error => simp only [checked] at visit
-                      case' ok =>
-                        simp only [checked] at visit
-                        cases (EST.Out.ok.inj visit).1
-                        apply ih _ _ rest
-                        intro g e cert seen
-                        simp only [Array.toList_push,List.mem_append,List.mem_singleton] at seen
-                        rcases seen with found | exactRow
-                        · exact old g e cert found
-                        · cases exactRow
-                          exact ⟨callAt,callDone,reached⟩
-            all_goals
-              cases (EST.Out.ok.inj visit).1
-              cases rest
-          | [] | [_] | _ :: _ :: _ :: _ =>
-            simp only [cards] at visit
-            cases (EST.Out.ok.inj visit).1
-            cases rest
-      all_goals
-        cases (EST.Out.ok.inj visit).1
-        cases rest
+/-- For each scheduled Sapling position, publish exactly the owned evidence
+produced by the selected gate, not evidence supplied by a native provider. -/
+theorem Reached.localSapling {p session h q out} {a : BatchReadback p session h q out}
+    (r : Reached a) (selected : p.localSapling = some keys) {i j}
+    (jobAt : (MixedShielded.jobs r.work.plan)[i]? = some j) (sapling : j.pool = .sapling) :
+    ∃ e, e ∈ out.localSapling ∧ r.answers.shielded[i]? = some (.individual (.localSapling e) false) ∧
+      LocalSaplingCheck.run keys (LocalSaplingCheck.owner session r.work.plan.prepared i) j = .ok (some e) := by
+  obtain ⟨wire⟩ := r.wire
+  obtain ⟨e,row,checked⟩ := wire.local_checked selected jobAt sapling
+  exact ⟨e,(r.local_owner jobAt row rfl).1,row,checked⟩
+
+/-- Provider obligations for the local-only batch route. Sapling calls are
+not in this interface; scripts, recovery, and Action primitives still are. -/
+structure LocalBatchBoundary (m : Meaning) (build : Authorization.PQ.Build) (p : Parallel.Plan)
+    (r : Batch.Answers p) : Prop where
+  scripts : Transparent.Truthful m.transparent build r.scripts r.old
+  recovery : Economics.truthful m.recovery r.recovery
+  calls : ∀ (i : Nat) (j : MixedShielded.Job) (e : MixedShielded.Evidence),
+    p.shielded[i]? = some j → (r.shielded.map Batch.Reply.observed)[i]? = some e →
+    j.pool ≠ .sapling → ∀ receipt ∈ e.receipts, receipt.accepted = true → m.shielded.meaning j receipt.call
+  folds : ∀ (i : Nat) (j : MixedShielded.Job) (e : MixedShielded.Evidence),
+    p.shielded[i]? = some j → (r.shielded.map Batch.Reply.observed)[i]? = some e →
+    j.pool ≠ .sapling → j.BindingFold m.group e
+  encoding : ∀ (i : Nat) (j : MixedShielded.Job) (e : Batch.Reply p),
+    p.shielded[i]? = some j → r.shielded[i]? = some e →
+    j.pool ≠ .sapling → j.EphemeralMeaning
+  spend : ∀ member : Member,
+    Zcash.Primitives.RedPallas.Valid .spendAuth member.key.toWireBytes member.message.val member.signature →
+      m.shielded.actionSignature .ironwood member.key member.message member.signature
+
+private theorem sapling_no_residual {j : MixedShielded.Job} {group e} (pool : j.pool = .sapling) :
+    j.BindingFold group e ∧ j.EphemeralMeaning := by
+  cases j with
+  | old r which =>
+    cases which <;>
+      simp only [MixedShielded.Job.pool,MixedShielded.Job.BindingFold,MixedShielded.Job.KeyFold,
+        MixedShielded.Job.EphemeralMeaning] at pool ⊢
+    all_goals first | exact ⟨trivial,trivial⟩ | cases pool
+  | modern j =>
+    cases bundle : j.bundle <;>
+      simp only [MixedShielded.Job.pool,MixedShielded.Job.BindingFold,MixedShielded.Job.KeyFold,
+        MixedShielded.Job.EphemeralMeaning,bundle] at pool ⊢
+    · exact ⟨trivial,trivial⟩
+    · rename_i b
+      cases h : b.pool <;> rw [h] at pool <;> cases pool
+
+private theorem LocalBatchBoundary.residual {m} {p : NU8Acceptance.Providers} {h} {config : Configuration}
+    {plan answers}
+    (laws : LocalBatchBoundary m p.scripts.pq.identity plan answers)
+    (selected : p.localSapling = some keys)
+    (collected : Returned (NU8Acceptance.collectBatch p h config.log (config.observe p) config.localSapling
+      config.lifetime plan) (.ok answers)) :
+    SaplingLocal.BatchResidual m p.scripts.pq.identity plan answers := by
+  refine ⟨laws.scripts,laws.recovery,?_,?_,?_,laws.spend⟩
+  · intro i j e jobAt evidenceAt native
+    have pool : j.pool ≠ .sapling := by
+      intro sapling
+      obtain ⟨wire⟩ := collected_wire collected
+      obtain ⟨a,row,_⟩ := wire.local_checked selected jobAt sapling
+      rw [List.getElem?_map,row] at evidenceAt
+      cases Option.some.inj evidenceAt
+      cases native
+    exact ⟨pool,laws.calls _ _ _ jobAt evidenceAt pool⟩
+  · intro i j e jobAt atE
+    by_cases pool : j.pool = .sapling
+    · exact (sapling_no_residual pool).1
+    · exact laws.folds i j e jobAt atE pool
+  · intro i j e jobAt atE
+    by_cases pool : j.pool = .sapling
+    · exact (sapling_no_residual (group := m.group) (e := e.observed) pool).2
+    · exact laws.encoding i j e jobAt atE pool
 
 /-- Each used aggregate certificate came from an actual `run` on the same
 owner/token, with the exact indexed positive returned by the wire loop. -/
 theorem WireReached.owner_returned {p h config plan rows} (w : WireReached p h config plan rows)
     {group : Batch.Group plan} {residual : Batch.Residual} {cert : Positive group}
     (seen : .aggregate group residual cert ∈ rows) :
-    Returned (NU8BatchOwner.run h w.live group) (.ok (.inr cert)) :=
-  wire_owner_replies w.answered group residual cert seen
+    Returned (NU8BatchOwner.run h w.live group) (.ok (.inr cert)) := by
+  obtain ⟨_, reached⟩ := NU8BatchWire.wire_returned w.answered
+  exact reached.owner_returned seen
 
 /-- Every used row/request pair belongs to a positive returned by the live
 owner on this candidate. This is the owner-call input to the ledger
@@ -596,6 +602,85 @@ private theorem BatchReadback.hashes {m : Meaning} {p session h q out}
     Block.Batch.ShaSuccess m.sha (Block.Staged.shaChannel q.input.job a.backend.ordinary.send) := by
   rw [sha,a.hash_eq]
   exact Digest.truth Digest.sha q.input.job
+
+private theorem native_header_owner {command deadline log demand owner}
+    (returned : Returned (NU8Acceptance.equihash command deadline log demand) (.result owner true)) :
+    owner = demand := by
+  obtain ⟨s,t,ran⟩ := returned
+  unfold NU8Acceptance.equihash at ran
+  dsimp only at ran
+  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨result,_,_,ran⟩ := returned_bind ran
+  cases result with
+  | error => cases ran
+  | ok run =>
+    by_cases refused : (run.exitCode != 0 || !run.stderr.isEmpty) = true
+    · simp only [refused,↓reduceIte] at ran
+      split at ran <;> cases ran
+    · simp only [refused,↓reduceIte] at ran
+      cases decoded : Json.parse run.stdout with
+      | error err => simp only [decoded] at ran; cases ran
+      | ok j =>
+        simp only [decoded] at ran
+        obtain ⟨_,_,_,ran⟩ := returned_bind ran
+        cases echoed : j.getObjVal? "request" with
+        | error err => simp only [echoed] at ran; cases ran
+        | ok echo =>
+          simp only [echoed] at ran
+          cases valid : j.getObjValAs? Bool "valid" with
+          | error err => simp only [valid] at ran; cases ran
+          | ok bit =>
+            simp only [valid] at ran
+            split at ran
+            · cases ran
+            · exact (Header.Reply.result.inj (EST.Out.ok.inj ran).1).1.symm
+
+private theorem header_owner {mode command deadline session log demand owner}
+    (returned : Returned (NU8Acceptance.headerExchange mode command deadline session log demand) (.result owner true)) :
+    owner = demand := by
+  cases mode with
+  | native => exact native_header_owner returned
+  | lean => exact (ProtocolEquihash.exchange_io_sound returned).1
+  | comparison =>
+    unfold NU8Acceptance.headerExchange at returned
+    exact (ProtocolEquihash.compare_io_sound returned).1
+
+/-- Residual semantic laws on the actual worker's configured backend. -/
+structure LocalSemantics (m : Meaning) {p session h q out} (a : BatchReadback p session h q out) : Prop where
+  sha : m.sha = Digest.sha
+  header : HeaderLaw m.equihash p.headerMode p.headerCommand p.headerDeadline
+  trees : ∀ (c : Economics.Candidate) (w : Work) (x : TreesAt),
+      Returned (Trees.run a.backend.ordinary.sapling a.backend.ordinary.action
+        (saplingContext q a.backend.ordinary.treeJob c) (actionContext q a.backend.ordinary.treeJob c)
+        w.effects.inputs) (.ok x) →
+      Trees.construct m.pedersen m.sinsemilla w.effects.inputs = .ok x
+  observations : ∀ plan answers, Returned (a.backend.collect plan) (.ok answers) →
+    LocalBatchBoundary m p.scripts.pq.identity plan answers
+
+/-- Interpret the actual opt-in validator with the selected local key pair.
+The native interpretation ranges only over residual non-Sapling replies. -/
+theorem BatchReadback.installedLocal {m p session h q out} (a : BatchReadback p session h q out)
+    (selected : p.localSapling = some keys) (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
+    (laws : LocalSemantics m a) (outside : ¬ TranscriptBad out.batch) : SaplingLocal.Installed keys m q out := by
+  apply SaplingLocal.installedBatchIO a.returned keys m prior (a.hashes laws.sha) _ laws.trees _ outside
+  · intro request owner returned
+    have ran : Returned (NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline
+        session a.configuration.log request) (.result owner true) := by simpa only [a.header_eq] using returned
+    have same := header_owner ran
+    subst owner
+    exact laws.header session a.configuration.log request ran
+  · intro plan answers collected
+    rw [a.build_eq]
+    exact (laws.observations plan answers collected).residual selected collected
+
+theorem batch_worker_installedLocal {m p session traces h q out}
+    (returned : Returned (batchAttempt p session traces h q) (.ok out))
+    (selected : p.localSapling = some keys) (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
+    (laws : ∀ a : BatchReadback p session h q out, LocalSemantics m a)
+    (outside : ¬ TranscriptBad out.batch) : SaplingLocal.Installed keys m q out := by
+  obtain ⟨a⟩ := batch_returned returned
+  exact a.installedLocal selected prior (laws a) outside
 
 theorem Reached.sound {m p session h q out} {a : BatchReadback p session h q out}
     (r : Reached a) (law : Semantics m r) (prior : Fidelity m q.before)
