@@ -257,6 +257,34 @@ Orchard bundle at kind 15, and retains the original Ironwood receipt counts.
 The V5 inflow and coinbase controls are supplied projections against H421,
 not raw-block or cryptographic negatives.
 
+### Covered Action proof isolation
+ 
+For configured NU6.3 and NU7 Action bundles, `--local-ironwood` replaces each
+covered aggregate proof job with a signature-only native job. Kind 18
+checks Orchard signatures and kind 19 checks Ironwood signatures. They use
+the original transaction occurrence and ordered previous outputs, including
+the coinbase signing context. Every Action signature is checked regardless
+of the spends-enabled flag; the Binding signature uses the bundle's
+derived binding key. These replies contain no proof observation and report
+zero proofs. Earlier Orchard jobs still use the applicable native circuit.
+ 
+`historical-canopy-reference --primitives --profile PROFILE --prefix-index
+INDEX --fail-covered-action-proof` refuses any submitted kind 11 or 15 at
+the covered heights with an operational error before processing the
+schedule. Header, script, history, tree and recovery operations, and kinds
+18 and 19, remain available. Combine with `--without-sapling-batch` for the
+joint local mode. Native guard refusal is not a consensus verdict.
+ 
+`tools/ironwood_local_controls.py` consumes the pinned configured H0–428
+history and its selected H429 sibling, checks fresh residuals for the
+covered cases and replays local historical and retained workers. Pass
+`--fork DIR` containing the retained mined H420–427 siblings; for fixture
+generation pass `--mine historical-nu5-fixture`. The fork retains the exact
+signed transaction bodies and recomputes mined headers against its own
+history roots. Its shorter tip must beat ordinary H428 by cumulative work.
+Use `--readback PACKET` to recheck detached inputs, receipt schedules,
+full branch state and the worker observations without running the binaries.
+ 
 ### NU7 opt-in boundary
 
 The historical NU7 profiles are explicit opt-ins; the `configured-regtest-nu7`
