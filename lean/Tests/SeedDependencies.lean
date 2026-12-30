@@ -2282,6 +2282,7 @@ import all Zcash.Primitives.Sha256.Batch.Local
 import all Zcash.Primitives.Sha512.Bytes
 import all Zcash.Primitives.Sha512.Internal.Exec
 import all Zcash.Runtime.Historical.BranchProbe
+import all Zcash.Runtime.Historical.BranchReplay
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
