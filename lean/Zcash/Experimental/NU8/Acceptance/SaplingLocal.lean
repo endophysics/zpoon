@@ -119,7 +119,7 @@ private theorem residualMeaning {p : Policy.Prepared} {keys m js es}
   | localSapling a =>
     have here := MixedShielded.owners_at own hit atE
     exact interpretedLocal (by simpa [MixedShielded.Evidence.local?] using here) keys m mem
-  | mk derived receipts =>
+  | mk | localAction | conditionalAction =>
     obtain ⟨pool,native⟩ := r i j _ hit atE rfl
     have h := native receipt mem accepted
     have same : (primitives keys m).meaning j receipt.call = m.meaning j receipt.call := by
@@ -182,7 +182,7 @@ private theorem used {m q out plan es} (retained : (out : Ready q).localSapling 
   intro i j e atJob atEvidence pool
   cases e with
   | localSapling a => exact ⟨a,rfl⟩
-  | mk derived receipts => exact (residual i j _ atJob atEvidence rfl).1.elim pool
+  | mk | localAction | conditionalAction => exact (residual i j _ atJob atEvidence rfl).1.elim pool
 
 /-- The source transition and local proof inventory refer to the identical
     candidate, collected rows and installed state. -/
@@ -249,6 +249,20 @@ private theorem batchResidualCalls {m build p r} (b : BatchResidual m build p r)
   | individual e _ => exact reached origin
   | aggregate g e cert =>
     have same := Batch.aggregate_at done jobAt atR
+    have pool : j.pool = .ironwood := by simp [same,MixedShielded.Job.pool,g.bundleAt,g.ironwood]
+    refine ⟨by simp [pool],?_⟩
+    intro receipt seen accepted
+    have native := (reached rfl).2
+    simp only [Batch.Reply.counterfactual,MixedShielded.Evidence.receipts,
+      List.mem_cons,List.mem_append,List.not_mem_nil,or_false] at seen
+    rcases seen with (rfl | calls) | rfl
+    · exact native _ (by simp [Batch.Reply.observed,MixedShielded.Evidence.receipts]) accepted
+    · obtain ⟨member,_,rfl⟩ := List.mem_map.mp calls
+      simpa [MixedShielded.Primitives.meaning,pool,Parallel.SpendBatch.Member.receipt,Parallel.SpendBatch.Member.call]
+        using b.spend member ((member.individual_iff).mp accepted)
+    · exact native _ (by simp [Batch.Reply.observed,MixedShielded.Evidence.receipts]) accepted
+  | localAggregate g a cert =>
+    have same := Batch.localAggregate_at done jobAt atR
     have pool : j.pool = .ironwood := by simp [same,MixedShielded.Job.pool,g.bundleAt,g.ironwood]
     refine ⟨by simp [pool],?_⟩
     intro receipt seen accepted

@@ -34,7 +34,7 @@ structure Faithful (m : Meaning) (q : Scope) (b : BatchBackend Id) : Prop where
   sapling : Zcash.Validation.Historical.SaplingTreeStaged.Truthful m.pedersen b.ordinary.sapling
   action : Zcash.Validation.Historical.NoteTreeStaged.Truthful m.sinsemilla b.ordinary.action
 
-private theorem scan_at {p : Parallel.Plan} {i : Nat} {js : List MixedShielded.Job} {rs : List (Reply p)}
+theorem scan_at {p : Parallel.Plan} {i : Nat} {js : List MixedShielded.Job} {rs : List (Reply p)}
     (ok : scan i js rs = .ok ()) {n : Nat} {j : MixedShielded.Job} {answer : Reply p}
     (jobAt : js[n]? = some j) (replyAt : rs[n]? = some answer) :
     check (i+n) j answer = .ok () := by
@@ -71,6 +71,47 @@ private theorem aggregate_at {p : Parallel.Plan} {r : Answers p} {i : Nat} {j : 
     exact (Option.some.inj jobAt).symm
   · contradiction
 
+theorem localAggregate_at {p : Parallel.Plan} {r : Answers p} {i : Nat} {j : MixedShielded.Job}
+    {g : Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (ok : finish p r.shielded = .ok ()) (jobAt : p.shielded[i]? = some j)
+    (replyAt : r.shielded[i]? = some (.localAggregate g a cert)) : j = .modern g.modern := by
+  have checked := scan_at (finish_scan ok) jobAt replyAt
+  simp only [Nat.zero_add,check] at checked
+  split at checked
+  · rename_i associated
+    simp only [Bool.and_eq_true] at associated
+    have pos := beq_iff_eq.mp associated.1.1.1
+    rw [← pos,group_at g] at jobAt
+    exact (Option.some.inj jobAt).symm
+  · contradiction
+
+theorem localAggregate_spendCalls {p : Parallel.Plan} {r : Answers p} {i : Nat} {j : MixedShielded.Job}
+    {g : Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (ok : finish p r.shielded = .ok ()) (jobAt : p.shielded[i]? = some j)
+    (replyAt : r.shielded[i]? = some (.localAggregate g a cert)) :
+    a.spendCalls = g.members.map Member.call := by
+  have checked := scan_at (finish_scan ok) jobAt replyAt
+  simp only [check] at checked
+  split at checked
+  · rename_i associated
+    exact of_decide_eq_true (Bool.and_eq_true_iff.mp associated).2
+  · contradiction
+
+theorem localAggregate_spends {p : Parallel.Plan} {r : Answers p} {i : Nat} {j : MixedShielded.Job}
+    {g : Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (ok : finish p r.shielded = .ok ()) (jobAt : p.shielded[i]? = some j)
+    (replyAt : r.shielded[i]? = some (.localAggregate g a cert))
+    (safe : ¬ TranscriptBad r.observations) :
+    ∀ c ∈ a.spendCalls, LocalActionCheck.ValidSpend c := by
+  have safeCert : ¬ TranscriptBad cert.observations := by
+    rintro ⟨o,seen,bad⟩
+    exact safe ⟨o,List.mem_flatMap.mpr ⟨_,List.mem_of_getElem? replyAt,seen⟩,bad⟩
+  have accepted := cert.all_individual safeCert
+  intro c mem
+  rw [localAggregate_spendCalls ok jobAt replyAt] at mem
+  obtain ⟨member,seen,rfl⟩ := List.mem_map.mp mem
+  exact List.all_eq_true.mp accepted _ seen
+
 noncomputable def Answers.counterfactual (r : Answers p) : Acceptance.Answers :=
   ⟨r.scripts,r.old,r.shielded.map Reply.counterfactual,r.recovery⟩
 
@@ -84,12 +125,21 @@ audit uses exactly the serial authorization verdict, inclusive of negative
 decisions and foreign or missing rows. This does not equate collection
 availability, draw aborts, or quota refusals. -/
 theorem authorize_audit_serial (build : Authorization.PQ.Build) (c : Economics.Candidate) (w : Work)
-    (session realization limits) (r : Acceptance.Answers) (mark : MixedShielded.Evidence → Bool) :
+    (session realization limits) (r : Acceptance.Answers) (mark : MixedShielded.Evidence → Bool)
+    (sessions : MixedShielded.ActionSessions session r.shielded) :
     authorizeBatch build (Parallel.Plan.ofPrepared session realization limits c w.plan) (Answers.individuals r mark) =
       authorize build c w r := by
   simp only [authorizeBatch,authorize,Answers.individuals,finish,MixedShielded.finish]
-  simp only [scan_individual,MixedShielded.owners_map,List.filterMap_map]
-  rfl
+  simp only [scan_individual,MixedShielded.owners_map,MixedShielded.actionOwners_map,List.filterMap_map,
+    Function.comp_def,Reply.action?,Reply.local?]
+  change authorizeWith build c r.scripts r.old (do
+    let _ ← MixedShielded.scan (MixedShielded.jobs w.plan) r.shielded
+    if MixedShielded.owners w.plan.prepared MixedShielded.Evidence.local? 0 (MixedShielded.jobs w.plan) r.shielded &&
+        MixedShielded.actionOwners w.plan.prepared (some session) MixedShielded.Evidence.action?
+          0 (MixedShielded.jobs w.plan) r.shielded then
+      .ok ()
+    else .error .association) r.recovery _ _ = _
+  rw [MixedShielded.actionOwners_session_eq sessions]
 
 /-- Compare just the reached rows of a completed strict audit with the
 ordinary provider's individual observations. The strict collector checks
@@ -170,6 +220,30 @@ private theorem AuditRows.locals_eq {p : Parallel.Plan} {i js es result rows}
   | negative => contradiction
   | residualNegative => contradiction
 
+private theorem AuditRows.actions_eq {p : Parallel.Plan} {i js es result rows}
+    (matched : AuditRows p i js es result) (ok : result = .ok rows) :
+    rows.map Reply.action? = es.map MixedShielded.Evidence.action? := by
+  induction matched generalizing rows with
+  | nil => cases ok; rfl
+  | @next i j e mark js es result checked tail ih =>
+    cases result with
+    | error => contradiction
+    | ok rest =>
+      cases ok
+      simp only [List.map_cons,Reply.action?]
+      rw [ih rfl]
+  | negative => contradiction
+  | residualNegative => contradiction
+
+private theorem AuditRows.actionOwners_eq {p : Parallel.Plan} {i js es result rows}
+    (matched : AuditRows p i js es result) (ok : result = .ok rows) :
+    MixedShielded.actionOwners p.mixed.prepared (some p.owner.session) Reply.action? i js rows =
+      MixedShielded.actionOwners p.mixed.prepared (some p.owner.session)
+        MixedShielded.Evidence.action? i js es := by
+  have observed := matched.actions_eq ok
+  simpa only [MixedShielded.actionOwners_map,Function.id_comp] using
+    congrArg (MixedShielded.actionOwners p.mixed.prepared (some p.owner.session) id i js) observed
+
 /-- Only primitive observations and reached gates are matched. In particular
 `negative` pairs an early strict error with a *successful ordinary
 collection* containing a negative and therefore not yet authorized row.
@@ -177,7 +251,8 @@ Matching recovery is needed only if every shielded row passed. -/
 inductive AuditCollection (build : Authorization.PQ.Build) (p : Parallel.Plan) :
     Except Failure (Answers p) → Except Failure Acceptance.Answers → Prop
   | commonRefusal (failure : Failure) : AuditCollection build p (.error failure) (.error failure)
-  | complete (matched : AuditRows p 0 p.shielded es (.ok rows)) :
+  | complete (matched : AuditRows p 0 p.shielded es (.ok rows))
+      (sessions : MixedShielded.ActionSessions p.owner.session es) :
       AuditCollection build p (.ok ⟨scripts,old,rows,recovery⟩) (.ok ⟨scripts,old,es,recovery⟩)
   | negative (transparent : Transparent.check p.owner.candidate.prepared build r.scripts r.old = .ok checked)
       (matched : AuditRows p 0 p.shielded r.shielded (.error .invalid)) :
@@ -205,13 +280,16 @@ theorem AuditCollection.authorize_eq {build c w session realization limits stric
     strict.bind (authorizeBatch build _) = ordinary.bind (authorize build c w) := by
   cases matched with
   | commonRefusal => rfl
-  | complete rows =>
+  | complete rows sessions =>
     have shielded := rows.scan_eq
     have owner := rows.owners_eq rfl
+    have actionOwner := rows.actionOwners_eq rfl
     simp only [Except.bind,authorizeBatch,authorize,finish,MixedShielded.finish]
     have locals := rows.locals_eq rfl
+    have actions := congrArg (List.filterMap id) (rows.actions_eq rfl)
+    simp only [List.filterMap_map,Function.id_comp] at actions
     simp only [Except.bind] at shielded
-    rw [owner, shielded, locals]
+    rw [owner,actionOwner,MixedShielded.actionOwners_session_eq sessions,shielded,locals,actions]
     rfl
   | @negative checked r passed rows =>
     have shielded := rows.scan_eq
@@ -276,6 +354,16 @@ theorem Boundary.interpreted {m build p r} (b : Boundary m build p r)
         simpa [MixedShielded.Primitives.meaning,pool,Member.receipt,Member.call] using
           b.spend mbr ((mbr.individual_iff).mp yes)
       · exact reached e.binding (by simp [Reply.observed,MixedShielded.Evidence.receipts]) yes
+    | localAggregate g a cert =>
+      have same := localAggregate_at ok jobAt atR
+      simp only [Reply.counterfactual,MixedShielded.Evidence.receipts,List.mem_cons,List.mem_append,List.not_mem_nil,or_false] at member
+      rcases member with (rfl | calls) | rfl
+      · exact reached _ (by simp [Reply.observed,MixedShielded.Evidence.receipts]) yes
+      · obtain ⟨mbr,_,rfl⟩ := List.mem_map.mp calls
+        have pool : j.pool = .ironwood := by simp [same,MixedShielded.Job.pool,g.bundleAt,g.ironwood]
+        simpa [MixedShielded.Primitives.meaning,pool,Member.receipt,Member.call] using
+          b.spend mbr ((mbr.individual_iff).mp yes)
+      · exact reached _ (by simp [Reply.observed,MixedShielded.Evidence.receipts]) yes
   · intro i j e jobAt atE
     obtain ⟨answer,atR,rfl⟩ := reply_at atE
     simpa only [MixedShielded.Job.BindingFold,counterfactual_derived] using
@@ -297,7 +385,8 @@ private theorem authorize_counterfactual {build c w session realization limits a
   have admissible := authorize_checked done
   have shielded : MixedShielded.finish w.plan (r.shielded.map Reply.counterfactual) = .ok () :=
     finish_counterfactual admissible safe
-  simp only [authorize,Answers.counterfactual,shielded,List.filterMap_map,Function.comp_def,Reply.counterfactual_local]
+  simp only [authorize,Answers.counterfactual,shielded,List.filterMap_map,Function.comp_def,
+    Reply.counterfactual_local,Reply.counterfactual_action]
   unfold authorizeBatch at done
   rw [admissible] at done
   exact done
@@ -366,5 +455,6 @@ theorem validate_origin {m q} {b : BatchBackend Id} {out : Ready q}
   cases row with
   | individual => simp [Reply.observations] at used
   | aggregate g e cert => exact ⟨_,g,cert,source,used,cert.bound o used⟩
+  | localAggregate g a cert => exact ⟨_,g,cert,source,used,cert.bound o used⟩
 
 end Zcash.Experimental.NU8.Acceptance.Batch

@@ -150,7 +150,7 @@ theorem validateIO_audit_serial {b serialBackend q past s o t u strict ordinary}
           intro _ _ _ _ _ _ _ left right
           obtain ⟨⟨⟩,_,_,finished⟩ := returned_bind right
           exact congrArg (Except.map Ready.after) ((return_value left).symm.trans (return_value finished))
-        | @complete es rows scripts old recovery checked =>
+        | @complete es rows scripts old recovery _ _ =>
           simp only [Except.bind] at auth
           simp only [ioBindAssoc,ioPureBind]
           apply sameBind (matched.milestone "collected")

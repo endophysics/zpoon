@@ -360,6 +360,8 @@ theorem join {m q x build rows scripts old es recovery}
     (verified : MixedShielded.Verified m.shielded.meaning
       (MixedShielded.jobs ⟨x.view q, rows⟩) es)
     (addresses : MixedShielded.Addresses ⟨x.view q, rows⟩ es)
+    (actionAddresses : MixedShielded.actionOwners (x.view q) none MixedShielded.Evidence.action?
+      0 (MixedShielded.jobs ⟨x.view q, rows⟩) es = true)
     (verdicts : ∀ (i : Nat) j e, (MixedShielded.jobs ⟨x.view q, rows⟩)[i]? = some j →
       es[i]? = some e → TruthfulReceipt m.shielded.meaning j e)
     (native : MixedShielded.NativeMeaning m.shielded.meaning
@@ -374,7 +376,7 @@ theorem join {m q x build rows scripts old es recovery}
       (Economics.recoveryJob (x.view q)).actions recovery.ironwoodRecovery recovery.recoveredOutputs)
     (recoveryTruth : Economics.truthful m.recovery recovery) :
     Obligations m q x ⟨x.view q, rows⟩ build ⟨scripts, old, es, recovery⟩ :=
-  ⟨⟨rfl, planned⟩, modern, resources, historical, verified, addresses,
+  ⟨⟨rfl, planned⟩, modern, resources, historical, verified, addresses, actionAddresses,
     ⟨transparent, native, fold, encoding, recoveryTruth⟩, verdicts, owner, recovered⟩
 
 /-- Generic source composition, parametrized only to keep the independent
@@ -395,6 +397,8 @@ theorem SourceFor.obligations {shielded recovery m q x build}
       ∃ es, MixedShielded.Verified m.shielded.meaning
         (MixedShielded.jobs ⟨x.view q, rows⟩) es ∧
       MixedShielded.Addresses ⟨x.view q, rows⟩ es ∧
+      MixedShielded.actionOwners (x.view q) none MixedShielded.Evidence.action?
+        0 (MixedShielded.jobs ⟨x.view q, rows⟩) es = true ∧
       (∀ (i : Nat) j e, (MixedShielded.jobs ⟨x.view q, rows⟩)[i]? = some j →
         es[i]? = some e → TruthfulReceipt m.shielded.meaning j e) ∧
       MixedShielded.NativeMeaning m.shielded.meaning (MixedShielded.jobs ⟨x.view q, rows⟩) es ∧
@@ -409,10 +413,10 @@ theorem SourceFor.obligations {shielded recovery m q x build}
     ∃ plan answers, Obligations m q x plan build answers := by
   obtain ⟨scripts, old, modern, resources, historical, transparent⟩ := source.transparent.realize
   obtain ⟨rows, planned, shieldedSource⟩ := source.rows
-  obtain ⟨es, verified, addresses, verdicts, native, fold, encoding⟩ := shieldedRealize rows shieldedSource
+  obtain ⟨es, verified, addresses, actionAddresses, verdicts, native, fold, encoding⟩ := shieldedRealize rows shieldedSource
   obtain ⟨replies, owner, recovered, recoveryTruth⟩ := recoveryRealize source.recovery
   exact ⟨⟨x.view q, rows⟩, ⟨scripts, old, es, replies⟩,
-    join planned modern resources historical transparent verified addresses verdicts native fold encoding
+    join planned modern resources historical transparent verified addresses actionAddresses verdicts native fold encoding
       owner recovered recoveryTruth⟩
 
 theorem SourceFor.admitted {shielded recovery m q x build}
@@ -422,6 +426,8 @@ theorem SourceFor.admitted {shielded recovery m q x build}
       ∃ es, MixedShielded.Verified m.shielded.meaning
         (MixedShielded.jobs ⟨x.view q, rows⟩) es ∧
       MixedShielded.Addresses ⟨x.view q, rows⟩ es ∧
+      MixedShielded.actionOwners (x.view q) none MixedShielded.Evidence.action?
+        0 (MixedShielded.jobs ⟨x.view q, rows⟩) es = true ∧
       (∀ (i : Nat) j e, (MixedShielded.jobs ⟨x.view q, rows⟩)[i]? = some j →
         es[i]? = some e → TruthfulReceipt m.shielded.meaning j e) ∧
       MixedShielded.NativeMeaning m.shielded.meaning (MixedShielded.jobs ⟨x.view q, rows⟩) es ∧

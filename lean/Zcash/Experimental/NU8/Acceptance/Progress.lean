@@ -21,6 +21,8 @@ structure Obligations (m : Meaning) (q : Scope) (x : Prescription) (plan : Mixed
   historical : OldSource Blake2b256.Model.hash m.transparent.script (x.view q) r.old
   shielded : MixedShielded.Verified m.shielded.meaning (MixedShielded.jobs plan) r.shielded
   addresses : MixedShielded.Addresses plan r.shielded
+  actionAddresses : MixedShielded.actionOwners plan.prepared none MixedShielded.Evidence.action?
+    0 (MixedShielded.jobs plan) r.shielded = true
   truth : Evidence m build plan r
   verdicts : ∀ (i : Nat) j e, (MixedShielded.jobs plan)[i]? = some j → r.shielded[i]? = some e →
     TruthfulReceipt m.shielded.meaning j e
@@ -63,10 +65,10 @@ theorem Admitted.authorized {m q x plan build r c} (s : Admitted m q x plan buil
     rw [d.schedule,d.prepared]; exact s.paid
   obtain ⟨ledger,finish,candidate,_⟩ := finish_resolution owner job coinbase rows paid
   have scripts := transparent_complete t.modern t.resources t.historical
-  have shielded := shielded_finish_complete (realize_shielded t.shielded t.verdicts) t.addresses
+  have shielded := shielded_finish_complete (realize_shielded t.shielded t.verdicts) t.addresses t.actionAddresses
   refine ⟨by rw [d.prepared]; exact ShieldedPreparation.planned_complete t.schedule,
     ⟨⟨(x.view q).flight.context,x.block.fingerprint,x.block.headerId,charges (x.view q) r.scripts⟩,ledger,
-      r.shielded.filterMap MixedShielded.Evidence.local?⟩,
+      r.shielded.filterMap MixedShielded.Evidence.local?,r.shielded.filterMap MixedShielded.Evidence.action?⟩,
     ?_,candidate⟩
   simp only [authorize,authorizeWith,d.prepared,scripts,shielded,finish,Except.mapError,bind,Except.bind,pure,Except.pure]
   rfl

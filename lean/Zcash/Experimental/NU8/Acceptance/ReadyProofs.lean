@@ -70,6 +70,25 @@ private theorem issue_local {q c w a trees mmr out assurance}
   · cases ok; rfl
   · contradiction
 
+private theorem issue_localActions {q c w a trees mmr out assurance}
+    (ok : issue q c w a trees mmr assurance = .ok out) : out.localActions = a.localActions := by
+  unfold issue at ok
+  split at ok
+  · cases ok; rfl
+  · contradiction
+
+theorem authorize_actions {build c w r a} (ok : authorize build c w r = .ok a) :
+    a.localActions = r.shielded.filterMap MixedShielded.Evidence.action? := by
+  simp only [authorize,authorizeWith,bind_ok,map_ok,pure_ok] at ok
+  obtain ⟨_,_,⟨⟩,_,_,_,rfl⟩ := ok
+  rfl
+
+theorem authorizeBatch_actions {build p r a} (ok : authorizeBatch build p r = .ok a) :
+    a.localActions = r.shielded.filterMap Batch.Reply.action? := by
+  simp only [authorizeBatch,authorizeWith,bind_ok,map_ok,pure_ok] at ok
+  obtain ⟨_,_,⟨⟩,_,_,_,rfl⟩ := ok
+  rfl
+
 private theorem admitted {q u} (ok : admit q = .ok u) : Supported q := by
   unfold admit at ok; split at ok <;> first | assumption | contradiction
 

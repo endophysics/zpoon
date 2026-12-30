@@ -3,21 +3,36 @@ module
 public import Zcash.Experimental.NU8.Acceptance.MixedShieldedSapling
 public import Zcash.Experimental.NU8.Acceptance.MixedShieldedAction
 public import Zcash.Experimental.NU8.Acceptance.LocalSaplingCheck
+public import Zcash.Experimental.NU8.Acceptance.LocalActionCheck
 
 @[expose] public section
 
 namespace Zcash.Experimental.NU8.Acceptance.MixedShielded
 open Zcash.Types Zcash.Experimental.NU8.Authorization.Shielded
 
-/-- Native wire data and checked local authorization have distinct
-    constructors. No provider decoder can issue the second constructor. -/
+/-- Retained local authorization. A conditional row retains the actually
+    checked proof and binding; its SpendAuth tickets are in `Assurance`. -/
+inductive ActionEvidence where
+  | individual (checked : LocalActionCheck.Evidence)
+  | conditional (residual : LocalActionCheck.Residual)
+
+def ActionEvidence.residual : ActionEvidence → LocalActionCheck.Residual
+  | .individual a => a.residual
+  | .conditional a => a
+
+/-- Native wire data and checked authorization have distinct constructors. -/
 inductive Evidence where
   | mk (derived : Hash32) (receipts : List Receipt)
   | localSapling (checked : LocalSaplingCheck.Evidence)
+  | localAction (checked : LocalActionCheck.Evidence)
+  | conditionalAction (residual : LocalActionCheck.Residual) (spends : List Receipt)
+      (sound : ∀ r ∈ spends, r.accepted = true → LocalActionCheck.ValidSpend r.call)
 
 def Evidence.derived : Evidence → Hash32
   | .mk key _ => key
   | .localSapling a => a.checked.bindingKey
+  | .localAction a => a.residual.bindingKey
+  | .conditionalAction a .. => a.bindingKey
 
 /-- The compatibility view is an ordered observation of actual calls.
     In the local constructor each decision follows from the proof-bearing
@@ -25,10 +40,17 @@ def Evidence.derived : Evidence → Hash32
 def Evidence.receipts : Evidence → List Receipt
   | .mk _ receipts => receipts
   | .localSapling a => a.checked.calls.map (⟨·, true⟩)
+  | .localAction a => a.calls.map (⟨·, true⟩)
+  | .conditionalAction a spends _ => ⟨a.proofCall,true⟩ :: spends ++ [⟨a.bindingCall,true⟩]
 
 def Evidence.local? : Evidence → Option LocalSaplingCheck.Evidence
-  | .mk .. => none
   | .localSapling a => some a
+  | _ => none
+
+def Evidence.action? : Evidence → Option ActionEvidence
+  | .localAction a => some (.individual a)
+  | .conditionalAction a .. => some (.conditional a)
+  | _ => none
 
 def association : Job → Evidence → Bool
   | .old r .sapling, e => checkOldSapling r e.derived e.receipts
@@ -120,16 +142,113 @@ theorem Addresses.owners {p es} (source : Addresses p es) :
   apply owners_complete
   intro i j e hj he
   cases e with
-  | mk => rfl
+  | mk | localAction | conditionalAction => rfl
   | localSapling a =>
     obtain ⟨owner,site⟩ := source i j a hj he
     apply Bool.and_eq_true_iff.mpr
     exact ⟨decide_eq_true (by simpa using owner),by simp [LocalSaplingCheck.Evidence.associated,site]⟩
 
+def actionOwned (p : Policy.Prepared) (session : Option Nat) (i : Nat) (j : Job)
+    (e : Option ActionEvidence) : Bool :=
+  match e with
+  | none => true
+  | some a =>
+    let r := a.residual
+    decide (r.owner = LocalActionCheck.owner (session.getD r.owner.session) p i) && r.associated j
+
+def actionOwners (p : Policy.Prepared) (session : Option Nat) (read : α → Option ActionEvidence) :
+    Nat → List Job → List α → Bool
+  | i, j :: js, e :: es => actionOwned p session i j (read e) && actionOwners p session read (i+1) js es
+  | _, _, _ => true
+
+theorem actionOwners_map {p : Policy.Prepared} {session} {read : β → Option ActionEvidence}
+    (f : α → β) (i : Nat) (js : List Job) (es : List α) :
+    actionOwners p session read i js (es.map f) = actionOwners p session (read ∘ f) i js es := by
+  induction js generalizing es i with
+  | nil => rfl
+  | cons j js ih =>
+    cases es with
+    | nil => rfl
+    | cons e es => simp [actionOwners, ih]
+
+theorem actionOwners_at {p : Policy.Prepared} {session} {read : α → Option ActionEvidence}
+    {start : Nat} {js : List Job} {es : List α}
+    (ok : actionOwners p session read start js es = true) {i j e}
+    (jobAt : js[i]? = some j) (itemAt : es[i]? = some e) :
+    actionOwned p session (start+i) j (read e) = true := by
+  induction js generalizing start es i with
+  | nil => simp at jobAt
+  | cons j₀ js ih =>
+    cases es with
+    | nil => simp at itemAt
+    | cons e₀ es =>
+      have pair := Bool.and_eq_true_iff.mp ok
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero,Option.some.injEq] at jobAt itemAt
+        subst j; subst e
+        simpa using pair.1
+      | succ i =>
+        simpa only [show start+1+i = start+(i+1) by omega] using ih pair.2 jobAt itemAt
+
+theorem actionOwners_complete {p : Policy.Prepared} {session} {read : α → Option ActionEvidence}
+    {start : Nat} {js : List Job} {es : List α}
+    (source : ∀ (i : Nat) (j : Job) (e : α), js[i]? = some j → es[i]? = some e →
+      actionOwned p session (start+i) j (read e) = true) : actionOwners p session read start js es = true := by
+  induction js generalizing es start with
+  | nil => rfl
+  | cons j js ih =>
+    cases es with
+    | nil => rfl
+    | cons e es =>
+      have head := source 0 j e rfl rfl
+      simp only [actionOwners,Bool.and_eq_true]
+      refine ⟨by simpa using head,ih ?_⟩
+      intro i j e hj he
+      simpa only [show start+(i+1) = start+1+i by omega] using
+        source (i+1) j e (by simpa using hj) (by simpa using he)
+
+theorem actionOwners_any_session {p : Policy.Prepared} {read : α → Option ActionEvidence}
+    {session start js es} (ok : actionOwners p (some session) read start js es = true) :
+    actionOwners p none read start js es = true := by
+  apply actionOwners_complete
+  intro i j e hj he
+  have atJob := actionOwners_at ok hj he
+  cases h : read e with
+  | none => simp [actionOwned]
+  | some a =>
+    simp only [h,actionOwned,Option.getD_some,Bool.and_eq_true,decide_eq_true_eq] at atJob
+    have same := congrArg (·.session) atJob.1
+    change a.residual.owner.session = session at same
+    simpa [h,actionOwned,same] using atJob
+
+/-- Rows in a strict/ordinary comparison refer to the same worker session. -/
+def ActionSessions (session : Nat) (es : List Evidence) : Prop :=
+  ∀ e ∈ es, ∀ a, e.action? = some a → a.residual.owner.session = session
+
+theorem actionOwners_session_eq {p : Policy.Prepared} {session start js es}
+    (sessions : ActionSessions session es) :
+    actionOwners p (some session) Evidence.action? start js es =
+      actionOwners p none Evidence.action? start js es := by
+  induction js generalizing es start with
+  | nil => rfl
+  | cons j js ih =>
+    cases es with
+    | nil => rfl
+    | cons e es =>
+      have later : ActionSessions session es := fun e he => sessions e (List.mem_cons_of_mem _ he)
+      simp only [actionOwners,ih later]
+      cases ha : e.action? with
+      | none => simp [actionOwned]
+      | some a =>
+        have same := sessions e List.mem_cons_self a ha
+        simp [actionOwned,same]
+
 def finish (p : Plan) (es : List Evidence) : Except Failure Unit := do
   let js := jobs p
   let _ ← scan js es
-  if owners p.prepared Evidence.local? 0 js es then .ok () else .error .association
+  if owners p.prepared Evidence.local? 0 js es &&
+      actionOwners p.prepared none Evidence.action? 0 js es then .ok () else .error .association
 
 theorem finish_scan {p es} (ok : finish p es = .ok ()) : scan (jobs p) es = .ok () := by
   cases h : scan (jobs p) es with
@@ -139,7 +258,18 @@ theorem finish_scan {p es} (ok : finish p es = .ok ()) : scan (jobs p) es = .ok 
 theorem finish_owners {p es} (ok : finish p es = .ok ()) :
     owners p.prepared Evidence.local? 0 (jobs p) es = true := by
   have scanned := finish_scan ok
-  simpa [finish,scanned,bind,Except.bind] using ok
+  have both : owners p.prepared Evidence.local? 0 (jobs p) es &&
+      actionOwners p.prepared none Evidence.action? 0 (jobs p) es := by
+    simpa [finish,scanned,bind,Except.bind] using ok
+  exact (Bool.and_eq_true_iff.mp both).1
+
+theorem finish_actionOwners {p es} (ok : finish p es = .ok ()) :
+    actionOwners p.prepared none Evidence.action? 0 (jobs p) es = true := by
+  have scanned := finish_scan ok
+  have both : owners p.prepared Evidence.local? 0 (jobs p) es &&
+      actionOwners p.prepared none Evidence.action? 0 (jobs p) es := by
+    simpa [finish,scanned,bind,Except.bind] using ok
+  exact (Bool.and_eq_true_iff.mp both).2
 
 /-- Every scheduled job consumes exactly one completely associated,
 accepted ordered receipt vector. -/

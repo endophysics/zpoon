@@ -319,9 +319,11 @@ theorem shielded_scan_complete {meaning js es} (h : ShieldedReplies meaning js e
     simp [MixedShielded.scan, assoc, all, ih]
 
 theorem shielded_finish_complete {meaning plan es}
-    (h : ShieldedReplies meaning (MixedShielded.jobs plan) es) (addresses : MixedShielded.Addresses plan es) :
+    (h : ShieldedReplies meaning (MixedShielded.jobs plan) es) (addresses : MixedShielded.Addresses plan es)
+    (actions : MixedShielded.actionOwners plan.prepared none MixedShielded.Evidence.action?
+      0 (MixedShielded.jobs plan) es = true) :
     MixedShielded.finish plan es = .ok () := by
-  simp [MixedShielded.finish,shielded_scan_complete h,addresses.owners,bind,Except.bind]
+  simp [MixedShielded.finish,shielded_scan_complete h,addresses.owners,actions,bind,Except.bind]
 
 namespace ShieldedPreparation
 
