@@ -19,6 +19,7 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from branch_reference import normalized
+from delivery_local import BINARIES, MAIN_WORKERS, launch_path
 from ironwood_local_controls import PROFILE, Transcript, digest, equal, frame_with, raw, records, require, rows, wire
 from work_reference import work
 
@@ -150,6 +151,16 @@ def exercise(folder, cli=None, *, env=None, timeout=None):
                 signatureJob=signature, receiptKinds=[j['kind'] for j in wanted_jobs])
 
 
+def _selected_actors(actual, selected):
+    require(actual.keys() == set(ROLES), 'selected local-action actor roster')
+    names = MAIN_WORKERS | BINARIES
+    for role in ROLES:
+        # The replay may be on a different installation. The digest and
+        # executable role must agree; its exact launch path is checked in argv.
+        path = launch_path(actual[role]['path'], names[role])
+        equal(actual[role], selected[role] | {'path': str(path)}, 'selected local-action actor: ' + role)
+
+
 def read_packet(packet, source, selected=None):
     leaves = source_digests(source)
     folders = sorted(packet.iterdir())
@@ -162,7 +173,7 @@ def read_packet(packet, source, selected=None):
         if selected is not None:
             action = selected / folder.name
             actors = load(action / 'run/identities.json')['actors']
-            equal(info['actors'], {key: actors[key] for key in ROLES}, 'selected local-action actors')
+            _selected_actors(info['actors'], actors)
             equal(info['build']['sha256'], digest(action / 'actors/pedersen_branch/build.json'),
                   'selected local-action actor build')
         equal(HOSTS[tuple(info['machine'])], folder.name, 'native host identity')
@@ -215,6 +226,7 @@ def main():
     argv = [getattr(args, key).resolve() for key in ROLES]
     info = dict(machine=machine, sources=source_digests(source),
                 actors={key: dict(path=str(path), sha256=digest(path)) for key, path in zip(ROLES, argv)})
+    _selected_actors(info['actors'], load(args.prior_run / 'identities.json')['actors'])
     info['build'] = build_identity(args.build, info)
     folder.mkdir(parents=True)
     (folder / 'build.json').write_bytes(args.build.read_bytes())

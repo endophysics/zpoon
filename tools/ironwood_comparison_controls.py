@@ -24,7 +24,8 @@ from threading import Timer
 from time import monotonic_ns
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from delivery_historical import linked
+from delivery_historical import architecture, linked
+from delivery_local import BINARIES, MAIN_WORKERS, launch_path, sha
 from delivery_read import decode, identity as stamp, load
 from ironwood_local_controls import (ATTEMPTS, EMPTY_ACTION_ROOT, FILES, GATE, INDEX_SHA, PROFILE,
                                     block_commitments, body, digest, equal, frame_with, header,
@@ -33,10 +34,6 @@ from ironwood_local_controls import (ATTEMPTS, EMPTY_ACTION_ROOT, FILES, GATE, I
 
 HOSTS = {'darwin-arm64': ('Darwin', 'arm64'), 'linux-x86_64': ('Linux', 'x86_64')}
 ROLES = ('history', 'sha', 'blake', 'native')
-WORKER_ARGV = {
-    'darwin-arm64': '2da8a35876ea5da6b1a5a1f425b67840769907e7343579ccbe14782747877daa',
-    'linux-x86_64': 'f03ed23965cd4349a2ed79d62850b38d3948bee26a9c3fad0cda21c3fd76c5bb',
-}
 REVIEWED = 'e5548551e93b5764dea9c317fb167548fb3957d2'
 ACTOR_BASE = '0d6f0a1ebcdb8e326a9c89f928bd1a34a545525c'
 SOURCE_LEAVES = (
@@ -67,11 +64,24 @@ def hash_json(value):
     return sha256(wire(value).encode()).hexdigest()
 
 
-def producer_args(path, host):
-    equal(digest(path), WORKER_ARGV[host], 'original action worker invocation')
-    command = shlex.split(path.read_text())
+def producer_args(path, actors, output):
+    # The producer's command includes its absolute checkout and input paths.
+    # Bind it to the sealed launches, not to one installation's command digest.
+    raw = path.read_bytes()
+    command = shlex.split(raw.decode())
     equal(command[:5], ['python3', '-I', '-S', '-B', 'tools/ironwood_local_controls.py'], 'original worker driver')
-    return dict(zip(command[5::2], command[6::2], strict=True))
+    options = dict(zip(command[5::2], command[6::2], strict=True))
+    require(len(options) == len(command[5::2]), 'duplicate worker option')
+    timeout = options.pop('--timeout', '600')
+    require(timeout.isdecimal() and int(timeout) > 0, 'worker timeout')
+    required = {'--inputs', '--prefix-index', '--fork', '--signature-controls', '--output'}
+    require(options.keys() == required | {'--' + role for role in (*ROLES, 'branch')}, 'worker options')
+    for value in options.values():
+        launch_path(value)
+    for role in (*ROLES, 'branch'):
+        equal(options['--' + role], actors[role]['path'], 'original worker actor: ' + role)
+    equal(options['--output'], str(output), 'original worker output')
+    return sha256(raw).hexdigest()
 
 
 def evidence(prior, run, source, host):
@@ -96,8 +106,10 @@ def evidence(prior, run, source, host):
           [pins['profile'], INDEX_SHA, FILES[ATTEMPTS]], 'original input provenance')
     for name in ('history/argv.json', 'native/argv.json', 'identities.json'):
         equal(stamp(run / name), ledger['launches'][name], 'prior launch seal: ' + name)
+    output = Path(load(run / 'native/argv.json')[5]).parent
+    worker = producer_args(run.parent / 'worker.argv', pins['actors'], output)
     return dict(actors=actors, sourceLeaves=leaves, actorBuildRevision=ACTOR_BASE, reviewedRevision=REVIEWED,
-                workerArgvSha256=WORKER_ARGV[host], ledger=stamp(ledger_path), actorBuild=stamp(history_build),
+                workerArgvSha256=worker, ledger=stamp(ledger_path), actorBuild=stamp(history_build),
                 priorIdentities=stamp(pin_path), host=ledger['host'])
 
 
@@ -131,6 +143,31 @@ def history_argv(run, actors, mode):
     require(Path(init).is_absolute() and Path(init).name == 'initialize.jsonl' and
             Path(gate) == Path(init).with_name('residual-native'), 'prior worker inputs')
     return [exe, sha, blake, *MODES[mode], *FLAGS, init, tree, gate]
+
+
+def _commands(run, actors, locations):
+    native = provider_argv(run, actors)
+    commands = {'native': native, **{mode: history_argv(run, actors, mode) for mode in MODES}}
+    if locations is None:
+        return actors, commands
+    require(locations.keys() == {'bins', 'source', 'run', 'output'}, 'comparison launch roots')
+    bins, source, inputs, output = (launch_path(locations[k]) for k in ('bins', 'source', 'run', 'output'))
+    names = MAIN_WORKERS | BINARIES
+    bound = {role: actor | {'path': str(bins / names[role])} for role, actor in actors.items()}
+    native[0] = bound['native']['path']
+    native[3] = str(source / PROFILE)
+    native[5] = str(inputs / 'prefix.index.jsonl')
+    for mode in MODES:
+        argv = commands[mode]
+        argv[:3] = [bound[role]['path'] for role in ('history', 'sha', 'blake')]
+        argv[-3] = str(inputs / 'initialize.jsonl')
+        argv[-1] = str(output / 'residual-native')
+    return bound, commands
+
+
+def _check_executables(actors):
+    for role, actor in actors.items():
+        equal(digest(Path(actor['path'])), actor['sha256'], 'actual host actor: ' + role)
 
 
 def causal_context(label, frame):
@@ -423,8 +460,9 @@ def validate_timing(timing, label):
     equal(timing['exit'], 0, label + ': successful process exit')
 
 
-def mine_negative(inputs, healthy, template, miner, timeout):
-    require(digest(miner) == MINER_SHA and miner.is_absolute(), 'selected DARWIN fixture miner')
+def mine_negative(inputs, healthy, template, miner, timeout, miner_sha):
+    launch_path(str(miner), 'historical-nu5-fixture')
+    equal(digest(miner), miner_sha, 'selected fixture miner')
     inputs.mkdir()
     mutated = inputs / 'h421-unmined.raw'
     mutated.write_bytes(raw(template))
@@ -435,12 +473,12 @@ def mine_negative(inputs, healthy, template, miner, timeout):
             str(hdr.time), f'{hdr.bits:08x}', str(mined)]
     with (inputs / 'mine.stderr').open('wb') as err, (inputs / 'mine.stdout').open('wb') as out:
         _, timing = timed(lambda: subprocess.run(argv, check=True, timeout=timeout, stdout=out, stderr=err))
-    (inputs / 'mine.json').write_text(wire(dict(argv=argv, timing=timing, minerSha256=MINER_SHA)))
+    (inputs / 'mine.json').write_text(wire(dict(argv=argv, timing=timing, minerSha256=miner_sha)))
     mutated.unlink()
     return mined.read_bytes()
 
 
-def retained_negative(inputs, healthy, template):
+def retained_negative(inputs, healthy, template, miner_sha):
     del template
     record = load(inputs / 'mine.json')
     validate_timing(record['timing'], 'fixture remine')
@@ -448,45 +486,60 @@ def retained_negative(inputs, healthy, template):
     job = only(rows(healthy), 13)['job']
     hdr = header(raw(healthy))
     equal([record['minerSha256'], flag, parent, history, time, bits],
-          [MINER_SHA, '--retarget-block', job['parentHash'], job['history']['root'], str(hdr.time), f'{hdr.bits:08x}'], 'exact fixture remine')
+          [miner_sha, '--retarget-block', job['parentHash'], job['history']['root'], str(hdr.time), f'{hdr.bits:08x}'], 'exact fixture remine')
     require(Path(miner).is_absolute() and Path(miner).name == 'historical-nu5-fixture' and Path(unmined).is_absolute() and
             Path(unmined).name == 'h421-unmined.raw' and Path(mined) == Path(unmined).with_name('h421-negative.raw'), 'fixture remine paths')
     return (inputs / 'h421-negative.raw').read_bytes()
 
 
-def run_host(packet, prior, provenance, source, host, *, live=False, timeout=None, miner=None):
+def run_host(packet, prior, provenance, source, host, *, live=False, timeout=None, miner=None, bins=None,
+             miner_sha=MINER_SHA):
     run = prior / 'run'
     folder = packet / host
     pinned = evidence(provenance, run, source, host)
-    actors = pinned['actors']
     originals = original(run)
     init, = records(originals['initialize'])
     with originals['attempts'].open() as stream:
         first, next_ = map(decode, islice(stream, 419, 421))
-    native = provider_argv(run, actors)
-    argv = {'native': native, **{mode: history_argv(run, actors, mode) for mode in MODES}}
     metadata_path = folder / 'launch.json'
+    recorded = {} if live else load(metadata_path)
+    locations = recorded.get('locations')
+    if live and bins is not None:
+        locations = dict(bins=str(bins), source=str(source), run=str(run), output=str(folder))
+    actors, argv = _commands(run, pinned['actors'], locations)
+    if locations is not None:
+        pinned.update(actors=actors, locations=locations)
     if live:
-        command = producer_args(prior / 'worker.argv', host)
-        for role, actor in actors.items():
-            equal([command['--' + role], digest(Path(actor['path']))], [actor['path'], actor['sha256']], 'actual host actor: ' + role)
-        equal(native[5], str(originals['prefixIndex']), 'native exact prefix index')
-        equal(digest(Path(native[3])), init['profileSha256'], 'native profile bytes')
-        equal([argv['default'][-3], argv['default'][-1]], [str(originals[key]) for key in ('initialize', 'gate')],
-              'worker exact launch inputs')
+        _check_executables(actors)
+        equal(argv['native'][5], str(originals['prefixIndex']), 'native exact prefix index')
+        equal(digest(Path(argv['native'][3])), init['profileSha256'], 'native profile bytes')
+        equal(argv['default'][-3], str(originals['initialize']), 'worker exact initialization')
         equal([platform.system(), platform.machine()], list(HOSTS[host]), 'actual native execution platform')
         folder.mkdir(parents=True)
+        if locations is not None:
+            # Detached packets carry data, not executable permissions.
+            gate = folder / 'residual-native'
+            gate.write_text(GATE)
+            gate.chmod(0o755)
+        else:
+            equal(argv['default'][-1], str(originals['gate']), 'worker exact residual gate')
         runtime = dict(system=platform.system(), machine=platform.machine(), identity=platform.platform(),
                        kernel=platform.release(), python=platform.python_version())
         timing = {}
     else:
-        recorded = load(metadata_path)
+        if locations is not None:
+            equal((folder / 'residual-native').read_text(), GATE, 'relocated residual gate')
         runtime, timing = recorded['runtime'], recorded['timing']
         for lane in argv:
             validate_timing(timing[lane], lane)
             equal(load(folder / lane / 'argv.json'), argv[lane], lane + ': exact actor invocation')
-    equal([runtime['system'], runtime['machine'], runtime['identity']],
-          [*HOSTS[host], pinned['host']['identity']], 'native runtime and prior build host')
+    equal([runtime['system'], runtime['machine']], list(HOSTS[host]), 'native runtime platform')
+    if locations is None:
+        equal(runtime['identity'], pinned['host']['identity'], 'native runtime and prior build host')
+    else:
+        prefix = ('macOS-', 'Darwin-') if runtime['system'] == 'Darwin' else ('Linux-',)
+        require(runtime['identity'].startswith(prefix) and architecture(runtime['identity']) == runtime['machine'],
+                'relocated runtime platform identity')
     require(runtime['kernel'] and tuple(map(int, runtime['python'].split('.')[:2])) >= (3, 11), 'kernel and Python identity')
 
     def exercise(lane, callback, env=None):
@@ -501,8 +554,8 @@ def run_host(packet, prior, provenance, source, host, *, live=False, timeout=Non
 
     def negative(inputs, healthy, template):
         if miner is not None:
-            return mine_negative(inputs, healthy, template, miner, timeout)
-        return retained_negative(inputs, healthy, template)
+            return mine_negative(inputs, healthy, template, miner, timeout, miner_sha)
+        return retained_negative(inputs, healthy, template, miner_sha)
 
     frames = exercise('native', lambda channel: supply(channel, packet / 'inputs', init, first, next_, negative))
     lanes = {}
@@ -527,7 +580,7 @@ def run_host(packet, prior, provenance, source, host, *, live=False, timeout=Non
         metadata_path.write_text(wire(launch))
     else:
         equal(recorded, launch, 'exact producer provenance')
-    producer_args(folder / 'worker.argv', host)
+    equal(digest(folder / 'worker.argv'), pinned['workerArgvSha256'], 'prior worker command changed')
     for lane in argv:
         require(not (folder / lane / 'stderr').stat().st_size, lane + ': unexpected actor diagnostic')
     semantic = dict(lanes=lanes, mutatedJob=only(rows(frames[3]), 15)['job'],
@@ -535,7 +588,7 @@ def run_host(packet, prior, provenance, source, host, *, live=False, timeout=Non
     return launch, semantic
 
 
-def check(root, packet, source):
+def check(root, packet, source, *, miner_sha=MINER_SHA):
     """Reconsume exact provider and historical exchanges on both native hosts."""
     root, packet, source = map(Path, (root, packet, source))
     require(all(p.is_absolute() for p in (root, packet, source)), 'readback requires absolute paths')
@@ -551,8 +604,10 @@ def check(root, packet, source):
     view = None
     for host in HOSTS:
         folder = packet / host
-        require(not folder.is_symlink() and {p.name for p in folder.iterdir()} ==
-                MODES.keys() | {'native', 'worker.argv', 'launch.json'}, 'paired host capture inventory')
+        files = MODES.keys() | {'native', 'worker.argv', 'launch.json'}
+        if 'locations' in load(folder / 'launch.json'):
+            files.add('residual-native')
+        require(not folder.is_symlink() and {p.name for p in folder.iterdir()} == files, 'paired host capture inventory')
         for lane in (*MODES, 'native'):
             directory = folder / lane
             files = {'argv.json', 'stdin.jsonl', 'stdout.jsonl', 'stderr'}
@@ -562,7 +617,7 @@ def check(root, packet, source):
                     'exact causal files: ' + lane)
         require(all(not p.is_symlink() and (p.is_dir() or p.is_file()) for p in folder.rglob('*')),
                 'nonportable host capture entry')
-        launch, observed = run_host(packet, prior / host, prior / host, source, host)
+        launch, observed = run_host(packet, prior / host, prior / host, source, host, miner_sha=miner_sha)
         if view is not None:
             equal(observed, view, 'full deterministic mode observations across hosts')
         view = observed
@@ -592,24 +647,30 @@ def check(root, packet, source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--packet', type=Path, required=True)
+    parser.add_argument('--miner-sha256', default=MINER_SHA,
+                        help='expected fixture miner digest (defaults to the original paired capture)')
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[1])
     sub = parser.add_subparsers(dest='operation', required=True)
     live = sub.add_parser('run')
     live.add_argument('--host', choices=HOSTS, required=True)
     live.add_argument('--prior', type=Path, required=True)
     live.add_argument('--provenance', type=Path)
+    live.add_argument('--bins', type=lambda s: Path(s).resolve(strict=True),
+                      help='use byte-identical actors from this directory and the relocated prior inputs')
     live.add_argument('--miner', type=Path)
     live.add_argument('--timeout', type=int, default=600)
     detached = sub.add_parser('check')
     detached.add_argument('--root', type=Path, required=True)
     args = parser.parse_args()
+    if not sha(args.miner_sha256):
+        parser.error('--miner-sha256 must be a lowercase SHA-256 digest')
     if args.operation == 'check':
-        print(wire(check(args.root, args.packet, args.source)), end='')
+        print(wire(check(args.root, args.packet, args.source, miner_sha=args.miner_sha256)), end='')
         return
     require(all(p.is_absolute() for p in (args.packet, args.source, args.prior, args.provenance or args.prior)), 'run requires absolute paths')
-    require(args.miner is None or args.host == 'darwin-arm64', 'mine the common control on Darwin only')
     print(wire(run_host(args.packet, args.prior, args.provenance or args.prior, args.source, args.host,
-                        live=True, timeout=args.timeout, miner=args.miner)[0]), end='')
+                        live=True, timeout=args.timeout, miner=args.miner, bins=args.bins,
+                        miner_sha=args.miner_sha256)[0]), end='')
 
 
 if __name__ == '__main__':

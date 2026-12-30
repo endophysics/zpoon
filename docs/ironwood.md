@@ -180,6 +180,21 @@ LEAN_NUM_THREADS=2 RAYON_NUM_THREADS=2 \
   python3 -B tools/ironwood/native/deployment.py "$ORCHARD_CRATE" "$HALO2_CRATE" "$OUT/deployment"
 ```
 
+To repeat the historical default and comparison runs after moving the
+evidence, copy `action-modes/inputs` into a fresh packet and pass
+`--bins` to `tools/ironwood_comparison_controls.py --packet PACKET run
+--host HOST --prior PRIOR --bins BIN`. Use absolute paths; `PRIOR` is the
+host's `local-action` directory. `BIN` supplies `redjubjub_history`,
+`historical-canopy-reference`, `sha256-batch` and `blake2b256-batch`.
+Their hashes must match the prior capture. The profile comes from the
+current checkout; the residual gate is staged in the new packet.
+For a fresh fixture, run `--miner` once on either host instead of copying
+the inputs. Pin that build with `--miner-sha256 HEX` before `run` or
+`check` on both hosts. Reuse the same mined inputs on the second host.
+The detached delivery reader always uses the original fixture miner pin.
+For JoinSplit replay, pass the local paths to `--branch`, `--native`,
+`--sha` and `--blake`. Neither reader needs the producer checkout.
+
 For the focused local proof check, use separately retained original
 comparison jobs containing a nonempty Ironwood and multi-Action Orchard
 source. Only their `source` objects are read; the test also checks an earlier
