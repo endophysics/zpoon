@@ -2,6 +2,7 @@ module
 
 public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle
 public import Zcash.Experimental.NU8.Selection.BatchPublication
+import all Zcash.Experimental.NU8.Selection.BatchPublication
 
 @[expose] public section
 
@@ -17,6 +18,11 @@ structure LocalReplay (m : Meaning) (localKeys : SaplingGroth16.Keys) (image : S
   historical : Branch.RetainedLocal (Selection.primitives (ProtocolPedersen.meaning m)) localKeys image.past
   activation : image.recent ≠ [] → Fidelity (ProtocolPedersen.meaning m) (embed image.past.state)
   modern : Active (ProtocolPedersen.meaning m) image.past image.suffix
+
+theorem LocalReplay.historicalStart {m localKeys past}
+    (historical : Branch.RetainedLocal (Selection.primitives (ProtocolPedersen.meaning m)) localKeys past) :
+    LocalReplay m localKeys ⟨past, []⟩ :=
+  ⟨historical, by simp, .root rfl⟩
 
 /-- The historical readback is for the checker result received by the
 selector. The activation premise is scoped to the freshly selected path
@@ -86,6 +92,29 @@ theorem publishIO_localReplay {m localKeys v book key result}
     | modern checked lane _ returned => exact .modern checked lane returned (modern _ _ _ returned))
   exact ⟨tip,selected,keyEq,agrees,same ▸ LocalReplay.replayed boundary (rewound tip base selected cut) source⟩
 
+private theorem replayedOutside {m v first xs next}
+    (ran : Selection.Replayed (@Selection.install)
+      (fun c x out => Selection.ObservedEdge v c x out.image) first xs next)
+    (readback : ∀ session q out, Returned (v.modern session q) (.ok out) →
+      ¬ TranscriptBad out.batch → Preserves m q out.after)
+    (safe : ¬ TranscriptBad next.active.image.batch) :
+    Selection.Replayed (@Selection.install)
+      (fun c x out => Selection.BatchSourceEdge m v c x out.image) first xs next := by
+  induction ran with
+  | nil => exact .nil
+  | @cons c x xs child ok checked rest ih =>
+    refine .cons ok ?_ (ih safe)
+    have safeEdge : ¬ TranscriptBad ok.image.batch := by
+      rintro ⟨o, seen, bad⟩
+      exact safe ⟨o, rest.batch_mono seen, bad⟩
+    generalize eq : ok.image = after at checked safeEdge ⊢
+    cases checked with
+    | historical out lane checked => exact .historical out lane checked
+    | modern out lane _ checked =>
+      refine .modern out lane checked (readback _ _ _ checked ?_)
+      rintro ⟨o, seen, bad⟩
+      exact safeEdge ⟨o, List.mem_append_left _ seen, bad⟩
+
 /-- The conditional route uses the existing bad-event premise about the
 actual published image. No successful batch is promoted to individual
 Ironwood authorization without it. -/
@@ -93,15 +122,17 @@ theorem publishIO_batchLocalReplay {m localKeys v book key result}
     (ran : Returned (Selection.publishM v book key) result) (success : result.status = .published)
     (boundary : LocalReplayBoundary m localKeys v)
     (readback : ∀ session q out, Returned (v.modern session q) (.ok out) →
-      ∃ b, Returned (validateBatchM b q) (.ok out) ∧ Batch.FaithfulIO (ProtocolPedersen.meaning m) q b)
+      ¬ TranscriptBad out.batch → Preserves (ProtocolPedersen.meaning m) q out.after)
     (safe : ¬ TranscriptBad result.book.current.active.image.batch)
-    (rewound : ∀ tip base, Selection.winner book = some tip →
+    (rewound : ∀ tip base, Selection.nominate book = .ok tip →
       Selection.rewind book.current.session book.current.generation book.current.active
         (Selection.handles book.current.active tip.path) = .ok base → LocalReplay m localKeys base.image) :
-    ∃ tip, Selection.winner book = some tip ∧ key = Selection.ticket book tip ∧
+    ∃ tip, Selection.nominate book = .ok tip ∧ key = Selection.ticket book tip ∧
       Selection.Matches result.book.current.active tip.path ∧ LocalReplay m localKeys result.book.current.active.image := by
-  obtain ⟨tip,base,next,selected,keyEq,cut,replayed,same,agrees⟩ :=
-    Selection.publishIO_batch_source ran success readback safe
-  exact ⟨tip,selected,keyEq,agrees,same ▸ LocalReplay.replayed boundary (rewound tip base selected cut) replayed⟩
+  obtain ⟨_,_,executed⟩ := ran
+  obtain ⟨tip,base,next,selected,keyEq,cut,replayed,installed,agrees,_⟩ := Selection.publishIO executed success
+  have same : result.book.current.active = next.active := by rw [installed]; split <;> rfl
+  have source := replayedOutside replayed readback (by simpa only [same] using safe)
+  exact ⟨tip,selected,keyEq,agrees,same ▸ LocalReplay.replayed boundary (rewound tip base selected cut) source⟩
 
 end Zcash.Experimental.NU8.Acceptance.SaplingLifecycle
