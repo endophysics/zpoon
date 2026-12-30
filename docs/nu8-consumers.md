@@ -204,6 +204,14 @@ transition and local authorizations. `selectSpends` and
 transaction and job indices. An inherited historical creator need not
 have a fresh local proof. Maximality is over eligible retained contenders,
 not unseen forks. The V7 Ironwood proof remains native in both modes.
+
+When repeating the activation supplement with a relocated fork capture,
+pass `--bins DIR` to `tools/nu8_local_sapling_supplement.py run` and
+`guard`. `DIR` contains `nu8_selection`, `sha256-batch`, `blake2b256-batch`,
+`bonsai-native`, `historical-canopy-reference` and `shielded-native`.
+Their bytes must match the prior host's selected executables. `read` uses
+only the retained observations, not the original installation.
+
 ## Opt-in Ironwood SpendAuth batching
 
 The `nu8_acceptance` and `nu8_selection` workers accept

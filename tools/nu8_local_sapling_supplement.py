@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nu8_local_sapling_cases as c
 import nu8_local_sapling_fixtures as f
+from delivery_local import launch_path
 from nu8_local_sapling_supplement_issue import (DESTINATIONS, NEXT, ORIGINALS, WINNER,
     continuation_coinbase, creator, history, message, old_authorizer, previous_output)
 from nu8_redjubjub_read import independent, sapling_calls
@@ -134,7 +135,12 @@ def schedule(root, exchange, authorize=lambda *_: None):
     return dict(light=first, stopped=stopped, crossing=h600, installed=installed, common=common)
 
 
-def selected_launch(prior):
+def _bin_paths(bins):
+    root = launch_path(bins)
+    return {role: str(root / name) for role, name in c.ACTOR_NAMES.items() if role != 'acceptance'}
+
+
+def selected_launch(prior, bins=None):
     original = f.load(prior / 'launch.json')
     argv = original['argv']
     same((argv[1], argv[-1]), ('--local-sapling', '505'), 'prior selector mode and common height')
@@ -143,16 +149,20 @@ def selected_launch(prior):
         script = shlex.split((prior / ('relay-' + role)).read_text().splitlines()[1])
         same((script[-2], script[-5]), ('--refuse', role), 'prior fail-on-call guard command')
         paths[name] = script[-4]
-    return original, {k: Path(p) for k, p in paths.items()}
+    if bins is not None:
+        paths = _bin_paths(bins)
+    paths = {k: Path(p) for k, p in paths.items()}
+    same({k: f.seal(p) for k, p in paths.items()}, {k: original['actors'][k] for k in paths},
+         'actual activation executables changed')
+    return original, paths
 
 
-def run(root, out, source, prior, timeout):
-    previous, paths = selected_launch(prior)
-    out.mkdir(parents=True, exist_ok=False)
-    actors = {k: f.seal(p) for k, p in paths.items()}
-    same(actors, {k: previous['actors'][k] for k in actors}, 'actual activation executables changed')
+def run(root, out, source, prior, timeout, bins=None):
+    previous, paths = selected_launch(prior, bins)
+    actors = {k: previous['actors'][k] for k in paths}
     same((platform.system(), platform.machine()), (previous['platform'], previous['arch']), 'not the original target platform')
     same(c.source_seals(source), previous['sources'], 'unchanged selected runtime and guard sources')
+    out.mkdir(parents=True, exist_ok=False)
     historical = c.wrapper(source, out, 'historical', paths, True)
     shielded = c.wrapper(source, out, 'shielded', paths, True)
     argv = [str(paths['selection']), '--local-sapling', *[str(root / name) for name in STARTUP], str(paths['sha']),
@@ -161,7 +171,7 @@ def run(root, out, source, prior, timeout):
     host = tuple(platform.uname())
     f.save(out / 'launch.json', dict(argv=argv, cwd=str(source), environment={'LEAN_NUM_THREADS': '2'}, host=host,
         platform=host[0], arch=host[4], actors=actors, inputs={n: f.seal(root / n) for n in STARTUP}, sources=previous['sources'],
-        reusedLaunch=previous))
+        reusedLaunch=previous, **({'bins': bins} if bins is not None else {})))
     with (out / 'requests.jsonl').open('xb') as sent, (out / 'replies.jsonl').open('xb') as received, \
          (out / 'stderr.log').open('xb') as errors:
         process = subprocess.Popen(argv, cwd=source, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -326,22 +336,48 @@ def probe_argv(directory, role):
     return shlex.split((directory / ('relay-' + role)).read_text().splitlines()[1])
 
 
-def guard(directory):
-    output = directory / 'guard-control.jsonl'
-    launch_directory = Path(f.load(directory / 'launch.json')['argv'][7]).parent
-    with output.open('xb') as tape:
+def _guard_argv(out, directory, role, flags, locations):
+    if locations is None:
+        command = probe_argv(out, role)[1:-3]
+    else:
+        same(set(locations), {'bins', 'python', 'source', 'output'}, 'guard launch roots')
+        directory = launch_path(locations['output'])
+        provider = _bin_paths(locations['bins'])['native' if role == 'historical' else role]
+        script = launch_path(locations['source']) / 'tools/nu8_local_sapling_provider.py'
+        command = [str(launch_path(locations['python'])), '-I', '-S', '-B', str(script), role, provider]
+    return [*command, str(directory / 'guard-provider.jsonl'), '--refuse', *flags]
+
+
+def guard(directory, source, bins=None):
+    launch = f.load(directory / 'launch.json')
+    same(c.source_seals(source), launch['sources'], 'guard sources changed')
+    launch_directory = Path(launch['argv'][7]).parent
+    locations = None
+    if bins is not None:
+        locations = dict(bins=bins, python=sys.executable, source=str(source), output=str(directory))
+    else:
+        same(launch_directory, directory, 'use --bins to run relocated guard controls')
+    with (directory / 'guard-control.jsonl').open('xb') as tape:
         for role, (request, flags) in PROBES.items():
-            argv = probe_argv(directory, role)[1:-3] + [str(launch_directory / 'guard-provider.jsonl'), '--refuse', *flags]
+            argv = _guard_argv(directory, launch_directory, role, flags, locations)
+            tool = 'native' if role == 'historical' else role
+            same(argv[:6], [sys.executable, '-I', '-S', '-B', str(source / 'tools/nu8_local_sapling_provider.py'), role],
+                 'use --bins to run guard controls from a different installation')
+            same(f.seal(Path(argv[6])), launch['actors'][tool], 'guard provider changed')
             run = subprocess.run(argv, input=c.wire(request), capture_output=True, timeout=20)
             tape.write(c.wire(dict(role=role, argv=argv, request=request, status=run.returncode,
-                                   stdout=run.stdout.hex(), stderr=run.stderr.hex())))
+                                   stdout=run.stdout.hex(), stderr=run.stderr.hex(),
+                                   **({'locations': locations} if locations else {}))))
             same((run.returncode, run.stdout, run.stderr), (86, b'', b''), 'guard did not refuse covered route')
 
 
 def guard_readback(out, directory):
-    for (role, (request, flags)), record in zip(PROBES.items(), f.lines(out / 'guard-control.jsonl'), strict=True):
-        argv = probe_argv(out, role)[1:-3] + [str(directory / 'guard-provider.jsonl'), '--refuse', *flags]
-        same(record, dict(role=role, request=request, argv=argv, status=86, stdout='', stderr=''),
+    historical, shielded = f.lines(out / 'guard-control.jsonl')
+    locations = historical.get('locations')
+    for (role, (request, flags)), record in zip(PROBES.items(), (historical, shielded), strict=True):
+        argv = _guard_argv(out, directory, role, flags, locations)
+        same(record, dict(role=role, request=request, argv=argv, status=86, stdout='', stderr='',
+                          **({'locations': locations} if locations else {})),
              'guard control changed or returned a covered native verdict')
     same(list(f.lines(out / 'guard-provider.jsonl')), [
         {'provider': 'historical', 'mode': '--primitives'},
@@ -369,15 +405,20 @@ def launch_readback(root, packet, source, prior, host):
          'different worker or residual provider selected')
     previous_argv = previous['argv']
     argv = launch['argv']
+    expected = previous_argv.copy()
+    relocated = _bin_paths(launch['bins']) if 'bins' in launch else {}
+    if relocated:
+        for index, role in ((0, 'selection'), (5, 'sha'), (6, 'blake'), (8, 'pq')):
+            expected[index] = relocated[role]
     same((len(argv), argv[:2], argv[5:7], argv[8:11], argv[-1]),
-         (len(previous_argv), previous_argv[:2], previous_argv[5:7], previous_argv[8:11], previous_argv[-1]),
+         (len(expected), expected[:2], expected[5:7], expected[8:11], expected[-1]),
          'changed selected worker flags, roles or binaries')
     same([Path(p).name for p in argv[2:5]], list(STARTUP), 'startup filenames changed')
     for role, tool, idx in [('historical', 'native', 7), ('shielded', 'shielded', 11)]:
         path = Path(argv[idx])
         same(path.name, 'relay-' + role, 'worker bypassed fail-on-call relay')
         cmd = probe_argv(out, role)
-        provider = prior_providers['builds'][tool]['outputs'][tool]['path']
+        provider = relocated[tool] if relocated else prior_providers['builds'][tool]['outputs'][tool]['path']
         same(cmd[2:], ['-I', '-S', '-B', str(Path(launch['cwd']) / 'tools/nu8_local_sapling_provider.py'),
              role, provider, str(path.parent / 'providers.jsonl'), '--refuse', '$@'], 'guard bypass or changed underlying provider')
         same(cmd[0], 'exec', 'relay did not exec the guard')
@@ -458,15 +499,19 @@ def main():
     ap.add_argument('packet', type=lambda p: Path(p).resolve())
     ap.add_argument('source', type=lambda p: Path(p).resolve())
     ap.add_argument('--prior', type=lambda p: Path(p).resolve())
+    ap.add_argument('--bins', type=lambda p: str(Path(p).resolve(strict=True)),
+                    help='use local copies of the selected executables for run or guard')
     ap.add_argument('--timeout', type=int, default=600)
     a = ap.parse_args()
     if a.action == 'run':
         if a.prior is None:
             ap.error('run requires the previous host selection launch directory')
-        run(a.root, a.packet, a.source, a.prior, a.timeout)
+        run(a.root, a.packet, a.source, a.prior, a.timeout, a.bins)
     elif a.action == 'guard':
-        guard(a.packet)
+        guard(a.packet, a.source, a.bins)
     else:
+        if a.bins is not None:
+            ap.error('read does not use executables')
         sys.stdout.buffer.write(c.wire(check(a.root, a.packet, a.source)))
 
 

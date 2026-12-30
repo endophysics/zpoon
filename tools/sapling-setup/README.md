@@ -20,7 +20,7 @@ The historical matrix recorder instantiates the public `Spend` and `Output` call
 
 ## Offline runs
 
-Set `P` to the immutable setup packet, `B` to the three pinned bases, and `OUT` to a new result directory. Use pinned Rust `1.91.0` plus a C compiler and a populated Cargo cache (or run `cargo +1.91.0 fetch --locked` before going offline). For the selected independent verifier use revision `ae879f2315624961881637e154aeb22d8bf1e609` in its own immutable build tree. There is also a separate optional static library on the integrated revision; it is not needed to run the independent verifier.
+Set `P` to the immutable setup packet, `B` to the three pinned bases, and `OUT` to a new result directory. Use pinned Rust `1.91.0` plus a C compiler and a populated Cargo cache (or run `cargo +1.91.0 fetch --locked` before going offline). For the selected independent verifier, use `tools/sapling-setup` from main commit `c0239539fb260f5deee5d147ad318612da8930d9` or NU8 commit `9ff85820947b91aa224f756ac768c79a5f8c78e8` in a separate build tree. Both contain the exact `producer/tools/sapling-setup` sources retained in the ceremony packet. The integrated revision also includes an optional static library; it is not needed to run the independent verifier.
 
 ```sh
 T=tools/sapling-setup
