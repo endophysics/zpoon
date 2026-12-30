@@ -302,10 +302,18 @@ def check(root, packet, source):
                                   selectedRevision=delivery["revisions"][b["track"]]) for k, b in record["builds"].items()})
         if nu8:
             reports[label]["batchTranscripts"] = batch_transcripts(run, semantic["MODES"])
+        else:
+            # The historical replay checks the complete on-disk observation.
+            reports[label]["observed"] = identity(selected_path(run, "observed.json"))
     darwin, linux = (reports[label] for label in HOSTS)
     for roster in ("workers", "providers"):
         first, second = darwin[roster], linux[roster]
         for role in first:
             a, b = (first[role], second[role]) if roster == "providers" else (first[role]["actor"], second[role]["actor"])
             require(a["sha256"] != b["sha256"], "same executable claimed on both native hosts: " + role)
+    if not nu8:
+        # Compare full decoded states above, then reference the sealed copies
+        # instead of embedding the multi-megabyte histories in the role index.
+        for field in ("historical", "branch", "branchTrace"):
+            del view[field]
     return dict(hosts=reports, semantic=view)
