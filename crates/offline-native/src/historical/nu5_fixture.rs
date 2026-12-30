@@ -32,6 +32,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use hex::FromHex;
 use incrementalmerkletree::{frontier::CommitmentTree, witness::IncrementalWitness};
 use rand::{rngs::StdRng, SeedableRng};
 use serde_json::{json, Value};
@@ -216,6 +217,44 @@ async fn main() -> ExitCode {
          let mode = arguments.next().expect("selected fixture mode");
          return v4_sapling_fixture::run(mode, arguments.collect()).await;
      }
+    if arguments.peek().is_some_and(|arg| arg == "--retarget-block") {
+        arguments.next();
+        let (Some(input), Some(parent_hash), Some(parent_root), Some(time), Some(bits), Some(output), None) = (
+            arguments.next(),
+            arguments.next(),
+            arguments.next(),
+            arguments.next(),
+            arguments.next(),
+            arguments.next(),
+            arguments.next(),
+        ) else {
+            return Err("usage: historical-nu5-fixture --retarget-block INPUT PARENT_HASH PARENT_HISTORY_ROOT TIME NBITS OUTPUT".into());
+        };
+        let raw = fs::read(input).map_err(display)?;
+        let mut block = parse_block(&raw)?;
+        ensure(serialize_block(&block)? == raw, "fixture block does not exactly round-trip")?;
+        let parent_hash = zebra_chain::block::Hash::from_hex(
+            parent_hash.to_str().ok_or("parent hash must be hexadecimal")?,
+        ).map_err(display)?;
+        let parent_root = ChainHistoryMmrRootHash::from_hex(
+            parent_root.to_str().ok_or("parent history root must be hexadecimal")?,
+        ).map_err(display)?;
+        let time = time.to_str().ok_or("time must be decimal")?
+            .parse::<i64>().map_err(display)?;
+        let time = chrono::DateTime::<chrono::Utc>::from_timestamp(time, 0)
+            .ok_or("timestamp out of range")?;
+        let bits = zebra_chain::work::difficulty::CompactDifficulty::from_hex(
+            bits.to_str().ok_or("nBits must be hexadecimal")?,
+        ).map_err(display)?;
+        let header = Arc::make_mut(&mut block.header);
+        header.previous_block_hash = parent_hash;
+        header.time = time;
+        header.difficulty_threshold = bits;
+        recommit_and_mine(&mut block, parent_root)?;
+        let mut file = File::options().create_new(true).write(true).open(output).map_err(display)?;
+        file.write_all(&serialize_block(&block)?).map_err(display)?;
+        return Ok(());
+    }
      if arguments.peek().is_some_and(|arg| arg == "--sapling-recovery") {
         arguments.next();
         let (Some(profile), Some(corpus), Some(output), None) =

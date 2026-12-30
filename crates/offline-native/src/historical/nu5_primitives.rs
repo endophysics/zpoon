@@ -42,6 +42,10 @@ use offline_native::project_historical_block;
 const MAX_BLOCK_BYTES: usize = 2_000_000;
 const MAX_JOBS: usize = 4_096;
 const SAPLING_BATCH_JOB_KIND: u64 = 6;
+const ORCHARD_VERIFY_JOB_KIND: u64 = 11;
+const IRONWOOD_VERIFY_JOB_KIND: u64 = 15;
+const ORCHARD_SIGNATURES_JOB_KIND: u64 = 18;
+const IRONWOOD_SIGNATURES_JOB_KIND: u64 = 19;
 const HISTORY_V1_ENTRY_BYTES: usize = 180;
 const HISTORY_V2_ENTRY_BYTES: usize = 253;
 const HISTORY_V3_ENTRY_BYTES: usize = 326;
@@ -95,6 +99,18 @@ impl ActionPool {
             Self::Ironwood => "ironwood",
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionCheck {
+    Full,
+    Signatures,
+}
+
+#[derive(Default)]
+pub(super) struct DisabledOperations {
+    pub(super) sapling_batch: bool,
+    pub(super) covered_action_proof: bool,
 }
 
 fn is_ironwood_onward(upgrade: NetworkUpgrade) -> bool {
@@ -203,7 +219,7 @@ impl Session {
     pub(super) async fn execute(
         &self,
         jobs: &Value,
-        allow_sapling_batch: bool,
+        disabled: &DisabledOperations,
     ) -> Result<Value, String> {
         let candidate = self
             .candidate
@@ -217,10 +233,20 @@ impl Session {
         }
         // Refuse the submitted schedule before executing anything. An
         // earlier terminal failure must not mask a requested Sapling batch.
-        if !allow_sapling_batch
-            && jobs.iter().any(|job| job.get("kind").and_then(Value::as_u64) == Some(SAPLING_BATCH_JOB_KIND))
-        {
+        let kinds = || jobs.iter().filter_map(|job| job.get("kind").and_then(Value::as_u64));
+        if disabled.sapling_batch && kinds().any(|kind| kind == SAPLING_BATCH_JOB_KIND) {
             return Err("sapling_batch_disabled".into());
+        }
+        // Scope the fail-on-call control to the deployed circuit transition.
+        // In particular, this leaves pre-NU6.3 Orchard verification and
+        // every independent operation (including Action signatures) enabled.
+        if disabled.covered_action_proof
+            && candidate.block.coinbase_height().is_some_and(|height| {
+                is_ironwood_onward(NetworkUpgrade::current(&self.network, height))
+            })
+            && kinds().any(|kind| matches!(kind, ORCHARD_VERIFY_JOB_KIND | IRONWOOD_VERIFY_JOB_KIND))
+        {
+            return Err("covered_action_proof_disabled".into());
         }
 
         let mut receipts = Vec::with_capacity(jobs.len());
@@ -270,13 +296,15 @@ impl Session {
             8 => self.sprout_anchor_trace(candidate, job),
             9 => self.history_append(candidate, job, upgrade),
             10 => self.sapling_coinbase_recovery(candidate, job, upgrade),
-            11 => self.orchard(candidate, job, upgrade),
+            ORCHARD_VERIFY_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Orchard, ActionCheck::Full),
             12 => self.orchard_append(candidate, job),
             13 => self.history_auth_commitment(candidate, job, upgrade),
             14 => self.orchard_coinbase_recovery(candidate, job, upgrade),
-            15 => self.ironwood(candidate, job, upgrade),
+            IRONWOOD_VERIFY_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Ironwood, ActionCheck::Full),
             16 => self.ironwood_append(candidate, job),
             17 => self.ironwood_coinbase_recovery(candidate, job, upgrade),
+            ORCHARD_SIGNATURES_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Orchard, ActionCheck::Signatures),
+            IRONWOOD_SIGNATURES_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Ironwood, ActionCheck::Signatures),
             _ => Err("unknown primitive job kind".into()),
         }
     }
@@ -680,31 +708,17 @@ impl Session {
         Ok(result)
     }
 
-    fn orchard(
-        &self,
-        candidate: &Candidate,
-        job: &BoundJob,
-        upgrade: NetworkUpgrade,
-    ) -> Result<Value, String> {
-        self.verify_action_bundle(candidate, job, upgrade, ActionPool::Orchard)
-    }
-
-    fn ironwood(
-        &self,
-        candidate: &Candidate,
-        job: &BoundJob,
-        upgrade: NetworkUpgrade,
-    ) -> Result<Value, String> {
-        self.verify_action_bundle(candidate, job, upgrade, ActionPool::Ironwood)
-    }
-
     fn verify_action_bundle(
         &self,
         candidate: &Candidate,
         job: &BoundJob,
         upgrade: NetworkUpgrade,
         pool: ActionPool,
+        check: ActionCheck,
     ) -> Result<Value, String> {
+        if check == ActionCheck::Signatures && !is_ironwood_onward(upgrade) {
+            return Err("Action signature-only verification is outside the post-NU6.3 deployment".into());
+        }
         job.require_no_tree_context(pool.name())?;
         if job.joinsplit_index != 0 {
             return Err(format!("{} verification has a nonzero joinSplitIndex", pool.name()));
@@ -735,10 +749,8 @@ impl Session {
         }
         // The length rule starts at NU6.2; older parsed bundles deliberately retain
         // their byte-exact, lenient historical representation.
-        if matches!(
-            upgrade,
-            NetworkUpgrade::Nu6_2 | NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7
-        )
+        if check == ActionCheck::Full
+            && matches!(upgrade, NetworkUpgrade::Nu6_2 | NetworkUpgrade::Nu6_3 | NetworkUpgrade::Nu7)
             && bundle.authorization().proof().as_ref().len()
                 != orchard::Proof::expected_proof_size(bundle.actions().len())
         {
@@ -770,8 +782,18 @@ impl Session {
         let sighash = transaction
             .sighash(upgrade, HashType::ALL, previous, None)
             .map_err(|error| format!("computing {} sighash: {error}", pool.name()))?;
-        PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)
-            .map(PreparedActionVerification::verify)
+        match check {
+            ActionCheck::Full =>
+                PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)
+                    .map(PreparedActionVerification::verify),
+            ActionCheck::Signatures => {
+                // Use the same exact-source comparison and signature digest, but
+                // do not assemble proof instances, select a VK or queue a Halo2 Item.
+                check_action_source(source, bundle)
+                    .map_err(|error| format!("{} verification input: {error}", pool.name()))?;
+                Ok(verify_action_signatures(job, pool, bundle, sighash))
+            }
+        }
     }
 
     fn orchard_append(&self, candidate: &Candidate, job: &BoundJob) -> Result<Value, String> {
@@ -1121,6 +1143,32 @@ fn check_action_source<'a>(
     Ok(source_proof)
 }
 
+fn verify_action_signatures(
+    job: &BoundJob,
+    pool: ActionPool,
+    bundle: &AuthorizedActionBundle,
+    sighash: SigHash,
+) -> Value {
+    // All randomized keys authorize, including dummy Actions and spend-disabled
+    // bundles. These are RedPallas checks only, followed by the independent Binding.
+    for action in bundle.actions() {
+        if action.rk().verify(&sighash.0, action.authorization()).is_err() {
+            return receipt(job, false, pool.invalid_code());
+        }
+    }
+    if bundle.binding_validating_key()
+        .verify(&sighash.0, bundle.authorization().binding_signature())
+        .is_err()
+    {
+        return receipt(job, false, pool.invalid_code());
+    }
+
+    let mut result = receipt(job, true, "ok");
+    result["spendSignatures"] = json!(bundle.actions().len());
+    result["bindingSignatures"] = json!(1);
+    result
+}
+
 /// One pool occurrence and its immutable verification input. The ordered typed bundle is
 /// the proof/signature inventory itself; the only copy is the one handed to Zebra's Item.
 /// The enclosing bound job identifies the source block, transaction and ordered prevouts.
@@ -1413,7 +1461,7 @@ impl BoundJob {
                 return Err(format!("primitive job omitted {key}"));
             }
         }
-        let kind = natural(object.required_u64("kind")?, "kind", 17)?;
+        let kind = natural(object.required_u64("kind")?, "kind", IRONWOOD_SIGNATURES_JOB_KIND)?;
         let height = u32::try_from(object.required_u64("height")?).map_err(|_| "height exceeds u32".to_owned())?;
         let tx_index = u32::try_from(object.required_u64("txIndex")?).map_err(|_| "txIndex exceeds u32".to_owned())?;
         let joinsplit_index = u32::try_from(object.required_u64("joinSplitIndex")?).map_err(|_| "joinSplitIndex exceeds u32".to_owned())?;
