@@ -69,6 +69,7 @@ does not impose a wire-return obligation on this visit. -/
 example {d : Deployment} {session : Nat} {logs : IO.Ref (Array Json)} {q : Scope}
     {start opened refusedAt finish other otherDone : World}
     (enabled : NU8BatchOwner.mode d.handle start = .ok (some mode) opened)
+    (compatible : (d.providers.localRedJubjub && d.providers.localSapling.isSome) = false)
     (refused : d.providers.sapling.allocateJob opened = .ok (.error reason) refusedAt)
     (closed : workerClose d refusedAt = .ok () finish)
     (modeHistory : PassiveAt d (NU8BatchOwner.mode d.handle) start)
@@ -76,14 +77,14 @@ example {d : Deployment} {session : Nat} {logs : IO.Ref (Array Json)} {q : Scope
     (closeHistory : PassiveAt d (workerClose d) refusedAt)
     (token : NU8BatchOwner.Token plan) (limits log config)
     (failedElsewhere : NU8BatchWire.run d.handle token limits d.providers.shielded log
-      (workerFull d config) (workerResidual d config) other = .error fault otherDone) :
+      (workerFull d config) (workerResidual d config) (config.saplingGate d.providers plan) other = .error fault otherDone) :
     ∃ frame : FailureFrame d session logs q start,
       reachedWorkerWire frame = [] ∧ (d.lock.state start).Charges (d.lock.state finish) [] ∧
         ¬ (WorkerSite.mk session logs q start).Enters d (.wire token limits log config)
           (NU8BatchWire.run d.handle token limits d.providers.shielded log
-            (workerFull d config) (workerResidual d config)) other := by
+            (workerFull d config) (workerResidual d config) (config.saplingGate d.providers plan)) other := by
   let site : WorkerSite := ⟨session, logs, q, start⟩
-  have ops := WorkerSite.sapling_refusal_operations (s := site) enabled refused
+  have ops := WorkerSite.sapling_refusal_operations (s := site) enabled compatible refused
   have law : ∀ op ∈ site.operations d, op.kind = .passive ∧ PassiveAt d op.action op.start := by
     intro op seen
     rw [ops] at seen
@@ -94,7 +95,7 @@ example {d : Deployment} {session : Nat} {logs : IO.Ref (Array Json)} {q : Scope
     cases List.mem_singleton.mp seen
     exact ⟨rfl, closeHistory⟩
   let frame : FailureFrame d session logs q start := ScopedFailureFrame.ofPassiveOperations law
-  have timeline := worker_wire_timeline frame (WorkerSite.sapling_refusal_return (s := site) enabled refused closed)
+  have timeline := worker_wire_timeline frame (WorkerSite.sapling_refusal_return (s := site) enabled compatible refused closed)
   have noCalls : reachedWorkerWire frame = [] := by
     cases calls : reachedWorkerWire frame with
     | nil => rfl

@@ -49,11 +49,11 @@ structure FailedWireCall (d : Deployment) where
   finish : World
   result : Except Failure (List (Batch.Reply plan))
   returned : NU8BatchWire.run d.handle token limits d.providers.shielded log
-    (workerFull d config) (workerResidual d config) start = .ok result finish
+    (workerFull d config) (workerResidual d config) (config.saplingGate d.providers plan) start = .ok result finish
 
 abbrev FailedWireCall.action {d : Deployment} (c : FailedWireCall d) :=
   NU8BatchWire.run d.handle c.token c.limits d.providers.shielded c.log
-    (workerFull d c.config) (workerResidual d c.config)
+    (workerFull d c.config) (workerResidual d c.config) (c.config.saplingGate d.providers c.plan)
 
 /-- Reads and updates are restricted to worker log and limit types: neither
 the owner mutex state nor the lifetime cell is covered. -/
@@ -142,7 +142,7 @@ inductive AwayFromLifetime (d : Deployment) (site : WorkerSite) :
   | retire (token : NU8BatchOwner.Token p) : AwayFromLifetime d site .retire (NU8BatchOwner.retire d.handle token)
   | wire (token : NU8BatchOwner.Token p) (limits log config) :
       AwayFromLifetime d site (.wire token limits log config) (NU8BatchWire.run d.handle token limits d.providers.shielded log
-        (workerFull d config) (workerResidual d config))
+        (workerFull d config) (workerResidual d config) (config.saplingGate d.providers p))
 
 private abbrev makeLifetime : IO (IO.Ref (Option NU8Acceptance.BatchLifetime)) := IO.mkRef none
 
@@ -166,6 +166,9 @@ equality of IO actions as permission to add a subprogram to the selected tree. -
 private inductive Program (d : Deployment) (site : WorkerSite) :
     Option Configuration → {α : Type} → IO α → Type 1 where
   | pure (a : α) : Program d site life (pure a : IO α)
+  | branch (cond : Bool) {yes no : IO α} :
+      Program d site life yes → Program d site life no →
+        Program d site life (if cond then yes else no)
   | bind {x : IO α} {f : α → IO β} :
       (first : Program d site life x) → (rest : ∀ a, Program d site life (f a)) → Program d site life (x >>= f)
   | skip {a : α} {f : α → IO β} :
@@ -180,7 +183,7 @@ private inductive Program (d : Deployment) (site : WorkerSite) :
   | begin (p) : Program d site life (NU8BatchOwner.begin d.handle p)
   | wire (token : NU8BatchOwner.Token p) (limits log config) :
       Program d site life (NU8BatchWire.run d.handle token limits d.providers.shielded log
-        (workerFull d config) (workerResidual d config))
+        (workerFull d config) (workerResidual d config) (config.saplingGate d.providers p))
   | allocate {f : IO.Ref (Option NU8Acceptance.BatchLifetime) → IO α}
       (config : IO.Ref (Option NU8Acceptance.BatchLifetime) → Configuration)
       (cell : ∀ ref, (config ref).lifetime = ref)
@@ -230,7 +233,7 @@ private def Program.withTransparent {engines : NU8Acceptance.Engines} {logs : NU
 
 private noncomputable def Program.collect (config : Configuration) (plan : Parallel.Plan) :
     Program d site (some config) (NU8Acceptance.collectBatch d.providers d.handle config.log
-      (config.observe d.providers) config.lifetime plan) := by
+      (config.observe d.providers) config.localSapling config.lifetime plan) := by
   unfold NU8Acceptance.collectBatch
   dsimp only
   split
@@ -273,7 +276,7 @@ private noncomputable def Program.collect (config : Configuration) (plan : Paral
 
 private theorem Configuration.collect_eq {p : NU8Acceptance.Providers} (c : Configuration) (session : Nat)
     (h : NU8BatchOwner.Handle) :
-    (c.backend p session h).collect = NU8Acceptance.collectBatch p h c.log (c.observe p) c.lifetime :=
+    (c.backend p session h).collect = NU8Acceptance.collectBatch p h c.log (c.observe p) c.localSapling c.lifetime :=
   rfl
 
 private noncomputable def Program.validate (c : Configuration) :
@@ -338,6 +341,7 @@ private noncomputable def Program.attempt :
     Program d site none (batchAttempt d.providers site.session site.logs d.handle site.scope) := by
   unfold batchAttempt NU8Acceptance.attemptUsing
   dsimp only
+  apply Program.branch _ (.pure _)
   apply Program.bind (Program.passive .allocateSapling); intro job
   cases job with
   | error =>
@@ -359,6 +363,7 @@ private noncomputable def Program.attempt :
       apply Program.bind (by program_ref); intro stages
       apply Program.bind (by program_ref); intro logs
       apply Program.bind (by program_ref); intro saplingSigs
+      apply Program.bind (by program_ref); intro localSapling
       apply Program.bind (by program_ref); intro actionSigs
       apply Program.bind
       case first =>
@@ -367,7 +372,8 @@ private noncomputable def Program.attempt :
         apply Program.bind (by program_ref); intro _
         exact .pure _
       intro limits
-      apply Program.allocate (fun lifetime => ⟨job,sapling,action,stages,logs,saplingSigs,actionSigs,limits,lifetime⟩)
+      apply Program.allocate (fun lifetime =>
+        ⟨job,sapling,action,stages,logs,saplingSigs,localSapling,actionSigs,limits,lifetime⟩)
         (fun _ => rfl)
       intro lifetime
       apply Program.bind
@@ -396,16 +402,17 @@ private noncomputable def Program.attempt :
           apply Program.bind (by program_ref); intro _
           apply Program.bind (by program_ref); intro _
           apply Program.bind (by program_ref); intro _
-          cases checked with
-          | error =>
-            apply Program.bind (Program.passive .close); intro _
+          split
+          case' isTrue => apply Program.bind (by program_ref); intro _
+          all_goals
             apply Program.skip
-            apply Program.bind (by program_ref); intro _
-            exact .pure _
-          | ok =>
-            apply Program.skip
-            apply Program.bind (by program_ref); intro _
-            exact .pure _
+            cases checked
+            case' error =>
+              apply Program.bind (Program.passive .close); intro _
+            all_goals
+              apply Program.skip
+              apply Program.bind (by program_ref); intro _
+              exact .pure _
 
 private def selectedIO (d : Deployment) (site : WorkerSite) : IO (Except Failure (Ready site.scope)) := do
   match ← NU8BatchOwner.mode d.handle with
@@ -440,6 +447,7 @@ structure WorkerOperation where
 private def Program.operations {x : IO α} (program : Program d site life x) (u : World) : List WorkerOperation :=
   match program with
   | .pure _ => []
+  | .branch cond yes no => if cond then yes.operations u else no.operations u
   | .bind (x := first) head next => head.operations u ++
       match first u with
       | .error .. => []
@@ -471,6 +479,11 @@ private def Program.operations {x : IO α} (program : Program d site life x) (u 
   | .install c token => [⟨.install c token, _, x, u⟩]
   | .wire token limits log config => [⟨.wire token limits log config, _, x, u⟩]
 
+private theorem Program.operations_branch (cond : Bool) {x y : IO α}
+    (yes : Program d site life x) (no : Program d site life y) (u : World) :
+    (Program.branch cond yes no).operations u =
+      if cond then yes.operations u else no.operations u := by simp only [Program.operations]
+
 private theorem Program.operations_bind {x : IO α} {f : α → IO β}
     (first : Program d site life x) (rest : ∀ a, Program d site life (f a)) (u : World) :
     (Program.bind first rest).operations u = first.operations u ++
@@ -491,6 +504,7 @@ noncomputable def WorkerSite.operations (s : WorkerSite) (d : Deployment) : List
 lifetime or wire operation; cleanup is still entered. -/
 theorem WorkerSite.sapling_refusal_operations {d : Deployment} {s : WorkerSite}
     (enabled : NU8BatchOwner.mode d.handle s.start = .ok (some mode) u)
+    (compatible : (d.providers.localRedJubjub && d.providers.localSapling.isSome) = false)
     (refused : d.providers.sapling.allocateJob u = .ok (.error reason) v) :
     s.operations d = [⟨.passive, _, NU8BatchOwner.mode d.handle, s.start⟩,
       ⟨.passive, _, d.providers.sapling.allocateJob, u⟩, ⟨.passive, _, workerClose d, v⟩] := by
@@ -498,6 +512,11 @@ theorem WorkerSite.sapling_refusal_operations {d : Deployment} {s : WorkerSite}
   erw [Program.operations_bind, enabled]
   change _ ++ (Program.attempt (d := d) (site := s)).operations u = _
   unfold Program.attempt
+  change _ ++ (Program.branch (d.providers.localRedJubjub && d.providers.localSapling.isSome)
+    (.pure (.error (.unsupported "conflicting Sapling authorization modes") : Except Failure (Ready s.scope)))
+    (Program.bind (Program.passive (.allocateSapling (d := d) (site := s))) _)).operations u = _
+  rw [Program.operations_branch, compatible]
+  change _ ++ (Program.bind (Program.passive (.allocateSapling (d := d) (site := s))) _).operations u = _
   erw [Program.operations_bind, refused]
   change [⟨.passive, _, NU8BatchOwner.mode d.handle, s.start⟩] ++
     ([⟨.passive, _, d.providers.sapling.allocateJob, u⟩] ++
@@ -508,6 +527,7 @@ theorem WorkerSite.sapling_refusal_operations {d : Deployment} {s : WorkerSite}
 
 theorem WorkerSite.sapling_refusal_return {d : Deployment} {s : WorkerSite}
     (enabled : NU8BatchOwner.mode d.handle s.start = .ok (some mode) u)
+    (compatible : (d.providers.localRedJubjub && d.providers.localSapling.isSome) = false)
     (refused : d.providers.sapling.allocateJob u = .ok (.error reason) v)
     (closed : workerClose d v = .ok () w) :
     selectedAttempt d.providers s.session s.logs s.scope s.start = .ok (.error (.operational "Sapling round")) w := by
@@ -517,6 +537,7 @@ theorem WorkerSite.sapling_refusal_return {d : Deployment} {s : WorkerSite}
   change batchAttempt d.providers s.session s.logs d.handle s.scope u = _
   unfold batchAttempt NU8Acceptance.attemptUsing
   dsimp only
+  simp only [compatible,Bool.false_eq_true,↓reduceIte]
   rw [io_bind_at, refused]
   change ((workerClose d >>= fun _ => pure _) : IO (Except Failure (Ready s.scope))) v = _
   rw [io_bind_at, closed]
@@ -650,6 +671,57 @@ inductive WireVisitsOp {d : Deployment} {w : FailedWireCall d} :
   | later {visit : WireVisit w r packet u v (.ok answer) first} {tail : WireVisits w rest v z result more} :
       WireVisitsOp (w := w) tail x s → WireVisitsOp (w := w) (.next visit tail) x s
 
+abbrev IncrementalVisit (w : FailedWireCall d) :=
+  NU8BatchWire.IncrementalVisit d.handle w.token w.limits d.providers.shielded w.log
+    (workerFull d w.config) (workerResidual d w.config)
+
+abbrev IncrementalVisits (w : FailedWireCall d) :=
+  NU8BatchWire.IncrementalVisits d.handle w.token w.limits d.providers.shielded w.log
+    (workerFull d w.config) (workerResidual d w.config)
+
+/-- Non-owner actions entered by an incremental visit. Framing is scoped
+to the one packet that was actually sent, and a local check is scoped to
+the original request position. Neither can account for an owner charge. -/
+inductive IncrementalVisitOp {d : Deployment} {w : FailedWireCall d} {gate : NU8LocalSapling.Gate} :
+    {r : NU8BatchWire.Request w.plan} → {used : Nat} → {rows : Array Json} → {u : World} →
+    {used' : Nat} → {rows' : Array Json} → {v : World} →
+    {result : Except Failure (Batch.Reply w.plan)} → {calls : List (NU8BatchWire.OwnerCall d.handle w.token)} →
+    IncrementalVisit w gate r used rows u used' rows' v result calls → {α : Type} → IO α → World → Prop where
+  | localCheck {r : NU8BatchWire.Request w.plan} {slot : r.packet = none}
+      {ran : gate r.position r.job u = .ok answer v} :
+      IncrementalVisitOp (w := w) (.localRow (used := used) (log := rows) slot ran) (gate r.position r.job) u
+  | refusedPacket {r : NU8BatchWire.Request w.plan} {slot : r.packet = some q}
+      {ran : NU8BatchWire.receiveNative w.limits d.providers.shielded
+        w.log q used rows u = .ok (.error f) v} :
+      IncrementalVisitOp (w := w) (gate := gate) (.failed slot ran)
+        (NU8BatchWire.receiveNative w.limits d.providers.shielded w.log q used rows) u
+  | receivedPacket {r : NU8BatchWire.Request w.plan} {slot : r.packet = some q}
+      {ran : NU8BatchWire.receiveNative w.limits d.providers.shielded
+        w.log q used rows u = .ok (.ok (packet,used',rows')) mid}
+      {visit : WireVisit w r packet mid v result calls} :
+      IncrementalVisitOp (w := w) (gate := gate) (.nativeRow slot ran visit)
+        (NU8BatchWire.receiveNative w.limits d.providers.shielded w.log q used rows) u
+  | checkedPacket {r : NU8BatchWire.Request w.plan} {slot : r.packet = some q}
+      {ran : NU8BatchWire.receiveNative w.limits d.providers.shielded
+        w.log q used rows u = .ok (.ok (packet,used',rows')) mid}
+      {visit : WireVisit w r packet mid v result calls} :
+      WireVisitOp visit x s → IncrementalVisitOp (w := w) (gate := gate) (.nativeRow slot ran visit) x s
+
+inductive IncrementalVisitsOp {d : Deployment} {w : FailedWireCall d} {gate : NU8LocalSapling.Gate} :
+    {rs : List (NU8BatchWire.Request w.plan)} → {used : Nat} → {rows : Array Json} → {u v : World} →
+    {result : Except Failure (List (Batch.Reply w.plan))} →
+    {calls : List (NU8BatchWire.OwnerCall d.handle w.token)} →
+    IncrementalVisits w gate rs used rows u v result calls → {α : Type} → IO α → World → Prop where
+  | stop {visit : IncrementalVisit w gate r used rows u used' rows' v (.error f) calls}
+      {rest : List (NU8BatchWire.Request w.plan)} :
+      IncrementalVisitOp visit x s → IncrementalVisitsOp (.stop (rs := rest) visit) x s
+  | first {visit : IncrementalVisit w gate r used rows u used' rows' v (.ok answer) first}
+      {tail : IncrementalVisits w gate rs used' rows' v z result more} :
+      IncrementalVisitOp visit x s → IncrementalVisitsOp (.next visit tail) x s
+  | later {visit : IncrementalVisit w gate r used rows u used' rows' v (.ok answer) first}
+      {tail : IncrementalVisits w gate rs used' rows' v z result more} :
+      IncrementalVisitsOp tail x s → IncrementalVisitsOp (.next visit tail) x s
+
 /-- These laws apply to a particular worker entry only. Native/owner IO must
 return normally at the listed boundaries; typed worker failures are allowed.
 The lifetime model is constructed only after reaching the actual allocation. -/
@@ -672,18 +744,23 @@ structure ScopedFailureFrame (d : Deployment) (site : WorkerSite) : Prop where
     ∃ v, NU8BatchOwner.retire d.handle token u = .ok () v
   wireReturns : ∀ {p} (token : NU8BatchOwner.Token p) limits log config {u},
     let x := NU8BatchWire.run d.handle token limits d.providers.shielded log (workerFull d config)
-      (workerResidual d config)
+      (workerResidual d config) (config.saplingGate d.providers p)
     site.Enters d (.wire token limits log config) x u → ∃ answer v, x u = .ok answer v
   wireExchange : ∀ (w : FailedWireCall d), site.Enters d w.operationKind w.action w.start →
     ∀ {requests}, NU8BatchWire.requestsFor w.plan w.limits = .ok requests →
       PassiveAt d (NU8MixedShieldedWire.collectWithTrace w.limits d.providers.shielded
-        (requests.map (·.packet)) w.log) w.start
+        (requests.filterMap (·.packet)) w.log) w.start
   wireCheck : ∀ (w : FailedWireCall d), site.Enters d w.operationKind w.action w.start →
     ∀ {requests packets u calls x s}, NU8BatchWire.requestsFor w.plan w.limits = .ok requests →
-      NU8MixedShieldedWire.collectWithTrace w.limits d.providers.shielded (requests.map (·.packet)) w.log w.start =
+      NU8MixedShieldedWire.collectWithTrace w.limits d.providers.shielded (requests.filterMap (·.packet)) w.log w.start =
         .ok (.ok packets) u →
       ∀ {visits : WireVisits w (requests.zip packets) u w.finish w.result calls},
         WireVisitsOp (w := w) visits x s → PassiveAt d x s
+  wireIncremental : ∀ (w : FailedWireCall d), site.Enters d w.operationKind w.action w.start →
+    ∀ {gate}, w.config.saplingGate d.providers w.plan = some gate →
+    ∀ {requests calls α} {x : IO α} {s}, NU8BatchWire.requestsFor w.plan w.limits true = .ok requests →
+      ∀ {visits : IncrementalVisits w gate requests 0 #[] w.start w.finish w.result calls},
+        IncrementalVisitsOp visits x s → PassiveAt d x s
 
 abbrev FailureFrame (d : Deployment) (session : Nat) (logs : IO.Ref (Array Json)) (q : Scope) (u : World) :=
   ScopedFailureFrame d ⟨session, logs, q, u⟩
@@ -694,7 +771,7 @@ theorem ScopedFailureFrame.ofPassiveOperations
     (law : ∀ op ∈ site.operations d, op.kind = .passive ∧ PassiveAt d op.action op.start) :
     ScopedFailureFrame d site := by
   have tag {kind α} {x : IO α} {u} (seen : site.Enters d kind x u) : kind = .passive := (law _ seen).1
-  refine ⟨fun _ seen => (law _ seen).2, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fun _ seen => (law _ seen).2, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro _ _ _ seen; cases tag seen
   · intro _ _ _ allocated; cases tag allocated.1
   · intro _ _ seen; cases tag seen
@@ -706,6 +783,7 @@ theorem ScopedFailureFrame.ofPassiveOperations
     dsimp only
     intro seen
     cases tag seen
+  · intro _ seen; cases tag seen
   · intro _ seen; cases tag seen
   · intro _ seen; cases tag seen
 
@@ -749,13 +827,13 @@ private def Audit.wire {g : Tracking d site life} (frame : ScopedFailureFrame d 
     (token : NU8BatchOwner.Token p) limits log config
     (entered : site.Enters d (.wire token limits log config)
       (NU8BatchWire.run d.handle token limits d.providers.shielded log
-      (workerFull d config) (workerResidual d config)) u)
+      (workerFull d config) (workerResidual d config) (config.saplingGate d.providers p)) u)
     (h : g.Holds u) :
     Audit g u (exit (NU8BatchWire.run d.handle token limits d.providers.shielded log
-      (workerFull d config) (workerResidual d config) u)) := by
+      (workerFull d config) (workerResidual d config) (config.saplingGate d.providers p) u)) := by
   have kept := g.keep (.wire token limits log config) entered h
   cases ran : NU8BatchWire.run d.handle token limits d.providers.shielded log
-      (workerFull d config) (workerResidual d config) u with
+      (workerFull d config) (workerResidual d config) (config.saplingGate d.providers p) u with
   | error =>
     exfalso
     obtain ⟨_,_,total⟩ := frame.wireReturns token limits log config entered
@@ -851,6 +929,12 @@ private noncomputable def Program.audit (frame : ScopedFailureFrame d site)
     Covered d site (program.operations u) → g.Holds u → Audit g u (exit (x u)) :=
   match program with
   | .pure _ => fun _ _ _ h => .passive .same h
+  | .branch cond yes no => fun g u covered h => by
+    by_cases chosen : cond = true
+    · simp only [Program.operations,chosen,↓reduceIte] at covered ⊢
+      exact yes.audit frame g u covered h
+    · simp only [Program.operations,chosen] at covered ⊢
+      exact no.audit frame g u covered h
   | .bind (x := first) (f := next) head tail => fun g u covered h => by
     have ranHead := head.audit frame g u (by
       simp only [Program.operations] at covered
@@ -1053,11 +1137,44 @@ private theorem visits_charges {d : Deployment} {w : FailedWireCall d}
     obtain ⟨ys, rest, after⟩ := ih (fun reached => framed (.later (visit := step) reached))
     exact ⟨xs ++ ys, first.append rest, before.append after⟩
 
+private theorem incrementalVisit_charges {d : Deployment} {w : FailedWireCall d}
+    {r : NU8BatchWire.Request w.plan} {calls : List (NU8BatchWire.OwnerCall d.handle w.token)}
+    {result : Except Failure (Batch.Reply w.plan)}
+    (visit : IncrementalVisit w gate r used rows u used' rows' v result calls)
+    (framed : ∀ {α} {x : IO α} {s}, IncrementalVisitOp visit x s → PassiveAt d x s) :
+    ∃ cs, OwnerCharges d.handle w.token calls cs ∧ (d.lock.state u).Charges (d.lock.state v) cs := by
+  cases visit with
+  | localRow slot ran =>
+    exact ⟨[],.nil,.empty ((framed (.localCheck (slot := slot) (ran := ran))).at_return ran)⟩
+  | failed slot ran =>
+    exact ⟨[],.nil,.empty ((framed (.refusedPacket (slot := slot) (ran := ran))).at_return ran)⟩
+  | nativeRow slot read step =>
+    obtain ⟨cs,actual,charged⟩ := visit_charges step
+      (fun checked => framed (.checkedPacket (slot := slot) (ran := read) checked))
+    exact ⟨cs,actual,charged.frame
+      ((framed (.receivedPacket (slot := slot) (ran := read) (visit := step))).at_return read) .same⟩
+
+private theorem incrementalVisits_charges {d : Deployment} {w : FailedWireCall d}
+    {rs : List (NU8BatchWire.Request w.plan)} {calls : List (NU8BatchWire.OwnerCall d.handle w.token)}
+    {result : Except Failure (List (Batch.Reply w.plan))}
+    (visits : IncrementalVisits w gate rs used rows u v result calls)
+    (framed : ∀ {α} {x : IO α} {s}, IncrementalVisitsOp visits x s → PassiveAt d x s) :
+    ∃ cs, OwnerCharges d.handle w.token calls cs ∧ (d.lock.state u).Charges (d.lock.state v) cs := by
+  induction visits with
+  | nil => exact ⟨[],.nil,.empty .same⟩
+  | stop ended => exact incrementalVisit_charges ended (fun reached => framed (.stop reached))
+  | next step more ih =>
+    obtain ⟨xs, first, before⟩ := incrementalVisit_charges step
+      (fun reached => framed (.first (tail := more) reached))
+    obtain ⟨ys, rest, after⟩ := ih (fun reached => framed (.later (visit := step) reached))
+    exact ⟨xs ++ ys, first.append rest, before.append after⟩
+
 /-- Connect the exact wire return to all of its reached owner calls, not
 merely the entries appearing in a successful wire reply. -/
 def FailedWireCall.Charges {d : Deployment} (w : FailedWireCall d) (cs : List Charge) : Prop :=
   ∃ calls, NU8BatchWire.RunTrace d.handle w.token w.limits d.providers.shielded w.log
-      (workerFull d w.config) (workerResidual d w.config) w.start w.finish w.result calls ∧
+      (workerFull d w.config) (workerResidual d w.config) (w.config.saplingGate d.providers w.plan)
+      w.start w.finish w.result calls ∧
     OwnerCharges d.handle w.token calls cs
 
 theorem FailedWireCall.charges {d : Deployment} (frame : ScopedFailureFrame d site) (w : FailedWireCall d)
@@ -1071,11 +1188,16 @@ theorem FailedWireCall.charges {d : Deployment} (frame : ScopedFailureFrame d si
   have exchange {requests} (built : NU8BatchWire.requestsFor w.plan w.limits = .ok requests) :=
     frame.wireExchange w entered built
   have check {requests packets mid calls x s} (built : NU8BatchWire.requestsFor w.plan w.limits = .ok requests)
-      (received : NU8MixedShieldedWire.collectWithTrace w.limits d.providers.shielded (requests.map (·.packet)) w.log
+      (received : NU8MixedShieldedWire.collectWithTrace w.limits d.providers.shielded (requests.filterMap (·.packet)) w.log
         w.start = .ok (.ok packets) mid)
       {visits : WireVisits w (requests.zip packets) mid w.finish w.result calls} (used : WireVisitsOp visits x s) :=
     frame.wireCheck w entered built received used
-  generalize he : w.start = u, hv : w.finish = v, hr : w.result = result at wire exchange check ⊢
+  have incremental {gate} (selected : w.config.saplingGate d.providers w.plan = some gate)
+      {requests calls α} {x : IO α} {s} (built : NU8BatchWire.requestsFor w.plan w.limits true = .ok requests)
+      {visits : IncrementalVisits w gate requests 0 #[] w.start w.finish w.result calls}
+      (used : IncrementalVisitsOp visits x s) := frame.wireIncremental w entered selected built used
+  generalize hg : w.config.saplingGate d.providers w.plan = gate at wire incremental
+  generalize he : w.start = u, hv : w.finish = v, hr : w.result = result at wire exchange check incremental ⊢
   cases wire with
   | requests => exact ⟨[],.nil,.empty .same⟩
   | exchange built exchanged =>
@@ -1083,6 +1205,9 @@ theorem FailedWireCall.charges {d : Deployment} (frame : ScopedFailureFrame d si
   | rows built exchanged visits =>
     obtain ⟨cs, actual, paid⟩ := visits_charges visits (check built exchanged)
     exact ⟨cs,actual,paid.frame ((exchange built).at_return exchanged) .same⟩
+  | admission => exact ⟨[],.nil,.empty .same⟩
+  | incremental built _ visits =>
+    exact incrementalVisits_charges visits (fun used => incremental rfl built used)
 
 /-- One command trace is the concatenation of the exact wire-call traces
 along the observed worker timeline. -/
