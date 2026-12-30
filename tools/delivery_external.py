@@ -441,11 +441,23 @@ def native_link(row, client, host):
     return objects, args
 
 
-def semantics(row, target, client, fixtures):
+def semantics(row, target, client, fixtures, console):
     linked = row['linked']
     if target in ('focused_client', 'public_client'):
         expected = {'focused_client': 'focused parser and original-byte hashing: ok\n',
                     'public_client': 'public workflows: parse, hash, accounting, provider: ok\n'}[target]
+        if console is not None:
+            # The NU8 driver streams these two original clients in order:
+            # interpreted, then linked. Its JSON holds only their timings.
+            line = expected.encode()
+            start = console.find(b'\n' + line + line)
+            require('interpreted' not in row and type(linked) is dict and
+                    linked.keys() == {'elapsed_ms', 'timeout_seconds'} and
+                    start >= 0 and console.count(line) == 2,
+                    f'{target}: missing or different NU8 interpreter/linked output pair')
+            linked_start = start + 1 + len(line)
+            output = console[linked_start:linked_start + len(line)].decode()
+            return execution(dict(linked, output=output), expected, 30)
         require(row['interpreted'] == {'output': expected}, f'{target}: different interpreted workflow')
         return execution(linked, expected, 30)
     if target == 'sapling_proof_client':
@@ -471,7 +483,7 @@ def semantics(row, target, client, fixtures):
     return {role: execution(linked[role], f'certified role={role}') for role in ('spend', 'output')}
 
 
-def report(path, host, targets, revision, selection, closures, fixtures):
+def report(path, host, targets, revision, selection, closures, fixtures, *, console=None):
     raw = path.read_bytes()
     rows = decode(raw)
     require(type(rows) is list and all(type(row) is dict for row in rows) and
@@ -535,7 +547,7 @@ def report(path, host, targets, revision, selection, closures, fixtures):
             require(executable_description(artifact['file_type'], host) and artifact['sha256'] not in executable_hashes,
                     f'{host}: wrong or reused executable for {target}')
             executable_hashes.add(artifact['sha256'])
-            result.update(executable=artifact, linked=semantics(row, target, client, fixtures))
+            result.update(executable=artifact, linked=semantics(row, target, client, fixtures, console))
         if target not in MODULES or target == 'ironwood_client':
             require(valid_hash(row['olean_sha256']) and (target != 'ironwood_client' or
                     row['olean'] == str(client / BUILD / f'{module}.olean')), f'{target}: missing elaborated client')
@@ -630,8 +642,11 @@ def check(root, packet, source):
     hosts, workspaces, binary_hashes, link_hashes = {}, set(), set(), set()
     for host in HOSTS:
         directory = member(packet, host, directory=True)
+        console = member(directory, 'clients.log').read_bytes() if track == 'nu8' else None
         clients, workspace, hashes = report(member(directory, 'clients.json'), host, targets, revision,
-                                            selection, closures, fixtures)
+                                            selection, closures, fixtures, console=console)
+        if console is not None:
+            clients['consoleSha256'] = sha(console)
         require(workspace not in workspaces and not binary_hashes & hashes, 'reused external build across hosts or lanes')
         workspaces.add(workspace)
         binary_hashes.update(hashes)
