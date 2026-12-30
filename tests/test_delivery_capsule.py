@@ -485,6 +485,13 @@ class ObjectDeliveryTest(unittest.TestCase):
             self.assertEqual((tree / path).read_bytes(), linux)
             self.assertFalse((tree / path).stat().st_mode & 0o111)
             matrix.pack("arm-as-linux", mutate=artifact(path, arm), status=3, reached="native executable or object")
+            setup = "evidence/sapling-ceremony/darwin-arm64/sapling-setup"
+            mach = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01" + bytes(4) + b"\x02" + bytes(19)
+            setup_bundle = matrix.pack("darwin-setup", mutate=artifact(setup, mach))
+            self.assertFalse((matrix.compose("setup-data", setup_bundle) / setup).stat().st_mode & 0o111)
+            matrix.pack("darwin-as-linux", mutate=artifact(path, mach), status=3, reached="native executable or object")
+            matrix.pack("object-as-setup", mutate=artifact(setup, mach[:12] + b"\x01" + mach[13:]),
+                        status=3, reached="native executable or object")
             matrix.pack("linux-as-source", mutate=artifact("source/worker", linux), status=3,
                         reached="native executable or object")
             nested = Path(temp) / "nested.tar.xz"

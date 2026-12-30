@@ -60,10 +60,13 @@ def platform(name):
     raise ValueError("unrecognized historical executable format: " + name)
 
 
-def linked(packet, source, runtime, identity, *, lanes=("primitive", "legacy", "modern"), target=TARGET):
+def linked(packet, source, runtime, identity, *, lanes=("primitive", "legacy", "modern"), target=TARGET,
+           producer_files=None):
     build = load(packet / "build.json")
     info = build["build"]
-    # A previous build can be reused only when its actual inputs still match.
+    # A caller retaining a distinct proof-only predecessor must bind it to
+    # the selected source before using its exact bytes to check the link.
+    producer_files = producer_files or {}
     require(build["target"] == target and re.fullmatch(r"[0-9a-f]{40}", build["revision"]) and
             build["sha256"] == runtime["actor"]["sha256"] and info["exit"] == 0,
             "historical actor build/source identity")
@@ -96,8 +99,10 @@ def linked(packet, source, runtime, identity, *, lanes=("primitive", "legacy", "
             "historical link module membership")
     first_party = {row["source"] for row in links.values() if not row["source"].startswith("lean/.lake/packages/")}
     require(build["inputs"].keys() == first_party | LINK_CONTROL, "historical actor source membership")
+    require(producer_files.keys() <= first_party, "unlinked producer source")
     for name, seal in build["inputs"].items():
-        require(identity(source_path(source, name)) == seal, "historical actor source identity: " + name)
+        require(identity(source_path(producer_files.get(name, source), name)) == seal,
+                "historical actor source identity: " + name)
     for module, row in links.items():
         name = row["source"]
         require(name.endswith("/" + module.replace(".", "/") + ".lean"), "displaced historical module source: " + module)
