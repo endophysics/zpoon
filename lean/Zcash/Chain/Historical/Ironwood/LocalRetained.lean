@@ -28,38 +28,54 @@ structure LocalProofExchanges (p : Interpreters) (backend : Backend Id) : Prop w
     (∀ call req replies, calls.history call req = .ok replies → Blake2b256.Batch.Truthful p.blake [req] replies) ∧
     NoteTreeStaged.Truthful p.sinsemilla calls.note ∧ SaplingTreeStaged.Truthful p.pedersen calls.sapling
 
-/-- The actual installed edge retains the result of the same selected
-finisher. Unlike the native observation relation, its source statement
-contains only the chosen receipt schedule. -/
+/-- The actual installed edge retains the full result of the same selected
+finisher, with both tree interpretations fixed by the retained path. -/
 def LocalProofObserved (p : Interpreters) (check : Zcash.Primitives.Ironwood.Input → LocalAuthorization.Verdict)
     (mode : ProofMode) (keys : Option SaplingGroth16.Keys) (edge : Edge) : Prop :=
   ∃ out : Finished check, out.result = edge.result ∧
-    out.Source mode keys p.sha p.blake edge.before ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt
+    out.Completed mode keys p.sha p.blake p.sinsemilla p.pedersen
+      edge.before ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt
+
+theorem LocalProofObserved.checks {p check mode keys edge}
+    (seen : LocalProofObserved p check mode keys edge) :
+    MixedBlockValidation.InstalledChecks p.blake p.sinsemilla p.pedersen edge.result := by
+  obtain ⟨_, same, done⟩ := seen
+  simpa only [same] using done.checks
 
 /-- Read the original bytes, exact result, and the proof inventory actually
 returned to the worker before publication. -/
+theorem validateLocalProofsM_completed {p backend check mode keys script localSprout c x}
+    {ok : Checked c x} (contracts : LocalProofExchanges p backend)
+    (success : validateLocalProofsM check mode keys backend script localSprout c x = .ok ok) :
+    ∃ (out : Finished check) (same : out.result = ok.result),
+      ok.localAction = same ▸ (out.action.map (⟨check, ·⟩)) ∧
+      out.Completed mode keys p.sha p.blake p.sinsemilla p.pedersen
+        c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt := by
+  obtain ⟨scope, sprout, out, prepared, finished, same, attached⟩ := validateLocalProofsM_steps success
+  obtain ⟨plan, planned, count, bound⟩ := contracts.bounds c x scope prepared
+  obtain ⟨bt, ht, nt, st⟩ := contracts.completion c x scope prepared
+  let calls := backend.authorize scope x.receipts
+  have pureDone := finishLocalProofsM_success_truthful calls.blake bt calls.history ht calls.note nt calls.sapling st finished
+  exact ⟨out, same, attached, finishLocalProofs_completed
+    (MixedBlockValidation.prepareExactM_success_source p.sha p.blake backend.sha backend.blake contracts.sha
+      contracts.blake backend.job c.active.state planned count bound x.source.receivedAt scope prepared)
+    (MixedBlockValidation.prepareExactM_success_preparation prepared) pureDone⟩
+
 theorem validateLocalProofsM_source {p backend check mode keys script localSprout c x}
     {ok : Checked c x} (contracts : LocalProofExchanges p backend)
     (success : validateLocalProofsM check mode keys backend script localSprout c x = .ok ok) :
     ∃ (out : Finished check) (same : out.result = ok.result),
       ok.localAction = same ▸ (out.action.map (⟨check, ·⟩)) ∧
       out.Source mode keys p.sha p.blake c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt := by
-  obtain ⟨scope, sprout, out, prepared, finished, same, attached⟩ := validateLocalProofsM_steps success
-  obtain ⟨plan, planned, count, bound⟩ := contracts.bounds c x scope prepared
-  obtain ⟨bt, ht, nt, st⟩ := contracts.completion c x scope prepared
-  let calls := backend.authorize scope x.receipts
-  have pureDone := finishLocalProofsM_success_truthful calls.blake bt calls.history ht calls.note nt calls.sapling st finished
-  exact ⟨out, same, attached, finishLocalProofs_source
-    (MixedBlockValidation.prepareExactM_success_source p.sha p.blake backend.sha backend.blake contracts.sha
-      contracts.blake backend.job c.active.state planned count bound x.source.receivedAt scope prepared)
-    (MixedBlockValidation.prepareExactM_success_preparation prepared) pureDone⟩
+  obtain ⟨out, same, attached, completed⟩ := validateLocalProofsM_completed contracts success
+  exact ⟨out, same, attached, completed.source⟩
 
 theorem validateLocalProofsM_observed {p backend check mode keys script localSprout c x}
     {ok : Checked c x} (contracts : LocalProofExchanges p backend)
     (success : validateLocalProofsM check mode keys backend script localSprout c x = .ok ok) :
     LocalProofObserved p check mode keys (recorded ok) := by
-  obtain ⟨out, same, _, source⟩ := validateLocalProofsM_source contracts success
-  exact ⟨out, same, source⟩
+  obtain ⟨out, same, _, completed⟩ := validateLocalProofsM_completed contracts success
+  exact ⟨out, same, completed⟩
 
 /-- Keep a certified common prefix and then extend only by successful
 checks of the selected mode. No independent native observation is required
@@ -111,7 +127,7 @@ theorem RetainedProofs.invariant {p check mode keys path} (retained : RetainedPr
   | common certificate => exact Zcash.Chain.Historical.acceptedHistory_stateInvariant _ certificate.ledgerEpoch.1
   | step _ observed ih =>
     obtain ⟨out, same, source⟩ := observed
-    simpa only [same] using source.invariant ih
+    simpa only [same] using source.source.invariant ih
 
 theorem RetainedProofs.history {p check mode keys path} (retained : RetainedProofs p check mode keys path) :
     CheckedHistory.HistoryOf p.blake (occurrences path) path.state := by
@@ -120,7 +136,7 @@ theorem RetainedProofs.history {p check mode keys path} (retained : RetainedProo
   | step _ observed ih =>
     obtain ⟨out, same, source⟩ := observed
     simpa [same, occurrences, occurrence, Edge.after, List.reverse_cons, List.map_append,
-      ByteArray.extract_zero_size] using source.extendHistory ih
+      ByteArray.extract_zero_size] using source.source.extendHistory ih
 
 theorem RetainedProofs.work {p check mode keys path} (retained : RetainedProofs p check mode keys path) :
     SourceTotal path path.state.chainWork := by
@@ -129,14 +145,14 @@ theorem RetainedProofs.work {p check mode keys path} (retained : RetainedProofs 
   | @step parent issued input result _ observed ih =>
     obtain ⟨out, same, h⟩ := observed
     cases same
-    have bound := h.preparation.binding
-    obtain ⟨_, _, ⟨_, _, _, _, _, canonical, _⟩⟩ := h.preparation.admission.header
+    have bound := h.source.preparation.binding
+    obtain ⟨_, _, ⟨_, _, _, _, _, canonical, _⟩⟩ := h.source.preparation.admission.header
     obtain ⟨target, decoded, _⟩ := canonical
     change Zcash.Header.Compact.decodeCompact out.result.commitments.projection.block.nBits = some target at decoded
     have hw : Zcash.Header.Compact.workFor out.result.prepared.block.nBits = some (2 ^ 256 / (target + 1)) := by
       rw [show out.result.prepared.block = out.result.commitments.projection.block from bound.2.1]
       simp [Zcash.Header.Compact.workFor, decoded]
-    obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := h.transition
+    obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := h.source.transition
     have score := effects.2.2.2.1
     change out.result.after.chainWork = out.result.prepared.before.chainWork +
       (Zcash.Header.Compact.workFor out.result.prepared.block.nBits).getD 0 at score
