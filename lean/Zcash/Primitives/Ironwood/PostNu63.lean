@@ -1,8 +1,12 @@
 import Zcash.Primitives.Ironwood.Invocation
 import Ironwood.Snark.Fixtures.SingleAction.Honest.Fixture
 
-/-! Concrete deployment leaf. Only the circuit-fixed part of the one-Action
-capture is reused. The proof, action count, and columns are never fixture data. -/
+/-! Concrete parameters for the NU6.3-onward Action circuit selected by the
+pinned Zebra/Orchard deployment. `tools/ironwood/native/deployment.py` compares
+this leaf's verifier material to proof-independent native key generation;
+`Deployment.key` and `Deployment.commit` are the separate circuit-side bridge.
+Only the circuit-fixed part of the capture is reused, never its proof, count,
+or public instances. -/
 namespace Zcash.Primitives.Ironwood
 
 open Zcash Zcash.Snark Zcash.Pools.Orchard.Statement

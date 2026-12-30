@@ -23,15 +23,22 @@ import Zcash.Chain.Historical.Ironwood
   Rows are ordered ten-cell columns. Pallas is the application group; its base
   field is the Vesta scalar field. Vesta is the verifier group. The public
   primitive entry adds wire readback, key transport and `postNu63`. The proof
-  reader must consume the entire byte span. A captured key description, URS
-  and transcript are not proof of the identity of production parameters.
-- `Zcash.Validation.Historical.Ironwood.Replay` compares original Action
-  bytes and an independently observed boundary. `runInput_sound` and
-  `run_sound` preserve `Boundary.Transcript`, the description, input and
-  formal acceptance. `SelectedUse.inputAt_eq` derives the same typed input
-  from the parsed block, ordinal, pool, revision and source rows. `publish`
-  requires the original observation including signatures. `formalOfMixedStep`
-  applies that equation; no caller-supplied equality of verifier rows is needed.
+  reader must consume the entire byte span.
+- `Zcash.Validation.Historical.Ironwood.Local` is the opt-in proof gate.
+  `Local.check` needs only the typed `Input`, not a native verdict, key or
+  observation. `Local.check_iff` equates its `.accepted` verdict with both
+  `Supported b` and `b.Accepted postNu63`. Unsupported revision, count or
+  circuit domain produces `.unsupported`; a wrong-length or otherwise
+  invalid proof on an in-domain statement produces `.invalid`. A process
+  error or exhausted runtime budget is not one of these verdicts.
+- `Zcash.Validation.Historical.Ironwood.Replay` is the separate comparison
+  adapter. `runInput_iff_local` requires exact original proof bytes, count,
+  canonical columns, description and transcript in addition to the local
+  accept result. The legacy JSON protocol still reports a noncanonical
+  proof length as `unsupported` and retains its comparison mismatch codes.
+  `SelectedUse.inputAt_eq` associates the same typed input with the parsed
+  block, ordinal, pool, revision and source rows. The comparison-specific
+  `publish` still requires the original observation including signatures.
 - `Zcash.Pools.Orchard.Statement.Ironwood` relates the independent Action
   relation to the circuit. `Zcash.Primitives.Ironwood.Deployment.Knowledge`
   requires a matching represented producer, selected basis, parsed proof,
@@ -44,6 +51,70 @@ import Zcash.Chain.Historical.Ironwood
   and opening non-equivocation. It is not a native refinement, outer-batch
   theorem, security bound or replacement for ordinary consensus dispatch.
 
+## Pinned deployment material
+
+The local checker selects the fixed `postNu63` key, not a key read from a
+transaction or a native reply. The historical adapter selects the revision
+from the validated era and pool: Orchard uses its original key before NU6.2,
+the fixed key at NU6.2, and the post-NU6.3 key at NU6.3 and supported NU7;
+Ironwood is present only in V6 at those latter eras. Orchard V5 and V6
+therefore use the same key at the same era, while the two pools remain
+distinct occurrences. A new era needs an explicit policy selection.
+
+The source of the selection is `verify_action_bundle` and
+`PreparedActionVerification::verify` in the historical native worker. At the
+[Zebra pin](../toolchains.lock.toml) `534549fe6b4c851b4785515fd03380cbea9e1a23`,
+`zebra-consensus/src/primitives/halo2.rs` defines
+`VERIFYING_KEY_NU6_3_ONWARD` as Orchard
+`VerifyingKey::build(OrchardCircuitVersion::PostNu6_3)`. The historical worker
+requires the parsed bundle's pool/version and branch to match the bound
+upgrade before choosing that static key. The pinned Orchard 0.16.0
+`src/circuit.rs` builds Vesta `Params::new(11)`, synthesizes an empty
+`PostNu6_3` circuit, and passes both to Halo2 0.4.1 `keygen_vk`. The Orchard
+`orchard_v3` and `ironwood_v3` SDK bundle versions select that circuit; the
+`orchard_v2` bundle does not. No proof, Action count or instance data
+participates in the key generation.
+
+The [deployment capture tool](../tools/ironwood/native/deployment.py) checks
+the production lock and authenticates both crate archives. Read-only exports
+from their key generator run without supplying any proof. The Lean readback
+compares the exact compact key description, its structural interpretation,
+the verifier's blinding factors, permutation geometry and delta, every
+monomial generator, `w`, `u`, and the ten Lagrange generators actually
+reached by instance commitment. It checks the full native `Params::write`
+fingerprint against the [native selection record](../tools/ironwood/native/reuse.json).
+The selected description's SHA-256 is
+`834bf3d625bfafcf0490d53c3f4ee5cdde577b958ce548111e69181fae5d3c5a`;
+the native parameter serialization is 131140 bytes, SHA-256
+`1eab6f93a080ce41b908d935c04bd2e3ed1ac23f277c15d11c499d56d28fa0f7`.
+The native key's absorbed scalar and Lean's computed scalar both encode as
+`99b4fa5429bf1f72bbba9c1620e201206287d2cc6373012d5bb99fedb7f72205`.
+
+`Deployment.key` independently relates the captured structural key to the
+formal Action circuit and basis for arbitrary Action counts.
+`Deployment.commit` relates the captured commitment function to that
+circuit's Lagrange commitments on all columns of width at most ten.
+Those proofs and the finite byte comparisons serve different purposes:
+the comparisons bind the artifacts to the pinned Rust source selection; they
+are not a universal refinement of Rust/Halo2 or authentication of an
+arbitrary production binary. Applying the identification elsewhere requires
+the same material and source selection.
+
+The verifier uses the original ordered one-column statement per Action:
+anchor, `cv.x`, `cv.y`, `nf`, `rk.x`, `rk.y`, `cmx`, spend-enabled,
+output-enabled, cross-address-disabled. Source decoders enforce canonical
+point and field encodings and nonidentity `rk` and ephemeral key; the
+ephemeral key itself is not a column cell. The checker recomputes instance
+commitments, checks the structural key description, parses the entire proof
+with the upstream canonical Vesta point/scalar reader, and assembles the
+Vesta MSM equation. It uses `Halo2-Verify-Key` for the description digest and
+`Halo2-Transcript` for the tagged BLAKE2b-512 transcript with `Challenge255`
+scalar reduction. The MSM uses the upstream compiler substitution proved
+equal to its modeled operation. There is no native proof callback, hash
+provider, key file or observed transcript in the local proof gate. Source
+association, residual signatures, and installation remain separate
+obligations; the primitive equivalence is not whole-worker completeness.
+
 ## Build and check
 
 Follow [development setup](development.md). Start with an empty project build,
@@ -52,6 +123,27 @@ Mathlib lock. Only caches for the exact upstream selection may be reused.
 The [source selection](../tools/ironwood/locks/sources.json) and the original
 [upstream manifest](../tools/ironwood/locks/ironwood.json) serve different
 purposes. The only active Lake lock is `lean/lake-manifest.json`.
+
+To reproduce the proof-independent material comparison, use the two crate
+archives in the native selection record, the pinned Rust 1.100.0 toolchain
+and populated Cargo cache, and a fresh scratch directory:
+
+```sh
+LEAN_NUM_THREADS=2 RAYON_NUM_THREADS=2 \
+  python3 -B tools/ironwood/native/deployment.py "$ORCHARD_CRATE" "$HALO2_CRATE" "$OUT/deployment"
+```
+
+For the focused local proof check, use separately retained original
+comparison jobs containing a nonempty Ironwood and multi-Action Orchard
+source. Only their `source` objects are read; the test also checks an earlier
+revision, wrong-length proof, same-length noncanonical point and reordered
+Action rows:
+
+```sh
+cd lean
+LEAN_NUM_THREADS=2 lake --offline --no-ansi --fail-fast build +Zcash.Runtime.Ironwood.Transport
+LEAN_NUM_THREADS=2 lake env lean --run ../tools/ironwood/clients/LocalProof.lean "$ORCHARD_JOB" "$IRONWOOD_JOB"
+```
 
 From the repository root, set `OUT` to an absolute, writable scratch directory:
 
