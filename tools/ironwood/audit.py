@@ -31,6 +31,12 @@ NU8_ENTRY = 'Zcash.Experimental.NU8.Acceptance.Ironwood'
 CHAIN = 'Zcash.Chain.Historical.Ironwood'
 BRANCH = 'Zcash.Chain.Historical.Branch'
 LOCAL_ACCEPTANCE = CHAIN + '.LocalAcceptance'
+LOCAL_DECISION = HISTORICAL + '.LocalDecision'
+LOCAL_ACTORS = {
+    'historical_branch_probe': ('BranchMain', 'BranchProbe', 'BranchProbe.run'),
+    'pedersen_branch': ('PedersenBranch', 'BranchProbe', 'BranchProbe.runWith'),
+    'redjubjub_history': ('RedJubjub.Main', 'RedJubjub.Cli', 'RedJubjub.run'),
+}
 COMPARATOR = 'Zcash.Runtime.Ironwood.Main'
 CHECKS = ('Verifier', 'Installed', 'Recorded', 'Modern', 'Comparator')
 POSEIDON = ('Poseidon', 'PoseidonBridge')
@@ -87,6 +93,14 @@ _NATIVE_SETS = [
     ({'Recorded.executed', VESTA}, _names('Recorded', 'consumed deployed strengthen')),
 ]
 NATIVE = {endpoint: allowed for allowed, endpoints in _NATIVE_SETS for endpoint in endpoints}
+LOCAL_THEOREM_OWNERS = {
+    **dict.fromkeys(_names(LOCAL, 'check_iff check_unsupported_iff'), LOCAL),
+    **dict.fromkeys(_names(HISTORICAL, 'LocalDecision.check_iff LocalAuthorization.Site.supported '
+                         'LocalAuthorization.Site.formal'), LOCAL_DECISION),
+    **dict.fromkeys(_names(CHAIN, 'localAlternatives openLocalBundle LocalOpened.actionAt '
+                         'LocalOpened.lifecycle LocalOpened.originOrFailure'), CHAIN + '.LocalInstalled'),
+    BRANCH + '.validateWithLocalIronwoodM_source': LOCAL_ACCEPTANCE,
+}
 REQUIRED_RUNTIME = {PRIMITIVE + '.Input.check', REPLAY + '.run', REPLAY + '.runInput'}
 LOCAL_REQUIRED_RUNTIME = {
     LOCAL + '.check': LOCAL,
@@ -106,7 +120,7 @@ LOCAL_ADOPTION = {
     BRANCH + '.prepareM': BRANCH + 'Exec',
     HISTORICAL + '.finishLocalProofsM': HISTORICAL + '.LocalFinish',
     HISTORICAL + '.LocalAuthorization.run': HISTORICAL + '.LocalAuthorization',
-    HISTORICAL + '.LocalDecision.check': HISTORICAL + '.LocalDecision',
+    LOCAL_DECISION + '.check': LOCAL_DECISION,
 }
 FIXTURE = 'Ironwood.Snark.Fixtures.SingleAction.Honest.Fixture'
 # The mixed capture also contains an actual proof, challenges, Action count,
@@ -240,6 +254,7 @@ def inventory(text, root, client, fixture, *, installed_prefix=None):
         require(name not in endpoint_names and mod in visible and type(type_hash) is int and
                 isinstance(statement, str) and statement, f'{client}: invalid/duplicate endpoint: {name}')
         endpoint_names.add(name)
+        require(LOCAL_THEOREM_OWNERS.get(name, mod) == mod, f'{client}: wrong endpoint owner: {mod}:{name}')
         require(all(a in ORDINARY or (a in certs and certs[a][0] in NATIVE.get(name, ()) and
                     (not certs[a][0].startswith('Recorded.') or client == 'Recorded')) for a in axioms),
                 f'{client}: unapproved endpoint axiom for {name}: {axioms}')
@@ -332,13 +347,41 @@ def review_closures(source, proofs):
             'Comparator: invalid imported artifact inventory')
 
 
-def _comparator_context():
-    checker = LEAN / CHECKER
-    require(access(_file(checker), X_OK), 'Comparator executable not built')
-    olean = LEAN / BUILD / Path(*COMPARATOR.split('.')).with_suffix('.olean')
-    required = _file(olean)
-    files = {suffix: _sha(path) for suffix, path in module_files(required).items() if path.exists()}
-    return {'checkerSha256': _sha(checker), 'entryArtifacts': files}
+def _artifacts(module):
+    olean = _file(LEAN / BUILD / Path(*module.split('.')).with_suffix('.olean'))
+    return {suffix: _sha(path) for suffix, path in module_files(olean).items() if path.exists()}
+
+
+def _linked_context(entry, executable):
+    require(access(_file(executable), X_OK), f'{entry} executable not built')
+    return {'checkerSha256': _sha(executable), 'entryArtifacts': _artifacts(entry)}
+
+
+def _audit_actor(actor, out):
+    entry, owner, runner = ('Zcash.Runtime.Historical.' + name for name in LOCAL_ACTORS[actor])
+    binary = LEAN / '.lake/build/bin' / actor
+    driver = TOOLS / 'clients/LocalWorker.lean'
+    log = out / (actor + '.binding.log')
+
+    def context():
+        return _linked_context(entry, binary) | {
+            'actorSources': {mod: _sha(module_source(LEAN, mod)) for mod in (entry, owner, LOCAL_DECISION)},
+            'bindingArtifacts': {mod: _artifacts(mod) for mod in (owner, LOCAL_DECISION)},
+            'driverSha256': _sha(driver),
+        }
+
+    identity = context()
+    with log.open('wb') as stream:
+        sp.run([selected_lake(), 'env', 'lean', f'--root={ROOT}', '--run', str(driver), entry, owner, runner],
+               cwd=LEAN, env=lake_env(), stdout=stream, stderr=sp.STDOUT, check=True)
+    require(identity == context(), f'{actor}: actor or source changed during audit')
+    row = _json(log)
+    require(isinstance(row, list) and len(row) == 5 and row[:3] == [entry, runner, LOCAL_DECISION + '.check']
+            and all(type(value) is int for value in row[3:]), f'{actor}: unexpected actor linkage')
+    _dump(out / (actor + '.binding.json'), identity | {
+        'schema': 'zcash.ironwood.actor-binding.v1', 'binding': row, 'auditLogSha256': _sha(log),
+    })
+    print(f'{actor}: {runner} bound to {LOCAL_DECISION}.check')
 
 
 def public_checks(package):
@@ -355,9 +398,15 @@ def main():
     parser.add_argument('output', type=Path, nargs='?')
     parser.add_argument('--all-public', action='store_true', help='audit all applicable roots except Recorded')
     parser.add_argument('--candidate', action='store_true', help='emit review candidates without selecting locks')
+    parser.add_argument('--actor', choices=LOCAL_ACTORS, action='append',
+                        help='inspect the actual main of a built local worker (repeatable)')
     args = parser.parse_args()
     public = public_checks(LEAN)
-    if args.all_public:
+    if args.actor:
+        if args.all_public or args.candidate or args.output is not None:
+            parser.error('--actor expects only an output directory')
+        clients, out = (), args.client_or_output.resolve()
+    elif args.all_public:
         if args.output is not None:
             parser.error('--all-public expects only an output directory')
         clients, out = public, args.client_or_output.resolve()
@@ -369,21 +418,25 @@ def main():
     locks = TOOLS / 'locks'
     require(not out.is_relative_to(locks), 'audit outputs must not overwrite selected locks')
     prefix = guard()
-    _file(LEAN / BUILD / 'Zcash/Meta/IronwoodAudit.olean')
     out.mkdir(parents=True, exist_ok=True)
+    if args.actor:
+        for actor in dict.fromkeys(args.actor):
+            _audit_actor(actor, out)
+        return
+    _file(LEAN / BUILD / 'Zcash/Meta/IronwoodAudit.olean')
     fixture = LEAN / '.lake/h424.json'
     for client in clients:
         _, source = _entry(ROOT, client)
         log = out / (client + '.log')
         lean = [selected_lake(), 'env', 'lean', f'--root={ROOT}']
         if client == 'Comparator':
-            runtime = _comparator_context()
+            runtime = _linked_context(COMPARATOR, LEAN / CHECKER)
         if client in ('Comparator', 'LocalAdoption'):
             lean += ['--run']
         with log.open('wb') as stream:
             sp.run([*lean, source], cwd=LEAN, env=lake_env(), stdout=stream, stderr=sp.STDOUT, check=True)
         if client == 'Comparator':
-            require(runtime == _comparator_context(), 'Comparator changed during audit')
+            require(runtime == _linked_context(COMPARATOR, LEAN / CHECKER), 'Comparator changed during audit')
             _dump(out / 'Comparator.runtime.json', runtime | {'auditLogSha256': _sha(log)})
         ledger, files = inventory(log.read_text(encoding='utf-8'), ROOT, client, fixture, installed_prefix=prefix)
         _dump(out / (client + '.sources.json'), files)
