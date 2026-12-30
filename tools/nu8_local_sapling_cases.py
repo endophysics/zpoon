@@ -163,7 +163,8 @@ def attempt(trace, raw, height, owner, mode, *, status='ok', reason='', failure_
                     same((scope['source'], scope['key']), ([str(a), str(b)], ['2', '0']), 'V7 Sapling source and key')
                 else:
                     same((scope['start'], scope['stop'], scope['source'], scope['fingerprint']),
-                         (a, b, raw[a:b].hex(), sha(raw)), 'old Sapling physical transaction bytes')
+                         (a, b, raw[a:b].hex(), bytes.fromhex(sha(raw))[::-1].hex()),
+                         'old Sapling physical transaction bytes and wire fingerprint')
                 if mode == 'comparison':
                     occurrence = scope['owner']
                     same((occurrence['original'], occurrence['transaction'], occurrence['version'], occurrence['generation'],
