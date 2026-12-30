@@ -562,13 +562,14 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
             else:
                 targets.update(roots)
             pairs.update((source, target) for target in targets)
-        # The comparator's only historical Ironwood dependency is the pure
-        # Replay adapter, never original-source adoption or installation.
-        pairs.update(("Zcash.Runtime.Ironwood.Main", target) for target in (
-            "Zcash.Chain.Historical.Ironwood", "Zcash.Validation.Historical.Ironwood.Acceptance",
-            "Zcash.Validation.Historical.Ironwood.Formal", "Zcash.Validation.Historical.Ironwood.Observed",
-            "Zcash.Validation.Historical.Ironwood.Selected", "Zcash.Validation.Historical.Ironwood.Local",
-            "Zcash.Experimental.NU8.Acceptance.Ironwood"))
+        # Only the two pure adapter/checker leaves may reach the comparator.
+        # In particular, not LocalDecision, the finisher or any installation.
+        adapter = "Zcash.Validation.Historical.Ironwood."
+        allowed = {adapter + "Replay", adapter + "Local"}
+        comparator = "Zcash.Runtime.Ironwood.Main"
+        pairs.update((comparator, mod) for mod in modules if mod.startswith(adapter) and mod not in allowed)
+        pairs.update((comparator, target) for target in (
+            "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental.NU8.Acceptance.Ironwood"))
     return {
         "forbidden": [
             *primitive_dependency_policy()["forbidden"],

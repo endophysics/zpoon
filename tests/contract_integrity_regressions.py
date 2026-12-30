@@ -443,6 +443,23 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for entry in ("RedJubjub.Route", "RedPallas.Route", "Pallas.Plan", "ConcreteSinsemilla"):
             self.check_proof_path("Zcash.Runtime.Historical.RedJubjub.Main", "Zcash.Validation.Historical." + entry)
 
+    def test_comparator_cannot_enter_adoption_through_the_local_checker(self):
+        root = "Zcash.Runtime.Ironwood.Main"
+        base = "Zcash.Validation.Historical.Ironwood."
+        local, replay = base + "Local", base + "Replay"
+        for extra in (base + "LocalDecision", base + "Local.Extra", base + "LocalFinish",
+                      "Zcash.Chain.Historical.Ironwood.LocalAcceptance"):
+            with self.subTest(extra=extra):
+                modules = [{"module": root, "imports": [{"module": replay}]},
+                           {"module": replay, "imports": [{"module": local}]},
+                           {"module": local, "imports": []}, {"module": extra, "imports": []}]
+                policy = integrity.selected_import_policy(["Zcash.Primitives.Ironwood", replay, local, extra], [root])
+                rules = {"forbidden": policy["forbidden"]}
+                self.assertEqual(integrity.check_import_graph({"modules": modules}, rules), [])
+                modules[2]["imports"].append({"module": extra})
+                self.assertTrue(any(f"{local} -> {extra}" in e
+                                    for e in integrity.check_import_graph({"modules": modules}, rules)))
+
     def test_sapling_signature_proofs_require_the_primitive(self):
         for root in ("Zcash.Exec", "Zcash.Chain.Historical.BranchExec",
                      "Zcash.Runtime.Historical.BranchMain", "Zcash.Runtime.Historical.PedersenBranch",

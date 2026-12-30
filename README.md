@@ -56,6 +56,8 @@ Action signatures. It composes with `--local-sapling` on the same candidate.
 [Offline Sapling certification](docs/historical-validation.md#historical-sapling-setup-association)
 checks the selected public parameters separately from transaction validation;
 it does not establish ceremony honesty or recover private assignments.
+The focused [public consumer checkpoint](docs/public-api.md) targets Darwin arm64
+and Linux x86_64. This is not qualification of every worker or flag combination.
 See [development setup](docs/development.md), [test obligations](docs/test-obligations.md),
 [historical validation](docs/historical-validation.md) and
 [native check setup](docs/native-checks.md) for deeper checks.

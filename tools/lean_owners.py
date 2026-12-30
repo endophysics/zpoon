@@ -140,7 +140,7 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
         legacy.add(IRONWOOD_META)
         # The standalone probe imports the pre-module Orchard arithmetic.
         # It is not a library owner eligible for native certificate allowances.
-        legacy.add('Tests.PoseidonProbe')
+        legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained'})
         if (package / 'Zcash/Experimental/NU8.lean').is_file():
             legacy.update(NU8_IRONWOOD_LEGACY)
     return legacy
