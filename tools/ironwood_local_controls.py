@@ -404,6 +404,10 @@ def historical(actor, frames, selected, init):
             equal(bad['receiptJobs'], [r['job'] for r in rows(selected['bad-mixed-proof'])],
                   'historical failed local proof reached the correct residual schedule')
             equal(actor.ask({'command': 'snapshot'}), before, 'historical complete failed-proof frame')
+        # A refused candidate consumes a transport job, but not a chain height.
+        # Keep the original source bytes and bound primitive jobs unchanged.
+        if h >= 426:
+            frame = frame | {'request': frame['request'] | {'job': h + 1}}
         row = actor.ask(frame)
         equal([row['status'], row['installed']['height'], row['installed']['tip'], row['before']],
               ['ok', h, tip(original), previous['installed']], label + ': historical original install')
