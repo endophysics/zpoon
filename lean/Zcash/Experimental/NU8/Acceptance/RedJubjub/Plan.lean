@@ -1,6 +1,7 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.MixedShieldedFinish
+public import Zcash.Experimental.NU8.Acceptance.MixedShielded
+public import Zcash.Experimental.NU8.Authorization.Shielded.SaplingCheck
 public import Zcash.Validation.Historical.RedJubjub.Route
 public import Zcash.Pools.Sapling.Statement.JubjubOrder
 import all Zcash.Primitives.RedJubjub
@@ -23,10 +24,12 @@ structure SpendWire where
   proof : Span
   signature : Span
   message : Digest
+  deriving DecidableEq
 
 structure OutputWire where
   effect : WireV5.Output.View
   proof : Span
+  deriving DecidableEq
 
 /-- The selected signing context is already attached to each allocated site.
 The backing bytes are the owning occurrence, not a received transaction. -/
@@ -38,6 +41,7 @@ structure Wire where
   outputs : List OutputWire
   binding : Span
   bindingMessage : Digest
+  deriving DecidableEq
 
 def modernWire (p : SaplingPlan) : Wire :=
   ⟨p.source.owner.authCursor.bytes, saplingSharedAnchor p, p.source.owner.balance,

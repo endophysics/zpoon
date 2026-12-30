@@ -218,4 +218,20 @@ theorem prepare_at {p plan} (ok : prepare p = .ok plan) {i : Nat} {tx}
   obtain ⟨result, prepared, rfl⟩ := ok
   simpa using rows_at prepared hit
 
+inductive Job where
+  | old (row : OldRow) (pool : OldPool)
+  | modern (job : Authorization.Shielded.Job)
+
+def jobs (p : Plan) : List Job := p.rows.flatMap fun row => match row with
+  | .old r => r.pools.map (Job.old r)
+  | .modern js => js.map Job.modern
+
+def Job.pool : Job → OldPool
+  | .old _ pool => pool
+  | .modern j => match j.bundle with
+    | .sapling _ => .sapling
+    | .protocol p => match p.pool with
+      | .orchard => .orchard
+      | .ironwood => .ironwood
+
 end Zcash.Experimental.NU8.Acceptance.MixedShielded

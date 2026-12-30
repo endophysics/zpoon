@@ -2,23 +2,33 @@ module
 
 public import Zcash.Experimental.NU8.Acceptance.MixedShieldedSapling
 public import Zcash.Experimental.NU8.Acceptance.MixedShieldedAction
+public import Zcash.Experimental.NU8.Acceptance.LocalSaplingCheck
 
 @[expose] public section
 
 namespace Zcash.Experimental.NU8.Acceptance.MixedShielded
 open Zcash.Types Zcash.Experimental.NU8.Authorization.Shielded
 
-inductive Job where
-  | old (row : OldRow) (pool : OldPool)
-  | modern (job : Zcash.Experimental.NU8.Authorization.Shielded.Job)
+/-- Native wire data and checked local authorization have distinct
+    constructors. No provider decoder can issue the second constructor. -/
+inductive Evidence where
+  | mk (derived : Hash32) (receipts : List Receipt)
+  | localSapling (checked : LocalSaplingCheck.Evidence)
 
-def jobs (p : Plan) : List Job := p.rows.flatMap fun row => match row with
-  | .old r => r.pools.map (Job.old r)
-  | .modern js => js.map Job.modern
+def Evidence.derived : Evidence → Hash32
+  | .mk key _ => key
+  | .localSapling a => a.checked.bindingKey
 
-structure Evidence where
-  derived : Hash32
-  receipts : List Receipt
+/-- The compatibility view is an ordered observation of actual calls.
+    In the local constructor each decision follows from the proof-bearing
+    `Checked` value, not from a fabricated native response. -/
+def Evidence.receipts : Evidence → List Receipt
+  | .mk _ receipts => receipts
+  | .localSapling a => a.checked.calls.map (⟨·, true⟩)
+
+def Evidence.local? : Evidence → Option LocalSaplingCheck.Evidence
+  | .mk .. => none
+  | .localSapling a => some a
 
 def association : Job → Evidence → Bool
   | .old r .sapling, e => checkOldSapling r e.derived e.receipts
@@ -40,7 +50,62 @@ def scan : List Job → List Evidence → Except Failure Unit
     else .error .association
   | _, _ => .error .association
 
-def finish (p : Plan) (es : List Evidence) : Except Failure Unit := scan (jobs p) es
+/-- The locally checked data must belong to this candidate and this physical
+    job, not another occurrence whose call arguments happen to agree. -/
+def owned (p : Policy.Prepared) (i : Nat) (j : Job) : Option LocalSaplingCheck.Evidence → Bool
+  | none => true
+  | some a => decide (a.owner = LocalSaplingCheck.owner a.owner.session p i) && a.associated j
+
+def owners (p : Policy.Prepared) (read : α → Option LocalSaplingCheck.Evidence) :
+    Nat → List Job → List α → Bool
+  | i, j :: js, e :: es => owned p i j (read e) && owners p read (i+1) js es
+  | _, _, _ => true -- `scan` independently rejects missing or surplus rows.
+
+theorem owners_map {p : Policy.Prepared} {read : β → Option LocalSaplingCheck.Evidence}
+    (f : α → β) (i : Nat) (js : List Job) (es : List α) :
+    owners p read i js (es.map f) = owners p (read ∘ f) i js es := by
+  induction js generalizing es i with
+  | nil => rfl
+  | cons j js ih =>
+    cases es with
+    | nil => rfl
+    | cons e es => simp [owners, ih]
+
+theorem owners_at {p : Policy.Prepared} {read : α → Option LocalSaplingCheck.Evidence}
+    {start : Nat} {js : List Job} {es : List α}
+    (ok : owners p read start js es = true) {i j e}
+    (jobAt : js[i]? = some j) (itemAt : es[i]? = some e) : owned p (start+i) j (read e) = true := by
+  induction js generalizing start es i with
+  | nil => simp at jobAt
+  | cons j₀ js ih =>
+    cases es with
+    | nil => simp at itemAt
+    | cons e₀ es =>
+      have pair := Bool.and_eq_true_iff.mp ok
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero,Option.some.injEq] at jobAt itemAt
+        subst j; subst e
+        simpa using pair.1
+      | succ i =>
+        simpa [Nat.add_assoc,Nat.add_comm 1 i] using ih pair.2
+          (by simpa using jobAt) (by simpa using itemAt)
+
+def finish (p : Plan) (es : List Evidence) : Except Failure Unit :=
+  if owners p.prepared Evidence.local? 0 (jobs p) es then scan (jobs p) es else .error .association
+
+theorem finish_scan {p es} (ok : finish p es = .ok ()) : scan (jobs p) es = .ok () := by
+  unfold finish at ok
+  split at ok
+  · exact ok
+  · contradiction
+
+theorem finish_owners {p es} (ok : finish p es = .ok ()) :
+    owners p.prepared Evidence.local? 0 (jobs p) es = true := by
+  unfold finish at ok
+  split at ok
+  · assumption
+  · contradiction
 
 /-- Every scheduled job consumes exactly one completely associated,
 accepted ordered receipt vector. -/
@@ -66,7 +131,7 @@ theorem scan_sound {js es} (ok : scan js es = .ok ()) : Covered js es := by
       · contradiction
 
 theorem finish_sound {p es} (ok : finish p es = .ok ()) : Covered (jobs p) es :=
-  scan_sound ok
+  scan_sound (finish_scan ok)
 
 theorem Covered.length {js es} (h : Covered js es) : js.length = es.length := by
   induction h with
@@ -88,14 +153,6 @@ structure Primitives where
   actionProof : OldPool → List (List Hash32) → ByteArray → Prop
   actionSignature : OldPool → Hash32 → Zcash.Primitives.Blake2b256.Digest → ByteArray → Prop
   actionBinding : OldPool → Hash32 → Zcash.Primitives.Blake2b256.Digest → ByteArray → Prop
-
-def Job.pool : Job → OldPool
-  | .old _ pool => pool
-  | .modern j => match j.bundle with
-    | .sapling _ => .sapling
-    | .protocol p => match p.pool with
-      | .orchard => .orchard
-      | .ironwood => .ironwood
 
 def Primitives.meaning (p : Primitives) (job : Job) (call : Call) : Prop :=
   match job.pool, call.role, call.args with

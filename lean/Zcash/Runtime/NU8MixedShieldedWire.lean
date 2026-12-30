@@ -201,8 +201,8 @@ private def decodeFailure (j : Json) (failure : Json) : Except String α := do
   throw category
 
 private def decodeCalls (payload : Json) : Except String Evidence := do
-  return ⟨← readWord (← payload.getObjVal? "derived"),
-    ← (← (← payload.getObjVal? "calls").getArr?).toList.mapM receipt⟩
+  return .mk (← readWord (← payload.getObjVal? "derived"))
+    (← (← (← payload.getObjVal? "calls").getArr?).toList.mapM receipt)
 
 def decodeEvidence (j : Json) : Except String Evidence := do
   if let .ok failure := j.getObjVal? "failure" then

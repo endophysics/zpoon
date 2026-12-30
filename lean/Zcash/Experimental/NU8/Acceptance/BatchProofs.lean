@@ -61,7 +61,7 @@ private theorem aggregate_at {p : Parallel.Plan} {r : Answers p} {i : Nat} {j : 
     {g : Group p} {e : Residual} {cert : Positive g}
     (ok : finish p r.shielded = .ok ()) (jobAt : p.shielded[i]? = some j)
     (replyAt : r.shielded[i]? = some (.aggregate g e cert)) : j = .modern g.modern := by
-  have checked := scan_at ok jobAt replyAt
+  have checked := scan_at (finish_scan ok) jobAt replyAt
   simp only [Nat.zero_add,check] at checked
   split at checked
   · rename_i associated
@@ -87,8 +87,8 @@ theorem authorize_audit_serial (build : Authorization.PQ.Build) (c : Economics.C
     (session realization limits) (r : Acceptance.Answers) (mark : MixedShielded.Evidence → Bool) :
     authorizeBatch build (Parallel.Plan.ofPrepared session realization limits c w.plan) (Answers.individuals r mark) =
       authorize build c w r := by
-  simp only [authorizeBatch,authorize,Answers.individuals,finish]
-  rw [scan_individual]
+  simp only [authorizeBatch,authorize,Answers.individuals,finish,MixedShielded.finish]
+  rw [scan_individual,MixedShielded.owners_map]
   rfl
 
 /-- Compare just the reached rows of a completed strict audit with the
@@ -109,8 +109,8 @@ inductive AuditRows (p : Parallel.Plan) :
       (slot : g.position = i) (eligible : eligible g = true)
       (associated : Residual.associated g e = true) (negative : e.accepted = false)
       (ordinary : MixedShielded.association (.modern g.modern)
-        ⟨e.derived,e.proof :: (spends ++ [e.binding])⟩ = true) :
-      AuditRows p i (.modern g.modern :: js) (⟨e.derived,e.proof :: (spends ++ [e.binding])⟩ :: es)
+        (.mk e.derived (e.proof :: (spends ++ [e.binding]))) = true) :
+      AuditRows p i (.modern g.modern :: js) (.mk e.derived (e.proof :: (spends ++ [e.binding])) :: es)
         (.error .invalid)
 
 private theorem ordinary_cons {p} (i j e mark js es) :
@@ -137,7 +137,23 @@ theorem AuditRows.scan_eq {p i js es result} (matched : AuditRows p i js es resu
     have invalid : (e.proof :: (spends ++ [e.binding])).all Receipt.accepted = false := by
       cases h : e.proof.accepted <;> cases b : e.binding.accepted <;>
         simp_all [Residual.accepted]
-    simp only [Except.bind,MixedShielded.scan,ordinary,invalid,↓reduceIte,Bool.false_eq_true]
+    simp only [Except.bind,MixedShielded.scan,ordinary,MixedShielded.Evidence.receipts,invalid,↓reduceIte,Bool.false_eq_true]
+
+private theorem AuditRows.owners_eq {p : Parallel.Plan} {i js es result rows}
+    (matched : AuditRows p i js es result) (ok : result = .ok rows) :
+    MixedShielded.owners p.mixed.prepared Reply.local? i js rows =
+      MixedShielded.owners p.mixed.prepared MixedShielded.Evidence.local? i js es := by
+  induction matched generalizing rows with
+  | nil => cases ok; rfl
+  | @next i j e mark js es result checked tail ih =>
+    cases result with
+    | error => contradiction
+    | ok rest =>
+      cases ok
+      simp only [MixedShielded.owners,Reply.local?]
+      rw [ih rfl]
+  | negative => contradiction
+  | residualNegative => contradiction
 
 /-- Only primitive observations and reached gates are matched. In particular
 `negative` pairs an early strict error with a *successful ordinary
@@ -149,6 +165,7 @@ inductive AuditCollection (build : Authorization.PQ.Build) (p : Parallel.Plan) :
   | complete (matched : AuditRows p 0 p.shielded es (.ok rows)) :
       AuditCollection build p (.ok ⟨scripts,old,rows,recovery⟩) (.ok ⟨scripts,old,es,recovery⟩)
   | negative (transparent : Transparent.check p.owner.candidate.prepared build r.scripts r.old = .ok checked)
+      (owned : MixedShielded.owners p.mixed.prepared MixedShielded.Evidence.local? 0 p.shielded r.shielded = true)
       (matched : AuditRows p 0 p.shielded r.shielded (.error .invalid)) :
       AuditCollection build p (.error (mixedError .invalid)) (.ok r)
 
@@ -176,13 +193,19 @@ theorem AuditCollection.authorize_eq {build c w session realization limits stric
   | commonRefusal => rfl
   | complete rows =>
     have shielded := rows.scan_eq
-    change finish _ _ = MixedShielded.finish w.plan _ at shielded
-    simp only [Except.bind,authorizeBatch,authorize]
-    rw [shielded]
-    rfl
-  | @negative checked r passed rows =>
+    have owner := rows.owners_eq rfl
+    simp only [Except.bind,authorizeBatch,authorize,finish,MixedShielded.finish]
+    rw [owner]
+    change authorizeWith build c _ _
+      (if MixedShielded.owners w.plan.prepared MixedShielded.Evidence.local? 0 (MixedShielded.jobs w.plan) _ then
+        _ else _) _ = _
+    rw [show scan 0 _ _ = MixedShielded.scan _ _ from shielded]
+  | @negative checked r passed owned rows =>
     have shielded := rows.scan_eq
-    have rejected : MixedShielded.finish w.plan _ = .error .invalid := shielded.symm
+    have rejected : MixedShielded.finish w.plan _ = .error .invalid := by
+      unfold MixedShielded.finish
+      rw [owned]
+      exact shielded.symm
     simp only [Except.bind,authorize,authorizeWith,rejected]
     change Transparent.check c.prepared build r.scripts r.old = .ok checked at passed
     rw [passed]
@@ -233,7 +256,7 @@ theorem Boundary.interpreted {m build p r} (b : Boundary m build p r)
     | individual => exact reached call member yes
     | aggregate g e cert =>
       have same := aggregate_at ok jobAt atR
-      simp only [Reply.counterfactual,List.mem_cons,List.mem_append,List.not_mem_nil,or_false] at member
+      simp only [Reply.counterfactual,MixedShielded.Evidence.receipts,List.mem_cons,List.mem_append,List.not_mem_nil,or_false] at member
       rcases member with (rfl | calls) | rfl
       · exact reached e.proof (by simp [Reply.observed]) yes
       · obtain ⟨mbr,_,rfl⟩ := List.mem_map.mp calls

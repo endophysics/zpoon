@@ -56,7 +56,11 @@ def Reply.audited : Reply p → Bool
 
 def Reply.observed : Reply p → Evidence
   | .individual e _ => e
-  | .aggregate _ e _ => ⟨e.derived,[e.proof,e.binding]⟩
+  | .aggregate _ e _ => .mk e.derived [e.proof,e.binding]
+
+def Reply.local? : Reply p → Option LocalSaplingCheck.Evidence
+  | .individual e _ => e.local?
+  | .aggregate .. => none
 
 structure Answers (p : Parallel.Plan) where
   scripts : Policy.Answers
@@ -110,15 +114,34 @@ def scan : Nat → List MixedShielded.Job → List (Reply p) → Except MixedShi
   | i, j :: js, r :: rs => check i j r >>= fun _ => scan (i+1) js rs
   | _, _, _ => .error .association
 
-def finish (p : Parallel.Plan) (r : List (Reply p)) : Except MixedShielded.Failure Unit := scan 0 p.shielded r
+def finish (p : Parallel.Plan) (r : List (Reply p)) : Except MixedShielded.Failure Unit :=
+  if MixedShielded.owners p.mixed.prepared Reply.local? 0 p.shielded r then scan 0 p.shielded r
+  else .error .association
+
+theorem finish_scan {p : Parallel.Plan} {r : List (Reply p)} (ok : finish p r = .ok ()) :
+    scan 0 p.shielded r = .ok () := by
+  unfold finish at ok
+  split at ok
+  · exact ok
+  · contradiction
+
+theorem finish_owners {p : Parallel.Plan} {r : List (Reply p)} (ok : finish p r = .ok ()) :
+    MixedShielded.owners p.mixed.prepared Reply.local? 0 p.shielded r = true := by
+  unfold finish at ok
+  split at ok
+  · assumption
+  · contradiction
 
 /-- Used exclusively in propositions: what the serial SpendAuth verifier
 would have reported at the covered sites. The byte-level worker never calls
 this function or emits these counterfactual rows. -/
 noncomputable def Reply.counterfactual : Reply p → Evidence
   | .individual e _ => e
-  | .aggregate g e _ => ⟨e.derived,
-    e.proof :: g.members.map (fun m => m.receipt m.individual) ++ [e.binding]⟩
+  | .aggregate g e _ => .mk e.derived
+    (e.proof :: g.members.map (fun m => m.receipt m.individual) ++ [e.binding])
+
+theorem Reply.counterfactual_local (r : Reply p) : r.counterfactual.local? = r.local? := by
+  cases r <;> rfl
 
 private theorem member_calls (xs : List Member) :
     (xs.map (fun m => m.receipt m.individual)).map (·.call) = xs.map Member.call := by
@@ -253,8 +276,15 @@ theorem Covered.finish {js es} (ok : MixedShielded.Covered js es) :
 theorem finish_counterfactual {p : Parallel.Plan} {rs : List (Reply p)}
     (done : finish p rs = .ok ()) (safe : ¬ TranscriptBad (rs.flatMap Reply.observations)) :
     MixedShielded.finish p.mixed (rs.map Reply.counterfactual) = .ok () := by
+  have own := finish_owners done
+  have read : Evidence.local? ∘ (@Reply.counterfactual p) = @Reply.local? p :=
+    funext Reply.counterfactual_local
+  unfold MixedShielded.finish
+  rw [MixedShielded.owners_map, read]
+  change (if MixedShielded.owners p.mixed.prepared Reply.local? 0 p.shielded rs then _ else _) = _
+  rw [own]
   apply Covered.finish
   change MixedShielded.Covered p.shielded _
-  exact scan_sound (fun k j h => by simpa only [Nat.zero_add] using h) done safe
+  exact scan_sound (fun k j h => by simpa only [Nat.zero_add] using h) (finish_scan done) safe
 
 end Zcash.Experimental.NU8.Acceptance.Batch
