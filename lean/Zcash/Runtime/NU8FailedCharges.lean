@@ -234,7 +234,7 @@ private def Program.withTransparent {engines : NU8Acceptance.Engines} {logs : NU
 private noncomputable def Program.collect (config : Configuration) (plan : Parallel.Plan) :
     Program d site (some config) (NU8Acceptance.collectBatch d.providers d.handle config.log
       (config.observe d.providers) config.localSapling config.lifetime plan) := by
-  unfold NU8Acceptance.collectBatch
+  unfold NU8Acceptance.collectBatch NU8Acceptance.collectBatchWithAction
   dsimp only
   split
   case' h_1 => apply Program.withTransparent NonOwnerOp.ordinaryScripts
@@ -339,7 +339,7 @@ private noncomputable def Program.batchRun (c : Configuration) :
 set_option maxHeartbeats 600000 in
 private noncomputable def Program.attempt :
     Program d site none (batchAttempt d.providers site.session site.logs d.handle site.scope) := by
-  unfold batchAttempt NU8Acceptance.attemptUsing
+  unfold batchAttempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction
   dsimp only
   apply Program.branch _ (.pure _)
   apply Program.bind (Program.passive .allocateSapling); intro job
@@ -535,7 +535,7 @@ theorem WorkerSite.sapling_refusal_return {d : Deployment} {s : WorkerSite}
   unfold selectedIO
   rw [io_bind_at, enabled]
   change batchAttempt d.providers s.session s.logs d.handle s.scope u = _
-  unfold batchAttempt NU8Acceptance.attemptUsing
+  unfold batchAttempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction
   dsimp only
   simp only [compatible,Bool.false_eq_true,↓reduceIte]
   rw [io_bind_at, refused]

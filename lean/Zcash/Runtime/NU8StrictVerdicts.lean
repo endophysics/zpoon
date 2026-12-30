@@ -1163,7 +1163,9 @@ theorem native_collectors {p h} {config : BatchCollector p h} {plan s t o u log 
             · rw [same,sameAnswers,sameOld]
               cases eq : second.answer with
               | error f => exact collector_errors
-              | ok replies => exact .matched (.complete complete)
+              | ok replies =>
+                exact .matched (.complete complete
+                  (NU8BatchWire.decoded_actionSessions plan.owner.session decoded))
             · rw [err]; exact .strictStop stop
             · rw [err]; exact .ordinaryStop stop
 

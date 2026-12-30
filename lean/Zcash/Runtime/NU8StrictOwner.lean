@@ -28,7 +28,7 @@ itself establish this no-mode-change condition. -/
 private theorem strict_collect {h : Handle} {live : Token p} {g : Batch.Group p}
     {ix s result t} (returned : collect h live g .strict ix s = .ok (.ok result) t) :
     result = .inl (serialReceipts Member.individual g.members) := by
-  unfold collect at returned
+  unfold collect collectWithResult at returned
   split at returned <;> try cases returned
   split at returned <;> try cases returned
   split at returned <;> try cases returned
@@ -57,7 +57,7 @@ receipt is included; a quota, screening, or transport failure is not. -/
 theorem run_strict_receipts {h : Handle} {live : Token p} {g : Batch.Group p} {s result t}
     (strict : StrictStart h live s) (ran : run h live g s = .ok (.ok result) t) :
     result = .inl (serialReceipts Member.individual g.members) := by
-  unfold run at ran
+  unfold run runWith at ran
   obtain ⟨start,u,started,ran⟩ := returned_bind ran
   cases start with
   | error => cases ran
@@ -198,7 +198,7 @@ private theorem walk_not_rejected {h : Handle} {live : Token p} {g : Batch.Group
 private theorem strict_key_rejection {h : Handle} {live : Token p} {g : Batch.Group p}
     (ran : collect h live g .strict invocation s = .ok (.error (.rejected reason)) t) :
     g.members.all NU8SpendBatch.keyAdmitted = false := by
-  unfold collect at ran
+  unfold collect collectWithResult at ran
   split at ran <;> try cases ran
   split at ran <;> try cases ran
   split at ran
@@ -220,7 +220,7 @@ paths can turn into a rejection. -/
 theorem run_strict_key_rejection {h : Handle} {live : Token p} {g : Batch.Group p}
     (strict : StrictStart h live s) (ran : run h live g s = .ok (.error (.rejected reason)) t) :
     g.members.all NU8SpendBatch.keyAdmitted = false := by
-  unfold run at ran
+  unfold run runWith at ran
   obtain ⟨start,u,started,ran⟩ := returned_bind ran
   cases start with
   | error =>

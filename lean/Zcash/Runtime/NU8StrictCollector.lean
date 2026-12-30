@@ -445,11 +445,11 @@ theorem batch_reached_selected {p : Providers} {h : NU8BatchOwner.Handle} {c : B
           (·.map fun replies => ⟨active.scripts.reply.answers,active.scripts.reply.old,rows,replies⟩) result := by
   cases mode : p.workers
   case' none =>
-    simp only [BatchCollector.run,collectBatch,mode] at ran
+    simp only [BatchCollector.run,collectBatch,collectBatchWithAction,mode] at ran
     have chosen : (CollectorPath.batch c plan).select s = .ok .serial s := by
       simp only [CollectorPath.select,mode]; rfl
   case' some workers =>
-    simp only [BatchCollector.run,collectBatch,mode] at ran
+    simp only [BatchCollector.run,collectBatch,collectBatchWithAction,mode] at ran
     obtain ⟨pool,poolAt,created,ran⟩ := returned_bind ran
     obtain ⟨_,ran⟩ := NU8BatchPublication.finally_at ran
     have chosen : (CollectorPath.batch c plan).select s = .ok (.parallel pool) poolAt := by
@@ -552,7 +552,7 @@ theorem ordinary_reached {p : Providers} {session log candidate plan s t result}
         | .error f => result = .error f
         | .ok () => RecoveryTail p candidate.job (ordinary p session log candidate plan) s
             (·.map fun replies => ⟨active.scripts.reply.answers,active.scripts.reply.old,es,replies⟩) result := by
-  unfold ordinary NU8Acceptance.collect collectWith at ran
+  unfold ordinary NU8Acceptance.collect collectWith collectWithGate at ran
   rcases actual_transparent ran with ⟨f,no,ret⟩ | ⟨scripts,atScripts,observed,scripted,ran⟩
   · exact .inl ⟨f,no,ret⟩
   let stage := scriptsAt (.native session log candidate plan) (engine := .serial) rfl observed scripted

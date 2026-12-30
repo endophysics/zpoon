@@ -4,6 +4,8 @@ import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8BatchWire
 import all Zcash.Runtime.NU8MixedShieldedWire
+import all Zcash.Runtime.NU8LocalAction
+import Zcash.Runtime.NU8LocalSaplingProofs
 public import Zcash.Runtime.NU8BatchWire
 public import Zcash.Experimental.NU8.Acceptance.ReadyIO
 import Zcash.Primitives.EthLib.Base.Proofs.MapM
@@ -562,18 +564,44 @@ theorem RunTrace.owner_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner
   | rows _ _ v => exact v.owner_replies g e cert seen
   | incremental _ _ v => exact v.owner_replies g e cert seen
 
-private theorem Visit.not_localAggregate {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
-    {full residual r packet s t calls} {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
-    (v : Visit h live full residual r packet s t (.ok (.localAggregate g a cert)) calls) : False := by
-  generalize he : (Except.ok (.localAggregate g a cert) : Except Failure (Batch.Reply p)) = answer at v
+private theorem decoder_noAction {packet : Json} {e : MixedShielded.Evidence}
+    (ok : decodeEvidence packet = .ok e) : e.action? = none := by
+  unfold decodeEvidence at ok
+  split at ok
+  · unfold decodeFailure at ok
+    obtain ⟨_,_,ok⟩ := EthLib.Base.bind_ok_iff.mp ok
+    obtain ⟨_,_,ok⟩ := EthLib.Base.bind_ok_iff.mp ok
+    obtain ⟨_,_,ok⟩ := EthLib.Base.bind_ok_iff.mp ok
+    cases ok
+  · obtain ⟨_,_,ok⟩ := EthLib.Base.bind_ok_iff.mp ok
+    unfold decodeCalls at ok
+    repeat' obtain ⟨_,_,ok⟩ := EthLib.Base.bind_ok_iff.mp ok
+    cases ok
+    rfl
+
+/-- Native packet decoding has no local Action provenance to associate with
+    any session. -/
+theorem decoded_actionSessions {packets : List Json} {es : List MixedShielded.Evidence} (session : Nat)
+    (decoded : packets.mapM decodeEvidence = .ok es) : MixedShielded.ActionSessions session es := by
+  intro e found a hit
+  obtain ⟨i,bound,rfl⟩ := List.getElem_of_mem found
+  have within : i < packets.length := EthLib.Base.mapM_ok_length decoded ▸ bound
+  rw [decoder_noAction (EthLib.Base.mapM_ok_getElem decoded i within)] at hit
+  cases hit
+
+private theorem Visit.noAction {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual r packet s t calls row}
+    (v : Visit h live full residual r packet s t (.ok row) calls) : row.action? = none := by
+  generalize he : (Except.ok row : Except Failure (Batch.Reply p)) = answer at v
   cases v
   case fullCheck =>
     rename_i e decision slot decoded reached
     cases hd : decision with
     | error f => simp [hd,Except.bind] at he
     | ok u =>
-      have impossible := checkedReply_value (by simpa only [hd,Except.bind] using he.symm)
-      cases impossible
+      have same := checkedReply_value (by simpa only [hd,Except.bind] using he.symm)
+      cases same
+      exact decoder_noAction decoded
   case owner =>
     rename_i e proof binding call slot decoded cards associated reached accepted
     cases hc : call.result with
@@ -581,12 +609,20 @@ private theorem Visit.not_localAggregate {h : NU8BatchOwner.Handle} {live : NU8B
     | ok output =>
       cases output with
       | inl rs =>
-        have impossible := checkedReply_value (by simpa only [hc,Except.bind,ownerReply] using he.symm)
-        cases impossible
+        have same := checkedReply_value (by simpa only [hc,Except.bind,ownerReply] using he.symm)
+        cases same
+        rfl
       | inr positive =>
-        have impossible := checkedReply_value (by simpa only [hc,Except.bind,ownerReply] using he.symm)
-        cases impossible
+        have same := checkedReply_value (by simpa only [hc,Except.bind,ownerReply] using he.symm)
+        cases same
+        rfl
   all_goals cases he
+
+private theorem Visit.not_localAggregate {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual r packet s t calls} {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (v : Visit h live full residual r packet s t (.ok (.localAggregate g a cert)) calls) : False := by
+  have observed := v.noAction
+  cases observed
 
 private theorem IncrementalVisit.not_localAggregate {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
     {limits native trace full residual gate r used log s used' log' t calls}
@@ -768,53 +804,60 @@ private theorem visitLocalAction_owner_returned {h : NU8BatchOwner.Handle} {live
     | none => cases ran
     | some gate => exact (localVisit_not_localAggregate ran).elim
 
-private theorem incremental_local_owner {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
-    {limits native trace full residual check observe sapling reqs used log acc s rows t}
-    {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
-    (ran : incremental h live limits native trace full residual (visitLocalAction h live check observe sapling)
-      reqs used log acc s = .ok (.ok rows) t)
-    (seen : .localAggregate g a cert ∈ rows) :
-    .localAggregate g a cert ∈ acc.toList ∨ Returned (NU8BatchOwner.runChecked h live g) (.ok (.inr cert)) := by
+private theorem incremental_rows {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual reqs used log acc s rows t}
+    {checkLocal : Request p → IO (Except Failure (Batch.Reply p))} {P : Batch.Reply p → Prop}
+    (localRow : ∀ r row, Returned (checkLocal r) (.ok row) → P row)
+    (nativeRow : ∀ r packet row, Returned (visit h live full residual r packet) (.ok row) → P row)
+    (prior : ∀ row ∈ acc.toList, P row)
+    (ran : incremental h live limits native trace full residual checkLocal reqs used log acc s = .ok (.ok rows) t) :
+    ∀ row ∈ rows, P row := by
   induction reqs generalizing used log acc s with
   | nil =>
     simp only [incremental] at ran
     cases ran
-    exact .inl seen
+    exact prior
   | cons r rs ih =>
     simp only [incremental] at ran
+    have next (row : Batch.Reply p) (ok : P row) (other : Batch.Reply p) (seen : other ∈ (acc.push row).toList) :
+        P other := by
+      simp only [Array.toList_push,List.mem_append,List.mem_singleton] at seen
+      exact seen.elim (prior other) (fun same => same.symm ▸ ok)
     cases slot : r.packet with
     | none =>
       simp only [slot] at ran
-      obtain ⟨answer,_,head,tail⟩ := returned_bind ran
+      obtain ⟨answer,w,head,tail⟩ := returned_bind ran
       cases answer with
       | error f => cases tail
-      | ok row =>
-        rcases ih tail with found | called
-        · simp only [Array.toList_push] at found
-          rcases List.mem_append.mp found with earlier | here
-          · exact .inl earlier
-          · cases List.mem_singleton.mp here
-            exact .inr (visitLocalAction_owner_returned head)
-        · exact .inr called
+      | ok row => exact ih (next row (localRow r row ⟨s,w,head⟩)) tail
     | some packet =>
       simp only [slot] at ran
-      obtain ⟨received,_,_,tail⟩ := returned_bind ran
+      obtain ⟨received,w,_,tail⟩ := returned_bind ran
       cases received with
       | error f => cases tail
       | ok payload =>
-        obtain ⟨_,_,_⟩ := payload
-        obtain ⟨answer,_,head,tail⟩ := returned_bind tail
+        obtain ⟨reply,_,_⟩ := payload
+        obtain ⟨answer,u,head,tail⟩ := returned_bind tail
         cases answer with
         | error f => cases tail
-        | ok row =>
-          rcases ih tail with found | called
-          · simp only [Array.toList_push] at found
-            rcases List.mem_append.mp found with earlier | here
-            · exact .inl earlier
-            · cases List.mem_singleton.mp here
-              obtain ⟨_,visited⟩ := visit_returned head
-              exact visited.not_localAggregate.elim
-          · exact .inr called
+        | ok row => exact ih (next row (nativeRow r reply row ⟨w,u,head⟩)) tail
+
+private theorem runLocalAction_rows {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual sapling check observe rows s t} {P : Batch.Reply p → Prop}
+    (localRow : ∀ r row, Returned (visitLocalAction h live check observe sapling r) (.ok row) → P row)
+    (nativeRow : ∀ r packet row, Returned (visit h live full residual r packet) (.ok row) → P row)
+    (ran : runLocalAction h live limits native trace full residual sapling check observe s = .ok (.ok rows) t) :
+    ∀ row ∈ rows, P row := by
+  unfold runLocalAction at ran
+  cases built : p.shielded.zipIdx.mapM (requestLocalAction p limits sapling.isSome) with
+  | error f => simp only [built] at ran; cases ran
+  | ok requests =>
+    simp only [built] at ran
+    by_cases fits : NU8ParallelWire.admit limits.requestBytes 0 (requests.filterMap (·.packet)) = true
+    · simp only [fits,↓reduceIte] at ran
+      exact incremental_rows localRow nativeRow (by simp) ran
+    · simp only [fits] at ran
+      cases ran
 
 /-- Every conditional-positive full-local result was obtained from the live
 owner used by this exact shielded replay, not reconstructed from a diagnostic. -/
@@ -824,15 +867,144 @@ theorem runLocalAction_owner_returned {h : NU8BatchOwner.Handle} {live : NU8Batc
     (ran : runLocalAction h live limits native trace full residual sapling check observe s = .ok (.ok rows) t)
     (seen : .localAggregate g a cert ∈ rows) :
     Returned (NU8BatchOwner.runChecked h live g) (.ok (.inr cert)) := by
-  unfold runLocalAction at ran
-  cases built : p.shielded.zipIdx.mapM (requestLocalAction p limits sapling.isSome) with
-  | error f => simp only [built] at ran; cases ran
-  | ok requests =>
-    simp only [built] at ran
-    by_cases fits : NU8ParallelWire.admit limits.requestBytes 0 (requests.filterMap (·.packet)) = true
-    · simp only [fits,↓reduceIte] at ran
-      exact (incremental_local_owner ran seen).resolve_left (by simp)
-    · simp only [fits] at ran
+  refine runLocalAction_rows (P := fun row => row = .localAggregate g a cert → _) ?_ ?_ ran _ seen rfl
+  · rintro r row ⟨u,v,ran⟩ rfl
+    exact visitLocalAction_owner_returned ran
+  · rintro r packet row ⟨u,v,ran⟩ rfl
+    obtain ⟨_,visited⟩ := visit_returned ran
+    exact visited.not_localAggregate.elim
+
+private theorem localVisit_evidence {gate r s t row}
+    (ran : localVisit (p := p) gate r s = .ok (.ok row) t) :
+    ∃ e, row = .individual e false ∧ Returned (gate r.position r.job) (.ok e) := by
+  unfold localVisit at ran
+  obtain ⟨answer,w,entered,ran⟩ := returned_bind ran
+  cases answer with
+  | error => cases ran
+  | ok e => exact ⟨e,(checkedReply_value (EST.Out.ok.inj ran).1).symm,s,w,entered⟩
+
+private theorem actionChecker {check session plan observe i j s t e a}
+    (ran : NU8LocalAction.check check session plan observe i j s = .ok (.ok e) t)
+    (action : MixedShielded.Evidence.action? e = some a) : a.residual.checker = check := by
+  unfold NU8LocalAction.check at ran
+  cases source : LocalActionCheck.run check (LocalActionCheck.owner session plan.prepared i) j with
+  | error f =>
+    simp only [source,NU8LocalAction.reject] at ran
+    obtain ⟨_,_,_,ran⟩ := returned_bind ran
+    cases ran
+  | ok out =>
+    cases out with
+    | none =>
+      simp only [source,NU8LocalAction.reject] at ran
+      obtain ⟨_,_,_,ran⟩ := returned_bind ran
       cases ran
+    | some evidence =>
+      simp only [source] at ran
+      obtain ⟨_,_,_,ran⟩ := returned_bind ran
+      cases (EST.Out.ok.inj ran).1
+      cases Option.some.inj action
+      exact (LocalActionCheck.run_source source).2.1
+
+private theorem residualChecker {check session plan observe i j s t a}
+    (ran : NU8LocalAction.checkResidual check session plan observe i j s = .ok (.ok a) t) :
+    a.checker = check := by
+  unfold NU8LocalAction.checkResidual at ran
+  cases source : LocalActionCheck.runResidual check (LocalActionCheck.owner session plan.prepared i) j with
+  | error f =>
+    simp only [source,NU8LocalAction.reject] at ran
+    obtain ⟨_,_,_,ran⟩ := returned_bind ran
+    cases ran
+  | ok out =>
+    cases out with
+    | none =>
+      simp only [source,NU8LocalAction.reject] at ran
+      obtain ⟨_,_,_,ran⟩ := returned_bind ran
+      cases ran
+    | some evidence =>
+      simp only [source] at ran
+      cases ran
+      exact (LocalActionCheck.runResidual_source source).2.1
+
+private theorem ownerReplyAt_checker {r : Request p} {g : Batch.Group p} {a owned row seen}
+    (ok : localOwnerReplyAt r g a owned = .ok row) (action : row.action? = some seen) :
+    seen.residual.checker = a.checker := by
+  unfold localOwnerReplyAt at ok
+  cases decoded : Batch.localOwnerReply g a owned with
+  | error f => simp [decoded,Except.mapError,Except.bind] at ok
+  | ok returned =>
+    have same := checkedReply_value (by simpa only [decoded,Except.mapError,Except.bind] using ok)
+    subst returned
+    cases owned with
+    | inr positive =>
+      cases decoded
+      cases Option.some.inj action
+      rfl
+    | inl spend =>
+      simp only [Batch.localOwnerReply] at decoded
+      split at decoded <;> try cases decoded
+      split at decoded <;> try cases decoded
+      split at decoded <;> cases decoded
+      cases Option.some.inj action
+      rfl
+
+private theorem visitLocalAction_checker {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {check observe localTrace r row s t a}
+    {keys : Option Zcash.Validation.Historical.SaplingGroth16.Keys}
+    (ran : visitLocalAction h live check observe
+      (keys.map fun keys => NU8LocalSapling.check keys p.owner.session p.mixed localTrace) r s = .ok (.ok row) t)
+    (action : row.action? = some a) : a.residual.checker = check := by
+  unfold visitLocalAction at ran
+  by_cases covers : LocalActionCheck.covers r.job = true <;> simp only [covers,↓reduceIte] at ran
+  · cases group : r.group with
+    | none =>
+      simp only [group] at ran
+      obtain ⟨e,rfl,u,v,ran⟩ := localVisit_evidence ran
+      exact actionChecker ran action
+    | some g =>
+      simp only [group] at ran
+      obtain ⟨owned,_,_,ran⟩ := returned_bind ran
+      cases owned with
+      | error f => obtain ⟨_,_,_,ran⟩ := returned_bind ran; cases ran
+      | ok owned =>
+        obtain ⟨residual,_,proof,ran⟩ := returned_bind ran
+        cases residual with
+        | error f => cases ran
+        | ok residual =>
+          cases checked : localOwnerReplyAt r g residual owned with
+          | error f =>
+            simp only [checked] at ran
+            obtain ⟨_,_,_,ran⟩ := returned_bind ran
+            cases ran
+          | ok returned =>
+            simp only [checked] at ran
+            obtain ⟨_,_,_,ran⟩ := returned_bind ran
+            cases (EST.Out.ok.inj ran).1
+            exact (ownerReplyAt_checker checked action).trans (residualChecker proof)
+  · cases keys with
+    | none => cases ran
+    | some keys =>
+      obtain ⟨e,rfl,u,v,ran⟩ := localVisit_evidence ran
+      have sapling : r.job.pool = .sapling := by
+        simpa [LocalActionCheck.covers] using covers
+      obtain ⟨_,rfl,_⟩ := NU8LocalSapling.checked ran sapling
+      cases action
+
+/-- Each Action observation returned by the real live collector used the
+    selected verifier, including a proof/Binding result attached to a positive group. -/
+theorem runLocalAction_checker {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual localTrace check observe rows s t row a}
+    {keys : Option Zcash.Validation.Historical.SaplingGroth16.Keys}
+    (ran : runLocalAction h live limits native trace full residual
+      (keys.map fun keys => NU8LocalSapling.check keys p.owner.session p.mixed localTrace)
+      check observe s = .ok (.ok rows) t)
+    (reached : row ∈ rows) (action : row.action? = some a) : a.residual.checker = check := by
+  refine runLocalAction_rows (P := fun row => ∀ a, row.action? = some a → a.residual.checker = check)
+    ?_ ?_ ran row reached a action
+  · rintro r row ⟨u,v,ran⟩ a found
+    exact visitLocalAction_checker ran found
+  · rintro r packet row ⟨u,v,ran⟩ a found
+    obtain ⟨_,visited⟩ := visit_returned ran
+    rw [visited.noAction] at found
+    cases found
 
 end Zcash.Runtime.NU8BatchWire

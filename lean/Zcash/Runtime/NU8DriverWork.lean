@@ -269,7 +269,7 @@ def production (p : NU8Acceptance.Providers) (session : Nat) (log : Log) (c : Ec
 
 theorem collect_erases (p session log c plan) :
     (collect prim p session log c plan).code = production p session log c plan := by
-  simp only [collect,production,NU8Acceptance.collectWith,NU8Acceptance.withTransparent]
+  simp only [collect,production,NU8Acceptance.collectWith,NU8Acceptance.collectWithGate,NU8Acceptance.withTransparent]
   cases TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent c.prepared.proposal with
   | error => rfl
   | ok =>
@@ -302,7 +302,8 @@ def authorization (build : Authorization.PQ.Build) (c : Economics.Candidate) (w 
     let charged ← result.mapError transparentError
     let _ ← (MixedShielded.finish w.plan r.shielded).mapError mixedError
     let x ← Economics.finish c r.recovery
-    return ⟨charged,x,r.shielded.filterMap MixedShielded.Evidence.local?⟩)
+    return ⟨charged,x,r.shielded.filterMap MixedShielded.Evidence.local?,
+      r.shielded.filterMap MixedShielded.Evidence.action?⟩)
 
 theorem authorization_erases (build c w r) :
     (authorization prim build c w r).code = pure (authorize build c w r) := by

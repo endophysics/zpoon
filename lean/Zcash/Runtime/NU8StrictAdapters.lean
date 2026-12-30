@@ -223,7 +223,7 @@ private theorem ordinary_reached {p session log observe c plan s t out}
     (∃ (stage : OrdinaryScripts p session log c plan s) (f : Failure), scriptGate p c stage.reply = .error f ∧ out = .error f) ∨
     ∃ active : OrdinaryShielded p session log observe c plan s, OrdinaryResult active out := by
   obtain ⟨pool,body,done,opened,ran⟩ := base_reached ran
-  unfold collectWith withTransparent at ran
+  unfold collectWith collectWithGate withTransparent at ran
   dsimp only at ran
   cases scopeWorld : TypedCoinReport.report (requestId session c) c.prepared.request.parent c.prepared.proposal with
   | error e =>
@@ -1047,6 +1047,7 @@ private theorem post_negative {p plan build reason answers checked}
 
 private theorem post_complete {p plan build scripts old es rows recovery}
     (complete : Batch.AuditRows plan 0 plan.shielded es (.ok rows))
+    (sessions : MixedShielded.ActionSessions plan.owner.session es)
     (source : ∀ j ∈ plan.shielded, ∀ reason,
       Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected reason)) :
     CollectionVerdict build plan (.ok ⟨scripts,old,rows,recovery⟩)
@@ -1054,13 +1055,13 @@ private theorem post_complete {p plan build scripts old es rows recovery}
   unfold postInspect
   split
   · cases h : (RedPallas.inspect plan.mixed es).result with
-    | ok unit => simp only [Except.bind,h,Except.map]; exact .matched (.complete complete)
+    | ok _ => simp only [Except.bind,h,Except.map]; exact .matched (.complete complete sessions)
     | error f =>
       simp only [Except.bind,h,Except.map]
       rcases refusal_or_rejected f with stop | ⟨reason,rfl⟩
       · exact .ordinaryStop stop
       · exact (pallas_positive_not_rejected source (audit_positive complete _ rfl) h).elim
-  · exact .matched (.complete complete)
+  · exact .matched (.complete complete sessions)
 
 private theorem ordinary_failed {p h} {config : BatchCollector p h} {plan s strict}
     (a : ActiveBatch config plan s)
@@ -1138,7 +1139,8 @@ private theorem compare_active {p h} {config : BatchCollector p h} {plan s o log
                 (collector_errors (p := plan) (build := p.scripts.pq.identity) (f := f) (g := f))
             | ok replies =>
               simp only [eq,Except.map]
-              exact post_complete complete (source _ stopped)
+              exact post_complete complete
+                (NU8BatchWire.decoded_actionSessions plan.owner.session decodes) (source _ stopped)
           · rw [err]; exact .strictStop stop
           · rw [err,Except.map,post_error]; exact .ordinaryStop stop
 

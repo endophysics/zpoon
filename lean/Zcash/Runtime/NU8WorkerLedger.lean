@@ -118,6 +118,9 @@ theorem Framed.paid {d : Deployment} {session q out}
     have event : e.observation ∈ cert.observations := by
       rw [← cert.entriesExact]; exact List.mem_map_of_mem used
     exact ⟨installed,cert.matching _ event,cert.positive _ event⟩
+  | localAggregate =>
+    obtain ⟨_,reached⟩ := NU8BatchWire.wire_returned wire.answered
+    exact (reached.no_localAggregate seen).elim
 
 /-- Only the branch selected in this worker world supplies primitive laws. -/
 inductive Entered (d : Deployment) (session : Nat) (traces : IO.Ref (Array Json))
