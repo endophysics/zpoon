@@ -14,6 +14,8 @@ import all Zcash.Runtime.NU8ProtocolSinsemilla
 import all Zcash.Runtime.NU8ProtocolPedersen
 public import Zcash.Runtime.NU8RedJubjubPublication
 public import Zcash.Chain.Historical.BranchHistoryProofs
+public import Zcash.Chain.Historical.BranchProofs
+import all Zcash.Validation.Historical.SaplingGroth16.LocalFinish
 import Zcash.Runtime.NU8HistoricalStagedIO
 
 public section
@@ -392,6 +394,92 @@ private theorem sourceResources {sha j before cursor time scope}
           subst plan
           exact ⟨plan',rfl,count,within⟩
 
+private theorem selectedAttempt {old p traces memo book budget session c x ok}
+    (trees : p.localPedersen = true)
+    (ran : Returned ((productionValidators old p traces (some memo) book budget).historical session c x) (.ok ok)) :
+    ∃ a s : Option (IO.Ref (Array Json)),
+      Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling}
+        (book.current.generation + budget) (NU8ProtocolPedersen.historical s ∘ NU8ProtocolSinsemilla.historical memo a)
+        false none c x) (.ok ok) := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold productionValidators NU8Selection.validators at ran
+  dsimp only at ran
+  obtain ⟨u,v,ran⟩ := Zcash.Runtime.NU8RedJubjub.default_tree ran
+  simp only [trees, Option.map_some, Option.getD_some, Option.isSome_some, ↓reduceIte] at ran
+  obtain ⟨action,_,_,ran⟩ := returned_bind ran
+  obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
+  obtain ⟨out,_,entered,ran⟩ := returned_bind ran
+  -- These are the output-only trace reads and final row for that invocation.
+  have same : out = .ok ok := by
+    cases action <;> cases sapling
+    all_goals
+      repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
+      exact (EST.Out.ok.inj ran).1
+  subst out
+  exact ⟨action,sapling,_,_,entered⟩
+
+private theorem localReturned {b c x ok keys} {script : ScriptLocal.Profile}
+    (ran : Returns (Branch.validateLocalM keys b script false c x) (.ok ok)) :
+    ∃ scope e accepted, Returns (Branch.prepareM b c x.source) (.ok scope) ∧
+      Returns (b.authorize scope x.receipts) e ∧
+      Returns (SaplingGroth16.finishLocalM keys e.blake e.history e.note e.sapling b.job e.noteJob scope e.receipts)
+        (.ok accepted) ∧ accepted.result = ok.result := by
+  unfold Branch.validateLocalM at ran
+  obtain ⟨prep,ready,ran⟩ := transportBind ran
+  cases prep with
+  | error => cases pureReturn ran
+  | ok scope =>
+    dsimp only at ran
+    obtain ⟨e,auth,ran⟩ := transportBind ran
+    by_cases gate : script.check e.receipts = true
+    · simp only [gate,↓reduceIte] at ran
+      obtain ⟨result,finished,ran⟩ := transportBind ran
+      cases result with
+      | error err =>
+        cases err with
+        | authorization => cases pureReturn ran
+        | validation =>
+          obtain ⟨⟨⟩,_,ran⟩ := transportBind ran
+          cases pureReturn ran
+      | ok accepted =>
+        obtain ⟨⟨⟩,_,ran⟩ := transportBind ran
+        exact ⟨scope,e,accepted,ready,auth,finished,congrArg Branch.Checked.result (Except.ok.inj (pureReturn ran))⟩
+    · simp only [gate,↓reduceIte] at ran
+      cases pureReturn ran
+
+/-- The selected historical side of a local-Sapling replacement returns
+an original indexed inventory, not a reconstruction from native receipts.
+Both tree wrappers, the actual SHA calls and the retained parent are fixed. -/
+theorem observedLocal {sha old p traces memo book budget session c x ok keys}
+    (providers : Providers sha old) (trees : p.localPedersen = true) (selected : p.localSapling = some keys)
+    (ran : Returned ((productionValidators old p traces (some memo) book budget).historical session c x) (.ok ok)) :
+    Branch.LocalObserved ⟨sha, Blake2b256.Model.hash, Zcash.Primitives.Sinsemilla.tree,
+      Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) := by
+  obtain ⟨a,s,attempt⟩ := selectedAttempt trees ran
+  rw [selected] at attempt
+  obtain ⟨b,ran,returned⟩ := attemptReturned attempt
+  have residual : Providers sha {old with localSapling := some keys} :=
+    ⟨providers.localHash, providers.sha, providers.resources⟩
+  obtain ⟨hs,hb,auth⟩ := backend residual ran
+  obtain ⟨scope,e,accepted,start,middle,done,same⟩ := localReturned (keys := keys) (script := old.script)
+    (b := NU8ProtocolPedersen.historical s (NU8ProtocolSinsemilla.historical memo a b)) returned
+  obtain ⟨eb,ei,en,es⟩ := wrapper (auth _ _) middle
+  have prepared := NU8HistoricalStagedIO.prepare hb hs b.job c.active.state
+    ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope start
+  have finished := NU8HistoricalStagedIO.finishLocal eb ei en es keys b.job e.noteJob scope e.receipts accepted done
+  obtain ⟨_,planned,count,bound⟩ := sourceResources (providers.resources x.source) prepared
+  have pureDone := SaplingGroth16.finishLocalM_success_truthful keys Blake2b256.Model.hash
+    ConcreteBlake.exchange ConcreteBlake.exchange_truth ConcreteBlake.historyExchange ConcreteBlake.history_truth
+    ConcreteSinsemilla.exchange ConcreteSinsemilla.truthful ConcretePedersen.exchange ConcretePedersen.truthful
+    b.job e.noteJob scope e.receipts accepted finished
+  refine ⟨accepted, same, ?_, ?_⟩
+  · exact SaplingGroth16.finishLocal_success_source
+      (MixedBlockValidation.prepareExactM_success_source sha Blake2b256.Model.hash (Sha256.Batch.ideal sha)
+        ConcreteBlake.exchange (Sha256.Batch.ideal_truthful sha) ConcreteBlake.exchange_truth b.job c.active.state
+        planned count bound x.source.receivedAt scope prepared)
+      (MixedBlockValidation.prepareExactM_success_preparation prepared) pureDone
+  · simpa only [Branch.recorded, Branch.Edge.after, same] using SaplingGroth16.finishLocal_saplingTree pureDone
+
 /-- A fresh returned production edge is a staged historical observation at
 both protocol tree meanings. Prior path certification remains independent;
 this result is indexed by the very `Branch.Checked` returned during replay. -/
@@ -404,22 +492,9 @@ theorem observed {sha old p traces memo book budget session c x ok}
   cases memo with
   | none => cases localAction
   | some memo =>
-    obtain ⟨s,t,ran⟩ := ran
-    unfold productionValidators NU8Selection.validators at ran
-    dsimp only at ran
-    obtain ⟨u,v,ran⟩ := Zcash.Runtime.NU8RedJubjub.default_tree ran
-    simp only [localSapling, comparison, Option.map_some, Option.getD_some, Option.isSome_some, ↓reduceIte] at ran
-    obtain ⟨action,_,_,ran⟩ := returned_bind ran
-    obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
-    obtain ⟨out,_,entered,ran⟩ := returned_bind ran
-    -- These are the output-only trace reads and final row for that invocation.
-    have same : out = .ok ok := by
-      cases action <;> cases sapling
-      all_goals
-        repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
-        exact (EST.Out.ok.inj ran).1
-    subst out
-    obtain ⟨b,ran,returned⟩ := attemptReturned ⟨_,_,entered⟩
+    obtain ⟨a,s,attempt⟩ := selectedAttempt (memo := memo) localSapling ran
+    rw [comparison] at attempt
+    obtain ⟨b,ran,returned⟩ := attemptReturned attempt
     have native : Providers sha {old with localSapling := none} :=
       ⟨providers.localHash, providers.sha, providers.resources⟩
     obtain ⟨hs,hb,auth⟩ := backend native ran

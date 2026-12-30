@@ -3,6 +3,7 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Validation.Historical.MixedBlockValidationExec
+import all Zcash.Validation.Historical.SaplingGroth16.LocalFinish
 import all Zcash.Validation.Historical.NoteTreeStaged
 import all Zcash.Validation.Historical.SaplingTreeStaged
 public import Zcash.Runtime.Historical.BranchRuntime
@@ -755,20 +756,14 @@ private theorem liftedValue {p : Except ε α}
     Success ((ExceptT.mk (pure p) >>= f).run) ((ExceptT.mk p >>= g).run) :=
   liftedStage (success_pure p) tail
 
-/-- The same digest, tree and history stages construct the exact accepted
-result. Attached receipt authorizations and final inspection remain outside
-the primitive-by-primitive correspondence. -/
-theorem finish {send history note sapling} (blake : BlakeReplies send) (hash : HistoryReplies history)
+private theorem finishBound {send history note sapling} (blake : BlakeReplies send) (hash : HistoryReplies history)
     (action : ∀ q r, Returns (note q) r → ConcreteSinsemilla.exchange q = r)
     (pedersen : ∀ q r, Returns (sapling q) r → ConcretePedersen.exchange q = r)
-    (j n scope rows) :
-    Success (MixedBlockValidation.finishM send history note sapling j n scope rows)
-      (ConcreteBlake.finishM (m := Id) ConcreteSinsemilla.exchange ConcretePedersen.exchange j n scope rows) := by
-  unfold ConcreteBlake.finishM MixedBlockValidation.finishM MixedBlockValidation.finishForM
-  apply mapStage (f := fun r => r.map Subtype.val)
-  · intro _ _ eq
-    cases eq
-  unfold MixedBlockValidation.finishBoundM MixedBlockValidation.checkModernForM MixedBlockValidation.checkV4ForM
+    (mode : MixedBlockValidation.ReceiptMode) (j n scope rows) :
+    Success (MixedBlockValidation.finishBoundM mode send history note sapling j n scope rows none)
+      (MixedBlockValidation.finishBoundM (m := Id) mode ConcreteBlake.exchange ConcreteBlake.historyExchange
+        ConcreteSinsemilla.exchange ConcretePedersen.exchange j n scope rows none) := by
+  unfold MixedBlockValidation.finishBoundM
   apply liftedStage (checkHeader blake _ _)
   intro checked
   apply liftedStage (map_error (saplingRun pedersen _ _) _)
@@ -777,11 +772,23 @@ theorem finish {send history note sapling} (blake : BlakeReplies send) (hash : H
   intro computed
   apply liftedValue
   intro notes
-  apply liftedStage (map_error (saplingAuth blake _ _ _) _)
+  have modern : Success (MixedBlockValidation.checkModernForM mode send j scope rows)
+      (MixedBlockValidation.checkModernForM (m := Id) mode ConcreteBlake.exchange j scope rows) := by
+    unfold MixedBlockValidation.checkModernForM
+    split
+    · exact success_pure _
+    · exact saplingAuth blake _ _ _
+  apply liftedStage (map_error modern _)
   intro _
   apply liftedStage (map_error (scripts blake _ _ _ _) _)
   intro _
-  apply liftedStage (map_error (v4Auth blake _ _ _ _) _)
+  have legacy : Success (MixedBlockValidation.checkV4ForM mode send j scope rows)
+      (MixedBlockValidation.checkV4ForM (m := Id) mode ConcreteBlake.exchange j scope rows) := by
+    unfold MixedBlockValidation.checkV4ForM
+    split
+    · exact success_pure _
+    · exact v4Auth blake _ _ _ _
+  apply liftedStage (map_error legacy _)
   intro _
   apply liftedStage (map_error (JoinSplit.checked blake _ _ _ _) _)
   intro _
@@ -802,5 +809,38 @@ theorem finish {send history note sapling} (blake : BlakeReplies send) (hash : H
   apply liftedValue
   intro after
   exact liftedDone _
+
+/-- The same digest, tree and history stages construct the exact accepted
+result. Attached receipt authorizations and final inspection remain outside
+the primitive-by-primitive correspondence. -/
+theorem finish {send history note sapling} (blake : BlakeReplies send) (hash : HistoryReplies history)
+    (action : ∀ q r, Returns (note q) r → ConcreteSinsemilla.exchange q = r)
+    (pedersen : ∀ q r, Returns (sapling q) r → ConcretePedersen.exchange q = r)
+    (j n scope rows) :
+    Success (MixedBlockValidation.finishM send history note sapling j n scope rows)
+      (ConcreteBlake.finishM (m := Id) ConcreteSinsemilla.exchange ConcretePedersen.exchange j n scope rows) := by
+  unfold ConcreteBlake.finishM MixedBlockValidation.finishM MixedBlockValidation.finishForM
+  apply mapStage (f := fun r => r.map Subtype.val)
+  · intro _ _ eq
+    cases eq
+  exact finishBound blake hash action pedersen .native j n scope rows
+
+/-- The selected inventory is attached only after the same mode-indexed
+completion and original local checks succeed. No Sapling receipt is added. -/
+theorem finishLocal {send history note sapling} (blake : BlakeReplies send) (hash : HistoryReplies history)
+    (action : ∀ q r, Returns (note q) r → ConcreteSinsemilla.exchange q = r)
+    (pedersen : ∀ q r, Returns (sapling q) r → ConcretePedersen.exchange q = r)
+    (keys j n scope rows) :
+    Success (SaplingGroth16.finishLocalM keys send history note sapling j n scope rows)
+      (SaplingGroth16.finishLocalM (m := Id) keys ConcreteBlake.exchange ConcreteBlake.historyExchange
+        ConcreteSinsemilla.exchange ConcretePedersen.exchange j n scope rows) := by
+  unfold SaplingGroth16.finishLocalM
+  cases checked : SaplingGroth16.checkLocal keys scope with
+  | error e => exact success_pure _
+  | ok inventory =>
+    simp only [SaplingGroth16.sproutGuard, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+    apply mapStage (f := SaplingGroth16.attach inventory)
+    · intro _ _ eq; cases eq
+    exact finishBound blake hash action pedersen .localOnly j n scope rows
 
 end Zcash.Runtime.NU8HistoricalStagedIO
