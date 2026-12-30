@@ -34,12 +34,26 @@ that is not permission to import its verification harness.
 From the ZPOON root, `python3 -B tools/zpoon.py consumer` checks the ordinary
 public target inventory in `examples/public/lakefile.toml`, builds every
 target, checks each resolved import closure, and runs each interpreted and
-compiled against the working copy. For a fresh, isolated installation on macOS with
-`sandbox-exec`, use `python3 -B tools/public_consumer.py --visibility` or
-`python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision "$(git rev-parse HEAD)"`.
-The latter checks Lake's resolved revision and subdirectory. Both check imports
-and deny network and original checkout reads after provisioning. The portable
-quick command does not claim sandbox isolation. The separate
+compiled against the working copy. For a fresh, isolated installation use
+Darwin's `sandbox-exec` or Linux `bwrap` (Bubblewrap with network and PID namespace
+support), with the pinned native Lean toolchain and `file` on `PATH`:
+
+```sh
+python3 -B tools/public_consumer.py --git-url "file://$PWD" \
+  --revision "$(git rev-parse HEAD)" --target public_client --visibility
+```
+
+Omit the Git URL and revision together to check a fresh copy of the working
+sources instead. The driver validates Lake's dependency selection, checks
+imports, and verifies that the build and execution cannot reach the host
+network or original checkout after provisioning. For repeat runs,
+`--dependency-cache /path/to/lean/.lake/packages` can point at an already
+provisioned, same-platform upstream cache; only the locked dependency
+checkouts and their build outputs are staged, never a first-party Lake build.
+Use `--workspace-dir` to put the disposable build under an existing directory
+outside the checkout's parent. Keep the toolchain and linker outside that
+parent as well. The quick `tools/zpoon.py consumer` command does not claim
+sandbox isolation. The separate
 [downstream suite](../examples/downstream) includes integration examples with
 runtime backends and external vectors; these are not pure install prerequisites.
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -45,35 +46,90 @@ _CONFIG_INPUTS = ("lakefile.toml", "lean-toolchain", "lake-manifest.json")
 VENDOR_ROOTS = {name for name, source in PROJECT_MODULES.items() if source == "vendor"}
 
 
-def _sandbox(args: list[str]) -> list[str]:
-    if not shutil.which("sandbox-exec"):
-        raise RuntimeError("network isolation requires sandbox-exec; refusing an unisolated offline claim")
-    # The disposable client and its dependency are outside the repository parent.
-    denied = json.dumps(str(ROOT.parent))
-    return ["sandbox-exec", "-p",
-            f"(version 1)(allow default)(deny network*)(deny file-read* (subpath {denied}))",
-            *args]
+def _outside_checkout(path: Path) -> Path:
+    resolved = path.resolve(strict=True)
+    if resolved.is_relative_to(ROOT.parent):
+        raise ValueError(f"consumer workspace must be outside {ROOT.parent}: {resolved}")
+    return resolved
 
 
-def _verify_network_isolation(cwd: Path) -> None:
-    # A listening local endpoint distinguishes sandbox denial from an absent
-    # network service or an unrelated connection failure.
+def _sandbox_tool() -> str:
+    tool = {"darwin": "sandbox-exec", "linux": "bwrap"}.get(sys.platform)
+    if tool is None or not shutil.which(tool):
+        raise RuntimeError(f"offline consumer isolation requires {tool or 'Darwin or Linux'}")
+    return tool
+
+
+def _sandbox(args: list[str], cwd: Path) -> list[str]:
+    tool = _sandbox_tool()
+    if tool == "sandbox-exec":
+        denied = json.dumps(str(ROOT.parent))
+        return [tool, "-p",
+                f"(version 1)(allow default)(deny network*)(deny file-read* (subpath {denied}))",
+                *args]
+    # The sibling dependency of a path-based client must also be writable.
+    # A private /proc prevents accesses through the host's process roots.
+    workspace = str(_outside_checkout(cwd.parent))
+    return [tool, "--unshare-net", "--unshare-pid", "--die-with-parent",
+            "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev",
+            "--tmpfs", str(ROOT.parent), "--bind", workspace, workspace,
+            "--setenv", "TMPDIR", str(cwd), "--", *args]
+
+
+def _verify_network_isolation(cwd: Path) -> str:
+    tool = _sandbox_tool()
+    netns = os.readlink("/proc/self/ns/net") if tool == "bwrap" else ""
+    # A listening host endpoint distinguishes sandbox denial from an absent
+    # service. Linux must also observe a different network namespace.
+    probe = """\
+import errno, os, socket, sys
+port, host_netns, original, staged = sys.argv[1:]
+if host_netns and os.readlink("/proc/self/ns/net") == host_netns:
+    sys.exit("sandbox joined the host network namespace")
+with socket.socket() as sock:
+    sock.settimeout(2)
+    try:
+        sock.connect(("127.0.0.1", int(port)))
+    except OSError as exc:
+        denied = {errno.EPERM, errno.EACCES}
+        if host_netns:
+            denied.update((errno.ECONNREFUSED, errno.ENETUNREACH))
+        if exc.errno not in denied:
+            raise
+    else:
+        sys.exit("sandbox reached a host network listener")
+with open(staged, "rb") as stream:
+    if not stream.read(1):
+        sys.exit("sandbox cannot read staged client inputs")
+try:
+    with open(original, "rb"):
+        sys.exit("sandbox reached the original checkout")
+except PermissionError:
+    pass
+except FileNotFoundError:
+    if not host_netns:
+        raise
+"""
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        port = listener.getsockname()[1]
-        code = ("import errno,socket,sys\n"
-                "s=socket.socket()\n"
-                "try: s.connect(('127.0.0.1',int(sys.argv[1])))\n"
-                "except OSError as e: sys.exit(0 if e.errno in (errno.EPERM,errno.EACCES) else 2)\n"
-                "sys.exit(1)\n")
-        subprocess.run(_sandbox([sys.executable, "-c", code, str(port)]), cwd=cwd, check=True)
-    file_check = ("import sys\n"
-                  "try: open(sys.argv[1], 'rb').read(1)\n"
-                  "except PermissionError: sys.exit(0)\n"
-                  "sys.exit(1)\n")
-    subprocess.run(_sandbox([sys.executable, "-c", file_check, str(ROOT / "lean/Zcash.lean")]),
-                   cwd=cwd, check=True)
+        args = [sys.executable, "-c", probe, str(listener.getsockname()[1]), netns,
+                str(ROOT / "lean/Zcash.lean"), str(cwd / "lean-toolchain")]
+        subprocess.run(_sandbox(args, cwd), cwd=cwd, env=_lean_env(), check=True, timeout=10)
+    return tool
+
+
+def _native_executable(binary: Path) -> str:
+    description = subprocess.check_output(["file", "-b", binary], text=True).strip()
+    machine = platform.machine()
+    if sys.platform == "linux":
+        architecture = {"x86_64": "x86-64", "aarch64": "ARM aarch64"}.get(machine)
+        native = description.startswith("ELF ") and architecture in description.split(", ")
+    else:
+        native = description.startswith("Mach-O ") and machine in description.split()
+    if not native:
+        raise ValueError(f"non-native client executable for {sys.platform}/{machine}: {description}")
+    return description
 
 
 def _lean_env() -> dict[str, str]:
@@ -89,7 +145,7 @@ def _lean_env() -> dict[str, str]:
 def _run(args: list[str], cwd: Path, *, offline: bool = False, timeout: int | None = None,
          capture_stdout: bool = False) -> subprocess.CompletedProcess:
     if offline:
-        args = _sandbox(args)
+        args = _sandbox(args, cwd)
     return subprocess.run(args, cwd=cwd, env=_lean_env(), text=True, check=True, timeout=timeout,
                           stdout=subprocess.PIPE if capture_stdout else None)
 
@@ -281,7 +337,7 @@ print(json.dumps({'prefix': prefix, 'deps': deps}))
     sources = {name: node["source"] for name, node in nodes.items()}
     args = [LAKE, "env", sys.executable, "-c", script]
     if offline:
-        args = _sandbox(args)
+        args = _sandbox(args, consumer)
     result = subprocess.run(args, cwd=consumer, env=_lean_env(), text=True, capture_output=True,
                             input=json.dumps(sources), check=True)
     resolution = json.loads(result.stdout)
@@ -361,7 +417,7 @@ def check_visibility(consumer: Path, *, experimental: bool = False, offline: boo
             probe.write_text(prefix + f"#check {name}\n")
             args = [LAKE, "env", "lean", "--json", probe.name]
             if offline:
-                args = _sandbox(args)
+                args = _sandbox(args, consumer)
             result = subprocess.run(args, cwd=consumer, text=True, capture_output=True,
                                     env=_lean_env())
             rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
@@ -619,13 +675,17 @@ def _client_config(requirement: str, targets: list[str]) -> str:
 def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                  visibility: bool = False, targets: tuple[str, ...] = (),
                  ironwood_job: Path | None = None, equihash_headers: tuple[Path, ...] = (),
+                 workspace_dir: Path | None = None, dependency_cache: Path | None = None,
                  report: Path | None = None) -> None:
     """Build fresh Zcash sources and run dependency-only checks in an offline sandbox."""
     _validate_git_pin(git_url, revision)
     selected = _select_targets(targets, git_url=git_url, ironwood_job=ironwood_job,
                                equihash_headers=equihash_headers)
-    with tempfile.TemporaryDirectory(prefix="zpoon-external-") as temporary:
-        root = Path(temporary).resolve()
+    workspace_dir = _outside_checkout(workspace_dir if workspace_dir is not None
+                                      else Path(tempfile.gettempdir()))
+    _sandbox_tool()
+    with tempfile.TemporaryDirectory(prefix="zpoon-external-", dir=workspace_dir) as temporary:
+        root = Path(temporary)
         consumer = root / "client"
         consumer.mkdir()
         if ironwood_job is not None:
@@ -652,12 +712,12 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             _copy_sources(package)
             requirement = _path_requirement(str(package))
         require_package(package)
-        if (package / ".lake").exists():
+        if (package / ".lake").exists() or (package / ".lake").is_symlink():
             raise ValueError(f"unexpected project build state in external dependency: {package}")
         # Only the locked upstream caches are staged. Compile the selected
         # project checkout in its own empty workspace.
         start = time.monotonic()
-        provision_dependencies(ROOT / "lean", consumer)
+        provision_dependencies(ROOT / "lean", consumer, packages_dir=dependency_cache)
         dependency_stage_ms = _elapsed_ms(start)
 
         example = ROOT / "examples/public"
@@ -680,8 +740,9 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
 
         # Use the actual Lake provisioning route with the pinned Git objects
         # already present. The sandbox denies the original checkout and network.
-        _verify_network_isolation(consumer)
-        print("network sandbox: verified; original checkout and sibling reads denied", flush=True)
+        sandbox = _verify_network_isolation(consumer)
+        host = {"system": platform.system(), "machine": platform.machine(), "sandbox": sandbox}
+        print(f"network sandbox ({sandbox}): verified; original checkout and sibling reads denied", flush=True)
         start = time.monotonic()
         _run([LAKE, "update"], consumer, offline=True)
         lake_update_ms = _elapsed_ms(start)
@@ -695,7 +756,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         observations = []
         for target, (module, nodes) in sources.items():
             start = time.monotonic()
-            _run([LAKE, "build", target], consumer, offline=True)
+            _run([LAKE, "--offline", "--no-ansi", "--fail-fast", "build", target], consumer, offline=True)
             build_ms = _elapsed_ms(start)
             bindings = check_resolved_imports(consumer, package, nodes, offline=True)
             if _consumer_inputs(consumer, package) != (inputs, package_inputs):
@@ -704,7 +765,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                            "target": target, "client": module, "package": str(package),
                            "sources": nodes, "bindings": bindings, "manifest": manifest,
                            "package_inputs": package_inputs, "inputs": inputs,
-                           "toolchain_version": toolchain_version, "build_ms": build_ms,
+                           "toolchain_version": toolchain_version, "host": host, "build_ms": build_ms,
                            "dependency_stage_ms": dependency_stage_ms, "lake_update_ms": lake_update_ms}
             if target in _PUBLIC_TARGETS:
                 binary = consumer / ".lake/build/bin" / target
@@ -712,6 +773,8 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     raise ValueError(f"indirect external executable: {binary}")
                 observation["executable"] = str(binary)
                 observation["executable_sha256"] = _hash(binary)
+                observation["executable_architecture"] = _native_executable(binary)
+                observation["executable_bytes"] = binary.stat().st_size
                 if target == _IRONWOOD_TARGET:
                     compiled = consumer / ".lake/build/lib/lean" / f"{module}.olean"
                     if compiled.resolve() != compiled:
@@ -742,9 +805,6 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     observation["interpreted"] = {"output": interpreted}
                     observation["linked"] = {"output": linked, "elapsed_ms": _elapsed_ms(start),
                                              "timeout_seconds": _LINKED_STARTUP_TIMEOUT}
-                    observation["executable_architecture"] = subprocess.check_output(
-                        ["file", "-b", binary], text=True).strip()
-                    observation["executable_bytes"] = binary.stat().st_size
                     print(linked, end="", flush=True)
                 else:
                     _run([LAKE, "env", "lean", "--run", f"{module}.lean"], consumer, offline=True)
@@ -760,9 +820,11 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             observations.append(observation)
 
         if visibility:
-            _run([LAKE, "build", "Zcash"], consumer, offline=True)
+            _run([LAKE, "--offline", "--no-ansi", "--fail-fast", "build", "Zcash"], consumer, offline=True)
             check_visibility(consumer, experimental=(package / "Zcash/Experimental/NU8.lean").is_file(),
                              offline=True)
+            for observation in observations:
+                observation["visibility_checked"] = True
         if (local_dependency(consumer, package, git_url=git_url, revision=revision) != provisioned or
                 _consumer_inputs(consumer, package) != (inputs, package_inputs)):
             raise ValueError("consumer or dependency inputs changed during execution")
@@ -796,8 +858,13 @@ if __name__ == "__main__":
                         help="retained positive source/boundary JSON for explicit ironwood_client")
     parser.add_argument("--equihash-headers", nargs=2, type=Path, metavar=("HEADER_200", "HEADER_48"),
                         help="original headers for explicit equihash_client")
+    parser.add_argument("--workspace-dir", type=Path,
+                        help="existing parent for the disposable build, outside the checkout's parent")
+    parser.add_argument("--dependency-cache", type=Path,
+                        help="pinned upstream packages directory (defaults to lean/.lake/packages)")
     parser.add_argument("--report", type=Path, help="write observations to a new JSON file instead of stdout")
     options = parser.parse_args()
     run_consumer(git_url=options.git_url, revision=options.revision, visibility=options.visibility,
                  targets=tuple(options.target or ()), ironwood_job=options.ironwood_job,
-                 equihash_headers=tuple(options.equihash_headers or ()), report=options.report)
+                 equihash_headers=tuple(options.equihash_headers or ()), workspace_dir=options.workspace_dir,
+                 dependency_cache=options.dependency_cache, report=options.report)

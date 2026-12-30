@@ -264,10 +264,10 @@ def pinned_git_checkout(checkout: Path, revision: str, *, untracked: bool) -> No
         raise ValueError(f'installed Git checkout differs from the requested commit: {checkout}')
 
 
-def provision_dependencies(source_lean: Path, client: Path) -> None:
+def provision_dependencies(source_lean: Path, client: Path, *, packages_dir: Path | None = None) -> None:
     """Stage independent pinned Git checkouts without copying nested workspaces."""
     require_package(source_lean)
-    source = source_lean.absolute() / _PACKAGES
+    source = source_lean.absolute() / _PACKAGES if packages_dir is None else packages_dir.resolve(strict=True)
     destination = client.resolve() / _PACKAGES
     if source == destination or destination != destination.resolve():
         raise ValueError(f'non-isolated client package cache: {destination}')
