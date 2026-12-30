@@ -740,6 +740,17 @@ the verifier. The comparison route needs the independent native result.
 verdict to the installed occurrence and retains separate signature receipts.
 See the [downstream client](../examples/public/IronwoodLocalAcceptanceClient.lean).
 
+The historical IO publication client has a separate, explicit legacy import:
+`Zcash.Runtime.Historical.LocalPublication`. The
+[example](../examples/public/IronwoodLocalPublication.lean) starts at
+successful worker returns, rather than a caller-supplied pure checker result.
+`attemptWithLocalIronwood_joint` preserves both inventories on the returned
+candidate. `publishLocalIronwoodM` reads the actual `publishM` result and
+fresh suffix. Greatest work is over the eligible retained set. The retry
+example uses the book returned by the failed operation in the same execution.
+Resource bounds, truthful primitive exchanges, previous history and the
+semantics of remaining native jobs are separate premises.
+
 ### Orchard Poseidon and nullifier derivation
 
 In a non-`module` file, import `Zcash.Primitives.Poseidon` for `hash` and

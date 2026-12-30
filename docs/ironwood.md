@@ -56,11 +56,11 @@ import Zcash.Chain.Historical.Ironwood
   with the concrete verifier, while requiring signature-only native receipts.
   See [worker choices and commands](historical-validation.md#local-post-nu63-action-proofs-on-historical-and-retained-paths).
   `validateWithLocalIronwoodM_source` identifies the result and local proof
-  inventory **returned by** the staged branch checker. `Site.original` and
+  inventory **returned by** the pure (`Id`) staged branch checker. `Site.original` and
   `Site.formal` bind its original bytes and rows to the pinned verifier's
   acceptance. `Finished.Source.actionSignatures` uses only the corresponding
   signature receipt under its provider and representation premises.
-- `publishLocalIronwood` connects retained publication to the selected
+- `publishLocalIronwood` connects pure retained publication to the selected
   authenticated cut, newly checked replacements and greatest work over
   eligible retained contenders. `LocalOpened.retainedOriginAtCut` reads an
   older leaf from this same checked path. Its local suffix carries both
@@ -74,8 +74,21 @@ import Zcash.Chain.Historical.Ironwood
   and opening laws explicit; nothing at runtime recovers private data or
   proves those laws.
 
-The compile-only downstream example can be checked with:
-`python3 -B tools/public_consumer.py --target IronwoodLocalAcceptanceClient`.
+The two compile-only consumers distinguish pure checking from worker IO:
+
+```sh
+python3 -B tools/public_consumer.py --target IronwoodLocalAcceptanceClient --target IronwoodLocalPublication
+```
+
+The second client uses the legacy import `Zcash.Runtime.Historical.LocalPublication`.
+`attemptWithLocalIronwood_completed` uses the actual configured worker’s IO
+return and per-call provider exchanges. Successful completion records the
+residual shapes; their meanings additionally require `LocalIOResidual` for
+the jobs actually issued. `publishLocalIronwoodM` checks the fresh suffix
+of the returned publication, retaining the ticket, rewind and greatest-work
+comparison. A nonpublishing return does not install private progress.
+`publishLocalIronwoodM_healthyAfterFailure` uses the returned book in the same
+IO sequence, not a fresh start or a promise that a retry must succeed.
 
 ## Pinned deployment material
 

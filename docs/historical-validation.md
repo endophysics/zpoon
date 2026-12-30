@@ -198,6 +198,16 @@ Action rows; a successful signature receipt cannot approve a bad proof.
 Add `--local-sapling` independently to also omit kind 6. Other selected
 exchanges keep their existing requirements and order.
 
+The historical joint finisher uses one ordered schedule: it replaces a
+covered Action proof job with a signature-only job and omits the Sapling
+authorization job. A successful joint completion therefore cannot be
+reinterpreted as a Sapling-only completion. `Finished.Completed.saplingModernSite`
+selects the returned Sapling inventory and original V5/V6 occurrence.
+`saplingInstalledBalance` relates an opened net to the same successor.
+The [joint consumer](../examples/public/IronwoodLocalPublication.lean)
+uses H426 transaction 2 and Output 0, including its original proof bytes,
+actual receipt shapes, tree and updated balance. The circuit opening still
+requires the selected certificate, extraction and balance-security premises.
 `--compare-ironwood` is an alternative, not a second local-only mode. It
 keeps kind 11/15 and requires both the normal combined acceptance and the
 local proof check. Local rejection after a successful combined check is
