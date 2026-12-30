@@ -2135,10 +2135,6 @@ import all Zcash.Accounting.PoolEffects.Spec
 import all Zcash.Block.Framing.ValueProofs
 import all Zcash.Chain.Historical.BranchJournal
 import all Zcash.Chain.Historical.BranchSpec
-import all Zcash.Chain.Historical.Domain
-import all Zcash.Chain.Historical.LedgerProofs
-import all Zcash.Chain.Historical.PoolCompositionProofs
-import all Zcash.Chain.Historical.PoolLedgerSpec
 import all Zcash.Chain.Historical.SaplingHistoryProofs
 import all Zcash.Chain.Historical.SaplingHistorySpec
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
@@ -2413,7 +2409,6 @@ import all Zcash.Primitives.Pallas.Representation
 import all Zcash.Primitives.Pallas.Wire
 import all Zcash.Primitives.RedJubjub
 import all Zcash.Primitives.RedJubjub.Protocol
-import all Zcash.Primitives.RedPallas
 import all Zcash.Primitives.RedPallas.Exec
 import all Zcash.Primitives.RedPallas.Proofs
 import all Zcash.Primitives.RedPallas.Relation
@@ -2476,22 +2471,20 @@ import all Zcash.Transaction.V7.Transparent.Sites
 import all Zcash.Transaction.V7.Transparent.Spec
 import all Zcash.Transaction.V7.Transparent.Writer
 import all Zcash.Validation.Historical.ActionAuthorizationExec
-import all Zcash.Validation.Historical.ActionAuthorizationOwnership
-import all Zcash.Validation.Historical.ActionAuthorizationProofs
+import all Zcash.Validation.Historical.ActionMode
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs
 import all Zcash.Validation.Historical.Ironwood.Input
 import all Zcash.Validation.Historical.Ironwood.LocalAuthorization
 import all Zcash.Validation.Historical.NoteTreeCompleteness
 import all Zcash.Validation.Historical.Pallas.Interface
-import all Zcash.Validation.Historical.Pallas.Plan
 import all Zcash.Validation.Historical.Pallas.Realization
 import all Zcash.Validation.Historical.PoolEffectsProofs
 import all Zcash.Validation.Historical.PoolEffectsSpec
 import all Zcash.Validation.Historical.PoolReceiptOwnership
 import all Zcash.Validation.Historical.PoolStateEffectsProofs
 import all Zcash.Validation.Historical.RedJubjub.Route
-import all Zcash.Validation.Historical.RedPallas.InputCheck
+import all Zcash.Validation.Historical.RedPallas.PlanCheck
 import all Zcash.Validation.Historical.SaplingBalanceSpec
 import all Zcash.Validation.Historical.SaplingGroth16.Comparison
 import all Zcash.Validation.Historical.SaplingGroth16.Inventory
@@ -2506,7 +2499,6 @@ import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.ShieldedEvents
 import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.TreeRoundBounds
-import all Zcash.Validation.Historical.V5PreparedContextProofs
 -- END generated private audit imports
 
 namespace Tests.NU8BatchDependencies

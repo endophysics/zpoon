@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Validation.Historical.Ironwood.LocalAuthorization
+public import Zcash.Validation.Historical.ActionMode
 
 @[expose] public section
 

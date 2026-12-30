@@ -509,7 +509,10 @@ _HISTORY_SIGNATURE_APIS = _HISTORY_RECOVERY_APIS | {
 # original-block correspondence proofs. Keep every other generic layer rule
 # in place, even for paths through this primitive.
 _SAPLING_SIGNATURE = frozenset({"Zcash.Primitives.RedJubjub"})
-_ACTION_CODEC = frozenset({"Zcash.Validation.Historical.Pallas.Realization"})
+# Full-local Action execution reaches the same Pallas wire codec via the
+# RedPallas verifier. Its own entry below restricts it to Pallas.Concrete;
+# neither SDK readback nor historical correspondence proofs are admitted.
+_ACTION_CODEC = frozenset({"Zcash.Validation.Historical.Pallas.Realization", "Zcash.Primitives.RedPallas.Exec"})
 _SAPLING_SIGNATURE_USERS = {
     "Zcash.Exec", "Zcash.Runtime.Historical.BranchMain",
     "Zcash.Chain.Historical.BranchExec", "Zcash.Chain.Historical.SelectionExec",

@@ -262,14 +262,17 @@ example {scope : MixedBlockValidation.Prepared} {receipts reports items localSap
     unfold isActionVerify
     rw [original.selected.kind]
     cases source.pool <;> rfl
+  have kept : (Ironwood.ProofMode.compare.receiptMode localSapling).retainsActionJob scope.prepared.era =
+      fun _ => true := by
+    funext job
+    cases localSapling <;> rfl
   have inventory := configured_inventory collected canonical
-  rw [same, List.map_id] at inventory
+  rw [same, List.map_id, kept] at inventory
   obtain ⟨row, plan, atRow, echo, accepted, report, _, check⟩ :=
     configured_checkedAt collected verified original (by simpa only [same, id_eq] using scheduled)
   refine ⟨?_, row, plan, atRow, by simpa only [same, id_eq] using echo,
     accepted, by simpa [same, action] using report, check⟩
-  cases localSapling <;>
-    simpa [Ironwood.ProofMode.receiptMode, MixedBlockValidation.ReceiptMode.retainsActionJob] using inventory
+  simpa using inventory
 
 /-- In a covered era the local-proof route instead matches the same slot
 against a signature-only reply. No SDK attachment can supply its inputs. -/

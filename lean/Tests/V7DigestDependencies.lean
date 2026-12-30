@@ -2448,9 +2448,7 @@ import all Zcash.Primitives.Pedersen.Proofs
 import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec
 import all Zcash.Primitives.RedJubjub
-import all Zcash.Primitives.RedPallas
 import all Zcash.Primitives.RedPallas.Exec
-import all Zcash.Primitives.RedPallas.Proofs
 import all Zcash.Primitives.RedPallas.Relation
 import all Zcash.Primitives.RedPallas.Spec
 import all Zcash.Primitives.SaplingPRF.Exec
@@ -2551,6 +2549,7 @@ import all Zcash.Upgrades.Seeded
 import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership
 import all Zcash.Validation.Historical.ActionAuthorizationProofs
+import all Zcash.Validation.Historical.ActionMode
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs
 import all Zcash.Validation.Historical.ConcreteEquihash
@@ -2577,14 +2576,13 @@ import all Zcash.Validation.Historical.NoteTreeCompleteness
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
 import all Zcash.Validation.Historical.Pallas.Interface
-import all Zcash.Validation.Historical.Pallas.Plan
 import all Zcash.Validation.Historical.Pallas.Realization
 import all Zcash.Validation.Historical.PoolEffectsProofs
 import all Zcash.Validation.Historical.PoolEffectsSpec
 import all Zcash.Validation.Historical.PoolReceiptOwnership
 import all Zcash.Validation.Historical.PoolStateEffectsProofs
 import all Zcash.Validation.Historical.RedJubjub.Route
-import all Zcash.Validation.Historical.RedPallas.InputCheck
+import all Zcash.Validation.Historical.RedPallas.PlanCheck
 import all Zcash.Validation.Historical.SaplingAuthorizationProofs
 import all Zcash.Validation.Historical.SaplingBalanceProofs
 import all Zcash.Validation.Historical.SaplingBalanceSpec

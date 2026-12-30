@@ -77,6 +77,7 @@ _NATIVE_SETS = [
     ({PALLAS}, [*(_names(STATEMENT, 'action inventory poseidonCompatible concreteNullifier')),
         *(_names('Zcash.Circuits.Action', 'ActionSpec actionCircuit_spec_iff'))]),
     ({PALLAS, VESTA}, [*_names(CHAIN + '.LocalOpened', 'actionAt lifecycle lifecycleBalance originOrFailure'),
+        'Zcash.Experimental.NU8.Acceptance.Lifecycle.historical_local_opening',
         *_names('Zcash.Snark.ComputedAdaptiveActionStatementFSFamily',
                 'accepts_of_acceptsBytes adaptiveStatementKnowledgeExtractor_isSome_of_no_events '
                 'adaptiveStatementKnowledgeExtractor adaptiveStatementKnowledgeFailureEvent_subset '
@@ -84,7 +85,7 @@ _NATIVE_SETS = [
     ({PALLAS, VESTA, KEY}, [*_names(CHAIN, 'contribution localAlternatives openLocalBundle openFinishedBundle'),
         NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
         *_names('Zcash.Experimental.NU8.Acceptance.Lifecycle',
-                'consume ScopeAt.alternatives ScopeAt.excluded ScopeAt.protocol_accounting'),
+                'consume ScopeAt.alternatives ScopeAt.excluded ScopeAt.protocol_accounting ScopeAt.protocol_lifecycle'),
         *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed FormalUse.poseidonAlternatives')),
         'Zcash.Chain.Historical.Lifecycle.composePoseidon',
         *(_names(PRIMITIVE + '.Deployment', 'columns key commit Matches.bytes Matches.accepts '
@@ -108,7 +109,7 @@ LOCAL_THEOREM_OWNERS = {
     BRANCH + '.validateWithLocalIronwoodM_source': LOCAL_ACCEPTANCE,
     BRANCH + '.validateWithLocalAuthorizationM_completed': LOCAL_ACCEPTANCE,
     HISTORICAL + '.Finished.Source.authorizedActions': LOCAL_ACCEPTANCE,
-    HISTORICAL + '.LocalAuthorization.Site.localVerification': LOCAL_DECISION,
+    HISTORICAL + '.LocalAuthorization.Site.localVerification': CHAIN + '.LocalInstalled',
 }
 REQUIRED_RUNTIME = {PRIMITIVE + '.Input.check', REPLAY + '.run', REPLAY + '.runInput'}
 LOCAL_REQUIRED_RUNTIME = {
@@ -127,7 +128,7 @@ LOCAL_ADOPTION = {
     BRANCH + '.validateWithLocalIronwoodM': LOCAL_ACCEPTANCE,
     BRANCH + '.validateWithLocalAuthorizationM': LOCAL_ACCEPTANCE,
     HISTORICAL + '.LocalAuthorization.checkOccurrence': HISTORICAL + '.LocalAuthorization',
-    'Zcash.Validation.Historical.RedPallas.verifyPlan': 'Zcash.Validation.Historical.RedPallas.InputCheck',
+    'Zcash.Validation.Historical.RedPallas.verifyPlan': 'Zcash.Validation.Historical.RedPallas.PlanCheck',
     BRANCH + '.validateLocalProofsM': BRANCH + 'Exec',
     BRANCH + '.prepareM': BRANCH + 'Exec',
     HISTORICAL + '.finishLocalProofsM': HISTORICAL + '.LocalFinish',

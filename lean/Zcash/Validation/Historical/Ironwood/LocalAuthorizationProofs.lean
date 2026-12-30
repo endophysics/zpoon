@@ -15,6 +15,11 @@ open Zcash.Pools.Orchard.Statement
 open Zcash.Pools.Orchard.Historical (Bundle SourceBundle SourceCanonicalProofLength SourceProofLength)
 open Zcash.Upgrades.Historical ActionAuthorization
 
+theorem Site.signatureVerified {check scope} (site : Site check scope) (full : site.Full) :
+    RedPallas.verifyInputs (Pallas.readback site.source site.plan) = .ok () := by
+  rw [← RedPallas.verifyPlan_eq]
+  exact site.planVerified full
+
 private theorem jobs_owner {state : State} {block : Block} {job : Job} {pool : Pool}
     (kind : job.kind = pool.jobKind) (txs : List Transaction) (contexts : List (List Output))
     (start : Nat) (member : job ∈ sourceVerifyJobs state block contexts start txs) :
