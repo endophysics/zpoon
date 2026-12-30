@@ -397,6 +397,7 @@ both protocol tree meanings. Prior path certification remains independent;
 this result is indexed by the very `Branch.Checked` returned during replay. -/
 theorem observed {sha old p traces memo book budget session c x ok}
     (providers : Providers sha old) (localSapling : p.localPedersen = true) (localAction : memo.isSome = true)
+    (comparison : p.localSapling = none)
     (ran : Returned ((productionValidators old p traces memo book budget).historical session c x) (.ok ok)) :
     Branch.Observed sha Blake2b256.Model.hash Zcash.Primitives.Sinsemilla.tree
       Zcash.Primitives.Pedersen.Protocol.tree (Branch.recorded ok) := by
@@ -407,7 +408,7 @@ theorem observed {sha old p traces memo book budget session c x ok}
     unfold productionValidators NU8Selection.validators at ran
     dsimp only at ran
     obtain ⟨u,v,ran⟩ := Zcash.Runtime.NU8RedJubjub.default_tree ran
-    simp only [localSapling, Option.map_some, Option.getD_some, Option.isSome_some, ↓reduceIte] at ran
+    simp only [localSapling, comparison, Option.map_some, Option.getD_some, Option.isSome_some, ↓reduceIte] at ran
     obtain ⟨action,_,_,ran⟩ := returned_bind ran
     obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
     obtain ⟨out,_,entered,ran⟩ := returned_bind ran

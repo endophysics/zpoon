@@ -152,7 +152,7 @@ theorem historical_publication_checked {old p traces memo book budget session c 
         repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
         exact (EST.Out.ok.inj ran).1
     subst out
-    exact historical_attempt_checked (old := {old with sapling := old.sapling, localSapling := none})
+    exact historical_attempt_checked (old := {old with sapling := old.sapling, localSapling := p.localSapling})
       enabled ⟨_,_,entered⟩
 
 /-- In a combined route preactivation rows have no Script truth premise

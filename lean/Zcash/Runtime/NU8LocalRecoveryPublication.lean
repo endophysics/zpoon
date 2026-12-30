@@ -77,7 +77,7 @@ pure substitute. Preexisting registry and retained source facts remain. -/
 theorem publication_certified {m root old p traces memo book budget key result}
     (sapling : p.localPedersen = true) (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
     (providers : Providers m p book.current.session)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (registry : ∀ tip ∈ eligible book, Certified (model m) root tip.path.image)
     (retained : ∀ tip base, winner book = some tip →
       rewind book.current.session book.current.generation book.current.active
@@ -88,7 +88,7 @@ theorem publication_certified {m root old p traces memo book budget key result}
       Certified (model m) root result.book.current.active.image := by
   obtain ⟨_,_,executed⟩ := ran
   exact NU8PedersenPublication.publication_certified sapling action jubjub providers.realizes
-    historical registry retained executed success
+    historical comparison registry retained executed success
 
 /-- Publication failure preserves the whole active path, not just its tip.
 Attempt retirement may still advance the generation; no private prefix

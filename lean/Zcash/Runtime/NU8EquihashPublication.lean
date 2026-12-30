@@ -58,7 +58,7 @@ winner is ranked by independently sourced compact work, not the local Boolean. -
 theorem publication_certified {m root old p traces memo book budget key result}
     (sapling : p.localPedersen = true) (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
     (providers : Providers m p book.current.session)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (registry : ∀ tip ∈ eligible book, Certified (model m) root tip.path.image)
     (retained : ∀ tip base, winner book = some tip →
       rewind book.current.session book.current.generation book.current.active
@@ -69,7 +69,7 @@ theorem publication_certified {m root old p traces memo book budget key result}
       Certified (model m) root result.book.current.active.image := by
   obtain ⟨_,_,executed⟩ := ran
   exact NU8PedersenPublication.publication_certified sapling action jubjub providers.realizes
-    historical registry retained executed success
+    historical comparison registry retained executed success
 
 /-- Mixed activation history: native historical authorization is scoped to
 that prefix. The post-activation chain uses concrete Equihash, including on
@@ -77,7 +77,7 @@ fresh private replay, and keeps each stored original scope and generation. -/
 theorem publication_source {m pr root old p traces memo book budget key result}
     (sapling : p.localPedersen = true) (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
     (providers : Providers m p book.current.session)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (rootAuthorized : ProtocolPedersen.HistoricalSource pr root)
     (deployment : ∃ a, Deployment.Admissible root.state.profile a ∧ root.state.height < a)
     (rootProfile : Zcash.Validation.Historical.ConcretePedersen.checkProfile root.state.profile = true)
@@ -93,7 +93,7 @@ theorem publication_source {m pr root old p traces memo book budget key result}
         result.book.current.active.image := by
   obtain ⟨_,_,executed⟩ := ran
   exact NU8PedersenPublication.publication_source sapling action jubjub providers.realizes
-    historical rootAuthorized deployment rootProfile registry retained executed success authorization
+    historical comparison rootAuthorized deployment rootProfile registry retained executed success authorization
 
 open Zcash.Validation.Historical.ConcreteEquihash in
 /-- A separately locally checked historical prefix can be supplied from the

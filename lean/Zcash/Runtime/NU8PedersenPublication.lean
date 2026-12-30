@@ -225,12 +225,12 @@ private theorem cut_on_modern {m root c x}
 private theorem PublishedEdge.certify {m p old traces memo book budget root c x i}
     (edge : PublishedEdge p (productionValidators old p traces (some memo) book budget) c x i)
     (sapling : p.localPedersen = true) (providers : Providers m p c.session)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (prior : Certified (ProtocolPedersen.meaning (meaning m)) root c.active.image) :
     Certified (ProtocolPedersen.meaning (meaning m)) root i := by
   cases edge with
   | historical ok _ entered =>
-    have obs := NU8PedersenHistorical.observed historical sapling rfl entered
+    have obs := NU8PedersenHistorical.observed historical sapling rfl comparison entered
     have past : Branch.Certified (primitives (ProtocolPedersen.meaning (meaning m))) (Branch.install ok).active :=
       .step prior.past obs
     obtain ⟨es,fwd⟩ := prior.forward
@@ -265,12 +265,12 @@ private theorem replay_certified {m p old traces memo book budget root c xs next
     (replayed : Replayed (@install) (fun c x ok => PublishedEdge p
       (productionValidators old p traces (some memo) book budget) c x ok.image) c xs next)
     (sapling : p.localPedersen = true) (providers : Providers m p c.session)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (retained : Certified (ProtocolPedersen.meaning (meaning m)) root c.active.image) :
     Certified (ProtocolPedersen.meaning (meaning m)) root next.active.image := by
   induction replayed with
   | nil => exact retained
-  | cons _ entered _ ih => exact ih providers (entered.certify sapling providers historical retained)
+  | cons _ entered _ ih => exact ih providers (entered.certify sapling providers historical comparison retained)
 
 /-- Certify the selected finite roster by source compact work, then reconstruct
 the final published image from a certified rewind and the actual fresh
@@ -279,7 +279,7 @@ cannot replace either part of this argument. -/
 theorem publication_certified {m root old p traces memo book budget key result s t}
     (sapling : p.localPedersen = true) (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
     (providers : Providers m p book.current.session)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (registry : ∀ tip ∈ eligible book, Certified (ProtocolPedersen.meaning (meaning m)) root tip.path.image)
     (retained : ∀ tip base, winner book = some tip →
       rewind book.current.session book.current.generation book.current.active
@@ -292,7 +292,7 @@ theorem publication_certified {m root old p traces memo book budget key result s
   obtain ⟨tip,base,next,_,chosen,owner,cut,replayed,installed,matched,_⟩ :=
     publication_checked sapling action jubjub ran success
   refine ⟨tip,greatest_of_certified registry chosen,owner,matched,?_⟩
-  have fresh := replay_certified replayed sapling providers historical (retained tip base chosen cut)
+  have fresh := replay_certified replayed sapling providers historical comparison (retained tip base chosen cut)
   rw [installed]
   split <;> exact fresh
 
@@ -303,7 +303,7 @@ but their opaque whole-append callback is absent from the conclusion. -/
 theorem publication_source {m pr root old p traces memo book budget key result s t}
     (sapling : p.localPedersen = true) (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
     (providers : Providers m p book.current.session)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (rootAuthorized : ProtocolPedersen.HistoricalSource pr root)
     (deployment : ∃ a, Deployment.Admissible root.state.profile a ∧ root.state.height < a)
     (rootProfile : Zcash.Validation.Historical.ConcretePedersen.checkProfile root.state.profile = true)
@@ -319,7 +319,7 @@ theorem publication_source {m pr root old p traces memo book budget key result s
       ProtocolPedersen.Across (meaning m) (ProtocolPedersen.withoutSaplingAppend pr) root
         result.book.current.active.image := by
   obtain ⟨tip,best,owner,matched,fresh⟩ :=
-    publication_certified sapling action jubjub providers historical registry retained ran success
+    publication_certified sapling action jubjub providers historical comparison registry retained ran success
   obtain ⟨_,forward⟩ := fresh.forward
   have rootExecution := (Branch.rewind_cut fresh.past (forward.suffix.restore_all book.current.generation)).1
   exact ⟨tip,best,owner,matched,ProtocolPedersen.across fresh
