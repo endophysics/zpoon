@@ -328,6 +328,21 @@ def _measurements(path, system):
 def _admissions(directory, source):
     historical = runpy.run_path(str(source / 'tools/delivery_historical.py'))
     identity = runpy.run_path(str(source / 'tools/delivery_read.py'))['identity']
+    # The admission actors predate the added lagrange_factor proof. Bind
+    # both revisions and check that all executable declarations are unchanged.
+    qap = 'lean/Zcash/Pools/Sapling/Circuit/BellmanQAP.lean'
+    producer_files = {}
+    if (directory / 'producer').is_dir():
+        before = historical['source_path'](directory / 'producer', qap)
+        after = historical['source_path'](source, qap)
+        require(identity(before)['sha256'] == 'a8f67eb4822172dea1d417575fadecffa098c19973b03945678324d1897fbf4d'
+                and identity(after)['sha256'] == 'fcb9745d6a7354d4e0b27a1bc1a3c4197217ae9672ba71b7d2211c63087f5ba3',
+                'unreviewed admission source delta')
+        current = after.read_bytes()
+        start = current.index(b'/-- The barycentric numerator')
+        end = current.index(b'/-- Bellman accumulates every term', start)
+        require(current[:start] + current[end:] == before.read_bytes(), 'different admission implementation')
+        producer_files[qap] = directory / 'producer'
     result = {}
     for host, (system, arch) in HOSTS.items():
         path = directory / host
@@ -345,7 +360,7 @@ def _admissions(directory, source):
         sha, filename = (path / 'actor.sha256').read_text().rstrip('\n').split('  ')
         require(cwd / filename == actor, 'admission actor path')
         link = historical['linked'](path, source, {'actor': {'sha256': sha}}, identity,
-                                    lanes=(), target=ADMISSION_TARGET)
+                                    lanes=(), target=ADMISSION_TARGET, producer_files=producer_files)
         inputs = historical['unique']((name, digest) for digest, name in
                                      (line.split('  ') for line in environment[4:]))
         runs = {}

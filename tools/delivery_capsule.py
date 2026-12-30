@@ -194,13 +194,19 @@ class LimitedGzip(io.RawIOBase):
         return len(value)
 
 
-def inspect_head(head, name, *, linux=False):
+DARWIN_SETUP = "evidence/sapling-ceremony/darwin-arm64/sapling-setup"
+
+
+def inspect_head(head, name, *, linux=False, darwin=False):
     if head.startswith(NATIVE):
-        # A selected x86_64 Linux actor (or its recorded ELF header) is
-        # readable evidence, never an executable dependency of the reader.
-        require(linux and len(head) >= 64 and head[:7] == b"\x7fELF\x02\x01\x01" and
-                head[16:18] in (b"\x02\x00", b"\x03\x00") and head[18:20] == b"\x3e\x00" and
-                head[24:32] != b"\0" * 8, "native executable or object: " + name)
+        # Read native actors as data only. The setup lane also retains its
+        # arm64 executable; this does not admit arbitrary Mach-O files.
+        elf = (linux and len(head) >= 64 and head[:7] == b"\x7fELF\x02\x01\x01" and
+               head[16:18] in (b"\x02\x00", b"\x03\x00") and head[18:20] == b"\x3e\x00" and
+               head[24:32] != b"\0" * 8)
+        macho = (darwin and len(head) >= 32 and head[:8] == b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
+                 and head[12:16] == b"\x02\x00\x00\x00")
+        require(elf or macho, "native executable or object: " + name)
     require(not name.endswith((".pyc", ".pyo", ".so", ".dylib", ".pyd")),
             "precompiled import: " + name)
 
@@ -222,7 +228,7 @@ def headers(raw):
         require(raw.read(padding) == zeros[:padding], "nonzero tar padding")
 
 
-def extract(path, destination, files, *, linux_objects=frozenset()):
+def extract(path, destination, files, *, linux_objects=frozenset(), darwin_setup=None):
     # A two-block terminator can cross into a new record even when all
     # regular members fit in the preceding one.
     block = tarfile.BLOCKSIZE
@@ -245,7 +251,7 @@ def extract(path, destination, files, *, linux_objects=frozenset()):
                     chunk = raw.read(min(BLOCK, remaining))
                     require(chunk, "truncated member: " + name)
                     if first:
-                        inspect_head(chunk, name, linux=name in linux_objects)
+                        inspect_head(chunk, name, linux=name in linux_objects, darwin=name == darwin_setup)
                         first = False
                     remaining -= len(chunk)
                     member_hash.update(chunk)
@@ -812,7 +818,7 @@ def extract_objects(path, index, local, keys, destination):
         same(archive, row["archive"])
         extract(archive, destination,
                 {key: dict(bytes=index["objects"][key], sha256=key) for key in row["objects"]},
-                linux_objects=linux_objects)
+                linux_objects=linux_objects, darwin_setup=index["files"].get(DARWIN_SETUP))
 
 
 def portable_object(path, key, names):
@@ -821,7 +827,8 @@ def portable_object(path, key, names):
         head = stream.read(BLOCK)
         kinds = set()
         for name in names:
-            inspect_head(head, name, linux=name.startswith("evidence/"))
+            inspect_head(head, name, linux=name.startswith("evidence/") and name != DARWIN_SETUP,
+                         darwin=name == DARWIN_SETUP)
             kind = packet_kind(name, head)
             if kind:
                 kinds.add(kind)
