@@ -10,14 +10,15 @@ configured collector and plan has a reached conditional-positive owner call.
 Only the first invocation supplies the strict owner premise. -/
 theorem compare_with_conditional_retry {p h} {config : BatchCollector p h}
     {plan log s o t u retryStart audited serial}
-    (bounded : p.workers = none) (off : p.localRedJubjub = false)
+    (bounded : p.workers = none) (off : p.localRedJubjub = false) (nativeSapling : p.localSapling = none)
     (auditRun : config.run plan s = .ok audited t)
     (serialRun : ordinary p plan.owner.session log plan.owner.candidate plan.mixed o = .ok serial u)
     (here : ActiveBatch config plan s)
-    (hereStrict : StrictCalls h here.live here.limits p.shielded here.trace config.full config.residual here.wireAt)
+    (hereStrict : StrictCalls h here.live here.limits p.shielded here.trace config.full config.residual here.wireAt
+      (config.saplingGate plan))
     (retry : ActiveBatch config plan retryStart) {calls}
     (retryTrace : RunTrace h retry.live retry.limits p.shielded retry.trace config.full config.residual
-      retry.wireAt retry.wireDone retry.wireResult calls)
+      (config.saplingGate plan) retry.wireAt retry.wireDone retry.wireResult calls)
     (call : OwnerCall h retry.live) (member : call ∈ calls) {cert}
     (conditional : call.result = .ok (.inr cert))
     (scripts : ∀ (a : ScriptsAt p plan.owner.session plan.owner.candidate (config.run plan) s)
@@ -36,10 +37,10 @@ theorem compare_with_conditional_retry {p h} {config : BatchCollector p h}
       (∃ f, a.answer = .error f ∧ Refusal f) ∨ (∃ f, b.answer = .error f ∧ Refusal f)) :
     CollectionVerdict p.scripts.pq.identity plan audited serial ∧ retryStart ≠ s := by
   have modeHere (a : ActiveBatch config plan s) :
-      StrictCalls h a.live a.limits p.shielded a.trace config.full config.residual a.wireAt := by
+      StrictCalls h a.live a.limits p.shielded a.trace config.full config.residual a.wireAt (config.saplingGate plan) := by
     rw [← here.unique a]
     exact hereStrict
-  refine ⟨native_collectors bounded off auditRun serialRun ⟨scripts,modeHere,shielded,source,recovery⟩,?_⟩
+  refine ⟨native_collectors bounded off nativeSapling auditRun serialRun ⟨scripts,modeHere,shielded,source,recovery⟩,?_⟩
   intro same
   subst retryStart
   have strict := modeHere retry _ _ _ retryTrace call member

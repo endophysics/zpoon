@@ -3,6 +3,7 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8LocalSapling
 import all Zcash.Runtime.NU8RedJubjubCollector
 import all Zcash.Runtime.NU8RedJubjubAttempt
 import all Zcash.Runtime.NU8BatchPublication
@@ -31,16 +32,17 @@ The proof exposes the actual closure, not a second implementation. -/
 structure BatchCollector (p : Providers) (h : NU8BatchOwner.Handle) where private mk ::
   log : Log
   observe : NU8RedJubjub.Observers
+  private localTrace : NU8LocalSapling.Trace
   private lifetime : IO.Ref (Option BatchLifetime)
 
 def BatchCollector.run {p h} (c : BatchCollector p h) :=
-  collectBatch p h c.log c.observe c.lifetime
+  collectBatch p h c.log c.observe c.localTrace c.lifetime
 
 /-- Refer to the collector in the worker readback configuration, with its
 actual private lifetime reference and signature observers. -/
 def BatchCollector.ofConfiguration (config : NU8BatchPublication.Configuration)
     (p : Providers) (h : NU8BatchOwner.Handle) : BatchCollector p h :=
-  ⟨config.log,config.observe p,config.lifetime⟩
+  ⟨config.log,config.observe p,config.localSapling,config.lifetime⟩
 
 theorem batch_backend {config : NU8BatchPublication.Configuration} {p h session} :
     (BatchCollector.ofConfiguration config p h).run = (config.backend p session h).collect := by
@@ -227,6 +229,14 @@ def BatchCollector.full {p h} (config : BatchCollector p h) : NU8BatchWire.Extra
 def BatchCollector.residual {p h} (config : BatchCollector p h) : NU8BatchWire.ExtraCheck :=
   batchResidualCheck config.observe
 
+def BatchCollector.saplingGate {p h} (config : BatchCollector p h) (plan : Parallel.Plan) :
+    Option NU8LocalSapling.Gate :=
+  p.localSapling.map fun keys => NU8LocalSapling.check keys plan.owner.session plan.mixed config.localTrace
+
+theorem BatchCollector.saplingGate_none {p h} (config : BatchCollector p h) (plan : Parallel.Plan)
+    (nativeSapling : p.localSapling = none) : config.saplingGate plan = none := by
+  simp only [BatchCollector.saplingGate,nativeSapling,Option.map_none]
+
 noncomputable def shieldedPrefix (p : Providers) (empty : Bool) :
     IO (NU8MixedShieldedWire.Limits × IO.Ref (List Json)) := do
   let trace ← IO.mkRef []
@@ -269,7 +279,8 @@ structure ActiveBatch {p : Providers} {h : NU8BatchOwner.Handle} (config : Batch
   installed : batchPrefix config plan scripts.done = .ok (live,limits,trace) wireAt
   wireDone : World
   wireResult : Except Failure (List (Batch.Reply plan))
-  wire : NU8BatchWire.run h live limits p.shielded trace config.full config.residual wireAt = .ok wireResult wireDone
+  wire : NU8BatchWire.run h live limits p.shielded trace config.full config.residual
+    (config.saplingGate plan) wireAt = .ok wireResult wireDone
   logDone : World
   logged : batchWireLog config.log trace wireResult wireDone = .ok () logDone
 
@@ -311,15 +322,7 @@ structure NativeShielded (p : Providers) (session : Nat) (log : Log) (candidate 
   logDone : World
   logged : nativeWireLog log trace exited = .ok () logDone
 
-@[expose] def nativeWireFailure : String → Failure
-  | "limit" => .operational "shielded representation"
-  | "timeout" => .operational "shielded timeout"
-  | "capability" => .operational "shielded capability"
-  | "unsupported" => .unsupported "shielded request"
-  | "operational" => .operational "shielded provider"
-  | "foreign" => .stale "shielded association"
-  | "invalid" => .rejected "shielded input"
-  | e => .provider ("shielded: " ++ e)
+@[expose] def nativeWireFailure : String → Failure := NU8LocalSapling.wireFailure
 
 def nativeGuard (p : Providers) (plan : MixedShielded.Plan) (es : List MixedShielded.Evidence) :=
   (shieldedCheck p plan es).result
@@ -573,7 +576,10 @@ theorem ordinary_reached {p : Providers} {session log candidate plan s t result}
     case' neg => obtain ⟨⟨⟩,wireAt,reset,ran⟩ := returned_bind ran
     all_goals
       obtain ⟨received,exited,wire,ran⟩ := returned_bind ran
-      simp only [ordinaryEngines] at wire
+      simp only [ordinaryEngines,nativeBundles] at wire
+      obtain ⟨native,exited,wire,mapped⟩ := returned_bind wire
+      rw [← (EST.Out.ok.inj mapped).2] at ran
+      have received_eq := (EST.Out.ok.inj mapped).1.symm
       have prepared : shieldedPrefix p (MixedShielded.jobs plan).isEmpty stage.done = .ok (limits,trace) wireAt := by
         change shieldedPrefix p (MixedShielded.jobs plan).isEmpty atScripts = _
         simp only [shieldedPrefix,bind_ok allocated,bind_ok limit,emptyJobs,Bool.false_eq_true,↓reduceIte]
@@ -584,25 +590,18 @@ theorem ordinary_reached {p : Providers} {session log candidate plan s t result}
       case' neg => obtain ⟨⟨⟩,loggedAt,logged,ran⟩ := returned_bind ran
     all_goals
       let active : NativeShielded p session log candidate plan s :=
-        ⟨stage,rfl,checked,gate,limits,trace,_,prepared,exited,received,wire,loggedAt,by
+        ⟨stage,rfl,checked,gate,limits,trace,_,prepared,exited,native,wire,loggedAt,by
           simp only [nativeWireLog,logShielded,bind_ok read,empty,Bool.false_eq_true,↓reduceIte]
           first | rfl | exact logged⟩
       refine ⟨active,?_⟩
-      cases received with
+      cases native with
       | error f =>
         change result = .error (nativeWireFailure f)
-        generalize stuck : (Except.error f : Except String (List MixedShielded.Evidence × List Json)) = x at ran
-        split at ran
-        all_goals
-          first
-          | have value := (EST.Out.ok.inj ran).1.symm
-            injection stuck with same
-            subst f
-            apply value.trans
-            first | rfl | (unfold nativeWireFailure; split <;> first | rfl | contradiction)
-          | cases stuck
+        rw [received_eq] at ran
+        exact (EST.Out.ok.inj ran).1.symm
       | ok pair =>
         obtain ⟨es,rows⟩ := pair
+        rw [received_eq] at ran
         change match nativeGuard p plan es with
           | .error f => result = .error f
           | .ok () => RecoveryTail p candidate.job (ordinary p session log candidate plan) s

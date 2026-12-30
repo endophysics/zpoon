@@ -8,6 +8,7 @@ open Zcash.Runtime NU8StrictAdapters NU8StrictVerdicts
 /-- The selected collector is obtained by the public configuration lemma.
 The client does not supply a collection/validation comparison as a premise. -/
 example {audit normal : NU8BatchPublication.Configuration} {p h session ref q past s o t u a b}
+    (nativeSapling : p.localSapling = none)
     (shared : SharedIO (audit.backend p session h).ordinary (selectedBackend normal p session h ref) q past)
     (primitives : PreparedSelected audit p h session normal.log (configuredObservers normal p)
       (selectedBackend normal p session h ref) q past s o)
@@ -17,10 +18,10 @@ example {audit normal : NU8BatchPublication.Configuration} {p h session ref q pa
     (auditRun : validateBatchM (audit.backend p session h) q s = .ok (.ok a) t)
     (normalRun : validateM (selectedBackend normal p session h ref) q o = .ok (.ok b) u) :
     a.after = b.after :=
-  (validateIO_strict_selected configured_selected shared primitives frame start auditRun normalRun).state_eq
+  (validateIO_strict_selected nativeSapling (configured_selected nativeSapling) shared primitives frame start auditRun normalRun).state_eq
 
 private def localWorkers (p : NU8Acceptance.Providers) : NU8Acceptance.Providers :=
-  { p with workers := some 2, localRedJubjub := true, localSinsemilla := true }
+  { p with workers := some 2, localRedJubjub := true, localSinsemilla := true, localSapling := none }
 
 /-- An eligible negative can be reported by the audit wire as an authorization
 error and by the local-signature join as an input error. In the parallel
@@ -43,7 +44,7 @@ example {audit normal : NU8BatchPublication.Configuration} {p h session ref q pa
       (validateM (selectedBackend normal (localWorkers p) session h ref) q) s o t u
       (.error (.rejected "shielded authorization")) (.error (.rejected "shielded input")) ∧
     verdict (.rejected "shielded authorization") ≠ verdict (.rejected "shielded input") :=
-  ⟨validateIO_strict_selected configured_selected shared primitives frame start auditRun normalRun, by decide⟩
+  ⟨validateIO_strict_selected rfl (configured_selected rfl) shared primitives frame start auditRun normalRun, by decide⟩
 
 #print axioms Zcash.Runtime.NU8StrictAdapters.selected_collectors
 #print axioms Zcash.Runtime.NU8StrictAdapters.validateIO_strict_selected

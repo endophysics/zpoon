@@ -7,6 +7,7 @@ import all Zcash.Runtime.NU8StrictVerdicts
 import all Zcash.Runtime.NU8BatchWireTrace
 import Zcash.Primitives.EthLib.Base.Proofs.MapM
 import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8LocalSapling
 import all Zcash.Runtime.NU8RedJubjub
 import all Zcash.Runtime.NU8RedJubjubProofs
 import all Zcash.Runtime.NU8RedJubjubCollector
@@ -34,7 +35,7 @@ def baseCollect (p : Providers) (session : Nat) (log : NU8StrictCollector.Log)
   else NU8RedJubjub.ordinaryCollect p session log
 
 def postPallas (p : Providers) : Bool :=
-  !p.localRedJubjub && !gateBeforeRecovery p && (p.localSinsemilla || p.redpallas.isSome)
+  p.localSapling.isNone && !p.localRedJubjub && !gateBeforeRecovery p && (p.localSinsemilla || p.redpallas.isSome)
 
 /-- The additional observer is used only when the production worker runs
 local RedPallas *after* collection. Local Sinsemilla uses the same inspector.
@@ -69,7 +70,9 @@ def recoveryEngine : Option NU8ParallelPool.Pool → NU8Recovery.Selection → S
   | some pool => NU8ParallelWire.recoverySelected pool
 
 def shieldedEngine (p : Providers) (session : Nat) (observe : NU8RedJubjub.Observers)
-    (pool : Option NU8ParallelPool.Pool) : NU8RedJubjub.Bundles :=
+    (pool : Option NU8ParallelPool.Pool) :
+    Limits → String → MixedShielded.Plan → IO.Ref (List Json) →
+      IO (Except String (List MixedShielded.Evidence × List Json)) :=
   if p.localRedJubjub then NU8RedJubjub.run session pool observe
   else match pool with
     | none => NU8MixedShieldedWire.runWithTrace
@@ -77,7 +80,7 @@ def shieldedEngine (p : Providers) (session : Nat) (observe : NU8RedJubjub.Obser
 
 private def engines (p : Providers) (session : Nat) (observe : NU8RedJubjub.Observers)
     (pool : Option NU8ParallelPool.Pool) : NU8Acceptance.Engines :=
-  ⟨scriptEngine pool,shieldedEngine p session observe pool,recoveryEngine pool⟩
+  ⟨scriptEngine pool,nativeBundles (shieldedEngine p session observe pool),recoveryEngine pool⟩
 
 def requestId (session : Nat) (c : Economics.Candidate) : String := s!"{session}:{c.original.input.job}"
 
@@ -187,10 +190,10 @@ private theorem base_reached {p session log observe c plan s t out}
     cases localMode : p.localRedJubjub <;>
       simpa only [baseCollect,NU8RedJubjub.configuredCollect,NU8RedJubjub.ordinaryCollect,
         workers,localMode,Bool.false_eq_true,↓reduceIte,NU8Acceptance.collect,ordinaryEngines,
-        engines,scriptEngine,shieldedEngine,recoveryEngine] using ran
+        collectComparison,engines,scriptEngine,shieldedEngine,recoveryEngine] using ran
   | some width =>
     have scheduled : NU8Acceptance.schedule p session width log c plan
-        (if p.localRedJubjub then some observe else none) s = .ok out t := by
+        (if p.localRedJubjub then some observe else none) none s = .ok out t := by
       cases localMode : p.localRedJubjub <;>
         simpa only [baseCollect,NU8RedJubjub.configuredCollect,NU8RedJubjub.ordinaryCollect,
           workers,localMode,Bool.false_eq_true,↓reduceIte] using ran
@@ -270,30 +273,27 @@ private theorem ordinary_reached {p session log observe c plan s t out}
             simpa only [resetShielded,emptyJobs,Bool.false_eq_true,↓reduceIte] using resetLimit
         all_goals
           obtain ⟨answer,wireDone,exchanged,ran⟩ := returned_bind ran
+          simp only [engines,nativeBundles] at exchanged
+          obtain ⟨native,wireDone,exchanged,mapped⟩ := returned_bind exchanged
+          rw [← (EST.Out.ok.inj mapped).2] at ran
+          have mappedValue := (EST.Out.ok.inj mapped).1.symm
           let active : OrdinaryShielded p session log observe c plan s :=
             ⟨stage,_,reset,loggedAt,logged,charged,gate,trace,allocated,allocation,
-              limits,readAt,limitRead,_,limitReset,answer,wireDone,exchanged⟩
+              limits,readAt,limitRead,_,limitReset,native,wireDone,exchanged⟩
           refine .inr (.inr ⟨active,?_⟩)
           obtain ⟨diagnostics,readRows,gotRows,ran⟩ := returned_bind ran
           by_cases emptyRows : diagnostics.isEmpty = true <;> simp only [emptyRows,↓reduceIte] at ran
           case' neg => obtain ⟨⟨⟩,_,logRows,ran⟩ := returned_bind ran
         all_goals
-          cases answer with
+          cases native with
           | error f =>
             have failed : active.answer = .error f := rfl
-            suffices eq : out = .error (nativeWireFailure f) from eq.symm ▸ OrdinaryResult.shieldedError failed
-            generalize stuck : (Except.error f : Except String (List MixedShielded.Evidence × List Json)) = x at ran
-            split at ran
-            all_goals
-              first
-              | have value := (EST.Out.ok.inj ran).1.symm
-                injection stuck with same
-                subst f
-                apply value.trans
-                first | rfl | (unfold nativeWireFailure; split <;> first | rfl | contradiction)
-              | cases stuck
+            rw [mappedValue] at ran
+            have eq : out = .error (nativeWireFailure f) := (EST.Out.ok.inj ran).1.symm
+            exact eq.symm ▸ OrdinaryResult.shieldedError failed
           | ok pair =>
             obtain ⟨es,rows⟩ := pair
+            rw [mappedValue] at ran
             replace ran := skipPure ran
             by_cases emptyResult : rows.isEmpty = true <;> simp only [emptyResult,↓reduceIte] at ran
             case' pos => obtain ⟨⟨⟩,_,loggedResult,ran⟩ := returned_bind ran
@@ -871,11 +871,11 @@ structure SelectedPrimitives {p h} (config : BatchCollector p h) (plan : Paralle
     (b : OrdinaryScripts p plan.owner.session log plan.owner.candidate plan.mixed o),
     a.reply.answers = b.reply.answers ∧ a.reply.old = b.reply.old
   owner : ∀ (a : ActiveBatch config plan s),
-    StrictCalls h a.live a.limits p.shielded a.trace config.full config.residual a.wireAt
+    StrictCalls h a.live a.limits p.shielded a.trace config.full config.residual a.wireAt (config.saplingGate plan)
   packets : ∀ (a : ActiveBatch config plan s)
     (b : OrdinaryShielded p plan.owner.session log observe plan.owner.candidate plan.mixed o)
     reqs packets next calls, NU8BatchWire.requestsFor plan a.limits = .ok reqs →
-    NU8MixedShieldedWire.collectWithTrace a.limits p.shielded (reqs.map (·.packet)) a.trace a.wireAt =
+    NU8MixedShieldedWire.collectWithTrace a.limits p.shielded (reqs.filterMap (·.packet)) a.trace a.wireAt =
       .ok (.ok packets) next →
     Visits h a.live config.full config.residual (reqs.zip packets) next a.wireDone a.wireResult calls →
     ∀ (i : Nat) (r : Request plan) packet n, (reqs.zip packets)[i]? = some (r,packet) →
@@ -919,12 +919,12 @@ private theorem slot_job {p : Parallel.Plan} {steps : List (Request p × Json)} 
 private theorem wire_success_contra {p h} {config : BatchCollector p h} {plan s o log obs rows i j n}
     (a : ActiveBatch config plan s) (ok : a.wireResult = .ok rows)
     (b : OrdinaryShielded p plan.owner.session log obs plan.owner.candidate plan.mixed o)
-    (laws : SelectedPrimitives config plan log obs s o)
+    (laws : SelectedPrimitives config plan log obs s o) (nativeSapling : p.localSapling = none)
     (job : plan.shielded[i]? = some j) (seen : PacketAt b i n)
     (bad : BadSite p.localRedJubjub obs (0+i) j n) : False := by
   obtain ⟨calls,flow⟩ := NU8BatchWire.wire_returned a.wire
   have onStart := laws.owner a _ _ calls flow
-  rw [ok] at flow
+  rw [config.saplingGate_none plan nativeSapling,ok] at flow
   generalize beginning : a.wireAt = entered at flow
   generalize ending : a.wireDone = exited at flow
   cases flow with
@@ -963,7 +963,7 @@ private theorem wire_success_contra {p h} {config : BatchCollector p h} {plan s 
 private theorem wire_compared {p h} {config : BatchCollector p h} {plan s o log obs es} {packets : List Json}
     (a : ActiveBatch config plan s)
     (b : OrdinaryShielded p plan.owner.session log obs plan.owner.candidate plan.mixed o)
-    (laws : SelectedPrimitives config plan log obs s o)
+    (laws : SelectedPrimitives config plan log obs s o) (nativeSapling : p.localSapling = none)
     (count : packets.length = plan.shielded.length) (decoded : packets.mapM decodeEvidence = .ok es)
     (sites : ∀ i n, packets[i]? = some n → PacketAt b i n) :
     WireVerdict plan plan.shielded 0 es a.wireResult ∧
@@ -971,11 +971,13 @@ private theorem wire_compared {p h} {config : BatchCollector p h} {plan s o log 
         Pallas.prepareJob Zcash.Validation.Historical.Pallas.realization j ≠ .error (.rejected reason)) := by
   obtain ⟨calls,flow⟩ := NU8BatchWire.wire_returned a.wire
   have onStart := laws.owner a _ _ calls flow
+  rw [config.saplingGate_none plan nativeSapling] at flow
   generalize beginning : a.wireAt = entered at flow
   generalize ending : a.wireDone = exited at flow
   generalize answer : a.wireResult = out at flow ⊢
   cases flow with
-  | requests failed => exact ⟨.stopped (by simp [Refusal,NU8BatchWire.wireFailure,NU8BatchWire.wireError]),by simp⟩
+  | requests failed => exact ⟨.stopped (by simp [Refusal,NU8BatchWire.wireFailure,NU8BatchWire.wireError,
+      NU8LocalSapling.wireFailure]),by simp⟩
   | exchange built refused => exact ⟨.stopped (wire_failure_refusal (exchange_noninvalid refused)),by simp⟩
   | rows built received visited =>
     rename_i requests responses next
@@ -1034,7 +1036,10 @@ private theorem post_negative {p plan build reason answers checked}
     CollectionVerdict build plan (.error (.rejected reason)) (postInspect p plan.mixed (.ok answers)) := by
   unfold postInspect
   split
-  · have negative : MixedShielded.finish plan.mixed answers.shielded = .error .invalid := rows.scan_eq.symm
+  · have scanned : MixedShielded.scan plan.shielded answers.shielded = .error .invalid := rows.scan_eq.symm
+    have negative : MixedShielded.finish plan.mixed answers.shielded = .error .invalid := by
+      change MixedShielded.scan (MixedShielded.jobs plan.mixed) answers.shielded = _ at scanned
+      simp only [MixedShielded.finish,scanned,bind,Except.bind]
     obtain ⟨f,checked⟩ := local_negative negative
     simp only [Except.bind,checked,Except.map]
     exact collector_errors
@@ -1077,7 +1082,7 @@ private theorem compare_active {p h} {config : BatchCollector p h} {plan s o log
           (·.map fun replies => ⟨a.scripts.reply.answers,a.scripts.reply.old,rows,replies⟩) strict)
     (b : OrdinaryShielded p plan.owner.session log obs plan.owner.candidate plan.mixed o)
     (ordinaryTail : OrdinaryResult b original)
-    (laws : SelectedPrimitives config plan log obs s o) :
+    (laws : SelectedPrimitives config plan log obs s o) (nativeSapling : p.localSapling = none) :
     CollectionVerdict p.scripts.pq.identity plan strict (postInspect p plan.mixed original) := by
   obtain ⟨sameAnswers,sameOld⟩ := laws.scripts a.scripts b.scripts
   have observed := shielded_rows b
@@ -1089,16 +1094,16 @@ private theorem compare_active {p h} {config : BatchCollector p h} {plan s o log
     | stopped refusal =>
       apply CollectionVerdict.ordinaryStop
       intro reason
-      unfold nativeWireFailure
+      unfold nativeWireFailure NU8LocalSapling.wireFailure
       split <;> simp_all
     | bad job seen negative =>
-      exact ordinary_failed a tail _ (fun _ ok => wire_success_contra a ok b laws job seen negative)
+      exact ordinary_failed a tail _ (fun _ ok => wire_success_contra a ok b laws nativeSapling job seen negative)
   | @guardError es rows f received gate =>
     rw [post_error]
     rw [received] at observed
     cases observed with
     | completed packets count decodes sites =>
-      obtain ⟨wire,source⟩ := wire_compared a b laws count decodes sites
+      obtain ⟨wire,source⟩ := wire_compared a b laws nativeSapling count decodes sites
       generalize stopped : a.wireResult = result at wire tail
       cases wire with
       | stopped stop => exact tail.symm ▸ .strictStop stop
@@ -1111,7 +1116,7 @@ private theorem compare_active {p h} {config : BatchCollector p h} {plan s o log
     rw [rec.received] at observed
     cases observed with
     | completed packets count decodes sites =>
-      obtain ⟨wire,source⟩ := wire_compared a b laws count decodes sites
+      obtain ⟨wire,source⟩ := wire_compared a b laws nativeSapling count decodes sites
       generalize stopped : a.wireResult = result at wire tail
       cases wire with
       | stopped stop => exact tail.symm ▸ .strictStop stop
@@ -1141,6 +1146,7 @@ private theorem compare_active {p h} {config : BatchCollector p h} {plan s o log
 parallel path. Rejection at the local join need not share the diagnostic of
 the audit wire. Operational failures retain their exact constructor/value. -/
 theorem selected_collectors {p h} {config : BatchCollector p h} {plan s t o u log obs action strict serial}
+    (nativeSapling : p.localSapling = none)
     (audit : config.run plan s = .ok strict t)
     (ordinaryRun : selectedCollect p plan.owner.session log obs action plan.owner.candidate plan.mixed o =
       .ok serial u)
@@ -1162,7 +1168,7 @@ theorem selected_collectors {p h} {config : BatchCollector p h} {plan s t o u lo
       have eq := same_script_gate (p := p) (c := plan.owner.candidate) answers old
       rw [a.transparent,gate] at eq
       cases eq
-    · exact compare_active a tail b rest laws
+    · exact compare_active a tail b rest laws nativeSapling
 
 /-- Compare primitive observations only after the actual preparation and
 header/milestone prefix on each lane, for the plan freshly made there. -/
@@ -1179,6 +1185,7 @@ header/milestone prefix on each lane, for the plan freshly made there. -/
 the selected production collector and adapter. The effect-frame and primitive
 meanings are explicit; completed acceptance compares the whole `State`. -/
 theorem validateIO_strict_selected {p h session config log obs action normal q past s o t u strict serial}
+    (nativeSapling : p.localSapling = none)
     (collector : normal.collect = selectedCollect p session log obs action)
     (shared : SharedIO (NU8BatchPublication.Configuration.backend config p session h).ordinary normal q past)
     (primitives : PreparedSelected config p h session log obs normal q past s o)
@@ -1198,7 +1205,7 @@ theorem validateIO_strict_selected {p h session config log obs action normal q p
   have laws := primitives c w ss oo strictEntry ordinaryEntry linked
   rw [backend_build]
   rw [← batch_backend] at left
-  exact selected_collectors left (by simpa only [backend_session,Parallel.Plan.ofPrepared] using right) laws
+  exact selected_collectors nativeSapling left (by simpa only [backend_session,Parallel.Plan.ofPrepared] using right) laws
 
 /-- The observers selected from the live worker options and per-attempt
 signature logs. Their effects are not used to compute a decision. -/
@@ -1213,15 +1220,17 @@ def selectedBackend (config : NU8BatchPublication.Configuration) (p : Providers)
   let base := (config.backend p session h).ordinary
   if postPallas p then NU8RedPallas.observed ref base else base
 
-theorem configured_base {config : NU8BatchPublication.Configuration} {p session h} :
+theorem configured_base {config : NU8BatchPublication.Configuration} {p session h}
+    (nativeSapling : p.localSapling = none) :
     (config.backend p session h).ordinary.collect =
       baseCollect p session config.log (configuredObservers config p) := by
   unfold NU8BatchPublication.Configuration.backend baseCollect configuredObservers
   unfold NU8RedJubjub.configuredCollect NU8RedJubjub.ordinaryCollect
   cases p.localPedersen <;> cases p.localSinsemilla <;> cases p.localRedJubjub <;> cases p.workers <;>
-    simp only [Bool.false_eq_true,↓reduceIte] <;> rfl
+    simp only [nativeSapling,Bool.false_eq_true,↓reduceIte] <;> rfl
 
-theorem configured_selected {config : NU8BatchPublication.Configuration} {p session h ref} :
+theorem configured_selected {config : NU8BatchPublication.Configuration} {p session h ref}
+    (nativeSapling : p.localSapling = none) :
     (selectedBackend config p session h ref).collect =
       selectedCollect p session config.log (configuredObservers config p) (NU8RedPallas.observe ref) := by
   unfold selectedBackend selectedCollect
@@ -1229,9 +1238,9 @@ theorem configured_selected {config : NU8BatchPublication.Configuration} {p sess
   · rename_i chosen
     simp only [chosen,↓reduceIte]
     unfold NU8RedPallas.observed RedPallas.withObserver
-    rw [configured_base]
+    rw [configured_base nativeSapling]
   · rename_i notChosen
     simp only [notChosen,↓reduceIte]
-    exact configured_base
+    exact configured_base nativeSapling
 
 end Zcash.Runtime.NU8StrictAdapters
