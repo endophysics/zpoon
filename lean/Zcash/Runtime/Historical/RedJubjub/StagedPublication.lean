@@ -1,0 +1,576 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Runtime.Historical.MixedBlockProbe
+import all Zcash.Runtime.Historical.RedJubjub.Gate
+import all Zcash.Validation.Historical.Ironwood.LocalFinishProofs
+import all Zcash.Validation.Historical.MixedBlockValidationProofs
+import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+public import Zcash.Runtime.Historical.BranchIO
+public import Zcash.Validation.Historical.Ironwood.LocalFinishProofs
+
+public section
+
+namespace Zcash.Runtime.Historical.RedJubjub
+
+open MixedBlockProbe Zcash.Validation.Historical
+open Zcash.Validation.Historical.MixedBlockValidation (Accepted SproutReady)
+open Zcash.Validation.Historical.Ironwood (Finished ProofMode)
+open Zcash.Primitives Zcash.Primitives.Historical
+open Zcash.Commitments.History (HashCall Plan)
+open Zcash.Runtime.Historical.BranchProbe (Returned returned_bind)
+
+private abbrev Returns (step : Transport α) (value : α) : Prop := Returned step.run (.ok value)
+
+private theorem transportBind {x : Transport α} {f : α → Transport β} {b : β}
+    (r : Returns (x >>= f) b) : ∃ a, Returns x a ∧ Returns (f a) b := by
+  obtain ⟨s,t,r⟩ := r
+  obtain ⟨a,w,first,rest⟩ := returned_bind (x := x.run) r
+  cases a with
+  | error => cases rest
+  | ok a => exact ⟨a,⟨s,w,first⟩,⟨w,t,rest⟩⟩
+
+private theorem transportPure {a b : α} (r : Returns (pure a) b) : a = b := by
+  obtain ⟨_,_,r⟩ := r
+  exact Except.ok.inj (EST.Out.ok.inj r).1
+
+private theorem transportThrow {e : Refusal} {b : α} (r : Returns (throw e) b) : False := by
+  obtain ⟨_,_,r⟩ := r
+  cases r
+
+private theorem liftRefusal_return {r : Except Refusal α} {a : α} (run : Returns (liftRefusal r) a) : r = .ok a := by
+  obtain ⟨_,_,run⟩ := run
+  exact (EST.Out.ok.inj run).1
+
+private theorem mapLiftRefusal_return {r : Except ε α} {f : ε → Refusal} {a : α}
+    (run : Returns (liftRefusal (r.mapError f)) a) : r = .ok a := by
+  have same := liftRefusal_return run
+  cases r with
+  | error => cases same
+  | ok => exact congrArg Except.ok (Except.ok.inj same)
+
+private theorem stageBind {x : Transport (Except ε α)} {f : α → ExceptT ε Transport β} {b : β}
+    (r : Returns ((ExceptT.mk x >>= f).run) (.ok b)) :
+    ∃ a, Returns x (.ok a) ∧ Returns (f a).run (.ok b) := by
+  obtain ⟨a,issued,resumed⟩ := transportBind r
+  cases a with
+  | error e => cases transportPure resumed
+  | ok a => exact ⟨a,issued,resumed⟩
+
+private theorem stageMap {x : Transport α} {f : α → β} {b : β} (r : Returns (f <$> x) b) :
+    ∃ a, Returns x a ∧ f a = b := by
+  obtain ⟨a,got,finished⟩ := transportBind (f := fun a => pure (f a)) r
+  exact ⟨a,got,transportPure finished⟩
+
+private theorem returnedOfExcept {e : Except String α} {a : α} (r : Returned (IO.ofExcept e) a) : e = .ok a := by
+  obtain ⟨_,_,r⟩ := r
+  cases e with
+  | error => cases r
+  | ok v => exact congrArg Except.ok (EST.Out.ok.inj r).1
+
+private theorem returnedPure {a b : α} {s t}
+    (r : (pure a : IO α) s = .ok b t) : a = b := (EST.Out.ok.inj r).1
+
+private theorem returnedStep {x : IO α} {f : α → IO β} {b}
+    (r : Returned (x >>= f) b) : ∃ a, Returned x a ∧ Returned (f a) b := by
+  obtain ⟨s,t,r⟩ := r
+  obtain ⟨a,w,first,rest⟩ := returned_bind r
+  exact ⟨a,⟨s,w,first⟩,⟨w,t,rest⟩⟩
+
+private theorem gate_returned {check mode keys send history notes sapling job noteJob scope receipts sprout}
+    {out : Finished check}
+    (ran : Returns ((useLocal check mode keys).staged send history notes sapling job noteJob scope receipts sprout)
+      (.ok out)) :
+    Returns (Ironwood.finishLocalProofsM check mode keys send history notes sapling job noteJob scope receipts sprout)
+      (.ok out) := by
+  unfold useLocal at ran
+  obtain ⟨value,run,done⟩ := transportBind ran
+  cases value with
+  | error e =>
+    cases e with
+    | validation => cases transportPure done
+    | sapling e => cases e <;> exact (transportThrow done).elim
+    | action => exact (transportThrow done).elim
+  | ok v =>
+    cases Except.ok.inj (transportPure done)
+    exact run
+
+private theorem stagedChecks {check mode keys send history notes sapling job noteJob scope receipts sprout}
+    {out : Finished check}
+    (ran : Returns (Ironwood.finishLocalProofsM check mode keys send history notes sapling job noteJob scope receipts sprout)
+      (.ok out)) :
+    ∃ bound, Returns (MixedBlockValidation.finishBoundM (mode.receiptMode keys.isSome) send history notes sapling
+      job noteJob scope receipts sprout) (.ok bound) ∧ bound.val = out.result ∧
+      out.result.checked.scope = scope ∧ out.SaplingChecked keys ∧ out.ActionChecked mode := by
+  cases s : Ironwood.checkSapling keys scope with
+  | error => simp only [Ironwood.finishLocalProofsM, s] at ran; cases transportPure ran
+  | ok si =>
+    cases a : Ironwood.checkAction check mode scope with
+    | error => simp only [Ironwood.finishLocalProofsM, s, a] at ran; cases transportPure ran
+    | ok ai =>
+      cases g : Ironwood.sproutGuard (mode.receiptMode keys.isSome) scope receipts sprout with
+      | error => simp only [Ironwood.finishLocalProofsM, s, a, g] at ran; cases transportPure ran
+      | ok u =>
+        cases u
+        simp only [Ironwood.finishLocalProofsM, s, a, g] at ran
+        obtain ⟨result,issued,joined⟩ := stageMap ran
+        cases result with
+        | error e => simp [Ironwood.complete, Except.bind, Except.mapError, bind] at joined
+        | ok bound =>
+          obtain ⟨same,scopeEq,ss,aa⟩ := Ironwood.complete_success s a joined
+          exact ⟨bound,issued,Except.ok.inj same,scopeEq,ss,aa⟩
+
+/-- The state installed by the live selected stage has the selected exact
+receipt schedule. This is a shape and occurrence association, not a claim
+that the process supplying the frame performed every native operation. -/
+structure CheckedFinish {check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict}
+    (mode : ProofMode) (keys : Option SaplingGroth16.Keys) (scope : MixedBlockValidation.Prepared)
+    (out : Finished check) : Prop where
+  scope_eq : out.result.checked.scope = scope
+  sapling : out.SaplingChecked keys
+  action : out.ActionChecked mode
+  receipts : ExactNativeReceiptShapes out.result.prepared
+    ((mode.receiptMode keys.isSome).jobs out.result.checked.scope) out.result.receipts
+
+private theorem boundReceipts {mode send history notes sapling job noteJob scope receipts sprout bound}
+    (ran : Returns (MixedBlockValidation.finishBoundM mode send history notes sapling job noteJob scope receipts sprout)
+      (.ok bound)) :
+    bound.val.receipts = receipts ∧ ExactNativeReceiptShapes scope.prepared (mode.jobs scope) receipts := by
+  unfold MixedBlockValidation.finishBoundM at ran
+  obtain ⟨checked,_,ran⟩ := stageBind ran
+  obtain ⟨tree,_,ran⟩ := stageBind ran
+  obtain ⟨computed,_,ran⟩ := stageBind ran
+  obtain ⟨notes,planned,ran⟩ := stageBind ran
+  obtain ⟨modern,_,ran⟩ := stageBind ran
+  obtain ⟨scripts,_,ran⟩ := stageBind ran
+  obtain ⟨v4,_,ran⟩ := stageBind ran
+  obtain ⟨js,_,ran⟩ := stageBind ran
+  obtain ⟨built,_,ran⟩ := stageBind ran
+  obtain ⟨modern,_,ran⟩ := stageBind ran
+  obtain ⟨compared,_,ran⟩ := stageBind ran
+  obtain ⟨completed,_,ran⟩ := stageBind ran
+  obtain ⟨parent,_,ran⟩ := stageBind ran
+  obtain ⟨next,_,ran⟩ := stageBind ran
+  obtain ⟨installed,_,ran⟩ := stageBind ran
+  obtain ⟨after,_,ran⟩ := stageBind ran
+  cases Except.ok.inj (transportPure ran)
+  have folded := (MixedBlockValidation.planNotesFor_success (transportPure planned)).2.2.1
+  have rows := (CheckedHistory.readCompletionFor_ok folded).2
+  exact ⟨rfl, (completeReceipts_success_source_completion _ _ _ _ _ rows).exactShapes⟩
+
+private theorem finish_returned {check mode keys backend trees rounds noteRounds send job scope jobs rows
+    challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback}
+    {out : Finished check}
+    (ran : Returns (finish backend trees rounds noteRounds send job scope jobs rows challenge report recorder
+      concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)))
+      out) :
+    ∃ blake history notes sapling noteJob receipts,
+      Returns (Ironwood.finishLocalProofsM check mode keys blake history notes sapling job noteJob
+        scope receipts sprout) (.ok out) := by
+  unfold finish at ran
+  obtain ⟨_,_,ran⟩ := transportBind ran -- reset the readback
+  obtain ⟨_,_,ran⟩ := transportBind ran -- capture note exchanges for the protected prefix's Script observer
+  obtain ⟨_,_,ran⟩ := transportBind ran -- allocate note-tree job
+  obtain ⟨noteJob,_,ran⟩ := transportBind ran
+  extract_lets afterScript afterJob at ran
+  have synced : Returns (afterJob ()) out := by
+    split at ran
+    · obtain ⟨_,_,ran⟩ := transportBind ran
+      obtain ⟨_,_,ran⟩ := transportBind ran
+      split at ran
+      · exact ran
+      · obtain ⟨_,bad,_⟩ := transportBind ran
+        exact (transportThrow bad).elim
+    · exact ran
+  clear ran
+  dsimp (config := { zeta := false }) only [afterJob] at synced
+  obtain ⟨_,_,ran⟩ := transportBind synced
+  have script : ∃ v, Returns (afterScript v) out := by
+    cases challenge
+    all_goals
+      repeat' first
+        | exact ⟨_,ran⟩
+        | split at ran
+        | obtain ⟨_,_,ran⟩ := transportBind ran
+  obtain ⟨⟨run,checked⟩,ran⟩ := script
+  clear synced
+  dsimp (config := { zeta := false }) only [afterScript] at ran
+  extract_lets recorded postflight selected finishBody detail afterAuth at ran
+  have authorized : ∃ later, Returns (afterAuth later) out := by
+    cases auth
+    all_goals
+      obtain ⟨_,_,ran⟩ := transportBind ran
+      exact ⟨_,ran⟩
+  have postflight_ok (result) (ran : Returns (postflight result) out) : result = .ok out := by
+    cases result <;> dsimp only [postflight] at ran
+    all_goals
+      repeat' first
+        | solve
+          | exact mapLiftRefusal_return ran
+          | exact (transportThrow ran).elim
+        | split at ran
+        | obtain ⟨_,_,ran⟩ := transportBind ran
+  obtain ⟨later,ran⟩ := authorized
+  dsimp (config := { zeta := false }) only [afterAuth] at ran
+  have reached : Returns (finishBody ()) out := by
+    repeat' first
+      | solve
+        | exact ran
+        | cases postflight_ok (.error _) ran
+        | obtain ⟨_,bad,_⟩ := transportBind ran; exact (transportThrow bad).elim
+      | split at ran
+      | obtain ⟨_,_,ran⟩ := transportBind ran
+      | dsimp only at ran
+  dsimp (config := { zeta := false }) only [finishBody] at reached
+  obtain ⟨result,finished,ran⟩ := transportBind reached
+  cases postflight_ok result ran
+  dsimp (config := { zeta := false }) only [selected] at finished
+  obtain ⟨step,run,done⟩ := transportBind finished
+  cases step with
+  | error e => cases transportPure done
+  | ok staged =>
+    obtain ⟨_,_,done⟩ := transportBind done
+    cases Except.ok.inj (transportPure done)
+    exact ⟨_,_,_,_,noteJob,checked,gate_returned run⟩
+
+private theorem finish_checked {check mode keys backend trees rounds noteRounds send job scope jobs rows
+    challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback}
+    {out : Finished check}
+    (ran : Returns (finish backend trees rounds noteRounds send job scope jobs rows challenge report recorder
+      concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)))
+      out) :
+    CheckedFinish mode keys scope out := by
+  obtain ⟨_,_,_,_,_,_,done⟩ := finish_returned ran
+  obtain ⟨bound,accepted,same,scopeEq,ss,aa⟩ := stagedChecks done
+  obtain ⟨returned,shapes⟩ := boundReceipts accepted
+  refine ⟨scopeEq,ss,aa,?_⟩
+  simpa only [MixedBlockValidation.Accepted.prepared, ← same, bound.property, returned] using shapes
+
+private def ReplayAgrees (staged direct : Accepted) : Prop :=
+  sameCompletion direct.completion staged.completion = true ∧
+  sameStateFields direct.after staged.after = true ∧ (direct.checked.combined == staged.checked.combined) = true
+
+private theorem compareAccepted_returned {staged direct observation}
+    (ran : Returned (compareAccepted staged direct) observation) : ReplayAgrees staged direct := by
+  unfold compareAccepted at ran
+  obtain ⟨s,t,ran⟩ := ran
+  by_cases same : (sameCompletion direct.completion staged.completion &&
+      sameStateFields direct.after staged.after && direct.checked.combined == staged.checked.combined) = true
+  · simpa only [ReplayAgrees, Bool.and_eq_true, and_assoc] using same
+  · simp only [same] at ran
+    cases ran
+
+private theorem replay_returned {check mode keys inputs before cursor received a}
+    {out direct : Finished check} {observation}
+    (ran : Returned (replayLocal (useLocal check mode keys) inputs before cursor received a out)
+      (direct,observation)) :
+    ReplayAgrees out.result direct.result ∧
+    ∃ hash sinsemilla pedersen scope sprout,
+      Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen scope out.result.receipts sprout = .ok direct := by
+  unfold replayLocal at ran
+  cases rec : inputs.recorder with
+  | none => obtain ⟨s,t,ran⟩ := ran; simp only [rec] at ran; cases ran
+  | some recorder =>
+    simp only [rec] at ran
+    obtain ⟨_,_,ran⟩ := returnedStep ran
+    obtain ⟨⟨observed,sinsemilla,pedersen⟩,_,ran⟩ := returnedStep ran
+    let hash := if inputs.concrete then Blake2b256.Model.hash else observed
+    have suffix (scope : MixedBlockValidation.Prepared) (sprout : Option (SproutReady scope))
+        (ran : Returned (do
+          let pureFinished ← IO.ofExcept (((useLocal check mode keys).replay hash sinsemilla pedersen scope
+            out.result.receipts sprout).mapError ("pure finish replay: " ++ ·))
+          let observation ← compareAccepted out.result pureFinished.result
+          pure (pureFinished, observation)) (direct,observation)) :
+        ReplayAgrees out.result direct.result ∧
+        ∃ (s : MixedBlockValidation.Prepared) (ready : Option (SproutReady s)),
+          Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen s out.result.receipts ready = .ok direct := by
+      obtain ⟨replayed,checked,ran⟩ := returnedStep ran
+      obtain ⟨report,compared,ran⟩ := returnedStep ran
+      obtain ⟨_,_,ran⟩ := ran
+      obtain ⟨rfl,rfl⟩ := Prod.mk.inj (returnedPure ran)
+      refine ⟨compareAccepted_returned compared, scope, sprout, ?_⟩
+      have ran := returnedOfExcept checked
+      unfold useLocal at ran
+      cases pureDone : Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen scope out.result.receipts sprout with
+      | error e => simp [pureDone, Except.mapError] at ran
+      | ok o => exact congrArg Except.ok (Except.ok.inj (by simpa only [pureDone, Except.mapError] using ran))
+    have replayed : ReplayAgrees out.result direct.result ∧
+        ∃ (s : MixedBlockValidation.Prepared) (ready : Option (SproutReady s)),
+          Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen s out.result.receipts ready = .ok direct := by
+      by_cases concrete : inputs.concrete = true
+      · simp only [concrete, ↓reduceIte] at ran
+        have prep : ∃ (scope : MixedBlockValidation.Prepared) (ready : Option (SproutReady scope)),
+          Returned (do
+            let pureFinished ← IO.ofExcept (((useLocal check mode keys).replay Blake2b256.Model.hash sinsemilla pedersen
+              scope out.result.receipts ready).mapError ("pure finish replay: " ++ ·))
+            let observation ← compareAccepted out.result pureFinished.result
+            pure (pureFinished, observation)) (direct,observation) := by
+          cases sha : inputs.localSha <;> simp only [sha, ↓reduceIte] at ran
+          · obtain ⟨_,_,ran⟩ := returnedStep ran
+            obtain ⟨_,_,ran⟩ := returnedStep ran
+            obtain ⟨scope,_,ran⟩ := returnedStep ran
+            cases sprout : inputs.localSprout <;> simp only [sprout, ↓reduceIte] at ran
+            all_goals
+              obtain ⟨ready,_,ran⟩ := returnedStep ran
+              exact ⟨scope,ready,ran⟩
+          · obtain ⟨_,_,ran⟩ := returnedStep ran
+            obtain ⟨scope,_,ran⟩ := returnedStep ran
+            cases sprout : inputs.localSprout <;> simp only [sprout, ↓reduceIte] at ran
+            all_goals
+              obtain ⟨ready,_,ran⟩ := returnedStep ran
+              exact ⟨scope,ready,ran⟩
+        obtain ⟨scope,ready,ran⟩ := prep
+        exact suffix scope ready (by simpa only [hash, concrete, ↓reduceIte] using ran)
+      · simp only [concrete, Bool.false_eq_true, ↓reduceIte] at ran
+        have hashEq : hash = observed := by simp [hash, concrete]
+        rw [hashEq] at suffix ⊢
+        exact suffix a.1 a.2.1 ran
+    exact ⟨replayed.1, hash, sinsemilla, pedersen, replayed.2⟩
+
+private def StageReturned {route} (admitted : Except Refusal Admission) (finish : Admission → Transport (FinishedBy route))
+    (staged : Except Refusal (FinishedBy route)) : Prop :=
+  match admitted with
+  | .error e => staged = .error e
+  | .ok a => Returned (finish a).run staged
+
+private theorem step_trace {route before cursor received started inputs admitted finish otherReplay step}
+    (ran : Returned
+      (checkedHistoryStep route before cursor received started inputs admitted finish otherReplay) step) :
+    step.published = MixedBlockValidation.publishState before (step.staged.map FinishedBy.accepted) ∧
+      StageReturned admitted finish step.staged ∧
+      ∀ auth a out, (selection : route = some auth) → admitted = .ok a →
+        step.staged = selection.symm ▸ (Except.ok out : Except Refusal (FinishedBy (some auth))) →
+        ∃ direct observation, step.replayed = selection.symm ▸ (some direct : Option (FinishedBy (some auth))) ∧
+          Returned (replayLocal auth inputs before cursor received a out) (direct, observation) := by
+  unfold checkedHistoryStep at ran
+  extract_lets afterStage at ran
+  obtain ⟨staged,issued,ran⟩ :
+      ∃ staged, (match admitted with
+        | .error e => staged = .error e
+        | .ok a => Returned (finish a).run staged) ∧ Returned (afterStage staged) step := by
+    cases admitted <;> (obtain ⟨staged,issued,done⟩ := returnedStep ran)
+    · obtain ⟨_,_,issued⟩ := issued
+      exact ⟨staged,(returnedPure issued).symm,done⟩
+    · exact ⟨staged,issued,done⟩
+  dsimp (config := { zeta := false }) only [afterStage] at ran
+  obtain ⟨clock,_,ran⟩ := returnedStep ran
+  extract_lets elapsed result replay publish finishStep at ran
+  obtain ⟨direct,observation,total,checked,shape⟩ :
+      ∃ direct observation total, Returned replay (direct,observation) ∧
+        step = ⟨staged,direct,observation,MixedBlockValidation.publishState before result,elapsed,total⟩ := by
+    split at ran
+    · obtain ⟨⟨⟨direct,obs⟩,installed,total⟩,timed,ran⟩ := returnedStep ran
+      dsimp only [completeTimed, publish] at timed
+      obtain ⟨seen,checked,timed⟩ := returnedStep timed
+      obtain ⟨posted,value,timed⟩ := returnedStep timed
+      obtain ⟨_,_,timed⟩ := returnedStep timed
+      obtain ⟨_,_,timed⟩ := timed
+      obtain ⟨rfl,rfl,_⟩ := Prod.mk.inj (returnedPure timed)
+      obtain ⟨_,_,value⟩ := value
+      cases returnedPure value
+      obtain ⟨_,_,ran⟩ := ran
+      exact ⟨direct,obs,_,checked,(returnedPure ran).symm⟩
+    · obtain ⟨⟨direct,obs⟩,checked,ran⟩ := returnedStep ran
+      obtain ⟨installed,value,ran⟩ := returnedStep ran
+      obtain ⟨_,_,value⟩ := value
+      cases returnedPure value
+      obtain ⟨_,_,ran⟩ := ran
+      exact ⟨direct,obs,_,checked,(returnedPure ran).symm⟩
+  subst step
+  refine ⟨rfl, ?_, ?_⟩
+  · exact issued
+  intro auth a out sel admission same
+  cases sel
+  cases admission
+  dsimp only at same
+  subst staged
+  dsimp only [replay] at checked
+  obtain ⟨_,_,checked⟩ := returnedStep checked
+  obtain ⟨⟨exactReplay,reported⟩,performed,checked⟩ := returnedStep checked
+  obtain ⟨_,_,checked⟩ := checked
+  exact ⟨exactReplay,reported,(Prod.mk.inj (returnedPure checked)).1.symm,performed⟩
+
+private structure LiveFrame where
+  cursor : Zcash.Encoding.Fields.Cursor
+  receivedAt : Nat
+  started : Nat
+  inputs : ReplayInputs
+  admitted : Except Refusal Admission
+  backend : History.Backend
+  trees : TreeBackends
+  rounds : IO.Ref (Array Lean.Json)
+  noteRounds : IO.Ref (Array Lean.Json)
+  exchange : List Blake2b256.Batch.Request → Transport (List Blake2b256.Batch.Reply)
+  job : Nat
+  challenge : Option String
+  report : Option (IO.Ref Lean.Json)
+  authorize : Admission → Option (List Receipt → Transport (Option Refusal))
+  localNotes : Option LocalNotes
+  localSapling : Option (LocalSapling × IO.Ref (Array Lean.Json))
+  recoveryKeys : Option (LocalRecoveryKeys × IO.Ref (Array Lean.Json × Array Lean.Json))
+  script : ScriptLocal.Profile
+  readback : IO.Ref AuthorizationReadback
+  otherReplay : Except Refusal Accepted → IO (Option Lean.Json)
+
+/-- Arguments already realized by the checked-history actor at its staged
+finish boundary: the original cursor, admission, live transport handles
+and the selected additional replay checks. This is not a second validator
+or an API for importing a state into the session. -/
+def HistoricalFrame := LiveFrame
+
+private abbrev LiveResult (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict)
+    (mode : ProofMode) (keys : Option SaplingGroth16.Keys) := HistoryStep (some (useLocal check mode keys))
+
+/-- The state and both typed finisher results returned by the actor step. -/
+def HistoricalResult := LiveResult
+
+noncomputable def HistoricalResult.installed {check mode keys} (out : HistoricalResult check mode keys) : State :=
+  (show LiveResult check mode keys from out).published
+
+noncomputable def HistoricalResult.finished {check mode keys} (out : HistoricalResult check mode keys) : Option (Finished check) :=
+  (show LiveResult check mode keys from out).staged.toOption
+
+noncomputable def HistoricalResult.replay {check mode keys} (out : HistoricalResult check mode keys) : Option (Finished check) :=
+  (show LiveResult check mode keys from out).replayed
+
+def HistoricalFrame.original (frame : HistoricalFrame) (raw : ByteArray) : Prop :=
+  (show LiveFrame from frame).cursor = ⟨raw, 0, raw.size⟩
+
+/-- Scope of the primitive/source contract for the exact preparation realized
+by this frame. No local proof verdict, replay verdict or installed state is
+assumed. `prepareBlock` is the underlying historical preparation, not a
+second proof verifier. -/
+def HistoricalFrame.prepared (frame : HistoricalFrame) (sha : Sha256.Interpretation)
+    (hash : Blake2b256.Interpretation) (before : State) (scope : MixedBlockValidation.Prepared) : Prop :=
+  let frame : LiveFrame := frame
+  MixedBlockValidation.PreparedSource sha hash before frame.cursor frame.receivedAt scope ∧
+    prepareBlock before scope.commitments.projection.block frame.receivedAt = .ok scope.prepared
+
+/-- The selected specialization of the actual checked-history loop's
+`checkedHistoryStep` and its actual `finish` stage. `useLocal` is the same
+route value selected by `redjubjub_history`, including `.compare`. -/
+noncomputable def historicalStep (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict)
+    (mode : ProofMode) (keys : Option SaplingGroth16.Keys) (before : State) (frame : HistoricalFrame) :
+    IO (HistoricalResult check mode keys) :=
+  let frame : LiveFrame := frame
+  checkedHistoryStep (some (useLocal check mode keys)) before frame.cursor frame.receivedAt frame.started frame.inputs
+    frame.admitted
+    (fun a => finish frame.backend frame.trees frame.rounds frame.noteRounds frame.exchange frame.job
+      a.1 a.2.2.1 a.2.2.2 frame.challenge frame.report frame.inputs.recorder frame.inputs.concrete
+      frame.inputs.localSha (frame.authorize a) frame.localNotes frame.localSapling frame.recoveryKeys frame.script
+      a.2.1 (some (useLocal check mode keys, frame.readback)))
+    frame.otherReplay
+
+def HistoricalFrame.admits (frame : HistoricalFrame) (scope : MixedBlockValidation.Prepared) : Prop :=
+  ∃ a : Admission, (show LiveFrame from frame).admitted = .ok a ∧ scope = a.1
+
+/-- The staged/pure comparisons performed before publication, not
+mathematical equality of the internal representations of the two states. -/
+def HistoricalReplayAgrees := ReplayAgrees
+
+/-- The actual return fixes the installed state, the staged inventories on
+the admitted scope, and the evidence produced by rerunning the same mode
+on the exact stored receipts. In `.compare` the native combined schedule
+and local proof inventory are both required; `.localOnly` uses the
+signature-only replacement schedule at covered occurrences. -/
+theorem historicalStep_completed {check mode keys before frame step out}
+    (ran : Returned (historicalStep check mode keys before frame) step)
+    (success : step.finished = some out) :
+    step.installed = out.result.after ∧
+      (∃ scope, frame.admits scope ∧ CheckedFinish mode keys scope out) ∧
+      ∃ direct, step.replay = some direct ∧ HistoricalReplayAgrees out.result direct.result ∧
+        ∃ hash sinsemilla pedersen scope sprout,
+          Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen scope out.result.receipts sprout =
+            .ok direct := by
+  obtain ⟨published,issued,replayed⟩ := step_trace ran
+  change (step : LiveResult check mode keys).staged.toOption = some out at success
+  have finished : (step : LiveResult check mode keys).staged = .ok out := by
+    cases staged : (step : LiveResult check mode keys).staged with
+    | error => simp [staged, Except.toOption] at success
+    | ok accepted =>
+      rw [staged] at success
+      exact congrArg Except.ok (Option.some.inj success)
+  generalize admissionEq : (show LiveFrame from frame).admitted = admitted at issued replayed
+  cases admitted with
+  | error e =>
+    change (step : LiveResult check mode keys).staged = .error e at issued
+    rw [finished] at issued
+    cases issued
+  | ok a =>
+    have actual := finish_checked (show Returns _ out from finished ▸ issued)
+    obtain ⟨direct,obs,replayEq,replayRan⟩ := replayed (useLocal check mode keys) a out rfl rfl finished
+    refine ⟨?_,
+       ⟨a.1, ⟨a, admissionEq, rfl⟩, actual⟩,
+       direct, replayEq, replay_returned replayRan⟩
+    rw [finished] at published
+    exact published
+
+/-- A returned refusal retains the whole accepted state, independently of
+whether the failure happened before or after a successful provider call. -/
+theorem historicalStep_refused {check mode keys before frame step}
+    (ran : Returned (historicalStep check mode keys before frame) step)
+    (refused : step.finished = none) : step.installed = before := by
+  have publish := (step_trace ran).1
+  change (step : LiveResult check mode keys).staged.toOption = none at refused
+  cases stage : (step : LiveResult check mode keys).staged with
+  | error => simpa only [HistoricalResult.installed, stage, Except.map, MixedBlockValidation.publishState] using publish
+  | ok => simp [stage, Except.toOption] at refused
+
+/-- A successful retry uses the actual state returned by the refused step
+and installs its own checked successor. This is not a liveness guarantee
+or a claim that the two IO executions had identical provider resources. -/
+theorem historicalStep_retry {check mode keys before frame retry stopped next out}
+    (ran : Returned (do
+      let stopped ← historicalStep check mode keys before frame
+      let next ← historicalStep check mode keys stopped.installed retry
+      pure (stopped,next)) (stopped,next))
+    (refused : stopped.finished = none) (success : next.finished = some out) :
+    stopped.installed = before ∧ next.installed = out.result.after ∧
+      ∃ scope, retry.admits scope ∧ CheckedFinish mode keys scope out := by
+  obtain ⟨first,second⟩ := BranchProbe.returned_then ran
+  obtain ⟨installed,checked,_⟩ := historicalStep_completed second success
+  exact ⟨historicalStep_refused first refused,installed,checked⟩
+
+/-- Each checked Action entry belongs to the actual published scope,
+original candidate bytes and supplied parent. Primitive/source correctness
+for the actual preparation and the parent's state invariant remain explicit;
+neither condition supplies a proof verdict or replay result. -/
+theorem historicalStep_original {check mode keys before frame step out sha hash raw}
+    (ran : Returned (historicalStep check mode keys before frame) step)
+    (success : step.finished = some out)
+    (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared sha hash before scope)
+    (parent : StateInvariant before) :
+    ∀ inventory, out.action = some inventory → ∀ site ∈ inventory.val,
+      site.source.Original out.result.prepared out.result.commitments.projection raw := by
+  obtain ⟨_,⟨scope,admitted,staged⟩,_⟩ := historicalStep_completed ran success
+  obtain ⟨originalScope,prepared⟩ := prepare scope admitted
+  change (show LiveFrame from frame).cursor = ⟨raw, 0, raw.size⟩ at original
+  rw [original] at originalScope
+  have source : MixedBlockValidation.PreparedSource sha hash before ⟨raw, 0, raw.size⟩
+      (show LiveFrame from frame).receivedAt out.result.checked.scope := staged.scope_eq.symm ▸ originalScope
+  have prepared : prepareBlock before out.result.commitments.projection.block
+      (show LiveFrame from frame).receivedAt = .ok out.result.prepared := by
+    simpa only [MixedBlockValidation.Accepted.prepared, MixedBlockValidation.Accepted.commitments, staged.scope_eq] using prepared
+  have fold := (prepareBlock_success_foldInvariant _ _ _ _ parent prepared).1
+  intro inventory included site _
+  exact site.original source prepared fold
+
+/-- Comparison retains the native combined authorization for each certified
+Action site, even when Sapling proof and signature verification is local. -/
+theorem CheckedFinish.comparisonReceipt {check keys scope} {out : Finished check}
+    (done : CheckedFinish .compare keys scope out) (site : Ironwood.LocalAuthorization.Site check out.result.checked.scope) :
+    ∃ receipt, (site.source.job, receipt) ∈
+      ((ProofMode.compare.receiptMode keys.isSome).jobs out.result.checked.scope).zip out.result.receipts ∧
+      SourceReceiptShape out.result.prepared site.source.job receipt := by
+  apply ActionAuthorization.receipt_shape_for_member done.receipts
+  cases keys with
+  | none => exact site.scheduled
+  | some keys =>
+    apply Zcash.Validation.Historical.Prepared.mem_residualSaplingJobs.mpr
+    refine ⟨site.scheduled, ?_⟩
+    rw [site.kind]
+    cases site.source.pool <;> decide
+
+end Zcash.Runtime.Historical.RedJubjub
