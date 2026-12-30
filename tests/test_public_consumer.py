@@ -655,10 +655,12 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         self.assertIn(worker, public_consumer.scan_target(source, package, target))
         with self.assertRaisesRegex(ValueError, "non-public dependency"):
             public_consumer.scan_target(source, package, "public_client")
-        for imported in (f"import {worker}", f"import {bridge}\nimport {worker}",
-                         f"import all {bridge}", f"module\nimport {bridge}"):
+        for imported, reason in ((f"import {worker}", "non-public dependency"),
+                                 (f"import {bridge}\nimport {worker}", "non-public dependency"),
+                                 (f"import all {bridge}", "modified Lean import without module"),
+                                 (f"module\nimport {bridge}", "ordinary public imports")):
             source.write_text(imported + "\n")
-            with self.subTest(imported=imported), self.assertRaisesRegex(ValueError, "non-public|ordinary public"):
+            with self.subTest(imported=imported), self.assertRaisesRegex(ValueError, reason):
                 public_consumer.scan_target(source, package, target)
 
     def test_legacy_ironwood_local_client_requires_ordinary_legacy_header(self):
