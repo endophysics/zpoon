@@ -55,6 +55,12 @@ structure HistoricalPrimitives where
     NativeBlockContext → Nat → Zcash.Pools.Orchard.Historical.Bundle → List Output → Prop
   ironwoodAppend : NativeBlockContext → ByteArray → Option (Hash32 × ByteArray)
   ironwoodCoinbaseRecovery : NativeBlockContext → Nat → Option (List RecoveredOutput)
+  /-- All Action SpendAuth signatures and the bundle binding signature, under
+  the post-NU6.3 rules. No aggregate proof verdict is in this contract. -/
+  orchardSignatures : Bool → NativeBlockContext → Nat →
+    Zcash.Pools.Orchard.Historical.Bundle → List Output → Prop
+  ironwoodSignatures : Bool → NativeBlockContext → Nat →
+    Zcash.Pools.Orchard.Historical.Bundle → List Output → Prop
 
 def FaithfulBlockProjection (primitives : HistoricalPrimitives) (raw : ByteArray) (block : Block) : Prop :=
   primitives.parseBlock raw = some block ∧ raw.size = block.rawSize ∧
@@ -93,6 +99,20 @@ def SourceIronwoodVerification (primitives : HistoricalPrimitives) (context : Na
   receipt.sigops = 0 ∧ context.era.hasIronwood = true ∧ ∃ bundle,
     context.block.transactions[job.txIndex]?.bind Transaction.ironwood = some bundle ∧
     primitives.ironwoodProofAndAuthorization .postNu63 (!bundle.enableCrossAddress) context
+      job.txIndex bundle job.previousOutputs
+
+def SourceOrchardSignatures (primitives : HistoricalPrimitives) (context : NativeBlockContext)
+    (job : Job) (receipt : Receipt) : Prop :=
+  receipt.sigops = 0 ∧ context.era.orchardCircuit = some .postNu63 ∧ ∃ bundle,
+    context.block.transactions[job.txIndex]?.bind Transaction.orchard = some bundle ∧
+    primitives.orchardSignatures (!bundle.enableCrossAddress) context
+      job.txIndex bundle job.previousOutputs
+
+def SourceIronwoodSignatures (primitives : HistoricalPrimitives) (context : NativeBlockContext)
+    (job : Job) (receipt : Receipt) : Prop :=
+  receipt.sigops = 0 ∧ context.era.hasIronwood = true ∧ ∃ bundle,
+    context.block.transactions[job.txIndex]?.bind Transaction.ironwood = some bundle ∧
+    primitives.ironwoodSignatures (!bundle.enableCrossAddress) context
       job.txIndex bundle job.previousOutputs
 
 def SourceNativeJob (primitives : HistoricalPrimitives) (context : NativeBlockContext)
@@ -136,5 +156,7 @@ def SourceNativeJob (primitives : HistoricalPrimitives) (context : NativeBlockCo
           receipt.ironwoodRoot = some root ∧ receipt.ironwoodFrontier = some frontier
     | .ironwoodCoinbaseRecovery => receipt.sigops = 0 ∧
         primitives.ironwoodCoinbaseRecovery context job.txIndex = some receipt.recoveredOutputs
+    | .orchardSignatures => SourceOrchardSignatures primitives context job receipt
+    | .ironwoodSignatures => SourceIronwoodSignatures primitives context job receipt
 
 end Zcash.Primitives.Historical

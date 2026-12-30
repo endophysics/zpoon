@@ -167,7 +167,6 @@ def SourceReceiptCompletion (prepared : Prepared) :
                   frontier
                   leafCount := prepared.before.ironwood.current.leafCount + prepared.ironwoodCommitments
                 } }
-          | .ironwoodVerify => completion = tail
           | .historyAuthCommitment =>
               completion = { tail with blockCommitment := receipt.blockCommitment }
           | .orchardCoinbaseRecovery =>

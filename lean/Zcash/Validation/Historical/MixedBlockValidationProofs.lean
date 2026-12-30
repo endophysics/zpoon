@@ -390,6 +390,144 @@ theorem finish_success_steps (blake : Zcash.Primitives.Blake2b256.Interpretation
   exact ⟨header, binding, sameReceipts, read, combined, by
     simp [CheckedHistory.finalize, ordinary, first, last]⟩
 
+/-- Local Sapling completion rejects native authorization payloads even on
+otherwise unrelated receipts. -/
+theorem finishFor_noSaplingAttachments {mode blake sinsemilla pedersen scope receipts result}
+    {sprout : Option (SproutReady scope)} (isLocal : mode.localSapling = true)
+    (accepted : finishFor mode blake sinsemilla pedersen scope receipts sprout = .ok result) :
+    ∀ receipt ∈ result.receipts, receipt.saplingAuthorization = none ∧ receipt.saplingV4Authorization = none := by
+  obtain ⟨_, _, _, _, _, _, returned, _, _, _, _, _, _, _, modern, _, v4, _⟩ :=
+    finishFor_success_checks mode blake scope receipts result accepted
+  intro receipt member
+  rw [returned] at member
+  have absent {α : Type} {attachment : Receipt → Option α}
+      (checked : checkNoAttachment attachment receipts = .ok ()) : attachment receipt = none := by
+    unfold checkNoAttachment at checked
+    split at checked
+    next all => exact Option.isNone_iff_eq_none.mp (List.all_eq_true.mp all receipt member)
+    next => contradiction
+  exact ⟨absent (by simpa [checkModernFor, isLocal] using modern),
+    absent (by simpa [checkV4For, isLocal] using v4)⟩
+
+private theorem finishFor_success_phases (mode : ReceiptMode)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
+    (scope : Prepared) (receipts : List Receipt) (result : Accepted)
+    {sprout : Option (SproutReady scope)}
+    (accepted : finishFor mode blake sinsemilla pedersen scope receipts sprout = .ok result) :
+    ∃ folded selection parent next,
+      checkHeader blake scope = .ok result.checked ∧ result.checked.scope = scope ∧
+      result.receipts = receipts ∧
+      completeReceipts scope.prepared (mode.jobs scope) receipts 0 = .ok folded ∧
+      selectSprout sprout folded = .ok result.completion ∧
+      CheckedHistory.selectWindows scope.prepared = .ok selection ∧
+      CheckedHistory.planCompleted scope.prepared selection result.completion result.checked.combined = .ok parent ∧
+      Plan.eval blake parent = .ok next ∧ Plan.eval blake next = .ok (.ok result.after) := by
+  obtain ⟨notes, parent, next, native, header, binding, returned, planned, built, selected,
+    history, first, last, _⟩ := finishFor_success_checks mode blake scope receipts result accepted
+  obtain ⟨chosen, _, folded, _⟩ := planNotesFor_success planned
+  have nativeEq := (NoteTreeValidation.plan_success built).1
+  have phases : CheckedHistory.planCompleted scope.prepared notes.selected result.completion
+      result.checked.combined = .ok parent := by
+    simp only [planHistory, binding] at history
+    cases checked : CheckedHistory.planCompleted scope.prepared notes.selected
+        result.completion result.checked.combined with
+    | error error => simp [checked] at history
+    | ok plan => simpa [checked] using history
+  exact ⟨notes.native, notes.selected, parent, next, header, binding, returned,
+    (CheckedHistory.readCompletionFor_ok folded).2, nativeEq ▸ selected, chosen, phases, first, last⟩
+
+/-- Completion checks every receipt of the selected schedule, and the two
+history phases install only the completion it actually returns. -/
+theorem finishFor_success_steps (mode : ReceiptMode)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
+    (scope : Prepared) (receipts : List Receipt) (result : Accepted)
+    {sprout : Option (SproutReady scope)}
+    (accepted : finishFor mode blake sinsemilla pedersen scope receipts sprout = .ok result) :
+    ∃ folded, checkHeader blake scope = .ok result.checked ∧ result.checked.scope = scope ∧
+      result.receipts = receipts ∧
+      completeReceipts scope.prepared (mode.jobs scope) receipts 0 = .ok folded ∧
+      selectSprout sprout folded = .ok result.completion ∧
+      result.checked.combined.all (fun value => result.completion.blockCommitment == some value) = true ∧
+      acceptPrepared scope.prepared result.completion = .ok result.after := by
+  obtain ⟨folded, _, _, _, header, binding, returned, exactFold, selected, _, planned, first, last⟩ :=
+    finishFor_success_phases mode blake scope receipts result accepted
+  obtain ⟨_, _, _, _, combined, _, _, _, _, _, installed⟩ :=
+    CheckedHistory.planCompleted_success_stages planned first last
+  exact ⟨folded, header, binding, returned, exactFold, selected, combined,
+    (CheckedHistory.install_sound installed).2⟩
+
+theorem finishFor_success_exact_shapes {mode blake sinsemilla pedersen scope receipts result}
+    {sprout : Option (SproutReady scope)}
+    (accepted : finishFor mode blake sinsemilla pedersen scope receipts sprout = .ok result) :
+    ExactNativeReceiptShapes result.prepared (mode.jobs result.checked.scope) result.receipts := by
+  obtain ⟨folded, _, bound, returned, complete, _, _, _⟩ :=
+    finishFor_success_steps mode blake scope receipts result accepted
+  simpa only [Accepted.prepared, bound, returned] using
+    (completeReceipts_success_source_completion _ _ _ _ folded complete).exactShapes
+
+private theorem selectSprout_preserves_receipt_data {scope : Prepared}
+    {sprout : Option (SproutReady scope)} {folded completion : Completion}
+    (selected : selectSprout sprout folded = .ok completion) :
+    completion = { folded with sprout := completion.sprout, trace := completion.trace } := by
+  cases sprout with
+  | none =>
+      cases Except.ok.inj (by simpa only [selectSprout_none] using selected)
+      cases folded
+      rfl
+  | some ready =>
+      simp only [selectSprout, compareSprout] at selected
+      split at selected
+      · contradiction
+      · split at selected
+        · contradiction
+        · cases Except.ok.inj selected
+          rfl
+
+/-- The selected receipt schedule and exact installation refine their source
+rules. Local proof and signature authorization remain separate obligations. -/
+theorem finishFor_success_source (mode : ReceiptMode)
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared)
+    (receipts : List Receipt) (result : Accepted)
+    (prepared : PreparedSource sha blake state cursor receivedAt scope)
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
+    {sprout : Option (SproutReady scope)}
+    (accepted : finishFor mode blake sinsemilla pedersen scope receipts sprout = .ok result) :
+    SourceWith mode sha blake state cursor receivedAt result := by
+  obtain ⟨folded, header, binding, returned, complete, selected, combined, installed⟩ :=
+    finishFor_success_steps mode blake scope receipts result accepted
+  refine ⟨by simpa only [binding] using prepared, checkHeader_success_source blake scope result.checked header,
+    ⟨folded, ?_, selectSprout_preserves_receipt_data selected⟩, combined, ?_⟩
+  · simpa only [Accepted.prepared, binding, returned] using
+      completeReceipts_success_source_completion _ _ _ _ folded complete
+  · simpa only [Accepted.prepared, binding] using acceptPrepared_success_completion_rules _ _ _ installed
+
+/-- Every selected schedule extends exactly the supplied parent's interpreted
+history and appends the original bytes with the actually installed roots. -/
+theorem finishFor_success_history (mode : ReceiptMode)
+    (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (scope : Prepared)
+    (receipts : List Receipt) (result : Accepted) (blocks : List CheckedHistory.AcceptedOccurrence)
+    (prepared : PreparedSource sha blake state cursor receivedAt scope)
+    (ancestry : CheckedHistory.HistoryOf blake blocks state)
+    {sinsemilla : Sinsemilla} {pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen}
+    {sprout : Option (SproutReady scope)}
+    (accepted : finishFor mode blake sinsemilla pedersen scope receipts sprout = .ok result) :
+    CheckedHistory.HistoryOf blake (blocks ++ [
+      ⟨cursor.bytes.extract cursor.position cursor.limit, result.commitments.projection.block,
+        state.height + 1, CheckedHistory.PoolRoots.ofState result.after⟩]) result.after := by
+  obtain ⟨_, _, _, _, _, binding, _, _, _, choice, planned, first, last⟩ :=
+    finishFor_success_phases mode blake scope receipts result accepted
+  have prior : CheckedHistory.HistoryOf blake blocks scope.prepared.before :=
+    prepared.binding.1.symm ▸ ancestry
+  have extended := CheckedHistory.planCompleted_epoch_step
+    (cursor.bytes.extract cursor.position cursor.limit) prior choice planned first last
+  simpa only [Accepted.commitments, binding, prepared.binding.1, prepared.binding.2.1] using extended
+
 /-- Pure completion composes the checked original header with receipt
 association and the existing accepted-state rules. -/
 theorem finish_success_source
@@ -814,18 +952,30 @@ private theorem checkModernForM_sound (mode : ReceiptMode) (blake : Zcash.Primit
     (job : Nat) (scope : Prepared) (receipts : List Receipt)
     (done : checkModernForM (m := Id) mode exchange job scope receipts = .ok ()) :
     checkModernFor mode blake scope receipts = .ok () := by
-  cases mode
-  · exact SaplingAuthorization.checkM_sound blake exchange truth job _ receipts done
-  · exact done
+  cases isLocal : mode.localSapling with
+  | true =>
+      simpa [checkModernFor, isLocal] using
+        (show checkNoAttachment Receipt.saplingAuthorization receipts = .ok () from by
+          simpa [checkModernForM, isLocal] using done)
+  | false =>
+      simp [checkModernForM, isLocal] at done
+      simpa [checkModernFor, isLocal] using
+        SaplingAuthorization.checkM_sound blake exchange truth job _ receipts done
 
 private theorem checkV4ForM_sound (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (exchange : List Request → List Reply) (truth : ∀ reqs, Truthful blake reqs (exchange reqs))
     (job : Nat) (scope : Prepared) (receipts : List Receipt)
     (done : checkV4ForM (m := Id) mode exchange job scope receipts = .ok ()) :
     checkV4For mode blake scope receipts = .ok () := by
-  cases mode
-  · exact SaplingV4.checkM_sound blake exchange truth job _ _ _ done
-  · exact done
+  cases isLocal : mode.localSapling with
+  | true =>
+      simpa [checkV4For, isLocal] using
+        (show checkNoAttachment Receipt.saplingV4Authorization receipts = .ok () from by
+          simpa [checkV4ForM, isLocal] using done)
+  | false =>
+      simp [checkV4ForM, isLocal] at done
+      simpa [checkV4For, isLocal] using
+        SaplingV4.checkM_sound blake exchange truth job _ _ _ done
 
 private theorem proofInputs_sound (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (exchange : List Request → List Reply) (truth : ∀ reqs, Truthful blake reqs (exchange reqs))
@@ -860,7 +1010,9 @@ theorem finishM_sourceProofInputs
   simpa only [Accepted.prepared, Accepted.commitments, scopeEq, receiptEq] using
     And.intro v4 (Exists.intro inventory joinsplit)
 
-private theorem finishForM_success_truthful (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
+/-- Truthful, associated staging exchanges refine pure completion in the
+same receipt mode, preserving the returned occurrence and installed state. -/
+theorem finishForM_success_truthful (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (exchange : List Request → List Reply) (truth : ∀ requests, Truthful blake requests (exchange requests))
     (historyExchange : HashCall → Request → Except HistoryStaged.Error (List Reply))
     (historyTruth : ∀ call request replies, historyExchange call request = .ok replies →

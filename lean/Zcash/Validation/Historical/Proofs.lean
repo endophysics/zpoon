@@ -656,7 +656,8 @@ theorem successful_receipt_shape (prepared : Prepared) (job : Job) (receipt : Re
     SourceReceiptShape prepared job receipt := by
   cases kind : job.kind <;>
     simp_all [engineReceiptSuccess, successfulReceiptFor, emptyReceiptData, noTreeResult,
-      noModernTrees, zeroCryptoCounts, SourceReceiptShape, SuccessfulNativeReceipt, SourceEmptyReceiptData,
+      actionSignatureData, SourceActionSignatureData, noModernTrees, zeroCryptoCounts,
+      SourceReceiptShape, SuccessfulNativeReceipt, SourceEmptyReceiptData,
       SourceNoTreeResult, SourceNoModernResult, SourceZeroCryptoCounts,
       Zcash.Pools.Orchard.Historical.actionCount]
   all_goals

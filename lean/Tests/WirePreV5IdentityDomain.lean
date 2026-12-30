@@ -127,6 +127,8 @@ private def fallback : Zcash.Primitives.Historical.HistoricalPrimitives where
   historyAppend := fun _ _ _ _ _ => none
   coinbaseRecovery := fun _ _ => none
   orchardProofAndAuthorization := fun _ _ _ _ _ _ => False
+  orchardSignatures := fun _ _ _ _ _ => False
+  ironwoodSignatures := fun _ _ _ _ _ => False
   orchardAppend := fun _ _ => none
   historyAuthCommitment := fun _ _ => none
   orchardCoinbaseRecovery := fun _ _ => none

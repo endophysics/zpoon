@@ -22,9 +22,8 @@ variable {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
 
 /-- The receipt's rank counts only dispatched jobs before its original slot. -/
 def dispatchedOrdinal (mode : ReceiptMode) (prepared : Prepared) (i : Nat) : Nat :=
-  match mode with
-  | .native => i
-  | .localOnly => ((prepared.jobs.take i).filter fun j => j.kind != .sapling).length
+  if mode.localSapling then ((prepared.jobs.take i).filter fun j => j.kind != .sapling).length
+  else i
 
 /-- Distinguish the prepared slot from the selected job and receipt slot. -/
 def ReceiptPosition (mode : ReceiptMode) (result : Accepted) (r : Receipt) (i j : Nat) : Prop :=
@@ -111,17 +110,31 @@ theorem position {mode : ReceiptMode}
   obtain ⟨inPlan, recovery⟩ := List.mem_filter.mp mem
   obtain ⟨i, atJob⟩ := List.getElem?_of_mem inPlan
   let j := dispatchedOrdinal mode result.prepared i
+  have kind : r.job.kind = .coinbaseRecovery := by
+    cases h : r.job.kind <;> first | rfl | rw [h] at recovery; contradiction
+  have atBase : (if mode.localSapling then MixedBlockValidation.residualJobs result.checked.scope
+      else result.prepared.jobs)[j]? = some r.job := by
+    by_cases isLocal : mode.localSapling = true
+    · have kept : (r.job.kind != .sapling) = true := by rw [kind]; rfl
+      simpa [j, dispatchedOrdinal, isLocal, MixedBlockValidation.residualJobs,
+        Prepared.residualSaplingJobs, Accepted.prepared] using getElem?_filter_rank atJob kept
+    · simpa [j, dispatchedOrdinal, isLocal] using atJob
   have atSelected : (mode.jobs result.checked.scope)[j]? = some r.job := by
     cases mode with
-    | native => exact atJob
-    | localOnly =>
-      have notSapling : (r.job.kind != .sapling) = true := by
-        have kind : r.job.kind ≠ .sapling := by
-          intro h
-          rw [h] at recovery
-          contradiction
-        cases h : r.job.kind <;> first | exact (kind h).elim | rfl
-      exact getElem?_filter_rank atJob notSapling
+    | native | localOnly => exact atBase
+    | actionLocal localSapling =>
+      rw [MixedBlockValidation.ReceiptMode.jobs_actionLocal]
+      change (if localSapling then MixedBlockValidation.residualJobs result.checked.scope
+        else result.prepared.jobs)[j]? = some r.job at atBase
+      change (if result.prepared.era.hasIronwood then
+        (if localSapling then MixedBlockValidation.residualJobs result.checked.scope else result.prepared.jobs).map
+          (MixedBlockValidation.residualActionJob result.prepared.era)
+        else (if localSapling then MixedBlockValidation.residualJobs result.checked.scope else result.prepared.jobs))[j]?
+          = some r.job
+      by_cases active : result.prepared.era.hasIronwood = true
+      · rw [ite_eq_left active, List.getElem?_map, atBase]
+        simp [MixedBlockValidation.residualActionJob, kind, active]
+      · rwa [ite_eq_right active]
   obtain ⟨reply, atReply, shape⟩ := shape_at shapes atSelected
   have found : reply ∈ responses result.receipts :=
     List.mem_filter.mpr ⟨List.mem_of_getElem? atReply, by rw [shape.1.1]; exact recovery⟩
@@ -233,7 +246,7 @@ theorem remaining_replace {native : HistoricalPrimitives} (modern : selected res
     cases kind : job.kind <;> first
     | exact False.elim (by have := required kind; simp [modern] at this)
     | simpa only [SourceNativeJob, kind, SourceHeaderPrimitive, SourceOrchardVerification,
-        SourceIronwoodVerification] using meaning
+        SourceIronwoodVerification, SourceOrchardSignatures, SourceIronwoodSignatures] using meaning
 
 /-- This stronger native consumer is separate from `accepted`: the only
 non-opaque alternative has the actual bound receipt and its full inventory. -/

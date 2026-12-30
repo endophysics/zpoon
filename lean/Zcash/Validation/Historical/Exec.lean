@@ -388,6 +388,13 @@ def consecutiveRecoveredIndices : Nat → List RecoveredOutput → Bool
   | _, [] => true
   | index, output :: outputs => output.outputIndex = index && consecutiveRecoveredIndices (index + 1) outputs
 
+def actionSignatureData (receipt : Receipt) : Bool :=
+  receipt.sigops = 0 && receipt.proofs = 0 && receipt.bindingSignatures = 1 &&
+    receipt.saplingAuthorization.isNone && receipt.saplingV4Authorization.isNone &&
+    receipt.sproutProof.isNone && receipt.sproutSignature.isNone &&
+    receipt.ironwoodRecovery.isEmpty && receipt.saplingRecovery.isEmpty &&
+    receipt.scriptExecution.isNone
+
 def successfulReceiptFor (prepared : Prepared) (job : Job) (receipt : Receipt) : Bool :=
   receipt.job = job && receipt.ok && receipt.code = .ok &&
     (match job.kind with
@@ -441,6 +448,12 @@ def successfulReceiptFor (prepared : Prepared) (job : Job) (receipt : Receipt) :
           | none => false
           | some bundle => receipt.proofs = 1 && receipt.spendSignatures = bundle.actions.length &&
               receipt.bindingSignatures = 1
+    | .orchardSignatures | .ironwoodSignatures =>
+        noTreeResult receipt && actionSignatureData receipt &&
+          match prepared.block.transactions[job.txIndex]?.bind
+              (if job.kind = .ironwoodSignatures then Transaction.ironwood else Transaction.orchard) with
+          | none => false
+          | some bundle => receipt.spendSignatures = bundle.actions.length
     | .orchardAppend =>
         noTreeResult receipt && receipt.orchardRoot.isSome && receipt.orchardFrontier.isSome &&
           receipt.blockCommitment.isNone && receipt.ironwoodRoot.isNone && receipt.ironwoodFrontier.isNone &&
@@ -468,6 +481,8 @@ def failedReceiptFor (job : Job) (receipt : Receipt) : Bool :=
     | .historyAppend => receipt.code = .historyRoot
     | .orchardVerify => receipt.code = .orchard || receipt.code = .orchardProofLength
     | .ironwoodVerify => receipt.code = .ironwood || receipt.code = .ironwoodProofLength
+    | .orchardSignatures => receipt.code = .orchard
+    | .ironwoodSignatures => receipt.code = .ironwood
     | .sproutAppend | .saplingAppend | .orchardAppend | .ironwoodAppend | .historyAuthCommitment => false
 
 def exactFailedPrefix (prepared : Prepared) : List Job → List Receipt → Bool

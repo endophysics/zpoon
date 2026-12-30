@@ -182,7 +182,7 @@ theorem residualSproutNativeMeanings_replace (primitives : HistoricalPrimitives)
     intro job receipt aligned other <;> have prior := meaning job receipt aligned other <;>
     cases kind : job.kind <;> first
     | simpa only [SourceNativeJob, kind, SourceHeaderPrimitive, SourceOrchardVerification,
-        SourceIronwoodVerification] using prior
+        SourceIronwoodVerification, SourceOrchardSignatures, SourceIronwoodSignatures] using prior
     | exact (other (by simp [LocallyComparedTreeJob, kind])).elim
 
 end Zcash.Validation.Historical.MixedBlockValidation
