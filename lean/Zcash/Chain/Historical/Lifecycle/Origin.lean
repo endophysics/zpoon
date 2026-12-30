@@ -26,6 +26,17 @@ structure Creator (pool : Pool) where
 def cutScope (h : Branch.Interpreters) (parent : Branch.Path) (pool : Pool) (k : Nat) : Witness.Scope h.sinsemilla :=
   ⟨parent.state.profile, pool, (Branch.occurrences parent).take k⟩
 
+/-- Physical owner and canonical witness of a leaf in a given parent cut.
+Accepted-edge provenance is supplied separately by the owning history. -/
+structure Located (h : Branch.Interpreters) (parent : Branch.Path) (pool : Pool) (k : Nat)
+    (w : AuxiliaryInputs) (c : Creator pool) : Prop where
+  beforeCut : c.blockIndex < k
+  owned : parent.records.reverse[c.blockIndex]? = some c.edge
+  located : (events pool ((Branch.occurrences parent).take k))[w.path.position.toNat]? = some c.site.event
+  commitment : c.site.action.commitment = encodeBase w.cmOld.extract
+  tracked : ∃ t, Witness.track (cutScope h parent pool k) w.path.position.toNat = some t ∧
+    t.witness.event = c.site.event ∧ t.witness.path.leaf = w.cmOld.extract
+
 structure Earlier (h : Branch.Interpreters) (parent : Branch.Path) (pool : Pool) (k : Nat)
     (w : AuxiliaryInputs) (c : Creator pool) : Prop where
   beforeCut : c.blockIndex < k
@@ -56,10 +67,10 @@ private theorem retained {edge : Branch.Edge} (history : Branch.Certified h pare
     · exact ⟨observed, _, prior.mixed⟩
     · exact ih earlier
 
-private theorem from_leaf {leaves : List Node} (history : Branch.Certified h parent)
+private theorem from_leaf {leaves : List Node}
     (encoded : leaves.map encodeBase = commitments pool ((Branch.occurrences parent).take k))
     (bound : leaves.length ≤ capacity depth) (atLeaf : leaves[w.path.position.toNat]? = some w.cmOld.extract) :
-    ∃ c, Earlier h parent pool k w c := by
+    ∃ c, Located h parent pool k w c := by
   let scope := cutScope h parent pool k
   have length : leaves.length = (events scope.pool scope.blocks).length := by
     simpa [commitments, scope, cutScope] using congrArg List.length encoded
@@ -76,7 +87,6 @@ private theorem from_leaf {leaves : List Node} (history : Branch.Certified h par
     exact hit.atBlock
   rw [Branch.occurrences, List.getElem?_map] at prior
   obtain ⟨edge, selected, eq⟩ := Option.map_eq_some_iff.mp prior
-  obtain ⟨observed, context⟩ := retained history (List.mem_reverse.mp (List.mem_of_getElem? selected))
   obtain ⟨owner, height, tx, bundle, atTx, present, atAction⟩ := hit.coordinates
   rw [← eq] at atTx height
   let s : Site edge pool := ⟨hit.event.transactionIndex, hit.event.actionIndex, tx, bundle, hit.event.action,
@@ -97,24 +107,42 @@ private theorem from_leaf {leaves : List Node} (history : Branch.Certified h par
   have point : t.witness.path.leaf = w.cmOld.extract := by
     have eq := congrArg decodeBase leaf
     simpa only [decodeBase_encodeBase, Option.some.injEq] using eq
-  exact ⟨⟨hit.blockIndex, edge, s⟩, strict, selected, observed, context, original, cmx.symm, t, issued, event, point⟩
+  exact ⟨⟨hit.blockIndex, edge, s⟩, strict, selected, original, cmx.symm, t, issued, event, point⟩
 
-/-- Reduction for the full permissive relation. The only supplied lookup is the
-owning *anchor*, never the old leaf. The padding case cannot create an output. -/
-theorem origin_or_failure {p : Primitives} {g : GroupOps} {revision} {inputs : PublicInputs}
-    (history : Branch.Certified h parent) (cut : ParentCut h parent pool anchor k)
+/-- Resolve an extracted path against the fixed tree of its owning cut,
+independently of the mode used to authorize the creating edge. -/
+theorem locate_or_failure {p : Primitives} {g : GroupOps} {revision} {inputs : PublicInputs}
+    (tree : ∃ leaves : List Node,
+      leaves.map encodeBase = commitments pool ((Branch.occurrences parent).take k) ∧
+      leaves.length ≤ capacity depth ∧
+      encodeBase (Zcash.Pools.Orchard.NoteTree.interval
+        (Zcash.Pools.Orchard.NoteTree.referenceMerge h.sinsemilla) uncommitted depth leaves) = anchor)
     (decoded : decodeBase anchor = some inputs.anchor) (compatible : CompressionAgreement h.sinsemilla p)
     (relation : ActionRelation g p revision inputs w) (positive : w.oldValue ≠ 0) :
-    (∃ c, Earlier h parent pool k w c) ∨ OriginFailure h p parent pool k w := by
-  obtain ⟨leaves, encoded, bound, root⟩ := cut.tree
+    (∃ c, Located h parent pool k w c) ∨ OriginFailure h p parent pool k w := by
+  obtain ⟨leaves, encoded, bound, root⟩ := tree
   rw [← root, decodeBase_encodeBase, Option.some.injEq] at decoded
   have valid := relation.path_of_nonzero positive
   rw [← decoded] at valid
   rcases relation.oldNoteCommitmentIntegrity with _ | escaped
   · rcases path_origin compatible bound valid with found | failure
-    · exact .inl (from_leaf history encoded bound found)
+    · exact .inl (from_leaf encoded bound found)
     · exact .inr (.inr ⟨leaves, encoded, failure⟩)
   · exact .inr (.inl escaped)
+
+/-- The native-history corollary adds the creating edge's original native
+observation to the physical location. -/
+theorem origin_or_failure {p : Primitives} {g : GroupOps} {revision} {inputs : PublicInputs}
+    (history : Branch.Certified h parent) (cut : ParentCut h parent pool anchor k)
+    (decoded : decodeBase anchor = some inputs.anchor) (compatible : CompressionAgreement h.sinsemilla p)
+    (relation : ActionRelation g p revision inputs w) (positive : w.oldValue ≠ 0) :
+    (∃ c, Earlier h parent pool k w c) ∨ OriginFailure h p parent pool k w := by
+  rcases locate_or_failure cut.tree decoded compatible relation positive with ⟨c, located⟩ | failure
+  · have member := List.mem_reverse.mp (List.mem_of_getElem? located.owned)
+    obtain ⟨observed, context⟩ := retained history member
+    exact .inl ⟨c, located.beforeCut, located.owned, observed, context, located.located,
+      located.commitment, located.tracked⟩
+  · exact .inr failure
 
 /-- Creator verification is obtained only *after* identifying its block and
 ordinals. In particular the later spender's revision is never reused. -/

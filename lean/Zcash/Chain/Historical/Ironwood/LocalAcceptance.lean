@@ -48,10 +48,24 @@ theorem Finished.Source.actionSignatures {check keys sha hash before raw receive
   obtain ⟨receipt, owning, _⟩ := site.residualReceipt keys.isSome source.residual
   exact adapter receipt (ActionAuthorization.exact_native_meaning_at meaning owning)
 
-/-- Specialize the finisher shared by staged historical replay and branch
-checks. The runtime projects `out.result` for installation and uses this
-same `out.action` for its observation. Source preparation and the actual
-primitive calls are tracked independently from the local deployment. -/
+/-- The selected staged historical finisher retains its complete result,
+including residual checks and the fixed tree interpretations. -/
+theorem historicalLocalIronwood_completed {keys sha hash sinsemilla pedersen before cursor time scope receipts sprout
+    blake notes sapling job noteJob}
+    {history : Zcash.Commitments.History.HashCall → Blake2b256.Batch.Request →
+      Except HistoryStaged.Error (List Blake2b256.Batch.Reply)}
+    {out : Finished LocalDecision.check}
+    (original : MixedBlockValidation.PreparedSource sha hash before cursor time scope)
+    (prepared : prepareBlock before scope.commitments.projection.block time = .ok scope.prepared)
+    (bt : ∀ requests, Blake2b256.Batch.Truthful hash requests (blake requests))
+    (ht : ∀ call request replies, history call request = .ok replies →
+      Blake2b256.Batch.Truthful hash [request] replies)
+    (nt : NoteTreeStaged.Truthful sinsemilla notes) (st : SaplingTreeStaged.Truthful pedersen sapling)
+    (done : finishLocalProofsM (m := Id) LocalDecision.check .localOnly keys blake history notes sapling
+      job noteJob scope receipts sprout = .ok out) :
+    out.Completed .localOnly keys sha hash sinsemilla pedersen before cursor time :=
+  finishLocalProofs_completed original prepared (finishLocalProofsM_success_truthful blake bt history ht notes nt sapling st done)
+
 theorem historicalLocalIronwood_source {keys sha hash sinsemilla pedersen before cursor time scope receipts sprout
     blake notes sapling job noteJob}
     {history : Zcash.Commitments.History.HashCall → Blake2b256.Batch.Request →
@@ -68,8 +82,7 @@ theorem historicalLocalIronwood_source {keys sha hash sinsemilla pedersen before
     out.Source .localOnly keys sha hash before cursor time ∧
       ∃ inventory, out.action = some inventory ∧
         ∀ site ∈ inventory.val, (input site.source site.plan).Accepted Zcash.Primitives.Ironwood.postNu63 := by
-  have source := finishLocalProofs_source original prepared
-    (finishLocalProofsM_success_truthful blake bt history ht notes nt sapling st done)
+  have source := (historicalLocalIronwood_completed original prepared bt ht nt st done).source
   obtain ⟨inventory, found, _⟩ := source.actionPresent (by decide)
   exact ⟨source, inventory, found, fun site _ => site.formal⟩
 

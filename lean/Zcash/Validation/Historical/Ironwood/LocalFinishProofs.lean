@@ -6,8 +6,64 @@ public import Zcash.Validation.Historical.MixedBlockValidationProofs
 public import Zcash.Validation.Historical.StateInvariant
 import all Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Zcash.Validation.Historical.MixedBlockValidationExec
+import all Zcash.Validation.Historical.MixedBlockValidationProofs
 
 @[expose] public section
+
+namespace Zcash.Validation.Historical.MixedBlockValidation
+
+open Zcash.Primitives.Historical
+open Zcash.Pools.Orchard.NoteTree (Sinsemilla combine Plan)
+open Zcash.Pools.Sapling.NoteTree (Pedersen)
+
+/-- The independent checks made by the selected completion on its returned
+scope and receipt vector. The two tree interpreters are those of the run. -/
+structure InstalledChecks (blake : Zcash.Primitives.Blake2b256.Interpretation)
+    (sinsemilla : Sinsemilla) (pedersen : Pedersen) (result : Accepted) : Prop where
+  modern : ∃ inputs computed,
+    NoteTreeValidation.prepare result.prepared result.commitments.projection = .ok inputs ∧
+    Plan.eval (combine sinsemilla) (NoteTreeValidation.plan inputs computed) = .ok computed ∧
+    computed.orchard = result.completion.orchard ∧ computed.ironwood = result.completion.ironwood
+  sapling : Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen)
+    (SaplingTreeValidation.plan result.prepared result.commitments.projection) = .ok result.after.sapling.current
+  sigops : Sigops.agrees result.commitments.projection result.prepared result.receipts = true
+  ironwoodRecovery : IronwoodRecovery.check result.commitments.projection result.prepared result.receipts
+    result.completion.ironwoodRecovered = .ok ()
+  saplingRecovery : SaplingRecovery.check result.commitments.projection result.prepared result.receipts
+    result.completion.recovered = .ok ()
+  scripts : ScriptExecution.check blake result.commitments.projection result.prepared result.receipts = .ok ()
+  joinSplit : ∃ inventory, JoinSplitPlan.check Zcash.Primitives.Sha256.hash blake result.prepared
+    result.commitments.projection result.receipts = .ok inventory
+
+theorem finishFor_installedChecks {mode blake sinsemilla pedersen scope receipts result}
+    {sprout : Option (SproutReady scope)}
+    (accepted : finishFor mode blake sinsemilla pedersen scope receipts sprout = .ok result) :
+    InstalledChecks blake sinsemilla pedersen result := by
+  obtain ⟨notes, _, _, computed, _, bound, returned, planned, built, choice, _, _, _, sapling, _, scripts, _, js⟩ :=
+    finishFor_success_checks mode blake scope receipts result accepted
+  obtain ⟨_, inputs, _, sigops, ironwoodRecovery, saplingRecovery⟩ := planNotesFor_success planned
+  have same := (NoteTreeValidation.plan_success built).1
+  have kept := selectSprout_preserves_receipt_data choice
+  obtain ⟨_, _, _, _, _, _, _, installed⟩ := finishFor_success_steps mode blake scope receipts result accepted
+  have saplingInstalled := (acceptPrepared_success_completion_rules _ _ _ installed)
+  obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := saplingInstalled
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, installedTree, _⟩ := effects
+  refine ⟨⟨notes.inputs, computed, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · simpa only [Accepted.prepared, Accepted.commitments, bound] using inputs
+  · simpa only [← same] using built
+  · exact (congrArg Completion.orchard kept).symm
+  · exact (congrArg Completion.ironwood kept).symm
+  · simpa only [Accepted.prepared, Accepted.commitments, bound, installedTree,
+      congrArg Completion.sapling kept] using sapling
+  · simpa only [Accepted.prepared, Accepted.commitments, bound, returned] using sigops
+  · simpa only [Accepted.prepared, Accepted.commitments, bound, returned,
+      congrArg Completion.ironwoodRecovered kept, ← same] using ironwoodRecovery
+  · simpa only [Accepted.prepared, Accepted.commitments, bound, returned,
+      congrArg Completion.recovered kept, ← same] using saplingRecovery
+  · simpa only [Accepted.prepared, Accepted.commitments, bound, returned] using scripts
+  · simpa only [Accepted.prepared, Accepted.commitments, bound, returned] using js
+
+end Zcash.Validation.Historical.MixedBlockValidation
 
 namespace Zcash.Validation.Historical.Ironwood
 
@@ -173,6 +229,30 @@ structure Finished.Source {check} (mode : ProofMode) (keys : Option SaplingGroth
     (earlier ++ [⟨cursor.bytes.extract cursor.position cursor.limit, out.result.commitments.projection.block,
       before.height + 1, CheckedHistory.PoolRoots.ofState out.result.after⟩]) out.result.after
 
+/-- A source observation plus the complete selected finisher equation on the
+actual returned scope, receipts and inventories. The executable checks
+(including the selected Sprout route) are not inferred from receipt shapes. -/
+structure Finished.Completed {check} (mode : ProofMode) (keys : Option SaplingGroth16.Keys)
+    (sha : Sha256.Interpretation) (hash : Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
+    (pedersen : Pedersen) (before : State) (cursor : Cursor) (receivedAt : Nat)
+    (out : Finished check) : Prop where
+  source : out.Source mode keys sha hash before cursor receivedAt
+  checked : ∃ sprout, finishLocalProofs check mode keys hash sinsemilla pedersen
+    out.result.checked.scope out.result.receipts sprout = .ok out
+
+theorem Finished.Completed.finishFor {check mode keys sha hash sinsemilla pedersen before cursor receivedAt}
+    {out : Finished check} (done : out.Completed mode keys sha hash sinsemilla pedersen before cursor receivedAt) :
+    ∃ sprout, MixedBlockValidation.finishFor (mode.receiptMode keys.isSome) hash sinsemilla pedersen
+      out.result.checked.scope out.result.receipts sprout = .ok out.result := by
+  obtain ⟨sprout, checked⟩ := done.checked
+  exact ⟨sprout, (finishLocalProofs_success checked).1⟩
+
+theorem Finished.Completed.checks {check mode keys sha hash sinsemilla pedersen before cursor receivedAt}
+    {out : Finished check} (done : out.Completed mode keys sha hash sinsemilla pedersen before cursor receivedAt) :
+    MixedBlockValidation.InstalledChecks hash sinsemilla pedersen out.result :=
+  let ⟨_, checked⟩ := done.finishFor
+  MixedBlockValidation.finishFor_installedChecks checked
+
 namespace Finished.Source
 
 variable {check mode keys sha hash before cursor receivedAt} {out : Finished check}
@@ -220,5 +300,18 @@ theorem finishLocalProofs_source {check mode keys sha hash before cursor receive
     MixedBlockValidation.finishFor_success_exact_shapes pureDone, action, sapling,
     fun prior => MixedBlockValidation.finishFor_success_history selected sha hash before cursor receivedAt
       scope receipts out.result _ source prior pureDone⟩
+
+theorem finishLocalProofs_completed {check mode keys sha hash before cursor receivedAt sinsemilla pedersen scope receipts out}
+    {sprout : Option (SproutReady scope)}
+    (source : PreparedSource sha hash before cursor receivedAt scope)
+    (prepared : prepareBlock before scope.commitments.projection.block receivedAt = .ok scope.prepared)
+    (done : finishLocalProofs check mode keys hash sinsemilla pedersen scope receipts sprout = .ok out) :
+    out.Completed mode keys sha hash sinsemilla pedersen before cursor receivedAt := by
+  obtain ⟨selected, bound, _, _⟩ := finishLocalProofs_success done
+  obtain ⟨_, _, _, returned, _, _, _, _⟩ := MixedBlockValidation.finishFor_success_steps _ _ _ _ _ selected
+  refine ⟨finishLocalProofs_source source prepared done, ?_⟩
+  subst receipts
+  subst scope
+  exact ⟨sprout, done⟩
 
 end Zcash.Validation.Historical.Ironwood
