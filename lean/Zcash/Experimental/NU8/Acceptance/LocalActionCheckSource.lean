@@ -20,21 +20,11 @@ theorem Prepared.old {i tx prev msg pool} (p : Prepared (.old i tx prev msg pool
       region.actions.length = tail.actionSigs.length ∧ tail.flags.toNat < pool.rawFlagsBound ∧
       p.wire = oldWire tx pool msg region tail := by
   have h := p.original
-  simp only [Site.wire] at h
-  split at h
-  · rename_i region atRegion
-    split at h
-    · rename_i tail atTail
-      split at h
-      · contradiction
-      · rename_i len
-        split at h
-        · contradiction
-        · rename_i flags
-          exact ⟨region, tail, atRegion, atTail, not_ne_iff.mp len,
-            Nat.lt_of_not_ge flags, (Except.ok.inj h).symm⟩
-    · contradiction
-  · contradiction
+  cases hr : oldRegion tx pool with
+  | error e => simp [Site.wire, hr, Except.map] at h
+  | ok r =>
+    simp only [Site.wire, hr, Except.map, Except.ok.injEq] at h
+    exact ⟨r.component, r.tail, r.atRegion, r.atTail, r.lengthAt, r.flagsAt, h.symm⟩
 
 /-- Framing and flags come from the original split Action owner. -/
 theorem Prepared.modern {j b} (p : Prepared (.v7 j)) (bundle : j.bundle = .protocol b) :

@@ -94,19 +94,29 @@ abbrev CheckedPlan (group : GroupOps) (hash : Interpretation) (source : Occurren
   {plan : Plan // SourcePlanFields group source plan ∧
     source.transaction.checkedMessage hash source.job.previousOutputs = .ok plan.message}
 
-/-- Point readback precedes the digest. The opaque proof and exact signatures
-remain spans of the selected shared original buffer. -/
+/-- Point readback precedes message resolution. The caller supplies either
+the checked historical digest operation or its already resolved result. -/
 @[no_expose]
-def buildPlan (group : GroupOps) (decoder : PointDecoder) (hash : Interpretation) (source : Occurrence) :
-    Except PlanError (CheckedPlan group hash source) := do
+def buildResolvedPlan (group : GroupOps) (decoder : PointDecoder) (source : BundleSource)
+    (resolve : Unit → Except PlanError Digest) :
+    Except PlanError {plan : Plan // BundlePlanFields group source plan ∧ resolve () = .ok plan.message} := do
   let anchor ← readField .anchor source.tail.anchor
   let rows ← buildRows decoder anchor.val source.tail.flags
     (source.pool.crossAddress source.revision source.tail.flags) source.component.actions source.tail.actionSigs
-  match computed : source.transaction.checkedMessage hash source.job.previousOutputs with
+  match computed : resolve () with
   | .error error => .error error
   | .ok digest =>
     let key := group.bindingKey (rows.val.map (·.inputs.cv)) source.tail.balance
     .ok ⟨⟨anchor.val, rows.val, digest, key⟩, ⟨anchor.property, rows.property, rfl⟩, computed⟩
+
+/-- The historical job resolves its own message, using its exact scheduled
+previous outputs. The mixed owner already resolved the corresponding message. -/
+@[no_expose]
+def buildPlan (group : GroupOps) (decoder : PointDecoder) (hash : Interpretation) (source : Occurrence) :
+    Except PlanError (CheckedPlan group hash source) :=
+  (buildResolvedPlan group decoder source.bundle
+    (fun () => source.transaction.checkedMessage hash source.job.previousOutputs)).map fun built =>
+    ⟨built.val, ⟨built.property.1.anchor, built.property.1.rows, built.property.1.bindingKey⟩, built.property.2⟩
 
 private theorem readField_complete (role : FieldRole) {raw : Hash32} (bounded : raw.value < pallasQ) :
     ∃ result, readField role raw = .ok result := by
@@ -162,7 +172,7 @@ theorem buildPlan_of_message (group : GroupOps) {decoder : PointDecoder} {hash :
   obtain ⟨anchor, a⟩ := readField_complete .anchor domain.anchor
   obtain ⟨_, rows⟩ := buildRows_complete truth anchor.val source.tail.flags
     (source.pool.crossAddress source.revision source.tail.flags) domain.signatures domain.actions
-  simp only [buildPlan, a, rows, bind, Except.bind]
+  simp only [buildPlan, buildResolvedPlan, Occurrence.bundle, a, rows, bind, Except.bind]
   split
   · rename_i err failure
     rw [computed] at failure

@@ -12,6 +12,9 @@ open Zcash.Pools.Orchard.Statement
 
 /-- The selected plan already owns the ordered canonical application inputs;
 only the aggregate proof span is materialized. Neither signature is a circuit input. -/
+def resolvedInput (source : BundleSource) (plan : Plan) : Input :=
+  ⟨source.revision, plan.actions.map ActionUse.inputs, source.proofBytes⟩
+
 def input (source : Occurrence) (plan : Plan) : Input :=
   ⟨source.revision, plan.actions.map ActionUse.inputs, source.proofBytes⟩
 

@@ -37,6 +37,45 @@ abbrev covered := MixedBlockValidation.coveredActionJob
 def jobs (scope : MixedBlockValidation.Prepared) : List Job :=
   scope.prepared.jobs.filter (covered scope.prepared.era)
 
+inductive SignaturePolicy where
+  | proofOnly | bindingOnly | full
+  deriving DecidableEq
+
+inductive ResolvedError where
+  | invalid | unsupported | signature (failure : RedPallas.Failure)
+  deriving DecidableEq
+
+structure ResolvedCheck (check : Input → Verdict) (policy : SignaturePolicy)
+    (source : BundleSource) (plan : Plan) : Prop where
+  ran : check (resolvedInput source plan) = .accepted
+  signed : policy = .full → RedPallas.verifyResolvedPlan source plan = .ok ()
+  bound : policy ≠ .proofOnly →
+    Zcash.Primitives.RedPallas.verify .binding plan.bindingKey.representation.toWireBytes
+      plan.message.val source.bindingSignature = true
+
+/-- One operation for both V5/V6 owners. Full checking is ordered
+proof, every physical SpendAuth, then Binding. A residual check neither
+requests nor runs any individual SpendAuth. -/
+@[no_expose]
+def checkResolved (check : Input → Verdict) (policy : SignaturePolicy)
+    (source : BundleSource) (plan : Plan) (b : Input) (same : b = resolvedInput source plan) :
+    Except ResolvedError (PLift (ResolvedCheck check policy source plan)) :=
+  match ran : check b with
+  | .unsupported => .error .unsupported
+  | .invalid => .error .invalid
+  | .accepted =>
+    have ran : check (resolvedInput source plan) = .accepted := same ▸ ran
+    match policy with
+    | .proofOnly => .ok ⟨⟨ran, by simp, fun h => False.elim (h rfl)⟩⟩
+    | .bindingOnly =>
+      match signed : RedPallas.verifyBinding plan.bindingKey.representation plan.message.val source.bindingSignature with
+      | .error failure => .error (.signature failure)
+      | .ok () => .ok ⟨⟨ran, by simp, fun _ => RedPallas.verifyBinding_ok signed⟩⟩
+    | .full =>
+      match signed : RedPallas.verifyResolvedPlan source plan with
+      | .error failure => .error (.signature failure)
+      | .ok () => .ok ⟨⟨ran, fun _ => signed, fun _ => (RedPallas.verifyResolvedPlan_ok signed).2⟩⟩
+
 structure CheckedOccurrence (check : Input → Verdict) (full : Bool) (source : Occurrence) where
   plan : Plan
   constructed : ∃ checked, buildPlan Zcash.Primitives.Pallas.group Zcash.Validation.Historical.Pallas.decoder
@@ -53,16 +92,14 @@ def checkOccurrence (check : Input → Verdict) (full : Bool) (source : Occurren
       Zcash.Primitives.Blake2b256.hash source with
   | .error _ => .error (.source source.job)
   | .ok plan =>
-    match ran : check (input source plan.val) with
-    | .unsupported => .error (.unsupported source.job)
-    | .invalid => .error (.invalid source.job)
-    | .accepted =>
-      if enabled : full = true then
-        match signed : RedPallas.verifyPlan source plan.val with
-        | .error failure => .error (.invalidSignature source.job failure)
-        | .ok () =>
-          .ok ⟨plan.val, ⟨plan, built, rfl⟩, ran, fun _ => signed⟩
-      else .ok ⟨plan.val, ⟨plan, built, rfl⟩, ran, fun eq => False.elim (enabled eq)⟩
+    match checkResolved check (if full then .full else .proofOnly) source.bundle plan.val
+        (input source plan.val) rfl with
+    | .error .unsupported => .error (.unsupported source.job)
+    | .error .invalid => .error (.invalid source.job)
+    | .error (.signature failure) => .error (.invalidSignature source.job failure)
+    | .ok checked =>
+      .ok ⟨plan.val, ⟨plan, built, rfl⟩, checked.down.ran, fun enabled =>
+        (RedPallas.verifyPlan_resolved source plan.val).trans (checked.down.signed (by simp [enabled]))⟩
 
 structure Site (check : Input → Verdict) (scope : MixedBlockValidation.Prepared) where
   source : Occurrence
