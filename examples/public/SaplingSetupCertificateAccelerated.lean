@@ -11,9 +11,14 @@ open Zcash.Pools.Sapling.Circuit
 @[extern "zpoon_setup_pair_eq"]
 private def evalNative (_packed : @& ByteArray) (fallback : @& (Unit → Bool)) : Bool := fallback ()
 
+private theorem evalNative_eq (packed : ByteArray) (fallback : Unit → Bool) :
+    evalNative packed fallback = fallback () := rfl
+
 private def evaluator : BellmanSetupPairing.Evaluator :=
   ⟨fun p q r s => evalNative (BellmanSetupPairing.pack p q r s)
-      (fun _ => BellmanSetupPairing.compare p q r s), fun _ _ _ _ => rfl⟩
+      (fun _ => BellmanSetupPairing.compare p q r s),
+    fun p q r s => evalNative_eq (BellmanSetupPairing.pack p q r s)
+      (fun _ => BellmanSetupPairing.compare p q r s)⟩
 
 private def pairingControls : IO Unit := do
   let p := G1.generator
