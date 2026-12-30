@@ -7,6 +7,7 @@ import all Zcash.Runtime.Historical.RedJubjub.Gate
 import all Zcash.Validation.Historical.Ironwood.LocalFinishProofs
 import all Zcash.Validation.Historical.MixedBlockValidationProofs
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+import Zcash.Runtime.Historical.BranchStagedIO
 public import Zcash.Runtime.Historical.BranchIO
 public import Zcash.Validation.Historical.Ironwood.LocalFinishProofs
 
@@ -30,6 +31,17 @@ private theorem transportBind {x : Transport α} {f : α → Transport β} {b : 
   cases a with
   | error => cases rest
   | ok a => exact ⟨a,⟨s,w,first⟩,⟨w,t,rest⟩⟩
+
+private theorem transportAssoc (x : Transport α) (f : α → Transport β) (g : β → Transport γ) :
+    ((x >>= f) >>= g) = (x >>= fun a => f a >>= g) := by
+  change ((x >>= f) >>= g).run = (x >>= fun a => f a >>= g).run
+  funext s
+  change EST.bind (EST.bind x.run (ExceptT.bindCont f)) (ExceptT.bindCont g) s =
+    EST.bind x.run (ExceptT.bindCont fun a => f a >>= g) s
+  unfold EST.bind
+  cases x.run s with
+  | error => rfl
+  | ok a _ => cases a <;> rfl
 
 private theorem transportPure {a b : α} (r : Returns (pure a) b) : a = b := by
   obtain ⟨_,_,r⟩ := r
@@ -159,15 +171,91 @@ private theorem boundReceipts {mode send history notes sapling job noteJob scope
   have rows := (CheckedHistory.readCompletionFor_ok folded).2
   exact ⟨rfl, (completeReceipts_success_source_completion _ _ _ _ _ rows).exactShapes⟩
 
+-- These are the individual operations of `finish`. The return trace below
+-- identifies them by definitional equality, including the selected Script run.
+private def captureScript (trees : TreeBackends) (job : Nat) (scope : MixedBlockValidation.Prepared)
+    (jobs : List Job) (rows : List Receipt) (concrete localSha : Bool) (profile : ScriptLocal.Profile) :
+    Transport ScriptTrace.Capture := ExceptT.mk do
+  try
+    return .ok (← ScriptTrace.capture trees.note.path job scope.commitments.projection scope.prepared
+      rows concrete localSha profile jobs)
+  catch e =>
+    let kind := if e.toString.contains "script-backend resource:" then "resource" else "provider"
+    return .error (plain (kind, "script-exchange"))
+
+private def selectScript (trees : TreeBackends) (job : Nat) (challenge : Option String)
+    (concrete localSha : Bool) (profile : ScriptLocal.Profile) (run : ScriptTrace.Capture) :
+    Transport (ScriptTrace.Capture × List Receipt) := do
+  match challenge with
+  | none => pure (run, run.receipts)
+  | some name =>
+    if localSha && (name == "sha-event" || name == "sha-signing") then
+      pure (run, ← liftM (ScriptTrace.challengeSha name run.receipts))
+    else if profile.enabled && !name.startsWith "replay-" then
+      pure (run, ← liftM (ScriptTrace.challenge name run.receipts))
+    else if concrete then
+      pure (← liftM (run.challengeReplay name), run.receipts)
+    else if name.startsWith "old-" then
+      pure (run, ← liftM (challengeOld trees.note.path job name run.receipts))
+    else
+      pure (run, ← liftM (ScriptTrace.challenge name run.receipts))
+
+private def finishBlake (concrete : Bool) (replay : Option SaplingTreePureReplay.Recorder)
+    (run : ScriptTrace.Capture)
+    (send : List Blake2b256.Batch.Request → Transport (List Blake2b256.Batch.Reply))
+    (batch : List Blake2b256.Batch.Request) : Transport (List Blake2b256.Batch.Reply) := do
+  let replies ← run.exchange send batch
+  if !concrete then
+    if let some recorder := replay then
+      liftM (SaplingTreePureReplay.recordBlake recorder replies)
+  pure replies
+
+private def finishHistory (backend : History.Backend) (rounds : IO.Ref (Array Lean.Json))
+    (concrete : Bool) (replay : Option SaplingTreePureReplay.Recorder)
+    (call : HashCall) (request : Blake2b256.Batch.Request) :
+    Transport (Except HistoryStaged.Error (List Blake2b256.Batch.Reply)) := ExceptT.mk do
+  let selected := if concrete then History.concreteExchange else backend.exchange
+  let response ← selected rounds call request
+  if !concrete then
+    if let .ok replies := response then
+      if let some recorder := replay then SaplingTreePureReplay.recordBlake recorder replies
+  return .ok response
+
+private def finishNotes (trees : TreeBackends) (rounds : IO.Ref (Array Lean.Json))
+    (localNotes : Option LocalNotes) (replay : Option SaplingTreePureReplay.Recorder) :
+    NoteTreeStaged.Request → Transport (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)) :=
+  match localNotes with
+  | some route => route.exchange rounds
+  | none => fun request => ExceptT.mk do
+    let response ← trees.note.exchange (some rounds) request
+    if let .ok replies := response then
+      if let some recorder := replay then SaplingTreePureReplay.recordNote recorder request replies
+    return .ok response
+
+private def finishSapling (trees : TreeBackends)
+    (localSapling : Option (LocalSapling × IO.Ref (Array Lean.Json)))
+    (replay : Option SaplingTreePureReplay.Recorder) (request : SaplingTreeStaged.Request) :
+    Transport (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)) := ExceptT.mk do
+  match localSapling with
+  | some (route, _) => return .ok (← route.exchange trees.saplingTrace request)
+  | none =>
+    let response ← SaplingTree.exchange trees.sapling (some trees.saplingTrace) request
+    if let .ok replies := response then
+      if let some recorder := replay then SaplingTreePureReplay.recordSapling recorder request replies
+    return .ok response
+
 private theorem finish_returned {check mode keys backend trees rounds noteRounds send job scope jobs rows
     challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback}
     {out : Finished check}
     (ran : Returns (finish backend trees rounds noteRounds send job scope jobs rows challenge report recorder
       concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)))
       out) :
-    ∃ blake history notes sapling noteJob receipts,
-      Returns (Ironwood.finishLocalProofsM check mode keys blake history notes sapling job noteJob
-        scope receipts sprout) (.ok out) := by
+    ∃ captured selected noteJob,
+      Returns (captureScript trees job scope jobs rows concrete localSha profile) captured ∧
+      Returns (selectScript trees job challenge concrete localSha profile captured) selected ∧
+      Returns (Ironwood.finishLocalProofsM check mode keys (finishBlake concrete recorder selected.1 send)
+        (finishHistory backend rounds concrete recorder) (finishNotes trees noteRounds localNotes recorder)
+        (finishSapling trees localSapling recorder) job noteJob scope selected.2 sprout) (.ok out) := by
   unfold finish at ran
   obtain ⟨_,_,ran⟩ := transportBind ran -- reset the readback
   obtain ⟨_,_,ran⟩ := transportBind ran -- allocate note-tree job
@@ -184,15 +272,21 @@ private theorem finish_returned {check mode keys backend trees rounds noteRounds
     · exact ran
   clear ran
   dsimp (config := { zeta := false }) only [afterJob] at synced
-  obtain ⟨_,_,ran⟩ := transportBind synced
-  have script : ∃ v, Returns (afterScript v) out := by
-    cases challenge
-    all_goals
-      repeat' first
-        | exact ⟨_,ran⟩
-        | split at ran
-        | obtain ⟨_,_,ran⟩ := transportBind ran
-  obtain ⟨⟨run,checked⟩,ran⟩ := script
+  obtain ⟨captured,capturing,ran⟩ :=
+    transportBind (x := captureScript trees job scope jobs rows concrete localSha profile) synced
+  have selecting : Returns (selectScript trees job challenge concrete localSha profile captured >>= afterScript) out := by
+    cases challenge with
+    | none => exact ran
+    | some name =>
+      by_cases sh : (localSha && (name == "sha-event" || name == "sha-signing")) = true
+      · simpa only [selectScript, sh, ↓reduceIte, transportAssoc] using ran
+      by_cases p : (profile.enabled && !name.startsWith "replay-") = true
+      · simpa only [selectScript, sh, p, Bool.false_eq_true, ↓reduceIte, transportAssoc] using ran
+      by_cases c : concrete = true
+      · simpa only [selectScript, sh, p, c, Bool.false_eq_true, ↓reduceIte, transportAssoc] using ran
+      by_cases old : name.startsWith "old-" = true <;>
+        simpa only [selectScript, sh, p, c, old, Bool.false_eq_true, ↓reduceIte, transportAssoc] using ran
+  obtain ⟨⟨run,checked⟩,selecting,ran⟩ := transportBind selecting
   clear synced
   dsimp (config := { zeta := false }) only [afterScript] at ran
   extract_lets recorded postflight selected finishBody detail afterAuth at ran
@@ -225,13 +319,13 @@ private theorem finish_returned {check mode keys backend trees rounds noteRounds
   obtain ⟨result,finished,ran⟩ := transportBind reached
   cases postflight_ok result ran
   dsimp (config := { zeta := false }) only [selected] at finished
-  obtain ⟨step,run,done⟩ := transportBind finished
+  obtain ⟨step,execution,done⟩ := transportBind finished
   cases step with
   | error e => cases transportPure done
   | ok staged =>
     obtain ⟨_,_,done⟩ := transportBind done
     cases Except.ok.inj (transportPure done)
-    exact ⟨_,_,_,_,noteJob,checked,gate_returned run⟩
+    exact ⟨captured, (run, checked), noteJob, capturing, selecting, gate_returned execution⟩
 
 private theorem finish_checked {check mode keys backend trees rounds noteRounds send job scope jobs rows
     challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback}
@@ -240,7 +334,7 @@ private theorem finish_checked {check mode keys backend trees rounds noteRounds 
       concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)))
       out) :
     CheckedFinish mode keys scope out := by
-  obtain ⟨_,_,_,_,_,_,done⟩ := finish_returned ran
+  obtain ⟨_,_,_,_,_,done⟩ := finish_returned ran
   obtain ⟨bound,accepted,same,scopeEq,ss,aa⟩ := stagedChecks done
   obtain ⟨returned,shapes⟩ := boundReceipts accepted
   refine ⟨scopeEq,ss,aa,?_⟩
@@ -436,6 +530,10 @@ noncomputable def HistoricalResult.replay {check mode keys} (out : HistoricalRes
 def HistoricalFrame.original (frame : HistoricalFrame) (raw : ByteArray) : Prop :=
   (show LiveFrame from frame).cursor = ⟨raw, 0, raw.size⟩
 
+/-- Receive time used for this frame's historical preparation. -/
+noncomputable def HistoricalFrame.time (frame : HistoricalFrame) : Nat :=
+  (show LiveFrame from frame).receivedAt
+
 /-- Scope of the primitive/source contract for the exact preparation realized
 by this frame. No local proof verdict, replay verdict or installed state is
 assumed. `prepareBlock` is the underlying historical preparation, not a
@@ -464,6 +562,83 @@ noncomputable def historicalStep (check : Zcash.Primitives.Ironwood.Input → Ir
 def HistoricalFrame.admits (frame : HistoricalFrame) (scope : MixedBlockValidation.Prepared) : Prop :=
   ∃ a : Admission, (show LiveFrame from frame).admitted = .ok a ∧ scope = a.1
 
+/-- Primitive reply laws for the frame's installed path. The BLAKE law
+covers the exact Script capture and selected challenge (including retained
+signing batches); the other laws cover this frame's selected backends
+and routes. These laws impose no success or native authorization verdict. -/
+def HistoricalFrame.exchanges (frame : HistoricalFrame) (hash : Blake2b256.Interpretation)
+    (sinsemilla : Zcash.Pools.Orchard.NoteTree.Sinsemilla) (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) : Prop :=
+  let f : LiveFrame := frame
+  (∀ a : Admission, f.admitted = .ok a →
+    ∀ captured, Returns (captureScript f.trees f.job a.1 a.2.2.1 a.2.2.2
+        f.inputs.concrete f.inputs.localSha f.script) captured →
+    ∀ selected, Returns (selectScript f.trees f.job f.challenge f.inputs.concrete
+        f.inputs.localSha f.script captured) selected →
+    BranchStagedIO.BlakeReplies hash (finishBlake f.inputs.concrete f.inputs.recorder selected.1 f.exchange)) ∧
+  BranchStagedIO.HistoryReplies hash (finishHistory f.backend f.rounds f.inputs.concrete f.inputs.recorder) ∧
+  BranchStagedIO.NoteReplies sinsemilla (finishNotes f.trees f.noteRounds f.localNotes f.inputs.recorder) ∧
+  BranchStagedIO.SaplingReplies pedersen (finishSapling f.trees f.localSapling f.inputs.recorder)
+
+private theorem staged_ok {check mode keys step out}
+    (success : HistoricalResult.finished (check := check) (mode := mode) (keys := keys) step = some out) :
+    (step : LiveResult check mode keys).staged = .ok out := by
+  change (step : LiveResult check mode keys).staged.toOption = some out at success
+  cases staged : (step : LiveResult check mode keys).staged with
+  | error => simp [staged, Except.toOption] at success
+  | ok accepted =>
+    rw [staged] at success
+    exact congrArg Except.ok (Option.some.inj success)
+
+/-- The actual installed state comes from the same staged finisher and
+admitted scope as `out`. The interpreted completion concerns that value,
+not the separately checked replay result. -/
+theorem historicalStep_installed {check mode keys before frame step out sha hash sinsemilla pedersen raw}
+    (ran : Returned (historicalStep check mode keys before frame) step)
+    (success : step.finished = some out)
+    (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared sha hash before scope)
+    (exchanges : frame.exchanges hash sinsemilla pedersen) :
+    step.installed = out.result.after ∧
+      out.Completed mode keys sha hash sinsemilla pedersen before ⟨raw, 0, raw.size⟩ frame.time := by
+  obtain ⟨published,issued,_⟩ := step_trace ran
+  have finished := staged_ok success
+  rw [finished] at published issued
+  refine ⟨published, ?_⟩
+  generalize admissionEq : (show LiveFrame from frame).admitted = admitted at issued
+  cases admitted with
+  | error e =>
+    change Except.ok out = .error e at issued
+    cases issued
+  | ok a =>
+    obtain ⟨captured,selected,noteJob,capturing,selecting,actual⟩ :=
+      finish_returned (show Returns _ out from issued)
+    obtain ⟨blake,history,note,tree⟩ := exchanges
+    have staged := BranchStagedIO.finishLocalProofs
+      (blake a admissionEq captured capturing selected selecting) history note tree check mode keys
+      (show LiveFrame from frame).job noteJob a.1 selected.2 a.2.1 out actual
+    have historyTruth : ∀ call q r, BranchStagedIO.historyExchange hash call q = .ok r →
+        Blake2b256.Batch.Truthful hash [q] r := by
+      intro call q r eq
+      cases Except.ok.inj eq
+      exact Blake2b256.Batch.ideal_truthful _ _
+    have noteTruth : NoteTreeStaged.Truthful sinsemilla (NoteTreeStaged.idealExchange sinsemilla) := by
+      intro q replies eq r mem _
+      cases Except.ok.inj eq
+      cases List.mem_singleton.mp mem
+      rfl
+    have treeTruth : SaplingTreeStaged.Truthful pedersen (SaplingTreeStaged.idealExchange pedersen) := by
+      intro q replies eq r mem _
+      cases Except.ok.inj eq
+      cases List.mem_singleton.mp mem
+      rfl
+    have pureDone := Ironwood.finishLocalProofsM_success_truthful (Blake2b256.Batch.ideal hash)
+      (Blake2b256.Batch.ideal_truthful _) (BranchStagedIO.historyExchange hash) historyTruth
+      _ noteTruth _ treeTruth staged
+    obtain ⟨source,prepared⟩ := prepare a.1 ⟨a, admissionEq, rfl⟩
+    change (show LiveFrame from frame).cursor = ⟨raw, 0, raw.size⟩ at original
+    rw [original] at source
+    exact Ironwood.finishLocalProofs_completed source prepared pureDone
+
 /-- The staged/pure comparisons performed before publication, not
 mathematical equality of the internal representations of the two states. -/
 def HistoricalReplayAgrees := ReplayAgrees
@@ -483,13 +658,7 @@ theorem historicalStep_completed {check mode keys before frame step out}
           Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen scope out.result.receipts sprout =
             .ok direct := by
   obtain ⟨published,issued,replayed⟩ := step_trace ran
-  change (step : LiveResult check mode keys).staged.toOption = some out at success
-  have finished : (step : LiveResult check mode keys).staged = .ok out := by
-    cases staged : (step : LiveResult check mode keys).staged with
-    | error => simp [staged, Except.toOption] at success
-    | ok accepted =>
-      rw [staged] at success
-      exact congrArg Except.ok (Option.some.inj success)
+  have finished := staged_ok success
   generalize admissionEq : (show LiveFrame from frame).admitted = admitted at issued replayed
   cases admitted with
   | error e =>

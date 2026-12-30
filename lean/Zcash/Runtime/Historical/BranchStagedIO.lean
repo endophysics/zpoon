@@ -20,15 +20,17 @@ primitives: refused calls never acquire a meaning or feed a continuation. -/
 namespace Zcash.Runtime.Historical.BranchStagedIO
 
 open Zcash.Validation.Historical Zcash.Primitives
-open Zcash.Runtime.Historical.BranchProbe (Transport Returns transport_bind pure_returns)
+open Zcash.Runtime.Historical.BranchProbe (Returns transport_bind pure_returns)
 
-variable {hash : Blake2b256.Interpretation}
+variable {failure : Type} {hash : Blake2b256.Interpretation}
+
+local notation "Transport" => ExceptT failure IO
 
 /-- A transport or staged refusal cannot create a successful model result. -/
 def Success (x : Transport (Except ε α)) (y : Except ε α) : Prop :=
   ∀ a, Returns x (.ok a) → y = .ok a
 
-private theorem success_pure (a : Except ε α) : Success (pure a) a :=
+private theorem success_pure (a : Except ε α) : Success (failure := failure) (pure a) a :=
   fun _ h => pure_returns h
 
 private theorem success_bind {x : Transport (Except ε α)} {p : Except ε α}
@@ -110,7 +112,7 @@ namespace Sha
 
 open Sha256.Batch
 
-private theorem single {s sha} (law : ShaReplies sha s) (j stage i input) :
+private theorem single {s sha} (law : ShaReplies (failure := failure) sha s) (j stage i input) :
     Success (runSingleDigestM s j stage i input) (runSingleDigestM (m := Id) (ideal sha) j stage i input) := by
   unfold runSingleDigestM
   split
@@ -119,7 +121,7 @@ private theorem single {s sha} (law : ShaReplies sha s) (j stage i input) :
     split <;> exact success_pure _
   · exact success_pure _
 
-private theorem doubleAt {s sha} (law : ShaReplies sha s) (j domain i input) :
+private theorem doubleAt {s sha} (law : ShaReplies (failure := failure) sha s) (j domain i input) :
     Success (runDoubleAtM s j domain i input) (runDoubleAtM (m := Id) (ideal sha) j domain i input) := by
   unfold runDoubleAtM
   split
@@ -133,7 +135,7 @@ private theorem doubleAt {s sha} (law : ShaReplies sha s) (j domain i input) :
     · exact success_pure _
   · exact success_pure _
 
-private theorem doubleIndexed {s sha} (law : ShaReplies sha s) (j domain inputs) :
+private theorem doubleIndexed {s sha} (law : ShaReplies (failure := failure) sha s) (j domain inputs) :
     Success (runDoubleIndexedM s j domain inputs) (runDoubleIndexedM (m := Id) (ideal sha) j domain inputs) := by
   unfold runDoubleIndexedM
   split
@@ -149,7 +151,7 @@ private theorem doubleIndexed {s sha} (law : ShaReplies sha s) (j domain inputs)
       · exact success_pure _
   · exact success_pure _
 
-private theorem double {s sha} (law : ShaReplies sha s) (j domain inputs) :
+private theorem double {s sha} (law : ShaReplies (failure := failure) sha s) (j domain inputs) :
     Success (runDoubleM s j domain inputs) (runDoubleM (m := Id) (ideal sha) j domain inputs) := by
   unfold runDoubleM
   split
@@ -164,7 +166,7 @@ private theorem double {s sha} (law : ShaReplies sha s) (j domain inputs) :
 
 end Sha
 
-private theorem transactionMerkle {s sha} (law : ShaReplies sha s) (j fuel level mutated nodes) :
+private theorem transactionMerkle {s sha} (law : ShaReplies (failure := failure) sha s) (j fuel level mutated nodes) :
     Success (Zcash.Commitments.TransactionMerkle.reduceBatchesM s j fuel level mutated nodes)
       (Zcash.Commitments.TransactionMerkle.reduceBatchesM (m := Id) (Sha256.Batch.ideal sha) j fuel level mutated nodes) := by
   induction fuel generalizing level mutated nodes with
@@ -183,7 +185,7 @@ private theorem transactionMerkle {s sha} (law : ShaReplies sha s) (j fuel level
         intro next
         exact ih _ _ _
 
-private theorem authorizationMerklePadded {send} (law : BlakeReplies hash send) (j fuel level nodes) :
+private theorem authorizationMerklePadded {send} (law : BlakeReplies (failure := failure) hash send) (j fuel level nodes) :
     Success (Zcash.Commitments.AuthorizationMerkle.reducePaddedM send j fuel level nodes)
       (Zcash.Commitments.AuthorizationMerkle.reducePaddedM (m := Id) (Blake2b256.Batch.ideal hash) j fuel level nodes) := by
   induction fuel generalizing level nodes with
@@ -200,7 +202,7 @@ private theorem authorizationMerklePadded {send} (law : BlakeReplies hash send) 
         simp only [Zcash.Commitments.AuthorizationMerkle.reducePaddedM]
         exact blake_bind law _ (fun _ => ih _ _)
 
-private theorem authorizationMerkle {send} (law : BlakeReplies hash send) (j nodes max) :
+private theorem authorizationMerkle {send} (law : BlakeReplies (failure := failure) hash send) (j nodes max) :
     Success (Zcash.Commitments.AuthorizationMerkle.reduceM send j nodes max)
       (Zcash.Commitments.AuthorizationMerkle.reduceM (m := Id) (Blake2b256.Batch.ideal hash) j nodes max) := by
   unfold Zcash.Commitments.AuthorizationMerkle.reduceM
@@ -210,7 +212,7 @@ private theorem authorizationMerkle {send} (law : BlakeReplies hash send) (j nod
     · exact authorizationMerklePadded law _ _ _ _
     · exact success_pure _
 
-private theorem zipWork {send} (law : BlakeReplies hash send) (scope limit fuel work) :
+private theorem zipWork {send} (law : BlakeReplies (failure := failure) hash send) (scope limit fuel work) :
     Success (Zcash.Transaction.Digest.V5.Staged.runWorkM send scope limit fuel work)
       (Zcash.Transaction.Digest.V5.Staged.runWorkM (m := Id) (Blake2b256.Batch.ideal hash) scope limit fuel work) := by
   induction fuel generalizing work with
@@ -229,7 +231,7 @@ private theorem zipWork {send} (law : BlakeReplies hash send) (scope limit fuel 
         · exact ih _
         · exact success_pure _
 
-private theorem zipRun {send} (law : BlakeReplies hash send) (scope node limit) :
+private theorem zipRun {send} (law : BlakeReplies (failure := failure) hash send) (scope node limit) :
     Success (Zcash.Transaction.Digest.V5.Staged.runM send scope node limit)
       (Zcash.Transaction.Digest.V5.Staged.runM (m := Id) (Blake2b256.Batch.ideal hash) scope node limit) :=
   zipWork law _ _ _ _
@@ -237,7 +239,7 @@ private theorem zipRun {send} (law : BlakeReplies hash send) (scope node limit) 
 namespace Commitments
 open MixedBlockCommitments.Staged
 
-private theorem project {send} (law : BlakeReplies hash send) (j i txs ids) :
+private theorem project {send} (law : BlakeReplies (failure := failure) hash send) (j i txs ids) :
     Success (projectTransactionsM send j i txs ids)
       (projectTransactionsM (m := Id) (Blake2b256.Batch.ideal hash) j i txs ids) := by
   induction txs generalizing i ids with
@@ -271,7 +273,7 @@ private theorem project {send} (law : BlakeReplies hash send) (j i txs ids) :
       intro projected
       exact success_pure _
 
-private theorem decode {send s sha} (blake : BlakeReplies hash send) (sh : ShaReplies sha s) (j cur) :
+private theorem decode {send s sha} (blake : BlakeReplies (failure := failure) hash send) (sh : ShaReplies sha s) (j cur) :
     Success (decodeExactM s send j cur)
       (decodeExactM (m := Id) (Sha256.Batch.ideal sha) (Blake2b256.Batch.ideal hash) j cur) := by
   unfold decodeExactM
@@ -307,7 +309,7 @@ end Commitments
 
 /-- Replay the preparation in the staged reference at the same original cursor
 and allocation tag. The resource gate still precedes every batch. -/
-theorem prepare {send s sha} (blake : BlakeReplies hash send) (sh : ShaReplies sha s) (j before cur time) :
+theorem prepare {send s sha} (blake : BlakeReplies (failure := failure) hash send) (sh : ShaReplies sha s) (j before cur time) :
     Success (MixedBlockValidation.prepareExactM s send j before cur time)
       (MixedBlockValidation.prepareExactM (m := Id) (Sha256.Batch.ideal sha) (Blake2b256.Batch.ideal hash) j before cur time) := by
   unfold MixedBlockValidation.prepareExactM
@@ -317,7 +319,7 @@ theorem prepare {send s sha} (blake : BlakeReplies hash send) (sh : ShaReplies s
     intro commitments
     exact success_pure _
 
-private theorem headerCombine {send} (law : BlakeReplies hash send) (j parent root) :
+private theorem headerCombine {send} (law : BlakeReplies (failure := failure) hash send) (j parent root) :
     Success (Zcash.Commitments.HistoryAuthorization.combineM send j parent root)
       (Zcash.Commitments.HistoryAuthorization.combineM (m := Id) (Blake2b256.Batch.ideal hash) j parent root) := by
   unfold Zcash.Commitments.HistoryAuthorization.combineM
@@ -334,7 +336,7 @@ private theorem headerCombine {send} (law : BlakeReplies hash send) (j parent ro
     | nil => exact success_pure _
     | cons d rest => cases rest <;> exact success_pure _
 
-private theorem checkHeader {send} (law : BlakeReplies hash send) (j scope) :
+private theorem checkHeader {send} (law : BlakeReplies (failure := failure) hash send) (j scope) :
     Success (MixedBlockValidation.checkHeaderM send j scope)
       (MixedBlockValidation.checkHeaderM (m := Id) (Blake2b256.Batch.ideal hash) j scope) := by
   unfold MixedBlockValidation.checkHeaderM
@@ -347,7 +349,7 @@ private theorem checkHeader {send} (law : BlakeReplies hash send) (j scope) :
       split <;> exact success_pure _
   · exact success_pure _
 
-private theorem saplingOne {send} (law : BlakeReplies hash send) (j proj r) :
+private theorem saplingOne {send} (law : BlakeReplies (failure := failure) hash send) (j proj r) :
     Success (SaplingAuthorization.checkOneM send j proj r)
       (SaplingAuthorization.checkOneM (m := Id) (Blake2b256.Batch.ideal hash) j proj r) := by
   unfold SaplingAuthorization.checkOneM
@@ -362,7 +364,7 @@ private theorem saplingOne {send} (law : BlakeReplies hash send) (j proj r) :
         exact success_pure _
   · exact success_pure _
 
-private theorem saplingAuth {send} (law : BlakeReplies hash send) (j proj rows) :
+private theorem saplingAuth {send} (law : BlakeReplies (failure := failure) hash send) (j proj rows) :
     Success (SaplingAuthorization.checkM send j proj rows)
       (SaplingAuthorization.checkM (m := Id) (Blake2b256.Batch.ideal hash) j proj rows) := by
   induction rows with
@@ -373,7 +375,7 @@ private theorem saplingAuth {send} (law : BlakeReplies hash send) (j proj rows) 
     intro _
     exact ih
 
-private theorem scriptZip {send} (law : BlakeReplies hash send) (j ti sig v ctx) :
+private theorem scriptZip {send} (law : BlakeReplies (failure := failure) hash send) (j ti sig v ctx) :
     Success (Zcash.Transaction.SignatureDigest.ScriptZip.digestM send j ti sig v ctx)
       (Zcash.Transaction.SignatureDigest.ScriptZip.digestM (m := Id) (Blake2b256.Batch.ideal hash) j ti sig v ctx) := by
   open Zcash.Transaction.SignatureDigest ScriptZip in
@@ -417,7 +419,7 @@ private theorem scriptZip {send} (law : BlakeReplies hash send) (j ti sig v ctx)
               | nil => exact success_pure _
               | cons d rest => cases rest <;> exact success_pure _
 
-private theorem scriptMessage {send} (law : BlakeReplies hash send) (j ti tx ps i ordinal trial) :
+private theorem scriptMessage {send} (law : BlakeReplies (failure := failure) hash send) (j ti tx ps i ordinal trial) :
     Success (ScriptDigest.messageM send j ti tx ps i ordinal trial)
       (ScriptDigest.messageM (m := Id) (Blake2b256.Batch.ideal hash) j ti tx ps i ordinal trial) := by
   unfold ScriptDigest.messageM
@@ -427,7 +429,7 @@ private theorem scriptMessage {send} (law : BlakeReplies hash send) (j ti tx ps 
   · exact success_map (scriptZip law _ _ _ _ _) _ _
   · exact success_map (zipRun law _ _ _) _ _
 
-private theorem scriptFrom {send} (law : BlakeReplies hash send) (j ti tx ps i ordinal events signing) :
+private theorem scriptFrom {send} (law : BlakeReplies (failure := failure) hash send) (j ti tx ps i ordinal events signing) :
     Success (ScriptDigest.checkFromM send j ti tx ps i ordinal events signing)
       (ScriptDigest.checkFromM (m := Id) (Blake2b256.Batch.ideal hash) j ti tx ps i ordinal events signing) := by
   induction events generalizing ordinal signing with
@@ -444,7 +446,7 @@ private theorem scriptFrom {send} (law : BlakeReplies hash send) (j ti tx ps i o
       · exact success_pure _
       · exact ih _ _
 
-private theorem scriptMessages {send} (law : BlakeReplies hash send) (j work) :
+private theorem scriptMessages {send} (law : BlakeReplies (failure := failure) hash send) (j work) :
     Success (ScriptExecution.messagesM send j work)
       (ScriptExecution.messagesM (m := Id) (Blake2b256.Batch.ideal hash) j work) := by
   induction work with
@@ -455,7 +457,7 @@ private theorem scriptMessages {send} (law : BlakeReplies hash send) (j work) :
     intro _
     exact ih
 
-private theorem scripts {send} (law : BlakeReplies hash send) (j proj prep rows) :
+private theorem scripts {send} (law : BlakeReplies (failure := failure) hash send) (j proj prep rows) :
     Success (ScriptExecution.checkM send j proj prep rows)
       (ScriptExecution.checkM (m := Id) (Blake2b256.Batch.ideal hash) j proj prep rows) := by
   unfold ScriptExecution.checkM
@@ -467,7 +469,7 @@ private theorem scripts {send} (law : BlakeReplies hash send) (j proj prep rows)
   · exact success_pure _
   · exact scriptMessages law _ _
 
-private theorem v4Plan {send} (law : BlakeReplies hash send) (j g source spends outputs) :
+private theorem v4Plan {send} (law : BlakeReplies (failure := failure) hash send) (j g source spends outputs) :
     Success (SaplingV4.buildPlanM send j g source spends outputs)
       (SaplingV4.buildPlanM (m := Id) (Blake2b256.Batch.ideal hash) j g source spends outputs) := by
   unfold SaplingV4.buildPlanM
@@ -483,7 +485,7 @@ private theorem v4Plan {send} (law : BlakeReplies hash send) (j g source spends 
     intro _
     exact success_pure _
 
-private theorem v4One {send} (law : BlakeReplies hash send) (j prep proj row) :
+private theorem v4One {send} (law : BlakeReplies (failure := failure) hash send) (j prep proj row) :
     Success (SaplingV4.checkOneM send j prep proj row)
       (SaplingV4.checkOneM (m := Id) (Blake2b256.Batch.ideal hash) j prep proj row) := by
   unfold SaplingV4.checkOneM
@@ -494,7 +496,7 @@ private theorem v4One {send} (law : BlakeReplies hash send) (j prep proj row) :
     intro _
     exact success_pure _
 
-private theorem v4Auth {send} (law : BlakeReplies hash send) (j prep proj rows) :
+private theorem v4Auth {send} (law : BlakeReplies (failure := failure) hash send) (j prep proj rows) :
     Success (SaplingV4.checkM send j prep proj rows)
       (SaplingV4.checkM (m := Id) (Blake2b256.Batch.ideal hash) j prep proj rows) := by
   induction rows with
@@ -509,7 +511,7 @@ namespace JoinSplit
 
 open JoinSplitPlan Zcash.Transaction.SignatureDigest
 
-private theorem personalized {send} (law : BlakeReplies hash send) (j i ctx plan) :
+private theorem personalized {send} (law : BlakeReplies (failure := failure) hash send) (j i ctx plan) :
     Success (Staged.runPlanM (contextError := Unit) send j i ctx plan)
       (Staged.runPlanM (m := Id) (contextError := Unit) (Blake2b256.Batch.ideal hash) j i ctx plan) := by
   unfold Staged.runPlanM
@@ -545,13 +547,13 @@ private theorem personalized {send} (law : BlakeReplies hash send) (j i ctx plan
             | nil => exact success_pure _
             | cons d rest => cases rest <;> exact success_pure _
 
-private theorem signing {send} (law : BlakeReplies hash send) (j era target) :
+private theorem signing {send} (law : BlakeReplies (failure := failure) hash send) (j era target) :
     Success (signingMessageM (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) send j era target)
       (signingMessageM (m := Id) MixedBlockValidation.joinSplitSha (Blake2b256.Batch.ideal hash) j era target) := by
   unfold signingMessageM
   split
   · exact success_pure _
-  · have localSha : ShaReplies Sha256.hash (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) :=
+  · have localSha : ShaReplies (failure := failure) Sha256.hash (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) :=
       fun _ _ h => pure_returns h
     unfold signingShaM
     stage (Sha.single localSha _ _ _ _)
@@ -565,7 +567,7 @@ private theorem signing {send} (law : BlakeReplies hash send) (j era target) :
     · intro e _ bad
       cases e <;> cases pure_returns bad
 
-private theorem hSig {send} (law : BlakeReplies hash send) (j i k bytes) :
+private theorem hSig {send} (law : BlakeReplies (failure := failure) hash send) (j i k bytes) :
     Success (hSigM send j i k bytes) (hSigM (m := Id) (Blake2b256.Batch.ideal hash) j i k bytes) := by
   unfold hSigM
   dsimp only
@@ -596,7 +598,7 @@ private theorem collect {f : α → Transport (Except JoinSplitPlan.Error β)}
     intro _
     exact success_pure _
 
-private theorem transaction {send} (law : BlakeReplies hash send) (j prep target) :
+private theorem transaction {send} (law : BlakeReplies (failure := failure) hash send) (j prep target) :
     Success (buildTransactionM prep
       (signingMessageM (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) send j prep.era)
       (hSigM send j) target)
@@ -618,7 +620,7 @@ private theorem transaction {send} (law : BlakeReplies hash send) (j prep target
   · intro _ _ bad
     cases pure_returns bad
 
-private theorem checked {send} (law : BlakeReplies hash send) (j prep proj rows) :
+private theorem checked {send} (law : BlakeReplies (failure := failure) hash send) (j prep proj rows) :
     Success (JoinSplitPlan.checkM (fun rs => pure (MixedBlockValidation.joinSplitSha rs)) send j prep proj rows)
       (JoinSplitPlan.checkM (m := Id) MixedBlockValidation.joinSplitSha (Blake2b256.Batch.ideal hash) j prep proj rows) := by
   unfold JoinSplitPlan.checkM
@@ -645,7 +647,7 @@ primitive hash call; the transport can also refuse the request. -/
 def HistoryReplies (hash : Blake2b256.Interpretation) (send : HashCall → Request → Transport (Except HistoryStaged.Error (List Reply))) : Prop :=
   ∀ c q r, Returns (send c q) (.ok r) → (historyExchange hash) c q = .ok r
 
-private theorem historyLoop {send} (law : HistoryReplies hash send) (j phase fuel)
+private theorem historyLoop {send} (law : HistoryReplies (failure := failure) hash send) (j phase fuel)
     (p : Zcash.Commitments.History.Plan α) :
     Success (HistoryStaged.runLoop send j phase fuel p)
       (HistoryStaged.runLoop (m := Id) (historyExchange hash) j phase fuel p) := by
@@ -696,7 +698,7 @@ def SaplingReplies (tree : Zcash.Pools.Sapling.NoteTree.Pedersen)
   ∀ q replies n, Returns (send q) (.ok replies) → SaplingTreeStaged.checkReply q replies = .ok n →
     ∀ r ∈ replies, r.echo = q → r.result = Zcash.Pools.Sapling.NoteTree.combine tree q.call.level q.call.left q.call.right
 
-private theorem noteRun {α : Type} {send tree} (law : NoteReplies tree send)
+private theorem noteRun {α : Type} {send tree} (law : NoteReplies (failure := failure) tree send)
     (ctx) (program : NoteTreeStaged.Program α) :
     Success (NoteTreeStaged.run send ctx program)
       (NoteTreeStaged.run (m := Id) (NoteTreeStaged.idealExchange tree) ctx program) := by
@@ -724,7 +726,7 @@ private theorem noteRun {α : Type} {send tree} (law : NoteReplies tree send)
             simpa [pure, Except.bind, NoteTreeStaged.checkReply, NoteTreeStaged.idealExchange, echo, meaning] using after
           · simp [NoteTreeStaged.checkReply, Except.bind, echo] at after
 
-private theorem saplingRun {α : Type} {send tree} (law : SaplingReplies tree send)
+private theorem saplingRun {α : Type} {send tree} (law : SaplingReplies (failure := failure) tree send)
     (ctx) (program : SaplingTreeStaged.Program α) :
     Success (SaplingTreeStaged.run send ctx program)
       (SaplingTreeStaged.run (m := Id) (SaplingTreeStaged.idealExchange tree) ctx program) := by
@@ -790,7 +792,8 @@ private theorem liftedValue {p : Except ε α}
     Success ((ExceptT.mk (pure p) >>= f).run) ((ExceptT.mk p >>= g).run) :=
   liftedStage (success_pure p) tail
 
-private theorem finishBound {send history note sapling hash sinsemilla tree} (blake : BlakeReplies hash send)
+private theorem finishBound {send history note sapling hash sinsemilla tree}
+    (blake : BlakeReplies (failure := failure) hash send)
     (historyLaw : HistoryReplies hash history) (action : NoteReplies sinsemilla note) (pedersen : SaplingReplies tree sapling)
     (mode : MixedBlockValidation.ReceiptMode) (j n scope rows) (sprout : Option (MixedBlockValidation.SproutReady scope)) :
     Success (MixedBlockValidation.finishBoundM mode send history note sapling j n scope rows sprout)
@@ -848,7 +851,7 @@ inventories, under the canonical interpreted exchanges. Only per-primitive
 reply laws are used here; the local decisions and completion are executed
 by the original staged program. -/
 theorem finishLocalProofs {send history note sapling hash sinsemilla tree}
-    (blake : BlakeReplies hash send) (historyLaw : HistoryReplies hash history)
+    (blake : BlakeReplies (failure := failure) hash send) (historyLaw : HistoryReplies hash history)
     (action : NoteReplies sinsemilla note) (pedersen : SaplingReplies tree sapling)
     (check mode keys j n scope rows) (sprout : Option (MixedBlockValidation.SproutReady scope)) :
     Success (Ironwood.finishLocalProofsM check mode keys send history note sapling j n scope rows sprout)
