@@ -319,7 +319,7 @@ private theorem branchReturned {b c x ok} {script : ScriptLocal.Profile}
       exact ⟨scope,e,prepared,auth,finished⟩
 
 private theorem attemptReturned {old cap use c x ok}
-    (ran : Returned (BranchProbe.attemptWith old cap use (localSprout := false) c x) (.ok ok)) :
+    (ran : Returned (BranchProbe.attemptWith old cap use (localSprout := false) (actions := none) c x) (.ok ok)) :
     ∃ b, Returned (BranchProbe.backend old) b ∧
       Returns ((match old.localSapling with
         | some keys => Branch.validateLocalM keys (use b) old.script false

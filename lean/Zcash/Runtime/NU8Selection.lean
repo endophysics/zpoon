@@ -139,7 +139,7 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
       let use := if modern.localPedersen then NU8ProtocolPedersen.historical saplingTrace ∘ actionBackend
         else actionBackend
       let outcome ← BranchProbe.attemptWith {old with sapling, localSapling := modern.localSapling}
-        budget use (localSprout := false) c x
+        budget use (localSprout := false) (actions := none) c x
       let code := match outcome with | .ok _ => "ok" | .error e => BranchProbe.code e
       let exchange ← if let some action := action then
         pure [("actionMode", .str "local-sinsemilla"), ("action", .arr (← action.get))] else pure []

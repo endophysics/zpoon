@@ -123,7 +123,7 @@ including its raw/effective transaction-format dispatch. This theorem only
 extracts the actual guard; ordinary historical provider obligations remain. -/
 theorem historical_attempt_checked {old bound realize c x ok}
     (enabled : old.script.enabled = true)
-    (ran : Returned (BranchProbe.attemptWith old bound realize (localSprout := false) c x) (.ok ok)) :
+    (ran : Returned (BranchProbe.attemptWith old bound realize (localSprout := false) (actions := none) c x) (.ok ok)) :
     old.script.check ok.result.receipts = true := by
   obtain ⟨b,_,validated⟩ := NU8PedersenHistorical.attemptReturned ran
   cases mode : old.localSapling with
