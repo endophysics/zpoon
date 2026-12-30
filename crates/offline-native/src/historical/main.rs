@@ -94,8 +94,8 @@ async fn run(arguments: Vec<OsString>) -> Result<(), String> {
     let mode = arguments.first().and_then(|argument| argument.to_str());
     if matches!(mode, Some("--primitives" | "--sigops-prefix")) {
         let prefix_only = mode == Some("--sigops-prefix");
-        let (profile, prefix_index, allow_sapling_batch) = parse_primitive_arguments(arguments.into_iter().skip(1))?;
-        return run_primitives(profile, prefix_index, prefix_only, allow_sapling_batch).await;
+        let (profile, prefix_index, disabled) = parse_primitive_arguments(arguments.into_iter().skip(1))?;
+        return run_primitives(profile, prefix_index, prefix_only, disabled).await;
     }
     let arguments = parse_arguments(arguments.into_iter())?;
     let mut engine = Engine::initialize(&arguments).await;
@@ -1136,7 +1136,7 @@ async fn run_primitives(
     profile: PathBuf,
     prefix_index: Option<PathBuf>,
     prefix_only: bool,
-    allow_sapling_batch: bool,
+    disabled: nu5_primitives::DisabledOperations,
 ) -> Result<(), String> {
     let mut session = if prefix_only {
         let index = prefix_index.as_deref().ok_or("--sigops-prefix requires --prefix-index")?;
@@ -1215,7 +1215,7 @@ async fn run_primitives(
                     continue;
                 };
                 match &session {
-                    Ok(session) => match session.execute(&jobs, allow_sapling_batch).await {
+                    Ok(session) => match session.execute(&jobs, &disabled).await {
                         Ok(reply) => write_frame(&mut stdout, reply)?,
                         Err(error) => write_frame(&mut stdout, primitive_operational("execute", &error))?,
                     },
@@ -1242,17 +1242,22 @@ fn primitive_operational(stage: &str, code: &str) -> Value {
 
 fn parse_primitive_arguments(
     arguments: impl Iterator<Item = OsString>,
-) -> Result<(PathBuf, Option<PathBuf>, bool), String> {
+) -> Result<(PathBuf, Option<PathBuf>, nu5_primitives::DisabledOperations), String> {
     let mut arguments = arguments.collect::<Vec<_>>();
-    let allow_sapling_batch = arguments.last().is_none_or(|flag| flag != "--without-sapling-batch");
-    if !allow_sapling_batch {
+    let mut disabled = nu5_primitives::DisabledOperations::default();
+    while let Some(flag) = arguments.last() {
+        match flag.to_str() {
+            Some("--without-sapling-batch") if !disabled.sapling_batch => disabled.sapling_batch = true,
+            Some("--fail-covered-action-proof") if !disabled.covered_action_proof => disabled.covered_action_proof = true,
+            _ => break,
+        }
         arguments.pop();
     }
     match arguments.as_slice() {
-        [flag, profile] if flag == "--profile" => Ok((profile.into(), None, allow_sapling_batch)),
+        [flag, profile] if flag == "--profile" => Ok((profile.into(), None, disabled)),
         [flag, profile, index_flag, index] if flag == "--profile" && index_flag == "--prefix-index" =>
-            Ok((profile.into(), Some(index.into()), allow_sapling_batch)),
-        _ => Err("--primitives requires --profile PATH [--prefix-index PATH] [--without-sapling-batch]".into()),
+            Ok((profile.into(), Some(index.into()), disabled)),
+        _ => Err("--primitives requires --profile PATH [--prefix-index PATH] [--without-sapling-batch] [--fail-covered-action-proof]".into()),
     }
 }
 
