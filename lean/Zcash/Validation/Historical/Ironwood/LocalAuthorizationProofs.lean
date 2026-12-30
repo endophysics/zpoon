@@ -1,0 +1,156 @@
+module
+
+public import Zcash.Validation.Historical.Ironwood.LocalAuthorization
+public import Zcash.Validation.Historical.Ironwood.Selected
+import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+
+@[expose] public section
+
+namespace Zcash.Validation.Historical.Ironwood.LocalAuthorization
+
+open Zcash.Types Zcash.Encoding.Fields Zcash.Primitives Zcash.Primitives.Historical
+open Zcash.Pools.Orchard.Statement
+open Zcash.Pools.Orchard.Historical (Bundle SourceBundle SourceCanonicalProofLength SourceProofLength)
+open Zcash.Upgrades.Historical ActionAuthorization
+
+private theorem jobs_owner {state : State} {block : Block} {job : Job} {pool : Pool}
+    (kind : job.kind = pool.jobKind) (txs : List Transaction) (contexts : List (List Output))
+    (start : Nat) (member : job ∈ sourceVerifyJobs state block contexts start txs) :
+    ∃ i tx bundle, txs[i]? = some tx ∧ pool.projected tx = some bundle ∧ job.txIndex = start + i ∧
+      job = verifyJob state block pool (start + i) ((contexts[i]?).getD []) := by
+  induction txs generalizing contexts start with
+  | nil => simp [sourceVerifyJobs] at member
+  | cons tx rest ih =>
+    simp only [sourceVerifyJobs, List.mem_append] at member
+    rcases member with (orchard | ironwood) | later
+    · cases h : tx.orchard with
+      | none => simp [h] at orchard
+      | some bundle =>
+        simp [h] at orchard
+        subst job
+        cases pool with
+        | orchard =>
+          exact ⟨0, tx, bundle, rfl, h, (Nat.add_zero _).symm, by cases contexts <;> simp [verifyJob]⟩
+        | ironwood => simp [verifyJob, semanticBaseJob, Pool.jobKind] at kind
+    · cases h : tx.ironwood with
+      | none => simp [h] at ironwood
+      | some bundle =>
+        simp [h] at ironwood
+        subst job
+        cases pool with
+        | orchard => simp [verifyJob, semanticBaseJob, Pool.jobKind] at kind
+        | ironwood =>
+          exact ⟨0, tx, bundle, rfl, h, (Nat.add_zero _).symm, by cases contexts <;> simp [verifyJob]⟩
+    · obtain ⟨i, tx, bundle, atTx, present, ordinal, same⟩ := ih (contexts.drop 1) (start + 1) later
+      refine ⟨i + 1, tx, bundle, atTx, present, by omega, ?_⟩
+      have context : (contexts.drop 1)[i]? = contexts[i + 1]? := by
+        cases contexts <;> rfl
+      rw [same, context, show start + 1 + i = start + (i + 1) by omega]
+
+private theorem scheduled_owner {prepared : Prepared} {job : Job} {pool : Pool}
+    (canonical : CanonicalPlan prepared) (kind : job.kind = pool.jobKind) (member : job ∈ prepared.jobs) :
+    ∃ tx bundle, prepared.block.transactions[job.txIndex]? = some tx ∧ pool.projected tx = some bundle ∧
+      job = verifyJob prepared.before prepared.block pool job.txIndex ((prepared.scriptContexts[job.txIndex]?).getD []) := by
+  have inVerify : job ∈ prepared.jobs.filter isActionVerify :=
+    List.mem_filter.mpr ⟨member, by cases pool <;> simp [isActionVerify, kind, Pool.jobKind]⟩
+  rw [canonical_verify_jobs canonical] at inVerify
+  obtain ⟨i, tx, bundle, atTx, present, ordinal, jobEq⟩ := jobs_owner kind _ _ _ inVerify
+  simp only [Nat.zero_add] at ordinal jobEq
+  exact ⟨tx, bundle, ordinal.symm ▸ atTx, present, ordinal.symm ▸ jobEq⟩
+
+private theorem TxView.supported_injective : Function.Injective TxView.supported := by
+  intro a b same
+  cases a <;> cases b <;> simp_all [TxView.supported]
+
+private theorem originalWire {check sha blake before raw receivedAt scope} (site : Site check scope)
+    (source : MixedBlockValidation.PreparedSource sha blake before ⟨raw, 0, raw.size⟩ receivedAt scope) :
+    site.source.transaction.Wire ∧ site.source.transaction.bytes = raw := by
+  obtain ⟨plan, _, wire, _, _, assembled⟩ := source.commitments.projection
+  have framed : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ scope.commitments.projection.view
+      ⟨raw, raw.size, raw.size⟩ := (congrArg MixedBlockProjection.Projection.view assembled).symm ▸ wire
+  have atTx := site.atTx
+  cases selected : site.source.transaction with
+  | v5 view =>
+    rw [selected] at atTx
+    obtain ⟨wire, bytes, _, _⟩ := framed.v5_transaction_at atTx
+    exact ⟨wire, bytes⟩
+  | v6 view =>
+    rw [selected] at atTx
+    obtain ⟨wire, bytes, _, _⟩ := framed.v6_transaction_at atTx
+    exact ⟨wire, bytes⟩
+
+theorem Site.inputs {check sha blake before raw receivedAt scope} (site : Site check scope)
+    (source : MixedBlockValidation.PreparedSource sha blake before ⟨raw, 0, raw.size⟩ receivedAt scope) :
+    SourcePlan Zcash.Primitives.Pallas.group Zcash.Primitives.Blake2b256.hash site.source site.plan := by
+  obtain ⟨plan, built, same⟩ := site.constructed
+  exact same ▸ buildPlan_sound (originalWire site source).1 built
+
+/-- The selected job comes from the independently specified canonical plan.
+Read the same format, pool and tail from the original projection; the exact
+previous outputs come from the parent-bound ordered preparation fold. -/
+theorem Site.original {check sha blake before raw receivedAt scope} (site : Site check scope)
+    (source : MixedBlockValidation.PreparedSource sha blake before ⟨raw, 0, raw.size⟩ receivedAt scope)
+    (prepared : prepareBlock before scope.commitments.projection.block receivedAt = .ok scope.prepared)
+    (fold : SourcePreparedFold before scope.commitments.projection.block scope.prepared) :
+    site.source.Original scope.prepared scope.commitments.projection raw := by
+  let ordinal := site.source.job.txIndex
+  obtain ⟨tx, bundle, atPrepared, present, owned⟩ := scheduled_owner source.binding.2.2.2 site.kind site.scheduled
+  have atTx : scope.commitments.projection.block.transactions[ordinal]? = some tx := by
+    simpa only [source.binding.2.1, ordinal] using atPrepared
+  have atContext : ∃ previous, scope.prepared.scriptContexts[ordinal]? = some previous := by
+    by_cases ordinary : 0 < ordinal
+    · obtain ⟨_, _, _, previous, _, _, selected, _⟩ := V5SignatureDigest.preparedContextAt_of_fold fold ordinary atTx
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, context⟩ := selected
+      exact ⟨previous, context⟩
+    · have coinbase : ordinal = 0 := by omega
+      exact ⟨[], coinbase.symm ▸ V5SignatureDigest.sourcePreparedFold_coinbase_context fold⟩
+  obtain ⟨previous, context⟩ := atContext
+  have shape := prepareBlock_success_transactions before scope.commitments.projection.block receivedAt
+    scope.prepared prepared tx (List.mem_of_getElem? atPrepared)
+  obtain ⟨proofs, format, branch, _, _, orchard, ironwood, _⟩ := shape
+  obtain ⟨planned, projected, planView, hit, roles⟩ := source.commitments.projection.transaction_at_role site.atTx
+  have sameTx := Option.some.inj (hit.symm.trans atTx)
+  subst projected
+  have atView := site.atTx.trans (congrArg some planView.symm)
+  obtain ⟨plan, _, wire, _, _, assembled⟩ := source.commitments.projection
+  have framed : Zcash.Block.Supported.ViewWireSpec ⟨raw, 0, raw.size⟩ scope.commitments.projection.view
+      ⟨raw, raw.size, raw.size⟩ := (congrArg MixedBlockProjection.Projection.view assembled).symm ▸ wire
+  obtain ⟨original, component, tail, readback⟩ := component_source framed atView roles
+    source.admission.supportedNext.1 format branch orchard present
+  have eqView := TxView.supported_injective (Option.some.inj (readback.original.symm.trans site.atTx))
+  subst original
+  have eqComponent := Option.some.inj (readback.region.symm.trans site.region)
+  subst component
+  have eqTail := Option.some.inj (readback.tailAt.symm.trans site.tail)
+  subst tail
+  have bundleShape : SourceBundle before.profile.consensus.subsidy.maxMoney (some bundle) := by
+    cases pool : site.source.pool with
+    | orchard => exact (show tx.orchard = some bundle by simpa [Pool.projected, pool] using present) ▸ orchard.1
+    | ironwood => exact (show tx.ironwood = some bundle by simpa [Pool.projected, pool] using present) ▸ ironwood
+  have size : 0 < site.source.component.actions.length ∧ site.source.component.actions.length < 2 ^ 16 := by
+    have positive : 0 < bundle.actions.length := List.length_pos_iff.mpr bundleShape.1
+    simpa only [readback.length] using And.intro positive bundleShape.2.1
+  have proofSize (_ : site.source.revision ≠ .insecurePreNu62) :
+      SourceProofLength site.source.component.actions.length site.source.tail.proof.length := by
+    have exactLength : SourceCanonicalProofLength (some bundle) := by
+      cases pool : site.source.pool with
+      | orchard =>
+        have revision : Pool.orchard.revision scope.prepared.era = some .postNu63 := by
+          simpa only [pool] using site.revision
+        exact (show tx.orchard = some bundle by simpa [Pool.projected, pool] using present) ▸ proofs.1
+          (orchard_canonical_active source.admission.eraSelected revision (by decide))
+      | ironwood => exact (show tx.ironwood = some bundle by simpa [Pool.projected, pool] using present) ▸ proofs.2.1
+    simpa only [SourceCanonicalProofLength, readback.length, readback.proofLength] using exactLength
+  have bound : BoundNativeJob scope.prepared site.source.job := by
+    rw [owned, show scope.prepared.scriptContexts[site.source.job.txIndex]? = some previous from context]
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  have samePrevious := congrArg Job.previousOutputs owned
+  have exactContext : scope.prepared.scriptContexts[site.source.job.txIndex]? = some site.source.job.previousOutputs := by
+    rw [samePrevious]
+    simp [verifyJob, semanticBaseJob, ordinal, context]
+  exact ⟨⟨site.kind, bound, exactContext, by rw [site.postNu63]; exact site.revision,
+    readback.allowed, readback.branch, site.region, site.tail, size, readback.flags, proofSize⟩,
+    source.binding.2.1.symm, site.atTx, readback.bytes, readback.wire,
+    tx, bundle, atPrepared, present, readback.balance, readback.length, readback.anchor⟩
+
+end Zcash.Validation.Historical.Ironwood.LocalAuthorization
