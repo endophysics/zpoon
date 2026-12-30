@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Validation.Historical.SaplingCircuitProofs
-public import Zcash.Pools.Sapling.Circuit.HistoricalSetup
+public import Zcash.Pools.Sapling.Circuit.HistoricalSetupCertified
 public import Zcash.Validation.Historical.SaplingGroth16.Composition
 
 @[expose] public section
@@ -32,6 +32,16 @@ abbrev selection (keys : SaplingGroth16.Keys)
 theorem selection_setup_iff {keys artifact} :
     (selection keys artifact).Setup ↔ ∀ k, HistoricalSetup.Association (keys.get k) (artifact k) :=
   Iff.rfl
+
+/-- Each role retains the original parameter-file bytes of its own offline check. -/
+abbrev Certificates (keys : SaplingGroth16.Keys)
+    (artifact : (k : SaplingCircuitKind) → Artifact.Validated k)
+    (raw : SaplingCircuitKind → ByteArray) : Prop :=
+  ∀ k, HistoricalSetup.Certified (keys.get k) (artifact k) (raw k)
+
+theorem certifiedSetup {keys artifact raw} (certs : Certificates keys artifact raw) :
+    (selection keys artifact).Setup :=
+  selection_setup_iff.mpr fun k => (certs k).association
 
 theorem checked_iff_equation {keys artifact}
     {k : SaplingCircuitKind} {i : k.Inputs} {proof : ByteArray} :

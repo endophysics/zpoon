@@ -243,6 +243,51 @@ private theorem lagrange_degree_lt (system : System) (i : Nat) :
   intro j hj
   exact (degree_monomial_le _ _).trans_lt (WithBot.coe_lt_coe.mpr (Finset.mem_range.mp hj))
 
+/-- The barycentric numerator in the group-valued phase-1 recurrence. -/
+theorem lagrange_factor (system : System) (hs : Supported system) (i : Nat) (x : Fr) :
+    (lagrange system i).eval x * (x - node system i) =
+      node system i * ((domainSize system : Fr)⁻¹ * (vanishing system).eval x) := by
+  let u := node system i
+  have hn : u ≠ 0 := node_ne_zero system hs i
+  have hu : u ^ domainSize system = 1 := node_pow_size system hs i
+  have he : x - u = u * (u⁻¹ * x - 1) := by
+    rw [mul_sub, ← mul_assoc, mul_inv_cancel₀ hn, one_mul, mul_one]
+  rw [lagrange_eval, ← Finset.mul_sum]
+  change ((domainSize system : Fr)⁻¹ * ∑ j ∈ indices system, (u⁻¹ * x) ^ j) *
+    (x - u) = _
+  rw [he]
+  calc
+    _ = u * ((domainSize system : Fr)⁻¹ *
+        ((∑ j ∈ indices system, (u⁻¹ * x) ^ j) * (u⁻¹ * x - 1))) := by ring
+    _ = _ := by
+      rw [indices, geom_sum_mul, mul_pow, inv_pow, hu]
+      simp [vanishing, u]
+
+/-- The normalized radix basis sums to one at every field element, not
+    merely at the domain nodes. -/
+theorem sum_lagrange_eval (system : System) (hs : Supported system) (x : Fr) :
+    ∑ i ∈ indices system, (lagrange system i).eval x = 1 := by
+  classical
+  let p : Polynomial Fr := (∑ i ∈ indices system, lagrange system i) - 1
+  have hdeg : p.degree < domainSize system := by
+    refine (degree_sub_le _ _).trans_lt (max_lt ?_ ?_)
+    · refine (degree_sum_le _ _).trans_lt ((Finset.sup_lt_iff (WithBot.bot_lt_coe _)).2 ?_)
+      exact fun i _ => lagrange_degree_lt system i
+    · simpa using (WithBot.coe_lt_coe.mpr (domainSize_pos system) :
+        (0 : WithBot Nat) < (domainSize system : WithBot Nat))
+  have hz : p = 0 := by
+    refine eq_zero_of_degree_lt_of_eval_index_eq_zero _ (node_injective system hs) ?_ ?_
+    · simpa only [indices, Finset.card_range] using hdeg
+    · intro i hi
+      have he : (∑ j ∈ indices system, (lagrange system j).eval (node system i)) = 1 := by
+        rw [Finset.sum_eq_single_of_mem i hi]
+        · simp [lagrange_eval_node system hs hi hi]
+        · intro j hj hji
+          simp [lagrange_eval_node system hs hj hi, hji]
+      simp only [p, eval_sub, eval_finsetSum, eval_one, he, sub_self]
+  have hx := congrArg (eval x) hz
+  simpa only [p, eval_sub, eval_finsetSum, eval_one, eval_zero, sub_eq_zero] using hx
+
 /-- Bellman accumulates every term stored at the same row/column coordinates,
     so duplicate and zero coefficients are not normalized by the recorder. -/
 def coefficient (lc : LC) (v : Var) : Fr :=

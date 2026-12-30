@@ -18,17 +18,18 @@ theorem LocalSite.selectedRows {keys artifact} (site : LocalSite keys) :
   site.checkedRows (fun _ _ _ h => checked_iff_equation.mpr h)
 
 set_option maxRecDepth 2048 in
-/-- Setup association and extraction are finite assumptions on this actual
-site. No batch verdict, provider coordinates or private runtime input enter
-this interface. `projectAssignment` is the projection of the returned wires. -/
-theorem AcceptedSite.openSelected {keys} {accepted : LocalAccepted keys} {raw ordinal tx site artifact}
+/-- The selected key/matrix association comes from the offline certificates.
+Extraction remains an assumption on this exact locally accepted transcript;
+no batch verdict, provider coordinates or private runtime input enter here. -/
+theorem AcceptedSite.openSelected {keys} {accepted : LocalAccepted keys} {raw ordinal tx site artifact parameters}
     (siteAt : AcceptedSite accepted raw ordinal tx site)
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (matrices : checkSystems artifact = true) (certs : Certificates keys artifact parameters)
     {r : BalanceReturns LocalTranscript}
     (events : site.BalanceSecurity (selected matrices) r)
     (extract : ProofExtraction (selection keys artifact) r.assignments site.transcript site.plan site.proofBytes) :
     ∃ a, OpenedBundle accepted raw ordinal tx site (selected matrices) r a :=
-  siteAt.openCircuit (sel := selection keys artifact) (selected matrices) setup events extract site.selectedRows
+  siteAt.openCircuit (sel := selection keys artifact) (selected matrices) (certifiedSetup certs)
+    events extract site.selectedRows
 
 /-- The source-derived local checker and actual installed tree from the
 original-byte public entrypoint. This is the producer for history consumers. -/
