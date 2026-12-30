@@ -478,6 +478,77 @@ private theorem localSource {sha old c x keys scope accepted} {ok : Branch.Check
       (MixedBlockValidation.prepareExactM_success_preparation prepared) pureDone
   · simpa only [Branch.recorded, Branch.Edge.after, same] using SaplingGroth16.finishLocal_saplingTree pureDone
 
+/-- Obligations on unwrapped calls only. A memoized Action tree or a local
+Pedersen tree is discharged by the corresponding wrapper, never by assuming
+an external answer from that tree. -/
+structure RemainingTrees (old : BranchProbe.Providers) (keys : SaplingGroth16.Keys)
+    (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (pedersen : Bool) : Prop where
+  returned : ∀ b, Returned (BranchProbe.backend {old with localSapling := some keys}) b →
+    ∀ scope rows e, Returns (b.authorize scope rows) e →
+      (memo = none → ∀ q r, Returns (e.note q) r → ConcreteSinsemilla.exchange q = r) ∧
+      (pedersen = false → ∀ q r, Returns (e.sapling q) r → ConcretePedersen.exchange q = r)
+
+private theorem selectedTreeCalls {old keys memo pedersen b scope rows e a s}
+    (external : RemainingTrees old keys memo pedersen)
+    (issued : Returned (BranchProbe.backend {old with localSapling := some keys}) b)
+    (laws : ∀ e, Returns (b.authorize scope rows) e → BlakeReplies e.blake ∧ HistoryReplies e.history)
+    (ran : Returns ((selectedTrees memo pedersen a s b).authorize scope rows) e) :
+    BlakeReplies e.blake ∧ HistoryReplies e.history ∧
+      (∀ q r, Returns (e.note q) r → ConcreteSinsemilla.exchange q = r) ∧
+      (∀ q r, Returns (e.sapling q) r → ConcretePedersen.exchange q = r) := by
+  cases pedersen <;> cases memo
+  · obtain ⟨hb,hi⟩ := laws e ran
+    obtain ⟨en,es⟩ := external.returned b issued scope rows e ran
+    exact ⟨hb,hi,en rfl,es rfl⟩
+  · unfold selectedTrees at ran
+    simp only [Bool.false_eq_true,↓reduceIte,Option.map_some,Option.getD_some,
+      NU8ProtocolSinsemilla.historical,ProtocolSinsemilla.withHistoricalExchange] at ran
+    obtain ⟨original,live,after⟩ := transportBind ran
+    cases pureReturn after
+    obtain ⟨hb,hi⟩ := laws original live
+    refine ⟨hb,hi,?_,(external.returned b issued scope rows original live).2 rfl⟩
+    intro q r call
+    obtain ⟨answer,whereFrom,reported⟩ := transportBind call
+    have selected := memoAnswer whereFrom
+    cases a with
+    | none => exact selected.trans (pureReturn reported)
+    | some trace =>
+      obtain ⟨⟨⟩,_,done⟩ := transportBind reported
+      exact selected.trans (pureReturn done)
+  · unfold selectedTrees at ran
+    simp only [↓reduceIte,Function.comp_apply,Option.map_none,Option.getD_none,id_eq,
+      NU8ProtocolPedersen.historical] at ran
+    obtain ⟨original,live,after⟩ := transportBind ran
+    cases pureReturn after
+    obtain ⟨hb,hi⟩ := laws original live
+    refine ⟨hb,hi,(external.returned b issued scope rows original live).1 rfl,?_⟩
+    intro q r call
+    dsimp only at call
+    unfold ProtocolPedersen.sapling at call
+    obtain ⟨⟨⟩,_,done⟩ := transportBind call
+    exact pureReturn done
+  · rename_i memo
+    exact wrapper (memo := memo) (traceAction := a) (traceSapling := s) laws ran
+
+/-- Read the actual selected historical validator in all four tree modes. -/
+theorem observedSelected {sha old p traces memo book budget session c x ok keys}
+    (providers : Providers sha old) (selected : p.localSapling = some keys)
+    (trees : RemainingTrees old keys memo p.localPedersen)
+    (ran : Returned ((productionValidators old p traces memo book budget).historical session c x) (.ok ok)) :
+    Branch.LocalObserved ⟨sha, Blake2b256.Model.hash, Zcash.Primitives.Sinsemilla.tree,
+      Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) := by
+  obtain ⟨a,s,attempt⟩ := selectedAttempt ran
+  rw [selected] at attempt
+  obtain ⟨b,ran,returned⟩ := attemptReturned attempt
+  have residual : Providers sha {old with localSapling := some keys} :=
+    ⟨providers.localHash,providers.sha,providers.resources⟩
+  obtain ⟨hs,hb,auth⟩ := backend residual ran
+  obtain ⟨scope,e,accepted,start,middle,done,same⟩ := localReturned (keys := keys) (script := old.script)
+    (b := selectedTrees memo p.localPedersen a s b) returned
+  obtain ⟨eb,ei,en,es⟩ := selectedTreeCalls (a := a) (s := s) trees ran (auth _ _) middle
+  refine localSource (b := selectedTrees memo p.localPedersen a s b) (e := e) providers ?_ ?_ eb ei en es start done same
+  · cases memo <;> cases hp : p.localPedersen <;> exact hs
+  · cases memo <;> cases hp : p.localPedersen <;> exact hb
 /-- External historical tree calls retain their own per-reply contract.
 There is no whole-block pass or Sapling authorization assumption here. -/
 structure ExternalTrees (old : BranchProbe.Providers) (keys : SaplingGroth16.Keys) : Prop where
@@ -494,16 +565,11 @@ theorem observedLocalExternal {sha old p traces book budget session c x ok keys}
     (ran : Returned ((productionValidators old p traces none book budget).historical session c x) (.ok ok)) :
     Branch.LocalObserved ⟨sha, Blake2b256.Model.hash, Zcash.Primitives.Sinsemilla.tree,
       Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) := by
-  obtain ⟨a,s,attempt⟩ := selectedAttempt ran
-  rw [selected, trees] at attempt
-  obtain ⟨b,ran,returned⟩ := attemptReturned attempt
-  have residual : Providers sha {old with localSapling := some keys} :=
-    ⟨providers.localHash, providers.sha, providers.resources⟩
-  obtain ⟨hs,hb,auth⟩ := backend residual ran
-  obtain ⟨scope,e,accepted,start,middle,done,same⟩ := localReturned (keys := keys) (script := old.script) (b := b) returned
-  obtain ⟨eb,ei⟩ := auth _ _ _ middle
-  obtain ⟨en,es⟩ := external.returned b ran _ _ _ middle
-  exact localSource (b := b) (e := e) providers hs hb eb ei en es start done same
+  refine observedSelected providers selected ⟨?_⟩ ran
+  intro b issued scope rows e returned
+  rw [trees]
+  have truth := external.returned b issued scope rows e returned
+  exact ⟨fun _ => truth.1,fun _ => truth.2⟩
 
 /-- The selected historical side of a local-Sapling replacement returns
 an original indexed inventory, not a reconstruction from native receipts.
@@ -513,16 +579,9 @@ theorem observedLocal {sha old p traces memo book budget session c x ok keys}
     (ran : Returned ((productionValidators old p traces (some memo) book budget).historical session c x) (.ok ok)) :
     Branch.LocalObserved ⟨sha, Blake2b256.Model.hash, Zcash.Primitives.Sinsemilla.tree,
       Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) := by
-  obtain ⟨a,s,attempt⟩ := selectedAttempt ran
-  rw [selected, trees] at attempt
-  obtain ⟨b,ran,returned⟩ := attemptReturned attempt
-  have residual : Providers sha {old with localSapling := some keys} :=
-    ⟨providers.localHash, providers.sha, providers.resources⟩
-  obtain ⟨hs,hb,auth⟩ := backend residual ran
-  obtain ⟨scope,e,accepted,start,middle,done,same⟩ := localReturned (keys := keys) (script := old.script)
-    (b := NU8ProtocolPedersen.historical s (NU8ProtocolSinsemilla.historical memo a b)) returned
-  obtain ⟨eb,ei,en,es⟩ := wrapper (auth _ _) middle
-  exact localSource (b := b) (e := e) providers hs hb eb ei en es start done same
+  refine observedSelected providers selected ⟨?_⟩ ran
+  intro b issued scope rows e returned
+  simp [trees]
 
 /-- A fresh returned production edge is a staged historical observation at
 both protocol tree meanings. Prior path certification remains independent;

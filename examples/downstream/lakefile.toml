@@ -138,6 +138,9 @@ name = "NU8EquihashRuntime"
 [[lean_lib]]
 name = "NU8WorkerPublication"
 
+[[lean_lib]]
+name = "NU8LocalPublication"
+
 # Explicit experimental client, not part of the stable default inventory.
 [[lean_exe]]
 name = "NU8LocalRecovery"

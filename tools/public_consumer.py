@@ -468,6 +468,7 @@ _PUBLIC_LEGACY_PROOFS = {
 _PUBLICATION_BRIDGES = {
     "NU8EquihashRuntime": "Zcash.Runtime.NU8EquihashPublication",
     "NU8WorkerPublication": "Zcash.Runtime.NU8PublicationExperiment",
+    "NU8LocalPublication": "Zcash.Runtime.NU8LocalSaplingSelected",
 }
 _HISTORICAL_IMPORTS = {
     "Sha512": (

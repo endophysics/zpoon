@@ -31,6 +31,8 @@ MODULES = {
 }
 CERTIFICATE = 'sapling_setup_certificate_accelerated'
 LEGACY_PROOF = 'IronwoodLocalAcceptanceClient'
+LOCAL_PUBLICATION = 'NU8LocalPublication'
+SELECTED_BRIDGE = 'Zcash.Runtime.NU8LocalSaplingSelected'
 LIBRARIES = (LEGACY_PROOF, 'SaplingCircuit', 'SaplingConstruction')
 TARGETS = ('focused_client', 'public_client', 'ironwood_client', 'sapling_proof_client')
 PROOF_IMPORTS = {
@@ -234,8 +236,11 @@ def scan(source, module, start, cache):
         for edge in node['imports']:
             dependency = edge['module']
             namespace = dependency.partition('.')[0]
+            bridge = module == LOCAL_PUBLICATION and (name.startswith('Zcash.Runtime.') or
+                                                       name == module and dependency == SELECTED_BRIDGE)
+            forbidden = ('Zcash.Meta',) if bridge else ('Zcash.Runtime', 'Zcash.Meta')
             require(not any(dependency == p or dependency.startswith(p + '.')
-                            for p in ('Zcash.Runtime', 'Zcash.Meta')), f'non-public import {dependency}')
+                            for p in forbidden), f'non-public import {dependency}')
             owner = 'package' if namespace == 'Zcash' or namespace in VENDOR else UPSTREAM.get(namespace)
             if owner == 'package':
                 prefix = 'lean/vendor/' if namespace in VENDOR else 'lean/'
@@ -254,7 +259,9 @@ def target_closure(source, track, target, cache):
     legacy = target in ('ironwood_client', LEGACY_PROOF)
     require(client['module_header'] is not legacy and not client['prelude'], f'{target}: wrong client header')
     imports = [edge for edge in client['imports'] if not edge['implicit']]
-    if target in PROOF_IMPORTS:
+    if target == LOCAL_PUBLICATION:
+        expected = (SELECTED_BRIDGE,)
+    elif target in PROOF_IMPORTS:
         expected = (PROOF_IMPORTS[target],)
     else:
         expected = ORDINARY_IMPORTS.get(target)
@@ -270,7 +277,8 @@ def target_closure(source, track, target, cache):
             name = edge['module']
             namespace = name.partition('.')[0]
             if name.startswith(experimental) and not parent.startswith(experimental):
-                require(track == 'nu8' and parent == module and expected and name in expected,
+                entered = target == LOCAL_PUBLICATION and parent.startswith('Zcash.Runtime.')
+                require(track == 'nu8' and (entered or parent == module and expected and name in expected),
                         f'{target}: stable dependency enters the experimental graph at {name}')
             if target == 'focused_client':
                 require(namespace not in VENDOR and namespace not in UPSTREAM and (namespace != 'Zcash' or
@@ -558,7 +566,7 @@ def check(root, packet, source):
     require(valid_hash(revision, 40), 'invalid external dependency revision')
     targets = TARGETS + (('nu8_local_sapling_client',) if track == 'nu8' else ()) + LIBRARIES
     if track == 'nu8':
-        targets += ('NU8BatchPublication',)
+        targets += ('NU8BatchPublication', LOCAL_PUBLICATION)
     fixtures = pinned_files(packet, FIXTURES)
     selection = input_selection(source)
     cache = {}

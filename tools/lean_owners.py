@@ -150,7 +150,7 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
     if vendor:
         legacy.update(IRONWOOD_LEGACY | IRONWOOD_LEGACY_WORKERS)
         legacy.add(IRONWOOD_META)
-        legacy.add('Tests.PoseidonProbe')
+        legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained'})
         if (package / 'Zcash/Experimental/NU8.lean').is_file():
             legacy.update(NU8_IRONWOOD_LEGACY)
             legacy.add('Tests.NU8V7Lifecycle')
