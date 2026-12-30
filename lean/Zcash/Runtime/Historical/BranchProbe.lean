@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.Historical.BranchRuntime
+import Zcash.Runtime.Historical.BranchReplay
 import Zcash.Runtime.Historical.SelectionProbe
 import Zcash.Runtime.Historical.WitnessProbe
 import all Zcash.Runtime.Historical.RedJubjub.Gate
@@ -256,8 +257,9 @@ private def serve (p : ProbeProviders) (path : System.FilePath) (original : Opti
     -- Selection owns the controller once opened; direct operations cannot bypass it.
     if selection.isSome || (op.any (·.startsWith "work") && plan.isNone) then
       selection ← SelectionProbe.operate (candidateWith p.joinSplitSignatures)
-        (fun limit => attemptWith p.toProviders limit realize localSprout p.policy) (observe initial consensus)
-        c selection (json.toOption.getD .null)
+        (fun limit => attemptWith p.toProviders limit realize localSprout p.policy)
+        (fun limit => publishRetained p.toProviders limit realize localSprout p.policy)
+        (observe initial consensus) c selection (json.toOption.getD .null)
       if let some run := selection then c := run.book.current
       publication := none
       continue
