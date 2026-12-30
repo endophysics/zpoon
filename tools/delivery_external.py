@@ -33,7 +33,7 @@ CERTIFICATE = 'sapling_setup_certificate_accelerated'
 LEGACY_PROOF = 'IronwoodLocalAcceptanceClient'
 LOCAL_PUBLICATION = 'NU8LocalPublication'
 SELECTED_BRIDGE = 'Zcash.Runtime.NU8LocalSaplingSelected'
-LIBRARIES = (LEGACY_PROOF, 'SaplingCircuit', 'SaplingConstruction')
+CIRCUIT_CLIENTS = ('SaplingCircuit', 'SaplingConstruction')
 TARGETS = ('focused_client', 'public_client', 'ironwood_client', 'sapling_proof_client')
 PROOF_IMPORTS = {
     LEGACY_PROOF: 'Zcash.Chain.Historical.Ironwood.LocalAcceptance',
@@ -564,9 +564,13 @@ def check(root, packet, source):
     # below is checked against the selected track, not that cut's checkout.
     revision = delivery['clientRevisions'][track]
     require(valid_hash(revision, 40), 'invalid external dependency revision')
-    targets = TARGETS + (('nu8_local_sapling_client',) if track == 'nu8' else ()) + LIBRARIES
+    # External drivers select executables, legacy consumers, runtime bridges,
+    # then proof clients in their declared order, independent of CLI order.
+    targets = TARGETS + (('nu8_local_sapling_client',) if track == 'nu8' else ()) + (LEGACY_PROOF,)
     if track == 'nu8':
-        targets += ('NU8BatchPublication', LOCAL_PUBLICATION)
+        targets += (LOCAL_PUBLICATION, *CIRCUIT_CLIENTS, 'NU8BatchPublication')
+    else:
+        targets += CIRCUIT_CLIENTS
     fixtures = pinned_files(packet, FIXTURES)
     selection = input_selection(source)
     cache = {}

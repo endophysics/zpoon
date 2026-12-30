@@ -2267,6 +2267,7 @@ import all Zcash.Experimental.NU8.Acceptance.AuthorizationOldSource
 import all Zcash.Experimental.NU8.Acceptance.AuthorizationPQSource
 import all Zcash.Experimental.NU8.Acceptance.AuthorizationProgress
 import all Zcash.Experimental.NU8.Acceptance.BatchEvidence
+import all Zcash.Experimental.NU8.Acceptance.BatchProofs
 import all Zcash.Experimental.NU8.Acceptance.CanonicalState
 import all Zcash.Experimental.NU8.Acceptance.CheckedConstruction
 import all Zcash.Experimental.NU8.Acceptance.CommitmentDigestProgress
@@ -2301,6 +2302,7 @@ import all Zcash.Experimental.NU8.Acceptance.Proofs
 import all Zcash.Experimental.NU8.Acceptance.ProtocolEquihash
 import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersen
 import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory
+import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersenIO
 import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersenOutputs
 import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersenProofs
 import all Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla
@@ -2325,6 +2327,7 @@ import all Zcash.Experimental.NU8.Acceptance.Retained
 import all Zcash.Experimental.NU8.Acceptance.RetainedCore
 import all Zcash.Experimental.NU8.Acceptance.RetainedProofs
 import all Zcash.Experimental.NU8.Acceptance.SaplingInputs
+import all Zcash.Experimental.NU8.Acceptance.SaplingInputsCircuit
 import all Zcash.Experimental.NU8.Acceptance.SaplingInputsConcrete
 import all Zcash.Experimental.NU8.Acceptance.SaplingInputsOld
 import all Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening
@@ -2332,9 +2335,15 @@ import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle
 import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Consume
 import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Creators
 import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.History
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.LocalCreators
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.LocalHistorical
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.LocalReplay
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.LocalSpend
 import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Origin
 import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Selection
 import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.SpendState
+import all Zcash.Experimental.NU8.Acceptance.SaplingLocal
 import all Zcash.Experimental.NU8.Acceptance.ScriptLocalMeaning
 import all Zcash.Experimental.NU8.Acceptance.ScriptLocalOld
 import all Zcash.Experimental.NU8.Acceptance.ScriptLocalSource
@@ -2467,6 +2476,7 @@ import all Zcash.Experimental.NU8.Parallel.SpendBatch.OwnedSession
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.Prefix
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.PrefixAccounting
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.Publication
+import all Zcash.Experimental.NU8.Parallel.SpendBatch.PublicationProbability
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.Residual
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.Scalar
@@ -2536,8 +2546,10 @@ import all Zcash.Experimental.NU8.Resources.WalkSizes
 import all Zcash.Experimental.NU8.Resources.WalkTree
 import all Zcash.Experimental.NU8.Resources.Wire
 import all Zcash.Experimental.NU8.Selection.Atomic
+import all Zcash.Experimental.NU8.Selection.BatchPublication
 import all Zcash.Experimental.NU8.Selection.Exec
 import all Zcash.Experimental.NU8.Selection.History
+import all Zcash.Experimental.NU8.Selection.Managed
 import all Zcash.Experimental.NU8.Selection.Path
 import all Zcash.Experimental.NU8.Selection.Proofs
 import all Zcash.Experimental.NU8.Selection.Registry
@@ -2945,6 +2957,8 @@ import all Zcash.Runtime.NU8LegacyReplies
 import all Zcash.Runtime.NU8LegacyRetention
 import all Zcash.Runtime.NU8LegacyWork
 import all Zcash.Runtime.NU8LocalSapling
+import all Zcash.Runtime.NU8LocalSaplingProofs
+import all Zcash.Runtime.NU8LocalSaplingPublication
 import all Zcash.Runtime.NU8MixedShieldedWire
 import all Zcash.Runtime.NU8OldScript
 import all Zcash.Runtime.NU8PQDiagnosis
