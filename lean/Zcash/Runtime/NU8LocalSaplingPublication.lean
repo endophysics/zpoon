@@ -9,7 +9,8 @@ import all Zcash.Runtime.NU8RedJubjubAttempt
 import all Zcash.Runtime.NU8RedJubjubPublication
 public import Zcash.Runtime.NU8RedJubjubPublication
 public import Zcash.Runtime.NU8LocalSaplingProofs
-public import Zcash.Experimental.NU8.Acceptance.SaplingLocal
+public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local
+public import Zcash.Runtime.NU8PedersenHistorical
 
 public section
 namespace Zcash.Runtime.NU8LocalSapling
@@ -283,5 +284,65 @@ theorem publication_entered {old p traces memo book budget key result s t}
   cases edge with
   | historical h lane checked => exact .historical h lane checked
   | modern h lane empty checked => exact .modern h lane empty checked (modern_entered localMode checked)
+
+open SaplingLifecycle
+
+/-- The selected non-Sapling laws for a returned modern attempt. These
+apply only to the actual collector and tree exchanges of the original job. -/
+structure Exchanges (m : Acceptance.Meaning) (p : NU8Acceptance.Providers) (keys : SaplingGroth16.Keys) : Prop where
+  sha : m.sha = Digest.sha
+  header : ∀ session q out (a : Entered p session keys q out) request owner,
+    Returned (configuredHeader p.headerMode p.headerCommand p.headerDeadline session a.log request)
+      (.result owner true) → m.equihash owner
+  trees : ∀ session q out (a : Entered p session keys q out) (c : Economics.Candidate) (w : Work) (x : TreesAt),
+    Returned (ShieldedState.Trees.run a.backend.sapling a.backend.action (saplingContext q a.backend.treeJob c)
+      (actionContext q a.backend.treeJob c) w.effects.inputs) (.ok x) →
+    ShieldedState.Trees.construct m.pedersen m.sinsemilla w.effects.inputs = .ok x
+  collected : ∀ session q out (a : Entered p session keys q out) c plan r,
+    Returned (a.backend.collect c plan) (.ok r) → Residual m a.backend.build plan r
+
+theorem attempt_installed {m p session keys traces q out}
+    (mode : p.localSapling = some keys) (laws : Exchanges m p keys)
+    (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
+    (ran : Returned (productionAttempt p session traces q) (.ok out)) :
+    SaplingLocal.Installed keys m q out := by
+  obtain ⟨_,_,executed⟩ := ran
+  obtain ⟨entered⟩ := attempt_entered mode executed
+  exact entered.installed m prior laws.sha (laws.header _ _ _ entered) (laws.trees _ _ _ entered)
+    (laws.collected _ _ _ entered)
+
+/-- Native tree exchanges, local Sapling authorization. The actual fork
+validator supplies both the historical local receipt inventory and the
+modern worker readback. The activation premise is only fidelity of the
+selected embedded parent, not a result about its successor or any sibling. -/
+theorem publication_localReplay {m old p keys traces book budget key result}
+    (mode : p.localSapling = some keys) (external : p.localPedersen = false)
+    (actions : m.sinsemilla = Zcash.Primitives.Sinsemilla.tree)
+    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (trees : NU8PedersenHistorical.ExternalTrees old keys)
+    (laws : Exchanges (ProtocolPedersen.meaning m) p keys)
+    (ran : Returned (publishM (productionValidators old p traces none book budget) book key) result)
+    (success : result.status = .published)
+    (activation : ∀ {c x} (out : Ready (modernScope c x)), route c.active.image = .ok .activation →
+      Returned ((productionValidators old p traces none book budget).modern c.session (modernScope c x)) (.ok out) →
+      Branch.RetainedLocal (Selection.primitives (ProtocolPedersen.meaning (SaplingLocal.meaning keys m)))
+        keys c.active.image.past →
+      Fidelity (ProtocolPedersen.meaning (SaplingLocal.meaning keys m)) (embed c.active.image.past.state))
+    (totals : ∀ t ∈ eligible book, SourceTotal t.path.image.past (t.path.image.recent.map RetainedCore.Edge.source)
+      (score t))
+    (rewound : ∀ tip base, nominate book = .ok tip →
+      rewind book.current.session book.current.generation book.current.active (handles book.current.active tip.path) =
+        .ok base → LocalReplay (SaplingLocal.meaning keys m) keys base.image) :
+    ∃ tip, Greatest (roster book) tip ∧ nominate book = .ok tip ∧ key = ticket book tip ∧
+      Matches result.book.current.active tip.path ∧
+      LocalReplay (SaplingLocal.meaning keys m) keys result.book.current.active.image := by
+  refine publishIO_localReplay ran success ⟨?_, activation⟩ ?_ totals rewound
+  · intro session c x ok returned
+    have readback := NU8PedersenHistorical.observedLocalExternal historical external mode trees returned
+    simpa only [Selection.primitives, ProtocolPedersen.meaning, SaplingLocal.meaning, actions] using readback
+  · intro session q out returned
+    obtain ⟨entered⟩ := modern_entered mode returned
+    exact installedPreserves (out := out) fun prior => entered.installed (ProtocolPedersen.meaning m) prior
+      laws.sha (laws.header _ _ _ entered) (laws.trees _ _ _ entered) (laws.collected _ _ _ entered)
 
 end Zcash.Runtime.NU8LocalSapling

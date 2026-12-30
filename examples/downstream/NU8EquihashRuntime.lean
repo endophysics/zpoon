@@ -28,7 +28,7 @@ example {m p traces memo old root book budget key out} (localMode : p.headerMode
     (selected : PQ.Refines m.transparent.pq p.scripts.pq.identity m.transparent.bonsai m.sha)
     (other : ∀ q (out : Ready q) (a : NU8RedJubjub.Admitted q out),
       NU8RedJubjub.Modes p book.current.session a → NU8PedersenPublication.Residual m p a)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (registry : ∀ tip ∈ eligible book, Certified (NU8EquihashPublication.model m) root tip.path.image)
     (retained : ∀ tip base, winner book = some tip →
       rewind book.current.session book.current.generation book.current.active
@@ -39,8 +39,7 @@ example {m p traces memo old root book budget key out} (localMode : p.headerMode
     ∃ tip, Greatest (roster book) tip ∧ key = ticket book tip ∧ Matches out.book.current.active tip.path ∧
       Certified (NU8EquihashPublication.model m) root out.book.current.active.image :=
   NU8EquihashPublication.publication_certified sapling action jubjub
-    ⟨Or.inl localMode,sha,selected,other⟩ historical registry retained ran success
-
+    ⟨Or.inl localMode,sha,selected,other⟩ historical comparison registry retained ran success
 -- Association is part of the local theorem, not an extra caller premise.
 example {observe : ProtocolEquihash.Observer IO} {r other : Header.Request} (foreign : other ≠ r)
     (ran : Returned (ProtocolEquihash.exchange observe r) (.result other true)) : False :=

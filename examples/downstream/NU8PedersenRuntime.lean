@@ -1,6 +1,7 @@
 module
 
 import Zcash.Runtime.NU8PedersenPublication
+import Zcash.Runtime.NU8LocalSaplingPublication
 meta import Zcash.Runtime.NU8PedersenPublication
 
 open Zcash.Experimental.NU8 Acceptance Selection Authorization
@@ -76,7 +77,7 @@ production selector publishes—not an `Id` simulation—has the winning work. -
 example {m pr root old p traces memo book budget key out} (sapling : p.localPedersen = true)
     (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
     (providers : NU8PedersenPublication.Providers m p book.current.session)
-    (historical : NU8PedersenHistorical.Providers m.sha old)
+    (historical : NU8PedersenHistorical.Providers m.sha old) (comparison : p.localSapling = none)
     (rootAuthorized : ProtocolPedersen.HistoricalSource pr root)
     (deployment : ∃ a, Deployment.Admissible root.state.profile a ∧ root.state.height < a)
     (rootProfile : Zcash.Validation.Historical.ConcretePedersen.checkProfile root.state.profile = true)
@@ -96,6 +97,22 @@ example {m pr root old p traces memo book budget key out} (sapling : p.localPede
         xs.map Occurrence.request = image.recent.map (fun e => scope e.before.view e.issued e.source) := by
   obtain ⟨_,_,executed⟩ := ran
   obtain ⟨tip,best,owner,matched,published⟩ := NU8PedersenPublication.publication_source
-    sapling action jubjub providers historical rootAuthorized deployment rootProfile
+    sapling action jubjub providers historical comparison rootAuthorized deployment rootProfile
     registry retained executed success history
   exact ⟨tip,best,owner,matched,published.authorized,published.chain⟩
+
+/-- The installed result of the configured local worker retains the actual
+local inventory at its original generation. The old comparison signature
+mode and native Sapling receipt laws are not premises. -/
+example {p session keys traces m} {c : RetainedCore.Controller} {x : RetainedCore.Input}
+    {out : Ready (scope c.active.state.view c.generation x)}
+    (mode : p.localSapling = some keys) (laws : NU8LocalSapling.Exchanges m p keys)
+    (prior : Fidelity (SaplingLocal.meaning keys m) c.active.state.view)
+    (ran : Returned (NU8RedJubjub.productionAttempt p session traces
+      (scope c.active.state.view c.generation x)) (.ok out)) :
+    ∃ e, (RetainedCore.install out).active.records.head? = some e ∧
+      e.before = c.active.state ∧ e.source = x ∧ e.issued = c.generation ∧
+      e.checked.localSapling = out.localSapling ∧ e.after.view = out.after := by
+  obtain ⟨e,head,parent,source,generation,inventory,after,_⟩ :=
+    SaplingLocal.installedEdge (NU8LocalSapling.attempt_installed mode laws prior ran)
+  exact ⟨e,head,parent,source,generation,inventory,after⟩
