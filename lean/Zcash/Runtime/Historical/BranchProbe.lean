@@ -44,10 +44,31 @@ private def recording (p : ProbeProviders) (capture : IO.Ref Capture) (last : Na
       else if kind == "wrong-result" then {p with scriptChallenge := some kind} else p
     return ← attemptWith provider.toProviders (if kind == "resource" then last else last + 1) realize localSprout p.policy work x
 
+/-- Native invalidity after local proof and header checks identifies the terminal
+job of an exact failed prefix. Read that already associated job from the request
+that supplied the failed candidate, not from the active (unchanged) edge. -/
+private def actionSignatureDetail (result : Outcome) (request : Json) : Option Json := do
+  let some (.finish (.completion .nativeInvalid)) := result.failure | none
+  let op ← (request.getObjValAs? String "op").toOption
+  let frame ← match op with
+    | "resume" | "deliver" =>
+      ((request.getObjVal? "completion").bind (·.getObjVal? "response")).toOption
+    | "advance" | "switch" | "trial" => do
+      let blocks ← ((request.getObjVal? "blocks").bind Json.getArr?).toOption
+      blocks[result.progress]?
+    | _ => none
+  let receipts ← ((frame.getObjVal? "finalize").bind (·.getObjVal? "receipts") |>.bind Json.getArr?).toOption
+  let receipt ← receipts.back?
+  let job ← (receipt.getObjVal? "job").toOption
+  let kind ← (job.getObjValAs? Nat "kind").toOption
+  if kind == 18 || kind == 19 then
+    some (Json.mkObj [("stage", .str "completion"), ("reason", .str "native_invalid"), ("job", job)])
+  else none
+
 private def reply (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
     (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {})
     (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) (localSapling : Bool := false)
-    (actionMode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) : IO Unit := do
+    (actionMode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) (request : Json := .null) : IO Unit := do
   let c := result.published
   let s := c.active.state
   let status := if starting then "initialized" else if result.failure.isSome then "refused" else "ok"
@@ -86,7 +107,7 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
   let actionFields := if actionMode == .native then [] else ("ironwoodProofMode", toJson actionMode.name) ::
     (match result.failure with
      | some (.localAction error) => [("detail", Zcash.Runtime.Historical.Ironwood.detail error)]
-     | _ => [])
+     | _ => if actionMode == .localOnly then (actionSignatureDetail result request).toList.map ("detail", ·) else [])
   let row := Json.mkObj <| signatureFields ++ saplingFields ++ actionFields ++ [
     ("status", .str status), ("generation", toJson c.generation), ("height", toJson s.height),
     ("tip", hash s.tip), ("progress", toJson result.progress), ("head", toJson (c.active.records.head?.map Edge.issued)),
@@ -250,7 +271,7 @@ private def serve (p : ProbeProviders) (path : System.FilePath) (original : Opti
     plan := next
     let log ← if trial then capture.get else pure {}
     reply initial consensus result ((json.bind (·.getObjValAs? Bool "observe")).toOption.getD true)
-      plan false log p.joinSplitSignatures p.localSapling.isSome p.action.mode
+      plan false log p.joinSplitSignatures p.localSapling.isSome p.action.mode (json.toOption.getD .null)
   throw (IO.userError "branch session request limit")
 
 public def runWith (check : Zcash.Primitives.Ironwood.Input →
