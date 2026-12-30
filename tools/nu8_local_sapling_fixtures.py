@@ -18,7 +18,7 @@ from nu8_funded_prefix_mine import decode
 from nu8_parallel_batch_publication import PINS as PUBLICATION_PINS, seal, wire
 import nu8_sapling_lifecycle_issue as lifecycle
 from nu8_sapling_lifecycle_read import PINS as LIFECYCLE_PINS
-from nu8_sapling_lifecycle_reference import header, need, original_rows, same, sha
+from nu8_sapling_lifecycle_reference import header, need, original_rows, same
 from nu8_suffix import block_candidate
 
 LEGACY = ('h600', 'h601', 'h602', lifecycle.HISTORICAL, lifecycle.SUFFIX,
@@ -160,24 +160,16 @@ def stage(a):
     path = fork / 'baseline-states.json'
     save(path, expected)
     same(seal(path)['sha256'], FORK_SNAPSHOTS, 'prior selected branch-state observations')
-    stopped_profile(legacy)
+    save(legacy / 'stopped-profile.json', stop_profile(legacy))
 
 
-def stop_objects(legacy):
+def stop_profile(legacy):
     profile = load(legacy / 'profile.json')
-    init = load(legacy / 'initialize.jsonl')
-    same(init['consensus'], profile['consensus'], 'original legacy genesis profile')
     consensus = profile['consensus']
     same((consensus['activations'].get('nu8'), consensus.get('nu8Stop')), (None, None), 'original unscheduled profile')
     consensus['activations']['nu8'] = 600
     consensus['nu8Stop'] = 601
-    return profile, init | dict(consensus=consensus, profileSha256=sha(wire(profile)))
-
-
-def stopped_profile(legacy):
-    profile, init = stop_objects(legacy)
-    save(legacy / 'stopped-profile.json', profile)
-    save(legacy / 'stopped-initialize.jsonl', init)
+    return profile
 
 
 def association_templates(legacy):
@@ -317,9 +309,7 @@ def check_inputs(root):
     for name, digest in FORK_ORIGINALS.items():
         same(seal(root / name)['sha256'], digest, 'retained fork input changed: ' + name)
     same(seal(fork / 'baseline-states.json')['sha256'], FORK_SNAPSHOTS, 'prior selected branch-state observations')
-    profile, init = stop_objects(legacy)
-    same((legacy / 'stopped-profile.json').read_bytes(), wire(profile), 'bounded deployment changed')
-    same((legacy / 'stopped-initialize.jsonl').read_bytes(), wire(init), 'bounded deployment genesis changed')
+    same((legacy / 'stopped-profile.json').read_bytes(), wire(stop_profile(legacy)), 'bounded deployment changed')
     originals = [(legacy / 'h601.raw').read_bytes(), (fork / 'heavy600.raw').read_bytes()]
     composed = (legacy / f'{COMPOSED}.raw').read_bytes()
     heavy = (fork / f'{HEAVY}.raw').read_bytes()

@@ -130,9 +130,6 @@ def attempt(trace, raw, height, owner, mode, *, status='ok', reason='', failure_
     elif reason.startswith('local-sapling-'):
         same(trace['stages'], FINAL_STAGES[:3], 'local refusal did not precede construction')
         same((trace['sapling'], trace['action']), ([], []), 'failed local gate constructed trees')
-    elif reason == 'successor':
-        same((trace['stages'], trace['sapling'], trace['action'], trace.get('shielded')), ([], [], [], None),
-             'out-of-deployment original reached validation')
     original = original_rows(raw, height)
     targets = [r for r in original if r['spends'] or r['outputs']]
     native = [p for p in trace.get('shielded', []) if p['request']['pool'] == 'sapling']
@@ -217,12 +214,9 @@ def acceptance(root, lane, exchange):
     previous = exchange()
     same((previous['status'], previous['phase'], previous['height'], previous['issued']),
          ('initialized', 'historical', 599, []), 'startup replay reached H599 from genesis')
-    if lane == 'stop':
-        same(state(previous)['stop'], 601, 'prefix replay used a different deployment stop')
-    else:
-        same(state_pin(state(previous)), STATE_SEALS[('legacy', 'root')], 'complete retained preactivation state')
+    same(state_pin(state(previous)), STATE_SEALS[('legacy', 'root')], 'complete retained preactivation state')
     results = {'prefix': state_pin(state(previous))}
-    history = None if lane in ('conditional', 'audit', 'stop') else build_history(root)
+    history = None if lane in ('conditional', 'audit') else build_history(root)
     sibling_parent = None
 
     def step(name, *, status='ok', reason='', detach=0, height=None, site=None, groups=(), label=None):
@@ -247,7 +241,7 @@ def acceptance(root, lane, exchange):
                     same(after['assurance'][0]['mode'], lane, 'published assurance provenance')
         if status == 'ok':
             s = state_fields(state(after), raw, h, state(previous) if not detach else None)
-            if lane != 'stop' and ('legacy', name) in STATE_SEALS:
+            if ('legacy', name) in STATE_SEALS:
                 same(state_pin(state(after)), STATE_SEALS[('legacy', name)], name + ': independently retained whole state')
             if history is not None:
                 if name == l.HISTORICAL:
@@ -275,9 +269,6 @@ def acceptance(root, lane, exchange):
         return after
 
     step('h600')
-    if lane == 'stop':
-        step(f.COMPOSED, status='unsupported', reason='successor')
-        return results
     if lane == 'conditional':
         step(f.BAD_BINDING, status='rejected', reason='local-sapling-binding', site=('binding', None), groups=(Group(),))
         step(f.COMPOSED, groups=(Group(),))
@@ -421,8 +412,7 @@ def history_inputs(inputs, domain, mode):
 def launch_inputs(inputs, lane):
     role, mode, _ = MODES[lane]
     root, tape = history_inputs(inputs, 'fork' if role == 'selection' else 'legacy', mode)
-    prefix = 'stopped-' if lane == 'stop' else ''
-    return root, (root / f'{prefix}profile.json', root / f'{prefix}initialize.jsonl', tape)
+    return root, (root / 'profile.json', root / 'initialize.jsonl', tape)
 
 
 def history_receipts(path):
@@ -469,8 +459,7 @@ def provider_checks(root, lane, folder):
                 need(exchanges[key] > 0, 'worker relied on a shielded reply not observed at the provider')
                 exchanges[key] -= 1
     need(calls['--sapling-tree-lines'] > 0, 'residual Sapling tree provider was not exercised')
-    if lane != 'stop':
-        need(calls['ironwood'] > 0, 'unrelated Ironwood native authorization was not exercised')
+    need(calls['ironwood'] > 0, 'unrelated Ironwood native authorization was not exercised')
     if mode == 'local':
         same(calls['sapling'], 0, 'modern Sapling provider received a covered job')
         wanted = history_receipts(root)
@@ -504,14 +493,46 @@ def wrapper(source, directory, role, paths, local):
     return str(path)
 
 
+def run_stop(inputs, out, source, worker, timeout):
+    profile = inputs / 'legacy' / 'stopped-profile.json'
+    out.mkdir()
+    with (out / 'replies.jsonl').open('xb') as replies, (out / 'stderr.log').open('xb') as err:
+        commands = []
+        for h in (599, 600, 601):
+            argv = [str(worker), '--deployment', str(profile), str(h)]
+            run = subprocess.run(argv, cwd=source, stdout=subprocess.PIPE, stderr=err, timeout=timeout, check=True)
+            replies.write(run.stdout)
+            commands.append(dict(argv=argv, exit=run.returncode))
+    f.save(out / 'launch.json', dict(commands=commands, actors={'acceptance': seal(worker)},
+           sources=source_seals(source), inputs={profile.name: seal(profile)},
+           platform=platform.system(), arch=platform.machine()))
+
+
+def read_stop(inputs, out, source):
+    profile = inputs / 'legacy' / 'stopped-profile.json'
+    launch = f.load(out / 'launch.json')
+    same(launch['inputs'], {profile.name: seal(profile)}, 'exclusive-stop profile bytes')
+    same(launch['sources'], source_seals(source), 'exact producer/reader sources')
+    result = {}
+    for h, status, reason, cmd, row in zip((599, 600, 601), ('historical', 'modern', 'unsupported'),
+            ('', '', 'successor'), launch['commands'], f.lines(out / 'replies.jsonl'), strict=True):
+        same(cmd['argv'][1:2] + [Path(cmd['argv'][2]).name, cmd['argv'][3], cmd['exit']],
+             ['--deployment', profile.name, str(h), 0], 'real deployment capability process')
+        same(row, dict(status=status, reason=reason, activation=600, stop=601), 'exclusive-stop capability result')
+        result[str(h)] = row
+    return {'capability': result}
+
+
 def run_lane(inputs, out, source, paths, lane, timeout):
+    if lane == 'stop':
+        return run_stop(inputs, out, source, paths['acceptance'], timeout)
     role, mode, options = MODES[lane]
     root, startup = launch_inputs(inputs, lane)
     out.mkdir()
     actors = {k: seal(p) for k, p in paths.items()}
     native = wrapper(source, out, 'historical', paths, mode == 'local')
     shielded = wrapper(source, out, 'shielded', paths, mode == 'local')
-    overlay = ['--legacy-h600'] if role == 'acceptance' and lane != 'stop' else []
+    overlay = ['--legacy-h600'] if role == 'acceptance' else []
     argv = [str(paths[role]), *options, *FLAGS[mode], *overlay,
             *map(str, startup), str(paths['sha']), str(paths['blake']),
             native, str(paths['pq']), actors['pq']['sha256'], seal(source / LOCK)['sha256'], shielded]
@@ -564,6 +585,8 @@ def source_seals(source):
 
 
 def read_lane(inputs, out, source, lane):
+    if lane == 'stop':
+        return read_stop(inputs, out, source)
     role, mode, _ = MODES[lane]
     root, startup = launch_inputs(inputs, lane)
     launch = f.load(out / 'launch.json')
@@ -587,7 +610,7 @@ def check(root, packet, source=ROOT, lanes=tuple(MODES)):
     """Deterministic detached semantic readback, including actual charged attempts."""
     f.check_inputs(root)
     result = {lane: read_lane(root, packet / lane, source, lane) for lane in lanes}
-    views = {name: result[name]['result'] for name in result if name != 'fork'}
+    views = {name: result[name]['result'] for name in result if name not in ('fork', 'stop')}
     if {'serial', 'parallel'} <= views.keys():
         same(views['serial'], views['parallel'], 'serial/parallel changed reached semantics or complete state')
     if 'serial' in views:
