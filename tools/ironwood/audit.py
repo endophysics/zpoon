@@ -11,7 +11,10 @@ import re
 import subprocess as sp
 import sys
 
-from check import BUILD, LEAN, ROOT, TOOLS, guard, lake_env, require
+if __package__:
+    from .check import BUILD, LEAN, ROOT, TOOLS, guard, lake_env, require
+else:
+    from check import BUILD, LEAN, ROOT, TOOLS, guard, lake_env, require
 from lean_artifacts import (CORE_MODULES, PACKAGE_MODULES, PROJECT_MODULES, module_files,
                             package_source_root, selected_lake)
 from lean_header import read_header
@@ -22,11 +25,15 @@ PRIMITIVE = 'Zcash.Primitives.Ironwood'
 HISTORICAL = 'Zcash.Validation.Historical.Ironwood'
 STATEMENT = 'Zcash.Pools.Orchard.Statement.Ironwood'
 REPLAY = HISTORICAL + '.Replay'
+LOCAL = HISTORICAL + '.Local'
 MODERN = 'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood'
 NU8_ENTRY = 'Zcash.Experimental.NU8.Acceptance.Ironwood'
 CHAIN = 'Zcash.Chain.Historical.Ironwood'
+BRANCH = 'Zcash.Chain.Historical.Branch'
+LOCAL_ACCEPTANCE = CHAIN + '.LocalAcceptance'
 COMPARATOR = 'Zcash.Runtime.Ironwood.Main'
 CHECKS = ('Verifier', 'Installed', 'Recorded', 'Modern', 'Comparator')
+POSEIDON = ('Poseidon', 'PoseidonBridge')
 CHECKER = Path('.lake/build/bin/ironwood_compare')
 LOG_PREFIX = 'IRONWOOD-AUDIT '
 ORDINARY = frozenset({'propext', 'Classical.choice', 'Quot.sound'})
@@ -34,6 +41,14 @@ NATIVE_MARKER = '._native.native_decide.'
 PALLAS = 'CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt'
 VESTA = 'CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt'
 KEY = 'Zcash.Snark.Keygen.certificate'
+NATIVE_OWNERS = {PALLAS: 'CompElliptic.Curves.PastaOrder', VESTA: 'CompElliptic.Curves.PastaOrder',
+                 KEY: 'Ironwood.Snark.Keygen.Certificate',
+                 **dict.fromkeys(('Recorded.executed', 'Recorded.separated'), 'tools.ironwood.clients.Recorded'),
+                 **dict.fromkeys(
+                     ('Zcash.Snark.Fixture.' + name for name in
+                      ('vk_chunk_width_le', 'vk_gates_degree_le', 'vk_lookup_input_degree_le',
+                       'vk_lookup_table_degree_le')),
+                     'Ironwood.Snark.Fixtures.SingleAction.Honest.StaticChecks')}
 
 
 def _names(prefix, suffixes):
@@ -46,7 +61,9 @@ def _names(prefix, suffixes):
 _NATIVE_SETS = [
     ({VESTA}, ['transcriptReadback', *(_names(PRIMITIVE, 'Input.check_iff Input.Accepted.canonical')),
         *(_names(HISTORICAL, 'SelectedUse.check_iff SelectedUse.fromReplay formalOfMixedStep publish_sound')),
-        *(_names(REPLAY, 'runInput_sound run_sound')),
+        *(_names(REPLAY, 'runInput_sound run_sound runInput_iff runInput_iff_local')),
+        LOCAL + '.check_iff', HISTORICAL + '.LocalDecision.check_iff',
+        *_names(HISTORICAL, 'LocalAuthorization.Site.supported LocalAuthorization.Site.formal'),
         *(_names(MODERN, 'AcceptedUse.check_iff FormalUse.consumed')),
         'Zcash.Snark.deployedAcceptsRawBytes_canonical']),
     ({PALLAS}, [*(_names(STATEMENT, 'action inventory poseidonCompatible concreteNullifier')),
@@ -55,7 +72,8 @@ _NATIVE_SETS = [
         'accepts_of_acceptsBytes adaptiveStatementKnowledgeExtractor_isSome_of_no_events '
         'adaptiveStatementKnowledgeExtractor adaptiveStatementKnowledgeFailureEvent_subset '
         'adaptiveStatementKnowledgeOutcomeV adaptiveStatementKnowledgeOutcome')),
-    ({PALLAS, VESTA, KEY}, [CHAIN + '.contribution', NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
+    ({PALLAS, VESTA, KEY}, [*_names(CHAIN, 'contribution localAlternatives openLocalBundle'),
+        NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
         *_names('Zcash.Experimental.NU8.Acceptance.Lifecycle',
                 'consume ScopeAt.alternatives ScopeAt.excluded ScopeAt.protocol_accounting'),
         *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed FormalUse.poseidonAlternatives')),
@@ -72,6 +90,34 @@ _NATIVE_SETS = [
 ]
 NATIVE = {endpoint: allowed for allowed, endpoints in _NATIVE_SETS for endpoint in endpoints}
 REQUIRED_RUNTIME = {PRIMITIVE + '.Input.check', REPLAY + '.run', REPLAY + '.runInput'}
+LOCAL_REQUIRED_RUNTIME = {
+    LOCAL + '.check': LOCAL,
+    PRIMITIVE + '.Input.check': PRIMITIVE + '.Invocation',
+    PRIMITIVE + '.Parameters.check': PRIMITIVE + '.Verifier',
+    PRIMITIVE + '.postNu63': PRIMITIVE + '.PostNu63',
+    'Zcash.Snark.readProof?': 'Ironwood.Snark.Verifier.ProofBytes',
+    'Zcash.Snark.deriveChallengesForStatement': 'Ironwood.Snark.Verifier.FiatShamir',
+    'Zcash.Snark.halo2Transcript': 'Ironwood.Snark.Verifier.Transcript',
+    'Zcash.Snark.assemble?': 'Ironwood.Snark.Verifier.Assemble',
+    'Zcash.Arithmetic.Msm.evalNat': 'Ironwood.Arithmetic.Msm',
+    'Zcash.Arithmetic.Msm.evalNatFast': 'Ironwood.Arithmetic.FastMsm',
+}
+LOCAL_ADOPTION = {
+    BRANCH + '.validateWithLocalIronwoodM': LOCAL_ACCEPTANCE,
+    BRANCH + '.validateLocalProofsM': BRANCH + 'Exec',
+    BRANCH + '.prepareM': BRANCH + 'Exec',
+    HISTORICAL + '.finishLocalProofsM': HISTORICAL + '.LocalFinish',
+    HISTORICAL + '.LocalAuthorization.run': HISTORICAL + '.LocalAuthorization',
+    HISTORICAL + '.LocalDecision.check': HISTORICAL + '.LocalDecision',
+}
+FIXTURE = 'Ironwood.Snark.Fixtures.SingleAction.Honest.Fixture'
+# The mixed capture also contains an actual proof, challenges, Action count,
+# and public instances. Only the circuit-fixed part may run in this scope.
+FIXED_CAPTURE = frozenset(_names('Zcash.Snark.Fixture',
+    'mkFp Fq mkFq G capturedPointCoordinates mkVestaPoint capturedPoints capturedPoint '
+    'shape capturedUrsG capturedURS capturedPinnedKeyDescription capturedFixedCommitments '
+    'capturedUrsGLagrange commitLagrange capturedPermutationCommonCommitments vk '
+    'mkFp._proof_1 mkVestaPoint._proof_1 mkVestaPoint._proof_2'))
 ROW_WIDTHS = {'loaded': 1, 'dependency': 1, 'endpoint': 5, 'executable': 1,
               'override': 3, 'runtime': 5, 'lowering': 11, 'certificate': 4, 'done': 1}
 MODULE = re.compile(r"[A-Za-z_][\w'!?]*(?:\.[A-Za-z_][\w'!?]*)*")
@@ -117,7 +163,8 @@ def _entry(root, client):
     base = root / 'tools/ironwood'
     if client == 'Comparator':
         return COMPARATOR, base / 'Audit.lean'
-    return 'tools.ironwood.clients.' + client, base / 'clients' / (client + '.lean')
+    source = base / 'clients' / (client + '.lean')
+    return (LOCAL_ACCEPTANCE if client == 'LocalAdoption' else 'tools.ironwood.clients.' + client), source
 
 
 def _rows(text, entry):
@@ -137,6 +184,18 @@ def _rows(text, entry):
         distinct = {json.dumps(record, separators=(',', ':')) for record in records}
         require(len(distinct) == len(records), f'{entry}: duplicate {kind} rows')
     return rows
+
+
+def _check_local_runtime(executable, bodies, *, adoption=False):
+    root = BRANCH + '.validateWithLocalIronwoodM' if adoption else LOCAL + '.check'
+    require(executable == [root], f'local audit not rooted at {root}')
+    required = LOCAL_REQUIRED_RUNTIME | LOCAL_ADOPTION if adoption else LOCAL_REQUIRED_RUNTIME
+    for name, owner in required.items():
+        mod, body = bodies.get(('executable', name), (None, None))
+        require(mod == owner and body is not None, f'local audit missing concrete verifier body: {name}')
+    for (scope, name), (mod, _) in bodies.items():
+        if scope == 'executable' and mod.startswith('Ironwood.Snark.Fixtures.'):
+            require(mod == FIXTURE and name in FIXED_CAPTURE, f'Local: unexpected captured input: {mod}:{name}')
 
 
 def inventory(text, root, client, fixture, *, installed_prefix=None):
@@ -167,7 +226,7 @@ def inventory(text, root, client, fixture, *, installed_prefix=None):
                                                       'Zcash.Runtime.Ironwood.Transport'))),
                     f'{client}: unexpected test/runtime owner: {mod}')
             files[mod] = _sha(path)
-    source = module_source(package, entry) if client == 'Comparator' else client_source
+    source = module_source(package, entry) if client in ('Comparator', 'LocalAdoption') else client_source
     header = read_header(_file(source).read_text(encoding='utf-8'))
     require(all(edge.module in loaded for edge in header.imports), f'{client}: source imports not in census')
     exe = sorted(record[0] for record in rows['executable'])
@@ -175,6 +234,7 @@ def inventory(text, root, client, fixture, *, installed_prefix=None):
     for ax, owner, mod, type_hash in rows['certificate']:
         require(ax.rpartition(NATIVE_MARKER)[0] == owner and mod in visible and ax not in certs and
                 type(type_hash) is int, f'{client}: malformed native certificate: {ax}')
+        require(NATIVE_OWNERS.get(owner) == mod, f'{client}: unapproved native certificate owner: {mod}:{owner}')
         certs[ax] = (owner, mod)
     observed_native = set()
     endpoint_names = set()
@@ -199,8 +259,16 @@ def inventory(text, root, client, fixture, *, installed_prefix=None):
         require(bodies.get(('executable', root_name), (None, None))[1] is not None,
                 f'{client}: missing executable body: {root_name}')
     if client in ('Comparator', 'Verifier'):
-        require(all(bodies.get(('executable', n), (None, None))[1] is not None for n in REQUIRED_RUNTIME),
-                f'{client}: missing run/runInput/check reachability')
+        required = REQUIRED_RUNTIME | ({LOCAL + '.supported?'} if module_source(package, LOCAL).is_file() else set())
+        require(all(bodies.get(('executable', n), (None, None))[1] is not None for n in required),
+                f'{client}: missing comparison or checker reachability')
+    if client == 'Local':
+        require(not any(mod != LOCAL and (mod == HISTORICAL or mod.startswith(HISTORICAL + '.'))
+                        for mod in loaded),
+                'Local: historical observation or acceptance imported into the typed checker audit')
+        _check_local_runtime(exe, bodies)
+    if client == 'LocalAdoption':
+        _check_local_runtime(exe, bodies, adoption=True)
     if client == 'Comparator':
         require(exe == ['main'] and bodies[('executable', 'main')][0] == COMPARATOR,
                 'Comparator: not audited from the built main')
@@ -245,8 +313,11 @@ def _report(client, ledger, files):
 
 def review_closures(source, proofs):
     out = proofs / 'closures'
-    for client in CHECKS:
-        root = source / ('nu8' if client == 'Modern' else 'main')
+    main = source / 'main'
+    local = tuple(client for client, mod in (('Local', LOCAL), ('LocalAdoption', LOCAL_ACCEPTANCE))
+                  if module_source(main / 'lean', mod).is_file())
+    for client in (*CHECKS, *local):
+        root = source / 'nu8' if client == 'Modern' else main
         ledger, files = _match(root, client, root / 'tools/ironwood/locks', out, proofs / 'h424.json')
         _report(client, ledger, files)
     observed = _json(out / 'Comparator.runtime.json')
@@ -272,6 +343,14 @@ def _comparator_context():
     return {'checkerSha256': _sha(checker), 'entryArtifacts': files}
 
 
+def public_checks(package):
+    return ('Verifier', 'Installed', 'Comparator',
+            *(('Local',) if module_source(package, LOCAL).is_file() else ()),
+            *(('LocalAdoption',) if module_source(package, LOCAL_ACCEPTANCE).is_file() else ()),
+            *(('Modern', 'V7Lifecycle') if module_source(package, NU8_ENTRY).is_file() else ()),
+            *(POSEIDON if module_source(package, CHAIN + '.Poseidon').is_file() else ()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('client_or_output', type=Path, help='audit name (or output directory with --all-public)')
@@ -279,9 +358,7 @@ def main():
     parser.add_argument('--all-public', action='store_true', help='audit all applicable roots except Recorded')
     parser.add_argument('--candidate', action='store_true', help='emit review candidates without selecting locks')
     args = parser.parse_args()
-    nu8 = module_source(LEAN, NU8_ENTRY).is_file()
-    public = ('Verifier', 'Installed', 'Comparator', 'Poseidon', 'PoseidonBridge',
-              *(('Modern', 'V7Lifecycle') if nu8 else ()))
+    public = public_checks(LEAN)
     if args.all_public:
         if args.output is not None:
             parser.error('--all-public expects only an output directory')
@@ -303,6 +380,7 @@ def main():
         lean = [selected_lake(), 'env', 'lean', f'--root={ROOT}']
         if client == 'Comparator':
             runtime = _comparator_context()
+        if client in ('Comparator', 'LocalAdoption'):
             lean += ['--run']
         with log.open('wb') as stream:
             sp.run([*lean, source], cwd=LEAN, env=lake_env(), stdout=stream, stderr=sp.STDOUT, check=True)

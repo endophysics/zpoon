@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run mapped ownership and statement controls after the clean build."""
 
+import argparse
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -9,10 +10,11 @@ import subprocess as sp
 import sys
 import tempfile
 
+from audit import FIXTURE, LOCAL, PRIMITIVE, _check_local_runtime, _rows
 from check import BUILD, LEAN, ROOT, TOOLS, guard, lake_env, require
 from lean_artifacts import selected_lake
 from lean_header import read_header
-from lean_owners import module_source
+from lean_owners import check_legacy_public_client, module_source
 
 STATEMENT = 'Zcash.Pools.Orchard.Statement.Ironwood'
 SPEC = 'Zcash.Pools.Orchard.Statement.Spec'
@@ -101,7 +103,48 @@ def strengths(tmp):
     run('assumed-witness-inventory', assumed, 'ActionRelation', True)
 
 
+def local_closure(log):
+    rows = _rows(log.read_text(encoding='utf-8'), 'tools.ironwood.clients.Local')
+    executable = [name for [name] in rows['executable']]
+    bodies = {(scope, name): (mod, body) for scope, name, mod, _, body in rows['runtime']}
+    _check_local_runtime(executable, bodies)
+    print('accepted local verifier runtime census')
+    scope = 'executable'
+    checker = (scope, PRIMITIVE + '.Input.check')
+    for label, key, value, reason in (
+        ('unlinked checker', checker, (PRIMITIVE + '.Invocation', None), 'missing concrete verifier body'),
+        ('unapproved checker owner', checker, (LOCAL, bodies[checker][1]), 'missing concrete verifier body'),
+        ('captured proof', (scope, 'Zcash.Snark.Fixture.capturedProofHex'), (FIXTURE, 0), 'captured input'),
+        ('captured rows', (scope, 'Zcash.Snark.Fixture.capturedPublicInstances'), (FIXTURE, 0), 'captured input'),
+    ):
+        try:
+            _check_local_runtime(executable, bodies | {key: value})
+        except SystemExit as error:
+            require(reason in str(error), f'{label}: wrong gate: {error}')
+        else:
+            raise ValueError(f'{label}: unapproved runtime census passed')
+        print('rejected', label)
+    consumer = 'IronwoodLocalAcceptanceClient'
+    imports = 'import Zcash.Chain.Historical.Ironwood.LocalAcceptance\n'
+    check_legacy_public_client(consumer, read_header(imports))
+    for module in ('Tests.PoseidonProbe', 'Zcash.Runtime.Ironwood.Main',
+                   'Zcash.Validation.Historical.Ironwood.Observed'):
+        try:
+            check_legacy_public_client(consumer, read_header(imports + 'import ' + module + '\n'))
+        except ValueError as error:
+            require('unexpected legacy public client imports' in str(error), f'{module}: wrong gate: {error}')
+        else:
+            raise ValueError(f'{module}: crossed public consumer import boundary')
+        print('rejected additional public consumer import', module)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--local-closure', type=Path, help='run only local trust controls on a Local.log census')
+    args = parser.parse_args()
+    if args.local_closure is not None:
+        local_closure(args.local_closure)
+        return
     guard()
     with tempfile.TemporaryDirectory(dir=LEAN / '.lake', prefix='ironwood-controls-') as name:
         tmp = Path(name)

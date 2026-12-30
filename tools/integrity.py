@@ -582,7 +582,7 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
         pairs.update(("Zcash.Runtime.Ironwood.Main", target) for target in (
             "Zcash.Chain.Historical.Ironwood", "Zcash.Validation.Historical.Ironwood.Acceptance",
             "Zcash.Validation.Historical.Ironwood.Formal", "Zcash.Validation.Historical.Ironwood.Observed",
-            "Zcash.Validation.Historical.Ironwood.Selected",
+            "Zcash.Validation.Historical.Ironwood.Selected", "Zcash.Validation.Historical.Ironwood.Local",
             "Zcash.Experimental.NU8.Acceptance.Ironwood"))
     return {
         "forbidden": [
