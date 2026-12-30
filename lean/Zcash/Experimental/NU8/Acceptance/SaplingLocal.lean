@@ -72,46 +72,6 @@ theorem v7Proofs {keys residual p plan es i tx r v s bs k b rep e}
   ⟨fun i x atX => spendProof (h.verified.spend i x atX).1,
     fun i x atX => outputProof (h.verified.output i x atX)⟩
 
-/-- The locally interpreted proof statements retain the complete ordered
-    source relation, including the shared anchor and original signature
-    records. The plan's own per-site digests come from `V7BundleAt.source`. -/
-theorem v7Source {keys residual p plan es i tx r v s bs k b rep e}
-    (h : SaplingInputs.V7BundleAt p plan es i tx r v s bs k b rep e (primitives keys residual)) :
-    Authorization.Shielded.SaplingSource Coordinates.group b rep := by
-  obtain ⟨spends,proofs,_,outputs,outProofs,binding⟩ := h.layout
-  have atSpend : ∀ (n : Nat) x, b.spends[n]? = some x → SaplingInputs.V7SpendAt i r v s b rep e n x.effect x := by
-    intro n x hit
-    have wire : b.source.body.effects.spends[n]? = some x.effect := by
-      rw [← spends,List.getElem?_map,hit]
-      rfl
-    obtain ⟨actual,claim⟩ := h.spendAt wire
-    have same := Option.some.inj (claim.plan.symm.trans hit)
-    exact same ▸ claim
-  have count : b.source.body.auth.spendSigs.length = b.spends.length := by
-    rw [h.wire.cardinality.2.1, ← spends,List.length_map]
-  refine ⟨spends,outputs,proofs,outProofs,?_,?_,?_,?_,?_,?_,?_,h.spends,h.outputs⟩
-  · apply List.ext_getElem?
-    intro n
-    rw [List.getElem?_map]
-    cases hit : b.spends[n]? with
-    | none =>
-      simpa only [Option.map_none,eq_comm] using List.getElem?_eq_none_iff.mpr
-        (by rw [count]; exact List.getElem?_eq_none_iff.mp hit :
-          b.source.body.auth.spendSigs.length ≤ n)
-    | some x => exact (atSpend n x hit).signature.symm
-  · rw [binding]; rfl
-  · intro x mem
-    obtain ⟨n,hit⟩ := List.mem_iff_getElem?.mp mem
-    exact (atSpend n x hit).owner
-  · rw [binding]; rfl
-  · exact fun n x hit => (atSpend n x hit).role
-  · rw [binding]; rfl
-  · intro empty
-    have wireEmpty : b.source.body.effects.spends = [] := by simpa [empty] using spends.symm
-    obtain ⟨_,_,_,_, anchor,_,_,_,_⟩ := h.wire.2.2
-    simp [Zcash.Transaction.V7.Shielded.Sapling.AnchorSpec,wireEmpty] at anchor
-    exact anchor.1
-
 private theorem keys_unique (a b : SaplingGroth16.Keys) : a = b := by
   cases a with | mk sa oa =>
     cases b with | mk sb ob =>

@@ -129,6 +129,7 @@ tree checked before genesis publication. Neither is a post-activation run.
 | [`--spend-batch conditional` / `audit`](#quantified-ironwood-spendauth-batching) | Configured NU8 acceptance and retained selection. Only eligible V7 Ironwood SpendAuth groups. | Conditional publication outside charged bad events; audit checks each member. Proof, Binding and other sites stay separate. | `nu8_parallel_batch_publication.py` records the actual controller, work and published state. |
 | `redjubjub_history SHA BLAKE --local-redjubjub …` | Historical V5/V6 original Spend and binding sites only; full prepared-job association before attribution. V4 stays on its prior route. | `finish_sound`, `finishM_sound`, `Use.statements` and `Scope.installed` derive the local signatures; native Groth16, circuit interpretation, extraction/security and commitment premises remain. | `redjubjub_balance` uses the indexed theorem. J-E locally checked a genuine V5 binding and Action sites; the wrong reported binding key retained H107 and the original H108 and H109 then installed. Prior V5/V6 Spend observations keep their original identities. |
 | `mixed_block_commitments_probe … --local-equihash GENESIS_RAW`; `historical_branch_probe … --local-equihash GENESIS_RAW` | Historical `(200,9)` or `(48,5)`. Exact genesis and candidate header bytes, checked solution and counted work. Omit the option for the native-only solution route. | `checkCandidate_source`, `localEquihashInstalled`, `localEquihashGreatest`. Header receipt and target, median time, difficulty, Merkle root, sigops, availability, accepted-origin and other provider premises remain. Neither a source-check failure nor a local-time deferral implies a bad Equihash solution. | `equihash_client` checks both original header profiles. J-E checks H0–H109 with an enabled original-header gate. Historical option does not compute post-activation Equihash. |
+| `nu8_acceptance` / `nu8_selection --local-sapling` | Configured historical replay and retained V4–V6 rechecks; mixed V5/V6/V7 admission. Original ordered Sapling proofs, source-derived signing messages and recomputed Binding key, including output-only and zero-balance bundles. | `SaplingLocal.v7Proofs`, `installedIO`, `installedBatchIO`, and `installedEdge` expose checked proof inputs, exact accepted rows and the returned state. Other primitive boundaries and conditional Ironwood bad-event premises remain. | `NU8LocalSaplingClient`; see the [mode and residual matrix](nu8-consumers.md#local-sapling-authorization). |
 | `nu8_acceptance` / `nu8_selection --local-equihash` | Configured post-activation NU8. The counted verifier checks the complete original header and solution at the admitted `(200,9)` or `(48,5)` profile. The historical prefix is separate. | The local exchange removes the external solution meaning. `NU8EquihashPublication.attempt_installed`, `publication_certified` and `publication_source` compose it with both local trees and signature gates. Contextual target, work, difficulty and time, deployment, proof and recovery meanings, and certified histories still apply. `--compare-equihash` requires an associated agreeing native result; it cannot supply the local verdict. | The explicit `NU8EquihashRuntime` proof client selects the retained publication endpoint. Native/default and opt-in worker results keep their producer identities. The `(48,5)` component checks do not constitute a configured replacement run. |
 | [Sapling lifecycle](#conditional-sapling-lifecycle) | Historical V4–V6 Spends and verified creators. Original ZIP 243 or modern common message, selected anchor occurrence. | Both mixed finishers check the inputs. Publication, extraction, opening alternatives and accounting use one retained occurrence under the stated laws. | `V4SaplingInputs`, `V4SaplingLifecycle`, `SaplingLifecycle`; configured H431 distinct anchors. In the same H432 block, V5 transaction 1 and V6 transaction 2 spend distinct H429 outputs at positions 124 and 122 respectively. The H433 activation case uses a separate deployment. |
 | [Historical JoinSplits](historical-validation.md#local-sprout-construction) | Admitted effective V2, V3 and V4. Separate transaction signature, proof inputs, global append and local anchor traces. | `CheckedJoinSplit.statement`, `SproutCheckerRefines.joinSplits_after_recovery`; explicit native and circuit premises. PHGR compatibility is **not** knowledge soundness. | `SproutTree`, `SproutJoinSplit`; configured PHGR installation and retained refusal; shared V4 H431 Groth16 observations. |
@@ -245,8 +246,10 @@ the builder's actual result. This is separate from transaction validation,
 SDK witness generation and extraction from historical proofs.
 
 Historical interfaces do not change the post-activation V7 Sapling
-contract. V7 retains native Groth16, separate messages per signature site,
-and its own historical-to-experimental deployment checks.
+contract. V7 always has separate messages per signature site and its own
+deployment checks. The default and `--local-redjubjub` retain native
+Groth16. `--local-sapling` selects local proof and signature authorization
+in both the mixed suffix and its historical prefix.
 
 ## Quantified Ironwood SpendAuth batching
 
@@ -471,8 +474,22 @@ old anchor. The validator never requests a private opening. These results
 assume the stated initial agreement, setup, proof, extraction and binding
 laws; they do not authenticate arbitrary snapshots or public deployment.
 
+With `--local-sapling`, import
+`Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local` for the
+receipt-independent variant. `installedSelectSpends` starts from the
+actual ticket and preserves its ordered local authorization.
+`AcceptedSpend.openCertifiedCircuit` consumes the certificate for the
+selected keys, recorded circuit artifacts and original parameter bytes.
+`CircuitSpend.localOrdinary` handles positive creators across activation;
+`localInstalledNet` relates the same assignment to the actual economic row.
+The local replay theorems use the returned selected path and source work
+totals over the eligible retained set. The conditional batch theorem still
+needs the exclusion of bad events from that path. Neither route proves
+network-wide work maximality or derives private witnesses from verification.
+
 ```sh
 python3 -B tools/public_consumer.py --target NU8SaplingInputs --target NU8SaplingLifecycle
+python3 -B tools/public_consumer.py --target nu8_local_sapling_client
 ```
 
 The historical mixed finishers require original-byte V4 and JoinSplit

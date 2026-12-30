@@ -126,6 +126,63 @@ conditions remain wherever used. Neither these facts nor the runtime trace
 prove signature security, proof-key authenticity, native proof refinement,
 public ancestry or liveness.
 
+## Local Sapling authorization
+
+Both `nu8_acceptance` and `nu8_selection` accept `--local-sapling` in
+the Sapling authorization slot: after optional `--spend-batch`,
+`--local-sinsemilla`, and `--local-redpallas`, and before optional
+`--local-pedersen`, header verification, and recovery options. Do not pass
+`--local-redjubjub` with it. An incorrectly placed, repeated or conflicting
+Sapling switch is refused before replay or provider dispatch.
+
+| Sapling authorization selection | Historical replay and retained rechecks | V5/V6 transactions in NU8 blocks | V7 Sapling bundles |
+| --- | --- | --- | --- |
+| Neither flag (default) | Native authorization | Native authorization | Native authorization |
+| `--local-redjubjub` | Native authorization | Native proofs; compare native and local signatures | Native proofs; compare native and local per-site signatures |
+| `--local-sapling` | Local V4–V6 proofs and signatures; `finalize` supplies only residual receipts | Local proofs and signatures, using the original resolved common message | Local proofs and signatures, using the original distinct per-site messages |
+
+The local-only worker selects both embedded Sapling verification keys
+once. It builds public inputs from the original effects and physical
+anchor, not native proof rows. It verifies the complete original proof
+span for each Spend and Output, each SpendAuth signature and the separate
+Binding signature. Output-only and zero-balance bundles still require
+Binding; an absent bundle does not. Local evidence and native replies have
+different provenance. Neither a provider verdict nor an alternative key can
+rescue a local rejection.
+
+In local-only mode no mixed shielded-provider request has `pool: "sapling"`.
+Other requests, including Action proofs, applicable Action signatures and
+Binding, transparent Script/PQ, recovery, header verification, and tree
+exchanges keep their selected realizations. `--local-pedersen` selects the
+Sapling tree realization independently. The batch owner still handles
+eligible Ironwood SpendAuth; local Sapling neither changes eligibility nor
+waives the Ironwood residual proof and Binding request. If an earlier group
+has already been charged when a later local check fails, the charge remains
+but no candidate state is installed. Backtracking and publication recheck
+each rebuilt edge against its own current parent and deployment.
+
+An attempted local authorization is identified by
+`saplingProofMode: "local-sapling"`. Modern `localSapling` rows give the
+original job and transaction positions, and either reached Spend/Output
+counts with checked Binding or the refusing role and index. Local proof and
+signature rejection, unsupported signature variants, and operational
+provider/representation limits are distinct. These traces are observations,
+not authorization inputs or claims about private note witnesses.
+
+Import `Zcash.Experimental.NU8.Acceptance.SaplingLocal` for concrete
+proof judgments and the ordinary/conditional accepted-use theorems.
+`Ready.localSapling` is the authorization retained by the actual installed
+edge. Local verification does not recover witnesses; extraction, binding
+security, opening uniqueness, and authenticated ancestry are separate
+conditions on the lifecycle and accounting conclusions. Import
+`Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local` to consume an
+installed occurrence, the certificate for the exact selected parameter
+bytes and circuit artifacts, and an extractor for that occurrence's
+transcript. The returned assignment is the one used for the Spend
+nullifier, branch-local anchor, positive creator, and installed Sapling
+balance. A zero-value Spend does not assert a creator. A checked setup
+association does not establish ceremony honesty, erasure, or extraction.
+
 ## Opt-in Ironwood SpendAuth batching
 
 The `nu8_acceptance` and `nu8_selection` workers accept

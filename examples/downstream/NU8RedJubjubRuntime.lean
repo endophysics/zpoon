@@ -137,7 +137,7 @@ public def main : IO Unit := do
   -- admission is claimed by this dependency-only client.
   let proof := fun i (o : Shielded.Output) (row : List Hash32) =>
     (⟨⟨.outputProof i,.proof [row] (o.proof.extract raw)⟩,true⟩ : Shielded.Receipt)
-  let e : Acceptance.MixedShielded.Evidence := ⟨key,[
+  let e : Acceptance.MixedShielded.Evidence := .mk key [
     proof 0 o0 [0x031e226d12ff6247c14fa0659b2ce2a791209a0ea2b33a7e001e1af88ffbc0ab,
       0x1f2a6a8d2de6e6eccf1dc8e1acc04583284d92cd020daba654b1b101bd142f2a,
       0x6ec265370eeade0a592d707b98ac4fa9a2e820a0ae5184de0571cfed90937071,
@@ -148,7 +148,7 @@ public def main : IO Unit := do
       0x6d50e8a24f7e47ef501d9e0e703712c8878811fd48cb35fb258ad21221f1810a,
       0x3db2cec46eff282b767ccee53e600d6f738860e503b66262d7edb46b95e2bbdc,
       0x2242c7acd06107c6f1ec044e0598aaf0cb4b33c8ec743510a02fea66802770da],
-    ⟨⟨.binding,.signature key message plan.binding.signature⟩,true⟩]⟩
+    ⟨⟨.binding,.signature key message plan.binding.signature⟩,true⟩]
   let log ← IO.mkRef ([] : List Observation)
   let observe : NU8RedJubjub.Observers := ⟨fun rows => log.modify (· ++ rows),none⟩
   unless (← NU8RedJubjub.check observe 0 (.modern job) e).isOk do
