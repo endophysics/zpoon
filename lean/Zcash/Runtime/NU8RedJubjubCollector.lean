@@ -35,7 +35,7 @@ private theorem bindIO {x : IO α} {s : World} {f : α → IO β} {P : β → Pr
   exact k a u r t next
 
 abbrev Bundles := NU8MixedShieldedWire.Limits → String → MixedShielded.Plan → IO.Ref (List Json) →
-  IO (Except String (List MixedShielded.Evidence × List Json))
+  IO (Except Failure (List MixedShielded.Evidence × List Json))
 
 /-- The returned `Answers` refer to this actual successful invocation of the
 selected shields engine, not another call with the same arguments. -/
@@ -115,7 +115,7 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
         case' neg => refine bindIO ?_; intro _ _
       all_goals
         cases bundle with
-        | error f => split <;> first | exact ret failed | contradiction
+        | error f => exact ret failed
         | ok pair =>
           obtain ⟨es,rows⟩ := pair
           refine pureIO ?_
@@ -181,18 +181,26 @@ theorem CheckedAnswers.redPallas_at {observe a build c w auth} (h : CheckedAnswe
     RedPallas.Checked i j e := by
   simp only [authorize,authorizeWith,bind_ok,map_ok,pure_ok] at authorized
   obtain ⟨_,_,⟨⟩,finished,_,_,_⟩ := authorized
-  obtain ⟨e',atReply,associated,_⟩ := (MixedShielded.finish_sound finished).at job
+  obtain ⟨e',atReply,associated,_⟩ := (MixedShielded.finish_sound (p := w.plan) finished).at job
   rw [answer] at atReply
   cases atReply
   obtain ⟨_,writes,_⟩ := h
   simpa only [Nat.zero_add] using (writes.turn_at job answer).redPallas_checked enabled associated
 
+private theorem native_returned {native limits command plan trace s out t}
+    (ran : NU8Acceptance.nativeBundles native limits command plan trace s = .ok (.ok out) t) :
+    native limits command plan trace s = .ok (.ok out) t := by
+  unfold NU8Acceptance.nativeBundles at ran
+  obtain ⟨r,u,captured,finished⟩ := entered ran
+  cases r with
+  | error => cases finished
+  | ok pair => cases finished; exact captured
+
 private theorem serial_answers {p session log c plan observe s a t}
-    (ran : NU8Acceptance.collectWith
-      ⟨@NU8Transparent.collect,run session none observe,NU8Recovery.selected⟩ p session log c plan s = .ok (.ok a) t) :
+    (ran : NU8Acceptance.collectComparison session observe p session log c plan s = .ok (.ok a) t) :
     CheckedAnswers observe plan a := by
   obtain ⟨_,_,_,_,_,actual⟩ := (collectWith_reached ran).1 a rfl
-  exact collected (session := session) (pool := none) (observe := observe) actual
+  exact collected (session := session) (pool := none) (observe := observe) (native_returned actual)
 
 private theorem after_cleanup {x : IO α} {cleanup : IO Unit} {s out t}
     (h : tryFinally x cleanup s = .ok out t) : ∃ w, x s = .ok out w ∧ cleanup w = .ok () t := by
@@ -209,8 +217,8 @@ private theorem after_cleanup {x : IO α} {cleanup : IO Unit} {s out t}
       cases h
       exact ⟨w,rfl,hc⟩
 
-private theorem scheduled_script_checked {p session width log c plan observe s a t}
-    (ran : NU8Acceptance.schedule p session width log c plan observe s = .ok (.ok a) t) :
+private theorem scheduled_script_checked {p session width log c plan observe localAuth s a t}
+    (ran : NU8Acceptance.schedule p session width log c plan observe localAuth s = .ok (.ok a) t) :
     Transparent.scriptCheck p.scripts.legacy.script a.scripts a.old = true := by
   unfold NU8Acceptance.schedule at ran
   obtain ⟨_,_,_,ran⟩ := entered ran
@@ -220,7 +228,7 @@ private theorem scheduled_script_checked {p session width log c plan observe s a
   exact collectWith_script_checked body
 
 private theorem parallel_answers {p session width log c plan observe s a t}
-    (ran : NU8Acceptance.schedule p session width log c plan (some observe) s = .ok (.ok a) t) :
+    (ran : NU8Acceptance.schedule p session width log c plan (some observe) none s = .ok (.ok a) t) :
     CheckedAnswers observe plan a := by
   unfold NU8Acceptance.schedule at ran
   obtain ⟨_,_,_,ran⟩ := entered ran
@@ -228,7 +236,7 @@ private theorem parallel_answers {p session width log c plan observe s a t}
   obtain ⟨pool,_,_,ran⟩ := entered ran
   obtain ⟨_,body,_⟩ := after_cleanup ran
   obtain ⟨_,_,_,_,_,actual⟩ := (collectWith_reached body).1 a rfl
-  exact collected (session := session) (pool := some pool) (observe := observe) actual
+  exact collected (session := session) (pool := some pool) (observe := observe) (native_returned actual)
 
 /-- The concrete branch of the production attempt's collector: dispatch
 depends solely on the configured worker mode. -/
@@ -236,8 +244,7 @@ def configuredCollect (p : NU8Acceptance.Providers) (session : Nat)
     (log : IO.Ref (List (String × Json))) (observe : Observers)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) : IO (Except Failure Answers) :=
   match p.workers with
-  | none => NU8Acceptance.collectWith
-    ⟨@NU8Transparent.collect,run session none observe,NU8Recovery.selected⟩ p session log c plan
+  | none => NU8Acceptance.collectComparison session observe p session log c plan
   | some workers => NU8Acceptance.schedule p session workers log c plan (some observe)
 
 theorem configured_answers {p session log observe c plan s a t}
@@ -251,7 +258,9 @@ theorem configured_script_checked {p session log observe c plan s a t}
     (ran : configuredCollect p session log observe c plan s = .ok (.ok a) t) :
     Transparent.scriptCheck p.scripts.legacy.script a.scripts a.old = true := by
   cases workers : p.workers with
-  | none => exact collectWith_script_checked (by simpa only [configuredCollect,workers] using ran)
+  | none =>
+    simp only [configuredCollect,workers,NU8Acceptance.collectComparison] at ran
+    exact collectWith_script_checked ran
   | some width => exact scheduled_script_checked (by simpa only [configuredCollect,workers] using ran)
 
 /-- The non-RedJubjub branch still uses the selected Script collector.
