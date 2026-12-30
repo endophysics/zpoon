@@ -489,6 +489,7 @@ _NU8_LOCAL_OPERATIONS = frozenset({
     "Zcash.Experimental.NU8.Acceptance.ProtocolPedersen",
     "Zcash.Experimental.NU8.Acceptance.RedPallas.Check",
     "Zcash.Experimental.NU8.Acceptance.RedJubjub.Check",
+    "Zcash.Experimental.NU8.Acceptance.LocalSaplingCheck",
     "Zcash.Validation.Historical.SinsemillaExchange",
 })
 _NU8_RECOVERY_OPERATIONS = frozenset({"Zcash.Experimental.NU8.Economics.LocalRecovery"})
@@ -548,7 +549,9 @@ _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Runtime.NU8AcceptanceProbe": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC,
     "Zcash.Runtime.NU8SelectionMain": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC,
     "Zcash.Runtime.NU8Pallas.Transition": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
-    "Zcash.Runtime.NU8Pallas.Qualify": _NU8_LOCAL_OPERATIONS | _SAPLING_SIGNATURE | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
+    "Zcash.Runtime.NU8Pallas.Qualify": _NU8_LOCAL_OPERATIONS | _SAPLING_SIGNATURE | _ACTION_CODEC | {
+        "Zcash.Experimental.NU8.Acceptance.Pallas",
+    },
 }
 
 

@@ -493,6 +493,12 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for entry in ("GroupHash", "Generators"):
             self.check_proof_path("Zcash.Runtime.Pallas.GroupHash", "Zcash.Primitives.Pallas." + entry)
 
+    def test_nu8_local_sapling_workers_require_the_concrete_gate(self):
+        for root in ("NU8AcceptanceProbe", "NU8SelectionMain", "NU8Pallas.Transition", "NU8Pallas.Qualify"):
+            with self.subTest(root=root):
+                self.check_proof_path("Zcash.Runtime." + root, "Zcash.Experimental.NU8.Acceptance.LocalSaplingCheck")
+        self.check_proof_path("Zcash.Runtime.NU8Pallas.Qualify", "Zcash.Validation.Historical.Pallas.Realization")
+
     def test_nu8_recovery_workers_require_the_economic_entry_point(self):
         for root in ("NU8EconomicsProbe", "NU8AcceptanceProbe", "NU8SelectionMain", "NU8Pallas.Transition"):
             with self.subTest(root=root):
