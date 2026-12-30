@@ -23,9 +23,10 @@ This does not extend the format to V7 or imply PHGR knowledge soundness.
 The [conditional SpendAuth mode](docs/public-api.md#quantified-ironwood-spendauth-batching)
 can publish a checked candidate without individual checks for a positive
 eligible Ironwood V7 group. The default remains individual. Strict audit
-also checks every member. Historical [local Sapling](docs/public-api.md#individual-sapling-proofs)
-uses the shared V4–V6 Groth16 and signature implementation. This does not
-replace native V7 proofs or change the V7 per-site signing messages.
+also checks every member. [Local Sapling](docs/nu8-consumers.md#local-sapling-authorization)
+checks original V7 proofs and per-site signatures as well as V5/V6 bundles.
+The same choice reaches historical replay and retained rechecks. It does not
+replace native V7 Ironwood proofs or waive Binding signatures.
 The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.
@@ -55,9 +56,12 @@ import Zcash.Proofs  -- kernel-checked claims
 ```
 
 Use focused imports for parsers and hashes. The [Ironwood formal bridge](docs/ironwood.md)
-has separate opt-in imports for a legacy-format Lean client; it is not part
-of the ordinary umbrella or a replacement for consensus checks.
-
+has explicit legacy-format imports outside the ordinary umbrella. In historical
+workers `--local-ironwood` replaces covered proof checks, not the independent
+Action signatures. It composes with `--local-sapling` on the same candidate.
+[Offline Sapling certification](docs/historical-validation.md#historical-sapling-setup-association)
+checks the selected public parameters separately from transaction validation;
+it does not establish ceremony honesty or recover private assignments.
 See [NU8 clients](docs/nu8-consumers.md), [development setup](docs/development.md),
 [test obligations](docs/test-obligations.md), [historical validation](docs/historical-validation.md)
 and [native check setup](docs/native-checks.md) for deeper checks.

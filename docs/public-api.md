@@ -222,8 +222,10 @@ primary vector and the constant IC term.
 check. The selected [setup relation](historical-validation.md#historical-sapling-setup-association)
 fixes the Bellman QAP and ordered commitments for the actual key, parameter
 file and captured matrix. `SaplingCircuit` is an ordinary downstream client.
-The historical algebraic relation is still a hypothesis. The extractor must return satisfying
-assignments for this transcript, ordered by the original plan. Neither
+`HistoricalSetup.certify_sound` derives public admission and the algebraic
+relation on the same files. The opening API consumes those checked certificates,
+not an assumed relation or a successful byte-admission log. The extractor must
+still return satisfying assignments for this transcript in plan order. Neither
 knowledge security nor the Rust recorder and compiler are proved by these
 implications. The rule does not require the validator to obtain private
 assignments or change the default native balance path.
@@ -797,7 +799,8 @@ The selected upstream verifier still uses the pre-module format. The
 build, separate from `import Zcash`. A parser or hash client need not load
 the verifier. `Zcash.Experimental.NU8.Acceptance.Ironwood.consume` also
 requires the accepted resolved frame and the separately indexed signature
-sites. No formal check replaces native acceptance or signature checks.
+sites. That V7 route still needs native proofs. The standalone historical
+`LocalAcceptance` route can replace covered proofs but still requires signatures.
 
 ### Orchard Poseidon and nullifier derivation
 
