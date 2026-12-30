@@ -184,9 +184,11 @@ V5/V6 historical layouts, not to V7.
 In this mode `preparedJobs` retains the original kind 11/15 authorization
 jobs. `receiptJobs` replaces covered jobs in place with kind 18 (Orchard
 signatures) and kind 19 (Ironwood signatures). Use a native provider that
-supports these signature-only jobs. They receive the original prepared
-common signing message and return only the individual SpendAuth and Binding
-results. The local gate reads the actual original proof span and ordered
+supports these signature-only jobs. It recomputes the common signing
+message from the transaction and previous outputs, checks each SpendAuth
+signature and the Binding signature, and returns one verdict with counts
+for the successful roles, not per-signature verdicts. The local gate reads
+the actual original proof span and ordered
 Action rows; a successful signature receipt cannot approve a bad proof.
 Add `--local-sapling` independently to also omit kind 6. Other selected
 exchanges keep their existing requirements and order.

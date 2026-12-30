@@ -188,14 +188,16 @@ through the ordinary [publication client](../examples/downstream/NU8LocalPublica
 (`python3 -B tools/public_consumer.py --target NU8LocalPublication`).
 `NU8LocalSapling.selected_publication` uses the actual `publishM` return
 with `selectedValidators`, including the charged batch path. Supply the
-issued paths from the same historical root, the initial common history,
-activation fidelity and `PublicationLaws`. The latter fix the keys, tree
-settings and residual exchanges. Only externally supplied tree answers
-require provider laws on historical rechecks. Ordinary and batch calls
-retain the owner session. For strict acceptance use individual decisions
-at every reached signature check. Conditional acceptance excludes the
-batch bad event over the published and eligible paths, not just the winner.
-
+issued paths from the same `HistoricalRoot`, its initial tree agreements
+and `PublicationLaws` for the selected keys and residual exchanges.
+The worker readback retains both Action trees and the Sapling tree on
+historical rechecks. `CheckedLocal.fidelity` derives the activation state
+from those checks and the historical epoch. Only external tree answers
+need provider laws. Ordinary and batch calls retain the owner session.
+For strict acceptance, `StrictPublication.safe` derives the exclusion
+from individual decisions on the returned and eligible paths. It does not
+restrict later uses of the same handle. Conditional acceptance excludes
+the batch bad event over those same paths, not just the winner.
 `LocalInventory.edge` recovers the original indexed parent, installed
 transition and local authorizations. `selectSpends` and
 `AcceptedSpend.localEvidence` select the Spends and their original

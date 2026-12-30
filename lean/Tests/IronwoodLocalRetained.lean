@@ -30,11 +30,11 @@ private theorem twoSteps {base fresh tip} (path : Suffix base fresh tip) (two : 
 /-- The selected replacement is actually revalidated and published. The
 first local completion is then the owning parent of the second, and both
 carry their Script, recovery, JoinSplit, and fixed-tree checks. -/
-example {p keys backend script localSprout s ticketKey}
+example {p keys backend script localSprout s} {ticketKey : Ticket}
     (exchanges : LocalProofExchanges p backend)
     (active : RetainedProofs p LocalDecision.check .localOnly (some keys) s.current.active)
     (contenders : ∀ tip ∈ s.tips, RetainedProofs p LocalDecision.check .localOnly (some keys) tip.path)
-    (two : ∀ tip ∈ s.tips, (replacement s tip).length = 2)
+    (two : ticketKey.selected.length - ticketKey.ancestor = 2)
     (done : (publish (validateWithLocalIronwoodM (some keys) backend script localSprout) s ticketKey).status = .published)
     (modern : NoteTreeValidation.InitialRootAgreement p.sinsemilla) :
     let next := (publish (validateWithLocalIronwoodM (some keys) backend script localSprout) s ticketKey).book.current.active
@@ -47,11 +47,15 @@ example {p keys backend script localSprout s ticketKey}
         SaplingTreeAt p.pedersen (occurrences next) next.state) ∧
       MixedBlockValidation.InstalledChecks p.blake p.sinsemilla p.pedersen first.result ∧
       MixedBlockValidation.InstalledChecks p.blake p.sinsemilla p.pedersen second.result := by
-  obtain ⟨next, tip, base, fresh, _, best, _, cut, suffix, originals, checked⟩ :=
+  obtain ⟨next, tip, base, fresh, owned, best, _, cut, suffix, originals, checked⟩ :=
     publishLocalIronwood exchanges active contenders done
   have length := congrArg List.length originals
   simp only [List.length_map] at length
-  rw [two tip best.1] at length
+  rw [owned] at two
+  have selectedLength : (replacement s tip).length = 2 := by
+    simpa only [replacement, ticket, Zcash.Chain.Historical.Selection.originals,
+      List.length_map, List.length_drop] using two
+  rw [selectedLength] at length
   obtain ⟨middle, first, second, earlier, later, items⟩ := twoSteps suffix length
   have firstDone := checked first (by simp [items])
   have secondDone := checked second (by simp [items])
