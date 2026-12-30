@@ -54,9 +54,9 @@ FOCUSED = ('Zcash.Primitives.', 'Zcash.Accounting.', 'Zcash.Encoding.', 'Zcash.P
            'Zcash.Transaction.', 'Zcash.Types')
 FOCUSED_EXCLUSIONS = ('Zcash.Primitives.Pallas', 'Zcash.Primitives.Ironwood',
                       'Zcash.Pools.Orchard.Statement.Ironwood')
-UMBRELLA_EXCLUSIONS = ('Zcash.Pools.Sapling.Circuit.HistoricalSetup', 'Zcash.Pools.Sapling.Circuit.BellmanSetup',
-                       'Zcash.Primitives.Ironwood', 'Zcash.Validation.Historical.Ironwood',
-                       'Zcash.Chain.Historical.Ironwood', 'Zcash.Experimental.', 'Ironwood.', 'Clean.')
+SETUP_EXCLUSIONS = ('Zcash.Pools.Sapling.Circuit.HistoricalSetup', 'Zcash.Pools.Sapling.Circuit.BellmanSetup')
+UMBRELLA_EXCLUSIONS = ('Zcash.Primitives.Ironwood', 'Zcash.Validation.Historical.Ironwood',
+                       'Zcash.Chain.Historical.Ironwood', 'Zcash.Experimental', 'Ironwood', 'Clean')
 UMBRELLA_INPUTS = {'Zcash.Primitives.Ironwood.Input', 'Zcash.Validation.Historical.Ironwood.Input',
                    'Zcash.Validation.Historical.Ironwood.LocalAuthorization',
                    'Zcash.Validation.Historical.Ironwood.LocalFinish'}
@@ -565,7 +565,9 @@ def check(root, packet, source):
     closures = {target: target_closure(source, track, target, cache) for target in targets}
     umbrella = scan(source, 'Zcash', 'lean/Zcash.lean', cache)
     require(umbrella['Zcash']['module_header'] and not any(
-        name.startswith(UMBRELLA_EXCLUSIONS) for name in umbrella.keys() - UMBRELLA_INPUTS),
+        name.startswith(SETUP_EXCLUSIONS) or any(name == prefix or name.startswith(prefix + '.')
+                                                for prefix in UMBRELLA_EXCLUSIONS)
+        for name in umbrella.keys() - UMBRELLA_INPUTS),
             'ordinary Zcash umbrella reaches opt-in implementation')
     cert_inputs, native_source = {}, {}
     if track == 'main':
