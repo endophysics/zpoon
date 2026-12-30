@@ -3082,7 +3082,10 @@ import all Zcash.Validation.Historical.ConcreteSinsemilla
 import all Zcash.Validation.Historical.ConcreteSproutCompletionProofs
 import all Zcash.Validation.Historical.Ironwood.Input
 import all Zcash.Validation.Historical.Ironwood.LocalAuthorization
+import all Zcash.Validation.Historical.Ironwood.LocalAuthorizationProofs
 import all Zcash.Validation.Historical.Ironwood.LocalFinish
+import all Zcash.Validation.Historical.Ironwood.LocalFinishProofs
+import all Zcash.Validation.Historical.Ironwood.Selected
 import all Zcash.Validation.Historical.IronwoodRecoveryOwnership
 import all Zcash.Validation.Historical.IronwoodRecoveryProofs
 import all Zcash.Validation.Historical.JoinSplitMeaning

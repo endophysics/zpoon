@@ -32,6 +32,15 @@ MODULES = {
 CERTIFICATE = 'sapling_setup_certificate_accelerated'
 LEGACY_PROOF = 'IronwoodLocalAcceptanceClient'
 LOCAL_PUBLICATION = 'NU8LocalPublication'
+PUBLICATION_REVISION = '6390678602f9cdde9210390e59c01eb8ec5da7d7'
+PREDECESSOR = {
+    'examples/downstream/NU8LocalPublication.lean':
+        '86acb62a30e6ec5b9acd0c015548e42256fff94d6fbde829be88312921ebf73e',
+    'lean/Zcash/Runtime/NU8LocalSaplingSelected.lean':
+        '690699491d4aae7c85d3fb6710b8538c7af36d9c3071430b7c004ebd4c05ec58',
+    'lean/Zcash/Runtime/NU8PedersenHistorical.lean':
+        '5f9b89f9cf8a085e019593ec717216c4a7d8fb2020e584a9415139947853be0d',
+}
 SELECTED_BRIDGE = 'Zcash.Runtime.NU8LocalSaplingSelected'
 CIRCUIT_CLIENTS = ('SaplingCircuit', 'SaplingConstruction')
 TARGETS = ('focused_client', 'public_client', 'ironwood_client', 'sapling_proof_client')
@@ -501,7 +510,7 @@ def report(path, host, targets, revision, selection, closures, fixtures):
         module, nodes = MODULES.get(target, target), closures[target]
         require(all(row[key] == value for key, value in metadata.items()) and row['client'] == module and
                 type(row['build_ms']) is int and row['build_ms'] > 0 and
-                (cert or row['visibility_checked'] is True), f'{host}: inconsistent {target} build observation')
+                (cert or targets == (LOCAL_PUBLICATION,) or row['visibility_checked'] is True), f'{host}: inconsistent {target} build observation')
         seen = row['sources']
         require(type(seen) is dict and seen.keys() == nodes.keys(), f'{target}: different source closure')
         for name, node in nodes.items():
@@ -575,6 +584,17 @@ def check(root, packet, source):
     selection = input_selection(source)
     cache = {}
     closures = {target: target_closure(source, track, target, cache) for target in targets}
+    if track == 'nu8':
+        # Only the publication proof changed after the multi-target builds.
+        # Check the earlier observation against its own source, then require
+        # a separate clean build of the selected proof on each host.
+        publication = {LOCAL_PUBLICATION: closures[LOCAL_PUBLICATION]}
+        prior = cache.copy()
+        for path, digest in PREDECESSOR.items():
+            raw = member(packet, 'predecessor/' + path).read_bytes()
+            require(sha(raw) == digest, f'wrong predecessor publication input: {path}')
+            prior[path] = {'source_sha256': digest, **header(raw)}
+        closures[LOCAL_PUBLICATION] = target_closure(source, track, LOCAL_PUBLICATION, prior)
     umbrella = scan(source, 'Zcash', 'lean/Zcash.lean', cache)
     require(umbrella['Zcash']['module_header'] and not any(
         name.startswith(SETUP_EXCLUSIONS) or any(name == prefix or name.startswith(prefix + '.')
@@ -603,6 +623,13 @@ def check(root, packet, source):
         workspaces.add(workspace)
         binary_hashes.update(hashes)
         hosts[host] = dict(clients=clients)
+        if track == 'nu8':
+            clients['superseded'] = {LOCAL_PUBLICATION: clients['targets'].pop(LOCAL_PUBLICATION)}
+            refreshed, workspace, _ = report(member(directory, 'publication.json'), host, (LOCAL_PUBLICATION,),
+                                             PUBLICATION_REVISION, selection, publication, {})
+            require(workspace not in workspaces, 'reused publication build workspace')
+            workspaces.add(workspace)
+            hosts[host]['publication'] = refreshed
         if cert_inputs:
             certificate, workspace, hashes = report(member(directory, 'certificate.json'), host, (CERTIFICATE,),
                                                     CERT_REVISIONS[host], selection, closures, cert_inputs)
