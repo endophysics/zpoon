@@ -807,7 +807,11 @@ each route derives the accounting rows from the original proof sites.
 Extraction, Binding, path and key consistency, actual provider meanings
 and the selected Sapling setup remain premises. `Published` exposes the
 fresh sites, per-pool `CutAgreement` and conservation at the returned tip.
-Greatest work is relative to eligible retained contenders.
+Both routes retain the old authorization of the common prefix. Even the
+native replay theorem mentions local proofs there and depends on the
+existing Pallas and Vesta group-order certificates. Full-local replay also
+uses the selected verification-key certificate. Greatest work is relative
+to eligible retained contenders.
 
 `assetValue` includes immature and encumbered UTXOs and outstanding opened
 notes, not evidence that anyone can spend them. It also includes deferred

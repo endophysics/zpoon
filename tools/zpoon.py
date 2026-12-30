@@ -118,6 +118,8 @@ def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
         "claim:action-local:retained-full-io": "Zcash.Chain.Historical.Selection.publishLocalAuthorizationM",
         "claim:action-local:full-authorization": "Zcash.Chain.Historical.Branch.validateWithLocalAuthorizationM_completed",
         "claim:action-local:actor-installed": "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_published",
+        # The native replay can retain a locally authorized incumbent prefix.
+        "claim:accounting:published-native": "Zcash.Chain.Historical.Monetary.publishNative",
         "claim:accounting:published-local": "Zcash.Chain.Historical.Monetary.publishFullLocal",
         "claim:action-local:actor-retry": "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_retry",
     }
