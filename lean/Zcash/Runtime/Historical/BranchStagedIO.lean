@@ -2,6 +2,7 @@ module
 
 -- Reuse the staged equations and their original private match proofs.
 import all Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
+import all Zcash.Validation.Historical.ScriptDigestProofs
 import all Zcash.Validation.Historical.MixedBlockValidationExec
 import all Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Zcash.Validation.Historical.NoteTreeStaged
