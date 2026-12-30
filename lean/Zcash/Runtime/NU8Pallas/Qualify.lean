@@ -67,26 +67,26 @@ private def label (j : MixedShielded.Job) : String :=
 private abbrev Reply := MixedShielded.Evidence
 
 private def changedKey (key : Hash32) (e : Reply) : Reply :=
-  { derived := key, receipts := e.receipts.map fun receipt =>
-      match receipt.call.role, receipt.call.args with
-      | .binding, .signature _ msg sig => { receipt with call := ⟨.binding, .signature key msg sig⟩ }
-      | _, _ => receipt }
+  .mk key (e.receipts.map fun receipt =>
+    match receipt.call.role, receipt.call.args with
+    | .binding, .signature _ msg sig => { receipt with call := ⟨.binding, .signature key msg sig⟩ }
+    | _, _ => receipt)
 
 private def copiedAuth (foreign current : Reply) : Reply :=
   match foreign.receipts, current.receipts with
   | first :: rest, head :: _ =>
     -- Keep the target's matrix and key; transplant the foreign signatures.
-    changedKey current.derived {foreign with receipts := {first with call := head.call} :: rest}
+    changedKey current.derived (.mk foreign.derived ({first with call := head.call} :: rest))
   | _, _ => foreign
 
 private def collapsedMessages (e : Reply) : Reply :=
   match e.receipts with
   | proof :: spend :: rest =>
     match spend.call.args with
-    | .signature _ common _ => { e with receipts := proof :: spend :: rest.map (fun r =>
+    | .signature _ common _ => .mk e.derived (proof :: spend :: rest.map fun r =>
       match r.call.args with
       | .signature key _ sig => { r with call := { r.call with args := .signature key common sig } }
-      | _ => r) }
+      | _ => r)
     | _ => e
   | _ => e
 
@@ -151,6 +151,7 @@ private def run (root : System.FilePath) (native : String) : IO Unit := do
       NU8MixedShieldedWire.productionLimits native plan trace)
     let nativeMs := (← IO.monoMsNow) - start
     require (rawTrace == expected) (case.name ++ ": original request/response readback differs")
+    require (fresh.all fun r => r.local?.isNone) (case.name ++ ": expected only native control replies")
     let checked := Zcash.Experimental.NU8.Acceptance.Pallas.finish plan prepared fresh
     let baseline := MixedShielded.finish plan fresh
     if case.valid then
