@@ -506,6 +506,8 @@ def branch(actor, frames, selected, init):
             action['revision'] = rev
             if frame is not None:
                 action['block'] = frame
+            if op == 'workCheck':
+                action['rank'] = rank
         else:
             action['blocks'] = [frame] if frame is not None else list(candidates)
         reply = actor.ask(action)
