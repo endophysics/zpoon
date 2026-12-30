@@ -126,6 +126,18 @@ theorem worker_no_exchange {collect : NU8ParallelWire.RecoveryCollector} {j s ro
   obtain ⟨input,output,_⟩ := worker_frame_accounting ran
   exact ⟨by simpa [none] using input,by simpa [none] using output⟩
 
+/-- The issued recovery row keeps the result of the selected collector,
+including a refusal, and charges operations only for a successful reply. -/
+theorem worker_collected {collect j s row t} (ran : workerUsing collect j s = .ok row t) :
+    (∃ log before after, collect j log before = .ok row.value.1 after) ∧
+      row.operations = if row.value.1.isOk then j.actions.length else 0 := by
+  unfold workerUsing NU8ParallelWire.recoverUsing at ran
+  obtain ⟨log,before,_,ran⟩ := thenIO ran
+  obtain ⟨_,after,collected,ran⟩ := thenIO ran
+  obtain ⟨_,_,_,ran⟩ := thenIO ran
+  cases ran
+  exact ⟨⟨log,before,after,collected⟩,rfl⟩
+
 private theorem task {exe j raw s r t} (law : Native exe j raw)
     (ran : (NU8ParallelWire.recover exe j).toBaseIO s = ⟨r,t⟩) :
     ∃ row : Row, r = .ok row ∧ row.value.1 = interpret j raw ∧
@@ -135,12 +147,10 @@ private theorem task {exe j raw s r t} (law : Native exe j raw)
   | ok row w =>
     simp only [EIO.toBaseIO,h] at ran
     cases ran
-    unfold NU8ParallelWire.recover NU8ParallelWire.recoverUsing at h
-    obtain ⟨_,_,_,h⟩ := thenIO h
-    obtain ⟨v,_,call,h⟩ := thenIO h
-    obtain ⟨_,_,_,h⟩ := thenIO h
-    cases h
-    exact ⟨_,rfl,reference law call,by rw [← reference law call]⟩
+    have readback : worker exe j s = .ok row _ := h
+    obtain ⟨⟨_,_,_,call⟩,operations⟩ := worker_collected readback
+    have observed := reference law call
+    exact ⟨_,rfl,observed,observed ▸ operations⟩
 
 /-- Absent and unsupported jobs bypass the pool. Otherwise a single issued
 slot is joined, including an operational process refusal. -/

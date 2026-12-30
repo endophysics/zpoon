@@ -51,7 +51,7 @@ def execute (u : Context) (c : Economics.Candidate) (plan : MixedShielded.Plan) 
 
 theorem serial_execution (p session log c plan) :
     execute ⟨p,session,log,none,none,none⟩ c plan = NU8DriverWork.production p session log c plan := by
-  simp only [execute,engines,NU8DriverWork.production,NU8Acceptance.collect,NU8Acceptance.ordinaryEngines]
+  simp only [execute,engines,NU8DriverWork.production,NU8Acceptance.ordinaryEngines]
 
 def original (u : Context) (c : Economics.Candidate) := Json.mkObj [
   ("session",toJson u.session),("generation",toJson c.original.input.job),

@@ -5,6 +5,7 @@ import all Init.System.ST
 import all Zcash.Runtime.NU8Recovery
 import all Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.NU8ParallelRecoveryIO
+import all Zcash.Runtime.NU8ParallelRecoveryIO
 public import Zcash.Runtime.NU8ParallelIO
 import all Zcash.Runtime.NU8ParallelIO
 public import Zcash.Runtime.NU8RedJubjubAttempt
@@ -47,12 +48,8 @@ private theorem worker {collect : NU8ParallelWire.RecoveryCollector} {j row}
     (ran : Emitted (NU8ParallelWire.recoverUsing collect) j (.ok row)) :
     ∃ log, Returned (collect j log) row.value.1 := by
   obtain ⟨s,t,run⟩ := emitted_world ran
-  unfold NU8ParallelWire.recoverUsing at run
-  obtain ⟨log,_,_,run⟩ := thenIO run
-  obtain ⟨value,_,call,run⟩ := thenIO run
-  obtain ⟨_,_,_,run⟩ := thenIO run
-  cases run
-  exact ⟨log,_,_,call⟩
+  change NU8ParallelRecoveryIO.workerUsing collect j s = .ok row t at run
+  exact (NU8ParallelRecoveryIO.worker_collected run).1
 
 /-- Once a singleton was joined (including a conclusive local negative),
 its reducer returns the actually executed collector, not a second result.
@@ -99,8 +96,8 @@ theorem parallel {pool mode binary j log out} (chosen : mode.mode = .lean)
   · exact .inl failure
   · exact .inr (serial chosen produced)
 
-/-- The non-RedJubjub collector also reaches the same local producer, on
-the actual serial call or joined pool slot, after its selected verdict. -/
+/-- Successful captured recovery is from the local producer, on the actual
+serial call or joined pool slot, after the selected shielded verdict. -/
 theorem standalone_recovery {u : NU8ParallelIO.Context} {c p cap k x r}
     (mode : u.providers.recoveryMode.mode = .lean) (handles : Handles)
     (workers : ∀ pool, u.pool = some pool → 0 < pool.plan.owner.limits.workers)
@@ -116,6 +113,22 @@ theorem standalone_recovery {u : NU8ParallelIO.Context} {c p cap k x r}
     rcases parallel mode handles (workers pool route) ⟨s,t,actual⟩ with bad | good
     · cases bad
     · exact good.symm
+
+/-- When both facilities are local, successful captured recovery belongs
+to the same candidate and follows a returned local Sapling collector. -/
+theorem local_sapling_recovery {u : NU8ParallelIO.Context} {c p cap k x r keys observe localTrace}
+    (authorization : u.authorization = some (keys,observe,localTrace))
+    (mode : u.providers.recoveryMode.mode = .lean) (handles : Handles)
+    (workers : ∀ pool, u.pool = some pool → 0 < pool.plan.owner.limits.workers)
+    (seen : NU8ParallelIO.Captured u c p cap k x) (ok : x.recovery = .ok r) :
+    LocalRecovery.collect c.job = .ok r ∧
+      ∃ es limits trace rows, x.bundles = .ok es ∧ k = some limits ∧
+        NU8ParallelIO.Emitted (NU8LocalSapling.run u.session u.pool observe keys localTrace limits
+          u.providers.shielded p trace) (.ok (es,rows)) := by
+  obtain ⟨es,_,bundles,_,_⟩ := seen.recovery_entry ok
+  obtain ⟨limits,trace,rows,quota,reached⟩ := seen.bundle_entry bundles
+  rw [NU8ParallelIO.local_bundles authorization] at reached
+  exact ⟨standalone_recovery mode handles workers seen ok,es,limits,trace,rows,bundles,quota,reached⟩
 
 /-- In particular, a comparison success necessarily carries the local bytes
 and exactly the same bound native reply. No availability follows from this. -/

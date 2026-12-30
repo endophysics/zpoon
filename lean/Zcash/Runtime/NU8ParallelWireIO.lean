@@ -313,10 +313,10 @@ theorem localRequests_exact (session : Nat) (p : MixedShielded.Plan) (k : Limits
       simp only [List.mapM_cons,List.filter_cons,slotOf,sapling,Bool.not_false,
         Bool.false_eq_true,↓reduceIte]
       rw [← ih]
-      cases request : NU8RedJubjub.request session p k i job with
-      | error e => simp only [request,Except.mapError,bind,Except.bind,Except.map]
+      cases NU8RedJubjub.request session p k i job with
+      | error e => simp only [Except.mapError,bind,Except.bind,Except.map]
       | ok q =>
-        simp only [request,Except.mapError,pure,Except.pure,bind,Except.bind,Except.map]
+        simp only [Except.mapError,pure,Except.pure,bind,Except.bind,Except.map]
         cases tail.mapM (slotOf session p k) <;> rfl
 
 /-- Preflight refuses without issuing, or the actual pool wave joins before
