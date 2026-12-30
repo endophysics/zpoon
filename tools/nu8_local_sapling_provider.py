@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualification-only relay. Refuse covered authorization, not Sapling trees or recovery."""
+"""Test relay. Refuse selected authorization, not trees or recovery."""
 import argparse
 import json
 import os
@@ -19,6 +19,21 @@ def append(path, row):
         os.close(fd)
 
 
+ACTION_JOB_KINDS = (11, 15)  # Orchard and Ironwood verification.
+ACTION_POOLS = ('orchard', 'ironwood')
+
+
+def covered_historical(job, refuse_sapling, action_activation):
+    kind = job['kind']
+    return (refuse_sapling and kind == 6 or
+            action_activation is not None and kind in ACTION_JOB_KINDS and job['height'] >= action_activation)
+
+
+def covered_shielded(request, refuse_sapling, refuse_action):
+    pool = request.get('pool')
+    return (refuse_sapling and pool == 'sapling' or refuse_action and pool in ACTION_POOLS)
+
+
 def historical(a, command):
     mode = a.native_args[0] if a.native_args else 'default'
     append(a.log, dict(provider='historical', mode=mode))
@@ -28,9 +43,10 @@ def historical(a, command):
         try:
             for raw in sys.stdin.buffer:
                 request = json.loads(raw)
-                kinds = [j['kind'] for j in request['jobs']] if request.get('command') == 'execute' else []
-                blocked = a.refuse and 6 in kinds
-                append(a.log, dict(provider='historical', command=request['command'], kinds=kinds, blocked=blocked))
+                jobs = request['jobs'] if request.get('command') == 'execute' else []
+                blocked = any(covered_historical(j, a.refuse, a.action_activation) for j in jobs)
+                append(a.log, dict(provider='historical', command=request['command'],
+                                   kinds=[j['kind'] for j in jobs], blocked=blocked))
                 if blocked:
                     return 86
                 child.stdin.write(raw)
@@ -50,8 +66,7 @@ def historical(a, command):
 def shielded(a, command):
     data = sys.stdin.buffer.read()
     requests = [json.loads(line) for line in data.splitlines()]
-    pools = [q.get('pool') for q in requests]
-    blocked = a.refuse and 'sapling' in pools
+    blocked = any(covered_shielded(q, a.refuse, a.action_activation is not None) for q in requests)
     if blocked:
         append(a.log, dict(provider='shielded', request=requests, blocked=True))
         return 86
@@ -68,6 +83,7 @@ def main():
     p.add_argument('executable', type=Path)
     p.add_argument('log', type=Path)
     p.add_argument('--refuse', action='store_true')
+    p.add_argument('--action-activation', type=int, help='also refuse Action verdicts; preserve earlier historical revisions')
     a, native_args = p.parse_known_args()
     a.native_args = native_args
     command = [str(a.executable), *a.native_args]
