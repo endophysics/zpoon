@@ -8,7 +8,6 @@ exchanges in one real worker session with local RedPallas comparison.
 """
 import argparse
 from copy import deepcopy
-from dataclasses import replace
 import os
 from pathlib import Path
 import shlex
@@ -21,7 +20,7 @@ import unittest
 from nu8_parallel_batch_publication import (
     LOCK, Group, LANES, Pipe, RECOVERY_CONTROL, RECOVERY_REFUSAL, ROOT, attempt, batch_report,
     check_attempt, check_lane, check_publication_ticket, check_recovery_control, checked_inputs,
-    decode, equal, positive, recovery, request, seal, state_check, steps, wire,
+    decode, equal, positive, recovery, seal, state_check, steps, wire,
 )
 
 
@@ -252,23 +251,31 @@ class JointObservationReadback(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'recovery response'):
             check_recovery_control(dict(receipt, originalFrame=frame.decode()), exchange, block)
 
-    def test_retired_ticket_cannot_replace_or_consume_the_live_plan(self):
-        relevant = {step.label: step for step in steps('selection')}
-        blocked = self.reply('selection', 'rebuild-blocked-after-activation')
-        old = self.reply('selection', 'short-rebuild')
-        fresh = self.reply('selection', 'fresh-rebuild')
-        history = {'short-rebuild': old, 'fresh-rebuild': fresh}
-        retry = replace(relevant['owner-aba-refused'],
-                        fields=dict(relevant['owner-aba-refused'].fields, stale_owner=None, stale_ticket='short-rebuild'))
-        sent = decode(request(retry, LANES['selection'], {}, fresh, history))
-        self.assertEqual((sent['owner'], sent['ticket']), (fresh['owner'], old['owner']))
-        stale = self.reply('selection', 'owner-aba-refused')
-        check_publication_ticket(relevant['rebuild-blocked-after-activation'], blocked, history)
-        check_publication_ticket(retry, stale, history)
-        with self.assertRaisesRegex(ValueError, 'used publication ticket retired'):
-            check_publication_ticket(relevant['rebuild-blocked-after-activation'], dict(blocked, ticket=old['ticket']), history)
-        with self.assertRaisesRegex(ValueError, 'cannot consume the fresh plan'):
-            check_publication_ticket(retry, dict(stale, ticket=None), history)
+    def test_publication_rank_and_ticket_ownership(self):
+        for lane in ('selection', 'fork'):
+            plans = {}
+            with (PACKET / 'lanes' / lane / 'replies.jsonl').open('rb') as stream:
+                next(stream)
+                for step, line in zip(steps(lane), stream, strict=True):
+                    if step.op == 'plan':
+                        plans[step.label] = decode(line)
+                    if step.op != 'publish':
+                        continue
+                    with self.subTest(lane=lane, command=step.label):
+                        row = decode(line)
+                        check_publication_ticket(step, row, plans)
+                        issued = plans[step.fields['ticket']]['ticket']
+                        if step.fields['stale_owner'] or step.fields['stale_ticket']:
+                            reason = 'preserve the fresh plan'
+                            wrong_rank, wrong_ticket = issued['rank'], None
+                        else:
+                            reason = 'issued rank and retire the ticket'
+                            wrong_rank, wrong_ticket = 0, issued
+                            if step.label == 'switch-across-activation':
+                                wrong_rank = plans['only-longer-light']['rank']
+                        for wrong in (dict(row, rank=wrong_rank), dict(row, ticket=wrong_ticket)):
+                            with self.assertRaisesRegex(ValueError, reason):
+                                check_publication_ticket(step, wrong, plans)
 
     def test_strict_cap_preflight_refuses_even_one_valid_charged_prefix(self):
         strict = self.reply('mixed', 'rechecked-strict')['batch']

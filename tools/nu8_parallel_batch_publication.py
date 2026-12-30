@@ -854,6 +854,7 @@ def check_start(row, lane, inputs):
           [status, 'historical', height, 0, [], []], 'startup replay result')
     if lane.worker == 'selection':
         equal(numbers(row['owner'])[1:], [height, 0], 'startup selection owner')
+        equal(row['ticket'], None, 'startup without a saved plan')
     else:
         equal(row['generation'], 0, 'startup acceptance generation')
 
@@ -1330,11 +1331,15 @@ def read_line(stream):
 
 
 def check_publication_ticket(step, row, history):
-    if step.progress:
-        equal(row['ticket'], None, 'used publication ticket retired')
-    elif step.fields['stale_ticket']:
-        equal([row['rank'], row['ticket']], [None, history[step.fields['ticket']]['ticket']],
-              'retired ticket cannot consume the fresh plan')
+    issued = history[step.fields['ticket']]['ticket']
+    if step.fields['stale_owner'] or step.fields['stale_ticket']:
+        equal([row['rank'], row['ticket']], [None, issued],
+              'pre-entry refusal must preserve the fresh plan')
+    else:
+        # Every plan in these lanes passed capacity preflight. Once entered,
+        # even a blocked rebuild, obsolete plan or no-op consumes the ticket.
+        equal([row['rank'], row['ticket']], [issued['rank'], None],
+              'entered publication must report the issued rank and retire the ticket')
 
 
 def check_lane(out, name, inputs, images):
@@ -1348,6 +1353,7 @@ def check_lane(out, name, inputs, images):
         for step in steps(name):
             equal_line = request(step, lane, inputs[0], last, history)
             require(sent.readline() == equal_line, name + '/' + step.label + ': missing or changed worker request')
+            saved = last.get('ticket')
             last = read_line(received)
             try:
                 replay.consume(step, last)
@@ -1365,7 +1371,10 @@ def check_lane(out, name, inputs, images):
                         equal(stamp, images.setdefault(('recovery', lane.domain, 'h602'), stamp),
                               'H602 exact recovery independent of execution mode')
                 if step.op == 'publish':
+                    equal(saved, history[step.fields['ticket']]['ticket'], 'wrong live plan before publication')
                     check_publication_ticket(step, last, history)
+                elif replay.selection and step.op != 'plan':
+                    equal(last['ticket'], None if step.op == 'batchMode' else saved, 'saved plan transition')
             except (ValueError, KeyError, TypeError) as err:
                 raise ValueError(f'{name}/{step.label}: {err}') from err
             history[step.label] = {k: last.get(k) for k in ('owner', 'ticket')}
