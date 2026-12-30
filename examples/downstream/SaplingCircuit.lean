@@ -12,8 +12,8 @@ example {sha blocks before raw time result ordinal index tx transaction spend
     source receipt plan inputs proof signature scope keys}
     (site : ConcreteSpendAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction spend
       source receipt plan inputs proof signature)
-    (done : SaplingGroth16.Finished keys scope result) {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (done : SaplingGroth16.Finished keys scope result) {artifact params}
+    (matrices : checkSystems artifact = true) (certificates : Certificates keys artifact params)
     {returns : Transcript → Option Assignments}
     (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
@@ -23,7 +23,7 @@ example {sha blocks before raw time result ordinal index tx transaction spend
       SpendMeaning Coordinates.group Concrete.primitives inputs w ∧
       spend.nullifier = (Concrete.derive w).nullifier := by
   obtain ⟨a, x, returned, _, _, _, _, equation, indexed, meaning, nullifier⟩ :=
-    site.selectedCircuitOpening done matrices setup extract
+    site.selectedCircuitOpening done matrices (certifiedSetup certificates) extract
   exact ⟨a, spendWitness x.get, returned, equation, indexed, meaning, nullifier⟩
 
 -- Certificate admission gives a reduction for this exact matrix. The

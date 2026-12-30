@@ -426,6 +426,27 @@ _FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
                        "Zcash.Pools.Orchard.Statement.Ironwood")
 _IRONWOOD_TARGET = "ironwood_client"
 _EQUIHASH_TARGET = "equihash_client"
+_SAPLING_PROOF_TARGET = "sapling_proof_client"
+_SAPLING_CERT_TARGET = "sapling_setup_certificate_client"
+_SAPLING_CERT_NATIVE_TARGET = "sapling_setup_certificate_accelerated"
+_SAPLING_CERT_TARGETS = {_SAPLING_CERT_TARGET, _SAPLING_CERT_NATIVE_TARGET}
+_CERTIFICATE_LINK_FILES = ("setup_pairing.o", "libsapling_setup.a")
+_SAPLING_CERT_IMPORT = "Zcash.Pools.Sapling.Circuit.HistoricalSetupCertificate"
+_CERTIFICATE_FILES = ("spend.r1cs", "sapling-spend.params", "phase1radix2m17",
+                      "output.r1cs", "sapling-output.params", "phase1radix2m13", "phase1radix2m1")
+_NU8_LOCAL_SAPLING_TARGET = "nu8_local_sapling_client"
+_SAPLING_PROOF_IMPORTS = (
+    "Zcash.Block.Supported.Exec",
+    "Zcash.Primitives.Groth16.Verifier",
+    "Zcash.Validation.Historical.RedJubjub.Route",
+)
+_NU8_LOCAL_SAPLING_IMPORTS = (
+    "Zcash.Experimental.NU8.Acceptance.SaplingLocal",
+    "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local",
+)
+_PUBLIC_LEGACY_PROOFS = {
+    "IronwoodLocalAcceptanceClient": "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+}
 _DOWNSTREAM_IMPORTS = {
     "Sha512": (
         ("Zcash.Primitives.Sha512", "ordinary", True),
@@ -453,9 +474,12 @@ _HISTORICAL_PROOFS = {
     "SproutLifecycle": "Zcash.Chain.Historical.SproutLifecycle",
     "SproutInterstitial": "Zcash.Chain.Historical.SproutLifecycle",
 }
-_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, *_DOWNSTREAM_IMPORTS, *_HISTORICAL_PROOFS}
+_EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _SAPLING_PROOF_TARGET, *_SAPLING_CERT_TARGETS,
+                     _NU8_LOCAL_SAPLING_TARGET, *_PUBLIC_LEGACY_PROOFS, *_DOWNSTREAM_IMPORTS, *_HISTORICAL_PROOFS}
 _LINKED_STARTUP_TIMEOUT = 30
 _IRONWOOD_CHECK_TIMEOUT = 600
+_SAPLING_PROOF_TIMEOUT = 600
+_SAPLING_CERT_TIMEOUT = 3600
 _PUBLIC_TARGETS = {
     "focused_client": ("FocusedClient", _LEAF_BOUNDARY),
     "blake2b_client": ("Blake2bClient", ("Zcash.Primitives.",)),
@@ -484,6 +508,10 @@ _PUBLIC_TARGETS = {
     "sinsemilla_client": ("SinsemillaClient", ()),
     "poseidon_client": ("PoseidonClient", ()),
     _IRONWOOD_TARGET: ("IronwoodClient", ()),
+    _SAPLING_PROOF_TARGET: ("SaplingProofClient", ()),
+    _SAPLING_CERT_TARGET: ("SaplingSetupCertificateClient", ()),
+    _SAPLING_CERT_NATIVE_TARGET: ("SaplingSetupCertificateAccelerated", ()),
+    _NU8_LOCAL_SAPLING_TARGET: ("NU8LocalSaplingClient", ()),
     **{target: (target, ()) for target in _DOWNSTREAM_IMPORTS},
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", *_HISTORICAL_PROOFS)
@@ -495,7 +523,10 @@ def local_targets(client: Path) -> tuple[str, ...]:
     config = tomllib.loads((client / "lakefile.toml").read_text())
     defaults = config.get("defaultTargets", [])
     executables = config.get("lean_exe", [])
-    roots = {target: _PUBLIC_TARGETS[target][0] for target in (*targets, _EQUIHASH_TARGET)}
+    examples = (*targets, _EQUIHASH_TARGET, _SAPLING_PROOF_TARGET, _SAPLING_CERT_TARGET)
+    if (client / "NU8LocalSaplingClient.lean").is_file():
+        examples += (_NU8_LOCAL_SAPLING_TARGET,)
+    roots = {target: _PUBLIC_TARGETS[target][0] for target in examples}
     if (len(defaults) != len(targets) or set(defaults) != set(targets) or
             len(executables) != len(roots) or
             {entry["name"]: entry["root"] for entry in executables} != roots):
@@ -516,7 +547,22 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                     else [(*edge, False) for edge in _DOWNSTREAM_IMPORTS[target]])
         if not client["module_header"] or client["prelude"] or imports != expected:
             raise ValueError(f"{module} must use its ordinary public API and narrow stable interpreter leaves")
-    if (target in _PUBLIC_TARGETS or target in _HISTORICAL_PROOFS) and any(
+    if target == _IRONWOOD_TARGET and nodes[module]["module_header"]:
+        raise ValueError(f"{module} requires a legacy header for the Ironwood proofs")
+    if target in _PUBLIC_LEGACY_PROOFS:
+        _check_ordinary_client(nodes[module], module, (_PUBLIC_LEGACY_PROOFS[target],), module_header=False)
+    if target == _SAPLING_PROOF_TARGET:
+        _check_ordinary_client(nodes[module], module, _SAPLING_PROOF_IMPORTS)
+    if target in _SAPLING_CERT_TARGETS:
+        _check_ordinary_client(nodes[module], module, (_SAPLING_CERT_IMPORT,))
+    if target == _NU8_LOCAL_SAPLING_TARGET:
+        _check_ordinary_client(nodes[module], module, _NU8_LOCAL_SAPLING_IMPORTS)
+        for parent, node in nodes.items():
+            if parent == module or parent.startswith("Zcash.Experimental."):
+                continue
+            if any(edge["module"].startswith("Zcash.Experimental.") for edge in node["imports"]):
+                raise ValueError(f"{module}: stable dependency enters the experimental graph: {parent}")
+    elif (target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in _HISTORICAL_PROOFS) and any(
             name.startswith("Zcash.Experimental.") for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", "grouphash_client",
@@ -528,13 +574,40 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     return nodes
 
 
+def _check_ordinary_umbrella(package: Path) -> None:
+    optional = ("Zcash.Pools.Sapling.Circuit.HistoricalSetup", "Zcash.Pools.Sapling.Circuit.BellmanSetup",
+                "Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood.Local")
+    for module in _scan(package / "Zcash.lean", package, client_module="Zcash"):
+        if module.startswith(optional):
+            raise ValueError(f"ordinary import Zcash reaches an opt-in verifier or certificate: {module}")
+
+
+def _check_ordinary_client(node: dict, module: str, expected: tuple[str, ...], *, module_header: bool = True) -> None:
+    imports = [edge for edge in node["imports"] if not edge["implicit"]]
+    if (node["module_header"] != module_header or node["prelude"] or
+            sorted(edge["module"] for edge in imports) != sorted(expected) or
+            any(edge["phase"] != "ordinary" or edge["import_all"] for edge in imports)):
+        raise ValueError(f"{module} must use its declared ordinary public imports")
+
+
+def _client_source(target: str) -> Path:
+    module, _ = _PUBLIC_TARGETS.get(target, (target, ()))
+    in_public = target in _PUBLIC_LEGACY_PROOFS or (target in _PUBLIC_TARGETS and target not in _DOWNSTREAM_IMPORTS)
+    return ROOT / "examples" / ("public" if in_public else "downstream") / f"{module}.lean"
+
+
 def _available_targets() -> tuple[str, ...]:
-    return (*_PUBLIC_TARGETS, *(name for name in _COMPOSITION_TARGETS
-                                if (ROOT / "examples/downstream" / f"{name}.lean").is_file()))
+    return (*(name for name in _PUBLIC_TARGETS
+              if name != _NU8_LOCAL_SAPLING_TARGET or _client_source(name).is_file()),
+            *(name for name in (*_PUBLIC_LEGACY_PROOFS, *_COMPOSITION_TARGETS)
+              if _client_source(name).is_file()))
 
 
 def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
-                    ironwood_job: Path | None, equihash_headers: tuple[Path, ...] = ()) -> list[str]:
+                    ironwood_job: Path | None, equihash_headers: tuple[Path, ...] = (),
+                    ironwood_local: bool = False, sapling_proof_block: Path | None = None,
+                    sapling_cert_files: tuple[Path, ...] = (), sapling_cert_timeout: int | None = None,
+                    sapling_cert_link: tuple[Path, ...] = ()) -> list[str]:
     available = _available_targets()
     if set(targets) - set(available):
         raise ValueError("unknown public or composition client target")
@@ -543,8 +616,25 @@ def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
             raise ValueError("ironwood_client requires --git-url, --revision and --ironwood-job")
         if not ironwood_job.is_file():
             raise ValueError(f"missing Ironwood job: {ironwood_job}")
-    elif ironwood_job is not None:
-        raise ValueError("--ironwood-job requires explicit --target ironwood_client")
+    elif ironwood_job is not None or ironwood_local:
+        option = "--ironwood-job" if ironwood_job is not None else "--ironwood-local"
+        raise ValueError(f"{option} requires explicit --target ironwood_client")
+    if (_SAPLING_PROOF_TARGET in targets) != (sapling_proof_block is not None):
+        raise ValueError("sapling_proof_client requires --target sapling_proof_client and --sapling-proof-block")
+    if sapling_proof_block is not None and not sapling_proof_block.is_file():
+        raise ValueError(f"missing original Sapling proof block: {sapling_proof_block}")
+    if bool(_SAPLING_CERT_TARGETS.intersection(targets)) != bool(sapling_cert_files):
+        raise ValueError("--sapling-cert-files is required for an explicit Sapling certificate target")
+    if (_SAPLING_CERT_NATIVE_TARGET in targets) != bool(sapling_cert_link):
+        raise ValueError("--sapling-cert-link is required only for the accelerated Sapling certificate target")
+    if sapling_cert_link and (len(sapling_cert_link) != len(_CERTIFICATE_LINK_FILES) or
+                              not all(path.is_file() for path in sapling_cert_link)):
+        raise ValueError("the accelerated certificate requires a native pairing object and archive")
+    if sapling_cert_files and (len(sapling_cert_files) != len(_CERTIFICATE_FILES) or
+                               not all(path.is_file() for path in sapling_cert_files)):
+        raise ValueError("expected both original matrix/parameter/basis triples and the original phase1 m1")
+    if sapling_cert_timeout is not None and (not sapling_cert_files or sapling_cert_timeout <= 0):
+        raise ValueError("--sapling-cert-timeout requires an explicit certificate run and a positive timeout")
     if (_EQUIHASH_TARGET in targets) != bool(equihash_headers):
         raise ValueError("equihash_client requires --target equihash_client and --equihash-headers")
     if equihash_headers and (len(equihash_headers) != 2 or not all(p.is_file() for p in equihash_headers)):
@@ -553,18 +643,38 @@ def _select_targets(targets: tuple[str, ...], *, git_url: str | None,
             (not targets and target not in _EXPLICIT_TARGETS)]
 
 
-def _run_ironwood(binary: Path, job: Path, consumer: Path) -> dict:
+def _run_expected(binary: Path, consumer: Path, label: str, expected: str, timeout: int, *args: str) -> dict:
+    start = time.monotonic()
+    result = _run([str(binary), *args], consumer, offline=True, timeout=timeout, capture_stdout=True)
+    elapsed = _elapsed_ms(start)
+    actual = result.stdout.strip()
+    if actual != expected:
+        raise ValueError(f"unexpected linked {label} response: {result.stdout!r}")
+    return {"elapsed_ms": elapsed, "timeout_seconds": timeout, "output": actual}
+
+
+def _run_ironwood(binary: Path, job: Path, consumer: Path, *, local: bool = False) -> dict:
+    startup = _run_expected(binary, consumer, "Ironwood startup", "ok: linked Pallas/Ironwood startup",
+                            _LINKED_STARTUP_TIMEOUT, "--startup")
+    label, verdict, args = (("Ironwood local check", "localAccept", ("--local", str(job))) if local
+                            else ("Ironwood check", "formalAccept", (str(job),)))
+    return {"startup": startup, "check": _run_expected(binary, consumer, label, verdict,
+                                                        _IRONWOOD_CHECK_TIMEOUT, *args)}
+
+
+def _stage_input(source: Path, destination: Path) -> dict:
+    shutil.copyfile(source, destination)
+    return {"path": str(destination), "sha256": _hash(destination), "bytes": destination.stat().st_size}
+
+
+def _run_sapling_certificate(binary: Path, consumer: Path, timeout: int) -> dict:
     observations = {}
-    for phase, arg, output, timeout in (
-            ("startup", "--startup", "ok: linked Pallas/Ironwood startup", _LINKED_STARTUP_TIMEOUT),
-            ("check", str(job), "formalAccept", _IRONWOOD_CHECK_TIMEOUT)):
-        start = time.monotonic()
-        result = _run([str(binary), arg], consumer, offline=True, timeout=timeout, capture_stdout=True)
-        elapsed = _elapsed_ms(start)
-        actual = result.stdout.strip()
-        if actual != output:
-            raise ValueError(f"unexpected linked Ironwood {phase} response: {result.stdout!r}")
-        observations[phase] = {"elapsed_ms": elapsed, "timeout_seconds": timeout, "output": actual}
+    for role, offset in (("spend", 0), ("output", 3)):
+        print(f"linked Sapling setup certificate: {role}", flush=True)
+        args = _CERTIFICATE_FILES[offset:offset + 3] + (_CERTIFICATE_FILES[-1],)
+        observations[role] = _run_expected(binary, consumer, f"Sapling setup {role} certificate",
+                                           f"certified role={role}", timeout, role, *args)
+        print(observations[role]["output"], flush=True)
     return observations
 
 
@@ -591,27 +701,36 @@ def _path_requirement(package: str) -> str:
     return f'path = {json.dumps(package)}'
 
 
-def _client_config(requirement: str, targets: list[str]) -> str:
+def _client_config(requirement: str, targets: list[str], *, certificate_link: tuple[str, ...] = ()) -> str:
     config = ['name = "zpoonPublicClient"',
               f'[[require]]\nname = "zcashLean"\n{requirement}']
     for target in targets:
         if target in _PUBLIC_TARGETS:
             module, _ = _PUBLIC_TARGETS[target]
-            config.append(f'[[lean_exe]]\nname = "{target}"\nroot = "{module}"')
+            declaration = f'[[lean_exe]]\nname = "{target}"\nroot = "{module}"'
+            if target == _SAPLING_CERT_NATIVE_TARGET:
+                declaration += f"\nmoreLinkArgs = {json.dumps(certificate_link)}"
+            config.append(declaration)
         else:
-            config.append(f'[[lean_lib]]\nname = "{target}"')
+            legacy = "\nallowNonModules = true" if target in _PUBLIC_LEGACY_PROOFS else ""
+            config.append(f'[[lean_lib]]\nname = "{target}"{legacy}')
     return "\n\n".join(config) + "\n"
 
 
 def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                  visibility: bool = False, targets: tuple[str, ...] = (),
                  ironwood_job: Path | None = None, equihash_headers: tuple[Path, ...] = (),
+                 ironwood_local: bool = False, sapling_proof_block: Path | None = None,
+                 sapling_cert_files: tuple[Path, ...] = (), sapling_cert_timeout: int | None = None,
+                 sapling_cert_link: tuple[Path, ...] = (),
                  workspace_dir: Path | None = None, dependency_cache: Path | None = None,
                  report: Path | None = None) -> None:
     """Build fresh Zcash sources and run dependency-only checks in an offline sandbox."""
     _validate_git_pin(git_url, revision)
     selected = _select_targets(targets, git_url=git_url, ironwood_job=ironwood_job,
-                               equihash_headers=equihash_headers)
+                               equihash_headers=equihash_headers, ironwood_local=ironwood_local,
+                               sapling_proof_block=sapling_proof_block, sapling_cert_files=sapling_cert_files,
+                               sapling_cert_timeout=sapling_cert_timeout, sapling_cert_link=sapling_cert_link)
     workspace_dir = _outside_checkout(workspace_dir if workspace_dir is not None
                                       else Path(tempfile.gettempdir()))
     _sandbox_tool()
@@ -623,6 +742,22 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             job = consumer / "ironwood-job.json"
             shutil.copyfile(ironwood_job, job)
             job_identity = {"path": str(job), "sha256": _hash(job)}
+        if sapling_proof_block is not None:
+            proof_block = consumer / "sapling-proof-block.raw"
+            proof_block_identity = _stage_input(sapling_proof_block, proof_block)
+        certificate_inputs = {name: _stage_input(source, consumer / name)
+                              for name, source in zip(_CERTIFICATE_FILES, sapling_cert_files)}
+        certificate_link = {name: _stage_input(source, consumer / name)
+                            for name, source in zip(_CERTIFICATE_LINK_FILES, sapling_cert_link)}
+        certificate_link_args = ()
+        if certificate_link:
+            shim, archive = (consumer / name for name in _CERTIFICATE_LINK_FILES)
+            certificate_link[shim.name]["file_type"] = _native_executable(shim)
+            certificate_link[archive.name]["file_type"] = subprocess.check_output(
+                ["file", "-b", archive], text=True).strip()
+            rust_system_libs = (("-liconv", "-lSystem", "-lc", "-lm") if sys.platform == "darwin"
+                                else ("-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"))
+            certificate_link_args = (str(shim), str(archive), *rust_system_libs)
         headers = []
         for n, source in zip((200, 48), equihash_headers):
             header = consumer / f"equihash-{n}.raw"
@@ -655,19 +790,15 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
         shutil.copy2(example / "lean-toolchain", consumer)
         sources = {}
         for target in selected:
-            if target in _PUBLIC_TARGETS:
-                module, _ = _PUBLIC_TARGETS[target]
-                directory = ROOT / "examples/downstream" if target in _DOWNSTREAM_IMPORTS else example
-                source = directory / f"{module}.lean"
-            else:
-                module = target
-                source = ROOT / "examples/downstream" / f"{module}.lean"
+            source = _client_source(target)
+            module = source.stem
             shutil.copy2(source, consumer)
             nodes = scan_target(consumer / source.name, package, target)
             if nodes[module]["source_sha256"] != _hash(source):
                 raise ValueError(f"installed client source differs from selected example: {module}")
             sources[target] = (module, nodes)
-        (consumer / "lakefile.toml").write_text(_client_config(requirement, selected))
+        (consumer / "lakefile.toml").write_text(
+            _client_config(requirement, selected, certificate_link=certificate_link_args))
 
         # Use the actual Lake provisioning route with the pinned Git objects
         # already present. The sandbox denies the original checkout and network.
@@ -713,9 +844,34 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                     observation["olean"] = str(compiled)
                     observation["olean_sha256"] = _hash(compiled)
                     observation["job"] = job_identity
-                    observation["linked"] = _run_ironwood(binary, job, consumer)
+                    observation["linked"] = _run_ironwood(binary, job, consumer, local=ironwood_local)
                     if _hash(job) != job_identity["sha256"]:
                         raise ValueError("Ironwood job changed during consumer execution")
+                elif target == _SAPLING_PROOF_TARGET:
+                    observation["linked"] = _run_expected(
+                        binary, consumer, "Sapling proof check",
+                        "V6 transaction 1: selected Sapling Spend 0 and Output 0 verified; changed Output instance rejected",
+                        _SAPLING_PROOF_TIMEOUT, proof_block.name)
+                    if _hash(proof_block) != proof_block_identity["sha256"]:
+                        raise ValueError("original Sapling proof block changed during consumer execution")
+                    observation["proof_block"] = proof_block_identity
+                elif target in _SAPLING_CERT_TARGETS:
+                    observation["linked"] = _run_sapling_certificate(
+                        binary, consumer, sapling_cert_timeout or _SAPLING_CERT_TIMEOUT)
+                    native = target == _SAPLING_CERT_NATIVE_TARGET
+                    observation["certificate_evaluator"] = "native-pairing-substitution" if native else "lean"
+                    observation["certificate_inputs"] = certificate_inputs
+                    observed_inputs = certificate_inputs
+                    if native:
+                        observation["certificate_native_link"] = certificate_link
+                        observation["certificate_native_link_args"] = certificate_link_args
+                        observed_inputs = certificate_inputs | certificate_link
+                    for name, identity in observed_inputs.items():
+                        if _hash(consumer / name) != identity["sha256"]:
+                            raise ValueError(f"certificate input changed during build or execution: {name}")
+                elif target == _NU8_LOCAL_SAPLING_TARGET:
+                    observation["linked"] = _run_expected(
+                        binary, consumer, "NU8 local Sapling", "NU8 local Sapling consumer OK", _LINKED_STARTUP_TIMEOUT)
                 else:
                     args = [name for name, _ in headers] if target == _EQUIHASH_TARGET else []
                     interpreted = _run([LAKE, "env", "lean", "--run", f"{module}.lean", *args],
@@ -746,6 +902,7 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             observations.append(observation)
 
         if visibility:
+            _check_ordinary_umbrella(package)
             _run([LAKE, "--offline", "--no-ansi", "--fail-fast", "build", "Zcash"], consumer, offline=True)
             check_visibility(consumer, experimental=(package / "Zcash/Experimental/NU8.lean").is_file(),
                              offline=True)
@@ -782,6 +939,18 @@ if __name__ == "__main__":
                         help="build only the selected target(s); can be repeated")
     parser.add_argument("--ironwood-job", type=Path,
                         help="retained positive source/boundary JSON for explicit ironwood_client")
+    parser.add_argument("--ironwood-local", action="store_true",
+                        help="check the selected deployment without a native boundary observation")
+    parser.add_argument("--sapling-proof-block", type=Path,
+                        help="original V6 block with selected Spend and Output at transaction 1")
+    parser.add_argument("--sapling-cert-files", nargs=7, type=Path,
+                        metavar=("SPEND_MATRIX", "SPEND_PARAMS", "PHASE1_M17",
+                                 "OUTPUT_MATRIX", "OUTPUT_PARAMS", "PHASE1_M13", "PHASE1_M1"),
+                        help="original Spend and Output certificate inputs, then the common phase1 m1")
+    parser.add_argument("--sapling-cert-link", nargs=2, type=Path, metavar=("SHIM_OBJECT", "RUST_ARCHIVE"),
+                        help="native pairing bridge artifacts for the accelerated certificate target")
+    parser.add_argument("--sapling-cert-timeout", type=int,
+                        help=f"linked execution timeout per certificate role in seconds (default: {_SAPLING_CERT_TIMEOUT})")
     parser.add_argument("--equihash-headers", nargs=2, type=Path, metavar=("HEADER_200", "HEADER_48"),
                         help="original headers for explicit equihash_client")
     parser.add_argument("--workspace-dir", type=Path,
@@ -792,5 +961,7 @@ if __name__ == "__main__":
     options = parser.parse_args()
     run_consumer(git_url=options.git_url, revision=options.revision, visibility=options.visibility,
                  targets=tuple(options.target or ()), ironwood_job=options.ironwood_job,
-                 equihash_headers=tuple(options.equihash_headers or ()), workspace_dir=options.workspace_dir,
-                 dependency_cache=options.dependency_cache, report=options.report)
+                 equihash_headers=tuple(options.equihash_headers or ()), ironwood_local=options.ironwood_local,
+                 sapling_proof_block=options.sapling_proof_block, sapling_cert_files=tuple(options.sapling_cert_files or ()),
+                 sapling_cert_timeout=options.sapling_cert_timeout, sapling_cert_link=tuple(options.sapling_cert_link or ()),
+                 workspace_dir=options.workspace_dir, dependency_cache=options.dependency_cache, report=options.report)

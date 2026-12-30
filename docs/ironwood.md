@@ -95,7 +95,7 @@ is not authentication. Accepted work records are structural counts, not
 cryptographic cost or throughput. The signature-only negative can pass proof
 verification without yielding an accepted transaction.
 
-On macOS, set `JOB` to the supplied positive `proofs/client/main-job.json`.
+On Darwin or Linux, set `JOB` to the supplied positive `proofs/client/main-job.json`.
 Use the full commit ID of the selected source. This checks the focused client
 first, then builds and runs a separate, linked, one-dependency client:
 
@@ -103,6 +103,13 @@ first, then builds and runs a separate, linked, one-dependency client:
 python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision "$(git rev-parse HEAD)" \
   --target focused_client --target ironwood_client --ironwood-job "$JOB" --report "$OUT/client.json"
 ```
+
+Add `--ironwood-local` to check the selected post-NU6.3 deployment without
+consulting the job's native `boundary`. The client applies `Local.check_iff`
+to the same typed input it verified and reports `localAccept`, not the
+comparison route's `formalAccept`. This standalone check does not install a
+block. The legacy `IronwoodLocalAcceptanceClient` target separately
+elaborates the public same-occurrence and retained-acceptance theorems.
 
 For **recorded-only** review, independently verify capsule hashes, extract
 under `source`, `native`, `proofs`, then run with Python 3.11 or later:

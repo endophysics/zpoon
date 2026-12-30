@@ -3,6 +3,7 @@ import Lean.Data.Json
 import Zcash.Primitives.Pallas
 import Zcash.Primitives.Ironwood
 import Zcash.Validation.Historical.Ironwood
+import Zcash.Validation.Historical.Ironwood.Local
 import Zcash.Validation.Historical.Ironwood.Replay
 import Zcash.Chain.Historical.Ironwood
 
@@ -65,14 +66,26 @@ private def startup : IO Unit := do
     throw (IO.userError "linked Pallas inverse check failed")
   IO.println "ok: linked Pallas/Ironwood startup"
 
+private def readJob (path : String) : IO (Replay.Source × Json) := do
+  let job ← IO.ofExcept (Json.parse (← IO.FS.readFile path))
+  let source ← IO.ofExcept (job.getObjValAs? Replay.Source "source")
+  return (source, job)
+
 def main (args : List String) : IO Unit := do
   match args with
   | ["--startup"] => startup
+  | ["--local", path] =>
+    let (source, _) ← readJob path
+    let some input := source.input | throw (IO.userError "unsupported Ironwood source")
+    match checked : Local.check input with
+    | .accepted =>
+      let _accepted := Local.check_iff.mp checked
+      IO.println "localAccept"
+    | result => throw (IO.userError s!"expected local Ironwood acceptance, got {repr result}")
   | [path] =>
-    let j ← IO.ofExcept (Json.parse (← IO.FS.readFile path))
-    let source ← IO.ofExcept (j.getObjValAs? Replay.Source "source")
-    let boundary ← IO.ofExcept (j.getObjValAs? Replay.Boundary "boundary")
+    let (source, job) ← readJob path
+    let boundary ← IO.ofExcept (job.getObjValAs? Replay.Boundary "boundary")
     match Replay.run source boundary with
     | .formalAccept => IO.println "formalAccept"
     | _ => throw (IO.userError "expected a supported positive Ironwood job")
-  | _ => throw (IO.userError "supply one Ironwood comparison job path")
+  | _ => throw (IO.userError "supply one Ironwood job path, optionally preceded by --local")
