@@ -489,7 +489,8 @@ _PUBLICATION_IMPORTS = {
         (_NU8_PEDERSEN_PUBLICATION, True),
     ),
     "NU8WorkerPublication": (("Zcash.Runtime.NU8PublicationExperiment", False),),
-    "NU8LocalPublication": (("Zcash.Runtime.NU8LocalSaplingSelected", False),),
+    "NU8LocalPublication": (("Zcash.Runtime.NU8LocalSaplingSelected", False),
+                            ("Zcash.Runtime.NU8LocalActionSelected", False)),
 }
 _HISTORICAL_IMPORTS = {
     "Sha512": (
@@ -539,7 +540,6 @@ _EXPERIMENTAL_BRIDGES = {
     _NU8_RECOVERY_TARGET: ("Zcash.Experimental.NU8.Acceptance.LocalRecovery",),
     _NU8_SCRIPT_TARGET: (_NU8_SCRIPT_BRIDGE,),
     _NU8_LOCAL_SAPLING_TARGET: _NU8_LOCAL_SAPLING_IMPORTS,
-    "V7Lifecycle": (LEGACY_PROOF_CLIENTS["V7Lifecycle"],),
 }
 _LINKED_STARTUP_TIMEOUT = 30
 _IRONWOOD_CHECK_TIMEOUT = 600
@@ -610,6 +610,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
     if target == "IronwoodLocalPublication":
         bridges = frozenset((_PUBLIC_LEGACY_PROOFS[target],))
+    elif target == "V7Lifecycle":
+        bridges = frozenset((LEGACY_PROOF_CLIENTS[target],))
     else:
         bridges = frozenset(name for name, _ in _PUBLICATION_IMPORTS.get(target, ())
                             if name.startswith("Zcash.Runtime."))
@@ -655,7 +657,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 imported = edge["module"]
                 if imported.startswith(experimental) and not (parent == module and imported in bridges):
                     raise ValueError(f"{module} imported outside its experimental bridge: {parent} -> {imported}")
-    elif target not in _PUBLICATION_IMPORTS and (
+    elif target not in _PUBLICATION_IMPORTS and target != "V7Lifecycle" and (
             target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in LEGACY_PROOF_CLIENTS
             or target in _HISTORICAL_PROOFS) and any(name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")

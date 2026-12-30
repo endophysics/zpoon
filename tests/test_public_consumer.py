@@ -710,7 +710,15 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
 
     def test_worker_publication_requires_its_explicit_ordinary_bridge(self):
         self.publication_bridge("NU8WorkerPublication", "Zcash.Runtime.NU8PublicationExperiment")
-        self.publication_bridge("NU8LocalPublication", "Zcash.Runtime.NU8LocalSaplingSelected")
+        sapling = "Zcash.Runtime.NU8LocalSaplingSelected"
+        action = "Zcash.Runtime.NU8LocalActionSelected"
+        self.runtime_publication_header("NU8LocalPublication", action, (
+            (f"import {sapling}\n", ""),
+            (f"import {action}\n", ""),
+            (f"import {action}", f"meta import {action}"),
+            (f"import {action}", f"import {action}\nimport Zcash.Runtime.NU8Selection"),
+            (f"import {sapling}", f"import all {sapling}"),
+        ))
 
     def publication_bridge(self, target, bridge):
         repo = public_consumer.ROOT
