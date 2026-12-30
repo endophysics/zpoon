@@ -32,23 +32,27 @@ theorem SaplingSpendSource.origin {e : Branch.Edge} {sha hash} {family : Sapling
 
 /-- The canonical note label uses the earlier block's original identity and
 the authenticated position, rather than a key deduplication by `cmu`. -/
+theorem saplingCreationAt {sha hash blocks position leaf site}
+    (origin : SaplingOutputAt sha hash blocks position leaf site) (value : Nat) :
+    CreationAt blocks ⟨⟨.sapling, site.block.block.hash, position⟩, site.cmu, value⟩ := by
+  obtain ⟨bound, atBlock⟩ := List.getElem?_eq_some_iff.mp origin.atBlock
+  let early := blocks.take site.blockIndex
+  let late := blocks.drop (site.blockIndex + 1)
+  let offset := ((site.block.block.transactions.take site.ordinal).flatMap Transaction.saplingCommitments).length + site.index
+  refine ⟨early, site.block, late, offset, ?_, rfl, ?_, ?_⟩
+  · change blocks = blocks.take site.blockIndex ++ site.block :: blocks.drop (site.blockIndex + 1)
+    rw [← atBlock, ← List.drop_eq_getElem_cons bound, List.take_append_drop]
+  · simpa [saplingPosition, ShieldedPool.commitments, early, offset, Nat.add_assoc] using origin.positionEq.symm
+  · have found := SaplingHistory.commitment_at_next (blocks := []) (next := site.block) origin.atTx origin.atOutput
+    simpa [ShieldedPool.commitments, offset, SaplingHistory.commitments] using found
+
 theorem SaplingCreatorAtAnchor.ofOutput {sha hash k anchor} {parent : Branch.Path} {i : SpendInputs} {w : SpendWitness}
     {site : SaplingOutputCoordinate} (value : Nat)
     (registered : (SaplingHistory.anchorValues parent.state.profile (Branch.occurrences parent))[k]? = some anchor)
     (decoded : Zcash.Pools.Sapling.Statement.decodeBase anchor = some i.anchor)
     (origin : SaplingOutputAt sha hash ((Branch.occurrences parent).take k) w.path.position.toNat w.oldCommitment.u site) :
-    SaplingCreatorAtAnchor parent i ⟨⟨.sapling, site.block.block.hash, w.path.position.toNat⟩, site.cmu, value⟩ := by
-  let blocks := (Branch.occurrences parent).take k
-  obtain ⟨bound, atBlock⟩ := List.getElem?_eq_some_iff.mp origin.atBlock
-  let early := blocks.take site.blockIndex
-  let late := blocks.drop (site.blockIndex + 1)
-  let offset := ((site.block.block.transactions.take site.ordinal).flatMap Transaction.saplingCommitments).length + site.index
-  refine ⟨k, anchor, registered, decoded, early, site.block, late, offset, ?_, rfl, ?_, ?_⟩
-  · change blocks = blocks.take site.blockIndex ++ site.block :: blocks.drop (site.blockIndex + 1)
-    rw [← atBlock, ← List.drop_eq_getElem_cons bound, List.take_append_drop]
-  · simpa [saplingPosition, ShieldedPool.commitments, early, blocks, offset, Nat.add_assoc] using origin.positionEq.symm
-  · have found := SaplingHistory.commitment_at_next (blocks := []) (next := site.block) origin.atTx origin.atOutput
-    simpa [ShieldedPool.commitments, offset, SaplingHistory.commitments] using found
+    SaplingCreatorAtAnchor parent i ⟨⟨.sapling, site.block.block.hash, w.path.position.toNat⟩, site.cmu, value⟩ :=
+  ⟨k, anchor, registered, decoded, saplingCreationAt origin value⟩
 
 open Zcash.Pools.Orchard.Statement (AuxiliaryInputs PublicInputs encodeBase decodeBase)
 open Zcash.Pools.Orchard.NoteTree (Node capacity depth uncommitted referenceMerge interval)
