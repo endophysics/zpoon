@@ -327,10 +327,36 @@ structure ResidualConditions (group : GroupOps) (algorithms : Algorithms) (sourc
   commitmentSecurity : TranscriptNoEquivocation group paired transcript plan.bindingKey
     (Hash32.ofWireBytes32 plan.message.val plan.message.property)
 
+variable {primitives : Primitives} {Transcript : Type} {transcript : Transcript} {witnesses : List AuxiliaryInputs}
+
+/-- A successful ordered extraction and the original binding signature imply
+the net of this very list, independently of how the aggregate was checked. -/
+theorem inventoryBalance (original : source.Original prepared projection raw)
+    (inputs : SourcePlanFields group source plan)
+    (binding : algorithms.bindingSignature plan.bindingKey plan.message source.bindingSignature)
+    (laws : GroupLaws group)
+    (ordered : OrderedActions (ActionRelation group primitives .postNu63) (input source plan).actions witnesses)
+    (residuals : ResidualConditions group algorithms source plan transcript witnesses) :
+    source.tail.balance = totalNet witnesses := by
+  obtain ⟨zero, returned⟩ := residuals.binding binding
+  have openings : BundleOpenings group plan.commitments witnesses := by
+    simpa [input, Plan.commitments, List.map_map, Function.comp_def] using BundleOpenings.of_actionRelations ordered
+  have count : plan.commitments.length < 2 ^ 16 := by
+    simpa only [Plan.commitments, List.length_map, inputs.rows.lengths.1] using original.selected.size.2
+  let message := Hash32.ofWireBytes32 plan.message.val plan.message.property
+  have reduce (key : Point) (derived : key = group.bindingKey plan.commitments source.tail.balance)
+      (opening : ZeroOpening group key)
+      (pair : residuals.paired transcript key message (residualOpening witnesses source.tail.balance) opening.opening)
+      (secure : TranscriptNoEquivocation group residuals.paired transcript key message) :
+      source.tail.balance = totalNet witnesses := by
+    subst key
+    exact conditionalBalance laws openings source.tail.balance count original.signed_and_signatures.1 opening pair secure
+  exact reduce plan.bindingKey inputs.bindingKey zero
+    (residuals.associate zero returned) residuals.commitmentSecurity
+
 namespace SelectedUse
 
 variable (selected : SelectedUse group decoder hash algorithms source prepared projection raw receipts plan)
-  {primitives : Primitives} {Transcript : Type} {transcript : Transcript} {witnesses : List AuxiliaryInputs}
 include selected
 
 /-- Instantiate the existing extraction interface after the proof theorem's
@@ -362,23 +388,9 @@ conclusion is about the same list (not an existentially reselected list). -/
 theorem inventoryBalance (laws : GroupLaws group)
     (ordered : OrderedActions (ActionRelation group primitives .postNu63) (input source plan).actions witnesses)
     (residuals : ResidualConditions group algorithms source plan transcript witnesses) :
-    source.tail.balance = totalNet witnesses := by
-  obtain ⟨zero, returned⟩ := residuals.binding selected.accepted.verifies.binding
-  have openings : BundleOpenings group plan.commitments witnesses := by
-    simpa [input, Plan.commitments, List.map_map, Function.comp_def] using BundleOpenings.of_actionRelations ordered
-  have count : plan.commitments.length < 2 ^ 16 := by
-    simpa [Plan.commitments, selected.accepted.inputs.actionCount] using selected.accepted.original.selected.size.2
-  let message := Hash32.ofWireBytes32 plan.message.val plan.message.property
-  have reduce (key : Point) (derived : key = group.bindingKey plan.commitments source.tail.balance)
-      (opening : ZeroOpening group key)
-      (pair : residuals.paired transcript key message (residualOpening witnesses source.tail.balance) opening.opening)
-      (secure : TranscriptNoEquivocation group residuals.paired transcript key message) :
-      source.tail.balance = totalNet witnesses := by
-    subst key
-    exact conditionalBalance laws openings source.tail.balance count selected.accepted.original.signed_and_signatures.1
-      opening pair secure
-  exact reduce plan.bindingKey selected.accepted.inputs.bindingKey zero
-    (residuals.associate zero returned) residuals.commitmentSecurity
+    source.tail.balance = totalNet witnesses :=
+  Ironwood.inventoryBalance selected.accepted.original selected.accepted.inputs.toSourcePlanFields
+    selected.accepted.verifies.binding laws ordered residuals
  
 omit selected in
 /-- Read one extracted Action at the original ordinal, never by row equality. -/
@@ -397,6 +409,34 @@ def balanceAtPool (pool : Pool) (state : State) : Int :=
 
 def transactionBalance (pool : Pool) (tx : Transaction) : Int :=
   Zcash.Pools.Orchard.Historical.balance (pool.projected tx)
+
+/-- Substitute one private net at its original ordinal in the installed
+public balance, leaving the ordered prefix and suffix untouched. -/
+theorem installedNet {before after : State} {block : Block} {prepared : Prepared}
+    {pool : Pool} {index : Nat} {tx : Transaction} {net : Int}
+    (fold : SourcePreparedFold before block prepared)
+    (orchardBalance : after.orchard.valueBalance = before.orchard.valueBalance + prepared.orchardDelta)
+    (ironwoodBalance : after.ironwood.valueBalance = before.ironwood.valueBalance + prepared.ironwoodDelta)
+    (atTx : block.transactions[index]? = some tx)
+    (publicBalance : transactionBalance pool tx = net) :
+    balanceAtPool pool after = balanceAtPool pool before -
+      ((block.transactions.take index).map (transactionBalance pool)).sum - net -
+      ((block.transactions.drop (index + 1)).map (transactionBalance pool)).sum := by
+  obtain ⟨bound, atIndex⟩ := List.getElem?_eq_some_iff.mp atTx
+  have split := List.take_append_drop index block.transactions
+  rw [List.drop_eq_getElem_cons bound, atIndex] at split
+  obtain ⟨orchard, ironwood⟩ := prepared_modern_deltas fold
+  have installed : balanceAtPool pool after =
+      balanceAtPool pool before - (block.transactions.map (transactionBalance pool)).sum := by
+    cases pool with
+    | orchard =>
+        rw [balanceAtPool, balanceAtPool, orchardBalance, orchard]
+        exact Int.sub_eq_add_neg.symm
+    | ironwood =>
+        rw [balanceAtPool, balanceAtPool, ironwoodBalance, ironwood]
+        exact Int.sub_eq_add_neg.symm
+  rw [← split, List.map_append, List.map_cons, List.sum_append, List.sum_cons, publicBalance] at installed
+  omega
 
 /-- Install the selected source's exact witness net in the actual accepted
 block's pool delta. All other transactions keep their source public values;
@@ -430,22 +470,7 @@ theorem SelectedUse.installedContribution {sha : Sha256.Interpretation} {primiti
   refine ⟨?_, composition, ledger, ⟨tx, exactTx, net, net.publicDelta PoolEffects.sourceContributions_sound⟩, ?_⟩
   · obtain ⟨_, prepared, finalized⟩ := observed.source
     exact .step _ _ _ _ _ _ parent prepared (CheckedHistory.finalize_refines finalized)
-  · obtain ⟨bound, atIndex⟩ := List.getElem?_eq_some_iff.mp exactTx
-    have split := List.take_append_drop source.job.txIndex result.commitments.projection.block.transactions
-    rw [List.drop_eq_getElem_cons bound, atIndex] at split
-    obtain ⟨orchard, ironwood⟩ := prepared_modern_deltas composition.composition.ordered.source
-    have installed : balanceAtPool source.pool result.after = balanceAtPool source.pool before -
-        (result.commitments.projection.block.transactions.map (transactionBalance source.pool)).sum := by
-      cases source.pool with
-      | orchard =>
-          rw [balanceAtPool, balanceAtPool, composition.composition.installed.orchard, orchard]
-          exact Int.sub_eq_add_neg.symm
-      | ironwood =>
-          rw [balanceAtPool, balanceAtPool, composition.composition.installed.ironwood, ironwood]
-          exact Int.sub_eq_add_neg.symm
-    rw [← split, List.map_append, List.map_cons, List.sum_append, List.sum_cons] at installed
-    have publicBalance : transactionBalance source.pool tx = totalNet witnesses := net.publicBalance
-    rw [publicBalance] at installed
-    omega
+  · exact installedNet composition.composition.ordered.source composition.composition.installed.orchard
+      composition.composition.installed.ironwood exactTx net.publicBalance
 
 end Zcash.Validation.Historical.Ironwood
