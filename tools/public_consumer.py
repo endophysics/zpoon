@@ -25,6 +25,7 @@ if __package__:
         provision_dependencies, require_package,
     )
     from .lean_header import read_header
+    from .lean_owners import LEGACY_PROOF_CLIENTS, check_legacy_proof_client
     from .review_transport import unique
 else:
     from lean_artifacts import (
@@ -33,6 +34,7 @@ else:
         provision_dependencies, require_package,
     )
     from lean_header import read_header
+    from lean_owners import LEGACY_PROOF_CLIENTS, check_legacy_proof_client
     from review_transport import unique
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -257,6 +259,8 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
             header = read_header(data.decode("utf-8"))
         except (UnicodeError, ValueError) as error:
             raise ValueError(f"unsupported header in {name}: {error}") from error
+        if name == client_module and name in LEGACY_PROOF_CLIENTS:
+            check_legacy_proof_client(name, header)
         edges = []
         if not header.prelude:
             edges.extend({"module": "Init", "phase": phase, "exported": True,
@@ -471,6 +475,7 @@ _DOWNSTREAM_IMPORTS = {
     ),
 }
 _HISTORICAL_PROOFS = {
+    "CrossPoolComposition": ("Zcash.Proofs", "Zcash.Chain.Historical.Monetary"),
     "SaplingCircuit": "Zcash.Chain.Historical.SaplingSelectedCircuit",
     "SaplingConstruction": "Zcash.Pools.Sapling.Circuit.WitnessConstruction",
     "V4SaplingInputs": "Zcash.Validation.Historical.SaplingV4Meaning",
@@ -480,7 +485,8 @@ _HISTORICAL_PROOFS = {
     "SproutInterstitial": "Zcash.Chain.Historical.SproutLifecycle",
 }
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _SAPLING_PROOF_TARGET, *_SAPLING_CERT_TARGETS,
-                     _NU8_LOCAL_SAPLING_TARGET, *_PUBLIC_LEGACY_PROOFS, *_DOWNSTREAM_IMPORTS, *_HISTORICAL_PROOFS}
+                     _NU8_LOCAL_SAPLING_TARGET, *_PUBLIC_LEGACY_PROOFS, *LEGACY_PROOF_CLIENTS,
+                     *_DOWNSTREAM_IMPORTS, *_HISTORICAL_PROOFS}
 _LINKED_STARTUP_TIMEOUT = 30
 _IRONWOOD_CHECK_TIMEOUT = 600
 _SAPLING_PROOF_TIMEOUT = 600
@@ -541,7 +547,8 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    bridge = _PUBLIC_LEGACY_PROOFS[target] if target == "IronwoodLocalPublication" else None
+    bridge = (_PUBLIC_LEGACY_PROOFS[target] if target == "IronwoodLocalPublication"
+              else LEGACY_PROOF_CLIENTS.get(target))
     nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)
@@ -549,8 +556,12 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
         client = nodes[module]
         imports = [(edge["module"], edge["phase"], edge["exported"], edge["import_all"])
                    for edge in client["imports"] if not edge["implicit"]]
-        expected = ([(_HISTORICAL_PROOFS[target], "ordinary", True, False)] if target in _HISTORICAL_PROOFS
-                    else [(*edge, False) for edge in _DOWNSTREAM_IMPORTS[target]])
+        if target in _HISTORICAL_PROOFS:
+            proof = _HISTORICAL_PROOFS[target]
+            roots = (proof,) if isinstance(proof, str) else proof
+            expected = [(root, "ordinary", True, False) for root in roots]
+        else:
+            expected = [(*edge, False) for edge in _DOWNSTREAM_IMPORTS[target]]
         if not client["module_header"] or client["prelude"] or imports != expected:
             raise ValueError(f"{module} must use its ordinary public API and narrow stable interpreter leaves")
     if target == _IRONWOOD_TARGET and nodes[module]["module_header"]:
@@ -568,7 +579,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 continue
             if any(edge["module"].startswith("Zcash.Experimental.") for edge in node["imports"]):
                 raise ValueError(f"{module}: stable dependency enters the experimental graph: {parent}")
-    elif (target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in _HISTORICAL_PROOFS) and any(
+    elif (target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in LEGACY_PROOF_CLIENTS
+          or target in _HISTORICAL_PROOFS) and any(
             name.startswith("Zcash.Experimental.") for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", "grouphash_client",
@@ -610,7 +622,7 @@ def _client_source(target: str) -> Path:
 def _available_targets() -> tuple[str, ...]:
     return (*(name for name in _PUBLIC_TARGETS
               if name != _NU8_LOCAL_SAPLING_TARGET or _client_source(name).is_file()),
-            *(name for name in (*_PUBLIC_LEGACY_PROOFS, *_COMPOSITION_TARGETS)
+            *(name for name in (*_PUBLIC_LEGACY_PROOFS, *_COMPOSITION_TARGETS, *LEGACY_PROOF_CLIENTS)
               if _client_source(name).is_file()))
 
 
@@ -723,7 +735,8 @@ def _client_config(requirement: str, targets: list[str], *, certificate_link: tu
                 declaration += f"\nmoreLinkArgs = {json.dumps(certificate_link)}"
             config.append(declaration)
         else:
-            legacy = "\nallowNonModules = true" if target in _PUBLIC_LEGACY_PROOFS else ""
+            legacy = target in LEGACY_PROOF_CLIENTS or target in _PUBLIC_LEGACY_PROOFS
+            legacy = "\nallowNonModules = true" if legacy else ""
             config.append(f'[[lean_lib]]\nname = "{target}"{legacy}')
     return "\n\n".join(config) + "\n"
 

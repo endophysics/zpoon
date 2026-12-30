@@ -10,8 +10,8 @@ import argparse
 import os
 from lean_artifacts import guard_project_roots, require_package
 from lean_header import imports_from, private_imports, read_header
-from lean_owners import (LEGACY_PUBLIC_CLIENTS, check_legacy_public_client, locked_vendor_files,
-                         permitted_legacy_modules)
+from lean_owners import (LEGACY_PROOF_CLIENTS, LEGACY_PUBLIC_CLIENTS, check_legacy_proof_client,
+                         check_legacy_public_client, locked_vendor_files, permitted_legacy_modules)
 from source_identity import metadata
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +61,11 @@ def expected(root):
             tuple(imports_from(header, module))
         else:
             module = None
+        if path.parent == root / 'examples/downstream' and path.stem in LEGACY_PROOF_CLIENTS:
+            if path.resolve() != path.absolute() or mark:
+                raise ValueError(f'indirect or privileged proof client: {path}')
+            check_legacy_proof_client(path.stem, header)
+            continue
         if (not header.is_module and module not in legacy
                 or module in legacy and path.resolve() != path.absolute()):
             raise ValueError(f'unapproved legacy Lean source: {path}')

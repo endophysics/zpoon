@@ -45,6 +45,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Primitives.Poseidon', 'Zcash.Pools.Orchard.Nullifier',
     'Zcash.Pools.Orchard.Statement.Ironwood.Poseidon', 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'Zcash.Runtime.Historical.RedJubjub.LocalPublication',
+    'Zcash.Runtime.Historical.LocalPublication',
+    'Zcash.Chain.Historical.Monetary.ActionLocal', 'Zcash.Runtime.Historical.MonetaryPublication',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
 # These exact entrypoints import the legacy concrete decision to specialize a
@@ -52,7 +54,7 @@ IRONWOOD_LEGACY = frozenset({
 IRONWOOD_LEGACY_WORKERS = frozenset({
     'Zcash.Runtime.Historical.BranchMain', 'Zcash.Runtime.Historical.PedersenBranch',
     'Zcash.Runtime.Historical.RedJubjub.Main',
-    'Zcash.Runtime.Historical.LocalAcceptanceIO', 'Zcash.Runtime.Historical.LocalPublication',
+    'Zcash.Runtime.Historical.LocalAcceptanceIO',
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
 NU8_IRONWOOD_LEGACY = frozenset({
@@ -60,6 +62,18 @@ NU8_IRONWOOD_LEGACY = frozenset({
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge',
     'Zcash.Experimental.NU8.Acceptance.Ironwood',
 })
+
+
+LEGACY_PROOF_CLIENTS = {
+    'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
+}
+
+
+def check_legacy_proof_client(name, header):
+    if (header.is_module or header.prelude or
+            [edge.module for edge in header.imports] != [LEGACY_PROOF_CLIENTS[name]] or
+            any(edge.meta or edge.import_all for edge in header.imports)):
+        raise ValueError(f'unexpected legacy proof client import: {name}')
 
 
 # Only these consumer paths may use legacy imports for the local proof route.
