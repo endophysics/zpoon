@@ -23,20 +23,21 @@ structure LocalCreatorReturns where
 /-- Original-edge local authorization and scoped extractor laws. The setup
 association and matrix checks apply to both historical and V7 extraction. -/
 structure LocalCreatorLaws (m : Meaning) (localKeys : SaplingGroth16.Keys) (past : Branch.Path)
-    (returns : LocalCreatorReturns) (artifact) : Prop where
-  historical : ∀ {edge : Branch.Edge} {n : Nat}, past.records.reverse[n]? = some edge →
+    (returns : LocalCreatorReturns) (artifact) (old : List CheckedHistory.AcceptedOccurrence)
+    (suffix : List SuffixOccurrence) (pos : Nat) (leaf : BaseField) : Prop where
+  historical : ∀ {site edge}, SaplingOutputAt m.sha hash old pos leaf site →
+    past.records.reverse[site.blockIndex]? = some edge →
     StateInvariant edge.before ∧ Branch.LocalObserved (Selection.primitives (ProtocolPedersen.meaning m)) localKeys edge
-  historicalExtract : ∀ {old pos leaf site edge accepted checked input}
-    {origin : SaplingOutputAt m.sha hash old pos leaf site},
+  historicalExtract : ∀ {site edge accepted checked input} {origin : SaplingOutputAt m.sha hash old pos leaf site},
     HistoricalLocalOutput (past := past) (keys := localKeys) origin edge accepted checked input →
     SaplingCircuit.ProofExtraction (selection localKeys artifact) returns.historical checked.transcript
       checked.plan checked.proofBytes
-  oldSuffix : ∀ {suffix pos leaf e i j v row o build c work replies a trees mmr oldLeaves job slot answer inputs},
+  oldSuffix : ∀ {e i j v row o build c work replies a trees mmr oldLeaves job slot answer inputs},
     ModernOutputAt m past suffix pos leaf e i j (.old v.supported) row o build c work replies a trees mmr oldLeaves →
     OldOutputsAt c.prepared work.plan replies.shielded i v row job slot answer m.shielded inputs →
     (componentOf v).outputs[j]? = some o →
     OldOutputExtraction m.shielded job answer.receipts inputs returns.oldSuffix
-  v7Extract : ∀ {suffix pos leaf e i j tx row o build c work replies a trees mmr oldLeaves v s bs slot b rep answer x},
+  v7Extract : ∀ {e i j tx row o build c work replies a trees mmr oldLeaves v s bs slot b rep answer x},
     ModernOutputAt m past suffix pos leaf e i j (.v7 tx) row o build c work replies a trees mmr oldLeaves →
     (use : V7BundleAt c.prepared work.plan replies.shielded i tx row v s bs slot b rep answer m.shielded) →
     V7OutputAt b rep answer j o x →
@@ -82,14 +83,15 @@ inductive LocalCreator (m : Meaning) (localKeys : SaplingGroth16.Keys) (past : B
 The V7 checker supplies row truth; it is not an extraction premise. -/
 theorem PhysicalOutput.openLocal {m past old suffix pos leaf localKeys returns artifact}
     (origin : PhysicalOutput m past old suffix pos leaf)
-    (laws : LocalCreatorLaws m localKeys past returns artifact)
+    (laws : LocalCreatorLaws m localKeys past returns artifact old suffix pos leaf)
     (v7 : ∀ {p plan es i tx row v s bs k b rep e},
       V7BundleAt p plan es i tx row v s bs k b rep e m.shielded → V7Proofs localKeys b rep)
     (matrices : checkSystems artifact = true) (setup : (selection localKeys artifact).Setup) :
     ∃ creator, LocalCreator m localKeys past returns artifact old suffix pos leaf creator := by
   cases origin with
   | historical source withinPath =>
-    obtain ⟨edge, accepted, checked, input, picked⟩ := historicalLocalOutput source withinPath (fun _ atEdge => laws.historical atEdge)
+    obtain ⟨edge, accepted, checked, input, picked⟩ :=
+      historicalLocalOutput source withinPath (fun _ atEdge => laws.historical source atEdge)
     obtain ⟨assignment, raw, returned, sat, atRaw, _, _, bytes, exactProof, valid, meaning⟩ :=
       picked.openCircuit matrices setup (laws.historicalExtract picked)
     exact ⟨_, .historical picked returned sat atRaw exactProof valid meaning⟩
@@ -139,7 +141,8 @@ theorem CircuitSpend.ordinary {old suffix localKeys model}
     (spent : CircuitSpend accepted (artifact := artifact) returns assignment raw)
     (anchor : AnchorRegistration past recent (ShieldedState.anchorValue b.source.owner.authCursor.bytes a) old suffix)
     (positive : (spendWitness raw.get).value ≠ 0)
-    (laws : LocalCreatorLaws m localKeys past model artifact)
+    (laws : LocalCreatorLaws m localKeys past model artifact old suffix (spendWitness raw.get).path.position.toNat
+      (spendWitness raw.get).oldCommitment.u)
     (v7 : ∀ {p plan es i tx row v s bs k b rep e},
       V7BundleAt p plan es i tx row v s bs k b rep e m.shielded → V7Proofs localKeys b rep)
     (matrices : checkSystems artifact = true) (setup : (selection localKeys artifact).Setup)

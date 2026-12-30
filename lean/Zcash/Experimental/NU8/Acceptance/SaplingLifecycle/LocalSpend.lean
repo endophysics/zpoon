@@ -133,10 +133,18 @@ theorem CircuitSpend.installedNet {r : BalanceReturns V7CircuitTranscript} {buil
       economic.flows = {Fees.flows7 v.shielded with transparent := row.flow} ∧
       economic.flows.sapling = Zcash.Accounting.PoolEffects.Flow.ofBalance (projectAssignment assignment).net ∧
       economic.flows.deltas.sapling = -(projectAssignment assignment).net ∧
+      SourceMoney q.before.profile.consensus (economic.gross Zcash.Accounting.PoolEffects.Flow.release) ∧
+      SourceMoney q.before.profile.consensus (economic.gross Zcash.Accounting.PoolEffects.Flow.deposit) ∧
       Coins.EconomicPoolSteps q.before.profile.consensus q.before.balances.physical
-        c.prepared.proposal.economics.rows child.balances.physical := by
-  obtain ⟨economic, atRow, same, flows, sapling, physical, steps, _⟩ :=
+        c.prepared.proposal.economics.rows child.balances.physical ∧
+      child.sapling.valueBalance = q.before.sapling.valueBalance +
+        (Zcash.Accounting.PoolEffects.Deltas.sum
+          (c.prepared.proposal.economics.rows.map fun e => e.flows.deltas)).sapling := by
+  obtain ⟨economic, atRow, same, flows, sapling, physical, steps, installed⟩ :=
     SaplingInputs.v7InstalledNet step accepted.bundle (spent.installedBalance binding signed).1
-  exact ⟨economic, atRow, same, flows, sapling, physical, steps⟩
+  obtain ⟨acct, position, _, _, release, deposit, _⟩ := accepted.state.accounted.indexed
+  have eq := Option.some.inj (position.symm.trans atRow)
+  subst acct
+  exact ⟨economic, atRow, same, flows, sapling, physical, release, deposit, steps, installed⟩
 
 end Zcash.Experimental.NU8.Acceptance.SaplingLifecycle
