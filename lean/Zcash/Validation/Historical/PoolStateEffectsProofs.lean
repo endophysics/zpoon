@@ -70,7 +70,7 @@ private theorem SourceOrdinaries.ironwoodParentAnchors {state : State} {height :
       · exact step.knownIronwood
       · exact tail transaction member
 
-private theorem SourcePreparedFold.orchardFresh {prepared : Prepared}
+theorem SourcePreparedFold.orchardFresh {prepared : Prepared}
     (source : SourcePreparedFold prepared.before prepared.block prepared) :
     SourceFreshEntries prepared.before.orchard.nullifiers
       (prepared.block.transactions.flatMap fun transaction => SourceOrchardNullifiers transaction.orchard)
@@ -84,7 +84,7 @@ private theorem SourcePreparedFold.orchardFresh {prepared : Prepared}
   rw [transactions, candidateOrchard]
   exact SourceFreshEntries.append orchardFresh (SourceOrdinaries.orchardFresh ordinaries)
 
-private theorem SourcePreparedFold.ironwoodFresh {prepared : Prepared}
+theorem SourcePreparedFold.ironwoodFresh {prepared : Prepared}
     (source : SourcePreparedFold prepared.before prepared.block prepared) :
     SourceFreshEntries prepared.before.ironwood.nullifiers
       (prepared.block.transactions.flatMap fun transaction => SourceOrchardNullifiers transaction.ironwood)
@@ -98,7 +98,7 @@ private theorem SourcePreparedFold.ironwoodFresh {prepared : Prepared}
   rw [transactions, candidateIronwood]
   exact SourceFreshEntries.append ironwoodFresh (SourceOrdinaries.ironwoodFresh ordinaries)
 
-private theorem SourcePreparedFold.orchardParentAnchors {prepared : Prepared}
+theorem SourcePreparedFold.orchardParentAnchors {prepared : Prepared}
     (source : SourcePreparedFold prepared.before prepared.block prepared) :
     SourceOrchardParentAnchors prepared := by
   rcases source with ⟨coinbase, ordinary, coinbaseTable, coinbaseAmount, coinbaseOrchard,
@@ -113,7 +113,7 @@ private theorem SourcePreparedFold.orchardParentAnchors {prepared : Prepared}
   · exact orchardAnchor
   · exact SourceOrdinaries.orchardParentAnchors ordinaries _ member
 
-private theorem SourcePreparedFold.ironwoodParentAnchors {prepared : Prepared}
+theorem SourcePreparedFold.ironwoodParentAnchors {prepared : Prepared}
     (source : SourcePreparedFold prepared.before prepared.block prepared) :
     SourceIronwoodParentAnchors prepared := by
   rcases source with ⟨coinbase, ordinary, coinbaseTable, coinbaseAmount, coinbaseOrchard,
