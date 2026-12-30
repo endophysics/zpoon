@@ -52,14 +52,18 @@ import Zcash.Chain.Historical.Ironwood
   theorem or security bound.
 - `Zcash.Chain.Historical.Ironwood.LocalAcceptance` is the opt-in installed
   path, separate from the single-bundle comparison. The historical and
-  retained workers can replace post-NU6.3 Orchard and Ironwood proof checks
-  with the concrete verifier, while requiring signature-only native receipts.
+  retained workers support two local post-NU6.3 Orchard and Ironwood routes.
+  `--local-ironwood` checks the proof with the concrete verifier and requires
+  a signature-only native receipt. `--local-action-authorization` also runs
+  the concrete RedPallas checks on the returned occurrence and requires no
+  proof or signature authorization receipt for it.
   See [worker choices and commands](historical-validation.md#local-post-nu63-action-proofs-on-historical-and-retained-paths).
   `validateWithLocalIronwoodM_source` identifies the result and local proof
   inventory **returned by** the pure (`Id`) staged branch checker. `Site.original` and
   `Site.formal` bind its original bytes and rows to the pinned verifier's
-  acceptance. `Finished.Source.actionSignatures` uses only the corresponding
-  signature receipt under its provider and representation premises.
+  acceptance. In proof-only mode signature truth still needs the corresponding
+  authenticated receipt and its representation law. Local equations do not
+  imply knowledge, binding, signature security or an opening.
 - `publishLocalIronwood` connects pure retained publication to the selected
   authenticated cut, newly checked replacements and greatest work over
   eligible retained contenders. `LocalOpened.retainedOriginAtCut` reads an
@@ -89,9 +93,9 @@ prior history and applies `openFinishedBundle` at that result’s scheduled slot
 The pure replay comparison alone would not establish this identity.
 `attemptWithLocalIronwood_completed` uses the actual configured worker’s IO
 return and per-call provider exchanges. Successful completion records the
-residual shapes. Signature truth additionally requires authenticated replies
-for the particular successful attempt or replayed edge, and the per-site
-representation law. A malformed reply in a refused attempt is not a premise
+residual shapes. Where signatures remain external, their truth additionally
+requires authenticated replies for that attempt or replayed edge and the
+per-site representation law. A malformed reply in a refused attempt is not a premise
 of the next successful attempt. `publishLocalIronwoodM` checks the fresh suffix
 of the returned publication, retaining the ticket, rewind and greatest-work
 comparison. A nonpublishing return does not install private progress.

@@ -52,7 +52,9 @@ import Zcash.Proofs  -- kernel-checked claims
 Use focused imports for parsers and hashes. The [Ironwood formal bridge](docs/ironwood.md)
 has explicit legacy-format imports outside the ordinary umbrella. In historical
 workers `--local-ironwood` replaces covered proof checks, not the independent
-Action signatures. It composes with `--local-sapling` on the same candidate.
+Action signatures. `--local-action-authorization` checks both the proof and
+all signatures locally for those bundles. Either option composes with
+`--local-sapling`; earlier proof revisions still require native authorization.
 [Offline Sapling certification](docs/historical-validation.md#historical-sapling-setup-association)
 checks the selected public parameters separately from transaction validation;
 it does not establish ceremony honesty or recover private assignments.
