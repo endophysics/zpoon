@@ -214,6 +214,10 @@ name = "sapling_boundary"
 root = "Tests.SaplingBoundary"
 
 [[lean_exe]]
+name = "sapling_setup_admission"
+root = "Tests.SaplingSetupCertificate"
+
+[[lean_exe]]
 name = "concrete_recovery"
 root = "Tests.ConcreteRecovery"
 

@@ -12,23 +12,26 @@ example {k : SaplingCircuitKind} {key : SelectedKey k} {artifact : Artifact.Vali
     HistoricalSetup.Association key artifact :=
   (HistoricalSetup.check_iff.mp checked).associate residual
 
-public def main (args : List String) : IO Unit := do
-  let [matrixPath, parameterPath] := args
-    | throw (IO.userError "supply the Output matrix and original Output parameter paths")
-  let .ok artifact := Artifact.validate .output (← IO.FS.readBinFile matrixPath)
-    | throw (IO.userError "invalid Output matrix")
-  let .ok key := selectedKey .output | throw (IO.userError "invalid selected Output key")
+private def inspect (kind : SaplingCircuitKind) (matrixPath parameterPath : System.FilePath) : IO Unit := do
+  let role := match kind with | .spend => "Spend" | .output => "Output"
+  let .ok artifact := Artifact.validate kind (← IO.FS.readBinFile matrixPath)
+    | throw (IO.userError s!"invalid {role} matrix")
+  let .ok key := selectedKey kind | throw (IO.userError s!"invalid selected {role} key")
   let raw ← IO.FS.readBinFile parameterPath
-  unless HistoricalSetup.check key artifact raw do throw (IO.userError "selected Output admission failed")
-  IO.println "Historical Output: matrix and complete parameter digest, exact key prefix, H/L sizes, query headers, density rows and fixed key equations checked"
+  unless HistoricalSetup.check key artifact raw do throw (IO.userError s!"selected {role} admission failed")
+  IO.println s!"Historical {role}: {artifact.system.rows.length} rows, {raw.size} parameter bytes; matrix and complete parameter digest, exact key prefix, H/L sizes, query headers, density rows and fixed key equations checked"
+  -- Leave every query intact. This tests suffix binding, not algebraic consistency.
   let last := raw.size - 1
-  let changed := raw.set! last (raw[last]! ^^^ 1)
-  -- The change leaves the complete parameter core intact. This negative
-  -- qualifies digest binding of the suffix, not any algebraic check.
-  let view := ParameterWire.layout 6 (HistoricalSetup.counts .output)
+  let view := ParameterWire.layout (kind.arity + 1) (HistoricalSetup.counts kind)
   unless view.bG2.stop ≤ last do throw (IO.userError "negative did not stay outside parameter core")
+  let changed := raw.set! last (raw[last]! ^^^ 1)
   if HistoricalSetup.check key artifact changed then throw (IO.userError "changed suffix admitted")
   IO.println "Last suffix byte changed, with the entire parameter core intact: selected digest rejected"
+
+public def main : List String → IO Unit
+  | ["spend", matrix, params] => inspect .spend matrix params
+  | ["output", matrix, params] => inspect .output matrix params
+  | _ => throw (IO.userError "usage: sapling_setup_admission (spend|output) MATRIX PARAMETERS")
 
 #print axioms HistoricalSetup.check_iff
 #print axioms HistoricalSetup.PublicCertificate.satisfied_iff_dvd
