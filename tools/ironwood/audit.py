@@ -70,6 +70,8 @@ _NATIVE_SETS = [
         *(_names(REPLAY, 'runInput_sound run_sound runInput_iff runInput_iff_local')),
         LOCAL + '.check_iff', HISTORICAL + '.LocalDecision.check_iff',
         *_names(HISTORICAL, 'LocalAuthorization.Site.supported LocalAuthorization.Site.formal'),
+        *_names(HISTORICAL, 'LocalAuthorization.Site.localVerification Finished.Source.authorizedActions'),
+        BRANCH + '.validateWithLocalAuthorizationM_completed',
         *(_names(MODERN, 'AcceptedUse.check_iff FormalUse.consumed')),
         'Zcash.Snark.deployedAcceptsRawBytes_canonical']),
     ({PALLAS}, [*(_names(STATEMENT, 'action inventory poseidonCompatible concreteNullifier')),
@@ -104,6 +106,9 @@ LOCAL_THEOREM_OWNERS = {
                          'LocalOpened.lifecycle LocalOpened.lifecycleBalance LocalOpened.originOrFailure'),
                     CHAIN + '.LocalInstalled'),
     BRANCH + '.validateWithLocalIronwoodM_source': LOCAL_ACCEPTANCE,
+    BRANCH + '.validateWithLocalAuthorizationM_completed': LOCAL_ACCEPTANCE,
+    HISTORICAL + '.Finished.Source.authorizedActions': LOCAL_ACCEPTANCE,
+    HISTORICAL + '.LocalAuthorization.Site.localVerification': LOCAL_DECISION,
 }
 REQUIRED_RUNTIME = {PRIMITIVE + '.Input.check', REPLAY + '.run', REPLAY + '.runInput'}
 LOCAL_REQUIRED_RUNTIME = {
@@ -120,6 +125,9 @@ LOCAL_REQUIRED_RUNTIME = {
 }
 LOCAL_ADOPTION = {
     BRANCH + '.validateWithLocalIronwoodM': LOCAL_ACCEPTANCE,
+    BRANCH + '.validateWithLocalAuthorizationM': LOCAL_ACCEPTANCE,
+    HISTORICAL + '.LocalAuthorization.checkOccurrence': HISTORICAL + '.LocalAuthorization',
+    'Zcash.Validation.Historical.RedPallas.verifyPlan': 'Zcash.Validation.Historical.RedPallas.InputCheck',
     BRANCH + '.validateLocalProofsM': BRANCH + 'Exec',
     BRANCH + '.prepareM': BRANCH + 'Exec',
     HISTORICAL + '.finishLocalProofsM': HISTORICAL + '.LocalFinish',
@@ -203,8 +211,9 @@ def _rows(text, entry):
 
 
 def _check_local_runtime(executable, bodies, *, adoption=False):
-    root = BRANCH + '.validateWithLocalIronwoodM' if adoption else LOCAL + '.check'
-    require(executable == [root], f'local audit not rooted at {root}')
+    roots = ([BRANCH + '.validateWithLocalAuthorizationM', BRANCH + '.validateWithLocalIronwoodM']
+             if adoption else [LOCAL + '.check'])
+    require(executable == roots, f'local audit not rooted at {roots}')
     required = LOCAL_REQUIRED_RUNTIME | LOCAL_ADOPTION if adoption else LOCAL_REQUIRED_RUNTIME
     for name, owner in required.items():
         mod, body = bodies.get(('executable', name), (None, None))
