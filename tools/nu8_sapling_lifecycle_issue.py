@@ -101,14 +101,20 @@ def signer_messages(version, tx, coinbase, where):
     return [digest] * (len(parsed.sapling_spends) + 1)
 
 
-def make_tx(version, height, fee, data):
+def make_tx(version, height, fee, data, *, allow_zero_transparent=False):
     balance = data['balance']
     need(balance >= fee, 'fixture withdrawal cannot cover its fee')
     output = [legacy(balance - fee, b'\x51')] if balance > fee else []
     if version == 7:
+        effects, auths = [('2', '0', data['effect'])], [('2', '0', data['auth'])]
+        deltas = [('2', '0', str(balance))] if balance else []
+        if allow_zero_transparent and not output and not fee:
+            from v7_transparent_cases import envelope
+            raw = bytearray(envelope(extra_effects=effects, extra_auths=auths, extra_deltas=deltas))
+            raw[8:12] = BRANCH.to_bytes(4, 'little')
+            return bytes(raw)
         return suffix.v7_transaction(BRANCH, legacy_outputs=output, fee=fee,
-            effects=[('2', '0', data['effect'])], auths=[('2', '0', data['auth'])],
-            deltas=[('2', '0', str(balance))] if balance else [])
+                                     effects=effects, auths=auths, deltas=deltas)
     raw = suffix.old_transaction(version, BRANCH, height, [], output)
     tail = 4 if version == 6 else 3
     same(raw[-tail:], bytes(tail), 'old empty bundle suffix')
@@ -159,7 +165,7 @@ def factory_input(history, anchor_cut, spends, *, name=None, outputs=()):
     return result
 
 
-def prove(a, name, history, spend_specs, outputs, arrangements):
+def prove(a, name, history, spend_specs, outputs, arrangements, *, allow_zero_transparent=False):
     primary, *alternate = arrangements
     directory = a.out / 'factory'
     directory.mkdir(exist_ok=True)
@@ -183,11 +189,12 @@ def prove(a, name, history, spend_specs, outputs, arrangements):
             def sign(v):
                 version, height, fee = (v[k] for k in ('version', 'height', 'fee'))
                 cb, where = v['cb'], v['where']
-                messages = signer_messages(version, make_tx(version, height, fee, unsigned), cb, where)
+                messages = signer_messages(version, make_tx(version, height, fee, unsigned,
+                                           allow_zero_transparent=allow_zero_transparent), cb, where)
                 signed = call(messages)
                 same({k: signed[k] for k in ('effect', 'balance', 'spends', 'outputs')},
                      {k: unsigned[k] for k in ('effect', 'balance', 'spends', 'outputs')}, 'signing changed proved rows')
-                tx = make_tx(version, height, fee, signed)
+                tx = make_tx(version, height, fee, signed, allow_zero_transparent=allow_zero_transparent)
                 same(signer_messages(version, tx, cb, where), messages, 'signed source changed its messages')
                 return tx, signed
 
