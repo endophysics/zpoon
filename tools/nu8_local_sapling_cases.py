@@ -393,7 +393,7 @@ def selection(root, exchange):
     heavy = branch('heavy', (f.HEAVY,))
     ticket = plan(heavy)
     same(ticket['cut'], 505, 'fork crossed activation at genuine common ancestor')
-    inspected = send('inspect', 'checked', rank=heavy[-1])['detail']
+    inspected = send('inspect', 'checked', rank=heavy[-1], observe=True)['detail']
     result['stopped'] = publish(heavy, ticket, stop=True)
     stale = send('publish', 'stale', observe=True, ticket=ticket['owner'], budget=len(heavy))
     same((stale['attempts'], stale['progress'], state(stale)), ([], 0, first), 'stopped ticket later published')
