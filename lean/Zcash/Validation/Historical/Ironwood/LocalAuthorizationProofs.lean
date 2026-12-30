@@ -153,4 +153,63 @@ theorem Site.original {check sha blake before raw receivedAt scope} (site : Site
     source.binding.2.1.symm, site.atTx, readback.bytes, readback.wire,
     tx, bundle, atPrepared, present, readback.balance, readback.length, readback.anchor⟩
 
+/-- Each present covered pool at its original transaction ordinal has an
+entry in the returned inventory, even if its proof bytes match another site. -/
+theorem Inventory.atBundle {check before scope} (inventory : Inventory check scope)
+    (binding : PreparationBinding before scope.commitments.projection.block scope.prepared)
+    {ordinal : Nat} {tx : Transaction} {bundle : Bundle} {pool : Pool} {previous : List Output}
+    (atTx : scope.commitments.projection.block.transactions[ordinal]? = some tx)
+    (present : pool.projected tx = some bundle) (policy : pool.revision scope.prepared.era = some .postNu63)
+    (context : scope.prepared.scriptContexts[ordinal]? = some previous) :
+    ∃ site ∈ inventory.val, site.source.pool = pool ∧ site.source.job.txIndex = ordinal ∧
+      site.source.job.previousOutputs = previous := by
+  let job := verifyJob scope.prepared.before scope.prepared.block pool ordinal previous
+  have required : job ∈ scope.prepared.jobs :=
+    verify_job_member binding.2.2.2 (binding.2.1.symm ▸ atTx) present context
+  have included : job ∈ jobs scope := by
+    refine List.mem_filter.mpr ⟨required, ?_⟩
+    cases pool <;> cases era : scope.prepared.era <;>
+      simp_all [job, verifyJob, semanticBaseJob, covered, Pool.jobKind, Pool.revision, Era.orchardCircuit, Era.hasIronwood]
+  have owned : job ∈ inventory.val.map (·.source.job) := inventory.property.symm ▸ included
+  obtain ⟨site, member, same⟩ := List.mem_map.mp owned
+  have kind : site.source.pool.jobKind = pool.jobKind := site.kind.symm.trans (congrArg Job.kind same)
+  have samePool : site.source.pool = pool := by
+    cases p : site.source.pool <;> cases pool <;> simp_all [Pool.jobKind]
+  exact ⟨site, member, samePool, congrArg Job.txIndex same, congrArg Job.previousOutputs same⟩
+
+theorem Site.residualJob_kind {check scope} (site : Site check scope) :
+    (MixedBlockValidation.residualActionJob scope.prepared.era site.source.job).kind =
+      match site.source.pool with | .orchard => .orchardSignatures | .ironwood => .ironwoodSignatures := by
+  have revision := site.revision
+  cases pool : site.source.pool <;> cases era : scope.prepared.era <;>
+    simp_all [MixedBlockValidation.residualActionJob, site.kind, Pool.jobKind, Pool.revision,
+      Era.orchardCircuit, Era.hasIronwood]
+
+theorem Site.residualJob_mem {check scope} (site : Site check scope) (localSapling : Bool) :
+    MixedBlockValidation.residualActionJob scope.prepared.era site.source.job ∈
+      (MixedBlockValidation.ReceiptMode.actionLocal localSapling).jobs scope := by
+  have active : scope.prepared.era.hasIronwood = true := by
+    have revision := site.revision
+    cases pool : site.source.pool <;> cases era : scope.prepared.era <;>
+      simp_all [Pool.revision, Era.orchardCircuit, Era.hasIronwood]
+  have other : site.source.job.kind ≠ .sapling := by
+    rw [site.kind]
+    cases site.source.pool <;> decide
+  rw [MixedBlockValidation.ReceiptMode.jobs_actionLocal]
+  simp only [active, if_true]
+  apply List.mem_map_of_mem
+  cases localSapling
+  · exact site.scheduled
+  · exact Zcash.Validation.Historical.Prepared.mem_residualSaplingJobs.mpr ⟨site.scheduled, other⟩
+
+/-- The selected replacement has its own role and the exact original
+occurrence fields. No success is read from the removed aggregate proof job. -/
+theorem Site.residualReceipt {check scope receipts} (site : Site check scope) (localSapling : Bool)
+    (shapes : ExactNativeReceiptShapes scope.prepared
+      ((MixedBlockValidation.ReceiptMode.actionLocal localSapling).jobs scope) receipts) :
+    let job := MixedBlockValidation.residualActionJob scope.prepared.era site.source.job
+    ∃ receipt, (job, receipt) ∈ ((MixedBlockValidation.ReceiptMode.actionLocal localSapling).jobs scope).zip receipts ∧
+      SourceReceiptShape scope.prepared job receipt := by
+  exact receipt_shape_for_member shapes (site.residualJob_mem localSapling)
+
 end Zcash.Validation.Historical.Ironwood.LocalAuthorization

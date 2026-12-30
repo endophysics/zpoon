@@ -37,7 +37,8 @@ private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (k
 
 private def reply (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
     (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {})
-    (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) (localSapling : Bool := false) : IO Unit := do
+    (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) (localSapling : Bool := false)
+    (actionMode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) : IO Unit := do
   let c := result.published
   let s := c.active.state
   let status := if starting then "initialized" else if result.failure.isSome then "refused" else "ok"
@@ -73,7 +74,11 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
      | some (.localSapling job error) => [("detail", localSaplingDetail job error)]
      | _ => [])
     else []
-  let row := Json.mkObj <| signatureFields ++ saplingFields ++ [
+  let actionFields := if actionMode == .native then [] else ("ironwoodProofMode", toJson actionMode.name) ::
+    (match result.failure with
+     | some (.localAction error) => [("detail", Zcash.Runtime.Historical.Ironwood.detail error)]
+     | _ => [])
+  let row := Json.mkObj <| signatureFields ++ saplingFields ++ actionFields ++ [
     ("status", .str status), ("generation", toJson c.generation), ("height", toJson s.height),
     ("tip", hash s.tip), ("progress", toJson result.progress), ("head", toJson (c.active.records.head?.map Edge.issued)),
     ("code", .str ((result.failure.map code).getD "ok")), ("state", state),
@@ -112,7 +117,7 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
     let .ok block := (envelope.getObjVal? "response").bind readCandidate | return refuse .record
     let selected ← if op == "deliver" then do pure (← capture.get).plan else pure plan
     let some active := selected | return refuse .stale
-    let result ← resumeM check c active ⟨owner, block⟩ p.localSapling.isSome
+    let result ← resumeM check c active ⟨owner, block⟩ p.receiptMode
     return (result, if result.published.generation == c.generation then plan else none)
   | "advance", [_] =>
     unless obj.size == 4 do return refuse .record
@@ -193,7 +198,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
   let mut publication : Option WitnessProbe.Publication := none
   let capture ← IO.mkRef ({} : Capture)
   reply initial consensus ⟨c, none, 0⟩ true none true (joinSplitSignatures := p.joinSplitSignatures)
-    (localSapling := p.localSapling.isSome)
+    (localSapling := p.localSapling.isSome) (actionMode := p.actionMode)
   let reader ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
   for _ in [:4096] do
     let incoming ← reader.readFrame
@@ -236,10 +241,12 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
     plan := next
     let log ← if trial then capture.get else pure {}
     reply initial consensus result ((json.bind (·.getObjValAs? Bool "observe")).toOption.getD true)
-      plan false log p.joinSplitSignatures p.localSapling.isSome
+      plan false log p.joinSplitSignatures p.localSapling.isSome p.actionMode
   throw (IO.userError "branch session request limit")
 
-private def runWith (extend : Backend Transport → Backend Transport)
+public def runWith (check : Zcash.Primitives.Ironwood.Input →
+      Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict)
+    (extend : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport)
     (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String)
     (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
@@ -247,22 +254,26 @@ private def runWith (extend : Backend Transport → Backend Transport)
   let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return 2
   let choices := extra.filter (· == "--local-sapling")
   unless choices.length ≤ 1 do return 2
-  let original ← match extra.erase "--local-sapling" with
+  let isAction := Zcash.Validation.Historical.Ironwood.ProofMode.isFlag
+  let some actionMode := Zcash.Validation.Historical.Ironwood.ProofMode.select (extra.filter isAction) | return 2
+  let original ← match (extra.erase "--local-sapling").filter (fun flag => !(isAction flag)) with
     | [] => pure none
     | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
     | _ => return 2
   let keys ← if choices.isEmpty then pure none else some <$> RedJubjub.selectedKeys
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
     ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none, localSprout,
-    joinSplitSignatures, keys⟩
+    joinSplitSignatures, keys, actionMode, check⟩
   try
-    serve p init original extend checkProfile
+    serve p init original (extend p.receiptMode) checkProfile
     return 0
   finally
     p.note.stop
     p.sapling.stop
     p.history.stop
 
-public def run (args : List String) : IO UInt32 := runWith id none args
+public def run (check : Zcash.Primitives.Ironwood.Input →
+    Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict) (args : List String) : IO UInt32 :=
+  runWith check (fun _ => id) none args
 
 end Zcash.Runtime.Historical.BranchProbe

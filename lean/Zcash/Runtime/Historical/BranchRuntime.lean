@@ -7,6 +7,7 @@ public import Zcash.Runtime.Historical.JoinSplitSignatures
 public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
+public import Zcash.Runtime.Historical.Ironwood
 import all Zcash.Runtime.Historical.RedJubjub.Gate
 
 namespace Zcash.Runtime.Historical.BranchProbe
@@ -28,9 +29,11 @@ public structure Providers where
   localSprout : Bool := false
   joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none
   localSapling : Option SaplingGroth16.Keys := none
+  actionMode : Zcash.Validation.Historical.Ironwood.ProofMode
+  checkAction : Zcash.Primitives.Ironwood.Input → Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict
 
-private def jobs (p : Providers) (scope : MixedBlockValidation.Prepared) : List Job :=
-  if p.localSapling.isSome then MixedBlockValidation.residualJobs scope else scope.prepared.jobs
+public def Providers.receiptMode (p : Providers) : MixedBlockValidation.ReceiptMode :=
+  p.actionMode.receiptMode p.localSapling.isSome
 
 public abbrev Transport := ExceptT Failure IO
 
@@ -53,17 +56,18 @@ public def backend (p : Providers) : IO (Backend Transport) := do
     | .error _ => return .error .provider
     | .ok replies => return .ok replies
   let authorize : MixedBlockValidation.Prepared → List Receipt → Transport (Exchanges Transport) := fun scope receipts => do
+    let jobs := p.receiptMode.jobs scope
     let receipts ← match p.joinSplitSignatures with
       | none => pure receipts
       | some mode => ExceptT.mk (pure ((MixedBlockValidation.localSignatureReceipts mode scope receipts
-          (jobs p scope)).mapError .finish))
+          jobs).mapError .finish))
     let .ok noteJob ← liftM p.note.allocateJob | throw Failure.resource
     let .ok saplingJob ← liftM p.sapling.allocateJob | throw Failure.resource
     unless noteJob == saplingJob do throw Failure.provider
     let script ← ExceptT.mk do
       try
         return .ok (← ScriptTrace.capture p.note.path job scope.commitments.projection scope.prepared
-          receipts p.localHash false p.script (jobs p scope))
+          receipts p.localHash false p.script jobs)
       catch e =>
         if e.toString.contains "script-backend resource:" then return .error Failure.resource
         throw e
@@ -98,19 +102,27 @@ public def attemptWith (p : Providers) (limit : Nat)
   if c.generation ≥ limit then return .error .resource
   try
     let active := realize (← backend p)
-    let check := match p.localSapling with
-      | some keys => validateLocalM keys active p.script p.localSprout
-      | none => if p.localSprout then validateSproutM active p.script
-        else if p.script.enabled then validateScriptsM active p.script else validateM active
+    let check := if p.actionMode != .native || p.localSapling.isSome then
+        validateLocalProofsM p.checkAction p.actionMode p.localSapling active p.script p.localSprout
+      else if p.localSprout then validateSproutM active p.script
+      else if p.script.enabled then validateScriptsM active p.script else validateM active
     match ← (check c input).run with
     | .error e => return .error e
     | .ok result =>
       if let .ok accepted := result then
-        if let some ⟨_, inventory⟩ := accepted.localAuthorization then
-          let row := Json.mkObj [("saplingProofMode", toJson "local-sapling"), ("finished", toJson true),
-            ("issued", toJson (c.generation + 1)), ("height", toJson accepted.result.after.height),
-            ("receiptJobs", Protocol.encodeJobs (accepted.result.receipts.map (·.job))),
-            ("localSapling", RedJubjub.localObservation inventory)]
+        let saplingFields := match accepted.localAuthorization with
+          | none => []
+          | some ⟨_, inventory⟩ => [("saplingProofMode", toJson "local-sapling"),
+              ("localSapling", RedJubjub.localObservation inventory)]
+        let actionFields := match accepted.localAction with
+          | none => []
+          | some ⟨_, inventory⟩ => [("ironwoodProofMode", toJson p.actionMode.name),
+              ("localAction", Zcash.Runtime.Historical.Ironwood.observation p.actionMode inventory)]
+        unless saplingFields.isEmpty && actionFields.isEmpty do
+          let row := Json.mkObj <| saplingFields ++ actionFields ++ [
+            ("finished", toJson true), ("issued", toJson (c.generation + 1)),
+            ("height", toJson accepted.result.after.height),
+            ("receiptJobs", Protocol.encodeJobs (accepted.result.receipts.map (·.job)))]
           IO.eprintln row.compress
       return result
   catch _ =>
@@ -219,6 +231,7 @@ public def code : Failure → String
   | .localSapling _ (.signature (some _)) => "local-sapling-spend"
   | .localSapling _ (.inventory ..) => "local-sapling-inventory"
   | .localSapling _ (.proof ..) => "local-sapling-proof"
+  | .localAction error => Zcash.Runtime.Historical.Ironwood.branchCode error
 
 public def localSaplingDetail (job : Job) (error : SaplingFailure) : Json :=
   Json.mkObj <| ("txIndex", toJson job.txIndex) :: match error with
@@ -233,7 +246,7 @@ public def prepare (p : Providers) (c : Controller) (source : Input) : IO (Excep
     match ← (prepareM (← backend p) c source).run with
     | .error e => return .error e
     | .ok (.error e) => return .error (.prepare e)
-    | .ok (.ok scope) => return .ok (pending c source scope p.localSapling.isSome)
+    | .ok (.ok scope) => return .ok (pending c source scope p.receiptMode)
   catch _ => return .error .provider
 
 end Zcash.Runtime.Historical.BranchProbe
