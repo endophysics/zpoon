@@ -31,7 +31,7 @@ public def run (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthor
   let selected := flags.filter (fun flag => !(isSaplingMode flag || Ironwood.ProofMode.isFlag flag)) ++ tail
   let keys ← if choices == ["--local-sapling"] then some <$> selectedKeys else pure none
   let compareSapling := choices == ["--local-groth16"]
-  let redJubjub ← if compareSapling then some ∘ authorizeGroth16 <$> selectedKeys
+  let redJubjub ← if compareSapling then (fun keys => some (authorizeGroth16 keys)) <$> selectedKeys
     else pure (if choices == ["--local-redjubjub"] then some authorize else none)
   let localAuth := if actionProofs || keys.isSome then some (useLocal check proofMode keys) else none
   LocalSignatures.run sha blake selected usage redJubjub compareSapling localAuth
