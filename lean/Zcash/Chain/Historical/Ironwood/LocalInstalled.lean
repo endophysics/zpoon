@@ -88,9 +88,9 @@ structure LocalOpened (before : State) (raw : ByteArray) (receivedAt : Nat)
     balanceAtPool site.source.pool result.after = balanceAtPool site.source.pool before -
       ((txs.take index).map balance).sum - totalNet ws - ((txs.drop (index + 1)).map balance).sum
 
-/-- Uses only residual signature semantics. Binding extraction and finite
-opening non-equivocation are applied to the very list returned by the matched
-producer, never to a separately accepted native proof or replacement list. -/
+/-- Uses the signature semantics of this site, whether verified locally or
+interpreted from residual checks. Binding extraction and finite opening
+non-equivocation apply to the very list returned by the matched producer. -/
 theorem openLocalBundle (source : LocalSource before raw receivedAt result)
     (prepared : prepareBlock before result.commitments.projection.block receivedAt = .ok result.prepared)
     (fold : SourcePreparedFold before result.commitments.projection.block result.prepared)
@@ -145,6 +145,34 @@ theorem openFinishedBundle {keys} {out : Finished LocalDecision.check}
     fun signed linked compatible events bases =>
     openLocalBundle finished.preparation finished.prepareBlock fold finished.transition
       signed linked compatible events bases⟩
+  simpa only [returned, Option.bind_some] using atSite
+
+/-- Select the exact site of the actual receipt-free completion. Local
+SpendAuth and Binding are already available, not hypotheses of the opening.
+The proof producer, binding extraction and opening assumptions remain. -/
+theorem openFinishedAuthorizedBundle {keys} {out : Finished LocalDecision.check}
+    (finished : out.Source .fullLocal keys Sha256.hash Blake2b256.hash before
+      ⟨raw, 0, raw.size⟩ receivedAt)
+    (parent : StateInvariant before) {slot : Nat} {job : Job}
+    (atJob : (LocalAuthorization.jobs out.result.checked.scope)[slot]? = some job) :
+    let algorithms := RedPallas.algorithms LocalDecision.aggregate
+    ∃ site : LocalSite out.result, (out.action.bind fun sites => sites.val[slot]?) = some site ∧
+      site.source.job = job ∧
+      site.source.Original out.result.prepared out.result.commitments.projection raw ∧
+      (input site.source site.plan).Accepted postNu63 ∧ Verification algorithms site.source site.plan ∧
+      ∀ {f : Family (input site.source site.plan)},
+        Matches site.supported f → Compatible p → Exclusions f → FixedBaseAgreement p →
+        ∃ ws, Extracted (input site.source site.plan) f p ws ∧
+          ∀ {T : Type} (transcript : T), ResidualConditions group algorithms site.source site.plan transcript ws →
+            ∃ tx bundle, LocalOpened before raw receivedAt site algorithms f p ws tx bundle := by
+  obtain ⟨inventory, returned, all⟩ := finished.fullAction
+  obtain ⟨site, atSite, owner⟩ := inventory.atJob atJob
+  have full := all site (List.mem_of_getElem? atSite)
+  have fold := finished.fold parent
+  refine ⟨site, ?_, owner, site.original finished.preparation finished.prepareBlock fold, site.formal,
+    site.localVerification full, fun linked compatible events bases =>
+      openLocalBundle finished.preparation finished.prepareBlock fold finished.transition
+        (site.localSignatures full) linked compatible events bases⟩
   simpa only [returned, Option.bind_some] using atSite
 
 /-- Read the same extracted row at the original Action ordinal, including
@@ -309,19 +337,19 @@ theorem LocalOpened.originOrFailure {h : Branch.Interpreters} {parent : Branch.P
 /-- Carry one actual selected edge into the next retained certificate, and
 resolve its extracted old leaf at the exact eligible cut without asking for
 native verification of either the spender or a local creator. -/
-theorem LocalOpened.retainedOriginAtCut {h : Branch.Interpreters} {parent : Branch.Path} {keys issued k}
+theorem LocalOpened.retainedOriginAtCut {h : Branch.Interpreters} {parent : Branch.Path} {mode keys issued k}
     (opened : LocalOpened parent.state raw receivedAt site algorithms f p ws tx bundle)
     (atAction : bundle.actions[index]? = some action)
-    (history : Branch.RetainedProofs h LocalDecision.check .localOnly keys parent)
-    (seen : Branch.LocalProofObserved h LocalDecision.check .localOnly keys
+    (history : Branch.RetainedProofs h LocalDecision.check mode keys parent)
+    (seen : Branch.LocalProofObserved h LocalDecision.check mode keys
       ⟨issued, ⟨raw, receivedAt⟩, parent.state, result⟩)
-    (cut : Lifecycle.RetainedCut h LocalDecision.check .localOnly keys parent site.source.pool bundle.anchor k)
+    (cut : Lifecycle.RetainedCut h LocalDecision.check mode keys parent site.source.pool bundle.anchor k)
     (compatible : Lifecycle.CompressionAgreement h.sinsemilla p) :
-    Branch.RetainedProofs h LocalDecision.check .localOnly keys
+    Branch.RetainedProofs h LocalDecision.check mode keys
       ⟨result.after, ⟨issued, ⟨raw, receivedAt⟩, parent.state, result⟩ :: parent.records⟩ ∧
     ∃ use w, LocalActionAt site p algorithms raw ws index bundle action use w ∧
       (w.oldValue ≠ 0 →
-        (∃ creator, Lifecycle.RetainedEarlier h LocalDecision.check .localOnly keys parent site.source.pool k w creator) ∨
+        (∃ creator, Lifecycle.RetainedEarlier h LocalDecision.check mode keys parent site.source.pool k w creator) ∨
         Lifecycle.OriginFailure h p parent site.source.pool k w) := by
   obtain ⟨use, w, atRow⟩ := opened.actionAt atAction
   exact ⟨.step history seen, use, w, atRow,
@@ -331,29 +359,58 @@ theorem LocalOpened.retainedOriginAtCut {h : Branch.Interpreters} {parent : Bran
 The parent anchor lookup comes from the spender's installed fold. Creator
 provenance retains the creating edge's own selected finisher, including
 when that edge was locally installed just before this spender. -/
-theorem LocalOpened.retainedOriginOrFailure {h : Branch.Interpreters} {parent : Branch.Path} {keys issued}
+theorem LocalOpened.retainedOriginOrFailure {h : Branch.Interpreters} {parent : Branch.Path} {mode keys issued}
     (opened : LocalOpened parent.state raw receivedAt site algorithms f p ws tx bundle)
     (atAction : bundle.actions[index]? = some action)
-    (history : Branch.RetainedProofs h LocalDecision.check .localOnly keys parent)
-    (seen : Branch.LocalProofObserved h LocalDecision.check .localOnly keys
+    (history : Branch.RetainedProofs h LocalDecision.check mode keys parent)
+    (seen : Branch.LocalProofObserved h LocalDecision.check mode keys
       ⟨issued, ⟨raw, receivedAt⟩, parent.state, result⟩)
     (initial : NoteTreeValidation.InitialRootAgreement h.sinsemilla)
     (compatible : Lifecycle.CompressionAgreement h.sinsemilla p) :
-    Branch.RetainedProofs h LocalDecision.check .localOnly keys
+    Branch.RetainedProofs h LocalDecision.check mode keys
       ⟨result.after, ⟨issued, ⟨raw, receivedAt⟩, parent.state, result⟩ :: parent.records⟩ ∧
-    ∃ k, Lifecycle.RetainedCut h LocalDecision.check .localOnly keys parent site.source.pool bundle.anchor k ∧
+    ∃ k, Lifecycle.RetainedCut h LocalDecision.check mode keys parent site.source.pool bundle.anchor k ∧
       ∃ use w, LocalActionAt site p algorithms raw ws index bundle action use w ∧
         (w.oldValue ≠ 0 →
-          (∃ creator, Lifecycle.RetainedEarlier h LocalDecision.check .localOnly keys parent site.source.pool k w creator) ∨
+          (∃ creator, Lifecycle.RetainedEarlier h LocalDecision.check mode keys parent site.source.pool k w creator) ∨
           Lifecycle.OriginFailure h p parent site.source.pool k w) := by
   have inv := (history.modernTrees initial site.source.pool).2
   obtain ⟨k, cut⟩ := Lifecycle.retained_parent_cut history initial (opened.lifecycle inv atAction).1
   obtain ⟨successor, origin⟩ := opened.retainedOriginAtCut atAction history seen cut compatible
   exact ⟨successor, k, cut, origin⟩
 
-/-- At the creator's own deployment, recover its actual checked bundle at
-the original ordinals. This premise selects covered proof sites only, not a
-separate proof verdict or a replacement set of receipts. -/
+private theorem localCreatorSite {h : Branch.Interpreters} {mode keys} {creator : Lifecycle.Creator pool}
+    {prior : Branch.Path} (history : Branch.RetainedProofs h LocalDecision.check mode keys prior)
+    (parent : prior.state = creator.edge.before)
+    (seen : Branch.LocalProofObserved h LocalDecision.check mode keys creator.edge) (selected : mode ≠ .native)
+    (revision : pool.revision creator.edge.result.prepared.era = some .postNu63) :
+    ∃ out : Finished LocalDecision.check, out.result = creator.edge.result ∧
+      out.Completed mode keys h.sha h.blake h.sinsemilla h.pedersen creator.edge.before
+        ⟨creator.edge.source.raw, 0, creator.edge.source.raw.size⟩ creator.edge.source.receivedAt ∧
+      ∃ inventory, out.action = some inventory ∧ ∃ proofSite ∈ inventory.val,
+        proofSite.source.pool = pool ∧ proofSite.source.job.txIndex = creator.site.txIndex ∧
+        proofSite.source.Original out.result.prepared out.result.commitments.projection creator.edge.source.raw := by
+  obtain ⟨out, eq, done⟩ := seen
+  refine ⟨out, eq, done, ?_⟩
+  have valid : StateInvariant creator.edge.before := parent ▸ history.invariant
+  have atTx := creator.site.atTx
+  have rev := revision
+  rw [← eq] at atTx rev
+  have source := done.source
+  have fold := source.fold valid
+  obtain ⟨inventory, found, _⟩ := source.actionPresent selected
+  have context : ∃ previous, out.result.prepared.scriptContexts[creator.site.txIndex]? = some previous := by
+    by_cases ordinary : 0 < creator.site.txIndex
+    · obtain ⟨_, _, _, previous, _, _, selected, _⟩ := V5SignatureDigest.preparedContextAt_of_fold fold ordinary atTx
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hit⟩ := selected
+      exact ⟨previous, hit⟩
+    · have coinbase : creator.site.txIndex = 0 := by omega
+      exact ⟨[], coinbase.symm ▸ V5SignatureDigest.sourcePreparedFold_coinbase_context fold⟩
+  obtain ⟨previous, hit⟩ := context
+  obtain ⟨own, member, pool, tx, _⟩ := inventory.atBundle source.preparation.binding atTx creator.site.selected rev hit
+  exact ⟨inventory, found, own, member, pool, tx, own.original source.preparation source.prepareBlock fold⟩
+
+/-- A proof-only creator carries the original covered site at its own deployment. -/
 theorem localCreatorProof {h : Branch.Interpreters} {keys} {creator : Lifecycle.Creator pool}
     {prior : Branch.Path} (history : Branch.RetainedProofs h LocalDecision.check .localOnly keys prior)
     (parent : prior.state = creator.edge.before)
@@ -366,25 +423,30 @@ theorem localCreatorProof {h : Branch.Interpreters} {keys} {creator : Lifecycle.
         proofSite.source.pool = pool ∧ proofSite.source.job.txIndex = creator.site.txIndex ∧
         proofSite.source.Original out.result.prepared out.result.commitments.projection creator.edge.source.raw ∧
         (input proofSite.source proofSite.plan).Accepted postNu63 := by
-  obtain ⟨out, eq, done⟩ := seen
-  refine ⟨out, eq, done, ?_⟩
-  have valid : StateInvariant creator.edge.before := parent ▸ history.invariant
-  have atTx := creator.site.atTx
-  have rev := revision
-  rw [← eq] at atTx rev
-  have source := done.source
-  have fold := source.fold valid
-  obtain ⟨inventory, found, _⟩ := source.actionPresent (by decide)
-  have context : ∃ previous, out.result.prepared.scriptContexts[creator.site.txIndex]? = some previous := by
-    by_cases ordinary : 0 < creator.site.txIndex
-    · obtain ⟨_, _, _, previous, _, _, selected, _⟩ := V5SignatureDigest.preparedContextAt_of_fold fold ordinary atTx
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hit⟩ := selected
-      exact ⟨previous, hit⟩
-    · have coinbase : creator.site.txIndex = 0 := by omega
-      exact ⟨[], coinbase.symm ▸ V5SignatureDigest.sourcePreparedFold_coinbase_context fold⟩
-  obtain ⟨previous, hit⟩ := context
-  obtain ⟨own, member, pool, tx, _⟩ := inventory.atBundle source.preparation.binding atTx creator.site.selected rev hit
-  exact ⟨inventory, found, own, member, pool, tx, own.original source.preparation source.prepareBlock fold, own.formal⟩
+  obtain ⟨out, same, done, inventory, found, site, member, pool, tx, original⟩ :=
+    localCreatorSite history parent seen (by decide) revision
+  exact ⟨out, same, done, inventory, found, site, member, pool, tx, original, site.formal⟩
+
+/-- A full-local creator retains its own source-bound proof and signatures.
+An inherited native creator still uses its original native provenance. -/
+theorem localCreatorAuthorization {h : Branch.Interpreters} {keys} {creator : Lifecycle.Creator pool}
+    {prior : Branch.Path} (history : Branch.RetainedProofs h LocalDecision.check .fullLocal keys prior)
+    (parent : prior.state = creator.edge.before)
+    (seen : Branch.LocalProofObserved h LocalDecision.check .fullLocal keys creator.edge)
+    (revision : pool.revision creator.edge.result.prepared.era = some .postNu63) :
+    ∃ out : Finished LocalDecision.check, out.result = creator.edge.result ∧
+      out.Completed .fullLocal keys h.sha h.blake h.sinsemilla h.pedersen creator.edge.before
+        ⟨creator.edge.source.raw, 0, creator.edge.source.raw.size⟩ creator.edge.source.receivedAt ∧
+      ∃ inventory, out.action = some inventory ∧ ∃ site ∈ inventory.val,
+        site.source.pool = pool ∧ site.source.job.txIndex = creator.site.txIndex ∧
+        site.source.Original out.result.prepared out.result.commitments.projection creator.edge.source.raw ∧
+        site.Full := by
+  obtain ⟨out, same, done, inventory, found, site, member, pool, tx, original⟩ :=
+    localCreatorSite history parent seen (by decide) revision
+  obtain ⟨checked, eq, full⟩ := done.source.fullAction
+  have sameInventory := Option.some.inj (eq.symm.trans found)
+  subst checked
+  exact ⟨out, same, done, inventory, found, site, member, pool, tx, original, full site member⟩
 
 /-- If the retained creator is locally opened, compare that same original
 Action's extracted opening with the spender's old note. A shared commitment
@@ -417,5 +479,27 @@ theorem LocalOpened.retainedCreatorOpening {h check mode keys parent pool k}
   rcases Lifecycle.opening_or_failure row.relation spender commitment.symm with ⟨same, defined, rho⟩ | failure
   · exact .inl ⟨same, defined, by rw [rho]; exact row.nullifier⟩
   · exact .inr failure
+
+/-- A matched creator of a nonzero spend had nonzero value in its own
+extracted row. Both rows also carry the original commitment and nullifier. -/
+theorem LocalOpened.retainedPositiveCreatorOpening {h check mode keys parent pool k}
+    {creator : Lifecycle.Creator pool} {creatorSite : LocalSite creator.edge.result}
+    {creatorFamily : Family (input creatorSite.source creatorSite.plan)}
+    {w : AuxiliaryInputs} {revision inputs}
+    (opened : LocalOpened creator.edge.before creator.edge.source.raw creator.edge.source.receivedAt
+      creatorSite algorithms creatorFamily p ws tx bundle)
+    (earlier : Lifecycle.RetainedEarlier h check mode keys parent pool k w creator)
+    (owner : creatorSite.source.pool = pool) (ordinal : creatorSite.source.job.txIndex = creator.site.txIndex)
+    (spender : ActionRelation group p revision inputs w) (positive : w.oldValue ≠ 0) :
+    ∃ use aux, LocalActionAt creatorSite p algorithms creator.edge.source.raw ws creator.site.index
+      bundle creator.site.action use aux ∧
+      ((aux.newValue ≠ 0 ∧ Lifecycle.created use.inputs aux = Lifecycle.old w ∧
+        w.oldCommitment p = some w.cmOld ∧ decodeBase creator.site.action.nullifier = some w.rhoOld) ∨
+        Lifecycle.OpeningFailure p use.inputs aux w) := by
+  obtain ⟨use, aux, row, matched⟩ := opened.retainedCreatorOpening earlier owner ordinal spender
+  refine ⟨use, aux, row, matched.imp ?_ id⟩
+  rintro ⟨same, defined, nullifier⟩
+  have value : aux.newValue = w.oldValue := congrArg Lifecycle.Opening.value same
+  exact ⟨fun zero => positive (value.symm.trans zero), same, defined, nullifier⟩
 
 end Zcash.Chain.Historical.Ironwood

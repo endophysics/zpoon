@@ -304,6 +304,7 @@ theorem validateLocalProofsM_steps {check mode keys} {backend : Backend Id} {scr
        Ironwood.finishLocalProofsM (m := Id) check mode keys calls.blake calls.history calls.note
          calls.sapling backend.job calls.noteJob scope calls.receipts sprout = .ok accepted) ∧
       ∃ same : accepted.result = ok.result,
+        ok.localAuthorization = same ▸ accepted.sapling ∧
         ok.localAction = same ▸ (accepted.action.map (⟨check, ·⟩)) := by
   simp only [validateLocalProofsM, bind, pure] at success
   split at success
@@ -319,7 +320,7 @@ theorem validateLocalProofsM_steps {check mode keys} {backend : Backend Id} {scr
         · contradiction
         · rename_i accepted finished
           cases Except.ok.inj success
-          exact ⟨scope, sprout, accepted, ready, finished, rfl, rfl⟩
+          exact ⟨scope, sprout, accepted, ready, finished, rfl, rfl, rfl⟩
       · contradiction
 
 theorem validateLocal_steps {keys p c candidate} {ok : Checked c candidate}

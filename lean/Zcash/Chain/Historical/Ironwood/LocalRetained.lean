@@ -48,15 +48,17 @@ theorem validateLocalProofsM_completed {p backend check mode keys script localSp
     {ok : Checked c x} (contracts : LocalProofExchanges p backend)
     (success : validateLocalProofsM check mode keys backend script localSprout c x = .ok ok) :
     ∃ (out : Finished check) (same : out.result = ok.result),
+      ok.localAuthorization = same ▸ out.sapling ∧
       ok.localAction = same ▸ (out.action.map (⟨check, ·⟩)) ∧
       out.Completed mode keys p.sha p.blake p.sinsemilla p.pedersen
         c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt := by
-  obtain ⟨scope, sprout, out, prepared, finished, same, attached⟩ := validateLocalProofsM_steps success
+  obtain ⟨scope, sprout, out, prepared, finished, same, localSapling, localAction⟩ :=
+    validateLocalProofsM_steps success
   obtain ⟨plan, planned, count, bound⟩ := contracts.bounds c x scope prepared
   obtain ⟨bt, ht, nt, st⟩ := contracts.completion c x scope prepared
   let calls := backend.authorize scope x.receipts
   have pureDone := finishLocalProofsM_success_truthful calls.blake bt calls.history ht calls.note nt calls.sapling st finished
-  exact ⟨out, same, attached, finishLocalProofs_completed
+  exact ⟨out, same, localSapling, localAction, finishLocalProofs_completed
     (MixedBlockValidation.prepareExactM_success_source p.sha p.blake backend.sha backend.blake contracts.sha
       contracts.blake backend.job c.active.state planned count bound x.source.receivedAt scope prepared)
     (MixedBlockValidation.prepareExactM_success_preparation prepared) pureDone⟩
@@ -67,14 +69,14 @@ theorem validateLocalProofsM_source {p backend check mode keys script localSprou
     ∃ (out : Finished check) (same : out.result = ok.result),
       ok.localAction = same ▸ (out.action.map (⟨check, ·⟩)) ∧
       out.Source mode keys p.sha p.blake c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt := by
-  obtain ⟨out, same, attached, completed⟩ := validateLocalProofsM_completed contracts success
+  obtain ⟨out, same, _, attached, completed⟩ := validateLocalProofsM_completed contracts success
   exact ⟨out, same, attached, completed.source⟩
 
 theorem validateLocalProofsM_observed {p backend check mode keys script localSprout c x}
     {ok : Checked c x} (contracts : LocalProofExchanges p backend)
     (success : validateLocalProofsM check mode keys backend script localSprout c x = .ok ok) :
     LocalProofObserved p check mode keys (recorded ok) := by
-  obtain ⟨out, same, _, completed⟩ := validateLocalProofsM_completed contracts success
+  obtain ⟨out, same, _, _, completed⟩ := validateLocalProofsM_completed contracts success
   exact ⟨out, same, completed⟩
 
 /-- Keep a certified common prefix and then extend only by successful

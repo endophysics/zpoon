@@ -9,8 +9,8 @@ open Zcash.Primitives Zcash.Primitives.Historical
 open Zcash.Runtime.Historical.BranchProbe (Returned returned_then)
 
 /-- The selected historical actor returns the original proof inventory for
-its installed child. Both local-only and comparison mode execute the same
-fixed checker; comparison also installs only after its native schedule and
+its installed child. Every local Action strategy executes the same fixed
+proof checker; comparison also installs only after its native schedule and
 staged/pure comparison passed. This does not assign meanings to externally
 supplied receipt rows. -/
 theorem historicalLocalIronwood_published {mode keys before frame step out sha hash raw}
@@ -27,12 +27,13 @@ theorem historicalLocalIronwood_published {mode keys before frame step out sha h
           site.source.Original out.result.prepared out.result.commitments.projection raw ∧
           (input site.source site.plan).Accepted Zcash.Primitives.Ironwood.postNu63 := by
   obtain ⟨installed,⟨scope,admitted,staged⟩,direct,replayed,agrees,_⟩ := historicalStep_completed ran success
-  have action : ∃ inventory, out.action = some inventory ∧
-      LocalAuthorization.run LocalDecision.check out.result.checked.scope = .ok inventory := by
+  have action : ∃ inventory, out.action = some inventory := by
     cases mode with
     | native => exact False.elim (selected rfl)
-    | localOnly | compare => exact staged.action
-  obtain ⟨inventory,present,_⟩ := action
+    | localOnly | fullLocal | compare =>
+      obtain ⟨inventory, present, _⟩ := staged.action
+      exact ⟨inventory, present⟩
+  obtain ⟨inventory,present⟩ := action
   have owned := historicalStep_original ran success original prepare parent inventory present
   exact ⟨installed,⟨direct,replayed,agrees⟩,⟨scope,admitted,staged⟩,inventory,present,
     fun site mem => ⟨owned site mem, site.formal⟩⟩

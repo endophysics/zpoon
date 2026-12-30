@@ -45,9 +45,10 @@ private def siteJson {check scope} (mode : ProofMode) (site : LocalAuthorization
       ("enableSpends", toJson row.enableSpends),
       ("enableOutputs", toJson row.enableOutputs),
       ("disableCrossAddress", toJson row.disableCrossAddress)]))]
-  Json.mkObj <| if mode == .compare then
-    ("nativeComparison", toJson "matched-postnu63-action-proof") :: fields
-  else fields
+  Json.mkObj <| match mode with
+  | .compare => ("nativeComparison", toJson "matched-postnu63-action-proof") :: fields
+  | .fullLocal => ("signaturePolicy", toJson "local-redpallas") :: fields
+  | _ => fields
 
 @[no_expose]
 def observation {check scope} (mode : ProofMode) (inventory : LocalAuthorization.Inventory check scope) : Json :=
@@ -59,17 +60,26 @@ private def jobPoolName (job : Job) : Option String :=
   | .ironwoodVerify => some "ironwood"
   | _ => none
 
+private def atJob (job : Job) (extra : List (String × Json) := []) : Json :=
+  Json.mkObj ([("txIndex", toJson job.txIndex), ("pool", toJson (jobPoolName job))] ++ extra)
+
+private def signatureDetail (job : Job) : Zcash.Validation.Historical.RedPallas.Failure → Json
+  | .spend ordinal => atJob job [("role", toJson "spend-auth"), ("ordinal", toJson ordinal)]
+  | .binding => atJob job [("role", toJson "binding"), ("ordinal", .null)]
+
 @[no_expose]
 def failure : LocalAuthorization.Error → String × String × Json
-  | .source job => ("source", "local-ironwood-source", Json.mkObj [("txIndex", toJson job.txIndex), ("pool", toJson (jobPoolName job))])
-  | .unsupported job => ("capability", "local-ironwood-unsupported", Json.mkObj [("txIndex", toJson job.txIndex), ("pool", toJson (jobPoolName job))])
-  | .invalid job => ("proof-invalid", "local-ironwood-invalid", Json.mkObj [("txIndex", toJson job.txIndex), ("pool", toJson (jobPoolName job))])
-  | .disagreement job => ("disagreement", "compare-ironwood-disagreement", Json.mkObj [("txIndex", toJson job.txIndex), ("pool", toJson (jobPoolName job))])
+  | .source job => ("source", "local-ironwood-source", atJob job)
+  | .unsupported job => ("capability", "local-ironwood-unsupported", atJob job)
+  | .invalid job => ("proof-invalid", "local-ironwood-invalid", atJob job)
+  | .invalidSignature job error => ("signature-invalid", "local-action-signature-invalid", signatureDetail job error)
+  | .disagreement job => ("disagreement", "compare-ironwood-disagreement", atJob job)
 
 def branchCode : LocalAuthorization.Error → String
   | .source _ => "local-ironwood-source"
   | .unsupported _ => "local-ironwood-unsupported"
   | .invalid _ => "local-ironwood-invalid"
+  | .invalidSignature .. => "local-action-signature-invalid"
   | .disagreement _ => "compare-ironwood-disagreement"
 
 def detail (error : LocalAuthorization.Error) : Json :=

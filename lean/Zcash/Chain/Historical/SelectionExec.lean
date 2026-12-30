@@ -64,7 +64,7 @@ def classify : Failure → Status
   | .prepare (.prepare (.rejected _ .receipt)) => .blocked
   | .prepare (.prepare (.rejected ..)) | .prepare .transactionRoot | .prepare .headerCommitment
   | .finish (.scriptExecution (.script ..)) => .rejected
-  | .localAction (.invalid _) => .rejected
+  | .localAction (.invalid _) | .localAction (.invalidSignature ..) => .rejected
   | .localAction (.unsupported _) => .unsupported
   | .finish (.completion .receipt) => .blocked
   | .finish (.completion _) => .rejected

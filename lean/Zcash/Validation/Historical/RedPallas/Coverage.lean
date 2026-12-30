@@ -60,7 +60,7 @@ private theorem collected {scope : MixedBlockValidation.Prepared} {jobs : List J
         · cases required : isActionVerify job with
           | false =>
             have success : collect scope jobs receipts reports = .ok items := by
-              cases report <;> simp [collect, same, required] at ok
+              cases report <;> simp [collect, same, required, originalJob?] at ok
               exact ok
             obtain ⟨order, located⟩ := ih success
             refine ⟨by simp [required, order], ?_⟩

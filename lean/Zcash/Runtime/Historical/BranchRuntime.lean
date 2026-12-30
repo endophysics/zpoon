@@ -29,8 +29,8 @@ public structure Providers where
   joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none
   localSapling : Option SaplingGroth16.Keys := none
 
-/-- Historical proof adoption is an explicit capability of the standalone
-    branch probe. A NU8 prefix or replacement uses the native Action gate. -/
+/-- Both standalone and NU8 prefix/replacement workers select the historical
+    Action checker before preparing the parent-specific receipt inventory. -/
 public structure ActionPolicy where
   mode : Zcash.Validation.Historical.Ironwood.ProofMode
   check : Zcash.Primitives.Ironwood.Input → Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict

@@ -75,7 +75,7 @@ abbrev ReceiptCoverage (R : Realization) (hash : Interpretation) (reports : Repo
     (source.job, receipt) ∈ prepared.jobs.zip receipts → SourceReceiptShape prepared source.job receipt →
     ExecutedAt R hash reports source receipt
 
-private theorem instances_readback (source : Occurrence) (plan : Plan) :
+theorem instances_readback (source : Occurrence) (plan : Plan) :
     (readback source plan).instances = plan.instances.map (·.map encodeBase) := by
   apply List.ext_getElem?
   intro index

@@ -7,6 +7,7 @@ public def main (args : List String) : IO UInt32 := do
     IO.eprintln "usage: redpallas_history SHA_BATCH BLAKE_BATCH (--redpallas-history|--sinsemilla-history) [--local-pedersen] [--local-sprout] [--local-recovery-keys|--local-recovery] [--concrete-sha-history|--concrete-blake-history] [--local-script-hashes|--local-ecdsa|--local-script] INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]"
     pure (2 : UInt32)
   let sha :: blake :: rest := args | return ← usage
-  let flags := rest.takeWhile (·.startsWith "--")
-  unless flags.any (fun f => f == "--redpallas-history" || f == "--sinsemilla-history") do return ← usage
-  Zcash.Runtime.Historical.LocalSignatures.run sha blake rest usage
+  let some plan := Zcash.Runtime.Historical.LocalSignatures.selectHistory rest | return ← usage
+  unless plan.comparePallas && plan.authorization.action == .native && plan.authorization.sapling == .native do
+    return ← usage
+  Zcash.Runtime.Historical.LocalSignatures.run sha blake plan

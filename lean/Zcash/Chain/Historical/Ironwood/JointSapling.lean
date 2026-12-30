@@ -13,8 +13,8 @@ open SaplingGroth16 (AcceptedSite Computed LocalAccepted LocalChecked LocalSite 
 /-- Read the V5/V6 site from the Sapling inventory actually returned by the
 joint local finisher. Selection uses the original prepared job (including
 its previous outputs), not a receipt from a Sapling-only completion. -/
-theorem Finished.Completed.saplingModernSite {check keys sha hash sinsemilla pedersen before raw time}
-    {out : Finished check} (done : out.Completed .localOnly (some keys) sha hash sinsemilla pedersen
+theorem Finished.Completed.saplingModernSite {check mode keys sha hash sinsemilla pedersen before raw time}
+    {out : Finished check} (done : out.Completed mode (some keys) sha hash sinsemilla pedersen
       before ⟨raw, 0, raw.size⟩ time)
     (parent : StateInvariant before) {ordinal : Nat} {tx : Transaction} {transaction : ActionAuthorization.TxView}
     (atTx : out.result.commitments.projection.block.transactions[ordinal]? = some tx)
@@ -31,8 +31,8 @@ theorem Finished.Completed.saplingModernSite {check keys sha hash sinsemilla ped
 
 /-- Use the opening's ordered net in the state installed by the joint
 finisher. The transition is derived under its own residual receipt mode. -/
-theorem Finished.Completed.saplingInstalledBalance {check keys sha hash sinsemilla pedersen before raw time}
-    {out : Finished check} (done : out.Completed .localOnly (some keys) sha hash sinsemilla pedersen
+theorem Finished.Completed.saplingInstalledBalance {check mode keys sha hash sinsemilla pedersen before raw time}
+    {out : Finished check} (done : out.Completed mode (some keys) sha hash sinsemilla pedersen
       before ⟨raw, 0, raw.size⟩ time)
     (parent : StateInvariant before) {inventory : LocalChecked keys out.result.checked.scope}
     {ordinal : Nat} {tx : Transaction} {site : LocalSite keys} {artifact c r a}

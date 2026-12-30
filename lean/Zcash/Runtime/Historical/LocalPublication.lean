@@ -35,6 +35,36 @@ theorem attemptWithLocalIronwood_joint {p providers realize sprout mode limit c 
   exact ⟨inventory, proof, completed⟩
 end Zcash.Runtime.Historical.BranchProbe
 
+namespace Zcash.Chain.Historical.Selection
+
+open Branch Zcash.Validation.Historical.Ironwood Zcash.Runtime.Historical.BranchProbe
+
+/-- Authorization and ancestry of the exact result returned by the full-local
+publication callback. The suffix was rechecked with the selected replay
+backend and no native Action authorization for its covered sites. -/
+theorem publishLocalAuthorizationM {p providers realize sprout limit book key result}
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
+    (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (ran : Returned (publishRetained providers limit realize sprout (standaloneAction .fullLocal) book key) result)
+    (success : result.status = .published) :
+    RetainedProofs p LocalDecision.check .fullLocal providers.localSapling result.book.current.active ∧
+      ∃ tip base fresh, key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
+        Matches result.book.current.active tip.path ∧
+        rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
+        Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+        result.progress = (replacement book tip).length ∧
+        ∀ edge ∈ fresh, ∃ out : Finished LocalDecision.check, out.result = edge.result ∧
+          out.Completed .fullLocal providers.localSapling p.sha p.blake p.sinsemilla p.pedersen
+            edge.before ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt ∧
+          out.FullActions edge.source.raw providers.localSapling := by
+  obtain ⟨retained, tip, base, fresh, owner, best, agrees, cut, suffix, sources, checked, progress, _⟩ :=
+    publishLocalIronwoodM laws before contenders (publishRetained_returned.mp ran) success
+  exact ⟨retained, tip, base, fresh, owner, best, agrees, cut, suffix, sources, progress,
+    suffix.fullActions (before.rewind cut) checked⟩
+
+end Zcash.Chain.Historical.Selection
+
 namespace Zcash.Runtime.Historical.RedJubjub
 
 open Zcash.Primitives Zcash.Primitives.Historical Zcash.Chain.Historical
@@ -44,14 +74,14 @@ open Zcash.Runtime.Historical.BranchProbe (Returned)
 /-- The selected actor installs this staged result, not a reconstruction
 from the summary fields compared by replay. The successful exchanges are
 interpreted per primitive. No native aggregate verdict is required. -/
-theorem historicalLocalIronwood_installed {keys before frame step out raw sinsemilla pedersen}
-    (ran : Returned (historicalStep LocalDecision.check .localOnly keys before frame) step)
+theorem historicalLocalIronwood_installed {mode keys before frame step out raw sinsemilla pedersen}
+    (ran : Returned (historicalStep LocalDecision.check mode keys before frame) step)
     (success : step.finished = some out) (original : frame.original raw)
     (prepare : ∀ scope, frame.admits scope → frame.prepared Sha256.hash Blake2b256.hash before scope)
     (exchanges : frame.exchanges Blake2b256.hash sinsemilla pedersen)
     (parent : StateInvariant before) :
     step.installed = out.result.after ∧
-      out.Completed .localOnly keys Sha256.hash Blake2b256.hash sinsemilla pedersen before
+      out.Completed mode keys Sha256.hash Blake2b256.hash sinsemilla pedersen before
         ⟨raw, 0, raw.size⟩ frame.time ∧
       acceptPrepared out.result.prepared out.result.completion = .ok step.installed ∧
       SourceCompletionRules out.result.prepared out.result.completion step.installed ∧
@@ -60,5 +90,25 @@ theorem historicalLocalIronwood_installed {keys before frame step out raw sinsem
   refine ⟨installed, done, ?_⟩
   rw [installed]
   exact ⟨done.source.installation, done.source.transition, done.source.ledgerDelta parent⟩
+
+/-- Read complete Action authorization from the actual receipt-free history
+step. With local Sapling keys, the same completion retains that inventory;
+neither Action role requires a native authorization interpretation. -/
+theorem historicalLocalAuthorization_installed {keys before frame step out raw sinsemilla pedersen}
+    (ran : Returned (historicalStep LocalDecision.check .fullLocal keys before frame) step)
+    (success : step.finished = some out) (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared Sha256.hash Blake2b256.hash before scope)
+    (exchanges : frame.exchanges Blake2b256.hash sinsemilla pedersen)
+    (parent : StateInvariant before) :
+    step.installed = out.result.after ∧
+      out.Completed .fullLocal keys Sha256.hash Blake2b256.hash sinsemilla pedersen before
+        ⟨raw, 0, raw.size⟩ frame.time ∧
+      acceptPrepared out.result.prepared out.result.completion = .ok step.installed ∧
+      SourceCompletionRules out.result.prepared out.result.completion step.installed ∧
+      SourceLedgerDelta before out.result.commitments.projection.block out.result.prepared.feeTotal step.installed ∧
+      out.FullActions raw keys := by
+  obtain ⟨installed, done, accepted, rules, ledger⟩ :=
+    historicalLocalIronwood_installed ran success original prepare exchanges parent
+  exact ⟨installed, done, accepted, rules, ledger, done.source.authorizedActions parent⟩
 
 end Zcash.Runtime.Historical.RedJubjub

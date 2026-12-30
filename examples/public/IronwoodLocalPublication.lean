@@ -79,7 +79,8 @@ example {p providers realize sprout limit book owner result}
   obtain ⟨out,same,observed⟩ := replayed edge member
   rw [← same]
   obtain ⟨inventory,_,selected⟩ := observed.source.actionPresent (by decide)
-  exact ⟨observed.source.residual,inventory,selected,fun site _ => site.formal⟩
+  exact ⟨observed.source.residual,inventory,
+    (LocalAuthorization.runFor_proofOnly _ _).symm.trans selected,fun site _ => site.formal⟩
 
 /-- A label-matching kind-19 reply with nonzero sigops is not a successful
 shape. Its earlier refusal does not require authenticating it or supplying a
@@ -265,8 +266,10 @@ example {scope : MixedBlockValidation.Prepared} {receipts reports items localSap
   rw [same, List.map_id] at inventory
   obtain ⟨row, plan, atRow, echo, accepted, report, _, check⟩ :=
     configured_checkedAt collected verified original (by simpa only [same, id_eq] using scheduled)
-  exact ⟨inventory, row, plan, atRow, by simpa only [same, id_eq] using echo,
+  refine ⟨?_, row, plan, atRow, by simpa only [same, id_eq] using echo,
     accepted, by simpa [same, action] using report, check⟩
+  cases localSapling <;>
+    simpa [Ironwood.ProofMode.receiptMode, MixedBlockValidation.ReceiptMode.retainsActionJob] using inventory
 
 /-- In a covered era the local-proof route instead matches the same slot
 against a signature-only reply. No SDK attachment can supply its inputs. -/
@@ -325,6 +328,26 @@ example {p providers realize limit localSprout book owner result}
   obtain ⟨retained,tip,base,fresh,owned,greatest,agrees,rewound,suffix,sources,seen,progress,_⟩ :=
     publishLocalIronwoodM laws active contenders (publishRetained_returned.mp done) status
   exact ⟨retained,tip,base,fresh,owned,greatest,agrees,rewound,suffix,sources,seen,progress⟩
+
+/-- The selected full-local publication uses the actual callback, original
+chronological sources, installed branch and no Action-provider premise. -/
+example {p providers realize localSprout limit book owner result}
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
+    (active : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (done : Returned (publishRetained providers limit realize localSprout (standaloneAction .fullLocal) book owner) result)
+    (status : result.status = .published) :
+    ∃ tip base fresh, Greatest book.tips book.limits book.current.active tip ∧
+      Suffix base fresh result.book.current.active ∧
+      fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+      ∀ edge ∈ fresh, ∃ out : Finished LocalDecision.check, out.result = edge.result ∧
+        out.FullActions edge.source.raw providers.localSapling := by
+  obtain ⟨_,tip,base,fresh,_,greatest,_,_,suffix,sources,_,authorized⟩ :=
+    publishLocalAuthorizationM laws active contenders done status
+  refine ⟨tip,base,fresh,greatest,suffix,sources,?_⟩
+  intro edge member
+  obtain ⟨out,same,_,full⟩ := authorized edge member
+  exact ⟨out,same,full⟩
 
 end
 
@@ -409,5 +432,50 @@ example {keys before frame step out raw sinsemilla pedersen earlier} {slot : Nat
   refine ⟨?_, delta, openFinishedBundle done.source parent atJob⟩
   rw [installed]
   simpa using done.source.extendHistory history
+
+/-- The full-local history worker installs the joint Sapling/Action result.
+The one selected Action proof supplies the ordered witnesses for the
+installed pool net; its signatures are established by that same return. -/
+example {keys before frame step out raw sinsemilla pedersen} {slot issued : Nat} {job : Job}
+    {p : Primitives}
+    (ran : Returned (historicalStep LocalDecision.check .fullLocal (some keys) before frame) step)
+    (success : step.finished = some out) (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared Sha256.hash Blake2b256.hash before scope)
+    (exchanges : frame.exchanges Blake2b256.hash sinsemilla pedersen)
+    (parent : StateInvariant before)
+    (atJob : (LocalAuthorization.jobs out.result.checked.scope)[slot]? = some job) :
+    let algorithms := RedPallas.algorithms LocalDecision.aggregate
+    step.installed = out.result.after ∧ out.SaplingChecked (some keys) ∧ out.FullActions raw (some keys) ∧
+    ∃ site : LocalSite out.result, (out.action.bind fun sites => sites.val[slot]?) = some site ∧
+      site.source.job = job ∧
+      ∀ {f : Family (input site.source site.plan)},
+        Matches site.supported f → Compatible p → Exclusions f → FixedBaseAgreement p →
+        ∃ ws, Extracted (input site.source site.plan) f p ws ∧
+          ∀ {T : Type} (transcript : T), ResidualConditions group algorithms site.source site.plan transcript ws →
+            ∃ tx bundle, LocalOpened before raw frame.time site algorithms f p ws tx bundle ∧
+              Lifecycle.Installed ⟨issued, ⟨raw, frame.time⟩, before, out.result⟩
+                site.source.pool site.source.job.txIndex (totalNet ws) ∧
+              ∀ {blocks index action},
+                ShieldedHistory.Inventory site.source.pool blocks before →
+                bundle.actions[index]? = some action →
+                ∃ use w, LocalActionAt site p algorithms raw ws index bundle action use w ∧
+                  (ShieldedHistory.poolState site.source.pool before).nullifiers[action.nullifier]? = none ∧
+                  (ShieldedHistory.poolState site.source.pool step.installed).nullifiers[action.nullifier]? =
+                    some action.nullifier := by
+  obtain ⟨installed, done, _, _, _, authorized⟩ :=
+    historicalLocalAuthorization_installed ran success original prepare exchanges parent
+  obtain ⟨site, selected, owner, _, _, _, opening⟩ :=
+    openFinishedAuthorizedBundle (p := p) done.source parent atJob
+  refine ⟨installed, done.source.sapling, authorized, site, selected, owner, ?_⟩
+  intro f linked compatible exclusions bases
+  obtain ⟨ws, extracted, openBundle⟩ := opening linked compatible exclusions bases
+  refine ⟨ws, extracted, ?_⟩
+  intro T transcript conditions
+  obtain ⟨tx, bundle, opened⟩ := openBundle transcript conditions
+  refine ⟨tx, bundle, opened, opened.lifecycleBalance, ?_⟩
+  intro blocks index action prior atAction
+  obtain ⟨use, w, row⟩ := opened.actionAt atAction
+  obtain ⟨_, fresh, ⟨_, _, _, inserted⟩, _⟩ := opened.lifecycle prior atAction
+  exact ⟨use, w, row, fresh, installed.symm ▸ inserted⟩
 
 end RedJubjubHistoryPublication

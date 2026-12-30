@@ -81,7 +81,7 @@ def Finished.ActionChecked {check} (mode : ProofMode) (out : Finished check) : P
   match mode with
   | .native => out.action = none
   | _ => ∃ inventory, out.action = some inventory ∧
-      LocalAuthorization.run check out.result.checked.scope = .ok inventory
+      LocalAuthorization.runFor (mode == .fullLocal) check out.result.checked.scope = .ok inventory
 
 def SaplingInventory.Checked {scope : MixedBlockValidation.Prepared} (keys : Option SaplingGroth16.Keys)
     (evidence : Option (SaplingInventory scope)) : Prop :=
@@ -125,6 +125,16 @@ private theorem complete_success {check mode keys scope sapling action finished}
       exact ⟨rfl, rfl, checkOne, rfl⟩
     | localOnly =>
       cases ran : LocalAuthorization.run check result.checked.scope with
+      | error error => simp [checkAction, ran, Except.mapError, Functor.map, Except.map] at a
+      | ok inv =>
+        have same : some inv = action := by simpa [checkAction, ran] using a
+        subst action
+        have eq : ⟨result, sapling, some inv⟩ = out := by
+          simpa [complete, Except.mapError, bind, Except.bind, pure, Except.pure] using done
+        cases eq
+        exact ⟨rfl, rfl, checkOne, inv, rfl, ran⟩
+    | fullLocal =>
+      cases ran : LocalAuthorization.runFor true check result.checked.scope with
       | error error => simp [checkAction, ran, Except.mapError, Functor.map, Except.map] at a
       | ok inv =>
         have same : some inv = action := by simpa [checkAction, ran] using a
@@ -276,10 +286,41 @@ theorem invariant (source : Finished.Source mode keys sha hash before cursor rec
 
 theorem actionPresent (source : Finished.Source mode keys sha hash before cursor receivedAt out)
     (localProofs : mode ≠ .native) :
-    ∃ inventory, out.action = some inventory ∧ LocalAuthorization.run check out.result.checked.scope = .ok inventory := by
+    ∃ inventory, out.action = some inventory ∧
+      LocalAuthorization.runFor (mode == .fullLocal) check out.result.checked.scope = .ok inventory := by
   cases mode with
   | native => exact False.elim (localProofs rfl)
-  | localOnly | compare => exact source.action
+  | localOnly | compare | fullLocal => exact source.action
+
+/-- Full-local completion retains proof and signature verification for every
+original covered occurrence in its returned, source-indexed inventory. -/
+theorem fullAction (source : Finished.Source .fullLocal keys sha hash before cursor receivedAt out) :
+    ∃ inventory, out.action = some inventory ∧ ∀ site ∈ inventory.val, site.Full := by
+  obtain ⟨inventory, returned, checked⟩ := source.action
+  exact ⟨inventory, returned, LocalAuthorization.runFor_full checked⟩
+
+/-- At the covered-job ordinal in the returned full-local inventory, recover
+the exact original transaction and plan, together with the local signature
+check. The retained parent invariant is only used to read the ordered
+resolved prevouts, not to justify either authorization role. -/
+theorem fullActionAt {raw : ByteArray}
+    (source : Finished.Source .fullLocal keys sha hash before ⟨raw, 0, raw.size⟩ receivedAt out)
+    (parent : StateInvariant before) {i : Nat} {job : Job}
+    (atJob : (LocalAuthorization.jobs out.result.checked.scope)[i]? = some job) :
+    ∃ inventory site, out.action = some inventory ∧ inventory.val[i]? = some site ∧ site.source.job = job ∧
+      site.Full ∧ site.source.Original out.result.prepared out.result.commitments.projection raw ∧
+      ActionAuthorization.SourcePlan Zcash.Primitives.Pallas.group Blake2b256.hash site.source site.plan ∧
+      job ∉ (ReceiptMode.actionFull keys.isSome).jobs out.result.checked.scope ∧
+      MixedBlockValidation.residualActionJob out.result.prepared.era job ∉
+        (ReceiptMode.actionFull keys.isSome).jobs out.result.checked.scope := by
+  obtain ⟨inventory, returned, full⟩ := source.fullAction
+  obtain ⟨site, atSite, rfl, signed⟩ := inventory.fullAtJob full atJob
+  have preparation := source.preparation
+  obtain ⟨proofOmitted, signaturesOmitted⟩ :=
+    site.noNativeAuthorization keys.isSome preparation.binding.2.2.2
+  exact ⟨inventory, site, returned, atSite, rfl, signed,
+    site.original preparation source.prepareBlock (source.fold parent),
+    site.inputs preparation, proofOmitted, signaturesOmitted⟩
 
 end Finished.Source
 

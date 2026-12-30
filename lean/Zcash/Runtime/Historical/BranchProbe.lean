@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.Historical.BranchRuntime
+import Zcash.Runtime.Historical.AuthorizationMode
 import Zcash.Runtime.Historical.BranchReplay
 import Zcash.Runtime.Historical.SelectionProbe
 import Zcash.Runtime.Historical.WitnessProbe
@@ -284,18 +285,16 @@ public def runWith (check : Zcash.Primitives.Ironwood.Input →
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
   let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return 2
-  let choices := extra.filter (· == "--local-sapling")
-  unless choices.length ≤ 1 do return 2
-  let isAction := Zcash.Validation.Historical.Ironwood.ProofMode.isFlag
-  let some actionMode := Zcash.Validation.Historical.Ironwood.ProofMode.select (extra.filter isAction) | return 2
-  let original ← match (extra.erase "--local-sapling").filter (fun flag => !(isAction flag)) with
+  let (flags, extra) := extra.partition AuthorizationMode.isFlag
+  let some auth := AuthorizationMode.retained flags | return 2
+  let original ← match extra with
     | [] => pure none
     | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
     | _ => return 2
-  let keys ← if choices.isEmpty then pure none else some <$> RedJubjub.selectedKeys
+  let keys ← if auth.sapling == .fullLocal then some <$> RedJubjub.selectedKeys else pure none
   let p : ProbeProviders := { toProviders := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
     ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none,
-    joinSplitSignatures, keys⟩, action := ⟨actionMode, check⟩ }
+    joinSplitSignatures, keys⟩, action := ⟨auth.action, check⟩ }
   try
     serve p init original (extend p.receiptMode) checkProfile localSprout
     return 0

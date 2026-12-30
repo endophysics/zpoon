@@ -22,8 +22,12 @@ variable {sha : Sha256.Interpretation} {hash : Blake2b256.Interpretation}
 
 /-- The receipt's rank counts only dispatched jobs before its original slot. -/
 def dispatchedOrdinal (mode : ReceiptMode) (prepared : Prepared) (i : Nat) : Nat :=
-  if mode.localSapling then ((prepared.jobs.take i).filter fun j => j.kind != .sapling).length
-  else i
+  match mode with
+  | .actionFull localSapling => ((prepared.jobs.take i).filter fun job =>
+      (!localSapling || job.kind != .sapling) && !MixedBlockValidation.coveredActionJob prepared.era job).length
+  | _ =>
+    if mode.localSapling then ((prepared.jobs.take i).filter fun j => j.kind != .sapling).length
+    else i
 
 /-- Distinguish the prepared slot from the selected job and receipt slot. -/
 def ReceiptPosition (mode : ReceiptMode) (result : Accepted) (r : Receipt) (i j : Nat) : Prop :=
@@ -112,20 +116,26 @@ theorem position {mode : ReceiptMode}
   let j := dispatchedOrdinal mode result.prepared i
   have kind : r.job.kind = .coinbaseRecovery := by
     cases h : r.job.kind <;> first | rfl | rw [h] at recovery; contradiction
-  have atBase : (if mode.localSapling then MixedBlockValidation.residualJobs result.checked.scope
-      else result.prepared.jobs)[j]? = some r.job := by
-    by_cases isLocal : mode.localSapling = true
-    · have kept : (r.job.kind != .sapling) = true := by rw [kind]; rfl
-      simpa [j, dispatchedOrdinal, isLocal, MixedBlockValidation.residualJobs,
-        Prepared.residualSaplingJobs, Accepted.prepared] using getElem?_filter_rank atJob kept
-    · simpa [j, dispatchedOrdinal, isLocal] using atJob
+  have notSapling : (r.job.kind != .sapling) = true := by rw [kind]; rfl
   have atSelected : (mode.jobs result.checked.scope)[j]? = some r.job := by
     cases mode with
-    | native | localOnly => exact atBase
+    | native => exact atJob
+    | localOnly => exact getElem?_filter_rank atJob notSapling
+    | actionFull localSapling =>
+      rw [MixedBlockValidation.ReceiptMode.jobs_actionFull]
+      have notAction : MixedBlockValidation.coveredActionJob result.prepared.era r.job = false := by
+        rw [MixedBlockValidation.coveredActionJob, kind]
+      have kept : ((!localSapling || r.job.kind != .sapling) &&
+          !MixedBlockValidation.coveredActionJob result.prepared.era r.job) = true := by
+        simp only [notSapling, notAction, Bool.or_true, Bool.not_false, Bool.and_true]
+      exact getElem?_filter_rank atJob kept
     | actionLocal localSapling =>
       rw [MixedBlockValidation.ReceiptMode.jobs_actionLocal]
-      change (if localSapling then MixedBlockValidation.residualJobs result.checked.scope
-        else result.prepared.jobs)[j]? = some r.job at atBase
+      have atBase : (if localSapling then MixedBlockValidation.residualJobs result.checked.scope
+          else result.prepared.jobs)[j]? = some r.job := by
+        cases localSapling
+        · exact atJob
+        · exact getElem?_filter_rank atJob notSapling
       change (if result.prepared.era.hasIronwood then
         (if localSapling then MixedBlockValidation.residualJobs result.checked.scope else result.prepared.jobs).map
           (MixedBlockValidation.residualActionJob result.prepared.era)
