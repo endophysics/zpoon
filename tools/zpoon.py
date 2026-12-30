@@ -179,7 +179,7 @@ def contract_model(plain: dict, modules: list[str], applications: list[str], ven
     bindings.update({"lean/vendor/" + name: sha for name, sha in vendor.items()})
     for path in ("lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain",
                  "lean/Zcash/Meta/IronwoodAudit.lean", "tools/ironwood/audit.py", "tools/ironwood/check.py",
-                 "tools/ironwood/prepare.py", VENDOR_LOCK.as_posix(),
+                 "tools/ironwood/prepare.py", "tools/ironwood/clients/LocalWorker.lean", VENDOR_LOCK.as_posix(),
                  IRONWOOD_AXIOMS.as_posix(), *(f"tools/ironwood/locks/{name}.json" for name in endpoints)):
         bindings[path] = identity(ROOT / path)["sha256"]
     certificate_axioms = offline_config.strict_json((ROOT / IRONWOOD_AXIOMS).read_text(encoding="utf-8"), IRONWOOD_AXIOMS)

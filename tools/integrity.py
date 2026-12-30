@@ -498,6 +498,7 @@ _HISTORY_SIGNATURE_APIS = _HISTORY_RECOVERY_APIS | {
 # original-block correspondence proofs. Keep every other generic layer rule
 # in place, even for paths through this primitive.
 _SAPLING_SIGNATURE = frozenset({"Zcash.Primitives.RedJubjub"})
+_ACTION_CODEC = frozenset({"Zcash.Validation.Historical.Pallas.Realization"})
 _SAPLING_SIGNATURE_USERS = {
     "Zcash.Exec", "Zcash.Runtime.Historical.BranchMain",
     "Zcash.Chain.Historical.BranchExec", "Zcash.Chain.Historical.SelectionExec",
@@ -511,8 +512,8 @@ _SIGNATURE_CODEC_PROOFS = {
     "Zcash.Primitives.Blake2b.CompressionProofs",
 }
 _PALLAS_PROOF_CONSUMERS = {
-    **dict.fromkeys(_SAPLING_SIGNATURE_USERS, _SAPLING_SIGNATURE),
-    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE,
+    **dict.fromkeys(_SAPLING_SIGNATURE_USERS, _SAPLING_SIGNATURE | _ACTION_CODEC),
+    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC,
     # The canonical point codec carries its word and field readback proofs.
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     # Replay decodes compressed points via the proved Pallas wire codec.
@@ -523,7 +524,7 @@ _PALLAS_PROOF_CONSUMERS = {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
     "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
-    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | _SAPLING_SIGNATURE | {
+    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC | {
         "Zcash.Validation.Historical.RedJubjub.Route",
     },
 }
@@ -546,11 +547,21 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
     if "Zcash.Primitives.Ironwood" in modules:
         # Keep the existing umbrella and focused wire/hash surfaces independent
         # of the formal verifier, its certificates and the imported proof port.
-        pairs.update((source, target)
-                     for source in ("Zcash.Spec", "Zcash.Exec", "Zcash.Proofs",
-                                    "Zcash.Hash", "Zcash.Bytes", "Zcash.Transaction")
-                     for target in ("Ironwood", "Clean", "Zcash.Primitives.Ironwood",
-                                    "Zcash.Validation.Historical.Ironwood", "Zcash.Chain.Historical.Ironwood"))
+        # BranchExec carries the original Action input, occurrence inventory
+        # and finisher, never the deployed checker. Admit those exact leaves,
+        # not arbitrary descendants of a shared Ironwood namespace.
+        light = {"Zcash.Primitives.Ironwood.Input", "Zcash.Validation.Historical.Ironwood.Input",
+                 "Zcash.Validation.Historical.Ironwood.LocalAuthorization",
+                 "Zcash.Validation.Historical.Ironwood.LocalFinish"}
+        roots = ("Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood")
+        heavy = {m for m in modules if m not in light and any(_matches_prefix(r, m) for r in roots)}
+        for source in ("Zcash.Spec", "Zcash.Exec", "Zcash.Proofs", "Zcash.Hash", "Zcash.Bytes", "Zcash.Transaction"):
+            targets = {"Ironwood", "Clean", "Zcash.Chain.Historical.Ironwood"}
+            if source in ("Zcash.Exec", "Zcash.Proofs"):
+                targets.update(heavy.difference(roots))
+            else:
+                targets.update(roots)
+            pairs.update((source, target) for target in targets)
         # The comparator's only historical Ironwood dependency is the pure
         # Replay adapter, never original-source adoption or installation.
         pairs.update(("Zcash.Runtime.Ironwood.Main", target) for target in (
