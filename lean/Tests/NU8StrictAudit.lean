@@ -45,11 +45,11 @@ example {p : Parallel.Plan} {g : Group p} {e : Batch.Residual} {spends js es}
     (admitted : Batch.eligible g = true) (residual : Batch.Residual.associated g e = true)
     (binding : e.binding.accepted = false)
     (ordinary : MixedShielded.association (.modern g.modern)
-      ⟨e.derived,e.proof :: (spends ++ [e.binding])⟩ = true) :
-    MixedShielded.scan (.modern g.modern :: js) (⟨e.derived,e.proof :: (spends ++ [e.binding])⟩ :: es) =
+      (.mk e.derived (e.proof :: (spends ++ [e.binding]))) = true) :
+    MixedShielded.scan (.modern g.modern :: js) (.mk e.derived (e.proof :: (spends ++ [e.binding])) :: es) =
       .error .invalid := by
   have reached : Batch.AuditRows p g.position (.modern g.modern :: js)
-      (⟨e.derived,e.proof :: (spends ++ [e.binding])⟩ :: es) (.error .invalid) :=
+      (.mk e.derived (e.proof :: (spends ++ [e.binding])) :: es) (.error .invalid) :=
     .residualNegative rfl admitted residual (by simp [Batch.Residual.accepted,binding]) ordinary
   exact reached.scan_eq.symm
 

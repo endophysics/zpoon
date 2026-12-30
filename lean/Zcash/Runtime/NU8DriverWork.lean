@@ -215,18 +215,11 @@ def remaining (p : NU8Acceptance.Providers) (log : Log) (c : Economics.Candidate
   let shieldedTrace ← IO.mkRef []
   let limits ← p.shieldedLimits.get
   unless (MixedShielded.jobs plan).isEmpty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
-  let shieldedResult ← NU8MixedShieldedWire.runWithTrace limits p.shielded plan shieldedTrace
+  let shieldedResult ← NU8Acceptance.ordinaryEngines.bundles limits p.shielded plan shieldedTrace
   let rows ← shieldedTrace.get
   unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
   let (shielded,rows) ← match shieldedResult with
-    | .error "limit" => return .error (.operational "shielded representation")
-    | .error "timeout" => return .error (.operational "shielded timeout")
-    | .error "capability" => return .error (.operational "shielded capability")
-    | .error "unsupported" => return .error (.unsupported "shielded request")
-    | .error "operational" => return .error (.operational "shielded provider")
-    | .error "foreign" => return .error (.stale "shielded association")
-    | .error "invalid" => return .error (.rejected "shielded input")
-    | .error e => return .error (.provider ("shielded: " ++ e))
+    | .error e => return .error e
     | .ok pair => pure pair
   if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
   match ← NU8Acceptance.checkBeforeRecovery p log plan shielded with
@@ -271,11 +264,12 @@ def collect (p : NU8Acceptance.Providers) (session : Nat) (log : Log) (c : Econo
     | .ok t => checked prim p log c plan t
 
 def production (p : NU8Acceptance.Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
-    (plan : MixedShielded.Plan) : IO (Except Failure Answers) := NU8Acceptance.collect p session log c plan
+    (plan : MixedShielded.Plan) : IO (Except Failure Answers) :=
+  NU8Acceptance.collectWith NU8Acceptance.ordinaryEngines p session log c plan
 
 theorem collect_erases (p session log c plan) :
     (collect prim p session log c plan).code = production p session log c plan := by
-  simp only [collect,production,NU8Acceptance.collect,NU8Acceptance.collectWith,NU8Acceptance.withTransparent]
+  simp only [collect,production,NU8Acceptance.collectWith,NU8Acceptance.withTransparent]
   cases TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent c.prepared.proposal with
   | error => rfl
   | ok =>
@@ -308,7 +302,7 @@ def authorization (build : Authorization.PQ.Build) (c : Economics.Candidate) (w 
     let charged ← result.mapError transparentError
     let _ ← (MixedShielded.finish w.plan r.shielded).mapError mixedError
     let x ← Economics.finish c r.recovery
-    return ⟨charged,x⟩)
+    return ⟨charged,x,r.shielded.filterMap MixedShielded.Evidence.local?⟩)
 
 theorem authorization_erases (build c w r) :
     (authorization prim build c w r).code = pure (authorize build c w r) := by

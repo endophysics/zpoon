@@ -115,7 +115,7 @@ theorem active_admitted {m s g raw i build} (h : Facts m s g raw i)
   let o := a.obligations
   let t := o.truth.transparent
   exact ⟨ts,mmr,plan,{r with old := old},⟨a.toPreparedSource,a.construction,
-    ⟨o.schedule,o.modern,o.resources,rows,o.shielded,
+    ⟨o.schedule,o.modern,o.resources,rows,o.shielded,o.addresses,
       ⟨⟨t.legacy,truth,t.pq,t.refinement⟩,o.truth.shielded,o.truth.binding,o.truth.encoding,o.truth.recovery⟩,
       o.verdicts,o.recoveryOwner,o.recovery⟩⟩,nonempty⟩
 
