@@ -12,7 +12,12 @@ theorem coverage_of_checked {m : Meaning} {q p plan build r}
     (e : Evidence m build plan r) (done : MixedShielded.finish plan r.shielded = .ok ()) :
     Coverage m p plan r.shielded := by
   obtain ⟨calls,folds,encoding⟩ := MixedShielded.finish_primitives_context done e.shielded e.binding e.encoding
-  exact ⟨MixedShielded.prepare_length schedule,fun _ _ => MixedShielded.original_at ready schedule,
+  have prepared : plan.prepared = p := by
+    have scheduled := schedule
+    simp only [MixedShielded.prepare,bind_ok,pure_ok] at scheduled
+    obtain ⟨_,_,rfl⟩ := scheduled
+    rfl
+  exact ⟨prepared,MixedShielded.prepare_length schedule,fun _ _ => MixedShielded.original_at ready schedule,
     fun _ _ _ _ => MixedShielded.original_old_message_derived ready schedule,
     fun _ _ _ _ _ => MixedShielded.original_modern_inventory ready schedule,
     MixedShielded.finish_sound done,calls,folds,encoding⟩

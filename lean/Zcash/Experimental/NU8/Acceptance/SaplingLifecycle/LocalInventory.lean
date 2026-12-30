@@ -41,6 +41,49 @@ theorem LocalInventory.edge {m keys session image n edge} (h : LocalInventory m 
   obtain ⟨_, parent, _, _⟩ := atEdge.accepted
   exact ⟨atEdge, h.installed n edge hit (parent.chain.project.fidelity parent.start)⟩
 
+/-- The order alone does not identify a creator's authorization. Keep its
+actual local answers on the very occurrence used for the anchor history. -/
+structure RetainedAnswers (session : Nat) (records : List RetainedCore.Edge)
+    (xs : List SuffixOccurrence) : Prop where
+  order : xs.map (fun x => (x.request,x.child)) = records.map (fun e => (issuedScope e,e.checked.after))
+  indexed : ∀ (i : Nat) x, xs[i]? = some x → ∃ edge, records[i]? = some edge ∧
+    SaplingLocal.Used edge.checked x.plan x.shielded ∧
+    ∀ ev ∈ edge.checked.localSapling, ev.owner.session = session
+
+/-- Rebuild the parent from the tickets, not from arbitrary transitions
+with the same children. The source chain determines the order and cuts;
+each ticket determines which authorization to use at its cut. -/
+private theorem installedHistory {m keys session start xs last} {records : List RetainedCore.Edge}
+    (chain : SuffixChain (ProtocolPedersen.meaning (SaplingLocal.meaning keys m)) start xs last)
+    (order : xs.map (fun x => (x.request,x.child)) = records.map (fun e => (issuedScope e,e.checked.after)))
+    (installed : ∀ edge ∈ records,
+      SaplingLocal.Installed keys (ProtocolPedersen.meaning m) (issuedScope edge) edge.checked ∧
+      ∀ ev ∈ edge.checked.localSapling, ev.owner.session = session) :
+    ∃ ys, SuffixChain (ProtocolPedersen.meaning (SaplingLocal.meaning keys m)) start ys last ∧
+      RetainedAnswers session records ys := by
+  induction chain generalizing records with
+  | origin =>
+    cases records with
+    | nil => exact ⟨[],.origin,rfl,by simp⟩
+    | cons => contradiction
+  | @next prior q out build c w r a trees mmr before step ih =>
+    cases records with
+    | nil => contradiction
+    | cons edge rest =>
+      obtain ⟨head,tail⟩ := List.cons.inj order
+      change (q,out) = (issuedScope edge,edge.checked.after) at head
+      obtain ⟨qEq,outEq⟩ := Prod.mk.inj head
+      subst q out
+      obtain ⟨ys,history,paired⟩ := ih tail (fun e mem => installed e (.tail _ mem))
+      obtain ⟨⟨_,_,_,_,_,_,_,actual,used⟩,owners⟩ := installed edge (.head _)
+      refine ⟨_,.next history actual,congrArg (_ :: ·) paired.order,?_⟩
+      intro i x atX
+      cases i with
+      | zero =>
+        cases Option.some.inj atX
+        exact ⟨edge,rfl,used,owners⟩
+      | succ i => exact paired.indexed i x atX
+
 /-- Use the installed transition and its inventory together when selecting
 Spends. The selected public state and accounting row, and any subsequent
 circuit opening, can all be read from this same transition. -/
@@ -49,8 +92,7 @@ theorem LocalInventory.selectSpends {m keys session image n edge} (h : LocalInve
     (hit : image.recent[n]? = some edge) :
     ∃ earlier build c work replies auth trees mmr,
       Parent (SaplingLocal.meaning keys m) image.past earlier (issuedScope edge).before ∧
-      earlier.map (fun x => (x.request,x.child)) =
-        (image.recent.drop (n+1)).map (fun e => (issuedScope e,e.checked.after)) ∧
+      RetainedAnswers session (image.recent.drop (n+1)) earlier ∧
       Transition (ProtocolPedersen.meaning (SaplingLocal.meaning keys m))
         (issuedScope edge) edge.checked.after build c work replies auth trees mmr ∧
       SaplingLocal.Used edge.checked work.plan replies.shielded ∧
@@ -59,8 +101,14 @@ theorem LocalInventory.selectSpends {m keys session image n edge} (h : LocalInve
   obtain ⟨retained, installed, owners⟩ := h.edge initial hit
   obtain ⟨earlier, parent, order, _⟩ := retained.accepted
   obtain ⟨build,c,work,replies,auth,trees,mmr,step,inventory⟩ := installed
-  exact ⟨earlier,build,c,work,replies,auth,trees,mmr,parent,order,step,inventory,owners,
-    SaplingLifecycle.selectSpends parent step⟩
+  obtain ⟨xs,chain,paired⟩ := installedHistory (session := session) parent.chain order (by
+    intro e mem
+    obtain ⟨i,atEdge⟩ := List.mem_iff_getElem?.mp (List.mem_of_mem_drop mem)
+    exact (h.edge initial atEdge).2)
+  have joined : Parent (SaplingLocal.meaning keys m) image.past xs (issuedScope edge).before :=
+    ⟨parent.history,parent.initial,parent.start,chain⟩
+  exact ⟨xs,build,c,work,replies,auth,trees,mmr,joined,paired,step,inventory,owners,
+    SaplingLifecycle.selectSpends joined step⟩
 
 /-- Specialize an installed inventory to the original Spend's job. The
 session in the expected owner is independent of the evidence's own fields. -/
@@ -68,14 +116,18 @@ theorem AcceptedSpend.localEvidence {m keys session past earlier q c work replie
     {out : Ready q}
     (picked : AcceptedSpend (SaplingLocal.meaning keys m) past earlier q out.after c work replies
       i j tx row v s bs k b rep e effect x a)
+    {build auth trees mmr}
+    (step : Transition (ProtocolPedersen.meaning (SaplingLocal.meaning keys m))
+      q out.after build c work replies auth trees mmr)
     (inventory : SaplingLocal.Used out work.plan replies.shielded)
     (owners : ∀ ev ∈ out.localSapling, ev.owner.session = session) :
     ∃ ev : LocalSaplingCheck.Evidence, e = .localSapling ev ∧ ev ∈ out.localSapling ∧
-      ev.owner = LocalSaplingCheck.owner session work.plan.prepared (RedPallas.jobIndex work.plan i k) ∧
+      ev.owner = LocalSaplingCheck.owner session c.prepared (RedPallas.jobIndex work.plan i k) ∧
       ev.keys = keys ∧ ev.site = .v7
         (Authorization.Shielded.job c.prepared.request.parent.economics.cut s (.sapling b)) (RedJubjub.modernWire b) := by
   obtain ⟨ev,exactEvidence,kept,owner,selectedKeys,site⟩ := inventory.v7At picked.bundle
-  exact ⟨ev,exactEvidence,kept,(owners ev kept) ▸ owner,selectedKeys,site⟩
+  rw [owners ev kept,step.shielded.prepared] at owner
+  exact ⟨ev,exactEvidence,kept,owner,selectedKeys,site⟩
 
 /-- A historical creator in the inherited common prefix is not inferred to
 have local authorization. A freshly local creator has the original opened

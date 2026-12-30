@@ -36,3 +36,32 @@ example {p book result h q} {later : Ready q}
     ¬ StrictReturn p book.current.session later ∧ p.batch = some h ∧
     Returned (batchAttempt p book.current.session next.traceLog h q) (.ok later) := by
   exact ⟨issued.safe,fun strict => positive strict.empty,owner,⟨_,_,next.attempt_returned⟩⟩
+
+/-- All public rows are unchanged. Replacing only the proposal inside the
+plan cannot give another transcript for the installed candidate. -/
+example {m q child build c work replies auth trees mmr}
+    (step : Transition m q child build c work replies auth trees mmr)
+    (proposal) (other : proposal ≠ c.prepared.proposal) :
+    let changed := {work.plan with prepared := {work.plan.prepared with proposal := proposal}}
+    changed.rows = work.plan.rows ∧ work.plan.prepared = c.prepared ∧
+      ¬ Coverage m c.prepared changed replies.shielded := by
+  refine ⟨rfl,step.shielded.prepared,fun bad => other ?_⟩
+  exact congrArg Policy.Prepared.proposal bad.prepared
+
+/-- A prior creator's derived key and compatibility receipts can be copied
+verbatim. Even at an arbitrary earlier index that native constructor cannot
+be the answer used by the selected history. -/
+example {session records xs} {i j : Nat} {x : SuffixOccurrence} {job : MixedShielded.Job}
+    (prior : RetainedAnswers session records xs)
+    (atBlock : xs[i]? = some x) (atJob : (MixedShielded.jobs x.plan)[j]? = some job)
+    (sapling : job.pool = .sapling) :
+    ∃ (edge : RetainedCore.Edge) (a : LocalSaplingCheck.Evidence),
+      records[i]? = some edge ∧ a ∈ edge.checked.localSapling ∧
+      a.owner.session = session ∧ x.shielded[j]? = some (.localSapling a) ∧
+      let original := MixedShielded.Evidence.localSapling a
+      let copy := MixedShielded.Evidence.mk original.derived original.receipts
+      copy.derived = original.derived ∧ copy.receipts = original.receipts ∧
+        x.shielded[j]? ≠ some copy := by
+  obtain ⟨edge,found,inventory,owners⟩ := prior.indexed _ _ atBlock
+  obtain ⟨a,atReply,kept,_,_⟩ := inventory.at atJob sapling
+  exact ⟨edge,a,found,kept,owners _ kept,atReply,rfl,rfl,by rw [atReply]; nofun⟩

@@ -50,6 +50,7 @@ original occurrence is not. All old-format rows use their historical common
 message; modern rows use the full original per-site schedule. -/
 structure Coverage (m : Meaning) (p : Policy.Prepared) (plan : MixedShielded.Plan)
     (es : List MixedShielded.Evidence) : Prop where
+  prepared : plan.prepared = p
   length : plan.rows.length = p.block.view.transactions.length
   original : ∀ (i : Nat) tx, p.block.view.transactions[i]? = some tx →
     ∃ b r sig row, p.block.rows[i]? = some b ∧ p.proposal.rows[i]? = some r ∧
