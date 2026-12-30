@@ -146,6 +146,8 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
       let exchange ← if let some trace := saplingTrace then
         pure ([("saplingTreeMode", .str "local-pedersen"), ("sapling", .arr (← trace.get))] ++ exchange)
         else pure exchange
+      let exchange := if modern.localSapling.isSome then
+        ("saplingProofMode",.str "local-sapling") :: exchange else exchange
       let exchange := if old.script.enabled then ("scriptMode",.str old.script.name) :: exchange else exchange
       traces.modify (·.push (.mkObj ([("session",toJson session),("generation",toJson c.generation),
         ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),

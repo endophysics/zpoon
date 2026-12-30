@@ -88,24 +88,22 @@ theorem owners_at {p : Policy.Prepared} {read : α → Option LocalSaplingCheck.
         subst j; subst e
         simpa using pair.1
       | succ i =>
-        simpa [Nat.add_assoc,Nat.add_comm 1 i] using ih pair.2
-          (by simpa using jobAt) (by simpa using itemAt)
+        simpa only [show start+1+i = start+(i+1) by omega] using ih pair.2 jobAt itemAt
 
-def finish (p : Plan) (es : List Evidence) : Except Failure Unit :=
-  if owners p.prepared Evidence.local? 0 (jobs p) es then scan (jobs p) es else .error .association
+def finish (p : Plan) (es : List Evidence) : Except Failure Unit := do
+  let js := jobs p
+  let _ ← scan js es
+  if owners p.prepared Evidence.local? 0 js es then .ok () else .error .association
 
 theorem finish_scan {p es} (ok : finish p es = .ok ()) : scan (jobs p) es = .ok () := by
-  unfold finish at ok
-  split at ok
-  · exact ok
-  · contradiction
+  cases h : scan (jobs p) es with
+  | ok u => cases u; rfl
+  | error f => simp [finish,h,bind,Except.bind] at ok
 
 theorem finish_owners {p es} (ok : finish p es = .ok ()) :
     owners p.prepared Evidence.local? 0 (jobs p) es = true := by
-  unfold finish at ok
-  split at ok
-  · assumption
-  · contradiction
+  have scanned := finish_scan ok
+  simpa [finish,scanned,bind,Except.bind] using ok
 
 /-- Every scheduled job consumes exactly one completely associated,
 accepted ordered receipt vector. -/

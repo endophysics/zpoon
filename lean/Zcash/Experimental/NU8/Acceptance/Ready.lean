@@ -55,6 +55,9 @@ structure Ready (q : Scope) where private mk ::
   after : State
   charges : Policy.Charges
   assurance : Assurance
+  /-- Actual locally authorized occurrences. Retained edges keep this same
+      value; a replacement reruns validation before issuing its own edge. -/
+  localSapling : List LocalSaplingCheck.Evidence
 
 def Ready.batch (out : Ready q) := out.assurance.batch
 
@@ -78,23 +81,26 @@ def constructionError : Trees.RunError → Failure
 structure Authorized where
   resources : Policy.PolicyChecked
   ledger : Economics.Checked
+  localSapling : List LocalSaplingCheck.Evidence
 
 def authorizeWith (build : Authorization.PQ.Build) (c : Economics.Candidate)
     (scripts : Policy.Answers) (old : OldScript.Transcript)
-    (shielded : Except MixedShielded.Failure Unit) (recovery : Economics.Replies) :
-    Except Failure Authorized := do
+    (shielded : Except MixedShielded.Failure Unit) (recovery : Economics.Replies)
+    (localSapling : Unit → List LocalSaplingCheck.Evidence) : Except Failure Authorized := do
   let charged ← (Transparent.check c.prepared build scripts old).mapError transparentError
   let _ ← shielded.mapError mixedError
   let x ← Economics.finish c recovery
-  return ⟨charged,x⟩
+  return ⟨charged,x,localSapling ()⟩
 
 def authorize (build : Authorization.PQ.Build) (c : Economics.Candidate) (w : Work)
     (r : Answers) : Except Failure Authorized :=
   authorizeWith build c r.scripts r.old (MixedShielded.finish w.plan r.shielded) r.recovery
+    (fun _ => r.shielded.filterMap MixedShielded.Evidence.local?)
 
 def authorizeBatch (build : Authorization.PQ.Build) (p : Parallel.Plan) (r : Batch.Answers p) :
     Except Failure Authorized :=
   authorizeWith build p.owner.candidate r.scripts r.old (Batch.finish p r.shielded) r.recovery
+    (fun _ => r.shielded.filterMap Batch.Reply.local?)
 
 def historyFor (q : Scope) (c : Economics.Candidate) (w : Work) (trees : TreesAt) : Except Failure MMR :=
   History.construct q.before c.prepared.block w.effects.rows
@@ -106,7 +112,7 @@ private def issue (q : Scope) (c : Economics.Candidate) (w : Work) (a : Authoriz
     (trees : TreesAt) (mmr : MMR) (assurance : Assurance := .individual) : Except Failure (Ready q) :=
   if q.before.sprout.valueBalance = a.ledger.balances.physical.sprout then
     let pools := assemble q.before.asState w.effects trees
-    .ok ⟨child q c.prepared.block w.header pools a.ledger mmr,a.resources.charges,assurance⟩
+    .ok ⟨child q c.prepared.block w.header pools a.ledger mmr,a.resources.charges,assurance,a.localSapling⟩
   else .error (.provider "Sprout ledger disagreement")
 
 private def admit (q : Scope) : Except Failure Unit :=

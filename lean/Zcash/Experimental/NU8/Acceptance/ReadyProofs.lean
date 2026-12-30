@@ -63,6 +63,13 @@ private theorem issue_assurance {q c w a trees mmr out assurance}
   · cases ok; rfl
   · contradiction
 
+private theorem issue_local {q c w a trees mmr out assurance}
+    (ok : issue q c w a trees mmr assurance = .ok out) : out.localSapling = a.localSapling := by
+  unfold issue at ok
+  split at ok
+  · cases ok; rfl
+  · contradiction
+
 private theorem admitted {q u} (ok : admit q = .ok u) : Supported q := by
   unfold admit at ok; split at ok <;> first | assumption | contradiction
 

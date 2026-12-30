@@ -10,12 +10,12 @@ open Zcash.Experimental.NU8.Authorization.Shielded
 /-- Exchange just the messages at the two genuine Action sites, not their
 roles, keys, signatures or verdicts. -/
 private def swapSites (e : MixedShielded.Evidence) : MixedShielded.Evidence :=
-  match e.receipts with
-  | proof :: a :: b :: tail =>
+  match e with
+  | .mk key (proof :: a :: b :: tail) =>
     match a.call.args,b.call.args with
     | .signature x i u,.signature y j v =>
-      { e with receipts := proof :: {a with call := {a.call with args := .signature x j u}} ::
-        {b with call := {b.call with args := .signature y i v}} :: tail }
+      .mk key (proof :: {a with call := {a.call with args := .signature x j u}} ::
+        {b with call := {b.call with args := .signature y i v}} :: tail)
     | _,_ => e
   | _ => e
 

@@ -114,23 +114,21 @@ def scan : Nat → List MixedShielded.Job → List (Reply p) → Except MixedShi
   | i, j :: js, r :: rs => check i j r >>= fun _ => scan (i+1) js rs
   | _, _, _ => .error .association
 
-def finish (p : Parallel.Plan) (r : List (Reply p)) : Except MixedShielded.Failure Unit :=
-  if MixedShielded.owners p.mixed.prepared Reply.local? 0 p.shielded r then scan 0 p.shielded r
+def finish (p : Parallel.Plan) (r : List (Reply p)) : Except MixedShielded.Failure Unit := do
+  let _ ← scan 0 p.shielded r
+  if MixedShielded.owners p.mixed.prepared Reply.local? 0 p.shielded r then .ok ()
   else .error .association
 
 theorem finish_scan {p : Parallel.Plan} {r : List (Reply p)} (ok : finish p r = .ok ()) :
     scan 0 p.shielded r = .ok () := by
-  unfold finish at ok
-  split at ok
-  · exact ok
-  · contradiction
+  cases h : scan 0 p.shielded r with
+  | ok u => cases u; rfl
+  | error f => simp [finish,h,bind,Except.bind] at ok
 
 theorem finish_owners {p : Parallel.Plan} {r : List (Reply p)} (ok : finish p r = .ok ()) :
     MixedShielded.owners p.mixed.prepared Reply.local? 0 p.shielded r = true := by
-  unfold finish at ok
-  split at ok
-  · assumption
-  · contradiction
+  have scanned := finish_scan ok
+  simpa [finish,scanned,bind,Except.bind] using ok
 
 /-- Used exclusively in propositions: what the serial SpendAuth verifier
 would have reported at the covered sites. The byte-level worker never calls
@@ -177,7 +175,7 @@ private theorem residual_association {g : Group p} {e : Residual} {cert : Positi
       · change actionReceiptRows (e.proof :: _) = some rows
         rw [← actionCallRows_map]
         simp [actionCallRows,hp,Residual.proofCall]
-      · simp only [Reply.counterfactual,List.map_cons,List.map_append,member_calls]
+      · simp only [Reply.counterfactual,Evidence.receipts,List.map_cons,List.map_append,member_calls]
         have padded := g.calls rows e.derived
         rw [hp,hb]
         rw [ActionPlan.calls]
@@ -244,7 +242,7 @@ theorem scan_sound {p : Parallel.Plan} {i : Nat} {js : List MixedShielded.Job} {
             have safeHead : ¬ TranscriptBad cert.observations := by
               rintro ⟨o,seen,bad⟩
               exact safe ⟨o,List.mem_append_left _ seen,bad⟩
-            simp only [Reply.counterfactual,List.all_cons,List.all_append,List.all_nil,Bool.and_true,
+            simp only [Reply.counterfactual,Evidence.receipts,List.all_cons,List.all_append,List.all_nil,Bool.and_true,
               member_accepts,cert.all_individual safeHead, Bool.and_eq_true]
             exact Bool.and_eq_true_iff.mp accepted
           · contradiction
@@ -279,12 +277,13 @@ theorem finish_counterfactual {p : Parallel.Plan} {rs : List (Reply p)}
   have own := finish_owners done
   have read : Evidence.local? ∘ (@Reply.counterfactual p) = @Reply.local? p :=
     funext Reply.counterfactual_local
-  unfold MixedShielded.finish
-  rw [MixedShielded.owners_map, read]
-  change (if MixedShielded.owners p.mixed.prepared Reply.local? 0 p.shielded rs then _ else _) = _
-  rw [own]
-  apply Covered.finish
-  change MixedShielded.Covered p.shielded _
-  exact scan_sound (fun k j h => by simpa only [Nat.zero_add] using h) (finish_scan done) safe
+  have ordered := Covered.finish
+    (scan_sound (fun k j h => by simpa only [Nat.zero_add] using h) (finish_scan done) safe)
+  change MixedShielded.scan (MixedShielded.jobs p.mixed) _ = _ at ordered
+  have bound : MixedShielded.owners p.mixed.prepared Evidence.local? 0
+      (MixedShielded.jobs p.mixed) (rs.map Reply.counterfactual) = true := by
+    change MixedShielded.owners p.mixed.prepared Evidence.local? 0 p.shielded (rs.map Reply.counterfactual) = true
+    simpa only [MixedShielded.owners_map,read] using own
+  simp [MixedShielded.finish,ordered,bound,bind,Except.bind]
 
 end Zcash.Experimental.NU8.Acceptance.Batch

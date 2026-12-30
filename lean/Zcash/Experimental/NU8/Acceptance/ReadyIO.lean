@@ -35,6 +35,7 @@ structure ObservedValidation (b : Backend IO) (q : Scope) (out : Ready q)
   same : q.before.sprout.valueBalance = a.ledger.balances.physical.sprout
   result : out.after = child q c.prepared.block w.header (assemble q.before.asState w.effects trees) a.ledger mmr
   charges : out.charges = a.resources.charges
+  locals : out.localSapling = a.localSapling
 
 private theorem observed_header {backend : Backend IO} {q c s h t}
     (ran : Header.checkM backend.header q c s = .ok (.ok h) t) :
@@ -62,6 +63,7 @@ structure ObservedStages (b : Backend IO) (q : Scope) (out : Ready q)
   same : q.before.sprout.valueBalance = a.ledger.balances.physical.sprout
   result : out.after = child q c.prepared.block w.header (assemble q.before.asState w.effects trees) a.ledger mmr
   charges : out.charges = a.resources.charges
+  locals : out.localSapling = a.localSapling
 
 private theorem validateWithIO_steps {b : Backend IO} {q out s t}
     {check : (c : Economics.Candidate) → Work → IO (Except Failure (Authorized × Assurance))}
@@ -116,7 +118,8 @@ private theorem validateWithIO_steps {b : Backend IO} {q out s t}
                 have issued := (EST.Out.ok.inj afterComp).1
                 obtain ⟨same,result,charges⟩ := issue_exact issued
                 exact ⟨c,w,reply,a,trees,mmr,⟨admitted h,prep,observed,
-                  by simpa only [beginChecks,bound] using plan,⟨_,_,work⟩,history,same,result,charges⟩,
+                  by simpa only [beginChecks,bound] using plan,⟨_,_,work⟩,history,same,result,charges,
+                  issue_local issued⟩,
                   ⟨s,t,by rw [issue_assurance issued]; exact collect⟩⟩
 
 /-- A successful `Ready` has the same entering guard, ordered stages and
@@ -135,7 +138,8 @@ theorem validateIO_steps {b : Backend IO} {q out s t} (ok : validateM b q s = .o
     obtain ⟨checked,auth,eq⟩ := mapped_ok mapped
     have same : checked = a := congrArg Prod.fst eq
     exact ⟨c,w,r,reply,a,trees,mmr,stages.domain,stages.prepared,stages.observedHeader,stages.plan,
-      ⟨s,u,collect⟩,by rw [← same]; exact auth,stages.built,stages.history,stages.same,stages.result,stages.charges⟩
+      ⟨s,u,collect⟩,by rw [← same]; exact auth,stages.built,stages.history,stages.same,
+      stages.result,stages.charges,stages.locals⟩
 
 theorem validateBatchIO_steps {b : BatchBackend IO} {q out}
     (ok : Returned (validateBatchM b q) (.ok out)) :

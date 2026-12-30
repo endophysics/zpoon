@@ -53,12 +53,12 @@ def check (keys : Zcash.Validation.Historical.SaplingGroth16.Keys) (session : Na
     trace.modify (·.push (.mkObj (("accepted",toJson false) :: fields ++ refused e)))
     return .error (failure e)
   | .ok none => return .error (.provider "local-sapling-association")
-  | .ok (some local) =>
-    let w := local.site.wire
+  | .ok (some checked) =>
+    let w := checked.site.wire
     trace.modify (·.push (.mkObj (("accepted",toJson true) :: fields ++
       [("spends",toJson w.spends.length),("outputs",toJson w.outputs.length),
        ("binding",toJson true)])))
-    return .ok (.localSapling local)
+    return .ok (.localSapling checked)
 
 private structure Slot where
   job : MixedShielded.Job

@@ -18,14 +18,14 @@ example {build} {c : Economics.Candidate} {w : Work}
       (.individual before false : Batch.Reply (Parallel.Plan.ofPrepared session realization limits c w.plan)) = .ok ())
     (transparent : Transparent.check c.prepared build scripts old = .ok checked)
     (associated : MixedShielded.association (.modern g.modern)
-      ⟨residual.derived,residual.proof :: (serialReceipts Member.individual g.members ++ [residual.binding])⟩ = true) :
+      (.mk residual.derived (residual.proof :: (serialReceipts Member.individual g.members ++ [residual.binding]))) = true) :
     authorize build c w
-      ⟨scripts,old,before :: ⟨residual.derived,
-        residual.proof :: (serialReceipts Member.individual g.members ++ [residual.binding])⟩ :: later,recovery⟩ =
+      ⟨scripts,old,before :: .mk residual.derived
+        (residual.proof :: (serialReceipts Member.individual g.members ++ [residual.binding])) :: later,recovery⟩ =
       .error (mixedError .invalid) := by
   let p := Parallel.Plan.ofPrepared session realization limits c w.plan
-  let row : MixedShielded.Evidence := ⟨residual.derived,
-    residual.proof :: (serialReceipts Member.individual g.members ++ [residual.binding])⟩
+  let row : MixedShielded.Evidence := .mk residual.derived
+    (residual.proof :: (serialReceipts Member.individual g.members ++ [residual.binding]))
   let original : Answers := ⟨scripts,old,before :: row :: later,recovery⟩
   have reached : m.receipt m.individual ∈ row.receipts :=
     List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_map_of_mem site))
