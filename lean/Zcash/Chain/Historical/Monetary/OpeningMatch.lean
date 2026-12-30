@@ -1,0 +1,116 @@
+module
+
+public import Zcash.Chain.Historical.Monetary.OpeningOrigin
+
+@[expose] public section
+
+namespace Zcash.Chain.Historical.Monetary
+
+open Zcash.Types Zcash.Primitives Zcash.Primitives.Historical Zcash.Validation.Historical
+open UtxoProvenance
+open Zcash.Pools.Sapling.Statement (SpendInputs SpendWitness OutputWitness)
+open Zcash.Pools.Orchard.Statement (Primitives AuxiliaryInputs)
+
+/-- A later-used authority must be associated with the exact original
+creation witness in its creator's block family. The reference is by pool,
+original block, and allocated position, not a match by commitment alone. -/
+inductive CreationAuthority {e : Branch.Edge} {p : Primitives} {hash}
+    (family : BlockOpenings e Pallas.group p hash) (n : Note) : InitialWitness → Prop where
+  | sapling {ordinal index : Nat} {tx : Transaction} {ws : SaplingAuthorization.Witnesses}
+      {output : OutputWitness} {inputs : SpendInputs} {canonical : SpendWitness} :
+      e.result.commitments.projection.block.transactions[ordinal]? = some tx →
+      tx.saplingCommitments[index]? = some n.commitment →
+      family.sapling.selected ordinal = some ws →
+      ws.outputs[index]? = some output →
+      n.occurrence = ⟨.sapling, e.result.commitments.projection.block.hash,
+        ShieldedPool.sapling.leafCount e.before +
+          ((e.result.commitments.projection.block.transactions.take ordinal).flatMap (PoolOutputKeys .sapling)).length + index⟩ →
+      n.value = output.value.toNat →
+      CreationAuthority family n (.sapling output inputs canonical)
+  | action {pool : ActionAuthorization.Pool} {ordinal index : Nat} {tx : Transaction}
+      {bundle : Zcash.Pools.Orchard.Historical.Bundle} {action : Zcash.Pools.Orchard.Historical.Action}
+      {src : ActionAuthorization.Occurrence} {plan : ActionAuthorization.Plan}
+      {ws : List AuxiliaryInputs} {use : ActionAuthorization.ActionUse} {w : AuxiliaryInputs}
+      {nk : Zcash.Pools.Orchard.Statement.BaseField} {cm : Zcash.Pools.Orchard.Statement.Point} :
+      e.result.commitments.projection.block.transactions[ordinal]? = some tx →
+      pool.projected tx = some bundle →
+      bundle.actions[index]? = some action →
+      action.commitment = n.commitment →
+      family.actions.selected pool ordinal = some (src, plan, ws) →
+      plan.actions[index]? = some use →
+      ws[index]? = some w →
+      n.occurrence = ⟨actionPool pool, e.result.commitments.projection.block.hash,
+        (actionPool pool).leafCount e.before +
+          ((e.result.commitments.projection.block.transactions.take ordinal).flatMap (PoolOutputKeys (actionPool pool))).length +
+          index⟩ →
+      n.value = w.newValue.toNat →
+      CreationAuthority family n (.action (Lifecycle.created use.inputs w) nk cm)
+
+/-- Construct the conditioned Sapling consumption from the earlier *selected*
+creator, the actual spender and the two finite opening exclusions. The
+caller does not supply the matched value or same-nullifier condition. -/
+theorem SourceOpenedConsumption.saplingOfCreator {e earlier : Branch.Edge} {p : Primitives} {sha hash}
+    {family : BlockOpenings e Pallas.group p hash} {parent : Branch.Path} {authority : Occurrence → InitialWitness}
+    {row : Spend} {i oi : SpendInputs} {w old : SpendWitness} {o : OutputWitness}
+    {k : Nat} {anchor : Hash32} {site : SaplingOutputCoordinate} {ws : SaplingAuthorization.Witnesses}
+    (parent_eq : parent.state = e.before)
+    (registered : (SaplingHistory.anchorValues parent.state.profile (Branch.occurrences parent))[k]? = some anchor)
+    (decoded : Zcash.Pools.Sapling.Statement.decodeBase anchor = some i.anchor)
+    (origin : SaplingOutputAt sha hash ((Branch.occurrences parent).take k) w.path.position.toNat w.oldCommitment.u site)
+    (selected : SaplingSpendSource family.sapling row i w)
+    (older : SaplingFamily earlier) (before : Branch.occurrence earlier = site.block)
+    (chosen : older.selected site.ordinal = some ws) (atOpening : ws.outputs[site.index]? = some o)
+    (rowOrigin : row.origin = some ⟨.sapling, site.block.block.hash, w.path.position.toNat⟩)
+    (owner : authority ⟨.sapling, site.block.block.hash, w.path.position.toNat⟩ = .sapling o oi old)
+    (certified : InitialOpening p ⟨⟨.sapling, site.block.block.hash, w.path.position.toNat⟩, site.cmu, o.value.toNat⟩
+      (.sapling o oi old))
+    (unambiguous : ¬ SaplingOpening.ExtractionAmbiguity o w)
+    (binding : ¬ SaplingOpening.BindingFailure o w) (key : SaplingNullifier.KeyConsistent w old) :
+    SourceOpenedConsumption family parent authority row
+      ⟨⟨.sapling, site.block.block.hash, w.path.position.toNat⟩, site.cmu, o.value.toNat⟩ := by
+  have atTx : earlier.result.commitments.projection.block.transactions[site.ordinal]? = some site.tx := by
+    change (Branch.occurrence earlier).block.transactions[site.ordinal]? = some site.tx
+    simpa only [before] using origin.atTx
+  have present : semanticHasSaplingBundle site.tx = true := by
+    have output := origin.atOutput
+    cases h : site.tx.saplingCommitments with
+    | nil => simp [h] at output
+    | cons => simp [semanticHasSaplingBundle, h]
+  have opened := older.valid atTx
+  simp only [chosen, present] at opened
+  obtain ⟨_, _, _, _, _, _, _, _, _, relation, _, _, _⟩ := selected.selected
+  have agrees := (SaplingMatch.creator opened before rfl rfl origin atOpening relation unambiguous binding).1
+  exact .sapling parent_eq (.ofOutput o.value.toNat registered decoded origin) selected rowOrigin rfl owner certified agrees key
+
+/-- The placed Action creator can be native or local independently of the
+spender. The caller excludes the scoped opening failure, not the desired
+matched-amount equality. -/
+theorem SourceOpenedConsumption.actionOfCreator {e : Branch.Edge} {p : Primitives} {sha hash}
+    {family : BlockOpenings e Pallas.group p hash} {parent : Branch.Path} {authority : Occurrence → InitialWitness}
+    {row : Spend} {note : Note} {pool} {r : Zcash.Pools.Orchard.Historical.CircuitRevision}
+    {i : Zcash.Pools.Orchard.Statement.PublicInputs} {w : AuxiliaryInputs}
+    {h : Branch.Interpreters} {k} {creator : Lifecycle.Creator pool} {source plan ws}
+    {o : AuxiliaryInputs} {nk cm}
+    (parent_eq : parent.state = e.before) (atAnchor : ActionCreatorAtAnchor parent pool i note)
+    (selected : ActionSpendSource family.actions pool row r i w)
+    (location : Lifecycle.Located h parent pool k w creator)
+    (opened : ActionOpened Pallas.group p h.blake creator.edge pool creator.site.txIndex creator.site.tx
+      creator.site.bundle source plan ws)
+    (projection : MixedBlockProjection.Source sha h.blake ⟨creator.edge.source.raw, 0, creator.edge.source.raw.size⟩
+      creator.edge.result.commitments.projection)
+    (atOpening : ws[creator.site.index]? = some o)
+    (same : note.occurrence = ⟨actionPool pool, creator.edge.result.commitments.projection.block.hash, w.path.position.toNat⟩)
+    (rowOrigin : row.origin = some note.occurrence)
+    (owner : ∀ use, plan.actions[creator.site.index]? = some use →
+      authority note.occurrence = .action (Lifecycle.created use.inputs o) nk cm)
+    (certified : ∀ use, plan.actions[creator.site.index]? = some use →
+      InitialOpening p note (.action (Lifecycle.created use.inputs o) nk cm))
+    (binding : ∀ use, plan.actions[creator.site.index]? = some use → ¬ Lifecycle.OpeningFailure p use.inputs o w)
+    (key : w.nk = nk) : SourceOpenedConsumption family parent authority row note := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, relation, _, _, _⟩ := selected.selected
+  obtain ⟨use, atUse, related, defined, _⟩ := ActionMatch.creator opened projection rfl location relation atOpening binding
+  exact .action parent_eq atAnchor selected (congrArg Occurrence.pool same) rowOrigin
+    (congrArg Occurrence.position same).symm (owner use atUse) (certified use atUse) related.symm
+    (by simp [defined]) key
+
+end Zcash.Chain.Historical.Monetary
