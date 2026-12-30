@@ -274,6 +274,37 @@ theorem scheduled {pool : Pool} {k exe packet s p r t log} (handles : Handles)
         cases ran
         cases evidence (frames qs (stream k.outputBytes 0 [] (qs.map packet))).result <;> rfl
 
+private def responseBytes (r : Except IO.Error (Entry Packet)) :=
+  r.toOption.elim 0 (·.responseBytes)
+
+/-- The physical replies of a residual wave, including a joined speculative
+tail, are bounded by its actual request inventory and per-process cap.
+A worker exception contributes no returned packet. -/
+theorem issued_response_bound {pool family jobs k exe out rows}
+    (issued : Produced pool family jobs (fetch k exe) k.outputBytes out rows) :
+    (rows.map fun r => r.toOption.elim 0 (·.responseBytes)).sum ≤ jobs.length * k.outputBytes := by
+  change (rows.map responseBytes).sum ≤ jobs.length * k.outputBytes
+  have cap : ∀ r ∈ rows, responseBytes r ≤ k.outputBytes := by
+    intro r member
+    cases r with
+    | error => exact Nat.zero_le _
+    | ok row =>
+      obtain ⟨i,atSlot⟩ := List.mem_iff_getElem?.mp member
+      obtain ⟨job,_,entered⟩ := issued.slot i (.ok row) atSlot
+      obtain ⟨_,_,ran⟩ := emitted_world entered
+      unfold fetch at ran
+      obtain ⟨_,_,packet,done⟩ := thenIO ran
+      cases done
+      exact process_cap packet
+  refine Nat.le_trans ?_ (Nat.mul_le_mul_right _ issued.size)
+  clear issued
+  induction rows with
+  | nil => exact Nat.zero_le _
+  | cons r rs ih =>
+    simp only [List.map_cons,List.sum_cons,List.length_cons,Nat.succ_mul]
+    rw [Nat.add_comm (responseBytes r)]
+    exact Nat.add_le_add (ih (fun a h => cap a (List.mem_cons_of_mem _ h))) (cap r (by simp))
+
 private def sends (slots : List NU8LocalSapling.Slot) : List Send :=
   slots.filterMap fun s => s.packet.map fun q => (s.job,q)
 
