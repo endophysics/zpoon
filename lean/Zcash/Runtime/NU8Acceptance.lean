@@ -40,12 +40,24 @@ structure AuthorizationOptions where
   action : Option ActionCheck
   sapling : SaplingMode
 
-/-- Validate authorization selections before loading keys or starting providers.
-The proof-only historical flags do not designate a V7 strategy. -/
+/-- Consume the Action slot and then the Sapling slot. A selector after
+another option or a positional argument must not change the earlier policy. -/
 def authorizationOptions (args : List String) (compare : Option LocalCheck)
     (actionCheck : Option ActionCheck) : Except String (AuthorizationOptions × List String) := do
-  let (flags,args) := args.partition AuthorizationMode.isFlag
-  let (comparison,args) := args.partition (· == "--local-redpallas")
+  let (comparison,actions,args) := match args with
+    | "--local-redpallas" :: rest => (true, [], rest)
+    | flag :: rest =>
+      if Zcash.Validation.Historical.Ironwood.ProofMode.isFlag flag then (false, [flag], rest)
+      else (false, [], args)
+    | [] => (false, [], [])
+  let (flags,args) := match args with
+    | flag :: rest =>
+      if flag == "--local-sapling" || flag == "--local-redjubjub" || flag == "--local-groth16" then
+        (flag :: actions, rest)
+      else (actions, args)
+    | [] => (actions, [])
+  if args.any (fun arg => arg == "--local-redpallas" || AuthorizationMode.isFlag arg) then
+    throw "conflicting or misplaced shielded authorization mode"
   let some selected := AuthorizationMode.select flags | throw "conflicting shielded authorization modes"
   unless selected.sapling != .compareProofs do throw "unsupported Sapling authorization mode"
   let action ← match selected.action with
@@ -54,13 +66,10 @@ def authorizationOptions (args : List String) (compare : Option LocalCheck)
       let some verify := actionCheck | throw "unsupported: local Action authorization unavailable"
       pure (some verify)
     | _ => throw "unsupported Action proof mode for NU8"
-  let redpallas ← match comparison with
-    | [] => pure none
-    | [_] =>
-      if action.isSome then throw "conflicting Action authorization modes"
-      let some check := compare | throw "unsupported: RedPallas comparison unavailable"
-      pure (some check)
-    | _ => throw "conflicting RedPallas authorization modes"
+  let redpallas ← if comparison then do
+    let some check := compare | throw "unsupported: RedPallas comparison unavailable"
+    pure (some check)
+  else pure none
   return (⟨redpallas,action,selected.sapling⟩,args)
 
 def AuthorizationOptions.saplingKeys (options : AuthorizationOptions) :
