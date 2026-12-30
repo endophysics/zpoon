@@ -159,7 +159,7 @@
             {"path": "crates/offline-native/src/historical/nu5_sprout_adapter.rs", "contains": ["zebra_groth16::Item::from(", "verify_single(", "SPROUT.prepared_verifying_key()"]},
             {"path": "crates/offline-native/src/historical/nu5_sapling_adapter.rs", "contains": ["check_v4_source(", "batch.check_bundle(", "batch.validate("]},
             {"path": "crates/historical-native/eras/pre_canopy_verify.c", "contains": ["crypto_sign_verify_detached("]},
-            {"path": "crates/offline-native/src/historical/main.rs", "contains": ["\"execute\" if request.raw_block.is_none()", "session.execute(&jobs, allow_sapling_batch).await"]}
+            {"path": "crates/offline-native/src/historical/main.rs", "contains": ["\"execute\" if request.raw_block.is_none()", "session.execute(&jobs, &disabled).await"]}
           ]
         },
         {
