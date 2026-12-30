@@ -2,16 +2,17 @@
 
 Usage: python3 -I -S -B tools/delivery_sapling_setup.py ROOT PACKET SOURCE
 
-The check is public consistency, not a reconstruction of the setup. The
-ceremony verifier uses the separate phase1radix2m{13,17} inputs, verifies
-contribution pairing equations, and randomly combines H/L update equations.
-This reader does not run it or purport to discharge those obligations.
+This lane covers selected bytes, public equations and complete compiled
+HistoricalSetup.check observations. It does not certify the QAP association
+or make any inference about ceremony honesty or knowledge extraction.
 """
 
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
+import runpy
 from struct import Struct
 import tomllib
 
@@ -304,6 +305,76 @@ def _source_audit(packet, source):
     )
 
 
+ADMISSION_TARGET = 'sapling_setup_admission'
+HOSTS = {'darwin-arm64': ('Darwin', 'arm64'), 'linux-x86_64': ('Linux', 'x86_64')}
+
+
+def _measurements(path, system):
+    if system == 'Linux':
+        row = json.loads(path.read_bytes())
+        require(row['exit'] == 0, 'admission did not complete')
+        seconds, rss = row['seconds'], row['rssBytes']
+    else:
+        text = path.read_text()
+        elapsed = re.search(r'^\s*([0-9.]+) real ', text)
+        size = re.search(r'^\s*(\d+) +maximum resident set size$', text, re.M)
+        require(elapsed and size, 'missing admission measurements')
+        seconds, rss = float(elapsed[1]), int(size[1])
+    require(type(seconds) in (float, int) and 0 < seconds < float('inf') and
+            type(rss) is int and rss > 0, 'invalid admission measurements')
+    return dict(seconds=seconds, rssBytes=rss)
+
+
+def _admissions(directory, source):
+    historical = runpy.run_path(str(source / 'tools/delivery_historical.py'))
+    identity = runpy.run_path(str(source / 'tools/delivery_read.py'))['identity']
+    result = {}
+    for host, (system, arch) in HOSTS.items():
+        path = directory / host
+        environment = (path / 'environment').read_text().splitlines()
+        build = historical['load'](path / 'build.json')
+        info = build['build']
+        require(environment[:2] == [f'{system} {arch}', build['toolchain']] and
+                historical['platform'](info['architecture']) == system and
+                historical['architecture'](info['architecture']) == arch and
+                info['module'] == 'Tests.SaplingSetupCertificate' and
+                info['argv'] == ['lake', '--offline', '--no-ansi', '--fail-fast', 'build', ADMISSION_TARGET],
+                f'{host} admission platform or build')
+        cwd = Path(info['cwd'])
+        actor = cwd / '.lake/build/bin' / ADMISSION_TARGET
+        sha, filename = (path / 'actor.sha256').read_text().rstrip('\n').split('  ')
+        require(cwd / filename == actor, 'admission actor path')
+        link = historical['linked'](path, source, {'actor': {'sha256': sha}}, identity,
+                                    lanes=(), target=ADMISSION_TARGET)
+        inputs = historical['unique']((name, digest) for digest, name in
+                                     (line.split('  ') for line in environment[4:]))
+        runs = {}
+        for role, pins in PINS.items():
+            argv = (path / f'{role}.argv').read_text().splitlines()
+            title = role.title()
+            require(len(argv) == 4 and argv[:2] == [str(actor), role] and
+                    Path(argv[2]).name == f'{role}.r1cs' and Path(argv[3]).name == f'sapling-{role}.params' and
+                    inputs.get(argv[2]) == pins['matrix'] and inputs.get(argv[3]) == pins['parameters'],
+                    f'{host} selected {title} invocation')
+            expected = (f'Historical {title}: {SHAPES[role][-1]} rows, {pins["bytes"]} parameter bytes; '
+                        'matrix and complete parameter digest, exact key prefix, H/L sizes, query headers, '
+                        'density rows and fixed key equations checked\n'
+                        'Last suffix byte changed, with the entire parameter core intact: selected digest rejected\n')
+            require((path / f'{role}.stdout').read_bytes() == expected.encode() and
+                    not (path / f'{role}.stderr').stat().st_size, f'{host} {title} admission or suffix control')
+            runs[role] = dict(matrix=pins['matrix'], parameters=pins['parameters'], suffixMutation='rejected',
+                              **_measurements(path / f'{role}.time', system))
+        for label, message in [('foreign', 'invalid Spend matrix'), ('swapped', 'selected Output admission failed'),
+                               ('role', f'usage: {ADMISSION_TARGET} (spend|output) MATRIX PARAMETERS')]:
+            require(not (path / f'{label}.stdout').stat().st_size and
+                    (path / f'{label}.stderr').read_text() == f'uncaught exception: {message}\n',
+                    f'{host} {label} negative control')
+        result[host] = dict(link=link, runs=runs)
+    require(len({row['link']['actor']['sha256'] for row in result.values()}) == len(HOSTS),
+            'same admission executable on different architectures')
+    return result
+
+
 def check(root, packet, source):
     """Return deterministic observations on the bundle-local setup packet."""
     root = Path(root).resolve()
@@ -324,7 +395,8 @@ def check(root, packet, source):
         observations[kind] = report
         phase_one_key_fields[kind] = key[:2 * G1 + 2 * G2]  # alpha, beta (both groups), gamma
     require(phase_one_key_fields['spend'] == phase_one_key_fields['output'], 'Spend/Output common alpha, beta, gamma')
-    return dict(schemaVersion=1, scope='selected public consistency, no historical setup certification',
+    return dict(schemaVersion=2, scope='selected public consistency and compiled byte/key admission only',
+                publicAdmission=_admissions(packet / 'admission', source),
                 historicalSetupStatus='partially checked with named residual', roles=observations,
                 sharedAlphaBetaGammaEncoding=True, sourceAudit=audit,
                 residual=[
