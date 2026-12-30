@@ -109,12 +109,14 @@ private def actionJson (action : ActionCall) : Json := Json.mkObj [
   ("rk", word action.rk), ("cmx", word action.cmx), ("ephemeralKey", word action.ephemeralKey),
   ("signature", hex action.signature), ("instance", toJson (action.instanceWords.map word))]
 
-private def sdkJson (inputs : SdkInputs) : Json := Json.mkObj [
-  ("source", toJson sdkSource), ("pool", toJson (poolName inputs.pool)), ("format", toJson inputs.format),
-  ("revision", toJson (revisionName inputs.revision)), ("flags", toJson inputs.flags), ("balance", toJson inputs.balance),
-  ("anchor", word inputs.anchor), ("sighash", hex inputs.sighash.val), ("proof", hex inputs.proof),
-  ("bindingKey", word inputs.bindingKey), ("bindingSignature", hex inputs.bindingSignature),
-  ("actions", toJson (inputs.actions.map actionJson))]
+private def sdkJson (inputs : SdkInputs) (localSignatures : Bool := false) : Json :=
+  let fields := [("source", toJson (if localSignatures then "lean-source-signatures" else sdkSource)),
+    ("pool", toJson (poolName inputs.pool)), ("format", toJson inputs.format),
+    ("revision", toJson (revisionName inputs.revision)), ("flags", toJson inputs.flags), ("balance", toJson inputs.balance),
+    ("anchor", word inputs.anchor), ("sighash", hex inputs.sighash.val),
+    ("bindingKey", word inputs.bindingKey), ("bindingSignature", hex inputs.bindingSignature),
+    ("actions", toJson (inputs.actions.map actionJson))]
+  Json.mkObj (if localSignatures then fields else ("proof", hex inputs.proof) :: fields)
 
 private def spanJson (span : Span) : Json := Json.mkObj [("start", toJson span.start), ("end", toJson span.stop)]
 
