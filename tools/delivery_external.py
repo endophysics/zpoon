@@ -75,8 +75,9 @@ PROOF_IMPORTS = {
     'SaplingConstruction': 'Zcash.Pools.Sapling.Circuit.WitnessConstruction',
     'NU8BatchPublication': 'Zcash.Experimental.NU8.Selection.BatchPublication',
 }
+WORKER = 'NU8WorkerPublication'
 RUNTIME_EXECUTABLE = 'NU8RedJubjubRuntime'
-RUNTIME_IMPORTS = {
+RUNTIME_CLIENTS = {
     RUNTIME_EXECUTABLE: (
         ('Zcash.Experimental.NU8.Acceptance.RedJubjub', 'ordinary'),
         ('Zcash.Experimental.NU8.Acceptance.RedJubjub', 'meta'),
@@ -89,6 +90,10 @@ RUNTIME_IMPORTS = {
         ('Zcash.Runtime.NU8LocalSaplingPublication', 'ordinary'),
         ('Zcash.Runtime.NU8PedersenPublication', 'meta'),
     ),
+}
+RUNTIME_IMPORTS = {
+    **RUNTIME_CLIENTS,
+    WORKER: (('Zcash.Runtime.NU8PublicationExperiment', 'ordinary'),),
 }
 EXECUTABLES = MODULES.keys() | {RUNTIME_EXECUTABLE}
 RUNTIME_BRIDGES = {
@@ -674,12 +679,13 @@ def check(root, packet, source):
     # Each workspace is checked against its own source closure. No predecessor
     # result stands in for a target reached by a changed import.
     extra = delivery['proofRevisions'][track]
-    require(type(extra) is dict and extra.keys() == ({'lifecycle', 'refined', 'joint', 'runtime'}
+    require(type(extra) is dict and extra.keys() == ({'lifecycle', 'refined', 'joint', 'runtime', 'worker'}
                                                   if track == 'nu8' else {'joint'}) and
             all(valid_hash(rev, 40) for rev in extra.values()), 'different proof workspace roster')
     joint = {JOINT: target_closure(source, track, JOINT, cache)}
     if track == 'nu8':
-        runtime = {target: target_closure(source, track, target, cache) for target in RUNTIME_IMPORTS}
+        runtime = {target: target_closure(source, track, target, cache) for target in RUNTIME_CLIENTS}
+        worker = {WORKER: target_closure(source, track, WORKER, cache)}
         local = {target: target_closure(source, track, target, cache) for target in LIFECYCLE}
         require(changed_targets(closures | local, SITE_INPUTS) == set(REFINED), 'wrong joint site refresh scope')
         # NU8LocalPublication reaches the historical actor through its prefix.
@@ -761,6 +767,7 @@ def check(root, packet, source):
                 old = hosts[host][previous]
                 old['superseded'] = {name: old['targets'].pop(name) for name in REFINED if name in old['targets']}
             supplemental('runtime', tuple(runtime), runtime, distinct_binaries=True)
+            supplemental('worker', (WORKER,), worker)
         if cert_inputs:
             certificate, workspace, hashes = report(member(directory, 'certificate.json'), host, (CERTIFICATE,),
                                                     CERT_REVISIONS[host], selection, closures, cert_inputs)

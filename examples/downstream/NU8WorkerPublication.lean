@@ -111,6 +111,7 @@ open Zcash.Runtime.NU8StrictVerdicts
 example {config : Zcash.Runtime.NU8BatchPublication.Configuration}
     {p h session mode log normal q past s o t u a b}
     (bounded : p.workers = none) (off : p.localRedJubjub = false)
+    (nativeSapling : p.localSapling = none)
     (collector : normal.collect = OrdinaryMode.collect mode p session log)
     (shared : SharedIO (config.backend p session h).ordinary normal q past)
     (providers : PreparedPrimitives config p h session mode log normal q past s o)
@@ -119,13 +120,14 @@ example {config : Zcash.Runtime.NU8BatchPublication.Configuration}
     (strictRun : validateBatchM (config.backend p session h) q s = .ok a t)
     (ordinaryRun : validateM normal q o = .ok b u) :
     ValidationVerdict (validateBatchM (config.backend p session h) q) (validateM normal q) s o t u a b :=
-  validateIO_strict_serial bounded off collector shared providers frame start strictRun ordinaryRun
+  validateIO_strict_serial bounded off nativeSapling collector shared providers frame start strictRun ordinaryRun
 
 open Zcash.Runtime.NU8StrictAdapters
 
 -- Use the configured collector, including scheduled or local signature
 -- checking, without postulating the verdict of either collector.
 example {audit normal : Zcash.Runtime.NU8BatchPublication.Configuration} {p h session ref q past s o t u strict ordinary}
+    (nativeSapling : p.localSapling = none)
     (shared : SharedIO (audit.backend p session h).ordinary (selectedBackend normal p session h ref) q past)
     (primitives : PreparedSelected audit p h session normal.log (configuredObservers normal p)
       (selectedBackend normal p session h ref) q past s o)
@@ -136,4 +138,5 @@ example {audit normal : Zcash.Runtime.NU8BatchPublication.Configuration} {p h se
     (ordinaryRun : validateM (selectedBackend normal p session h ref) q o = .ok ordinary u) :
     ValidationVerdict (validateBatchM (audit.backend p session h) q)
       (validateM (selectedBackend normal p session h ref) q) s o t u strict ordinary :=
-  validateIO_strict_selected configured_selected shared primitives frame start strictRun ordinaryRun
+  validateIO_strict_selected nativeSapling (configured_selected nativeSapling)
+    shared primitives frame start strictRun ordinaryRun

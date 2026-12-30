@@ -597,6 +597,9 @@ python3 -B tools/public_consumer.py --target chacha20poly1305_client \
 The opt-in proof client imports only
 `Zcash.Runtime.NU8EquihashPublication`, not a stable umbrella. It compiles
 the bound-header and publication theorems; it does not run a worker.
+The separate `NU8WorkerPublication` proof client imports
+`Zcash.Runtime.NU8PublicationExperiment`. Its strict comparisons require
+native Sapling proof verification (`p.localSapling = none`).
 
 ```sh
 python3 -B tools/public_consumer.py --target NU8EquihashRuntime

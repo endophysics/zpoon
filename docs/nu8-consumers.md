@@ -300,8 +300,10 @@ operation. This covers typed failures, not an unobserved process crash.
 
 `NU8StrictAdapters.validateIO_strict_selected` compares the actual validator
 returns with serial or parallel collection, including local RedJubjub,
-RedPallas and Sinsemilla. Use `configured_selected` for the worker's ordinary
-collector. `PreparedSelected` relates the script replies, shielded packets
+RedPallas and Sinsemilla. Both this comparison and `validateIO_strict_serial`
+require native Sapling proof verification (`nativeSapling : p.localSapling = none`).
+Pass `configured_selected nativeSapling` for the worker's ordinary collector.
+`PreparedSelected` relates the script replies, shielded packets
 at reached positions, local source decoding and recovery replies. It also
 requires strict mode at the reached owner calls. The comparison needs the
 common pipeline and a frame for external effects; it does not assume either
