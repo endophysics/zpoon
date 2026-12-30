@@ -121,6 +121,21 @@ def CommonMessage (hash : Interpretation) (view : TxView) (previous : List Outpu
 
 end TxView
 
+/-- The selected wire region shared by historical and mixed-format owners.
+Neither owner needs to manufacture the other's job identity. -/
+structure BundleSource where
+  pool : Pool
+  revision : CircuitRevision
+  transaction : TxView
+  component : Zcash.Pools.Orchard.WireV5.View
+  tail : Zcash.Pools.Orchard.WireV5.Tail.View
+
+def BundleSource.proofBytes (source : BundleSource) : ByteArray :=
+  source.tail.proof.extract source.transaction.bytes
+
+def BundleSource.bindingSignature (source : BundleSource) : ByteArray :=
+  source.tail.bindingSig.extract source.transaction.bytes
+
 /-- A present component retains its view and tail, not copied proof/ciphertext
 payloads. The enclosing job supplies the ordinal and the actual context. -/
 structure Occurrence where
@@ -132,6 +147,9 @@ structure Occurrence where
   tail : Zcash.Pools.Orchard.WireV5.Tail.View
 
 namespace Occurrence
+
+def bundle (source : Occurrence) : BundleSource :=
+  ⟨source.pool, source.revision, source.transaction, source.component, source.tail⟩
 
 def proofBytes (source : Occurrence) : ByteArray :=
   source.tail.proof.extract source.transaction.bytes
@@ -228,6 +246,13 @@ def Plan.commitments (plan : Plan) : List Point := plan.actions.map (·.inputs.c
 
 /-- Direct readback of the typed fields and the selected pool's signed fold,
 independent of how the common message is computed. -/
+structure BundlePlanFields (group : GroupOps) (source : BundleSource) (plan : Plan) : Prop where
+  anchor : decodeBase source.tail.anchor = some plan.anchor
+  rows : SourceRows plan.anchor source.tail.flags
+    (source.pool.crossAddress source.revision source.tail.flags)
+    source.component.actions source.tail.actionSigs plan.actions
+  bindingKey : plan.bindingKey = group.bindingKey plan.commitments source.tail.balance
+
 structure SourcePlanFields (group : GroupOps) (source : Occurrence) (plan : Plan) : Prop where
   anchor : decodeBase source.tail.anchor = some plan.anchor
   rows : SourceRows plan.anchor source.tail.flags
