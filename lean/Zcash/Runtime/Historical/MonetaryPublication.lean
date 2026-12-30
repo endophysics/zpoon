@@ -170,10 +170,11 @@ theorem publishNative {p providers realize limit book key result base primitives
     (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
     (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
+    (selection : ExtractionChoice p primitives NativeSelected)
     (security : ∀ e, ReplayScope book key result e →
-      ReplayEdgeSecurity cut incumbent key result NativeSelected e)
+      ReplayEdgeSecurity cut incumbent key result selection e)
     (extract : ∀ e, ReplayScope book key result e → NativeOpeningSecurity p primitives e) :
-    Published key result incumbent ReplaySelected NativeSelected := by
+    Published key result incumbent ReplaySelected selection.Chosen := by
   obtain ⟨tip,common,fresh,picked,owned,agreement,rewound,suffix,sources,seen,_⟩ :=
     publishM_returned (fun _ _ _ done => attemptWith_native_observed laws done) (publishRetained_returned.mp ran) success
   have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
@@ -185,7 +186,7 @@ theorem publishNative {p providers realize limit book key result base primitives
     rw [total_unique total (contenders u eligible)]
     exact best.2 u eligible
   refine publication_of_suffix cut incumbent old (fun _ auth => .inl auth) pedersen withinCut
-    owned greatest agreement rewound suffix sources (fun e mem => .native (seen e mem)) security ?_
+    owned greatest agreement rewound suffix sources (fun e mem => .native (seen e mem)) selection security ?_
   intro e mem parent _
   have actual := seen e mem
   obtain ⟨family⟩ := authorizedFamily_of_native actual parent (extract e ⟨tip, common, fresh, owned, rewound, suffix, mem⟩)
@@ -208,14 +209,15 @@ theorem publishFullLocal {p providers realize limit book key result keys base pr
       RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
     (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
+    (selection : ExtractionChoice p primitives (FullLocalSelected keys))
     (security : ∀ e, ReplayScope book key result e →
-      ReplayEdgeSecurity cut incumbent key result (FullLocalSelected keys) e)
+      ReplayEdgeSecurity cut incumbent key result selection e)
     (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e) :
-    Published key result incumbent ReplaySelected (FullLocalSelected keys) := by
+    Published key result incumbent ReplaySelected selection.Chosen := by
   obtain ⟨_,tip,common,fresh,owned,best,agreement,rewound,suffix,sources,_,seen⟩ :=
     publishLocalAuthorizationM laws before contenders ran success
   refine publication_of_suffix cut incumbent old (fun _ auth => .inr ⟨keys, auth⟩) pedersen withinCut
-    owned best agreement rewound suffix sources ?_ security ?_
+    owned best agreement rewound suffix sources ?_ selection security ?_
   · intro e mem
     obtain ⟨out, same, done, _⟩ := seen e mem
     exact .localProofs ⟨out, same, done⟩

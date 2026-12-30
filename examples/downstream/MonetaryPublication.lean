@@ -25,7 +25,8 @@ theorem full_local_selected
     (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result)
     (success : result.status = .published)
-    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result (FullLocalSelected keys) e)
+    (selection : ExtractionChoice p primitives (FullLocalSelected keys))
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
     (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e) :
     ∃ (selected : Tip) (prior fresh : List Edge) (live : Inventory),
       ∃ source : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
@@ -33,7 +34,7 @@ theorem full_local_selected
       Greatest book.tips book.limits book.current.active selected ∧
       Matches result.book.current.active selected.path ∧
       source.trace.take prior.length = incumbent.trace.take prior.length ∧
-      (∀ block ∈ source.trace.drop prior.length, FullLocalSelected keys block.selected) ∧
+      (∀ block ∈ source.trace.drop prior.length, selection.Chosen block.selected ∧ FullLocalSelected keys block.selected) ∧
       (∀ block ∈ source.trace, ReplaySelected block.selected) ∧
       CutAgreement base.state (Inventory.initial notes) result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
       assetValue result.book.current.active.state live + skippedValue (prior ++ fresh) =
@@ -41,8 +42,9 @@ theorem full_local_selected
           seedCredit base.state result.book.current.active.state := by
   obtain ⟨selected, _, prior, _, _, fresh, live, kept, source, _, work, agreement, _, _, _, _, _, _, fixed, retains, opens,
       verified, agree, value⟩ :=
-    publishFullLocal laws keysSelected pedersen hash cut incumbent old before contenders withinCut ran success security extract
-  exact ⟨selected, prior, fresh, live, source, work, agreement, retains.trans fixed, opens, verified, agree,
+    publishFullLocal laws keysSelected pedersen hash cut incumbent old before contenders withinCut ran success selection security extract
+  exact ⟨selected, prior, fresh, live, source, work, agreement, retains.trans fixed,
+    fun block mem => ⟨opens block mem, (opens block mem).authorizedAt⟩, verified, agree,
     by simpa only [source.history.loss_zero, Int.add_zero] using value⟩
 
 /-- An earlier joint finisher may have selected local Sapling before
@@ -68,10 +70,11 @@ example {p providers realize limit book key result keys parent issued input edge
     let incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
       ⟨edgeResult.after, ⟨issued, input, parent.state, edgeResult⟩ :: parent.records⟩
       (Inventory.initial notes) book.current.active [] (Inventory.initial notes) := atCut.symm ▸ .here
-    (∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result (FullLocalSelected keys) e) →
+    ∀ selection : ExtractionChoice p primitives (FullLocalSelected keys),
+    (∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e) →
     (∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e) →
-    Published key result incumbent ReplaySelected (FullLocalSelected keys) := by
-  intro cut incumbent security extract
+    Published key result incumbent ReplaySelected selection.Chosen := by
+  intro cut incumbent selection security extract
   have before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active := by
     rw [keysSelected, atCut]
     exact .step prior localCut
@@ -81,7 +84,7 @@ example {p providers realize limit book key result keys parent issued input edge
       simpa only [List.length_map, List.length_nil] using length)
     simp [empty]
   exact publishFullLocal laws keysSelected pedersen hash cut incumbent old before contenders
-    (by simp [Nat.sub_eq_zero_of_le withinCut]) ran success security extract
+    (by simp [Nat.sub_eq_zero_of_le withinCut]) ran success selection security extract
 
 /-- Provider and circuit meanings are separate from receipt association on
 the native route. The bound is on the returned state, not the contender. -/
@@ -97,7 +100,8 @@ theorem native_selected
     (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result)
     (success : result.status = .published)
-    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result NativeSelected e)
+    (selection : ExtractionChoice p primitives NativeSelected)
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
     (extract : ∀ e, ReplayScope book key result e → NativeOpeningSecurity p primitives e) :
     ∃ edges live, History base (Inventory.initial notes) result.book.current.active edges live ∧
       assetValue result.book.current.active.state live ≤
@@ -105,7 +109,7 @@ theorem native_selected
           seedCredit base.state result.book.current.active.state := by
   obtain ⟨_, _, prior, _, _, fresh, live, _, path, _⟩ :=
     publishNative laws pedersen cut incumbent old (fun tip mem => stored_total (contenders tip mem))
-      withinCut ran success security extract
+      withinCut ran success selection security extract
   exact ⟨prior ++ fresh, live, path.history, path.history.noAdditionalInflation cut.openings.valid (Int.le_refl _)⟩
 
 end Downstream.MonetaryPublication

@@ -804,6 +804,11 @@ initial public-versus-opened discrepancies are not repaired by activation.
 The incumbent `ExtractedSuffix` records the ordered openings, including
 zero-valued creations. Rewind keeps its actual prefix. On the fresh suffix
 each route derives the accounting rows from the original proof sites.
+Fix one `ExtractionChoice` per replay. Its input is proof that an
+authorized family exists for the edge; `Chosen.unique` keeps the same
+family for creator lookup, spending and balance. Exclusions need only
+hold for those choices. Sapling authorities compare the normalized note
+opening, position and key, not unrelated raw witness fields.
 Extraction, Binding, path and key consistency, actual provider meanings
 and the selected Sapling setup remain premises. `Published` exposes the
 fresh sites, per-pool `CutAgreement` and conservation at the returned tip.

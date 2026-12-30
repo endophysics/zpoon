@@ -74,20 +74,23 @@ structure OpeningSecurity (h : Branch.Interpreters) (p : Primitives) (base : Bra
     (SaplingOpening.outputCommitment o).u = w.oldCommitment.u →
     ¬ SaplingOpening.ExtractionAmbiguity o w ∧ ¬ SaplingOpening.BindingFailure o w
   saplingKey : ∀ {s i w n o oi canonical}, SaplingSpendSource family.sapling s i w → w.value ≠ 0 →
-    (SelectedSaplingOutput inventory n o ∨ n ∈ notes) → SaplingCreatorAtAnchor parent i n →
+    ((∃ selected, SelectedSaplingOutput inventory n selected ∧ SaplingAuthorityMatches selected o) ∨ n ∈ notes) →
+    SaplingCreatorAtAnchor parent i n →
     authority n.occurrence = .sapling o oi canonical →
     SpendMeaning Zcash.Pools.Sapling.Statement.Coordinates.group Zcash.Pools.Sapling.Statement.Concrete.primitives oi canonical →
     SaplingOpening.Agrees o w → SaplingOpening.Agrees o canonical →
     w.path.position.toNat = n.occurrence.position → canonical.path.position.toNat = n.occurrence.position →
     SaplingNullifier.KeyConsistent w canonical
   /-- The canonical Sapling authority is an additional witness to the key of
-  this already selected creation. Its path position is used only to compare
-  the nullifier preimages, not to choose the creation. -/
+  this already selected creation. Its registered Output represents the
+  same note opening, and its path position compares nullifier preimages
+  without choosing the creation. -/
   saplingAuthority : ∀ {s i w n o}, SaplingSpendSource family.sapling s i w → w.value ≠ 0 →
     SelectedSaplingOutput inventory n o → SaplingCreatorAtAnchor parent i n → w.path.position.toNat = n.occurrence.position →
-    SaplingOpening.Agrees o w → ∃ oi canonical, authority n.occurrence = .sapling o oi canonical ∧
+    SaplingOpening.Agrees o w → ∃ registered oi canonical, authority n.occurrence = .sapling registered oi canonical ∧
+      SaplingAuthorityMatches o registered ∧
       SpendMeaning Zcash.Pools.Sapling.Statement.Coordinates.group Zcash.Pools.Sapling.Statement.Concrete.primitives oi canonical ∧
-      SaplingOpening.Agrees o canonical ∧
+      SaplingOpening.Agrees registered canonical ∧
       canonical.path.position.toNat = n.occurrence.position
   actionBinding : ∀ {pool s r i w n use aux}, ActionSpendSource family.actions pool s r i w → w.oldValue ≠ 0 →
     SelectedActionOutput inventory n use aux → ActionCreatorAtAnchor parent pool i n →
@@ -236,12 +239,19 @@ private theorem CreatorInventory.resolveSapling (history : CreatorInventory h p 
           .sapling atTx origin.atOutput selected atOpening identity rfl⟩
       have wire := saplingWire output decode
       have ex := saplingPoint (wire.symm.trans origin.encoded)
-      have agrees := saplingAgree ex (security.saplingBinding source positive (.inl actual) anchored rfl ex)
-      obtain ⟨inputs, canonical, owner, canonicalRel, canonicalAgrees, pos⟩ :=
+      have exclusions := security.saplingBinding source positive (.inl actual) anchored rfl ex
+      have agrees := saplingAgree ex exclusions
+      obtain ⟨registeredOutput, inputs, canonical, owner, same, canonicalRel, canonicalAgrees, pos⟩ :=
         security.saplingAuthority source positive actual anchored rfl agrees
-      exact ⟨n, member, .sapling parent_eq anchored (source.relabel _) rfl rfl owner
-        (.sapling rfl wire rfl canonicalAgrees pos canonicalRel) agrees
-        (security.saplingKey source positive (.inl actual) anchored owner canonicalRel agrees canonicalAgrees rfl pos)⟩
+      have registeredWire : n.commitment = SC (SaplingOpening.outputCommitment registeredOutput).u :=
+        wire.trans (congrArg (fun pt : Zcash.Pools.Sapling.Statement.Point => SC pt.u) same.point)
+      have certified : InitialOpening p n (.sapling registeredOutput inputs canonical) :=
+        .sapling rfl registeredWire same.value canonicalAgrees pos canonicalRel
+      have key := security.saplingKey source positive (.inl ⟨o, actual, same⟩) anchored owner canonicalRel
+        (same.agrees agrees) canonicalAgrees rfl pos
+      exact ⟨n, member, SourceOpenedConsumption.saplingOfCreator parent_eq registered decoded origin
+        (source.relabel _) prior.family.sapling block selected atOpening rfl owner certified same
+        exclusions.1 exclusions.2 key⟩
 
 private theorem CreatorInventory.resolveAction (history : CreatorInventory h p base notes witnesses authority parent current)
     (trees : RegisteredTrees h parent) (parent_eq : parent.state = e.before) (installed : Installation e)
