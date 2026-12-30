@@ -1,5 +1,116 @@
 {
+  "Zcash.Chain.Historical.Ironwood.LocalOpened": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.actionAt": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.atTx": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.balance": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.bases": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.casesOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.contribution": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.extracted": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.fold": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.inputs": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.installed": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.lifecycle": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.lifecycleBalance": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.mk": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.mk._flat_ctor": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.net": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.originOrFailure": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.original": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.present": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.rec": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.recOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.rules": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.signatures": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.source": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Chain.Historical.Ironwood.contribution": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.localAlternatives": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.openFinishedBundle": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Ironwood.openLocalBundle": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
@@ -401,6 +512,24 @@
   "Zcash.Validation.Historical.Ironwood.FormalUse.toSelectedUse": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
+  "Zcash.Validation.Historical.Ironwood.Local.check_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.formal": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.supported": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalDecision.check_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.Replay.runInput_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.Replay.runInput_iff_local": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Validation.Historical.Ironwood.Replay.runInput_sound": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
@@ -414,6 +543,9 @@
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.formalOfMixedStep": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.historicalLocalIronwood_source": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.publish_sound": [

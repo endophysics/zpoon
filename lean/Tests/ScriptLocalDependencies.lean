@@ -2361,6 +2361,7 @@ import all Zcash.Primitives.Groth16.Keys
 import all Zcash.Primitives.Groth16.Types
 import all Zcash.Primitives.Groth16.Verifier.Accumulator
 import all Zcash.Primitives.Groth16.Verifier.Exec
+import all Zcash.Primitives.Ironwood.Input
 import all Zcash.Primitives.Jubjub.GroupHash
 import all Zcash.Primitives.Jubjub.GroupHash.Generators
 import all Zcash.Primitives.Jubjub.GroupHash.SignatureBases
@@ -2407,6 +2408,7 @@ import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
+import all Zcash.Runtime.Historical.Ironwood
 import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.NoteTree
@@ -2438,6 +2440,9 @@ import all Zcash.Validation.Historical.ConcreteShaExec
 import all Zcash.Validation.Historical.ConcreteShaProofs
 import all Zcash.Validation.Historical.ConcreteSinsemilla
 import all Zcash.Validation.Historical.ConcreteSproutCompletionProofs
+import all Zcash.Validation.Historical.Ironwood.Input
+import all Zcash.Validation.Historical.Ironwood.LocalAuthorization
+import all Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Zcash.Validation.Historical.IronwoodRecoveryOwnership
 import all Zcash.Validation.Historical.IronwoodRecoveryProofs
 import all Zcash.Validation.Historical.JoinSplitMeaning

@@ -1,9 +1,9 @@
 {
   "certificates": [],
-  "client": "401094a560ec0dfac0313cd869a8c4205dcfae6c6f5a9504dcd37c94e42818a6",
+  "client": "487955a37e131f8ee2cf61ae4432c1f6f95f0c7cf5c65f57a85904cc63f2c770",
   "dependency": {
     "count": 188,
-    "sha256": "9aa9123ffa8ea402da05fefe19a653a3b360df9345652178c8544154e638e734"
+    "sha256": "8fab531954f66a08becc7b676e16e246c10d4fc54ceaa1f4c4381d23a90ccc41"
   },
   "endpoints": [
     [
@@ -22,8 +22,8 @@
   ],
   "exporter": "de7112db5aaecac62ad45834643951bfb75cc0f337ff7e251ca802abe869a2c9",
   "loaded": {
-    "count": 4339,
-    "sha256": "10e8a3caa0724ea0e94db5ca6aa4ff3c6b62db2a8a915cddf43368093e47bb19"
+    "count": 4340,
+    "sha256": "0252214ffaa3449e3715cafe872d0d32d6c8d90cfd3768b9541ee2c832e70177"
   },
   "lowerings": [
     [
@@ -5081,19 +5081,19 @@
     ]
   ],
   "override": {
-    "count": 68,
-    "sha256": "edbb4decb65db59c629046d7bf014be33b74acbf92546eae274e2e83902f3cdf"
+    "count": 69,
+    "sha256": "a3bcece1d88dfe620eb15b5a643bd5bf4c8cb25cdeebab3deacb2ffc61b5b1b0"
   },
-  "packageConfig": "7a37c1de57c7dec431018dda6801619abec2ca53a5e86038abb4ae4eb7307f31",
+  "packageConfig": "5dd968be6d3cfc4769543b3e990c063c1552bca2cb5b488b23a574b1747bb033",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
-    "count": 3950,
-    "sha256": "7d241cbeaa55b4da59c13a45384a738f70a9c399a8e6caf2b6afb9d6a6530c39"
+    "count": 3953,
+    "sha256": "c61270d243f4d1e930bbc175c67eb1612d9c606a5e66a63ba11d8545e6858940"
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
-    "count": 168,
-    "sha256": "88d5750e6841113814d4b0da0cba84b229cd35f5acfb40308db3d14071072359"
+    "count": 169,
+    "sha256": "3e9e34b8114ca744688df2759aa6d16fe48731e7f0b06fb3e2de6ef776cd0665"
   },
   "statements": {
     "count": 1,
