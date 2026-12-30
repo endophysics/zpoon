@@ -68,6 +68,18 @@ theorem LocalReplay.edge {m localKeys image n edge} (h : LocalReplay m localKeys
   have active : image.recent ≠ [] := by intro nil; simp [nil] at hit
   exact retainedLocalEdge h.historical initial (h.activation active) h.modern hit
 
+private theorem greatestOfNomination {book tip} (selected : Selection.nominate book = .ok tip)
+    (totals : ∀ t ∈ Selection.eligible book, Selection.SourceTotal t.path.image.past
+      (t.path.image.recent.map RetainedCore.Edge.source) (Selection.score t)) :
+    Selection.Greatest (Selection.roster book) tip := by
+  have best := Selection.Registry.winner_best (Selection.Registry.nomination selected).1
+  obtain ⟨known, allowed⟩ := Selection.Registry.eligible_iff.mp best.1
+  refine ⟨known, allowed, Selection.score tip, totals tip best.1, ?_⟩
+  intro u known policy work total
+  have eligible := Selection.Registry.eligible_iff.mpr ⟨known, policy⟩
+  rw [Selection.SourceTotal.unique total (totals u eligible)]
+  exact best.2 u eligible
+
 /-- Deterministic/strict IO publication reopens only the returned replayed
 image. The check readback is for the exact validator that returned `out`. -/
 theorem publishIO_localReplay {m localKeys v book key result}
@@ -75,11 +87,14 @@ theorem publishIO_localReplay {m localKeys v book key result}
     (boundary : LocalReplayBoundary m localKeys v)
     (modern : ∀ session q out, Returned (v.modern session q) (.ok out) →
       Preserves (ProtocolPedersen.meaning m) q out.after)
+    (totals : ∀ t ∈ Selection.eligible book, Selection.SourceTotal t.path.image.past
+      (t.path.image.recent.map RetainedCore.Edge.source) (Selection.score t))
     (rewound : ∀ tip base, Selection.nominate book = .ok tip →
       Selection.rewind book.current.session book.current.generation book.current.active
         (Selection.handles book.current.active tip.path) = .ok base → LocalReplay m localKeys base.image) :
-    ∃ tip, Selection.nominate book = .ok tip ∧ key = Selection.ticket book tip ∧
-      Selection.Matches result.book.current.active tip.path ∧ LocalReplay m localKeys result.book.current.active.image := by
+    ∃ tip, Selection.Greatest (Selection.roster book) tip ∧ Selection.nominate book = .ok tip ∧
+      key = Selection.ticket book tip ∧ Selection.Matches result.book.current.active tip.path ∧
+      LocalReplay m localKeys result.book.current.active.image := by
   obtain ⟨_,_,executed⟩ := ran
   obtain ⟨tip,base,next,selected,keyEq,cut,replayed,installed,agrees,_⟩ := Selection.publishIO executed success
   have same : result.book.current.active = next.active := by rw [installed]; split <;> rfl
@@ -90,7 +105,8 @@ theorem publishIO_localReplay {m localKeys v book key result}
     cases observed with
     | historical checked lane returned => exact .historical checked lane returned
     | modern checked lane _ returned => exact .modern checked lane returned (modern _ _ _ returned))
-  exact ⟨tip,selected,keyEq,agrees,same ▸ LocalReplay.replayed boundary (rewound tip base selected cut) source⟩
+  exact ⟨tip, greatestOfNomination selected totals, selected, keyEq, agrees,
+    same ▸ LocalReplay.replayed boundary (rewound tip base selected cut) source⟩
 
 private theorem replayedOutside {m v first xs next}
     (ran : Selection.Replayed (@Selection.install)
@@ -124,15 +140,19 @@ theorem publishIO_batchLocalReplay {m localKeys v book key result}
     (readback : ∀ session q out, Returned (v.modern session q) (.ok out) →
       ¬ TranscriptBad out.batch → Preserves (ProtocolPedersen.meaning m) q out.after)
     (safe : ¬ TranscriptBad result.book.current.active.image.batch)
+    (totals : ∀ t ∈ Selection.eligible book, Selection.SourceTotal t.path.image.past
+      (t.path.image.recent.map RetainedCore.Edge.source) (Selection.score t))
     (rewound : ∀ tip base, Selection.nominate book = .ok tip →
       Selection.rewind book.current.session book.current.generation book.current.active
         (Selection.handles book.current.active tip.path) = .ok base → LocalReplay m localKeys base.image) :
-    ∃ tip, Selection.nominate book = .ok tip ∧ key = Selection.ticket book tip ∧
-      Selection.Matches result.book.current.active tip.path ∧ LocalReplay m localKeys result.book.current.active.image := by
+    ∃ tip, Selection.Greatest (Selection.roster book) tip ∧ Selection.nominate book = .ok tip ∧
+      key = Selection.ticket book tip ∧ Selection.Matches result.book.current.active tip.path ∧
+      LocalReplay m localKeys result.book.current.active.image := by
   obtain ⟨_,_,executed⟩ := ran
   obtain ⟨tip,base,next,selected,keyEq,cut,replayed,installed,agrees,_⟩ := Selection.publishIO executed success
   have same : result.book.current.active = next.active := by rw [installed]; split <;> rfl
   have source := replayedOutside replayed readback (by simpa only [same] using safe)
-  exact ⟨tip,selected,keyEq,agrees,same ▸ LocalReplay.replayed boundary (rewound tip base selected cut) source⟩
+  exact ⟨tip, greatestOfNomination selected totals, selected, keyEq, agrees,
+    same ▸ LocalReplay.replayed boundary (rewound tip base selected cut) source⟩
 
 end Zcash.Experimental.NU8.Acceptance.SaplingLifecycle

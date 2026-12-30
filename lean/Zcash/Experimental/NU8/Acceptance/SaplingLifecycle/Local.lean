@@ -123,6 +123,26 @@ theorem CircuitSpend.localInstalledBalance {r : BalanceReturns V7CircuitTranscri
         ((work.effects.rows.drop (i+1)).map (·.balance .sapling)).sum) :=
   spent.installedBalance binding use.bundle.protocolBinding
 
+/-- The selected local Binding judgment also closes the full per-row
+accounting readback, retaining the actual checked gross and pool steps. -/
+theorem CircuitSpend.localInstalledNet {r : BalanceReturns V7CircuitTranscript} {build auth trees mmr}
+    (spent : CircuitSpend use (artifact := artifact) r.assignments assignment raw)
+    (step : Transition (ProtocolPedersen.meaning (SaplingLocal.meaning localKeys m))
+      q child build c work replies auth trees mmr)
+    (binding : V7BalanceSecurity use.bundle.circuitTranscript r) :
+    ∃ economic, c.prepared.proposal.economics.rows[i]? = some economic ∧ economic.resolved = row ∧
+      economic.flows = {Fees.flows7 v.shielded with transparent := row.flow} ∧
+      economic.flows.sapling = Zcash.Accounting.PoolEffects.Flow.ofBalance (projectAssignment assignment).net ∧
+      economic.flows.deltas.sapling = -(projectAssignment assignment).net ∧
+      SourceMoney q.before.profile.consensus (economic.gross Zcash.Accounting.PoolEffects.Flow.release) ∧
+      SourceMoney q.before.profile.consensus (economic.gross Zcash.Accounting.PoolEffects.Flow.deposit) ∧
+      Coins.EconomicPoolSteps q.before.profile.consensus q.before.balances.physical
+        c.prepared.proposal.economics.rows child.balances.physical ∧
+      child.sapling.valueBalance = q.before.sapling.valueBalance +
+        (Zcash.Accounting.PoolEffects.Deltas.sum
+          (c.prepared.proposal.economics.rows.map fun e => e.flows.deltas)).sapling :=
+  spent.installedNet step binding use.bundle.protocolBinding
+
 /-- Select the positive creator on either side of activation. A V7 creator's
 proof checks come from its own local transition, not the spender's or a
 caller-supplied verification result. -/
