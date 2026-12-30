@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check full-local historical authorization on the captured H420–426 suffix.
+"""Check historical authorization routes on the captured H420–426 suffix.
 
 The workers accept only checked genesis, so replay the captured H1–419 bootstrap
 once per worker session. Reuse both mined signature controls, the mined H421
@@ -15,11 +15,11 @@ import sys
 if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ironwood_comparison_controls import (FLAGS, PURE_OK, SNAPSHOT, Wire, bind_mutation,
-                                          installed, negative_template, route, supply)
+from ironwood_comparison_controls import (FLAGS, PURE_OK, SNAPSHOT, STATES, Wire, bind_mutation,
+                                          causal_context, installed, negative_template, route, select, supply)
 from ironwood_local_controls import (BOUNDARY, FIXTURES, FULL, GATE, GUARD, INDEX_SHA, NEW, PROFILE,
                                     SIGNATURE_CONTROLS, body, check_action_sites, check_mined_signature,
-                                    digest, equal, frame_with, header, load_prefix, mined_signature_controls, mutation,
+                                    digest, equal, frame_with, header, load_prefix, local_sites, mined_signature_controls, mutation,
                                     observe_original_state, only, raw, records, require, rows, sapling_sites,
                                     source, tip, wire)
 from redpallas.primitive import verify
@@ -27,6 +27,7 @@ from utxo_provenance_reference import read_original
 from work_reference import total_work
 
 FULL_FLAG = '--local-action-authorization'
+PROOF_FLAG = '--local-ironwood'
 SIGNATURE_INVALID = 'local-action-signature-invalid'
 PROOF_INVALID = 'local-ironwood-invalid'
 LAST = 426
@@ -61,13 +62,17 @@ def signature_substitution(originals):
     return mutation(originals, 420, 0, 'ironwood', 'spend', 'foreign-key-message', replace=signature, action=0)
 
 
-def prepare(run, proof_negative, profile):
-    init, originals = load_prefix(run / 'inputs', LAST)
+def prepare(run, proof_negative, profile, last):
+    init, originals = load_prefix(run / 'inputs', last)
     equal(digest(profile), init['profileSha256'], 'original consensus profile')
     equal(digest(run / 'prefix.index.jsonl'), INDEX_SHA, 'original configured prefix index')
     equal(digest(proof_negative), PROOF_NEGATIVE_SHA, 'original mined proof control')
+    return init, originals, proof_negative.read_bytes()
+
+
+def prepare_full(run, originals, proof):
     good = originals['h421']
-    proof, _, _ = bind_mutation(good, negative_template(good), proof_negative.read_bytes())
+    proof, _, _ = bind_mutation(good, negative_template(good), proof)
     signed = mined_signature_controls(originals, run / 'signature-controls')
     negatives = {name: frame for name, (_, frame) in signed.items()}
     negatives.update(proof=proof, foreign=signature_substitution(originals))
@@ -97,7 +102,7 @@ def prepare(run, proof_negative, profile):
         require(block.block_hash != tip(f), f'fast{h} must be a distinct occurrence')
         fork[h] = replace_source(f | {'request': f['request'] | {'id': f'fast{h}'}}, data)
         parents = block.block_hash
-    return init, originals, negatives, fork
+    return negatives, fork
 
 
 def bound_jobs(original, frame, history=None):
@@ -244,17 +249,97 @@ def historical(channel, init, originals, healthy, bad):
     return seen
 
 
-def comparison(channel, originals, reference, full):
+def native_signature_receipt(channel, frame):
+    block = causal_context('h420', frame)
+    projected = channel.ask(dict(schemaVersion=2, command='project', rawBlock=raw(frame).hex()))
+    equal([projected['schemaVersion'], projected['outcome'],
+           select(projected['block'], ('hash', 'parentHash', 'rawSha256'))],
+          [2, 'ok', dict(hash=block.block_hash, parentHash=block.parent_hash, rawSha256=block.raw_sha256)],
+          'native signature request uses the exact original H420')
+    job = only(rows(frame), 15)['job'] | {'kind': FULL[15][1]}
+    reply = channel.ask(dict(schemaVersion=2, command='execute', jobs=[job]))
+    equal([reply['schemaVersion'], reply['outcome']], [2, 'ok'], 'native signature-only execution')
+    receipt, = reply['receipts']
+    equal(select(receipt, ('job', 'ok', 'code', 'proofs', 'spendSignatures', 'bindingSignatures')),
+          dict(job=job, ok=True, code='ok', proofs=0, spendSignatures=1, bindingSignatures=1),
+          'H420 genuine native SpendAuth and Binding receipt without a proof verdict')
+    require('actionAuthorization' not in receipt, 'signature-only reply carried combined authorization')
+    return receipt
+
+
+def reference_step(channel, frame, parent, status='ok', *, retain=True):
+    reply = channel.ask(frame, retain=retain)
+    equal(select(reply, ('provider', 'request', 'receivedAt', 'status', 'before')),
+          dict(provider='lean-staged', request=frame['request'], receivedAt=frame['receivedAt'],
+               status=status, before=parent['installed']), 'causal reply to original worker request')
+    if status == 'ok':
+        installed(reply, frame)
+    return reply
+
+
+def reference_prefix(channel, init, originals, mode):
     start = channel.ask()
-    route(start, 'compare')
-    previous = start['installed']
+    if mode == PROOF_FLAG[2:]:
+        equal(start['ironwoodProofMode'], mode, 'proof-only authorization selected')
+        route({k: v for k, v in start.items() if k != 'ironwoodProofMode'}, 'default')
+    else:
+        route(start, mode)
+    equal([start['initialization']['outcome'], start['installed']['height'], start['installed']['tip']],
+          ['initialized', 0, init['block']['hash']], 'checked original genesis')
+    previous = start
     for h in range(1, BOUNDARY):
         frame = originals[f'h{h}']
-        reply = channel.ask(frame, retain=False)
-        equal([reply['status'], reply['before'], reply['localAction']], ['ok', previous, []],
-              f'comparison uses native authorization in the captured bootstrap H{h}')
-        installed(reply, frame)
-        previous = reply['installed']
+        reply = reference_step(channel, frame, previous, retain=False)
+        if mode != 'default':
+            equal([reply['receiptJobs'], reply['localAction']], [original_jobs(frame), []],
+                  f'{mode} preserves native authorization in the captured bootstrap H{h}')
+        previous = reply
+    return previous
+
+
+def native_default(channel, init, originals, reference):
+    parent = reference_prefix(channel, init, originals, 'default')
+    first, healthy, refused, _ = reference
+    at420 = reference_step(channel, first, parent)
+    route(at420, 'default')
+    equal([at420['preparedJobs'], at420['pureFinish']], [original_jobs(first), PURE_OK],
+          'default H420 consumed the genuine combined native schedule')
+    cut = channel.ask(SNAPSHOT)
+    equal(cut['modern'], at420['modern'], 'published H420 parent')
+
+    rejection = reference_step(channel, refused, at420, 'refused')
+    route(rejection, 'default')
+    equal(rejection['preparedJobs'], bound_jobs(originals['h421'], refused), 'exact H421 native refusal schedule')
+    equal(select(rejection, ('kind', 'code', 'retained', 'pureFinish')),
+          dict(kind='complete', code='historical-receipts', retained=True, pureFinish=dict(status='staged-refused')),
+          'real H421 native refusal')
+    equal([select(rejection, STATES), channel.ask(SNAPSHOT)], [select(at420, STATES), cut],
+          'native refusal retained the complete H420 parent')
+
+    # A refused candidate consumes a transport job, not a chain height.
+    healthy = healthy | {'request': healthy['request'] | {'job': BOUNDARY + 2}}
+    continued = reference_step(channel, healthy, at420)
+    route(continued, 'default')
+    equal([continued['preparedJobs'], continued['pureFinish']], [original_jobs(healthy), PURE_OK],
+          'default H421 healthy continuation consumed the genuine native schedule')
+    equal(channel.ask(SNAPSHOT)['modern'], continued['modern'], 'published healthy continuation')
+    return at420, continued['modern']['tip']
+
+
+def proof_only(channel, init, originals, first, signature, at420):
+    parent = reference_prefix(channel, init, originals, PROOF_FLAG[2:])
+    frame = frame_with(first, [signature if r['job']['kind'] == 15 else r for r in rows(first)])
+    reply = reference_step(channel, frame, parent)
+    equal([reply['ironwoodProofMode'], reply['preparedJobs'], reply['receiptJobs'], reply['pureFinish']],
+          [PROOF_FLAG[2:], original_jobs(first), original_jobs(frame), PURE_OK],
+          'proof-only H420 computed the local proof and retained the genuine native signatures')
+    local_sites(frame, reply['localAction'], first)
+    equal(select(reply, STATES), select(at420, STATES), 'proof-only and native authorization installed the same H420')
+    return reply['modern']['tip']
+
+
+def comparison(channel, init, originals, reference, full):
+    reference_prefix(channel, init, originals, 'compare')
 
     def submit(frame, job, status):
         reply = channel.ask(frame | {'request': frame['request'] | {'job': job}})
@@ -390,7 +475,7 @@ def check_trace(path, expected):
     equal(sorted(seen), sorted(expected), 'every checked and freshly rechecked retained occurrence observed')
 
 
-def exercise(args, init, originals, negatives, fork):
+def exercise(args, init, originals, proof, full_fixtures):
     out = args.output
     out.mkdir(parents=True)
     gate = out / 'residual-native'
@@ -404,45 +489,48 @@ def exercise(args, init, originals, negatives, fork):
                               '--prefix-index', args.local_action_run / 'prefix.index.jsonl')]
     history = [str(x) for x in (args.history, args.sha, args.blake)]
     tail = [*FLAGS, str(initialization), '--note-tree', str(gate)]
-    branch = [str(x) for x in (args.branch, args.sha, args.blake, gate, initialization, 'local')]
 
     def wire_session(label, command):
         return Wire(out / label, command, env=env, timeout=args.timeout).open()
 
-    missing = str(out / 'must-not-open')
-    incompatible = (FULL_FLAG, '--local-ironwood', '--compare-ironwood')
-    for command, extras, rest in [
-        ([history[0], missing, missing], (*incompatible, '--redpallas-history'), [*FLAGS, missing, '--note-tree', missing]),
-        ([branch[0], missing, missing, missing, missing, 'local'], incompatible, []),
-    ]:
-        for flag in extras:
-            done = subprocess.run([*command, FULL_FLAG, flag, *rest], capture_output=True, input=b'', env=env, timeout=10)
-            equal([done.returncode, len(done.stdout)], [2, 0], flag + ': conflicting selection refused before dispatch')
-    require(not operations.exists(), 'a conflicting selection dispatched a native operation')
-    with wire_session('default-start', [*history, *tail]) as channel:
-        default = channel.ask()
-        route(default, 'default')
-        equal(default['initialization']['outcome'], 'initialized', 'unmodified default dispatch reaches genesis')
-    with wire_session('proof-only-start', [*history, '--local-ironwood', *tail]) as channel:
-        proof_only = channel.ask()
-        equal([proof_only['initialization']['outcome'], proof_only['ironwoodProofMode']],
-              ['initialized', 'local-ironwood'], 'proof-only selection remains distinct from full authorization')
+    if full_fixtures is not None:
+        branch = [str(x) for x in (args.branch, args.sha, args.blake, gate, initialization, 'local')]
+        missing = str(out / 'must-not-open')
+        incompatible = (FULL_FLAG, PROOF_FLAG, '--compare-ironwood')
+        for command, extras, rest in [
+            ([history[0], missing, missing], (*incompatible, '--redpallas-history'), [*FLAGS, missing, '--note-tree', missing]),
+            ([branch[0], missing, missing, missing, missing, 'local'], incompatible, []),
+        ]:
+            for flag in extras:
+                done = subprocess.run([*command, FULL_FLAG, flag, *rest], capture_output=True, input=b'', env=env, timeout=10)
+                equal([done.returncode, len(done.stdout)], [2, 0], flag + ': conflicting selection refused before dispatch')
+        require(not operations.exists(), 'a conflicting selection dispatched a native operation')
+
     with wire_session('native-reference', native) as channel:
-        reference = supply(channel, None, init, originals['h420'], originals['h421'],
-                           lambda *_: raw(negatives['proof']))
-    with wire_session('native-residual', [*native, '--without-sapling-batch', GUARD]) as channel:
-        healthy, alternative, bad = native_residual(channel, init, originals, negatives, fork, reference)
-    with wire_session('historical-full', [*history, '--local-sapling', FULL_FLAG, *tail]) as channel:
-        full = historical(channel, init, originals, healthy, bad)
-    with wire_session('historical-compare', [*history, '--compare-ironwood', *tail]) as channel:
-        comparison(channel, originals, reference, full)
-    with wire_session('retained-full', [*branch, '--local-sapling', FULL_FLAG]) as channel:
-        trace, retained_tip = retained(channel, init, originals, healthy, alternative, bad)
-    check_trace(out / 'retained-full' / 'stderr', trace)
+        signature = native_signature_receipt(channel, originals['h420'])
+        reference = supply(channel, None, init, originals['h420'], originals['h421'], lambda *_: proof)
+    with wire_session('historical-default', [*history, *tail]) as channel:
+        at420, default_tip = native_default(channel, init, originals, reference)
+    with wire_session('historical-proof-only', [*history, PROOF_FLAG, *tail]) as channel:
+        proof_only_tip = proof_only(channel, init, originals, reference[0], signature, at420)
+    result = dict(status='ok', defaultTip=default_tip, proofOnlyTip=proof_only_tip)
+
+    if full_fixtures is not None:
+        negatives, fork = full_fixtures
+        with wire_session('native-residual', [*native, '--without-sapling-batch', GUARD]) as channel:
+            healthy, alternative, bad = native_residual(channel, init, originals, negatives, fork, reference)
+        with wire_session('historical-full', [*history, '--local-sapling', FULL_FLAG, *tail]) as channel:
+            full = historical(channel, init, originals, healthy, bad)
+        with wire_session('historical-compare', [*history, '--compare-ironwood', *tail]) as channel:
+            comparison(channel, init, originals, reference, full)
+        with wire_session('retained-full', [*branch, '--local-sapling', FULL_FLAG]) as channel:
+            trace, retained_tip = retained(channel, init, originals, healthy, alternative, bad)
+        check_trace(out / 'retained-full' / 'stderr', trace)
+        result.update(historicalTip=full[LAST]['modern']['tip'], retainedTip=retained_tip)
     ops = set(operations.read_text().splitlines())
     require(ops and ops <= {'--script-primitive-lines', '--note-tree-lines', '--sapling-tree-lines'},
             'worker child provider made an out-of-scope request')
-    return dict(status='ok', historicalTip=full[LAST]['modern']['tip'], retainedTip=retained_tip)
+    return result
 
 
 def main():
@@ -451,17 +539,26 @@ def main():
         parser.add_argument('--' + name, type=lambda s: Path(s).resolve())
     for name in ('local-action-run', 'proof-negative'):
         parser.add_argument('--' + name, required=True, type=lambda s: Path(s).resolve())
-    parser.add_argument('--prepare-only', action='store_true', help='check the captured original-byte inputs without launching any actors')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--prepare-only', action='store_true', help='check the captured original-byte inputs without launching any actors')
+    scope.add_argument('--default-and-proof-only', action='store_true',
+                       help='run only the default/native H420–421 and --local-ironwood H420 scenarios')
     parser.add_argument('--timeout', type=int, default=900, help='per-process bound in seconds')
     args = parser.parse_args()
     args.profile = args.profile or Path(__file__).resolve().parents[1] / PROFILE
-    if not args.prepare_only and not all((args.history, args.branch, args.sha, args.blake, args.native, args.output)):
-        parser.error('execution needs --history --branch --sha --blake --native --output')
-    fixtures = prepare(args.local_action_run, args.proof_negative, args.profile)
+    if not args.prepare_only:
+        if not all((args.history, args.sha, args.blake, args.native, args.output)):
+            parser.error('execution needs --history --sha --blake --native --output')
+        if not args.default_and_proof_only and args.branch is None:
+            parser.error('full execution also needs --branch')
+    last = BOUNDARY + 1 if args.default_and_proof_only else LAST
+    init, originals, proof = prepare(args.local_action_run, args.proof_negative, args.profile, last)
+    full_fixtures = None if args.default_and_proof_only else prepare_full(args.local_action_run, originals, proof)
     if args.prepare_only:
-        print(wire(dict(status='prepared', prefix=BOUNDARY - 1, last=LAST, negatives=sorted(fixtures[2]))), end='')
+        negatives, _ = full_fixtures
+        print(wire(dict(status='prepared', prefix=BOUNDARY - 1, last=LAST, negatives=sorted(negatives))), end='')
     else:
-        print(wire(exercise(args, *fixtures)), end='')
+        print(wire(exercise(args, init, originals, proof, full_fixtures)), end='')
 
 
 if __name__ == '__main__':
