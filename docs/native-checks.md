@@ -273,7 +273,10 @@ INDEX --fail-covered-action-proof` refuses any submitted kind 11 or 15 at
 the covered heights with an operational error before processing the
 schedule. Header, script, history, tree and recovery operations, and kinds
 18 and 19, remain available. Combine with `--without-sapling-batch` for the
-joint local mode. Native guard refusal is not a consensus verdict.
+joint local mode. Guarded frames also report `coveredProofCalls`, the
+cumulative count at entry to Zebra's post-NU6.3 combined verifier, even
+if called under a different job kind. Every frame, including close, must
+report zero. Native guard refusal is not a consensus verdict.
  
 `tools/ironwood_local_controls.py` consumes the pinned configured H0–428
 history and its selected H429 sibling, checks fresh residuals for the
@@ -282,6 +285,10 @@ covered cases and replays local historical and retained workers. Pass
 generation pass `--mine historical-nu5-fixture`. The fork retains the exact
 signed transaction bodies and recomputes mined headers against its own
 history roots. Its shorter tip must beat ordinary H428 by cumulative work.
+Pass `--signature-controls DIR` with `binding-auth.raw` and `spend-auth.raw`.
+Their mined headers commit to the one-byte signature changes at H420 and
+H424. Each must reach the matching terminal `completion/native_invalid`
+receipt, leave the parent unchanged and admit the healthy continuation.
 Use `--readback PACKET` to recheck detached inputs, receipt schedules,
 full branch state and the worker observations without running the binaries.
  

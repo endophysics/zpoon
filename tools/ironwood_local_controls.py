@@ -3,7 +3,7 @@
 
 H1–419 are the pinned causal prefix; H420–428 are original candidates with
 fresh residual provider replies. Proof poisons keep the original header to
-test the local proof gate. Opt-in signature controls use separately mined
+test the local proof gate. Signature controls use separately mined
 headers committing to the poisoned authorization, so only the exact residual
 signature job fails. The published H429 sibling is separately mined original input.
 """
@@ -145,7 +145,7 @@ def mutation(frames, height, index, pool, field, label, *, replace=None, delta=0
     return original | {'request': request}
 
 
-def poisons(frames, signatures=None):
+def poisons(frames, signatures):
     fixed = source(frames['h415'])[1, 'orchard']['proof']['wireHex']
     foreign = source(frames['h426'])[1, 'ironwood']['proof']['wireHex']
     bad = {
@@ -157,18 +157,17 @@ def poisons(frames, signatures=None):
         'short-ironwood-proof': (420, mutation(frames, 420, 0, 'ironwood', 'proof', 'short-ironwood-proof', delta=-1)),
         'long-ironwood-proof': (420, mutation(frames, 420, 0, 'ironwood', 'proof', 'long-ironwood-proof', delta=1)),
     }
-    if signatures is not None:
-        equal(signature_identities(signatures), {label + '.raw': fixture[-1] for label, fixture in SIGNATURE_CONTROLS.items()},
-              'immutable mined signature controls')
-        for label in SIGNATURE_CONTROLS:
-            height, template = bad[label]
-            original = frames[f'h{height}']
-            data = (signatures / (label + '.raw')).read_bytes()
-            healthy = raw(original)
-            require(data[:68] == healthy[:68], label + ': original version, parent and transaction Merkle root')
-            require(header(data) == header(healthy), label + ': original timestamp and difficulty')
-            require(body(data) == body(raw(template)), label + ': exactly one targeted signature byte changed in the body')
-            bad[label] = height, template | {'request': template['request'] | dict(sourceHex=data.hex(), limit=len(data))}
+    equal(signature_identities(signatures), {label + '.raw': fixture[-1] for label, fixture in SIGNATURE_CONTROLS.items()},
+          'immutable mined signature controls')
+    for label in SIGNATURE_CONTROLS:
+        height, template = bad[label]
+        original = frames[f'h{height}']
+        data = (signatures / (label + '.raw')).read_bytes()
+        healthy = raw(original)
+        require(data[:68] == healthy[:68], label + ': original version, parent and transaction Merkle root')
+        require(header(data) == header(healthy), label + ': original timestamp and difficulty')
+        require(body(data) == body(raw(template)), label + ': exactly one targeted signature byte changed in the body')
+        bad[label] = height, template | {'request': template['request'] | dict(sourceHex=data.hex(), limit=len(data))}
     return bad
 
 
@@ -241,9 +240,17 @@ class Transcript:
         return json.loads(line)
 
 
-def native(transport, profile, frames, bad, init, fork, miner=None, *, mined_signatures=False):
+def native(transport, profile, frames, bad, init, fork, miner=None):
+    covered_calls = None
+
     def ask(command, **fields):
-        return transport.ask(dict(schemaVersion=2, command=command, **fields))
+        nonlocal covered_calls
+        reply = transport.ask(dict(schemaVersion=2, command=command, **fields))
+        # The provider samples the counter at Zebra's verifier, not at
+        # dispatch. Check every frame, including refused schedules and close.
+        covered_calls = reply.pop('coveredProofCalls')
+        require(type(covered_calls) is int and covered_calls == 0, 'covered native verifier entered: ' + command)
+        return reply
 
     def project(frame):
         return ask('project', rawBlock=raw(frame).hex())
@@ -315,7 +322,7 @@ def native(transport, profile, frames, bad, init, fork, miner=None, *, mined_sig
             continue
         original = frames[f'h{height}']
         signature = SIGNATURE_CONTROLS.get(label)
-        identity = read_original(raw(frame)) if mined_signatures and signature is not None else None
+        identity = read_original(raw(frame)) if signature is not None else None
         equal(projected['block']['rawSha256'], sha256(raw(frame)).hexdigest(), label + ': altered original')
         plan = jobs(original, frame, identity=identity)
         failure = None
@@ -345,7 +352,7 @@ def native(transport, profile, frames, bad, init, fork, miner=None, *, mined_sig
               label + ': required original occurrences')
     require(all(r['job']['kind'] not in FULL for frame in output.values() if rows(frame)[0]['job']['height'] >= BOUNDARY
                 for r in rows(frame)), 'covered aggregate authorization leaked into residual replies')
-    return output | {name: frame_with(bad[name][1], []) for name in ('short-ironwood-proof', 'long-ironwood-proof')}
+    return output | {name: frame_with(bad[name][1], []) for name in ('short-ironwood-proof', 'long-ironwood-proof')}, covered_calls
 
 
 def only(items, kind):
@@ -552,7 +559,7 @@ def check_branch_trace(path, expected, frames, selected):
     return observed
  
  
-def branch(actor, frames, selected, init, *, mined_signatures=False):
+def branch(actor, frames, selected, init):
     initial = actor.ask()
     equal([initial['status'], initial['height'], initial['tip']], ['initialized', 0, init['block']['hash']], 'branch genesis')
     gen, rev = 0, 0
@@ -609,9 +616,6 @@ def branch(actor, frames, selected, init, *, mined_signatures=False):
         # Preserve the provider's actual terminal failed prefix. The separately
         # verified tail only confirms no independent primitive also failed.
         terminal = frame_with(frame, receipts[:failed + 1])
-        if not mined_signatures:
-            refusal(label, terminal, parent, 'finish')
-            return
         prepared = issue('prepare', frame=frame_with(frame, []), unchanged=parent, height=parent)
         equal(prepared['jobs'], [r['job'] for r in receipts], label + ': real freshly prepared job order and context')
         equal(prepared['pending'], gen, label + ': prepared occurrence ownership')
@@ -809,8 +813,7 @@ def provenance(output, actors, profile, miner):
                     actors={k: {'path': str(p), 'sha256': digest(p)} for k, p in actors.items()},
                     miner=None if miner is None else {'path': str(miner), 'sha256': digest(miner)})
     signatures = output / SIGNATURE_FOLDER
-    if signatures.is_dir():
-        metadata['signatureControls'] = signature_identities(signatures)
+    metadata['signatureControls'] = signature_identities(signatures)
     return metadata
  
  
@@ -829,7 +832,7 @@ def check_invocations(output, metadata, native_only):
             and Path(index).is_absolute() and Path(index).name == 'prefix.index.jsonl', 'foreign provider profile/index launch')
     equal(metadata['fork'], fork_identities(output / 'fork'), 'changed mined inputs')
     signatures = output / SIGNATURE_FOLDER
-    equal(metadata.get('signatureControls'), signature_identities(signatures) if signatures.is_dir() else None,
+    equal(metadata['signatureControls'], signature_identities(signatures),
           'changed mined signature inputs')
     equal(metadata['prefixIndex'], INDEX_SHA, 'foreign configured prefix identity')
     equal(metadata['sources'], {name: FILES[name] for name in
@@ -855,17 +858,14 @@ def exercise(output, root, actors=None, *, timeout=None, native_only=False, mine
     native_cli = None if not live else [actors['native'], '--primitives', '--profile', profile, '--prefix-index', index,
                                         '--without-sapling-batch', GUARD]
     signatures = output / SIGNATURE_FOLDER
-    mined_signatures = signatures.is_dir()
     with Transcript(output / 'native', native_cli, timeout=timeout).open() as channel:
-        replies = native(channel, profile, frames, poisons(frames, signatures if mined_signatures else None),
-                         init, output / 'fork', miner, mined_signatures=mined_signatures)
+        replies, covered_calls = native(channel, profile, frames, poisons(frames, signatures), init, output / 'fork', miner)
     proof_poisons = ['wrong-revision-orchard', 'bad-mixed-proof', 'foreign-ironwood-proof']
-    result = dict(status='ok', coveredProofCalls=0, freshResidualCandidates=sum(bool(rows(f)) for f in replies.values()),
+    result = dict(status='ok', coveredProofCalls=covered_calls, freshResidualCandidates=sum(bool(rows(f)) for f in replies.values()),
                   scope='configured-original-byte-history' if not native_only else 'fresh-native-primitives-only',
                   forkInputs=fork_identities(output / 'fork'),
                   nativeSignatureRefusals=['binding-auth', 'spend-auth'], strictLengthRefusals=['short-ironwood-proof', 'long-ironwood-proof'])
-    if mined_signatures:
-        result['minedSignatureInputs'] = signature_identities(signatures)
+    result['minedSignatureInputs'] = signature_identities(signatures)
     if native_only:
         return result
     gate = output / 'residual-native'
@@ -879,7 +879,7 @@ def exercise(output, root, actors=None, *, timeout=None, native_only=False, mine
     with Transcript(output / 'history', history_cli, timeout=timeout, env=env).open() as channel:
         result['historical'] = historical(channel, frames, replies, init)
     with Transcript(output / 'branch', branch_cli, timeout=timeout, env=env).open() as channel:
-        cuts, trace = branch(channel, frames, replies, init, mined_signatures=mined_signatures)
+        cuts, trace = branch(channel, frames, replies, init)
     result['branch'] = {name: normalized(cut) if isinstance(cut, dict) and name not in SIGNATURE_CONTROLS else cut
                         for name, cut in cuts.items()}
     result['branchTrace'] = check_branch_trace(output / 'branch/stderr', trace, frames, replies)
@@ -922,6 +922,8 @@ def main():
         return
     if not all(getattr(args, name) for name in ('inputs', 'prefix_index', 'native', 'output')):
         parser.error('execution requires --inputs, --prefix-index, --native and --output')
+    if args.signature_controls is None:
+        parser.error('specify --signature-controls with both commitment-correct mined negatives')
     if args.fork is None and args.mine is None:
         parser.error('specify --fork with retained mined inputs, or --mine with historical-nu5-fixture')
     names = ('native',) if args.native_only else ('native', 'history', 'branch', 'sha', 'blake')
@@ -939,8 +941,7 @@ def main():
     shutil.copyfile(args.prefix_index, out / 'prefix.index.jsonl')
     if args.fork is not None:
         shutil.copytree(args.fork, out / 'fork')
-    if args.signature_controls is not None:
-        shutil.copytree(args.signature_controls, out / SIGNATURE_FOLDER)
+    shutil.copytree(args.signature_controls, out / SIGNATURE_FOLDER)
     gate = out / 'residual-native'
     gate.write_text(GATE)
     gate.chmod(0o755)
@@ -949,7 +950,7 @@ def main():
     check_invocations(out, metadata, args.native_only)
     (out / 'identities.json').write_text(wire(metadata))
     (out / 'observed.json').write_text(wire(result))
-    print(wire(dict(status='ok', nativeOnly=args.native_only, coveredProofCalls=0)), end='')
+    print(wire(dict(status='ok', nativeOnly=args.native_only, coveredProofCalls=result['coveredProofCalls'])), end='')
 
 
 if __name__ == '__main__':
