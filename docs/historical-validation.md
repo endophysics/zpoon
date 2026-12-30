@@ -177,6 +177,19 @@ matrix, and exact public beta and delta cross-group equations. The
 recorder already includes the density rows; QAP interpolation uses one
 copy, with zero padding to the next power of two.
 
+From `lean/`, with `PACKET` pointing at the selected setup inputs:
+
+```sh
+lake --offline build sapling_setup_admission
+for role in spend output; do
+  .lake/build/bin/sapling_setup_admission "$role" "$PACKET/$role.r1cs" "$PACKET/sapling-$role.params"
+done
+```
+
+Each invocation checks the selected role and then rejects a change to the
+last byte beyond its proving core. The latter is a digest-binding control,
+not a test of the algebraic association or a claim of ceremony honesty.
+
 Historical setup is **partially checked**, not certified. For each
 publicly admitted file, `HistoricalSetup.Algebraic` is the remaining
 hypothesis: one set of field scalars (unit gamma) must give all six fixed
