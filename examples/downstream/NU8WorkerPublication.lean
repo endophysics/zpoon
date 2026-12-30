@@ -1,6 +1,6 @@
 module
 
-import Zcash.Runtime.NU8PublicationExperiment
+import Zcash.Runtime.NU8LocalActionExperiment
 
 open Zcash.Experimental.NU8 Acceptance Parallel.SpendBatch
 open Zcash.Runtime.NU8BatchPublication
@@ -140,3 +140,66 @@ example {audit normal : Zcash.Runtime.NU8BatchPublication.Configuration} {p h se
       (validateM (selectedBackend normal p session h ref) q) s o t u strict ordinary :=
   validateIO_strict_selected nativeSapling (configured_selected nativeSapling)
     shared primitives frame start strictRun ordinaryRun
+
+section LocalAction
+
+open Zcash.Runtime.NU8LocalAction
+
+-- The local returned image and all eligible contenders retain their actual
+-- Action inventory. Whether a check was ordinary or aggregate is decided
+-- by the entered owner mode, not by the consumer.
+example {d check m root old memo b xs u s t vs key result}
+    (prior : LocalExecution d check m root old memo (.selection b) xs u s vs)
+    (log : IO.Ref (Array Lean.Json)) (budget : Nat)
+    (frame : Invocation.ActionTraceFrame d ⟨old,log,memo,budget⟩ check b)
+    (ran : Selection.publishM (Invocation.actionValidators ⟨old,log,memo,budget⟩ d check b) b key s = .ok result t)
+    (laws : PublicationLaws old d.providers check m memo)
+    (frames : ∀ call a w
+      (hit : PublishCall (Invocation.actionValidators ⟨old,log,memo,budget⟩ d check b) b key s t call a w),
+      CallFrame d check ⟨old,log,memo,budget⟩ b call a w hit.returns)
+    (ok : result.status = .published) (safe : ¬ TranscriptBad (Publication.events (.selection b key result))) :
+    SelectionValid d check m b key result :=
+  prior.authorized log budget frame ran laws frames ok safe
+
+example {d check m root old memo c xs u t vs}
+    (run : LocalExecution d check m root old memo (.acceptance c) xs u t vs)
+    (safe : ¬ TranscriptBad (LivePath.batch c.active)) :
+    AcceptanceValid d check m root c.active :=
+  run.accepted safe
+
+example {d : Deployment} {check m session log q out u v} {s : OwnedSession cap} {path : s.Coordinates}
+    (closed : Closed d path)
+    (ran : selectedActionAttempt d.providers check session log q u = .ok (.ok out) v)
+    (frame : ActionInterpreted (d := d) ran) (laws : Exchanges d.providers check m)
+    (before : Fidelity (selectedMeaning d.providers check m) q.before) (safe : ¬ TranscriptBad out.batch) :
+    Installed d.providers check m session out ∧
+      ∀ e ∈ out.assurance.entries, e.row.sequence < d.handle.cap ∧ e.observation ∈ path.observations :=
+  ⟨(worker_installed ran frame laws before safe).2,closed.action_success_observations frame⟩
+
+-- A later local proof or Binding failure can refuse the ready state but
+-- cannot erase reservations already made by its actual checked owner call.
+example {d : Deployment} {check} {s : OwnedSession cap} {path : s.Coordinates}
+    (closed : Closed d path) {logs : IO.Ref (Array Lean.Json)} {q : Scope} {failure : Failure}
+    (frame : ActionFailureFrame d check workerSession logs q u)
+    (ran : selectedActionAttempt d.providers check workerSession logs q u = .ok (.error failure) v)
+    (rest : OwnerContinues d v d.last) :
+    ∃ cs, CommandCharges d (reachedActionWorkerWire frame) cs ∧
+      (d.lock.state u).Charges (d.lock.state v) cs ∧
+      ∀ c ∈ cs, ∃ e : OwnedEntry, path.entries[c.ticket.sequence]? = some e ∧ e.request = c.request :=
+  closed.worker_action_failure_charges frame ran rest
+
+-- Consume the same owner trace across actual accepted, refused and losing
+-- visits; no ticket map or refund assumption is supplied by the client.
+example {d check m root old memo state xs u t vs}
+    {s : OwnedSession cap} {path : s.Coordinates}
+    (run : LocalExecution d check m root old memo state xs u t vs) (closed : Closed d path)
+    (frames : ActionVisitFrames vs) (rest : OwnerContinues d t d.last) :
+    ∃ cs, ActionVisitCharges d check vs cs ∧ (d.lock.state u).Charges (d.lock.state t) cs ∧
+      ∀ c ∈ cs, ∃ e : OwnedEntry, path.entries[c.ticket.sequence]? = some e ∧ e.request = c.request :=
+  run.charges closed frames rest
+
+example (m : Meaning) (s : SequentialSessions limits) (law : s.Law) :
+    s.probability (LocalLifetimeError m) ≤ min 1 (limits.map SessionLimits.errorCap).sum :=
+  local_worker_lifetime_error_le m s law
+
+end LocalAction

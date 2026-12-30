@@ -63,7 +63,7 @@ PREDECESSOR = {
     'lean/Zcash/Runtime/NU8PedersenHistorical.lean':
         '5f9b89f9cf8a085e019593ec717216c4a7d8fb2020e584a9415139947853be0d',
 }
-SELECTED_BRIDGE = 'Zcash.Runtime.NU8LocalSaplingSelected'
+SELECTED_BRIDGES = ('Zcash.Runtime.NU8LocalSaplingSelected', 'Zcash.Runtime.NU8LocalActionSelected')
 CIRCUIT_CLIENTS = ('SaplingCircuit', 'SaplingConstruction')
 TARGETS = ('focused_client', 'public_client', 'ironwood_client', 'sapling_proof_client')
 PROOF_IMPORTS = {
@@ -93,11 +93,11 @@ RUNTIME_CLIENTS = {
 }
 RUNTIME_IMPORTS = {
     **RUNTIME_CLIENTS,
-    WORKER: (('Zcash.Runtime.NU8PublicationExperiment', 'ordinary'),),
+    WORKER: (('Zcash.Runtime.NU8LocalActionExperiment', 'ordinary'),),
 }
 EXECUTABLES = MODULES.keys() | {RUNTIME_EXECUTABLE}
 RUNTIME_BRIDGES = {
-    LOCAL_PUBLICATION: {SELECTED_BRIDGE},
+    LOCAL_PUBLICATION: set(SELECTED_BRIDGES),
     JOINT: {PROOF_IMPORTS[JOINT]},
     **{target: {name for name, _ in imports if name.startswith('Zcash.Runtime.')}
        for target, imports in RUNTIME_IMPORTS.items()},
@@ -322,7 +322,7 @@ def target_closure(source, track, target, cache):
     require(client['module_header'] is not legacy and not client['prelude'], f'{target}: wrong client header')
     imports = [edge for edge in client['imports'] if not edge['implicit']]
     if target == LOCAL_PUBLICATION:
-        ordinary = (SELECTED_BRIDGE,)
+        ordinary = SELECTED_BRIDGES
     elif target in PROOF_IMPORTS:
         ordinary = (PROOF_IMPORTS[target],)
     else:

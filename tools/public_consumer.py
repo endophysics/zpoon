@@ -488,7 +488,7 @@ _PUBLICATION_IMPORTS = {
         ("Zcash.Runtime.NU8LocalSaplingPublication", False),
         (_NU8_PEDERSEN_PUBLICATION, True),
     ),
-    "NU8WorkerPublication": (("Zcash.Runtime.NU8PublicationExperiment", False),),
+    "NU8WorkerPublication": (("Zcash.Runtime.NU8LocalActionExperiment", False),),
     "NU8LocalPublication": (("Zcash.Runtime.NU8LocalSaplingSelected", False),
                             ("Zcash.Runtime.NU8LocalActionSelected", False)),
 }
@@ -511,6 +511,7 @@ _HISTORICAL_IMPORTS = {
     ),
 }
 _HISTORICAL_PROOFS = {
+    "CrossPoolComposition": ("Zcash.Proofs", "Zcash.Chain.Historical.Monetary"),
     "SaplingCircuit": "Zcash.Chain.Historical.SaplingSelectedCircuit",
     "SaplingConstruction": "Zcash.Pools.Sapling.Circuit.WitnessConstruction",
     "V4SaplingInputs": "Zcash.Validation.Historical.SaplingV4Meaning",
@@ -628,8 +629,10 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                         ("Zcash.Validation.Historical.ScriptEcdsa", "meta", False))
             boundary_error = "its single ordinary Script bridge and two stable interpreter leaves"
         elif target in _PROOF_CLIENTS:
-            expected = ((_PROOF_CLIENTS[target], "ordinary", True),)
-            boundary_error = "its single public proof import"
+            proof = _PROOF_CLIENTS[target]
+            roots = (proof,) if isinstance(proof, str) else proof
+            expected = [(root, "ordinary", True) for root in roots]
+            boundary_error = "its single public proof import" if len(roots) == 1 else "its public proof imports"
         else:
             expected = _HISTORICAL_IMPORTS[target]
             boundary_error = "its ordinary public API and narrow stable interpreter leaves"

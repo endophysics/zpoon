@@ -740,6 +740,249 @@ theorem RunTrace.local_at {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token
       obtain ⟨e,reply,run⟩ := reached.local_at _ rfl reqAt slot.1
       exact ⟨e,reply,by simpa only [order.1,order.2] using run⟩
 
+/-- The locally owned call returns checked SpendAuth data, even when the
+following proof or Binding check rejects and the wire returns no row. -/
+structure CheckedOwnerCall (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) where
+  group : Batch.Group p
+  atWorld : World
+  afterWorld : World
+  result : Except Failure (NU8BatchOwner.CheckedSpends group)
+  returned : NU8BatchOwner.runChecked h live group atWorld = .ok result afterWorld
+
+abbrev ReachedOwnerCall (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) :=
+  OwnerCall h live ⊕ CheckedOwnerCall h live
+
+def localJoined (r : Request p) (g : Batch.Group p) (a : LocalActionCheck.Residual)
+    (owned : NU8BatchOwner.CheckedSpends g) : Except Failure (Batch.Reply p) :=
+  localOwnerReplyAt r g a owned
+
+def localDisposition (owned : NU8BatchOwner.CheckedSpends g) : NU8LocalAction.SpendAuth :=
+  match owned with | .inl _ => .audit | .inr _ => .conditional
+
+/-- Only the checks and diagnostic operations entered after the actual owner
+return. In particular a proof refusal retains the returned positive. -/
+inductive LocalOwnerTail (p : Parallel.Plan) (check : LocalActionCheck.Checker)
+    (observe : NU8LocalAction.Observer) (r : Request p) (g : Batch.Group p) :
+    Except Failure (NU8BatchOwner.CheckedSpends g) → World → World → Except Failure (Batch.Reply p) → Prop
+  | ownerRefused
+      (logged : NU8LocalAction.ownerRefused observe r.position r.job s = .ok () t) :
+      LocalOwnerTail p check observe r g (.error f) s t (.error f)
+  | rejected
+      (checked : NU8LocalAction.checkResidual check p.owner.session p.mixed observe r.position r.job s =
+        .ok (.error f) t) :
+      LocalOwnerTail p check observe r g (.ok owned) s t (.error f)
+  | joinRefused
+      (checked : NU8LocalAction.checkResidual check p.owner.session p.mixed observe r.position r.job s =
+        .ok (.ok a) mid)
+      (joined : localJoined r g a owned = .error f)
+      (logged : NU8LocalAction.ownerRefused observe r.position r.job mid = .ok () t) :
+      LocalOwnerTail p check observe r g (.ok owned) s t (.error f)
+  | accepted
+      (checked : NU8LocalAction.checkResidual check p.owner.session p.mixed observe r.position r.job s =
+        .ok (.ok a) mid)
+      (joined : localJoined r g a owned = .ok row)
+      (logged : NU8LocalAction.accept observe r.position r.job (localDisposition owned) a mid = .ok () t) :
+      LocalOwnerTail p check observe r g (.ok owned) s t (.ok row)
+
+inductive LocalRowTrace (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
+    (check : LocalActionCheck.Checker) (observe : NU8LocalAction.Observer)
+    (sapling : Option NU8LocalSapling.Gate) (r : Request p) :
+    World → World → Except Failure (Batch.Reply p) → List (ReachedOwnerCall h live) → Prop
+  | individual (covered : LocalActionCheck.covers r.job = true) (slot : r.group = none)
+      (checked : NU8LocalAction.check check p.owner.session p.mixed observe r.position r.job s = .ok result t) :
+      LocalRowTrace h live check observe sapling r s t
+        (result.bind fun a => checkedReply r (.individual a false)) []
+  | owned (call : CheckedOwnerCall h live) (covered : LocalActionCheck.covers r.job = true)
+      (slot : r.group = some call.group)
+      (tail : LocalOwnerTail p check observe r call.group call.result call.afterWorld t out) :
+      LocalRowTrace h live check observe sapling r call.atWorld t out [.inr call]
+  | sapling (uncovered : LocalActionCheck.covers r.job = false) (selected : sapling = some gate)
+      (checked : gate r.position r.job s = .ok result t) :
+      LocalRowTrace h live check observe sapling r s t
+        (result.bind fun a => checkedReply r (.individual a false)) []
+  | schedule (uncovered : LocalActionCheck.covers r.job = false) (selected : sapling = none) :
+      LocalRowTrace h live check observe sapling r s s (.error (.provider "local shielded schedule")) []
+
+/-- Incremental local wire execution, retaining each prefix even when its
+last entered row cannot produce an accepted reply. -/
+inductive LocalVisits (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
+    (limits : Limits) (native : String) (trace : IO.Ref (List Json)) (full residual : ExtraCheck)
+    (sapling : Option NU8LocalSapling.Gate) (check : LocalActionCheck.Checker) (observe : NU8LocalAction.Observer) :
+    List (Request p) → Nat → Array Json → World → World → Except Failure (List (Batch.Reply p)) →
+      List (ReachedOwnerCall h live) → Prop
+  | nil {log : Array Json} :
+      LocalVisits h live limits native trace full residual sapling check observe [] used log s s (.ok []) []
+  | stopLocal {log : Array Json} (slot : r.packet = none)
+      (head : LocalRowTrace h live check observe sapling r s t (.error f) calls) :
+      LocalVisits h live limits native trace full residual sapling check observe (r :: rs) used log s t (.error f) calls
+  | nextLocal {log : Array Json} (slot : r.packet = none)
+      (head : LocalRowTrace h live check observe sapling r s t (.ok row) first)
+      (tail : LocalVisits h live limits native trace full residual sapling check observe rs used log t u out later) :
+      LocalVisits h live limits native trace full residual sapling check observe (r :: rs) used log s u
+        (out.map (row :: ·)) (first ++ later)
+  | failed {log : Array Json} (slot : r.packet = some q)
+      (received : receiveNative limits native trace q used log s = .ok (.error f) t) :
+      LocalVisits h live limits native trace full residual sapling check observe (r :: rs) used log s t (.error f) []
+  | stopNative {log : Array Json} (slot : r.packet = some q)
+      (received : receiveNative limits native trace q used log s = .ok (.ok (packet,used',log')) t)
+      (head : Visit h live full residual r packet t u (.error f) calls) :
+      LocalVisits h live limits native trace full residual sapling check observe (r :: rs) used log s u
+        (.error f) (calls.map Sum.inl)
+  | nextNative {log : Array Json} (slot : r.packet = some q)
+      (received : receiveNative limits native trace q used log s = .ok (.ok (packet,used',log')) t)
+      (head : Visit h live full residual r packet t u (.ok row) first)
+      (tail : LocalVisits h live limits native trace full residual sapling check observe rs used' log' u v out later) :
+      LocalVisits h live limits native trace full residual sapling check observe (r :: rs) used log s v
+        (out.map (row :: ·)) (first.map Sum.inl ++ later)
+
+def localRequestsFor (p : Parallel.Plan) (limits : Limits) (localSapling : Bool) : Except String (List (Request p)) :=
+  p.shielded.zipIdx.mapM (requestLocalAction p limits localSapling)
+
+inductive LocalRunTrace (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
+    (limits : Limits) (native : String) (trace : IO.Ref (List Json)) (full residual : ExtraCheck)
+    (sapling : Option NU8LocalSapling.Gate) (check : LocalActionCheck.Checker) (observe : NU8LocalAction.Observer) :
+    World → World → Except Failure (List (Batch.Reply p)) → List (ReachedOwnerCall h live) → Prop
+  | requests (failed : localRequestsFor p limits sapling.isSome = .error e) :
+      LocalRunTrace h live limits native trace full residual sapling check observe s s
+        (.error (wireFailure "unsupported")) []
+  | admission (built : localRequestsFor p limits sapling.isSome = .ok reqs)
+      (refused : NU8ParallelWire.admit limits.requestBytes 0 (reqs.filterMap (·.packet)) = false) :
+      LocalRunTrace h live limits native trace full residual sapling check observe s s (.error (wireFailure "limit")) []
+  | visited (built : localRequestsFor p limits sapling.isSome = .ok reqs)
+      (admitted : NU8ParallelWire.admit limits.requestBytes 0 (reqs.filterMap (·.packet)) = true)
+      (visits : LocalVisits h live limits native trace full residual sapling check observe reqs 0 #[] s t out calls) :
+      LocalRunTrace h live limits native trace full residual sapling check observe s t out calls
+
+private theorem localRow_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {check observe sapling r s t out}
+    (ran : visitLocalAction h live check observe sapling r s = .ok out t) :
+    ∃ calls, LocalRowTrace h live check observe sapling r s t out calls := by
+  unfold visitLocalAction at ran
+  cases covered : LocalActionCheck.covers r.job with
+  | false =>
+    simp only [covered,Bool.false_eq_true,↓reduceIte] at ran
+    cases selected : sapling with
+    | none =>
+      simp only [selected] at ran
+      cases ran
+      exact ⟨[],.schedule covered rfl⟩
+    | some gate =>
+      simp only [selected,localVisit] at ran
+      obtain ⟨_,_,reached,done⟩ := returned_bind ran
+      cases done
+      exact ⟨[],.sapling covered rfl reached⟩
+  | true =>
+    simp only [covered,↓reduceIte] at ran
+    cases slot : r.group with
+    | none =>
+      simp only [slot,localVisit] at ran
+      obtain ⟨_,_,reached,done⟩ := returned_bind ran
+      cases done
+      exact ⟨[],.individual covered slot reached⟩
+    | some g =>
+      simp only [slot] at ran
+      obtain ⟨answer,u,called,ran⟩ := returned_bind ran
+      let call : CheckedOwnerCall h live := ⟨g,s,u,answer,called⟩
+      refine ⟨[.inr call],.owned call covered slot ?_⟩
+      cases answer with
+      | error f =>
+        obtain ⟨_,_,logged,done⟩ := returned_bind ran
+        cases done
+        exact .ownerRefused logged
+      | ok owned =>
+        obtain ⟨result,mid,checked,ran⟩ := returned_bind ran
+        cases result with
+        | error f =>
+          cases ran
+          exact .rejected checked
+        | ok a =>
+          cases joined : localOwnerReplyAt r g a owned with
+          | error f =>
+            simp only [joined] at ran
+            obtain ⟨_,_,logged,done⟩ := returned_bind ran
+            cases done
+            exact .joinRefused checked joined logged
+          | ok row =>
+            simp only [joined] at ran
+            obtain ⟨⟨⟩,_,logged,done⟩ := returned_bind ran
+            cases done
+            cases owned <;> exact .accepted checked joined logged
+
+private theorem localVisits_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual sapling check observe reqs used log acc s t result}
+    (ran : incremental h live limits native trace full residual (visitLocalAction h live check observe sapling)
+      reqs used log acc s = .ok result t) :
+    ∃ calls out, LocalVisits h live limits native trace full residual sapling check observe reqs used log s t out calls ∧
+      result = out.map (acc.toList ++ ·) := by
+  induction reqs generalizing used log acc s result with
+  | nil =>
+    simp only [incremental] at ran
+    cases ran
+    exact ⟨[],.ok [],.nil,by simp [Except.map]⟩
+  | cons r rs ih =>
+    simp only [incremental] at ran
+    cases slot : r.packet with
+    | none =>
+      simp only [slot] at ran
+      obtain ⟨answer,mid,checked,tail⟩ := returned_bind ran
+      obtain ⟨calls,head⟩ := localRow_returned checked
+      cases answer with
+      | error f =>
+        cases tail
+        exact ⟨calls,.error f,.stopLocal slot head,rfl⟩
+      | ok row =>
+        obtain ⟨later,out,more,eq⟩ := ih tail
+        refine ⟨calls ++ later,out.map (row :: ·),.nextLocal slot head more,?_⟩
+        cases out <;> simpa [Except.map,Array.toList_push,List.append_assoc] using eq
+    | some q =>
+      simp only [slot] at ran
+      obtain ⟨received,mid,read,tail⟩ := returned_bind ran
+      cases received with
+      | error f =>
+        cases tail
+        exact ⟨[],.error f,.failed slot read,rfl⟩
+      | ok payload =>
+        obtain ⟨packet,used',log'⟩ := payload
+        obtain ⟨answer,w,visited,tail⟩ := returned_bind tail
+        obtain ⟨calls,head⟩ := visit_returned visited
+        cases answer with
+        | error f =>
+          cases tail
+          exact ⟨calls.map Sum.inl,.error f,.stopNative slot read head,rfl⟩
+        | ok row =>
+          obtain ⟨later,out,more,eq⟩ := ih tail
+          refine ⟨calls.map Sum.inl ++ later,out.map (row :: ·),.nextNative slot read head more,?_⟩
+          cases out <;> simpa [Except.map,Array.toList_push,List.append_assoc] using eq
+
+/-- Exact reached wire trace for either typed exit, including a conditional
+positive checked call immediately followed by local proof rejection. -/
+theorem local_wire_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual sapling check observe s t result}
+    (ran : runLocalAction h live limits native trace full residual sapling check observe s = .ok result t) :
+    ∃ calls, LocalRunTrace h live limits native trace full residual sapling check observe s t result calls := by
+  unfold runLocalAction at ran
+  cases built : localRequestsFor p limits sapling.isSome with
+  | error e =>
+    have eq := built
+    unfold localRequestsFor at eq
+    simp only [eq] at ran
+    cases ran
+    exact ⟨[],.requests built⟩
+  | ok reqs =>
+    have eq := built
+    unfold localRequestsFor at eq
+    simp only [eq] at ran
+    cases admitted : NU8ParallelWire.admit limits.requestBytes 0 (reqs.filterMap (·.packet)) with
+    | false =>
+      simp only [admitted,Bool.false_eq_true,↓reduceIte] at ran
+      cases ran
+      exact ⟨[],.admission built admitted⟩
+    | true =>
+      simp only [admitted,↓reduceIte] at ran
+      obtain ⟨calls,out,visits,same⟩ := localVisits_returned ran
+      have eq : result = out := by cases out <;> simpa [Except.map] using same
+      exact ⟨calls,eq.symm ▸ LocalRunTrace.visited built admitted visits⟩
+
 private theorem localVisit_not_localAggregate {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
     (ran : localVisit gate r s = .ok (.ok (.localAggregate g a cert)) t) : False := by
   unfold localVisit at ran

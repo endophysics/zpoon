@@ -709,7 +709,7 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         self.publication_bridge("NU8EquihashRuntime", "Zcash.Runtime.NU8EquihashPublication")
 
     def test_worker_publication_requires_its_explicit_ordinary_bridge(self):
-        self.publication_bridge("NU8WorkerPublication", "Zcash.Runtime.NU8PublicationExperiment")
+        self.publication_bridge("NU8WorkerPublication", "Zcash.Runtime.NU8LocalActionExperiment")
         sapling = "Zcash.Runtime.NU8LocalSaplingSelected"
         action = "Zcash.Runtime.NU8LocalActionSelected"
         self.runtime_publication_header("NU8LocalPublication", action, (

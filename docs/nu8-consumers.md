@@ -129,7 +129,8 @@ public ancestry or liveness.
 ## Local Action authorization
 
 Select `--local-action-authorization` in `nu8_acceptance` or `nu8_selection`
-before the provider arguments. For example, use
+in the Action slot, after any batch and Sinsemilla options and before the
+Sapling slot. For example, use
 `--spend-batch audit CAP WIDTH QUOTA --local-sinsemilla --local-action-authorization --local-sapling`.
 Omit `--spend-batch` for individual checks. `--local-redpallas` selects
 comparison and conflicts with complete local Actions. The two NU8 workers
@@ -158,7 +159,8 @@ does not upgrade native or conditional evidence to local individual checks.
 
 Both `nu8_acceptance` and `nu8_selection` accept `--local-sapling` in
 the Sapling authorization slot: after optional `--spend-batch`,
-`--local-sinsemilla`, and `--local-redpallas`, and before optional
+`--local-sinsemilla`, and the Action selector (`--local-redpallas` or
+`--local-action-authorization`), and before optional
 `--local-pedersen`, header verification, and recovery options. Do not pass
 `--local-redjubjub` with it. An incorrectly placed, repeated or conflicting
 Sapling switch is refused before replay or provider dispatch.
@@ -209,6 +211,14 @@ transcript. The returned assignment is the one used for the Spend
 nullifier, branch-local anchor, positive creator, and installed Sapling
 balance. A zero-value Spend does not assert a creator. A checked setup
 association does not establish ceremony honesty, erasure, or extraction.
+
+For joint authorization, use `NU8LocalAction.selected_publication` from
+`Zcash.Runtime.NU8LocalActionSelected`. On an arbitrary published edge,
+`ImageFacts.edge` returns the Action and local Sapling inventories from the
+same `Ready` value. Both use the selector's live session. With local keys,
+a Sapling job at its original ordinal has a local reply, not a native
+receipt. Exclude bad events on the whole eligible competition, not only
+the winning replacement.
 
 For the selection worker, import `Zcash.Runtime.NU8LocalSaplingSelected`
 through the ordinary [publication client](../examples/downstream/NU8LocalPublication.lean)
@@ -306,6 +316,19 @@ arithmetic or global independence premise. This is not a durability or
 network-wide best-chain claim.
 
 For the live workers, use `python3 -B tools/public_consumer.py --target NU8WorkerPublication`.
+For `--local-action-authorization`, the client imports
+`Zcash.Runtime.NU8LocalActionExperiment`. `NU8LocalAction.LocalExecution`
+tracks actual acceptance and selection calls. `LocalExecution.charges`
+embeds the reached reservations in the complete closed session, including
+speculative work. `NU8BatchPublication.Closed.worker_action_failure_charges`
+starts from a typed failure of `selectedActionAttempt`: later local proof
+or Binding rejection cannot erase a prior aggregate charge. The caller
+supplies the scoped reference frame, legal continuation and session close.
+`local_worker_error_le` and `local_worker_lifetime_error_le` use the same
+owner and conditional coupling assumptions as the native route. Neither
+bound certifies OS entropy or recovery after a crash.
+
+For the native Action route,
 `NU8BatchPublication.Execution` starts at the historical root and records
 `switchM`/`resumeM` or the retained book commands, including `completeM`
 and `publishM` with the production validators. `Execution.greatest`

@@ -6,6 +6,8 @@ import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8BatchPublication
 import all Zcash.Experimental.NU8.Parallel.SpendBatch.PublicationProbability
 public import Zcash.Runtime.NU8OrdinaryReadback
+import all Zcash.Runtime.NU8LocalActionPublication
+public import Zcash.Runtime.NU8LocalActionPublication
 public import Zcash.Runtime.NU8BatchOwnerProofs
 public import Zcash.Experimental.NU8.Selection.LiveBook
 
@@ -175,6 +177,104 @@ theorem interpreted_fact {m} {d : Deployment} {session traces q out s t}
     (laws : Interpreted m (d := d) ran) : LivePath.ReadyFact m d.Paid out := by
   obtain ⟨run,law⟩ := laws
   exact run.fact law
+
+/-- The selected local wire uses the checked owner call, not the native
+receipt-based aggregate route. Frame the actual answers before the claim. -/
+structure ActionFramed (d : Deployment) {session q out check mode}
+    {a : BatchReadback d.providers session d.handle q out (some (check,mode))} (r : Reached a)
+    (wire : ActionWireReached d.providers d.handle a.configuration check mode _ r.answers.shielded) : Prop where
+  hooks : a.configuration.HooksRead d.handle wire.live a.validated a.claiming
+  remaining : (d.lock.state a.claimed).Continues (d.lock.state d.last)
+  interleaving : ∀ group residual cert, .localAggregate group residual cert ∈ r.answers.shielded →
+    ∃ u v, NU8BatchOwner.runChecked d.handle wire.live group u = .ok (.ok (.inr cert)) v ∧
+      (d.lock.state v).Continues (d.lock.state a.claiming)
+
+theorem ActionFramed.paid {d : Deployment} {session q out check mode}
+    {a : BatchReadback d.providers session d.handle q out (some (check,mode))} {r : Reached a}
+    {wire : ActionWireReached d.providers d.handle a.configuration check mode _ r.answers.shielded}
+    (frame : ActionFramed d r wire) : ∀ e ∈ out.assurance.entries, d.Paid e := by
+  have after := (d.lock.claim_history (a.owner_claim wire.live frame.hooks)).trans frame.remaining
+  intro e member
+  have bound : e ∈ r.answers.shielded.flatMap Batch.Reply.entries := by
+    simpa only [r.assurance,Batch.Answers.entries] using member
+  obtain ⟨answer,seen,used⟩ := List.mem_flatMap.mp bound
+  rcases ActionLocalSelection.checkBatch_reply wire.selected seen with ⟨_,_,rfl,_⟩ | ⟨g,a,cert,_,rfl⟩
+  · simp [Batch.Reply.entries] at used
+  · obtain ⟨_,_,called,before⟩ := frame.interleaving g a cert seen
+    have held := (d.lock.runChecked_entries called).2 e used
+    have event : e.observation ∈ cert.observations := by
+      rw [← cert.entriesExact]; exact List.mem_map_of_mem used
+    exact ⟨(before.trans after).hasEntry held,cert.matching _ event,cert.positive _ event⟩
+
+/-- Normal return of the worker's entered ordinary arm. -/
+def ActionOrdinaryRan (d : Deployment) (check : NU8Acceptance.ActionCheck) (session : Nat)
+    (traces : IO.Ref (Array Json)) {q : Scope} (out : Ready q) (u t : World) : Prop :=
+  NU8Acceptance.attemptWithAction d.providers session traces id none (some (check,none))
+    q u = .ok (.ok out) t
+
+/-- Only the mode actually read from the owner may supply the local success
+frame. Both constructors retain the original worker world endpoints. -/
+inductive ActionEntered (d : Deployment) (check : NU8Acceptance.ActionCheck) (session : Nat)
+    (traces : IO.Ref (Array Json)) (q : Scope) (out : Ready q) (s t : World) where
+  | ordinary {u} (mode : NU8BatchOwner.mode d.handle s = .ok none u)
+      (ran : ActionOrdinaryRan d check session traces out u t) (receipt : Individual q out)
+  | opted {mode} (a : BatchReadback d.providers session d.handle q out (some (check,mode)))
+      (selected : NU8BatchOwner.mode d.handle s = .ok (some mode) a.workerAt)
+      (log : a.traceLog = traces) (finish : a.workerDone = t)
+      (r : Reached a) (wire : ActionWireReached d.providers d.handle a.configuration check mode _ r.answers.shielded)
+
+theorem action_entered_exists {d : Deployment} {check session traces q out s t}
+    (ran : NU8LocalAction.selectedActionAttempt d.providers check session traces q s = .ok (.ok out) t) :
+    Nonempty (ActionEntered d check session traces q out s t) := by
+  unfold NU8LocalAction.selectedActionAttempt NU8Acceptance.attemptAuthorized at ran
+  dsimp only at ran
+  by_cases conflict : d.providers.redpallas.isSome = true
+  · simp only [conflict,↓reduceIte] at ran
+    cases ran
+  · simp only [conflict,d.selected] at ran
+    obtain ⟨mode,u,selected,ran⟩ := returned_bind ran
+    cases mode with
+    | none =>
+      obtain ⟨receipt,_⟩ := action_individual_read ran
+      exact ⟨.ordinary selected ran receipt⟩
+    | some mode =>
+      obtain ⟨a,logs,start,finish⟩ := action_batch_returned_at (p := d.providers) (h := d.handle) ran
+      obtain ⟨r⟩ := a.reached
+      obtain ⟨wire⟩ := r.action_wire
+      exact ⟨.opted a (by rw [start]; exact selected) logs finish r wire⟩
+
+@[expose] def ActionEntered.Frame {d check session traces q out s t} :
+    ActionEntered d check session traces q out s t → Prop
+  | .ordinary .. => True
+  | .opted _ _ _ _ r w => ActionFramed d r w
+
+theorem ActionEntered.paid {d check session traces q out s t}
+    (run : ActionEntered d check session traces q out s t) (frame : run.Frame) :
+    ∀ e ∈ out.assurance.entries, d.Paid e := by
+  cases run with
+  | ordinary _ _ receipt =>
+    rw [receipt.deterministic]
+    exact fun _ found => (List.not_mem_nil found).elim
+  | opted _ _ _ _ r wire => exact ActionFramed.paid (r := r) (wire := wire) frame
+
+/-- No ticket map or asserted paid result is an input. An interpretation
+frames only the actual selected run and its reached owner calls. -/
+@[expose] def ActionInterpreted {d : Deployment} {check session traces q out s t}
+    (_ : NU8LocalAction.selectedActionAttempt d.providers check session traces q s = .ok (.ok out) t) : Prop :=
+  ∃ run : ActionEntered d check session traces q out s t, run.Frame
+
+theorem action_interpreted_paid {d : Deployment} {check session traces q out s t}
+    {ran : NU8LocalAction.selectedActionAttempt d.providers check session traces q s = .ok (.ok out) t}
+    (frame : ActionInterpreted (d := d) ran) : ∀ e ∈ out.assurance.entries, d.Paid e := by
+  obtain ⟨run,law⟩ := frame
+  exact run.paid law
+
+theorem Closed.action_success_observations {d : Deployment} {check session traces q out s t}
+    {owner : OwnedSession cap} {path : owner.Coordinates} (closed : Closed d path)
+    {ran : NU8LocalAction.selectedActionAttempt d.providers check session traces q s = .ok (.ok out) t}
+    (frame : ActionInterpreted (d := d) ran) :
+    ∀ e ∈ out.assurance.entries, e.row.sequence < d.handle.cap ∧ e.observation ∈ path.observations :=
+  fun e mem => closed.embedded (action_interpreted_paid frame e mem)
 
 /-- Per-command inputs to the production selection adapter. -/
 structure Invocation where

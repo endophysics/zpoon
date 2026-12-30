@@ -599,8 +599,10 @@ The opt-in proof client imports only
 `Zcash.Runtime.NU8EquihashPublication`, not a stable umbrella. It compiles
 the bound-header and publication theorems; it does not run a worker.
 The separate `NU8WorkerPublication` proof client imports
-`Zcash.Runtime.NU8PublicationExperiment`. Its strict comparisons require
-native Sapling proof verification (`p.localSapling = none`).
+`Zcash.Runtime.NU8LocalActionExperiment`. Its selected local Action and
+legacy worker results have different validator equations. The legacy
+strict comparisons still require native Sapling proof verification
+(`p.localSapling = none`).
 
 ```sh
 python3 -B tools/public_consumer.py --target NU8EquihashRuntime
@@ -901,11 +903,28 @@ replacement, `publishedInstalled` recovers the selected edge and child,
 not just its parent. `ScopeAt.protocol_accounting` uses the selected
 signature and commitment bases; security assumptions remain conditional.
 
+For the actual returned image, apply `selected_publication`, then
+`ImageFacts.v7Action` at the retained edge index. `ScopeAt.protocol_lifecycle`
+uses the same extracted row for the concrete nullifier, its insertion into
+the actual parent, and the bundle net installed in the child. Positive
+origin is conditional on excluding the path and padding failures.
+`Creation.retained_source` distinguishes an earlier historical creator
+from a modern one. `creatorEdge` locates the latter within this image;
+an earlier receipt is not upgraded to a local authorization by reuse.
+
 ```sh
 python3 -B tools/public_consumer.py --git-url "file://$PWD" \
   --revision "$(git rev-parse HEAD)" --target V7Lifecycle
 python3 -B tools/nu8_v7_lifecycle.py read "$OBSERVATIONS"
 ```
+
+## Historical monetary accounting
+
+`Zcash.Chain.Historical.Monetary` exports the historical secure-cut inventory
+and ledger lemmas. [CrossPoolComposition](../examples/downstream/CrossPoolComposition.lean)
+uses supplied arithmetic examples, not an authenticated spend or a witness
+extractor. The historical runtime monetary publication adapter belongs to
+main. No V7 monetary theorem follows from reusing these definitions.
 
 ## Retained Orchard and Ironwood witnesses
 
