@@ -64,7 +64,7 @@ class HistoricalSetupControls(unittest.TestCase):
 
     def test_one_host_cannot_stand_in_for_both(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             self.admission_copy(root, 'darwin-arm64')
             shutil.copytree(root / 'darwin-arm64', root / 'linux-x86_64')
             with self.assertRaisesRegex(ValueError, 'linux-x86_64 admission platform'):
@@ -72,7 +72,7 @@ class HistoricalSetupControls(unittest.TestCase):
 
     def test_reused_output_run_does_not_establish_spend(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             host = 'darwin-arm64'
             self.admission_copy(root, host)
             shutil.copyfile(root / host / 'output.argv', root / host / 'spend.argv')
