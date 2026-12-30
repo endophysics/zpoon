@@ -7,6 +7,21 @@ public import Zcash.Experimental.NU8.Acceptance.Ready
 namespace Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
 
 open MixedShielded
+open Zcash.Validation.Historical
+
+/-- A returned Sapling row is either the result of the gate at the live
+position or absent. In the latter case the position cannot be Sapling when
+local keys were selected. This is a property of the collector, not a law
+about the meaning of native verdicts. -/
+def SaplingAt (keys : Option SaplingGroth16.Keys) (session : Nat) (p : Plan)
+    (i : Nat) (j : Job) : Option LocalSaplingCheck.Evidence → Prop
+  | none => keys.isSome = true → j.pool ≠ .sapling
+  | some a => ∃ k, keys = some k ∧
+      LocalSaplingCheck.run k (LocalSaplingCheck.owner session p.prepared i) j = .ok (some a)
+
+def SaplingSource (keys : Option SaplingGroth16.Keys) (session : Nat) (p : Plan)
+    (es : List Evidence) : Prop :=
+  ∀ i j e, (jobs p)[i]? = some j → es[i]? = some e → SaplingAt keys session p i j e.local?
 
 /-- The selected collector may not downgrade any covered job or attach
 local Action evidence to a non-Action job. Session ownership is checked
@@ -88,6 +103,9 @@ theorem check_at {session plan rows i j r} (ok : check session plan rows = .ok (
   | mk | localSapling => cases hit
   | localAction e => exact ⟨e,rfl,(Option.some.inj hit).symm⟩
   | conditionalAction => cases selectedAt.1
+
+theorem uncovered {p session i j} (h : selected p session i j none = true) : j.pool = .sapling := by
+  simpa [selected,LocalActionCheck.covers,actionOwned] using h
 
 theorem checkBatch_at {mode plan rows i j r} (ok : checkBatch mode plan rows = .ok ())
     (atJob : plan.shielded[i]? = some j) (atRow : rows[i]? = some r) :

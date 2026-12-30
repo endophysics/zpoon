@@ -3,6 +3,8 @@ module
 import all Zcash.Experimental.NU8.Acceptance.Proofs
 import all Zcash.Experimental.NU8.Acceptance.BatchProofs
 public import Zcash.Experimental.NU8.Acceptance.ActionLocal
+public import Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
+import all Zcash.Experimental.NU8.Acceptance.LocalSaplingCheck
 
 @[expose] public section
 
@@ -10,6 +12,12 @@ namespace Zcash.Experimental.NU8.Acceptance.Batch
 
 open Parallel.SpendBatch
 open Authorization.Shielded (Receipt)
+
+theorem Reply.observed_local (r : Reply p) : r.observed.local? = r.local? := by
+  cases r <;> rfl
+
+theorem Reply.observed_action (r : Reply p) : r.observed.action? = r.action? := by
+  cases r <;> rfl
 
 theorem localOwnerReply_strict {p : Parallel.Plan} {g : Group p} {a : LocalActionCheck.Residual}
     {actual : {rs : List Receipt // rs = serialReceipts Member.individual g.members}} {r : Reply p}
@@ -41,6 +49,77 @@ theorem localOwnerReply_strict {p : Parallel.Plan} {g : Group p} {a : LocalActio
   · contradiction
 
 end Zcash.Experimental.NU8.Acceptance.Batch
+
+namespace Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
+
+open Zcash.Validation.Historical
+open Zcash.Transaction.V7.Shielded.Laws (bind_ok pure_ok)
+
+private theorem checked_owner {k owner j a}
+    (checked : LocalSaplingCheck.run k owner j = .ok (some a)) : a.owner = owner := by
+  unfold LocalSaplingCheck.run at checked
+  rw [bind_ok] at checked
+  obtain ⟨site,_,checked⟩ := checked
+  cases site with
+  | none => simp [pure,Except.pure] at checked
+  | some site =>
+    simp only [bind_ok,pure_ok,Option.some.injEq] at checked
+    obtain ⟨_,_,rfl⟩ := checked
+    rfl
+
+/-- Local Sapling's inventory and live session on the same ordered answers
+as the Action projection. -/
+def UsedSapling {q : Scope} (out : Ready q) (keys : Option SaplingGroth16.Keys)
+    (session : Nat) (p : MixedShielded.Plan) (es : List MixedShielded.Evidence) : Prop :=
+  ∀ k, keys = some k → SaplingLocal.Used out p es ∧
+    ∀ a ∈ out.localSapling, a.owner.session = session
+
+theorem SaplingSource.used {q out keys session p es} (source : SaplingSource keys session p es)
+    (retained : (out : Ready q).localSapling = es.filterMap MixedShielded.Evidence.local?)
+    (done : MixedShielded.finish p es = .ok ()) : UsedSapling out keys session p es := by
+  intro k selected
+  have covered := MixedShielded.finish_sound done
+  refine ⟨⟨retained,covered,MixedShielded.finish_owners done,?_⟩,?_⟩
+  · intro i j e jobAt rowAt pool
+    have read := source i j e jobAt rowAt
+    cases e with
+    | localSapling a => exact ⟨a,rfl⟩
+    | mk | localAction | conditionalAction =>
+      exact (read (by simp [selected]) pool).elim
+  · intro a h
+    obtain ⟨e,mem,localAt⟩ := List.mem_filterMap.mp (retained ▸ h)
+    obtain ⟨i,rowAt⟩ := List.mem_iff_getElem?.mp mem
+    have within := (List.getElem?_eq_some_iff.mp rowAt).1
+    rw [← covered.length] at within
+    have read := source i _ e (List.getElem?_eq_getElem within) rowAt
+    rw [localAt] at read
+    obtain ⟨_,_,checked⟩ := read
+    exact congrArg LocalSaplingCheck.Owner.session (checked_owner checked)
+
+theorem SaplingSource.local_keys {keys session p} {es : List MixedShielded.Evidence}
+    (source : SaplingSource keys session p es) {i : Nat} {j : MixedShielded.Job} {a}
+    (jobAt : (MixedShielded.jobs p)[i]? = some j)
+    (rowAt : es[i]? = some (MixedShielded.Evidence.localSapling a)) : ∃ k, keys = some k := by
+  obtain ⟨k,selected,_⟩ := source i j _ jobAt rowAt
+  exact ⟨k,selected⟩
+
+theorem SaplingSource.native_mode {keys session p} {es : List MixedShielded.Evidence}
+    (source : SaplingSource keys session p es) {i : Nat} {j : MixedShielded.Job} {key receipts}
+    (jobAt : (MixedShielded.jobs p)[i]? = some j)
+    (rowAt : es[i]? = some (MixedShielded.Evidence.mk key receipts)) (pool : j.pool = .sapling) : keys = none := by
+  cases keys with
+  | none => rfl
+  | some k => exact (source i j _ jobAt rowAt rfl pool).elim
+
+theorem SaplingSource.counterfactual {keys session} {p : Parallel.Plan} {r : Batch.Answers p}
+    (source : SaplingSource keys session p.mixed (r.shielded.map Batch.Reply.observed)) :
+    SaplingSource keys session p.mixed r.counterfactual.shielded := by
+  intro i j e jobAt rowAt
+  obtain ⟨row,atRow,rfl⟩ := Batch.reply_at rowAt
+  simpa only [Batch.Reply.observed_local,Batch.Reply.counterfactual_local] using
+    source i j row.observed jobAt (Batch.observed_at atRow)
+
+end Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
 
 namespace Zcash.Experimental.NU8.Acceptance.ActionLocal
 

@@ -70,10 +70,10 @@ example {session records xs} {i j : Nat} {x : SuffixOccurrence} {job : MixedShie
 section ActionPublication
 open Zcash.Runtime.NU8LocalAction
 
-/-- Read the validated inventory on the actual published edge. The events
-being excluded include losing eligible paths. The selected owner session
-does not come from a field of the asserted `a`. -/
-example {old p check m memo root traces limit book key result}
+/-- Read both inventories on one actual published edge. The events being
+excluded include losing eligible paths. Both owner sessions come from the
+live selector. The Sapling lookup cannot return a native verdict. -/
+example {old p check m memo root traces limit book key result keys}
     (laws : Zcash.Runtime.NU8LocalAction.PublicationLaws old p check m memo)
     (initial : HistoryRoot p check m root)
     (current : Issued old p check memo root book.current.session book.current.active)
@@ -81,18 +81,28 @@ example {old p check m memo root traces limit book key result}
     (ran : Returned (Selection.publishM (validators old p check memo traces limit) book key) result)
     (success : result.status = .published)
     (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation))
+    (localKeys : p.localSapling = some keys)
     {n : Nat} {edge : RetainedCore.Edge} (hit : result.book.current.active.image.recent[n]? = some edge) :
     (∃ tip, Selection.Greatest (Selection.roster book) tip ∧ Selection.Matches result.book.current.active tip.path) ∧
-    Installed p check m book.current.session edge.checked ∧
-    ∀ a ∈ edge.checked.localActions, a.residual.owner.session = book.current.session := by
+    ∃ build c work replies authorized trees mmr,
+      Transition (selectedMeaning p check m) (issuedScope edge) edge.checked.after
+        build c work replies authorized trees mmr ∧
+      (∀ a ∈ edge.checked.localActions, a.residual.owner.session = book.current.session) ∧
+      ∀ (i : Nat) (j : MixedShielded.Job), (MixedShielded.jobs work.plan)[i]? = some j → j.pool = .sapling →
+        ∃ a : LocalSaplingCheck.Evidence, replies.shielded[i]? = some (.localSapling a) ∧
+          a ∈ edge.checked.localSapling ∧ a.owner.session = book.current.session := by
   obtain ⟨tip,best,_,matchesTip,image,_⟩ :=
     Zcash.Runtime.NU8LocalAction.selected_publication laws initial current candidates ran success safe
   obtain ⟨_,_,_,actual⟩ := image.edge hit
-  refine ⟨⟨tip,best,matchesTip⟩,actual,?_⟩
-  obtain ⟨_,_,_,_,_,_,_,_,used,_⟩ := actual
-  intro a mem
-  obtain ⟨_,_,_,_,_,_,owner,_⟩ := used.owner mem
-  exact congrArg (·.session) owner
+  obtain ⟨_,_,_,_,_,_,_,step,actions,_,sapling⟩ := actual
+  obtain ⟨usedSapling,sessions⟩ := sapling keys localKeys
+  refine ⟨⟨tip,best,matchesTip⟩,_,_,_,_,_,_,_,step,?_,?_⟩
+  · intro a mem
+    obtain ⟨_,_,_,_,_,_,owner,_⟩ := actions.owner mem
+    exact congrArg (·.session) owner
+  · intro i j jobAt pool
+    obtain ⟨a,atReply,kept,_,_⟩ := usedSapling.at jobAt pool
+    exact ⟨a,atReply,kept,sessions a kept⟩
 
 /-- A charged audit has a reached owner readback but does not publish any
 conditional observations. It needs no bad-event exclusion. -/

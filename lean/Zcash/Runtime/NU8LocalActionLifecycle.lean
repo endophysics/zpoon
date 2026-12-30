@@ -73,7 +73,7 @@ theorem ImageFacts.v7Action {p m session image} {n : Nat} {edge : RetainedCore.E
           localEvidence.residual.input = use.input ∧ FormalUse use := by
   intro q
   obtain ⟨recent,parent,paired,built⟩ := h.edge hit
-  obtain ⟨build,c,work,replies,authorized,trees,mmr,step,inventory,checker⟩ := built
+  obtain ⟨build,c,work,replies,authorized,trees,mmr,step,inventory,checker,_⟩ := built
   refine ⟨recent,build,c,work,replies,authorized,trees,mmr,parent,step,paired,?_⟩
   intro i tx resolved view roots pool source j effect atTx atRow body atPool atAction
   obtain ⟨u,ord,wire,res,_,_,hp,hs,use,action,row,selected⟩ :=

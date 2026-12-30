@@ -204,10 +204,13 @@ private theorem action_individual_read {p session traces q out s t check}
 
 private theorem ordinary_action_gate {run : NU8Acceptance.Engines} {p session log c plan r check}
     (origin : ∀ limits native trace es rows s t,
-      run.bundles limits native plan trace s = .ok (.ok (es,rows)) t → NU8LocalAction.CheckedBy check es)
+      run.bundles limits native plan trace s = .ok (.ok (es,rows)) t →
+        NU8LocalAction.CheckedBy check es ∧
+          NU8LocalAction.SaplingRows p.localSapling session plan MixedShielded.Evidence.local? es)
     (collected : Returned (NU8Acceptance.collectWithGate run p session log
       (fun p rows => pure (ActionLocalSelection.check session p rows)) c plan) (.ok r)) :
-    ActionLocalSelection.check session plan r.shielded = .ok () ∧ NU8LocalAction.CheckedBy check r.shielded := by
+    ActionLocalSelection.check session plan r.shielded = .ok () ∧ NU8LocalAction.CheckedBy check r.shielded ∧
+      ActionLocalSelection.SaplingSource p.localSapling session plan r.shielded := by
   obtain ⟨_,s,t,ran⟩ := withTransparent_returned collected
   obtain ⟨_,_,_,ran⟩ := returned_bind ran
   obtain ⟨_,_,_,ran⟩ := returned_bind ran
@@ -243,24 +246,26 @@ private theorem ordinary_action_gate {run : NU8Acceptance.Engines} {p session lo
           | error => cases ran
           | ok _ =>
             cases (EST.Out.ok.inj ran).1
-            exact ⟨checked,origin _ _ _ _ _ _ _ got⟩
+            obtain ⟨actions,sapling⟩ := origin _ _ _ _ _ _ _ got
+            exact ⟨checked,actions,sapling.source (fun _ _ _ j e => (ActionLocalSelection.check_at checked j e).2)⟩
 
 private theorem collect_action_gate {p session log observe trace check c plan r}
     (collected : Returned (NU8Acceptance.collectLocalActions p session log observe trace check c plan) (.ok r)) :
-    ActionLocalSelection.check session plan r.shielded = .ok () ∧ NU8LocalAction.CheckedBy check r.shielded := by
+    ActionLocalSelection.check session plan r.shielded = .ok () ∧ NU8LocalAction.CheckedBy check r.shielded ∧
+      ActionLocalSelection.SaplingSource p.localSapling session plan r.shielded := by
   unfold NU8Acceptance.collectLocalActions at collected
   dsimp only at collected
   cases chosen : p.workers with
   | none =>
     rw [chosen] at collected
-    exact ordinary_action_gate (fun _ _ _ _ _ _ _ => NU8LocalAction.collected) collected
+    exact ordinary_action_gate (fun _ _ _ _ _ _ _ => NU8LocalAction.collected_joint) collected
   | some width =>
     obtain ⟨s,t,ran⟩ := collected
     simp only [chosen] at ran
     obtain ⟨_,_,_,ran⟩ := returned_bind ran
     obtain ⟨_,u,_,ran⟩ := returned_bind ran
     obtain ⟨v,entered⟩ := finally_at ran
-    exact ordinary_action_gate (fun _ _ _ _ _ _ _ => NU8LocalAction.collected) ⟨u,v,entered⟩
+    exact ordinary_action_gate (fun _ _ _ _ _ _ _ => NU8LocalAction.collected_joint) ⟨u,v,entered⟩
 
 private theorem actionOrdinary_collect {p session job sLog aLog stages log observe trace check} :
     (actionOrdinary p session job sLog aLog stages log observe trace check).collect =

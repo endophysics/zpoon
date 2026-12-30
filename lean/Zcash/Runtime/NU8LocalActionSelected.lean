@@ -151,8 +151,9 @@ private theorem Issued.replayed {old p check memo root first xs next traces limi
   | nil => exact basePath
   | cons ok edge _ ih => exact ih (.next basePath ok edge)
 
-/-- Historical provenance, actual per-edge Action inventory and the connected
-modern trace of one image, with no evidence transported from another tip. -/
+/-- Historical provenance, actual per-edge Action and selected Sapling
+inventories, and the connected modern trace of one image. No evidence is
+transported from another tip. -/
 structure ImageFacts (p : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck) (m : Meaning)
     (session : Nat) (image : Image) : Prop where
   past : HistoryRoot p check m image.past
@@ -184,8 +185,9 @@ private theorem paired_history {m past suffix} (start : Fidelity m (embed past.s
     obtain ⟨_,_,_,_,_,_,_,step⟩ := sound (trace.fidelity start)
     exact ⟨_,.next trace step,congrArg (_ :: ·) order⟩
 
-/-- Read an arbitrary ordinal of the actual retained image, including a
-non-tip edge. The earlier modern chain is the connected tail of that image. -/
+/-- Read both inventories at an arbitrary ordinal of the actual retained image,
+including a non-tip edge. The earlier modern chain is the connected tail of
+that image. -/
 theorem ImageFacts.edge {p check m session i n edge} (h : ImageFacts p check m session i)
     (hit : i.recent[n]? = some edge) :
     ∃ recent, Lifecycle.BranchParent (selectedMeaning p check m) i.past recent edge.before.view ∧
@@ -236,7 +238,7 @@ theorem Issued.inventory {old p check memo root session path m}
           change route path.image = .ok .activation at activation
           simpa only [← empty] using activation
         · exact prior.activation active
-      · obtain ⟨b,c,w,r,a,trees,mmr,transition,_,_⟩ := installed before
+      · obtain ⟨b,c,w,r,a,trees,mmr,transition,_,_,_⟩ := installed before
         exact ⟨b,c,w,r,a,trees,mmr,transition⟩
       · intro found member before
         rcases List.mem_cons.mp member with rfl | earlier
