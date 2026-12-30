@@ -2302,6 +2302,7 @@ import all Zcash.Validation.Historical.RedJubjub.Route
 import all Zcash.Validation.Historical.RedPallas
 import all Zcash.Validation.Historical.RedPallas.Bundle
 import all Zcash.Validation.Historical.RedPallas.Coverage
+import all Zcash.Validation.Historical.RedPallas.InputCheck
 import all Zcash.Validation.Historical.RedPallas.Route
 import all Zcash.Validation.Historical.SaplingAuthorizationProofs
 import all Zcash.Validation.Historical.SaplingBalanceProofs

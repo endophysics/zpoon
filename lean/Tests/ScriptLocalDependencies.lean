@@ -2406,6 +2406,7 @@ import all Zcash.Primitives.Sha512.Bytes
 import all Zcash.Primitives.Sha512.Internal.Exec
 import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.Kernel
+import all Zcash.Runtime.Historical.AuthorizationMode
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
@@ -2466,6 +2467,7 @@ import all Zcash.Validation.Historical.RecoveryKeysProofs
 import all Zcash.Validation.Historical.RecoveryLocal
 import all Zcash.Validation.Historical.RedJubjub.Route
 import all Zcash.Validation.Historical.RedPallas.Bundle
+import all Zcash.Validation.Historical.RedPallas.InputCheck
 import all Zcash.Validation.Historical.RedPallas.Route
 import all Zcash.Validation.Historical.SaplingAuthorizationProofs
 import all Zcash.Validation.Historical.SaplingBalanceProofs

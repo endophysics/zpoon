@@ -2259,6 +2259,7 @@ import all Zcash.Chain.Historical.SproutExec
 import all Zcash.Chain.Historical.WorkProofs
 import all Zcash.Chain.Historical.WorkSpec
 import all Zcash.Chain.Retained
+import all Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
 import all Zcash.Experimental.NU8.Acceptance.Admissibility
 import all Zcash.Experimental.NU8.Acceptance.Ancestry
 import all Zcash.Experimental.NU8.Acceptance.Assembly
@@ -2286,6 +2287,7 @@ import all Zcash.Experimental.NU8.Acceptance.Header
 import all Zcash.Experimental.NU8.Acceptance.HeaderProofs
 import all Zcash.Experimental.NU8.Acceptance.History
 import all Zcash.Experimental.NU8.Acceptance.HistoryProofs
+import all Zcash.Experimental.NU8.Acceptance.LocalActionCheck
 import all Zcash.Experimental.NU8.Acceptance.LocalSaplingCheck
 import all Zcash.Experimental.NU8.Acceptance.MixedShielded
 import all Zcash.Experimental.NU8.Acceptance.MixedShieldedAction
@@ -2388,6 +2390,7 @@ import all Zcash.Experimental.NU8.Authorization.Shielded.ActionCheck
 import all Zcash.Experimental.NU8.Authorization.Shielded.CompositionProofs
 import all Zcash.Experimental.NU8.Authorization.Shielded.Coverage
 import all Zcash.Experimental.NU8.Authorization.Shielded.Exec
+import all Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Input
 import all Zcash.Experimental.NU8.Authorization.Shielded.Pallas.Plan
 import all Zcash.Experimental.NU8.Authorization.Shielded.Plan
 import all Zcash.Experimental.NU8.Authorization.Shielded.PlanProofs
@@ -2906,6 +2909,7 @@ import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec
 import all Zcash.Primitives.RedJubjub
 import all Zcash.Primitives.RedJubjub.Protocol
+import all Zcash.Primitives.RedPallas
 import all Zcash.Primitives.RedPallas.Exec
 import all Zcash.Primitives.RedPallas.Proofs
 import all Zcash.Primitives.RedPallas.Relation
@@ -2928,6 +2932,7 @@ import all Zcash.Primitives.Sha512.Internal.Exec
 import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.FeesProfile
+import all Zcash.Runtime.Historical.AuthorizationMode
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
@@ -2956,6 +2961,7 @@ import all Zcash.Runtime.NU8HistoricalStagedIO
 import all Zcash.Runtime.NU8LegacyReplies
 import all Zcash.Runtime.NU8LegacyRetention
 import all Zcash.Runtime.NU8LegacyWork
+import all Zcash.Runtime.NU8LocalAction
 import all Zcash.Runtime.NU8LocalSapling
 import all Zcash.Runtime.NU8LocalSaplingProofs
 import all Zcash.Runtime.NU8LocalSaplingPublication
@@ -3095,7 +3101,10 @@ import all Zcash.Validation.Historical.LocalJoinSplit
 import all Zcash.Validation.Historical.NoteTreeCompleteness
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
+import all Zcash.Validation.Historical.Pallas
 import all Zcash.Validation.Historical.Pallas.Interface
+import all Zcash.Validation.Historical.Pallas.Plan
+import all Zcash.Validation.Historical.Pallas.Proofs
 import all Zcash.Validation.Historical.Pallas.Realization
 import all Zcash.Validation.Historical.PoolEffectsProofs
 import all Zcash.Validation.Historical.PoolEffectsSpec
@@ -3106,6 +3115,11 @@ import all Zcash.Validation.Historical.RecoveryKeysProofs
 import all Zcash.Validation.Historical.RecoveryLocal
 import all Zcash.Validation.Historical.RedJubjub.Composition
 import all Zcash.Validation.Historical.RedJubjub.Route
+import all Zcash.Validation.Historical.RedPallas.Bundle
+import all Zcash.Validation.Historical.RedPallas.ConfiguredCoverage
+import all Zcash.Validation.Historical.RedPallas.Coverage
+import all Zcash.Validation.Historical.RedPallas.InputCheck
+import all Zcash.Validation.Historical.RedPallas.Route
 import all Zcash.Validation.Historical.SaplingAuthorizationProofs
 import all Zcash.Validation.Historical.SaplingBalanceProofs
 import all Zcash.Validation.Historical.SaplingBalanceSpec
