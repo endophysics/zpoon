@@ -2,6 +2,7 @@ module
 
 import Zcash.Runtime.NU8PedersenPublication
 import Zcash.Runtime.NU8LocalSaplingPublication
+import all Zcash.Validation.Historical.SaplingTreeStaged
 meta import Zcash.Runtime.NU8PedersenPublication
 
 open Zcash.Experimental.NU8 Acceptance Selection Authorization
@@ -106,7 +107,9 @@ local inventory at its original generation. The old comparison signature
 mode and native Sapling receipt laws are not premises. -/
 example {p session keys traces m} {c : RetainedCore.Controller} {x : RetainedCore.Input}
     {out : Ready (scope c.active.state.view c.generation x)}
-    (mode : p.localSapling = some keys) (laws : NU8LocalSapling.Exchanges m p keys)
+    (mode : p.localSapling = some keys) (sha : m.sha = Digest.sha)
+    (header : NU8RedJubjub.HeaderLaw m.equihash p.headerMode p.headerCommand p.headerDeadline)
+    (trees : NU8LocalSapling.ConfiguredTrees m p) (residual : NU8LocalSapling.CollectorLaw m p keys)
     (prior : Fidelity (SaplingLocal.meaning keys m) c.active.state.view)
     (ran : Returned (NU8RedJubjub.productionAttempt p session traces
       (scope c.active.state.view c.generation x)) (.ok out)) :
@@ -114,5 +117,67 @@ example {p session keys traces m} {c : RetainedCore.Controller} {x : RetainedCor
       e.before = c.active.state ∧ e.source = x ∧ e.issued = c.generation ∧
       e.checked.localSapling = out.localSapling ∧ e.after.view = out.after := by
   obtain ⟨e,head,parent,source,generation,inventory,after,_⟩ :=
-    SaplingLocal.installedEdge (NU8LocalSapling.attempt_installed mode laws prior ran)
+    SaplingLocal.installedEdge
+      (NU8LocalSapling.attempt_installed mode (.ofConfigured sha header trees residual) prior ran)
   exact ⟨e,head,parent,source,generation,inventory,after⟩
+
+-- With both local tree exchanges selected, no external compression law is needed.
+example {p session keys traces m q out}
+    (mode : p.localSapling = some keys) (sapling : p.localPedersen = true) (action : p.localSinsemilla = true)
+    (pedersen : m.pedersen = Pedersen.Protocol.tree) (sinsemilla : m.sinsemilla = Sinsemilla.tree)
+    (sha : m.sha = Digest.sha)
+    (header : NU8RedJubjub.HeaderLaw m.equihash p.headerMode p.headerCommand p.headerDeadline)
+    (residual : NU8LocalSapling.CollectorLaw m p keys)
+    (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
+    (ran : Returned (NU8RedJubjub.productionAttempt p session traces q) (.ok out)) :
+    SaplingLocal.Installed keys m q out := by
+  refine NU8LocalSapling.attempt_installed mode (.ofConfigured sha header ?_ residual) prior ran
+  exact ⟨fun native => Bool.noConfusion (sapling.symm.trans native),fun _ => pedersen,
+    fun native => Bool.noConfusion (action.symm.trans native),fun _ => sinsemilla⟩
+
+section OffPath
+
+open Zcash.Validation.Historical SaplingTreeStaged
+open Zcash.Pools.Sapling.NoteTree (Node uncommitted)
+
+/-- Change only the append path; every required reply still echoes the request. -/
+private def changeAppend [Monad m]
+    (send : SaplingTreeStaged.Request → m (Except Error (List Reply))) (replacement : Node) :
+    SaplingTreeStaged.Request → m (Except Error (List Reply)) := fun req =>
+  match req.call.role with
+  | .append _ => pure (.ok [⟨req,replacement⟩])
+  | _ => send req
+
+private def singleRound (site : Site) : Program Node :=
+  .call {role := site, level := ⟨0,by decide⟩, left := uncommitted, right := uncommitted} .done
+
+-- Identical on the reached parent round, but a separately supplied append
+-- can accept a different node. Association alone cannot separate the two.
+example (context : Context) (fits : context.job < 2 ^ 64) (original replacement : Node)
+    (different : replacement ≠ original) :
+    let send : SaplingTreeStaged.Request → Except Error (List Reply) := fun req => .ok [⟨req,original⟩]
+    let changed := changeAppend (m := Id) send replacement
+    run (m := Id) changed context (singleRound (.parent 0)) = .ok original ∧
+    run (m := Id) send context (singleRound (.append 0)) = .ok original ∧
+    run (m := Id) changed context (singleRound (.append 0)) = .ok replacement ∧
+    ¬ ∃ node, run (m := Id) changed context (singleRound (.append 0)) = .ok node ∧
+      run (m := Id) send context (singleRound (.append 0)) = .ok node := by
+  obtain ⟨fuel,positive⟩ : ∃ f, maxRounds = f + 1 := ⟨maxRounds - 1,by decide⟩
+  have position : 0 < Zcash.Pools.Orchard.NoteTree.capacity Zcash.Pools.Sapling.NoteTree.depth := by decide
+  simp [run,positive,TreeRounds.run,resolve,checkRequest,checkReply,singleRound,
+    changeAppend,Site.position,fits,position,pure,bind,Except.bind,-Nat.reducePow]
+  exact fun _ first second => different ((Except.ok.inj first).trans (Except.ok.inj second).symm)
+
+-- Even if the worker's reached path is unaffected, a modified exchange
+-- behind the same configuration and log cannot be its readback.
+example {p session keys q out} (a : NU8LocalSapling.Entered p session keys q out)
+    (probe : SaplingTreeStaged.Request) (pos : Nat) (append : probe.call.role = .append pos) (replacement : Node)
+    (different : (pure (.ok [⟨probe,replacement⟩]) : IO _) ≠ a.backend.sapling probe) :
+    ¬ ∃ b : NU8LocalSapling.Entered p session keys q out,
+      b.saplingLog = a.saplingLog ∧ b.backend.sapling = changeAppend a.backend.sapling replacement := by
+  rintro ⟨b,log,changed⟩
+  have same : b.backend.sapling = a.backend.sapling := b.sapling.trans (log ▸ a.sapling.symm)
+  apply different
+  simpa only [changeAppend,append] using congrFun (changed.symm.trans same) probe
+
+end OffPath

@@ -7,6 +7,11 @@ import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8RedJubjubCollector
 import all Zcash.Runtime.NU8RedJubjubAttempt
 import all Zcash.Runtime.NU8RedJubjubPublication
+import all Zcash.Experimental.NU8.Acceptance.SaplingLocal
+import all Zcash.Experimental.NU8.Acceptance.Ready
+import all Zcash.Experimental.NU8.Acceptance.ProtocolPedersenIO
+import all Zcash.Validation.Historical.SaplingTreeStaged
+public import Zcash.Experimental.NU8.Acceptance.ProtocolPedersenIO
 public import Zcash.Runtime.NU8RedJubjubPublication
 public import Zcash.Runtime.NU8LocalSaplingProofs
 public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local
@@ -16,8 +21,9 @@ public section
 namespace Zcash.Runtime.NU8LocalSapling
 
 open Lean Zcash.Experimental.NU8 Acceptance Selection
-open Zcash.Validation.Historical
-open NU8RedJubjub (productionAttempt productionValidators configuredHeader)
+open Zcash.Validation.Historical Zcash.Runtime.Historical ShieldedState
+open NU8RedJubjub (productionAttempt productionValidators configuredHeader HeaderLaw)
+open Zcash.Transaction.V7.Shielded.Laws (bind_ok map_ok pure_ok)
 
 /-- The selected ordinary collector, whether serial or pooled. The same
     gate serves both and only residual Action packets reach the provider. -/
@@ -48,25 +54,58 @@ theorem collector_ordered {p session log observe trace keys c plan s r t}
     obtain ⟨_,_,_,_,_,evidence⟩ := (NU8RedJubjub.collectWith_reached body).1 r rfl
     exact collected (session := session) (pool := some pool) (keys := keys) (observe := observe) evidence
 
-/-- The very backend that returned the ticket. This is proof readback, not
-    execution of another validator or substitution of an alternate backend. -/
+/-- The selected compression exchange and this attempt's Sapling log. -/
+@[expose] def configuredSapling (p : NU8Acceptance.Providers) (log : IO.Ref (Array Json)) :
+    SaplingExchange IO :=
+  if p.localPedersen then ProtocolPedersen.sapling (NU8ProtocolPedersen.observe log)
+  else SaplingTree.exchange p.sapling (some log)
+
+/-- The selected compression exchange and this attempt's Action log. -/
+@[expose] def configuredAction (p : NU8Acceptance.Providers) (log : IO.Ref (Array Json)) :
+    ActionExchange IO :=
+  if p.localSinsemilla then ProtocolSinsemilla.action (NU8ProtocolSinsemilla.observe log)
+  else p.action.exchange (some log)
+
+/-- Both provider allocations in the same attempt, in worker order. -/
+@[expose] def TreeJob (p : NU8Acceptance.Providers) (job : Nat) : Prop :=
+  ∃ start middle done, p.sapling.allocateJob start = .ok (.ok job) middle ∧
+    p.action.allocateJob middle = .ok (.ok job) done
+
+/-- The very backend and stages that returned the ticket. This is proof
+readback, not execution of another validator or substitution of a backend. -/
 structure Entered (p : NU8Acceptance.Providers) (session : Nat) (keys : SaplingGroth16.Keys)
-    (q : Scope) (out : Ready q) where
+    (q : Scope) (out : Ready q) where private mk ::
   backend : Backend IO
   log : IO.Ref (List (String × Json))
+  saplingLog : IO.Ref (Array Json)
+  actionLog : IO.Ref (Array Json)
   observe : NU8RedJubjub.Observers
   trace : Trace
   header : backend.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log
   hashes : backend.send = Digest.send Digest.sha
   build : backend.build = p.scripts.pq.identity
   collect : backend.collect = collector p session log observe trace keys
+  sapling : backend.sapling = configuredSapling p saplingLog
+  action : backend.action = configuredAction p actionLog
+  treeJob : TreeJob p backend.treeJob
   returned : Returned (validateM backend q) (.ok out)
+  candidate : Economics.Candidate
+  work : Work
+  answers : Answers
+  reply : Header.Reply
+  authorized : Authorized
+  trees : TreesAt
+  mmr : MMR
+  execution : ObservedValidation backend q out candidate work answers reply authorized trees mmr
 
 private theorem enteredResult {p session log observe trace keys aLog sLog} {b : Backend IO} {q out s t}
     (hashes : b.send = Digest.send Digest.sha)
     (build : b.build = p.scripts.pq.identity)
     (header : b.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log)
     (collects : b.collect = collector p session log observe trace keys)
+    (saplingBase : b.sapling = SaplingTree.exchange p.sapling (some sLog))
+    (actionBase : b.action = p.action.exchange (some aLog))
+    (allocated : TreeJob p b.treeJob)
     (ran : (let selected := if p.localPedersen then
               ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
             let selected := if p.localSinsemilla then
@@ -74,9 +113,9 @@ private theorem enteredResult {p session log observe trace keys aLog sLog} {b : 
             let run := validateM selected q
             if p.localPedersen then ProtocolPedersen.withProfile q run else run) s = .ok (.ok out) t) :
     Nonempty (Entered p session keys q out) := by
-  let sapling := if p.localPedersen then ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
-  let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree sapling
-    (NU8ProtocolSinsemilla.observe aLog) else sapling
+  let saplingSelected := if p.localPedersen then ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
+  let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree saplingSelected
+    (NU8ProtocolSinsemilla.observe aLog) else saplingSelected
   change (if p.localPedersen then ProtocolPedersen.withProfile q (validateM selected q)
     else validateM selected q) s = .ok (.ok out) t at ran
   have succeeded : validateM selected q s = .ok (.ok out) t := by
@@ -90,9 +129,22 @@ private theorem enteredResult {p session log observe trace keys aLog sLog} {b : 
   have fields : selected.send = b.send ∧ selected.collect = b.collect ∧ selected.build = b.build ∧
       selected.header = b.header := by
     refine ⟨?_,?_,?_,?_⟩ <;> cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
-      simp only [selected,sapling,hp,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
-  exact ⟨⟨selected,log,observe,trace,fields.2.2.2.trans header,fields.1.trans hashes,fields.2.2.1.trans build,
-    fields.2.1.trans collects,⟨s,t,succeeded⟩⟩⟩
+      simp only [selected,saplingSelected,hp,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
+  have sapling : selected.sapling = configuredSapling p sLog := by
+    cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
+      simp only [selected,saplingSelected,hp,ha,configuredSapling,Bool.false_eq_true,↓reduceIte] <;>
+      first | exact saplingBase | rfl
+  have action : selected.action = configuredAction p aLog := by
+    cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
+      simp only [selected,saplingSelected,hp,ha,configuredAction,Bool.false_eq_true,↓reduceIte] <;>
+      first | exact actionBase | rfl
+  have treeJob : selected.treeJob = b.treeJob := by
+    cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
+      simp only [selected,saplingSelected,hp,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
+  obtain ⟨c,w,r,reply,auth,trees,mmr,execution⟩ := validateIO_steps succeeded
+  exact ⟨⟨selected,log,sLog,aLog,observe,trace,fields.2.2.2.trans header,fields.1.trans hashes,
+    fields.2.2.1.trans build,fields.2.1.trans collects,sapling,action,by rw [treeJob]; exact allocated,
+    ⟨s,t,succeeded⟩,c,w,r,reply,auth,trees,mmr,execution⟩⟩
 
 /-- Successful production attempts in `--local-sapling` mode entry-read
     the validator using the configured in-process checker. -/
@@ -107,16 +159,17 @@ theorem attempt_entered {p session traces q out s t} (localMode : p.localSapling
       simp only [mode,localMode,Option.isSome,Bool.true_and,↓reduceIte] at returned
       cases returned
   simp only [compareOff,localMode,Option.isSome,Bool.false_and,Bool.false_eq_true,↓reduceIte] at returned
-  obtain ⟨job,_,_,go⟩ := returned_bind returned
+  obtain ⟨job,middle,saplingJob,go⟩ := returned_bind returned
   cases job with
   | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
   | ok job =>
-    obtain ⟨paired,_,_,go⟩ := returned_bind go
+    obtain ⟨paired,done,actionJob,go⟩ := returned_bind go
     cases paired with
     | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
     | ok paired =>
       by_cases pairedOk : (job == paired) = true
       · simp only [pairedOk,↓reduceIte] at go
+        have allocated : TreeJob p job := ⟨s,middle,done,saplingJob,beq_iff_eq.mp pairedOk ▸ actionJob⟩
         obtain ⟨_,_,_,go⟩ := returned_bind go
         obtain ⟨_,_,_,go⟩ := returned_bind go
         obtain ⟨_,_,_,go⟩ := returned_bind go
@@ -157,7 +210,8 @@ theorem attempt_entered {p session traces q out s t} (localMode : p.localSapling
             cases rest
             simp only [id_eq] at ran
             refine enteredResult (p := p) (session := session) (log := log) (observe := observe)
-              (trace := localTrace) (keys := keys) rfl rfl rfl ?_ (NU8RedJubjub.catch_success ran)
+              (trace := localTrace) (keys := keys) rfl rfl rfl ?_ rfl rfl allocated
+              (NU8RedJubjub.catch_success ran)
             unfold collector
             simp only [observe]
             cases p.workers <;> rfl
@@ -192,45 +246,179 @@ private theorem saplingStructures {j : MixedShielded.Job} {group e} (pool : j.po
     | sapling b => simp [MixedShielded.Job.BindingFold,MixedShielded.Job.KeyFold,MixedShielded.Job.EphemeralMeaning,h]
     | protocol b => cases hp : b.pool <;> simp [MixedShielded.Job.pool,h,hp] at pool
 
-theorem Entered.installed {p session keys q out} (a : Entered p session keys q out) (m : Acceptance.Meaning)
-    (prior : Fidelity (SaplingLocal.meaning keys m) q.before) (sha : m.sha = Digest.sha)
-    (header : ∀ request owner, Returned (configuredHeader p.headerMode p.headerCommand p.headerDeadline
-      session a.log request) (.result owner true) → m.equihash owner)
-    (trees : ∀ (c : Economics.Candidate) (w : Work) (x : TreesAt), Returned (ShieldedState.Trees.run
-      a.backend.sapling a.backend.action (saplingContext q a.backend.treeJob c)
-      (actionContext q a.backend.treeJob c) w.effects.inputs) (.ok x) →
-        ShieldedState.Trees.construct m.pedersen m.sinsemilla w.effects.inputs = .ok x)
-    (truth : ∀ c plan r, Returned (a.backend.collect c plan) (.ok r) → Residual m a.backend.build plan r) :
+/-- The returned ticket fixes the inputs and results of both exchanges. No
+law about a separate run on a different candidate or plan is required. -/
+structure Exchanges (m : Acceptance.Meaning) (p : NU8Acceptance.Providers) (keys : SaplingGroth16.Keys) : Prop where
+  sha : m.sha = Digest.sha
+  header : HeaderLaw m.equihash p.headerMode p.headerCommand p.headerDeadline
+  trees : ∀ session q out (a : Entered p session keys q out),
+    Trees.construct m.pedersen m.sinsemilla a.work.effects.inputs = .ok a.trees
+  collected : ∀ session q out (a : Entered p session keys q out),
+    Residual m a.backend.build a.work.plan a.answers
+
+/-- An external Sapling reply supplies just the compressed node after the
+staged checker has associated the reply with the exact request. -/
+@[expose] def SaplingTruth (pedersen : Zcash.Pools.Sapling.NoteTree.Pedersen) (send : SaplingExchange IO) : Prop :=
+  ∀ req replies node, Returned (send req) (.ok replies) →
+    SaplingTreeStaged.checkReply req replies = .ok node →
+    Zcash.Pools.Sapling.NoteTree.combine pedersen req.call.level req.call.left req.call.right = node
+
+/-- Only the enabled external exchanges need primitive reply laws. Local
+exchanges instead fix the corresponding meaning to the protocol primitive. -/
+structure ConfiguredTrees (m : Acceptance.Meaning) (p : NU8Acceptance.Providers) : Prop where
+  nativeSapling : p.localPedersen = false → ∀ log, SaplingTruth m.pedersen (SaplingTree.exchange p.sapling (some log))
+  localSapling : p.localPedersen = true → m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree
+  nativeAction : p.localSinsemilla = false → ∀ log, ProtocolPedersen.ActionTruth m.sinsemilla
+    (p.action.exchange (some log))
+  localAction : p.localSinsemilla = true → m.sinsemilla = Zcash.Primitives.Sinsemilla.tree
+
+private theorem configuredSapling_truth {m p} (laws : ConfiguredTrees m p) (log : IO.Ref (Array Json)) :
+    SaplingTruth m.pedersen (configuredSapling p log) := by
+  cases mode : p.localPedersen with
+  | false => simpa only [configuredSapling,mode,Bool.false_eq_true,↓reduceIte] using laws.nativeSapling mode log
+  | true =>
+    simp only [configuredSapling,mode,↓reduceIte,laws.localSapling mode]
+    intro req replies node returned checked
+    have same := ProtocolPedersen.sapling_returned returned
+    rw [ConcretePedersen.exchange_eq,SaplingTreeStaged.idealExchange] at same
+    cases same
+    simpa [SaplingTreeStaged.checkReply] using checked
+
+private theorem configuredAction_truth {m p} (laws : ConfiguredTrees m p) (log : IO.Ref (Array Json)) :
+    ProtocolPedersen.ActionTruth m.sinsemilla (configuredAction p log) := by
+  cases mode : p.localSinsemilla with
+  | false => simpa only [configuredAction,mode,Bool.false_eq_true,↓reduceIte] using laws.nativeAction mode log
+  | true =>
+    simp only [configuredAction,mode,↓reduceIte,laws.localAction mode]
+    exact ProtocolPedersen.concreteAction (NU8ProtocolSinsemilla.observe log)
+
+private theorem saplingRun {pedersen send context} {program : SaplingTreeStaged.Program α} {result : α}
+    (truth : SaplingTruth pedersen send)
+    (ran : Returned (SaplingTreeStaged.run send context program) (.ok result)) :
+    Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine pedersen) program = result := by
+  refine ProtocolPedersen.runIO ?_ ran
+  intro round call node step
+  obtain ⟨s,t,step⟩ := step
+  unfold SaplingTreeStaged.resolve at step
+  cases check : SaplingTreeStaged.checkRequest context round call with
+  | error e => simp only [check] at step; cases step
+  | ok request =>
+    simp only [check] at step
+    obtain ⟨reply,u,sent,tail⟩ := returned_bind step
+    cases reply with
+    | error => cases tail
+    | ok replies =>
+      have site : request.call = call := by
+        unfold SaplingTreeStaged.checkRequest at check
+        split at check <;> cases check
+        rfl
+      rw [← site]
+      exact truth request replies node ⟨s,u,sent⟩ (EST.Out.ok.inj tail).1
+
+theorem ConfiguredTrees.reached {m p session keys q out} (laws : ConfiguredTrees m p)
+    (a : Entered p session keys q out) : Trees.construct m.pedersen m.sinsemilla a.work.effects.inputs = .ok a.trees := by
+  have built := a.execution.built
+  rw [a.sapling,a.action] at built
+  obtain ⟨s,t,ran⟩ := built
+  obtain ⟨sr,u,first,tail⟩ := returned_bind ran
+  cases sr with
+  | error => cases tail
+  | ok sr =>
+    cases sr with
+    | error => cases tail
+    | ok sapling =>
+      obtain ⟨ar,v,second,tail⟩ := returned_bind tail
+      cases ar with
+      | error => cases tail
+      | ok ar =>
+        cases ar with
+        | error => cases tail
+        | ok pair =>
+          obtain ⟨orchard,ironwood⟩ := pair
+          have sa := saplingRun (configuredSapling_truth laws a.saplingLog) ⟨s,u,first⟩
+          have ac := ProtocolPedersen.actionRun (configuredAction_truth laws a.actionLog) ⟨u,v,second⟩
+          have eq := Except.ok.inj (EST.Out.ok.inj tail).1
+          simp only [Trees.construct,sa,ac,bind,Except.bind,pure,Except.pure,eq]
+
+/-- Residual truth for the configured serial or pooled collector. No
+Sapling verdict or native subset shape is assumed. -/
+@[expose] def CollectorLaw (m : Acceptance.Meaning) (p : NU8Acceptance.Providers) (keys : SaplingGroth16.Keys) : Prop :=
+  ∀ session log observe trace c plan r, Returned (collector p session log observe trace keys c plan) (.ok r) →
+    Residual m p.scripts.pq.identity plan r
+
+theorem Exchanges.ofConfigured {m p keys} (sha : m.sha = Digest.sha)
+    (header : HeaderLaw m.equihash p.headerMode p.headerCommand p.headerDeadline)
+    (trees : ConfiguredTrees m p) (collected : CollectorLaw m p keys) : Exchanges m p keys := by
+  refine ⟨sha,header,fun _ _ _ a => trees.reached a,?_⟩
+  intro session q out a
+  rw [a.build]
+  exact collected session a.log a.observe a.trace a.candidate a.work.plan a.answers
+    (a.collect ▸ a.execution.collected)
+
+private theorem Entered.header_sound {p session keys q out} {m : Acceptance.Meaning} (a : Entered p session keys q out)
+    (law : HeaderLaw m.equihash p.headerMode p.headerCommand p.headerDeadline) :
+    ∀ owner, a.reply = .result owner true → m.equihash owner := by
+  intro owner positive
+  have planned := a.execution.plan
+  simp only [beginChecks,beginWithHeader,bind_ok,map_ok,pure_ok] at planned
+  obtain ⟨h,checked,_⟩ := planned
+  have same : owner = Header.request q a.candidate.prepared.block := by
+    by_contra foreign
+    change (match Header.prepare q a.candidate.prepared.block with
+      | .error f => Except.error f
+      | .ok r => Header.complete (Header.request q a.candidate.prepared.block) r a.reply) = .ok h at checked
+    cases entered : Header.prepare q a.candidate.prepared.block with
+    | error => rw [entered] at checked; cases checked
+    | ok => simp [entered,positive,Header.complete,foreign] at checked
+  subst owner
+  exact law session a.log _ (positive ▸ a.header ▸ a.execution.observedHeader)
+
+private theorem Entered.residual {p session keys q out m} (a : Entered p session keys q out)
+    (boundary : Residual m a.backend.build a.work.plan a.answers) :
+    SaplingLocal.Residual m a.backend.build a.work.plan a.answers := by
+  obtain ⟨_,_,executed⟩ := show Returned
+    (collector p session a.log a.observe a.trace keys a.candidate a.work.plan) (.ok a.answers) from
+      a.collect ▸ a.execution.collected
+  have ordered := collector_ordered executed
+  refine ⟨boundary.transparent,?_,?_,?_,boundary.recovery⟩
+  · intro i j e job reply native
+    have other : j.pool ≠ .sapling := by
+      intro sapling
+      have indexed : (MixedShielded.jobs a.work.plan).zipIdx[i]? = some (j,i) := by
+        simp [List.getElem?_zipIdx,job]
+      obtain ⟨localEvidence,rfl,_⟩ := (ordered.at indexed reply) sapling
+      cases native
+    exact ⟨other,boundary.calls i j e job reply native other⟩
+  · intro i j e job reply
+    by_cases sapling : j.pool = .sapling
+    · exact (saplingStructures sapling).1
+    · exact boundary.binding i j e job reply sapling
+  · intro i j e job reply associated accepted
+    by_cases sapling : j.pool = .sapling
+    · exact (saplingStructures (group := m.group) (e := e) sapling).2
+    · exact boundary.encoding i j e job reply sapling associated accepted
+
+theorem Entered.installed {p session keys q out m} (a : Entered p session keys q out)
+    (prior : Fidelity (SaplingLocal.meaning keys m) q.before) (laws : Exchanges m p keys) :
     SaplingLocal.Installed keys m q out := by
-  obtain ⟨s,t,ran⟩ := a.returned
   have hashes : Block.Batch.ShaSuccess m.sha (Block.Staged.shaChannel q.input.job a.backend.send) := by
-    rw [sha,a.hashes]
+    rw [laws.sha,a.hashes]
     exact Digest.truth Digest.sha q.input.job
-  refine SaplingLocal.installedIO ran keys m prior hashes ?_ trees ?_
-  · intro demand owner got
-    exact header demand owner (a.header ▸ got)
-  · intro c plan r got
-    have boundary := truth c plan r got
-    obtain ⟨_,_,executed⟩ := show Returned (collector p session a.log a.observe a.trace keys c plan) (.ok r) from
-      a.collect ▸ got
-    have ordered := collector_ordered executed
-    refine ⟨boundary.transparent,?_,?_,?_,boundary.recovery⟩
-    · intro i j e job reply native
-      have other : j.pool ≠ .sapling := by
-        intro sapling
-        have indexed : (MixedShielded.jobs plan).zipIdx[i]? = some (j,i) := by
-          simp [List.getElem?_zipIdx,job]
-        obtain ⟨localEvidence,rfl,_⟩ := (ordered.at indexed reply) sapling
-        cases native
-      exact ⟨other,boundary.calls i j e job reply native other⟩
-    · intro i j e job reply
-      by_cases sapling : j.pool = .sapling
-      · exact (saplingStructures sapling).1
-      · exact boundary.binding i j e job reply sapling
-    · intro i j e job reply associated accepted
-      by_cases sapling : j.pool = .sapling
-      · exact (saplingStructures (group := m.group) (e := e) sapling).2
-      · exact boundary.encoding i j e job reply sapling associated accepted
+  have exec := a.execution.execution hashes (fun _ => laws.trees session q out a)
+  have obs := a.residual (laws.collected session q out a)
+  have done := (authorized_exact a.execution.authorized).2.1
+  have locals : out.localSapling = a.answers.shielded.filterMap MixedShielded.Evidence.local? := by
+    rw [a.execution.locals]
+    have checked := a.execution.authorized
+    unfold Acceptance.authorize Acceptance.authorizeWith at checked
+    simp only [bind_ok,map_ok,pure_ok] at checked
+    obtain ⟨_,_,⟨⟩,_,_,_,same⟩ := checked
+    exact (congrArg Authorized.localSapling same).symm
+  have boundary : Evidence (SaplingLocal.meaning keys m) a.backend.build a.work.plan a.answers :=
+    ⟨obs.transparent,SaplingLocal.residualMeaning (MixedShielded.finish_owners done) obs.calls,
+      obs.binding,obs.encoding,obs.recovery⟩
+  exact ⟨_,_,_,_,_,_,_,Execution.sound exec prior (a.header_sound laws.header) boundary,
+    SaplingLocal.used locals done obs.calls⟩
 
 /-- The same production validator used for submission and publication has
     entered the local collector on the original modern edge. -/
@@ -247,7 +435,7 @@ theorem modern_entered {old p traces memo book budget session q ok}
     obtain ⟨_,_,ran⟩ := NU8RedJubjub.default_tree ran
     exact attempt_entered (p := {p with sapling := p.sapling}) localMode ran
 
-open Zcash.Chain.Historical Zcash.Runtime.Historical
+open Zcash.Chain.Historical
 
 inductive PublishedEdge (p : NU8Acceptance.Providers) (keys : SaplingGroth16.Keys) (v : Validators IO)
     (c : Controller) (x : Zcash.Experimental.NU8.Selection.Request) : Image → Prop
@@ -287,20 +475,6 @@ theorem publication_entered {old p traces memo book budget key result s t}
 
 open SaplingLifecycle
 
-/-- The selected non-Sapling laws for a returned modern attempt. These
-apply only to the actual collector and tree exchanges of the original job. -/
-structure Exchanges (m : Acceptance.Meaning) (p : NU8Acceptance.Providers) (keys : SaplingGroth16.Keys) : Prop where
-  sha : m.sha = Digest.sha
-  header : ∀ session q out (a : Entered p session keys q out) request owner,
-    Returned (configuredHeader p.headerMode p.headerCommand p.headerDeadline session a.log request)
-      (.result owner true) → m.equihash owner
-  trees : ∀ session q out (a : Entered p session keys q out) (c : Economics.Candidate) (w : Work) (x : TreesAt),
-    Returned (ShieldedState.Trees.run a.backend.sapling a.backend.action (saplingContext q a.backend.treeJob c)
-      (actionContext q a.backend.treeJob c) w.effects.inputs) (.ok x) →
-    ShieldedState.Trees.construct m.pedersen m.sinsemilla w.effects.inputs = .ok x
-  collected : ∀ session q out (a : Entered p session keys q out) c plan r,
-    Returned (a.backend.collect c plan) (.ok r) → Residual m a.backend.build plan r
-
 theorem attempt_installed {m p session keys traces q out}
     (mode : p.localSapling = some keys) (laws : Exchanges m p keys)
     (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
@@ -308,8 +482,7 @@ theorem attempt_installed {m p session keys traces q out}
     SaplingLocal.Installed keys m q out := by
   obtain ⟨_,_,executed⟩ := ran
   obtain ⟨entered⟩ := attempt_entered mode executed
-  exact entered.installed m prior laws.sha (laws.header _ _ _ entered) (laws.trees _ _ _ entered)
-    (laws.collected _ _ _ entered)
+  exact entered.installed prior laws
 
 /-- Native tree exchanges, local Sapling authorization. The actual fork
 validator supplies both the historical local receipt inventory and the
@@ -342,7 +515,6 @@ theorem publication_localReplay {m old p keys traces book budget key result}
     simpa only [Selection.primitives, ProtocolPedersen.meaning, SaplingLocal.meaning, actions] using readback
   · intro session q out returned
     obtain ⟨entered⟩ := modern_entered mode returned
-    exact installedPreserves (out := out) fun prior => entered.installed (ProtocolPedersen.meaning m) prior
-      laws.sha (laws.header _ _ _ entered) (laws.trees _ _ _ entered) (laws.collected _ _ _ entered)
+    exact installedPreserves (out := out) fun prior => entered.installed prior laws
 
 end Zcash.Runtime.NU8LocalSapling
