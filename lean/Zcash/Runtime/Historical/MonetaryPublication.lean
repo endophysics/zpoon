@@ -135,55 +135,96 @@ theorem FullLocalObserved.installation {p keys e} (observed : FullLocalObserved 
   obtain ⟨out,same,done,_⟩ := observed
   exact Installation.ofLocalObserved ⟨out,same,done⟩ prior
 
+/-- Authorization provenance of a fresh native block, associated with its
+one source-exact family rather than a second accounting witness choice. -/
+def NativeSelected {p primitives e} (family : SelectedFamily p primitives e) : Prop :=
+  Observed p.sha p.blake p.sinsemilla p.pedersen e ∧
+  ∃ authorized : AuthorizedFamily e Zcash.Primitives.Pallas.group primitives p.blake (NativeSaplingSite p e)
+      (NativeActionSite p e primitives), family = ⟨_, _, authorized⟩
+
+/-- The selected witness rows belong to these exact returned local
+inventories, including their original proof and signing transcripts. -/
+def FullLocalSelected {p primitives e} (keys : SaplingGroth16.Keys)
+    (family : SelectedFamily p primitives e) : Prop :=
+  ∃ out : Finished LocalDecision.check, out.result = e.result ∧
+    out.Completed .fullLocal (some keys) p.sha p.blake p.sinsemilla p.pedersen e.before
+      ⟨e.source.raw, 0, e.source.raw.size⟩ e.source.receivedAt ∧ out.FullActions e.source.raw (some keys) ∧
+    ∃ authorized : AuthorizedFamily e Zcash.Primitives.Pallas.group primitives p.blake (JointSaplingSite out keys e)
+        (JointActionSite out e primitives), family = ⟨_, _, authorized⟩
+
+/-- Authorization for an already selected edge. Repeated publication may
+retain an earlier route's original evidence instead of rechecking its jobs
+under the fresh route. -/
+def ReplaySelected {p primitives e} (family : SelectedFamily p primitives e) : Prop :=
+  NativeSelected family ∨ ∃ keys, FullLocalSelected keys family
+
 /-- Monetary preservation for what the native worker *returned*. All fresh
 observations come from real validation returns after the rewind. -/
-theorem publishNative {p providers realize limit book key result base primitives notes witnesses priorEdges priorInventory}
+theorem publishNative {p providers realize limit book key result base primitives notes witnesses subsequent priorEdges priorInventory}
     (laws : NativeIOExchanges p providers (replayBackend providers realize))
+    (pedersen : p.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
     (cut : CertifiedCut p primitives base notes witnesses)
-    (history : History base (Inventory.initial notes) book.current.active priorEdges priorInventory)
-    (contenders : ∀ tip ∈ eligible book, Certified p tip.path)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
     (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
-    (extraction : ReplayExtraction p primitives base notes witnesses book key result priorEdges priorInventory
-      (Observed p.sha p.blake p.sinsemilla p.pedersen)) :
-    Published p primitives base notes witnesses book key result := by
+    (security : ∀ e, ReplayScope book key result e →
+      ReplayEdgeSecurity cut incumbent key result NativeSelected e)
+    (extract : ∀ e, ReplayScope book key result e → NativeOpeningSecurity p primitives e) :
+    Published key result incumbent ReplaySelected NativeSelected := by
   obtain ⟨tip,common,fresh,picked,owned,agreement,rewound,suffix,sources,seen,_⟩ :=
     publishM_returned (fun _ _ _ done => attemptWith_native_observed laws done) (publishRetained_returned.mp ran) success
   have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
   obtain ⟨member,allowed⟩ := eligible_iff.mp best.1
   have greatest : Greatest book.tips book.limits book.current.active tip := by
-    refine ⟨member, allowed, score tip, stored_total (contenders tip best.1), ?_⟩
+    refine ⟨member, allowed, score tip, contenders tip best.1, ?_⟩
     intro u known policy w total
     have eligible := eligible_iff.mpr ⟨known, policy⟩
-    rw [total_unique total (stored_total (contenders u eligible))]
+    rw [total_unique total (contenders u eligible)]
     exact best.2 u eligible
-  exact publication_of_suffix cut history withinCut owned greatest agreement rewound suffix sources seen
-    Installation.ofObserved observedSaplingAppended extraction
+  refine publication_of_suffix cut incumbent old (fun _ auth => .inl auth) pedersen withinCut
+    owned greatest agreement rewound suffix sources (fun e mem => .native (seen e mem)) security ?_
+  intro e mem parent _
+  have actual := seen e mem
+  obtain ⟨family⟩ := authorizedFamily_of_native actual parent (extract e ⟨tip, common, fresh, owned, rewound, suffix, mem⟩)
+  exact ⟨⟨_, _, family⟩, actual, family, rfl⟩
 
 /-- Receipt-free Action plus local Sapling, at the exact worker publication
 callback. The opening provider gets the selected locally authorized output
 and original installed edge; it need not produce a native Action receipt. -/
-theorem publishFullLocal {p providers realize limit book key result keys base primitives notes witnesses priorEdges priorInventory}
+theorem publishFullLocal {p providers realize limit book key result keys base primitives notes witnesses subsequent priorEdges priorInventory}
     (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
     (selected : providers.localSapling = some keys)
+    (pedersen : p.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
+    (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
     (cut : CertifiedCut p primitives base notes witnesses)
-    (history : History base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
     (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
     (contenders : ∀ tip ∈ eligible book,
       RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
     (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
-    (extraction : ReplayExtraction p primitives base notes witnesses book key result priorEdges priorInventory
-      (FullLocalObserved p (some keys))) :
-    Published p primitives base notes witnesses book key result := by
+    (security : ∀ e, ReplayScope book key result e →
+      ReplayEdgeSecurity cut incumbent key result (FullLocalSelected keys) e)
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e) :
+    Published key result incumbent ReplaySelected (FullLocalSelected keys) := by
   obtain ⟨_,tip,common,fresh,owned,best,agreement,rewound,suffix,sources,_,seen⟩ :=
     publishLocalAuthorizationM laws before contenders ran success
-  rw [← selected] at extraction
-  refine publication_of_suffix cut history withinCut owned best agreement rewound suffix sources seen
-    FullLocalObserved.installation ?_ extraction
-  intro edge evidence
-  obtain ⟨out, same, done, _⟩ := evidence
-  simpa only [SaplingAppended, Edge.after, same] using done.checks.sapling
+  refine publication_of_suffix cut incumbent old (fun _ auth => .inr ⟨keys, auth⟩) pedersen withinCut
+    owned best agreement rewound suffix sources ?_ security ?_
+  · intro e mem
+    obtain ⟨out, same, done, _⟩ := seen e mem
+    exact .localProofs ⟨out, same, done⟩
+  · intro e mem parent era
+    obtain ⟨out, same, done, full⟩ := seen e mem
+    rw [selected] at done full
+    obtain ⟨family⟩ := authorizedFamily_of_fullLocal (p := p) (e := e) (out := out)
+      same done full parent hash era (extract e ⟨tip, common, fresh, owned, rewound, suffix, mem⟩)
+    exact ⟨⟨_, _, family⟩, out, same, done, full, family, rfl⟩
 
 /-- Candidate checking itself never replaces the incumbent. This applies to
 both a failed candidate and a successfully stored but not yet selected one. -/
@@ -212,5 +253,21 @@ theorem publishRefused {providers realize limit book key result base initial edg
     History base initial result.book.current.active edges live ∧ result.book.tips = book.tips := by
   obtain ⟨same,tips⟩ := publishRetained_refused ran failed
   exact ⟨same.symm ▸ history, tips⟩
+
+/-- On refusal the next attempt can use the identical selected opening
+trace, including zero-value creations and their original block assignments. -/
+theorem publishSelectedRefused {p primitives authority providers realize limit book key result base initial edges live}
+    (incumbent : ExtractedSuffix p primitives authority base initial book.current.active edges live)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (ran : Returned (publishRetained providers limit realize book key) result) (failed : result.status ≠ .published) :
+    (∃ next : ExtractedSuffix p primitives authority base initial result.book.current.active edges live,
+      next.trace = incumbent.trace ∧ ∀ block ∈ next.trace, ReplaySelected block.selected) ∧
+      result.book.tips = book.tips := by
+  obtain ⟨same, tips⟩ := publishRetained_refused ran failed
+  refine ⟨?_, tips⟩
+  generalize book.current.active = previous at incumbent same
+  generalize result.book.current.active = current at same ⊢
+  cases same
+  exact ⟨incumbent, rfl, old⟩
 
 end Zcash.Chain.Historical.Monetary

@@ -4,58 +4,108 @@ namespace Downstream.MonetaryPublication
 
 open Zcash.Chain.Historical Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
 open Zcash.Chain.Historical.Monetary Zcash.Runtime.Historical.BranchProbe
+open Zcash.Primitives
+open Zcash.Primitives.Pedersen.Protocol (tree)
 open Zcash.Validation.Historical.Ironwood
 
-/-- Read the inventories of the actual worker return. The cut carries the
-explicit initial openings, and the fresh opening interface supplies the
-conditional witness interpretation for those exact original completions.
-No Action authorization receipt is supplied for the full-local selection. -/
+/-- Read the accounting of the actual worker return, with the original
+receipt-free Action and local Sapling selections still in the fresh trace. -/
 theorem full_local_selected
-    {p providers realize limit book key result keys base primitives notes witnesses oldEdges oldInventory}
+    {p providers realize limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory}
     (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
     (keysSelected : providers.localSapling = some keys)
+    (pedersen : p.pedersen = tree) (hash : p.blake = Blake2b256.hash)
     (cut : CertifiedCut p primitives base notes witnesses)
-    (incumbent : History base (Inventory.initial notes) book.current.active oldEdges oldInventory)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active oldEdges oldInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
     (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
     (contenders : ∀ tip ∈ eligible book,
       RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
     (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result)
     (success : result.status = .published)
-    (openings : ReplayExtraction p primitives base notes witnesses book key result oldEdges oldInventory
-      (FullLocalObserved p (some keys))) :
-    ∃ (selected : Tip) (edges : List Edge) (live : Inventory),
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result (FullLocalSelected keys) e)
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e) :
+    ∃ (selected : Tip) (prior fresh : List Edge) (live : Inventory),
+      ∃ source : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+        base (Inventory.initial notes) result.book.current.active (prior ++ fresh) live,
       Greatest book.tips book.limits book.current.active selected ∧
       Matches result.book.current.active selected.path ∧
-      CutAgreement base.state (Inventory.initial notes) result.book.current.active.state live (skippedValue edges) ∧
-      assetValue result.book.current.active.state live + skippedValue edges =
+      source.trace.take prior.length = incumbent.trace.take prior.length ∧
+      (∀ block ∈ source.trace.drop prior.length, FullLocalSelected keys block.selected) ∧
+      (∀ block ∈ source.trace, ReplaySelected block.selected) ∧
+      CutAgreement base.state (Inventory.initial notes) result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
+      assetValue result.book.current.active.state live + skippedValue (prior ++ fresh) =
         assetValue base.state (Inventory.initial notes) + scheduledIssuance base.state result.book.current.active.state +
           seedCredit base.state result.book.current.active.state := by
-  obtain ⟨selected, _, prior, _, _, fresh, live, _, work, agreement, _, _, _, _, _, _, path, agree, value⟩ :=
-    publishFullLocal laws keysSelected cut incumbent before contenders withinCut ran success openings
-  exact ⟨selected, prior ++ fresh, live, work, agreement, agree,
-    by simpa only [path.loss_zero, Int.add_zero] using value⟩
+  obtain ⟨selected, _, prior, _, _, fresh, live, kept, source, _, work, agreement, _, _, _, _, _, _, fixed, retains, opens,
+      verified, agree, value⟩ :=
+    publishFullLocal laws keysSelected pedersen hash cut incumbent old before contenders withinCut ran success security extract
+  exact ⟨selected, prior, fresh, live, source, work, agreement, retains.trans fixed, opens, verified, agree,
+    by simpa only [source.history.loss_zero, Int.add_zero] using value⟩
 
-/-- The same returned-state accounting law on the ordinary native route.
-Provider meanings and extraction remain hypotheses, not a consequence of
-successful receipt association. -/
+/-- An earlier joint finisher may have selected local Sapling before
+NU6.3. Its own accepted record can be the boundary of the secure suffix;
+no receipt for that earlier locally checked proof is manufactured. -/
+example {p providers realize limit book key result keys parent issued input edgeResult primitives notes witnesses subsequent}
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
+    (keysSelected : providers.localSapling = some keys)
+    (pedersen : p.pedersen = tree) (hash : p.blake = Blake2b256.hash)
+    (prior : RetainedProofs p LocalDecision.check .fullLocal (some keys) parent)
+    (localCut : LocalProofObserved p LocalDecision.check .fullLocal (some keys)
+      ⟨issued, input, parent.state, edgeResult⟩)
+    (saplingRoot : Zcash.Validation.Historical.SaplingTreeValidation.InitialRootAgreement p.pedersen edgeResult.after.profile)
+    (modernRoot : Zcash.Validation.Historical.NoteTreeValidation.InitialRootAgreement p.sinsemilla)
+    (boundary : CutBoundary primitives ⟨edgeResult.after, ⟨issued, input, parent.state, edgeResult⟩ :: parent.records⟩ notes witnesses)
+    (atCut : book.current.active = ⟨edgeResult.after, ⟨issued, input, parent.state, edgeResult⟩ :: parent.records⟩)
+    (contenders : ∀ tip ∈ eligible book,
+      RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (withinCut : book.current.active.records.length ≤ key.ancestor)
+    (ran : Returned (publishRetained providers limit realize book key) result)
+    (success : result.status = .published) :
+    let cut := CertifiedCut.ofRetained (RetainedProofs.step prior localCut) saplingRoot modernRoot boundary
+    let incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      ⟨edgeResult.after, ⟨issued, input, parent.state, edgeResult⟩ :: parent.records⟩
+      (Inventory.initial notes) book.current.active [] (Inventory.initial notes) := atCut.symm ▸ .here
+    (∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result (FullLocalSelected keys) e) →
+    (∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e) →
+    Published key result incumbent ReplaySelected (FullLocalSelected keys) := by
+  intro cut incumbent security extract
+  have before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active := by
+    rw [keysSelected, atCut]
+    exact .step prior localCut
+  have old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected := by
+    have length := congrArg List.length incumbent.trace_edges
+    have empty : incumbent.trace = [] := List.length_eq_zero_iff.mp (by
+      simpa only [List.length_map, List.length_nil] using length)
+    simp [empty]
+  exact publishFullLocal laws keysSelected pedersen hash cut incumbent old before contenders
+    (by simp [Nat.sub_eq_zero_of_le withinCut]) ran success security extract
+
+/-- Provider and circuit meanings are separate from receipt association on
+the native route. The bound is on the returned state, not the contender. -/
 theorem native_selected
-    {p providers realize limit book key result base primitives notes witnesses oldEdges oldInventory}
+    {p providers realize limit book key result base primitives notes witnesses subsequent oldEdges oldInventory}
     (laws : NativeIOExchanges p providers (replayBackend providers realize))
+    (pedersen : p.pedersen = tree)
     (cut : CertifiedCut p primitives base notes witnesses)
-    (incumbent : History base (Inventory.initial notes) book.current.active oldEdges oldInventory)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active oldEdges oldInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
     (contenders : ∀ tip ∈ eligible book, Certified p tip.path)
     (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result)
     (success : result.status = .published)
-    (openings : ReplayExtraction p primitives base notes witnesses book key result oldEdges oldInventory
-      (Observed p.sha p.blake p.sinsemilla p.pedersen)) :
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result NativeSelected e)
+    (extract : ∀ e, ReplayScope book key result e → NativeOpeningSecurity p primitives e) :
     ∃ edges live, History base (Inventory.initial notes) result.book.current.active edges live ∧
       assetValue result.book.current.active.state live ≤
         assetValue base.state (Inventory.initial notes) + scheduledIssuance base.state result.book.current.active.state +
           seedCredit base.state result.book.current.active.state := by
-  obtain ⟨_, _, prior, _, _, fresh, live, _, _, _, _, _, _, _, _, _, path, _, _⟩ :=
-    publishNative laws cut incumbent contenders withinCut ran success openings
-  exact ⟨prior ++ fresh, live, path, path.noAdditionalInflation cut.openings.valid (Int.le_refl _)⟩
+  obtain ⟨_, _, prior, _, _, fresh, live, _, path, _⟩ :=
+    publishNative laws pedersen cut incumbent old (fun tip mem => stored_total (contenders tip mem))
+      withinCut ran success security extract
+  exact ⟨prior ++ fresh, live, path.history, path.history.noAdditionalInflation cut.openings.valid (Int.le_refl _)⟩
 
 end Downstream.MonetaryPublication

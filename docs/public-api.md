@@ -785,6 +785,41 @@ validators still verify a proof and do not receive private preimages.
 The [bridge client](../tools/ironwood/clients/PoseidonBridge.lean) applies
 the original lifecycle origin-or-failure theorem to that concrete profile.
 
+## Monetary accounting at a retained cut
+
+Use `Zcash.Chain.Historical.Monetary` for the inventory laws. The
+[publication example](../examples/downstream/MonetaryPublication.lean)
+imports `Zcash.Runtime.Historical.MonetaryPublication` without a `module`
+header. `publishNative` and `publishFullLocal` consume the actual
+`publishRetained` return. A candidate that merely finished validation is
+not an installed balance.
+
+Start with `CertifiedCut.ofNative` or `CertifiedCut.ofRetained`. An earlier
+local Sapling completion need not supply a native Sapling receipt. The cut
+needs initial root agreements and openings for the initial notes being
+accounted for. A positive spend reaching behind the cut requires coverage
+of that pool and position. Earlier issuance, missing openings and the
+initial public-versus-opened discrepancies are not repaired by activation.
+
+The incumbent `ExtractedSuffix` records the ordered openings, including
+zero-valued creations. Rewind keeps its actual prefix. On the fresh suffix
+each route derives the accounting rows from the original proof sites.
+Extraction, Binding, path and key consistency, actual provider meanings
+and the selected Sapling setup remain premises. `Published` exposes the
+fresh sites, per-pool `CutAgreement` and conservation at the returned tip.
+Greatest work is relative to eligible retained contenders.
+
+`assetValue` includes immature and encumbered UTXOs and outstanding opened
+notes, not evidence that anyone can spend them. It also includes deferred
+funds, the stored NSM reserve and the frozen, unopened Sprout balance.
+Skipped transparent outputs are counted from original scripts separately
+from claim loss. Fees transfer value internally. The stored seed is an
+explicit credit, not a second subsidy or a proof of prior funding.
+`History.noAdditionalInflation` needs a bound at the cut;
+`History.absoluteBound` additionally requires a nonnegative initial deficit.
+[CrossPoolComposition](../examples/downstream/CrossPoolComposition.lean)
+distinguishes supplied arithmetic from authenticated worker executions.
+
 ## Retained Orchard and Ironwood witnesses
 
 Import `Zcash.Chain.Historical.Witness.Proofs`. The

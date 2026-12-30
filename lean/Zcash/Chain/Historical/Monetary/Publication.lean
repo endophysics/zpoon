@@ -1,8 +1,8 @@
 module
 
 public import Zcash.Chain.Historical.Monetary.Retained
-public import Zcash.Chain.Historical.Monetary.OpeningMatch
-public import Zcash.Chain.Historical.Ironwood.LocalRetained
+public import Zcash.Chain.Historical.Monetary.ReplayTrees
+public import Zcash.Chain.Historical.Monetary.CreatorResolution
 
 @[expose] public section
 
@@ -13,6 +13,7 @@ open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open UtxoProvenance Zcash.Types Zcash.Primitives Zcash.Primitives.Historical Zcash.Upgrades.Historical
 open Zcash.Pools.Orchard.Statement (Primitives)
 open Zcash.Pools.Sapling.NoteTree (Pedersen combine)
+open Zcash.Primitives.Pedersen.Protocol (tree)
 open Zcash.Pools.Orchard.NoteTree (Plan)
 
 /-- Read the native staged result on the same original bytes, receipts and
@@ -108,183 +109,251 @@ theorem Installation.leafCounts {edge pedersen} (h : Installation edge) (era : A
     rw [poolOutputCount, ← ironwood]
     simpa only [ShieldedPool.leafCount, current, h.binding.1] using ironwoodEffects.1
 
-/-- Exact ordered source witness choices for the actual fresh suffix.
-No installation, inventory transition or monetary equality is assumed.
-The scoped opening relation is only for positive spends. -/
-inductive ExtractedSuffix (primitives : Primitives) (hash : Blake2b256.Interpretation)
-    (authority : Occurrence → InitialWitness) (consumed : Occurrence → Prop)
-    (base : Path) (initial : Inventory) : Path → List Edge → Inventory → Prop where
-  | here : ExtractedSuffix primitives hash authority consumed base initial base [] initial
-  | next {parent earlier current issued source result origins}
-      (prior : ExtractedSuffix primitives hash authority consumed base initial parent earlier current)
-      (family : BlockOpenings ⟨issued, source, parent.state, result⟩ Zcash.Primitives.Pallas.group primitives hash)
-      (era : ActionEra result.prepared) (frozen : SproutFrozen result.commitments.projection.block)
-      (created : ∀ n ∈ (openedBatch ⟨issued, source, parent.state, result⟩ family.rows origins).creations,
-        consumed n.occurrence → CreationAuthority family n (authority n.occurrence))
-      (opened : ∀ s ∈ (openedBatch ⟨issued, source, parent.state, result⟩ family.rows origins).spends,
-        0 < s.value → ∃ n ∈ current.creations, consumed n.occurrence ∧ SourceOpenedConsumption family parent authority s n) :
-      ExtractedSuffix primitives hash authority consumed base initial
-        ⟨result.after, ⟨issued, source, parent.state, result⟩ :: parent.records⟩
-        (earlier ++ [⟨issued, source, parent.state, result⟩])
-        (current.advance (openedBatch ⟨issued, source, parent.state, result⟩ family.rows origins))
+theorem CutObservation.installation {p edge} (seen : CutObservation p edge)
+    (prior : StateInvariant edge.before) : Installation edge := by
+  cases seen with
+  | native observed => exact .ofObserved observed prior
+  | localProofs observed => exact .ofLocalObserved observed prior
 
-/-- Prior consumptions are preserved under the one selected authority
-family. No raw nullifier equality for the new transactions is assumed. -/
-def OpenedSpends (primitives : Primitives) (authority : Occurrence → InitialWitness) (inventory : Inventory) : Prop :=
-  ∀ s ∈ inventory.spends, 0 < s.value →
-    ∃ n ∈ inventory.creations, OpenedConsumption (fun id => (authority id).key primitives) s n
+theorem CutObservation.saplingAppended {p edge} (seen : CutObservation p edge) :
+    SaplingAppended p.pedersen edge := by
+  cases seen with
+  | native observed => exact observedSaplingAppended observed
+  | localProofs observed =>
+    obtain ⟨out, same, done⟩ := observed
+    simpa only [SaplingAppended, Edge.after, same] using done.checks.sapling
 
-theorem ExtractedSuffix.checked {primitives hash authority consumed base initial tip edges live}
-    {observed : Edge → Prop} {pedersen : Pedersen}
-    (extracted : ExtractedSuffix primitives hash authority consumed base initial tip edges live)
-    (seen : ∀ edge ∈ edges, observed edge)
-    (install : ∀ {edge}, observed edge → StateInvariant edge.before → Installation edge)
-    (sapling : ∀ {edge}, observed edge → SaplingAppended pedersen edge)
-    (parent : StateInvariant base.state) (valid : initial.Valid)
-    (tracked : InventoryTracked base.state initial) (nullifiers : ParentNullifiers base.state)
-    (earlierOpenings : OpenedSpends primitives authority initial) :
-    History base initial tip edges live ∧ OpenedSpends primitives authority live := by
-  induction extracted with
-  | here => exact ⟨.here, earlierOpenings⟩
-  | @next prior earlier current issued source result origins _ family era frozen _ opened ih =>
-    obtain ⟨cut, earlier⟩ := ih (fun edge mem => seen edge (List.mem_append_left _ mem))
-    have returned := seen ⟨issued, source, prior.state, result⟩ (by simp)
-    have h := install returned (cut.stateInvariant parent)
-    have rows := family.readback h.transactions
-    have p := cut.parentNullifiers nullifiers
-    have tracks := cut.tracked tracked
-    have interpreted : ∀ s ∈ current.spends ++
-        (openedBatch ⟨issued, source, prior.state, result⟩ family.rows origins).spends, 0 < s.value →
-        ∃ n ∈ current.creations, OpenedConsumption (fun id => (authority id).key primitives) s n := by
+theorem CutObservation.projection {p edge} (seen : CutObservation p edge) :
+    MixedBlockProjection.Source p.sha p.blake ⟨edge.source.raw, 0, edge.source.raw.size⟩
+      edge.result.commitments.projection := by
+  cases seen with
+  | native observed => exact observed.source.1.commitments.projection
+  | localProofs observed =>
+    obtain ⟨out, same, done⟩ := observed
+    exact same ▸ done.source.preparation.commitments.projection
+
+/-- A NU6.3 edge must be Sprout-free. On NU7 the freeze follows from
+source admission. -/
+structure ReplayDomain (edge : Edge) : Prop where
+  era : ActionEra edge.result.prepared
+  sprout : edge.result.prepared.era = .nu6_3 → SproutFrozen edge.result.commitments.projection.block
+
+def ExtractedSuffix.creators {p primitives base notes witnesses subsequent tip edges live}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (selected : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) tip edges live) :
+    CreatorInventory p primitives base notes witnesses (cutAuthority notes witnesses subsequent) tip live :=
+  match selected with
+  | .here => .initial cut.openings (fun _ member => ite_eq_left (List.mem_map_of_mem member))
+  | .next prior family _ original counts _ step _ =>
+    .next (prior.creators cut) family.authorized.openings original step.installation counts
+termination_by structural selected
+
+/-- Open one actual edge after the already fixed inventory. Positions and
+creator membership are derived here; the caller provides only the original
+authorization, secure-era scope and cryptographic exclusions. -/
+theorem ExtractedSuffix.extend {p primitives base notes witnesses subsequent common prior atCut tip fresh}
+    {authorized : ∀ {e}, SelectedFamily p primitives e → Prop}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) common prior atCut)
+    (pedersen : p.pedersen = tree) (suffix : Suffix common fresh tip)
+    (observed : ∀ e ∈ fresh, CutObservation p e)
+    (domain : ∀ e ∈ fresh, ReplayDomain e)
+    (select : ∀ e ∈ fresh, StateInvariant e.before → ActionEra e.result.prepared →
+      ∃ family, authorized (e := e) family)
+    (origin : ∀ {e}, e ∈ fresh → ∀ {parent edges current}
+      (retained : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+        base (Inventory.initial notes) parent edges current),
+      parent.state = e.before →
+      (∃ after, Suffix ⟨e.after, e :: parent.records⟩ after tip) →
+      retained.trace.take prior.length = incumbent.trace →
+      (∀ block ∈ retained.trace.drop prior.length, authorized block.selected) →
+      ∀ (family : SelectedFamily p primitives e), authorized family →
+      OpeningSecurity p primitives base notes witnesses (cutAuthority notes witnesses subsequent)
+        parent current (retained.creators cut) family.authorized.openings) :
+    ∃ live, ∃ next : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) tip (prior ++ fresh) live,
+      next.trace.take prior.length = incumbent.trace ∧
+      ∀ block ∈ next.trace.drop prior.length, authorized block.selected := by
+  induction suffix with
+  | here =>
+    have length := congrArg List.length incumbent.trace_edges
+    simp only [List.length_map] at length
+    rw [List.append_nil]
+    refine ⟨atCut, incumbent, ?_, ?_⟩
+    · simp [← length]
+    · simp [← length]
+  | @next earlier parent issued input result _ ih =>
+    obtain ⟨current, retained, fixed, earlierAuthorized⟩ := ih
+      (fun e mem => observed e (List.mem_append_left _ mem))
+      (fun e mem => domain e (List.mem_append_left _ mem))
+      (fun e mem => select e (List.mem_append_left _ mem))
+      (fun {_} mem {_ _ _} kept same onPath fixed opens family auth => by
+        obtain ⟨after, path⟩ := onPath
+        exact origin (List.mem_append_left _ mem) kept same ⟨after ++ [_], path.next⟩ fixed opens family auth)
+    let edge : Edge := ⟨issued, input, parent.state, result⟩
+    have mem : edge ∈ earlier ++ [edge] := List.mem_append_right _ (List.mem_singleton_self _)
+    have seen := observed edge mem
+    have secured := domain edge mem
+    have ancestry := retained.ancestry cut.accepted
+    have installed := seen.installation ancestry.stateInvariant
+    have proofHistory := retained.history
+    have saplingRoot : SaplingTreeValidation.InitialRootAgreement p.pedersen parent.state.profile :=
+      proofHistory.profile.symm ▸ cut.saplingRoot
+    obtain ⟨trees, counts⟩ := ancestry.registeredTrees pedersen saplingRoot cut.modernRoot
+    obtain ⟨selected, selectedProof⟩ := select edge mem ancestry.stateInvariant secured.era
+    let family := selected.authorized.openings
+    have frozen : SproutFrozen result.commitments.projection.block := by
+      rcases secured.era with era | era
+      · exact secured.sprout era
+      · exact SproutFrozen.ofNu7 (era ▸ installed.admission)
+    let before := retained.creators cut
+    obtain ⟨origins, opened⟩ := family.openedObligation (parent_eq := rfl)
+      before trees installed secured.era seen.projection
+      (origin mem retained rfl ⟨[], .here⟩ fixed earlierAuthorized selected selectedProof)
+    have rows := family.readback installed.transactions
+    have valid := proofHistory.valid cut.openings.valid
+    have tracked := proofHistory.tracked cut.openings.tracked
+    have nullifiers := proofHistory.parentNullifiers cut.openings.parentNullifiers
+    have earlierOpened := retained.openedSpends (by simp [OpenedSpends, Inventory.initial])
+    have interpreted : ∀ s ∈ current.spends ++ (openedBatch edge family.rows origins).spends,
+        0 < s.value → ∃ n ∈ current.creations,
+          OpenedConsumption (fun id => ((cutAuthority notes witnesses subsequent) id).key primitives) s n := by
       intro s member positive
       rcases List.mem_append.mp member with old | new
-      · exact earlier s old positive
-      · obtain ⟨n, creator, _, linked⟩ := opened s new positive
-        exact ⟨n, creator, linked.opened⟩
-    obtain ⟨validStep, deltas⟩ := acceptedBatch era h.binding h.admission h.fold h.completed
-      rows (cut.valid valid) tracks p interpreted
-    obtain ⟨nextTracked, nextNullifiers⟩ := tracks.advance p
-      (installedFreshEntries era h.binding h.admission h.fold h.completed) rows
-      (h.leafCounts era (sapling returned))
-    refine ⟨.next cut ⟨h, era, frozen, deltas.saplingDelta, deltas.orchardDelta, deltas.ironwoodDelta,
-      validStep, nextTracked, nextNullifiers⟩, ?_⟩
-    intro s member positive
-    obtain ⟨n, creator, linked⟩ := interpreted s member positive
-    exact ⟨n, List.mem_append_left _ creator, linked⟩
+      · exact earlierOpened s old positive
+      · obtain ⟨note, creator, linked⟩ := opened s new positive
+        exact ⟨note, creator, linked.opened⟩
+    obtain ⟨validStep, deltas⟩ := acceptedBatch secured.era installed.binding installed.admission
+      installed.fold installed.completed rows valid tracked nullifiers interpreted
+    obtain ⟨nextTracked, nextNullifiers⟩ := tracked.advance nullifiers
+      (installedFreshEntries secured.era installed.binding installed.admission installed.fold installed.completed)
+      rows (installed.leafCounts secured.era seen.saplingAppended)
+    have step : Step edge current (openedBatch edge family.rows origins) :=
+      ⟨installed, secured.era, frozen, deltas.saplingDelta, deltas.orchardDelta, deltas.ironwoodDelta,
+        validStep, nextTracked, nextNullifiers⟩
+    let next := ExtractedSuffix.next retained selected origins seen.projection counts (.step ancestry seen) step opened
+    have length := congrArg List.length retained.trace_edges
+    simp only [List.length_map, List.length_append] at length
+    have bound : prior.length ≤ retained.trace.length := by omega
+    have keeps : next.trace.take prior.length = incumbent.trace := by
+      simpa only [ExtractedSuffix.trace, next, List.take_append_of_le_length bound] using fixed
+    have freshAuthorized : ∀ block ∈ next.trace.drop prior.length, authorized block.selected := by
+      intro block member
+      rw [show next.trace = retained.trace ++ [⟨edge, selected, origins⟩] from rfl,
+        List.drop_append_of_le_length bound] at member
+      rcases List.mem_append.mp member with old | new
+      · exact earlierAuthorized block old
+      · cases List.mem_singleton.mp new
+        exact selectedProof
+    rw [← List.append_assoc]
+    exact ⟨_, next, keeps, freshAuthorized⟩
 
-theorem ExtractedSuffix.append {primitives hash authority consumed base initial common prior atCut tip fresh live}
-    (retained : ExtractedSuffix primitives hash authority consumed base initial common prior atCut)
-    (freshOpened : ExtractedSuffix primitives hash authority consumed common atCut tip fresh live) :
-    ExtractedSuffix primitives hash authority consumed base initial tip (prior ++ fresh) live := by
-  induction freshOpened with
-  | here => simpa only [List.append_nil] using retained
-  | next _ family era frozen created opened ih =>
-    simpa only [List.append_assoc] using ExtractedSuffix.next ih family era frozen created opened
+/-- An edge on the fresh replay of this ticket at the actual returned
+path. This is independent of any (potentially ambiguous) inventory split. -/
+def ReplayScope (book : Book) (key : Ticket) (result : Result) (edge : Edge) : Prop :=
+  ∃ tip common fresh, key = ticket book tip ∧
+    rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
+    Suffix common fresh result.book.current.active ∧ edge ∈ fresh
 
-/-- The positive consumptions of a retained prefix use the same authority
-family as its subsequent suffix. This follows from the original witness
-selection, without asking the caller for normalized spend matches. -/
-theorem ExtractedSuffix.openedSpends {primitives hash authority consumed base initial tip edges live}
-    (extracted : ExtractedSuffix primitives hash authority consumed base initial tip edges live)
-    (prior : OpenedSpends primitives authority initial) : OpenedSpends primitives authority live := by
-  induction extracted with
-  | here => exact prior
-  | next _ _ _ _ _ opened ih =>
-    intro s member positive
-    rcases List.mem_append.mp member with earlier | current
-    · obtain ⟨note, creator, interpreted⟩ := ih s earlier positive
-      exact ⟨note, List.mem_append_left _ creator, interpreted⟩
-    · obtain ⟨note, creator, _, linked⟩ := opened s current positive
-      exact ⟨note, List.mem_append_left _ creator, linked.opened⟩
+/-- Exclusions are scoped to a certified parent of this edge on the actual
+returned path, the fixed opening trace up to the journal cut, and a
+source-authorized selection at every subsequent occurrence. The same
+creator inventory and family are consumed by the opening proof. -/
+structure ReplayEdgeSecurity {p primitives base notes witnesses subsequent} {book : Book} {priorEdges priorInventory}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (key : Ticket) (result : Result)
+    (authorized : ∀ {e}, SelectedFamily p primitives e → Prop) (edge : Edge) : Prop extends ReplayDomain edge where
+  origin : ∀ {parent edges current}
+    (retained : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) parent edges current),
+    parent.state = edge.before →
+    (∃ after, Suffix ⟨edge.after, edge :: parent.records⟩ after result.book.current.active) →
+    let k := priorEdges.length - (book.current.active.records.length - key.ancestor)
+    retained.trace.take k = incumbent.trace.take k →
+    (∀ block ∈ retained.trace.drop k, authorized block.selected) →
+    ∀ (family : SelectedFamily p primitives edge), authorized family →
+    OpeningSecurity p primitives base notes witnesses (cutAuthority notes witnesses subsequent)
+      parent current (retained.creators cut) family.authorized.openings
 
-/-- Before-cut authority is fixed by the certified initial opening, not
-chosen a second time when the claimant supplies a suffix. -/
-def cutAuthority (notes : List Note) (initial subsequent : Occurrence → InitialWitness)
-    (id : Occurrence) : InitialWitness :=
-  if id ∈ notes.map Note.occurrence then initial id else subsequent id
-
-/-- Start a source-checked suffix from an accepted cut with any certified
-initial inventory. There are no earlier post-cut consumptions to supply. -/
-theorem ExtractedSuffix.atCertifiedCut {p primitives base notes witnesses authority consumed tip edges live}
-    {observed : Edge → Prop} (cut : CertifiedCut p primitives base notes witnesses)
-    (extracted : ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority) consumed
-      base (Inventory.initial notes) tip edges live)
-    (seen : ∀ edge ∈ edges, observed edge)
-    (install : ∀ {edge}, observed edge → StateInvariant edge.before → Installation edge)
-    (sapling : ∀ {edge}, observed edge → SaplingAppended p.pedersen edge) :
-    History base (Inventory.initial notes) tip edges live := by
-  exact (extracted.checked seen install sapling
-    (acceptedHistory_stateInvariant _ cut.accepted.ledgerEpoch.1) cut.openings.valid cut.openings.tracked
-    cut.openings.parentNullifiers (by simp [OpenedSpends, Inventory.initial])).1
-
-/-- The selected result contains the exact rewound prefix and fresh checked
-suffix, its branch-local inventory, and accounting at the actual returned
-state. Greatest work is restricted to the represented admissible tips. -/
-def Published (p : Interpreters) (primitives : Primitives) (base : Path) (notes : List Note)
-    (witnesses : Occurrence → InitialWitness) (book : Book) (key : Ticket) (result : Result) : Prop :=
+/-- The selected result contains the exact rewound source prefix, the
+fresh authorized source families, and accounting at the worker's actual
+returned state. The old prefix is restricted, never re-extracted. -/
+def Published {p primitives base notes witnesses subsequent} {book : Book} {priorEdges priorInventory}
+    (key : Ticket) (result : Result)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (priorAuthorized authorized : ∀ {e}, SelectedFamily p primitives e → Prop) : Prop :=
   let initial := Inventory.initial notes
   ∃ tip common prior atCut removed fresh live,
+    ∃ (kept : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent) base initial common prior atCut)
+      (next : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+        base initial result.book.current.active (prior ++ fresh) live),
     key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
     Matches result.book.current.active tip.path ∧
     rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
-    History base initial common prior atCut ∧ Suffix common removed book.current.active ∧
-    Suffix common fresh result.book.current.active ∧
+    Suffix common removed book.current.active ∧ priorEdges = prior ++ removed ∧
+    removed.length = (handles book tip).length ∧ Suffix common fresh result.book.current.active ∧
     fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
-    (∃ (authority : Occurrence → InitialWitness) (consumed : Occurrence → Prop),
-      ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority) consumed
-        base initial result.book.current.active (prior ++ fresh) live) ∧
-    History base initial result.book.current.active (prior ++ fresh) live ∧
+    kept.trace = incumbent.trace.take prior.length ∧ next.trace.take prior.length = kept.trace ∧
+    (∀ block ∈ next.trace.drop prior.length, authorized block.selected) ∧
+    (∀ block ∈ next.trace, priorAuthorized block.selected) ∧
     CutAgreement base.state initial result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
     assetValue result.book.current.active.state live + skippedValue (prior ++ fresh) + permittedLoss (prior ++ fresh) =
       assetValue base.state initial + scheduledIssuance base.state result.book.current.active.state +
         seedCredit base.state result.book.current.active.state
 
-/-- Extraction is scoped to the particular rewound prefix and actual fresh
-observations returned by the worker, including every successful completion
-on that suffix. The initial authority family is tied to the certified cut. -/
-def ReplayExtraction (p : Interpreters) (primitives : Primitives) (base : Path)
-    (notes : List Note) (witnesses : Occurrence → InitialWitness)
-    (book : Book) (key : Ticket) (result : Result) (priorEdges : List Edge) (priorInventory : Inventory)
-    (observed : Edge → Prop) : Prop :=
-  ∀ {winner common fresh}, key = ticket book winner →
-    rewind book.current.generation book.current.active (handles book winner) = .ok common →
-    Suffix common fresh result.book.current.active → (∀ edge ∈ fresh, observed edge) →
-    ∀ {prior atCut removed}, History base (Inventory.initial notes) common prior atCut →
-      History common atCut book.current.active removed priorInventory → priorEdges = prior ++ removed →
-      ∃ (authority : Occurrence → InitialWitness) (consumed : Occurrence → Prop) (live : Inventory),
-        ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority) consumed
-          base (Inventory.initial notes) common prior atCut ∧
-        ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority) consumed
-          common atCut result.book.current.active fresh live
-
-/-- Attach the monetary proof to an actual selected result independently of
-the authority checker used by the selector. -/
-theorem publication_of_suffix {p primitives base notes witnesses book key result priorInventory priorEdges tip common fresh}
-    {observed : Edge → Prop} (cut : CertifiedCut p primitives base notes witnesses)
-    (history : History base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+/-- Compose a worker's original observations and opening constructors with
+the restriction of a particular incumbent source inventory. -/
+theorem publication_of_suffix {p primitives base notes witnesses subsequent} {book : Book}
+    {key result priorInventory priorEdges tip common fresh}
+    {priorAuthorized authorized : ∀ {e}, SelectedFamily p primitives e → Prop}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, priorAuthorized block.selected)
+    (extendAuthorization : ∀ {e} (family : SelectedFamily p primitives e), authorized family → priorAuthorized family)
+    (pedersen : p.pedersen = tree)
     (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
     (owns : key = ticket book tip) (best : Greatest book.tips book.limits book.current.active tip)
     (agreement : Matches result.book.current.active tip.path)
     (rewindOk : rewind book.current.generation book.current.active (handles book tip) = .ok common)
     (suffix : Suffix common fresh result.book.current.active)
     (sources : fresh.map Edge.source = (replacement book tip).map Candidate.source)
-    (checked : ∀ e ∈ fresh, observed e)
-    (install : ∀ {edge}, observed edge → StateInvariant edge.before → Installation edge)
-    (sapling : ∀ {edge}, observed edge → SaplingAppended p.pedersen edge)
-    (openings : ReplayExtraction p primitives base notes witnesses book key result priorEdges priorInventory observed) :
-    Published p primitives base notes witnesses book key result := by
+    (seen : ∀ e ∈ fresh, CutObservation p e)
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result authorized e)
+    (select : ∀ e ∈ fresh, StateInvariant e.before → ActionEra e.result.prepared →
+      ∃ family, authorized (e := e) family) :
+    Published key result incumbent priorAuthorized authorized := by
   have within : (handles book tip).length ≤ priorEdges.length := by
     rw [owns] at withinCut
     simpa [handles, ticket, Nat.min_eq_left (Nat.sub_le _ _)] using withinCut
-  have valid := cut.openings.valid
-  obtain ⟨prior, atCut, removed, retained, old, order, _⟩ := history.restrict within rewindOk
-  obtain ⟨authority, consumed, live, earlier, extracted⟩ := openings owns rewindOk suffix checked retained old order
-  have freshHistory := (extracted.checked checked install sapling
-    (retained.stateInvariant (acceptedHistory_stateInvariant _ cut.accepted.ledgerEpoch.1))
-    (retained.valid valid) (retained.tracked cut.openings.tracked) (retained.parentNullifiers cut.openings.parentNullifiers)
-    (earlier.openedSpends (by simp [OpenedSpends, Inventory.initial]))).1
-  have next := retained.append freshHistory
-  exact ⟨tip, common, prior, atCut, removed, fresh, live, owns, best, agreement, rewindOk, retained, old.suffix,
-    suffix, sources, ⟨authority, consumed, earlier.append extracted⟩, next, next.agreement valid, next.conservation valid⟩
+  obtain ⟨prior, atCut, removed, kept, gone, order, count, fixed⟩ := incumbent.restrict within rewindOk
+  have scope e (mem : e ∈ fresh) : ReplayScope book key result e := ⟨tip, common, fresh, owns, rewindOk, suffix, mem⟩
+  have handlesCount : (handles book tip).length = book.current.active.records.length - key.ancestor := by
+    rw [owns]
+    simp [handles, ticket]
+  have len : priorEdges.length - (book.current.active.records.length - key.ancestor) = prior.length := by
+    rw [← handlesCount, ← count, order, List.length_append, Nat.add_sub_cancel]
+  obtain ⟨live, next, retains, opens⟩ := kept.extend cut pedersen suffix seen
+    (fun e mem => (security e (scope e mem)).toReplayDomain) select (by
+      intro e mem parent edges current retained same onPath unchanged authorizedPrefix family auth
+      apply (security e (scope e mem)).origin retained same onPath
+      · rw [len, unchanged, fixed]
+      · simpa only [len] using authorizedPrefix
+      · exact auth)
+  have authorizedNext : ∀ block ∈ next.trace, priorAuthorized block.selected := by
+    intro block member
+    rw [← List.take_append_drop prior.length next.trace] at member
+    rcases List.mem_append.mp member with earlier | freshBlock
+    · rw [retains, fixed] at earlier
+      exact old block (List.mem_of_mem_take earlier)
+    · exact extendAuthorization block.selected (opens block freshBlock)
+  exact ⟨tip, common, prior, atCut, removed, fresh, live, kept, next, owns, best, agreement, rewindOk, gone, order, count,
+    suffix, sources, fixed, retains, opens, authorizedNext, next.history.agreement cut.openings.valid,
+    next.history.conservation cut.openings.valid⟩
 
 end Zcash.Chain.Historical.Monetary

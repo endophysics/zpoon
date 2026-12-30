@@ -7,5 +7,6 @@ public import Zcash.Chain.Historical.Monetary.SproutOpened
 
 /-! Secure-cut historical accounting: actual UTXOs, conditionally opened
 shielded occurrences, the unopened frozen Sprout reservoir, and exact
-retained-path issuance. Import the runtime publication module separately
-for the executable native and full-local callbacks. -/
+retained-path issuance. Rewind keeps the original per-block opening
+selection; fresh accounting uses the authorized source rows. Import the
+runtime publication module separately for the native and full-local callbacks. -/
