@@ -106,7 +106,7 @@ LOCAL_THEOREM_OWNERS = {
     BRANCH + '.validateWithLocalIronwoodM_source': LOCAL_ACCEPTANCE,
     BRANCH + '.validateWithLocalAuthorizationM_completed': LOCAL_ACCEPTANCE,
     HISTORICAL + '.Finished.Source.authorizedActions': LOCAL_ACCEPTANCE,
-    HISTORICAL + '.LocalAuthorization.Site.localVerification': LOCAL_DECISION,
+    HISTORICAL + '.LocalAuthorization.Site.localVerification': CHAIN + '.LocalInstalled',
 }
 REQUIRED_RUNTIME = {PRIMITIVE + '.Input.check', REPLAY + '.run', REPLAY + '.runInput'}
 LOCAL_REQUIRED_RUNTIME = {
@@ -125,7 +125,7 @@ LOCAL_ADOPTION = {
     BRANCH + '.validateWithLocalIronwoodM': LOCAL_ACCEPTANCE,
     BRANCH + '.validateWithLocalAuthorizationM': LOCAL_ACCEPTANCE,
     HISTORICAL + '.LocalAuthorization.checkOccurrence': HISTORICAL + '.LocalAuthorization',
-    'Zcash.Validation.Historical.RedPallas.verifyPlan': 'Zcash.Validation.Historical.RedPallas.InputCheck',
+    'Zcash.Validation.Historical.RedPallas.verifyPlan': 'Zcash.Validation.Historical.RedPallas.PlanCheck',
     BRANCH + '.validateLocalProofsM': BRANCH + 'Exec',
     BRANCH + '.prepareM': BRANCH + 'Exec',
     HISTORICAL + '.finishLocalProofsM': HISTORICAL + '.LocalFinish',

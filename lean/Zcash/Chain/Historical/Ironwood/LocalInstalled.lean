@@ -3,6 +3,47 @@ import Zcash.Chain.Historical.Ironwood.LocalOrigin
 import Zcash.Validation.Historical.Ironwood.LocalDecision
 import Zcash.Validation.Historical.Ironwood.LocalFinishProofs
 
+namespace Zcash.Validation.Historical.Ironwood
+
+open Zcash.Primitives.Ironwood
+open Zcash.Pools.Orchard.Statement ActionAuthorization
+
+/-- The selected concrete aggregate verifier, stated at the shared encoded
+boundary. The witnesses here are public input rows, not circuit witnesses. -/
+def LocalDecision.aggregate : RedPallas.Aggregate :=
+  fun revision rows bytes =>
+    ∃ actions : List PublicInputs,
+      actions.map (fun action => action.instanceValues.map encodeBase) = rows ∧
+        Supported ⟨revision, actions, bytes⟩ ∧
+        (Input.mk revision actions bytes).Accepted postNu63
+
+private theorem LocalDecision.planAggregate {source : Occurrence} {plan : Plan}
+    (ran : LocalDecision.check (input source plan) = .accepted) :
+    LocalDecision.aggregate source.revision (Pallas.readback source plan).instances source.proofBytes := by
+  obtain ⟨supported, accepted⟩ := LocalDecision.check_iff.mp ran
+  refine ⟨(input source plan).actions, ?_, supported, accepted⟩
+  rw [Pallas.instances_readback, ← input_instances source plan, List.map_map]
+  rfl
+
+theorem LocalAuthorization.CheckedOccurrence.localVerification {source : Occurrence}
+    (checked : LocalAuthorization.CheckedOccurrence LocalDecision.check true source) :
+    Verification (RedPallas.algorithms LocalDecision.aggregate) source checked.plan :=
+  RedPallas.verified ((RedPallas.verifyPlan_eq source checked.plan).symm.trans (checked.signed rfl))
+    (LocalDecision.planAggregate checked.ran)
+
+theorem LocalAuthorization.Site.localVerification {scope}
+    (site : LocalAuthorization.Site LocalDecision.check scope) (full : site.Full) :
+    Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan :=
+  RedPallas.verified (site.signatureVerified full) (LocalDecision.planAggregate site.ran)
+
+theorem LocalAuthorization.Site.localSignatures {scope}
+    (site : LocalAuthorization.Site LocalDecision.check scope) (full : site.Full) :
+    site.Signatures (RedPallas.algorithms LocalDecision.aggregate) :=
+  let verified := site.localVerification full
+  ⟨verified.spends, verified.binding⟩
+
+end Zcash.Validation.Historical.Ironwood
+
 namespace Zcash.Chain.Historical.Ironwood
 
 open Zcash.Types Zcash.Encoding.Fields Zcash.Primitives Zcash.Primitives.Historical

@@ -2432,6 +2432,7 @@ import all Zcash.Transaction.EffectiveV2.LayoutProofs
 import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership
 import all Zcash.Validation.Historical.ActionAuthorizationProofs
+import all Zcash.Validation.Historical.ActionMode
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs
 import all Zcash.Validation.Historical.ConcreteEquihash
@@ -2467,6 +2468,7 @@ import all Zcash.Validation.Historical.RecoveryLocal
 import all Zcash.Validation.Historical.RedJubjub.Route
 import all Zcash.Validation.Historical.RedPallas.Bundle
 import all Zcash.Validation.Historical.RedPallas.InputCheck
+import all Zcash.Validation.Historical.RedPallas.PlanCheck
 import all Zcash.Validation.Historical.RedPallas.Route
 import all Zcash.Validation.Historical.SaplingAuthorizationProofs
 import all Zcash.Validation.Historical.SaplingBalanceProofs

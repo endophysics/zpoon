@@ -433,6 +433,27 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         for entry in ("GroupHash", "Generators"):
             self.check_proof_path("Zcash.Runtime.Pallas.GroupHash", "Zcash.Primitives.Pallas." + entry)
 
+    def test_action_plan_checker_does_not_authorize_an_alternate_proof_path(self):
+        worker = "Zcash.Chain.Historical.BranchExec"
+        plan = "Zcash.Validation.Historical.RedPallas.PlanCheck"
+        primitive = "Zcash.Primitives.RedPallas.Exec"
+        codec = "Zcash.Primitives.Pallas.Concrete"
+        words = "Zcash.Encoding.Words.Proofs"
+        sdk = "Zcash.Validation.Historical.Pallas.Proofs"
+        graph = {worker: [plan], plan: [primitive], primitive: [codec], codec: [words], words: [], sdk: []}
+        policy = integrity.selected_import_policy(list(graph), [])
+
+        def violations():
+            modules = [{"module": origin, "imports": [{"module": target} for target in targets]}
+                       for origin, targets in graph.items()]
+            return integrity.check_import_graph({"modules": modules}, {"forbidden": policy["forbidden"]})
+
+        self.assertEqual(violations(), [])
+        graph[plan].extend([words, sdk])
+        errors = violations()
+        for proof in (words, sdk):
+            self.assertIn(f"{worker} imports {proof} outside its concrete entry points", errors)
+
     def test_redpallas_cannot_bypass_reviewed_entry_points_for_proofs(self):
         self.check_proof_path("Zcash.Primitives.RedPallas.Exec", "Zcash.Primitives.Pallas.Concrete")
         self.check_proof_path("Zcash.Runtime.Historical.RedPallas.Main", "Zcash.Validation.Historical.RedPallas.Route")

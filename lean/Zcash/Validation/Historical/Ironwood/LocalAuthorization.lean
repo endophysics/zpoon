@@ -3,8 +3,8 @@ module
 public import Zcash.Validation.Historical.Ironwood.Input
 public import Zcash.Validation.Historical.ActionAuthorizationExec
 public import Zcash.Validation.Historical.Pallas.Realization
-public import Zcash.Validation.Historical.RedPallas.InputCheck
-public import Zcash.Validation.Historical.MixedBlockValidationSpec
+public import Zcash.Validation.Historical.RedPallas.PlanCheck
+public import Zcash.Validation.Historical.ActionMode
 public import Zcash.Primitives.Blake2b256.Exec
 
 @[expose] public section
@@ -13,34 +13,6 @@ namespace Zcash.Validation.Historical.Ironwood
 
 open Zcash.Primitives.Historical Zcash.Primitives.Ironwood Zcash.Upgrades.Historical
 open Zcash.Pools.Orchard.Statement Zcash.Validation.Historical.ActionAuthorization
-
-/-- Comparison retains the native inventory. Proof-only mode replaces the
-covered proof role; full-local mode replaces both proof and signatures. -/
-inductive ProofMode where
-  | native | localOnly | compare | fullLocal
-  deriving DecidableEq, BEq
-
-def ProofMode.isFlag (flag : String) : Bool :=
-  flag == "--local-ironwood" || flag == "--compare-ironwood" || flag == "--local-action-authorization"
-
-def ProofMode.select : List String → Option ProofMode
-  | [] => some .native
-  | ["--local-ironwood"] => some .localOnly
-  | ["--compare-ironwood"] => some .compare
-  | ["--local-action-authorization"] => some .fullLocal
-  | _ => none
-
-def ProofMode.name : ProofMode → String
-  | .native => "native"
-  | .localOnly => "local-ironwood"
-  | .compare => "compare-ironwood"
-  | .fullLocal => "local-action-authorization"
-
-def ProofMode.receiptMode (mode : ProofMode) (localSapling : Bool) : MixedBlockValidation.ReceiptMode :=
-  match mode with
-  | .localOnly => .actionLocal localSapling
-  | .fullLocal => .actionFull localSapling
-  | _ => if localSapling then .localOnly else .native
 
 namespace LocalAuthorization
 
@@ -70,7 +42,7 @@ structure CheckedOccurrence (check : Input → Verdict) (full : Bool) (source : 
   constructed : ∃ checked, buildPlan Zcash.Primitives.Pallas.group Zcash.Validation.Historical.Pallas.decoder
     Zcash.Primitives.Blake2b256.hash source = .ok checked ∧ checked.val = plan
   ran : check (input source plan) = .accepted
-  signed : full = true → RedPallas.verifyInputs (Pallas.readback source plan) = .ok ()
+  signed : full = true → RedPallas.verifyPlan source plan = .ok ()
 
 /-- Verify the same locally built plan for both roles. Source/deployment
 selection is done by the owning adapter; this operation consumes no receipt. -/
@@ -89,7 +61,7 @@ def checkOccurrence (check : Input → Verdict) (full : Bool) (source : Occurren
         match signed : RedPallas.verifyPlan source plan.val with
         | .error failure => .error (.invalidSignature source.job failure)
         | .ok () =>
-          .ok ⟨plan.val, ⟨plan, built, rfl⟩, ran, fun _ => (RedPallas.verifyPlan_eq source plan.val).symm.trans signed⟩
+          .ok ⟨plan.val, ⟨plan, built, rfl⟩, ran, fun _ => signed⟩
       else .ok ⟨plan.val, ⟨plan, built, rfl⟩, ran, fun eq => False.elim (enabled eq)⟩
 
 structure Site (check : Input → Verdict) (scope : MixedBlockValidation.Prepared) where
@@ -105,15 +77,15 @@ structure Site (check : Input → Verdict) (scope : MixedBlockValidation.Prepare
   constructed : ∃ checked, buildPlan Zcash.Primitives.Pallas.group Zcash.Validation.Historical.Pallas.decoder
     Zcash.Primitives.Blake2b256.hash source = .ok checked ∧ checked.val = plan
   ran : check (input source plan) = .accepted
-  signatureCheck : Option (PLift (RedPallas.verifyInputs (Pallas.readback source plan) = .ok ()))
+  signatureCheck : Option (PLift (RedPallas.verifyPlan source plan = .ok ()))
 
 /-- The selected site itself carries successful verification, not a native
 receipt or a second message, key, or signature vector. -/
 def Site.Full {check scope} (site : Site check scope) : Prop :=
   site.signatureCheck.isSome = true
 
-theorem Site.signatureVerified {check scope} (site : Site check scope) (full : site.Full) :
-    RedPallas.verifyInputs (Pallas.readback site.source site.plan) = .ok () := by
+theorem Site.planVerified {check scope} (site : Site check scope) (full : site.Full) :
+    RedPallas.verifyPlan site.source site.plan = .ok () := by
   cases h : site.signatureCheck with
   | none => simp [Site.Full, h] at full
   | some signed => exact signed.down

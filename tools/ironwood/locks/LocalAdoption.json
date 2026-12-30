@@ -21,8 +21,8 @@
   ],
   "client": "43e1283091e94f9d6bea019f6907d2fc71232124993b3c7849e8ae33128a1d15",
   "dependency": {
-    "count": 1354,
-    "sha256": "e53903b607412e287ebf80ce19d5ad7d446cfdf2d7791e9652c8bd4c535777b2"
+    "count": 1355,
+    "sha256": "bb4f9db1c24909d80a020579be408fd126513e4bb6efeef29a2ebe38a01da8b5"
   },
   "endpoints": [
     [
@@ -297,7 +297,7 @@
     ],
     [
       "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.localVerification",
-      "Zcash.Validation.Historical.Ironwood.LocalDecision",
+      "Zcash.Chain.Historical.Ironwood.LocalInstalled",
       248471358,
       [
         "propext",
@@ -355,8 +355,8 @@
   ],
   "exporter": "de7112db5aaecac62ad45834643951bfb75cc0f337ff7e251ca802abe869a2c9",
   "loaded": {
-    "count": 6868,
-    "sha256": "4ee0145e4b47806b5693e677b507ed537f1b7dfbc66a94334d7722d1b001431b"
+    "count": 6870,
+    "sha256": "e3e3cea16f7bd47d854df326fdcd66868863a6edd652cf1ad86f5f45252b91c5"
   },
   "lowerings": [
     [
@@ -10461,7 +10461,7 @@
     [
       "executable",
       "Zcash.Validation.Historical.Ironwood.ProofMode.ctorIdx",
-      "Zcash.Validation.Historical.Ironwood.LocalAuthorization",
+      "Zcash.Validation.Historical.ActionMode",
       "Zcash.Validation.Historical.Ironwood.ProofMode.ctorIdx._impl",
       null,
       null,
@@ -10474,7 +10474,7 @@
     [
       "executable",
       "Zcash.Validation.Historical.Ironwood.ProofMode.ctorIdx._impl",
-      "Zcash.Validation.Historical.Ironwood.LocalAuthorization",
+      "Zcash.Validation.Historical.ActionMode",
       null,
       null,
       null,
@@ -10843,18 +10843,18 @@
   ],
   "override": {
     "count": 214,
-    "sha256": "aadae687374e31aeb11335020f1bcd4107c22b31b3247ec647e1b61b2542bfec"
+    "sha256": "cffa5814cb84dda3d91ed9838b9b38f0841e184c9a1665129977a7bc96318f71"
   },
   "packageConfig": "5dd968be6d3cfc4769543b3e990c063c1552bca2cb5b488b23a574b1747bb033",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
-    "count": 18463,
-    "sha256": "7f01a9d0f6d487548340c0bccde7fe672bcedf5da32e241331d88dc036532e4b"
+    "count": 18444,
+    "sha256": "411fd1faa52cb229ee5467e3528eb7288267b0d47aea554450fc8abb4c684b26"
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
-    "count": 1204,
-    "sha256": "c1dbb81110ec5174b539cf64e23dca2405609c36402792e1c0a73a3bf3d5877f"
+    "count": 1206,
+    "sha256": "bf51b04db95d4424206b0d5462271dc9e524fec3b18d5716d06cb6fdbb32dd43"
   },
   "statements": {
     "count": 30,
