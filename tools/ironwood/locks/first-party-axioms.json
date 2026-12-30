@@ -482,6 +482,12 @@
   "Zcash.Primitives.Ironwood.Parameters.check_iff": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
+  "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_published": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_retry": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Snark.DeployedAcceptsBytes.congr_simp": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],

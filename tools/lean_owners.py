@@ -44,6 +44,7 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Pools.Orchard.Statement.Ironwood.Sinsemilla',
     'Zcash.Primitives.Poseidon', 'Zcash.Pools.Orchard.Nullifier',
     'Zcash.Pools.Orchard.Statement.Ironwood.Poseidon', 'Zcash.Chain.Historical.Ironwood.Poseidon',
+    'Zcash.Runtime.Historical.RedJubjub.LocalPublication',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
 # These exact entrypoints import the legacy concrete decision to specialize a
@@ -52,7 +53,6 @@ IRONWOOD_LEGACY_WORKERS = frozenset({
     'Zcash.Runtime.Historical.BranchMain', 'Zcash.Runtime.Historical.PedersenBranch',
     'Zcash.Runtime.Historical.RedJubjub.Main',
     'Zcash.Runtime.Historical.LocalAcceptanceIO', 'Zcash.Runtime.Historical.LocalPublication',
-    'Zcash.Runtime.Historical.RedJubjub.LocalPublication',
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
 NU8_IRONWOOD_LEGACY = frozenset({
