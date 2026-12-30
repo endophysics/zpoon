@@ -55,8 +55,11 @@ FOCUSED = ('Zcash.Primitives.', 'Zcash.Accounting.', 'Zcash.Encoding.', 'Zcash.P
 FOCUSED_EXCLUSIONS = ('Zcash.Primitives.Pallas', 'Zcash.Primitives.Ironwood',
                       'Zcash.Pools.Orchard.Statement.Ironwood')
 UMBRELLA_EXCLUSIONS = ('Zcash.Pools.Sapling.Circuit.HistoricalSetup', 'Zcash.Pools.Sapling.Circuit.BellmanSetup',
-                       'Zcash.Primitives.Ironwood', 'Zcash.Validation.Historical.Ironwood.Local',
-                       'Zcash.Experimental.')
+                       'Zcash.Primitives.Ironwood', 'Zcash.Validation.Historical.Ironwood',
+                       'Zcash.Chain.Historical.Ironwood', 'Zcash.Experimental.', 'Ironwood.', 'Clean.')
+UMBRELLA_INPUTS = {'Zcash.Primitives.Ironwood.Input', 'Zcash.Validation.Historical.Ironwood.Input',
+                   'Zcash.Validation.Historical.Ironwood.LocalAuthorization',
+                   'Zcash.Validation.Historical.Ironwood.LocalFinish'}
 INPUTS = ('lakefile.toml', 'lean-toolchain', 'lake-manifest.json')
 MANIFEST = {'version': '1.3.0', 'packagesDir': '.lake/packages', 'lakeDir': '.lake', 'fixedToolchain': False}
 BUILD = '.lake/build/lib/lean'
@@ -548,8 +551,11 @@ def check(root, packet, source):
     track = source.name
     require(track in ('main', 'nu8') and source == member(root, 'source/' + track, directory=True) and
             packet == member(root, packet.relative_to(root).as_posix(), directory=True), 'incorrect external selection')
-    revision = delivery['revisions'][track]
-    require(valid_hash(revision, 40), 'invalid selected source revision')
+    # Selection also includes generated contracts and detached readers. The
+    # consumer pins its actual build cut; every observed import and source
+    # below is checked against the selected track, not that cut's checkout.
+    revision = delivery['clientRevisions'][track]
+    require(valid_hash(revision, 40), 'invalid external dependency revision')
     targets = TARGETS + (('nu8_local_sapling_client',) if track == 'nu8' else ()) + LIBRARIES
     if track == 'nu8':
         targets += ('NU8BatchPublication',)
@@ -558,7 +564,8 @@ def check(root, packet, source):
     cache = {}
     closures = {target: target_closure(source, track, target, cache) for target in targets}
     umbrella = scan(source, 'Zcash', 'lean/Zcash.lean', cache)
-    require(umbrella['Zcash']['module_header'] and not any(name.startswith(UMBRELLA_EXCLUSIONS) for name in umbrella),
+    require(umbrella['Zcash']['module_header'] and not any(
+        name.startswith(UMBRELLA_EXCLUSIONS) for name in umbrella.keys() - UMBRELLA_INPUTS),
             'ordinary Zcash umbrella reaches opt-in implementation')
     cert_inputs, native_source = {}, {}
     if track == 'main':

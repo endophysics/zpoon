@@ -157,10 +157,22 @@ def nu8_actors(packet, run, source, reader, host, outputs):
     for lane, (role, mode, options) in reader["MODES"].items():
         folder = run / lane
         launch = load(folder / "launch.json")
-        keys(launch, {"platform", "arch", "argv", "actors", "sources", "inputs"}, lane + ": NU8 launch fields")
+        invocation = "commands" if lane == "stop" else "argv"
+        keys(launch, {"platform", "arch", invocation, "actors", "sources", "inputs"}, lane + ": NU8 launch fields")
         require(launch["platform"] == host["system"] and launch["arch"] == host["arch"],
                 lane + ": different NU8 launch host")
         actors = launch["actors"]
+        if lane == "stop":
+            # This is the deployment capability reporter, not a worker session.
+            keys(actors, {role}, "different deployment actor roster")
+            same_worker = workers[role]
+            require(actors[role] == claimed[role], "different deployment actor")
+            for height, command in zip((599, 600, 601), launch["commands"], strict=True):
+                profile = launch_path(command["argv"][2], "stopped-profile.json")
+                require(profile.parent.name == "legacy" and profile.parent.parent in setups and
+                        command == {"argv": [same_worker["path"], "--deployment", str(profile), str(height)], "exit": 0},
+                        "different deployment-profile invocation")
+            continue
         require(type(actors) is dict and (outputs.keys() | {role}) <= actors.keys() <=
                 (outputs.keys() | NU8_WORKERS.keys()),
                 lane + ": different NU8 launch executable roster")
@@ -171,7 +183,7 @@ def nu8_actors(packet, run, source, reader, host, outputs):
             else:
                 require(stamp == claimed.setdefault(name, stamp), lane + ": different worker identity: " + name)
         flags = [*options, *reader["FLAGS"][mode]]
-        if role == "acceptance" and lane != "stop":
+        if role == "acceptance":
             flags.append("--legacy-h600")
         _, startup = reader["launch_inputs"](inputs, lane)
         argv = launch["argv"]
