@@ -21,7 +21,7 @@ public def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "supply the original V6 block containing the selected proofs")
   let raw ← IO.FS.readBinFile path
   let block ← IO.ofExcept ((Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩).mapError reprStr)
-  let some (.v6 tx) := block.transactions[1]?
+  let some (Zcash.Transaction.Supported.View.v6 tx) := block.transactions[1]?
     | throw (IO.userError "expected transaction 1 to be V6")
   let sapling := tx.sapling
   let some spend := sapling.spends[0]? | throw (IO.userError "missing Spend 0")
