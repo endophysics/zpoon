@@ -1,4 +1,4 @@
-# Single-bundle Ironwood verification
+# Ironwood verification and historical acceptance
 
 Use the [ordinary Git dependency](public-api.md) on `zcashLean`, subdirectory
 `lean`, with Lean 4.37.1. The [example](../examples/public/IronwoodClient.lean)
@@ -49,7 +49,28 @@ import Zcash.Chain.Historical.Ironwood
   It retains accepted history, provider and adapter meaning, event exclusions,
   fixed-base agreement, binding-signature extraction, transcript association
   and opening non-equivocation. It is not a native refinement, outer-batch
-  theorem, security bound or replacement for ordinary consensus dispatch.
+  theorem or security bound.
+- `Zcash.Chain.Historical.Ironwood.LocalAcceptance` is the opt-in installed
+  path, separate from the single-bundle comparison. The historical and
+  retained workers can replace post-NU6.3 Orchard and Ironwood proof checks
+  with the concrete verifier, while requiring signature-only native receipts.
+  See [worker choices and commands](historical-validation.md#local-post-nu63-action-proofs-on-historical-and-retained-paths).
+  `validateWithLocalIronwoodM_source` identifies the result and local proof
+  inventory **returned by** the staged branch checker. `Site.original` and
+  `Site.formal` bind its original bytes and rows to the pinned verifier's
+  acceptance. `Finished.Source.actionSignatures` uses only the corresponding
+  signature receipt under its provider and representation premises.
+- `publishLocalIronwood` connects retained publication to the selected
+  authenticated cut, newly checked replacements and greatest work over
+  eligible retained contenders. `Finished.Source.ledgerDelta` accounts for
+  the actual installed transition. `LocalInstalled.openFinishedBundle` uses
+  the same proof at its returned slot for conditional opening, balance and
+  lifecycle conclusions. It keeps matching producer, extraction, binding
+  and opening laws explicit; nothing at runtime recovers private data or
+  proves those laws.
+
+The compile-only downstream example can be checked with:
+`python3 -B tools/public_consumer.py --target IronwoodLocalAcceptanceClient`.
 
 ## Pinned deployment material
 
