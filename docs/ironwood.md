@@ -58,6 +58,11 @@ import Zcash.Experimental.NU8.Acceptance.Ironwood
   Action and binding sites retain their own messages. The fee result names the
   original envelope and depends on the corresponding group, signature meaning
   and binding conditions. It is not a new unconditional ancestry claim.
+  The historical local proof gate below is not selected by V7 publication.
+  V7 retains the native Action proof obligation, including in the conditional
+  SpendAuth batch mode.
+
+## Pinned deployment material
 
 The local checker selects the fixed `postNu63` key, not a key read from a
 transaction or a native reply. The historical adapter selects the revision
