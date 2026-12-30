@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.Monetary.Retained
-public import Zcash.Chain.Historical.Monetary.OpeningSource
+public import Zcash.Chain.Historical.Monetary.OpeningMatch
 public import Zcash.Chain.Historical.Ironwood.LocalRetained
 
 @[expose] public section
@@ -112,15 +112,18 @@ theorem Installation.leafCounts {edge pedersen} (h : Installation edge) (era : A
 No installation, inventory transition or monetary equality is assumed.
 The scoped opening relation is only for positive spends. -/
 inductive ExtractedSuffix (primitives : Primitives) (hash : Blake2b256.Interpretation)
-    (authority : Occurrence → InitialWitness) (base : Path) (initial : Inventory) : Path → List Edge → Inventory → Prop where
-  | here : ExtractedSuffix primitives hash authority base initial base [] initial
+    (authority : Occurrence → InitialWitness) (consumed : Occurrence → Prop)
+    (base : Path) (initial : Inventory) : Path → List Edge → Inventory → Prop where
+  | here : ExtractedSuffix primitives hash authority consumed base initial base [] initial
   | next {parent earlier current issued source result origins}
-      (prior : ExtractedSuffix primitives hash authority base initial parent earlier current)
+      (prior : ExtractedSuffix primitives hash authority consumed base initial parent earlier current)
       (family : BlockOpenings ⟨issued, source, parent.state, result⟩ Zcash.Primitives.Pallas.group primitives hash)
       (era : ActionEra result.prepared) (frozen : SproutFrozen result.commitments.projection.block)
+      (created : ∀ n ∈ (openedBatch ⟨issued, source, parent.state, result⟩ family.rows origins).creations,
+        consumed n.occurrence → CreationAuthority family n (authority n.occurrence))
       (opened : ∀ s ∈ (openedBatch ⟨issued, source, parent.state, result⟩ family.rows origins).spends,
-        0 < s.value → ∃ n ∈ current.creations, SourceOpenedConsumption family parent authority s n) :
-      ExtractedSuffix primitives hash authority base initial
+        0 < s.value → ∃ n ∈ current.creations, consumed n.occurrence ∧ SourceOpenedConsumption family parent authority s n) :
+      ExtractedSuffix primitives hash authority consumed base initial
         ⟨result.after, ⟨issued, source, parent.state, result⟩ :: parent.records⟩
         (earlier ++ [⟨issued, source, parent.state, result⟩])
         (current.advance (openedBatch ⟨issued, source, parent.state, result⟩ family.rows origins))
@@ -131,9 +134,9 @@ def OpenedSpends (primitives : Primitives) (authority : Occurrence → InitialWi
   ∀ s ∈ inventory.spends, 0 < s.value →
     ∃ n ∈ inventory.creations, OpenedConsumption (fun id => (authority id).key primitives) s n
 
-theorem ExtractedSuffix.checked {primitives hash authority base initial tip edges live}
+theorem ExtractedSuffix.checked {primitives hash authority consumed base initial tip edges live}
     {observed : Edge → Prop} {pedersen : Pedersen}
-    (extracted : ExtractedSuffix primitives hash authority base initial tip edges live)
+    (extracted : ExtractedSuffix primitives hash authority consumed base initial tip edges live)
     (seen : ∀ edge ∈ edges, observed edge)
     (install : ∀ {edge}, observed edge → StateInvariant edge.before → Installation edge)
     (sapling : ∀ {edge}, observed edge → SaplingAppended pedersen edge)
@@ -143,7 +146,7 @@ theorem ExtractedSuffix.checked {primitives hash authority base initial tip edge
     History base initial tip edges live ∧ OpenedSpends primitives authority live := by
   induction extracted with
   | here => exact ⟨.here, earlierOpenings⟩
-  | @next prior earlier current issued source result origins _ family era frozen opened ih =>
+  | @next prior earlier current issued source result origins _ family era frozen _ opened ih =>
     obtain ⟨cut, earlier⟩ := ih (fun edge mem => seen edge (List.mem_append_left _ mem))
     have returned := seen ⟨issued, source, prior.state, result⟩ (by simp)
     have h := install returned (cut.stateInvariant parent)
@@ -156,7 +159,7 @@ theorem ExtractedSuffix.checked {primitives hash authority base initial tip edge
       intro s member positive
       rcases List.mem_append.mp member with old | new
       · exact earlier s old positive
-      · obtain ⟨n, creator, linked⟩ := opened s new positive
+      · obtain ⟨n, creator, _, linked⟩ := opened s new positive
         exact ⟨n, creator, linked.opened⟩
     obtain ⟨validStep, deltas⟩ := acceptedBatch era h.binding h.admission h.fold h.completed
       rows (cut.valid valid) tracks p interpreted
@@ -169,6 +172,31 @@ theorem ExtractedSuffix.checked {primitives hash authority base initial tip edge
     obtain ⟨n, creator, linked⟩ := interpreted s member positive
     exact ⟨n, List.mem_append_left _ creator, linked⟩
 
+theorem ExtractedSuffix.append {primitives hash authority consumed base initial common prior atCut tip fresh live}
+    (retained : ExtractedSuffix primitives hash authority consumed base initial common prior atCut)
+    (freshOpened : ExtractedSuffix primitives hash authority consumed common atCut tip fresh live) :
+    ExtractedSuffix primitives hash authority consumed base initial tip (prior ++ fresh) live := by
+  induction freshOpened with
+  | here => simpa only [List.append_nil] using retained
+  | next _ family era frozen created opened ih =>
+    simpa only [List.append_assoc] using ExtractedSuffix.next ih family era frozen created opened
+
+/-- The positive consumptions of a retained prefix use the same authority
+family as its subsequent suffix. This follows from the original witness
+selection, without asking the caller for normalized spend matches. -/
+theorem ExtractedSuffix.openedSpends {primitives hash authority consumed base initial tip edges live}
+    (extracted : ExtractedSuffix primitives hash authority consumed base initial tip edges live)
+    (prior : OpenedSpends primitives authority initial) : OpenedSpends primitives authority live := by
+  induction extracted with
+  | here => exact prior
+  | next _ _ _ _ _ opened ih =>
+    intro s member positive
+    rcases List.mem_append.mp member with earlier | current
+    · obtain ⟨note, creator, interpreted⟩ := ih s earlier positive
+      exact ⟨note, List.mem_append_left _ creator, interpreted⟩
+    · obtain ⟨note, creator, _, linked⟩ := opened s current positive
+      exact ⟨note, List.mem_append_left _ creator, linked.opened⟩
+
 /-- Before-cut authority is fixed by the certified initial opening, not
 chosen a second time when the claimant supplies a suffix. -/
 def cutAuthority (notes : List Note) (initial subsequent : Occurrence → InitialWitness)
@@ -177,9 +205,9 @@ def cutAuthority (notes : List Note) (initial subsequent : Occurrence → Initia
 
 /-- Start a source-checked suffix from an accepted cut with any certified
 initial inventory. There are no earlier post-cut consumptions to supply. -/
-theorem ExtractedSuffix.atCertifiedCut {p primitives base notes witnesses authority tip edges live}
+theorem ExtractedSuffix.atCertifiedCut {p primitives base notes witnesses authority consumed tip edges live}
     {observed : Edge → Prop} (cut : CertifiedCut p primitives base notes witnesses)
-    (extracted : ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority)
+    (extracted : ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority) consumed
       base (Inventory.initial notes) tip edges live)
     (seen : ∀ edge ∈ edges, observed edge)
     (install : ∀ {edge}, observed edge → StateInvariant edge.before → Installation edge)
@@ -192,7 +220,9 @@ theorem ExtractedSuffix.atCertifiedCut {p primitives base notes witnesses author
 /-- The selected result contains the exact rewound prefix and fresh checked
 suffix, its branch-local inventory, and accounting at the actual returned
 state. Greatest work is restricted to the represented admissible tips. -/
-def Published (base : Path) (initial : Inventory) (book : Book) (key : Ticket) (result : Result) : Prop :=
+def Published (p : Interpreters) (primitives : Primitives) (base : Path) (notes : List Note)
+    (witnesses : Occurrence → InitialWitness) (book : Book) (key : Ticket) (result : Result) : Prop :=
+  let initial := Inventory.initial notes
   ∃ tip common prior atCut removed fresh live,
     key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
     Matches result.book.current.active tip.path ∧
@@ -200,6 +230,9 @@ def Published (base : Path) (initial : Inventory) (book : Book) (key : Ticket) (
     History base initial common prior atCut ∧ Suffix common removed book.current.active ∧
     Suffix common fresh result.book.current.active ∧
     fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+    (∃ (authority : Occurrence → InitialWitness) (consumed : Occurrence → Prop),
+      ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority) consumed
+        base initial result.book.current.active (prior ++ fresh) live) ∧
     History base initial result.book.current.active (prior ++ fresh) live ∧
     CutAgreement base.state initial result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
     assetValue result.book.current.active.state live + skippedValue (prior ++ fresh) + permittedLoss (prior ++ fresh) =
@@ -218,9 +251,10 @@ def ReplayExtraction (p : Interpreters) (primitives : Primitives) (base : Path)
     Suffix common fresh result.book.current.active → (∀ edge ∈ fresh, observed edge) →
     ∀ {prior atCut removed}, History base (Inventory.initial notes) common prior atCut →
       History common atCut book.current.active removed priorInventory → priorEdges = prior ++ removed →
-      ∃ (authority : Occurrence → InitialWitness) (live : Inventory),
-        OpenedSpends primitives (cutAuthority notes witnesses authority) atCut ∧
-        ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority)
+      ∃ (authority : Occurrence → InitialWitness) (consumed : Occurrence → Prop) (live : Inventory),
+        ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority) consumed
+          base (Inventory.initial notes) common prior atCut ∧
+        ExtractedSuffix primitives p.blake (cutAuthority notes witnesses authority) consumed
           common atCut result.book.current.active fresh live
 
 /-- Attach the monetary proof to an actual selected result independently of
@@ -238,18 +272,19 @@ theorem publication_of_suffix {p primitives base notes witnesses book key result
     (install : ∀ {edge}, observed edge → StateInvariant edge.before → Installation edge)
     (sapling : ∀ {edge}, observed edge → SaplingAppended p.pedersen edge)
     (openings : ReplayExtraction p primitives base notes witnesses book key result priorEdges priorInventory observed) :
-    Published base (Inventory.initial notes) book key result := by
+    Published p primitives base notes witnesses book key result := by
   have within : (handles book tip).length ≤ priorEdges.length := by
     rw [owns] at withinCut
     simpa [handles, ticket, Nat.min_eq_left (Nat.sub_le _ _)] using withinCut
   have valid := cut.openings.valid
-  obtain ⟨prior, atCut, removed, live, retained, old, _, _, next⟩ :=
-    history.replace within rewindOk fun kept discarded order => by
-      obtain ⟨_, live, earlier, extracted⟩ := openings owns rewindOk suffix checked kept discarded order
-      exact ⟨live, (extracted.checked checked install sapling
-        (kept.stateInvariant (acceptedHistory_stateInvariant _ cut.accepted.ledgerEpoch.1))
-        (kept.valid valid) (kept.tracked cut.openings.tracked) (kept.parentNullifiers cut.openings.parentNullifiers) earlier).1⟩
+  obtain ⟨prior, atCut, removed, retained, old, order, _⟩ := history.restrict within rewindOk
+  obtain ⟨authority, consumed, live, earlier, extracted⟩ := openings owns rewindOk suffix checked retained old order
+  have freshHistory := (extracted.checked checked install sapling
+    (retained.stateInvariant (acceptedHistory_stateInvariant _ cut.accepted.ledgerEpoch.1))
+    (retained.valid valid) (retained.tracked cut.openings.tracked) (retained.parentNullifiers cut.openings.parentNullifiers)
+    (earlier.openedSpends (by simp [OpenedSpends, Inventory.initial]))).1
+  have next := retained.append freshHistory
   exact ⟨tip, common, prior, atCut, removed, fresh, live, owns, best, agreement, rewindOk, retained, old.suffix,
-    suffix, sources, next, next.agreement valid, next.conservation valid⟩
+    suffix, sources, ⟨authority, consumed, earlier.append extracted⟩, next, next.agreement valid, next.conservation valid⟩
 
 end Zcash.Chain.Historical.Monetary

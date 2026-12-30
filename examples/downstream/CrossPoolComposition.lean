@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Proofs
+public import Zcash.Chain.Historical.Monetary
 
 public section
 
@@ -159,5 +160,56 @@ theorem exact_installed_action
     obtain ⟨witness, atWitness, relation⟩ := ordered_action_at ordered selected
     exact ⟨source, plan, use, row, witness, witnesses, samePool, sameOrdinal, selected, atRow, instanceSource,
       atWitness, relation, by simpa only [original.signatureAt] using verified, net, delta, composition.composition.installed⟩
+
+section SuppliedInventories
+
+open Zcash.Chain.Historical.Monetary
+
+private def orchardSpend : Note := ⟨⟨.orchard, 30, 0⟩, 90, 7⟩
+private def siblingSpend : Note := ⟨⟨.orchard, 30, 1⟩, 90, 4⟩
+private def heldIronwood : Note := ⟨⟨.ironwood, 30, 0⟩, 91, 2⟩
+private def cut : Inventory := Inventory.initial [orchardSpend, siblingSpend, heldIronwood]
+private def transferRows : Batch :=
+  ⟨[⟨.orchard, 11, 7, some orchardSpend.occurrence⟩, ⟨.ironwood, 21, 0, none⟩],
+    [⟨⟨.orchard, 31, 2⟩, 12, 0⟩, ⟨⟨.ironwood, 31, 1⟩, 22, 6⟩]⟩
+private def otherRows : Batch :=
+  ⟨[⟨.orchard, 41, 4, some siblingSpend.occurrence⟩, ⟨.ironwood, 51, 0, none⟩],
+    [⟨⟨.orchard, 32, 2⟩, 42, 0⟩, ⟨⟨.ironwood, 32, 1⟩, 52, 3⟩]⟩
+
+/-- Arithmetic only. Positive and negative pool movement agree individually
+with the supplied public fields; the ordered spend/creation stream is not a
+claim that these transactions were authenticated. The old sibling's spend and
+output are not carried over to the contender after replacement. -/
+private theorem supplied_cross_pool_inventory :
+    let flow := PoolEffects.sourceContributions transfer []
+    transferRows.delta .orchard = flow.deltas.orchard ∧ transferRows.delta .ironwood = flow.deltas.ironwood ∧
+    cut.value .orchard = 11 ∧ cut.value .ironwood = 2 ∧
+    (cut.advance transferRows).value .orchard = 4 ∧ (cut.advance transferRows).value .ironwood = 8 ∧
+    (cut.advance otherRows).value .orchard = 7 ∧ (cut.advance otherRows).value .ironwood = 5 ∧
+    ((cut.advance transferRows).advance otherRows).value .ironwood ≠ (cut.advance otherRows).value .ironwood := by
+  decide
+
+end SuppliedInventories
+
+private def suppliedActivation : Consensus :=
+  { suppliedConsensus with
+    activations := { suppliedConsensus.activations with nu7 := some 11 }
+    subsidy := { suppliedConsensus.subsidy with
+      maxSubsidy := 180
+      fundingStreams := #[⟨1, 11, 20, 1, 5, #[.deferred]⟩] }
+    nu7 := some ⟨20, 12⟩ }
+
+/-- Supplied reward arithmetic, not an accepted block. Ten fees transfer
+four to the miner and six to the stored reserve. Deferred funding adds six
+to its own balance. The reserve starts at twenty only once; the reissuance
+height debits the materialized balance, not another activation credit. -/
+private theorem supplied_seed_reserve_deferred :
+    let c := suppliedActivation
+    let opening := sourceNextNsmValueBalance c 11 0 10
+    sourceBlockSubsidy c 11 = 30 ∧ sourceMinerFees c 11 10 = 4 ∧
+    sourceDeferredNetChange c 11 (sourceTotalBlockSubsidy c 11 0) = 6 ∧
+    storedNsmSeedCredit c 10 = 0 ∧ storedNsmSeedCredit c 11 = 20 ∧ storedNsmSeedCredit c 12 = 20 ∧
+    opening = 26 ∧ sourceAdditionalBlockSubsidy c 12 opening = 1 ∧
+    sourceNextNsmValueBalance c 12 opening 10 = 31 := by decide
 
 end Downstream.CrossPoolComposition

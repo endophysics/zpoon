@@ -846,6 +846,18 @@ private theorem finishBound {send history note sapling hash sinsemilla tree}
   intro after
   exact liftedDone _
 
+/-- The ordinary native staged finisher uses the same canonical primitive
+interpretations as the selected local modes. -/
+theorem finishNative {send history note sapling hash sinsemilla tree}
+    (blake : BlakeReplies (failure := failure) hash send) (historyLaw : HistoryReplies hash history)
+    (action : NoteReplies sinsemilla note) (pedersen : SaplingReplies tree sapling) (j n scope rows) :
+    Success (MixedBlockValidation.finishM send history note sapling j n scope rows)
+      (MixedBlockValidation.finishM (m := Id) (Blake2b256.Batch.ideal hash) (historyExchange hash)
+        (NoteTreeStaged.idealExchange sinsemilla) (SaplingTreeStaged.idealExchange tree) j n scope rows) := by
+  unfold MixedBlockValidation.finishM MixedBlockValidation.finishForM
+  exact mapStage (f := (·.map Subtype.val)) (by intro _ _ eq; cases eq)
+    (finishBound blake historyLaw action pedersen .native j n scope rows none)
+
 /-- A successful IO finisher has the same output, including both local
 inventories, under the canonical interpreted exchanges. Only per-primitive
 reply laws are used here; the local decisions and completion are executed
