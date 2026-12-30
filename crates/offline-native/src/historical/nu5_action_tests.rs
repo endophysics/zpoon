@@ -212,10 +212,10 @@ fn known_ironwood_action_witnesses_survive_original_transaction_readback() {
 
     // Component scope: no candidate block or prepared history. Dispatch the very same
     // checked plan consumer as production, over the deserialized original transaction.
-    let job = component_job(15);
+    let job = component_job(IRONWOOD_VERIFY_JOB_KIND);
     let source = original_action_component(&raw, None, parsed).unwrap();
     let receipt = PreparedActionVerification::new(&job, ActionPool::Ironwood, tx.version(), parsed, source, sighash)
-        .unwrap().verify();
+        .unwrap().verify(&DisabledOperations::default()).unwrap();
     assert_eq!(receipt["ok"], true);
     assert_eq!(receipt["actionAuthorization"]["sighash"], hex::encode(digest));
     assert_eq!(receipt["actionAuthorization"]["flags"], 6);
@@ -226,4 +226,15 @@ fn known_ironwood_action_witnesses_survive_original_transaction_readback() {
         assert_eq!(action["instance"][8], hex::encode(pallas::Base::one().to_repr()));
         assert_eq!(action["instance"][9], hex::encode([0; 32]));
     }
+
+    // Simulate a regression that reaches the verifier inside a residual job,
+    // bypassing the full-job preflight. The genuine proof call must be counted
+    // even though the guard discards its verdict and returns an error.
+    let residual = component_job(IRONWOOD_SIGNATURES_JOB_KIND);
+    let guarded = DisabledOperations { covered_proof_calls: Some(Cell::new(0)), ..Default::default() };
+    let plan = PreparedActionVerification::new(
+        &residual, ActionPool::Ironwood, tx.version(), parsed, source, SigHash(digest),
+    ).unwrap();
+    assert_eq!(plan.verify(&guarded).unwrap_err(), "covered_action_proof_invoked");
+    assert_eq!(guarded.covered_proof_calls.unwrap().get(), 1);
 }

@@ -1148,6 +1148,12 @@ async fn run_primitives(
     let mut stdin = stdin.lock();
     let stdout = io::stdout();
     let mut stdout = stdout.lock();
+    let mut respond = |mut reply: Value| {
+        if let Some(calls) = &disabled.covered_proof_calls {
+            reply["coveredProofCalls"] = json!(calls.get());
+        }
+        write_frame(&mut stdout, reply)
+    };
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -1175,58 +1181,58 @@ async fn run_primitives(
                     }
                 }
             }
-            write_frame(&mut stdout, primitive_operational("transport", "frame_too_large"))?;
+            respond(primitive_operational("transport", "frame_too_large"))?;
             continue;
         }
         let request: Request = match serde_json::from_slice(&line[..line.len() - 1]) {
             Ok(request) => request,
             Err(error) => {
-                write_frame(&mut stdout, primitive_operational("transport", &error.to_string()))?;
+                respond(primitive_operational("transport", &error.to_string()))?;
                 continue;
             }
         };
         if request.schema_version != 2 {
-            write_frame(&mut stdout, primitive_operational("transport", "unsupported_schema_version"))?;
+            respond(primitive_operational("transport", "unsupported_schema_version"))?;
             continue;
         }
         match request.command.as_str() {
             "hello" if request.raw_block.is_none() && request.commit.is_none() && request.jobs.is_none() => {
                 match &session {
-                    Ok(session) => write_frame(&mut stdout, session.hello())?,
-                    Err(error) => write_frame(&mut stdout, primitive_operational("initialize", error))?,
+                    Ok(session) => respond(session.hello())?,
+                    Err(error) => respond(primitive_operational("initialize", error))?,
                 }
             }
             "project" if request.commit.is_none() && request.jobs.is_none() => {
                 let Some(raw_block) = request.raw_block else {
-                    write_frame(&mut stdout, primitive_operational("transport", "project requires rawBlock"))?;
+                    respond(primitive_operational("transport", "project requires rawBlock"))?;
                     continue;
                 };
                 match &mut session {
                     Ok(session) => match session.project(&raw_block) {
-                        Ok(reply) => write_frame(&mut stdout, reply)?,
-                        Err(error) => write_frame(&mut stdout, primitive_operational("project", &error))?,
+                        Ok(reply) => respond(reply)?,
+                        Err(error) => respond(primitive_operational("project", &error))?,
                     },
-                    Err(error) => write_frame(&mut stdout, primitive_operational("initialize", error))?,
+                    Err(error) => respond(primitive_operational("initialize", error))?,
                 }
             }
             "execute" if request.raw_block.is_none() && request.commit.is_none() => {
                 let Some(jobs) = request.jobs else {
-                    write_frame(&mut stdout, primitive_operational("transport", "execute requires jobs"))?;
+                    respond(primitive_operational("transport", "execute requires jobs"))?;
                     continue;
                 };
                 match &session {
                     Ok(session) => match session.execute(&jobs, &disabled).await {
-                        Ok(reply) => write_frame(&mut stdout, reply)?,
-                        Err(error) => write_frame(&mut stdout, primitive_operational("execute", &error))?,
+                        Ok(reply) => respond(reply)?,
+                        Err(error) => respond(primitive_operational("execute", &error))?,
                     },
-                    Err(error) => write_frame(&mut stdout, primitive_operational("initialize", error))?,
+                    Err(error) => respond(primitive_operational("initialize", error))?,
                 }
             }
             "close" if request.raw_block.is_none() && request.commit.is_none() && request.jobs.is_none() => {
-                write_frame(&mut stdout, json!({ "schemaVersion": 2, "outcome": "closed" }))?;
+                respond(json!({ "schemaVersion": 2, "outcome": "closed" }))?;
                 return Ok(());
             }
-            _ => write_frame(&mut stdout, primitive_operational("transport", "invalid primitive command shape"))?,
+            _ => respond(primitive_operational("transport", "invalid primitive command shape"))?,
         }
     }
 }
@@ -1248,7 +1254,9 @@ fn parse_primitive_arguments(
     while let Some(flag) = arguments.last() {
         match flag.to_str() {
             Some("--without-sapling-batch") if !disabled.sapling_batch => disabled.sapling_batch = true,
-            Some("--fail-covered-action-proof") if !disabled.covered_action_proof => disabled.covered_action_proof = true,
+            Some("--fail-covered-action-proof") if disabled.covered_proof_calls.is_none() => {
+                disabled.covered_proof_calls = Some(Default::default());
+            }
             _ => break,
         }
         arguments.pop();

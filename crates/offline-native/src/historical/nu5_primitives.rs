@@ -5,6 +5,7 @@
 //! It never calls a block semantic verifier or mutates chain state.
 
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     convert::TryFrom,
     io::{self, Cursor, Write},
@@ -110,7 +111,7 @@ enum ActionCheck {
 #[derive(Default)]
 pub(super) struct DisabledOperations {
     pub(super) sapling_batch: bool,
-    pub(super) covered_action_proof: bool,
+    pub(super) covered_proof_calls: Option<Cell<u64>>,
 }
 
 fn is_ironwood_onward(upgrade: NetworkUpgrade) -> bool {
@@ -237,10 +238,9 @@ impl Session {
         if disabled.sapling_batch && kinds().any(|kind| kind == SAPLING_BATCH_JOB_KIND) {
             return Err("sapling_batch_disabled".into());
         }
-        // Scope the fail-on-call control to the deployed circuit transition.
-        // In particular, this leaves pre-NU6.3 Orchard verification and
-        // every independent operation (including Action signatures) enabled.
-        if disabled.covered_action_proof
+        // Preflight is separate from the counter at the proof invocation.
+        // Leave older Orchard verification and independent operations enabled.
+        if disabled.covered_proof_calls.is_some()
             && candidate.block.coinbase_height().is_some_and(|height| {
                 is_ironwood_onward(NetworkUpgrade::current(&self.network, height))
             })
@@ -265,7 +265,7 @@ impl Session {
             } else {
                 supported_upgrade(&self.loaded.document, &self.network, Height(bound.height))?
             };
-            let receipt = self.execute_one(candidate, &bound, upgrade).await?;
+            let receipt = self.execute_one(candidate, &bound, upgrade, disabled).await?;
             let ok = receipt
                 .get("ok")
                 .and_then(Value::as_bool)
@@ -283,6 +283,7 @@ impl Session {
         candidate: &Candidate,
         job: &BoundJob,
         upgrade: NetworkUpgrade,
+        disabled: &DisabledOperations,
     ) -> Result<Value, String> {
         match job.kind {
             0 => self.header(candidate, job),
@@ -296,15 +297,15 @@ impl Session {
             8 => self.sprout_anchor_trace(candidate, job),
             9 => self.history_append(candidate, job, upgrade),
             10 => self.sapling_coinbase_recovery(candidate, job, upgrade),
-            ORCHARD_VERIFY_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Orchard, ActionCheck::Full),
+            ORCHARD_VERIFY_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Orchard, ActionCheck::Full, disabled),
             12 => self.orchard_append(candidate, job),
             13 => self.history_auth_commitment(candidate, job, upgrade),
             14 => self.orchard_coinbase_recovery(candidate, job, upgrade),
-            IRONWOOD_VERIFY_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Ironwood, ActionCheck::Full),
+            IRONWOOD_VERIFY_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Ironwood, ActionCheck::Full, disabled),
             16 => self.ironwood_append(candidate, job),
             17 => self.ironwood_coinbase_recovery(candidate, job, upgrade),
-            ORCHARD_SIGNATURES_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Orchard, ActionCheck::Signatures),
-            IRONWOOD_SIGNATURES_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Ironwood, ActionCheck::Signatures),
+            ORCHARD_SIGNATURES_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Orchard, ActionCheck::Signatures, disabled),
+            IRONWOOD_SIGNATURES_JOB_KIND => self.verify_action_bundle(candidate, job, upgrade, ActionPool::Ironwood, ActionCheck::Signatures, disabled),
             _ => Err("unknown primitive job kind".into()),
         }
     }
@@ -715,6 +716,7 @@ impl Session {
         upgrade: NetworkUpgrade,
         pool: ActionPool,
         check: ActionCheck,
+        disabled: &DisabledOperations,
     ) -> Result<Value, String> {
         if check == ActionCheck::Signatures && !is_ironwood_onward(upgrade) {
             return Err("Action signature-only verification is outside the post-NU6.3 deployment".into());
@@ -784,8 +786,8 @@ impl Session {
             .map_err(|error| format!("computing {} sighash: {error}", pool.name()))?;
         match check {
             ActionCheck::Full =>
-                PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)
-                    .map(PreparedActionVerification::verify),
+                PreparedActionVerification::new(job, pool, transaction.version(), bundle, source, sighash)?
+                    .verify(disabled),
             ActionCheck::Signatures => {
                 // Use the same exact-source comparison and signature digest, but
                 // do not assemble proof instances, select a VK or queue a Halo2 Item.
@@ -1244,20 +1246,28 @@ impl<'a> PreparedActionVerification<'a> {
         })
     }
 
-    fn verify(self) -> Value {
+    fn verify(self, disabled: &DisabledOperations) -> Result<Value, String> {
         use OrchardCircuitVersion::*;
         use zebra_consensus::halo2::*;
 
         let observation = self.observation();
         let actions = self.bundle.actions().len();
-        // Item queues this very bundle. BatchValidator::add_bundle queues every Action
-        // signature and the binding signature with the same digest, and the one aggregate
-        // proof with Bundle::to_instances; no signature is conditioned on a flag or amount.
+        // Count entry to Zebra's combined verifier regardless of the dispatched
+        // job kind. Do not change signature/proof order or split native checks.
         let item = Item::new(self.bundle.clone(), self.sighash);
         let valid = match self.revision {
             InsecurePreNu6_2 => item.verify_single(&VERIFYING_KEY_PRE_NU6_2),
             FixedPostNu6_2 => item.verify_single(&VERIFYING_KEY_NU6_2),
-            PostNu6_3 => item.verify_single(&VERIFYING_KEY_NU6_3_ONWARD),
+            PostNu6_3 => {
+                if let Some(calls) = &disabled.covered_proof_calls {
+                    calls.set(calls.get() + 1);
+                }
+                let valid = item.verify_single(&VERIFYING_KEY_NU6_3_ONWARD);
+                if disabled.covered_proof_calls.is_some() {
+                    return Err("covered_action_proof_invoked".into());
+                }
+                valid
+            }
         };
         let mut result = receipt(self.job, valid, if valid { "ok" } else { self.pool.invalid_code() });
         result["actionAuthorization"] = observation;
@@ -1266,7 +1276,7 @@ impl<'a> PreparedActionVerification<'a> {
             result["spendSignatures"] = json!(actions);
             result["bindingSignatures"] = json!(1);
         }
-        result
+        Ok(result)
     }
 
     fn observation(&self) -> Value {
@@ -1295,6 +1305,7 @@ impl<'a> PreparedActionVerification<'a> {
                 })
             }).collect();
         json!({
+            // Both verification paths consume the same typed bundle and instances.
             "source": "zebra-halo2-item-input",
             "pool": self.pool.invalid_code(),
             "format": self.format,
