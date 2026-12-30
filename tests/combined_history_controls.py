@@ -24,9 +24,21 @@ def controls(packet):
     runtime = history.load(packet / 'runtime.json')
     paths = {name: history.PROVIDER_NAMES[name] for name in runtime['providers']}
     history.provider_readback(packet, originals[-1], runtime, paths)
-    local, reference = (history.observations(packet, lane, originals, runtime, paths) for lane in ('local', 'reference'))
+    inventories = history.sapling_inventories(originals, history.load(packet / 'initialize.jsonl'))
+    local, reference = (history.observations(packet, lane, originals, runtime, paths, inventories)
+                        for lane in ('local', 'reference'))
     before, after, row = local
     print(history.wire(history.compare(local, reference)).decode().strip())
+    # Same wrong anchor in both workers: preserve the root, cardinality,
+    # sorting and the other fields. Use the genuine alternate H429 root.
+    wrong = deepcopy(after)
+    anchors, = (p['entries'] for p in wrong['snapshot'][1:-1] if p['component'] == 'saplingAnchors')
+    anchors.remove(wrong['snapshot'][0]['state']['saplingRoot'])
+    anchors.append('2f76b83a4430507eadbe55be9e90fce14c02ed5c171662744daae9233dcdac36')
+    anchors.sort()
+    refused('saplingAnchors', history.snapshot, wrong, row, inventories)
+    refused('H108 Sapling anchor transition', history.compare, (before, wrong, row),
+            (reference[0], wrong, reference[2]))
     altered = deepcopy(after)
     coins = next(frame['entries'] for frame in altered['snapshot'][1:-1] if frame['component'] == 'utxos')
     coins[0]['originVersion'] += 1

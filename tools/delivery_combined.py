@@ -21,6 +21,7 @@ from delivery_read import decode, identity, load, require
 from delivery_sapling_route import _trace_job
 from joinsplit_local import PURE_OK, PROVIDER_NAMES, check_launch, fields, run, wire, write
 from sapling_local_controls import expected_authorization
+from sapling_provenance_reference import source_events
 
 ORIGINALS = {
     'profile.json': 'f6fa02bef8e0f9764d0ca1bc6aacca4fc0a8062cf509d1a8b8768834b25ff30e',
@@ -136,13 +137,34 @@ def recovery(row, receipts):
     require(calls[-1]['output'] == bytes.fromhex(trace['output'])[32:64].hex(), 'original coinbase cmu')
 
 
-def snapshot(full, accepted):
+def sapling_inventories(frames, init):
+    """The two observed cuts, from pinned append receipts and original Spend bytes."""
+    consensus = init['consensus']
+    start = consensus['activations']['sapling']
+    frontier = consensus['genesis']['emptySaplingFrontier']
+    anchors, nullifiers = {consensus['genesis']['emptySaplingRoot']}, set()
+    cuts = {}
+    for height in range(start, len(frames) + 1):
+        frame = frames[height - 1]
+        edge, = (r for r in frame['finalize']['receipts'] if r['job']['kind'] == 7)
+        equal([edge['ok'], edge['job']['height'], edge['job']['saplingFrontier']],
+              [True, height, frontier], 'original Sapling append lineage')
+        spends, *_ = source_events(bytes.fromhex(frame['request']['sourceHex']), height)
+        for spend in spends:
+            require(spend['anchor'] in anchors and spend['nullifier'] not in nullifiers,
+                    'original Sapling Spend ancestry')
+            nullifiers.add(spend['nullifier'])
+        frontier = edge['saplingFrontier']
+        anchors.add(edge['saplingRoot'])
+        if height >= len(frames) - 1:
+            cuts[height] = dict(saplingAnchors=anchors.copy(), saplingNullifiers=nullifiers.copy())
+    return cuts
+
+
+def snapshot(full, accepted, inventories):
     from concrete_blake_sessions import _snapshot
-    # This unpaired session uses normal snapshot commands, not the audit
-    # option that adds a second copy of the Sapling key inventory.
-    pairs = {name: [entry for page in full['snapshot'][1:-1] if page['component'] == name for entry in page['entries']]
-             for name in ('saplingAnchors', 'saplingNullifiers')}
-    _snapshot(accepted | {'fullInstalled': full}, 'installed', paired_keys=pairs)
+    keys = inventories[accepted['installed']['height']]
+    _snapshot(accepted | {'fullInstalled': full}, 'installed', paired_keys=keys)
     state = full['snapshot'][0]['state']
     expected = accepted['installed']
     equal(fields(state['history'], 'branchId', 'leafCount', 'root'),
@@ -174,7 +196,7 @@ def accepted_row(got, frame, orig, parent, lane, init, profile):
         require('localSapling' not in got and 'saplingProofMode' not in got, 'not ordinary receipt mode')
 
 
-def observations(packet, lane, frames, runtime, paths):
+def observations(packet, lane, frames, runtime, paths, inventories):
     path = packet / lane
     launch = check_launch(path, dependencies(packet, runtime), runtime['actor'])
     actor, sha, blake, *flags, init, tree, note = launch['argv']
@@ -198,7 +220,7 @@ def observations(packet, lane, frames, runtime, paths):
     for frame, sent, got in zip(stream(frames, lane), records(path / 'stdin.jsonl'), replies, strict=True):
         equal(sent, frame, lane + ': original wire frame or expected control')
         if frame == SNAPSHOT:
-            snapshot(got, prev)
+            snapshot(got, prev, inventories)
             snapshots.append(got)
             continue
         request = frame['request']
@@ -245,6 +267,11 @@ def compare(local, reference):
     require(a['chainWork'] != b['chainWork'] and b['saplingLeafCount'] == a['saplingLeafCount'] + 1 == 102
             and b['saplingValueBalance'] - a['saplingValueBalance'] == b['orchardValueBalance'] == 166666667
             and b['orchardLeafCount'] == 1 and a['saplingRoot'] != b['saplingRoot'], 'H108 economic and tree footprint')
+    def anchors(full):
+        return [key for page in full['snapshot'][1:-1] if page['component'] == 'saplingAnchors'
+                for key in page['entries']]
+
+    equal(anchors(after), sorted(set(anchors(before)) | {b['saplingRoot']}), 'H108 Sapling anchor transition')
     counts = after['snapshot'][-1]['counts']
     require(counts['utxos'] and counts['orchardNullifiers'] == 1 and counts['saplingNullifiers'] and
             counts['saplingAnchors'] and counts['orchardAnchors'] == 2, 'empty coin, anchor or nullifier footprint')
@@ -267,8 +294,9 @@ def check(root, packet, source):
     providers, paths = historical.providers(root, packet, source, runtime, actor, identity, PROVIDER_NAMES)
     frames = inputs(packet)
     provider_readback(packet, frames[-1], runtime, paths)
-    return dict(actor=actor, providers=providers,
-                history=compare(**{lane: observations(packet, lane, frames, runtime, paths) for lane in LANES}))
+    inventories = sapling_inventories(frames, load(packet / 'initialize.jsonl'))
+    lanes = {lane: observations(packet, lane, frames, runtime, paths, inventories) for lane in LANES}
+    return dict(actor=actor, providers=providers, history=compare(**lanes))
 
 
 def capture(args):
