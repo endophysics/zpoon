@@ -11,7 +11,7 @@ signature job fails. The published H429 sibling is separately mined original inp
 import argparse
 from contextlib import contextmanager
 from hashlib import sha256
-from itertools import chain
+from itertools import chain, islice
 import json
 from os import environ
 from pathlib import Path
@@ -63,12 +63,13 @@ esac
 '''
 
 
-def load(inputs):
-    for name in (ATTEMPTS, f'{FIXTURES}/initialize.jsonl', f'{FIXTURES}/h429.accepted.json'):
+def load_prefix(inputs, last):
+    for name in (ATTEMPTS, f'{FIXTURES}/initialize.jsonl'):
         equal(digest(inputs / name), FILES[name], 'pinned original: ' + name)
     init, = records(inputs / FIXTURES / 'initialize.jsonl')
-    all_frames = list(records(inputs / ATTEMPTS))
-    frames = {f'h{h}': f for h, f in enumerate(all_frames[:430], 1)}
+    with (inputs / ATTEMPTS).open() as stream:
+        frames = {f'h{h}': json.loads(line) for h, line in enumerate(islice(stream, last), 1)}
+    equal(len(frames), last, 'complete original prefix')
     previous = init['block']['hash']
     for height, (label, frame) in enumerate(frames.items(), 1):
         data = raw(frame)
@@ -82,7 +83,15 @@ def load(inputs):
                     ('height', 'parentHash', 'blockHash', 'profileSha256', 'rawSha256')) for r in checked),
                 label + ': original receipt identities')
         previous = job['blockHash']
-    sibling = json.loads((inputs / FIXTURES / 'h429.accepted.json').read_text())
+    equal(init['consensus']['activations']['nu6_3'], BOUNDARY, 'original deployment transition')
+    return init, frames
+
+
+def load(inputs):
+    init, frames = load_prefix(inputs, 430)
+    sibling_file = f'{FIXTURES}/h429.accepted.json'
+    equal(digest(inputs / sibling_file), FILES[sibling_file], 'pinned original: ' + sibling_file)
+    sibling = json.loads((inputs / sibling_file).read_text())
     frames['alt429'] = sibling['retainedAttempt']
     parent = tip(frames['h428'])
     alternate = read_original(raw(frames['alt429']))
@@ -90,7 +99,6 @@ def load(inputs):
           [parent, sibling['acceptance']['selected']['blockHash'], sibling['acceptance']['selected']['rawSha256']],
           'original separately mined sibling')
     require(alternate.block_hash != tip(frames['h429']), 'non-distinguishing sibling')
-    equal(init['consensus']['activations']['nu6_3'], BOUNDARY, 'original deployment transition')
     return init, frames
 
 
@@ -118,11 +126,11 @@ def source(frame):
     return found
 
 
-def mutation(frames, height, index, pool, field, label, *, replace=None, delta=0):
+def mutation(frames, height, index, pool, field, label, *, replace=None, delta=0, action=1):
     original = frames[f'h{height}']
     data = raw(original)
     bundle = source(original)[index, pool]
-    target = bundle['actions'][1]['spendAuthSig'] if field == 'spend' else bundle[field]
+    target = bundle['actions'][action]['spendAuthSig'] if field == 'spend' else bundle[field]
     start, stop = target['location']
     old = data[start:stop]
     if delta:
@@ -145,17 +153,10 @@ def mutation(frames, height, index, pool, field, label, *, replace=None, delta=0
     return original | {'request': request}
 
 
-def poisons(frames, signatures):
-    fixed = source(frames['h415'])[1, 'orchard']['proof']['wireHex']
-    foreign = source(frames['h426'])[1, 'ironwood']['proof']['wireHex']
+def mined_signature_controls(frames, signatures):
     bad = {
-        'wrong-revision-orchard': (422, mutation(frames, 422, 1, 'orchard', 'proof', 'wrong-revision-orchard', replace=bytes.fromhex(fixed))),
         'spend-auth': (424, mutation(frames, 424, 1, 'orchard', 'spend', 'spend-auth')),
         'binding-auth': (420, mutation(frames, 420, 0, 'ironwood', 'bindingSig', 'binding-auth')),
-        'bad-mixed-proof': (426, mutation(frames, 426, 1, 'ironwood', 'proof', 'bad-mixed-proof')),
-        'foreign-ironwood-proof': (428, mutation(frames, 428, 1, 'ironwood', 'proof', 'foreign-ironwood-proof', replace=bytes.fromhex(foreign))),
-        'short-ironwood-proof': (420, mutation(frames, 420, 0, 'ironwood', 'proof', 'short-ironwood-proof', delta=-1)),
-        'long-ironwood-proof': (420, mutation(frames, 420, 0, 'ironwood', 'proof', 'long-ironwood-proof', delta=1)),
     }
     equal(signature_identities(signatures), {label + '.raw': fixture[-1] for label, fixture in SIGNATURE_CONTROLS.items()},
           'immutable mined signature controls')
@@ -169,6 +170,21 @@ def poisons(frames, signatures):
         require(body(data) == body(raw(template)), label + ': exactly one targeted signature byte changed in the body')
         bad[label] = height, template | {'request': template['request'] | dict(sourceHex=data.hex(), limit=len(data))}
     return bad
+
+
+def poisons(frames, signatures):
+    fixed = source(frames['h415'])[1, 'orchard']['proof']['wireHex']
+    foreign = source(frames['h426'])[1, 'ironwood']['proof']['wireHex']
+    bad = mined_signature_controls(frames, signatures)
+    # Preserve the original live and detached transcript order.
+    return {
+        'wrong-revision-orchard': (422, mutation(frames, 422, 1, 'orchard', 'proof', 'wrong-revision-orchard', replace=bytes.fromhex(fixed))),
+        **bad,
+        'bad-mixed-proof': (426, mutation(frames, 426, 1, 'ironwood', 'proof', 'bad-mixed-proof')),
+        'foreign-ironwood-proof': (428, mutation(frames, 428, 1, 'ironwood', 'proof', 'foreign-ironwood-proof', replace=bytes.fromhex(foreign))),
+        'short-ironwood-proof': (420, mutation(frames, 420, 0, 'ironwood', 'proof', 'short-ironwood-proof', delta=-1)),
+        'long-ironwood-proof': (420, mutation(frames, 420, 0, 'ironwood', 'proof', 'long-ironwood-proof', delta=1)),
+    }
 
 
 def jobs(original, frame, *, local=True, identity=None, history=None):
@@ -497,14 +513,20 @@ def historical(actor, frames, selected, init):
 
 
 def local_sites(frame, observed, originals):
-    """Check statement order and source identity, not only reported success."""
-    plans = [r['job'] for r in rows(frame) if r['job']['kind'] in NEW]
+    """Read proof-only sites from their residual signature schedule."""
+    inverse = {new: old for old, (_, new) in FULL.items()}
+    plans = [j | {'kind': inverse[j['kind']]} for r in rows(frame)
+             if (j := r['job'])['kind'] in inverse]
+    return check_action_sites(frame, observed, originals, plans)
+
+
+def check_action_sites(frame, observed, originals, original_jobs, **fields):
+    """Check the ordered statements against original bytes and native readback."""
     parsed = source(frame)
     full = {(r['job']['txIndex'], FULL[r['job']['kind']][0]): r['actionAuthorization']
             for r in rows(originals) if r['job']['kind'] in FULL}
-    inverse = {new: old for old, (_, new) in FULL.items()}
-    for j, site in zip(plans, observed, strict=True):
-        tx, pool = j['txIndex'], NEW[j['kind']]
+    for j, site in zip(original_jobs, observed, strict=True):
+        tx, pool = j['txIndex'], FULL[j['kind']][0]
         bundle = parsed[tx, pool]
         flags = bundle['flags']['value']
         keys = ('cv', 'nullifier', 'rk', 'cmx')
@@ -515,11 +537,11 @@ def local_sites(frame, observed, originals):
             for i, row in enumerate(bundle['actions'])]
         proof = bundle['proof']
         original = full[tx, pool]
-        expected = dict(job=j | {'kind': inverse[j['kind']]}, txIndex=tx, pool=pool,
-                        revision='PostNu6_3', proofSpan=proof['location'], actionCount=len(expected_rows),
+        expected = dict(job=j, txIndex=tx, pool=pool, revision='PostNu6_3',
+                        proofSpan=proof['location'], actionCount=len(expected_rows),
                         proofSha256=sha256(bytes.fromhex(proof['wireHex'])).hexdigest(),
                         anchor=bundle['anchor']['wireHex'], rows=expected_rows,
-                        bindingKey=original['bindingKey'], sighash=original['sighash'])
+                        bindingKey=original['bindingKey'], sighash=original['sighash'], **fields)
         equal(site, expected, 'exact Local Action site ' + str((tx, pool)))
     return observed
  
