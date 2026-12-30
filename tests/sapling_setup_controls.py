@@ -55,6 +55,23 @@ class HistoricalSetupControls(unittest.TestCase):
                 self.assertTrue(transcript['finalDeltaG1Matches'])
                 self.assertGreater(roles[kind]['exactPointComparisons']['A/B_G1 opposite'], 0)
 
+    def test_one_host_cannot_stand_in_for_both(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for host in READER['HOSTS']:
+                shutil.copytree(PACKET / 'admission/darwin-arm64', root / host)
+            with self.assertRaisesRegex(ValueError, 'linux-x86_64 admission platform'):
+                READER['_admissions'](root, SOURCE)
+
+    def test_reused_output_run_does_not_establish_spend(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            host = 'darwin-arm64'
+            shutil.copytree(PACKET / 'admission' / host, root / host)
+            shutil.copyfile(root / host / 'output.argv', root / host / 'spend.argv')
+            with self.assertRaisesRegex(ValueError, 'selected Spend invocation'):
+                READER['_admissions'](root, SOURCE)
+
     def test_reordered_valid_query_points_fail_algebraic_relation(self):
         # Equal polynomials for primary+aux wires 70 and 71 require the same
         # G1 point. Swapping the second with a different original finite A point
