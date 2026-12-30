@@ -62,6 +62,35 @@ The separate `equihash_client` needs original headers; it is not an omitted
 test in the ordinary aggregate. Run it explicitly with
 `python3 -B tools/public_consumer.py --target equihash_client --equihash-headers HEADER_200 HEADER_48`.
 
+The opt-in linked `sapling_proof_client` checks the original Spend 0 and
+Output 0 at transaction 1 in the retained V6 proof-bearing block; it also
+requires rejection at the pairing equation after changing only the Output
+public input. Pass the original block bytes with `--sapling-proof-block`.
+`SaplingCircuit` shows how checked setup certificates for the selected key,
+matrix and parameter bytes supply the setup premise of an exact Spend
+circuit opening. `SaplingConstruction` checks the public witness-building
+theorems without repeating the construction campaign.
+
+To run the offline association checker as a linked external client, select
+`--target sapling_setup_certificate_client` and pass `--sapling-cert-files`
+with the original Spend matrix, parameters and phase-1 m17; the original
+Output matrix, parameters and phase-1 m13; and finally the shared original
+phase-1 m1. This runs both role checks with the same executable, in separate
+processes. `--sapling-cert-timeout` sets the operational timeout per role.
+Certification is separate from transaction authorization and is not a
+claim about ceremony honesty or knowledge extraction.
+For the optional faster evaluator, select `sapling_setup_certificate_accelerated`
+instead and pass `--sapling-cert-link SHIM_OBJECT RUST_ARCHIVE` built for the
+same host. The report identifies those native inputs separately. The
+accelerated result depends on the native pairing calculation agreeing with
+the Lean pairing equation; the linked positive and negative controls are not
+a proof of that agreement.
+
+The opt-in `nu8_local_sapling_client` links the public experimental bridges
+for local Sapling and its acceptance lifecycle. `NU8BatchPublication`
+separately elaborates the public conditional publication theorem. Neither
+check is execution of the complete NU8 worker route.
+
 ## Route assurance
 
 Read each row as a conditional claim about the named route, not a claim

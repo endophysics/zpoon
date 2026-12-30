@@ -112,3 +112,15 @@ root = "SinsemillaClient"
 [[lean_exe]]
 name = "poseidon_client"
 root = "PoseidonClient"
+
+[[lean_exe]]
+name = "sapling_proof_client"
+root = "SaplingProofClient"
+
+[[lean_exe]]
+name = "sapling_setup_certificate_client"
+root = "SaplingSetupCertificateClient"
+
+[[lean_exe]]
+name = "nu8_local_sapling_client"
+root = "NU8LocalSaplingClient"

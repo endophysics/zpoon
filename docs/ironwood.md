@@ -198,7 +198,7 @@ is not authentication. Accepted work records are structural counts, not
 cryptographic cost or throughput. The signature-only negative can pass proof
 verification without yielding an accepted transaction.
 
-On macOS, set `JOB` to the supplied positive `proofs/client/nu8-job.json`.
+On Darwin or Linux, set `JOB` to the supplied positive `proofs/client/nu8-job.json`.
 Use the full commit ID of the selected source. This checks the focused client
 first, then builds and runs a separate, linked, one-dependency client:
 
@@ -206,6 +206,15 @@ first, then builds and runs a separate, linked, one-dependency client:
 python3 -B tools/public_consumer.py --git-url "file://$PWD" --revision "$(git rev-parse HEAD)" \
   --target focused_client --target ironwood_client --ironwood-job "$JOB" --report "$OUT/client.json"
 ```
+
+For a historical post-NU6.3 job, add `--ironwood-local` to check the selected
+deployment without consulting the job's native `boundary`. The client uses
+`Local.check_iff` on the same input it verified and reports `localAccept`
+instead of the comparison route's `formalAccept`. This standalone check
+does not install a block or replace the NU8 V7 worker's native Ironwood
+proof operation. The legacy `IronwoodLocalAcceptanceClient` target, where
+available, elaborates the public historical same-occurrence and retained
+acceptance theorems.
 
 For **recorded-only** review, independently verify capsule hashes, extract
 under `source`, `native`, `proofs`, then run with Python 3.11 or later:

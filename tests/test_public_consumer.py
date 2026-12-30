@@ -623,6 +623,36 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaisesRegex(ValueError, "stable client imported experimental modules"):
             public_consumer.scan_target(example, root, "public_client")
 
+    def test_nu8_local_sapling_client_admits_only_its_two_ordinary_bridges(self):
+        target = "nu8_local_sapling_client"
+        primary = "Zcash.Experimental.NU8.Acceptance.SaplingLocal"
+        lifecycle = "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local"
+        stable = "Zcash.Stable"
+        extra = "Zcash.Experimental.NU8.Acceptance.Other"
+        root = self.consumer / "dependency"
+        modules = {name: root.joinpath(*name.split(".")).with_suffix(".lean")
+                   for name in (primary, lifecycle, stable, extra)}
+        for path in modules.values():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("module\n")
+        modules[primary].write_text(f"module\nimport {stable}\n")
+        example = self.consumer / "NU8LocalSaplingClient.lean"
+        ordinary = f"module\nimport {primary}\nimport {lifecycle}\n"
+        example.write_text(ordinary)
+        nodes = public_consumer.scan_target(example, root, target)
+        self.assertIn(lifecycle, nodes)
+        with self.assertRaisesRegex(ValueError, "stable client imported experimental modules"):
+            public_consumer.scan_target(example, root, "public_client")
+        for changed in (ordinary + f"import {extra}\n", ordinary.replace(f"import {lifecycle}", f"meta import {lifecycle}")):
+            with self.subTest(changed=changed):
+                example.write_text(changed)
+                with self.assertRaisesRegex(ValueError, "ordinary public imports"):
+                    public_consumer.scan_target(example, root, target)
+        example.write_text(ordinary)
+        modules[stable].write_text(f"module\nimport {lifecycle}\n")
+        with self.assertRaisesRegex(ValueError, "outside its experimental bridge"):
+            public_consumer.scan_target(example, root, target)
+
     def test_equihash_publication_requires_its_explicit_ordinary_bridge(self):
         self.publication_bridge("NU8EquihashRuntime", "Zcash.Runtime.NU8EquihashPublication")
 
@@ -674,6 +704,80 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
             with self.subTest(answer=answer), patch.object(public_consumer, "_run", side_effect=[startup, checked]), \
                  self.assertRaisesRegex(ValueError, "unexpected linked Ironwood check response"):
                 public_consumer._run_ironwood(self.consumer / "bin", self.consumer / "job", self.consumer)
+
+    def test_sapling_proof_run_requires_original_block_and_excludes_default_lane(self):
+        target = "sapling_proof_client"
+        block = self.consumer / "original.raw"
+        with self.assertRaisesRegex(ValueError, "requires .*--sapling-proof-block"):
+            public_consumer.run_consumer(targets=(target,))
+        with self.assertRaisesRegex(ValueError, "missing original Sapling proof block"):
+            public_consumer.run_consumer(targets=(target,), sapling_proof_block=block)
+        block.write_bytes(b"fixture path check")
+        with self.assertRaisesRegex(ValueError, "requires .*--target sapling_proof_client"):
+            public_consumer.run_consumer(sapling_proof_block=block)
+        self.assertNotIn(target, public_consumer._select_targets((), git_url=None, ironwood_job=None))
+
+    def test_umbrella_cannot_acquire_an_indirect_certificate_dependency(self):
+        package = self.consumer / "dependency"
+        (package / "Zcash").mkdir(parents=True)
+        (package / "Zcash.lean").write_text("module\npublic import Zcash.Pure\n")
+        pure = package / "Zcash/Pure.lean"
+        pure.write_text("module\n")
+        public_consumer._check_ordinary_umbrella(package)
+        cert = "Zcash.Pools.Sapling.Circuit.HistoricalSetupCertificate"
+        source = package.joinpath(*cert.split(".")).with_suffix(".lean")
+        source.parent.mkdir(parents=True)
+        source.write_text("module\n")
+        pure.write_text(f"module\nimport {cert}\n")
+        with self.assertRaisesRegex(ValueError, "ordinary import Zcash reaches an opt-in"):
+            public_consumer._check_ordinary_umbrella(package)
+
+    def test_certificate_execution_requires_every_original_role_input(self):
+        target = "sapling_setup_certificate_client"
+        files = tuple(self.consumer / name for name in public_consumer._CERTIFICATE_FILES)
+        for file in files[:-1]:
+            file.touch()
+        with self.assertRaisesRegex(ValueError, "expected both original .* and the original phase1 m1"):
+            public_consumer.run_consumer(targets=(target,), sapling_cert_files=files)
+        files[-1].touch()
+        with self.assertRaisesRegex(ValueError, "positive timeout"):
+            public_consumer.run_consumer(targets=(target,), sapling_cert_files=files, sapling_cert_timeout=0)
+        self.assertNotIn(target, public_consumer._select_targets((), git_url=None, ironwood_job=None))
+
+    def test_accelerated_certificate_requires_explicit_native_link_artifacts(self):
+        files = tuple(self.consumer / name for name in public_consumer._CERTIFICATE_FILES)
+        for file in files:
+            file.touch()
+        linked = tuple(self.consumer / name for name in public_consumer._CERTIFICATE_LINK_FILES)
+        accelerated = "sapling_setup_certificate_accelerated"
+        with self.assertRaisesRegex(ValueError, "required only for the accelerated"):
+            public_consumer.run_consumer(targets=(accelerated,), sapling_cert_files=files)
+        with self.assertRaisesRegex(ValueError, "requires a native pairing object and archive"):
+            public_consumer.run_consumer(targets=(accelerated,), sapling_cert_files=files, sapling_cert_link=linked)
+        with self.assertRaisesRegex(ValueError, "required only for the accelerated"):
+            public_consumer.run_consumer(targets=("sapling_setup_certificate_client",),
+                                         sapling_cert_files=files, sapling_cert_link=linked)
+
+    def test_legacy_ironwood_local_client_requires_ordinary_legacy_header(self):
+        target = "IronwoodLocalAcceptanceClient"
+        imported = "Zcash.Chain.Historical.Ironwood.LocalAcceptance"
+        package = self.consumer / "dependency"
+        module = package.joinpath(*imported.split(".")).with_suffix(".lean")
+        module.parent.mkdir(parents=True)
+        module.write_text("import Init\n")
+        source = self.consumer / f"{target}.lean"
+        source.write_text(f"import {imported}\n")
+        self.assertIn(imported, public_consumer.scan_target(source, package, target))
+        source.write_text(f"module\nimport {imported}\n")
+        with self.assertRaisesRegex(ValueError, "ordinary public imports"):
+            public_consumer.scan_target(source, package, target)
+
+    def test_ironwood_local_does_not_accept_comparison_success(self):
+        with patch.object(public_consumer, "_run", side_effect=[
+                subprocess.CompletedProcess([], 0, "ok: linked Pallas/Ironwood startup\n"),
+                subprocess.CompletedProcess([], 0, "formalAccept\n")]):
+            with self.assertRaisesRegex(ValueError, "unexpected linked Ironwood local check response"):
+                public_consumer._run_ironwood(self.consumer / "bin", self.consumer / "job", self.consumer, local=True)
 
     def test_workspace_symlink_cannot_hide_inside_the_checkout_parent(self):
         masked = self.consumer / "code"
