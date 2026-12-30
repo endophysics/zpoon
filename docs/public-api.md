@@ -36,7 +36,12 @@ public target inventory in `examples/public/lakefile.toml`, builds every
 target, checks each resolved import closure, and runs each interpreted and
 compiled against the working copy. For a fresh, isolated installation use
 Darwin's `sandbox-exec` or Linux `bwrap` (Bubblewrap with network and PID namespace
-support), with the pinned native Lean toolchain and `file` on `PATH`:
+support), with the pinned native Lean toolchain and `file` on `PATH`.
+The paired checkpoint targets native Darwin arm64 and Linux x86_64.
+Only pinned upstream dependencies may be carried between builds. Keep each
+platform's first-party objects, executables and optional pairing archives
+separate. A timeout, missing library or unavailable sandbox is an operational
+failure, not evidence for or against consensus validity. For example:
 
 ```sh
 python3 -B tools/public_consumer.py --git-url "file://$PWD" \
@@ -88,8 +93,11 @@ a proof of that agreement.
 
 The opt-in `nu8_local_sapling_client` links the public experimental bridges
 for local Sapling and its acceptance lifecycle. `NU8BatchPublication`
-separately elaborates the public conditional publication theorem. Neither
-check is execution of the complete NU8 worker route.
+elaborates the conditional publication theorem. `NU8LocalPublication` uses
+the actual mode-selecting worker and reads installed local evidence and
+its session from a successful publication. See [the retained selection
+conditions](nu8-consumers.md#opt-in-ironwood-spendauth-batching). These
+proof clients do not run the worker campaigns.
 
 ## Route assurance
 
@@ -223,7 +231,12 @@ check. The selected [setup relation](historical-validation.md#historical-sapling
 fixes the Bellman QAP and ordered commitments for the actual key, parameter
 file and captured matrix. `SaplingCircuit` is an ordinary downstream client.
 `HistoricalSetup.certify_sound` derives public admission and the algebraic
-relation on the same files. The opening API consumes those checked certificates,
+relation on the same files. Import
+`Zcash.Pools.Sapling.Circuit.HistoricalSetupReplay` for `certify_replay`:
+that same successful call also links the ordered 97 public contributions
+to the final delta encoded in the selected file. This is not evidence that a
+participant was honest or erased secrets.
+The opening API consumes those checked certificates,
 not an assumed relation or a successful byte-admission log. The extractor must
 still return satisfying assignments for this transcript in plan order. Neither
 knowledge security nor the Rust recorder and compiler are proved by these

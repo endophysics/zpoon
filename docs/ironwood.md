@@ -63,7 +63,12 @@ import Zcash.Experimental.NU8.Acceptance.Ironwood
   signature receipt under its provider and representation premises.
 - `publishLocalIronwood` connects retained publication to the selected
   authenticated cut, newly checked replacements and greatest work over
-  eligible retained contenders. `Finished.Source.ledgerDelta` accounts for
+  eligible retained contenders. `LocalOpened.retainedOriginAtCut` reads an
+  older leaf from this same checked path. Its local suffix carries both
+  tree checks, Script, recovery and JoinSplit completion without a second
+  native proof receipt. The inherited common cut remains a separate trust
+  boundary. `localCreatorProof` distinguishes that cut from a newly checked
+  creator. `Finished.Source.ledgerDelta` accounts for
   the actual installed transition. `LocalInstalled.openFinishedBundle` uses
   the same proof at its returned slot for conditional opening, balance and
   lifecycle conclusions. It keeps matching producer, extraction, binding

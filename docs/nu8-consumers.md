@@ -183,6 +183,25 @@ nullifier, branch-local anchor, positive creator, and installed Sapling
 balance. A zero-value Spend does not assert a creator. A checked setup
 association does not establish ceremony honesty, erasure, or extraction.
 
+For the selection worker, import `Zcash.Runtime.NU8LocalSaplingSelected`
+through the ordinary [publication client](../examples/downstream/NU8LocalPublication.lean)
+(`python3 -B tools/public_consumer.py --target NU8LocalPublication`).
+`NU8LocalSapling.selected_publication` uses the actual `publishM` return
+with `selectedValidators`, including the charged batch path. Supply the
+issued paths from the same historical root, the initial common history,
+activation fidelity and `PublicationLaws`. The latter fix the keys, tree
+settings and residual exchanges. Only externally supplied tree answers
+require provider laws on historical rechecks. Ordinary and batch calls
+retain the owner session. For strict acceptance use individual decisions
+at every reached signature check. Conditional acceptance excludes the
+batch bad event over the published and eligible paths, not just the winner.
+
+`LocalInventory.edge` recovers the original indexed parent, installed
+transition and local authorizations. `selectSpends` and
+`AcceptedSpend.localEvidence` select the Spends and their original
+transaction and job indices. An inherited historical creator need not
+have a fresh local proof. Maximality is over eligible retained contenders,
+not unseen forks. The V7 Ironwood proof remains native in both modes.
 ## Opt-in Ironwood SpendAuth batching
 
 The `nu8_acceptance` and `nu8_selection` workers accept

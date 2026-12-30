@@ -111,6 +111,7 @@ def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
         "claim:orchard:concrete-nullifier-action": "Zcash.Pools.Orchard.Statement.Ironwood.concreteNullifier",
         "claim:orchard:accepted-concrete-nullifier": "Zcash.Validation.Historical.Ironwood.FormalUse.poseidonAlternatives",
         "claim:orchard:installed-concrete-nullifier": "Zcash.Chain.Historical.Lifecycle.composePoseidon",
+        "claim:action-local:installed-proof": "Zcash.Validation.Historical.Ironwood.historicalLocalIronwood_source",
     }
     return {claim["id"]: certificates[claim["declaration"]]
             for rule in rules for claim in rule["claims"]
