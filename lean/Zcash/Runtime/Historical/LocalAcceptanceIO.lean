@@ -9,38 +9,60 @@ open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 open Zcash.Validation.Historical.Ironwood Zcash.Primitives Zcash.Primitives.Historical
 open BranchStagedIO
 
-/-- The standalone branch probe explicitly supplies this capability.
+/-- Only the standalone branch probe explicitly supplies this capability.
 NU8 prefix and mixed acceptance do not select local Action verification. -/
-def standaloneAction : Option ActionPolicy := some ⟨.localOnly, LocalDecision.check⟩
+def standaloneAction (mode : ProofMode := .localOnly) : Option ActionPolicy := some ⟨mode, LocalDecision.check⟩
 
 /-- Laws of the two per-call exchange bundles actually obtained by the
 configured branch worker. `realize` is the same backend extension supplied
 by the actor (for example local Pedersen or Equihash); it is not a checker
 or a source of successful steps. Providers may refuse a request. -/
 structure LocalIOExchanges (p : Interpreters) (providers : Providers)
-    (realize : Backend Transport → Backend Transport) : Prop where
+    (realize : Backend Transport → Backend Transport) (mode : ProofMode := .localOnly) : Prop where
+  checksAction : mode ≠ .native
   resources : ∀ (input : Input) plan,
     MixedBlockCommitments.Staged.preflight ⟨input.raw, 0, input.raw.size⟩ = .ok plan →
       MixedBlockCommitments.Staged.ResourceBound plan
-  preparation : ∀ b, Returned (backend providers .localOnly) b →
+  preparation : ∀ b, Returned (backend providers mode) b →
     ShaReplies p.sha (realize b).sha ∧ BlakeReplies p.blake (realize b).blake
-  completion : ∀ b, Returned (backend providers .localOnly) b → ∀ scope receipts e,
+  completion : ∀ b, Returned (backend providers mode) b → ∀ scope receipts e,
     Returns ((realize b).authorize scope receipts) e →
       BlakeReplies p.blake e.blake ∧ HistoryReplies p.blake e.history ∧
       NoteReplies p.sinsemilla e.note ∧ SaplingReplies p.pedersen e.sapling
 
-/-- Native semantic claims still require meanings for the exact residual
-successful jobs of the actual authorizer. In local mode there is no native
-premise for the covered Action proof or the covered local Sapling proofs. -/
-def LocalIOResidual (primitives : HistoricalPrimitives) (p : Providers)
-    (realize : Backend Transport → Backend Transport) : Prop :=
-  ∀ c (x : Candidate) b, Returned (backend p .localOnly) b → ∀ scope e,
-    Returns (prepareM (realize b) c x.source) (.ok scope) →
-    Returns ((realize b).authorize scope x.receipts) e →
-    ∀ job receipt, job ∈ (ProofMode.localOnly.receiptMode p.localSapling.isSome).jobs scope →
-      receipt ∈ e.receipts → SuccessfulNativeReceipt job receipt →
-      SourceNativeJob primitives
-        (nextNativeContext x.source.raw c.active.state scope.commitments.projection.block scope.prepared.era) job receipt
+/-- Issuance evidence supplied by the caller's provider boundary. An accepted
+receipt schedule binds positions and shapes, but does not authenticate origin.
+Use the actual recorded edge (including its parent and issuance), not a receipt
+label or an earlier contender's edge. -/
+abbrev ReplyAuthentication := Edge → Nat → Job → Receipt → Prop
+
+/-- Only associated rows of the successful shape are eligible for the native
+meaning contract. The two lookups have the same ordinal. -/
+def LocalIORow (mode : ProofMode) (keys : Option SaplingGroth16.Keys) (edge : Edge)
+    (i : Nat) (job : Job) (receipt : Receipt) : Prop :=
+  ((mode.receiptMode keys.isSome).jobs edge.result.checked.scope)[i]? = some job ∧
+    edge.result.receipts[i]? = some receipt ∧
+    SourceReceiptShape edge.result.prepared job receipt
+
+def AuthenticatedLocalReplies (authenticate : ReplyAuthentication) (mode : ProofMode)
+    (keys : Option SaplingGroth16.Keys) (edge : Edge) : Prop :=
+  ∀ i job receipt, LocalIORow mode keys edge i job receipt → authenticate edge i job receipt
+
+/-- Native meaning of authenticated, successfully shaped rows of this exact
+completion or replayed edge. Comparison keeps the aggregate Action rows;
+only local-only mode removes the covered native Action proofs. -/
+def LocalIOResidual (primitives : HistoricalPrimitives) (authenticate : ReplyAuthentication) (mode : ProofMode)
+    (keys : Option SaplingGroth16.Keys) (edge : Edge) : Prop :=
+  ∀ i job receipt, LocalIORow mode keys edge i job receipt → authenticate edge i job receipt →
+    SourceNativeJob primitives
+      (nextNativeContext edge.source.raw edge.before edge.result.commitments.projection.block edge.result.prepared.era)
+      job receipt
+
+def LocalIONativeMeanings (primitives : HistoricalPrimitives) (mode : ProofMode)
+    (keys : Option SaplingGroth16.Keys) (edge : Edge) : Prop :=
+  ExactNativeMeanings primitives
+    (nextNativeContext edge.source.raw edge.before edge.result.commitments.projection.block edge.result.prepared.era)
+    edge.result.prepared ((mode.receiptMode keys.isSome).jobs edge.result.checked.scope) edge.result.receipts
 
 private theorem preparation_resources {sha blake j before cursor time scope}
     (bound : ∀ plan, MixedBlockCommitments.Staged.preflight cursor = .ok plan →
@@ -91,8 +113,8 @@ private theorem saplingIdealTruth (tree) : SaplingTreeStaged.Truthful tree (Sapl
 
 private theorem exactMeanings {primitives context prepared jobs receipts}
     (shapes : ExactNativeReceiptShapes prepared jobs receipts)
-    (provider : ∀ job receipt, job ∈ jobs → receipt ∈ receipts → SuccessfulNativeReceipt job receipt →
-      SourceNativeJob primitives context job receipt) :
+    (provider : ∀ (i : Nat) job receipt, jobs[i]? = some job → receipts[i]? = some receipt →
+      SourceReceiptShape prepared job receipt → SourceNativeJob primitives context job receipt) :
     ExactNativeMeanings primitives context prepared jobs receipts := by
   induction jobs generalizing receipts with
   | nil => cases receipts <;> simp_all [ExactNativeReceiptShapes, ExactNativeMeanings]
@@ -100,27 +122,25 @@ private theorem exactMeanings {primitives context prepared jobs receipts}
     cases receipts with
     | nil => cases shapes
     | cons r rs =>
-      exact ⟨shapes.1, provider j r (by simp) (by simp) shapes.1.1,
-        ih shapes.2 fun j r jm rm good => provider j r (List.mem_cons_of_mem _ jm) (List.mem_cons_of_mem _ rm) good⟩
+      exact ⟨shapes.1, provider 0 j r rfl rfl shapes.1,
+        ih shapes.2 fun i j r jm rm good => provider (i+1) j r jm rm good⟩
 
-/-- The selected real IO worker returns this exact result with these two
-inventories and the same original cursor, receipts, and installed state.
-The optional residual semantics consume only the live author's returned jobs;
-no provider is assumed to deliver a successful local check. -/
-theorem attemptWithLocalIronwood_completed {p providers realize sprout limit c x} {ok : Checked c x}
-    (laws : LocalIOExchanges p providers realize)
-    (ran : Returned (attemptWith providers limit realize sprout standaloneAction c x) (.ok ok)) :
+/-- Read the actual worker return, both inventories and the installed state in
+either Action-checking mode. Native meanings are optional and require issuance
+evidence for the successfully shaped rows of this exact return. -/
+theorem attemptWithLocalIronwood_completed {p providers realize sprout mode limit c x} {ok : Checked c x}
+    (laws : LocalIOExchanges p providers realize mode)
+    (ran : Returned (attemptWith providers limit realize sprout (standaloneAction mode) c x) (.ok ok)) :
     ∃ (out : Finished LocalDecision.check) (same : out.result = ok.result),
       ok.localAuthorization = same ▸ out.sapling ∧
       ok.localAction = same ▸ out.action.map (⟨LocalDecision.check, ·⟩) ∧
-      out.Completed .localOnly providers.localSapling p.sha p.blake p.sinsemilla p.pedersen
+      out.Completed mode providers.localSapling p.sha p.blake p.sinsemilla p.pedersen
         c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt ∧
-      ∀ primitives, LocalIOResidual primitives providers realize →
-        ExactNativeMeanings primitives
-          (nextNativeContext x.source.raw c.active.state out.result.commitments.projection.block out.result.prepared.era)
-          out.result.prepared ((MixedBlockValidation.ReceiptMode.actionLocal providers.localSapling.isSome).jobs
-            out.result.checked.scope) out.result.receipts := by
-  obtain ⟨b,issued,checked⟩ := attemptWith_local_returned (check := LocalDecision.check) ran
+      ∀ primitives authenticate,
+        AuthenticatedLocalReplies authenticate mode providers.localSapling (recorded ok) →
+        LocalIOResidual primitives authenticate mode providers.localSapling (recorded ok) →
+        LocalIONativeMeanings primitives mode providers.localSapling (recorded ok) := by
+  obtain ⟨b,issued,checked⟩ := attemptWith_local_returned (mode := mode) (check := LocalDecision.check) ran
   obtain ⟨scope,e,sprout,out,ready,authorized,_,finished,_,same,sapling,action⟩ :=
     validateLocalProofsM_returned checked
   obtain ⟨sha,blake⟩ := laws.preparation b issued
@@ -128,7 +148,7 @@ theorem attemptWithLocalIronwood_completed {p providers realize sprout limit c x
   have prepared := BranchStagedIO.prepare blake sha (realize b).job c.active.state
     ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope ready
   obtain ⟨_,planned,count,bound⟩ := preparation_resources (laws.resources x.source) prepared
-  have staged := finishLocalProofs hash history note tree LocalDecision.check .localOnly providers.localSapling
+  have staged := finishLocalProofs hash history note tree LocalDecision.check mode providers.localSapling
     (realize b).job e.noteJob scope e.receipts sprout out finished
   have historyTruth : ∀ call q r, historyExchange p.blake call q = .ok r → Blake2b256.Batch.Truthful p.blake [q] r := by
     intro call q r eq
@@ -142,17 +162,18 @@ theorem attemptWithLocalIronwood_completed {p providers realize sprout limit c x
       (Blake2b256.Batch.ideal_truthful _) (realize b).job c.active.state planned count bound x.source.receivedAt scope prepared)
     (MixedBlockValidation.prepareExactM_success_preparation prepared) pureDone
   refine ⟨out,same,sapling,action,completed,?_⟩
-  intro primitives residual
-  obtain ⟨_,_,scopeEq,receiptEq,_,_,_,_⟩ := MixedBlockValidation.finishFor_success_steps _ _ _ _ _
-    (finishLocalProofs_success pureDone).1
-  apply exactMeanings completed.source.residual
-  simpa only [MixedBlockValidation.Accepted.prepared, MixedBlockValidation.Accepted.commitments,
-    scopeEq, receiptEq] using (residual c x b issued scope e ready authorized)
+  intro primitives authenticate issuedRows residual
+  have shapes : ExactNativeReceiptShapes ok.result.prepared
+      ((mode.receiptMode providers.localSapling.isSome).jobs ok.result.checked.scope) ok.result.receipts := by
+    simpa only [same] using completed.source.residual
+  exact exactMeanings shapes fun i job receipt j r shape =>
+    let row : LocalIORow mode providers.localSapling (recorded ok) i job receipt := ⟨j,r,shape⟩
+    residual i job receipt row (issuedRows i job receipt row)
 
-theorem attemptWithLocalIronwood_observed {p providers realize sprout limit c x} {ok : Checked c x}
-    (laws : LocalIOExchanges p providers realize)
-    (ran : Returned (attemptWith providers limit realize sprout standaloneAction c x) (.ok ok)) :
-    LocalProofObserved p LocalDecision.check .localOnly providers.localSapling (recorded ok) := by
+theorem attemptWithLocalIronwood_observed {p providers realize sprout mode limit c x} {ok : Checked c x}
+    (laws : LocalIOExchanges p providers realize mode)
+    (ran : Returned (attemptWith providers limit realize sprout (standaloneAction mode) c x) (.ok ok)) :
+    LocalProofObserved p LocalDecision.check mode providers.localSapling (recorded ok) := by
   obtain ⟨out,same,_,_,completed,_⟩ := attemptWithLocalIronwood_completed laws ran
   exact ⟨out,same,completed⟩
 
@@ -162,21 +183,23 @@ namespace Zcash.Chain.Historical.Selection
 
 open Branch Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Runtime.Historical.BranchProbe
-  (LocalIOExchanges LocalIOResidual Returned attemptWith standaloneAction attemptWithLocalIronwood_completed
+  (LocalIOExchanges LocalIOResidual AuthenticatedLocalReplies LocalIONativeMeanings
+    Returned attemptWith standaloneAction attemptWithLocalIronwood_completed
     attemptWithLocalIronwood_observed returned_then)
 
 /-- The comparison set can be certified from real contender checks too. -/
-theorem completeLocalIronwoodM {p providers realize sprout limit s rank x result}
-    (laws : LocalIOExchanges p providers realize)
-    (contenders : ∀ tip ∈ s.tips, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
-    (ran : Returned (completeM (attemptWith providers limit realize sprout standaloneAction) s rank x) result) (status : result.2 = .checked) :
-    ∀ tip ∈ result.1.tips, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path := by
+theorem completeLocalIronwoodM {p providers realize sprout mode limit s rank x result}
+    (laws : LocalIOExchanges p providers realize mode)
+    (contenders : ∀ tip ∈ s.tips, RetainedProofs p LocalDecision.check mode providers.localSapling tip.path)
+    (ran : Returned (completeM (attemptWith providers limit realize sprout (standaloneAction mode)) s rank x) result)
+    (status : result.2 = .checked) :
+    ∀ tip ∈ result.1.tips, RetainedProofs p LocalDecision.check mode providers.localSapling tip.path := by
   obtain ⟨parent,candidate,ok,ready,checked,new⟩ := completeM_returned ran status
   obtain ⟨_,_,_,original,prior,_,same,_,_⟩ := checkedAt_info ready
   intro tip member
   rw [new] at member
   rcases List.mem_cons.mp member with rfl | earlier
-  · have retained : RetainedProofs p LocalDecision.check .localOnly providers.localSapling parent.active := by
+  · have retained : RetainedProofs p LocalDecision.check mode providers.localSapling parent.active := by
       cases same
       exact contenders original prior
     exact .step retained (attemptWithLocalIronwood_observed laws checked)
@@ -185,36 +208,34 @@ theorem completeLocalIronwoodM {p providers realize sprout limit s rank x result
 /-- Greatest work and exact replacement follow from what the actual IO
 selector published. Every fresh edge has local evidence for the same
 returned child, even in joint Sapling/Action mode. -/
-theorem publishLocalIronwoodM {p providers realize sprout limit s key result}
-    (laws : LocalIOExchanges p providers realize)
-    (before : RetainedProofs p LocalDecision.check .localOnly providers.localSapling s.current.active)
-    (contenders : ∀ tip ∈ eligible s, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
-    (ran : Returned (publishM (attemptWith providers limit realize sprout standaloneAction) s key) result) (success : result.status = .published) :
-    RetainedProofs p LocalDecision.check .localOnly providers.localSapling result.book.current.active ∧
+theorem publishLocalIronwoodM {p providers realize sprout mode limit s key result}
+    (laws : LocalIOExchanges p providers realize mode)
+    (before : RetainedProofs p LocalDecision.check mode providers.localSapling s.current.active)
+    (contenders : ∀ tip ∈ eligible s, RetainedProofs p LocalDecision.check mode providers.localSapling tip.path)
+    (ran : Returned (publishM (attemptWith providers limit realize sprout (standaloneAction mode)) s key) result)
+    (success : result.status = .published) :
+    RetainedProofs p LocalDecision.check mode providers.localSapling result.book.current.active ∧
       ∃ tip base fresh, key = ticket s tip ∧ Greatest s.tips s.limits s.current.active tip ∧
         Matches result.book.current.active tip.path ∧
         rewind s.current.generation s.current.active (handles s tip) = .ok base ∧
         Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement s tip).map Candidate.source ∧
-        (∀ edge ∈ fresh, LocalProofObserved p LocalDecision.check .localOnly providers.localSapling edge) ∧
+        (∀ edge ∈ fresh, LocalProofObserved p LocalDecision.check mode providers.localSapling edge) ∧
         result.progress = (replacement s tip).length ∧
-        ∀ primitives, LocalIOResidual primitives providers realize → ∀ edge ∈ fresh,
-          ExactNativeMeanings primitives
-            (nextNativeContext edge.source.raw edge.before edge.result.commitments.projection.block edge.result.prepared.era)
-            edge.result.prepared ((MixedBlockValidation.ReceiptMode.actionLocal providers.localSapling.isSome).jobs
-              edge.result.checked.scope) edge.result.receipts := by
+        ∀ edge ∈ fresh, ∀ primitives authenticate,
+          AuthenticatedLocalReplies authenticate mode providers.localSapling edge →
+          LocalIOResidual primitives authenticate mode providers.localSapling edge →
+          LocalIONativeMeanings primitives mode providers.localSapling edge := by
   let observed (edge : Edge) :=
-    LocalProofObserved p LocalDecision.check .localOnly providers.localSapling edge ∧
-      ∀ primitives, LocalIOResidual primitives providers realize →
-        ExactNativeMeanings primitives
-          (nextNativeContext edge.source.raw edge.before edge.result.commitments.projection.block edge.result.prepared.era)
-          edge.result.prepared ((MixedBlockValidation.ReceiptMode.actionLocal providers.localSapling.isSome).jobs
-            edge.result.checked.scope) edge.result.receipts
-  have observedReturn c x (ok : Checked c x) (done : Returned (attemptWith providers limit realize sprout standaloneAction c x) (.ok ok)) :
+    LocalProofObserved p LocalDecision.check mode providers.localSapling edge ∧
+      ∀ primitives authenticate,
+        AuthenticatedLocalReplies authenticate mode providers.localSapling edge →
+        LocalIOResidual primitives authenticate mode providers.localSapling edge →
+        LocalIONativeMeanings primitives mode providers.localSapling edge
+  have observedReturn c x (ok : Checked c x)
+      (done : Returned (attemptWith providers limit realize sprout (standaloneAction mode) c x) (.ok ok)) :
       observed (recorded ok) := by
     obtain ⟨out,same,_,_,completed,residual⟩ := attemptWithLocalIronwood_completed laws done
-    refine ⟨⟨out,same,completed⟩,?_⟩
-    intro primitives meanings
-    simpa only [recorded, ← same] using residual primitives meanings
+    exact ⟨⟨out,same,completed⟩,residual⟩
   obtain ⟨tip,base,fresh,picked,owned,agrees,cut,suffix,sources,seen,progress⟩ :=
     publishM_returned observedReturn ran success
   have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible s) (nomination picked).1
@@ -227,26 +248,26 @@ theorem publishLocalIronwoodM {p providers realize sprout limit s key result}
     exact best.2 u allowed
   have checked := fun edge mem => (seen edge mem).1
   exact ⟨suffix.localProofs (before.rewind cut) checked,tip,base,fresh,owned,greatest,agrees,cut,suffix,sources,checked,
-    progress,fun primitives law edge mem => (seen edge mem).2 primitives law⟩
+    progress,fun edge mem => (seen edge mem).2⟩
 
 /-- A stopped or vetoed publication preserves the exact incumbent and
 comparison set. A fresh successful `publishM` can continue from that book
 with its own ticket and budget; no partial failed suffix becomes its parent. -/
-theorem publishLocalIronwoodM_healthyAfterFailure {p providers realize sprout limit retryLimit s key retryKey stopped next}
-    (laws : LocalIOExchanges p providers realize)
-    (before : RetainedProofs p LocalDecision.check .localOnly providers.localSapling s.current.active)
-    (contenders : ∀ tip ∈ s.tips, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
+theorem publishLocalIronwoodM_healthyAfterFailure {p providers realize sprout mode limit retryLimit s key retryKey stopped next}
+    (laws : LocalIOExchanges p providers realize mode)
+    (before : RetainedProofs p LocalDecision.check mode providers.localSapling s.current.active)
+    (contenders : ∀ tip ∈ s.tips, RetainedProofs p LocalDecision.check mode providers.localSapling tip.path)
     (ran : Returned (do
-      let failed ← publishM (attemptWith providers limit realize sprout standaloneAction) s key
-      let later ← publishM (attemptWith providers retryLimit realize sprout standaloneAction) failed.book retryKey
+      let failed ← publishM (attemptWith providers limit realize sprout (standaloneAction mode)) s key
+      let later ← publishM (attemptWith providers retryLimit realize sprout (standaloneAction mode)) failed.book retryKey
       pure (failed,later)) (stopped,next))
     (refused : stopped.status ≠ .published) (published : next.status = .published) :
     stopped.book.current.active = s.current.active ∧
-      RetainedProofs p LocalDecision.check .localOnly providers.localSapling next.book.current.active := by
+      RetainedProofs p LocalDecision.check mode providers.localSapling next.book.current.active := by
   obtain ⟨failed,later⟩ := returned_then ran
   obtain ⟨unchanged,tips⟩ := publishM_refused failed refused
   have current := unchanged.symm ▸ before
-  have prior : ∀ tip ∈ eligible stopped.book, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path :=
+  have prior : ∀ tip ∈ eligible stopped.book, RetainedProofs p LocalDecision.check mode providers.localSapling tip.path :=
     fun t mem => contenders t (tips ▸ (eligible_iff.mp mem).1)
   exact ⟨unchanged,(publishLocalIronwoodM laws current prior later published).1⟩
 

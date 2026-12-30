@@ -50,10 +50,10 @@ theorem pure_returns {a b : α} : Returns (pure a) b → a = b := by
 /-- The live attempt obtained its backend from the configured provider and
 ran the selected validator with the realized backend. In particular neither
 a caught IO exception nor an exhausted budget can produce a checked child. -/
-theorem attemptWith_local_returned {p limit realize sprout check c x ok}
-    (ran : Returned (attemptWith p limit realize sprout (some ⟨.localOnly, check⟩) c x) (.ok ok)) :
-    ∃ original, Returned (backend p .localOnly) original ∧
-      Returns (validateLocalProofsM check .localOnly p.localSapling
+theorem attemptWith_local_returned {p limit realize sprout mode check c x ok}
+    (ran : Returned (attemptWith p limit realize sprout (some ⟨mode, check⟩) c x) (.ok ok)) :
+    ∃ original, Returned (backend p mode) original ∧
+      Returns (validateLocalProofsM check mode p.localSapling
         (realize original) p.script sprout c x) (.ok ok) := by
   obtain ⟨s,t,ran⟩ := ran
   unfold attemptWith at ran
@@ -77,12 +77,8 @@ theorem attemptWith_local_returned {p limit realize sprout check c x ok}
         cases result with
         | error => cases (EST.Out.ok.inj done).1; simp at eq
         | ok accepted =>
-          have same : .error (.ok accepted) = ret := by
-            dsimp only at done
-            repeat' first
-              | exact (EST.Out.ok.inj done).1
-              | (obtain ⟨⟨⟩,_,_,last⟩ := returned_bind done; exact (EST.Out.ok.inj last).1)
-              | split at done
+          obtain ⟨⟨⟩,_,_,afterReport⟩ := returned_bind done
+          have same : .error (.ok accepted) = ret := (EST.Out.ok.inj afterReport).1
           rcases eq with eq | eq
           · have owned := Except.ok.inj (Except.error.inj (same.trans eq))
             cases owned
