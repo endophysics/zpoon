@@ -27,6 +27,9 @@ also checks every member. [Local Sapling](docs/nu8-consumers.md#local-sapling-au
 checks original V7 proofs and per-site signatures as well as V5/V6 bundles.
 The same choice reaches historical replay and retained rechecks. It does not
 replace native V7 Ironwood proofs or waive Binding signatures.
+[Complete local Action authorization](docs/nu8-consumers.md#local-action-authorization)
+checks the original proofs and Binding locally, using the selected SpendAuth
+policy. Both options can be used together.
 The [route assurance table](docs/public-api.md#route-assurance)
 distinguishes the mathematical model, its Lean realization, the workers
 that actually use it, and the remaining native and security premises.
@@ -58,7 +61,9 @@ import Zcash.Proofs  -- kernel-checked claims
 Use focused imports for parsers and hashes. The [Ironwood formal bridge](docs/ironwood.md)
 has explicit legacy-format imports outside the ordinary umbrella. In historical
 workers `--local-ironwood` replaces covered proof checks, not the independent
-Action signatures. It composes with `--local-sapling` on the same candidate.
+Action signatures. `--local-action-authorization` checks both the proof and
+all signatures locally for those bundles. Either option composes with
+`--local-sapling`; earlier proof revisions still require native authorization.
 [Offline Sapling certification](docs/historical-validation.md#historical-sapling-setup-association)
 checks the selected public parameters separately from transaction validation;
 it does not establish ceremony honesty or recover private assignments.

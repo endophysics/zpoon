@@ -36,7 +36,7 @@ local checks, including a failed last call, independently of native receipts.
 `Residual` still requires aggregate proof, Sapling, transparent and recovery
 meanings; header, hash, tree and predecessor obligations remain. The local
 Bonsai specialization shares the SHA interpretation. Formal Ironwood checking
-is a separate, additional proof check, not a way to skip the native proof.
+on this comparison route is additional, not a way to skip the native proof.
 For this RedPallas-only interpretation the equations do not require native
 signature truth, but protocol identification takes `FixedBaseAgreement`.
 Neither key extraction nor batch soundness follows. Parallel equivalence
@@ -126,6 +126,34 @@ conditions remain wherever used. Neither these facts nor the runtime trace
 prove signature security, proof-key authenticity, native proof refinement,
 public ancestry or liveness.
 
+## Local Action authorization
+
+Select `--local-action-authorization` in `nu8_acceptance` or `nu8_selection`
+before the provider arguments. For example, use
+`--spend-batch audit CAP WIDTH QUOTA --local-sinsemilla --local-action-authorization --local-sapling`.
+Omit `--spend-batch` for individual checks. `--local-redpallas` selects
+comparison and conflicts with complete local Actions. The two NU8 workers
+do not accept the historical `--local-ironwood`, `--compare-ironwood` or
+`--local-groth16` switches. `--local-sinsemilla` still selects local trees,
+not a second signature decision on a locally authorized bundle.
+
+| Occurrence | Proof and Binding | SpendAuth |
+| --- | --- | --- |
+| Historical prefix and replacement | Local for covered post-NU6.3 bundles; earlier revisions remain native. Supply exactly the ordered residual replies. | Same local domain; individual, common V5/V6 message. |
+| V5/V6 in a modern block | Local, original bundle and common message. | Individual. |
+| V7 Orchard, or ineligible Ironwood | Local, original rows and site-specific Binding message. | Individual with each site's message. |
+| Eligible V7 Ironwood | Same local proof and Binding, even if an aggregate succeeds. | Individual by default; audit checks all members. A conditional positive skips individuals. A negative needs funded ordered fallback. |
+
+No native proof, Binding or SpendAuth authorization verdict is used on these
+local jobs. A local proof failure cannot be repaired by a signature or a
+provider reply. An unsupported input, disagreement on a comparison route,
+unfunded fallback or transport error is not proof of an invalid signature.
+Sapling, recovery, Script/PQ, header, tree, deployment, history and economic
+checks retain their own policies. Preparation alone does not install a block.
+After any private progress, only the published result changes the active
+path. Charges survive failure, rewind and later reuse. Reusing an old cut
+does not upgrade native or conditional evidence to local individual checks.
+
 ## Local Sapling authorization
 
 Both `nu8_acceptance` and `nu8_selection` accept `--local-sapling` in
@@ -151,9 +179,8 @@ different provenance. Neither a provider verdict nor an alternative key can
 rescue a local rejection.
 
 In local-only mode no mixed shielded-provider request has `pool: "sapling"`.
-Other requests, including Action proofs, applicable Action signatures and
-Binding, transparent Script/PQ, recovery, header verification, and tree
-exchanges keep their selected realizations. `--local-pedersen` selects the
+Action authorization, transparent Script/PQ, recovery, header verification
+and tree exchanges keep their selected realizations. `--local-pedersen` selects the
 Sapling tree realization independently. The batch owner still handles
 eligible Ironwood SpendAuth; local Sapling neither changes eligibility nor
 waives the Ironwood residual proof and Binding request. If an earlier group
@@ -203,7 +230,7 @@ transition and local authorizations. `selectSpends` and
 `AcceptedSpend.localEvidence` select the Spends and their original
 transaction and job indices. An inherited historical creator need not
 have a fresh local proof. Maximality is over eligible retained contenders,
-not unseen forks. The V7 Ironwood proof remains native in both modes.
+not unseen forks. Sapling selection by itself leaves V7 Ironwood proofs native.
 
 When repeating the activation supplement with a relocated fork capture,
 pass `--bins DIR` to `tools/nu8_local_sapling_supplement.py run` and
@@ -218,9 +245,9 @@ The `nu8_acceptance` and `nu8_selection` workers accept
 `--spend-batch {conditional|audit} CAP WIDTH QUOTA` before the usual provider
 arguments. Omit it for individual verification (the default). `CAP` is
 0–1024 for the entire worker session, `WIDTH` is 1–16, and the per-group
-individual quota saturates at 16. The opt-in provider must support the
-separate Ironwood proof-and-Binding residual operation. Its reply is not a
-complete authorization reply.
+individual quota saturates at 16. Without local Action authorization, the
+provider must support the separate Ironwood proof-and-Binding residual
+operation. Its reply is not a complete authorization reply.
 
 Only selected modern V7 Ironwood SpendAuth groups of 1–16 Actions are
 eligible. A conditional positive discharges those exact original sites
@@ -235,7 +262,7 @@ provider failures are operational refusals. Proofs (including the bundle's
 aggregate proof), Binding signatures, other pools, recovery, balances, trees
 and header/history checks are not replaced by SpendAuth batching.
 
-In either batch mode the native reply for an eligible job includes the
+In either batch mode **on the native route**, an eligible job's reply includes the
 proof and Binding only. With `--local-redpallas` or `--local-sinsemilla`,
 the local signature comparison for this packet is **Binding only**. Native
 and local Binding disagreement is a provider failure. SpendAuth decisions

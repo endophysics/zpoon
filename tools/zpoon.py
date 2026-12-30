@@ -112,6 +112,9 @@ def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
         "claim:orchard:accepted-concrete-nullifier": "Zcash.Validation.Historical.Ironwood.FormalUse.poseidonAlternatives",
         "claim:orchard:installed-concrete-nullifier": "Zcash.Chain.Historical.Lifecycle.composePoseidon",
         "claim:action-local:installed-proof": "Zcash.Validation.Historical.Ironwood.historicalLocalIronwood_source",
+        "claim:action-local:historical-full-io": "Zcash.Runtime.Historical.RedJubjub.historicalLocalAuthorization_installed",
+        "claim:action-local:retained-full-io": "Zcash.Chain.Historical.Selection.publishLocalAuthorizationM",
+        "claim:action-local:full-authorization": "Zcash.Chain.Historical.Branch.validateWithLocalAuthorizationM_completed",
         "claim:action-local:actor-installed": "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_published",
         "claim:action-local:actor-retry": "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_retry",
     }

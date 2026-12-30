@@ -125,6 +125,7 @@ tree checked before genesis publication. Neither is a post-activation run.
 
 | Route and entrypoint | Domain and local work | Checked conclusion and what remains | Consumer and evidence scope |
 | --- | --- | --- | --- |
+| [`--local-action-authorization`](ironwood.md) | Historical workers, `nu8_acceptance` and `nu8_selection`. Covered historical occurrences and mixed V5/V6/V7: local proof, Binding and individual SpendAuth; only the V7 Ironwood SpendAuth group may instead use its selected owner. Composes with `--local-sapling`. | No native authorization for covered jobs. Conditional positives require the charged owner and bad-event exclusion, not an individual verdict. Older profiles, recovery, Script and tree providers retain their own boundaries. | `IronwoodLocalPublication`, `NU8LocalPublication`, `V7Lifecycle`. Only fresh rechecks confer the new assurance. |
 | [`--local-ironwood`](ironwood.md) | Historical V5/V6, supported NU6.3 and later eras; same concrete verifier for the distinct Orchard and Ironwood occurrences. Keeps only native SpendAuth and Binding receipts for those bundles. Composes with `--local-sapling`; `--compare-ironwood` instead keeps the aggregate native gate. | `validateWithLocalIronwoodM_source`, `publishLocalIronwood`, `Finished.Source.ledgerDelta`, `LocalInstalled.openFinishedBundle`. Original bytes and rows, actual returned proof evidence, installed accounting and exact retained cut. Signature/provider and conditional opening, extraction and lifecycle premises remain. | `IronwoodLocalAcceptanceClient.lean` imports the opt-in legacy-format entry. Ordinary `import Zcash` does not import the formal verifier. |
 | `nu8_acceptance`, `nu8_selection` with `--local-recovery` | Configured post-activation V6/V7 original coinbase Ironwood Actions. Run the V3 recovery plan once per occurrence; V5 or absence requires no work. Retain complete plaintext, including the memo, against each original Action. | `Zcash.Experimental.NU8.Acceptance.LocalRecovery` connects recovery to settlement and installed outputs. Authorization, deployment, fees, payout rules, parent history, tree and proof conditions remain; no SDK recovery worker is required. | Opt-in `python3 -B tools/public_consumer.py --target NU8LocalRecovery`. Funded V6 and overlay V7 observations are distinct configured histories, not public ancestry. |
 | Same workers with `--compare-recovery` | Local recovery and the separately launched SDK must agree on the associated output and operation transcript. `--recovery-worker PATH` selects a distinct recovery provider for native or comparison mode, not a local fallback. | Disagreement is a provider refusal, not consensus invalidity. The default native-only mode is not evidence of local recovery. | Original memo disagreement and successor: `6bea54f9b5`. Ordered standalone collectors, actual SDK handoff sizes and comparison before V7 selection: `d374709dfb`. |
@@ -882,7 +883,13 @@ private preimages.
 
 ### V7 Action lifecycle
 
-In a non-`module` file, import `Zcash.Experimental.NU8.Acceptance.Lifecycle`.
+In a non-`module` file, import `Zcash.Runtime.NU8LocalActionLifecycle` for
+the published path, including `Zcash.Experimental.NU8.Acceptance.Lifecycle`.
+Use `Zcash.Runtime.NU8LocalActionSelected` for the module-system publication
+interface. [Complete local Actions](nu8-consumers.md#local-action-authorization)
+use the selected proof and Binding checks with individual, audit or
+conditional SpendAuth. Only the conditional route needs exclusion of the
+charged aggregate failures in place of individual positive equations.
 The [V7 client](../examples/downstream/V7Lifecycle.lean) is separate from
 `NU8Consumer` and the historical bridge. Use `select` with the original
 transaction, pool and Action ordinals. `ScopeAt.relation` takes an explicit

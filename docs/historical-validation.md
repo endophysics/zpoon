@@ -90,11 +90,13 @@ replacement, as well as the separate transparent sibling at H478.
 | `redjubjub_history --local-sapling --local-ironwood --local-pedersen --concrete-blake-history` | Local V4–V6 Sapling proofs and signatures and post-NU6.3 Action proofs. Keep Action signatures, earlier proof revisions, external SHA, other tree and recovery work. | One deterministic mixed candidate. The same receipt schedule is required at every replacement. |
 | `pedersen_branch … local --local-sapling --local-ironwood` | Rebuild both local inventories at each new parent. Keep the ordered residuals, including signature-only jobs and matching append results. | Atomic greatest-work selection; private progress or a refused proof does not install a suffix. |
 | `--compare-ironwood` instead of `--local-ironwood` | Native combined Action verification **and** the local proof on covered revisions. | Neither implementation can override the other. |
+| `redjubjub_history` or `pedersen_branch … local` with `--local-action-authorization [--local-sapling]` | Covered V5/V6 Orchard and Ironwood: local proof, every SpendAuth, and Binding. No combined or signature-only reply for those jobs. Earlier revisions remain native. | Deterministic installed result or fresh retained suffix; the inherited prefix keeps its original assurance. |
 | `redjubjub_history --local-sapling --concrete-blake-history --local-pedersen --redpallas-history` | V4–V6 local Sapling; local history hashing, Sapling tree and applicable Action signatures. Keep external SHA, other pools’ proof checks and residual recovery. | Deterministic mixed history; no kind 6 job in the receipt schedule. |
 | `redjubjub_history --local-groth16` | Same original proof and signature equations **plus** native batch comparison. Even a favorable reply cannot override a failing Binding signature. | Deterministic, only on agreement. |
 | `pedersen_branch … local --local-sapling [--local-recovery-keys]` | Local Sapling and Pedersen on every fresh replacement; compare residual appends and replay supported recovery operations. | Atomic retained publication, including greatest-work selection. Private checks alone do not install a branch. |
 | NU8 workers (experimental), default or `--local-redjubjub` | Native Sapling authorization throughout. The latter also compares modern signatures. No local V7 Action proofs. | Individual decisions, unless an explicit SpendAuth mode is selected. |
 | NU8 `--local-sapling`, serial or `--parallel N` | No native Sapling authorization in the historical prefix, retained rechecks or mixed V5/V6/V7 work. V7 messages remain per-site. Keep Action proofs, applicable signatures, PQ, tree, recovery and economic checks. | The ordered collector controls publication. Parallel preparation is not permission to skip an earlier refusal. |
+| NU8 `--local-action-authorization [--local-sapling]` | Covered historical rechecks and mixed modern V5/V6/V7. No native Action authorization verdict. Keep earlier historical revisions, other selected providers and checks. | Local proof and Binding. Individual, audit or conditional SpendAuth under the [live owner](nu8-consumers.md#local-action-authorization). |
 | NU8 `--spend-batch audit CAP WIDTH QUOTA --local-sapling` | Eligible V7 Ironwood SpendAuth groups and their individual members; keep proof and Binding. Local Sapling does not consume this quota. | Deterministic on completion; exhaustion is operational, not invalidity. |
 | NU8 `--spend-batch conditional CAP WIDTH QUOTA --local-sapling` | Skip individuals only on eligible positives. Fund negative fallback in order. Other sites and residual gates unchanged. | Conditional on exclusion of charged bad events. No charge refund on a later failure, rollback or reuse. |
 
@@ -102,7 +104,8 @@ Select Script hashes/ECDSA, header checking, tree compression and recovery
 independently where supported. For example, `--local-script` does not choose
 `--local-equihash`, and `--local-pedersen` does not select local recovery.
 Without those choices keep the configured provider checks. The NU8 rows
-refer to the experimental branch only; its V7 Ironwood proofs remain native.
+refer to the experimental branch only. Without explicit local Action
+authorization, those routes retain native V7 proofs and Binding.
 
 Select at most one Sapling authorization mode before `INITIALIZE`:
 
@@ -193,7 +196,24 @@ Action rows; a successful signature receipt cannot approve a bad proof.
 Add `--local-sapling` independently to also omit kind 6. Other selected
 exchanges keep their existing requirements and order.
 
-The historical joint finisher uses one ordered schedule: it replaces a
+For **complete local Action authorization**, use one of:
+
+```sh
+redjubjub_history SHA BLAKE --local-action-authorization --local-sapling INITIALIZE --note-tree NATIVE
+pedersen_branch SHA BLAKE NATIVE INIT local --local-action-authorization --local-sapling
+```
+
+On the same covered occurrences, the local verifier checks the proof and
+RedPallas checks each original SpendAuth and the derived Binding key against
+the resolved common message. The ordered residual list contains neither the
+covered 11/15 jobs nor substitutes 18/19. Remove `--local-sapling` to retain
+the separate Sapling job. Frames must supply exactly the selected residuals.
+`--redpallas-history` requests a signature comparison and conflicts with
+complete local authorization. A local signature or proof failure rejects
+without fallback; an unsupported domain, a comparison disagreement and a
+provider or resource failure are not interchangeable with invalidity.
+
+The proof-only joint finisher uses one ordered schedule: it replaces a
 covered Action proof job with a signature-only job and omits the Sapling
 authorization job. A successful joint completion therefore cannot be
 reinterpreted as a Sapling-only completion. `Finished.Completed.saplingModernSite`
