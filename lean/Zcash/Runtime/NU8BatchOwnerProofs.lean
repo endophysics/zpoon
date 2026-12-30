@@ -475,6 +475,19 @@ public theorem LockModel.begin_history {h : Handle} (model : LockModel h)
   obtain ⟨_,before,_,after⟩ := model.atomic ran (fun _ => State.Transition.begin key)
   exact (((model.freshRefFrame fresh).trans before).later (State.Transition.begin key)).trans after
 
+/-- A mode mismatch at live issuance changes neither the outstanding token
+nor the lifetime debit ledger. A matching mode uses the ordinary begin step. -/
+public theorem LockModel.beginSelected_history {h : Handle} (model : LockModel h)
+    (ran : beginSelected h p mode u = .ok result v) : (model.state u).Continues (model.state v) := by
+  obtain ⟨key,w,fresh,ran⟩ := returned_bind ran
+  have legal (s : State h.session h.cap) : s.Step ((State.beginSelected (p := p) key mode s).2.getD s) := by
+    unfold State.beginSelected
+    split
+    · exact State.Transition.begin key
+    · exact State.Transition.same
+  obtain ⟨read,before,_,after⟩ := model.atomic ran legal
+  exact (((model.freshRefFrame fresh).trans before).later (legal read)).trans after
+
 public theorem LockModel.mode_history {h : Handle} (model : LockModel h) {selected : Option Mode}
     (ran : setMode h selected u = .ok () v) : (model.state u).Continues (model.state v) := by
   obtain ⟨_,before,_,after⟩ := model.atomic ran (fun _ => State.Transition.setMode selected)
@@ -806,11 +819,11 @@ private theorem collectTrace_unique {h : Handle} {t : Token p} {g : Parallel.Spe
     · exact walkTrace_unique first second
 
 private theorem LockModel.collect_charges {h : Handle} (model : LockModel h) {t : Token p}
-    {g : Parallel.SpendBatch.Group p} {result : Except Failure (List Authorization.Shielded.Receipt ⊕ Positive g)}
-    (ran : collect h t g mode invocation u = .ok result v) :
+    {g : Parallel.SpendBatch.Group p} {audit : AuditSpends g → α} {result : Except Failure (α ⊕ Positive g)}
+    (ran : collectWithResult h t g audit mode invocation u = .ok result v) :
     ∃ cs, collectTrace h t g mode invocation u cs ∧ (model.state u).Charges (model.state v) cs ∧
       ∀ pos, result = .ok (.inr pos) → ∀ e ∈ pos.entries, (model.state v).HasEntry e := by
-  unfold collect at ran
+  unfold collectWithResult at ran
   split at ran
   case isFalse no =>
     cases ran
@@ -877,12 +890,12 @@ public theorem ReachedCharges.unique {h : Handle} {t : Token p} {g : Parallel.Sp
       obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj same)
       exact collectTrace_unique rest rest'
 
-public theorem LockModel.run_charges {h : Handle} (model : LockModel h) {t : Token p}
-    {g : Parallel.SpendBatch.Group p} {result : Except Failure (List Authorization.Shielded.Receipt ⊕ Positive g)}
-    (ran : run h t g u = .ok result v) :
+private theorem LockModel.run_chargesWith {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {audit : AuditSpends g → α} {result : Except Failure (α ⊕ Positive g)}
+    (ran : runWith h t (collectWithResult h t g audit) u = .ok result v) :
     ∃ cs, ReachedCharges h t g u cs ∧ (model.state u).Charges (model.state v) cs ∧
       ∀ pos, result = .ok (.inr pos) → ∀ e ∈ pos.entries, (model.state v).HasEntry e := by
-  unfold run at ran
+  unfold runWith at ran
   obtain ⟨start,a,started,ran⟩ := returned_bind ran
   have before := model.start_history started
   cases start with
@@ -920,6 +933,29 @@ public theorem LockModel.run_charges {h : Handle} (model : LockModel h) {t : Tok
         cases gave
         cases returned
         exact ⟨cs,reached,paid.frame before final,fun pos eq e mem => final.hasEntry (all pos eq e mem)⟩
+
+public theorem LockModel.run_charges {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {result : Except Failure (List Authorization.Shielded.Receipt ⊕ Positive g)}
+    (ran : run h t g u = .ok result v) :
+    ∃ cs, ReachedCharges h t g u cs ∧ (model.state u).Charges (model.state v) cs ∧
+      ∀ pos, result = .ok (.inr pos) → ∀ e ∈ pos.entries, (model.state v).HasEntry e :=
+  model.run_chargesWith (audit := Subtype.val) ran
+
+/-- An audited result retains its exact receipt list; any later proof,
+Binding or installation refusal still consumes these actual charges. -/
+public theorem LockModel.runChecked_charges {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {result : Except Failure (CheckedSpends g)}
+    (ran : runChecked h t g u = .ok result v) :
+    ∃ cs, ReachedCharges h t g u cs ∧ (model.state u).Charges (model.state v) cs ∧
+      ∀ pos, result = .ok (.inr pos) → ∀ e ∈ pos.entries, (model.state v).HasEntry e :=
+  model.run_chargesWith (audit := id) ran
+
+public theorem LockModel.runChecked_entries {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {pos : Positive g}
+    (ran : runChecked h t g u = .ok (.ok (.inr pos)) v) :
+    (model.state u).Continues (model.state v) ∧ ∀ e ∈ pos.entries, (model.state v).HasEntry e := by
+  obtain ⟨_,_,charges,all⟩ := model.runChecked_charges ran
+  exact ⟨charges.history, all pos rfl⟩
 
 private theorem LockModel.walk_underfunded_audit {h : Handle} (model : LockModel h) {t : Token p}
     {g : Parallel.SpendBatch.Group p} {admitted : g.WorkerAdmitted} {chunks : List (List Member)}

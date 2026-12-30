@@ -34,10 +34,6 @@ structure OwnerCall (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) wh
   result : Except Failure (Sum (List Authorization.Shielded.Receipt) (Positive group))
   returned : NU8BatchOwner.run h live group atWorld = .ok result afterWorld
 
-/-- The wire's last gate on either a full observation or an owner answer. -/
-def checkedReply (r : Request p) (answer : Batch.Reply p) : Except Failure (Batch.Reply p) :=
-  ((Batch.check r.position r.job answer).mapError mixedError).map fun _ => answer
-
 def ownerReply (e : Batch.Residual) {g : Batch.Group p} :
     Sum (List Authorization.Shielded.Receipt) (Positive g) → Batch.Reply p
   | .inl receipts => .individual (.mk e.derived (e.proof :: receipts ++ [e.binding])) true
@@ -376,7 +372,7 @@ private theorem bulk_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.T
 
 private theorem incremental_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
     {limits native trace full residual gate reqs used log s t result acc}
-    (ran : incremental h live limits native trace full residual gate reqs used log acc s = .ok result t) :
+    (ran : incremental h live limits native trace full residual (localVisit gate) reqs used log acc s = .ok result t) :
     ∃ calls out, IncrementalVisits h live limits native trace full residual gate reqs used log s t out calls ∧
       result = out.map (acc.toList ++ ·) := by
   induction reqs generalizing used log acc s result with
@@ -390,7 +386,7 @@ private theorem incremental_returned {h : NU8BatchOwner.Handle} {live : NU8Batch
         (seen : IncrementalVisit h live limits native trace full residual gate r used log s used' log' v
           answer calls) (tail : (match (generalizing := false) answer with
             | .error f => pure (.error f)
-            | .ok row => incremental h live limits native trace full residual gate rs used' log' (acc.push row) :
+            | .ok row => incremental h live limits native trace full residual (localVisit gate) rs used' log' (acc.push row) :
             IO (Except Failure (List (Batch.Reply p)))) v = .ok result t) :
         ∃ calls out, IncrementalVisits h live limits native trace full residual gate (r :: rs) used log s t out calls ∧
           result = out.map (acc.toList ++ ·) := by
@@ -566,6 +562,88 @@ theorem RunTrace.owner_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner
   | rows _ _ v => exact v.owner_replies g e cert seen
   | incremental _ _ v => exact v.owner_replies g e cert seen
 
+private theorem Visit.not_localAggregate {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual r packet s t calls} {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (v : Visit h live full residual r packet s t (.ok (.localAggregate g a cert)) calls) : False := by
+  generalize he : (Except.ok (.localAggregate g a cert) : Except Failure (Batch.Reply p)) = answer at v
+  cases v
+  case fullCheck =>
+    rename_i e decision slot decoded reached
+    cases hd : decision with
+    | error f => simp [hd,Except.bind] at he
+    | ok u =>
+      have impossible := checkedReply_value (by simpa only [hd,Except.bind] using he.symm)
+      cases impossible
+  case owner =>
+    rename_i e proof binding call slot decoded cards associated reached accepted
+    cases hc : call.result with
+    | error f => simp [hc,Except.bind] at he
+    | ok output =>
+      cases output with
+      | inl rs =>
+        have impossible := checkedReply_value (by simpa only [hc,Except.bind,ownerReply] using he.symm)
+        cases impossible
+      | inr positive =>
+        have impossible := checkedReply_value (by simpa only [hc,Except.bind,ownerReply] using he.symm)
+        cases impossible
+  all_goals cases he
+
+private theorem IncrementalVisit.not_localAggregate {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate r used log s used' log' t calls}
+    {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (v : IncrementalVisit h live limits native trace full residual gate r used log s used' log' t
+      (.ok (.localAggregate g a cert)) calls) : False := by
+  generalize he : (Except.ok (.localAggregate g a cert) : Except Failure (Batch.Reply p)) = out at v
+  cases v with
+  | failed => cases he
+  | nativeRow _ _ head => exact Visit.not_localAggregate (he.symm ▸ head)
+  | localRow slot reached =>
+    rename_i decision
+    cases hd : decision with
+    | error f => simp [hd,Except.bind] at he
+    | ok e =>
+      have impossible := checkedReply_value (by simpa only [hd,Except.bind] using he.symm)
+      cases impossible
+
+private def Lacks (row : Batch.Reply p) : Except Failure (List (Batch.Reply p)) → Prop
+  | .error _ => True
+  | .ok rows => row ∉ rows
+
+private theorem Lacks.prepend {row head : Batch.Reply p} {out : Except Failure (List (Batch.Reply p))}
+    (tail : Lacks row out) (different : row ≠ head) : Lacks row (out.map (head :: ·)) := by
+  cases out with
+  | error => trivial
+  | ok rows => exact fun found => (List.mem_cons.mp found).elim different tail
+
+private theorem Visits.lacks_localAggregate {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual steps s t out calls} {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (v : Visits h live full residual steps s t out calls) : Lacks (.localAggregate g a cert) out := by
+  induction v with
+  | nil => simp [Lacks]
+  | stop => trivial
+  | next head _ ih => exact ih.prepend fun same => (same.symm ▸ head).not_localAggregate
+
+private theorem IncrementalVisits.lacks_localAggregate {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate reqs used log s t out calls}
+    {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (v : IncrementalVisits h live limits native trace full residual gate reqs used log s t out calls) :
+    Lacks (.localAggregate g a cert) out := by
+  induction v with
+  | nil => simp [Lacks]
+  | stop => trivial
+  | next head _ ih => exact ih.prepend fun same => (same.symm ▸ head).not_localAggregate
+
+/-- The native residual route never supplies locally checked proof or Binding
+evidence for a positive aggregate. -/
+theorem RunTrace.no_localAggregate {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate s t rows calls}
+    (run : RunTrace h live limits native trace full residual gate s t (.ok rows) calls)
+    {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g} :
+    .localAggregate g a cert ∉ rows := by
+  cases run with
+  | rows _ _ v => exact v.lacks_localAggregate
+  | incremental _ _ v => exact v.lacks_localAggregate
+
 private theorem IncrementalVisit.local_evidence {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
     {limits native trace full residual gate r used log s used' log' t calls row}
     (visit : IncrementalVisit h live limits native trace full residual gate r used log s used' log' t (.ok row) calls)
@@ -625,5 +703,136 @@ theorem RunTrace.local_at {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token
       simp only [order.1,sapling,beq_self_eq_true,Bool.and_true,↓reduceIte] at slot
       obtain ⟨e,reply,run⟩ := reached.local_at _ rfl reqAt slot.1
       exact ⟨e,reply,by simpa only [order.1,order.2] using run⟩
+
+private theorem localVisit_not_localAggregate {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (ran : localVisit gate r s = .ok (.ok (.localAggregate g a cert)) t) : False := by
+  unfold localVisit at ran
+  obtain ⟨answer,_,_,ran⟩ := returned_bind ran
+  cases answer with
+  | error => cases ran
+  | ok e => cases checkedReply_value (EST.Out.ok.inj ran).1
+
+private theorem localOwnerReply_audit {g : Batch.Group p} {a : LocalActionCheck.Residual}
+    {rs : NU8BatchOwner.AuditSpends g} {other : Batch.Group p} {residual : LocalActionCheck.Residual}
+    {cert : Positive other} (ok : Batch.localOwnerReply g a (.inl rs) = .ok (.localAggregate other residual cert)) :
+    False := by
+  simp only [Batch.localOwnerReply] at ok
+  split at ok <;> try cases ok
+  split at ok <;> try cases ok
+  split at ok <;> cases ok
+
+private theorem visitLocalAction_owner_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {r : Request p} {check observe sapling s t}
+    {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (ran : visitLocalAction h live check observe sapling r s = .ok (.ok (.localAggregate g a cert)) t) :
+    Returned (NU8BatchOwner.runChecked h live g) (.ok (.inr cert)) := by
+  unfold visitLocalAction at ran
+  split at ran
+  · cases group : r.group with
+    | none =>
+      simp only [group] at ran
+      exact (localVisit_not_localAggregate ran).elim
+    | some selected =>
+      simp only [group] at ran
+      obtain ⟨returned,u,called,ran⟩ := returned_bind ran
+      cases returned with
+      | error f =>
+        obtain ⟨_,_,_,done⟩ := returned_bind ran
+        cases done
+      | ok owned =>
+        obtain ⟨localResult,_,_,ran⟩ := returned_bind ran
+        cases localResult with
+        | error f => cases ran
+        | ok residual =>
+          cases checked : localOwnerReplyAt r selected residual owned with
+          | error f =>
+            simp only [checked] at ran
+            obtain ⟨_,_,_,done⟩ := returned_bind ran
+            cases done
+          | ok row =>
+            simp only [checked] at ran
+            obtain ⟨_,_,_,done⟩ := returned_bind ran
+            cases (EST.Out.ok.inj done).1
+            unfold localOwnerReplyAt at checked
+            cases interpreted : Batch.localOwnerReply selected residual owned with
+            | error f => simp [interpreted,Except.mapError,Except.bind] at checked
+            | ok row =>
+              have same := checkedReply_value (by simpa only [interpreted,Except.mapError,Except.bind] using checked)
+              subst row
+              cases owned with
+              | inl rs => exact (localOwnerReply_audit interpreted).elim
+              | inr positive =>
+                cases interpreted
+                exact ⟨s,u,called⟩
+  · cases sapling with
+    | none => cases ran
+    | some gate => exact (localVisit_not_localAggregate ran).elim
+
+private theorem incremental_local_owner {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual check observe sapling reqs used log acc s rows t}
+    {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (ran : incremental h live limits native trace full residual (visitLocalAction h live check observe sapling)
+      reqs used log acc s = .ok (.ok rows) t)
+    (seen : .localAggregate g a cert ∈ rows) :
+    .localAggregate g a cert ∈ acc.toList ∨ Returned (NU8BatchOwner.runChecked h live g) (.ok (.inr cert)) := by
+  induction reqs generalizing used log acc s with
+  | nil =>
+    simp only [incremental] at ran
+    cases ran
+    exact .inl seen
+  | cons r rs ih =>
+    simp only [incremental] at ran
+    cases slot : r.packet with
+    | none =>
+      simp only [slot] at ran
+      obtain ⟨answer,_,head,tail⟩ := returned_bind ran
+      cases answer with
+      | error f => cases tail
+      | ok row =>
+        rcases ih tail with found | called
+        · simp only [Array.toList_push] at found
+          rcases List.mem_append.mp found with earlier | here
+          · exact .inl earlier
+          · cases List.mem_singleton.mp here
+            exact .inr (visitLocalAction_owner_returned head)
+        · exact .inr called
+    | some packet =>
+      simp only [slot] at ran
+      obtain ⟨received,_,_,tail⟩ := returned_bind ran
+      cases received with
+      | error f => cases tail
+      | ok payload =>
+        obtain ⟨_,_,_⟩ := payload
+        obtain ⟨answer,_,head,tail⟩ := returned_bind tail
+        cases answer with
+        | error f => cases tail
+        | ok row =>
+          rcases ih tail with found | called
+          · simp only [Array.toList_push] at found
+            rcases List.mem_append.mp found with earlier | here
+            · exact .inl earlier
+            · cases List.mem_singleton.mp here
+              obtain ⟨_,visited⟩ := visit_returned head
+              exact visited.not_localAggregate.elim
+          · exact .inr called
+
+/-- Every conditional-positive full-local result was obtained from the live
+owner used by this exact shielded replay, not reconstructed from a diagnostic. -/
+theorem runLocalAction_owner_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual sapling check observe rows s t}
+    {g : Batch.Group p} {a : LocalActionCheck.Residual} {cert : Positive g}
+    (ran : runLocalAction h live limits native trace full residual sapling check observe s = .ok (.ok rows) t)
+    (seen : .localAggregate g a cert ∈ rows) :
+    Returned (NU8BatchOwner.runChecked h live g) (.ok (.inr cert)) := by
+  unfold runLocalAction at ran
+  cases built : p.shielded.zipIdx.mapM (requestLocalAction p limits sapling.isSome) with
+  | error f => simp only [built] at ran; cases ran
+  | ok requests =>
+    simp only [built] at ran
+    by_cases fits : NU8ParallelWire.admit limits.requestBytes 0 (requests.filterMap (·.packet)) = true
+    · simp only [fits,↓reduceIte] at ran
+      exact (incremental_local_owner ran seen).resolve_left (by simp)
+    · simp only [fits] at ran
+      cases ran
 
 end Zcash.Runtime.NU8BatchWire
