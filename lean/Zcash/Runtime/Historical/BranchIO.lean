@@ -1,0 +1,143 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Chain.Historical.BranchExec
+import all Zcash.Runtime.Historical.BranchRuntime
+public import Zcash.Runtime.Historical.BranchRuntime
+
+@[expose] public section
+
+namespace Zcash.Runtime.Historical.BranchProbe
+
+open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
+
+/-- The actual IO computation returned this value. This does not assert
+provider availability or termination from a supplied world. -/
+def Returned (action : IO α) (value : α) : Prop := ∃ s t, action s = .ok value t
+
+abbrev Returns (action : Transport α) (value : α) : Prop := Returned action.run (.ok value)
+
+theorem returned_bind {x : IO α} {f : α → IO β} {s b t} (ok : (x >>= f) s = .ok b t) :
+    ∃ a w, x s = .ok a w ∧ f a w = .ok b t := by
+  change EST.bind x f s = _ at ok
+  cases h : x s with
+  | error => simp [EST.bind, h] at ok
+  | ok a w => exact ⟨a, w, rfl, by simpa only [EST.bind, h] using ok⟩
+
+/-- Both returned values came from one sequential IO execution. -/
+theorem returned_then {first : IO α} {next : α → IO β} {a b}
+    (ran : Returned (do let x ← first; let y ← next x; pure (x,y)) (a,b)) :
+    Returned first a ∧ Returned (next a) b := by
+  obtain ⟨s,t,ran⟩ := ran
+  obtain ⟨x,u,entered,ran⟩ := returned_bind ran
+  obtain ⟨y,v,continued,done⟩ := returned_bind ran
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (EST.Out.ok.inj done).1
+  exact ⟨⟨s,u,entered⟩,⟨u,v,continued⟩⟩
+
+theorem transport_bind {x : Transport α} {f : α → Transport β} {b}
+    (r : Returns (x >>= f) b) : ∃ a, Returns x a ∧ Returns (f a) b := by
+  obtain ⟨s,t,r⟩ := r
+  obtain ⟨a,w,first,rest⟩ := returned_bind (x := x.run) r
+  cases a with
+  | error => cases rest
+  | ok a => exact ⟨a,⟨s,w,first⟩,⟨w,t,rest⟩⟩
+
+theorem pure_returns {a b : α} : Returns (pure a) b → a = b := by
+  rintro ⟨_,_,r⟩
+  exact Except.ok.inj (EST.Out.ok.inj r).1
+
+/-- The live attempt obtained its backend from the configured provider and
+ran the selected validator with the realized backend. In particular neither
+a caught IO exception nor an exhausted budget can produce a checked child. -/
+theorem attemptWith_local_returned {p limit realize c x ok} (mode : p.actionMode = .localOnly)
+    (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
+    ∃ original, Returned (backend p) original ∧
+      Returns (validateLocalProofsM p.checkAction .localOnly p.localSapling
+        (realize original) p.script p.localSprout c x) (.ok ok) := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold attemptWith at ran
+  by_cases blocked : c.generation ≥ limit
+  · simp only [blocked, ↓reduceIte] at ran
+    cases ran
+  · simp only [blocked, ↓reduceIte] at ran
+    obtain ⟨ret,_,ran,done⟩ := returned_bind ran
+    have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
+      cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp
+    change EST.tryCatch _ _ s = _ at ran
+    unfold EST.tryCatch at ran
+    split at ran
+    · rename_i result w entered
+      cases ran
+      obtain ⟨b,u,host,after⟩ := returned_bind entered
+      have selected : (p.actionMode != .native || p.localSapling.isSome) = true := by
+        rw [mode]
+        rfl
+      simp only [selected, ↓reduceIte] at after
+      obtain ⟨out,v,validate,done⟩ := returned_bind after
+      cases out with
+      | error => cases (EST.Out.ok.inj done).1; simp at eq
+      | ok result =>
+        cases result with
+        | error => cases (EST.Out.ok.inj done).1; simp at eq
+        | ok accepted =>
+          have same : .error (.ok accepted) = ret := by
+            dsimp only at done
+            repeat' first
+              | exact (EST.Out.ok.inj done).1
+              | (obtain ⟨⟨⟩,_,_,last⟩ := returned_bind done; exact (EST.Out.ok.inj last).1)
+              | split at done
+          rcases eq with eq | eq
+          · have owned := Except.ok.inj (Except.error.inj (same.trans eq))
+            cases owned
+            exact ⟨b,⟨s,u,host⟩,by simpa only [mode] using (show Returns _ _ from ⟨u,v,validate⟩)⟩
+          · cases same.trans eq
+    · obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
+      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
+      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
+      cases (EST.Out.ok.inj ran).1
+      simp at eq
+
+/-- Read the original preparation, the authorizer's actual exchange bundle,
+the selected finisher and its successful postflight from the same return.
+Both attached inventories are carried by the returned `Checked` value. -/
+theorem validateLocalProofsM_returned {b check mode keys script localSprout c x} {ok : Checked c x}
+    (ran : Returns (validateLocalProofsM check mode keys b script localSprout c x) (.ok ok)) :
+    ∃ (scope : MixedBlockValidation.Prepared) (e : Exchanges Transport)
+      (sprout : Option (MixedBlockValidation.SproutReady scope)) (out : Ironwood.Finished check),
+      Returns (prepareM b c x.source) (.ok scope) ∧
+      Returns (b.authorize scope x.receipts) e ∧ script.check e.receipts = true ∧
+      Returns (Ironwood.finishLocalProofsM check mode keys e.blake e.history e.note e.sapling
+        b.job e.noteJob scope e.receipts sprout) (.ok out) ∧
+      Returns (e.inspect (.ok out.result)) () ∧
+      ∃ same : out.result = ok.result,
+        ok.localAuthorization = same ▸ out.sapling ∧
+        ok.localAction = same ▸ out.action.map (⟨check, ·⟩) := by
+  unfold validateLocalProofsM at ran
+  obtain ⟨prep,ready,ran⟩ := transport_bind ran
+  cases prep with
+  | error => cases pure_returns ran
+  | ok scope =>
+    dsimp only at ran
+    split at ran
+    · cases pure_returns ran
+    · rename_i sprout _
+      obtain ⟨e,auth,ran⟩ := transport_bind ran
+      by_cases gate : script.check e.receipts = true
+      · simp only [gate, ↓reduceIte] at ran
+        obtain ⟨result,finished,ran⟩ := transport_bind ran
+        cases result with
+        | error err =>
+          cases err with
+          | sapling | action => cases pure_returns ran
+          | validation =>
+            obtain ⟨⟨⟩,_,ran⟩ := transport_bind ran
+            cases pure_returns ran
+        | ok out =>
+          obtain ⟨⟨⟩,inspected,ran⟩ := transport_bind ran
+          cases Except.ok.inj (pure_returns ran)
+          exact ⟨scope,e,sprout,out,ready,auth,gate,finished,inspected,rfl,rfl,rfl⟩
+      · simp only [gate] at ran
+        cases pure_returns ran
+
+end Zcash.Runtime.Historical.BranchProbe
