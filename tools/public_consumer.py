@@ -240,7 +240,8 @@ def _project(name: str) -> bool:
     return name == "Zcash" or name.startswith("Zcash.")
 
 
-def _scan(source: Path, package: Path, *, client_module: str = "PublicClient") -> dict:
+def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
+          runtime_bridge: str | None = None) -> dict:
     """Read project and vendored sources, retaining every import phase and edge."""
     package = package.resolve()
     pending = [(client_module, source.resolve())]
@@ -266,8 +267,11 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient") -
             namespace = dependency.partition(".")[0]
             if namespace in RETIRED_MODULES:
                 raise ValueError(f"retired dependency in consumer closure: {dependency}")
-            if any(dependency == prefix or dependency.startswith(prefix + ".")
-                   for prefix in ("Tests", "Zcash.Runtime", "Zcash.Meta")):
+            forbidden = ("Tests", "Zcash.Meta")
+            if not (runtime_bridge is not None and (name.startswith("Zcash.Runtime.") or
+                    (name == client_module and dependency == runtime_bridge))):
+                forbidden += ("Zcash.Runtime",)
+            if any(dependency == prefix or dependency.startswith(prefix + ".") for prefix in forbidden):
                 raise ValueError(f"non-public dependency in consumer closure: {dependency}")
             edges.append({"module": dependency, "phase": "meta" if edge.meta else "ordinary",
                           "exported": edge.exported, "import_all": edge.import_all,
@@ -446,6 +450,7 @@ _NU8_LOCAL_SAPLING_IMPORTS = (
 )
 _PUBLIC_LEGACY_PROOFS = {
     "IronwoodLocalAcceptanceClient": "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+    "IronwoodLocalPublication": "Zcash.Runtime.Historical.LocalPublication",
 }
 _DOWNSTREAM_IMPORTS = {
     "Sha512": (
@@ -536,7 +541,8 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    nodes = _scan(source, package, client_module=module)
+    bridge = _PUBLIC_LEGACY_PROOFS[target] if target == "IronwoodLocalPublication" else None
+    nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)
     if target in _DOWNSTREAM_IMPORTS or target in _HISTORICAL_PROOFS:

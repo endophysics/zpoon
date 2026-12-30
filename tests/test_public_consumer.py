@@ -641,6 +641,26 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
             public_consumer.run_consumer(targets=("sapling_setup_certificate_client",),
                                          sapling_cert_files=files, sapling_cert_link=linked)
 
+    def test_historical_worker_is_reachable_only_through_the_advertised_publication_import(self):
+        target = "IronwoodLocalPublication"
+        bridge = "Zcash.Runtime.Historical.LocalPublication"
+        worker = "Zcash.Runtime.Historical.BranchRuntime"
+        package = self.consumer / "dependency"
+        source = self.consumer / f"{target}.lean"
+        module = package.joinpath(*bridge.split(".")).with_suffix(".lean")
+        module.parent.mkdir(parents=True)
+        module.write_text(f"import {worker}\n")
+        package.joinpath(*worker.split(".")).with_suffix(".lean").write_text("module\n")
+        source.write_text(f"import {bridge}\n")
+        self.assertIn(worker, public_consumer.scan_target(source, package, target))
+        with self.assertRaisesRegex(ValueError, "non-public dependency"):
+            public_consumer.scan_target(source, package, "public_client")
+        for imported in (f"import {worker}", f"import {bridge}\nimport {worker}",
+                         f"import all {bridge}", f"module\nimport {bridge}"):
+            source.write_text(imported + "\n")
+            with self.subTest(imported=imported), self.assertRaisesRegex(ValueError, "non-public|ordinary public"):
+                public_consumer.scan_target(source, package, target)
+
     def test_legacy_ironwood_local_client_requires_ordinary_legacy_header(self):
         target = "IronwoodLocalAcceptanceClient"
         imported = "Zcash.Chain.Historical.Ironwood.LocalAcceptance"
