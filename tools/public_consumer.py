@@ -499,7 +499,7 @@ _HISTORICAL_PROOFS = {
 }
 _NU8_PROOFS = {
     "NU8SaplingInputs": "Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening",
-    "NU8SaplingLifecycle": "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle",
+    "NU8SaplingLifecycle": "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local",
     "NU8QuantifiedBatch": "Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified",
     "NU8BatchPublication": "Zcash.Experimental.NU8.Selection.BatchPublication",
 }
