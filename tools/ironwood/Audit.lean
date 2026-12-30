@@ -16,6 +16,5 @@ unsafe def main : IO Unit := do
     `Zcash.Validation.Historical.Ironwood.Replay.run,
     `Zcash.Validation.Historical.Ironwood.Replay.runInput,
     `Zcash.Primitives.Ironwood.Input.check,
-    mkPrivateNameCore `Zcash.Validation.Historical.Ironwood.Replay
-      `Zcash.Validation.Historical.Ironwood.Replay.supported?])
+    `Zcash.Validation.Historical.Ironwood.Local.supported?])
     {fileName := "IronwoodAudit", fileMap := default} {env}

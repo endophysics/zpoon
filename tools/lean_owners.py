@@ -35,7 +35,9 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Validation.Historical.Ironwood', 'Zcash.Validation.Historical.Ironwood.Formal',
     'Zcash.Validation.Historical.Ironwood.Acceptance', 'Zcash.Validation.Historical.Ironwood.Observed',
     'Zcash.Validation.Historical.Ironwood.Replay',
+    'Zcash.Validation.Historical.Ironwood.Local', 'Zcash.Validation.Historical.Ironwood.LocalDecision',
     'Zcash.Chain.Historical.Ironwood', 'Zcash.Chain.Historical.Ironwood.Installed',
+    'Zcash.Chain.Historical.Ironwood.LocalAcceptance', 'Zcash.Chain.Historical.Ironwood.LocalInstalled',
     'Zcash.Pools.Orchard.Statement.Ironwood', 'Zcash.Pools.Orchard.Statement.Ironwood.Correspondence',
     'Zcash.Pools.Orchard.Statement.Ironwood.Primitives',
     'Zcash.Pools.Orchard.Statement.Ironwood.SinsemillaTransport',
@@ -44,12 +46,40 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Pools.Orchard.Statement.Ironwood.Poseidon', 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
+# These exact entrypoints import the legacy concrete decision to specialize a
+# module-system worker. Format permission does not grant certificate axioms.
+IRONWOOD_LEGACY_WORKERS = frozenset({
+    'Zcash.Runtime.Historical.BranchMain', 'Zcash.Runtime.Historical.PedersenBranch',
+    'Zcash.Runtime.Historical.RedJubjub.Main',
+})
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
 NU8_IRONWOOD_LEGACY = frozenset({
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Formal',
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge',
     'Zcash.Experimental.NU8.Acceptance.Ironwood',
 })
+
+
+# Only these consumer paths may use legacy imports for the local proof route.
+# These are consumers, not owners of native evaluation certificates.
+LEGACY_PUBLIC_CLIENTS = {
+    'IronwoodClient': (
+        'Lean.Data.Json', 'Zcash.Primitives.Pallas', 'Zcash.Primitives.Ironwood',
+        'Zcash.Validation.Historical.Ironwood', 'Zcash.Validation.Historical.Ironwood.Replay',
+        'Zcash.Validation.Historical.Ironwood.Local', 'Zcash.Chain.Historical.Ironwood',
+    ),
+    'IronwoodLocalAcceptanceClient': ('Zcash.Chain.Historical.Ironwood.LocalAcceptance',),
+}
+
+
+def check_legacy_public_client(name, header, *, nu8=False):
+    expected = frozenset(LEGACY_PUBLIC_CLIENTS[name])
+    if nu8 and name == 'IronwoodClient':
+        expected |= {'Zcash.Experimental.NU8.Acceptance.Ironwood'}
+    imported = [edge.module for edge in header.imports]
+    if (header.is_module or header.prelude or expected != set(imported) or len(imported) != len(expected)
+            or any(edge.meta or edge.import_all for edge in header.imports)):
+        raise ValueError(f'unexpected legacy public client imports: {name}')
 
 
 def locked_vendor_files(root: Path, *, required: bool = False) -> dict[str, str]:
@@ -106,7 +136,7 @@ def declaration_exclusions(files: dict[str, str]) -> list[str]:
 def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
     legacy = set(declaration_exclusions(vendor))
     if vendor:
-        legacy.update(IRONWOOD_LEGACY)
+        legacy.update(IRONWOOD_LEGACY | IRONWOOD_LEGACY_WORKERS)
         legacy.add(IRONWOOD_META)
         # The standalone probe imports the pre-module Orchard arithmetic.
         # It is not a library owner eligible for native certificate allowances.

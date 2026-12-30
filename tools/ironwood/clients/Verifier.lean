@@ -32,6 +32,8 @@ run_cmd Zcash.Meta.IronwoodAudit.report #[
   ``Zcash.Validation.Historical.Ironwood.SelectedUse.supported, ``Zcash.Validation.Historical.Ironwood.SelectedUse.rowAt,
   ``Zcash.Validation.Historical.Ironwood.SelectedUse.check_iff, ``Zcash.Validation.Historical.Ironwood.SelectedUse.fromReplay,
   ``Zcash.Validation.Historical.Ironwood.Replay.run_sound, ``Zcash.Primitives.Ironwood.Input.Accepted.canonical,
+  ``Zcash.Validation.Historical.Ironwood.Replay.runInput_iff,
+  ``Zcash.Validation.Historical.Ironwood.Replay.runInput_iff_local,
   ``Zcash.Snark.deployedAcceptsRawBytes_canonical, ``Zcash.Snark.deployedAccepts_verifierEq,
   ``Zcash.Snark.readCons_eq, ``Zcash.Snark.deriveChallengesForStatement,
   ``Zcash.Snark.halo2Transcript, ``Zcash.Snark.Fixture.vk, ``Zcash.Snark.Fixture.capturedURS,

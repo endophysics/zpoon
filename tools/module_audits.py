@@ -10,7 +10,8 @@ import argparse
 import os
 from lean_artifacts import guard_project_roots, require_package
 from lean_header import imports_from, private_imports, read_header
-from lean_owners import locked_vendor_files, permitted_legacy_modules
+from lean_owners import (LEGACY_PUBLIC_CLIENTS, check_legacy_public_client, locked_vendor_files,
+                         permitted_legacy_modules)
 from source_identity import metadata
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,10 @@ COMMON = 'Tests.PrivateHistory'
 
 
 def current_sources(root):
+    for name in LEGACY_PUBLIC_CLIENTS:
+        path = root / 'examples/public' / (name + '.lean')
+        if path.is_file() or path.is_symlink():
+            yield path
     for sub in ('lean', 'examples/downstream'):
         for parent, directories, files in os.walk(root / sub):
             directories[:] = [name for name in directories if name != '.lake' and not metadata(name)]
@@ -38,9 +43,17 @@ def expected(root):
     for path in current_sources(root):
         if path == shared:
             continue
+        public_client = path.parent == root / 'examples/public'
+        if public_client and path.resolve() != path.absolute():
+            raise ValueError(f'indirect public client: {path}')
         text = path.read_text()
         head, mark, body = text.partition(BEGIN)
         header = read_header(head)
+        if public_client:
+            if mark:
+                raise ValueError(f'privileged public client: {path}')
+            check_legacy_public_client(path.stem, header, nu8=(package / 'Zcash/Experimental/NU8.lean').is_file())
+            continue
         if path.is_relative_to(package):
             owner = package / 'vendor' if path.is_relative_to(package / 'vendor') else package
             module = '.'.join(path.relative_to(owner).with_suffix('').parts)
