@@ -50,9 +50,12 @@ import Zcash.Proofs  -- kernel-checked claims
 ```
 
 Use focused imports for parsers and hashes. The [Ironwood formal bridge](docs/ironwood.md)
-has separate opt-in imports for a legacy-format Lean client; it is not part
-of the ordinary umbrella or a replacement for consensus checks.
-
+has explicit legacy-format imports outside the ordinary umbrella. In historical
+workers `--local-ironwood` replaces covered proof checks, not the independent
+Action signatures. It composes with `--local-sapling` on the same candidate.
+[Offline Sapling certification](docs/historical-validation.md#historical-sapling-setup-association)
+checks the selected public parameters separately from transaction validation;
+it does not establish ceremony honesty or recover private assignments.
 See [development setup](docs/development.md), [test obligations](docs/test-obligations.md),
 [historical validation](docs/historical-validation.md) and
 [native check setup](docs/native-checks.md) for deeper checks.
