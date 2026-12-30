@@ -5,6 +5,7 @@ import Lean.Util.CollectAxioms
 meta import Zcash.Meta.CompilerLowering
 import Zcash.Chain.Historical.SelectionProofs
 import Zcash.Runtime.Historical.BranchProbe
+import Zcash.Runtime.Historical.BranchReplay
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
 import all Aesop
@@ -2521,7 +2522,9 @@ run_cmd do
   -- Reachability starts at the real IO entrypoint and traverses private
   -- dispatch, checker, receipt reuse and the atomic publication path.
   let calls ← closure env ``Zcash.Runtime.Historical.BranchProbe.run true
-  for required in [``Zcash.Runtime.Historical.SelectionProbe.operate, ``receive, ``register,
+  for required in [``Zcash.Runtime.Historical.SelectionProbe.operate,
+      ``Zcash.Runtime.Historical.BranchProbe.publishRetained, ``Zcash.Runtime.Historical.BranchProbe.replayBackend,
+      ``Zcash.Runtime.Historical.JoinSplitSignatures.replayReceipts, ``receive, ``register,
       ``completeM, ``checkedAt, ``plan, ``nominate, ``winner, ``eligible, ``score, ``choose,
       ``publishM, ``ticket, ``handles, ``replacement, ``Edge.result, ``MixedBlockValidation.Accepted.receipts,
       ``switchM, ``rewindKnown, ``validateM, ``classify, ``AttemptFor, ``headerChecks,
