@@ -48,7 +48,7 @@ theorem switchM_returned {check : Checker IO} {observed : Edge → Prop}
       Suffix base fresh out.published.active ∧ fresh.map Edge.source = blocks.map Candidate.source ∧
       (∀ edge ∈ fresh, observed edge) ∧ out.progress = blocks.length := by
   obtain ⟨s,t,ran⟩ := ran
-  unfold switchM at ran
+  unfold switchM Zcash.Chain.Retained.switchM at ran
   cases cut : rewind c.generation c.active keys with
   | error e => simp only [cut] at ran; cases ran; cases success
   | ok base =>
@@ -70,7 +70,7 @@ theorem switchM_refused {check : Checker IO} {c keys blocks out}
     (ran : Returned (switchM check c keys blocks) out) (failed : out.failure ≠ none) :
     out.published.active = c.active := by
   obtain ⟨s,t,ran⟩ := ran
-  unfold switchM at ran
+  unfold switchM Zcash.Chain.Retained.switchM at ran
   cases cut : rewind c.generation c.active keys with
   | error => simp only [cut] at ran; cases ran; rfl
   | ok base =>

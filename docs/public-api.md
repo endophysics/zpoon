@@ -824,7 +824,10 @@ candidate. `publishLocalIronwoodM` reads the actual `publishM` result and
 fresh suffix. Greatest work is over the eligible retained set. The retry
 example uses the book returned by the failed operation in the same execution.
 Resource bounds, truthful primitive exchanges, previous history and the
-semantics of remaining native jobs are separate premises.
+semantics of remaining native jobs are separate premises. On this branch
+`standaloneAction` is the explicit capability passed to the historical
+probe. The NU8 prefix, mixed acceptance and retained NU8 worker do not
+supply it: their Action proof obligation remains native.
 
 ### Orchard Poseidon and nullifier derivation
 

@@ -9,20 +9,22 @@ open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 open Zcash.Validation.Historical.Ironwood Zcash.Primitives Zcash.Primitives.Historical
 open BranchStagedIO
 
+/-- The standalone branch probe explicitly supplies this capability.
+NU8 prefix and mixed acceptance do not select local Action verification. -/
+def standaloneAction : Option ActionPolicy := some ⟨.localOnly, LocalDecision.check⟩
+
 /-- Laws of the two per-call exchange bundles actually obtained by the
 configured branch worker. `realize` is the same backend extension supplied
 by the actor (for example local Pedersen or Equihash); it is not a checker
 or a source of successful steps. Providers may refuse a request. -/
 structure LocalIOExchanges (p : Interpreters) (providers : Providers)
     (realize : Backend Transport → Backend Transport) : Prop where
-  localMode : providers.actionMode = .localOnly
-  verifier : providers.checkAction = LocalDecision.check
   resources : ∀ (input : Input) plan,
     MixedBlockCommitments.Staged.preflight ⟨input.raw, 0, input.raw.size⟩ = .ok plan →
       MixedBlockCommitments.Staged.ResourceBound plan
-  preparation : ∀ b, Returned (backend providers) b →
+  preparation : ∀ b, Returned (backend providers .localOnly) b →
     ShaReplies p.sha (realize b).sha ∧ BlakeReplies p.blake (realize b).blake
-  completion : ∀ b, Returned (backend providers) b → ∀ scope receipts e,
+  completion : ∀ b, Returned (backend providers .localOnly) b → ∀ scope receipts e,
     Returns ((realize b).authorize scope receipts) e →
       BlakeReplies p.blake e.blake ∧ HistoryReplies p.blake e.history ∧
       NoteReplies p.sinsemilla e.note ∧ SaplingReplies p.pedersen e.sapling
@@ -32,10 +34,10 @@ successful jobs of the actual authorizer. In local mode there is no native
 premise for the covered Action proof or the covered local Sapling proofs. -/
 def LocalIOResidual (primitives : HistoricalPrimitives) (p : Providers)
     (realize : Backend Transport → Backend Transport) : Prop :=
-  ∀ c (x : Candidate) b, Returned (backend p) b → ∀ scope e,
+  ∀ c (x : Candidate) b, Returned (backend p .localOnly) b → ∀ scope e,
     Returns (prepareM (realize b) c x.source) (.ok scope) →
     Returns ((realize b).authorize scope x.receipts) e →
-    ∀ job receipt, job ∈ (p.actionMode.receiptMode p.localSapling.isSome).jobs scope →
+    ∀ job receipt, job ∈ (ProofMode.localOnly.receiptMode p.localSapling.isSome).jobs scope →
       receipt ∈ e.receipts → SuccessfulNativeReceipt job receipt →
       SourceNativeJob primitives
         (nextNativeContext x.source.raw c.active.state scope.commitments.projection.block scope.prepared.era) job receipt
@@ -105,9 +107,9 @@ private theorem exactMeanings {primitives context prepared jobs receipts}
 inventories and the same original cursor, receipts, and installed state.
 The optional residual semantics consume only the live author's returned jobs;
 no provider is assumed to deliver a successful local check. -/
-theorem attemptWithLocalIronwood_completed {p providers realize limit c x} {ok : Checked c x}
+theorem attemptWithLocalIronwood_completed {p providers realize sprout limit c x} {ok : Checked c x}
     (laws : LocalIOExchanges p providers realize)
-    (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
+    (ran : Returned (attemptWith providers limit realize sprout standaloneAction c x) (.ok ok)) :
     ∃ (out : Finished LocalDecision.check) (same : out.result = ok.result),
       ok.localAuthorization = same ▸ out.sapling ∧
       ok.localAction = same ▸ out.action.map (⟨LocalDecision.check, ·⟩) ∧
@@ -118,8 +120,7 @@ theorem attemptWithLocalIronwood_completed {p providers realize limit c x} {ok :
           (nextNativeContext x.source.raw c.active.state out.result.commitments.projection.block out.result.prepared.era)
           out.result.prepared ((MixedBlockValidation.ReceiptMode.actionLocal providers.localSapling.isSome).jobs
             out.result.checked.scope) out.result.receipts := by
-  obtain ⟨b,issued,checked⟩ := attemptWith_local_returned laws.localMode ran
-  rw [laws.verifier] at checked
+  obtain ⟨b,issued,checked⟩ := attemptWith_local_returned (check := LocalDecision.check) ran
   obtain ⟨scope,e,sprout,out,ready,authorized,_,finished,_,same,sapling,action⟩ :=
     validateLocalProofsM_returned checked
   obtain ⟨sha,blake⟩ := laws.preparation b issued
@@ -145,12 +146,12 @@ theorem attemptWithLocalIronwood_completed {p providers realize limit c x} {ok :
   obtain ⟨_,_,scopeEq,receiptEq,_,_,_,_⟩ := MixedBlockValidation.finishFor_success_steps _ _ _ _ _
     (finishLocalProofs_success pureDone).1
   apply exactMeanings completed.source.residual
-  simpa only [laws.localMode, MixedBlockValidation.Accepted.prepared, MixedBlockValidation.Accepted.commitments,
+  simpa only [MixedBlockValidation.Accepted.prepared, MixedBlockValidation.Accepted.commitments,
     scopeEq, receiptEq] using (residual c x b issued scope e ready authorized)
 
-theorem attemptWithLocalIronwood_observed {p providers realize limit c x} {ok : Checked c x}
+theorem attemptWithLocalIronwood_observed {p providers realize sprout limit c x} {ok : Checked c x}
     (laws : LocalIOExchanges p providers realize)
-    (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
+    (ran : Returned (attemptWith providers limit realize sprout standaloneAction c x) (.ok ok)) :
     LocalProofObserved p LocalDecision.check .localOnly providers.localSapling (recorded ok) := by
   obtain ⟨out,same,_,_,completed,_⟩ := attemptWithLocalIronwood_completed laws ran
   exact ⟨out,same,completed⟩
@@ -161,14 +162,14 @@ namespace Zcash.Chain.Historical.Selection
 
 open Branch Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Runtime.Historical.BranchProbe
-  (LocalIOExchanges LocalIOResidual Returned attemptWith attemptWithLocalIronwood_completed
+  (LocalIOExchanges LocalIOResidual Returned attemptWith standaloneAction attemptWithLocalIronwood_completed
     attemptWithLocalIronwood_observed returned_then)
 
 /-- The comparison set can be certified from real contender checks too. -/
-theorem completeLocalIronwoodM {p providers realize limit s rank x result}
+theorem completeLocalIronwoodM {p providers realize sprout limit s rank x result}
     (laws : LocalIOExchanges p providers realize)
     (contenders : ∀ tip ∈ s.tips, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
-    (ran : Returned (completeM (attemptWith providers limit realize) s rank x) result) (status : result.2 = .checked) :
+    (ran : Returned (completeM (attemptWith providers limit realize sprout standaloneAction) s rank x) result) (status : result.2 = .checked) :
     ∀ tip ∈ result.1.tips, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path := by
   obtain ⟨parent,candidate,ok,ready,checked,new⟩ := completeM_returned ran status
   obtain ⟨_,_,_,original,prior,_,same,_,_⟩ := checkedAt_info ready
@@ -184,11 +185,11 @@ theorem completeLocalIronwoodM {p providers realize limit s rank x result}
 /-- Greatest work and exact replacement follow from what the actual IO
 selector published. Every fresh edge has local evidence for the same
 returned child, even in joint Sapling/Action mode. -/
-theorem publishLocalIronwoodM {p providers realize limit s key result}
+theorem publishLocalIronwoodM {p providers realize sprout limit s key result}
     (laws : LocalIOExchanges p providers realize)
     (before : RetainedProofs p LocalDecision.check .localOnly providers.localSapling s.current.active)
     (contenders : ∀ tip ∈ eligible s, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
-    (ran : Returned (publishM (attemptWith providers limit realize) s key) result) (success : result.status = .published) :
+    (ran : Returned (publishM (attemptWith providers limit realize sprout standaloneAction) s key) result) (success : result.status = .published) :
     RetainedProofs p LocalDecision.check .localOnly providers.localSapling result.book.current.active ∧
       ∃ tip base fresh, key = ticket s tip ∧ Greatest s.tips s.limits s.current.active tip ∧
         Matches result.book.current.active tip.path ∧
@@ -208,7 +209,7 @@ theorem publishLocalIronwoodM {p providers realize limit s key result}
           (nextNativeContext edge.source.raw edge.before edge.result.commitments.projection.block edge.result.prepared.era)
           edge.result.prepared ((MixedBlockValidation.ReceiptMode.actionLocal providers.localSapling.isSome).jobs
             edge.result.checked.scope) edge.result.receipts
-  have observedReturn c x (ok : Checked c x) (done : Returned (attemptWith providers limit realize c x) (.ok ok)) :
+  have observedReturn c x (ok : Checked c x) (done : Returned (attemptWith providers limit realize sprout standaloneAction c x) (.ok ok)) :
       observed (recorded ok) := by
     obtain ⟨out,same,_,_,completed,residual⟩ := attemptWithLocalIronwood_completed laws done
     refine ⟨⟨out,same,completed⟩,?_⟩
@@ -231,13 +232,13 @@ theorem publishLocalIronwoodM {p providers realize limit s key result}
 /-- A stopped or vetoed publication preserves the exact incumbent and
 comparison set. A fresh successful `publishM` can continue from that book
 with its own ticket and budget; no partial failed suffix becomes its parent. -/
-theorem publishLocalIronwoodM_healthyAfterFailure {p providers realize limit retryLimit s key retryKey stopped next}
+theorem publishLocalIronwoodM_healthyAfterFailure {p providers realize sprout limit retryLimit s key retryKey stopped next}
     (laws : LocalIOExchanges p providers realize)
     (before : RetainedProofs p LocalDecision.check .localOnly providers.localSapling s.current.active)
     (contenders : ∀ tip ∈ s.tips, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
     (ran : Returned (do
-      let failed ← publishM (attemptWith providers limit realize) s key
-      let later ← publishM (attemptWith providers retryLimit realize) failed.book retryKey
+      let failed ← publishM (attemptWith providers limit realize sprout standaloneAction) s key
+      let later ← publishM (attemptWith providers retryLimit realize sprout standaloneAction) failed.book retryKey
       pure (failed,later)) (stopped,next))
     (refused : stopped.status ≠ .published) (published : next.status = .published) :
     stopped.book.current.active = s.current.active ∧

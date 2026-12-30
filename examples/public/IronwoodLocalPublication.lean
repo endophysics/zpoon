@@ -10,9 +10,9 @@ open Zcash.Runtime.Historical.BranchProbe
 /-- The selected worker's real return carries the original local Action
 proof and the joint finisher certificate. The installed state is the same
 returned child, and the residual signatures use only the selected receipts. -/
-example {p providers realize limit c x} {ok : Checked c x}
+example {p providers realize sprout limit c x} {ok : Checked c x}
     (exchanges : LocalIOExchanges p providers realize)
-    (done : Returned (attemptWith providers limit realize c x) (.ok ok)) :
+    (done : Returned (attemptWith providers limit realize sprout standaloneAction c x) (.ok ok)) :
     ∃ (out : Finished LocalDecision.check) (same : out.result = ok.result)
       (inventory : LocalAuthorization.Inventory LocalDecision.check out.result.checked.scope),
       (ok.localAction = same ▸ some ⟨LocalDecision.check, inventory⟩) ∧
@@ -35,11 +35,11 @@ example {p providers realize limit c x} {ok : Checked c x}
 
 /-- Read the actually selected fresh suffix from the effectful publication;
 no pure checker result or successful per-edge check is supplied. -/
-example {p providers realize limit book owner result}
+example {p providers realize sprout limit book owner result}
     (exchanges : LocalIOExchanges p providers realize)
     (active : RetainedProofs p LocalDecision.check .localOnly providers.localSapling book.current.active)
     (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
-    (done : Returned (publishM (attemptWith providers limit realize) book owner) result)
+    (done : Returned (publishM (attemptWith providers limit realize sprout standaloneAction) book owner) result)
     (status : result.status = .published) :
     ∃ tip base fresh, Greatest book.tips book.limits book.current.active tip ∧
       Matches result.book.current.active tip.path ∧ Suffix base fresh result.book.current.active ∧
@@ -51,13 +51,13 @@ example {p providers realize limit book owner result}
 
 /-- A refused attempt does not advance the installed history; the next
 publication in the same execution starts from the actual returned book. -/
-example {p providers realize limit retryLimit book owner retryOwner stopped next}
+example {p providers realize sprout limit retryLimit book owner retryOwner stopped next}
     (exchanges : LocalIOExchanges p providers realize)
     (active : RetainedProofs p LocalDecision.check .localOnly providers.localSapling book.current.active)
     (contenders : ∀ tip ∈ book.tips, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
     (ran : Returned (do
-      let failed ← publishM (attemptWith providers limit realize) book owner
-      let later ← publishM (attemptWith providers retryLimit realize) failed.book retryOwner
+      let failed ← publishM (attemptWith providers limit realize sprout standaloneAction) book owner
+      let later ← publishM (attemptWith providers retryLimit realize sprout standaloneAction) failed.book retryOwner
       pure (failed,later)) (stopped,next))
     (refused : stopped.status ≠ .published) (published : next.status = .published) :
     stopped.book.current.active = book.current.active ∧
@@ -82,10 +82,10 @@ open SaplingCircuit SaplingEquationCircuit UtxoProvenance
 observed candidate and Output coordinates are premises about the returned
 result. The opening still requires the offline certificates, extraction
 and balance-security premises for the selected local transcript. -/
-theorem h426_jointSapling {p providers realize limit c candidate keys} {ok : Checked c candidate}
+theorem h426_jointSapling {p providers realize sprout limit c candidate keys} {ok : Checked c candidate}
     (laws : LocalIOExchanges p providers realize)
     (selectedKeys : providers.localSapling = some keys)
-    (ran : Returned (attemptWith providers limit realize c candidate) (.ok ok))
+    (ran : Returned (attemptWith providers limit realize sprout standaloneAction c candidate) (.ok ok))
     (time : candidate.source.receivedAt = 1900000000)
     (parent : StateInvariant c.active.state)
     (digest : ok.result.commitments.projection.block.rawSha256 =

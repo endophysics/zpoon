@@ -50,11 +50,11 @@ theorem pure_returns {a b : α} : Returns (pure a) b → a = b := by
 /-- The live attempt obtained its backend from the configured provider and
 ran the selected validator with the realized backend. In particular neither
 a caught IO exception nor an exhausted budget can produce a checked child. -/
-theorem attemptWith_local_returned {p limit realize c x ok} (mode : p.actionMode = .localOnly)
-    (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
-    ∃ original, Returned (backend p) original ∧
-      Returns (validateLocalProofsM p.checkAction .localOnly p.localSapling
-        (realize original) p.script p.localSprout c x) (.ok ok) := by
+theorem attemptWith_local_returned {p limit realize sprout check c x ok}
+    (ran : Returned (attemptWith p limit realize sprout (some ⟨.localOnly, check⟩) c x) (.ok ok)) :
+    ∃ original, Returned (backend p .localOnly) original ∧
+      Returns (validateLocalProofsM check .localOnly p.localSapling
+        (realize original) p.script sprout c x) (.ok ok) := by
   obtain ⟨s,t,ran⟩ := ran
   unfold attemptWith at ran
   by_cases blocked : c.generation ≥ limit
@@ -70,10 +70,6 @@ theorem attemptWith_local_returned {p limit realize c x ok} (mode : p.actionMode
     · rename_i result w entered
       cases ran
       obtain ⟨b,u,host,after⟩ := returned_bind entered
-      have selected : (p.actionMode != .native || p.localSapling.isSome) = true := by
-        rw [mode]
-        rfl
-      simp only [selected, ↓reduceIte] at after
       obtain ⟨out,v,validate,done⟩ := returned_bind after
       cases out with
       | error => cases (EST.Out.ok.inj done).1; simp at eq
@@ -90,7 +86,7 @@ theorem attemptWith_local_returned {p limit realize c x ok} (mode : p.actionMode
           rcases eq with eq | eq
           · have owned := Except.ok.inj (Except.error.inj (same.trans eq))
             cases owned
-            exact ⟨b,⟨s,u,host⟩,by simpa only [mode] using (show Returns _ _ from ⟨u,v,validate⟩)⟩
+            exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
           · cases same.trans eq
     · obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
       obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran

@@ -8,10 +8,10 @@ open Zcash.Chain.Historical.Branch Zcash.Validation.Historical.Ironwood
 
 /-- Read the joint completion directly at the installed worker result.
 Neither an auxiliary pure return nor a second receipt schedule is needed. -/
-theorem attemptWithLocalIronwood_joint {p providers realize limit c x keys} {ok : Checked c x}
+theorem attemptWithLocalIronwood_joint {p providers realize sprout limit c x keys} {ok : Checked c x}
     (laws : LocalIOExchanges p providers realize)
     (selected : providers.localSapling = some keys)
-    (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
+    (ran : Returned (attemptWith providers limit realize sprout standaloneAction c x) (.ok ok)) :
     ∃ action : LocalAuthorization.Inventory LocalDecision.check ok.result.checked.scope,
       ok.localAction = some ⟨LocalDecision.check, action⟩ ∧
       (⟨ok.result, ok.localAuthorization, some action⟩ : Finished LocalDecision.check).Completed
