@@ -653,6 +653,58 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaisesRegex(ValueError, "outside its experimental bridge"):
             public_consumer.scan_target(example, root, target)
 
+    def test_runtime_workspace_is_explicit_and_links_only_redjubjub(self):
+        runtime = ("NU8RedJubjubRuntime", "NU8EquihashRuntime", "NU8PedersenRuntime")
+        options = {"git_url": None, "ironwood_job": None}
+        selected = public_consumer._select_targets(runtime[::-1], **options)
+        self.assertEqual(selected, list(runtime))
+        self.assertTrue(set(runtime).isdisjoint(public_consumer._select_targets((), **options)))
+        self.assertTrue(set(runtime).isdisjoint(public_consumer.local_targets(
+            public_consumer.ROOT / "examples/public")))
+        config = tomllib.loads(public_consumer._client_config('path = "../dependency"', selected))
+        self.assertEqual(config["lean_exe"], [{"name": runtime[0], "root": runtime[0]}])
+        self.assertEqual(config["lean_lib"], [{"name": target} for target in runtime[1:]])
+        with self.assertRaisesRegex(ValueError, "unknown public or composition client target"):
+            public_consumer._select_targets((*runtime, "NU8PedersenRuntimeOffPath"), **options)
+
+    def test_redjubjub_runtime_requires_both_phases_in_exact_order(self):
+        target = "NU8RedJubjubRuntime"
+        pure = "Zcash.Experimental.NU8.Acceptance.RedJubjub"
+        bridge = "Zcash.Runtime.NU8RedJubjubPublication"
+        self.runtime_publication_header(target, bridge, (
+            (f"meta import {pure}\n", ""),
+            (f"import {pure}\nmeta import {pure}", f"meta import {pure}\nimport {pure}"),
+            (f"meta import {bridge}", f"public meta import {bridge}"),
+            (f"\nimport {bridge}", f"\nimport {bridge}\nimport Tests.RedJubjub"),
+        ))
+
+    def test_pedersen_runtime_requires_only_its_two_ordinary_bridges_and_one_meta_import(self):
+        target = "NU8PedersenRuntime"
+        bridge = "Zcash.Runtime.NU8PedersenPublication"
+        local = "Zcash.Runtime.NU8LocalSaplingPublication"
+        self.runtime_publication_header(target, bridge, (
+            (f"import {local}\n", ""),
+            (f"import {local}", f"meta import {local}"),
+            (f"import {local}", f"import {local}\nimport all Zcash.Validation.Historical.SaplingTreeStaged"),
+            (f"meta import {bridge}", f"meta import {bridge}\nimport Zcash.Runtime.NU8RedJubjubPublication"),
+            ("module\n", "module\nprelude\n"),
+        ))
+
+    def runtime_publication_header(self, target, bridge, mutations):
+        repo = public_consumer.ROOT
+        example = repo / "examples/downstream" / f"{target}.lean"
+        closure = public_consumer.scan_target(example, repo / "lean", target)
+        self.assertIn(bridge, closure)
+        with self.assertRaisesRegex(ValueError, "non-public dependency"):
+            public_consumer.scan_target(example, repo / "lean", "public_client")
+        client = self.consumer / example.name
+        original = example.read_text()
+        for old, new in mutations:
+            with self.subTest(import_form=new):
+                client.write_text(original.replace(old, new, 1))
+                with self.assertRaisesRegex(ValueError, "exact declared publication imports"):
+                    public_consumer.scan_target(client, repo / "lean", target)
+
     def test_equihash_publication_requires_its_explicit_ordinary_bridge(self):
         self.publication_bridge("NU8EquihashRuntime", "Zcash.Runtime.NU8EquihashPublication")
 
@@ -671,10 +723,13 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaisesRegex(ValueError, "non-public dependency"):
             public_consumer.scan_target(example, repo / "lean", "public_client")
         client = self.consumer / example.name
-        client.write_text(example.read_text().replace(
-            f"import {bridge}", f"import all {bridge}", 1))
-        with self.assertRaisesRegex(ValueError, "single ordinary publication import"):
-            public_consumer.scan_target(client, repo / "lean", selected)
+        original = example.read_text()
+        for modified in (f"import all {bridge}", f"meta import {bridge}", f"public import {bridge}",
+                         f"import {bridge}\nimport Init"):
+            with self.subTest(import_form=modified):
+                client.write_text(original.replace(f"import {bridge}", modified, 1))
+                with self.assertRaisesRegex(ValueError, "single ordinary publication import"):
+                    public_consumer.scan_target(client, repo / "lean", selected)
 
     def test_ordinary_client_cannot_access_nu8_ironwood_bridge(self):
         repo = public_consumer.ROOT
