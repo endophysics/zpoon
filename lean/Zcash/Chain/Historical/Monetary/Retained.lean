@@ -30,13 +30,13 @@ theorem History.restrict {base initial tip edges live generation handles common}
       let e : Edge := ⟨issued, source, parent.state, result⟩
       by_cases good : applicable generation result.after e handle = true
       · have tail : rewind generation parent rest = .ok common := by
-          simpa only [rewind, undo, restore, e, good, ↓reduceIte] using rewound
+          simpa only [rewind, Zcash.Chain.Retained.rewind, undo, restore, e, good, ↓reduceIte] using rewound
         have inside : rest.length ≤ earlier.length := by
           simpa using withinCut
         obtain ⟨kept, retained, removed, history, out, order, count⟩ := ih prior inside tail
         exact ⟨kept, retained, removed ++ [e], history, .next out accepted,
           by simp only [e, order, List.append_assoc], by simp [count]⟩
-      · simp [rewind, undo, e, good] at rewound
+      · simp [rewind, Zcash.Chain.Retained.rewind, undo, e, good] at rewound
 
 /-- Splice the exact checked sibling suffix onto the retained prefix. The
 discarded ghost suffix is not used as initial inventory for the sibling. -/
