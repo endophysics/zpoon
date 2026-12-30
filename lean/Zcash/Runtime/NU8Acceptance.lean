@@ -474,7 +474,7 @@ private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array
   let fields := [("sapling",.arr (← s.get)),("action",.arr (← a.get)),
     ("stages",toJson (← stages.get))] ++ origin ++ logged
   let fields ← if p.localSapling.isSome then do
-    return [("saplingProofMode",.str "local-sapling"),("localSapling",.arr (← checkedSapling.get))] ++ fields
+    return [("saplingProofMode",Json.str "local-sapling"),("localSapling",Json.arr (← checkedSapling.get))] ++ fields
     else pure fields
   let fields := if p.localSinsemilla then ("actionMode",.str "local-sinsemilla") :: fields else fields
   let fields := if p.localPedersen then ("saplingTreeMode",.str "local-pedersen") :: fields else fields
