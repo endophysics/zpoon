@@ -16,6 +16,8 @@ public import Zcash.Runtime.NU8RedJubjubPublication
 public import Zcash.Chain.Historical.BranchHistoryProofs
 public import Zcash.Chain.Historical.BranchProofs
 import all Zcash.Validation.Historical.SaplingGroth16.LocalFinish
+import all Zcash.Validation.Historical.SaplingGroth16.LocalFinishProofs
+public import Zcash.Validation.Historical.Ironwood.LocalFinishProofs
 public import Zcash.Runtime.NU8HistoricalStagedIO
 
 public section
@@ -461,7 +463,9 @@ private theorem localSource {sha old c x keys scope accepted} {ok : Branch.Check
     (done : Returns (SaplingGroth16.finishLocalM keys e.blake e.history e.note e.sapling b.job e.noteJob scope e.receipts)
       (.ok accepted)) (same : accepted.result = ok.result) :
     Branch.LocalObserved ⟨sha, Blake2b256.Model.hash, Zcash.Primitives.Sinsemilla.tree,
-      Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) := by
+      Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) ∧
+    MixedBlockValidation.InstalledChecks Blake2b256.Model.hash Zcash.Primitives.Sinsemilla.tree
+      Zcash.Primitives.Pedersen.Protocol.tree ok.result := by
   have prepared := NU8HistoricalStagedIO.prepare hb hs b.job c.active.state
     ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope start
   have finished := NU8HistoricalStagedIO.finishLocal eb ei en es keys b.job e.noteJob scope e.receipts accepted done
@@ -470,13 +474,14 @@ private theorem localSource {sha old c x keys scope accepted} {ok : Branch.Check
     ConcreteBlake.exchange ConcreteBlake.exchange_truth ConcreteBlake.historyExchange ConcreteBlake.history_truth
     ConcreteSinsemilla.exchange ConcreteSinsemilla.truthful ConcretePedersen.exchange ConcretePedersen.truthful
     b.job e.noteJob scope e.receipts accepted finished
-  refine ⟨accepted, same, ?_, ?_⟩
+  have checks := MixedBlockValidation.finishFor_installedChecks (SaplingGroth16.finishLocal_shared pureDone).1
+  refine ⟨⟨accepted, same, ?_, ?_⟩, same ▸ checks⟩
   · exact SaplingGroth16.finishLocal_success_source
       (MixedBlockValidation.prepareExactM_success_source sha Blake2b256.Model.hash (Sha256.Batch.ideal sha)
         ConcreteBlake.exchange (Sha256.Batch.ideal_truthful sha) ConcreteBlake.exchange_truth b.job c.active.state
         planned count bound x.source.receivedAt scope prepared)
       (MixedBlockValidation.prepareExactM_success_preparation prepared) pureDone
-  · simpa only [Branch.recorded, Branch.Edge.after, same] using SaplingGroth16.finishLocal_saplingTree pureDone
+  · simpa only [Branch.recorded, Branch.Edge.after, same] using checks.sapling
 
 /-- Obligations on unwrapped calls only. A memoized Action tree or a local
 Pedersen tree is discharged by the corresponding wrapper, never by assuming
@@ -530,13 +535,16 @@ private theorem selectedTreeCalls {old keys memo pedersen b scope rows e a s}
   · rename_i memo
     exact wrapper (memo := memo) (traceAction := a) (traceSapling := s) laws ran
 
-/-- Read the actual selected historical validator in all four tree modes. -/
-theorem observedSelected {sha old p traces memo book budget session c x ok keys}
+/-- Read the local authorization and installed checks of the same selected
+historical return, in all four tree modes. -/
+theorem observedSelectedChecks {sha old p traces memo book budget session c x ok keys}
     (providers : Providers sha old) (selected : p.localSapling = some keys)
     (trees : RemainingTrees old keys memo p.localPedersen)
     (ran : Returned ((productionValidators old p traces memo book budget).historical session c x) (.ok ok)) :
     Branch.LocalObserved ⟨sha, Blake2b256.Model.hash, Zcash.Primitives.Sinsemilla.tree,
-      Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) := by
+      Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) ∧
+    MixedBlockValidation.InstalledChecks Blake2b256.Model.hash Zcash.Primitives.Sinsemilla.tree
+      Zcash.Primitives.Pedersen.Protocol.tree ok.result := by
   obtain ⟨a,s,attempt⟩ := selectedAttempt ran
   rw [selected] at attempt
   obtain ⟨b,ran,returned⟩ := attemptReturned attempt
@@ -549,6 +557,16 @@ theorem observedSelected {sha old p traces memo book budget session c x ok keys}
   refine localSource (b := selectedTrees memo p.localPedersen a s b) (e := e) providers ?_ ?_ eb ei en es start done same
   · cases memo <;> cases hp : p.localPedersen <;> exact hs
   · cases memo <;> cases hp : p.localPedersen <;> exact hb
+
+/-- Read the local authorization of the actual selected historical validator. -/
+theorem observedSelected {sha old p traces memo book budget session c x ok keys}
+    (providers : Providers sha old) (selected : p.localSapling = some keys)
+    (trees : RemainingTrees old keys memo p.localPedersen)
+    (ran : Returned ((productionValidators old p traces memo book budget).historical session c x) (.ok ok)) :
+    Branch.LocalObserved ⟨sha, Blake2b256.Model.hash, Zcash.Primitives.Sinsemilla.tree,
+      Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) :=
+  (observedSelectedChecks providers selected trees ran).1
+
 /-- External historical tree calls retain their own per-reply contract.
 There is no whole-block pass or Sapling authorization assumption here. -/
 structure ExternalTrees (old : BranchProbe.Providers) (keys : SaplingGroth16.Keys) : Prop where
