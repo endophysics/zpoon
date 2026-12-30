@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Primitives.Ironwood.Input
+public import Zcash.Validation.Historical.Ironwood.Input
 public import Zcash.Chain.Historical.ActionCompositionProofs
 
 @[expose] public section
@@ -17,15 +17,6 @@ open Zcash.Chain.Historical Zcash.Chain.Historical.PoolLedger
 open Zcash.Validation.Historical Zcash.Validation.Historical.ActionAuthorization
 open Zcash.Validation.Historical.UtxoProvenance
 open Zcash.Accounting.PoolEffects
-
-/-- The selected plan already owns the ordered canonical application inputs;
-only the aggregate proof span is materialized. Neither signature is a circuit input. -/
-def input (source : Occurrence) (plan : Plan) : Input :=
-  ⟨source.revision, plan.actions.map ActionUse.inputs, source.proofBytes⟩
-
-@[simp] theorem input_instances (source : Occurrence) (plan : Plan) :
-    (input source plan).actions.map PublicInputs.instanceValues = plan.instances :=
-  List.map_map ..
 
 /-- An accepted V5/V6 use in the post-NU6.3 policy domain. The certificate is
 indexed by the original occurrence and plan, not just by their proof arguments. -/
