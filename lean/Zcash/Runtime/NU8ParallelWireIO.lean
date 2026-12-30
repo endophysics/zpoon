@@ -374,7 +374,8 @@ theorem local_scheduled {pool session observe keys localTrace k native p log s o
     (handles : Handles) (positive : 0 < pool.plan.owner.limits.workers)
     (ran : NU8LocalSapling.run session (some pool) observe keys localTrace k native p log s = .ok out t) :
     LocalIssued pool session k native p out := by
-  unfold NU8LocalSapling.run at ran
+  unfold NU8LocalSapling.run NU8LocalSapling.runSelected at ran
+  simp only [Option.isSome_some, Option.map_none, Option.getD_none] at ran
   unfold LocalIssued localRequests
   cases built : NU8LocalSapling.schedule session p k with
   | error e => rw [built] at ran; cases ran; rfl

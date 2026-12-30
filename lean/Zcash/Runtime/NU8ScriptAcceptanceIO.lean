@@ -202,7 +202,7 @@ private theorem ordinary_attempt {p session traces q out s t} (notJubjub : p.loc
     (nativeSapling : p.localSapling = none) (mode : ProductionObserver p)
     (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
     Nonempty (Checked p session q out) := by
-  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing at returned
+  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction at returned
   simp only [nativeSapling,Option.isSome,Bool.and_false,Bool.false_eq_true,↓reduceIte] at returned
   obtain ⟨job,_,_,go⟩ := returned_bind returned
   cases job with

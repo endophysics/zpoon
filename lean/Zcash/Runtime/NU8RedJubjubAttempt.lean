@@ -163,7 +163,7 @@ Action-tree wrapper discharge collection obligations, not provider axioms. -/
 theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub = true)
     (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
     ∃ a : Admitted q out, Modes p session a := by
-  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing at returned
+  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction at returned
   have absent : p.localSapling = none := by
     cases h : p.localSapling with
     | none => rfl

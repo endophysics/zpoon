@@ -151,7 +151,7 @@ private theorem enteredResult {p session log observe trace keys aLog sLog} {b : 
 theorem attempt_entered {p session traces q out s t} (localMode : p.localSapling = some keys)
     (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
     Nonempty (Entered p session keys q out) := by
-  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing at returned
+  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction at returned
   have compareOff : p.localRedJubjub = false := by
     cases mode : p.localRedJubjub with
     | false => rfl

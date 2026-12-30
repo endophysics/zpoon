@@ -81,7 +81,7 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
     Families run p c plan result := by
   revert result t
   change Returns (NU8Acceptance.collectWith run p session log c plan) s _
-  unfold NU8Acceptance.collectWith NU8Acceptance.withTransparent
+  unfold NU8Acceptance.collectWith NU8Acceptance.collectWithGate NU8Acceptance.withTransparent
   dsimp only
   split
   · rename_i coins decoded

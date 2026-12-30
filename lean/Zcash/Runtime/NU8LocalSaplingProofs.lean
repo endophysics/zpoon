@@ -154,7 +154,8 @@ private theorem through {x : IO α} {f : α → IO β} {s : World} {P : β → P
 theorem collected {session pool observe keys localTrace limits native p trace s es rows t}
     (ran : run session pool observe keys localTrace limits native p trace s = .ok (.ok (es,rows)) t) :
     Collected keys session p (MixedShielded.jobs p).zipIdx es := by
-  unfold run at ran
+  unfold run runSelected at ran
+  simp only [Option.isSome_some, Option.map_none, Option.getD_none] at ran
   cases made : schedule session p limits with
   | error err => simp only [made] at ran; cases ran
   | ok slots =>
@@ -200,11 +201,15 @@ theorem collected {session pool observe keys localTrace limits native p trace s 
         change Returns _ w (Turn keys session p slot old)
         cases packet : slot.packet with
         | none =>
-          refine through ?_
-          intro answer u received
-          cases answer with
-          | error e => exact pureReturn ⟨e,rfl⟩
-          | ok e => exact pureReturn ⟨e,rfl,rfl,checked received⟩
+          by_cases sapling : (slot.job.pool == .sapling) = true
+          · simp only [sapling,↓reduceIte]
+            refine through ?_
+            intro answer u received
+            cases answer with
+            | error e => exact pureReturn ⟨e,rfl⟩
+            | ok e => exact pureReturn ⟨e,rfl,rfl,checked received⟩
+          · simp only [sapling,↓reduceIte]
+            exact pureReturn ⟨_,rfl⟩
         | some q =>
           have notSapling : slot.job.pool ≠ .sapling := by
             intro eq

@@ -195,7 +195,7 @@ private theorem finish {u c p cap t k log es rows trace r} (sa : Emitted (script
 private theorem factor (u : Context) (c : Economics.Candidate) (p : MixedShielded.Plan) (s : World)
     (coins : (TypedCoinReport.report s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
       c.prepared.proposal).isOk) : Returns (execute u c p) s (Explained u c p) := by
-  unfold execute NU8Acceptance.collectWith NU8Acceptance.withTransparent
+  unfold execute NU8Acceptance.collectWith NU8Acceptance.collectWithGate NU8Acceptance.withTransparent
   dsimp only
   cases h : TypedCoinReport.report s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
       c.prepared.proposal
