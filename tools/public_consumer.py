@@ -639,10 +639,15 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
 
 
 def _check_ordinary_umbrella(package: Path) -> None:
-    optional = ("Zcash.Pools.Sapling.Circuit.HistoricalSetup", "Zcash.Pools.Sapling.Circuit.BellmanSetup",
-                "Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood.Local")
+    setup = ("Zcash.Pools.Sapling.Circuit.HistoricalSetup", "Zcash.Pools.Sapling.Circuit.BellmanSetup")
+    heavy = ("Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood",
+             "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental", "Ironwood", "Clean")
+    # Typed wire inputs and the residual scheduler are ordinary module leaves.
+    leaves = {"Zcash.Primitives.Ironwood.Input", "Zcash.Validation.Historical.Ironwood.Input",
+              "Zcash.Validation.Historical.Ironwood.LocalAuthorization", "Zcash.Validation.Historical.Ironwood.LocalFinish"}
     for module in _scan(package / "Zcash.lean", package, client_module="Zcash"):
-        if module.startswith(optional):
+        if module.startswith(setup) or (module not in leaves and any(
+                module == root or module.startswith(root + ".") for root in heavy)):
             raise ValueError(f"ordinary import Zcash reaches an opt-in verifier or certificate: {module}")
 
 
