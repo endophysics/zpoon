@@ -73,6 +73,7 @@ private def emit (snapshot : Zcash.Validation.Historical.State → IO Json)
 path, a score, an ancestor index or a generation for the captured evidence.
 The outer generation/revision compare is separate from pending ticket checks. -/
 def operate (decode : Json → Except String Branch.Candidate) (checker : Nat → Branch.Checker IO)
+    (publish : Nat → Book → Ticket → IO Result)
     (snapshot : Zcash.Validation.Historical.State → IO Json) (c : Branch.Controller)
     (session : Option Session) (j : Json) : IO (Option Session) := do
   let s := (session.map (·.book)).getD (start c ⟨.missing, 0, none⟩)
@@ -122,11 +123,11 @@ def operate (decode : Json → Except String Branch.Candidate) (checker : Nat �
     | .ok key => return ← report (some ⟨s, some key⟩) .checked (some key.rank) 0
   let .ok budget := j.getObjValAs? Nat "budget" | return ← refuse .blocked
   if budget > 1024 then return ← refuse .blocked
-  let check := checker (c.generation + budget)
+  let limit := c.generation + budget
   if op == "workCheck" && obj.size == 7 then
     let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
     let .ok block := (j.getObjVal? "block").bind decode | return ← refuse .blocked
-    let (next, status) ← completeM check s rank block
+    let (next, status) ← completeM (checker limit) s rank block
     if status == .stale then return ← refuse .stale
     -- Only a real failed check contributes a new failure; never report
     -- an earlier refusal on a duplicate, a preflight error or a success.
@@ -138,7 +139,7 @@ def operate (decode : Json → Except String Branch.Candidate) (checker : Nat �
     let some key := run.saved | return ← refuse .stale
     unless (j.getObjValAs? (List Nat) "owner").toOption == some [key.generation, key.revision] do
       return ← refuse .stale
-    let result ← publishM check s key
+    let result ← publish limit s key
     return ← report (some ⟨result.book, none⟩) result.status (some key.rank) result.progress
   return ← refuse .blocked
 
