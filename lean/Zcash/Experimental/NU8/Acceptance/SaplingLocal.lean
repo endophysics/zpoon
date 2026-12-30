@@ -148,8 +148,8 @@ private theorem interpretedLocal {p i j} {a : LocalSaplingCheck.Evidence}
     The shape requirement excludes mixing native Sapling verdicts into a
     local-only attempt; it never grants any meaning to a local decision. -/
 def ResidualCalls (m : MixedShielded.Primitives) (js : List Job) (es : List MixedShielded.Evidence) : Prop :=
-  ∀ i j e, js[i]? = some j → es[i]? = some e → e.local? = none →
-    j.pool ≠ .sapling ∧ ∀ receipt ∈ e.receipts, receipt.accepted = true → m.meaning j receipt.call
+  ∀ (i : Nat) (j : Job) (e : MixedShielded.Evidence), js[i]? = some j → es[i]? = some e → e.local? = none →
+    j.pool ≠ .sapling ∧ ∀ receipt : Receipt, receipt ∈ e.receipts → receipt.accepted = true → m.meaning j receipt.call
 
 private theorem residualMeaning {p : Policy.Prepared} {keys m js es}
     (own : MixedShielded.owners p MixedShielded.Evidence.local? 0 js es = true)
@@ -157,15 +157,19 @@ private theorem residualMeaning {p : Policy.Prepared} {keys m js es}
   intro i j e hit atE receipt mem accepted
   cases e with
   | localSapling a =>
-    exact interpretedLocal (by simpa using MixedShielded.owners_at own hit atE) keys m mem
+    have here := MixedShielded.owners_at own hit atE
+    exact interpretedLocal (by simpa [MixedShielded.Evidence.local?] using here) keys m mem
   | mk derived receipts =>
-    obtain ⟨pool,meaning⟩ := r i j _ hit atE rfl
-    have h := meaning receipt mem accepted
-    cases hp : j.pool with
-    | sapling => contradiction
-    | orchard | ironwood =>
-      cases receipt.call.role <;> cases receipt.call.args <;>
-        simpa [MixedShielded.Primitives.meaning,hp,primitives,RedJubjub.primitives] using h
+    obtain ⟨pool,native⟩ := r i j _ hit atE rfl
+    have h := native receipt mem accepted
+    have same : (primitives keys m).meaning j receipt.call = m.meaning j receipt.call := by
+      cases hp : j.pool with
+      | sapling => exact (pool hp).elim
+      | orchard | ironwood =>
+        cases receipt.call with
+        | mk role args =>
+          cases role <;> cases args <;> simp [MixedShielded.Primitives.meaning,hp,primitives,RedJubjub.primitives]
+    exact Eq.mpr same h
 
 /-- The returned ticket keeps precisely the locally checked evidence from
     the actual ordered collection, with its source and candidate ownership. -/
@@ -174,7 +178,8 @@ structure Used {q : Scope} (out : Ready q) (plan : MixedShielded.Plan)
   retained : out.localSapling = es.filterMap MixedShielded.Evidence.local?
   ordered : MixedShielded.Covered (MixedShielded.jobs plan) es
   owners : MixedShielded.owners plan.prepared MixedShielded.Evidence.local? 0 (MixedShielded.jobs plan) es = true
-  localOnly : ∀ i j e, (MixedShielded.jobs plan)[i]? = some j → es[i]? = some e →
+  localOnly : ∀ (i : Nat) (j : Job) (e : MixedShielded.Evidence),
+    (MixedShielded.jobs plan)[i]? = some j → es[i]? = some e →
     j.pool = .sapling → ∃ a : LocalSaplingCheck.Evidence, e = .localSapling a
 
 theorem Used.at {q out plan es} (use : @Used q out plan es) {i j}
@@ -184,11 +189,31 @@ theorem Used.at {q out plan es} (use : @Used q out plan es) {i j}
       LocalSaplingCheck.select j = .ok (some a.site) := by
   obtain ⟨e,atEvidence,_,_⟩ := use.ordered.at atJob
   obtain ⟨a,rfl⟩ := use.localOnly i j e atJob atEvidence pool
-  have checked := MixedShielded.owners_at use.owners atJob atEvidence
+  have checked : MixedShielded.owned plan.prepared i j (some a) = true := by
+    simpa [MixedShielded.Evidence.local?] using MixedShielded.owners_at use.owners atJob atEvidence
   obtain ⟨owner,site⟩ := Bool.and_eq_true_iff.mp checked
   refine ⟨a,atEvidence,?_,of_decide_eq_true owner,a.selected site⟩
   rw [use.retained]
   exact List.mem_filterMap.mpr ⟨_,List.mem_of_getElem? atEvidence,rfl⟩
+
+/-- Read the actual checked V7 bundle and its original owned wire from the
+    retained ticket, not from a replacement proof with the same public row. -/
+theorem Used.v7At {keys residual q out p plan es i tx r v s bs k b rep e}
+    (use : @Used q out plan es)
+    (source : SaplingInputs.V7BundleAt p plan es i tx r v s bs k b rep e (primitives keys residual)) :
+    ∃ a : LocalSaplingCheck.Evidence, e = .localSapling a ∧ a ∈ out.localSapling ∧
+      a.owner = LocalSaplingCheck.owner a.owner.session plan.prepared (RedPallas.jobIndex plan i k) ∧
+      a.keys = keys ∧ a.site = .v7
+        (Authorization.Shielded.job p.request.parent.economics.cut s (.sapling b)) (RedJubjub.modernWire b) := by
+  obtain ⟨a,pos,kept,owner,site⟩ := use.at source.jobAt rfl
+  have indexed := Option.some.inj (source.evidenceAt.symm.trans pos)
+  refine ⟨a,indexed,kept,owner,keys_unique _ _,?_⟩
+  have selected : (if RedJubjub.supported b then
+      .ok (some (.v7 (Authorization.Shielded.job p.request.parent.economics.cut s (.sapling b)) (RedJubjub.modernWire b)))
+      else .error .variant : Except LocalSaplingCheck.Error (Option LocalSaplingCheck.Site)) = .ok (some a.site) := site
+  split at selected
+  · exact (Option.some.inj (Except.ok.inj selected)).symm
+  · contradiction
 
 private theorem used {m q out plan es} (retained : (out : Ready q).localSapling = es.filterMap MixedShielded.Evidence.local?)
     (done : MixedShielded.finish plan es = .ok ()) (residual : ResidualCalls m (MixedShielded.jobs plan) es) :
@@ -219,7 +244,7 @@ theorem installedIO {b : Backend IO} {q out s t} (ok : validateM b q s = .ok (.o
     (keys : SaplingGroth16.Keys) (m : Meaning) (prior : Fidelity (meaning keys m) q.before)
     (hashes : Block.Batch.ShaSuccess m.sha (Block.Staged.shaChannel q.input.job b.send))
     (header : ∀ demand owner, Returned (b.header demand) (.result owner true) → m.equihash owner)
-    (trees : ∀ c w x, Returned (ShieldedState.Trees.run b.sapling b.action
+    (trees : ∀ (c : Economics.Candidate) (w : Work) (x : TreesAt), Returned (ShieldedState.Trees.run b.sapling b.action
       (saplingContext q b.treeJob c) (actionContext q b.treeJob c) w.effects.inputs) (.ok x) →
         ShieldedState.Trees.construct m.pedersen m.sinsemilla w.effects.inputs = .ok x)
     (residual : ∀ c plan r, Returned (b.collect c plan) (.ok r) → Residual m b.build plan r) :
@@ -236,7 +261,7 @@ theorem installedIO {b : Backend IO} {q out s t} (ok : validateM b q s = .ok (.o
     rfl
   have boundary : Evidence (meaning keys m) b.build w.plan r :=
     ⟨obs.transparent,residualMeaning (MixedShielded.finish_owners done) obs.calls,obs.binding,obs.encoding,obs.recovery⟩
-  refine ⟨_,_,_,_,_,_,_,exec.sound prior ?_ boundary,used locals done obs.calls⟩
+  refine ⟨_,_,_,_,_,_,_,Execution.sound (m := meaning keys m) exec prior ?_ boundary,used locals done obs.calls⟩
   intro owner h
   exact header _ _ (h ▸ ran.observedHeader)
 
@@ -248,7 +273,8 @@ structure BatchResidual (m : Meaning) (build : Authorization.PQ.Build) (p : Para
   recovery : Economics.truthful m.recovery r.recovery
   calls : ResidualCalls m.shielded p.shielded (r.shielded.map Batch.Reply.observed)
   folds : MixedShielded.NativeFoldMeaning m.group p.shielded (r.shielded.map Batch.Reply.observed)
-  encoding : ∀ i j answer, p.shielded[i]? = some j → r.shielded[i]? = some answer → j.EphemeralMeaning
+  encoding : ∀ (i : Nat) (j : Job) (answer : Batch.Reply p),
+    p.shielded[i]? = some j → r.shielded[i]? = some answer → j.EphemeralMeaning
   spend : ∀ member : Parallel.SpendBatch.Member,
     Zcash.Primitives.RedPallas.Valid .spendAuth member.key.toWireBytes member.message.val member.signature →
       m.shielded.actionSignature .ironwood member.key member.message member.signature
@@ -268,8 +294,8 @@ private theorem batchResidualCalls {m build p r} (b : BatchResidual m build p r)
     intro receipt seen accepted
     have native := (reached rfl).2
     simp only [Batch.Reply.counterfactual,MixedShielded.Evidence.receipts,
-      List.mem_cons,List.mem_append,List.mem_singleton] at seen
-    rcases seen with rfl | calls | rfl
+      List.mem_cons,List.mem_append,List.not_mem_nil,or_false] at seen
+    rcases seen with (rfl | calls) | rfl
     · exact native _ (by simp [Batch.Reply.observed,MixedShielded.Evidence.receipts]) accepted
     · obtain ⟨member,_,rfl⟩ := List.mem_map.mp calls
       simpa [MixedShielded.Primitives.meaning,pool,Parallel.SpendBatch.Member.receipt,Parallel.SpendBatch.Member.call]
@@ -283,7 +309,7 @@ theorem installedBatchIO {b : BatchBackend IO} {q out}
     (keys : SaplingGroth16.Keys) (m : Meaning) (prior : Fidelity (meaning keys m) q.before)
     (hashes : Block.Batch.ShaSuccess m.sha (Block.Staged.shaChannel q.input.job b.ordinary.send))
     (header : ∀ demand owner, Returned (b.ordinary.header demand) (.result owner true) → m.equihash owner)
-    (trees : ∀ c w x, Returned (ShieldedState.Trees.run b.ordinary.sapling b.ordinary.action
+    (trees : ∀ (c : Economics.Candidate) (w : Work) (x : TreesAt), Returned (ShieldedState.Trees.run b.ordinary.sapling b.ordinary.action
       (saplingContext q b.ordinary.treeJob c) (actionContext q b.ordinary.treeJob c) w.effects.inputs) (.ok x) →
         ShieldedState.Trees.construct m.pedersen m.sinsemilla w.effects.inputs = .ok x)
     (residual : ∀ plan r, Returned (b.collect plan) (.ok r) → BatchResidual m b.ordinary.build plan r)
@@ -303,7 +329,7 @@ theorem installedBatchIO {b : BatchBackend IO} {q out}
     refine ⟨observed.scripts,residualMeaning (MixedShielded.finish_owners done) calls,?_,?_,observed.recovery⟩
     · intro i j e jobAt atE
       obtain ⟨answer,atR,rfl⟩ := Batch.reply_at atE
-      simpa only [MixedShielded.Job.BindingFold,Batch.counterfactual_derived] using
+      simpa only [meaning,MixedShielded.Job.BindingFold,Batch.counterfactual_derived] using
         observed.folds i j answer.observed jobAt (Batch.observed_at atR)
     · intro i j e jobAt atE _ _
       obtain ⟨answer,atR,_⟩ := Batch.reply_at atE
@@ -313,7 +339,7 @@ theorem installedBatchIO {b : BatchBackend IO} {q out}
     simp only [authorize,authorizeWith,bind_ok,map_ok,pure_ok] at serial
     obtain ⟨_,_,⟨⟩,_,_,_,rfl⟩ := serial
     rfl
-  refine ⟨_,_,_,_,_,_,_,exec.sound prior ?_ boundary,used locals done calls⟩
+  refine ⟨_,_,_,_,_,_,_,Execution.sound (m := meaning keys m) exec prior ?_ boundary,used locals done calls⟩
   intro owner h
   exact header _ _ (h ▸ stages.observedHeader)
 

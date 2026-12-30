@@ -140,7 +140,7 @@ def Layout (j : MixedShielded.Job) (k : Hash32) (cs : List Call) : Prop :=
     | .protocol p => modernAction p k cs
 
 theorem Layout.readback {j k cs} (s : Layout j k cs) :
-    MixedShielded.association j ⟨k, render cs⟩ = true := by
+    MixedShielded.association j (.mk k (render cs)) = true := by
   cases j with
   | old r pool =>
     cases pool with

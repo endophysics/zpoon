@@ -21,7 +21,7 @@ def ShieldedSource (m : Meaning) (p : Policy.Prepared) (rows : List MixedShielde
 
 private def AtJob (m : Meaning) (j : Job) (e : MixedShielded.Evidence) : Prop :=
   TruthfulReceipt m.shielded.meaning j e ∧ j.BindingFold m.group e ∧ j.EphemeralMeaning ∧
-    ∀ r ∈ e.receipts, m.shielded.meaning j r.call
+    (∀ r ∈ e.receipts, m.shielded.meaning j r.call) ∧ e.local? = none
 
 private theorem realizeJobs {m : Meaning} (js : List Job) (s : ∀ j ∈ js, PrimitiveSource m j) :
     ∃ es : List MixedShielded.Evidence, Verified m.shielded.meaning js es ∧
@@ -31,7 +31,7 @@ private theorem realizeJobs {m : Meaning} (js : List Job) (s : ∀ j ∈ js, Pri
   | cons j js ih =>
     obtain ⟨k,cs,args,fold,ephemeral,valid⟩ := s j (by simp)
     obtain ⟨es,verified,atTail⟩ := ih (fun job mem => s job (List.mem_cons_of_mem _ mem))
-    let e : MixedShielded.Evidence := ⟨k,render cs⟩
+    let e : MixedShielded.Evidence := .mk k (render cs)
     have all : ∀ r ∈ e.receipts, m.shielded.meaning j r.call := by
       intro r member
       obtain ⟨c,mem,rfl⟩ := List.mem_map.mp member
@@ -43,7 +43,7 @@ private theorem realizeJobs {m : Meaning} (js : List Job) (s : ∀ j ∈ js, Pri
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at atJob atAnswer
       subst job answer
-      refine ⟨?_, ?_, ephemeral, all⟩
+      refine ⟨?_, ?_, ephemeral, all, rfl⟩
       · intro r mem
         obtain ⟨c,hc,rfl⟩ := List.mem_map.mp mem
         exact ⟨fun _ => valid c hc, fun _ => rfl⟩
@@ -51,13 +51,17 @@ private theorem realizeJobs {m : Meaning} (js : List Job) (s : ∀ j ∈ js, Pri
 
 theorem ShieldedSource.realize {m p rows} (s : ShieldedSource m p rows) :
     ∃ es : List MixedShielded.Evidence, Verified m.shielded.meaning (jobs ⟨p,rows⟩) es ∧
+      MixedShielded.Addresses ⟨p,rows⟩ es ∧
       (∀ (i : Nat) j e, (jobs ⟨p,rows⟩)[i]? = some j → es[i]? = some e →
         TruthfulReceipt m.shielded.meaning j e) ∧
       NativeMeaning m.shielded.meaning (jobs ⟨p,rows⟩) es ∧
       NativeFoldMeaning m.group (jobs ⟨p,rows⟩) es ∧ NativeEncodingMeaning (jobs ⟨p,rows⟩) es := by
   obtain ⟨es, verified, h⟩ := realizeJobs (m := m) (jobs ⟨p,rows⟩) s
-  exact ⟨es, verified, fun i j e a b => (h i j e a b).1,
-    fun i j e a b r mem _ => (h i j e a b).2.2.2 r mem,
+  refine ⟨es, verified, ?_, fun i j e a b => (h i j e a b).1,
+    fun i j e a b r mem _ => (h i j e a b).2.2.2.1 r mem,
     fun i j e a b => (h i j e a b).2.1, fun i j e a b _ _ => (h i j e a b).2.2.1⟩
+  intro i j a atJob atEvidence
+  have wrong := (h i j (.localSapling a) atJob atEvidence).2.2.2.2
+  contradiction
 
 end Zcash.Experimental.NU8.Acceptance

@@ -90,6 +90,42 @@ theorem owners_at {p : Policy.Prepared} {read : α → Option LocalSaplingCheck.
       | succ i =>
         simpa only [show start+1+i = start+(i+1) by omega] using ih pair.2 jobAt itemAt
 
+theorem owners_complete {p : Policy.Prepared} {read : α → Option LocalSaplingCheck.Evidence}
+    {start : Nat} {js : List Job} {es : List α}
+    (source : ∀ (i : Nat) (j : Job) (e : α), js[i]? = some j → es[i]? = some e →
+      owned p (start+i) j (read e) = true) : owners p read start js es = true := by
+  induction js generalizing es start with
+  | nil => rfl
+  | cons j js ih =>
+    cases es with
+    | nil => rfl
+    | cons e es =>
+      have head := source 0 j e rfl rfl
+      simp only [owners,Bool.and_eq_true]
+      refine ⟨by simpa using head,ih ?_⟩
+      intro i j e hj he
+      simpa only [show start+(i+1) = start+1+i by omega] using
+        source (i+1) j e (by simpa using hj) (by simpa using he)
+
+/-- A source contract for supplied local decisions: the decision comes from
+    the exact selected job and candidate, not another branch's transcript. -/
+def Addresses (p : Plan) (es : List Evidence) : Prop :=
+  ∀ (i : Nat) (j : Job) (a : LocalSaplingCheck.Evidence),
+    (jobs p)[i]? = some j → es[i]? = some (.localSapling a) →
+    a.owner = LocalSaplingCheck.owner a.owner.session p.prepared i ∧
+      LocalSaplingCheck.select j = .ok (some a.site)
+
+theorem Addresses.owners {p es} (source : Addresses p es) :
+    owners p.prepared Evidence.local? 0 (jobs p) es = true := by
+  apply owners_complete
+  intro i j e hj he
+  cases e with
+  | mk => rfl
+  | localSapling a =>
+    obtain ⟨owner,site⟩ := source i j a hj he
+    apply Bool.and_eq_true_iff.mpr
+    exact ⟨decide_eq_true (by simpa using owner),by simp [LocalSaplingCheck.Evidence.associated,site]⟩
+
 def finish (p : Plan) (es : List Evidence) : Except Failure Unit := do
   let js := jobs p
   let _ ← scan js es

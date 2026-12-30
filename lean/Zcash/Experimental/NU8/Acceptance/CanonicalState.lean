@@ -613,7 +613,7 @@ theorem admitted_from_witness {m : Meaning} {q : Scope} {x : Prescription} {plan
   have obligationsY : Obligations m q y plan build r := by
     rw [same]
     exact ⟨obligations.schedule, obligations.modern, obligations.resources, obligations.historical,
-      obligations.shielded, obligations.truth, obligations.verdicts, obligations.recoveryOwner,
+      obligations.shielded, obligations.addresses, obligations.truth, obligations.verdicts, obligations.recoveryOwner,
       obligations.recovery⟩
   exact ⟨y, same, ⟨sourceY, construction, obligationsY⟩, representation⟩
 
@@ -767,7 +767,7 @@ theorem Admitted.prescription_unique {m q x y plan plan' build build' r r'}
   have block := left.toPreparedSource.block_unique right.toPreparedSource
   have eligible' : Header.Eligible q y.block := block ▸ eligible
   have transported : Obligations m q y plan build r := by
-    refine ⟨?_, ?_, ?_, ?_, left.obligations.shielded, left.obligations.truth,
+    refine ⟨?_, ?_, ?_, ?_, left.obligations.shielded, left.obligations.addresses, left.obligations.truth,
       left.obligations.verdicts, ?_, ?_⟩
     · rw [← views]; exact left.obligations.schedule
     · rw [← views]; exact left.obligations.modern
