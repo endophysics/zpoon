@@ -3,7 +3,8 @@ import Zcash.Runtime.Historical.LocalPublication
 
 section
 
-open Zcash.Primitives.Ironwood Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
+open Zcash.Primitives.Historical Zcash.Primitives.Ironwood
+open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
 open Zcash.Runtime.Historical.BranchProbe
 
@@ -21,7 +22,9 @@ example {p providers realize limit c x} {ok : Checked c x}
       out.Completed .localOnly providers.localSapling p.sha p.blake p.sinsemilla p.pedersen
         c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt ∧
       ∀ {site}, site ∈ inventory.val → (input site.source site.plan).Accepted postNu63 ∧
-        ∀ primitives algorithms, LocalIOResidual primitives providers realize →
+        ∀ primitives algorithms authenticate,
+          AuthenticatedLocalReplies authenticate .localOnly providers.localSapling (recorded ok) →
+          LocalIOResidual primitives authenticate .localOnly providers.localSapling (recorded ok) →
           site.SignedByResidual primitives
             (nextNativeContext x.source.raw c.active.state out.result.commitments.projection.block out.result.prepared.era)
             algorithms → site.Signatures algorithms := by
@@ -30,8 +33,10 @@ example {p providers realize limit c x} {ok : Checked c x}
   refine ⟨out,same,inventory,by simpa [selected] using action,sapling,
     congrArg MixedBlockValidation.Accepted.after same.symm,completed,?_⟩
   intro site _
-  exact ⟨site.formal,fun primitives algorithms law adapter =>
-    completed.source.actionSignatures site primitives algorithms (residual primitives law) adapter⟩
+  refine ⟨site.formal,fun primitives algorithms authenticate issued law adapter => ?_⟩
+  apply completed.source.actionSignatures site primitives algorithms _ adapter
+  simpa only [LocalIONativeMeanings, recorded, ProofMode.receiptMode, ← same] using
+    residual primitives authenticate issued law
 
 /-- Read the actually selected fresh suffix from the effectful publication;
 no pure checker result or successful per-edge check is supplied. -/
@@ -48,6 +53,64 @@ example {p providers realize limit book owner result}
   obtain ⟨_,tip,base,fresh,_,greatest,agrees,_,suffix,originals,checked,_,_⟩ :=
     publishLocalIronwoodM exchanges active contenders done status
   exact ⟨tip,base,fresh,greatest,agrees,suffix,originals,checked⟩
+
+/-- The actual comparison publication requires local success and keeps the
+native Action proof jobs. This reads the fresh replay, not the saved contender. -/
+example {p providers realize limit book owner result}
+    (exchanges : LocalIOExchanges p providers realize .compare)
+    (active : RetainedProofs p LocalDecision.check .compare providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .compare providers.localSapling tip.path)
+    (done : Returned (publishM (attemptWith providers limit realize) book owner) result)
+    (status : result.status = .published) :
+    ∃ tip base fresh, Greatest book.tips book.limits book.current.active tip ∧
+      Suffix base fresh result.book.current.active ∧
+      fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+      ∀ edge ∈ fresh,
+        ExactNativeReceiptShapes edge.result.prepared
+          ((if providers.localSapling.isSome then MixedBlockValidation.ReceiptMode.localOnly else .native).jobs
+            edge.result.checked.scope) edge.result.receipts ∧
+        ∃ inventory : LocalAuthorization.Inventory LocalDecision.check edge.result.checked.scope,
+          LocalAuthorization.run LocalDecision.check edge.result.checked.scope = .ok inventory ∧
+          ∀ site ∈ inventory.val, (input site.source site.plan).Accepted postNu63 := by
+  obtain ⟨_,tip,base,fresh,_,greatest,_,_,suffix,originals,replayed,_,_⟩ :=
+    publishLocalIronwoodM exchanges active contenders done status
+  refine ⟨tip,base,fresh,greatest,suffix,originals,?_⟩
+  intro edge member
+  obtain ⟨out,same,observed⟩ := replayed edge member
+  rw [← same]
+  obtain ⟨inventory,_,selected⟩ := observed.source.actionPresent (by decide)
+  exact ⟨observed.source.residual,inventory,selected,fun site _ => site.formal⟩
+
+/-- A label-matching kind-19 reply with nonzero sigops is not a successful
+shape. Its earlier refusal does not require authenticating it or supplying a
+meaning for it; the only semantic premises concern the actual continuation. -/
+example {p providers realize limit c good} {bad : Candidate} {ok : Checked c good}
+    {job : Job} {row : Receipt}
+    (exchanges : LocalIOExchanges p providers realize)
+    (badRows : bad.receipts = [row])
+    (role : row.job.kind = .ironwoodSignatures)
+    (label : SuccessfulNativeReceipt job row)
+    (sigops : row.sigops = 1)
+    (ran : Returned (do
+      let first ← attemptWith providers limit realize c bad
+      let next ← attemptWith providers limit realize c good
+      pure (first,next)) (.error (.finish (.completion .receipt)),.ok ok)) :
+    ¬ ExactNativeReceiptShapes ok.result.prepared [job] bad.receipts ∧
+    LocalProofObserved p LocalDecision.check .localOnly providers.localSapling (recorded ok) ∧
+    ∀ primitives authenticate,
+      AuthenticatedLocalReplies authenticate .localOnly providers.localSapling (recorded ok) →
+      LocalIOResidual primitives authenticate .localOnly providers.localSapling (recorded ok) →
+      LocalIONativeMeanings primitives .localOnly providers.localSapling (recorded ok) := by
+  obtain ⟨_,later⟩ := returned_then ran
+  obtain ⟨out,same,_,_,completed,residual⟩ := attemptWithLocalIronwood_completed exchanges later
+  refine ⟨?_,⟨out,same,completed⟩,residual⟩
+  rw [badRows]
+  intro shapes
+  have shape := shapes.1
+  unfold SourceReceiptShape at shape
+  rw [← label.1, role] at shape
+  have zero : row.sigops = 0 := shape.2.2.2.1.1
+  simp [sigops] at zero
 
 /-- A refused attempt does not advance the installed history; the next
 publication in the same execution starts from the actual returned book. -/
@@ -170,3 +233,146 @@ theorem h426_jointSapling {p providers realize limit c candidate keys} {ok : Che
   simpa [otherBalances.1, otherBalances.2, txBalance] using balance
 
 end IronwoodLocalPublication
+
+section
+
+open Zcash.Primitives.Historical Zcash.Validation.Historical
+open ActionAuthorization RedPallas
+
+/-- The actual comparison dispatch still requires the aggregate attachment,
+with or without local Sapling. Its verifier reads the same original plan. -/
+example {scope : MixedBlockValidation.Prepared} {receipts reports items localSapling}
+    {raw : ByteArray} {source : Occurrence} {i : Nat}
+    (canonical : CanonicalPlan scope.prepared)
+    (original : source.Original scope.prepared scope.commitments.projection raw)
+    (scheduled : ((Ironwood.ProofMode.compare.receiptMode localSapling).jobs scope)[i]? = some source.job)
+    (collected : collect scope ((Ironwood.ProofMode.compare.receiptMode localSapling).jobs scope)
+      receipts reports (Ironwood.ProofMode.compare.receiptMode localSapling) = .ok items)
+    (verified : checkItems items = .ok ()) :
+    items.map Item.job = sourceVerifyJobs scope.prepared.before scope.prepared.block
+        scope.prepared.scriptContexts 0 scope.prepared.block.transactions ∧
+    ∃ (row : Receipt) (plan : Pallas.PreparedPlan Pallas.realization Zcash.Primitives.Blake2b256.hash source),
+      receipts[i]? = some row ∧ row.job = source.job ∧ row.ok = true ∧
+      reports[i]? = some (some (Pallas.readback source plan.checked.val)) ∧
+      verifyInputs (Pallas.readback source plan.checked.val) = .ok () := by
+  have same : replyJob (Ironwood.ProofMode.compare.receiptMode localSapling) scope.prepared.era = id := by
+    cases localSapling <;> rfl
+  have action : isActionVerify source.job = true := by
+    unfold isActionVerify
+    rw [original.selected.kind]
+    cases source.pool <;> rfl
+  have inventory := configured_inventory collected canonical
+  rw [same, List.map_id] at inventory
+  obtain ⟨row, plan, atRow, echo, accepted, report, _, check⟩ :=
+    configured_checkedAt collected verified original (by simpa only [same, id_eq] using scheduled)
+  exact ⟨inventory, row, plan, atRow, by simpa only [same, id_eq] using echo,
+    accepted, by simpa [same, action] using report, check⟩
+
+/-- In a covered era the local-proof route instead matches the same slot
+against a signature-only reply. No SDK attachment can supply its inputs. -/
+example {scope : MixedBlockValidation.Prepared} {receipts reports items localSapling}
+    {raw : ByteArray} {source : Occurrence} {i : Nat}
+    (original : source.Original scope.prepared scope.commitments.projection raw)
+    (active : scope.prepared.era.hasIronwood = true)
+    (scheduled : let job := { source.job with kind := match source.pool with
+      | .orchard => .orchardSignatures | .ironwood => .ironwoodSignatures }
+      ((Ironwood.ProofMode.localOnly.receiptMode localSapling).jobs scope)[i]? = some job)
+    (collected : collect scope ((Ironwood.ProofMode.localOnly.receiptMode localSapling).jobs scope)
+      receipts reports (Ironwood.ProofMode.localOnly.receiptMode localSapling) = .ok items)
+    (verified : checkItems items = .ok ()) :
+    ∃ (row : Receipt) (plan : Pallas.PreparedPlan Pallas.realization Zcash.Primitives.Blake2b256.hash source),
+      receipts[i]? = some row ∧ row.ok = true ∧ reports[i]? = some none ∧
+      row.job = { source.job with kind := match source.pool with
+        | .orchard => .orchardSignatures | .ironwood => .ironwoodSignatures } ∧
+      verifyInputs (Pallas.readback source plan.checked.val) = .ok () := by
+  let job := { source.job with kind := match source.pool with
+    | .orchard => .orchardSignatures | .ironwood => .ironwoodSignatures }
+  have same : replyJob (Ironwood.ProofMode.localOnly.receiptMode localSapling) scope.prepared.era source.job = job := by
+    change MixedBlockValidation.residualActionJob scope.prepared.era source.job = job
+    unfold MixedBlockValidation.residualActionJob
+    rw [ite_eq_left active, original.selected.kind]
+    cases h : source.pool <;> simp [h, Pool.jobKind, job]
+  have notAggregate : isActionVerify job = false := by
+    cases h : source.pool <;> simp [h, isActionVerify, job]
+  obtain ⟨row, plan, atRow, echo, accepted, report, _, check⟩ :=
+    configured_checkedAt collected verified original (by rw [same]; exact scheduled)
+  exact ⟨row, plan, atRow, accepted, by simpa [same, notAggregate] using report,
+    by simpa only [same] using echo, check⟩
+
+end
+
+section
+
+open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
+open Zcash.Runtime.Historical.BranchProbe Zcash.Validation.Historical.Ironwood
+
+/-- The actual workPublish callback retains the selection theorem with the
+same returned book, freshly checked source suffix, and replay exchanges. -/
+example {p providers realize limit book owner result}
+    (laws : LocalIOExchanges p providers (replayBackend providers realize))
+    (active : RetainedProofs p LocalDecision.check .localOnly providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .localOnly providers.localSapling tip.path)
+    (done : Returned (publishRetained providers limit realize book owner) result)
+    (status : result.status = .published) :
+    RetainedProofs p LocalDecision.check .localOnly providers.localSapling result.book.current.active ∧
+      ∃ tip base fresh, owner = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
+        Matches result.book.current.active tip.path ∧
+        rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
+        Suffix base fresh result.book.current.active ∧
+        fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+        (∀ edge ∈ fresh, LocalProofObserved p LocalDecision.check .localOnly providers.localSapling edge) ∧
+        result.progress = (replacement book tip).length := by
+  obtain ⟨retained,tip,base,fresh,owned,greatest,agrees,rewound,suffix,sources,seen,progress,_⟩ :=
+    publishLocalIronwoodM laws active contenders (publishRetained_returned.mp done) status
+  exact ⟨retained,tip,base,fresh,owned,greatest,agrees,rewound,suffix,sources,seen,progress⟩
+
+end
+
+section RedJubjubHistoryPublication
+
+open Zcash.Runtime.Historical.RedJubjub
+open Zcash.Runtime.Historical.BranchProbe (Returned)
+open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
+open Zcash.Primitives Zcash.Primitives.Historical
+
+private abbrev historicalComparisonMode : ProofMode :=
+  (ProofMode.select (["--compare-ironwood"].filter ProofMode.isFlag)).getD .native
+
+-- The checked-history actor's comparison dispatch differs from standalone
+-- local checking: original proof evidence and a matching combined native
+-- receipt both remain attached to the published result.
+example {keys before frame step out sha hash raw}
+    (ran : Returned (historicalStep LocalDecision.check historicalComparisonMode keys before frame) step)
+    (success : step.finished = some out)
+    (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared sha hash before scope)
+    (parent : StateInvariant before) :
+    step.installed = out.result.after ∧
+      (∃ direct, step.replay = some direct ∧ HistoricalReplayAgrees out.result direct.result) ∧
+      ∃ inventory, out.action = some inventory ∧
+        ∀ site ∈ inventory.val,
+          site.source.Original out.result.prepared out.result.commitments.projection raw ∧
+          (input site.source site.plan).Accepted Zcash.Primitives.Ironwood.postNu63 ∧
+          ∃ receipt, (site.source.job, receipt) ∈
+            ((ProofMode.compare.receiptMode keys.isSome).jobs out.result.checked.scope).zip out.result.receipts ∧
+            SourceReceiptShape out.result.prepared site.source.job receipt := by
+  obtain ⟨installed,replay,⟨_,_,checked⟩,inventory,found,owned⟩ :=
+    historicalLocalIronwood_published ran success (by decide) original prepare parent
+  exact ⟨installed,replay,inventory,found,fun site member =>
+    ⟨(owned site member).1,(owned site member).2,checked.comparisonReceipt site⟩⟩
+
+-- A refused frame, including a failed staged local check, cannot replace
+-- the state supplied to the actual next local-only history step.
+example {keys before frame retry stopped next out sha hash raw}
+    (ran : Returned (do
+      let stopped ← historicalStep LocalDecision.check .localOnly keys before frame
+      let next ← historicalStep LocalDecision.check .localOnly keys stopped.installed retry
+      pure (stopped,next)) (stopped,next))
+    (refused : stopped.finished = none) (success : next.finished = some out)
+    (original : retry.original raw)
+    (prepare : ∀ scope, retry.admits scope → retry.prepared sha hash before scope)
+    (parent : StateInvariant before) : stopped.installed = before ∧ next.installed = out.result.after := by
+  obtain ⟨retained,installed,_⟩ := historicalLocalIronwood_retry ran refused success (by decide) original prepare parent
+  exact ⟨retained,installed⟩
+
+end RedJubjubHistoryPublication

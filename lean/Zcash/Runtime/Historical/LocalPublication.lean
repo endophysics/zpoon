@@ -1,6 +1,9 @@
 -- Legacy header for the upstream Action proof port.
 import Zcash.Runtime.Historical.LocalAcceptanceIO
 import Zcash.Chain.Historical.Ironwood.JointSapling
+import Zcash.Runtime.Historical.RetainedReplay
+import Zcash.Validation.Historical.RedPallas.ConfiguredCoverage
+import Zcash.Runtime.Historical.RedJubjub.LocalPublication
 
 namespace Zcash.Runtime.Historical.BranchProbe
 
