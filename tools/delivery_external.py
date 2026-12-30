@@ -35,6 +35,12 @@ JOINT = 'IronwoodLocalPublication'
 LIFECYCLE = ('NU8SaplingInputs', 'NU8SaplingLifecycle')
 LOCAL_PUBLICATION = 'NU8LocalPublication'
 REFINED = ('nu8_local_sapling_client', LOCAL_PUBLICATION, 'NU8SaplingLifecycle')
+ACTOR_INPUTS = {
+    'lean/Zcash/Runtime/Historical/MixedBlockProbe.lean':
+        '28c9a81af1a59fb1e72132a75ad983a8e67616b1ff877885f55475b3d2137f0b',
+    'lean/Zcash/Runtime/Historical/RedJubjub/Gate.lean':
+        '0409647df94be9139407cfe22b44eb8898721844dd0e1096cda8f0c04875cf0c',
+}
 SITE_INPUTS = {
     'lean/Zcash/Chain/Historical/SaplingLocalOccurrence.lean':
         'f16f4f625d7623e20c443d26a81c48ce6d6ba19f64cbd7a60634488e94716ace',
@@ -639,8 +645,14 @@ def check(root, packet, source):
     if track == 'nu8':
         local = {target: target_closure(source, track, target, cache) for target in LIFECYCLE}
         require(changed_targets(closures | local, SITE_INPUTS) == set(REFINED), 'wrong joint site refresh scope')
-        refined = {target: closures.get(target) or local[target] for target in REFINED}
-        earlier = previous_inputs(packet, cache, SITE_INPUTS)
+        # NU8LocalPublication reaches the historical actor through its prefix.
+        # Only the joint workspace observes the typed publication cutover.
+        require(changed_targets(closures | local, ACTOR_INPUTS) == {LOCAL_PUBLICATION},
+                'wrong historical actor refresh scope')
+        joint[LOCAL_PUBLICATION] = closures[LOCAL_PUBLICATION]
+        previous = previous_inputs(packet, cache, ACTOR_INPUTS)
+        refined = {target: target_closure(source, track, target, previous) for target in REFINED}
+        earlier = previous_inputs(packet, previous, SITE_INPUTS)
         local = {target: target_closure(source, track, target, earlier) for target in LIFECYCLE}
         revised = {target: target_closure(source, track, target, earlier) for target in NU8_REFRESH}
         require(changed_targets(closures, PREDECESSOR) == set(NU8_REFRESH), 'wrong client refresh scope')
@@ -648,9 +660,9 @@ def check(root, packet, source):
         for target in NU8_REFRESH:
             closures[target] = target_closure(source, track, target, prior)
     else:
-        require(not changed_targets(closures, SITE_INPUTS), 'main client refresh required')
+        require(not changed_targets(closures, SITE_INPUTS.keys() | ACTOR_INPUTS.keys()), 'main client refresh required')
     umbrella = scan(source, 'Zcash', 'lean/Zcash.lean', cache)
-    require(not changed_targets({'Zcash': umbrella}, PREDECESSOR.keys() | SITE_INPUTS.keys()),
+    require(not changed_targets({'Zcash': umbrella}, PREDECESSOR.keys() | SITE_INPUTS.keys() | ACTOR_INPUTS.keys()),
             'client refresh affected the umbrella visibility probe')
     require(umbrella['Zcash']['module_header'] and not any(
         name.startswith(SETUP_EXCLUSIONS) or any(name == prefix or name.startswith(prefix + '.')
@@ -702,10 +714,12 @@ def check(root, packet, source):
             binary_hashes.update(products)
             hosts[host][name] = record
 
-        supplemental('joint', (JOINT,), joint)
+        supplemental('joint', tuple(joint), joint)
         if track == 'nu8':
             supplemental('lifecycle', LIFECYCLE, local)
             supplemental('refined', REFINED, refined)
+            prior = hosts[host]['refined']
+            prior['superseded'] = {LOCAL_PUBLICATION: prior['targets'].pop(LOCAL_PUBLICATION)}
             for previous in ('lifecycle', 'revised'):
                 old = hosts[host][previous]
                 old['superseded'] = {name: old['targets'].pop(name) for name in REFINED if name in old['targets']}
