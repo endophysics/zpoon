@@ -164,7 +164,13 @@ theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub =
     (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
     ∃ a : Admitted q out, Modes p session a := by
   unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing at returned
-  dsimp only at returned
+  have absent : p.localSapling = none := by
+    cases h : p.localSapling with
+    | none => rfl
+    | some ks =>
+      simp only [enabled,h,Option.isSome,Bool.true_and,↓reduceIte] at returned
+      cases returned
+  simp only [absent,Option.isSome,Bool.and_false,Bool.false_eq_true,↓reduceIte] at returned
   obtain ⟨job,_,_,go⟩ := returned_bind returned
   cases job with
   | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
@@ -180,26 +186,30 @@ theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub =
         obtain ⟨_,_,_,go⟩ := returned_bind go -- stage log
         obtain ⟨log,_,_,go⟩ := returned_bind go -- attempt log
         obtain ⟨saplingOps,_,_,go⟩ := returned_bind go -- Sapling signature operations
+        obtain ⟨_,_,_,go⟩ := returned_bind go -- local-only Sapling observations
         obtain ⟨actionOps,_,_,go⟩ := returned_bind go -- Action signature operations
         let observe : Observers :=
           ⟨fun rows => unless rows.isEmpty do saplingOps.modify (· ++ rows.toArray.map render),
            if p.localSinsemilla || p.redpallas.isSome then some (fun rows =>
              unless rows.isEmpty do actionOps.modify (· ++ rows.toArray.map NU8RedPallas.render)) else none⟩
-        simp only [enabled,↓reduceIte] at go
+        simp only [enabled,Bool.true_or,↓reduceIte] at go
         obtain ⟨result,_,ran,rest⟩ := returned_bind go
-        obtain ⟨_,_,_,rest⟩ := returned_bind rest
-        obtain ⟨_,_,_,rest⟩ := returned_bind rest
-        by_cases reportActions : (p.localSinsemilla || p.redpallas.isSome) = true <;>
-          simp only [reportActions,↓reduceIte] at rest
-        case' pos =>
-          obtain ⟨_,_,_,rest⟩ := returned_bind rest
-          obtain ⟨_,_,_,rest⟩ := returned_bind rest
+        obtain ⟨_,_,_,rest⟩ := returned_bind rest -- Sapling observation rows
+        obtain ⟨_,_,_,rest⟩ := returned_bind rest -- Sapling observation log
+        cases localAction : p.localSinsemilla <;> cases pallas : p.redpallas <;>
+          simp only [localAction,pallas,Bool.or_false,Bool.or_true,Bool.false_eq_true,↓reduceIte] at rest
         all_goals
+          first
+          | have noAction : p.localSinsemilla = false ∧ p.redpallas = none := ⟨localAction,pallas⟩
+            clear noAction
+          | obtain ⟨_,_,_,rest⟩ := returned_bind rest
+            obtain ⟨_,_,_,rest⟩ := returned_bind rest
           replace rest := skipPure rest
           obtain ⟨_,_,_,rest⟩ := returned_bind rest -- completed attempt fields
           obtain ⟨_,_,_,rest⟩ := returned_bind rest -- Sapling operations
           obtain ⟨_,_,_,rest⟩ := returned_bind rest -- Action operations
           obtain ⟨_,_,_,rest⟩ := returned_bind rest -- stage names
+          replace rest := skipPure rest -- no local-only diagnostics in comparison mode
           cases result with
           | error f =>
             obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
@@ -216,8 +226,7 @@ theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub =
             · unfold configuredCollect
               simp only [observe]
               cases p.workers <;> rfl
-            · intro localAction
-              simp [observe,localAction]
+            · simp [observe,localAction]
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done
