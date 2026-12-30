@@ -356,8 +356,14 @@ Sprout comparisons also select `--local-sprout` before the signature flag.
 4.1.1 patched sodium 1.0.18 before Canopy and ZIP 215 from Canopy. Authority
 comes from the deployment and prepared era, not the transaction format.
 
-Local input omits kind 2; comparison input supplies the exact associated
-native observation. Use the SDK adapter's `compare-signatures` command for
+On `workCheck`, local input must omit kind 2. A successful check stores
+one locally verified signature receipt per JoinSplit transaction. When
+`workPublish` rechecks a retained candidate, it removes just those generated
+rows from the internal input and verifies the signatures again. This does
+not allow surplus signature receipts on the external input. Native and
+comparison replay retain the original native rows.
+
+Comparison input supplies the exact associated native observation. Use the SDK adapter's `compare-signatures` command for
 both verdicts: the default `primitives` failure does not echo the attempted
 operation and is not sufficient for comparison. An authorization refusal
 precedes the recovery finisher. On success the signature check supplements,
