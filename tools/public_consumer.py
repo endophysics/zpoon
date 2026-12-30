@@ -755,8 +755,13 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
             certificate_link[shim.name]["file_type"] = _native_executable(shim)
             certificate_link[archive.name]["file_type"] = subprocess.check_output(
                 ["file", "-b", archive], text=True).strip()
-            rust_system_libs = (("-liconv", "-lSystem", "-lc", "-lm") if sys.platform == "darwin"
-                                else ("-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"))
+            if sys.platform == "darwin":
+                # Lake uses Lean's own sysroot. Rust also needs the SDK's iconv
+                # and the libc/libm re-exports, not just Lean's libSystem stub.
+                sdk = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
+                rust_system_libs = (f"-L{sdk}/usr/lib", "-liconv", "-lSystem", "-lc", "-lm")
+            else:
+                rust_system_libs = ("-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc")
             certificate_link_args = (str(shim), str(archive), *rust_system_libs)
         headers = []
         for n, source in zip((200, 48), equihash_headers):
