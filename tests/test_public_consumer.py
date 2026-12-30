@@ -163,7 +163,7 @@ class BoundaryControls(unittest.TestCase):
                 "PublicClient": [str(project_artifact)], "Zcash.Good": [str(core_artifact)]}}
             return subprocess.CompletedProcess(args, 0, json.dumps(output), "")
 
-        with patch.object(public_consumer, "_sandbox", side_effect=lambda args: args), \
+        with patch.object(public_consumer, "_sandbox", side_effect=lambda args, cwd: args), \
              patch.object(public_consumer.subprocess, "run", side_effect=resolve):
             bindings = public_consumer.check_resolved_imports(self.consumer, package, nodes, offline=True)
             self.assertEqual([(b["importer"], b["module"], b["phase"]) for b in bindings],
@@ -465,7 +465,8 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
                     self.assertFalse((client / "new" / relative).exists())
     def test_upstream_cache_provisioning_is_independent_and_pinned(self):
         source, client = self.consumer / "source", self.consumer / "client"
-        original = source / ".lake/packages/mathlib"
+        alternate = self.consumer / "host-package-cache"
+        original = alternate / "mathlib"
         head = self.checkout(original)
         (original / ".lake/build").mkdir(parents=True)
         (original / ".lake/build/artifact").write_text("cached")
@@ -473,7 +474,7 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         (original / ".lake/packages/foreign").write_text("nested")
         with patch.object(lean_artifacts, "expected_git_packages", return_value={"mathlib": {"rev": head}}), \
              patch.object(lean_artifacts, "require_package"):
-            public_consumer.provision_dependencies(source, client)
+            public_consumer.provision_dependencies(source, client, packages_dir=alternate)
             clone = client / ".lake/packages/mathlib"
             self.assertFalse((clone / ".lake/packages").exists())
             artifact = clone / ".lake/build/artifact"
@@ -482,7 +483,7 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
             self.assertEqual((original / ".lake/build/artifact").read_text(), "cached")
             (clone / "lean/Zcash.lean").write_text("modified")
             with self.assertRaisesRegex(ValueError, "differs from the requested commit"):
-                public_consumer.provision_dependencies(source, client)
+                public_consumer.provision_dependencies(source, client, packages_dir=alternate)
 
     def test_vendored_edges_bind_to_pinned_upstream_artifacts(self):
         package = self.consumer / "dependency"
@@ -586,6 +587,40 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
             with self.subTest(answer=answer), patch.object(public_consumer, "_run", side_effect=[startup, checked]), \
                  self.assertRaisesRegex(ValueError, "unexpected linked Ironwood check response"):
                 public_consumer._run_ironwood(self.consumer / "bin", self.consumer / "job", self.consumer)
+
+    def test_workspace_symlink_cannot_hide_inside_the_checkout_parent(self):
+        masked = self.consumer / "code"
+        masked.mkdir()
+        (masked / "project").mkdir()
+        disguised = self.consumer / "disguised"
+        disguised.symlink_to(masked, target_is_directory=True)
+        with patch.object(public_consumer, "ROOT", masked / "project"):
+            with self.assertRaisesRegex(ValueError, "outside"):
+                public_consumer.run_consumer(workspace_dir=disguised)
+
+    def test_unavailable_sandbox_cannot_fall_back_to_online_execution(self):
+        with patch.object(public_consumer.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "offline consumer isolation requires"):
+                public_consumer.run_consumer(workspace_dir=self.consumer)
+
+    @unittest.skipUnless(os.environ.get("ZPOON_TEST_SANDBOX") == "1", "requires host sandbox privileges")
+    def test_isolation_probe_checks_real_checkout_and_network_denials(self):
+        (self.consumer / "lean-toolchain").write_text(public_consumer.TOOLCHAIN + "\n")
+        expected = "sandbox-exec" if sys.platform == "darwin" else "bwrap"
+        self.assertEqual(public_consumer._verify_network_isolation(self.consumer), expected)
+        with patch.object(public_consumer, "_sandbox", side_effect=lambda args, cwd: args):
+            with self.assertRaises(subprocess.CalledProcessError):
+                public_consumer._verify_network_isolation(self.consumer)
+
+    def test_linked_client_must_be_a_native_binary(self):
+        if sys.platform not in ("darwin", "linux"):
+            self.skipTest("checks native Darwin/Linux executables")
+        self.assertTrue(public_consumer._native_executable(Path(sys.executable).resolve()))
+        script = self.consumer / "foreign-program"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        script.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "non-native client executable"):
+            public_consumer._native_executable(script)
 
     def test_git_pin_must_be_full_commit(self):
         with self.assertRaises(ValueError):
