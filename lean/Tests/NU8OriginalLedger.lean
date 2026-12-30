@@ -56,7 +56,7 @@ private def prepare (parentDir originalDir : System.FilePath)
     (← Zcash.Runtime.Historical.NoteTree.Backend.createSapling native).strict,
     (← Zcash.Runtime.Historical.NoteTree.Backend.create native).strict,
     shielded, #["python3", "-I", "-S", "-B", "tools/nu8_header_provider.py"], ← IO.mkRef 60000,
-    ← IO.mkRef k, ← IO.mkRef NU8OldScript.maxTranscriptBytes, some 2, none, true, true, false, .native, {}, none⟩
+    ← IO.mkRef k, ← IO.mkRef NU8OldScript.maxTranscriptBytes, some 2, none, true, true, false, .native, {}, none, none⟩
   try
     let parent ← unwrap "original H600 parent" (← NU8Acceptance.attempt providers sourceSession (← IO.mkRef #[]) id
       (scope before replay.controller.generation h600))

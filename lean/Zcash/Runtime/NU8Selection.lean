@@ -138,8 +138,7 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
       let actionBackend := (memo.map fun ref => NU8ProtocolSinsemilla.historical ref action).getD id
       let use := if modern.localPedersen then NU8ProtocolPedersen.historical saplingTrace ∘ actionBackend
         else actionBackend
-      -- NU8's historical prefix retains native receipts even with a local tree exchange.
-      let outcome ← BranchProbe.attemptWith {old with sapling, localSapling := none}
+      let outcome ← BranchProbe.attemptWith {old with sapling, localSapling := modern.localSapling}
         budget use (localSprout := false) c x
       let code := match outcome with | .ok _ => "ok" | .error e => BranchProbe.code e
       let exchange ← if let some action := action then
@@ -255,6 +254,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
   let (localSinsemilla,args) := NU8Acceptance.sinsemillaOption args
   let (redpallas,args) := NU8Acceptance.localOption localCheck args
+  let (localSapling,args) ← NU8Acceptance.saplingOption args
   let (localRedJubjub,args) := NU8Acceptance.redjubjubOption args
   let (localPedersen,args) := NU8Acceptance.pedersenOption args
   let (headerMode,args) := NU8Acceptance.equihashOption args
@@ -266,18 +266,18 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let some height := root.toNat? | throw (IO.userError "expected historical observation height")
   let monitor : NoteTree.Supervision := {broken := ← IO.mkRef false}
   let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩
-    legacy (some height) (some monitor) localSinsemilla localPedersen script
+    legacy (some height) (some monitor) localSinsemilla localPedersen script localSapling
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
   let batch ← spendBatch.mapM (NU8BatchOwner.create session)
   let mut state : Session := {book := start replay.controller session ⟨.missing,0,none⟩, batch}
   let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
     (← NoteTree.Backend.create native).supervise monitor, (← NoteTree.Backend.createSapling native).supervise monitor,
-    true,← IO.mkRef replay.controller.generation,script,none,none,none⟩
+    true,← IO.mkRef replay.controller.generation,script,none,none,localSapling⟩
   let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
     ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,
-    workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode,batch⟩
+    workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode,batch,localSapling⟩
   let memo ← if localSinsemilla then some <$> IO.mkRef .empty else pure none
   try
     report replay state .checked (some 0) 0 true #[]

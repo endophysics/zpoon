@@ -13,6 +13,7 @@ public import Zcash.Runtime.NU8BatchOwner
 import Zcash.Runtime.NU8RedPallas
 import Zcash.Runtime.NU8RedJubjub
 import Zcash.Runtime.NU8LocalSapling
+import all Zcash.Runtime.Historical.RedJubjub.Gate
 import Zcash.Runtime.NU8BatchWire
 import Zcash.Runtime.NU8ProtocolPedersen
 import Zcash.Runtime.FeesProfile
@@ -35,6 +36,19 @@ def localOption : Option LocalCheck → List String → Option LocalCheck × Lis
 def sinsemillaOption : List String → Bool × List String
   | "--local-sinsemilla" :: rest => (true,rest)
   | args => (false,args)
+
+/-- Local-only and RedJubjub comparison share one option slot. Validate the
+entire remaining argument list before loading keys or initializing providers. -/
+def saplingOption (args : List String) :
+    IO (Option Zcash.Validation.Historical.SaplingGroth16.Keys × List String) := do
+  let (selected, tail) := match args with
+    | "--local-sapling" :: rest => (true, rest)
+    | "--local-redjubjub" :: rest => (false, rest)
+    | _ => (false, args)
+  if tail.any (fun arg => arg == "--local-sapling" || arg == "--local-redjubjub") then
+    throw (IO.userError "expected at most one --local-sapling or --local-redjubjub in the Sapling option slot")
+  if selected then return (some (← Zcash.Runtime.Historical.RedJubjub.selectedKeys), tail)
+  return (none, args)
 
 def redjubjubOption : List String → Bool × List String
   | "--local-redjubjub" :: rest => (true,rest)
@@ -70,6 +84,7 @@ structure Providers where
   headerMode : HeaderMode := .native
   recoveryMode : NU8Recovery.Selection := {}
   batch : Option NU8BatchOwner.Handle := none
+  localSapling : Option Zcash.Validation.Historical.SaplingGroth16.Keys := none
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
@@ -623,6 +638,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
   let (localSinsemilla,args) := sinsemillaOption args
   let (redpallas,args) := localOption localCheck args
+  let (localSapling,args) ← saplingOption args
   let (localRedJubjub,args) := redjubjubOption args
   let (localPedersen,args) := pedersenOption args
   let (headerMode,args) := equihashOption args
@@ -639,7 +655,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
   let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩
-    legacyH600 localSinsemilla localPedersen script) basis
+    legacyH600 localSinsemilla localPedersen script localSapling) basis
   let co := before.profile.consensus
   let label := match basis with
     | .suppliedFunded => "supplied-funded"
@@ -655,7 +671,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
-    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode,batch⟩
+    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode,batch,localSapling⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none batch
     let stdin ← IO.getStdin
