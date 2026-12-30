@@ -34,11 +34,11 @@ from ironwood_local_controls import (ATTEMPTS, EMPTY_ACTION_ROOT, FILES, GATE, I
 HOSTS = {'darwin-arm64': ('Darwin', 'arm64'), 'linux-x86_64': ('Linux', 'x86_64')}
 ROLES = ('history', 'sha', 'blake', 'native')
 WORKER_ARGV = {
-    'darwin-arm64': '05cc41c5812ad8b3b2c59566f67cca1a023cb93e0318cf120163c788ccd2f40a',
-    'linux-x86_64': '279aee07c2c46b87b8ade451fdce20cba7913c3e3935d284433fdfb25873965d',
+    'darwin-arm64': '2da8a35876ea5da6b1a5a1f425b67840769907e7343579ccbe14782747877daa',
+    'linux-x86_64': 'f03ed23965cd4349a2ed79d62850b38d3948bee26a9c3fad0cda21c3fd76c5bb',
 }
 REVIEWED = 'e5548551e93b5764dea9c317fb167548fb3957d2'
-ACTOR_BASE = 'b66333c355de9d1baae95846a851cad0cf1616be'
+ACTOR_BASE = '0d6f0a1ebcdb8e326a9c89f928bd1a34a545525c'
 SOURCE_LEAVES = (
     'lean/Zcash/Runtime/Historical/RedJubjub/Cli.lean',
     'lean/Zcash/Runtime/Historical/RedJubjub/Gate.lean',
