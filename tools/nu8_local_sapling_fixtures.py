@@ -39,6 +39,7 @@ FORK_ORIGINALS = {f'fork/{name}': PUBLICATION_PINS[f'fork/{name}'] for name in (
     'profile.json', 'initialize.jsonl', 'light.jsonl', 'heavy.jsonl', 'live-h600.raw', 'live-h601.raw',
     'live-h602.raw', 'heavy600.raw')}
 FORK_ORIGINALS['fork/replay.jsonl'] = '4961e2a53466bf2870f537c7fc6256ff79176a915d46126eabbe22bbe72e996d'
+DONOR = '6dc67eeba8347f95dadb5983dbe1ce8519c545bb68e96231eaa1b82eeca8c341'
 
 
 def lines(path):
@@ -202,6 +203,24 @@ def association_controls(a):
     siblings(a, list(association_templates(a.out / 'legacy')))
 
 
+def donor(legacy, heavy_parent):
+    old_state = load(legacy / 'retained-h599.json')['state']
+    old, = [c for _, c in old_state['maps']['utxos'] if c['hash'] == DONOR and c['index'] == 0]
+    newer, = [c for c in heavy_parent['entries'] if c['hash'] == DONOR and c['index'] == 0]
+    same((old['originHeight'], old['originVersion'], old['coinbase'], old['value'], old['scriptPubKey']),
+         (newer['created'], newer['version'], newer['coinbase'], newer['payload']['value'],
+          newer['payload']['scriptPubKey']), 'common ancestor transparent donor in both genuine parents')
+    same((old['originHeight'], old['coinbase'], old['value']), (109, False, 83333334), 'common donor identity')
+    return projection._coin(newer)
+
+
+def funded_messages(tx, cb, where, coin):
+    plan, = [p for p in lifecycle.inventory(lifecycle.auth_request([cb, tx], where, coin), 1) if p['pool'] == 'sapling']
+    binding, = plan['calls'][-1:]
+    same(binding['role'], 'binding', 'Output-only authorization must have a Binding site')
+    return [binding['args']['message']]
+
+
 def zero_output_cases(a):
     legacy, fork = a.out / 'legacy', a.out / 'fork'
     profile = seal(legacy / 'profile.json')['sha256']
@@ -216,6 +235,20 @@ def zero_output_cases(a):
         mmr, _ = lifecycle.modern_history(lifecycle.HistoryFrontier(lifecycle.EPOCH), pools, parent, 600, oracle)
     hist = mmr.cache()['root']
     same(block_template(raw, txs, hist, where), raw, 'original H601 V5/V6/V7 and Ironwood commitments')
+    heavy = (fork / 'heavy600.raw').read_bytes()
+    heavy_parent = load(fork / 'baseline-states.json')[heavy[4:36][::-1].hex()]
+    coin = donor(legacy, heavy_parent)
+    suffix = lifecycle.suffix
+    secret, public = suffix.historical_test_key()
+    value = int(coin['value'])
+    point = bytes.fromhex(coin['hash']) + int(coin['index']).to_bytes(4, 'little') + b'\xff' * 4
+
+    def funded(data):
+        def build(script):
+            return suffix.v7_transaction(lifecycle.BRANCH, legacy_inputs=[(point, value)],
+                legacy_outputs=[lifecycle.legacy(value, b'\x51')], unlocks=[script],
+                effects=[('2', '0', data['effect'])], auths=[('2', '0', data['auth'])])
+        return suffix.sign_legacy_input(build, [coin], lifecycle.BRANCH, len(txs), secret, public)['transaction']
     # The SDK pads the public, zero-valued test note to two genuine Outputs.
     # The prior coinbase's fee claim is unchanged.
     class FixtureHistory:
@@ -223,8 +256,8 @@ def zero_output_cases(a):
         outputs = ()
     a.prover_env = dict(os.environ, RAYON_NUM_THREADS='2')
     (tx, record), = lifecycle.prove(a, 'zero-output-only', FixtureHistory(), [], [(0xe0, 0)],
-                                  [dict(version=7, height=601, fee=0, anchorCut=600, cb=txs[0], where=where)],
-                                  allow_zero_transparent=True)
+                                  [dict(version=7, height=601, fee=0, anchorCut=600, cb=txs[0], where=where,
+                                        transaction=funded, messages=lambda tx: funded_messages(tx, txs[0], where, coin))])
     same((record['balance'], len(record['spends'])), (0, 0), 'zero output-only proof inventory')
     composed = block_template(raw, [*txs, tx], hist, where)
     body = sapling(composed, len(txs))
@@ -233,15 +266,12 @@ def zero_output_cases(a):
     bad = block_template(raw, binding_control(composed), hist, where)
 
     fprofile = seal(fork / 'profile.json')['sha256']
-    heavy = (fork / 'heavy600.raw').read_bytes()
-    heavy_parent = next(s for tip, s in load(fork / 'baseline-states.json').items()
-                        if tip == heavy[4:36][::-1].hex())['historical']['snapshot'][0]['state']
     heavy_where = dict(profile=fprofile, revision=where['revision'], activation='600', maxSubsidy=str(lifecycle.MAX),
                        parentId=heavy[4:36].hex(), parent='599', height='600')
-    heavy_hist = heavy_parent['history']['root']
+    heavy_hist = heavy_parent['historical']['snapshot'][0]['state']['history']['root']
     same(block_template(heavy, transactions(heavy), heavy_hist, heavy_where), heavy, 'original greater-work activation')
-    same(lifecycle.signer_messages(7, tx, transactions(heavy)[0], heavy_where),
-         lifecycle.signer_messages(7, tx, txs[0], where), 'rechecked unchanged zero-only Binding message in fork')
+    same(funded_messages(tx, transactions(heavy)[0], heavy_where, coin),
+         funded_messages(tx, txs[0], where, coin), 'rechecked unchanged zero-only Binding message in fork')
     replacement = block_template(heavy, [*transactions(heavy), tx], heavy_hist, heavy_where)
     siblings(a, [(f'legacy/{COMPOSED}.raw', composed), (f'legacy/{BAD_BINDING}.raw', bad),
                  (f'fork/{HEAVY}.raw', replacement)])

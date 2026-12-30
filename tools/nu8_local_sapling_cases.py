@@ -156,11 +156,20 @@ def attempt(trace, raw, height, owner, mode, *, status='ok', reason='', failure_
                 q = p['request']
                 same(int(q['scope']['ordinal']), r['ordinal'], 'native Sapling scope selected a different transaction')
                 a, b = r['txSpan']
-                occurrence = q['scope']['owner']
-                same((occurrence['original'], occurrence['transaction'], occurrence['version'], occurrence['generation'],
-                      occurrence['fingerprint'], occurrence['block']),
-                     (raw[a:b].hex(), r['ordinal'], int(r['format'][1]), owner, sha(raw), tip(raw)),
-                     'native Sapling request did not use the exact original bytes and scope')
+                scope = q['scope']
+                same((int(scope['job']), scope['cut']['height'], scope['cut']['parentId'], scope['cut']['profile']),
+                     (owner, str(height), raw[4:36].hex(), trace['profile']), 'native Sapling candidate owner')
+                if r['format'] == 'v7':
+                    same((scope['source'], scope['key']), ([str(a), str(b)], ['2', '0']), 'V7 Sapling source and key')
+                else:
+                    same((scope['start'], scope['stop'], scope['source'], scope['fingerprint']),
+                         (a, b, raw[a:b].hex(), sha(raw)), 'old Sapling physical transaction bytes')
+                if mode == 'comparison':
+                    occurrence = scope['owner']
+                    same((occurrence['original'], occurrence['transaction'], occurrence['version'], occurrence['generation'],
+                          occurrence['fingerprint'], occurrence['block']),
+                         (raw[a:b].hex(), r['ordinal'], int(r['format'][1]), owner, sha(raw), tip(raw)),
+                         'signature comparison received a different exact original and scope')
                 plan, derived, _ = native_plan(raw, {'height': height, 'sourceSha256': sha(raw), 'spans': r}, trace['profile'])
                 same(q['bundle'], plan['bundle'], 'native Sapling operands differ from the original occurrence')
                 compare_native(q, p['response'], plan, derived)
