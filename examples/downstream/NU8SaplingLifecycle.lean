@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle
+public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local
 
 public section
 
@@ -29,6 +29,25 @@ theorem concreteSelected {m past recent q child c work replies i j tx row v s bs
     ∃ assignment w, ConcreteSpend site extract assignment w ∧ effect.nullifier = (Concrete.derive w).nullifier := by
   obtain ⟨assignment,w,spend⟩ := site.extract proofs
   exact ⟨site.localAuthority,assignment,w,spend,spend.nullifier⟩
+
+open Zcash.Validation.Historical
+open SaplingInputs (v7CircuitPlan v7CircuitProofBytes V7CircuitTranscript V7BalanceSecurity)
+
+/-- A client can join public setup certification and the configured local
+Spend to the net of the very assignment that supplied its nullifier. -/
+theorem certifiedLocalSpendAndBalance {m keys past recent q child c work replies i j tx row v s bs k b rep e effect x a}
+    (site : AcceptedSpend (SaplingLocal.meaning keys m) past recent q child c work replies i j tx row v s bs k b rep e effect x a)
+    {artifact parameterBytes} (matrices : SaplingCircuit.checkSystems artifact = true)
+    (certs : SaplingEquationCircuit.Certificates keys artifact parameterBytes)
+    {returns : SaplingCircuit.BalanceReturns V7CircuitTranscript}
+    (extract : SaplingCircuit.ProofExtraction (SaplingEquationCircuit.selection keys artifact) returns.assignments
+      site.bundle.circuitTranscript (v7CircuitPlan b rep) (v7CircuitProofBytes b))
+    (binding : V7BalanceSecurity site.bundle.circuitTranscript returns) :
+    ∃ assignment raw, CircuitSpend site (artifact := artifact) returns.assignments assignment raw ∧
+      effect.nullifier = (Concrete.derive (Zcash.Pools.Sapling.Circuit.spendWitness raw.get)).nullifier ∧
+      Fees.delta v.envelope 2 = (SaplingCircuit.projectAssignment assignment).net := by
+  obtain ⟨assignment, raw, opened, _, _⟩ := site.openCertifiedCircuit matrices certs extract
+  exact ⟨assignment, raw, opened, opened.nullifier, (opened.localInstalledBalance binding).1⟩
 
 /-- For a Spend using a historical registration, supply events only for the
 output at its witness position and commitment on the selected retained

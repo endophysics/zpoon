@@ -287,6 +287,41 @@ theorem V7BundleAt.spendAt (h : V7BundleAt p plan es i tx r v s bs k b rep e pri
     rw [List.append_assoc,List.getElem?_append_left (by rw [spend_calls_length]; omega)]
     first | simpa only [Nat.zero_add] using calls.1 | simpa only [Nat.zero_add] using calls.2
 
+/-- All represented rows retain original source ownership and exact order,
+independently of the chosen proof and signature interpretation. -/
+theorem V7BundleAt.saplingSource (h : V7BundleAt p plan es i tx r v s bs k b rep e prim) :
+    SaplingSource group b rep := by
+  obtain ⟨effects, proofs, _, outputs, outputProofs, binding⟩ := h.layout
+  have localAt : ∀ (j : Nat) (x : Spend), b.spends[j]? = some x →
+      x.auth.site.owner = b.source.owner ∧ x.auth.site.role = .spend j x.effect.span x.proof ∧
+      b.source.body.auth.spendSigs[j]? = some x.auth.site.record := by
+    intro j x atX
+    have hit : b.source.body.effects.spends[j]? = some x.effect := by
+      rw [← effects, List.getElem?_map, atX]; rfl
+    obtain ⟨y, selected⟩ := h.spendAt hit
+    cases Option.some.inj (selected.plan.symm.trans atX)
+    exact ⟨selected.owner, selected.role, selected.signature⟩
+  refine ⟨effects, outputs, proofs, outputProofs, ?_, by rw [binding]; rfl, ?_, by rw [binding]; rfl,
+    fun j x atX => (localAt j x atX).2.1, by rw [binding]; rfl, ?_, h.spends, h.outputs⟩
+  · have length := congrArg List.length effects
+    simp only [List.length_map] at length
+    have signatures := h.wire.cardinality.2.1
+    apply List.ext_getElem?
+    intro j
+    rw [List.getElem?_map]
+    cases found : b.spends[j]? with
+    | none =>
+      have := List.getElem?_eq_none_iff.mp found
+      rw [List.getElem?_eq_none (by omega)]; rfl
+    | some x => exact (localAt j x found).2.2.symm
+  · intro x mem
+    obtain ⟨j, atX⟩ := List.mem_iff_getElem?.mp mem
+    exact (localAt j x atX).1
+  · intro empty
+    obtain ⟨_,_,_,_,anchor,_⟩ := h.wire.2.2
+    rw [Zcash.Transaction.V7.Shielded.Sapling.AnchorSpec, ← effects, empty] at anchor
+    exact anchor.1
+
 private theorem littleEndian_extract (bytes : ByteArray) (start stop off count : Nat)
     (slice : off+count ≤ (bytes.extract start stop).size) (source : start+off+count ≤ bytes.size) :
     littleEndianValue (bytes.extract start stop) off count = littleEndianValue bytes (start+off) count := by

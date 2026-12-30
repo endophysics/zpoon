@@ -20,39 +20,6 @@ structure V7Proofs (keys : SaplingGroth16.Keys) (b : SaplingPlan) (rep : Sapling
   outputProof : ∀ (i : Nat) x, b.outputs[i]? = some x →
     keys.Computed .output (rep.output x) (x.proof.extract b.source.owner.authCursor.bytes)
 
-theorem V7BundleAt.saplingSource {p plan es i tx row v s bs k b rep e prim}
-    (h : V7BundleAt p plan es i tx row v s bs k b rep e prim) : SaplingSource group b rep := by
-  obtain ⟨effects, proofs, _, outputs, outputProofs, binding⟩ := h.layout
-  have localAt : ∀ (j : Nat) (x : Spend), b.spends[j]? = some x →
-      x.auth.site.owner = b.source.owner ∧ x.auth.site.role = .spend j x.effect.span x.proof ∧
-      b.source.body.auth.spendSigs[j]? = some x.auth.site.record := by
-    intro j x atX
-    have hit : b.source.body.effects.spends[j]? = some x.effect := by
-      rw [← effects, List.getElem?_map, atX]; rfl
-    obtain ⟨y, selected⟩ := h.spendAt hit
-    cases Option.some.inj (selected.plan.symm.trans atX)
-    exact ⟨selected.owner, selected.role, selected.signature⟩
-  refine ⟨effects, outputs, proofs, outputProofs, ?_, by rw [binding]; rfl, ?_, by rw [binding]; rfl,
-    fun j x atX => (localAt j x atX).2.1, by rw [binding]; rfl, ?_, h.spends, h.outputs⟩
-  · have length := congrArg List.length effects
-    simp only [List.length_map] at length
-    have signatures := h.wire.cardinality.2.1
-    apply List.ext_getElem?
-    intro j
-    rw [List.getElem?_map]
-    cases found : b.spends[j]? with
-    | none =>
-      have := List.getElem?_eq_none_iff.mp found
-      rw [List.getElem?_eq_none (by omega)]; rfl
-    | some x => exact (localAt j x found).2.2.symm
-  · intro x mem
-    obtain ⟨j, atX⟩ := List.getElem?_of_mem mem
-    exact (localAt j x atX).1
-  · intro empty
-    obtain ⟨_,_,_,_,anchor,_⟩ := h.wire.2.2
-    rw [Zcash.Transaction.V7.Shielded.Sapling.AnchorSpec, ← effects, empty] at anchor
-    exact anchor.1
-
 /-- The full owning prepared request and plan distinguish equal proof bytes
 on different branches, at different ordinals, or under different contexts. -/
 structure V7CircuitTranscript where

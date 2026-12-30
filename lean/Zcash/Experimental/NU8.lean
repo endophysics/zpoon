@@ -16,7 +16,7 @@ public import Zcash.Experimental.NU8.Zip219.BatchProofs
 public import Zcash.Experimental.NU8.Fees.CompositionProofs
 public import Zcash.Experimental.NU8.Coins.AccountingProofs
 public import Zcash.Experimental.NU8.Economics
-public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle
+public import Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local
 public import Zcash.Experimental.NU8.Selection.BatchPublication
 public import Zcash.Experimental.NU8.Coins.LegacyProofs
 public import Zcash.Experimental.NU8.Authorization.Shielded.VerifiedInputs
