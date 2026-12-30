@@ -38,6 +38,7 @@ private def checkAction (check : Input → LocalAuthorization.Verdict) (mode : P
     Except FinishError (Option (LocalAuthorization.Inventory check scope)) :=
   match mode with
   | .localOnly => some <$> (LocalAuthorization.run check scope).mapError .action
+  | .fullLocal => some <$> (LocalAuthorization.runFor true check scope).mapError .action
   | _ => .ok none
 
 private def sproutGuard (mode : MixedBlockValidation.ReceiptMode) (scope : MixedBlockValidation.Prepared) (receipts : List Receipt)

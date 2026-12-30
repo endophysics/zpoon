@@ -646,8 +646,9 @@ def HistoricalReplayAgrees := ReplayAgrees
 /-- The actual return fixes the installed state, the staged inventories on
 the admitted scope, and the evidence produced by rerunning the same mode
 on the exact stored receipts. In `.compare` the native combined schedule
-and local proof inventory are both required; `.localOnly` uses the
-signature-only replacement schedule at covered occurrences. -/
+and local proof inventory are both required. `.localOnly` uses the
+signature-only schedule at covered occurrences; `.fullLocal` requires
+local signature evidence and omits the corresponding native jobs. -/
 theorem historicalStep_completed {check mode keys before frame step out}
     (ran : Returned (historicalStep check mode keys before frame) step)
     (success : step.finished = some out) :

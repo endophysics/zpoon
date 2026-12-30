@@ -65,7 +65,10 @@ private def buildAction (decoder : PointDecoder) (anchor : BaseField) (flags : U
     ⟨rfl, rfl, rfl, cv.property.1, nf.property, rk.property.1, rk.property.2 (by decide),
       cmx.property, ephemeral.property.1, ephemeral.property.2 (by decide), rfl, rfl, rfl⟩⟩
 
-private def buildRows (decoder : PointDecoder) (anchor : BaseField) (flags : UInt8) (restriction : Option Bool) :
+/-- Check the exact ordered effect/signature rows without selecting a transaction
+message. A format adapter supplies its own independently resolved messages. -/
+@[no_expose]
+def buildRows (decoder : PointDecoder) (anchor : BaseField) (flags : UInt8) (restriction : Option Bool) :
     (actions : List ActionView) → (signatures : List Span) →
       Except PlanError {uses : List ActionUse // SourceRows anchor flags restriction actions signatures uses}
   | [], [] => .ok ⟨[], trivial⟩

@@ -2550,7 +2550,9 @@ run_cmd do
       (``ScriptTrace.answer, [``ScriptBackend.owned, ``ScriptLocal.Profile.answer, ``ScriptDigest.messageM]),
       (``BranchProbe.attemptWith, [``validateScriptsM, ``ScriptLocal.Profile.check, ``ScriptTrace.capture,
         ``ScriptTrace.drive, ``MixedBlockValidation.finishM]),
-      (``LocalSignatures.run, [``ScriptLocal.select, ``ScriptLocal.combined, ``ScriptLocal.Profile.check,
+      (``LocalSignatures.selectHistory, [``ScriptLocal.select, ``ScriptLocal.combined,
+        ``Zcash.Runtime.Historical.AuthorizationMode.select]),
+      (``LocalSignatures.run, [``ScriptLocal.Profile.check,
         ``ScriptTrace.capture, ``ScriptTrace.drive, ``MixedBlockValidation.publishState])] do
     let mut seen : NameSet := {}
     let mut stack := #[root]

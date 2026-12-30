@@ -2,7 +2,9 @@ module
 
 public import Zcash.Validation.Historical.Ironwood.LocalAuthorization
 public import Zcash.Validation.Historical.Ironwood.Selected
+public import Zcash.Validation.Historical.RedPallas.Bundle
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership
+import Zcash.Validation.Historical.RedPallas.ConfiguredCoverage
 
 @[expose] public section
 
@@ -62,7 +64,7 @@ private theorem TxView.supported_injective : Function.Injective TxView.supported
   intro a b same
   cases a <;> cases b <;> simp_all [TxView.supported]
 
-private theorem originalWire {check sha blake before raw receivedAt scope} (site : Site check scope)
+theorem Site.originalWire {check sha blake before raw receivedAt scope} (site : Site check scope)
     (source : MixedBlockValidation.PreparedSource sha blake before ⟨raw, 0, raw.size⟩ receivedAt scope) :
     site.source.transaction.Wire ∧ site.source.transaction.bytes = raw := by
   obtain ⟨plan, _, wire, _, _, assembled⟩ := source.commitments.projection
@@ -83,7 +85,42 @@ theorem Site.inputs {check sha blake before raw receivedAt scope} (site : Site c
     (source : MixedBlockValidation.PreparedSource sha blake before ⟨raw, 0, raw.size⟩ receivedAt scope) :
     SourcePlan Zcash.Primitives.Pallas.group Zcash.Primitives.Blake2b256.hash site.source site.plan := by
   obtain ⟨plan, built, same⟩ := site.constructed
-  exact same ▸ buildPlan_sound (originalWire site source).1 built
+  exact same ▸ buildPlan_sound (site.originalWire source).1 built
+
+/-- At each original Action ordinal, use the original digest, key and bounded
+signature span, not a row reconstructed from an external verdict. -/
+theorem Site.localSpendAt {check sha blake before raw receivedAt scope}
+    (site : Site check scope) (full : site.Full)
+    (source : MixedBlockValidation.PreparedSource sha blake before ⟨raw, 0, raw.size⟩ receivedAt scope)
+    {i : Nat} {action : ActionView}
+    (atAction : site.source.component.actions[i]? = some action) :
+    ∃ (span : Span) (key : Point), site.source.tail.actionSigs[i]? = some span ∧
+      Point.Decodes action.rk key ∧ key ≠ .identity ∧
+      RedPallas.SignatureSpan raw site.source.tail.span span ∧
+      Zcash.Primitives.RedPallas.Valid .spendAuth action.rk.toWireBytes site.plan.message.val
+        (span.extract raw) := by
+  obtain ⟨span, key, atSig, decoded, other, valid⟩ :=
+    RedPallas.spendAt (site.inputs source) (site.signatureVerified full) atAction
+  obtain ⟨wire, bytes⟩ := site.originalWire source
+  have bounded := RedPallas.spendSpan wire site.region site.tail atSig
+  rw [bytes] at bounded valid
+  exact ⟨span, key, atSig, decoded, other, bounded, valid⟩
+
+/-- The locally derived binding key includes every commitment and the
+original signed balance, without imposing SpendAuth key admission on it. -/
+theorem Site.localBinding {check sha blake before raw receivedAt scope}
+    (site : Site check scope) (full : site.Full)
+    (source : MixedBlockValidation.PreparedSource sha blake before ⟨raw, 0, raw.size⟩ receivedAt scope) :
+    RedPallas.SignatureSpan raw site.source.tail.span site.source.tail.bindingSig ∧
+    site.plan.bindingKey = Zcash.Primitives.Pallas.bindingKey site.plan.commitments site.source.tail.balance ∧
+    Zcash.Primitives.RedPallas.Valid .binding site.plan.bindingKey.representation.toWireBytes site.plan.message.val
+      (site.source.tail.bindingSig.extract raw) := by
+  obtain ⟨wire, bytes⟩ := site.originalWire source
+  have bounded := RedPallas.bindingSpan wire site.region site.tail
+  have valid := RedPallas.binding (site.signatureVerified full)
+  rw [bytes] at bounded
+  rw [Occurrence.bindingSignature, bytes] at valid
+  exact ⟨bounded, RedPallas.bindingKeySigned (site.inputs source), valid⟩
 
 /-- The selected job comes from the independently specified canonical plan.
 Read the same format, pool and tail from the original projection; the exact
@@ -153,6 +190,18 @@ theorem Site.original {check sha blake before raw receivedAt scope} (site : Site
     source.binding.2.1.symm, site.atTx, readback.bytes, readback.wire,
     tx, bundle, atPrepared, present, readback.balance, readback.length, readback.anchor⟩
 
+/-- Coverage filters the independently generated original verification
+jobs, preserving multiplicity and their exact positional order. -/
+theorem jobs_canonical {scope : MixedBlockValidation.Prepared} (canonical : CanonicalPlan scope.prepared) :
+    jobs scope =
+      (sourceVerifyJobs scope.prepared.before scope.prepared.block scope.prepared.scriptContexts 0
+        scope.prepared.block.transactions).filter (covered scope.prepared.era) := by
+  rw [← canonical_verify_jobs canonical, List.filter_filter]
+  apply List.filter_congr
+  intro job _
+  cases kind : job.kind <;>
+    simp [covered, MixedBlockValidation.coveredActionJob, isActionVerify, kind]
+
 /-- Each present covered pool at its original transaction ordinal has an
 entry in the returned inventory, even if its proof bytes match another site. -/
 theorem Inventory.atBundle {check before scope} (inventory : Inventory check scope)
@@ -169,7 +218,8 @@ theorem Inventory.atBundle {check before scope} (inventory : Inventory check sco
   have included : job ∈ jobs scope := by
     refine List.mem_filter.mpr ⟨required, ?_⟩
     cases pool <;> cases era : scope.prepared.era <;>
-      simp_all [job, verifyJob, semanticBaseJob, covered, Pool.jobKind, Pool.revision, Era.orchardCircuit, Era.hasIronwood]
+      simp_all [job, verifyJob, semanticBaseJob, covered, MixedBlockValidation.coveredActionJob, Pool.jobKind,
+        Pool.revision, Era.orchardCircuit, Era.hasIronwood]
   have owned : job ∈ inventory.val.map (·.source.job) := inventory.property.symm ▸ included
   obtain ⟨site, member, same⟩ := List.mem_map.mp owned
   have kind : site.source.pool.jobKind = pool.jobKind := site.kind.symm.trans (congrArg Job.kind same)
@@ -184,6 +234,37 @@ theorem Site.residualJob_kind {check scope} (site : Site check scope) :
   cases pool : site.source.pool <;> cases era : scope.prepared.era <;>
     simp_all [MixedBlockValidation.residualActionJob, site.kind, Pool.jobKind, Pool.revision,
       Era.orchardCircuit, Era.hasIronwood]
+
+theorem Site.coveredJob {check scope} (site : Site check scope) :
+    covered scope.prepared.era site.source.job = true := by
+  have revision := site.revision
+  cases pool : site.source.pool <;> cases era : scope.prepared.era <;>
+    simp_all [covered, MixedBlockValidation.coveredActionJob, site.kind, Pool.jobKind, Pool.revision,
+      Era.orchardCircuit, Era.hasIronwood]
+
+/-- A covered original occurrence has neither native authorization role,
+including no proof-only rewrite carrying the same source identity. -/
+theorem Site.noNativeAuthorization {check scope} (site : Site check scope) (localSapling : Bool)
+    (canonical : CanonicalPlan scope.prepared) :
+    let dispatched := (MixedBlockValidation.ReceiptMode.actionFull localSapling).jobs scope
+    site.source.job ∉ dispatched ∧
+      MixedBlockValidation.residualActionJob scope.prepared.era site.source.job ∉ dispatched := by
+  constructor
+  · intro member
+    have omitted := (MixedBlockValidation.ReceiptMode.mem_jobs_actionFull.mp member).2.2
+    exact Bool.noConfusion (site.coveredJob.symm.trans omitted)
+  · intro member
+    have original := (MixedBlockValidation.ReceiptMode.mem_jobs_actionFull.mp member).1
+    have ⟨notOrchard, notIronwood⟩ := RedPallas.canonicalJob_notSignature canonical original
+    cases pool : site.source.pool with
+    | orchard => exact notOrchard (by simpa [pool] using site.residualJob_kind)
+    | ironwood => exact notIronwood (by simpa [pool] using site.residualJob_kind)
+
+theorem Inventory.fullAtJob {check scope} (inventory : Inventory check scope) (full : inventory.Full)
+    {i : Nat} {job : Job} (atJob : (jobs scope)[i]? = some job) :
+    ∃ site, inventory.val[i]? = some site ∧ site.source.job = job ∧ site.Full := by
+  obtain ⟨site, atSite, same⟩ := inventory.atJob atJob
+  exact ⟨site, atSite, same, full _ (List.mem_of_getElem? atSite)⟩
 
 theorem Site.residualJob_mem {check scope} (site : Site check scope) (localSapling : Bool) :
     MixedBlockValidation.residualActionJob scope.prepared.era site.source.job ∈

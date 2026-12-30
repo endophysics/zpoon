@@ -2,6 +2,7 @@ module
 
 public import Zcash.Chain.Historical.SelectionExec
 public import Zcash.Runtime.LegacyIdentity.Sha256
+import Zcash.Runtime.Historical.Ironwood
 
 public section
 
@@ -42,10 +43,12 @@ private def failureDetail (e : Branch.Failure) : Json :=
     | .finish (.completion .receipt) => ("finish", "receipt")
     | .finish _ => ("finish", "validation")
     | .localSapling .. => ("finish", "local-sapling")
-    | .localAction (.source _) => ("source", "local-ironwood-source")
-    | .localAction (.unsupported _) => ("capability", "local-ironwood-unsupported")
-    | .localAction (.invalid _) => ("finish", "local-ironwood-invalid")
-    | .localAction (.disagreement _) => ("finish", "compare-ironwood-disagreement")
+    | .localAction error =>
+      let stage := match error with
+        | .source _ => "source"
+        | .unsupported _ => "capability"
+        | .invalid _ | .invalidSignature .. | .disagreement _ => "finish"
+      (stage, Ironwood.branchCode error)
     | .provider => ("operational", "provider")
     | .resource => ("operational", "resource")
     | .stale | .record | .unavailable => ("operational", "context")

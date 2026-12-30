@@ -1,6 +1,7 @@
 module
 
 import all Zcash.Runtime.Historical.MixedBlockProbe
+import Zcash.Runtime.Historical.AuthorizationMode
 import all Zcash.Runtime.Historical.NoteTree
 import Zcash.Validation.Historical.ConcreteSinsemilla
 import all Zcash.Runtime.Historical.Pallas.Transport
@@ -111,44 +112,64 @@ private def pedersen : LocalSapling where
   meaning := Zcash.Primitives.Pedersen.Protocol.tree
   recover := Pedersen.recover
 
-/-- Each mode keeps its own hash/tree choices. Signature comparisons inspect
-the selected receipt vector; the local-only route uses its own finisher. -/
-private def run (sha blake : String) (args : List String) (usage : IO UInt32)
-    (redJubjub : Option SignatureCheck := none) (compareSaplingProofs : Bool := false)
-    (localAuth : Option LocalAuthorization := none) : IO UInt32 := do
+/-- Both history executables resolve the complete configuration before loading
+    verifying keys or creating any providers. The explicit RedPallas comparison
+    needs native signatures; the Sinsemilla tree does not. -/
+private structure HistoryPlan where
+  authorization : AuthorizationMode
+  profile : ScriptLocal.Profile
+  comparePallas : Bool
+  localNotes : Bool
+  localSaplingTree : Bool
+  sprout : Bool
+  recovery : Option RecoveryMode
+  hashMode : String
+  genesis : System.FilePath
+  native : String
+  joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode
+  equihash : Option System.FilePath
+  audit : List Nat
+  inventory : Bool
+
+private def selectHistory (args : List String) : Option HistoryPlan := do
   let (flags, rest) := args.span (·.startsWith "--")
-  let some profile := ScriptLocal.select (flags.filter ScriptLocal.isFlag) | return ← usage
-  unless flags.all (fun flag => ScriptLocal.isFlag flag || ["--redpallas-history", "--sinsemilla-history",
+  let (auth, flags) := flags.partition AuthorizationMode.isFlag
+  let authorization ← AuthorizationMode.select auth
+  let (script, flags) := flags.partition ScriptLocal.isFlag
+  let profile ← ScriptLocal.select script
+  guard (flags.all (fun flag => ["--redpallas-history", "--sinsemilla-history",
       "--concrete-sha-history", "--concrete-blake-history", "--local-pedersen",
       "--local-recovery-keys", "--local-recovery", "--local-sprout"].contains flag) &&
-      flags.eraseDups.length == flags.length do return ← usage
-  let shaMode := flags.contains "--concrete-sha-history"
-  let blakeMode := flags.contains "--concrete-blake-history"
-  let orchard := flags.contains "--sinsemilla-history"
-  let sapling := flags.contains "--local-pedersen"
-  let sprout := flags.contains "--local-sprout"
+      flags.eraseDups.length == flags.length)
+  let sha := flags.contains "--concrete-sha-history"
+  let blake := flags.contains "--concrete-blake-history"
   let keys := flags.contains "--local-recovery-keys"
   let complete := flags.contains "--local-recovery"
-  if keys && complete then return ← usage
+  let pallas := flags.contains "--redpallas-history"
+  guard (!(sha && blake) && !(keys && complete) && !(pallas && authorization.action == .fullLocal))
   let recovery : Option RecoveryMode := if complete then some .complete else if keys then some .keys else none
-  let pallas := flags.contains "--redpallas-history" || orchard
-  if shaMode && blakeMode then return ← usage
-  unless pallas || redJubjub.isSome || localAuth.isSome || sapling || sprout || recovery.isSome || profile.enabled do
-    return ← usage
-  let mode := if shaMode then "--concrete-sha-history" else if blakeMode then "--concrete-blake-history" else "--checked-history"
-  let genesis :: "--note-tree" :: native :: extra := rest | return ← usage
-  let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return ← usage
-  let some (equihash, audit, inventory) := checkedHistoryOptions mode extra (sapling || recovery.isSome) | return ← usage
-  let localNotes := if orchard then some sinsemilla else none
+  let localNotes := flags.contains "--sinsemilla-history"
+  let localSaplingTree := flags.contains "--local-pedersen"
+  let hashMode := if sha then "--concrete-sha-history" else if blake then "--concrete-blake-history" else "--checked-history"
+  let genesis :: "--note-tree" :: native :: extra := rest | none
+  let (extra, joinSplitSignatures) ← JoinSplitSignatures.options extra
+  let (equihash, audit, inventory) ← checkedHistoryOptions hashMode extra (localSaplingTree || recovery.isSome)
+  return ⟨authorization, profile, pallas || localNotes, localNotes, localSaplingTree, flags.contains "--local-sprout",
+    recovery, hashMode, genesis, native, joinSplitSignatures, equihash, audit, inventory⟩
+
+private def run (sha blake : String) (plan : HistoryPlan)
+    (redJubjub : Option SignatureCheck := none) (localAuth : Option LocalAuthorization := none) :
+    IO UInt32 := do
   let history ← History.Backend.create blake
   try
-    let notes ← TreeBackends.create native
+    let notes ← TreeBackends.create plan.native
     try
-      serveCheckedHistory sha blake history notes genesis mode audit inventory
-        (if pallas then some authorize else none) localNotes redJubjub equihash (if sapling then some pedersen else none)
-        (recovery.map fun selected => (selected.name, fun scope rows receiptMode => selected.recover scope rows receiptMode))
-        profile sprout joinSplitSignatures
-        compareSaplingProofs localAuth
+      serveCheckedHistory sha blake history notes plan.genesis plan.hashMode plan.audit plan.inventory
+        (if plan.comparePallas then some authorize else none) (if plan.localNotes then some sinsemilla else none)
+        redJubjub plan.equihash (if plan.localSaplingTree then some pedersen else none)
+        (plan.recovery.map fun selected => (selected.name, fun scope rows receiptMode => selected.recover scope rows receiptMode))
+        plan.profile plan.sprout plan.joinSplitSignatures
+        (plan.authorization.sapling == .compareProofs) localAuth
       return 0
     finally
       notes.stop

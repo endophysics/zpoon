@@ -58,6 +58,17 @@ def derive (scope : MixedBlockValidation.Prepared) (job : Job) : Except Error Pa
   let plan ← (Pallas.preflightOccurrence Pallas.realization h256 source).mapError Error.source
   return Pallas.readback source plan.checked.val
 
+/-- Read the original Action job from a dispatched one, retaining all
+occurrence fields. Only the proof-only schedule creates signature jobs. -/
+def originalJob? (mode : MixedBlockValidation.ReceiptMode) (job : Job) : Option Job :=
+  if isActionVerify job then some job
+  else if let .actionLocal _ := mode then
+    match job.kind with
+    | .orchardSignatures => some { job with kind := .orchardVerify }
+    | .ironwoodSignatures => some { job with kind := .ironwoodVerify }
+    | _ => none
+  else none
+
 /-- Explicit lockstep, including exhaustion of all three streams. Only the
 original jobs control which slots require a report. -/
 def collect (scope : MixedBlockValidation.Prepared) (jobs : List Job) (receipts : List Receipt)
@@ -75,15 +86,9 @@ def collect (scope : MixedBlockValidation.Prepared) (jobs : List Job) (receipts 
         else .error .association
     else if report.isSome then .error .association
     else
-      -- A signature receipt supplies only the verdict. The kind mapping is
-      -- for selecting the original source; the item keeps its residual job.
-      let source := if let .actionLocal _ := mode then
-        match job.kind with
-        | .orchardSignatures => some { job with kind := .orchardVerify }
-        | .ironwoodSignatures => some { job with kind := .ironwoodVerify }
-        | _ => none
-      else none
-      match source with
+      -- A signature receipt supplies only the verdict. The item keeps
+      -- its residual job, while the plan uses the original source.
+      match originalJob? mode job with
       | some sourceJob =>
         match derive scope sourceJob with
         | .error e => .error e

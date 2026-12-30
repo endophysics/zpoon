@@ -28,6 +28,12 @@ prepared scope itself retains the original, unfiltered job list. -/
 def residualJobs (scope : Prepared) : List Job :=
   scope.prepared.residualSaplingJobs
 
+/-- The revision domain of the local Action verifier, independent of wire version. -/
+def coveredActionJob (era : Era) (job : Job) : Bool :=
+  match job.kind with
+  | .orchardVerify | .ironwoodVerify => era.hasIronwood
+  | _ => false
+
 /-- Only supported post-NU6.3 aggregate proof jobs become signature requests.
 The original occurrence, digest, parent context and previous outputs are
 identical; only the dispatched operation changes. -/
@@ -43,12 +49,18 @@ inductive ReceiptMode where
   | native
   | localOnly
   | actionLocal (localSapling : Bool)
+  | actionFull (localSapling : Bool)
   deriving DecidableEq
 
 def ReceiptMode.localSapling : ReceiptMode → Bool
   | .native => false
   | .localOnly => true
-  | .actionLocal localSapling => localSapling
+  | .actionLocal localSapling | .actionFull localSapling => localSapling
+
+def ReceiptMode.retainsActionJob (mode : ReceiptMode) (era : Era) (job : Job) : Bool :=
+  match mode with
+  | .actionFull _ => !coveredActionJob era job
+  | _ => true
 
 @[inline]
 def ReceiptMode.jobs (mode : ReceiptMode) (scope : Prepared) : List Job :=
@@ -62,6 +74,24 @@ def ReceiptMode.jobs (mode : ReceiptMode) (scope : Prepared) : List Job :=
           scope.prepared.jobs.filterMap fun job => if job.kind != .sapling then some (signatures job) else none
         else scope.prepared.jobs.map signatures
       else if localSapling then residualJobs scope else scope.prepared.jobs
+  | .actionFull localSapling =>
+      scope.prepared.jobs.filter fun job =>
+        (!localSapling || job.kind != .sapling) && !coveredActionJob scope.prepared.era job
+
+/-- Full-local dispatch takes an ordered subsequence, without replacing jobs
+or changing the context carried by any surviving original occurrence. -/
+theorem ReceiptMode.jobs_actionFull (localSapling : Bool) (scope : Prepared) :
+    (ReceiptMode.actionFull localSapling).jobs scope =
+      scope.prepared.jobs.filter (fun job =>
+        (!localSapling || job.kind != .sapling) && !coveredActionJob scope.prepared.era job) := rfl
+
+theorem ReceiptMode.mem_jobs_actionFull {localSapling : Bool} {scope : Prepared} {job : Job} :
+    job ∈ (ReceiptMode.actionFull localSapling).jobs scope ↔
+      job ∈ scope.prepared.jobs ∧ (localSapling = true → job.kind ≠ .sapling) ∧
+        coveredActionJob scope.prepared.era job = false := by
+  have other : (job.kind != .sapling) = true ↔ job.kind ≠ .sapling := by
+    cases job.kind <;> decide
+  cases localSapling <;> simp [ReceiptMode.jobs_actionFull, other, and_assoc]
 
 /-- Dispatch preserves the order of the surviving original occurrences. It
 does not deduplicate repeated jobs or alter the ranks of later jobs when

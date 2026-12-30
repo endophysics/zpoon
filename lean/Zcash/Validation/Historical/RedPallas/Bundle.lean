@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Primitives.RedPallas
+public import Zcash.Validation.Historical.RedPallas.InputCheck
 public import Zcash.Validation.Historical.Pallas
 import all Zcash.Validation.Historical.Pallas.Proofs
 import Zcash.Transaction.V5.LayoutProofs
@@ -16,59 +16,6 @@ open Zcash.Pools.Orchard.Historical (CircuitRevision)
 open Zcash.Primitives.Blake2b256 (Interpretation)
 open Zcash.Primitives.RedPallas (Role Valid verify verify_iff)
 open Zcash.Validation.Historical.ActionAuthorization
-
-inductive Failure where
-  | spend (ordinal : Nat)
-  | binding
-  deriving Repr, DecidableEq
-
-def Failure.role : Failure → Role
-  | .spend _ => .spendAuth
-  | .binding => .binding
-
-/-- The order and site of the first invalid signature are retained. The
-executable traversal does not allocate a separate signature inventory. -/
-private def verifySpends (message : ByteArray) : List Pallas.ActionCall → Except Failure Unit
-  | [] => .ok ()
-  | action :: actions =>
-    if verify .spendAuth action.rk.toWireBytes message action.signature then
-      verifySpends message actions
-    else
-      .error (.spend action.ordinal)
-
-/-- This low-level check authenticates only the supplied bytes. Authorization
-of an original bundle uses the readback of its selected, checked source plan. -/
-@[no_expose]
-def verifyInputs (inputs : Pallas.SdkInputs) : Except Failure Unit := do
-  verifySpends inputs.sighash.val inputs.actions
-  if verify .binding inputs.bindingKey.toWireBytes inputs.sighash.val inputs.bindingSignature then
-    .ok ()
-  else
-    .error .binding
-
-private theorem verifySpends_iff (message : ByteArray) (actions : List Pallas.ActionCall) :
-    verifySpends message actions = .ok () ↔
-      ∀ action ∈ actions, Valid .spendAuth action.rk.toWireBytes message action.signature := by
-  induction actions with
-  | nil => simp [verifySpends]
-  | cons action actions ih =>
-    by_cases valid : verify .spendAuth action.rk.toWireBytes message action.signature = true
-    · have accepted := (verify_iff _ _ _ _).mp valid
-      simp [verifySpends, valid, accepted, ih]
-    · have rejected := mt (verify_iff _ _ _ _).mpr valid
-      simp [verifySpends, valid, rejected]
-
-theorem verifyInputs_iff (inputs : Pallas.SdkInputs) : verifyInputs inputs = .ok () ↔
-    (∀ action ∈ inputs.actions,
-      Valid .spendAuth action.rk.toWireBytes inputs.sighash.val action.signature) ∧
-    Valid .binding inputs.bindingKey.toWireBytes inputs.sighash.val inputs.bindingSignature := by
-  rw [← verifySpends_iff, ← verify_iff]
-  cases eq : verifySpends inputs.sighash.val inputs.actions with
-  | error failure => simp [verifyInputs, eq, bind, Except.bind]
-  | ok value =>
-    cases value
-    cases sig : verify .binding inputs.bindingKey.toWireBytes inputs.sighash.val inputs.bindingSignature <;>
-      simp [verifyInputs, eq, sig, bind, Except.bind]
 
 abbrev Aggregate := CircuitRevision → List (List Hash32) → ByteArray → Prop
 

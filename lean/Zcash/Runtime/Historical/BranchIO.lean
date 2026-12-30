@@ -74,7 +74,7 @@ theorem attemptWith_local_returned {p limit realize c x ok} (localMode : p.actio
       have selected : (p.actionMode != .native || p.localSapling.isSome) = true := by
         cases mode : p.actionMode with
         | native => exact False.elim (localMode mode)
-        | localOnly | compare => rfl
+        | localOnly | fullLocal | compare => rfl
       simp only [selected, ↓reduceIte] at after
       obtain ⟨out,v,validate,done⟩ := returned_bind after
       cases out with

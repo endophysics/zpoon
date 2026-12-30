@@ -34,3 +34,20 @@ example {p keys backend script localSprout s owner}
   obtain ⟨_, tip, base, fresh, _, greatest, agrees, _, suffix, _, checked⟩ :=
     publishLocalIronwood exchanges active contenders done
   exact ⟨tip, base, fresh, greatest, agrees, suffix, checked⟩
+
+/-- In full-local mode the candidate's actual installed child and both
+local inventories come from one staged result. Every covered Action bundle
+has local authorization and no corresponding residual native job. -/
+example {p backend keys script localSprout c x} {ok : Checked c x}
+    (exchanges : LocalProofExchanges p backend)
+    (done : validateWithLocalAuthorizationM (some keys) backend script localSprout c x = .ok ok)
+    (parent : Zcash.Validation.Historical.StateInvariant c.active.state) :
+    ∃ (out : Finished LocalDecision.check) (same : out.result = ok.result),
+      (install ok).active.state = out.result.after ∧
+      (ok.localAuthorization = same ▸ out.sapling) ∧
+      (ok.localAction = same ▸ (out.action.map (⟨LocalDecision.check, ·⟩))) ∧
+      out.SaplingChecked (some keys) ∧ out.FullActions x.source.raw (some keys) := by
+  obtain ⟨out, same, sapling, action, completed, verified⟩ :=
+    validateWithLocalAuthorizationM_completed exchanges done
+  exact ⟨out, same, congrArg MixedBlockValidation.Accepted.after same.symm,
+    sapling, action, completed.source.sapling, verified parent⟩

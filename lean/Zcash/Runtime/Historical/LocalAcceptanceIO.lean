@@ -47,8 +47,8 @@ def AuthenticatedLocalReplies (authenticate : ReplyAuthentication) (mode : Proof
   ∀ i job receipt, LocalIORow mode keys edge i job receipt → authenticate edge i job receipt
 
 /-- Native meaning of authenticated, successfully shaped rows of this exact
-completion or replayed edge. Comparison keeps the aggregate Action rows;
-only local-only mode removes the covered native Action proofs. -/
+completion or replayed edge. Proof-only mode retains native signatures;
+full-local mode omits both native authorization roles at covered sites. -/
 def LocalIOResidual (primitives : HistoricalPrimitives) (authenticate : ReplyAuthentication) (mode : ProofMode)
     (keys : Option SaplingGroth16.Keys) (edge : Edge) : Prop :=
   ∀ i job receipt, LocalIORow mode keys edge i job receipt → authenticate edge i job receipt →
@@ -62,7 +62,7 @@ def LocalIONativeMeanings (primitives : HistoricalPrimitives) (mode : ProofMode)
     (nextNativeContext edge.source.raw edge.before edge.result.commitments.projection.block edge.result.prepared.era)
     edge.result.prepared ((mode.receiptMode keys.isSome).jobs edge.result.checked.scope) edge.result.receipts
 
-private theorem preparation_resources {sha blake j before cursor time scope}
+theorem preparation_resources {sha blake j before cursor time scope}
     (bound : ∀ plan, MixedBlockCommitments.Staged.preflight cursor = .ok plan →
       MixedBlockCommitments.Staged.ResourceBound plan)
     (ready : MixedBlockValidation.prepareExactM (m := Id) sha blake j before cursor time = .ok scope) :
@@ -95,14 +95,14 @@ private theorem preparation_resources {sha blake j before cursor time scope}
           subst plan
           exact ⟨plan', rfl, count, within⟩
 
-private theorem noteIdealTruth (tree) : NoteTreeStaged.Truthful tree (NoteTreeStaged.idealExchange tree) := by
+theorem noteIdealTruth (tree) : NoteTreeStaged.Truthful tree (NoteTreeStaged.idealExchange tree) := by
   intro q replies ran r mem _
   cases Except.ok.inj ran
   have same := List.mem_singleton.mp mem
   cases same
   rfl
 
-private theorem saplingIdealTruth (tree) : SaplingTreeStaged.Truthful tree (SaplingTreeStaged.idealExchange tree) := by
+theorem saplingIdealTruth (tree) : SaplingTreeStaged.Truthful tree (SaplingTreeStaged.idealExchange tree) := by
   intro q replies ran r mem _
   cases Except.ok.inj ran
   have same := List.mem_singleton.mp mem
@@ -124,7 +124,7 @@ private theorem exactMeanings {primitives context prepared jobs receipts}
         ih shapes.2 fun i j r jm rm good => provider (i+1) j r jm rm good⟩
 
 /-- Read the actual worker return, both inventories and the installed state in
-either Action-checking mode. Native meanings are optional and require issuance
+the selected Action-checking mode. Native meanings are optional and require issuance
 evidence for the successfully shaped rows of this exact return. -/
 theorem attemptWithLocalIronwood_completed {p providers realize mode limit c x} {ok : Checked c x}
     (laws : LocalIOExchanges p providers realize mode)

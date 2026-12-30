@@ -1,0 +1,49 @@
+module
+
+public import Zcash.Validation.Historical.Ironwood.LocalAuthorization
+
+@[expose] public section
+
+namespace Zcash.Runtime.Historical
+
+open Zcash.Validation.Historical
+
+/-- The two comparison strategies retain the native Sapling verdict. -/
+inductive SaplingMode where
+  | native | compareSignatures | compareProofs | fullLocal
+  deriving DecidableEq, BEq
+
+/-- Independent choices for one attempt. Deployment coverage is decided from
+    the prepared scope, never from a CLI flag or the transaction version. -/
+structure AuthorizationMode where
+  action : Ironwood.ProofMode
+  sapling : SaplingMode
+  deriving DecidableEq, BEq
+
+namespace AuthorizationMode
+
+def isFlag (flag : String) : Bool :=
+  Ironwood.ProofMode.isFlag flag ||
+    ["--local-sapling", "--local-groth16", "--local-redjubjub"].contains flag
+
+/-- Select before acquiring keys or opening providers. Unknown, repeated or
+    competing selectors do not designate a fallback mode. -/
+def select (flags : List String) : Option AuthorizationMode := do
+  let (actions, sapling) := flags.partition Ironwood.ProofMode.isFlag
+  let action ← Ironwood.ProofMode.select actions
+  let strategy ← match sapling with
+    | [] => some SaplingMode.native
+    | ["--local-sapling"] => some .fullLocal
+    | ["--local-groth16"] => some .compareProofs
+    | ["--local-redjubjub"] => some .compareSignatures
+    | _ => none
+  return ⟨action, strategy⟩
+
+/-- Retained replay does not collect the Sapling comparison transcript. -/
+def retained (flags : List String) : Option AuthorizationMode := do
+  let mode ← select flags
+  guard (mode.sapling == .native || mode.sapling == .fullLocal)
+  return mode
+
+end AuthorizationMode
+end Zcash.Runtime.Historical

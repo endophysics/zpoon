@@ -48,9 +48,33 @@ theorem Finished.Source.actionSignatures {check keys sha hash before raw receive
   obtain ⟨receipt, owning, _⟩ := site.residualReceipt keys.isSome source.residual
   exact adapter receipt (ActionAuthorization.exact_native_meaning_at meaning owning)
 
+/-- Full checked authorization of every covered site in this exact
+completion, together with the absence of both corresponding native roles. -/
+def Finished.FullActions (out : Finished LocalDecision.check) (raw : ByteArray)
+    (keys : Option SaplingGroth16.Keys) : Prop :=
+  let scope := out.result.checked.scope
+  let jobs := (MixedBlockValidation.ReceiptMode.actionFull keys.isSome).jobs scope
+  ∃ inventory, out.action = some inventory ∧ ∀ site ∈ inventory.val,
+    site.source.Original out.result.prepared out.result.commitments.projection raw ∧
+    ActionAuthorization.SourcePlan Zcash.Primitives.Pallas.group Blake2b256.hash site.source site.plan ∧
+    (input site.source site.plan).Accepted Zcash.Primitives.Ironwood.postNu63 ∧
+    ActionAuthorization.Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan ∧
+    site.source.job ∉ jobs ∧ MixedBlockValidation.residualActionJob scope.prepared.era site.source.job ∉ jobs
+
+theorem Finished.Source.authorizedActions {keys sha hash before raw receivedAt}
+    {out : Finished LocalDecision.check}
+    (source : out.Source .fullLocal keys sha hash before ⟨raw, 0, raw.size⟩ receivedAt)
+    (parent : StateInvariant before) : out.FullActions raw keys := by
+  obtain ⟨inventory, found, full⟩ := source.fullAction
+  have fold := source.fold parent
+  exact ⟨inventory, found, fun site member =>
+    ⟨site.original source.preparation source.prepareBlock fold, site.inputs source.preparation, site.formal,
+      site.localVerification (full site member),
+      site.noNativeAuthorization keys.isSome source.preparation.binding.2.2.2⟩⟩
+
 /-- The selected staged historical finisher retains its complete result,
 including residual checks and the fixed tree interpretations. -/
-theorem historicalLocalIronwood_completed {keys sha hash sinsemilla pedersen before cursor time scope receipts sprout
+theorem historicalLocalIronwood_completed {mode keys sha hash sinsemilla pedersen before cursor time scope receipts sprout
     blake notes sapling job noteJob}
     {history : Zcash.Commitments.History.HashCall → Blake2b256.Batch.Request →
       Except HistoryStaged.Error (List Blake2b256.Batch.Reply)}
@@ -61,9 +85,9 @@ theorem historicalLocalIronwood_completed {keys sha hash sinsemilla pedersen bef
     (ht : ∀ call request replies, history call request = .ok replies →
       Blake2b256.Batch.Truthful hash [request] replies)
     (nt : NoteTreeStaged.Truthful sinsemilla notes) (st : SaplingTreeStaged.Truthful pedersen sapling)
-    (done : finishLocalProofsM (m := Id) LocalDecision.check .localOnly keys blake history notes sapling
+    (done : finishLocalProofsM (m := Id) LocalDecision.check mode keys blake history notes sapling
       job noteJob scope receipts sprout = .ok out) :
-    out.Completed .localOnly keys sha hash sinsemilla pedersen before cursor time :=
+    out.Completed mode keys sha hash sinsemilla pedersen before cursor time :=
   finishLocalProofs_completed original prepared (finishLocalProofsM_success_truthful blake bt history ht notes nt sapling st done)
 
 theorem historicalLocalIronwood_source {keys sha hash sinsemilla pedersen before cursor time scope receipts sprout
@@ -99,6 +123,12 @@ def validateWithLocalIronwoodM [Monad m] (keys : Option SaplingGroth16.Keys) (ba
     (script : ScriptLocal.Profile := {}) (localSprout : Bool := false) : Checker m :=
   validateLocalProofsM LocalDecision.check .localOnly keys backend script localSprout
 
+/-- Use the same concrete checker and local RedPallas validation, with no
+native proof or signature authorization jobs for covered occurrences. -/
+def validateWithLocalAuthorizationM [Monad m] (keys : Option SaplingGroth16.Keys) (backend : Backend m)
+    (script : ScriptLocal.Profile := {}) (localSprout : Bool := false) : Checker m :=
+  validateLocalProofsM LocalDecision.check .fullLocal keys backend script localSprout
+
 /-- A successful staged branch check returns a proof inventory on the exact
 candidate it can install. Staged primitive semantics and the resource domain
 are explicit; no native Action proof interpretation occurs in the result. -/
@@ -109,6 +139,42 @@ theorem validateWithLocalIronwoodM_source {p backend keys script localSprout c x
       (ok.localAction = same ▸ (out.action.map (⟨LocalDecision.check, ·⟩))) ∧
       out.Source .localOnly keys p.sha p.blake c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt :=
   validateLocalProofsM_source contracts success
+
+/-- Both local inventories and the receipt-free authorization of the exact
+staged candidate, before installing its returned child. -/
+theorem validateWithLocalAuthorizationM_completed {p backend keys script localSprout c x}
+    {ok : Checked c x} (contracts : LocalProofExchanges p backend)
+    (success : validateWithLocalAuthorizationM keys backend script localSprout c x = .ok ok) :
+    ∃ (out : Finished LocalDecision.check) (same : out.result = ok.result),
+      (ok.localAuthorization = same ▸ out.sapling) ∧
+      (ok.localAction = same ▸ (out.action.map (⟨LocalDecision.check, ·⟩))) ∧
+      out.Completed .fullLocal keys p.sha p.blake p.sinsemilla p.pedersen
+        c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt ∧
+      (Zcash.Validation.Historical.StateInvariant c.active.state → out.FullActions x.source.raw keys) := by
+  obtain ⟨out, same, sapling, action, done⟩ := validateLocalProofsM_completed contracts success
+  exact ⟨out, same, sapling, action, done, done.source.authorizedActions⟩
+
+/-- Each fresh edge's authorization is read against its actual rechecked
+parent; the theorem does not relabel any part of the common prefix. -/
+theorem Suffix.fullActions {p keys base fresh tip} (suffix : Suffix base fresh tip)
+    (common : RetainedProofs p LocalDecision.check .fullLocal keys base)
+    (checked : ∀ edge ∈ fresh, LocalProofObserved p LocalDecision.check .fullLocal keys edge) :
+    ∀ edge ∈ fresh, ∃ out : Finished LocalDecision.check, out.result = edge.result ∧
+      out.Completed .fullLocal keys p.sha p.blake p.sinsemilla p.pedersen
+        edge.before ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt ∧
+      out.FullActions edge.source.raw keys := by
+  induction suffix with
+  | here => simp
+  | @next earlier parent issued input result suffix ih =>
+    have checkedEarlier : ∀ edge ∈ earlier, LocalProofObserved p LocalDecision.check .fullLocal keys edge :=
+      fun edge mem => checked edge (List.mem_append_left _ mem)
+    intro edge member
+    rcases List.mem_append.mp member with prior | last
+    · exact ih checkedEarlier edge prior
+    · have sameEdge := List.mem_singleton.mp last
+      subst edge
+      obtain ⟨out, same, done⟩ := checked _ member
+      exact ⟨out, same, done, done.source.authorizedActions (suffix.localProofs common checkedEarlier).invariant⟩
 
 end Zcash.Chain.Historical.Branch
 
@@ -130,6 +196,21 @@ theorem publishLocalIronwood {p keys backend script localSprout s ticketKey}
         rewind s.current.generation s.current.active (handles s tip) = .ok base ∧
         Suffix base fresh next ∧ fresh.map Edge.source = (replacement s tip).map Candidate.source ∧
         ∀ edge ∈ fresh, LocalProofObserved p LocalDecision.check .localOnly keys edge :=
+  publishLocalProofs contracts before contenders done
+
+/-- The full-local retained checker revalidates the selected suffix from its
+own common cut. The common prefix retains its original provenance. -/
+theorem publishLocalAuthorization {p keys backend script localSprout s ticketKey}
+    (contracts : LocalProofExchanges p backend)
+    (before : RetainedProofs p LocalDecision.check .fullLocal keys s.current.active)
+    (contenders : ∀ tip ∈ s.tips, RetainedProofs p LocalDecision.check .fullLocal keys tip.path)
+    (done : (publish (validateWithLocalAuthorizationM keys backend script localSprout) s ticketKey).status = .published) :
+    let next := (publish (validateWithLocalAuthorizationM keys backend script localSprout) s ticketKey).book.current.active
+    RetainedProofs p LocalDecision.check .fullLocal keys next ∧
+      ∃ tip base fresh, ticketKey = ticket s tip ∧ Greatest s.tips s.limits s.current.active tip ∧ Matches next tip.path ∧
+        rewind s.current.generation s.current.active (handles s tip) = .ok base ∧
+        Suffix base fresh next ∧ fresh.map Edge.source = (replacement s tip).map Candidate.source ∧
+        ∀ edge ∈ fresh, LocalProofObserved p LocalDecision.check .fullLocal keys edge :=
   publishLocalProofs contracts before contenders done
 
 end Zcash.Chain.Historical.Selection
