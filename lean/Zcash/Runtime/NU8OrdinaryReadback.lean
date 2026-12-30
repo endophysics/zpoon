@@ -7,8 +7,10 @@ import all Zcash.Experimental.NU8.Acceptance.ReadyIO
 import all Zcash.Experimental.NU8.Acceptance.ReadyProofs
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8RedJubjubAttempt
+import all Zcash.Runtime.NU8RedJubjubCollector
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8BatchPublication
+public import Zcash.Runtime.NU8LocalActionCollector
 public import Zcash.Runtime.NU8BatchPublication
 public import Zcash.Runtime.NU8Selection
 public import Zcash.Experimental.NU8.Acceptance.LivePath
@@ -34,8 +36,8 @@ structure Individual (q : Scope) (out : Ready q) where private mk ::
   stages : ObservedValidation backend q out candidate work answers reply authorized trees mmr
   deterministic : out.assurance = .individual
 
-private theorem individual_read {b : Backend IO} {q out s t}
-    (ok : validateM b q s = .ok (.ok out) t) : Nonempty (Individual q out) := by
+private theorem individual_read_backend {b : Backend IO} {q out s t}
+    (ok : validateM b q s = .ok (.ok out) t) : ∃ r : Individual q out, r.backend = b := by
   obtain ⟨c,w,reply,a,trees,mmr,stages,u,v,decision⟩ :=
     validateWithIO_steps (check := readOrdinary b) ok
   unfold readOrdinary at decision
@@ -49,15 +51,15 @@ private theorem individual_read {b : Backend IO} {q out s t}
     exact ⟨⟨b,c,w,r,reply,a,trees,mmr,⟨s,t,ok⟩,
       ⟨stages.domain,stages.prepared,stages.observedHeader,stages.plan,⟨u,l,collect⟩,
         by rw [← same]; exact auth,stages.built,stages.history,stages.same,stages.result,stages.charges,
-        stages.locals⟩,
-      (congrArg Prod.snd eq).symm⟩⟩
+        stages.locals,stages.actions⟩,
+      (congrArg Prod.snd eq).symm⟩,rfl⟩
 
-private theorem individual_profile {b : Backend IO} {q out s t} (localTree : Bool)
+private theorem individual_profile_backend {b : Backend IO} {q out s t} (localTree : Bool)
     (ran : (try (if localTree then ProtocolPedersen.withProfile q (validateM b q) else validateM b q)
       catch _ => pure (.error (.operational "native exchange"))) s = .ok (.ok out) t) :
-    Nonempty (Individual q out) := by
+    ∃ r : Individual q out, r.backend = b := by
   have actual := NU8RedJubjub.catch_success ran
-  apply individual_read (b := b) (s := s) (t := t)
+  apply individual_read_backend (b := b) (s := s) (t := t)
   split at actual
   · unfold ProtocolPedersen.withProfile at actual
     split at actual
@@ -65,9 +67,17 @@ private theorem individual_profile {b : Backend IO} {q out s t} (localTree : Boo
     · split at actual <;> cases actual
   · exact actual
 
+private theorem individual_profile {b : Backend IO} {q out s t} (localTree : Bool)
+    (ran : (try (if localTree then ProtocolPedersen.withProfile q (validateM b q) else validateM b q)
+      catch _ => pure (.error (.operational "native exchange"))) s = .ok (.ok out) t) :
+    Nonempty (Individual q out) := by
+  obtain ⟨r,_⟩ := individual_profile_backend localTree ran
+  exact ⟨r⟩
+
+set_option maxHeartbeats 1000000 in
 theorem ordinary_read {p session traces q out s t}
     (ran : ordinaryAttempt p session traces q s = .ok (.ok out) t) : Nonempty (Individual q out) := by
-  unfold ordinaryAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing at ran
+  unfold ordinaryAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction at ran
   dsimp only at ran
   by_cases conflict : (p.localRedJubjub && p.localSapling.isSome) = true <;>
     simp only [conflict,↓reduceIte] at ran
@@ -83,6 +93,7 @@ theorem ordinary_read {p session traces q out s t}
       by_cases pairedOk : (job == paired) = true
       · simp only [pairedOk,↓reduceIte] at go
         iterate 7 obtain ⟨_,_,_,go⟩ := returned_bind go
+        simp only [Option.isSome_none,Option.isNone_none,Bool.false_or,Bool.true_and] at go
         by_cases selectedSapling : (p.localRedJubjub || p.localSapling.isSome) = true
         · simp only [selectedSapling,↓reduceIte] at go
           obtain ⟨result,_,checked,tail⟩ := returned_bind go
@@ -104,7 +115,8 @@ theorem ordinary_read {p session traces q out s t}
               all_goals
                 replace tail := NU8RedJubjub.skipPure tail
                 obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-                cases tail <;> exact individual_profile p.localPedersen checked
+                cases tail
+                all_goals exact individual_profile p.localPedersen checked
         · simp only [selectedSapling] at go
           by_cases preflight : NU8Acceptance.gateBeforeRecovery p = true <;> simp only [preflight,↓reduceIte] at go
           case' neg =>
@@ -122,7 +134,8 @@ theorem ordinary_read {p session traces q out s t}
               all_goals
                 replace tail := NU8RedJubjub.skipPure tail
                 obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-                cases tail <;> first
+                cases tail
+                all_goals first
                   | exact individual_profile p.localPedersen checked
                   | obtain ⟨_,_,_,checked⟩ := returned_bind checked
                     obtain ⟨r,_,valid,logged⟩ := returned_bind checked
@@ -132,6 +145,132 @@ theorem ordinary_read {p session traces q out s t}
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done
+
+set_option maxHeartbeats 1000000 in
+/-- The selected ordinary arm does not create a conditional certificate, even
+when an owner handle is installed and its current policy is individual. -/
+private theorem action_individual_read {p session traces q out s t check}
+    (ran : NU8Acceptance.attemptWithAction p session traces id none (some (check,none))
+      q s = .ok (.ok out) t) :
+    ∃ r : Individual q out, ∃ job sLog aLog stages log observe trace,
+      r.backend = actionOrdinary p session job sLog aLog stages log observe trace check := by
+  unfold NU8Acceptance.attemptWithAction at ran
+  dsimp only at ran
+  by_cases conflict : (p.localRedJubjub && p.localSapling.isSome) = true <;>
+    simp only [conflict,↓reduceIte] at ran
+  case' pos => cases ran
+  obtain ⟨job,_,_,go⟩ := returned_bind ran
+  cases job with
+  | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
+  | ok job =>
+    obtain ⟨paired,_,_,go⟩ := returned_bind go
+    cases paired with
+    | error e => obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go; cases done
+    | ok paired =>
+      by_cases pairedOk : (job == paired) = true
+      · simp only [pairedOk,↓reduceIte] at go
+        obtain ⟨sLog,_,_,go⟩ := returned_bind go
+        obtain ⟨aLog,_,_,go⟩ := returned_bind go
+        obtain ⟨stages,_,_,go⟩ := returned_bind go
+        obtain ⟨log,_,_,go⟩ := returned_bind go
+        obtain ⟨sapling,_,_,go⟩ := returned_bind go
+        obtain ⟨trace,_,_,go⟩ := returned_bind go
+        obtain ⟨action,_,_,go⟩ := returned_bind go
+        let observe : NU8RedJubjub.Observers :=
+          ⟨fun rows => unless rows.isEmpty do sapling.modify (· ++ rows.toArray.map NU8RedJubjub.render),none⟩
+        let backend := actionOrdinary p session job sLog aLog stages log observe trace check
+        obtain ⟨result,_,checked,tail⟩ := returned_bind go
+        by_cases red : p.localRedJubjub = true <;> simp only [red,↓reduceIte] at tail
+        case' pos => iterate 2 obtain ⟨_,_,_,tail⟩ := returned_bind tail
+        all_goals
+          replace tail := NU8RedJubjub.skipPure tail
+          iterate 4 obtain ⟨_,_,_,tail⟩ := returned_bind tail
+          split at tail
+          case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+          all_goals
+            replace tail := NU8RedJubjub.skipPure tail
+            cases result
+            case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+            all_goals
+              replace tail := NU8RedJubjub.skipPure tail
+              obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
+              cases tail
+              all_goals
+                obtain ⟨r,eq⟩ := individual_profile_backend (b := backend) p.localPedersen checked
+                exact ⟨r,job,sLog,aLog,stages,log,observe,trace,eq⟩
+      · simp only [pairedOk] at go
+        obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
+        cases done
+
+private theorem ordinary_action_gate {run : NU8Acceptance.Engines} {p session log c plan r check}
+    (origin : ∀ limits native trace es rows s t,
+      run.bundles limits native plan trace s = .ok (.ok (es,rows)) t → NU8LocalAction.CheckedBy check es)
+    (collected : Returned (NU8Acceptance.collectWithGate run p session log
+      (fun p rows => pure (ActionLocalSelection.check session p rows)) c plan) (.ok r)) :
+    ActionLocalSelection.check session plan r.shielded = .ok () ∧ NU8LocalAction.CheckedBy check r.shielded := by
+  obtain ⟨_,s,t,ran⟩ := withTransparent_returned collected
+  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  split at ran
+  case' isFalse => obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  all_goals
+    obtain ⟨bundles,_,got,ran⟩ := returned_bind ran
+    obtain ⟨logs,_,_,ran⟩ := returned_bind ran
+    by_cases empty : logs.isEmpty = true <;> simp only [empty,↓reduceIte] at ran
+    case' neg => obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  all_goals
+    cases bundles with
+    | error f => cases ran
+    | ok pair =>
+      obtain ⟨rows,trace⟩ := pair
+      replace ran := NU8RedJubjub.skipPure ran
+      by_cases empty : trace.isEmpty = true <;> simp only [empty,↓reduceIte] at ran
+      case' pos => obtain ⟨_,_,_,ran⟩ := returned_bind ran
+      all_goals
+        cases checked : ActionLocalSelection.check session plan rows with
+        | error f =>
+          simp only [checked] at ran
+          cases ran
+        | ok value =>
+          cases value
+          simp only [checked] at ran
+          replace ran := NU8RedJubjub.skipPure ran
+          obtain ⟨_,_,_,ran⟩ := returned_bind ran
+          obtain ⟨recovered,_,_,ran⟩ := returned_bind ran
+          obtain ⟨_,_,_,ran⟩ := returned_bind ran
+          obtain ⟨_,_,_,ran⟩ := returned_bind ran
+          cases recovered with
+          | error => cases ran
+          | ok _ =>
+            cases (EST.Out.ok.inj ran).1
+            exact ⟨checked,origin _ _ _ _ _ _ _ got⟩
+
+private theorem collect_action_gate {p session log observe trace check c plan r}
+    (collected : Returned (NU8Acceptance.collectLocalActions p session log observe trace check c plan) (.ok r)) :
+    ActionLocalSelection.check session plan r.shielded = .ok () ∧ NU8LocalAction.CheckedBy check r.shielded := by
+  unfold NU8Acceptance.collectLocalActions at collected
+  dsimp only at collected
+  cases chosen : p.workers with
+  | none =>
+    rw [chosen] at collected
+    exact ordinary_action_gate (fun _ _ _ _ _ _ _ => NU8LocalAction.collected) collected
+  | some width =>
+    obtain ⟨s,t,ran⟩ := collected
+    simp only [chosen] at ran
+    obtain ⟨_,_,_,ran⟩ := returned_bind ran
+    obtain ⟨_,u,_,ran⟩ := returned_bind ran
+    obtain ⟨v,entered⟩ := finally_at ran
+    exact ordinary_action_gate (fun _ _ _ _ _ _ _ => NU8LocalAction.collected) ⟨u,v,entered⟩
+
+private theorem actionOrdinary_collect {p session job sLog aLog stages log observe trace check} :
+    (actionOrdinary p session job sLog aLog stages log observe trace check).collect =
+      NU8Acceptance.collectLocalActions p session log observe trace check := by
+  cases sp : p.localPedersen <;> cases ac : p.localSinsemilla <;>
+    simp [actionOrdinary,sp,ac,ProtocolPedersen.withLocalTree,ProtocolSinsemilla.withLocalTree]
+
+theorem Individual.actions {q out} (r : Individual q out) :
+    out.localActions = r.answers.shielded.filterMap MixedShielded.Evidence.action? :=
+  r.stages.actions.trans (authorize_actions r.stages.authorized)
 
 structure Individual.Laws (m : Meaning) {q out} (r : Individual q out) : Prop where
   hashes : Block.Batch.ShaSuccess m.sha (Block.Staged.shaChannel q.input.job r.backend.send)

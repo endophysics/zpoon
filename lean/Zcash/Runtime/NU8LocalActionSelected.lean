@@ -1,0 +1,276 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Runtime.NU8Selection
+import all Zcash.Runtime.NU8RedJubjubAttempt
+import all Zcash.Runtime.NU8RedJubjubPublication
+import all Zcash.Experimental.NU8.Selection.BatchPublication
+import all Zcash.Runtime.NU8PedersenHistorical
+import all Zcash.Experimental.NU8.Selection.Path
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.LocalWork
+import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.LocalReplay
+import all Zcash.Runtime.NU8LocalActionPublication
+public import Zcash.Runtime.NU8LocalActionPublication
+public import Zcash.Runtime.NU8HistoricalStagedIO
+public import Zcash.Runtime.Historical.LocalActionIO
+public import Zcash.Experimental.NU8.Acceptance.Lifecycle.Path
+public import Zcash.Experimental.NU8.Selection.LiveBook
+
+public section
+namespace Zcash.Runtime.NU8LocalAction
+
+open Lean Zcash.Runtime.Historical
+open Zcash.Experimental.NU8 Acceptance Selection Parallel.SpendBatch
+open Zcash.Chain.Historical
+open Zcash.Validation.Historical
+
+abbrev selectedMeaning (p : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck) (m : Meaning) :=
+  ActionLocal.meaning check p.localSapling m
+
+/-- The tree realization used by the selected historical worker; it does not
+choose the receipt or authorization schedule. -/
+def historicalTrees (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (pedersen : Bool)
+    (action sapling : Option (IO.Ref (Array Json))) :=
+  NU8PedersenHistorical.selectedTrees memo pedersen action sapling
+
+/-- The non-injected selector used by the production worker. The one policy
+also controls historical replacement checks. -/
+def validators (old : BranchProbe.Providers) (p : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck)
+    (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (traces : IO.Ref (Array Json)) (limit : Nat) : Validators IO :=
+  NU8Selection.authorizedValidators old p (some check) traces id (fun _ => none) memo limit
+
+private theorem modern_returned {old p check memo traces limit session q out}
+    (ran : Returned ((validators old p check memo traces limit).modern session q) (.ok out)) :
+    Returned (selectedActionAttempt p check session traces q) (.ok out) := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold validators NU8Selection.authorizedValidators NU8Selection.validators at ran
+  dsimp only at ran
+  by_cases cap : q.input.job ≥ limit
+  · simp only [cap,↓reduceIte] at ran
+    cases ran
+  · simp only [cap,↓reduceIte] at ran
+    simpa only [selectedActionAttempt] using NU8RedJubjub.default_tree ran
+
+set_option maxHeartbeats 1000000 in
+private theorem historical_returned {old p check memo traces limit session c x ok}
+    (ran : Returned ((validators old p check memo traces limit).historical session c x) (.ok ok)) :
+    ∃ a s : Option (IO.Ref (Array Json)),
+      Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling} limit
+        (historicalTrees memo p.localPedersen a s) false
+        (some ⟨.fullLocal,check⟩) c x) (.ok ok) := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold validators NU8Selection.authorizedValidators NU8Selection.validators at ran
+  dsimp only at ran
+  obtain ⟨u,v,ran⟩ := NU8RedJubjub.default_tree ran
+  cases hm : p.localPedersen <;> cases memo <;>
+    simp only [hm,Bool.false_eq_true,Option.isSome_none,Option.isSome_some,↓reduceIte] at ran
+  all_goals
+    obtain ⟨action,_,_,ran⟩ := returned_bind ran
+    obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
+    obtain ⟨out,_,entered,ran⟩ := returned_bind ran
+    have same : out = .ok ok := by
+      cases action <;> cases sapling
+      all_goals
+        repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
+        exact (EST.Out.ok.inj ran).1
+    subst out
+    exact ⟨action,sapling,_,_,by
+      simpa only [historicalTrees,NU8PedersenHistorical.selectedTrees,NU8Acceptance.historicalAction,
+        Option.map_some,hm,Bool.false_eq_true,↓reduceIte] using entered⟩
+
+/-- The historical environment interprets only the entered primitive
+exchanges; the actual `.fullLocal` completion is recovered by the staged
+readback. Tree selection is independent of Action authorization. -/
+structure PublicationLaws (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
+    (check : NU8Acceptance.ActionCheck) (m : Meaning) (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) : Prop where
+  modern : Exchanges p check m
+  historical : ∀ action sapling, BranchProbe.LocalIOExchanges (Selection.primitives (selectedMeaning p check m))
+    {old with localSapling := p.localSapling}
+    (historicalTrees memo p.localPedersen action sapling) .fullLocal
+
+/-- Retained prior edges have their original provenance. A historical root
+can contain an earlier native prefix; it is not labelled as full-local. -/
+structure HistoryRoot (p : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck) (m : Meaning)
+    (path : Branch.Path) : Prop where
+  history : Branch.RetainedProofs (Selection.primitives (selectedMeaning p check m)) check .fullLocal p.localSapling path
+  sapling : SaplingTreeValidation.InitialRootAgreement m.pedersen path.state.profile
+  actions : NoteTreeValidation.InitialRootAgreement m.sinsemilla
+
+private theorem HistoryRoot.activated {p check m path} (h : HistoryRoot p check m path)
+    (lane : route ⟨path,[]⟩ = .ok .activation) : Fidelity (selectedMeaning p check m) (embed path.state) := by
+  obtain ⟨sapling,_,hs⟩ := h.history.saplingTree h.sapling
+  obtain ⟨orchard,_,ho⟩ := (h.history.modernTrees h.actions .orchard).1
+  obtain ⟨ironwood,_,hi⟩ := (h.history.modernTrees h.actions .ironwood).1
+  obtain ⟨a,admissible,_,atCut | ⟨nonempty,_⟩⟩ := route_new (.inl lane)
+  · have cut : ActivationCut (embed path.state) := by
+      change path.state.profile.consensus.activations.nu8 = some (path.state.height + 1)
+      exact admissible.2.1.1.trans (congrArg some atCut.2.1.symm)
+    have configured : Configured (embed path.state) := by
+      unfold Configured
+      change (embed path.state).profile.consensus.activations.nu8 = some _ at cut
+      rw [cut]
+      exact (Deployment.enabled_iff ..).mpr (atCut.2.1.symm ▸ admissible)
+    obtain ⟨_,window⟩ := cut.historicalWindow configured
+    exact ⟨⟨sapling,orchard,ironwood⟩,hs,ho,hi,
+      History.historical_prefix_represented (s := embed path.state) (blocks := Branch.occurrences path)
+        cut (Nat.succ_pos _) (Nat.lt_succ_self _) (Nat.le_refl _) window h.history.history⟩
+  · exact (nonempty rfl).elim
+
+/-- Every stored step is the actual returned edge of its own attempt. Trace
+allocations and per-command horizons are not part of retained identity. -/
+inductive Issued (old : BranchProbe.Providers) (p : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck)
+    (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (root : Branch.Path) (session : Nat) : Selection.Path → Prop where
+  | start : Issued old p check memo root session ⟨⟨root,[]⟩,[]⟩
+  | next {path generation x traces limit} (prior : Issued old p check memo root session path)
+      (ok : Selection.Checked ⟨path,generation,session⟩ x)
+      (seen : ObservedEdge (validators old p check memo traces limit) ⟨path,generation,session⟩ x ok.image) :
+      Issued old p check memo root session (Selection.install ok).active
+
+private theorem Issued.rewind {old p check memo root session path generation handles base}
+    (h : Issued old p check memo root session path)
+    (cut : Selection.rewind session generation path handles = .ok base) : Issued old p check memo root session base := by
+  induction handles generalizing path with
+  | nil =>
+    simp only [Selection.rewind,Zcash.Chain.Retained.rewind,Except.ok.injEq] at cut
+    exact cut ▸ h
+  | cons key rest ih =>
+    cases h with
+    | start => simp [Selection.rewind,Zcash.Chain.Retained.rewind,pop] at cut
+    | @next path g x _ _ prior ok checked =>
+      by_cases good : g < generation ∧ x.rank = key
+      · exact ih prior (by simpa [Selection.rewind,Zcash.Chain.Retained.rewind,pop,Selection.install,before,good] using cut)
+      · simp [Selection.rewind,Zcash.Chain.Retained.rewind,pop,Selection.install,before,good] at cut
+
+private theorem Issued.replayed {old p check memo root first xs next traces limit}
+    (ran : Replayed (@Selection.install)
+      (fun c x out => ObservedEdge (validators old p check memo traces limit) c x out.image) first xs next)
+    (basePath : Issued old p check memo root first.session first.active) :
+    Issued old p check memo root first.session next.active := by
+  induction ran with
+  | nil => exact basePath
+  | cons ok edge _ ih => exact ih (.next basePath ok edge)
+
+/-- Historical provenance, actual per-edge Action inventory and the connected
+modern trace of one image, with no evidence transported from another tip. -/
+structure ImageFacts (p : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck) (m : Meaning)
+    (session : Nat) (image : Image) : Prop where
+  past : HistoryRoot p check m image.past
+  activation : image.recent ≠ [] → Fidelity (selectedMeaning p check m) (embed image.past.state)
+  active : Active (selectedMeaning p check m) image.past image.suffix
+  installed : ∀ edge ∈ image.recent, Fidelity (selectedMeaning p check m) edge.before.view →
+    Installed p check m session edge.checked
+
+private theorem ImageFacts.total {p check m session i} (h : ImageFacts p check m session i) :
+    SourceTotal i.past (i.recent.map RetainedCore.Edge.source) i.work := by
+  have base := h.past.history.work
+  by_cases empty : i.recent = []
+  · simpa only [Image.work,Image.phase,empty,List.map_nil] using SourceTotal.base base
+  · rw [work_view]
+    exact (SaplingLifecycle.suffixTotal base (h.activation empty) h.active).1
+
+private theorem paired_history {m past suffix} (start : Fidelity m (embed past.state))
+    (active : Active m past suffix) :
+    ∃ xs, Chain m (embed past.state) xs suffix.state.view ∧
+      xs.map (fun x => (x.request,x.child)) = suffix.records.map
+        (fun e => (scope e.before.view e.issued e.source,e.checked.after)) := by
+  induction active with
+  | root atStart =>
+    unfold Root at atStart
+    subst_vars
+    exact ⟨[],.origin,rfl⟩
+  | next _ _ sound ih =>
+    obtain ⟨xs,trace,order⟩ := ih
+    obtain ⟨_,_,_,_,_,_,_,step⟩ := sound (trace.fidelity start)
+    exact ⟨_,.next trace step,congrArg (_ :: ·) order⟩
+
+/-- Read an arbitrary ordinal of the actual retained image, including a
+non-tip edge. The earlier modern chain is the connected tail of that image. -/
+theorem ImageFacts.edge {p check m session i n edge} (h : ImageFacts p check m session i)
+    (hit : i.recent[n]? = some edge) :
+    ∃ recent, Lifecycle.BranchParent (selectedMeaning p check m) i.past recent edge.before.view ∧
+      recent.map (fun x => (x.request,x.child)) = (i.recent.drop (n+1)).map
+        (fun e => (scope e.before.view e.issued e.source,e.checked.after)) ∧
+      Installed p check m session edge.checked := by
+  have nonempty : i.recent ≠ [] := by intro nil; simp [nil] at hit
+  have start := h.activation nonempty
+  obtain ⟨_,chain,pairs⟩ := paired_history start h.active
+  obtain ⟨earlier,parent,tail⟩ := Lifecycle.branchParentPaired
+    (Lifecycle.Prefix.ofRetained h.past.history h.past.actions) start chain pairs hit
+  exact ⟨earlier,parent,tail,h.installed edge (List.mem_of_getElem? hit) (parent.chain.fidelity start)⟩
+
+theorem Issued.inventory {old p check memo root session path m}
+    (h : Issued old p check memo root session path) (laws : PublicationLaws old p check m memo)
+    (initial : HistoryRoot p check m root) (safe : ¬ TranscriptBad path.image.batch) :
+    ImageFacts p check m session path.image := by
+  induction h with
+  | start => exact ⟨initial,by simp,.root rfl,by simp⟩
+  | @next path g x traces limit _ ok edge ih =>
+    have step : Replayed (@Selection.install)
+        (fun c x out => ObservedEdge (validators old p check memo traces limit) c x out.image)
+        ⟨path,g,session⟩ [x] (Selection.install ok) := .cons ok edge .nil
+    have prior := ih (fun ⟨o,seen,bad⟩ => safe ⟨o,step.batch_mono seen,bad⟩)
+    change ¬ TranscriptBad ok.image.batch at safe
+    change ImageFacts p check m session ok.image
+    generalize ok.image = after at edge safe ⊢
+    cases edge with
+    | historical out _ returned =>
+      obtain ⟨a,s,entered⟩ := historical_returned returned
+      have observed := BranchProbe.attemptWithLocalAction_observed (laws.historical a s) entered
+      obtain ⟨accepted,same,done⟩ := observed
+      have history : Branch.RetainedProofs (Selection.primitives (selectedMeaning p check m)) check
+          .fullLocal p.localSapling (Branch.install out).active :=
+        .step prior.past.history ⟨accepted,same,done⟩
+      have profile : out.result.after.profile = path.image.past.state.profile := by
+        obtain ⟨_,_,_,_,_,_,_,_,_,effects,_⟩ := done.source.transition
+        exact (congrArg (·.after.profile) same).symm.trans
+          (effects.1.trans (congrArg (·.profile) done.source.preparation.binding.1))
+      exact ⟨⟨history,by rw [show (Branch.install out).active.state.profile = _ from profile]; exact prior.past.sapling,
+        prior.past.actions⟩,by simp,.root rfl,by simp⟩
+    | modern out lane _ returned =>
+      have outside : ¬ TranscriptBad out.batch := fun ⟨o,seen,bad⟩ => safe ⟨o,List.mem_append_left _ seen,bad⟩
+      have installed := fun before => selected_installed (modern_returned returned) laws.modern before outside
+      refine ⟨prior.past,fun _ => ?_,.next prior.active out (fun before => ?_),?_⟩
+      · rcases (route_new lane).choose_spec.2.2 with ⟨empty,_,activation⟩ | ⟨active,_⟩
+        · apply prior.past.activated
+          change route path.image = .ok .activation at activation
+          simpa only [← empty] using activation
+        · exact prior.activation active
+      · obtain ⟨b,c,w,r,a,trees,mmr,transition,_,_⟩ := installed before
+        exact ⟨b,c,w,r,a,trees,mmr,transition⟩
+      · intro found member before
+        rcases List.mem_cons.mp member with rfl | earlier
+        · exact installed before
+        · exact prior.installed found earlier before
+
+/-- The successful production publication and every eligible contender are
+interpreted under the exclusion over their actual retained observations.
+It is not enough to exclude a bad event only on the winner. -/
+theorem selected_publication {old p check m memo root traces limit book key result}
+    (laws : PublicationLaws old p check m memo) (initial : HistoryRoot p check m root)
+    (current : Issued old p check memo root book.current.session book.current.active)
+    (candidates : ∀ t ∈ eligible book, Issued old p check memo root book.current.session t.path)
+    (ran : Returned (publishM (validators old p check memo traces limit) book key) result)
+    (success : result.status = .published)
+    (safe : ¬ TranscriptBad ((LiveBook.entries book result).map OwnedEntry.observation)) :
+    ∃ tip, Greatest (roster book) tip ∧ key = ticket book tip ∧ Matches result.book.current.active tip.path ∧
+      ImageFacts p check m book.current.session result.book.current.active.image ∧
+      ∀ t ∈ eligible book, ImageFacts p check m book.current.session t.path.image := by
+  obtain ⟨_,_,ran⟩ := ran
+  obtain ⟨tip,base,next,selected,keyEq,cut,replayed,installed,agrees,_⟩ := publishIO ran success
+  have actual : Issued old p check memo root book.current.session result.book.current.active := by
+    have fresh := Issued.replayed replayed (current.rewind cut)
+    rw [installed]; split <;> exact fresh
+  have outside {i : Image} (sub : i.batchEntries ⊆ LiveBook.entries book result) : ¬ TranscriptBad i.batch := by
+    rw [← i.batchEntries_exact]
+    rintro ⟨o,seen,bad⟩
+    obtain ⟨entry,present,rfl⟩ := List.mem_map.mp seen
+    exact safe ⟨_,List.mem_map_of_mem (sub present),bad⟩
+  have eligibleFacts : ∀ t ∈ eligible book, ImageFacts p check m book.current.session t.path.image := by
+    intro t mem
+    exact (candidates t mem).inventory laws initial
+      (outside fun _ seen => List.mem_append_right _ (List.mem_flatMap.mpr ⟨t,mem,seen⟩))
+  exact ⟨tip,SaplingLifecycle.greatestOfNomination selected (fun t mem => (eligibleFacts t mem).total),keyEq,agrees,
+    actual.inventory laws initial (outside fun _ seen => List.mem_append_left _ seen),eligibleFacts⟩
+
+end Zcash.Runtime.NU8LocalAction

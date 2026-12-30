@@ -1,6 +1,7 @@
 module
 
 import Zcash.Runtime.NU8LocalSaplingSelected
+import Zcash.Runtime.NU8LocalActionSelected
 
 open Zcash.Experimental.NU8 Acceptance SaplingLifecycle Parallel.SpendBatch
 open Zcash.Runtime.NU8LocalSapling Zcash.Runtime.NU8BatchPublication
@@ -65,3 +66,41 @@ example {session records xs} {i j : Nat} {x : SuffixOccurrence} {job : MixedShie
   obtain ⟨edge,found,inventory,owners⟩ := prior.indexed _ _ atBlock
   obtain ⟨a,atReply,kept,_,_⟩ := inventory.at atJob sapling
   exact ⟨edge,a,found,kept,owners _ kept,atReply,rfl,rfl,by rw [atReply]; nofun⟩
+
+section ActionPublication
+open Zcash.Runtime.NU8LocalAction
+
+/-- Read the validated inventory on the actual published edge. The events
+being excluded include losing eligible paths. The selected owner session
+does not come from a field of the asserted `a`. -/
+example {old p check m memo root traces limit book key result}
+    (laws : Zcash.Runtime.NU8LocalAction.PublicationLaws old p check m memo)
+    (initial : HistoryRoot p check m root)
+    (current : Issued old p check memo root book.current.session book.current.active)
+    (candidates : ∀ t ∈ Selection.eligible book, Issued old p check memo root book.current.session t.path)
+    (ran : Returned (Selection.publishM (validators old p check memo traces limit) book key) result)
+    (success : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation))
+    {n : Nat} {edge : RetainedCore.Edge} (hit : result.book.current.active.image.recent[n]? = some edge) :
+    (∃ tip, Selection.Greatest (Selection.roster book) tip ∧ Selection.Matches result.book.current.active tip.path) ∧
+    Installed p check m book.current.session edge.checked ∧
+    ∀ a ∈ edge.checked.localActions, a.residual.owner.session = book.current.session := by
+  obtain ⟨tip,best,_,matchesTip,image,_⟩ :=
+    Zcash.Runtime.NU8LocalAction.selected_publication laws initial current candidates ran success safe
+  obtain ⟨_,_,_,actual⟩ := image.edge hit
+  refine ⟨⟨tip,best,matchesTip⟩,actual,?_⟩
+  obtain ⟨_,_,_,_,_,_,_,_,used,_⟩ := actual
+  intro a mem
+  obtain ⟨_,_,_,_,_,_,owner,_⟩ := used.owner mem
+  exact congrArg (·.session) owner
+
+/-- A charged audit has a reached owner readback but does not publish any
+conditional observations. It needs no bad-event exclusion. -/
+example {p check m session handle q out}
+    (owner : p.batch = some handle) {a : BatchReadback p session handle q out (some (check,.strict))}
+    (reached : Reached a) (laws : Zcash.Runtime.NU8LocalAction.Exchanges p check m)
+    (prior : Fidelity (selectedMeaning p check m) q.before) :
+    Installed p check m session out ∧ out.batch = [] :=
+  audit_installed owner reached laws prior
+
+end ActionPublication
