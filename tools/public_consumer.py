@@ -262,7 +262,8 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
         if name == client_module:
             if name in LEGACY_PROOF_CLIENTS:
                 check_legacy_proof_client(name, header)
-            if runtime_bridge is not None and (not header.is_module or header.prelude or
+            if name in _PUBLICATION_BRIDGES and runtime_bridge is not None and (
+                    not header.is_module or header.prelude or
                     [(edge.module, edge.meta, edge.exported, edge.import_all)
                      for edge in header.imports] != [(runtime_bridge, False, False, False)]):
                 raise ValueError(f"{name} must enter through its single ordinary publication import")
@@ -464,6 +465,7 @@ _NU8_LOCAL_SAPLING_IMPORTS = (
 )
 _PUBLIC_LEGACY_PROOFS = {
     "IronwoodLocalAcceptanceClient": "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+    "IronwoodLocalPublication": "Zcash.Runtime.Historical.LocalPublication",
 }
 _PUBLICATION_BRIDGES = {
     "NU8EquihashRuntime": "Zcash.Runtime.NU8EquihashPublication",
@@ -584,7 +586,8 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    bridge = _PUBLICATION_BRIDGES.get(target)
+    bridge = (_PUBLIC_LEGACY_PROOFS[target] if target == "IronwoodLocalPublication"
+              else _PUBLICATION_BRIDGES.get(target))
     nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)

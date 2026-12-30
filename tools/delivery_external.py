@@ -31,7 +31,16 @@ MODULES = {
 }
 CERTIFICATE = 'sapling_setup_certificate_accelerated'
 LEGACY_PROOF = 'IronwoodLocalAcceptanceClient'
+JOINT = 'IronwoodLocalPublication'
+LIFECYCLE = ('NU8SaplingInputs', 'NU8SaplingLifecycle')
 LOCAL_PUBLICATION = 'NU8LocalPublication'
+REFINED = ('nu8_local_sapling_client', LOCAL_PUBLICATION, 'NU8SaplingLifecycle')
+SITE_INPUTS = {
+    'lean/Zcash/Chain/Historical/SaplingLocalOccurrence.lean':
+        'f16f4f625d7623e20c443d26a81c48ce6d6ba19f64cbd7a60634488e94716ace',
+    'lean/Zcash/Chain/Historical/SaplingLocalLifecycle.lean':
+        '5fad4d3eabdf376170ae647d62958de5a81851143900534e883dea16526ff63a',
+}
 NU8_REFRESH = ('ironwood_client', 'nu8_local_sapling_client', LOCAL_PUBLICATION, 'NU8BatchPublication')
 NU8_REVISION = 'b839bc2207c93c1d279a4358a30b1b5fb838e2f1'
 PREDECESSOR = {
@@ -53,6 +62,9 @@ CIRCUIT_CLIENTS = ('SaplingCircuit', 'SaplingConstruction')
 TARGETS = ('focused_client', 'public_client', 'ironwood_client', 'sapling_proof_client')
 PROOF_IMPORTS = {
     LEGACY_PROOF: 'Zcash.Chain.Historical.Ironwood.LocalAcceptance',
+    JOINT: 'Zcash.Runtime.Historical.LocalPublication',
+    'NU8SaplingInputs': 'Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening',
+    'NU8SaplingLifecycle': 'Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local',
     'SaplingCircuit': 'Zcash.Chain.Historical.SaplingSelectedCircuit',
     'SaplingConstruction': 'Zcash.Pools.Sapling.Circuit.WitnessConstruction',
     'NU8BatchPublication': 'Zcash.Experimental.NU8.Selection.BatchPublication',
@@ -239,6 +251,7 @@ def header(raw):
 
 
 def scan(source, module, start, cache):
+    public_entry = SELECTED_BRIDGE if module == LOCAL_PUBLICATION else PROOF_IMPORTS[JOINT] if module == JOINT else None
     pending, nodes = [(module, start)], {}
     while pending:
         name, relative = pending.pop()
@@ -252,8 +265,8 @@ def scan(source, module, start, cache):
         for edge in node['imports']:
             dependency = edge['module']
             namespace = dependency.partition('.')[0]
-            bridge = module == LOCAL_PUBLICATION and (name.startswith('Zcash.Runtime.') or
-                                                       name == module and dependency == SELECTED_BRIDGE)
+            bridge = public_entry is not None and (name.startswith('Zcash.Runtime.') or
+                                                   name == module and dependency == public_entry)
             forbidden = ('Zcash.Meta',) if bridge else ('Zcash.Runtime', 'Zcash.Meta')
             require(not any(dependency == p or dependency.startswith(p + '.')
                             for p in forbidden), f'non-public import {dependency}')
@@ -269,10 +282,10 @@ def scan(source, module, start, cache):
 
 def target_closure(source, track, target, cache):
     module = MODULES.get(target, target)
-    folder = 'public' if target in MODULES or target == LEGACY_PROOF else 'downstream'
+    folder = 'public' if target in MODULES or target in (LEGACY_PROOF, JOINT) else 'downstream'
     nodes = scan(source, module, f'examples/{folder}/{module}.lean', cache)
     client = nodes[module]
-    legacy = target in ('ironwood_client', LEGACY_PROOF)
+    legacy = target in ('ironwood_client', LEGACY_PROOF, JOINT)
     require(client['module_header'] is not legacy and not client['prelude'], f'{target}: wrong client header')
     imports = [edge for edge in client['imports'] if not edge['implicit']]
     if target == LOCAL_PUBLICATION:
@@ -349,7 +362,7 @@ def client_config(targets, url, revision, link):
                 entry += f'\nmoreLinkArgs = {json.dumps(link)}'
         else:
             entry = f'[[lean_lib]]\nname = "{target}"'
-            if target == LEGACY_PROOF:
+            if target in (LEGACY_PROOF, JOINT):
                 entry += '\nallowNonModules = true'
         lines.append(entry)
     return sha(('\n\n'.join(lines) + '\n').encode())
@@ -529,7 +542,7 @@ def report(path, host, targets, revision, selection, closures, fixtures, *, cons
         module, nodes = MODULES.get(target, target), closures[target]
         require(all(row[key] == value for key, value in metadata.items()) and row['client'] == module and
                 type(row['build_ms']) is int and row['build_ms'] > 0 and
-                (cert or targets == NU8_REFRESH or row['visibility_checked'] is True), f'{host}: inconsistent {target} build observation')
+                (path.name != 'clients.json' or row['visibility_checked'] is True), f'{host}: inconsistent {target} build observation')
         seen = row['sources']
         require(type(seen) is dict and seen.keys() == nodes.keys(), f'{target}: different source closure')
         for name, node in nodes.items():
@@ -580,6 +593,20 @@ def measurements(path, host, runs):
     return dict(seconds=seconds, rssBytes=rss_bytes)
 
 
+def previous_inputs(packet, cache, identities):
+    previous = cache.copy()
+    for path, digest in identities.items():
+        raw = member(packet, 'predecessor/' + path).read_bytes()
+        require(sha(raw) == digest, f'wrong predecessor proof input: {path}')
+        previous[path] = {'source_sha256': digest, **header(raw)}
+    return previous
+
+
+def changed_targets(closures, identities):
+    return {name for name, nodes in closures.items()
+            if any(row['source'] in identities for row in nodes.values())}
+
+
 def check(root, packet, source):
     root = Path(root).resolve()
     packet, source = root / packet, root / source
@@ -603,23 +630,27 @@ def check(root, packet, source):
     selection = input_selection(source)
     cache = {}
     closures = {target: target_closure(source, track, target, cache) for target in targets}
+    # Each workspace is checked against its own source closure. No predecessor
+    # result stands in for a target reached by a changed import.
+    extra = delivery['proofRevisions'][track]
+    require(extra.keys() == ({'lifecycle', 'refined', 'joint'} if track == 'nu8' else {'joint'}) and
+            all(valid_hash(rev, 40) for rev in extra.values()), 'different proof workspace roster')
+    joint = {JOINT: target_closure(source, track, JOINT, cache)}
     if track == 'nu8':
-        # The stronger correspondence sits in the source relation. Validate
-        # the initial reports against their actual inputs, and replace every
-        # client whose transitive imports reach a changed module.
-        revised = {target: closures[target] for target in NU8_REFRESH}
-        affected = {target for target, nodes in closures.items()
-                    if any(node['source'] in PREDECESSOR for node in nodes.values())}
-        require(affected == set(NU8_REFRESH), 'wrong client refresh scope')
-        prior = cache.copy()
-        for path, digest in PREDECESSOR.items():
-            raw = member(packet, 'predecessor/' + path).read_bytes()
-            require(sha(raw) == digest, f'wrong predecessor proof input: {path}')
-            prior[path] = {'source_sha256': digest, **header(raw)}
+        local = {target: target_closure(source, track, target, cache) for target in LIFECYCLE}
+        require(changed_targets(closures | local, SITE_INPUTS) == set(REFINED), 'wrong joint site refresh scope')
+        refined = {target: closures.get(target) or local[target] for target in REFINED}
+        earlier = previous_inputs(packet, cache, SITE_INPUTS)
+        local = {target: target_closure(source, track, target, earlier) for target in LIFECYCLE}
+        revised = {target: target_closure(source, track, target, earlier) for target in NU8_REFRESH}
+        require(changed_targets(closures, PREDECESSOR) == set(NU8_REFRESH), 'wrong client refresh scope')
+        prior = previous_inputs(packet, earlier, PREDECESSOR)
         for target in NU8_REFRESH:
             closures[target] = target_closure(source, track, target, prior)
+    else:
+        require(not changed_targets(closures, SITE_INPUTS), 'main client refresh required')
     umbrella = scan(source, 'Zcash', 'lean/Zcash.lean', cache)
-    require(not any(node['source'] in PREDECESSOR for node in umbrella.values()),
+    require(not changed_targets({'Zcash': umbrella}, PREDECESSOR.keys() | SITE_INPUTS.keys()),
             'client refresh affected the umbrella visibility probe')
     require(umbrella['Zcash']['module_header'] and not any(
         name.startswith(SETUP_EXCLUSIONS) or any(name == prefix or name.startswith(prefix + '.')
@@ -641,6 +672,7 @@ def check(root, packet, source):
             require(native_source[path]['sha256'] == expected, f'different native pairing source: {name}')
     hosts, workspaces, binary_hashes, link_hashes = {}, set(), set(), set()
     for host in HOSTS:
+        previous_hosts = binary_hashes.copy()
         directory = member(packet, host, directory=True)
         console = member(directory, 'clients.log').read_bytes() if track == 'nu8' else None
         clients, workspace, hashes = report(member(directory, 'clients.json'), host, targets, revision,
@@ -660,6 +692,23 @@ def check(root, packet, source):
             workspaces.add(workspace)
             binary_hashes.update(artifacts)
             hosts[host]['revised'] = refreshed
+
+        def supplemental(name, roster, expected):
+            record, place, products = report(member(directory, name + '.json'), host, roster,
+                                              extra[name], selection, expected, fixtures)
+            require(place not in workspaces and not products & previous_hosts,
+                    f'{host}: reused {name} workspace or foreign executable')
+            workspaces.add(place)
+            binary_hashes.update(products)
+            hosts[host][name] = record
+
+        supplemental('joint', (JOINT,), joint)
+        if track == 'nu8':
+            supplemental('lifecycle', LIFECYCLE, local)
+            supplemental('refined', REFINED, refined)
+            for previous in ('lifecycle', 'revised'):
+                old = hosts[host][previous]
+                old['superseded'] = {name: old['targets'].pop(name) for name in REFINED if name in old['targets']}
         if cert_inputs:
             certificate, workspace, hashes = report(member(directory, 'certificate.json'), host, (CERTIFICATE,),
                                                     CERT_REVISIONS[host], selection, closures, cert_inputs)

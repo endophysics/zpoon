@@ -51,6 +51,7 @@ IRONWOOD_LEGACY = frozenset({
 IRONWOOD_LEGACY_WORKERS = frozenset({
     'Zcash.Runtime.Historical.BranchMain', 'Zcash.Runtime.Historical.PedersenBranch',
     'Zcash.Runtime.Historical.RedJubjub.Main',
+    'Zcash.Runtime.Historical.LocalAcceptanceIO', 'Zcash.Runtime.Historical.LocalPublication',
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
 NU8_IRONWOOD_LEGACY = frozenset({
@@ -81,6 +82,7 @@ LEGACY_PUBLIC_CLIENTS = {
         'Zcash.Validation.Historical.Ironwood.Local', 'Zcash.Chain.Historical.Ironwood',
     ),
     'IronwoodLocalAcceptanceClient': ('Zcash.Chain.Historical.Ironwood.LocalAcceptance',),
+    'IronwoodLocalPublication': ('Zcash.Runtime.Historical.LocalPublication',),
 }
 
 

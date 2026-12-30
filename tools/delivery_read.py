@@ -22,6 +22,8 @@ LANES = {
     "nu8-clients": {"nu8"},
     "local-action": {"main"},
     "v7-local": {"nu8"},
+    "action-modes": {"main"},
+    "v7-activation": {"nu8"},
     "sapling-history": {"main"},
     "mixed": {"main"},
     "main": {"main"},
