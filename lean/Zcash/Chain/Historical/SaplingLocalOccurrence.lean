@@ -27,21 +27,24 @@ structure AcceptedSite {keys : Keys} (accepted : LocalAccepted keys) (raw : Byte
 variable {sha hash p before raw time keys} {accepted : LocalAccepted keys}
 
 /-- Select the actual V5/V6 site from the receipt-independent inventory.
-The prepared previous-output vector is derived by the original source fold. -/
-theorem LocalStep.modernSite (step : LocalStep sha hash p before raw time accepted)
+The prepared previous-output vector is derived by the original source fold,
+regardless of which residual jobs the finisher dispatched. -/
+theorem AcceptedSite.modern_of_preparation
+    (prep : MixedBlockValidation.PreparedSource sha hash before ⟨raw, 0, raw.size⟩ time accepted.result.checked.scope)
+    (prepared : prepareBlock before accepted.result.commitments.projection.block time = .ok accepted.result.prepared)
     (parent : StateInvariant before) {ordinal : Nat} {tx : Transaction} {transaction : TxView}
     (atTx : accepted.result.commitments.projection.block.transactions[ordinal]? = some tx)
     (indexed : accepted.result.commitments.projection.view.transactions[ordinal]? = some transaction.supported)
     (present : semanticHasSaplingBundle tx = true) :
     ∃ (source : Occurrence) (checked : Computed keys source),
       source.transaction = transaction ∧ AcceptedSite accepted raw ordinal tx (.modern source checked) := by
-  have prep := step.source.preparation
+  have fold := (prepareBlock_success_foldInvariant _ _ _ _ parent prepared).1
   have sameBlock : accepted.result.prepared.block = accepted.result.commitments.projection.block := prep.binding.2.1
-  have sourceTx := prepareBlock_success_transactions _ _ _ _ step.source.prepareBlock
+  have sourceTx := prepareBlock_success_transactions _ _ _ _ prepared
   rw [sameBlock] at sourceTx
   obtain ⟨_, _, branch, _⟩ := sourceTx tx (List.mem_of_getElem? atTx)
   obtain ⟨source, origin, same, owner, balance, _, member⟩ := SaplingAuthorization.original_of_prepared
-    prep.commitments.projection prep.binding (step.fold parent) atTx indexed branch present
+    prep.commitments.projection prep.binding fold atTx indexed branch present
   obtain ⟨slot, actual, found, selected⟩ := accepted.authorization.atJob member origin.kind
   cases actual with
   | v4 v4 checked =>
@@ -54,6 +57,15 @@ theorem LocalStep.modernSite (step : LocalStep sha hash p before raw time accept
     have eq := Option.some.inj (selected.symm.trans origin.selected)
     subst src
     exact ⟨source, checked, same, ⟨⟨slot, found⟩, atTx, owner ▸ origin.original, owner, origin, balance⟩⟩
+
+theorem LocalStep.modernSite (step : LocalStep sha hash p before raw time accepted)
+    (parent : StateInvariant before) {ordinal : Nat} {tx : Transaction} {transaction : TxView}
+    (atTx : accepted.result.commitments.projection.block.transactions[ordinal]? = some tx)
+    (indexed : accepted.result.commitments.projection.view.transactions[ordinal]? = some transaction.supported)
+    (present : semanticHasSaplingBundle tx = true) :
+    ∃ (source : Occurrence) (checked : Computed keys source),
+      source.transaction = transaction ∧ AcceptedSite accepted raw ordinal tx (.modern source checked) :=
+  AcceptedSite.modern_of_preparation step.source.preparation step.source.prepareBlock parent atTx indexed present
 
 /-- V4 selects its legacy/canonical deployment and each physical Spend row.
 No common-anchor or modern digest assumption enters this selection. -/
@@ -134,11 +146,12 @@ theorem spendAt (selected : AcceptedSite accepted raw ordinal tx site)
     rw [show source.component.anchor = some (spend.anchor, span) from anchor] at agrees
     exact ⟨i, atInput, agrees, rel.nullifier.trans nullifier, rel.cv.external, rel.rk.external⟩
 
-theorem outputAt (selected : AcceptedSite accepted raw ordinal tx site)
-    (step : LocalStep sha hash p before raw time accepted)
+/-- Join an original Output row to the statement at the same physical index.
+This lookup does not use a receipt or require a particular receipt schedule. -/
+theorem outputAt_original (selected : AcceptedSite accepted raw ordinal tx site)
+    (src : MixedBlockProjection.Source sha hash ⟨raw, 0, raw.size⟩ accepted.result.commitments.projection)
     {index : Nat} {cmu : Hash32} (atOutput : tx.saplingCommitments[index]? = some cmu) :
     ∃ i, site.plan.outputs[index]? = some i ∧ decodeBase cmu = some i.cmu ∧ i.Admitted Coordinates.group := by
-  have src := step.source.preparation.commitments.projection
   cases site with
   | v4 source checked =>
     have readback := (transactionReadback src selected.atTx selected.view).2
@@ -155,6 +168,12 @@ theorem outputAt (selected : AcceptedSite accepted raw ordinal tx site)
     obtain ⟨row, rowAt, eq⟩ := modernOutputAt src selected.atTx selected.view atOutput
     obtain ⟨i, atInput, rel⟩ := checked.signatures.fields.outputs.atLeft rowAt
     exact ⟨i, atInput, eq ▸ rel.cmu, rel.cv.external, rel.ephemeral.external⟩
+
+theorem outputAt (selected : AcceptedSite accepted raw ordinal tx site)
+    (step : LocalStep sha hash p before raw time accepted)
+    {index : Nat} {cmu : Hash32} (atOutput : tx.saplingCommitments[index]? = some cmu) :
+    ∃ i, site.plan.outputs[index]? = some i ∧ decodeBase cmu = some i.cmu ∧ i.Admitted Coordinates.group :=
+  selected.outputAt_original step.source.preparation.commitments.projection atOutput
 
 end AcceptedSite
 end Zcash.Validation.Historical.SaplingGroth16

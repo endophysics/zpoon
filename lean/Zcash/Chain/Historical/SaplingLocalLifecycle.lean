@@ -52,9 +52,12 @@ theorem OpenedBundle.contribution (opening : OpenedBundle accepted raw ordinal t
   rw [sourceContributions_sound.sapling, Flow.ofBalance_delta, opening.balance]
 
 /-- This particular bundle's extracted net appears between its actual
-transaction prefix and suffix in the installed block delta. -/
-theorem OpenedBundle.installedBalance (opening : OpenedBundle accepted raw ordinal tx site c r a)
-    {p} (step : LocalStep sha hash p before raw time accepted) (prior : StateInvariant before) :
+transaction prefix and suffix in the installed block delta. Only the
+original prepared fold and installed transition are needed. -/
+theorem OpenedBundle.installedBalance_of_transition (opening : OpenedBundle accepted raw ordinal tx site c r a)
+    (binding : PreparationBinding before accepted.result.commitments.projection.block accepted.result.prepared)
+    (fold : SourcePreparedFold before accepted.result.commitments.projection.block accepted.result.prepared)
+    (transition : SourceCompletionRules accepted.result.prepared accepted.result.completion accepted.result.after) :
     let txs := accepted.result.commitments.projection.block.transactions
     accepted.result.after.sapling.valueBalance = before.sapling.valueBalance -
       ((txs.take ordinal).map Transaction.saplingBalance).sum - (c.project a).net -
@@ -65,14 +68,21 @@ theorem OpenedBundle.installedBalance (opening : OpenedBundle accepted raw ordin
   obtain ⟨bound, eq⟩ := List.getElem?_eq_some_iff.mp atTx
   have split : txs.take ordinal ++ (tx :: txs.drop (ordinal + 1)) = txs := by
     rw [← eq, ← List.drop_eq_getElem_cons bound, List.take_append_drop]
-  obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := step.source.transition
+  obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := transition
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, balance, _⟩ := effects
-  have parentEq : accepted.result.prepared.before = before := step.source.preparation.binding.1
-  rw [balance, parentEq, prepared_sapling_delta (step.fold prior)]
+  rw [balance, binding.1, prepared_sapling_delta fold]
   change _ + -((txs.map Transaction.saplingBalance).sum) = _
   have sum := congrArg (fun ys : List Transaction => (ys.map Transaction.saplingBalance).sum) split
   simp only [List.map_append, List.map_cons, List.sum_append, List.sum_cons, opening.balance] at sum
   omega
+
+theorem OpenedBundle.installedBalance (opening : OpenedBundle accepted raw ordinal tx site c r a)
+    {p} (step : LocalStep sha hash p before raw time accepted) (prior : StateInvariant before) :
+    let txs := accepted.result.commitments.projection.block.transactions
+    accepted.result.after.sapling.valueBalance = before.sapling.valueBalance -
+      ((txs.take ordinal).map Transaction.saplingBalance).sum - (c.project a).net -
+      ((txs.drop (ordinal + 1)).map Transaction.saplingBalance).sum :=
+  opening.installedBalance_of_transition step.source.preparation.binding (step.fold prior) step.source.transition
 
 /-- Exact Spend effect, including the private wire assignment used by the
 opened bundle, and the public proof, signature and installed nullifier. -/
