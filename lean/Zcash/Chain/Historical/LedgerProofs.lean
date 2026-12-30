@@ -248,18 +248,22 @@ theorem SourcePreparedStep.orchard_nonincrease {before : State} {block : Block} 
   rw [installedBalance]
   omega
 
-/-- Refine the selected installation to the complete named ledger inventory.
-Dormant modern slices retain their whole state; source admission and the same
-ordered fold show their monetary deltas are zero. -/
-theorem SourcePreparedStep.installedBalances {before : State} {block : Block} {receivedAt : Nat}
-    {prepared : Prepared} {receipts : List Receipt} {after : State}
-    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+/-- Refine the selected installation to every named ledger coordinate.
+Neither the proof backend nor the receipt schedule enters this consequence. -/
+theorem installedBalances_of_completion {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {completion : Completion} {after : State}
+    (binding : PreparationBinding before block prepared)
+    (admission : SourceBlockAdmission before block receivedAt prepared.era prepared.feeTotal
+      prepared.deferredNetChange prepared.totalSubsidy prepared.nextNsmValueBalance)
+    (transactions : ∀ tx ∈ block.transactions, SourceTransaction before.profile.consensus prepared.era
+      (before.height + 1) block.time tx)
+    (fold : SourcePreparedFold before block prepared)
+    (completed : SourceCompletionRules prepared completion after) :
     SourceInstalledBalances before prepared after := by
-  have supported := step.admission.supportedEra
-  obtain ⟨_, _, completed⟩ := step.completion
+  have supported := admission.supportedEra
   obtain ⟨_, _, _, _, _, _, _, _, turnstile, effects, orchard, orchardMoney, deferredMoney,
     bounded, _, _, ironwood, ironwoodMoney, _, reserveMoney⟩ := completed
-  have bound := step.binding.1
+  have bound := binding.1
   simp only [SourceCompletionEffects, bound] at effects
   obtain ⟨_, _, _, _, _, _, _, _, _, sproutAfter, _, _, _, _, saplingAfter, transparentAfter,
     deferredAfter, _, nsmAfter⟩ := effects
@@ -271,8 +275,8 @@ theorem SourcePreparedStep.installedBalances {before : State} {block : Block} {r
     | false =>
         have untouched : after.orchard = before.orchard := by simpa [active] using installed
         have noBundle : ∀ tx ∈ block.transactions, tx.orchard = none := fun tx mem =>
-          noOrchard_before_nu5 active supported (step.transactions tx mem)
-        simp [untouched, prepared_orchard_absent_delta step.transactionEffects noBundle]
+          noOrchard_before_nu5 active supported (transactions tx mem)
+        simp [untouched, prepared_orchard_absent_delta fold noBundle]
   have ironwoodAfter : after.ironwood.valueBalance = before.ironwood.valueBalance + prepared.ironwoodDelta := by
     simp only [SourceIronwoodEffects, bound] at ironwood
     obtain ⟨_, _, installed⟩ := ironwood
@@ -281,8 +285,8 @@ theorem SourcePreparedStep.installedBalances {before : State} {block : Block} {r
     | false =>
         have untouched : after.ironwood = before.ironwood := by simpa [active] using installed
         have noBundle : ∀ tx ∈ block.transactions, tx.ironwood = none := fun tx mem =>
-          noIronwood_before_nu6_3 active supported (step.transactions tx mem)
-        simp [untouched, prepared_ironwood_absent_delta step.transactionEffects noBundle]
+          noIronwood_before_nu6_3 active supported (transactions tx mem)
+        simp [untouched, prepared_ironwood_absent_delta fold noBundle]
   refine ⟨transparentAfter, sproutAfter, saplingAfter, orchardAfter, ironwoodAfter, deferredAfter,
     nsmAfter, turnstile, ?_, ?_, ?_, ?_, ?_⟩
   · simpa only [bound, ← orchardAfter] using orchardMoney
@@ -295,16 +299,25 @@ theorem SourcePreparedStep.installedBalances {before : State} {block : Block} {r
       transparentAfter, sproutAfter, saplingAfter, orchardAfter, ironwoodAfter, deferredAfter] using
       bounded scope
 
-theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receivedAt : Nat}
+theorem SourcePreparedStep.installedBalances {before : State} {block : Block} {receivedAt : Nat}
     {prepared : Prepared} {receipts : List Receipt} {after : State}
     (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    SourceInstalledBalances before prepared after := by
+  obtain ⟨_, _, completed⟩ := step.completion
+  exact installedBalances_of_completion step.binding step.admission step.transactions step.transactionEffects completed
+
+theorem ledgerDelta_of_balances {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {after : State}
+    (admission : SourceBlockAdmission before block receivedAt prepared.era prepared.feeTotal
+      prepared.deferredNetChange prepared.totalSubsidy prepared.nextNsmValueBalance)
+    (fold : SourcePreparedFold before block prepared)
+    (installed : SourceInstalledBalances before prepared after) :
     SourceLedgerDelta before block prepared.feeTotal after := by
   obtain ⟨coinbase, ordinary, _, amount, _, _, _, txs, insertion, _, _, _, _, _, ordered,
-    _, _, _, _, _, _, fees, sp, sa, or, ir, tr, _, _, _, _⟩ := step.transactionEffects
-  obtain ⟨cb, _, shape, _, _, _, _, claimed, checked, checkedClaim⟩ := step.admission.coinbase
+    _, _, _, _, _, _, fees, sp, sa, or, ir, tr, _, _, _, _⟩ := fold
+  obtain ⟨cb, _, shape, _, _, _, _, claimed, checked, checkedClaim⟩ := admission.coinbase
   have sameCoinbase := (List.cons.inj (shape.symm.trans txs)).1
   subst cb
-  have installed := step.installedBalances
   have cancel := PoolEffects.ordinary_cancel ordered
   have added : amount = (coinbase.outputs.map Output.value).sum := by
     simpa only [Int.zero_add] using PoolEffects.outputInsertion_value insertion
@@ -347,12 +360,12 @@ theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receive
           simpa [SourceCoinbaseClaim, nu6Active] using claim
         dsimp only [loss]
         omega
-  · rw [net, step.admission.deferredNetChange_eq, step.admission.totalSubsidy_eq]
+  · rw [net, admission.deferredNetChange_eq, admission.totalSubsidy_eq]
     dsimp only [loss, totalSubsidy, consensus, height]
     simp only [sourceTotalBlockSubsidy]
     dsimp [consensus, height] at feeSplit
     omega
-  · rw [installed.reserve, step.admission.nextNsm_eq]
+  · rw [installed.reserve, admission.nextNsm_eq]
   · intro nu6Active
     have exact :
         claimed + sourceDeferredNetChange consensus height totalSubsidy =
@@ -360,6 +373,12 @@ theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receive
       simpa [SourceCoinbaseClaim, consensus, height, nu6Active] using claim
     dsimp only [loss]
     omega
+
+theorem SourcePreparedStep.ledgerDelta {before : State} {block : Block} {receivedAt : Nat}
+    {prepared : Prepared} {receipts : List Receipt} {after : State}
+    (step : SourcePreparedStep before block receivedAt prepared receipts after) :
+    SourceLedgerDelta before block prepared.feeTotal after :=
+  ledgerDelta_of_balances step.admission step.transactionEffects step.installedBalances
 
 /-- At a NU6 height before NSM activation, the legacy issued-ledger law remains
 the scheduled-subsidy delta. -/

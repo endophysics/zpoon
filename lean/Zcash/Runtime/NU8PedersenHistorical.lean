@@ -347,14 +347,11 @@ private theorem attemptReturned {old cap use c x ok}
         cases result with
         | error => cases (EST.Out.ok.inj done).1; simp at eq
         | ok accepted =>
-          cases audit : accepted.localAuthorization <;> simp only [audit] at done
-          case' some =>
-            obtain ⟨⟨⟩,_,_,done⟩ := returned_bind done
-          all_goals
-            have same := (EST.Out.ok.inj done).1
-            rcases eq with eq | eq
-            · cases eq; cases same; exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
-            · cases eq; cases same
+          obtain ⟨⟨⟩,_,_,done⟩ := returned_bind done
+          have same := (EST.Out.ok.inj done).1
+          rcases eq with eq | eq
+          · cases eq; cases same; exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
+          · cases eq; cases same
     · rename_i failure w halted
       obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
       obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran

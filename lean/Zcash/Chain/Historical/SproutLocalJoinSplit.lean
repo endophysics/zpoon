@@ -237,7 +237,7 @@ def validateSproutLocalSignatures (p : Interpreters) (mode : LocalSignatureMode)
     let receipts ← (localSignatureReceipts mode scope input.receipts).mapError Failure.finish
     unless script.check receipts do throw scriptAssociation
     let result ← (finishSprout p.blake p.sinsemilla p.pedersen scope ready receipts).mapError Failure.finish
-    pure (Checked.mk result none) : Except Failure (Checked c input))
+    pure (Checked.mk result none none) : Except Failure (Checked c input))
 
 theorem validateSproutLocalSignatures_success {p script mode c x} {ok : Checked c x}
     (done : validateSproutLocalSignatures p mode script c x = .ok ok) :

@@ -6,6 +6,7 @@ public import Zcash.Validation.Historical.ConcreteBlakeExec
 public import Zcash.Validation.Historical.ConcreteEquihash
 public import Zcash.Validation.Historical.SaplingGroth16.LocalFinish
 public import Zcash.Validation.Historical.ScriptLocal
+public import Zcash.Validation.Historical.Ironwood.LocalFinish
 
 @[expose] public section
 
@@ -27,6 +28,7 @@ inductive Failure where
   | prepare (reason : MixedBlockValidation.Error)
   | finish (reason : MixedBlockValidation.Error)
   | localSapling (job : Job) (reason : SaplingFailure)
+  | localAction (reason : Ironwood.LocalAuthorization.Error)
   deriving DecidableEq
 
 def localSaplingFailure : SaplingGroth16.LocalFinishError → Failure
@@ -86,11 +88,17 @@ structure Interpreters where
 `Prepared → Accepted` and no apply-supplied-poststate operation. -/
 structure Checked (c : Controller) (candidate : Candidate) where private mk ::
   result : MixedBlockValidation.Accepted
-  localAuthorization : Option (Σ keys : SaplingGroth16.Keys, SaplingGroth16.LocalChecked keys result.checked.scope)
+  localAuthorization : Option (Ironwood.SaplingInventory result.checked.scope)
+  localAction : Option (Σ check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict,
+    Ironwood.LocalAuthorization.Inventory check result.checked.scope)
 
 private def Checked.ofLocal {keys : SaplingGroth16.Keys} {c candidate}
     (accepted : SaplingGroth16.LocalAccepted keys) : Checked c candidate :=
-  ⟨accepted.result, some ⟨keys, accepted.authorization⟩⟩
+  ⟨accepted.result, some ⟨keys, accepted.authorization⟩, none⟩
+
+private def Checked.ofLocalProofs {check c candidate}
+    (accepted : Ironwood.Finished check) : Checked c candidate :=
+  ⟨accepted.result, accepted.sapling, accepted.action.map (⟨check, ·⟩)⟩
 
 @[no_expose]
 def validate (p : Interpreters) (c : Controller) (candidate : Candidate) :
@@ -100,7 +108,7 @@ def validate (p : Interpreters) (c : Controller) (candidate : Candidate) :
   | .error e => .error (.prepare e)
   | .ok scope => match MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope candidate.receipts with
     | .error e => .error (.finish e)
-    | .ok result => .ok (Checked.mk result none)
+    | .ok result => .ok (Checked.mk result none none)
 
 theorem validate_steps {p c candidate} {accepted : Checked c candidate}
     (success : validate p c candidate = .ok accepted) :
@@ -139,7 +147,7 @@ def validateEquihash (p : Interpreters) (c : Controller) (candidate : Candidate)
     | .ok () =>
       match MixedBlockValidation.finish p.blake p.sinsemilla p.pedersen scope candidate.receipts with
       | .error e => .error (.finish e)
-      | .ok result => .ok (Checked.mk result none)
+      | .ok result => .ok (Checked.mk result none none)
 
 theorem validateEquihash_steps {p c candidate} {accepted : Checked c candidate}
     (success : validateEquihash p c candidate = .ok accepted) :
@@ -193,7 +201,7 @@ def validateM [Monad m] (backend : Backend m) (c : Controller) (candidate : Cand
     x.inspect result
     match result with
     | .error e => return .error (.finish e)
-    | .ok accepted => return .ok (Checked.mk accepted none)
+    | .ok accepted => return .ok (Checked.mk accepted none none)
 
 theorem validateM_steps {backend : Backend Id} {c candidate} {accepted : Checked c candidate}
     (success : validateM backend c candidate = .ok accepted) :
@@ -256,6 +264,63 @@ def validateLocalM [Monad m] (keys : SaplingGroth16.Keys) (backend : Backend m)
       | .ok accepted =>
         calls.inspect (.ok accepted.result)
         return .ok (Checked.ofLocal accepted)
+
+/-- Finish the original preparation with the selected proof route. Staged
+checks and recovery still use the same parent-dependent exchanges. -/
+@[no_expose]
+def validateLocalProofsM [Monad m]
+    (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict)
+    (mode : Ironwood.ProofMode) (keys : Option SaplingGroth16.Keys) (backend : Backend m)
+    (script : ScriptLocal.Profile := {}) (localSprout : Bool := false) : Checker m := fun c candidate => do
+  match ← prepareM backend c candidate.source with
+  | .error e => return .error (.prepare e)
+  | .ok scope =>
+    let ready : Except MixedBlockValidation.Error (Option (MixedBlockValidation.SproutReady scope)) :=
+      if localSprout then some <$> MixedBlockValidation.prepareSprout scope else .ok none
+    match ready with
+    | .error e => return .error (.finish e)
+    | .ok sprout =>
+      let calls ← backend.authorize scope candidate.receipts
+      unless script.check calls.receipts do return .error (.finish (.scriptExecution .association))
+      let result ← Ironwood.finishLocalProofsM check mode keys calls.blake calls.history calls.note calls.sapling
+        backend.job calls.noteJob scope calls.receipts sprout
+      match result with
+      | .error (.sapling e) => return .error (localSaplingFailure (.authorization e))
+      | .error (.action e) => return .error (.localAction e)
+      | .error (.validation e) =>
+        calls.inspect (.error e)
+        return .error (.finish e)
+      | .ok accepted =>
+        calls.inspect (.ok accepted.result)
+        return .ok (Checked.ofLocalProofs accepted)
+
+theorem validateLocalProofsM_steps {check mode keys} {backend : Backend Id} {script localSprout c candidate}
+    {ok : Checked c candidate}
+    (success : validateLocalProofsM check mode keys backend script localSprout c candidate = .ok ok) :
+    ∃ (scope : MixedBlockValidation.Prepared) (sprout : Option (MixedBlockValidation.SproutReady scope))
+      (accepted : Ironwood.Finished check),
+      prepareM backend c candidate.source = .ok scope ∧
+      (let calls := backend.authorize scope candidate.receipts
+       Ironwood.finishLocalProofsM (m := Id) check mode keys calls.blake calls.history calls.note
+         calls.sapling backend.job calls.noteJob scope calls.receipts sprout = .ok accepted) ∧
+      ∃ same : accepted.result = ok.result,
+        ok.localAction = same ▸ (accepted.action.map (⟨check, ·⟩)) := by
+  simp only [validateLocalProofsM, bind, pure] at success
+  split at success
+  · contradiction
+  · rename_i scope ready
+    split at success
+    · contradiction
+    · rename_i sprout sproutReady
+      split at success
+      · split at success
+        · contradiction
+        · contradiction
+        · contradiction
+        · rename_i accepted finished
+          cases Except.ok.inj success
+          exact ⟨scope, sprout, accepted, ready, finished, rfl, rfl⟩
+      · contradiction
 
 theorem validateLocal_steps {keys p c candidate} {ok : Checked c candidate}
     (success : validateLocal keys p c candidate = .ok ok) :
@@ -339,9 +404,9 @@ structure Pending where
   source : Input
   jobs : List Job
 
-def pending (c : Controller) (source : Input) (scope : MixedBlockValidation.Prepared) (localSapling : Bool := false) : Pending :=
-  ⟨c.generation, c.active.state, source,
-    if localSapling then MixedBlockValidation.residualJobs scope else scope.prepared.jobs⟩
+def pending (c : Controller) (source : Input) (scope : MixedBlockValidation.Prepared)
+    (mode : MixedBlockValidation.ReceiptMode := .native) : Pending :=
+  ⟨c.generation, c.active.state, source, mode.jobs scope⟩
 
 def current (c : Controller) (plan : Pending) (token : Nat) (source : Input) : Bool :=
   plan.generation == c.generation && token == plan.generation && decide (source = plan.source) &&
@@ -366,21 +431,20 @@ def covered : List Job → List Job → Bool
   | j :: jobs, expected :: rest =>
     if j == expected then covered jobs rest else covered (j :: jobs) rest
 
-def releaseLive (c : Controller) (plan : Pending) (answer : Outcome) (localSapling : Bool := false) : Outcome :=
+def releaseLive (c : Controller) (plan : Pending) (answer : Outcome)
+    (mode : MixedBlockValidation.ReceiptMode := .native) : Outcome :=
   if answer.failure.isNone then
     match answer.published.active.records.head? with
     | some edge =>
-      let scope := edge.result.checked.scope
-      let jobs := if localSapling then MixedBlockValidation.residualJobs scope else edge.result.prepared.jobs
-      if jobs == plan.jobs then answer else ⟨retire c, some .stale, 0⟩
+      if mode.jobs edge.result.checked.scope == plan.jobs then answer else ⟨retire c, some .stale, 0⟩
     | none => ⟨retire c, some .stale, 0⟩
   else retryCoverage c answer
 
 def resumeM [Monad m] (check : Checker m) (c : Controller) (plan : Pending)
-    (live : LiveCompletion) (localSapling : Bool := false) : m Outcome := do
+    (live : LiveCompletion) (mode : MixedBlockValidation.ReceiptMode := .native) : m Outcome := do
   unless current c plan live.owner live.response.source do return ⟨retire c, some .stale, 0⟩
   unless covered (live.response.receipts.map (·.job)) plan.jobs do
     return ⟨retire c, some (.finish (.completion .receipt)), 0⟩
-  return releaseLive c plan (← switchM check c [] [live.response]) localSapling
+  return releaseLive c plan (← switchM check c [] [live.response]) mode
 
 end Zcash.Chain.Historical.Branch

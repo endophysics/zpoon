@@ -407,7 +407,7 @@ theorem resume_monotone (check : Checker Id) (c : Controller) (plan : Pending) (
   split <;> try exact Nat.le_succ _
   split <;> try exact Nat.le_succ _
   generalize switchM check c [] [live.response] = answer at *
-  simp only [releaseLive, Bool.false_eq_true, ↓reduceIte]
+  simp only [releaseLive]
   split
   · split
     · split <;> first | exact newer | simp [retire]
