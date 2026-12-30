@@ -21,8 +21,9 @@ abbrev World := ST.Internal.Void IO.RealWorld
 def wireFailure : String → Failure := wireError
 
 /-- The actual ordered request planner used by the batch wire. -/
-def requestsFor (p : Parallel.Plan) (limits : Limits) : Except String (List (Request p)) :=
-  p.shielded.zipIdx.mapM (request p limits)
+def requestsFor (p : Parallel.Plan) (limits : Limits) (localSapling : Bool := false) :
+    Except String (List (Request p)) :=
+  p.shielded.zipIdx.mapM (request p limits localSapling)
 
 /-- The exact reached group call, including an owner refusal or a successful
 call preceding a later wire failure. This does not interpret the mutex. -/
@@ -39,7 +40,7 @@ def checkedReply (r : Request p) (answer : Batch.Reply p) : Except Failure (Batc
 
 def ownerReply (e : Batch.Residual) {g : Batch.Group p} :
     Sum (List Authorization.Shielded.Receipt) (Positive g) → Batch.Reply p
-  | .inl receipts => .individual ⟨e.derived,e.proof :: receipts ++ [e.binding]⟩ true
+  | .inl receipts => .individual (.mk e.derived (e.proof :: receipts ++ [e.binding])) true
   | .inr cert => .aggregate g e cert
 
 /-- A completed visit is reconstructed from its reached checks, including
@@ -92,204 +93,148 @@ inductive Visits (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) (full
       (tail : Visits h live full residual rest t u out later) :
       Visits h live full residual ((r,packet) :: rest) s u (out.map (answer :: ·)) (first ++ later)
 
+/-- Run the single native exchange of the local-only route, retaining
+cumulative output debits and the trace rows written before interpretation. -/
+def receiveNative := @receive
+
+/-- A visit may check a local occurrence without sending a native packet,
+or may send exactly one native packet and then visit its framed response. -/
+inductive IncrementalVisit (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
+    (limits : Limits) (native : String) (trace : IO.Ref (List Json))
+    (full residual : ExtraCheck) (gate : NU8LocalSapling.Gate) (r : Request p) :
+    Nat → Array Json → World → Nat → Array Json → World →
+      Except Failure (Batch.Reply p) → List (OwnerCall h live) → Prop
+  | localRow {log : Array Json} (slot : r.packet = none) (reached : gate r.position r.job s = .ok decision t) :
+      IncrementalVisit h live limits native trace full residual gate r used log s used log t
+        (decision.bind fun e => checkedReply r (.individual e false)) []
+  | failed {log : Array Json} (slot : r.packet = some q)
+      (received : receiveNative limits native trace q used log s = .ok (.error f) t) :
+      IncrementalVisit h live limits native trace full residual gate r used log s used log t (.error f) []
+  | nativeRow {log : Array Json} (slot : r.packet = some q)
+      (received : receiveNative limits native trace q used log s = .ok (.ok (packet,used',log')) t)
+      (visited : Visit h live full residual r packet t u out calls) :
+      IncrementalVisit h live limits native trace full residual gate r used log s used' log' u out calls
+
+inductive IncrementalVisits (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
+    (limits : Limits) (native : String) (trace : IO.Ref (List Json))
+    (full residual : ExtraCheck) (gate : NU8LocalSapling.Gate) :
+    List (Request p) → Nat → Array Json → World → World →
+      Except Failure (List (Batch.Reply p)) → List (OwnerCall h live) → Prop
+  | nil {log : Array Json} :
+      IncrementalVisits h live limits native trace full residual gate [] used log s s (.ok []) []
+  | stop {log : Array Json} (head : IncrementalVisit h live limits native trace full residual gate r used log s used' log' t
+      (.error f) calls) :
+      IncrementalVisits h live limits native trace full residual gate (r :: rs) used log s t (.error f) calls
+  | next {log : Array Json} (head : IncrementalVisit h live limits native trace full residual gate r used log s used' log' t
+      (.ok row) first) (tail : IncrementalVisits h live limits native trace full residual gate rs used' log' t u out later) :
+      IncrementalVisits h live limits native trace full residual gate (r :: rs) used log s u
+        (out.map (row :: ·)) (first ++ later)
+
 /-- Exact primitive boundaries from the live collector. A framing failure has
 no visited packets. A row failure retains all earlier reached group calls. -/
 inductive RunTrace (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
     (limits : Limits) (native : String) (trace : IO.Ref (List Json)) (full residual : ExtraCheck) :
-    World → World → Except Failure (List (Batch.Reply p)) → List (OwnerCall h live) → Prop
-  | requests (failed : requestsFor p limits = .error e) :
-      RunTrace h live limits native trace full residual s s (.error (wireFailure "unsupported")) []
+    Option NU8LocalSapling.Gate → World → World → Except Failure (List (Batch.Reply p)) →
+      List (OwnerCall h live) → Prop
+  | requests (failed : requestsFor p limits gate.isSome = .error e) :
+      RunTrace h live limits native trace full residual gate s s (.error (wireFailure "unsupported")) []
   | exchange (built : requestsFor p limits = .ok reqs)
-      (failed : collectWithTrace limits native (reqs.map (·.packet)) trace s = .ok (.error e) t) :
-      RunTrace h live limits native trace full residual s t (.error (wireFailure e)) []
+      (failed : collectWithTrace limits native (reqs.filterMap (·.packet)) trace s = .ok (.error e) t) :
+      RunTrace h live limits native trace full residual none s t (.error (wireFailure e)) []
   | rows (built : requestsFor p limits = .ok reqs)
-      (received : collectWithTrace limits native (reqs.map (·.packet)) trace s = .ok (.ok packets) t)
+      (received : collectWithTrace limits native (reqs.filterMap (·.packet)) trace s = .ok (.ok packets) t)
       (visited : Visits h live full residual (reqs.zip packets) t u out calls) :
-      RunTrace h live limits native trace full residual s u out calls
+      RunTrace h live limits native trace full residual none s u out calls
+  | admission (built : requestsFor p limits true = .ok reqs)
+      (refused : NU8ParallelWire.admit limits.requestBytes 0 (reqs.filterMap (·.packet)) = false) :
+      RunTrace h live limits native trace full residual (some gate) s s (.error (wireFailure "limit")) []
+  | incremental (built : requestsFor p limits true = .ok reqs)
+      (admitted : NU8ParallelWire.admit limits.requestBytes 0 (reqs.filterMap (·.packet)) = true)
+      (visited : IncrementalVisits h live limits native trace full residual gate reqs 0 #[] s t out calls) :
+      RunTrace h live limits native trace full residual (some gate) s t out calls
 
-private theorem io_bind_assoc {x : IO α} {f : α → IO β} {g : β → IO γ} {s : World} :
-    ((x >>= f) >>= g) s = (x >>= fun a => f a >>= g) s := by
-  change EST.bind (EST.bind x f) g s = EST.bind x (fun a => EST.bind (f a) g) s
-  cases hx : x s <;> simp only [EST.bind,hx]
-
-private theorem skipPure {x : α} {f : α → IO β} {s value t}
-    (step : (pure x >>= f) s = .ok value t) : f x s = .ok value t := step
-
-/-- The actual return determines a finite trace of reached primitive decisions.
-This covers all ordinary IO returns, not only successful collection. -/
-theorem wire_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
-    {limits native trace full residual s t result}
-    (ran : run h live limits native trace full residual s = .ok result t) :
-    ∃ calls, RunTrace h live limits native trace full residual s t result calls := by
-  unfold run at ran
-  dsimp only at ran
-  cases built : p.shielded.zipIdx.mapM (request p limits) with
-  | error e =>
-    simp only [built] at ran
-    cases ran
-    exact ⟨[],.requests built⟩
-  | ok requests =>
-    simp only [built] at ran
-    obtain ⟨received,u,exchange,ran⟩ := returned_bind ran
-    cases received with
+private theorem visit_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual r packet s t out}
+    (ran : visit h live full residual r packet s = .ok out t) :
+    ∃ calls, Visit h live full residual r packet s t out calls := by
+  unfold visit at ran
+  cases slot : r.group with
+  | none =>
+    simp only [slot] at ran
+    cases decoded : decodeEvidence packet with
     | error e =>
+      simp only [decoded] at ran
       cases ran
-      exact ⟨[],.exchange built exchange⟩
-    | ok packets =>
-      replace ran := skipPure ran
-      apply Exists.elim ?_ (fun calls visits => ⟨calls,.rows built exchange visits⟩)
-      clear exchange built
-      generalize requests.zip packets = steps at ran ⊢
-      clear! s requests packets
-      suffices reached : ∃ calls out, Visits h live full residual steps u t out calls ∧
-          result = out.map ((#[] : Array (Batch.Reply p)).toList ++ ·) by
-        obtain ⟨calls,out,visits,eq⟩ := reached
-        have same : result = out := by cases out <;> simpa [Except.map] using eq
-        exact ⟨calls,same.symm ▸ visits⟩
-      generalize empty : (#[] : Array (Batch.Reply p)) = acc at ran ⊢
-      clear empty
-      induction steps generalizing u acc result with
-      | nil =>
+      exact ⟨[],.fullDecode slot decoded⟩
+    | ok e =>
+      simp only [decoded] at ran
+      obtain ⟨decision,w,reached,done⟩ := returned_bind ran
+      cases done
+      exact ⟨[],.fullCheck slot decoded reached⟩
+  | some g =>
+    simp only [slot] at ran
+    cases decoded : decodeResidual packet with
+    | error e =>
+      simp only [decoded] at ran
+      cases ran
+      exact ⟨[],.residualDecode slot decoded⟩
+    | ok e =>
+      simp only [decoded] at ran
+      match cards : e.receipts with
+      | [proof,binding] =>
+        simp only [cards] at ran
+        let observed : Batch.Residual := ⟨e.derived,proof,binding⟩
+        cases associated : observed.associated g with
+        | false =>
+          simp only [observed,associated,Bool.false_eq_true,↓reduceIte] at ran
+          cases ran
+          exact ⟨[],.residualForeign slot decoded cards associated⟩
+        | true =>
+          simp only [observed,associated,↓reduceIte] at ran
+          obtain ⟨decision,w,reached,ran⟩ := returned_bind ran
+          cases decision with
+          | error f =>
+            cases ran
+            exact ⟨[],.residualCheck slot decoded cards associated reached⟩
+          | ok u₁ =>
+            cases u₁
+            cases accepted : observed.accepted with
+            | false =>
+              simp only [observed,accepted,Bool.false_eq_true,↓reduceIte] at ran
+              cases ran
+              exact ⟨[],.residualNegative slot decoded cards associated reached accepted⟩
+            | true =>
+              simp only [observed,accepted,↓reduceIte] at ran
+              obtain ⟨owned,x,calling,done⟩ := returned_bind ran
+              let call : OwnerCall h live := ⟨g,w,x,owned,calling⟩
+              cases done
+              exact ⟨[call],.owner call slot decoded cards associated reached accepted⟩
+      | [] | [_] | _ :: _ :: _ :: _ =>
+        simp only [cards] at ran
         cases ran
-        exact ⟨[],.ok [],.nil,by simp [Except.map]⟩
-      | cons step steps ih =>
-        obtain ⟨r,packet⟩ := step
-        simp only [List.forIn_cons] at ran
-        rw [io_bind_assoc] at ran
-        obtain ⟨answer,v,head,tail⟩ := returned_bind ran
-        -- Each early return carries the error in the loop's EarlyReturn state.
-        have failed e (calls : List (OwnerCall h live))
-            (found : Visit h live full residual r packet u v (.error e) calls)
-            (done : answer = .done (some (.error e),acc)) :
-            ∃ calls out, Visits h live full residual ((r,packet) :: steps) u t out calls ∧
-              result = out.map (acc.toList ++ ·) := by
-          subst answer
-          cases tail
-          exact ⟨calls,.error e,.stop found,rfl⟩
-        have passed row (calls : List (OwnerCall h live))
-            (found : Visit h live full residual r packet u v (.ok row) calls)
-            (done : answer = .yield (none,acc.push row)) :
-            ∃ calls out, Visits h live full residual ((r,packet) :: steps) u t out calls ∧
-              result = out.map (acc.toList ++ ·) := by
-          subst answer
-          obtain ⟨later,out,visited,eq⟩ := ih v (acc.push row) tail
-          refine ⟨calls ++ later,out.map (row :: ·),.next found visited,?_⟩
-          cases out <;> simpa [Except.map,Array.toList_push,List.append_assoc] using eq
-        cases slot : r.group with
-        | none =>
-          simp only [slot] at head
-          cases decoded : decodeEvidence packet with
-          | error e =>
-            simp only [decoded] at head
-            cases head
-            exact failed _ [] (.fullDecode slot decoded) rfl
-          | ok e =>
-            simp only [decoded] at head
-            replace head := skipPure head
-            obtain ⟨decision,w,reached,head⟩ := returned_bind head
-            cases decision with
-            | error f =>
-              cases head
-              exact failed _ [] (.fullCheck slot decoded reached) rfl
-            | ok u₁ =>
-              cases u₁
-              replace head := skipPure head
-              cases checked : Batch.check r.position r.job (.individual e false : Batch.Reply p) with
-              | error f =>
-                simp only [checked] at head
-                cases head
-                exact failed _ [] (by simpa [checkedReply,checked,Except.bind,Except.map,Except.mapError]
-                  using Visit.fullCheck slot decoded reached) rfl
-              | ok u₁ =>
-                cases u₁
-                simp only [checked] at head
-                cases head
-                exact passed _ [] (by simpa [checkedReply,checked,Except.bind,Except.map,Except.mapError]
-                  using Visit.fullCheck slot decoded reached) rfl
-        | some g =>
-          simp only [slot] at head
-          cases decoded : decodeResidual packet with
-          | error e =>
-            simp only [decoded] at head
-            cases head
-            exact failed _ [] (.residualDecode slot decoded) rfl
-          | ok e =>
-            simp only [decoded] at head
-            replace head := skipPure head
-            match cards : e.receipts with
-            | [proof,binding] =>
-              simp only [cards] at head
-              let observed : Batch.Residual := ⟨e.derived,proof,binding⟩
-              cases associated : observed.associated g with
-              | false =>
-                simp only [observed,associated] at head
-                cases head
-                exact failed _ [] (.residualForeign slot decoded cards associated) rfl
-              | true =>
-                simp only [observed,associated] at head
-                obtain ⟨decision,w,reached,head⟩ := returned_bind head
-                cases decision with
-                | error f =>
-                  cases head
-                  exact failed _ [] (.residualCheck slot decoded cards associated reached) rfl
-                | ok u₁ =>
-                  cases u₁
-                  cases accepted : observed.accepted with
-                  | false =>
-                    simp only [observed,accepted] at head
-                    cases head
-                    exact failed _ [] (.residualNegative slot decoded cards associated reached accepted) rfl
-                  | true =>
-                    simp only [observed,accepted,↓reduceIte] at head
-                    obtain ⟨owned,x,calling,head⟩ := returned_bind head
-                    let call : OwnerCall h live := ⟨g,w,x,owned,calling⟩
-                    have found := Visit.owner (full := full) call slot decoded cards associated reached accepted
-                    cases owned with
-                    | error e =>
-                      cases head
-                      exact failed _ [call] found rfl
-                    | ok value =>
-                      cases value
-                      case' inl rs => let row := ownerReply observed (Sum.inl rs : _ ⊕ Positive g)
-                      case' inr cert => let row := ownerReply observed (.inr cert)
-                      all_goals
-                        change Visit h live full residual r packet u x (checkedReply r row) [call] at found
-                        replace head := skipPure head
-                        change ((match Batch.check r.position r.job row with
-                          | .error f => pure (.done (some (.error (mixedError f)),acc))
-                          | _ => pure (.yield (none,acc.push row))) :
-                            IO (ForInStep (Option (Except Failure (List (Batch.Reply p))) × Array (Batch.Reply p)))) x = _ at head
-                        cases checked : Batch.check r.position r.job row with
-                        | error f =>
-                          simp only [checked] at head
-                          cases head
-                          exact failed _ [call] (by simpa [checkedReply,checked,Except.map,Except.mapError]
-                            using found) rfl
-                        | ok u₁ =>
-                          cases u₁
-                          simp only [checked] at head
-                          cases head
-                          exact passed _ [call] (by simpa [checkedReply,checked,Except.map,Except.mapError]
-                            using found) rfl
-            | [] | [_] | _ :: _ :: _ :: _ =>
-              simp only [cards] at head
-              cases head
-              exact failed _ [] (.residualCards slot decoded (by simp [cards])) rfl
+        exact ⟨[],.residualCards slot decoded (by simp [cards])⟩
 
-private theorem request_shape {p : Parallel.Plan} {lim j i r}
-    (ran : request p lim (j,i) = .ok r) :
-    (r.job,r.position) = (j,i) ∧ r.group = (select p i).filter Batch.eligible := by
+private theorem request_shape {p : Parallel.Plan} {lim localMode j i r}
+    (ran : request p lim localMode (j,i) = .ok r) :
+    (r.job,r.position) = (j,i) ∧
+      (if localMode && j.pool == .sapling then r.packet = none ∧ r.group = none
+       else r.packet.isSome = true ∧ r.group = (select p i).filter Batch.eligible) := by
   unfold request at ran
-  cases h : NU8RedJubjub.request p.owner.session p.mixed lim i j with
-  | error e => simp [h,bind,Except.bind] at ran
-  | ok packet =>
-    simp only [h,bind,Except.bind,pure,Except.pure,Except.ok.injEq] at ran
+  by_cases isLocal : (localMode && j.pool == .sapling) = true
+  · simp only [isLocal,↓reduceIte,pure,Except.pure,Except.ok.injEq] at ran
     subst r
-    exact ⟨rfl,rfl⟩
+    simp only [isLocal,↓reduceIte,eq_self,and_self]
+  · simp only [isLocal,Bool.false_eq_true,↓reduceIte] at ran
+    cases h : NU8RedJubjub.request p.owner.session p.mixed lim i j with
+    | error e => simp [h,bind,Except.bind] at ran
+    | ok packet =>
+      simp only [h,bind,Except.bind,pure,Except.pure,Except.ok.injEq] at ran
+      subst r
+      simp only [isLocal,Bool.false_eq_true,↓reduceIte,Option.isSome_some,eq_self,and_self]
 
 /-- Request `i` is the frozen `i`th job, including for repeated bytes. -/
-theorem requests_ordered {p : Parallel.Plan} {limits reqs}
-    (built : requestsFor p limits = .ok reqs) :
+theorem requests_ordered {p : Parallel.Plan} {limits localMode reqs}
+    (built : requestsFor p limits localMode = .ok reqs) :
     reqs.map (fun r => (r.job,r.position)) = p.shielded.zipIdx := by
   unfold requestsFor at built
   generalize p.shielded.zipIdx = jobs at built ⊢
@@ -307,8 +252,8 @@ private theorem selected_position {p : Parallel.Plan} {i g} (chosen : select p i
   cases chosen
   rfl
 
-theorem requests_group {p : Parallel.Plan} {limits reqs r g}
-    (built : requestsFor p limits = .ok reqs) (member : r ∈ reqs) (slot : r.group = some g) :
+theorem requests_group {p : Parallel.Plan} {limits localMode reqs r g}
+    (built : requestsFor p limits localMode = .ok reqs) (member : r ∈ reqs) (slot : r.group = some g) :
     r.job = .modern g.modern := by
   unfold requestsFor at built
   obtain ⟨i,hi,atRow⟩ := List.getElem_of_mem member
@@ -316,11 +261,16 @@ theorem requests_group {p : Parallel.Plan} {limits reqs r g}
   have atJob := EthLib.Base.mapM_ok_getElem built i bound
   rw [atRow] at atJob
   have indexed : p.shielded.zipIdx[i] = (p.shielded[i]'(by simpa using bound),i) := by simp
-  change request p limits (p.shielded.zipIdx[i]) = .ok r at atJob
+  change request p limits localMode (p.shielded.zipIdx[i]) = .ok r at atJob
   rw [indexed] at atJob
   have shape := request_shape atJob
   simp only [Prod.mk.injEq] at shape
-  have found := Option.filter_eq_some_iff.mp (shape.2.symm.trans slot)
+  have filtered : r.group = (select p i).filter Batch.eligible := by
+    split at shape
+    · have impossible := shape.2.2.symm.trans slot
+      cases impossible
+    · exact shape.2.2
+  have found := Option.filter_eq_some_iff.mp (filtered.symm.trans slot)
   have position := selected_position found.1
   have physical := Batch.group_at g
   rw [position, List.getElem?_eq_getElem (by simpa using bound)] at physical
@@ -357,5 +307,323 @@ theorem packets_length {limits native jobs trace s t packets}
   · exact frames_length (EST.Out.ok.inj ran).1
   · obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
     exact frames_length (EST.Out.ok.inj ran).1
+
+theorem requests_slot {p : Parallel.Plan} {limits localMode reqs r}
+    (built : requestsFor p limits localMode = .ok reqs) (member : r ∈ reqs) :
+    if localMode && r.job.pool == .sapling then r.packet = none ∧ r.group = none
+    else r.packet.isSome = true := by
+  unfold requestsFor at built
+  generalize p.shielded.zipIdx = jobs at built
+  induction jobs generalizing reqs with
+  | nil => cases built; cases member
+  | cons ji jobs ih =>
+    obtain ⟨first,rest,head,tail,rfl⟩ := EthLib.Base.mapM_cons_ok.mp built
+    rcases List.mem_cons.mp member with rfl | later
+    · obtain ⟨shape,slot⟩ := request_shape head
+      rw [(Prod.mk.inj shape).1]
+      by_cases localRow : (localMode && ji.1.pool == .sapling) = true
+      · simpa only [localRow,↓reduceIte] using slot
+      · simp only [localRow] at slot ⊢
+        exact slot.1
+    · exact ih later tail
+
+theorem native_requests_length {p : Parallel.Plan} {limits reqs}
+    (built : requestsFor p limits = .ok reqs) :
+    (reqs.filterMap (·.packet)).length = reqs.length := by
+  have sent : ∀ r ∈ reqs, (r : Request p).packet.isSome = true := fun r mem => requests_slot built mem
+  clear built
+  induction reqs with
+  | nil => rfl
+  | cons r rs ih =>
+    have packet := sent r (List.mem_cons_self ..)
+    cases has : r.packet with
+    | none => simp only [has,Option.isSome_none,Bool.false_eq_true] at packet
+    | some q =>
+      simp only [List.filterMap_cons,has,List.length_cons,Nat.succ.injEq]
+      exact ih fun r mem => sent r (List.mem_cons_of_mem _ mem)
+
+private theorem bulk_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual reqs packets s t result acc}
+    (lengths : reqs.length = packets.length) (sent : ∀ r ∈ reqs, (r : Request p).packet.isSome = true)
+    (ran : bulk h live full residual acc reqs packets s = .ok result t) :
+    ∃ calls out, Visits h live full residual (reqs.zip packets) s t out calls ∧
+      result = out.map (acc.toList ++ ·) := by
+  induction reqs generalizing acc packets s result with
+  | nil =>
+    simp only [bulk] at ran
+    cases ran
+    exact ⟨[],.ok [],.nil,by simp [Except.map]⟩
+  | cons r rs ih =>
+    cases packets with
+    | nil => simp at lengths
+    | cons packet packets =>
+      have pkt := sent r (List.mem_cons_self ..)
+      cases present : r.packet with
+      | none => simp only [present,Option.isSome_none,Bool.false_eq_true] at pkt
+      | some q =>
+        simp only [bulk,present] at ran
+        obtain ⟨answer,v,visited,tail⟩ := returned_bind ran
+        obtain ⟨calls,visited⟩ := visit_returned visited
+        cases answer with
+        | error f =>
+          cases tail
+          exact ⟨calls,.error f,.stop visited,rfl⟩
+        | ok row =>
+          obtain ⟨later,out,more,eq⟩ := ih (Nat.succ.inj lengths)
+            (fun r mem => sent r (List.mem_cons_of_mem _ mem)) tail
+          refine ⟨calls ++ later,out.map (row :: ·),.next visited more,?_⟩
+          cases out <;> simpa [Except.map,Array.toList_push,List.append_assoc] using eq
+
+private theorem incremental_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate reqs used log s t result acc}
+    (ran : incremental h live limits native trace full residual gate reqs used log acc s = .ok result t) :
+    ∃ calls out, IncrementalVisits h live limits native trace full residual gate reqs used log s t out calls ∧
+      result = out.map (acc.toList ++ ·) := by
+  induction reqs generalizing used log acc s result with
+  | nil =>
+    simp only [incremental] at ran
+    cases ran
+    exact ⟨[],.ok [],.nil,by simp [Except.map]⟩
+  | cons r rs ih =>
+    simp only [incremental] at ran
+    have finish {answer v used' log' calls}
+        (seen : IncrementalVisit h live limits native trace full residual gate r used log s used' log' v
+          answer calls) (tail : (match (generalizing := false) answer with
+            | .error f => pure (.error f)
+            | .ok row => incremental h live limits native trace full residual gate rs used' log' (acc.push row) :
+            IO (Except Failure (List (Batch.Reply p)))) v = .ok result t) :
+        ∃ calls out, IncrementalVisits h live limits native trace full residual gate (r :: rs) used log s t out calls ∧
+          result = out.map (acc.toList ++ ·) := by
+      cases answer with
+      | error f =>
+        cases tail
+        exact ⟨calls,.error f,.stop seen,rfl⟩
+      | ok row =>
+        obtain ⟨later,out,more,eq⟩ := ih tail
+        refine ⟨calls ++ later,out.map (row :: ·),.next seen more,?_⟩
+        cases out <;> simpa [Except.map,Array.toList_push,List.append_assoc] using eq
+    cases slot : r.packet with
+    | none =>
+      simp only [slot] at ran
+      obtain ⟨answer,v,checked,tail⟩ := returned_bind ran
+      unfold localVisit at checked
+      obtain ⟨decision,w,reached,checked⟩ := returned_bind checked
+      cases checked
+      exact finish (answer := _) (v := v) (.localRow slot reached) tail
+    | some q =>
+      simp only [slot] at ran
+      obtain ⟨received,v,read,tail⟩ := returned_bind ran
+      cases received with
+      | error f =>
+        cases tail
+        exact ⟨[],.error f,.stop (.failed slot read),rfl⟩
+      | ok payload =>
+        obtain ⟨packet,used',log'⟩ := payload
+        obtain ⟨answer,w,visited,tail⟩ := returned_bind tail
+        obtain ⟨calls,seen⟩ := visit_returned visited
+        exact finish (answer := answer) (v := w) (.nativeRow slot read seen) tail
+
+/-- All typed returns, including a late local refusal or failure after a
+charged Action row, retain the exact sequence of earlier owner calls. -/
+theorem wire_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate s t result}
+    (ran : run h live limits native trace full residual gate s = .ok result t) :
+    ∃ calls, RunTrace h live limits native trace full residual gate s t result calls := by
+  unfold run at ran
+  cases built : requestsFor p limits gate.isSome with
+  | error e =>
+    change p.shielded.zipIdx.mapM (request p limits gate.isSome) = _ at built
+    simp only [built] at ran
+    cases ran
+    exact ⟨[],.requests built⟩
+  | ok reqs =>
+    have h := built
+    change p.shielded.zipIdx.mapM (request p limits gate.isSome) = _ at h
+    simp only [h] at ran
+    cases gate with
+    | none =>
+      obtain ⟨received,u,exchange,ran⟩ := returned_bind ran
+      cases received with
+      | error e =>
+        cases ran
+        exact ⟨[],.exchange built exchange⟩
+      | ok packets =>
+        have length := (native_requests_length built).symm.trans (packets_length exchange).symm
+        obtain ⟨calls,out,visits,same⟩ := bulk_returned length (fun r mem => requests_slot built mem) ran
+        have eq : result = out := by cases out <;> simpa [Except.map] using same
+        exact ⟨calls,eq.symm ▸ RunTrace.rows built exchange visits⟩
+    | some gate =>
+      cases admissible : NU8ParallelWire.admit limits.requestBytes 0 (reqs.filterMap (·.packet)) with
+      | false =>
+        simp only [admissible,Bool.false_eq_true,↓reduceIte] at ran
+        cases ran
+        exact ⟨[],.admission built admissible⟩
+      | true =>
+        simp only [admissible,↓reduceIte] at ran
+        obtain ⟨calls,out,visits,same⟩ := incremental_returned ran
+        have eq : result = out := by cases out <;> simpa [Except.map] using same
+        exact ⟨calls,eq.symm ▸ RunTrace.incremental built admissible visits⟩
+
+private theorem checkedReply_value {p : Parallel.Plan} {r : Request p} {row actual}
+    (ok : checkedReply r row = .ok actual) : row = actual := by
+  unfold checkedReply at ok
+  cases h : Batch.check r.position r.job row
+  · simp only [h,Except.mapError,Except.map] at ok
+    cases ok
+  · exact Except.ok.inj (by simpa only [h,Except.mapError,Except.map] using ok)
+
+private theorem Visit.aggregate_owner {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual r packet s t calls} {g : Batch.Group p} {e : Batch.Residual} {cert : Positive g}
+    (v : Visit h live full residual r packet s t (.ok (.aggregate g e cert)) calls) :
+    Returned (NU8BatchOwner.run h live g) (.ok (.inr cert)) := by
+  generalize he : (Except.ok (.aggregate g e cert) : Except Failure (Batch.Reply p)) = answer at v
+  cases v
+  case fullCheck =>
+    rename_i e₀ decision slot decoded reached
+    cases hd : decision with
+    | error f => simp [hd,Except.bind] at he
+    | ok u =>
+      have impossible := checkedReply_value (by simpa only [hd,Except.bind] using he.symm)
+      cases impossible
+  case owner =>
+    rename_i e₀ proof binding call slot decoded cards associated reached accepted
+    cases hc : call.result with
+    | error f => simp [hc,Except.bind] at he
+    | ok a =>
+      cases a with
+      | inl rs =>
+        have impossible := checkedReply_value (by simpa only [hc,Except.bind,ownerReply] using he.symm)
+        cases impossible
+      | inr positive =>
+        have exactRow := checkedReply_value (by simpa only [hc,Except.bind] using he.symm)
+        simp only [ownerReply] at exactRow
+        cases exactRow
+        exact ⟨call.atWorld,call.afterWorld,hc ▸ call.returned⟩
+  all_goals cases he
+
+private def OwnerReplies (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) :
+    Except Failure (List (Batch.Reply p)) → Prop
+  | .error _ => True
+  | .ok rows => ∀ (g : Batch.Group p) (e : Batch.Residual) (cert : Positive g),
+      .aggregate g e cert ∈ rows → Returned (NU8BatchOwner.run h live g) (.ok (.inr cert))
+
+private theorem OwnerReplies.prepend {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {out : Except Failure (List (Batch.Reply p))} {row}
+    (tail : OwnerReplies h live out)
+    (head : ∀ (g : Batch.Group p) (e : Batch.Residual) (cert : Positive g),
+      row = .aggregate g e cert → Returned (NU8BatchOwner.run h live g) (.ok (.inr cert))) :
+    OwnerReplies h live (out.map (row :: ·)) := by
+  cases out with
+  | error => trivial
+  | ok rows =>
+    intro g e cert seen
+    rcases List.mem_cons.mp seen with here | later
+    · exact head g e cert here.symm
+    · exact tail g e cert later
+
+private theorem Visits.owner_replies {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {full residual steps s t out calls}
+    (v : Visits h live full residual steps s t out calls) : OwnerReplies h live out := by
+  induction v with
+  | nil => intro _ _ _ seen; cases seen
+  | stop => trivial
+  | next head _ ih => exact ih.prepend fun _ _ _ eq => (eq ▸ head).aggregate_owner
+
+private theorem IncrementalVisit.aggregate_owner {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate r used log s used' log' t calls}
+    {g : Batch.Group p} {e : Batch.Residual} {cert : Positive g}
+    (v : IncrementalVisit h live limits native trace full residual gate r used log s used' log' t
+      (.ok (.aggregate g e cert)) calls) : Returned (NU8BatchOwner.run h live g) (.ok (.inr cert)) := by
+  generalize he : (Except.ok (.aggregate g e cert) : Except Failure (Batch.Reply p)) = out at v
+  cases v with
+  | failed => cases he
+  | nativeRow _ _ head => exact Visit.aggregate_owner (he.symm ▸ head)
+  | localRow slot reached =>
+    rename_i decision
+    cases hd : decision with
+    | error f => simp [hd,Except.bind] at he
+    | ok e =>
+      have impossible := checkedReply_value (by simpa only [hd,Except.bind] using he.symm)
+      cases impossible
+
+private theorem IncrementalVisits.owner_replies {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate reqs used log s t out calls}
+    (v : IncrementalVisits h live limits native trace full residual gate reqs used log s t out calls) :
+    OwnerReplies h live out := by
+  induction v with
+  | nil => intro _ _ _ seen; cases seen
+  | stop => trivial
+  | next head _ ih => exact ih.prepend fun _ _ _ eq => (eq ▸ head).aggregate_owner
+
+/-- A published aggregate row was returned by this invocation's actual
+owner token, whether native framing was bulk or interleaved with Sapling. -/
+theorem RunTrace.owner_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate s t rows calls}
+    (run : RunTrace h live limits native trace full residual gate s t (.ok rows) calls)
+    {g : Batch.Group p} {e : Batch.Residual} {cert : Positive g}
+    (seen : .aggregate g e cert ∈ rows) : Returned (NU8BatchOwner.run h live g) (.ok (.inr cert)) := by
+  cases run with
+  | rows _ _ v => exact v.owner_replies g e cert seen
+  | incremental _ _ v => exact v.owner_replies g e cert seen
+
+private theorem IncrementalVisit.local_evidence {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate r used log s used' log' t calls row}
+    (visit : IncrementalVisit h live limits native trace full residual gate r used log s used' log' t (.ok row) calls)
+    (withoutPacket : r.packet = none) :
+    ∃ e, row = .individual e false ∧ gate r.position r.job s = .ok (.ok e) t := by
+  generalize he : (Except.ok row : Except Failure (Batch.Reply p)) = answer at visit
+  cases visit with
+  | failed slot => rw [withoutPacket] at slot; cases slot
+  | nativeRow slot => rw [withoutPacket] at slot; cases slot
+  | localRow slot reached =>
+    rename_i decision
+    cases decision with
+    | error f => cases he
+    | ok e => exact ⟨e,(checkedReply_value he.symm).symm,reached⟩
+
+private theorem IncrementalVisits.local_at {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate reqs used log s t out calls}
+    (v : IncrementalVisits h live limits native trace full residual gate reqs used log s t out calls) :
+    ∀ (rows : List (Batch.Reply p)), out = .ok rows →
+      ∀ {i : Nat} {r : Request p}, reqs[i]? = some r → r.packet = none →
+      ∃ e, rows[i]? = some (.individual e false) ∧ Returned (gate r.position r.job) (.ok e) := by
+  induction v with
+  | nil => intro _ _ _ _ absent; cases absent
+  | stop => intro _ no; cases no
+  | next head tail ih =>
+    rename_i row first rs u out later log
+    intro rows ok i r found noPacket
+    cases out with
+    | error => cases ok
+    | ok rest =>
+      cases ok
+      cases i with
+      | zero =>
+        cases Option.some.inj found
+        obtain ⟨e,eq,got⟩ := head.local_evidence noPacket
+        exact ⟨e,congrArg some eq,_,_,got⟩
+      | succ i => exact ih rest rfl found noPacket
+
+/-- Every originally scheduled Sapling job on a successful local-only route
+ran the selected gate, without making a native authorization call for that
+job. Its result occupies that same position in the successful wire output. -/
+theorem RunTrace.local_at {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
+    {limits native trace full residual gate s t rows calls}
+    (run : RunTrace h live limits native trace full residual (some gate) s t (.ok rows) calls)
+    {i j} (jobAt : p.shielded[i]? = some j) (sapling : j.pool = .sapling) :
+    ∃ e, rows[i]? = some (.individual e false) ∧ Returned (gate i j) (.ok e) := by
+  cases run with
+  | incremental built admitted reached =>
+    rename_i reqs
+    have order := congrArg (·[i]?) (requests_ordered built)
+    simp only [List.getElem?_map,List.getElem?_zipIdx,jobAt,Nat.zero_add,Option.map_some] at order
+    cases reqAt : reqs[i]? with
+    | none => simp only [reqAt,Option.map_none] at order; cases order
+    | some r =>
+      simp only [reqAt,Option.map_some,Option.some.injEq,Prod.mk.injEq] at order
+      have slot := requests_slot built (List.mem_of_getElem? reqAt)
+      simp only [order.1,sapling,beq_self_eq_true,Bool.and_true,↓reduceIte] at slot
+      obtain ⟨e,reply,run⟩ := reached.local_at _ rfl reqAt slot.1
+      exact ⟨e,reply,by simpa only [order.1,order.2] using run⟩
 
 end Zcash.Runtime.NU8BatchWire
