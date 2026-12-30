@@ -146,22 +146,23 @@ private def useLocal (check : Zcash.Primitives.Ironwood.Input → Ironwood.Local
     (mode : Ironwood.ProofMode) (keys : Option SaplingGroth16.Keys) : LocalAuthorization where
   mode := mode.receiptMode keys.isSome
   actionMode := match mode with | .native => none | _ => some mode.name
+  Evidence := Ironwood.Finished check
+  accepted := Ironwood.Finished.result
+  observe := fun accepted => {
+    sapling := (accepted.sapling.map fun item => localObservation item.snd).getD (.arr #[])
+    action := (accepted.action.map (Zcash.Runtime.Historical.Ironwood.observation mode)).getD (.arr #[]) }
   staged := fun blake history notes sapling job noteJob scope receipts sprout => do
     match ← Ironwood.finishLocalProofsM check mode keys blake history notes sapling job noteJob scope receipts sprout with
-    | .ok accepted =>
-      return .ok (accepted.result, {
-        sapling := (accepted.sapling.map fun item => localObservation item.snd).getD (.arr #[])
-        action := (accepted.action.map (Zcash.Runtime.Historical.Ironwood.observation mode)).getD (.arr #[]) })
+    | .ok accepted => return .ok accepted
     | .error (.validation e) => return .error e
     | .error (.sapling (.association job)) => throw (atJob "association" "local-sapling" job)
     | .error (.sapling (.authorization job e)) => throw (grothFailure "proof-invalid" job e)
     | .error (.action e) =>
       let (kind, code, detail) := Zcash.Runtime.Historical.Ironwood.failure e
       throw { failure := (kind, code), detail := some detail }
-  replay := fun hash sinsemilla pedersen scope receipts sprout => do
-    let accepted ← (Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen scope receipts sprout).mapError
+  replay := fun hash sinsemilla pedersen scope receipts sprout =>
+    (Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen scope receipts sprout).mapError
       fun _ => "local authorization finisher refused"
-    return accepted.result
 
 private def selectedKeys : IO SaplingGroth16.Keys := do
   let load := fun kind => IO.ofExcept ((Zcash.Primitives.Groth16.selectedKey kind).mapError fun e =>
