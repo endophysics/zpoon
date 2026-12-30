@@ -2283,6 +2283,9 @@ import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs
 import all Zcash.Validation.Historical.ConcreteEquihash
 import all Zcash.Validation.Historical.ConcreteSproutCompletionProofs
+import all Zcash.Validation.Historical.Ironwood.Input
+import all Zcash.Validation.Historical.Ironwood.LocalAuthorization
+import all Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Zcash.Validation.Historical.Ironwood.Selected
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs

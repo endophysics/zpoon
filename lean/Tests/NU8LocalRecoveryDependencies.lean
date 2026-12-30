@@ -2220,6 +2220,7 @@ import all Zcash.Experimental.NU8.Acceptance.History
 import all Zcash.Experimental.NU8.Acceptance.HistoryProofs
 import all Zcash.Experimental.NU8.Acceptance.LocalRecovery
 import all Zcash.Experimental.NU8.Acceptance.LocalRecoverySource
+import all Zcash.Experimental.NU8.Acceptance.LocalSaplingCheck
 import all Zcash.Experimental.NU8.Acceptance.MixedShielded
 import all Zcash.Experimental.NU8.Acceptance.MixedShieldedAction
 import all Zcash.Experimental.NU8.Acceptance.MixedShieldedFinish
@@ -2631,6 +2632,7 @@ import all Zcash.Primitives.Groth16.Keys
 import all Zcash.Primitives.Groth16.Types
 import all Zcash.Primitives.Groth16.Verifier.Accumulator
 import all Zcash.Primitives.Groth16.Verifier.Exec
+import all Zcash.Primitives.Ironwood.Input
 import all Zcash.Primitives.Jubjub.GroupHash
 import all Zcash.Primitives.Jubjub.GroupHash.Generators
 import all Zcash.Primitives.Jubjub.GroupHash.SignatureBases
@@ -2655,6 +2657,7 @@ import all Zcash.Primitives.Pedersen.Proofs
 import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec
 import all Zcash.Primitives.RedJubjub
+import all Zcash.Primitives.RedJubjub.Protocol
 import all Zcash.Primitives.RedPallas.Exec
 import all Zcash.Primitives.RedPallas.Proofs
 import all Zcash.Primitives.RedPallas.Relation
@@ -2673,6 +2676,7 @@ import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
+import all Zcash.Runtime.Historical.Ironwood
 import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.NoteTree
@@ -2699,6 +2703,7 @@ import all Zcash.Runtime.NU8LegacyRetention
 import all Zcash.Runtime.NU8LegacyWork
 import all Zcash.Runtime.NU8LocalRecoveryIO
 import all Zcash.Runtime.NU8LocalRecoveryPublication
+import all Zcash.Runtime.NU8LocalSapling
 import all Zcash.Runtime.NU8MixedShieldedWire
 import all Zcash.Runtime.NU8OldScript
 import all Zcash.Runtime.NU8PQDiagnosis
@@ -2813,6 +2818,9 @@ import all Zcash.Validation.Historical.ConcreteRecovery
 import all Zcash.Validation.Historical.ConcreteShaExec
 import all Zcash.Validation.Historical.ConcreteSinsemilla
 import all Zcash.Validation.Historical.ConcreteSproutCompletionProofs
+import all Zcash.Validation.Historical.Ironwood.Input
+import all Zcash.Validation.Historical.Ironwood.LocalAuthorization
+import all Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Zcash.Validation.Historical.JoinSplitMeaning
 import all Zcash.Validation.Historical.JoinSplitPlan.Ed25519
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
