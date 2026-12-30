@@ -10,6 +10,8 @@
       "Zcash.Primitives.Historical.SourceNativeJobBinding",
       "Zcash.Primitives.Historical.SourceOrchardVerification",
       "Zcash.Primitives.Historical.SourceIronwoodVerification",
+      "Zcash.Primitives.Historical.SourceOrchardSignatures",
+      "Zcash.Primitives.Historical.SourceIronwoodSignatures",
       "Zcash.Primitives.Historical.SourceNativeJob"
     ]
   },
@@ -161,6 +163,19 @@
           ]
         },
         {
+          "id": "route:zebra:action-signatures",
+          "entry_point": "Session::execute_one -> Session::verify_action_bundle -> verify_action_signatures",
+          "field_refs": ["primitive:orchard-signatures", "primitive:ironwood-signatures"],
+          "job_refs": ["job:orchard-signatures", "job:ironwood-signatures"],
+          "selection": "Supported NU6.3 and NU7 Orchard and Ironwood bundles in the local Action proof mode. Native SpendAuth for every Action and the bundle binding signature remain required. This route does not execute or assert aggregate proof verification.",
+          "shared_dependency_note": "Uses Zebra transaction, digest, key derivation and signature operations. Exact association and signature counts are checked by Lean; successful native signature meaning remains a provider premise.",
+          "source_markers": [
+            {"path": "crates/offline-native/src/historical/nu5_primitives.rs", "contains": ["async fn execute_one(", "fn verify_action_bundle("]},
+            {"path": "lean/Zcash/Validation/Historical/MixedBlockValidationSpec.lean", "contains": ["def residualActionJob", "kind := .orchardSignatures", "kind := .ironwoodSignatures"]},
+            {"path": "lean/Zcash/Runtime/Historical/Protocol.lean", "contains": ["18 => pure .orchardSignatures", "19 => pure .ironwoodSignatures"]}
+          ]
+        },
+        {
           "id": "route:zebra:scripts",
           "entry_point": "nu5_primitives::Session::scripts -> zebra_script::CachedFfiTransaction::is_valid -> libzcash_script::CxxInterpreter",
           "field_refs": ["primitive:scripts"],
@@ -233,7 +248,9 @@
     {"id": "job:orchard-coinbase-recovery", "constructor": "orchardCoinbaseRecovery", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:orchard-coinbase-recovery"], "source_clause": "orchardCoinbaseRecovery returns exactly receipt.recoveredOutputs."},
     {"id": "job:ironwood-verify", "constructor": "ironwoodVerify", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:ironwood-proofs-and-authorization"], "source_clause": "SourceIronwoodVerification binds PostNu63 circuit selection, bundle, previous outputs, and receipt sigops."},
     {"id": "job:ironwood-append", "constructor": "ironwoodAppend", "source_meaning": "SourceNativeJob", "field_refs": ["primitive:ironwood-append"], "source_clause": "ironwoodAppend returns the receipt root and frontier."},
-    {"id": "job:ironwood-coinbase-recovery", "constructor": "ironwoodCoinbaseRecovery", "field_refs": ["primitive:ironwood-coinbase-recovery"], "source_meaning": "SourceNativeJob", "source_clause": "ironwoodCoinbaseRecovery returns exactly receipt.recoveredOutputs."}
+    {"id": "job:ironwood-coinbase-recovery", "constructor": "ironwoodCoinbaseRecovery", "field_refs": ["primitive:ironwood-coinbase-recovery"], "source_meaning": "SourceNativeJob", "source_clause": "ironwoodCoinbaseRecovery returns exactly receipt.recoveredOutputs."},
+    {"id": "job:orchard-signatures", "constructor": "orchardSignatures", "field_refs": ["primitive:orchard-signatures"], "source_meaning": "SourceNativeJob", "source_clause": "SourceOrchardSignatures binds the selected PostNu63 context, original Orchard bundle, previous outputs and zero sigops to signature authorization only."},
+    {"id": "job:ironwood-signatures", "constructor": "ironwoodSignatures", "field_refs": ["primitive:ironwood-signatures"], "source_meaning": "SourceNativeJob", "source_clause": "SourceIronwoodSignatures binds the Ironwood-capable era, original Ironwood bundle, previous outputs and zero sigops to signature authorization only."}
   ],
   "primitives": [
     {"id": "primitive:parse-block", "field": "parseBlock", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Parse the original bytes into the candidate block projection.", "meaning": {"relation": "FaithfulBlockProjection", "clause": "primitives.parseBlock raw = some block"}, "determinism_totality": "function-shape-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zcashd-legacy:projection", "route:zcashd-modern:projection", "route:zebra:projection"]},
@@ -258,6 +275,8 @@
     {"id": "primitive:orchard-coinbase-recovery", "field": "orchardCoinbaseRecovery", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Recover bound Orchard coinbase outputs under the selected action-bundle version.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:orchard-coinbase-recovery"], "clause": "primitives.orchardCoinbaseRecovery context txIndex = some receipt.recoveredOutputs"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
     {"id": "primitive:ironwood-proofs-and-authorization", "field": "ironwoodProofAndAuthorization", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Verify the bound Ironwood proof, action authorization, PostNu63 circuit, flags, and digest inputs.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:ironwood-verify"], "clause": "SourceIronwoodVerification calls ironwoodProofAndAuthorization with PostNu63 and the bound bundle."}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
     {"id": "primitive:ironwood-append", "field": "ironwoodAppend", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Append candidate Ironwood commitments to the supplied frontier and return its root and canonical frontier.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:ironwood-append"], "clause": "primitives.ironwoodAppend context ironwoodFrontier = some (root, frontier)"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
-    {"id": "primitive:ironwood-coinbase-recovery", "field": "ironwoodCoinbaseRecovery", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Recover bound Ironwood coinbase outputs under the Ironwood note-encryption domain.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:ironwood-coinbase-recovery"], "clause": "primitives.ironwoodCoinbaseRecovery context txIndex = some receipt.recoveredOutputs"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]}
+    {"id": "primitive:ironwood-coinbase-recovery", "field": "ironwoodCoinbaseRecovery", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Recover bound Ironwood coinbase outputs under the Ironwood note-encryption domain.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:ironwood-coinbase-recovery"], "clause": "primitives.ironwoodCoinbaseRecovery context txIndex = some receipt.recoveredOutputs"}, "determinism_totality": "option-result-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:jobs"]},
+    {"id": "primitive:orchard-signatures", "field": "orchardSignatures", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Check every SpendAuth signature and the binding signature of the bound post-NU6.3 Orchard bundle; do not check or authorize its aggregate proof.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:orchard-signatures"], "clause": "SourceOrchardSignatures requires the PostNu63 circuit era and applies orchardSignatures to the bound Orchard bundle, flags, and digest inputs."}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:action-signatures"]},
+    {"id": "primitive:ironwood-signatures", "field": "ironwoodSignatures", "semantic_definition": "abstract-native-contract", "intended_interpretation": "Check every SpendAuth signature and the binding signature of the bound Ironwood bundle; do not check or authorize its aggregate proof.", "meaning": {"relation": "SourceNativeJob", "job_refs": ["job:ironwood-signatures"], "clause": "SourceIronwoodSignatures requires an Ironwood-capable era and applies ironwoodSignatures to the bound Ironwood bundle, flags, and digest inputs."}, "determinism_totality": "predicate-interpretation-only", "realizability": "unproved", "operational_outcome": "operational-not-invalidity", "route_refs": ["route:zebra:action-signatures"]}
   ]
 }
