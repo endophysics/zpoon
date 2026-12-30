@@ -15,6 +15,8 @@ unsafe def main : IO Unit := do
   Core.CoreM.toIO' (Zcash.Meta.IronwoodAudit.exportClosure entry #[
     `Zcash.Validation.Historical.Ironwood.LocalDecision.check_iff,
     `Zcash.Validation.Historical.Ironwood.LocalAuthorization.Inventory.atJob,
+    `Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.original,
+    `Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.inputs,
     `Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.supported,
     `Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.formal,
     `Zcash.Chain.Historical.Branch.validateLocalProofsM_steps,
@@ -26,8 +28,10 @@ unsafe def main : IO Unit := do
     `Zcash.Chain.Historical.Selection.publishLocalProofs,
     `Zcash.Chain.Historical.Ironwood.localAlternatives,
     `Zcash.Chain.Historical.Ironwood.openLocalBundle,
+    `Zcash.Chain.Historical.Ironwood.openFinishedBundle,
     `Zcash.Chain.Historical.Ironwood.LocalOpened.actionAt,
     `Zcash.Chain.Historical.Ironwood.LocalOpened.lifecycle,
+    `Zcash.Chain.Historical.Ironwood.LocalOpened.lifecycleBalance,
     `Zcash.Chain.Historical.Ironwood.LocalOpened.originOrFailure] #[
     `Zcash.Chain.Historical.Branch.validateWithLocalIronwoodM] #[
     `Zcash.Chain.Historical.Branch.validateLocalProofsM,

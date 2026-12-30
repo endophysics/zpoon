@@ -74,11 +74,12 @@ _NATIVE_SETS = [
         'Zcash.Snark.deployedAcceptsRawBytes_canonical']),
     ({PALLAS}, [*(_names(STATEMENT, 'action inventory poseidonCompatible concreteNullifier')),
         *(_names('Zcash.Circuits.Action', 'ActionSpec actionCircuit_spec_iff'))]),
-    ({PALLAS, VESTA}, _names('Zcash.Snark.ComputedAdaptiveActionStatementFSFamily',
-        'accepts_of_acceptsBytes adaptiveStatementKnowledgeExtractor_isSome_of_no_events '
-        'adaptiveStatementKnowledgeExtractor adaptiveStatementKnowledgeFailureEvent_subset '
-        'adaptiveStatementKnowledgeOutcomeV adaptiveStatementKnowledgeOutcome')),
-    ({PALLAS, VESTA, KEY}, [*_names(CHAIN, 'contribution localAlternatives openLocalBundle'),
+    ({PALLAS, VESTA}, [*_names(CHAIN + '.LocalOpened', 'actionAt lifecycle lifecycleBalance originOrFailure'),
+        *_names('Zcash.Snark.ComputedAdaptiveActionStatementFSFamily',
+                'accepts_of_acceptsBytes adaptiveStatementKnowledgeExtractor_isSome_of_no_events '
+                'adaptiveStatementKnowledgeExtractor adaptiveStatementKnowledgeFailureEvent_subset '
+                'adaptiveStatementKnowledgeOutcomeV adaptiveStatementKnowledgeOutcome')]),
+    ({PALLAS, VESTA, KEY}, [*_names(CHAIN, 'contribution localAlternatives openLocalBundle openFinishedBundle'),
         NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
         *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed FormalUse.poseidonAlternatives')),
         'Zcash.Chain.Historical.Lifecycle.composePoseidon',
@@ -97,8 +98,9 @@ LOCAL_THEOREM_OWNERS = {
     **dict.fromkeys(_names(LOCAL, 'check_iff check_unsupported_iff'), LOCAL),
     **dict.fromkeys(_names(HISTORICAL, 'LocalDecision.check_iff LocalAuthorization.Site.supported '
                          'LocalAuthorization.Site.formal'), LOCAL_DECISION),
-    **dict.fromkeys(_names(CHAIN, 'localAlternatives openLocalBundle LocalOpened.actionAt '
-                         'LocalOpened.lifecycle LocalOpened.originOrFailure'), CHAIN + '.LocalInstalled'),
+    **dict.fromkeys(_names(CHAIN, 'localAlternatives openLocalBundle openFinishedBundle LocalOpened.actionAt '
+                         'LocalOpened.lifecycle LocalOpened.lifecycleBalance LocalOpened.originOrFailure'),
+                    CHAIN + '.LocalInstalled'),
     BRANCH + '.validateWithLocalIronwoodM_source': LOCAL_ACCEPTANCE,
 }
 REQUIRED_RUNTIME = {PRIMITIVE + '.Input.check', REPLAY + '.run', REPLAY + '.runInput'}
