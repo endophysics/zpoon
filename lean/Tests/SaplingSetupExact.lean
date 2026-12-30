@@ -2,7 +2,7 @@ module
 
 import Zcash.Pools.Sapling.Circuit.BellmanSetupCore
 
-open Zcash.Pools.Sapling.Circuit Zcash.Primitives.Groth16
+open Zcash.Pools.Sapling Zcash.Pools.Sapling.Circuit Zcash.Primitives.Groth16
 open R1CS BellmanParameters
 open EthLib.Cryptography.Bls (G1 G2)
 
@@ -14,7 +14,7 @@ private def system : R1CS.System :=
 private def lag (i : Nat) : Fr :=
   let w := BellmanQAP.node system i
   let x := w⁻¹ * (2 : Fr)
-  (1 + x + x * x + x * x * x) / (4 : Fr)
+  (1 + x + x * x + x * x * x) * ((4 : Fr)⁻¹)
 
 private def basis : BellmanSetupBasis.Points where
   alpha := commitG1 5
@@ -28,8 +28,9 @@ private def basis : BellmanSetupBasis.Points where
   h := #[commitG1 15, commitG1 30, commitG1 60]
 
 private def ic : List G1 := [commitG1 (7 * lag 1 + 15 * lag 0), commitG1 (7 * (lag 0 + lag 2))]
-private def h : Array G1 := #[commitG1 (15 / 11), commitG1 (30 / 11), commitG1 (60 / 11)]
-private def l : Array G1 := #[commitG1 (15 * lag 0 / 11)]
+private def unscale : Fr := (11 : Fr)⁻¹
+private def h : Array G1 := #[commitG1 (15 * unscale), commitG1 (30 * unscale), commitG1 (60 * unscale)]
+private def l : Array G1 := #[commitG1 (15 * lag 0 * unscale)]
 private def a : Array G1 := #[commitG1 (lag 1), commitG1 (lag 0 + lag 2), commitG1 (2 * lag 0)]
 private def b1 : Array G1 := #[commitG1 (3 * lag 0)]
 private def b2 : Array G2 := #[commitG2 (3 * lag 0)]
@@ -52,7 +53,7 @@ private def require (name : String) (actual expected : Bool) : IO Unit := do
 
 /-- All negative points are finite standard-generator multiples. No parser
     or selected historical digest can mask a failed algebraic check. -/
-def main : IO Unit := do
+public def main : IO Unit := do
   require "known public radix" (BellmanSetupBasis.check basis system) true
   require "missing radix slot" (BellmanSetupBasis.check { basis with l2 := basis.l2.pop } system) false
   require "wrong G2 Lagrange slot" (BellmanSetupBasis.check
