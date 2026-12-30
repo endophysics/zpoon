@@ -157,25 +157,7 @@ def current_model(plain: dict, *, closure=None, closure_checkpoint: bool = False
         audit = Path(temporary).resolve() / "public"
         run_checked([sys.executable, "-B", "tools/ironwood/audit.py", "--all-public", str(audit)])
         _check_linked_comparator(audit)
-    endpoints = ["Verifier", "Installed", "Comparator"]
-    if (ROOT / "lean/Zcash/Chain/Historical/Ironwood/Poseidon.lean").is_file():
-        endpoints.extend(("Poseidon", "PoseidonBridge"))
-    if (ROOT / "lean/Zcash/Experimental/NU8.lean").is_file():
-        endpoints.append("Modern")
-    bindings = dict(plain.get("configuration_inputs", {}))
-    bindings.update({"lean/vendor/" + name: sha for name, sha in vendor.items()})
-    for path in ("lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain",
-                 "lean/Zcash/Meta/IronwoodAudit.lean", "tools/ironwood/audit.py", "tools/ironwood/check.py",
-                 "tools/ironwood/prepare.py", VENDOR_LOCK.as_posix(),
-                 IRONWOOD_AXIOMS.as_posix(), *(f"tools/ironwood/locks/{name}.json" for name in endpoints)):
-        bindings[path] = identity(ROOT / path)["sha256"]
-    certificate_axioms = offline_config.strict_json((ROOT / IRONWOOD_AXIOMS).read_text(encoding="utf-8"), IRONWOOD_AXIOMS)
-    model = {**plain, "configuration_inputs": bindings,
-             "import_policy": integrity.selected_import_policy(modules, applications),
-             "allowed_axioms": {"global": lean["checking"]["permitted_axioms"],
-                                "claims": _certificate_claims(plain["rules"], certificate_axioms)},
-             "ironwood_certificate_axioms": certificate_axioms,
-             "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
+    model = contract_model(plain, modules, applications, vendor, lean)
     if changed is None or closure_checkpoint:
         full = integrity.export_selected_environment(ROOT, modules, applications, lake=LAKE, reviewed_vendor=vendor)
         if changed is None:
@@ -187,6 +169,26 @@ def current_model(plain: dict, *, closure=None, closure_checkpoint: bool = False
                                         "effective": changed.record["effective"],
                                         "uncached_comparison": closure_checkpoint}, sort_keys=True))
     return model, changed.export
+
+
+def contract_model(plain: dict, modules: list[str], applications: list[str], vendor: dict, lean: dict) -> dict:
+    """Bind the same endpoint inventory for complete and changed-closure exports."""
+    from ironwood.audit import public_checks
+    endpoints = public_checks(ROOT / "lean")
+    bindings = dict(plain.get("configuration_inputs", {}))
+    bindings.update({"lean/vendor/" + name: sha for name, sha in vendor.items()})
+    for path in ("lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain",
+                 "lean/Zcash/Meta/IronwoodAudit.lean", "tools/ironwood/audit.py", "tools/ironwood/check.py",
+                 "tools/ironwood/prepare.py", VENDOR_LOCK.as_posix(),
+                 IRONWOOD_AXIOMS.as_posix(), *(f"tools/ironwood/locks/{name}.json" for name in endpoints)):
+        bindings[path] = identity(ROOT / path)["sha256"]
+    certificate_axioms = offline_config.strict_json((ROOT / IRONWOOD_AXIOMS).read_text(encoding="utf-8"), IRONWOOD_AXIOMS)
+    return {**plain, "configuration_inputs": bindings,
+            "import_policy": integrity.selected_import_policy(modules, applications),
+            "allowed_axioms": {"global": lean["checking"]["permitted_axioms"],
+                               "claims": _certificate_claims(plain["rules"], certificate_axioms)},
+            "ironwood_certificate_axioms": certificate_axioms,
+            "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
 
 
 def check_rust_layers(root: Path) -> None:
