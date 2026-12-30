@@ -2,8 +2,9 @@ module
 
 import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.Protocol
+import Zcash.Runtime.Historical.Ironwood
 import Zcash.Runtime.LegacyIdentity.Sha256
-public import Zcash.Validation.Historical.SaplingGroth16.LocalFinish
+import Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Zcash.Validation.Historical.RedJubjub.Route
 
 open Lean Zcash.Primitives.Historical Zcash.Runtime.Historical
@@ -83,8 +84,11 @@ private def localObservation {keys : SaplingGroth16.Keys} {scope : MixedBlockVal
     | .v4 _ proof => v4Observation proof
     | .modern source proof => observation ⟨source, proof.signatures⟩ true true)
 
-private def authorize : SignatureCheck := fun _ scope _ rows =>
-  match RedJubjub.check scope rows with
+private def authorize : SignatureCheck := fun _ scope _ jobs rows =>
+  let checked := if RedJubjub.scheduled jobs rows then
+    RedJubjub.checkList scope.commitments.projection jobs rows
+  else .error .association
+  match checked with
   | .error e =>
     let owner := match e with
       | .invalid job _ | .disagreement job _ | .discrepancy job | .nativeItem job => some job
@@ -130,7 +134,7 @@ private def compareSite (keys : SaplingGroth16.Keys) (scope : MixedBlockValidati
     let checked ← SaplingGroth16.compareBundle keys.verify source r
     return some (observation ⟨source, checked.val.signatures⟩ true)
 
-private def authorizeGroth16 (keys : SaplingGroth16.Keys) : SignatureCheck := fun _ scope jobs rows =>
+private def authorizeGroth16 (keys : SaplingGroth16.Keys) : SignatureCheck := fun _ scope _ jobs rows =>
   let decide : Except SaplingGroth16.Error (List Json) := do
     unless RedJubjub.scheduled jobs rows do throw .association
     (jobs.zip rows).filterMapM fun (job, row) => compareSite keys scope job row
@@ -138,16 +142,25 @@ private def authorizeGroth16 (keys : SaplingGroth16.Keys) : SignatureCheck := fu
   | .ok items => (.arr items.toArray, .ok ())
   | .error e => (.arr #[], .error (compareFailure e))
 
-private def useLocal (keys : SaplingGroth16.Keys) : LocalAuthorization where
+private def useLocal (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict)
+    (mode : Ironwood.ProofMode) (keys : Option SaplingGroth16.Keys) : LocalAuthorization where
+  mode := mode.receiptMode keys.isSome
+  actionMode := match mode with | .native => none | _ => some mode.name
   staged := fun blake history notes sapling job noteJob scope receipts sprout => do
-    match ← SaplingGroth16.finishLocalM keys blake history notes sapling job noteJob scope receipts sprout with
-    | .ok accepted => return .ok (accepted.result, localObservation accepted.authorization)
+    match ← Ironwood.finishLocalProofsM check mode keys blake history notes sapling job noteJob scope receipts sprout with
+    | .ok accepted =>
+      return .ok (accepted.result, {
+        sapling := (accepted.sapling.map fun item => localObservation item.snd).getD (.arr #[])
+        action := (accepted.action.map (Zcash.Runtime.Historical.Ironwood.observation mode)).getD (.arr #[]) })
     | .error (.validation e) => return .error e
-    | .error (.authorization (.association job)) => throw (atJob "association" "local-sapling" job)
-    | .error (.authorization (.authorization job e)) => throw (grothFailure "proof-invalid" job e)
+    | .error (.sapling (.association job)) => throw (atJob "association" "local-sapling" job)
+    | .error (.sapling (.authorization job e)) => throw (grothFailure "proof-invalid" job e)
+    | .error (.action e) =>
+      let (kind, code, detail) := Zcash.Runtime.Historical.Ironwood.failure e
+      throw { failure := (kind, code), detail := some detail }
   replay := fun hash sinsemilla pedersen scope receipts sprout => do
-    let accepted ← (SaplingGroth16.finishLocal keys hash sinsemilla pedersen scope receipts sprout).mapError
-      fun _ => "local Sapling finisher refused"
+    let accepted ← (Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen scope receipts sprout).mapError
+      fun _ => "local authorization finisher refused"
     return accepted.result
 
 private def selectedKeys : IO SaplingGroth16.Keys := do

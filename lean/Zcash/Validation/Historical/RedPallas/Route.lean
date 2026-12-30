@@ -60,7 +60,9 @@ def derive (scope : MixedBlockValidation.Prepared) (job : Job) : Except Error Pa
 
 /-- Explicit lockstep, including exhaustion of all three streams. Only the
 original jobs control which slots require a report. -/
-def collect (scope : MixedBlockValidation.Prepared) : List Job → List Receipt → Attachments → Except Error (List Item)
+def collect (scope : MixedBlockValidation.Prepared) (jobs : List Job) (receipts : List Receipt)
+    (reports : Attachments) (mode : MixedBlockValidation.ReceiptMode := .native) : Except Error (List Item) :=
+  match jobs, receipts, reports with
   | [], [], [] => .ok []
   | job :: jobs, receipt :: receipts, report :: reports =>
     if receipt.job ≠ job then .error .association
@@ -69,10 +71,24 @@ def collect (scope : MixedBlockValidation.Prepared) : List Job → List Receipt 
       | .error e => .error e
       | .ok inputs =>
         if report = some inputs then
-          (collect scope jobs receipts reports).map (⟨job, inputs, receipt.ok⟩ :: ·)
+          (collect scope jobs receipts reports mode).map (⟨job, inputs, receipt.ok⟩ :: ·)
         else .error .association
     else if report.isSome then .error .association
-    else collect scope jobs receipts reports
+    else
+      -- A signature receipt supplies only the verdict. The kind mapping is
+      -- for selecting the original source; the item keeps its residual job.
+      let source := if let .actionLocal _ := mode then
+        match job.kind with
+        | .orchardSignatures => some { job with kind := .orchardVerify }
+        | .ironwoodSignatures => some { job with kind := .ironwoodVerify }
+        | _ => none
+      else none
+      match source with
+      | some sourceJob =>
+        match derive scope sourceJob with
+        | .error e => .error e
+        | .ok inputs => (collect scope jobs receipts reports mode).map (⟨job, inputs, receipt.ok⟩ :: ·)
+      | none => collect scope jobs receipts reports mode
   | _, _, _ => .error .association
 
 /-- The SDK Item also checks a proof. Its refusal alone does not identify a
