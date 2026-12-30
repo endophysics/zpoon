@@ -32,8 +32,15 @@ MODULES = {
 CERTIFICATE = 'sapling_setup_certificate_accelerated'
 LEGACY_PROOF = 'IronwoodLocalAcceptanceClient'
 LOCAL_PUBLICATION = 'NU8LocalPublication'
-PUBLICATION_REVISION = '6390678602f9cdde9210390e59c01eb8ec5da7d7'
+NU8_REFRESH = ('ironwood_client', 'nu8_local_sapling_client', LOCAL_PUBLICATION, 'NU8BatchPublication')
+NU8_REVISION = 'b839bc2207c93c1d279a4358a30b1b5fb838e2f1'
 PREDECESSOR = {
+    'lean/Zcash/Experimental/NU8/Acceptance/Source.lean':
+        '627d4c3cb2a81213785cc89ec4cd1ae97c2ea69585f0f64abdc16412f5fc4b97',
+    'lean/Zcash/Experimental/NU8/Acceptance/Proofs.lean':
+        'a81c71468c3ad572a7d76ec62d9ff34b56be072287108991a0df58a29e9423dd',
+    'lean/Zcash/Experimental/NU8/Acceptance/SaplingLifecycle/LocalInventory.lean':
+        '876b0ec2757dec8595ec3865b1e104b5379b68733ba94c51e50300c7d071641b',
     'examples/downstream/NU8LocalPublication.lean':
         '86acb62a30e6ec5b9acd0c015548e42256fff94d6fbde829be88312921ebf73e',
     'lean/Zcash/Runtime/NU8LocalSaplingSelected.lean':
@@ -510,7 +517,7 @@ def report(path, host, targets, revision, selection, closures, fixtures):
         module, nodes = MODULES.get(target, target), closures[target]
         require(all(row[key] == value for key, value in metadata.items()) and row['client'] == module and
                 type(row['build_ms']) is int and row['build_ms'] > 0 and
-                (cert or targets == (LOCAL_PUBLICATION,) or row['visibility_checked'] is True), f'{host}: inconsistent {target} build observation')
+                (cert or targets == NU8_REFRESH or row['visibility_checked'] is True), f'{host}: inconsistent {target} build observation')
         seen = row['sources']
         require(type(seen) is dict and seen.keys() == nodes.keys(), f'{target}: different source closure')
         for name, node in nodes.items():
@@ -585,17 +592,23 @@ def check(root, packet, source):
     cache = {}
     closures = {target: target_closure(source, track, target, cache) for target in targets}
     if track == 'nu8':
-        # Only the publication proof changed after the multi-target builds.
-        # Check the earlier observation against its own source, then require
-        # a separate clean build of the selected proof on each host.
-        publication = {LOCAL_PUBLICATION: closures[LOCAL_PUBLICATION]}
+        # The stronger correspondence sits in the source relation. Validate
+        # the initial reports against their actual inputs, and replace every
+        # client whose transitive imports reach a changed module.
+        revised = {target: closures[target] for target in NU8_REFRESH}
+        affected = {target for target, nodes in closures.items()
+                    if any(node['source'] in PREDECESSOR for node in nodes.values())}
+        require(affected == set(NU8_REFRESH), 'wrong client refresh scope')
         prior = cache.copy()
         for path, digest in PREDECESSOR.items():
             raw = member(packet, 'predecessor/' + path).read_bytes()
-            require(sha(raw) == digest, f'wrong predecessor publication input: {path}')
+            require(sha(raw) == digest, f'wrong predecessor proof input: {path}')
             prior[path] = {'source_sha256': digest, **header(raw)}
-        closures[LOCAL_PUBLICATION] = target_closure(source, track, LOCAL_PUBLICATION, prior)
+        for target in NU8_REFRESH:
+            closures[target] = target_closure(source, track, target, prior)
     umbrella = scan(source, 'Zcash', 'lean/Zcash.lean', cache)
+    require(not any(node['source'] in PREDECESSOR for node in umbrella.values()),
+            'client refresh affected the umbrella visibility probe')
     require(umbrella['Zcash']['module_header'] and not any(
         name.startswith(SETUP_EXCLUSIONS) or any(name == prefix or name.startswith(prefix + '.')
                                                 for prefix in UMBRELLA_EXCLUSIONS)
@@ -624,12 +637,14 @@ def check(root, packet, source):
         binary_hashes.update(hashes)
         hosts[host] = dict(clients=clients)
         if track == 'nu8':
-            clients['superseded'] = {LOCAL_PUBLICATION: clients['targets'].pop(LOCAL_PUBLICATION)}
-            refreshed, workspace, _ = report(member(directory, 'publication.json'), host, (LOCAL_PUBLICATION,),
-                                             PUBLICATION_REVISION, selection, publication, {})
-            require(workspace not in workspaces, 'reused publication build workspace')
+            clients['superseded'] = {name: clients['targets'].pop(name) for name in NU8_REFRESH}
+            refreshed, workspace, artifacts = report(member(directory, 'revised.json'), host, NU8_REFRESH,
+                                                       NU8_REVISION, selection, revised, fixtures)
+            require(workspace not in workspaces and not artifacts & (binary_hashes - hashes),
+                    'reused revised build workspace or foreign executable')
             workspaces.add(workspace)
-            hosts[host]['publication'] = refreshed
+            binary_hashes.update(artifacts)
+            hosts[host]['revised'] = refreshed
         if cert_inputs:
             certificate, workspace, hashes = report(member(directory, 'certificate.json'), host, (CERTIFICATE,),
                                                     CERT_REVISIONS[host], selection, closures, cert_inputs)
