@@ -50,10 +50,10 @@ theorem pure_returns {a b : α} : Returns (pure a) b → a = b := by
 /-- The live attempt obtained its backend from the configured provider and
 ran the selected validator with the realized backend. In particular neither
 a caught IO exception nor an exhausted budget can produce a checked child. -/
-theorem attemptWith_local_returned {p limit realize c x ok} (mode : p.actionMode = .localOnly)
+theorem attemptWith_local_returned {p limit realize c x ok} (localMode : p.actionMode ≠ .native)
     (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
     ∃ original, Returned (backend p) original ∧
-      Returns (validateLocalProofsM p.checkAction .localOnly p.localSapling
+      Returns (validateLocalProofsM p.checkAction p.actionMode p.localSapling
         (realize original) p.script p.localSprout c x) (.ok ok) := by
   obtain ⟨s,t,ran⟩ := ran
   unfold attemptWith at ran
@@ -71,8 +71,9 @@ theorem attemptWith_local_returned {p limit realize c x ok} (mode : p.actionMode
       cases ran
       obtain ⟨b,u,host,after⟩ := returned_bind entered
       have selected : (p.actionMode != .native || p.localSapling.isSome) = true := by
-        rw [mode]
-        rfl
+        cases mode : p.actionMode with
+        | native => exact False.elim (localMode mode)
+        | localOnly | compare => rfl
       simp only [selected, ↓reduceIte] at after
       obtain ⟨out,v,validate,done⟩ := returned_bind after
       cases out with
@@ -90,7 +91,7 @@ theorem attemptWith_local_returned {p limit realize c x ok} (mode : p.actionMode
           rcases eq with eq | eq
           · have owned := Except.ok.inj (Except.error.inj (same.trans eq))
             cases owned
-            exact ⟨b,⟨s,u,host⟩,by simpa only [mode] using (show Returns _ _ from ⟨u,v,validate⟩)⟩
+            exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
           · cases same.trans eq
     · obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
       obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
