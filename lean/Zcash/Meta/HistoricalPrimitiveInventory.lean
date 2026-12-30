@@ -48,6 +48,8 @@ unsafe def main (_ : List String) : IO Unit := do
     `Zcash.Primitives.Historical.SourceNativeJobBinding,
     `Zcash.Primitives.Historical.SourceOrchardVerification,
     `Zcash.Primitives.Historical.SourceIronwoodVerification,
+    `Zcash.Primitives.Historical.SourceOrchardSignatures,
+    `Zcash.Primitives.Historical.SourceIronwoodSignatures,
     `Zcash.Primitives.Historical.SourceNativeJob
   ]
   requiredDeclarations environment meanings

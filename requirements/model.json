@@ -13,6 +13,11 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:accounting:seed-backing", "rule:header:compact-work", "rule:validation:retained-branch", "rule:validation:historical-work-selection"], "gap": "Partial: retained checked histories use source-derived exact work and first-observed leaf order to select within the explicitly represented eligible set; checked publication preserves complete state and provenance under its stated premises. Seed backing is an independent observer. No network-wide discovery, liveness, public ancestry or checkpoint authentication, unconditional public seed budget, authorization truth, global monetary cap, durable storage, crash recovery or pruning performance claim."}
   ],
   "theorem_roles": [
+    {"operation":"operation:validation:action-local-receipts","claim":"claim:action-local:receipt-schedule","role":"schedule_selection_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.ReceiptMode.jobs","Zcash.Validation.Historical.MixedBlockValidation.residualActionJob"]},
+    {"operation":"operation:validation:action-local-receipts","claim":"claim:action-local:receipt-shapes","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.ExactNativeReceiptShapes"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.finishFor"]},
+    {"operation":"operation:validation:action-local-receipts","claim":"claim:action-local:receipt-source","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.MixedBlockValidation.SourceWith"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.finishFor"]},
+    {"operation":"operation:validation:action-local-receipts","claim":"claim:action-local:receipt-history","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.CheckedHistory.HistoryOf"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.finishFor"]},
+    {"operation":"operation:validation:action-local-receipts","claim":"claim:action-local:receipt-staged","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.finishForM","Zcash.Validation.Historical.MixedBlockValidation.finishFor"]},
     {"operation":"operation:sapling:witness-construction-spend","claim":"claim:sapling-witness:spend-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Pools.Sapling.Circuit.WitnessFill.SpendDomain","Zcash.Pools.Sapling.Circuit.R1CS.Satisfied"],"executable_predicates":["Zcash.Pools.Sapling.Circuit.WitnessConstruction.check","Zcash.Pools.Sapling.Circuit.WitnessConstruction.spend"]},
     {"operation":"operation:sapling:witness-construction-output","claim":"claim:sapling-witness:output-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Pools.Sapling.Circuit.WitnessFill.OutputDomain","Zcash.Pools.Sapling.Circuit.R1CS.Satisfied"],"executable_predicates":["Zcash.Pools.Sapling.Circuit.WitnessConstruction.check","Zcash.Pools.Sapling.Circuit.WitnessConstruction.output"]},
     {"operation":"operation:validation:sapling-local-completion","claim":"claim:sapling-local:local-only-pure","role":"representation_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.SaplingGroth16.finishLocal"]},
@@ -4930,6 +4935,9 @@
         "Zcash.Validation.Historical.ActionAuthorization.PlanDomain",
         "Zcash.Validation.Historical.ActionAuthorization.FaithfulPointDecoder",
         "Zcash.Validation.Historical.ActionAuthorization.Verification",
+        "Zcash.Primitives.Historical.SourceOrchardSignatures",
+        "Zcash.Primitives.Historical.SourceIronwoodSignatures",
+        "Zcash.Validation.Historical.MixedBlockValidation.SourceWith",
         "Zcash.Primitives.Pallas.GroupHash.Input.Frames",
         "Zcash.Primitives.Pallas.GroupHash.Input.Fits",
         "Zcash.Primitives.Pallas.GroupHash.Input.Registered",
@@ -4942,6 +4950,11 @@
       ],
       "exec": ["Zcash.Pools.Orchard.Statement.PublicInputs.instanceValues","Zcash.Pools.Orchard.Statement.decodeBase","Zcash.Validation.Historical.ActionAuthorization.buildPlan","Zcash.Validation.Historical.ActionAuthorization.Pool.revision","Zcash.Validation.Historical.ActionAuthorization.Pool.crossAddress","Zcash.Validation.Historical.ActionAuthorization.Plan.instances","Zcash.Validation.Historical.MixedBlockValidation.validateExact","Zcash.Validation.Historical.MixedBlockValidation.prepareExactM","Zcash.Validation.Historical.MixedBlockValidation.finishM","Zcash.Primitives.RedPallas.verify","Zcash.Validation.Historical.RedPallas.verifyBundle","Zcash.Validation.Historical.RedPallas.validateExact","Zcash.Validation.Historical.RedPallas.validateExactM","Zcash.Primitives.Pallas.GroupHash.expand","Zcash.Primitives.Pallas.GroupHash.mapToIso","Zcash.Primitives.Pallas.GroupHash.hash","Zcash.Primitives.Pallas.Generators.S","Zcash.Primitives.Pallas.GroupHash.specialize","Zcash.Primitives.Pallas.bindingKey"],
       "claims": [
+        {"id":"claim:action-local:receipt-schedule","declaration":"Zcash.Validation.Historical.MixedBlockValidation.ReceiptMode.jobs_actionLocal","kind":"property","properties":["receipt-schedule"],"subject":"The selected signature schedule retains dispatch order and multiplicity.","scope":"Only NU6.3 and NU7 Orchard and Ironwood verification jobs change kind; optional local Sapling removes the Sapling authorization slots, not recovery or tree jobs."},
+        {"id":"claim:action-local:receipt-shapes","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishFor_success_exact_shapes","kind":"soundness","subject":"Successful completion has exactly the selected successful receipt shapes.","scope":"Actual returned receipts and scope; signature receipts contain zero proofs, one SpendAuth count per original Action, one binding signature, and no attached proof or unrelated result."},
+        {"id":"claim:action-local:receipt-source","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishFor_success_source","kind":"soundness","subject":"Selected completion derives the source header, receipt fold, and exact installed state rules.","scope":"For supplied source-bound preparation. Local Sprout restores its tree and trace after comparison; no signature or proof validity follows from the receipt fold."},
+        {"id":"claim:action-local:receipt-history","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishFor_success_history","kind":"soundness","subject":"Selected completion extends the supplied parent's interpreted history with the original occurrence and actually installed roots.","scope":"Requires source-bound preparation and the actual parent interpretation. Does not authenticate prior ancestry or prove work selection."},
+        {"id":"claim:action-local:receipt-staged","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishForM_success_truthful","kind":"executable-refinement","subject":"Truthful staged completion refines pure completion in the same mode.","scope":"Corresponding BLAKE2b, history, Sinsemilla and Pedersen replies; same original scope, exact receipts, Sprout selection and result."},
         {"id":"claim:orchard:action-field-readback","declaration":"Zcash.Pools.Orchard.Statement.decodeBase_eq_some_iff","kind":"property","properties":["field-readback"],"subject":"A decoded base-field element is the canonical integer of the original word.","scope":"Base field only; being a field element does not imply being a curve coordinate."},
         {"id":"claim:orchard:action-point-readback","declaration":"Zcash.Pools.Orchard.Statement.Point.decodes_affine_iff","kind":"property","properties":["point-readback"],"subject":"An affine point decodes exactly when the original x and sign bits agree.","scope":"The point is on Pallas with canonical coordinates; identity is treated separately."},
         {"id":"claim:orchard:action-identity-readback","declaration":"Zcash.Pools.Orchard.Statement.Point.decodes_zero_iff","kind":"property","properties":["identity-readback"],"subject":"Only identity decodes from the all-zero point representation.","scope":"An identity cv is allowed and gives coordinates (0,0); admitted rk and ephemeral public keys must be nonidentity."},
@@ -5008,7 +5021,8 @@
         "Executable refinement carries SourcePlan in each successful typed build and provides the converse under PlanDomain and FaithfulPointDecoder. Exact original ownership and receipt shape are separate from verification semantics.",
         "Native comparison is scoped to the pinned Zebra/SDK production API inputs actually passed to verification and independent reference readback, not observed private Halo2 arrays. Historical key dispatch, native-positive and associated rejection/continuation are observations, not proof-system theorems.",
         "Default authorization assumes HistoricalProviderContract and AdapterMeaning. The opt-in RedPallas route instead checks signature validity locally and retains an associated affirmative native Item; only AggregateMeaning is needed for the remaining proof call. Concrete GroupHash supplies both signature bases and the value point; arbitrary interpreters still require agreement.",
-        "FiniteExtraction separately assumes a supported knowledge revision, exact Action and binding-signature extraction, protocol bases for foreign interpreters, and no equivocation for the two obtained openings at the exact transcript, key and digest. InsecurePreNu6_2 acceptance is compatibility only."
+        "FiniteExtraction separately assumes a supported knowledge revision, exact Action and binding-signature extraction, protocol bases for foreign interpreters, and no equivocation for the two obtained openings at the exact transcript, key and digest. InsecurePreNu6_2 acceptance is compatibility only.",
+        "With local Action proof authorization, native Orchard and Ironwood signature-only receipt meanings are separate from proof validity. The successful receipt shape and staged association are not evidence of provider truth."
       ],
       "scenarios": ["scenario:orchard-ironwood-action-statement"],
       "incomplete_reason": "The opt-in deterministic RedPallas route does not establish random-oracle security, native batch or Halo2 correctness, provider truth, unscoped knowledge soundness, public ancestry, anchor lineage or hidden value relations for other pools."
@@ -8181,6 +8195,25 @@
       "claims":["claim:script-local:io-replay","claim:script-local:failed","claim:script-local:concrete-history"],
       "provisions":[{"obligation":"obligation:transparent:script-local-execution","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:15754-15755"},{"obligation":"obligation:transparent:script-local-execution","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:15774-15780"}],
       "support":"partial","unknown_gaps":["The pure and staged consumers require their actual original source and checked receipts. No V7 adoption, service liveness or public ancestry."]
+    },
+    {
+      "id": "operation:validation:action-local-receipts",
+      "rule": "rule:orchard:action-statement-semantics",
+      "subject": "Exact residual receipts and installation for local Action proof checking",
+      "revision": "historical-post-nu63",
+      "upgrades": ["NU6.3", "NU7"],
+      "transaction_formats": [5, 6],
+      "definition_scope": "In local Action proof mode, replace only the covered native aggregate verification job by its exact pool-specific signature job. Preserve all remaining ordered receipt obligations, except Sapling proof and signature authorization when independently checked locally.",
+      "application_conditions": "Source-bound mixed preparation, selected mode and exact original receipts. History and staged refinements retain their separate ancestry and primitive-truth premises.",
+      "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.SourceWith"},
+      "executors": [
+        {"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.ReceiptMode.jobs"},
+        {"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishFor"},
+        {"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishForM"}
+      ],
+      "claims": ["claim:action-local:receipt-schedule","claim:action-local:receipt-shapes","claim:action-local:receipt-source","claim:action-local:receipt-history","claim:action-local:receipt-staged"],
+      "support": "partial",
+      "unknown_gaps": ["Receipt checks do not prove signature-provider truth, authorize an omitted proof or establish a local checker's cryptographic soundness."]
     },
     {
       "id": "operation:orchard:grouphash-stages",

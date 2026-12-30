@@ -182,6 +182,8 @@ def _validate_inventory(root: Path, inventory: dict[str, Any]) -> None:
         "Zcash.Primitives.Historical.SourceNativeJobBinding",
         "Zcash.Primitives.Historical.SourceOrchardVerification",
         "Zcash.Primitives.Historical.SourceIronwoodVerification",
+        "Zcash.Primitives.Historical.SourceOrchardSignatures",
+        "Zcash.Primitives.Historical.SourceIronwoodSignatures",
         "Zcash.Primitives.Historical.SourceNativeJob",
     }
     if set(meaning_symbols) != required_meanings:

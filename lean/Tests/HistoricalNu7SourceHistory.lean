@@ -191,8 +191,8 @@ public def syntheticPrimitives : HistoricalPrimitives :=
     historyAppend := fun context _ _ _ _ => some (historyAt context.height)
     coinbaseRecovery := fun _ _ => some []
     orchardProofAndAuthorization := fun _ _ _ _ _ _ => True
-    orchardSignatures := fun _ _ _ _ _ => True
-    ironwoodSignatures := fun _ _ _ _ _ => True
+    orchardSignatures := fun _ _ _ _ _ => False
+    ironwoodSignatures := fun _ _ _ _ _ => False
     orchardAppend := fun _ _ => some (emptyOrchardState.current.root, emptyOrchardState.current.frontier)
     historyAuthCommitment := fun _ _ => some 0
     orchardCoinbaseRecovery := fun _ _ => some []
@@ -301,7 +301,8 @@ private theorem nativeJobOK_sound (context : NativeBlockContext) (job : Job) (re
       rcases (by simpa [nativeJobOK, kind] using kindOK) with ⟨⟨sigops, root⟩, frontier⟩
       exact ⟨sigops, emptyOrchardState.current.root, emptyOrchardState.current.frontier, rfl, root, frontier⟩
   | joinSplitSignature | phgr | sproutGroth16 | sapling | sproutAnchorTrace | coinbaseRecovery |
-    orchardVerify | orchardCoinbaseRecovery | ironwoodVerify | ironwoodCoinbaseRecovery =>
+    orchardVerify | orchardCoinbaseRecovery | ironwoodVerify | ironwoodCoinbaseRecovery |
+    orchardSignatures | ironwoodSignatures =>
       simp [kind] at kindOK
 
 private theorem nativeJobsOK_sound (context : NativeBlockContext) (prepared : Prepared) :
