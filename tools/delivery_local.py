@@ -239,6 +239,71 @@ def batch_transcripts(run, modes):
     return records
 
 
+def _clean_origin(log, build, targets, pins, modules):
+    """Upstream caches are allowed; every project module and object must be built here."""
+    header, *events = log.splitlines()
+    stamp = decode(header)
+    info = build["build"]
+    env = stamp["env"]
+    require(stamp["before"] == [] and stamp["seeded"] == ["packages"] and stamp["packages"] == pins,
+            "clean worker: only pinned upstream packages may be seeded")
+    require(env.keys() <= {"HOME", "PATH", "TMPDIR", "LEAN_NUM_THREADS", "LAKE_ARTIFACT_CACHE",
+                           "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "LC_ALL"} and
+            env["LAKE_ARTIFACT_CACHE"] == "false" and env["LEAN_NUM_THREADS"] == info["env"]["LEAN_NUM_THREADS"],
+            "clean worker: inherited Lean paths or artifact cache")
+    require(stamp["revision"] == build["revision"] and stamp["host"] == info["host"] and
+            stamp["cwd"] == info["cwd"] and stamp["exit"] == 0 and sha(stamp["logSha256"]) and
+            0 < stamp["startedNs"] < stamp["finishedNs"] and stamp["argv"] == info["argv"] ==
+            ["lake", "--offline", "--no-ansi", "--fail-fast", "--verbose", "build", *targets],
+            "clean worker: different invocation")
+    expected = modules | {mod + ":c.o" for mod in modules} | {build["target"] + ":exe"}
+    for event in events:
+        _, separator, task = event.partition("] ")
+        if not separator:
+            continue
+        action, name, *_ = task.split()
+        if name in expected:
+            require(action == "Built", "clean worker: reused project output: " + name)
+            expected.remove(name)
+    require(not expected, "clean worker: missing project build events: " + repr(sorted(expected)[:3]))
+    return stamp["logSha256"]
+
+
+def _clean_worker(folder, source, actor, runtime, targets, pins):
+    original = load(actor / "build.json")
+    target = original["target"]
+    fresh = selected_path(folder, "clean/" + target, directory=True)
+    build = load(selected_path(fresh, "build.json"))
+    info = build["build"]
+    require(build["inputs"] == original["inputs"] and build["toolchain"] == original["toolchain"] and
+            all(info[k] == original["build"][k] for k in ("host", "module", "linker")),
+            "clean worker: different source, compiler, host or entry point")
+    # The original launch and this rebuild must name byte-identical executables.
+    checked = linked(fresh, source, {"actor": runtime}, identity, lanes=(), target=target)
+    observed = load(selected_path(fresh, "link/link-inputs.json"))
+    issued = load(actor / "link/link-inputs.json")
+    modules = {mod for mod, row in observed.items() if not row["source"].startswith("lean/.lake/packages/")}
+    # Diagnostic paths can change serialized Lean environments. Compare
+    # the inputs to native execution, not checkout-dependent .olean bytes.
+    require(issued.keys() == observed.keys() and
+            all(issued[mod][key] == observed[mod][key] for mod in modules
+                for key in ("source", "sha256", "c", "object")),
+            "clean worker: different first-party link inputs")
+    environments = {}
+    for mod in modules:
+        left, right = issued[mod]["groups"], observed[mod]["groups"]
+        require(left.keys() == right.keys() and ".olean" in left, "clean worker: different Lean artifact roster")
+        different = sorted(key for key in left if left[key] != right[key])
+        if different:
+            require(set(different) <= {".olean", ".olean.private", ".olean.server"},
+                    "clean worker: different compiler IR")
+            environments[mod] = different
+    log = selected_path(fresh, "link/link.log").read_text(encoding="utf-8")
+    full = _clean_origin(log, build, targets, pins, modules)
+    return dict(revision=checked["revision"], build=checked["identity"], logSha256=full, modules=len(modules),
+                environmentDifferences=environments)
+
+
 def check(root, packet, source):
     root = Path(root).resolve()
     packet, source = root / packet, root / source
@@ -252,6 +317,7 @@ def check(root, packet, source):
     semantic = runpy.run_path(str(selected_path(source, "tools/" +
                     ("nu8_local_sapling_cases.py" if nu8 else "ironwood_local_controls.py"))))
     targets = NU8_WORKERS if nu8 else MAIN_WORKERS
+    pins = {row["name"]: row["rev"] for row in load(selected_path(source, "lean/lake-manifest.json"))["packages"]}
     with selected_path(source, "lean/lakefile.toml").open("rb") as stream:
         modules = {r["name"]: r["root"] for r in tomllib.load(stream)["lean_exe"] if r["name"] in targets.values()}
     launch_names = ({f"{name}/launch.json" for name in semantic["MODES"]} if nu8 else
@@ -290,6 +356,7 @@ def check(root, packet, source):
                     label + ": different selected worker build host or entry point: " + target)
             check_arch(info["architecture"], host)
             worker_builds[role] = linked(actor, source, {"actor": actors[role]}, identity, lanes=(), target=target)
+            worker_builds[role]["clean"] = _clean_worker(folder, source, actor, actors[role], targets.values(), pins)
         first = packet / "inputs" if nu8 else root
         observed = semantic["check"](first, run, source)
         if view is None:
