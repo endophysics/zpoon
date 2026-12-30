@@ -53,6 +53,8 @@ inductive JobKind where
   | ironwoodVerify
   | ironwoodAppend
   | ironwoodCoinbaseRecovery
+  | orchardSignatures
+  | ironwoodSignatures
   deriving DecidableEq, BEq
 
 structure SproutAnchorTree where

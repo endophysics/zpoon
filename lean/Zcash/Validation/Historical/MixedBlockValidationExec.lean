@@ -132,17 +132,6 @@ private def historyFailure : CheckedHistory.Error → Error
   | .rejected reason => .completion reason
   | error => .history error
 
-inductive ReceiptMode where
-  | native
-  | localOnly
-  deriving DecidableEq
-
-@[inline]
-def ReceiptMode.jobs (mode : ReceiptMode) (scope : Prepared) : List Job :=
-  match mode with
-  | .native => scope.prepared.jobs
-  | .localOnly => residualJobs scope
-
 /-- Only an exact failing Sapling append prefix is a refusal of the
 redundant comparison. Other failures stay with the receipt owner. -/
 private def saplingRefusedFor (prepared : Zcash.Validation.Historical.Prepared)
@@ -263,20 +252,18 @@ private def checkNoAttachment (attachment : Receipt → Option α) (receipts : L
 
 private def checkModernFor (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (scope : Prepared) (receipts : List Receipt) : Except SaplingAuthorization.Error Unit :=
-  match mode with
-  | .native => SaplingAuthorization.check blake scope.commitments.projection receipts
-  | .localOnly => checkNoAttachment Receipt.saplingAuthorization receipts
+  if mode.localSapling then checkNoAttachment Receipt.saplingAuthorization receipts
+  else SaplingAuthorization.check blake scope.commitments.projection receipts
 
 private def checkV4For (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (scope : Prepared) (receipts : List Receipt) : Except SaplingAuthorization.Error Unit :=
-  match mode with
-  | .native => SaplingV4.check blake scope.prepared scope.commitments.projection receipts
-  | .localOnly => checkNoAttachment Receipt.saplingV4Authorization receipts
+  if mode.localSapling then checkNoAttachment Receipt.saplingV4Authorization receipts
+  else SaplingV4.check blake scope.prepared scope.commitments.projection receipts
 
 private abbrev BoundAccepted (scope : Prepared) := { result : Accepted // result.checked.scope = scope }
 
-/-- Shared checked construction. The private local-only specialization has
-no authorization of its own; its caller must furnish the local checker. -/
+/-- Shared checked construction; local authorization for omitted proof or
+signature obligations belongs to the caller. -/
 private def finishBound (mode : ReceiptMode)
     (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
     (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt)
@@ -300,8 +287,10 @@ private def finishBound (mode : ReceiptMode)
   let after ← installed.mapError historyFailure
   pure ⟨⟨⟨scope, checked.combined⟩, receipts, completed, after⟩, rfl⟩
 
-@[inline]
-private def finishFor (mode : ReceiptMode)
+/-- Complete the selected receipt schedule. Only callers that have checked
+the omitted authorization obligations may publish a local-mode result. -/
+@[no_expose, inline]
+def finishFor (mode : ReceiptMode)
     (blake : Zcash.Primitives.Blake2b256.Interpretation) (sinsemilla : Sinsemilla)
     (pedersen : Pedersen) (scope : Prepared) (receipts : List Receipt)
     (sprout : Option (SproutReady scope)) : Except Error Accepted :=
@@ -343,16 +332,15 @@ def saplingContext (noteJob : Nat) (scope : Prepared) : SaplingTreeStaged.Contex
 private def checkModernForM [Monad m] (mode : ReceiptMode)
     (exchange : List Request → m (List Reply)) (job : Nat)
     (scope : Prepared) (receipts : List Receipt) : m (Except SaplingAuthorization.Error Unit) :=
-  match mode with
-  | .native => SaplingAuthorization.checkM exchange job scope.commitments.projection receipts
-  | .localOnly => pure (checkNoAttachment Receipt.saplingAuthorization receipts)
+  if mode.localSapling then pure (checkNoAttachment Receipt.saplingAuthorization receipts)
+  else SaplingAuthorization.checkM exchange job scope.commitments.projection receipts
 
 private def checkV4ForM [Monad m] (mode : ReceiptMode)
     (exchange : List Request → m (List Reply)) (job : Nat)
     (scope : Prepared) (receipts : List Receipt) : m (Except SaplingAuthorization.Error Unit) :=
-  match mode with
-  | .native => SaplingV4.checkM exchange job scope.prepared scope.commitments.projection receipts
-  | .localOnly => pure (checkNoAttachment Receipt.saplingV4Authorization receipts)
+  if mode.localSapling then pure (checkNoAttachment Receipt.saplingV4Authorization receipts)
+  else SaplingV4.checkM exchange job scope.prepared scope.commitments.projection receipts
+
 private def finishBoundM [Monad m] (mode : ReceiptMode) (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
@@ -384,8 +372,10 @@ private def finishBoundM [Monad m] (mode : ReceiptMode) (exchange : List Request
     let after ← ExceptT.mk (pure (installed.mapError historyFailure))
     pure ⟨⟨⟨scope, checked.combined⟩, receipts, completed, after⟩, rfl⟩ : ExceptT Error m (BoundAccepted scope)).run
 
-@[inline]
-private def finishForM [Monad m] (mode : ReceiptMode) (exchange : List Request → m (List Reply))
+/-- Staged receipt completion with the same local authorization obligations
+as `finishFor`. -/
+@[no_expose, inline]
+def finishForM [Monad m] (mode : ReceiptMode) (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
     (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))

@@ -547,6 +547,7 @@ private def jobKind (json : Json) : Decode JobKind := do
   | 11 => pure .orchardVerify | 12 => pure .orchardAppend | 13 => pure .historyAuthCommitment
   | 14 => pure .orchardCoinbaseRecovery
   | 15 => pure .ironwoodVerify | 16 => pure .ironwoodAppend | 17 => pure .ironwoodCoinbaseRecovery
+  | 18 => pure .orchardSignatures | 19 => pure .ironwoodSignatures
   | _ => fail "unknown job kind"
 
 private def anchorTree (json : Json) : Decode SproutAnchorTree := do
@@ -898,6 +899,7 @@ private def jobKindJson : JobKind → Nat
   | .sapling => 6 | .saplingAppend => 7 | .sproutAnchorTrace => 8 | .historyAppend => 9 | .coinbaseRecovery => 10
   | .orchardVerify => 11 | .orchardAppend => 12 | .historyAuthCommitment => 13 | .orchardCoinbaseRecovery => 14
   | .ironwoodVerify => 15 | .ironwoodAppend => 16 | .ironwoodCoinbaseRecovery => 17
+  | .orchardSignatures => 18 | .ironwoodSignatures => 19
 
 private def historyPeakJson (peak : HistoryPeak) : Json := Json.mkObj [("index", peak.index), ("entry", hexOfBytes peak.entry)]
 private def historyJson (value : History) : Json := Json.mkObj [("branchId", value.branchId), ("leafCount", value.leafCount), ("nodeCount", value.nodeCount), ("root", hashText value.root), ("peaks", .arr (value.peaks.map historyPeakJson))]

@@ -191,6 +191,8 @@ public def syntheticPrimitives : HistoricalPrimitives :=
     historyAppend := fun context _ _ _ _ => some (historyAt context.height)
     coinbaseRecovery := fun _ _ => some []
     orchardProofAndAuthorization := fun _ _ _ _ _ _ => True
+    orchardSignatures := fun _ _ _ _ _ => True
+    ironwoodSignatures := fun _ _ _ _ _ => True
     orchardAppend := fun _ _ => some (emptyOrchardState.current.root, emptyOrchardState.current.frontier)
     historyAuthCommitment := fun _ _ => some 0
     orchardCoinbaseRecovery := fun _ _ => some []

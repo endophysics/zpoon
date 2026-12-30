@@ -313,6 +313,15 @@ def SourceNoModernResult (receipt : Receipt) : Prop :=
 def SourceEmptyReceiptData (receipt : Receipt) : Prop :=
   SourceNoTreeResult receipt ∧ SourceZeroCryptoCounts receipt
 
+/-- A signature-only response carries neither proof evidence nor any payload
+belonging to a different primitive. -/
+def SourceActionSignatureData (receipt : Receipt) : Prop :=
+  receipt.sigops = 0 ∧ receipt.proofs = 0 ∧ receipt.bindingSignatures = 1 ∧
+    receipt.saplingAuthorization = none ∧ receipt.saplingV4Authorization = none ∧
+    receipt.sproutProof = none ∧ receipt.sproutSignature = none ∧
+    receipt.ironwoodRecovery = [] ∧ receipt.saplingRecovery = [] ∧
+    receipt.scriptExecution = none
+
 /-- Recovery output indices are the original coinbase output order. -/
 def SourceRecoveredIndices : Nat → List RecoveredOutput → Prop
   | _, [] => True
@@ -388,6 +397,14 @@ def SourceReceiptShape (prepared : Prepared) (job : Job) (receipt : Receipt) : P
             | some bundle =>
                 receipt.proofs = 1 ∧ receipt.spendSignatures = bundle.actions.length ∧
                   receipt.bindingSignatures = 1
+      | .orchardSignatures =>
+          SourceNoTreeResult receipt ∧ SourceActionSignatureData receipt ∧
+            ∃ bundle, prepared.block.transactions[job.txIndex]?.bind Transaction.orchard = some bundle ∧
+              receipt.spendSignatures = bundle.actions.length
+      | .ironwoodSignatures =>
+          SourceNoTreeResult receipt ∧ SourceActionSignatureData receipt ∧
+            ∃ bundle, prepared.block.transactions[job.txIndex]?.bind Transaction.ironwood = some bundle ∧
+              receipt.spendSignatures = bundle.actions.length
       | .orchardAppend =>
           receipt.merkleRoot = none ∧ receipt.mutated = false ∧ receipt.sproutRoot = none ∧
             receipt.sproutFrontier = none ∧ receipt.saplingRoot = none ∧ receipt.saplingFrontier = none ∧

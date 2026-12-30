@@ -197,7 +197,7 @@ theorem completeReceipts_success_source_completion (prepared : Prepared) :
                           exact ⟨shaped, tail, tailSource, history, historyPresent, rfl⟩
               | sproutAnchorTrace | coinbaseRecovery | orchardCoinbaseRecovery | ironwoodCoinbaseRecovery
               | historyAuthCommitment | header | scripts | joinSplitSignature | phgr | sproutGroth16
-              | sapling | orchardVerify | ironwoodVerify =>
+              | sapling | orchardVerify | ironwoodVerify | orchardSignatures | ironwoodSignatures =>
                   cases remainder : completeReceipts prepared jobs receipts
                       (sigops + receipt.sigops) with
                   | error reason => simp [completeReceipts, successful, kind, remainder] at accepted
@@ -207,6 +207,21 @@ theorem completeReceipts_success_source_completion (prepared : Prepared) :
                       subst completion
                       simp only [SourceReceiptCompletion, kind]
                       exact ⟨shaped, tail, tailSource, rfl⟩
+
+/-- The semantic fold binds shapes in the exact order, with no surplus or
+missing receipt slots even when the selected schedule differs from preparation. -/
+theorem SourceReceiptCompletion.exactShapes {prepared : Prepared} {jobs : List Job}
+    {receipts : List Receipt} {sigops : Nat} {completion : Completion}
+    (folded : SourceReceiptCompletion prepared jobs receipts sigops completion) :
+    ExactNativeReceiptShapes prepared jobs receipts := by
+  induction jobs generalizing receipts sigops completion with
+  | nil => cases receipts <;> simp_all [SourceReceiptCompletion, ExactNativeReceiptShapes]
+  | cons job jobs ih =>
+      cases receipts with
+      | nil => exact folded.elim
+      | cons receipt receipts =>
+          obtain ⟨shape, tail, rest, _⟩ := folded
+          exact ⟨shape, ih rest⟩
 
 private theorem completion_except_bind_success {ε α β : Type} (action : Except ε α)
     (next : α → Except ε β) (result : β) :

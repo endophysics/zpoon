@@ -42,6 +42,6 @@ theorem exactNonTreeNativeMeanings_replace (primitives : HistoricalPrimitives)
     | exact False.elim (otherIronwood kind)
     | exact False.elim (otherSapling kind)
     | simpa only [SourceNativeJob, kind, SourceHeaderPrimitive, SourceOrchardVerification,
-        SourceIronwoodVerification] using old
+        SourceIronwoodVerification, SourceOrchardSignatures, SourceIronwoodSignatures] using old
 
 end Zcash.Validation.Historical.NoteTreeValidation

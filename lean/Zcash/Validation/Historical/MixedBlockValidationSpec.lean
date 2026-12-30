@@ -28,6 +28,59 @@ prepared scope itself retains the original, unfiltered job list. -/
 def residualJobs (scope : Prepared) : List Job :=
   scope.prepared.residualSaplingJobs
 
+/-- Only supported post-NU6.3 aggregate proof jobs become signature requests.
+The original occurrence, digest, parent context and previous outputs are
+identical; only the dispatched operation changes. -/
+def residualActionJob (era : Era) (job : Job) : Job :=
+  if era.hasIronwood then
+    match job.kind with
+    | .orchardVerify => { job with kind := .orchardSignatures }
+    | .ironwoodVerify => { job with kind := .ironwoodSignatures }
+    | _ => job
+  else job
+
+inductive ReceiptMode where
+  | native
+  | localOnly
+  | actionLocal (localSapling : Bool)
+  deriving DecidableEq
+
+def ReceiptMode.localSapling : ReceiptMode → Bool
+  | .native => false
+  | .localOnly => true
+  | .actionLocal localSapling => localSapling
+
+@[inline]
+def ReceiptMode.jobs (mode : ReceiptMode) (scope : Prepared) : List Job :=
+  match mode with
+  | .native => scope.prepared.jobs
+  | .localOnly => residualJobs scope
+  | .actionLocal localSapling =>
+      if scope.prepared.era.hasIronwood then
+        let signatures := residualActionJob scope.prepared.era
+        if localSapling then
+          scope.prepared.jobs.filterMap fun job => if job.kind != .sapling then some (signatures job) else none
+        else scope.prepared.jobs.map signatures
+      else if localSapling then residualJobs scope else scope.prepared.jobs
+
+/-- Dispatch preserves the order of the surviving original occurrences. It
+does not deduplicate repeated jobs or alter the ranks of later jobs when
+only the Action kind is rewritten. -/
+theorem ReceiptMode.jobs_actionLocal (localSapling : Bool) (scope : Prepared) :
+    (ReceiptMode.actionLocal localSapling).jobs scope =
+      let jobs := if localSapling then residualJobs scope else scope.prepared.jobs
+      if scope.prepared.era.hasIronwood then jobs.map (residualActionJob scope.prepared.era) else jobs := by
+  cases localSapling
+  · rfl
+  · by_cases supported : scope.prepared.era.hasIronwood = true
+    · simp only [ReceiptMode.jobs, supported, if_true, residualJobs,
+        Zcash.Validation.Historical.Prepared.residualSaplingJobs]
+      induction scope.prepared.jobs with
+      | nil => rfl
+      | cons job jobs ih =>
+          cases h : job.kind != .sapling <;> simp [List.filterMap, List.filter, h, ih]
+    · simp [ReceiptMode.jobs, supported]
+
 /-- The history-and-authorization header component checked before receipt
 completion. `combined = none` records that the selected pre-NU5 rule does not
 have this component. -/
@@ -103,5 +156,20 @@ def Source (sha : Zcash.Primitives.Sha256.Interpretation)
         accepted.checked.scope.prepared.jobs accepted.receipts 0 accepted.completion ∧
         accepted.checked.combined.all (fun value => accepted.completion.blockCommitment == some value) = true ∧
         SourceCompletionRules accepted.checked.scope.prepared accepted.completion accepted.after
+
+/-- Receipt and installation provenance for the selected schedule. The native
+fold still binds every receipt to its own job; only the Sprout tree and trace
+may be restored from a separately checked local construction. Neither local
+authorization soundness nor native provider meaning follows from this relation. -/
+def SourceWith (mode : ReceiptMode) (sha : Zcash.Primitives.Sha256.Interpretation)
+    (blake : Zcash.Primitives.Blake2b256.Interpretation) (state : State)
+    (cursor : Zcash.Encoding.Fields.Cursor) (receivedAt : Nat) (accepted : Accepted) : Prop :=
+  PreparedSource sha blake state cursor receivedAt accepted.checked.scope ∧
+    HeaderSource blake accepted.checked ∧
+      (∃ folded, SourceReceiptCompletion accepted.prepared (mode.jobs accepted.checked.scope)
+        accepted.receipts 0 folded ∧ accepted.completion =
+          { folded with sprout := accepted.completion.sprout, trace := accepted.completion.trace }) ∧
+      accepted.checked.combined.all (fun value => accepted.completion.blockCommitment == some value) = true ∧
+      SourceCompletionRules accepted.prepared accepted.completion accepted.after
 
 end Zcash.Validation.Historical.MixedBlockValidation
