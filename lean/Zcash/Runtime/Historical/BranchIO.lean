@@ -16,7 +16,8 @@ open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 provider availability or termination from a supplied world. -/
 def Returned (action : IO α) (value : α) : Prop := ∃ s t, action s = .ok value t
 
-abbrev Returns (action : Transport α) (value : α) : Prop := Returned action.run (.ok value)
+abbrev Returns {failure : Type} (action : ExceptT failure IO α) (value : α) : Prop :=
+  Returned action.run (.ok value)
 
 theorem returned_bind {x : IO α} {f : α → IO β} {s b t} (ok : (x >>= f) s = .ok b t) :
     ∃ a w, x s = .ok a w ∧ f a w = .ok b t := by
@@ -35,7 +36,7 @@ theorem returned_then {first : IO α} {next : α → IO β} {a b}
   obtain ⟨rfl,rfl⟩ := Prod.mk.inj (EST.Out.ok.inj done).1
   exact ⟨⟨s,u,entered⟩,⟨u,v,continued⟩⟩
 
-theorem transport_bind {x : Transport α} {f : α → Transport β} {b}
+theorem transport_bind {failure : Type} {x : ExceptT failure IO α} {f : α → ExceptT failure IO β} {b}
     (r : Returns (x >>= f) b) : ∃ a, Returns x a ∧ Returns (f a) b := by
   obtain ⟨s,t,r⟩ := r
   obtain ⟨a,w,first,rest⟩ := returned_bind (x := x.run) r
@@ -43,7 +44,7 @@ theorem transport_bind {x : Transport α} {f : α → Transport β} {b}
   | error => cases rest
   | ok a => exact ⟨a,⟨s,w,first⟩,⟨w,t,rest⟩⟩
 
-theorem pure_returns {a b : α} : Returns (pure a) b → a = b := by
+theorem pure_returns {failure : Type} {a b : α} : Returns (failure := failure) (pure a) b → a = b := by
   rintro ⟨_,_,r⟩
   exact Except.ok.inj (EST.Out.ok.inj r).1
 

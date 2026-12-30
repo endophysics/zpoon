@@ -82,6 +82,12 @@ python3 -B tools/public_consumer.py --target IronwoodLocalAcceptanceClient --tar
 ```
 
 The second client uses the legacy import `Zcash.Runtime.Historical.LocalPublication`.
+`historicalLocalIronwood_installed` starts at the local-only `redjubjub_history`
+IO return. Under original-frame preparation, the parent invariant and the
+primitive exchange laws, the staged result itself supplies `Finished.Completed`,
+the installed transition and the ledger delta. The public consumer extends the
+prior history and applies `openFinishedBundle` at that result’s scheduled slot.
+The pure replay comparison alone would not establish this identity.
 `attemptWithLocalIronwood_completed` uses the actual configured worker’s IO
 return and per-call provider exchanges. Successful completion records the
 residual shapes. Signature truth additionally requires authenticated replies

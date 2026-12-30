@@ -375,4 +375,39 @@ example {keys before frame retry stopped next out sha hash raw}
   obtain ⟨retained,installed,_⟩ := historicalLocalIronwood_retry ran refused success (by decide) original prepare parent
   exact ⟨retained,installed⟩
 
+open Zcash.Chain.Historical Zcash.Chain.Historical.Ironwood
+open Zcash.Primitives.Ironwood Zcash.Primitives.Ironwood.Deployment Zcash.Primitives.Pallas
+open Zcash.Pools.Orchard.Statement Zcash.Pools.Orchard.Statement.Ironwood
+open Zcash.Validation.Historical.ActionAuthorization
+
+-- The actual local-only IO return extends the supplied history and accounts
+-- for exactly the installed child. The opening concerns the scheduled slot
+-- of that same child; its signature and producer assumptions stay explicit.
+example {keys before frame step out raw sinsemilla pedersen earlier} {slot : Nat} {job : Job}
+    {algorithms : Algorithms} {p : Primitives}
+    (ran : Returned (historicalStep LocalDecision.check .localOnly keys before frame) step)
+    (success : step.finished = some out) (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared Sha256.hash Blake2b256.hash before scope)
+    (exchanges : frame.exchanges Blake2b256.hash sinsemilla pedersen)
+    (parent : StateInvariant before) (history : CheckedHistory.HistoryOf Blake2b256.hash earlier before)
+    (atJob : (LocalAuthorization.jobs out.result.checked.scope)[slot]? = some job) :
+    CheckedHistory.HistoryOf Blake2b256.hash
+      (earlier ++ [⟨raw, out.result.commitments.projection.block, before.height + 1,
+        CheckedHistory.PoolRoots.ofState step.installed⟩]) step.installed ∧
+      SourceLedgerDelta before out.result.commitments.projection.block out.result.prepared.feeTotal step.installed ∧
+      ∃ site : LocalSite out.result, (out.action.bind fun sites => sites.val[slot]?) = some site ∧
+        site.source.job = job ∧
+        site.source.Original out.result.prepared out.result.commitments.projection raw ∧
+        (input site.source site.plan).Accepted postNu63 ∧
+        ∀ {f : Family (input site.source site.plan)}, site.Signatures algorithms →
+          Matches site.supported f → Compatible p → Exclusions f → FixedBaseAgreement p →
+          ∃ ws, Extracted (input site.source site.plan) f p ws ∧
+            ∀ {T : Type} (transcript : T), ResidualConditions group algorithms site.source site.plan transcript ws →
+              ∃ tx bundle, LocalOpened before raw frame.time site algorithms f p ws tx bundle := by
+  obtain ⟨installed, done, _, _, delta⟩ :=
+    historicalLocalIronwood_installed ran success original prepare exchanges parent
+  refine ⟨?_, delta, openFinishedBundle done.source parent atJob⟩
+  rw [installed]
+  simpa using done.source.extendHistory history
+
 end RedJubjubHistoryPublication
