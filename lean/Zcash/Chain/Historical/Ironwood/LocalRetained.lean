@@ -171,6 +171,26 @@ namespace Zcash.Chain.Historical.Selection
 open Branch Zcash.Validation.Historical
 open Zcash.Validation.Historical.Ironwood
 
+/-- Taking a contender through the actual checker extends its owning parent's
+certificate; it does not ask for a parallel native acceptance of the edge. -/
+theorem completeLocalProofs {p verifier mode keys backend script localSprout s rank attempt parent candidate}
+    {ok : Checked parent candidate} (contracts : LocalProofExchanges p backend)
+    (contenders : ∀ tip ∈ s.tips, RetainedProofs p verifier mode keys tip.path)
+    (ready : checkedAt s rank attempt = .ok (parent, candidate))
+    (checked : validateLocalProofsM verifier mode keys backend script localSprout parent candidate = .ok ok) :
+    ∀ tip ∈ (completeM (validateLocalProofsM verifier mode keys backend script localSprout) s rank attempt).1.tips,
+      RetainedProofs p verifier mode keys tip.path := by
+  have completed := (complete_success ready checked).2.1
+  obtain ⟨_, _, _, original, prior, _, same, _, _⟩ := checkedAt_info ready
+  intro tip member
+  rw [completed] at member
+  rcases List.mem_cons.mp member with rfl | earlier
+  · have retained : RetainedProofs p verifier mode keys parent.active := by
+      cases same
+      exact contenders original prior
+    exact .step retained (validateLocalProofsM_observed contracts checked)
+  · exact contenders tip earlier
+
 /-- Native proof provenance is not needed to compare work. Every retained
 contender's score is derived from its accepted header ancestry; tie-breaking
 is over the declared eligible set. -/

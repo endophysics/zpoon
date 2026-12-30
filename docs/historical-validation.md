@@ -160,6 +160,42 @@ without local keys the Pedersen-only check can still veto that success.
 Read the controller's standard output for the actual publication. This is
 not a post-activation NU8 tree or recovery mode.
 
+### Local post-NU6.3 Action proofs on historical and retained paths
+
+`redjubjub_history SHA BLAKE --local-ironwood … INITIALIZE --note-tree NATIVE`
+and `pedersen_branch SHA BLAKE NATIVE INIT local --local-ironwood` select the
+same proof checker for Orchard and Ironwood. The validated successor era
+selects the post-NU6.3 key. The older Orchard revisions keep their existing
+native path. Orchard and Ironwood are separate proof occurrences even when
+their original authorization lengths agree. This option applies to supported
+V5/V6 historical layouts, not to V7.
+
+In this mode `preparedJobs` retains the original kind 11/15 authorization
+jobs. `receiptJobs` replaces covered jobs in place with kind 18 (Orchard
+signatures) and kind 19 (Ironwood signatures). Use a native provider that
+supports these signature-only jobs. They receive the original prepared
+common signing message and return only the individual SpendAuth and Binding
+results. The local gate reads the actual original proof span and ordered
+Action rows; a successful signature receipt cannot approve a bad proof.
+Add `--local-sapling` independently to also omit kind 6. Other selected
+exchanges keep their existing requirements and order.
+
+`--compare-ironwood` is an alternative, not a second local-only mode. It
+keeps kind 11/15 and requires both the normal combined acceptance and the
+local proof check. Local rejection after a successful combined check is
+a disagreement. A negative native combined verdict cannot distinguish
+a bad proof from a signature failure. Duplicate or conflicting Action
+mode flags are usage errors.
+
+`localAction` names the mode and reports each checked proof's original job
+and transaction index, pool, revision, byte span and digest, anchor, ordered
+rows, binding key and signing digest. Retained stderr diagnostics describe
+finished private work; the controller's response alone publishes a new
+active state. A bad proof cannot publish any portion of a failed
+replacement. Missing, malformed or misassociated exchanges are not proof
+rejections, and an unavailable worker or exhausted process budget supplies
+no consensus verdict. See [the concrete proof and acceptance API](ironwood.md).
+
 ### Historical Sapling setup association
 
 `SaplingEquationCircuit.selection keys artifact` fixes the concrete setup
