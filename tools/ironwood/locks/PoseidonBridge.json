@@ -87,8 +87,8 @@
   "executable": [],
   "exporter": "de7112db5aaecac62ad45834643951bfb75cc0f337ff7e251ca802abe869a2c9",
   "loaded": {
-    "count": 6877,
-    "sha256": "a472006b67c9faec92dfd224bdfa880162f52947e26596d88ea7fa686910be0d"
+    "count": 6878,
+    "sha256": "c8f8e96cbdf21af91f17f0d040c9b905d1bff5e50b8ead3e1824f7617537ceda"
   },
   "lowerings": [
     [
@@ -4976,7 +4976,7 @@
   ],
   "override": {
     "count": 216,
-    "sha256": "0da07136bcd97c49f02bdfadd30ef9fa7d98da8059c94ceda48deca5482e2ff7"
+    "sha256": "2f7fafd5b9b5309ad5d1894a2c35c230cb687a62112c99782b01c4677afaed77"
   },
   "packageConfig": "5dd968be6d3cfc4769543b3e990c063c1552bca2cb5b488b23a574b1747bb033",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
@@ -4986,8 +4986,8 @@
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
-    "count": 1213,
-    "sha256": "90e634efd3dcfefbbac5af58430de8404ec191b11ce1ee8249a31797457c0457"
+    "count": 1214,
+    "sha256": "0a2889499558f798a143d76b68a971146e149b9689dcc6d5ae13b24cd16788ee"
   },
   "statements": {
     "count": 5,

@@ -19,10 +19,10 @@
       483349291
     ]
   ],
-  "client": "b83fabbce11b25ff4efd6bfe4d8370f92c089b4f45d2d0f00c40bc5f2c723686",
+  "client": "43e1283091e94f9d6bea019f6907d2fc71232124993b3c7849e8ae33128a1d15",
   "dependency": {
-    "count": 1344,
-    "sha256": "139b85fe50cbfaa2410bd8007a0105869020025260b70136ab59772bfbc8b54e"
+    "count": 1354,
+    "sha256": "e53903b607412e287ebf80ce19d5ad7d446cfdf2d7791e9652c8bd4c535777b2"
   },
   "endpoints": [
     [
@@ -68,11 +68,32 @@
     [
       "Zcash.Chain.Historical.Branch.validateLocalProofsM_steps",
       "Zcash.Chain.Historical.BranchExec",
-      3398586104,
+      2458336518,
       [
         "propext",
         "Classical.choice",
         "Quot.sound"
+      ]
+    ],
+    [
+      "Zcash.Chain.Historical.Branch.validateWithLocalAuthorizationM",
+      "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+      2041794436,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    ],
+    [
+      "Zcash.Chain.Historical.Branch.validateWithLocalAuthorizationM_completed",
+      "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+      1535920407,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -183,6 +204,16 @@
       ]
     ],
     [
+      "Zcash.Chain.Historical.Selection.publishLocalAuthorization",
+      "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+      277011554,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    ],
+    [
       "Zcash.Chain.Historical.Selection.publishLocalIronwood",
       "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
       3252945397,
@@ -200,6 +231,17 @@
         "propext",
         "Classical.choice",
         "Quot.sound"
+      ]
+    ],
+    [
+      "Zcash.Validation.Historical.Ironwood.Finished.Source.authorizedActions",
+      "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+      1277470599,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -254,6 +296,17 @@
       ]
     ],
     [
+      "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.localVerification",
+      "Zcash.Validation.Historical.Ironwood.LocalDecision",
+      248471358,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
       "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.original",
       "Zcash.Validation.Historical.Ironwood.LocalAuthorizationProofs",
       2957487940,
@@ -284,15 +337,26 @@
         "Quot.sound",
         "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
       ]
+    ],
+    [
+      "Zcash.Validation.Historical.RedPallas.verifyPlan_eq",
+      "Zcash.Validation.Historical.RedPallas.InputCheck",
+      3056388915,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
     ]
   ],
   "executable": [
+    "Zcash.Chain.Historical.Branch.validateWithLocalAuthorizationM",
     "Zcash.Chain.Historical.Branch.validateWithLocalIronwoodM"
   ],
   "exporter": "de7112db5aaecac62ad45834643951bfb75cc0f337ff7e251ca802abe869a2c9",
   "loaded": {
-    "count": 6855,
-    "sha256": "7f06cb88e2b32fe34c92b4895f37e14a2287940a6b22fbbf0dfdfce67305b497"
+    "count": 6868,
+    "sha256": "4ee0145e4b47806b5693e677b507ed537f1b7dfbc66a94334d7722d1b001431b"
   },
   "lowerings": [
     [
@@ -10778,23 +10842,23 @@
     ]
   ],
   "override": {
-    "count": 209,
-    "sha256": "50981422492158fff0ad45c94be5beab7f7443d3f0361adb917773f1a6f8f324"
+    "count": 214,
+    "sha256": "aadae687374e31aeb11335020f1bcd4107c22b31b3247ec647e1b61b2542bfec"
   },
   "packageConfig": "5dd968be6d3cfc4769543b3e990c063c1552bca2cb5b488b23a574b1747bb033",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
-    "count": 18383,
-    "sha256": "396e0a25eda13bd60d0ca01d090f015e08366a42b5c10a0df7e769d46483af0c"
+    "count": 18463,
+    "sha256": "7f01a9d0f6d487548340c0bccde7fe672bcedf5da32e241331d88dc036532e4b"
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
-    "count": 1191,
-    "sha256": "d166cce2ff7e927addb1737f9fb9694558ed35722dc16ea3a8f451490278ccac"
+    "count": 1204,
+    "sha256": "c1dbb81110ec5174b539cf64e23dca2405609c36402792e1c0a73a3bf3d5877f"
   },
   "statements": {
-    "count": 24,
-    "sha256": "775e3d8b3d20d010738ced246e4fb452082b9a240ae0c80ea4388a477016738d"
+    "count": 30,
+    "sha256": "314d2e4024535cf532e574669691e8978b6da93ee594d9aaeb8f9448cc56b96b"
   },
   "toolchain": "8fb7c58358b1b6d48fcc33c9b1346e0b3e1e0fca517e1e3c0f8d36860b75c205"
 }
