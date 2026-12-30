@@ -1,4 +1,4 @@
-import Zcash.Primitives.Ironwood.PostNu63
+import Zcash.Validation.Historical.Ironwood.Local
 import Zcash.Primitives.Pallas.Decode
 import Ironwood.Snark.Fixtures.Shared.Hex
 import Zcash.Validation.Historical.ActionAuthorizationSpec
@@ -72,53 +72,50 @@ inductive Result where
   | unsupported | inputMismatch | keyMismatch | formalReject | formalAccept
   deriving DecidableEq
 
-private def supported? (b : Input) : Option (PLift (Supported b)) :=
-  if rev : b.revision = .postNu63 then
-    if count : 0 < b.actions.length ∧ b.actions.length < 2 ^ 16 then
-      if len : b.proof.size = 2720 + 2272 * b.actions.length then
-        if domain : ∀ i ∈ b.actions, i.CircuitDomain .postNu63 then
-          some ⟨⟨rev, count, len, domain⟩⟩
-        else none
-      else none
-    else none
-  else none
+def Boundary.Transcript (obs : Boundary) : Prop :=
+  hexDecode? obs.vkTranscript = some (scalarRepr Fixture.capturedVkTranscriptRepr).toList
 
-/-- The same check serves both comparison JSON and the original block parser. -/
-def runInput (b : Input) (obs : Boundary) : Result := Id.run do
-  let some h := supported? b | return .unsupported
-  if !obs.matchesInput b then return .inputMismatch
-  if obs.description != postNu63.description ||
-      hexDecode? obs.vkTranscript != some (scalarRepr Fixture.capturedVkTranscriptRepr).toList then
-    return .keyMismatch
-  return if b.check h.down postNu63 then .formalAccept else .formalReject
+/-- The legacy comparison protocol checks boundary association before calling
+the same proof engine as local acceptance. Its verdicts and priority are unchanged. -/
+def runInput (b : Input) (obs : Boundary) : Result :=
+  letI := Local.supported? b
+  letI : Decidable obs.Transcript := by unfold Boundary.Transcript; infer_instance
+  if h : Supported b then
+    if obs.matchesInput b then
+      if obs.description = postNu63.description ∧ obs.Transcript then
+        if b.check h postNu63 then .formalAccept else .formalReject
+      else .keyMismatch
+    else .inputMismatch
+  else .unsupported
 
 def run (s : Source) (obs : Boundary) : Result :=
   match s.input with
   | none => .unsupported
   | some b => runInput b obs
 
-def Boundary.Transcript (obs : Boundary) : Prop :=
-  hexDecode? obs.vkTranscript = some (scalarRepr Fixture.capturedVkTranscriptRepr).toList
+theorem runInput_iff {b : Input} {obs : Boundary} :
+    runInput b obs = .formalAccept ↔ Supported b ∧ obs.matchesInput b = true ∧
+      obs.description = postNu63.description ∧ obs.Transcript ∧ b.Accepted postNu63 := by
+  unfold runInput
+  split
+  · rename_i h
+    by_cases columns : obs.matchesInput b = true
+    · by_cases key : obs.description = postNu63.description ∧ obs.Transcript
+      · simp [columns, key.1, key.2, h, ← Input.check_iff h postNu63]
+      · simp [columns, key, h, ← and_assoc]
+    · simp [columns]
+  · simp_all
 
 theorem runInput_sound {b : Input} {obs : Boundary} (ok : runInput b obs = .formalAccept) :
     Supported b ∧ obs.matchesInput b = true ∧ obs.description = postNu63.description ∧
-      obs.Transcript ∧ b.Accepted postNu63 := by
-  unfold runInput at ok
-  cases hs : supported? b with
-  | none => simp [hs] at ok
-  | some h =>
-    simp [hs] at ok
-    split at ok
-    · contradiction
-    next hm =>
-      split at ok
-      · contradiction
-      next hk =>
-        have ha : b.check h.down postNu63 = true := by
-          by_contra hn
-          simp [hn] at ok
-        exact ⟨h.down, by simpa using hm, by simpa using (not_or.mp hk).1,
-          by simpa [Boundary.Transcript] using (not_or.mp hk).2, (Input.check_iff h.down _).mp ha⟩
+      obs.Transcript ∧ b.Accepted postNu63 :=
+  runInput_iff.mp ok
+
+theorem runInput_iff_local {b : Input} {obs : Boundary} :
+    runInput b obs = .formalAccept ↔ obs.matchesInput b = true ∧
+      obs.description = postNu63.description ∧ obs.Transcript ∧ Local.check b = .accepted := by
+  rw [runInput_iff, Local.check_iff]
+  tauto
 
 theorem run_sound {s : Source} {obs : Boundary} (ok : run s obs = .formalAccept) :
     ∃ b, s.input = some b ∧ Supported b ∧ obs.matchesInput b = true ∧
