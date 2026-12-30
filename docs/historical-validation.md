@@ -113,8 +113,8 @@ witness is requested at runtime.
 `Zcash.Chain.Historical.SaplingLocalSelected` exposes the accepted original
 equations and conditional lifecycle/accounting for the same ordered assignment.
 It does not prove or run extraction. Circuit correspondence uses the selected
-artifact; historical setup association, extraction, binding-opening security
-and the needed collision exclusions remain separate assumptions. The
+artifact and its offline setup certificates. Extraction, binding-opening
+security and the needed collision exclusions remain separate assumptions. The
 zero-value path exception does not imply note membership or a positive-value
 creator.
 For example, `--local-sapling --concrete-blake-history --local-pedersen
@@ -165,8 +165,9 @@ not a post-activation NU8 tree or recovery mode.
 `SaplingEquationCircuit.selection keys artifact` fixes the concrete setup
 relation for both proof roles. It is not a predicate the verifier caller
 can choose. The independent proof equation still runs without setup or
-private-witness inputs. The accepted-opening theorems use the setup
-hypothesis and a separate transcript-indexed extraction assumption.
+private-witness inputs. For accepted openings, `certifiedSetup` consumes the
+two checked setup certificates; extraction for that same transcript is a
+separate assumption.
 
 `Zcash.Pools.Sapling.Circuit.HistoricalSetup.check` is an offline public
 admission check. Supply the immutable Spend or Output matrix capture and
@@ -190,14 +191,35 @@ Each invocation checks the selected role and then rejects a change to the
 last byte beyond its proving core. The latter is a digest-binding control,
 not a test of the algebraic association or a claim of ceremony honesty.
 
-Historical setup is **partially checked**, not certified. For each
-publicly admitted file, `HistoricalSetup.Algebraic` is the remaining
-hypothesis: one set of field scalars (unit gamma) must give all six fixed
-key points, the ordered IC points, and the complete H, L, A and two B
-queries when applied to the captured matrix's Bellman QAP. The public
-checks neither evaluate this existential nor derive any historical secret.
-Matrix capture fidelity, proof extraction and ceremony secrecy remain
-separate. No setup check is added to the per-transaction validation path.
+Import `Zcash.Pools.Sapling.Circuit.HistoricalSetupCertificate` for
+`HistoricalSetup.certify` or the file API `certifyFiles`. Supply the matrix,
+complete parameters, the role's `phase1radix2m17` (Spend) or `phase1radix2m13`
+(Output), and `phase1radix2m1` from the official Powers of Tau archive.
+The selected verifying key comes from the library and must match the file
+prefix. These are offline inputs, not dependencies of transaction acceptance.
+
+The checker admits every required point and binds every slot to the exact
+original file. It checks normalized, same-τ evaluation bases, the
+alpha/beta-weighted bases, and the H recurrence. It reconstructs the
+ordered initial queries and verifies the circuit hash and all 97 phase-2
+records in order. The entire final H and L queries satisfy individual
+inverse-delta equations; no randomized aggregate replaces any slot.
+The checker never computes the historical scalars.
+
+`certify_sound` yields public admission and the full `HistoricalSetup.Algebraic`
+relation on the same original bytes. `Certified.association` supplies the
+association consumed by the selected opening APIs, including
+`AcceptedSite.openSelected`. The default evaluator is pure Lean. The opt-in
+external setup client can accelerate just the exact two-pair equations;
+its compiled results additionally rely on the fidelity of that native
+primitive, its coordinate transfer and the compiler/runtime. Runtime
+observations are not kernel-checked ground historical theorems. Missing
+files and exhausted challenge generation are operational failures.
+
+Digest identity is not hash injectivity. Equality with a historical circuit
+capture is separate compiler/recorder evidence, not a proof of Rust compiler
+fidelity. Public algebraic consistency does not establish honesty, secrecy,
+erasure, knowledge extraction or binding-opening security.
 
 ### Local recovery keys
 

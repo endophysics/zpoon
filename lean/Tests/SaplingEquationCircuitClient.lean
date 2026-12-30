@@ -12,7 +12,8 @@ example {sha blocks before raw time result ordinal index tx transaction cmu sour
     (site : ConcreteOutputAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
     (done : SaplingGroth16.Finished keys scope result) {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (matrices : checkSystems artifact = true) {parameters}
+    (certs : Certificates keys artifact parameters)
     {returns : Transcript → Option Assignments}
     (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
@@ -21,7 +22,7 @@ example {sha blocks before raw time result ordinal index tx transaction cmu sour
       (projectAssignment a).outputs[index]? = some w ∧ OutputMeaning Coordinates.group Concrete.primitives inputs w ∧
       decodeBase cmu = some ((Concrete.primitives.noteCommit w.noteRandomness w.diversifiedBase.representation
         w.transmissionKey w.value).u) := by
-  obtain ⟨a, x, returned, _, _, _, opening, leaf⟩ := site.selectedCircuitOpening done matrices setup extract
+  obtain ⟨a, x, returned, _, _, _, opening, leaf⟩ := site.selectedCircuitOpening done matrices certs extract
   exact ⟨a, outputWitness x.get, returned, checked_iff_equation.mp opening.verifiedProof.2,
     opening.atWitness, opening.meaning, leaf⟩
 
@@ -30,7 +31,8 @@ example {sha blocks before raw time result ordinal index tx transaction cmu sour
 example {sha hash before raw time result ordinal tx view source receipt plan keys}
     (site : AcceptedV4SaplingUse sha hash before raw time result ordinal tx view source receipt plan)
     (run : V4Computed keys source plan) {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (matrices : checkSystems artifact = true) {parameters}
+    (certs : Certificates keys artifact parameters)
     {returns : SaplingV4.Transcript → Option Assignments}
     (extract : ProofExtraction (selection keys artifact) returns ⟨source, receipt, plan⟩
       plan source.circuitProofBytes) {index : Nat} {inputs : SpendInputs}
@@ -40,7 +42,7 @@ example {sha hash before raw time result ordinal tx view source receipt plan key
       Groth16.SaplingProofEquation (keys.get .spend) inputs (row.proofSpan.extract raw) ∧
       (projectAssignment a).spends[index]? = some w ∧ row.nullifier = (Concrete.derive w).nullifier := by
   obtain ⟨row, a, x, physical, related, returned, _, _, _, _, equation, indexed, _, nullifier⟩ :=
-    site.equationCircuitSpendAt run (selected matrices) setup extract found
+    site.equationCircuitSpendAt run (selected matrices) (certifiedSetup certs) extract found
   exact ⟨row, a, spendWitness x.get, physical, related.anchor, returned, equation, indexed, nullifier⟩
 
 #check @Zcash.Pools.Sapling.Circuit.output_sound

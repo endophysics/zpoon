@@ -37,13 +37,14 @@ end SaplingCircuit
 theorem SaplingAuthorization.AcceptedUse.selectedCircuitOrdered {scope result raw source receipt plan keys}
     (site : AcceptedUse Blake2b256.hash result raw source receipt plan)
     (done : SaplingGroth16.Finished keys scope result) {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (matrices : checkSystems artifact = true) {parameters}
+    (certs : Certificates keys artifact parameters)
     {returns : Transcript → Option Assignments}
     (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
     ∃ a, returns (transcript source receipt plan) = some a ∧ SatisfiedRows artifact plan a ∧
       Ordered Coordinates.group Concrete.primitives plan (projectAssignment a) :=
-  site.equationCircuitOrdered done (selected matrices) setup extract
+  site.equationCircuitOrdered done (selected matrices) (certifiedSetup certs) extract
 
 namespace UtxoProvenance
 
@@ -52,13 +53,14 @@ namespace UtxoProvenance
 theorem AcceptedV4SaplingUse.selectedCircuitOrdered {sha hash before raw time result ordinal tx view source receipt plan keys}
     (site : AcceptedV4SaplingUse sha hash before raw time result ordinal tx view source receipt plan)
     (run : V4Computed keys source plan) {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (matrices : checkSystems artifact = true) {parameters}
+    (certs : Certificates keys artifact parameters)
     {returns : SaplingV4.Transcript → Option Assignments}
     (extract : ProofExtraction (selection keys artifact) returns ⟨source, receipt, plan⟩
       plan source.circuitProofBytes) :
     ∃ a, returns ⟨source, receipt, plan⟩ = some a ∧ SatisfiedRows artifact plan a ∧
       Ordered Coordinates.group Concrete.primitives plan (projectAssignment a) :=
-  site.equationCircuitOrdered run (selected matrices) setup extract
+  site.equationCircuitOrdered run (selected matrices) (certifiedSetup certs) extract
 
 /-- The original index and exact proof span identify the same witness in
     the joint opening and in the transaction's nullifier equation. -/
@@ -67,7 +69,8 @@ theorem ConcreteSpendAt.selectedCircuitOpening {sha blocks before raw time resul
     (site : ConcreteSpendAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction spend
       source receipt plan inputs proof signature)
     (done : SaplingGroth16.Finished keys scope result) {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (matrices : checkSystems artifact = true) {parameters}
+    (certs : Certificates keys artifact parameters)
     {returns : Transcript → Option Assignments}
     (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
@@ -78,14 +81,15 @@ theorem ConcreteSpendAt.selectedCircuitOpening {sha blocks before raw time resul
       (projectAssignment a).spends[index]? = some (spendWitness x.get) ∧
       SpendMeaning Coordinates.group Concrete.primitives inputs (spendWitness x.get) ∧
       spend.nullifier = (Concrete.derive (spendWitness x.get)).nullifier :=
-  site.equationCircuitOpening done (selected matrices) setup extract
+  site.equationCircuitOpening done (selected matrices) (certifiedSetup certs) extract
 
 theorem ConcreteOutputAt.selectedCircuitOpening {sha blocks before raw time result ordinal index tx transaction cmu
     source receipt plan inputs proof scope keys}
     (site : ConcreteOutputAt sha Blake2b256.hash blocks before raw time result ordinal index tx transaction cmu
       source receipt plan inputs proof)
     (done : SaplingGroth16.Finished keys scope result) {artifact}
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (matrices : checkSystems artifact = true) {parameters}
+    (certs : Certificates keys artifact parameters)
     {returns : Transcript → Option Assignments}
     (extract : ProofExtraction (selection keys artifact) returns (transcript source receipt plan)
       plan source.circuitProofBytes) :
@@ -96,7 +100,7 @@ theorem ConcreteOutputAt.selectedCircuitOpening {sha blocks before raw time resu
       decodeBase cmu = some ((Concrete.primitives.noteCommit (outputWitness x.get).noteRandomness
         (outputWitness x.get).diversifiedBase.representation (outputWitness x.get).transmissionKey
         (outputWitness x.get).value).u) :=
-  site.equationCircuitOpening done (selected matrices) setup extract
+  site.equationCircuitOpening done (selected matrices) (certifiedSetup certs) extract
 
 end UtxoProvenance
 end Zcash.Validation.Historical

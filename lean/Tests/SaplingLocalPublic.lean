@@ -99,7 +99,8 @@ structure ExactUse {keys} (sha : Sha256.Interpretation) (hash : Blake2b256.Inter
     (raw : ByteArray) (ordinal : Nat) (tx : Transaction) (site : LocalSite keys) : Prop where
   equations : OriginalEquations accepted raw ordinal tx site
   installed : ∀ {artifact} (matrices : checkSystems artifact = true)
-    {r : BalanceReturns LocalTranscript}, (selection keys artifact).Setup → OpeningEvents site (selected matrices) r →
+    {r : BalanceReturns LocalTranscript} {parameters}, Certificates keys artifact parameters →
+    OpeningEvents site (selected matrices) r →
     ProofExtraction (selection keys artifact) r.assignments site.transcript site.plan site.proofBytes →
     ∃ a, r.assignments site.transcript = some a ∧
       InstalledUse sha hash p before blocks accepted raw ordinal tx site a (selected matrices)
@@ -119,8 +120,8 @@ private theorem selectedExactUse {keys sha hash p before blocks raw time ordinal
     obtain ⟨i, atInput, decoded, _⟩ := found.outputAt step atOutput
     obtain ⟨bytes, exactBytes, valid⟩ := site.outputEquation atInput
     exact ⟨i, bytes, atInput, decoded, exactBytes, valid⟩
-  · intro artifact matrices r setup events extract
-    obtain ⟨a, opened⟩ := found.openSelected matrices setup ⟨events.1, events.2.1, events.2.2⟩ extract
+  · intro artifact matrices r parameters certs events extract
+    obtain ⟨a, opened⟩ := found.openSelected matrices certs ⟨events.1, events.2.1, events.2.2⟩ extract
     refine ⟨a, opened.returned, opened.installedBalance step history.invariant, ?_, ?_⟩
     · intro index spend atSpend
       obtain ⟨i, x, used⟩ := opened.spend history step atSpend
@@ -227,7 +228,8 @@ theorem consumeOpening {keys sha hash p before raw time blocks ordinal index tx 
     (history : LocalHistory sha hash p keys blocks before)
     (found : AcceptedSite accepted raw ordinal tx site) {spend : Zcash.Pools.Sapling.Spend}
     (atSpend : tx.saplingSpends[index]? = some spend)
-    (matrices : checkSystems artifact = true) (setup : (selection keys artifact).Setup)
+    (matrices : checkSystems artifact = true) {parameters}
+    (certs : Certificates keys artifact parameters)
     {r : BalanceReturns LocalTranscript}
     (events : OpeningEvents site (selected matrices) r)
     (extract : ProofExtraction (selection keys artifact) r.assignments site.transcript site.plan site.proofBytes) :
@@ -237,7 +239,7 @@ theorem consumeOpening {keys sha hash p before raw time blocks ordinal index tx 
         ((accepted.result.commitments.projection.block.transactions.take ordinal).map Transaction.saplingBalance).sum -
         (projectAssignment a).net -
         ((accepted.result.commitments.projection.block.transactions.drop (ordinal + 1)).map Transaction.saplingBalance).sum := by
-  obtain ⟨a, returned, installed⟩ := (selectedExactUse step history found).installed matrices setup events extract
+  obtain ⟨a, returned, installed⟩ := (selectedExactUse step history found).installed matrices certs events extract
   obtain ⟨i, x, witness, _⟩ := installed.spend atSpend
   exact ⟨a, i, x, returned, witness, installed.balance⟩
 
