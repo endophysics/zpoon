@@ -75,6 +75,28 @@ PROOF_IMPORTS = {
     'SaplingConstruction': 'Zcash.Pools.Sapling.Circuit.WitnessConstruction',
     'NU8BatchPublication': 'Zcash.Experimental.NU8.Selection.BatchPublication',
 }
+RUNTIME_EXECUTABLE = 'NU8RedJubjubRuntime'
+RUNTIME_IMPORTS = {
+    RUNTIME_EXECUTABLE: (
+        ('Zcash.Experimental.NU8.Acceptance.RedJubjub', 'ordinary'),
+        ('Zcash.Experimental.NU8.Acceptance.RedJubjub', 'meta'),
+        ('Zcash.Runtime.NU8RedJubjubPublication', 'ordinary'),
+        ('Zcash.Runtime.NU8RedJubjubPublication', 'meta'),
+    ),
+    'NU8EquihashRuntime': (('Zcash.Runtime.NU8EquihashPublication', 'ordinary'),),
+    'NU8PedersenRuntime': (
+        ('Zcash.Runtime.NU8PedersenPublication', 'ordinary'),
+        ('Zcash.Runtime.NU8LocalSaplingPublication', 'ordinary'),
+        ('Zcash.Runtime.NU8PedersenPublication', 'meta'),
+    ),
+}
+EXECUTABLES = MODULES.keys() | {RUNTIME_EXECUTABLE}
+RUNTIME_BRIDGES = {
+    LOCAL_PUBLICATION: {SELECTED_BRIDGE},
+    JOINT: {PROOF_IMPORTS[JOINT]},
+    **{target: {name for name, _ in imports if name.startswith('Zcash.Runtime.')}
+       for target, imports in RUNTIME_IMPORTS.items()},
+}
 ORDINARY_IMPORTS = {
     'sapling_proof_client': ('Zcash.Block.Supported.Exec', 'Zcash.Primitives.Groth16.Verifier',
                              'Zcash.Validation.Historical.RedJubjub.Route'),
@@ -257,7 +279,7 @@ def header(raw):
 
 
 def scan(source, module, start, cache):
-    public_entry = SELECTED_BRIDGE if module == LOCAL_PUBLICATION else PROOF_IMPORTS[JOINT] if module == JOINT else None
+    public_entries = RUNTIME_BRIDGES.get(module)
     pending, nodes = [(module, start)], {}
     while pending:
         name, relative = pending.pop()
@@ -271,8 +293,8 @@ def scan(source, module, start, cache):
         for edge in node['imports']:
             dependency = edge['module']
             namespace = dependency.partition('.')[0]
-            bridge = public_entry is not None and (name.startswith('Zcash.Runtime.') or
-                                                   name == module and dependency == public_entry)
+            bridge = public_entries is not None and (name.startswith('Zcash.Runtime.') or
+                                                     name == module and dependency in public_entries)
             forbidden = ('Zcash.Meta',) if bridge else ('Zcash.Runtime', 'Zcash.Meta')
             require(not any(dependency == p or dependency.startswith(p + '.')
                             for p in forbidden), f'non-public import {dependency}')
@@ -295,25 +317,30 @@ def target_closure(source, track, target, cache):
     require(client['module_header'] is not legacy and not client['prelude'], f'{target}: wrong client header')
     imports = [edge for edge in client['imports'] if not edge['implicit']]
     if target == LOCAL_PUBLICATION:
-        expected = (SELECTED_BRIDGE,)
+        ordinary = (SELECTED_BRIDGE,)
     elif target in PROOF_IMPORTS:
-        expected = (PROOF_IMPORTS[target],)
+        ordinary = (PROOF_IMPORTS[target],)
     else:
-        expected = ORDINARY_IMPORTS.get(target)
+        ordinary = ORDINARY_IMPORTS.get(target)
         if target == 'ironwood_client' and track == 'nu8':
-            expected += (NU8_IRONWOOD,)
+            ordinary += (NU8_IRONWOOD,)
+    expected = RUNTIME_IMPORTS.get(target)
+    if expected is None and ordinary is not None:
+        expected = tuple((name, 'ordinary') for name in ordinary)
     if expected is not None:
-        require(imports == [dict(module=name, phase='ordinary', import_all=False, implicit=False,
-                                 exported=target in PROOF_IMPORTS or legacy) for name in expected],
+        require(imports == [dict(module=name, phase=phase, import_all=False, implicit=False,
+                                 exported=target in PROOF_IMPORTS or legacy) for name, phase in expected],
                 f'{target}: wrong advertised API imports')
     experimental = 'Zcash.Experimental.'
+    experimental_entries = {name for name, _ in expected or () if name.startswith(experimental)}
+    runtime = target == LOCAL_PUBLICATION or target in RUNTIME_IMPORTS
     for parent, node in nodes.items():
         for edge in node['imports']:
             name = edge['module']
             namespace = name.partition('.')[0]
             if name.startswith(experimental) and not parent.startswith(experimental):
-                entered = target == LOCAL_PUBLICATION and parent.startswith('Zcash.Runtime.')
-                require(track == 'nu8' and (entered or parent == module and expected and name in expected),
+                entered = runtime and parent.startswith('Zcash.Runtime.')
+                require(track == 'nu8' and (entered or parent == module and name in experimental_entries),
                         f'{target}: stable dependency enters the experimental graph at {name}')
             if target == 'focused_client':
                 require(namespace not in VENDOR and namespace not in UPSTREAM and (namespace != 'Zcash' or
@@ -362,8 +389,8 @@ def client_config(targets, url, revision, link):
     lines = ['name = "zpoonPublicClient"', '[[require]]\nname = "zcashLean"\n'
              f'git = {json.dumps(url)}\nrev = {json.dumps(revision)}\nsubDir = "lean"']
     for target in targets:
-        if target in MODULES:
-            entry = f'[[lean_exe]]\nname = "{target}"\nroot = "{MODULES[target]}"'
+        if target in EXECUTABLES:
+            entry = f'[[lean_exe]]\nname = "{target}"\nroot = "{MODULES.get(target, target)}"'
             if target == CERTIFICATE:
                 entry += f'\nmoreLinkArgs = {json.dumps(link)}'
         else:
@@ -492,6 +519,9 @@ def semantics(row, target, client, fixtures, console):
                     check=execution(linked['check'], 'localAccept', 600))
     if target == 'nu8_local_sapling_client':
         return execution(linked, 'NU8 local Sapling consumer OK', 30)
+    if target == RUNTIME_EXECUTABLE:
+        return execution(linked, 'ok: genuine concrete Binding callback; unsupported typed metadata, '
+                         'rejected policy metadata and inactive key', 30)
     require(target == CERTIFICATE and row['certificate_evaluator'] == 'native-pairing-substitution',
             'wrong certificate evaluator')
     inputs = row['certificate_inputs']
@@ -546,6 +576,11 @@ def report(path, host, targets, revision, selection, closures, fixtures, *, cons
     for row in rows:
         target = row['target']
         module, nodes = MODULES.get(target, target), closures[target]
+        if target in RUNTIME_IMPORTS:
+            evidence = ({'executable', 'executable_sha256', 'executable_bytes', 'executable_architecture', 'linked'}
+                        if target == RUNTIME_EXECUTABLE else {'olean_sha256'})
+            require(row.keys() == metadata.keys() | {'target', 'client', 'build_ms', 'sources', 'bindings'} | evidence,
+                    f'{target}: different runtime evidence roster')
         require(all(row[key] == value for key, value in metadata.items()) and row['client'] == module and
                 type(row['build_ms']) is int and row['build_ms'] > 0 and
                 (path.name != 'clients.json' or row['visibility_checked'] is True), f'{host}: inconsistent {target} build observation')
@@ -559,7 +594,7 @@ def report(path, host, targets, revision, selection, closures, fixtures, *, cons
                         for key in ('exported', 'import_all', 'implicit')), f'{target}: invalid import flags for {name}')
         result = dict(sourceModules=len(nodes), artifactGroups=artifact_bindings(
             row['bindings'], nodes, client, package, groups, toolchain_roots), buildMs=row['build_ms'])
-        if target in MODULES:
+        if target in EXECUTABLES:
             binary = {'path': row['executable'], 'sha256': row['executable_sha256'], 'bytes': row['executable_bytes'],
                       'file_type': row['executable_architecture']}
             artifact = recorded_identity(binary, client / '.lake/build/bin' / target, descriptor=True)
@@ -567,7 +602,7 @@ def report(path, host, targets, revision, selection, closures, fixtures, *, cons
                     f'{host}: wrong or reused executable for {target}')
             executable_hashes.add(artifact['sha256'])
             result.update(executable=artifact, linked=semantics(row, target, client, fixtures, console))
-        if target not in MODULES or target == 'ironwood_client':
+        if target not in EXECUTABLES or target == 'ironwood_client':
             require(valid_hash(row['olean_sha256']) and (target != 'ironwood_client' or
                     row['olean'] == str(client / BUILD / f'{module}.olean')), f'{target}: missing elaborated client')
             result['oleanSha256'] = row['olean_sha256']
@@ -639,10 +674,12 @@ def check(root, packet, source):
     # Each workspace is checked against its own source closure. No predecessor
     # result stands in for a target reached by a changed import.
     extra = delivery['proofRevisions'][track]
-    require(extra.keys() == ({'lifecycle', 'refined', 'joint'} if track == 'nu8' else {'joint'}) and
+    require(type(extra) is dict and extra.keys() == ({'lifecycle', 'refined', 'joint', 'runtime'}
+                                                  if track == 'nu8' else {'joint'}) and
             all(valid_hash(rev, 40) for rev in extra.values()), 'different proof workspace roster')
     joint = {JOINT: target_closure(source, track, JOINT, cache)}
     if track == 'nu8':
+        runtime = {target: target_closure(source, track, target, cache) for target in RUNTIME_IMPORTS}
         local = {target: target_closure(source, track, target, cache) for target in LIFECYCLE}
         require(changed_targets(closures | local, SITE_INPUTS) == set(REFINED), 'wrong joint site refresh scope')
         # NU8LocalPublication reaches the historical actor through its prefix.
@@ -705,10 +742,10 @@ def check(root, packet, source):
             binary_hashes.update(artifacts)
             hosts[host]['revised'] = refreshed
 
-        def supplemental(name, roster, expected):
+        def supplemental(name, roster, expected, *, distinct_binaries=False):
             record, place, products = report(member(directory, name + '.json'), host, roster,
                                               extra[name], selection, expected, fixtures)
-            require(place not in workspaces and not products & previous_hosts,
+            require(place not in workspaces and not products & (binary_hashes if distinct_binaries else previous_hosts),
                     f'{host}: reused {name} workspace or foreign executable')
             workspaces.add(place)
             binary_hashes.update(products)
@@ -723,6 +760,7 @@ def check(root, packet, source):
             for previous in ('lifecycle', 'revised'):
                 old = hosts[host][previous]
                 old['superseded'] = {name: old['targets'].pop(name) for name in REFINED if name in old['targets']}
+            supplemental('runtime', tuple(runtime), runtime, distinct_binaries=True)
         if cert_inputs:
             certificate, workspace, hashes = report(member(directory, 'certificate.json'), host, (CERTIFICATE,),
                                                     CERT_REVISIONS[host], selection, closures, cert_inputs)

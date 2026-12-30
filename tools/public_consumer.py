@@ -243,7 +243,7 @@ def _project(name: str) -> bool:
 
 
 def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
-          runtime_bridge: str | None = None) -> dict:
+          runtime_bridges: frozenset[str] = frozenset()) -> dict:
     """Read project and vendored sources, retaining every import phase and edge."""
     package = package.resolve()
     pending = [(client_module, source.resolve())]
@@ -262,11 +262,14 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
         if name == client_module:
             if name in LEGACY_PROOF_CLIENTS:
                 check_legacy_proof_client(name, header)
-            if name in _PUBLICATION_BRIDGES and runtime_bridge is not None and (
+            publication = _PUBLICATION_IMPORTS.get(name) if runtime_bridges else None
+            if publication and (
                     not header.is_module or header.prelude or
                     [(edge.module, edge.meta, edge.exported, edge.import_all)
-                     for edge in header.imports] != [(runtime_bridge, False, False, False)]):
-                raise ValueError(f"{name} must enter through its single ordinary publication import")
+                     for edge in header.imports] != [(*edge, False, False) for edge in publication]):
+                required = "its single ordinary publication import" if len(publication) == 1 else \
+                    "its exact declared publication imports"
+                raise ValueError(f"{name} must enter through {required}")
         edges = []
         if not header.prelude:
             edges.extend({"module": "Init", "phase": phase, "exported": True,
@@ -278,8 +281,8 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
             if namespace in RETIRED_MODULES:
                 raise ValueError(f"retired dependency in consumer closure: {dependency}")
             forbidden = ("Tests", "Zcash.Meta")
-            if not (runtime_bridge is not None and (name.startswith("Zcash.Runtime.") or
-                    (name == client_module and dependency == runtime_bridge))):
+            if not (runtime_bridges and (name.startswith("Zcash.Runtime.") or
+                    (name == client_module and dependency in runtime_bridges))):
                 forbidden += ("Zcash.Runtime",)
             if any(dependency == prefix or dependency.startswith(prefix + ".") for prefix in forbidden):
                 raise ValueError(f"non-public dependency in consumer closure: {dependency}")
@@ -441,6 +444,7 @@ _FOCUSED_EXCLUSIONS = ("Zcash.Primitives.Pallas", "Zcash.Primitives.Ironwood",
 _IRONWOOD_TARGET = "ironwood_client"
 _EQUIHASH_TARGET = "equihash_client"
 _NU8_RED_JUBJUB_TARGET = "nu8_redjubjub_client"
+_NU8_RED_JUBJUB_RUNTIME_TARGET = "NU8RedJubjubRuntime"
 _NU8_PEDERSEN_TARGET = "NU8ProtocolPedersen"
 _NU8_RECOVERY_TARGET = "NU8LocalRecovery"
 _NU8_SCRIPT_TARGET = "NU8ScriptLocal"
@@ -467,10 +471,25 @@ _PUBLIC_LEGACY_PROOFS = {
     "IronwoodLocalAcceptanceClient": "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
     "IronwoodLocalPublication": "Zcash.Runtime.Historical.LocalPublication",
 }
-_PUBLICATION_BRIDGES = {
-    "NU8EquihashRuntime": "Zcash.Runtime.NU8EquihashPublication",
-    "NU8WorkerPublication": "Zcash.Runtime.NU8PublicationExperiment",
-    "NU8LocalPublication": "Zcash.Runtime.NU8LocalSaplingSelected",
+_NU8_RED_JUBJUB_IMPORT = "Zcash.Experimental.NU8.Acceptance.RedJubjub"
+_NU8_RED_JUBJUB_PUBLICATION = "Zcash.Runtime.NU8RedJubjubPublication"
+_NU8_PEDERSEN_PUBLICATION = "Zcash.Runtime.NU8PedersenPublication"
+# Exact ordered (module, meta) pairs. These imports neither re-export nor open private regions.
+_PUBLICATION_IMPORTS = {
+    _NU8_RED_JUBJUB_RUNTIME_TARGET: (
+        (_NU8_RED_JUBJUB_IMPORT, False),
+        (_NU8_RED_JUBJUB_IMPORT, True),
+        (_NU8_RED_JUBJUB_PUBLICATION, False),
+        (_NU8_RED_JUBJUB_PUBLICATION, True),
+    ),
+    "NU8EquihashRuntime": (("Zcash.Runtime.NU8EquihashPublication", False),),
+    "NU8PedersenRuntime": (
+        (_NU8_PEDERSEN_PUBLICATION, False),
+        ("Zcash.Runtime.NU8LocalSaplingPublication", False),
+        (_NU8_PEDERSEN_PUBLICATION, True),
+    ),
+    "NU8WorkerPublication": (("Zcash.Runtime.NU8PublicationExperiment", False),),
+    "NU8LocalPublication": (("Zcash.Runtime.NU8LocalSaplingSelected", False),),
 }
 _HISTORICAL_IMPORTS = {
     "Sha512": (
@@ -507,15 +526,15 @@ _NU8_PROOFS = {
 }
 _PROOF_CLIENTS = _HISTORICAL_PROOFS | _NU8_PROOFS
 _DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET,
-                           *_HISTORICAL_IMPORTS}
+                           _NU8_RED_JUBJUB_RUNTIME_TARGET, *_HISTORICAL_IMPORTS}
 _EXPLICIT_TARGETS = {_IRONWOOD_TARGET, _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET,
                      _NU8_LOCAL_SAPLING_TARGET, _SAPLING_PROOF_TARGET, *_SAPLING_CERT_TARGETS,
-                     *_PUBLIC_LEGACY_PROOFS, *LEGACY_PROOF_CLIENTS, *_PUBLICATION_BRIDGES,
+                     *_PUBLIC_LEGACY_PROOFS, *LEGACY_PROOF_CLIENTS, *_PUBLICATION_IMPORTS,
                      *_DOWNSTREAM_EXECUTABLES, *_PROOF_CLIENTS}
 _EXPERIMENTAL_BRIDGES = {
     **{target: (module,) for target, module in _NU8_PROOFS.items()},
     _IRONWOOD_TARGET: ("Zcash.Experimental.NU8.Acceptance.Ironwood",),
-    _NU8_RED_JUBJUB_TARGET: ("Zcash.Experimental.NU8.Acceptance.RedJubjub",),
+    _NU8_RED_JUBJUB_TARGET: (_NU8_RED_JUBJUB_IMPORT,),
     _NU8_PEDERSEN_TARGET: ("Zcash.Experimental.NU8.Acceptance.ProtocolPedersenHistory",),
     _NU8_RECOVERY_TARGET: ("Zcash.Experimental.NU8.Acceptance.LocalRecovery",),
     _NU8_SCRIPT_TARGET: (_NU8_SCRIPT_BRIDGE,),
@@ -539,6 +558,7 @@ _PUBLIC_TARGETS = {
     "redjubjub_client": ("RedJubjubClient", ()),
     "redjubjub_balance": ("RedJubjubBalance", ()),
     _NU8_RED_JUBJUB_TARGET: ("NU8RedJubjubClient", ()),
+    _NU8_RED_JUBJUB_RUNTIME_TARGET: (_NU8_RED_JUBJUB_RUNTIME_TARGET, ()),
     _NU8_PEDERSEN_TARGET: ("NU8ProtocolPedersen", ()),
     _NU8_RECOVERY_TARGET: ("NU8LocalRecovery", ()),
     _NU8_SCRIPT_TARGET: ("NU8ScriptLocal", ()),
@@ -565,7 +585,9 @@ _PUBLIC_TARGETS = {
     **{target: (target, ()) for target in _HISTORICAL_IMPORTS},
 }
 _COMPOSITION_TARGETS = ("PallasComposition", "NU8PallasComposition", "NU8RedPallasComposition",
-                        "NU8ProtocolSinsemilla", *_PUBLICATION_BRIDGES, *_PROOF_CLIENTS)
+                        "NU8ProtocolSinsemilla",
+                        *(name for name in _PUBLICATION_IMPORTS if name not in _PUBLIC_TARGETS),
+                        *_PROOF_CLIENTS)
 
 
 def local_targets(client: Path) -> tuple[str, ...]:
@@ -586,9 +608,12 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    bridge = (_PUBLIC_LEGACY_PROOFS[target] if target == "IronwoodLocalPublication"
-              else _PUBLICATION_BRIDGES.get(target))
-    nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
+    if target == "IronwoodLocalPublication":
+        bridges = frozenset((_PUBLIC_LEGACY_PROOFS[target],))
+    else:
+        bridges = frozenset(name for name, _ in _PUBLICATION_IMPORTS.get(target, ())
+                            if name.startswith("Zcash.Runtime."))
+    nodes = _scan(source, package, client_module=module, runtime_bridges=bridges)
     if boundary:
         _check_focused(nodes, boundary)
     if target in _HISTORICAL_IMPORTS or target in _PROOF_CLIENTS or target == _NU8_SCRIPT_TARGET:
@@ -630,8 +655,9 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 imported = edge["module"]
                 if imported.startswith(experimental) and not (parent == module and imported in bridges):
                     raise ValueError(f"{module} imported outside its experimental bridge: {parent} -> {imported}")
-    elif (target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in LEGACY_PROOF_CLIENTS
-          or target in _HISTORICAL_PROOFS) and any(name.startswith(experimental) for name in nodes):
+    elif target not in _PUBLICATION_IMPORTS and (
+            target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in LEGACY_PROOF_CLIENTS
+            or target in _HISTORICAL_PROOFS) and any(name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
     if target in ("pallas_client", "redpallas_client", "redjubjub_client", _EQUIHASH_TARGET,
                   "grouphash_client", "sapling_grouphash_client", "sapling_prf_client",
@@ -950,6 +976,11 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                 elif target == _NU8_LOCAL_SAPLING_TARGET:
                     observation["linked"] = _run_expected(
                         binary, consumer, "NU8 local Sapling", "NU8 local Sapling consumer OK", _LINKED_STARTUP_TIMEOUT)
+                elif target == _NU8_RED_JUBJUB_RUNTIME_TARGET:
+                    observation["linked"] = _run_expected(
+                        binary, consumer, "NU8 RedJubjub production callback",
+                        "ok: genuine concrete Binding callback; unsupported typed metadata, "
+                        "rejected policy metadata and inactive key", _LINKED_STARTUP_TIMEOUT)
                 elif target in {"poseidon_client", "redjubjub_client", "redjubjub_balance",
                                 _EQUIHASH_TARGET, _NU8_RED_JUBJUB_TARGET, "sapling_grouphash_client", "pedersen_client",
                                 *_DOWNSTREAM_EXECUTABLES, "sapling_prf_client", "recovery_keys_client",
