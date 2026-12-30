@@ -146,8 +146,8 @@ theorem History.secureCut {p primitives base notes witnesses tip edges live}
         assetValue base.state (Inventory.initial notes) + scheduledIssuance base.state tip.state +
           seedCredit base.state tip.state := by
   have valid := cut.openings.valid
-  have accepted := acceptedHistory_stateInvariant _ cut.accepted.ledgerEpoch.1
-  exact ⟨history.stateInvariant accepted, history.valid valid, history.agreement valid, history.conservation valid⟩
+  exact ⟨history.stateInvariant cut.stateInvariant, history.valid valid, history.agreement valid,
+    history.conservation valid⟩
 
 /-- All asset contributions are nonnegative if the inherited unopened
 Sprout boundary is nonnegative. The cut may otherwise have any size and any

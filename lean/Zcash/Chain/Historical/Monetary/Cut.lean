@@ -1,9 +1,8 @@
 module
 
-public import Zcash.Chain.Historical.Monetary.Ledger
+public import Zcash.Chain.Historical.Monetary.CutAncestry
 public import Zcash.Chain.Historical.Monetary.Transparent
 public import Zcash.Chain.Historical.Monetary.InventoryCut
-public import Zcash.Chain.Historical.BranchProofs
 
 @[expose] public section
 
@@ -12,13 +11,61 @@ namespace Zcash.Chain.Historical.Monetary
 open Branch PoolLedger
 open Zcash.Validation.Historical
 
+/-- The initial opening boundary supplied by the caller. The installed
+prefix, pool inventories and checked trees come from the accepted path,
+not from this witness family. -/
+structure CutBoundary (primitives : Zcash.Pools.Orchard.Statement.Primitives)
+    (base : Path) (notes : List Note) (witnesses : Occurrence → InitialWitness) : Prop where
+  unique : (notes.map Note.occurrence).Nodup
+  created : ∀ n ∈ notes, CreationAt (occurrences base) n
+  opened : ∀ n ∈ notes, InitialOpening primitives n (witnesses n.occurrence) ∧
+    (n.occurrence.pool.nullifiers base.state)[(witnesses n.occurrence).key primitives]? = none
+
 /-- The accounting inventory is anchored to the actual accepted history,
 including source/position provenance, opening values and the installed
 nullifier boundary. Prefix proofs are not retroactively made secure. -/
 structure CertifiedCut (p : Interpreters) (primitives : Zcash.Pools.Orchard.Statement.Primitives)
     (base : Path) (notes : List Note) (witnesses : Occurrence → InitialWitness) : Prop where
-  accepted : Certified p base
-  openings : InitialCut primitives p.pedersen p.sinsemilla (occurrences base) base.state notes witnesses
+  ofAncestry ::
+  accepted : CutAncestry p base
+  saplingRoot : SaplingTreeValidation.InitialRootAgreement p.pedersen base.state.profile
+  modernRoot : NoteTreeValidation.InitialRootAgreement p.sinsemilla
+  boundary : CutBoundary primitives base notes witnesses
+
+namespace CertifiedCut
+
+variable {p : Interpreters} {primitives base notes witnesses}
+
+theorem stateInvariant (cut : CertifiedCut p primitives base notes witnesses) : StateInvariant base.state :=
+  cut.accepted.stateInvariant
+
+/-- Derive the structural initial inventory and trees from the accepted path.
+Only the prescribed initial-root agreements and selected note openings are supplied. -/
+theorem openings (cut : CertifiedCut p primitives base notes witnesses) :
+    InitialCut primitives p.pedersen p.sinsemilla (occurrences base) base.state notes witnesses :=
+  have orchard := cut.accepted.modernTrees cut.modernRoot .orchard
+  have ironwood := cut.accepted.modernTrees cut.modernRoot .ironwood
+  ⟨cut.accepted.recorded, cut.accepted.saplingInventory cut.saplingRoot, orchard.2, ironwood.2,
+    cut.accepted.saplingTree cut.saplingRoot, orchard.1, ironwood.1, cut.boundary.unique, cut.boundary.created,
+    cut.boundary.opened⟩
+
+/-- Use the native accepted prefix without assuming additional initial-tree or
+inventory equalities beyond the prescribed root agreement. -/
+theorem ofNative (accepted : Certified p base)
+    (saplingRoot : SaplingTreeValidation.InitialRootAgreement p.pedersen base.state.profile)
+    (modernRoot : NoteTreeValidation.InitialRootAgreement p.sinsemilla)
+    (boundary : CutBoundary primitives base notes witnesses) : CertifiedCut p primitives base notes witnesses :=
+  ofAncestry (CutAncestry.ofNative accepted) saplingRoot modernRoot boundary
+
+/-- In particular, a pre-NU6.3 edge may already have local Sapling
+authorization. No native verdict for its covered job is recreated. -/
+theorem ofRetained {check mode keys} (accepted : RetainedProofs p check mode keys base)
+    (saplingRoot : SaplingTreeValidation.InitialRootAgreement p.pedersen base.state.profile)
+    (modernRoot : NoteTreeValidation.InitialRootAgreement p.sinsemilla)
+    (boundary : CutBoundary primitives base notes witnesses) : CertifiedCut p primitives base notes witnesses :=
+  ofAncestry (CutAncestry.ofRetained accepted) saplingRoot modernRoot boundary
+
+end CertifiedCut
 
 /-- Owned coins are not inferred. This is the value of the actual UTXO table,
 three opened unconsumed accounting inventories, and the installed deferred
