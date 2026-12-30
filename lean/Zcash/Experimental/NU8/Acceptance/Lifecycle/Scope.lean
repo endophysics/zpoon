@@ -73,9 +73,6 @@ def candidateIndex (pool : ActionAuthorization.Pool) (rows : List Events) (i j :
 def nullifierSite (ordinal j : Nat) (effect : WireV5.Action.View) : Site :=
   ⟨ordinal, ShieldedState.fieldAt j effect.span.start 32 effect.nullifier⟩
 
-def commitmentSite (ordinal j : Nat) (effect : WireV5.Action.View) : Site :=
-  ⟨ordinal, ShieldedState.fieldAt j effect.span.start 96 effect.cmx⟩
-
 private theorem modern_event {r : Coins.Resolved} {v roots pool source}
     (body : r.frame.body = .modern v roots) (found : v.shielded.protocol pool = some source) :
     ∃ b, (ShieldedState.events r).bundle (statePool (historicalPool pool)) = some b ∧
@@ -163,7 +160,7 @@ structure Insertion (pool : ActionAuthorization.Pool) (before after : Acceptance
   inserted : (notePool pool after).nullifiers[key]? = some key
 
 private theorem insertion {m q out build c w r a trees mmr past recent pool pos key}
-    (step : Transition m q out build c w r a trees mmr) (prior : Parent m past recent q.before)
+    (step : Transition m q out build c w r a trees mmr) (prior : BranchParent m past recent q.before)
     (found : (ShieldedState.Inventory.keys (statePool pool) w.effects.rows)[pos]? = some key) :
     Insertion pool q.before out (keys pool (Branch.occurrences past) recent) w.effects.rows pos key := by
   let ks := ShieldedState.Inventory.keys (statePool pool) w.effects.rows
@@ -184,8 +181,8 @@ private theorem insertion {m q out build c w r a trees mmr past recent pool pos 
 
 /-- All conclusions refer to the same original accepted occurrence and to the
 same transition. There is no auxiliary input even in the observer scope. -/
-structure ScopeAt {m q child build c w r a trees mmr past recent u}
-    (prior : Parent m past recent q.before) (step : Transition m q child build c w r a trees mmr)
+structure ScopedAt {m q child build c w r a trees mmr past recent u}
+    (prior : BranchParent m past recent q.before) (step : Transition m q child build c w r a trees mmr)
     (use : AcceptedUse m c.prepared w.plan r.shielded u) (j : Nat)
     (effect : WireV5.Action.View) (action : Action) (row : PublicInputs) : Prop where
   selection : RowAt use j effect action row
@@ -210,12 +207,18 @@ structure ScopeAt {m q child build c w r a trees mmr past recent u}
     m.shielded.meaning (u.job c.prepared)
       ⟨.binding, .signature u.evidence.derived u.action.binding.message u.action.binding.signature⟩
 
-theorem scopeAt {m q child build c w r a trees mmr past recent u j effect}
+abbrev ScopeAt {m q child build c w r a trees mmr past recent u}
     (prior : Parent m past recent q.before) (step : Transition m q child build c w r a trees mmr)
+    (use : AcceptedUse m c.prepared w.plan r.shielded u) (j : Nat)
+    (effect : WireV5.Action.View) (action : Action) (row : PublicInputs) : Prop :=
+  ScopedAt prior.branch step use j effect action row
+
+theorem scopedAt {m q child build c w r a trees mmr past recent u j effect}
+    (prior : BranchParent m past recent q.before) (step : Transition m q child build c w r a trees mmr)
     (use : AcceptedUse m c.prepared w.plan r.shielded u)
     (body : u.resolved.frame.body = .modern u.view u.roots)
     (hit : u.action.source.body.effects.actions[j]? = some effect) :
-    ∃ action row, ScopeAt prior step use j effect action row := by
+    ∃ action row, ScopedAt prior step use j effect action row := by
   obtain ⟨action, row, sig, actionAt, sameEffect, sigAt, sigOwner, publicAt, fields, matrixAt, _⟩ := use.actionAt hit
   let owner := historicalPool u.action.pool
   let pool := statePool owner
@@ -263,6 +266,14 @@ theorem scopeAt {m q child build c w r a trees mmr past recent u j effect}
   · change (ev.bundle pool |>.map Bundle.balance).getD 0 = _
     rw [bundle, Option.map_some, Option.getD_some, balance, use.source.balance]
 
+theorem scopeAt {m q child build c w r a trees mmr past recent u j effect}
+    (prior : Parent m past recent q.before) (step : Transition m q child build c w r a trees mmr)
+    (use : AcceptedUse m c.prepared w.plan r.shielded u)
+    (body : u.resolved.frame.body = .modern u.view u.roots)
+    (hit : u.action.source.body.effects.actions[j]? = some effect) :
+    ∃ action row, ScopeAt prior step use j effect action row :=
+  scopedAt prior.branch step use body hit
+
 /-- Deterministic local checks at these exact receipt calls. Roles and messages
 come from the original schedule; this is not knowledge of either signing key. -/
 theorem localSites {m q child build c w r auth trees mmr past recent u j effect action row}
@@ -299,9 +310,9 @@ theorem localSites {m q child build c w r auth trees mmr past recent u j effect 
 /-- Express the installed owning-pool equation with the selected public
 delta at its position, leaving every other transaction's contribution intact. -/
 theorem ScopeAt.installed_balance {m q child build c work replies auth trees mmr past recent u j effect action row}
-    {prior : Parent m past recent q.before} {step : Transition m q child build c work replies auth trees mmr}
+    {prior : BranchParent m past recent q.before} {step : Transition m q child build c work replies auth trees mmr}
     {use : AcceptedUse m c.prepared work.plan replies.shielded u}
-    (selected : ScopeAt prior step use j effect action row) :
+    (selected : ScopedAt prior step use j effect action row) :
     let pool := statePool (historicalPool u.action.pool)
     (notePool (historicalPool u.action.pool) child).valueBalance =
       (notePool (historicalPool u.action.pool) q.before).valueBalance -
@@ -322,6 +333,28 @@ theorem ScopeAt.installed_balance {m q child build c work replies auth trees mmr
   rw [← split, List.map_append, List.map_cons, List.sum_append, List.sum_cons, selected.balance] at balance
   exact balance.trans (by omega)
 
+/-- Resolve the original source at a position of the installed transition.
+Only the transition's own shielded coverage is used; local provenance does
+not need an additional native comparison run. -/
+theorem selectTransition {m q child build c w r auth trees mmr past recent}
+    (step : Transition m q child build c w r auth trees mmr)
+    (prior : BranchParent m past recent q.before)
+    {i : Nat} {tx resolved view roots pool source} {j : Nat} {effect}
+    (txAt : c.prepared.block.view.transactions[i]? = some (.v7 tx))
+    (atResolved : c.prepared.proposal.rows[i]? = some resolved)
+    (body : resolved.frame.body = .modern view roots)
+    (component : view.shielded.protocol pool = some source)
+    (atEffect : source.body.effects.actions[j]? = some effect) :
+    ∃ u, u.ordinal = i ∧ u.tx = tx ∧ u.resolved = resolved ∧ u.view = view ∧ u.roots = roots ∧
+      u.action.pool = pool ∧ u.action.source = source ∧
+    ∃ use : AcceptedUse m c.prepared w.plan r.shielded u,
+    ∃ action row, ScopedAt prior step use j effect action row := by
+  obtain ⟨u,ord,txEq,refEq,viewEq,rootsEq,owner,ownerEq,use⟩ :=
+    ofCoverage step.shielded txAt atResolved body component
+  have actualBody : u.resolved.frame.body = .modern u.view u.roots := by rwa [refEq,viewEq,rootsEq]
+  obtain ⟨action,row,selected⟩ := scopedAt prior step use actualBody (by rw [ownerEq]; exact atEffect)
+  exact ⟨u,ord,txEq,refEq,viewEq,rootsEq,owner,ownerEq,use,action,row,selected⟩
+
 /-- Select the original transaction and typed pool component from one actual
 installation. In particular the premise for a row is not a stand-alone DTO. -/
 theorem select {m q child past recent} (installed : ProtocolSinsemilla.Installed m q child)
@@ -339,11 +372,6 @@ theorem select {m q child past recent} (installed : ProtocolSinsemilla.Installed
         ∃ action row, ScopeAt prior step use j effect action row := by
   obtain ⟨build,c,w,r,auth,trees,mmr,step,_,inspected,_⟩ := installed
   refine ⟨build,c,w,r,auth,trees,mmr,step,inspected,?_⟩
-  intro i tx resolved view roots pool source j effect txAt atResolved body component atEffect
-  obtain ⟨u,ord,txEq,refEq,viewEq,rootsEq,owner,ownerEq,use⟩ :=
-    ofCoverage step.shielded txAt atResolved body component
-  have actualBody : u.resolved.frame.body = .modern u.view u.roots := by rwa [refEq,viewEq,rootsEq]
-  obtain ⟨action,row,selected⟩ := scopeAt prior step use actualBody (by rw [ownerEq]; exact atEffect)
-  exact ⟨u,ord,txEq,refEq,viewEq,rootsEq,owner,ownerEq,use,action,row,selected⟩
+  exact fun _ _ _ _ _ _ _ _ _ => selectTransition step prior.branch
 
 end Zcash.Experimental.NU8.Acceptance.Lifecycle

@@ -1,6 +1,7 @@
 import Zcash.Experimental.NU8.Acceptance.Lifecycle.Creators
 import Zcash.Experimental.NU8.Acceptance.Lifecycle.Selection
 import Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge
+import Zcash.Chain.Historical.Ironwood.LocalInstalled
 import Zcash.Chain.Historical.Lifecycle.Adapters
 import Zcash.Chain.Historical.Lifecycle.Path
 import Zcash.Pools.Orchard.Statement.Ironwood.Poseidon
@@ -110,6 +111,41 @@ theorem Creation.source {m past before s pool anchor old suffix index word}
     have mem : occurrence ∈ suffix := by rw [atBlock]; exact List.mem_append_right _ List.mem_cons_self
     exact .inr ⟨_,_,_,site,pos,atBlock,atPosition,key,creator_row trace mem atSite⟩
 
+/-- On a receipt-free path the creator is still the exact historical edge
+at the located transaction/Action indices, or the exact resolved modern
+row. The historical witness retains native versus locally checked provenance. -/
+theorem Creation.retained_source {m past before pool anchor old suffix index word check mode keys}
+    (history : Branch.RetainedProofs (Selection.primitives m) check mode keys past)
+    (cut : AnchorCut m past before pool anchor old suffix)
+    (createdAt : Creation pool old suffix index word) :
+    (∃ (event : ShieldedEvents.Event)
+       (owner : Witness.Counterexample pool old 0 old.length event.action.nullifier) (edge : Branch.Edge),
+       (ShieldedHistory.events pool old)[index]? = some event ∧ owner.event = event ∧
+       event.action.commitment = word ∧ past.records.reverse[owner.blockIndex]? = some edge ∧
+       Branch.occurrence edge = owner.occurrence ∧
+       Branch.RetainedOwner (Selection.primitives m) check mode keys past edge) ∨
+    (∃ newer e earlier site pos, suffix = newer ++ e :: earlier ∧
+       index = (commitments pool old earlier).length + pos ∧ site.field.value = word ∧
+       ∃ build c w r a trees mmr, Transition m e.request e.child build c w r a trees mmr ∧
+       e.rows = c.prepared.proposal.rows ∧ e.events = w.effects.rows ∧ e.block = c.prepared.block ∧
+       ∃ i j effect resolved, CreationRow pool e pos site i j effect resolved) := by
+  cases createdAt with
+  | historical event atPosition owner identity key =>
+    obtain ⟨later,records⟩ := cut.oldPrefix
+    have atPast : (Branch.occurrences past)[owner.blockIndex]? = some owner.occurrence := by
+      rw [← records,List.getElem?_append_left owner.upper]
+      exact owner.atBlock
+    rw [Branch.occurrences,List.getElem?_map] at atPast
+    obtain ⟨edge,found,owned⟩ := Option.map_eq_some_iff.mp atPast
+    exact .inl ⟨event,owner,edge,atPosition,identity,key,found,owned,
+      history.owner (List.mem_reverse.mp (List.mem_of_getElem? found))⟩
+  | modern site pos atBlock atPosition atSite key =>
+    rename_i newer occurrence earlier
+    have active : suffix ≠ [] := by rw [atBlock]; simp
+    obtain ⟨_,trace⟩ := cut.modern_trace active
+    have mem : occurrence ∈ suffix := by rw [atBlock]; exact List.mem_append_right _ List.mem_cons_self
+    exact .inr ⟨_,_,_,site,pos,atBlock,atPosition,key,creator_row trace mem atSite⟩
+
 /-- The selected spend's *actual* finite path exceptions and padding case.
 `PathFailure` classifies the exact zero, noncanonical or differing ordered
 query with equal nonzero result, at one specified circuit level. -/
@@ -181,7 +217,7 @@ theorem InsertedAt.extend {pool past recent position w} (atPosition : InsertedAt
 /-- Identical actual preimages cannot occupy different insertion positions.
 The comparison is only inside a single certified pool history. -/
 theorem exclude_repeat {m pool past recent s pos pos' w w'}
-    (parent : Parent m past recent s) (a : InsertedAt pool past recent pos w)
+    (parent : BranchParent m past recent s) (a : InsertedAt pool past recent pos w)
     (b : InsertedAt pool past recent pos' w') (same : preimage w = preimage w') : pos = pos' := by
   have eq := congrArg (fun x : Zcash.Chain.Historical.Lifecycle.Preimage =>
     encodeBase (Nullifier.derive x.nk x.rho x.psi x.cm)) same
@@ -193,7 +229,7 @@ theorem exclude_repeat {m pool past recent s pos pos' w w'}
 /-- Opening equality does not imply equality of the secret key. Keep it,
 and defined note commitment, as independent hypotheses. -/
 theorem exclude_same_note {m pool past recent s pos pos' w w' i i' other rev rev'}
-    (parent : Parent m past recent s) (a : InsertedAt pool past recent pos w)
+    (parent : BranchParent m past recent s) (a : InsertedAt pool past recent pos w)
     (b : InsertedAt pool past recent pos' w')
     (first : ActionRelation Pallas.group (Nullifier.primitives other) rev i w)
     (second : ActionRelation Pallas.group (Nullifier.primitives other) rev' i' w')
@@ -202,12 +238,12 @@ theorem exclude_same_note {m pool past recent s pos pos' w w' i i' other rev rev
   exclude_repeat parent a b (same_preimage first second defined note authority)
 
 variable {m q child build c work replies authorized trees mmr past recent u j effect action row}
-  {parent : Parent m past recent q.before} {step : Transition m q child build c work replies authorized trees mmr}
+  {parent : BranchParent m past recent q.before} {step : Transition m q child build c work replies authorized trees mmr}
   {use : AcceptedUse m c.prepared work.plan replies.shielded u}
 
 /-- Even the model-only theorem uses the actual selected public row, and
 retains the physical nullifier, commitment and authorization of disabled Actions. -/
-theorem ScopeAt.relation (selected : ScopeAt parent step use j effect action row)
+theorem ScopeAt.relation (selected : ScopedAt parent step use j effect action row)
     {other w} (rel : ActionRelation Pallas.group (Nullifier.primitives other) .postNu63 row w) :
     let pool := historicalPool u.action.pool
     let pos := candidateIndex pool work.effects.rows u.ordinal j
@@ -250,7 +286,7 @@ private theorem ordered_at {α β : Type} {rel : α → β → Prop} {xs ys} (or
 /-- Zero value waives membership, not public effects. For a spend the source
 cut is the one justified by the same accepted-use scope; no present-leaf
 condition is accepted as input. -/
-theorem ScopeAt.origin (selected : ScopeAt parent step use j effect action row)
+theorem ScopeAt.origin (selected : ScopedAt parent step use j effect action row)
     {other w} (rel : ActionRelation Pallas.group (Nullifier.primitives other) .postNu63 row w)
     (compatible : CompressionAgreement m.sinsemilla (Nullifier.primitives other)) :
     w.oldValue = 0 ∨
@@ -264,7 +300,7 @@ theorem ScopeAt.origin (selected : ScopeAt parent step use j effect action row)
 
 /-- Preserve the actual returned list and the classified failure of *this*
 producer. A proof checker on any other instance or same-length bundle is not enough. -/
-theorem ScopeAt.alternatives (selected : ScopeAt parent step use j effect action row)
+theorem ScopeAt.alternatives (selected : ScopedAt parent step use j effect action row)
     (ok : FormalUse use) {f : Family use.input} {other : Primitives} (linked : Matches use.supported f) :
     (∃ ws, Extracted use.input f (Nullifier.primitives other) ws ∧
       ∃ w, ws[j]? = some w ∧ ActionRelation Pallas.group (Nullifier.primitives other) .postNu63 row w ∧
@@ -298,9 +334,9 @@ theorem consume {protocol : Meaning} {q child build c work replies authorized tr
               OriginFailure Sinsemilla.tree (Nullifier.primitives other) pool old suffix w))) ∨
       Zcash.Primitives.Ironwood.Deployment.Failure f := by
   intro pool
-  rcases selected.alternatives (use.check_iff.mp passed) linked with ⟨ws,extracted,w,atWitness,rel,_⟩ | failure
+  rcases ScopeAt.alternatives selected (use.check_iff.mp passed) linked with ⟨ws,extracted,w,atWitness,rel,_⟩ | failure
   · exact .inl ⟨ws,extracted,w,atWitness,rel,selected.selection.concreteBytes rel,
-      (selected.relation rel).2.1,selected.origin rel (protocol_compression other)⟩
+      (ScopeAt.relation selected rel).2.1,ScopeAt.origin selected rel (protocol_compression other)⟩
   · exact .inr failure
 
 /-- A modern creator's intended relation is tied to a separate actual
@@ -423,6 +459,20 @@ theorem CreationRow.old_opening
   simp only [decodeBase_encodeBase,Option.some.injEq] at equal
   exact ⟨_,aux,inputAt,atAux,opening_or_failure creator spender equal⟩
 
+/-- Whenever the opening comparison succeeds for this positive spend, its
+actual creator output is positive as well. This works for either retained
+creator format and does not turn equal commitment words into openings. -/
+theorem positive_creator {p i aux w}
+    (positive : w.oldValue ≠ 0)
+    (opened : (created i aux = old w ∧ w.oldCommitment p = some w.cmOld ∧ w.rhoOld = i.nullifier) ∨
+      OpeningFailure p i aux w) :
+    (aux.newValue ≠ 0 ∧ created i aux = old w ∧ w.oldCommitment p = some w.cmOld ∧ w.rhoOld = i.nullifier) ∨
+      OpeningFailure p i aux w := by
+  apply opened.imp _ id
+  rintro ⟨same,defined,rho⟩
+  have value : aux.newValue = w.oldValue := congrArg Zcash.Chain.Historical.Lifecycle.Opening.value same
+  exact ⟨fun zero => positive (value.symm.trans zero),same,defined,rho⟩
+
 /-- A historical creator must be the same indexed original accepted Action
 and have its own revision's intended ordered relation. This theorem does not
 offer extraction for the insecure historical circuit. -/
@@ -457,10 +507,49 @@ theorem historical_opening {h past pool oldBlocks event w spendInput other edge 
   exact ⟨Option.some.inj origin, identified.trans owns.symm, by rwa [identified], auth.signature.1, aux, atAux,
     opening_or_failure rel spender cmx.symm⟩
 
+/-- For a locally opened historical creator, read the very Action located
+by `Creation.retained_source`. Its ordered opening, not a second choice for
+the same commitment, supplies both the creator value and its original key.
+A native or uncovered creator uses `historical_opening` instead. -/
+theorem historical_local_opening {pool oldBlocks event w spendInput other edge}
+    {owner : Witness.Counterexample pool oldBlocks 0 oldBlocks.length event.action.nullifier}
+    {site : Zcash.Chain.Historical.Ironwood.LocalSite edge.result} {family ws tx bundle}
+    (position : (ShieldedHistory.events pool oldBlocks)[w.path.position.toNat]? = some event)
+    (original : Branch.occurrence edge = owner.occurrence) (owns : owner.event = event)
+    (commitment : event.action.commitment = encodeBase w.cmOld.extract)
+    (opened : Zcash.Chain.Historical.Ironwood.LocalOpened edge.before edge.source.raw edge.source.receivedAt
+      site (Zcash.Validation.Historical.RedPallas.algorithms Zcash.Validation.Historical.Ironwood.LocalDecision.aggregate)
+      family (Nullifier.primitives other) ws tx bundle)
+    (component : site.source.pool = pool) (ordinal : site.source.job.txIndex = event.transactionIndex)
+    (spender : ActionRelation Pallas.group (Nullifier.primitives other) .postNu63 spendInput w)
+    (positive : w.oldValue ≠ 0) :
+    ∃ use aux, Zcash.Chain.Historical.Ironwood.LocalActionAt site (Nullifier.primitives other)
+      (Zcash.Validation.Historical.RedPallas.algorithms Zcash.Validation.Historical.Ironwood.LocalDecision.aggregate)
+      edge.source.raw ws event.actionIndex bundle event.action use aux ∧
+      (ShieldedHistory.events pool oldBlocks)[w.path.position.toNat]? = some owner.event ∧
+      ((aux.newValue ≠ 0 ∧ created use.inputs aux = old w ∧
+        w.oldCommitment (Nullifier.primitives other) = some w.cmOld ∧ w.rhoOld = use.inputs.nullifier) ∨
+        OpeningFailure (Nullifier.primitives other) use.inputs aux w) := by
+  obtain ⟨_,_,tx',bundle',atTx,present,atAction⟩ := owner.coordinates
+  rw [← original, owns] at atTx
+  rw [owns] at atAction
+  have actual := opened.atTx
+  rw [ordinal] at actual
+  have sameTx := Option.some.inj (actual.symm.trans atTx)
+  subst tx'
+  have componentAt := opened.present
+  rw [component] at componentAt
+  have sameBundle := Option.some.inj (componentAt.symm.trans present)
+  subst bundle'
+  obtain ⟨use,aux,row⟩ := opened.actionAt atAction
+  have cmx := row.commitment
+  rw [commitment, decodeBase_encodeBase, Option.some.injEq] at cmx
+  exact ⟨use,aux,row,by rwa [owns],positive_creator positive (opening_or_failure row.relation spender cmx.symm)⟩
+
 /-- Explicit event exclusion chooses the same ordered extraction and combines
 it with the original selected delta. The binding semantics and its security
 conditions remain separate from deterministic verification. -/
-theorem ScopeAt.excluded (selected : ScopeAt parent step use j effect action row) (ok : FormalUse use)
+theorem ScopeAt.excluded (selected : ScopedAt parent step use j effect action row) (ok : FormalUse use)
     {f : Family use.input} {other : Primitives} (linked : Matches use.supported f) (events : Exclusions f)
     (application : m.group = Pallas.group) :
     ∃ ws, Extracted use.input f (Nullifier.primitives other) ws ∧
@@ -497,10 +586,10 @@ security remain. The exact ordered fold, Pallas bases, signature semantics
 and group laws are recovered from the selected protocol route. -/
 theorem ScopeAt.protocol_accounting
     {protocol : Meaning} {q child build c work replies auth trees mmr past recent u j effect action row}
-    {prior : Parent (ProtocolSinsemilla.meaning protocol) past recent q.before}
+    {prior : BranchParent (ProtocolSinsemilla.meaning protocol) past recent q.before}
     {step : Transition (ProtocolSinsemilla.meaning protocol) q child build c work replies auth trees mmr}
     {use : AcceptedUse (ProtocolSinsemilla.meaning protocol) c.prepared work.plan replies.shielded u}
-    (selected : ScopeAt prior step use j effect action row) (ok : FormalUse use)
+    (selected : ScopedAt prior step use j effect action row) (ok : FormalUse use)
     {f : Family use.input} {other : Primitives} (linked : Matches use.supported f) (events : Exclusions f) :
     let key := bindingKey Pallas.group u.action use.input.actions
     let pool := statePool (historicalPool u.action.pool)
@@ -528,7 +617,7 @@ theorem ScopeAt.protocol_accounting
     unfold key bindingKey
     rw [show use.input.actions.map PublicInputs.cv = points from fold_inputs use.rows.matrix.source decoded]
     exact derived
-  obtain ⟨ws,extracted,atSite,fee⟩ := selected.excluded (other := other) ok linked events rfl
+  obtain ⟨ws,extracted,atSite,fee⟩ := ScopeAt.excluded selected (other := other) ok linked events rfl
   refine ⟨keyEq,ws,extracted,atSite,?_⟩
   intro T t returned paired extract associate secure
   have binding : (RedPallas.semantic protocol.shielded).bindingSignature u.action.pool key
@@ -541,6 +630,52 @@ theorem ScopeAt.protocol_accounting
         MixedShielded.Primitives.meaning,ProtocolSinsemilla.meaning,RedPallas.meaning,RedPallas.primitives,poolAt] using signed
   have delta := selected.balance.symm.trans (fee (sem := RedPallas.semantic protocol.shielded) t
     (fun _ => binding) ⟨Nullifier.baseAgreement other,returned,paired,extract,associate,secure⟩)
-  exact ⟨delta,by rw [← delta]; exact selected.installed_balance⟩
+  exact ⟨delta,by rw [← delta]; exact ScopeAt.installed_balance selected⟩
+
+/-- One successful ordered producer result supplies both the Action's
+private lifecycle facts and the bundle net used by the installed balance.
+`prior` is the actual parent of the spend, not the older anchor state.
+The two possible origins retain their own source indices; an exceptional
+path has no asserted creator. -/
+theorem ScopeAt.protocol_lifecycle
+    {protocol : Meaning} {q child build c work replies auth trees mmr past recent u j effect action row}
+    {prior : BranchParent (ProtocolSinsemilla.meaning protocol) past recent q.before}
+    {step : Transition (ProtocolSinsemilla.meaning protocol) q child build c work replies auth trees mmr}
+    {use : AcceptedUse (ProtocolSinsemilla.meaning protocol) c.prepared work.plan replies.shielded u}
+    (selected : ScopedAt prior step use j effect action row) (ok : FormalUse use)
+    {f : Family use.input} {other : Primitives} (linked : Matches use.supported f) (events : Exclusions f) :
+    let key := bindingKey Pallas.group u.action use.input.actions
+    let pool := historicalPool u.action.pool
+    let state := statePool pool
+    key.representation = u.evidence.derived ∧
+    ∃ ws, Extracted use.input f (Nullifier.primitives other) ws ∧
+      (∃ w, ws[j]? = some w ∧
+        ActionRelation Pallas.group (Nullifier.primitives other) .postNu63 row w ∧
+        (nullifierSite u.ordinal j effect).field.span.extract u.tx.cursor.bytes = (concreteKey w).toWireBytes ∧
+        Insertion pool q.before child (keys pool (Branch.occurrences past) recent) work.effects.rows
+          (candidateIndex pool work.effects.rows u.ordinal j) (concreteKey w) ∧
+        (Zcash.Transaction.V7.Shielded.Protocol.enableSpends use.rows.flags = false → w.oldValue = 0) ∧
+        (Zcash.Transaction.V7.Shielded.Protocol.enableOutputs use.rows.flags = false → w.newValue = 0) ∧
+        (w.oldValue = 0 ∨
+          ∃ old suffix, AnchorCut (ProtocolSinsemilla.meaning protocol) past recent pool (encodeBase row.anchor) old suffix ∧
+            (Creation pool old suffix w.path.position.toNat (encodeBase w.cmOld.extract) ∨
+              OriginFailure Sinsemilla.tree (Nullifier.primitives other) pool old suffix w))) ∧
+      ∀ {T : Type} (t : T) (returned : ZeroOpening Pallas.group key → Prop)
+        (paired : T → Point → Hash32 → CommitmentOpening → CommitmentOpening → Prop),
+        (Zcash.Primitives.RedPallas.Valid .binding key.representation.toWireBytes
+          u.action.binding.message.val u.action.binding.signature → ∃ zero, returned zero) →
+        (∀ zero, returned zero → paired t key (bindingMessage u.action)
+          (residualOpening ws u.action.source.owner.balance) zero.opening) →
+        TranscriptNoEquivocation Pallas.group paired t key (bindingMessage u.action) →
+        Fees.delta u.view.envelope u.action.pool.typeId = totalNet ws ∧
+        (notePool pool child).valueBalance = (notePool pool q.before).valueBalance -
+          (((work.effects.rows.take u.ordinal).map (fun e => e.balance state)).sum + totalNet ws +
+           ((work.effects.rows.drop (u.ordinal+1)).map (fun e => e.balance state)).sum) := by
+  intro key pool state
+  obtain ⟨derived,ws,extracted,⟨w,atWitness,relation,_⟩,balance⟩ :=
+    ScopeAt.protocol_accounting selected (other := other) ok linked events
+  obtain ⟨_,inserted,_,spends,outputs,_⟩ := ScopeAt.relation selected relation
+  exact ⟨derived,ws,extracted,⟨w,atWitness,relation,selected.selection.concreteBytes relation,
+    inserted,spends,outputs,ScopeAt.origin selected relation (protocol_compression other)⟩,balance⟩
 
 end Zcash.Experimental.NU8.Acceptance.Lifecycle

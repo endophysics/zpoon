@@ -1,7 +1,9 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.ProtocolSinsemillaHistory
+public import Zcash.Experimental.NU8.Acceptance.Ancestry
+public import Zcash.Experimental.NU8.Selection.Work
 public import Zcash.Experimental.NU8.Acceptance.ConstructionProgress
+public import Zcash.Chain.Historical.Ironwood.LocalOrigin
 
 @[expose] public section
 
@@ -30,6 +32,9 @@ abbrev newKeys (pool : Pool) (e : Acceptance.Occurrence) := ShieldedState.Invent
 
 def newCommitments (pool : Pool) (e : Acceptance.Occurrence) : List Hash32 :=
   (ShieldedState.commitments (statePool pool) e.events).map (·.field.value)
+
+def commitmentSite (ordinal j : Nat) (effect : WireV5.Action.View) : Site :=
+  ⟨ordinal, ShieldedState.fieldAt j effect.span.start 96 effect.cmx⟩
 
 /-- Modern records are retained newest-first; the two tree/insertion streams
 remain chronological across activation and MMR epoch changes. -/
@@ -166,12 +171,17 @@ inductive AnchorSource (m : Meaning) (past : Branch.Path) (pool : Pool) (anchor 
       (trace : Chain m (embed past.state) (original :: earlier) original.child)
       (root : anchor = (notePool pool original.child).current.root) :
       AnchorSource m past pool anchor recent (Branch.occurrences past) (original :: earlier)
+  | retained {recent k check mode keys}
+      (cut : Zcash.Chain.Historical.Lifecycle.RetainedCut (Selection.primitives m)
+        check mode keys past pool anchor k) :
+      AnchorSource m past pool anchor recent ((Branch.occurrences past).take k) []
 
 theorem AnchorSource.extend {m past pool anchor recent old suffix e}
     (cut : AnchorSource m past pool anchor recent old suffix) : AnchorSource m past pool anchor (e :: recent) old suffix := by
   cases cut with
   | initial key => exact .initial key
   | historical records registered trace root => exact .historical records registered trace root
+  | retained cut => exact .retained cut
   | @modern newer original earlier records trace root =>
     exact .modern (newer := e :: newer) (congrArg (e :: ·) records) trace root
 
@@ -189,10 +199,55 @@ private theorem tree_bound {merge leaves tree} (rep : NoteTreeValidation.TreeRep
   rw [represented.length]
   exact f.count_le
 
-private theorem anchor_of_registered {m past xs s pool key value}
+/-- The selected historical cut need not be backed by native Action
+receipts. Both realizations supply the same exact tree and anchor stream. -/
+structure Prefix (m : Meaning) (past : Branch.Path) : Prop where
+  tree : ∀ pool, CheckedTree m.sinsemilla pool (Branch.occurrences past) past.state
+  inventory : ∀ pool, ShieldedHistory.Inventory pool (Branch.occurrences past) past.state
+  anchor : ∀ pool key value, (poolState pool past.state).anchors[key]? = some value →
+    value = key ∧ ∃ old, AnchorCut m past [] pool key old []
+
+theorem Prefix.ofFixed {m past}
     (fixed : FixedNoteHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla
       (Branch.occurrences past) past.state)
-    (initial : NoteTreeValidation.InitialRootAgreement m.sinsemilla) (start : Fidelity m (embed past.state))
+    (initial : NoteTreeValidation.InitialRootAgreement m.sinsemilla) : Prefix m past := by
+  refine ⟨fixed.checkedTrees initial,fixed.mixed.shieldedInventories,?_⟩
+  intro pool key value lookup
+  have hist := fixed.anchorTree initial pool lookup
+  refine ⟨hist.1, ?_⟩
+  rcases hist.2 with first | ⟨e, _, reg, pre, tail, state, records, trace, ⟨leaves, enc, rep⟩, root⟩
+  · exact ⟨[], .initial first, [], rfl, Nat.zero_le _, initial.trans first.symm⟩
+  · exact ⟨_, .historical records reg trace root, leaves, enc, tree_bound rep, rep.choose_spec.2.2.2.symm.trans root.symm⟩
+
+theorem Prefix.ofRetained {m past check mode keys}
+    (retained : Branch.RetainedProofs (Selection.primitives m) check mode keys past)
+    (initial : NoteTreeValidation.InitialRootAgreement m.sinsemilla) : Prefix m past := by
+  have checked := retained.modernTrees initial
+  refine ⟨fun pool => (checked pool).1,fun pool => (checked pool).2,?_⟩
+  intro pool key value lookup
+  have same := (((checked pool).2.anchors key value).mp lookup).1
+  subst value
+  obtain ⟨k,cut⟩ := Zcash.Chain.Historical.Lifecycle.retained_parent_cut retained initial lookup
+  exact ⟨rfl,_,.retained cut,cut.tree⟩
+
+/-- An installation's parent may include receipt-free historical edges.
+The modern trace and historical cut remain independently indexed. -/
+structure BranchParent (m : Meaning) (past : Branch.Path) (recent : List Acceptance.Occurrence)
+    (s : Acceptance.State) : Prop where
+  historical : Prefix m past
+  start : Fidelity m (embed past.state)
+  chain : Chain m (embed past.state) recent s
+
+theorem Parent.branch {m past recent s} (parent : Parent m past recent s) :
+    BranchParent m past recent s := ⟨.ofFixed parent.fixed parent.initial,parent.start,parent.chain⟩
+
+theorem BranchParent.inventory {m past recent s} (parent : BranchParent m past recent s) (pool : Pool) :
+    ShieldedInventory.Exact (notePool pool s).nullifiers (keys pool (Branch.occurrences past) recent) ∧
+      (keys pool (Branch.occurrences past) recent).Nodup :=
+  Lifecycle.inventory pool parent.chain (parent.historical.inventory pool)
+
+private theorem anchor_of_registered {m past xs s pool key value}
+    (historical : Prefix m past) (start : Fidelity m (embed past.state))
     (chain : Chain m (embed past.state) xs s)
     (raw : registered (statePool pool) (embed past.state) key xs = some value) :
     value = key ∧ ∃ old suffix, AnchorCut m past xs pool key old suffix := by
@@ -201,29 +256,30 @@ private theorem anchor_of_registered {m past xs s pool key value}
     have onOld : (poolState pool past.state).anchors[key]? = some value := by
       change (notePool pool (embed past.state)).anchors[key]? = some value at raw
       simpa only [notePool_embed] using raw
-    have hist := fixed.anchorTree initial pool onOld
-    refine ⟨hist.1, ?_⟩
-    rcases hist.2 with first | ⟨e, _, reg, pre, tail, state, records, trace, ⟨leaves, enc, rep⟩, root⟩
-    · exact ⟨[], [], .initial first, [], rfl, Nat.zero_le _, initial.trans first.symm⟩
-    · exact ⟨_, [], .historical records reg trace root, leaves, enc, tree_bound rep, rep.choose_spec.2.2.2.symm.trans root.symm⟩
+    obtain ⟨same, old, cut⟩ := historical.anchor pool key value onOld
+    exact ⟨same, old, [], cut⟩
   | @next prior q out build c w r a trees mmr trace step ih =>
     let e : Acceptance.Occurrence := ⟨q,c.prepared.proposal.rows,w.effects.rows,c.prepared.block,out⟩
     change (if (notePool pool e.child).current.root = key then some (notePool pool e.child).current.root
       else registered (statePool pool) (embed past.state) key prior) = some value at raw
     by_cases same : (notePool pool e.child).current.root = key
     · have h : Chain m (embed past.state) (e :: prior) e.child := .next trace step
-      have parentNow : Parent m past (e :: prior) e.child := ⟨fixed,initial,start,h⟩
-      obtain ⟨leaves, enc, rep⟩ := parentNow.tree pool
+      obtain ⟨leaves, enc, rep⟩ := Lifecycle.tree h start historical.tree pool
       exact ⟨(Option.some.inj (by simpa only [ite_eq_left same] using raw)).symm.trans same,
         _, _, .modern (newer := []) rfl h same.symm, leaves, enc, tree_bound rep,
         rep.choose_spec.2.2.2.symm.trans same⟩
     · obtain ⟨v, old, suffix, eligible, represented⟩ := ih (by rwa [ite_eq_right same] at raw)
       exact ⟨v, old, suffix, eligible.extend, represented⟩
 
+theorem BranchParent.anchor {m past xs s pool key value} (parent : BranchParent m past xs s)
+    (lookup : (notePool pool s).anchors[key]? = some value) :
+    value = key ∧ ∃ old suffix, AnchorCut m past xs pool key old suffix :=
+  anchor_of_registered parent.historical parent.start parent.chain
+    ((parent.chain.pool_lookup (statePool pool) key).1.symm.trans lookup)
+
 theorem Parent.anchor {m past xs s pool key value} (parent : Parent m past xs s)
     (lookup : (notePool pool s).anchors[key]? = some value) :
     value = key ∧ ∃ old suffix, AnchorCut m past xs pool key old suffix :=
-  anchor_of_registered parent.fixed parent.initial parent.start parent.chain
-    ((parent.chain.pool_lookup (statePool pool) key).1.symm.trans lookup)
+  parent.branch.anchor lookup
 
 end Zcash.Experimental.NU8.Acceptance.Lifecycle

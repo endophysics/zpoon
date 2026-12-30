@@ -1,6 +1,8 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.Lifecycle.Scope
+public import Zcash.Experimental.NU8.Acceptance.ProtocolSinsemillaHistory
+import all Zcash.Experimental.NU8.Acceptance.Lifecycle.Path
 
 @[expose] public section
 
@@ -8,33 +10,30 @@ namespace Zcash.Experimental.NU8.Acceptance.Lifecycle
 
 open Zcash.Chain.Historical Zcash.Primitives.Historical
 
-private theorem parent_at {m start xs s q} (trace : Chain m start xs s) {n : Nat}
-    (found : (xs.map Occurrence.request)[n]? = some q) :
-    ∃ e earlier, xs.drop n = e :: earlier ∧ e.request = q ∧ Chain m start earlier q.before := by
-  induction trace generalizing n with
-  | origin => simp at found
-  | @next prior stepScope out build c w r a trees mmr trace step ih =>
-    cases n with
-    | zero =>
-      have same : stepScope = q := Option.some.inj found
-      cases same
-      exact ⟨_,prior,rfl,rfl,trace⟩
-    | succ n => exact ih found
+private theorem parent_chain {m : Meaning} {image : Selection.Image} {edge : RetainedCore.Edge} {xs}
+    (trace : Chain m (embed image.past.state) xs image.phase.view)
+    (requests : xs.map Occurrence.request = image.recent.map
+      (fun e => scope e.before.view e.issued e.source))
+    {n : Nat} (found : image.recent[n]? = some edge) :
+    ∃ recent, Chain m (embed image.past.state) recent edge.before.view ∧
+      recent.map Occurrence.request = (image.recent.drop (n+1)).map
+        (fun e => scope e.before.view e.issued e.source) := by
+  have scopeAt : (xs.map Occurrence.request)[n]? = some (scope edge.before.view edge.issued edge.source) := by
+    simp only [requests, List.getElem?_map, found, Option.map_some]
+  obtain ⟨e,earlier,after,_,parent⟩ := parent_at trace scopeAt
+  have tail := congrArg (List.drop (n+1)) requests
+  rw [← List.map_drop, ← List.map_drop, ← List.drop_drop, after] at tail
+  exact ⟨earlier,parent,tail⟩
 
-/-- Read the parent of an ordinal on the actual published (or retained)
-image. The original source and issued scope come from the same edge. -/
+/-- The original source and issued scope come from the same edge. -/
 theorem parentOf {m pr root image edge} (across : ProtocolSinsemilla.Across m pr root image)
     {n : Nat} (found : image.recent[n]? = some edge) :
     ∃ recent, Parent (ProtocolSinsemilla.meaning m) image.past recent edge.before.view ∧
       recent.map Occurrence.request = (image.recent.drop (n+1)).map
         (fun e => scope e.before.view e.issued e.source) := by
   have active : image.recent ≠ [] := by intro nil; simp [nil] at found
-  obtain ⟨xs,trace,requests⟩ := across.chain
-  have scopeAt : (xs.map Occurrence.request)[n]? = some (scope edge.before.view edge.issued edge.source) := by
-    simp only [requests, List.getElem?_map, found, Option.map_some]
-  obtain ⟨e,earlier,after,_,parent⟩ := parent_at trace scopeAt
-  have tail := congrArg (List.drop (n+1)) requests
-  rw [← List.map_drop, ← List.map_drop, ← List.drop_drop, after] at tail
+  obtain ⟨_,trace,requests⟩ := across.chain
+  obtain ⟨earlier,parent,tail⟩ := parent_chain trace requests found
   exact ⟨earlier,⟨across.fixed,ProtocolSinsemilla.initial_root m,(across.activation active).2.2,parent⟩,tail⟩
 
 /-- The selected observer uses the existing live retained handle contract.

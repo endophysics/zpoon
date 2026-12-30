@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.Lifecycle.Scope
+public import Zcash.Experimental.NU8.Acceptance.Lifecycle.History
 
 @[expose] public section
 
@@ -113,6 +113,37 @@ theorem creator_row {m start xs s e pool index site} (trace : Chain m start xs s
   exact ⟨build,c,w,r,a,trees,mmr,step,rows,events,block,i,j,effect,resolved,
     atRow,wire,same,by rwa [encoded],by rwa [encoded],read⟩
 
+private theorem native_take {m : Meaning} {blocks state}
+    (checked : FixedNoteHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla blocks state) (k : Nat) :
+    ∃ prior, FixedNoteHistory m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla (blocks.take k) prior := by
+  induction checked with
+  | genesis base =>
+    rw [List.take_nil]
+    exact ⟨_, .genesis base⟩
+  | @step blocks before raw receivedAt result prior last ih =>
+    by_cases inside : k ≤ blocks.length
+    · rwa [List.take_append_of_le_length inside]
+    · rw [List.take_of_length_le (by simp; omega)]
+      exact ⟨_, .step prior last⟩
+
+/-- Every old part of an eligible anchor cut is a prefix of this path's
+original historical records, regardless of the proof policy at the cut. -/
+theorem AnchorCut.oldPrefix {m past recent pool key old suffix}
+    (cut : AnchorCut m past recent pool key old suffix) : old <+: Branch.occurrences past := by
+  cases cut.source with
+  | initial => exact ⟨_,rfl⟩
+  | historical records _ _ _ => exact ⟨_,records.symm⟩
+  | modern => exact ⟨[],by simp⟩
+  | retained => exact List.take_prefix _ _
+
+theorem AnchorCut.modernMember {m past recent pool key old suffix e}
+    (cut : AnchorCut m past recent pool key old suffix) (mem : e ∈ suffix) : e ∈ recent := by
+  cases cut.source with
+  | initial | historical | retained => cases mem
+  | modern records _ _ =>
+    rw [records]
+    exact List.mem_append_right _ mem
+
 /-- The old side comes from the actual checked historical cut. Its existing
 `Counterexample.sourceReadback` adapters look up bytes with these same indices. -/
 theorem AnchorCut.historical_trace {m past recent s pool key old suffix}
@@ -123,12 +154,15 @@ theorem AnchorCut.historical_trace {m past recent s pool key old suffix}
   | initial => contradiction
   | historical _ _ trace _ => exact ⟨_,trace.mixed.sourceShieldedHistory⟩
   | modern => exact ⟨_,parent.fixed.mixed.sourceShieldedHistory⟩
+  | @retained k _ _ _ _ =>
+    obtain ⟨_,history⟩ := native_take parent.fixed k
+    exact ⟨_,history.mixed.sourceShieldedHistory⟩
 
 theorem AnchorCut.modern_trace {m past recent pool key old suffix}
     (cut : AnchorCut m past recent pool key old suffix) (nonempty : suffix ≠ []) :
     ∃ s, Chain m (embed past.state) suffix s := by
   cases cut.source with
-  | initial | historical => contradiction
+  | initial | historical | retained => contradiction
   | modern _ trace _ => exact ⟨_,trace⟩
 
 end Zcash.Experimental.NU8.Acceptance.Lifecycle
