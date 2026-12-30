@@ -47,11 +47,11 @@ NEW = {tag: pool for pool, tag in FULL.values()}
 GUARD = '--fail-covered-action-proof'
 ACTION_DISABLED = 'covered_action_proof_disabled'
 ACTION_INVALID = 'local-ironwood-invalid'
-RUN_FLAGS = ['--local-sapling', '--local-ironwood']
+RUN_FLAGS = ['--local-sapling', '--local-ironwood', '--local-pedersen', '--concrete-blake-history']
 GATE = '''#!/bin/sh
 printf '%s\n' "$1" >> "$ZPOON_ACTION_GATE_LOG"
 case "$#:$1" in
-  1:--note-tree-lines|1:--script-primitive-lines) exec "$ZPOON_ACTION_NATIVE" "$@" ;;
+  1:--note-tree-lines|1:--sapling-tree-lines|1:--script-primitive-lines) exec "$ZPOON_ACTION_NATIVE" "$@" ;;
   *) printf 'unexpected native operation in historical actor\n' >&2; exit 64 ;;
 esac
 '''
@@ -740,7 +740,7 @@ def check_invocations(output, metadata, native_only):
                 'history': [paths['history'], paths['sha'], paths['blake'], *RUN_FLAGS, Path(index).with_name('initialize.jsonl').as_posix(),
                             '--note-tree', Path(index).with_name('residual-native').as_posix()],
                 'branch': [paths['branch'], paths['sha'], paths['blake'], Path(index).with_name('residual-native').as_posix(),
-                           Path(index).with_name('initialize.jsonl').as_posix(), 'local', *RUN_FLAGS]}.items():
+                           Path(index).with_name('initialize.jsonl').as_posix(), 'local', '--local-sapling', '--local-ironwood']}.items():
             equal(json.loads((output / actor / 'argv.json').read_text()), expected, f'{actor} actual combined path')
 
 
@@ -771,7 +771,7 @@ def exercise(output, root, actors=None, *, timeout=None, native_only=False, mine
     history_cli = None if not live else [actors['history'], actors['sha'], actors['blake'], *RUN_FLAGS,
                                         initialization, '--note-tree', gate]
     branch_cli = None if not live else [actors['branch'], actors['sha'], actors['blake'], gate, initialization,
-                                       'local', *RUN_FLAGS]
+                                       'local', '--local-sapling', '--local-ironwood']
     with Transcript(output / 'history', history_cli, timeout=timeout, env=env).open() as channel:
         result['historical'] = historical(channel, frames, replies, init)
     with Transcript(output / 'branch', branch_cli, timeout=timeout, env=env).open() as channel:
@@ -780,7 +780,7 @@ def exercise(output, root, actors=None, *, timeout=None, native_only=False, mine
     result['branchTrace'] = check_branch_trace(output / 'branch/stderr', trace, frames, replies)
     result['rejectedProofCases'] = proof_poisons
     operations = (output / 'native-operations.txt').read_text().splitlines()
-    require(bool(operations) and set(operations) <= {'--script-primitive-lines', '--note-tree-lines'}, 'actor launched forbidden provider')
+    require(bool(operations) and set(operations) <= {'--script-primitive-lines', '--note-tree-lines', '--sapling-tree-lines'}, 'actor launched forbidden provider')
     return result
 
 
