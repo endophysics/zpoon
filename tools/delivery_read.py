@@ -23,6 +23,7 @@ LANES = {
     "local-action": {"main"},
     "v7-local": {"nu8"},
     "action-modes": {"main"},
+    "joinsplit-replay": {"main"},
     "v7-activation": {"nu8"},
     "sapling-history": {"main"},
     "mixed": {"main"},
