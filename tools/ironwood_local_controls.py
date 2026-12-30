@@ -538,6 +538,14 @@ def branch(actor, frames, selected, init):
         equal(res['code'], code, label + ': intended refusal')
         observed[label] = res['code']
 
+    def signature_refusal(label, parent):
+        frame = selected[label]
+        receipts = rows(frame)
+        failed, = (i for i, receipt in enumerate(receipts) if not receipt['ok'])
+        # Preserve the provider's actual terminal failed prefix. The separately
+        # verified tail only confirms no independent primitive also failed.
+        refusal(label, frame_with(frame, receipts[:failed + 1]), parent, 'finish')
+
     for h in range(1, 429):
         label = f'h{h}'
         original = frames[label]
@@ -545,11 +553,11 @@ def branch(actor, frames, selected, init):
         if h == 420:
             refusal('short-ironwood-proof', selected['short-ironwood-proof'], 'h419', 'prepare')
             refusal('long-ironwood-proof', selected['long-ironwood-proof'], 'h419', 'prepare')
-            refusal('binding-auth', selected['binding-auth'], 'h419', 'finish')
+            signature_refusal('binding-auth', 'h419')
         if h == 422:
             refusal('wrong-revision-orchard', selected['wrong-revision-orchard'], 'h421', ACTION_INVALID)
         if h == 424:
-            refusal('spend-auth', selected['spend-auth'], 'h423', 'finish')
+            signature_refusal('spend-auth', 'h423')
         if h == 426:
             poisoned = selected['bad-mixed-proof']
             prepared = issue('prepare', frame=frame_with(poisoned, []), unchanged='h425')
