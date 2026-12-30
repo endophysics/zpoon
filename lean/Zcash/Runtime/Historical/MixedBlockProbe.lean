@@ -609,6 +609,9 @@ private structure AuthorizationReadback where
 private structure LocalAuthorization where
   mode : MixedBlockValidation.ReceiptMode
   actionMode : Option String := none
+  Evidence : Type
+  accepted : Evidence → MixedBlockValidation.Accepted
+  observe : Evidence → AuthorizationReadback
   staged : (List Zcash.Primitives.Blake2b256.Batch.Request → Transport (List Zcash.Primitives.Blake2b256.Batch.Reply)) →
     (Zcash.Commitments.History.HashCall → Zcash.Primitives.Blake2b256.Batch.Request →
       Transport (Except HistoryStaged.Error (List Zcash.Primitives.Blake2b256.Batch.Reply))) →
@@ -616,10 +619,19 @@ private structure LocalAuthorization where
     (SaplingTreeStaged.Request → Transport (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))) →
     Nat → Nat → (scope : MixedBlockValidation.Prepared) → List Receipt →
     Option (MixedBlockValidation.SproutReady scope) →
-    Transport (Except MixedBlockValidation.Error (MixedBlockValidation.Accepted × AuthorizationReadback))
+    Transport (Except MixedBlockValidation.Error Evidence)
   replay : Interpretation → Sinsemilla → Zcash.Pools.Sapling.NoteTree.Pedersen →
     (scope : MixedBlockValidation.Prepared) → List Receipt → Option (MixedBlockValidation.SproutReady scope) →
-    Except String MixedBlockValidation.Accepted
+    Except String Evidence
+
+private def FinishedBy : Option LocalAuthorization → Type
+  | none => MixedBlockValidation.Accepted
+  | some route => route.Evidence
+
+private def FinishedBy.accepted {route : Option LocalAuthorization} : FinishedBy route → MixedBlockValidation.Accepted :=
+  match route with
+  | none => id
+  | some route => route.accepted
 
 private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (rounds noteRounds : IO.Ref (Array Json))
@@ -634,7 +646,7 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (localKeys : Option (LocalRecoveryKeys × IO.Ref (Array Json × Array Json)) := none)
     (profile : ScriptLocal.Profile := {}) (sprout : Option (MixedBlockValidation.SproutReady scope) := none)
     (localAuth : Option (LocalAuthorization × IO.Ref AuthorizationReadback) := none) :
-    Transport MixedBlockValidation.Accepted := do
+    Transport (FinishedBy (localAuth.map Prod.fst)) := do
   let receiptMode := (localAuth.map (·.1.mode)).getD .native
   let selectedHistory := if concrete then History.concreteExchange else backend.exchange
   let historyCall := fun call request => ExceptT.mk do
@@ -713,22 +725,26 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
       pure (if concrete then decision.bind (fun () => MixedBlockValidation.ironwoodConcreteCheck scope checked)
         else decision)
     | none, none => pure (if concrete then MixedBlockValidation.checkConcreteRecovery scope checked else .ok ())
-  let result ← match gate with
+  let result : Except MixedBlockValidation.Error (FinishedBy (localAuth.map Prod.fst)) ← match gate with
     | .error e => pure (.error e)
     | .ok () => do
       if let some reason := later then throw reason
-      match localAuth, sprout with
-      | some (route, out), _ =>
-        match ← route.staged recordedBlake historyCall noteCall saplingCall job noteJob scope checked sprout with
-        | .error e => pure (.error e)
-        | .ok (accepted, observation) =>
-          liftM (out.set observation : IO Unit)
-          pure (.ok accepted)
-      | none, none => MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
-      | none, some ready =>
-        MixedBlockValidation.finishSproutM recordedBlake historyCall noteCall saplingCall job noteJob scope ready checked
+      let run : (auth : Option (LocalAuthorization × IO.Ref AuthorizationReadback)) →
+          Transport (Except MixedBlockValidation.Error (FinishedBy (auth.map Prod.fst)))
+        | some (route, out) => do
+          match ← route.staged recordedBlake historyCall noteCall saplingCall job noteJob scope checked sprout with
+          | .error e => pure (.error e)
+          | .ok finished =>
+            liftM (out.set (route.observe finished) : IO Unit)
+            pure (.ok finished)
+        | none =>
+          match sprout with
+          | none => MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
+          | some ready =>
+            MixedBlockValidation.finishSproutM recordedBlake historyCall noteCall saplingCall job noteJob scope ready checked
+      run localAuth
   if let some report := scriptReport then
-    let observation ← liftM (ScriptProbe.observe scope job run checked challenge result)
+    let observation ← liftM (ScriptProbe.observe scope job run checked challenge (result.map FinishedBy.accepted))
     liftM (report.set observation : IO Unit)
   if ← run.replayMismatch then throw (plain ("association", "script-local-replay"))
   match result with
@@ -1328,6 +1344,93 @@ private def checkSignatures (finalize : Json) (scope : MixedBlockValidation.Prep
       throw (validationFailure (.completion .receipt))
   return later.map Prod.snd
 
+private abbrev Admission := (scope : MixedBlockValidation.Prepared) ×
+  Option (MixedBlockValidation.SproutReady scope) × List Job × List Receipt
+
+private def compareAccepted (accepted pureAccepted : MixedBlockValidation.Accepted) : IO Json := do
+  let completion := sameCompletion pureAccepted.completion accepted.completion
+  let after := sameStateFields pureAccepted.after accepted.after
+  let header := pureAccepted.checked.combined == accepted.checked.combined
+  unless completion && after && header do
+    throw (IO.userError "pure finish replay differs from staged result")
+  pure (Json.mkObj [("status", toJson "ok"), ("completionEqual", toJson completion),
+    ("stateEqual", toJson after), ("headerEqual", toJson header)])
+
+private def compareReplay (accepted : MixedBlockValidation.Accepted)
+    (direct : Except String MixedBlockValidation.Accepted) : IO Json := do
+  compareAccepted accepted (← IO.ofExcept (direct.mapError ("pure finish replay: " ++ ·)))
+
+private structure ReplayInputs where
+  recorder : Option SaplingTreePureReplay.Recorder
+  localNote : Option Sinsemilla
+  localSapling : Option Zcash.Pools.Sapling.NoteTree.Pedersen
+  trace : IO.Ref (List Json)
+  concrete : Bool
+  localSha : Bool
+  localSprout : Bool
+
+private def replayLocal (route : LocalAuthorization) (inputs : ReplayInputs) (before : State)
+    (cursor : Cursor) (received : Nat) (a : Admission) (finished : route.Evidence) :
+    IO (route.Evidence × Json) := do
+  let some recorder := inputs.recorder | throw (IO.userError "missing local authorization recorder")
+  let (observed, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
+    inputs.localNote inputs.localSapling)
+  let hash := if inputs.concrete then Zcash.Primitives.Blake2b256.Model.hash else observed
+  let ⟨scope, sprout⟩ ← if inputs.concrete then do
+    let sha ← if inputs.localSha then pure Zcash.Primitives.Sha256.hash else
+      IO.ofExcept (observedSha (← inputs.trace.get))
+    let scope ← IO.ofExcept ((MixedBlockValidation.prepare sha hash before cursor received).mapError
+      fun _ => "local authorization original-byte preparation refused")
+    let ready ← if inputs.localSprout then some <$> IO.ofExcept ((MixedBlockValidation.prepareSprout scope).mapError
+        fun _ => "local authorization original-byte Sprout preparation refused") else pure none
+    pure (⟨scope, ready⟩ : (scope : MixedBlockValidation.Prepared) × Option (MixedBlockValidation.SproutReady scope))
+  else pure ⟨a.1, a.2.1⟩
+  let accepted := route.accepted finished
+  let pureFinished ← IO.ofExcept ((route.replay hash sinsemilla pedersen scope accepted.receipts sprout).mapError
+    ("pure finish replay: " ++ ·))
+  let observation ← compareAccepted accepted (route.accepted pureFinished)
+  pure (pureFinished, observation)
+
+private structure HistoryStep (route : Option LocalAuthorization) where
+  staged : Except Refusal (FinishedBy route)
+  replayed : Option (FinishedBy route)
+  pureFinish : Option Json
+  published : State
+  elapsed : Nat
+  total : Option Nat
+
+/-- This is the actor's state boundary. Keep the staged typed authorization
+and the selected replay result until after the installed state is fixed. -/
+private def checkedHistoryStep (route : Option LocalAuthorization) (before : State)
+    (cursor : Cursor) (received started : Nat) (inputs : ReplayInputs)
+    (admitted : Except Refusal Admission) (finish : Admission → Transport (FinishedBy route))
+    (otherReplay : Except Refusal MixedBlockValidation.Accepted → IO (Option Json)) :
+    IO (HistoryStep route) := do
+  let staged ← match admitted with
+    | .error e => pure (.error e)
+    | .ok a => (finish a).run
+  let elapsed := (← IO.monoNanosNow) - started
+  let result := staged.map FinishedBy.accepted
+  let replay := do
+    let observation ← otherReplay result
+    let selected : (selection : Option LocalAuthorization) → Except Refusal (FinishedBy selection) →
+        IO (Option (FinishedBy selection) × Option Json)
+      | some auth, .ok out => do
+        let .ok a := admitted | pure (none, observation)
+        let (direct, compared) ← replayLocal auth inputs before cursor received a out
+        pure (some direct, some compared)
+      | _, _ => pure (none, observation)
+    selected route staged
+  let publish : Option (FinishedBy route) × Option Json → IO State :=
+    fun _ => pure (MixedBlockValidation.publishState before result)
+  let ((direct, observation), installed, total) ← if inputs.localSha then do
+      let (replayed, installed, total) ← completeTimed IO.monoNanosNow started replay publish
+      pure (replayed, installed, some total)
+    else do
+      let replayed ← replay
+      pure (replayed, ← publish replayed, none)
+  pure ⟨staged, direct, observation, installed, elapsed, total⟩
+
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
@@ -1435,9 +1538,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     else pure none
     let readback ← redPallas.mapM fun _ => IO.mkRef (Json.arr #[])
     let jubjubReadback ← redJubjub.mapM fun _ => IO.mkRef (Json.arr #[])
-    let localReadback ← localAuth.mapM fun route => do
-      let out ← IO.mkRef ({} : AuthorizationReadback)
-      pure (route, out)
+    let localOutput ← if localAuth.isSome then some <$> IO.mkRef ({} : AuthorizationReadback) else pure none
+    let localReadback := localAuth.bind fun route => localOutput.map (route, ·)
     let equihashCheck := if localEquihash.isSome && finalizeDecode.isOk then
         preparation.toOption.map (fun scope => ConcreteEquihash.checkCandidate scope receipts)
       else none
@@ -1447,8 +1549,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     -- A signature refusal precedes the finisher. Only admitted rows may be
     -- replayed as a recovery failure; standalone inputs omit the signature rows.
     let scheduled := preparation.map fun scope => (scope, receiptMode.jobs scope)
-    let admitted : Except Refusal ((scope : MixedBlockValidation.Prepared) ×
-        Option (MixedBlockValidation.SproutReady scope) × List Job × List Receipt) := do
+    let admitted : Except Refusal Admission := do
       let (scope, jobs) ← scheduled
       if let some e := preflightFailure then throw e
       let sprout ← if localSprout then
@@ -1458,16 +1559,14 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         | none => pure receipts
         | some mode => (MixedBlockValidation.localSignatureReceipts mode scope receipts jobs).mapError validationFailure
       pure ⟨scope, sprout, jobs, rows⟩
-    let result ← match admitted with
-      | .ok ⟨scope, sprout, jobs, rows⟩ =>
+    let stage : Admission → Transport (FinishedBy (localReadback.map Prod.fst)) :=
+      fun ⟨scope, sprout, jobs, rows⟩ =>
         let authorization := if redPallas.isSome || redJubjub.isSome then
           some (checkSignatures finalize scope receiptMode jobs redPallas redJubjub readback jubjubReadback localKeys.isSome)
         else none
-        (finish history notes rounds noteRounds exchange source.job scope jobs rows challenge scriptReport replay
-          concrete localSha authorization localNotes localRecovery keyRecovery profile sprout localReadback).run
-      | .error refusal => pure (.error refusal)
-    let elapsed := (← IO.monoNanosNow) - started
-    let replayAction : IO (Option Json) := do
+        finish history notes rounds noteRounds exchange source.job scope jobs rows challenge scriptReport replay
+          concrete localSha authorization localNotes localRecovery keyRecovery profile sprout localReadback
+    let replayAction (result : Except Refusal MixedBlockValidation.Accepted) : IO (Option Json) := do
       match replay, admitted, result with
       | some recorder, .ok ⟨scope, sprout, jobs, _⟩, .ok accepted =>
         unless profile.check accepted.receipts do throw (IO.userError "pure Script primitive disagreement")
@@ -1490,27 +1589,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
           let .ok signed := MixedBlockValidation.localSignatureReceipts mode scope supplied jobs
             | throw (IO.userError "pure JoinSplit authorization refused")
           unless signed = accepted.receipts do throw (IO.userError "pure JoinSplit receipts differ")
-        let compareResult := fun (direct : Except String MixedBlockValidation.Accepted) => do
-          let pureAccepted ← IO.ofExcept (direct.mapError ("pure finish replay: " ++ ·))
-          let completion := sameCompletion pureAccepted.completion accepted.completion
-          let after := sameStateFields pureAccepted.after accepted.after
-          let header := pureAccepted.checked.combined == accepted.checked.combined
-          unless completion && after && header do
-            throw (IO.userError "pure finish replay differs from staged result")
-          pure (Json.mkObj [("status", toJson "ok"), ("completionEqual", toJson completion),
-            ("stateEqual", toJson after), ("headerEqual", toJson header)])
-        if let some route := localAuth then
-          let (observed, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
-            (localNotes.map (·.meaning)) (localSapling.map (·.meaning)))
-          let hash := if concrete then Zcash.Primitives.Blake2b256.Model.hash else observed
-          if concrete then
-            let sha ← if localSha then pure Zcash.Primitives.Sha256.hash else IO.ofExcept (observedSha (← trace.get))
-            let pureScope ← IO.ofExcept ((MixedBlockValidation.prepare sha hash before source.cursor received).mapError
-              fun _ => "local authorization original-byte preparation refused")
-            let ready ← if localSprout then some <$> IO.ofExcept ((MixedBlockValidation.prepareSprout pureScope).mapError
-                fun _ => "local authorization original-byte Sprout preparation refused") else pure none
-            return some (← compareResult (route.replay hash sinsemilla pedersen pureScope accepted.receipts ready))
-          return some (← compareResult (route.replay hash sinsemilla pedersen scope accepted.receipts sprout))
+        if localAuth.isSome then return none
+        let compareResult := compareReplay accepted
         if let some ready := sprout then
           let (hash, sinsemilla, pedersen) ← IO.ofExcept (← SaplingTreePureReplay.selectedInputs recorder
             (localNotes.map (·.meaning)) (localSapling.map (·.meaning)))
@@ -1557,14 +1637,14 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             ("kind", toJson direct.failure.1), ("code", toJson direct.failure.2)])
       | some _, _, .error _ => pure <| some (Json.mkObj [("status", toJson "staged-refused")])
       | _, _, _ => pure none
-    let publish : Option Json → IO State := fun _ => pure (MixedBlockValidation.publishState before result)
-    let (pureResult, published, totalValidationNanos) ← if localSha then do
-        let (checked, installed, total) ← completeTimed IO.monoNanosNow started replayAction publish
-        pure (checked, installed, some total)
-      else do
-        let checked ← replayAction
-        pure (checked, ← publish checked, none)
-    state := published
+    let step ← checkedHistoryStep (localReadback.map Prod.fst) before source.cursor received started
+      ⟨replay, localNotes.map (·.meaning), localSapling.map (·.meaning), trace, concrete, localSha, localSprout⟩
+      admitted stage replayAction
+    let result := step.staged.map (FinishedBy.accepted (route := localReadback.map Prod.fst))
+    let pureResult := step.pureFinish
+    let elapsed := step.elapsed
+    let totalValidationNanos := step.total
+    state := step.published
     let diagnostics ← if paired then do
         let snapshots ← if selected then
             pure [("fullBefore", ← fullState before), ("fullInstalled", ← fullState state)]
