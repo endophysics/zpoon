@@ -129,6 +129,18 @@ public def begin (h : Handle) (p : Parallel.Plan) : IO (Token p) := do
   let key ← IO.mkRef ()
   locked h fun state => (⟨key⟩, some (state.begin key))
 
+private def State.beginSelected (key : IO.Ref Unit) (mode : Mode) (state : State session cap) :
+    Update session cap (Except Acceptance.Failure (Token p)) :=
+  if state.mode = some mode then (.ok ⟨key⟩, some (state.begin key))
+  else (.error (.stale "SpendAuth batch mode changed"), none)
+
+/-- The selected mode must still be current when the attempt acquires its
+token. Subsequent mode changes retire that token without resetting the ledger. -/
+public def beginSelected (h : Handle) (p : Parallel.Plan) (mode : Mode) :
+    IO (Except Acceptance.Failure (Token p)) := do
+  let key ← IO.mkRef ()
+  locked h (State.beginSelected key mode)
+
 public def retire (h : Handle) (t : Token p) : IO Unit :=
   withLive h t () fun state _ => ((), some (state.retire .cancelled))
 
@@ -423,16 +435,22 @@ private def walk (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) (a
       -- A later operational refusal takes precedence over any collected rejection.
       return more.map (Collected.cons ⟨rfl, rfl⟩ done.answer)
 
-private def Collected.result (g : Parallel.SpendBatch.Group p) (width : Width) :
-    (mode : Mode) → Collected g mode (g.chunks width) →
-      Except Acceptance.Failure (Sum (List Receipt) (Positive g))
-  | .strict, rs => .ok (.inl rs.val)
+public abbrev AuditSpends (g : Parallel.SpendBatch.Group p) :=
+  {rs : List Receipt // rs = serialReceipts Member.individual g.members}
+
+public abbrev CheckedSpends (g : Parallel.SpendBatch.Group p) := Sum (AuditSpends g) (Positive g)
+
+private def Collected.result (g : Parallel.SpendBatch.Group p) (width : Width) (audit : AuditSpends g → α) :
+    (mode : Mode) → Collected g mode (g.chunks width) → Except Acceptance.Failure (Sum α (Positive g))
+  | .strict, rs => .ok (.inl (audit ⟨rs.val,rs.property.trans (congrArg (serialReceipts Member.individual)
+      (partition_exact width g.members))⟩))
   | .conditional, .error i => .error (.rejected s!"Ironwood SpendAuth Action {g.occurrence}:{i}")
   | .conditional, .ok r => .ok (.inr ⟨r.observations,
       r.ordered.trans (partition_exact width g.members), r.bound, r.positive, r.matching, r.entries, r.entriesExact⟩)
 
-private def collect (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) (mode : Mode) (invocation : Nat) :
-    IO (Except Acceptance.Failure (Sum (List Receipt) (Positive g))) := do
+private def collectWithResult (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p)
+    (audit : AuditSpends g → α) (mode : Mode) (invocation : Nat) :
+    IO (Except Acceptance.Failure (Sum α (Positive g))) := do
   let members := g.members
   if nonempty : 0 < members.length then
     if within : members.length ≤ 16 then
@@ -444,20 +462,24 @@ private def collect (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p)
               fun m mem => of_decide_eq_true (List.all_eq_true.mp sizes m mem)⟩
             let out ← walk h t g admitted mode invocation funded [] (g.chunks h.config.width) rfl
               DrawHistory.empty (Nat.le_refl 0) ByteArray.empty h.config.quota.val
-            return out.bind (Collected.result g h.config.width mode)
+            return out.bind (Collected.result g h.config.width audit mode)
           else return .error (.operational "SpendAuth strict audit quota")
         else return .error (.provider "SpendAuth batch signature size")
       else return .error (.rejected "Ironwood SpendAuth Action randomized key")
     else return .error (.unsupported "SpendAuth batch group size")
   else return .error (.unsupported "SpendAuth batch group size")
 
-public def run (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) :
-    IO (Except Acceptance.Failure (Sum (List Receipt) (Positive g))) := do
+private def collect (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) :
+    Mode → Nat → IO (Except Acceptance.Failure (Sum (List Receipt) (Positive g))) :=
+  collectWithResult h t g Subtype.val
+
+private def runWith (h : Handle) (t : Token p)
+    (collectGroup : Mode → Nat → IO (Except Acceptance.Failure α)) : IO (Except Acceptance.Failure α) := do
   match ← startGroup h t with
   | .error e => return .error e
   | .ok (selected, invocation) =>
     try
-      match ← collect h t g selected invocation with
+      match ← collectGroup selected invocation with
       | .error e =>
         retire h t
         return .error e
@@ -466,6 +488,16 @@ public def run (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) :
     catch e =>
       retire h t
       throw e
+
+public def run (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) :
+    IO (Except Acceptance.Failure (Sum (List Receipt) (Positive g))) :=
+  runWith h t (collect h t g)
+
+/-- Expose the exact ordered outcomes already obtained by the live audit,
+without rerunning individual verification or changing the owner's debits. -/
+public def runChecked (h : Handle) (t : Token p) (g : Parallel.SpendBatch.Group p) :
+    IO (Except Acceptance.Failure (CheckedSpends g)) :=
+  runWith h t (collectWithResult h t g id)
 
 /-- Terminal rows in issue order. An in-flight reservation is already charged
 but has no terminal row until it completes or is retired. -/

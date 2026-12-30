@@ -65,14 +65,19 @@ private structure Slot where
   position : Nat
   packet : Option Json
 
-private def schedule (session : Nat) (p : MixedShielded.Plan) (limits : Limits) :
+private def schedule (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
+    (localSapling : Bool := true) (coversAction : MixedShielded.Job → Bool := fun _ => false) :
     Except Failure (List Slot) := (MixedShielded.jobs p).zipIdx.mapM fun (job,i) => do
-  if job.pool == .sapling then return ⟨job,i,none⟩
+  if coversAction job || (localSapling && job.pool == .sapling) then return ⟨job,i,none⟩
   let q ← (NU8RedJubjub.request session p limits i job).mapError wireFailure
   return ⟨job,i,some q⟩
 
 private def nativeCheck (observe : NU8RedJubjub.Observers) (i : Nat) (j : MixedShielded.Job)
-    (e : MixedShielded.Evidence) : IO (Except Failure Unit) := do
+    (e : MixedShielded.Evidence) (compareSapling := false) : IO (Except Failure Unit) := do
+  if compareSapling && j.pool == .sapling then
+    let report := RedJubjub.checkJob i j e
+    observe.sapling report.observations
+    return report.result
   match observe.action with
   | none =>
     if !(MixedShielded.association j e) then return .error (mixedError .association)
@@ -84,13 +89,16 @@ private def nativeCheck (observe : NU8RedJubjub.Observers) (i : Nat) (j : MixedS
     return checked.result
 
 /-- Drain the bounded native wave, then consume the original job sequence,
-    interleaving its native residual replies with locally checked Sapling.
-    Serial dispatch performs that same join without speculative replies. -/
-def run (session : Nat) (pool : Option NU8ParallelPool.Pool) (observe : NU8RedJubjub.Observers)
-    (keys : Zcash.Validation.Historical.SaplingGroth16.Keys) (localTrace : Trace)
+    interleaving native replies with the selected local checks. Serial dispatch
+    performs that same join without speculative replies. -/
+def runSelected (session : Nat) (pool : Option NU8ParallelPool.Pool)
+    (observe : NU8RedJubjub.Observers) (localSapling : Option Gate)
+    (localAction : Option ((MixedShielded.Job → Bool) × Gate))
+    (compareSapling : Bool)
     (limits : Limits) (native : String) (p : MixedShielded.Plan) (trace : IO.Ref (List Json)) :
     IO (Except Failure (List MixedShielded.Evidence × List Json)) := do
-  let slots ← match schedule session p limits with
+  let coversAction := (localAction.map Prod.fst).getD (fun _ => false)
+  let slots ← match schedule session p limits localSapling.isSome coversAction with
     | .error e => return .error e
     | .ok slots => pure slots
   let sends := slots.filterMap fun s => s.packet.map fun q => (s.job,q)
@@ -107,13 +115,16 @@ def run (session : Nat) (pool : Option NU8ParallelPool.Pool) (observe : NU8RedJu
       match out with
       | .error _ => return .error (.operational "parallel shielded")
       | .ok replies => pure (some replies)
-  let gate := check keys session p localTrace
   let mut used := 0
   let mut results := #[]
   let mut rows := #[]
   for s in slots do
     let answer ← match s.packet with
-      | none => gate s.position s.job
+      | none =>
+        let gate := if s.job.pool == .sapling then localSapling else localAction.map Prod.snd
+        match gate with
+        | some check => check s.position s.job
+        | none => pure (.error (.provider "local shielded schedule"))
       | some q => do
         let packet ← match parallel with
           | none => process limits native (NU8Framing.line q)
@@ -128,11 +139,17 @@ def run (session : Nat) (pool : Option NU8ParallelPool.Pool) (observe : NU8RedJu
           | .ok [e] => pure e
           | .ok _ => return .error (wireFailure "cardinality")
           | .error f => return .error (wireFailure f)
-        (← nativeCheck observe s.position s.job e).map (fun _ => e) |> pure
+        (← nativeCheck observe s.position s.job e compareSapling).map (fun _ => e) |> pure
     match answer with
     | .error e => return .error e
     | .ok answer => results := results.push answer
   unless (parallel.getD []).isEmpty do return .error (wireFailure "cardinality")
   return .ok (results.toList,rows.toList)
+
+def run (session : Nat) (pool : Option NU8ParallelPool.Pool) (observe : NU8RedJubjub.Observers)
+    (keys : Zcash.Validation.Historical.SaplingGroth16.Keys) (localTrace : Trace)
+    (limits : Limits) (native : String) (p : MixedShielded.Plan) (trace : IO.Ref (List Json)) :
+    IO (Except Failure (List MixedShielded.Evidence × List Json)) :=
+  runSelected session pool observe (some (check keys session p localTrace)) none false limits native p trace
 
 end Zcash.Runtime.NU8LocalSapling

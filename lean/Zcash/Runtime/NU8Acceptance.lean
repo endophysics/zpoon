@@ -10,9 +10,13 @@ public import Zcash.Runtime.NU8ParallelVM
 public import Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.TypedCoinReport
 public import Zcash.Runtime.NU8BatchOwner
+public import Zcash.Runtime.Historical.AuthorizationMode
+public import Zcash.Experimental.NU8.Acceptance.LocalActionCheck
+import Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
 import Zcash.Runtime.NU8RedPallas
 import Zcash.Runtime.NU8RedJubjub
 import Zcash.Runtime.NU8LocalSapling
+import Zcash.Runtime.NU8LocalAction
 import all Zcash.Runtime.Historical.RedJubjub.Gate
 import Zcash.Runtime.NU8BatchWire
 import Zcash.Runtime.NU8ProtocolPedersen
@@ -29,29 +33,46 @@ private abbrev Log := IO.Ref Fields
 /-- Fixed by the worker executable, never supplied on the provider wire. -/
 abbrev LocalCheck := IO.Ref Json → Backend IO → Backend IO
 
-def localOption : Option LocalCheck → List String → Option LocalCheck × List String
-  | some check, "--local-redpallas" :: rest => (some check,rest)
-  | _, args => (none,args)
+abbrev ActionCheck := LocalActionCheck.Checker
+
+structure AuthorizationOptions where
+  redpallas : Option LocalCheck
+  action : Option ActionCheck
+  sapling : SaplingMode
+
+/-- Validate authorization selections before loading keys or starting providers.
+The proof-only historical flags do not designate a V7 strategy. -/
+def authorizationOptions (args : List String) (compare : Option LocalCheck)
+    (actionCheck : Option ActionCheck) : Except String (AuthorizationOptions × List String) := do
+  let (flags,args) := args.partition AuthorizationMode.isFlag
+  let (comparison,args) := args.partition (· == "--local-redpallas")
+  let some selected := AuthorizationMode.select flags | throw "conflicting shielded authorization modes"
+  unless selected.sapling != .compareProofs do throw "unsupported Sapling authorization mode"
+  let action ← match selected.action with
+    | .native => pure none
+    | .fullLocal =>
+      let some verify := actionCheck | throw "unsupported: local Action authorization unavailable"
+      pure (some verify)
+    | _ => throw "unsupported Action proof mode for NU8"
+  let redpallas ← match comparison with
+    | [] => pure none
+    | [_] =>
+      if action.isSome then throw "conflicting Action authorization modes"
+      let some check := compare | throw "unsupported: RedPallas comparison unavailable"
+      pure (some check)
+    | _ => throw "conflicting RedPallas authorization modes"
+  return (⟨redpallas,action,selected.sapling⟩,args)
+
+def AuthorizationOptions.saplingKeys (options : AuthorizationOptions) :
+    IO (Option Zcash.Validation.Historical.SaplingGroth16.Keys) :=
+  if options.sapling == .fullLocal then some <$> Zcash.Runtime.Historical.RedJubjub.selectedKeys
+  else pure none
+
+def historicalAction (check : ActionCheck) : BranchProbe.ActionPolicy :=
+  ⟨.fullLocal,check⟩
 
 def sinsemillaOption : List String → Bool × List String
   | "--local-sinsemilla" :: rest => (true,rest)
-  | args => (false,args)
-
-/-- Local-only and RedJubjub comparison share one option slot. Validate the
-entire remaining argument list before loading keys or initializing providers. -/
-def saplingOption (args : List String) :
-    IO (Option Zcash.Validation.Historical.SaplingGroth16.Keys × List String) := do
-  let (selected, tail) := match args with
-    | "--local-sapling" :: rest => (true, rest)
-    | "--local-redjubjub" :: rest => (false, rest)
-    | _ => (false, args)
-  if tail.any (fun arg => arg == "--local-sapling" || arg == "--local-redjubjub") then
-    throw (IO.userError "expected at most one --local-sapling or --local-redjubjub in the Sapling option slot")
-  if selected then return (some (← Zcash.Runtime.Historical.RedJubjub.selectedKeys), tail)
-  return (none, args)
-
-def redjubjubOption : List String → Bool × List String
-  | "--local-redjubjub" :: rest => (true,rest)
   | args => (false,args)
 
 def pedersenOption : List String → Bool × List String
@@ -213,8 +234,9 @@ private def withTransparent (run : Engines) (p : Providers) (session : Nat) (log
   | .error e => return .error e
   | .ok _ => next t
 
-private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : Log) (c : Economics.Candidate)
-    (plan : MixedShielded.Plan) : IO (Except Failure Answers) :=
+private def collectWithGate (run : Engines) (p : Providers) (session : Nat) (log : Log)
+    (shieldedGate : MixedShielded.Plan → List MixedShielded.Evidence → IO (Except Failure Unit))
+    (c : Economics.Candidate) (plan : MixedShielded.Plan) : IO (Except Failure Answers) :=
   withTransparent run p session log c fun t => do
     let shieldedTrace ← IO.mkRef []
     let limits ← p.shieldedLimits.get
@@ -226,7 +248,7 @@ private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : L
       | .error e => return .error e
       | .ok pair => pure pair
     if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·)
-    match ← checkBeforeRecovery p log plan shielded with
+    match ← shieldedGate plan shielded with
     | .error e => return .error e
     | .ok _ => pure ()
     let trace ← IO.mkRef []
@@ -234,6 +256,9 @@ private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : L
     let exchanges ← trace.get
     log.modify (("recovery",toJson exchanges) :: ·)
     return recovery.map fun replies => ⟨t.answers,t.old,shielded,replies⟩
+
+private def collectWith (run : Engines) (p : Providers) (session : Nat) (log : Log) :=
+  collectWithGate run p session log (checkBeforeRecovery p log)
 
 private def nativeBundles (collect : NU8MixedShieldedWire.Limits → String → MixedShielded.Plan →
     IO.Ref (List Json) → IO (Except String (List MixedShielded.Evidence × List Json))) :
@@ -285,6 +310,34 @@ private def schedule (p : Providers) (session workers : Nat) (log : Log) (c : Ec
     let report ← pool.report
     log.modify (("parallel",report) :: ·)
 
+private def actionObservationKey := "localAction:row"
+
+private def actionObserver (log : Log) : NU8LocalAction.Observer := fun row =>
+  log.modify ((actionObservationKey,row) :: ·)
+
+private def collectLocalActions (p : Providers) (session : Nat) (log : Log)
+    (observe : NU8RedJubjub.Observers) (localTrace : NU8LocalSapling.Trace)
+    (check : ActionCheck) (c : Economics.Candidate) (plan : MixedShielded.Plan) :
+    IO (Except Failure Answers) := do
+  let bundles pool limits native plan trace :=
+    let sapling := p.localSapling.map fun keys =>
+      NU8LocalSapling.check keys session plan localTrace
+    let actions := (LocalActionCheck.covers, NU8LocalAction.check check session plan (actionObserver log))
+    NU8LocalSapling.runSelected session pool observe sapling (some actions)
+      p.localRedJubjub limits native plan trace
+  -- Bind the successful local result to the complete selected inventory and
+  -- session. `bundles` has already checked each reached native or local row.
+  let joined := fun plan rows => pure (ActionLocalSelection.check session plan rows)
+  match p.workers with
+  | none => collectWithGate {ordinaryEngines with bundles := bundles none} p session log joined c plan
+  | some workers =>
+    let limits ← planLimits p workers
+    let pool ← NU8ParallelPool.create (Parallel.Plan.ofPrepared session (realization p) limits c plan)
+    let engines : Engines :=
+      ⟨NU8ParallelVM.collect pool,bundles (some pool),NU8ParallelWire.recoverySelected pool⟩
+    try collectWithGate engines p session log joined c plan
+    finally log.modify (("parallel",← pool.report) :: ·)
+
 private def batchFullCheck (p : Providers) (observe : NU8RedJubjub.Observers) :
     NU8BatchWire.ExtraCheck := fun i j e => do
   if p.localRedJubjub && j.pool == .sapling then
@@ -318,39 +371,58 @@ private structure BatchLifetime where
   claim : IO Bool
   retire : IO Unit
 
-private def collectBatch (p : Providers) (h : NU8BatchOwner.Handle) (log : Log)
+private def collectBatchWithAction (p : Providers) (h : NU8BatchOwner.Handle) (log : Log)
     (observe : NU8RedJubjub.Observers) (localTrace : NU8LocalSapling.Trace)
-    (lifetime : IO.Ref (Option BatchLifetime)) (plan : Parallel.Plan) :
+    (lifetime : IO.Ref (Option BatchLifetime))
+    (localAction : Option (ActionCheck × Parallel.SpendBatch.Mode)) (plan : Parallel.Plan) :
     IO (Except Failure (Batch.Answers plan)) := do
   let c := plan.owner.candidate
   let use (engines : Engines) := withTransparent engines p plan.owner.session log c fun t => do
     let shieldedTrace ← IO.mkRef []
     let limits ← p.shieldedLimits.get
     unless plan.shielded.isEmpty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
-    let live ← NU8BatchOwner.begin h plan
-    lifetime.set (some ⟨NU8BatchOwner.claim h live,NU8BatchOwner.retire h live⟩)
-    let sapling := p.localSapling.map fun keys =>
-      NU8LocalSapling.check keys plan.owner.session plan.mixed localTrace
-    let result ← NU8BatchWire.run h live limits p.shielded shieldedTrace (batchFullCheck p observe)
-      (batchResidualCheck observe) sapling
-    let rows ← shieldedTrace.get
-    let es ← match result with
-      | .error e =>
-        unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
-        return .error e
-      | .ok es =>
-        log.modify (("shielded",toJson rows) :: ·)
-        pure es
-    let trace ← IO.mkRef []
-    let recovery ← engines.recovery p.recoveryMode p.shielded c.job trace
-    log.modify (("recovery",toJson (← trace.get)) :: ·)
-    return recovery.map fun replies => ⟨t.answers,t.old,es,replies⟩
+    let runLive (live : NU8BatchOwner.Token plan) : IO (Except Failure (Batch.Answers plan)) := do
+      lifetime.set (some ⟨NU8BatchOwner.claim h live,NU8BatchOwner.retire h live⟩)
+      let sapling := p.localSapling.map fun keys =>
+        NU8LocalSapling.check keys plan.owner.session plan.mixed localTrace
+      let result ← match localAction with
+        | none =>
+          NU8BatchWire.run h live limits p.shielded shieldedTrace (batchFullCheck p observe)
+            (batchResidualCheck observe) sapling
+        | some (check,mode) => do
+          let collected ← NU8BatchWire.runLocalAction h live limits p.shielded shieldedTrace (batchFullCheck p observe)
+            (batchResidualCheck observe) sapling check (actionObserver log)
+          pure (collected.bind fun rows => (ActionLocalSelection.checkBatch mode plan rows).map fun _ => rows)
+      let rows ← shieldedTrace.get
+      let es ← match result with
+        | .error e =>
+          unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
+          return .error e
+        | .ok es =>
+          log.modify (("shielded",toJson rows) :: ·)
+          pure es
+      let trace ← IO.mkRef []
+      let recovery ← engines.recovery p.recoveryMode p.shielded c.job trace
+      log.modify (("recovery",toJson (← trace.get)) :: ·)
+      return recovery.map fun replies => ⟨t.answers,t.old,es,replies⟩
+    match localAction with
+    | none => runLive (← NU8BatchOwner.begin h plan)
+    | some (_,mode) =>
+      match ← NU8BatchOwner.beginSelected h plan mode with
+      | .error f => return .error f
+      | .ok live => runLive live
   match p.workers with
   | none => use ordinaryEngines
   | some _ =>
     let pool ← NU8ParallelPool.create plan
     try use ⟨NU8ParallelVM.collect pool,ordinaryEngines.bundles,NU8ParallelWire.recoverySelected pool⟩
     finally log.modify (("parallel",← pool.report) :: ·)
+
+private def collectBatch (p : Providers) (h : NU8BatchOwner.Handle) (log : Log)
+    (observe : NU8RedJubjub.Observers) (localTrace : NU8LocalSapling.Trace)
+    (lifetime : IO.Ref (Option BatchLifetime)) (plan : Parallel.Plan) :
+    IO (Except Failure (Batch.Answers plan)) :=
+  collectBatchWithAction p h log observe localTrace lifetime none plan
 
 private def charges (v : Policy.Charges) : Json := .mkObj [
   ("total",toJson v.total),("p2sh",toJson v.p2sh),("pq",toJson v.pq),
@@ -368,8 +440,10 @@ state, validation algorithm or installation function. The production worker
 exposes no such knob on its command line or transport. -/
 abbrev ExchangeMap := Backend IO → Backend IO
 
-private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
-    (exchange : ExchangeMap) (batch : Option NU8BatchOwner.Handle) : Retained.Checker IO := fun q => do
+private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (exchange : ExchangeMap) (batch : Option NU8BatchOwner.Handle)
+    (localAction : Option (ActionCheck × Option Parallel.SpendBatch.Mode)) :
+    Retained.Checker IO := fun q => do
   if p.localRedJubjub && p.localSapling.isSome then
     return .error (.unsupported "conflicting Sapling authorization modes")
   -- These allocations bind the tree round to the original attempt.
@@ -385,7 +459,7 @@ private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array
   let log ← IO.mkRef [("generation",toJson q.input.job),("treeJob",toJson job),
     ("profile",.str q.before.profile.profileSha256),("receivedAt",toJson q.receivedAt),
     ("height",toJson (q.before.height + 1)),("parent",.str q.before.tip.displayHex)]
-  let checkPallas := p.localSinsemilla || p.redpallas.isSome
+  let checkPallas := localAction.isNone && (p.localSinsemilla || p.redpallas.isSome)
   let redjubjub ← IO.mkRef (#[] : Array Json)
   let checkedSapling ← IO.mkRef (#[] : Array Json)
   let redpallas ← IO.mkRef (#[] : Array Json)
@@ -393,7 +467,7 @@ private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array
     sapling := fun rows => unless rows.isEmpty do redjubjub.modify (· ++ rows.toArray.map NU8RedJubjub.render),
     action := if checkPallas then some (fun rows =>
       unless rows.isEmpty do redpallas.modify (· ++ rows.toArray.map NU8RedPallas.render)) else none }
-  let collect := match p.localSapling with
+  let ordinary := match p.localSapling with
     | some keys => match p.workers with
       | none => collectWith {ordinaryEngines with
           bundles := NU8LocalSapling.run session none observe keys checkedSapling} p session log
@@ -408,6 +482,9 @@ private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array
         match p.workers with
         | none => collect p session log
         | some workers => fun c plan => schedule p session workers log c plan
+  let collect := match localAction with
+    | none => ordinary
+    | some (check,_) => collectLocalActions p session log observe checkedSapling check
   let backend : Backend IO := {
     send := Digest.send Digest.sha,
     header := headerExchange p.headerMode p.headerCommand p.headerDeadline session log,
@@ -436,8 +513,10 @@ private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array
     let lifetime ← IO.mkRef none
     let checked ← do
       try
+        let selectedAction := localAction.bind fun (check,mode) => mode.map (check, ·)
         let result ← run (validateBatchM
-          ⟨selected,session,realization p,limits,collectBatch p h log observe checkedSapling lifetime⟩ q)
+          ⟨selected,session,realization p,limits,
+            collectBatchWithAction p h log observe checkedSapling lifetime selectedAction⟩ q)
         match result with
         | .error e => pure (.error e)
         | .ok ready =>
@@ -448,7 +527,7 @@ private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array
     log.modify ([("batch",← NU8BatchOwner.report h),("redpallas",.arr (← redpallas.get)),
       ("redjubjub",.arr (← redjubjub.get))] ++ ·)
     pure checked
-  else if p.localRedJubjub || p.localSapling.isSome then do
+  else if localAction.isSome || p.localRedJubjub || p.localSapling.isSome then do
     let selected := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree selected
       (NU8ProtocolSinsemilla.observe a) else selected
     let result ← run (validateM selected q)
@@ -477,6 +556,11 @@ private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array
       let localRows ← checkedSapling.get
       pure ([("saplingProofMode",Json.str "local-sapling"),("localSapling",Json.arr localRows)] ++ fields)
     else pure fields
+  let fields := if localAction.isSome then
+    let rows := logged.foldl (fun rows (key,row) => if key == actionObservationKey then row :: rows else rows) []
+    [("actionAuthorizationMode",.str "local-action-authorization"),("localAction",toJson rows)] ++
+      fields.filter (fun (key,_) => key != actionObservationKey)
+    else fields
   let fields := if p.localSinsemilla then ("actionMode",.str "local-sinsemilla") :: fields else fields
   let fields := if p.localPedersen then ("saplingTreeMode",.str "local-pedersen") :: fields else fields
   let script := p.scripts.legacy.script
@@ -489,6 +573,10 @@ private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array
   traces.modify (·.push (.mkObj (details ++ fields)))
   return result
 
+private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (exchange : ExchangeMap) (batch : Option NU8BatchOwner.Handle) : Retained.Checker IO :=
+  attemptWithAction p session traces exchange batch none
+
 private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
     (exchange : ExchangeMap) : Retained.Checker IO := attemptUsing p session traces exchange none
 
@@ -499,6 +587,19 @@ private def attemptSelected (p : Providers) (session : Nat) (traces : IO.Ref (Ar
   | some h => do
     let mode ← NU8BatchOwner.mode h
     attemptUsing p session traces exchange (if mode.isSome then some h else none) q
+
+/-- The selected Action authority applies to this attempt only. Batch mode is
+snapshotted at entry; the live owner refuses if it changes before issuance. -/
+def attemptAuthorized (p : Providers) (action : Option ActionCheck) (session : Nat)
+    (traces : IO.Ref (Array Json)) (exchange : ExchangeMap) : Retained.Checker IO := fun q =>
+  match action with
+  | none => attemptSelected p session traces exchange q
+  | some check => do
+    if p.redpallas.isSome then return .error (.unsupported "conflicting Action authorization modes")
+    let mode ← match p.batch with
+      | none => pure none
+      | some h => NU8BatchOwner.mode h
+    attemptWithAction p session traces exchange (if mode.isSome then p.batch else none) (some (check,mode)) q
 
 private def exact (j : Json) (names : List String) : Except String Unit := do
   let obj ← j.getObj?
@@ -650,14 +751,12 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     (headerCommand : Array String) (headerDeadlineMs : Nat)
     (shieldedLimits : NU8MixedShieldedWire.Limits)
     (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes)
-    (localCheck : Option LocalCheck := none) : IO Unit := do
+    (localCheck : Option LocalCheck := none) (actionCheck : Option ActionCheck := none) : IO Unit := do
   let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
   let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
   let (localSinsemilla,args) := sinsemillaOption args
-  let (redpallas,args) := localOption localCheck args
-  let (localSapling,args) ← saplingOption args
-  let (localRedJubjub,args) := redjubjubOption args
+  let (authorization,args) ← IO.ofExcept (authorizationOptions args localCheck actionCheck)
   let (localPedersen,args) := pedersenOption args
   let (headerMode,args) := equihashOption args
   let (recoveryMode,args) := NU8Recovery.options args
@@ -672,8 +771,9 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     | _ => (false,args)
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
+  let localSapling ← authorization.saplingKeys
   let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩
-    legacyH600 localSinsemilla localPedersen script localSapling) basis
+    legacyH600 localSinsemilla localPedersen script localSapling (authorization.action.map historicalAction)) basis
   let co := before.profile.consensus
   let label := match basis with
     | .suppliedFunded => "supplied-funded"
@@ -689,7 +789,8 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let oldLimit ← IO.mkRef oldTranscriptLimit
   let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
-    headerCommand,deadline,limits,oldLimit,workers,redpallas,localSinsemilla,localRedJubjub,localPedersen,headerMode,recoveryMode,batch,localSapling⟩
+    headerCommand,deadline,limits,oldLimit,workers,authorization.redpallas,localSinsemilla,
+    authorization.sapling == .compareSignatures,localPedersen,headerMode,recoveryMode,batch,localSapling⟩
   try
     reply label replay ⟨c,none,0⟩ "initialized" #[] none batch
     let stdin ← IO.getStdin
@@ -697,18 +798,19 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
       let line ← stdin.getLine
       if line.isEmpty then break
       let traces ← IO.mkRef #[]
-      let (outcome,next,job) ← operate (attemptSelected p session traces exchange) c pending batch line
+      let (outcome,next,job) ← operate (attemptAuthorized p authorization.action session traces exchange) c pending batch line
       c := outcome.published
       pending := next
       reply label replay outcome "ok" (← traces.get) job batch
   finally close p
 
 def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis)
-    (localCheck : Option LocalCheck := none) : IO Unit :=
+    (localCheck : Option LocalCheck := none) (actionCheck : Option ActionCheck := none) : IO Unit :=
   runWithProviders args exchange basis #["python3","-I","-S","-B","tools/nu8_header_provider.py"]
-    60000 NU8MixedShieldedWire.productionLimits (localCheck := localCheck)
+    60000 NU8MixedShieldedWire.productionLimits (localCheck := localCheck) (actionCheck := actionCheck)
 
-def run (args : List String) (localCheck : Option LocalCheck := none) : IO Unit :=
-  runWith args id .historical localCheck
+def run (args : List String) (localCheck : Option LocalCheck := none)
+    (actionCheck : Option ActionCheck := none) : IO Unit :=
+  runWith args id .historical localCheck actionCheck
 
 end Zcash.Runtime.NU8Acceptance

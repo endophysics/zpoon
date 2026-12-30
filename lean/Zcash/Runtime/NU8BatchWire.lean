@@ -2,6 +2,7 @@ module
 
 public import Zcash.Runtime.NU8BatchOwner
 public import Zcash.Runtime.NU8LocalSapling
+public import Zcash.Runtime.NU8LocalAction
 
 public section
 
@@ -29,7 +30,8 @@ private abbrev wireError := NU8LocalSapling.wireFailure
 
 abbrev ExtraCheck := Nat → MixedShielded.Job → MixedShielded.Evidence → IO (Except Acceptance.Failure Unit)
 
-private def checkedReply (r : Request p) (answer : Batch.Reply p) : Except Failure (Batch.Reply p) :=
+/-- Keep the checked value, not a coerced receipt, after checking the exact slot. -/
+def checkedReply (r : Request p) (answer : Batch.Reply p) : Except Failure (Batch.Reply p) :=
   ((Batch.check r.position r.job answer).mapError mixedError).map fun _ => answer
 
 private def ownerReply (e : Batch.Residual) {g : Batch.Group p} :
@@ -90,23 +92,23 @@ private def bulk (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
 
 private def incremental (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
     (limits : Limits) (native : String) (trace : IO.Ref (List Json))
-    (full residual : ExtraCheck) (gate : NU8LocalSapling.Gate) :
+    (full residual : ExtraCheck) (checkLocal : Request p → IO (Except Failure (Batch.Reply p))) :
     List (Request p) → Nat → Array Json → Array (Batch.Reply p) →
       IO (Except Failure (List (Batch.Reply p)))
   | [], _, _, acc => pure (.ok acc.toList)
   | r :: rs, used, reached, acc => do
     match r.packet with
     | none =>
-      match ← localVisit gate r with
+      match ← checkLocal r with
       | .error f => return .error f
-      | .ok row => incremental h live limits native trace full residual gate rs used reached (acc.push row)
+      | .ok row => incremental h live limits native trace full residual checkLocal rs used reached (acc.push row)
     | some q =>
       match ← receive limits native trace q used reached with
       | .error f => return .error f
       | .ok (packet,nextUsed,nextReached) =>
         match ← visit h live full residual r packet with
         | .error f => return .error f
-        | .ok row => incremental h live limits native trace full residual gate rs nextUsed nextReached (acc.push row)
+        | .ok row => incremental h live limits native trace full residual checkLocal rs nextUsed nextReached (acc.push row)
 
 /-- The extra checks implement explicitly selected primitive realizations,
 not authorization bypasses. The mandatory association also runs in Ready. -/
@@ -125,6 +127,58 @@ def run (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) (limits : Limi
   | some gate =>
     unless NU8ParallelWire.admit limits.requestBytes 0 nativeRequests do
       return .error (wireError "limit")
-    incremental h live limits native trace checkFull checkResidual gate requests 0 #[] #[]
+    incremental h live limits native trace checkFull checkResidual (localVisit gate) requests 0 #[] #[]
+
+private def requestLocalAction (p : Parallel.Plan) (limits : Limits) (localSapling : Bool)
+    (slot : MixedShielded.Job × Nat) : Except String (Request p) :=
+  if LocalActionCheck.covers slot.1 then
+    .ok ⟨slot.1,slot.2,none,(select p slot.2).filter Batch.eligible⟩
+  else request p limits localSapling slot
+
+private def localOwnerReplyAt (r : Request p) (g : Batch.Group p) (residual : LocalActionCheck.Residual)
+    (owned : NU8BatchOwner.CheckedSpends g) : Except Failure (Batch.Reply p) :=
+  ((Batch.localOwnerReply g residual owned).mapError mixedError).bind (checkedReply r)
+
+private def visitLocalAction (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
+    (check : LocalActionCheck.Checker) (observe : NU8LocalAction.Observer)
+    (sapling : Option NU8LocalSapling.Gate) (r : Request p) : IO (Except Failure (Batch.Reply p)) :=
+  if LocalActionCheck.covers r.job then
+    let session := p.owner.session
+    match r.group with
+    | none => localVisit (NU8LocalAction.check check session p.mixed observe) r
+    | some g => do
+      -- The debit belongs to this live token even if the later local proof or
+      -- Binding check refuses. A positive aggregate covers only SpendAuth.
+      match ← NU8BatchOwner.runChecked h live g with
+      | .error f => NU8LocalAction.ownerRefused observe r.position r.job; return .error f
+      | .ok owned =>
+        let disposition : NU8LocalAction.SpendAuth := match owned with
+          | .inl _ => .audit
+          | .inr _ => .conditional
+        match ← NU8LocalAction.checkResidual check session p.mixed observe r.position r.job with
+        | .error f => return .error f
+        | .ok residual =>
+          match localOwnerReplyAt r g residual owned with
+          | .error f => NU8LocalAction.ownerRefused observe r.position r.job; return .error f
+          | .ok row =>
+            NU8LocalAction.accept observe r.position r.job disposition residual
+            return .ok row
+  else
+    match sapling with
+    | some gate => localVisit gate r
+    | none => pure (.error (.provider "local shielded schedule"))
+
+/-- The live Action owner shares the ordinary per-slot wire join, omitting
+both the complete Action request and its eligible residual request. -/
+def runLocalAction (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) (limits : Limits)
+    (native : String) (trace : IO.Ref (List Json)) (checkFull checkResidual : ExtraCheck)
+    (sapling : Option NU8LocalSapling.Gate) (check : LocalActionCheck.Checker)
+    (observe : NU8LocalAction.Observer) : IO (Except Failure (List (Batch.Reply p))) := do
+  let .ok requests := p.shielded.zipIdx.mapM (requestLocalAction p limits sapling.isSome)
+    | return .error (wireError "unsupported")
+  unless NU8ParallelWire.admit limits.requestBytes 0 (requests.filterMap (·.packet)) do
+    return .error (wireError "limit")
+  incremental h live limits native trace checkFull checkResidual
+    (visitLocalAction h live check observe sapling) requests 0 #[] #[]
 
 end Zcash.Runtime.NU8BatchWire

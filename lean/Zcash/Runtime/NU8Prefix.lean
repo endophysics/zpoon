@@ -43,7 +43,8 @@ external schedule. Never overlay a generic or already scheduled profile. -/
 def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
     (supervision : Option NoteTree.Supervision := none) (localSinsemilla := false)
     (localPedersen := false) (script : ScriptLocal.Profile := {})
-    (localSapling : Option SaplingGroth16.Keys := none) : IO Replay := do
+    (localSapling : Option SaplingGroth16.Keys := none)
+    (actions : Option BranchProbe.ActionPolicy := none) : IO Replay := do
   let bytes ← IO.FS.readBinFile input.profile
   let profile ← IO.ofExcept (decodeProfile bytes)
   let line ← IO.FS.readFile input.initPath
@@ -98,7 +99,7 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
       let rows ← IO.ofExcept (frame.getObjValAs? (List Json) "blocks")
       let [row] := rows | throw (IO.userError s!"invalid block count at height {h}")
       let block ← IO.ofExcept (BranchProbe.candidate row)
-      let result ← switchM (BranchProbe.attemptWith p (c.generation + 1) use) c [] [block]
+      let result ← switchM (BranchProbe.attemptWith p (c.generation + 1) use (actions := actions)) c [] [block]
       if let some failure := result.failure then
         throw (IO.userError s!"historical replay refused height {h}: {BranchProbe.code failure}")
       c := result.published
@@ -114,9 +115,10 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
 
 /-- The modern-only worker cannot opt into a partial prefix. -/
 def replay (input : Inputs) (legacyH600 := false) (localSinsemilla := false) (localPedersen := false)
-    (script : ScriptLocal.Profile := {}) (localSapling : Option SaplingGroth16.Keys := none) : IO Replay :=
+    (script : ScriptLocal.Profile := {}) (localSapling : Option SaplingGroth16.Keys := none)
+    (actions : Option BranchProbe.ActionPolicy := none) : IO Replay :=
   replayTo input legacyH600 none (localSinsemilla := localSinsemilla) (localPedersen := localPedersen)
-    (script := script) (localSapling := localSapling)
+    (script := script) (localSapling := localSapling) (actions := actions)
 
 private def typedEntry (entry : OutPoint × Coins.Coin) : Json :=
   let (point, coin) := entry
