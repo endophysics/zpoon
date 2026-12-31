@@ -2,11 +2,11 @@
 """Exercise the local Sapling gate in a non-tip selected replacement."""
 import argparse
 from dataclasses import asdict
-import json
 import os
 from pathlib import Path
 
-from nu8_generated_selection import capture_session
+from nu8_generated_selection import bound_reply, capture_session
+from nu8_reports import captured
 import nu8_selection_scenarios as cases
 from nu8_redjubjub_run import ROOT, LOCK, binary, check, emit, frame, info
 import nu8_redjubjub_run as runner
@@ -51,13 +51,16 @@ def main():
              info(LOCK)['sha256'],'@observationProxy','599']
     actual = paths | source | {'observationProxy':proxy}
     rows = capture_session(root, script, [actual[r[1:]] if r.startswith('@') else r for r in roles])
-    with (root/'replies.jsonl').open('rb') as f:
-        next(f)
-        for step,line in zip(script.steps,f,strict=True):
-            answer = json.loads(line)
+    with (root/'requests.jsonl').open('rb') as sent, (root/'replies.jsonl').open('rb') as received:
+        reports = captured(received)
+        first = bound_reply(reports, rows[0], 'genesis-replay', b'')
+        check(first['status'], 'checked', 'genesis-replay')
+        for step, row in zip(script.steps, rows[1:], strict=True):
+            answer = bound_reply(reports, row, step.label, sent.readline())
             check(answer['status'],step.status,step.label)
             if step.request['op'] == 'publish':
                 check(answer['progress'],step.progress,step.label + ' replacements checked')
+        check((sent.read(1), next(reports, None)), (b'', None), 'complete selected capture')
     emit(root/'steps.json',[asdict(step) | {'request': {k:v for k,v in step.request.items()
         if k not in ('block','notice')}} for step in script.steps])
     emit(root/'identity.json',{'sourceRevision':a.runtime_revision,'command':roles,'programs':ids,

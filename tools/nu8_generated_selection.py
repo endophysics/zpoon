@@ -3,9 +3,9 @@ from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
 
-from bonsai_session import Session
+from bonsai_session import ProtocolError, Session
 from bonsai_state import compare as compare_nonce
-from nu8_reports import captured
+from nu8_reports import WorkerExit, captured
 from nu8_acceptance_exact import exact
 from nu8_acceptance_identity import info
 import nu8_acceptance_trees as trees
@@ -91,10 +91,10 @@ def _args(inputs, ids, mode):
 
 
 def capture_session(out, script, actual, *, step_timeout=300):
-    """Drive the public controller, preserving all duplex frames and provider output."""
+    """Drive the controller, retaining physical replies and exact logical report digests."""
     rows = []
     with (out / 'requests.jsonl').open('xb') as requests, Session(
-            actual, cwd=ROOT, step_timeout=step_timeout,
+            actual, cwd=ROOT, step_timeout=step_timeout, streaming_start=True,
             stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log') as worker:
         reply = worker.receive()
         rows.append(['genesis-replay', sha256(b'').hexdigest(), worker.copy_logical()])
@@ -105,11 +105,28 @@ def capture_session(out, script, actual, *, step_timeout=300):
             requests.write(request)
             requests.flush()
             reply = worker.exchange(request)
+            if worker.outcome and 'operation' in worker.outcome:
+                exact(worker.outcome['operation'], step.request['op'], step.label + ' reported operation')
             rows.append([step.label, sha256(request).hexdigest(), worker.copy_logical()])
             if step.request['op'] == 'plan' and reply['ticket']:
                 tickets[step.label] = reply['ticket']['owner']
         worker.finish()
+        if worker.observation['stderrDroppedBytes']:
+            exc = ProtocolError('selector provider diagnostics exceeded capture limit')
+            if worker.outcome is None:
+                raise exc
+            raise WorkerExit(worker.outcome, exc)
     return rows
+
+
+def bound_reply(reports, row, label, request):
+    cases.require(label == 'genesis-replay' or request.endswith(b'\n'), label + ' omitted command')
+    reply = next(reports, None)
+    cases.require(reply is not None, label + ' omitted observation')
+    observations.association(row, label, request, reply)
+    if reply.outcome and 'operation' in reply.outcome:
+        exact(reply.outcome['operation'], load(request)['op'] if request else None, label + ' reported operation')
+    return reply.body
 
 
 def run(inputs, recipe, programs, mode, out):
@@ -139,26 +156,22 @@ def check(inputs, recipe, ids, mode, out):
     cases.require(type(receipt) is dict and set(receipt) == {'command', 'mode', 'programs', 'exit', 'rows'}, 'selection receipt fields')
     exact([receipt['command'], receipt['mode'], receipt['programs'], receipt['exit']],
           [args, mode, ids, 0], 'selection producer receipt')
+    exact(len(receipt['rows']), len(script.steps) + 1, 'selection step count')
     records = trees.transcript(inputs)
     with (out / 'requests.jsonl').open('rb') as qs, (out / 'replies.jsonl').open('rb') as rs:
         reports = captured(rs)
-        first = next(reports, None)
-        cases.require(first is not None, 'missing genesis observation')
-        observed = observations.Observation(ROOT, inputs, NAME, first.body, records,
+        first = bound_reply(reports, receipt['rows'][0], 'genesis-replay', b'')
+        observed = observations.Observation(ROOT, inputs, NAME, first, records,
                                             blocks=script.blocks, script=script, curated=False,
                                             profile=ROOT / 'profiles/configured-regtest-nu7.json')
-        expected_rows = [['genesis-replay', sha256(b'').hexdigest(), first.copy_logical()]]
-        for step in script.steps:
-            q, answer = qs.readline(), next(reports, None)
-            cases.require(answer is not None, step.label + ' missing reply')
+        for step, row in zip(script.steps, receipt['rows'][1:], strict=True):
+            q = qs.readline()
             expected = producer.request(step, observed.owner(), (observed.saved or {}).get('owner'), observed.tickets)
             exact(q, expected, step.label + ' command and owner')
-            expected_rows.append([step.label, sha256(q).hexdigest(), answer.copy_logical()])
-            observed.step(step, answer.body)
+            observed.step(step, bound_reply(reports, row, step.label, q))
         cases.require(not qs.read(1) and next(reports, None) is None, 'extra selection commands or replies')
-    exact(receipt['rows'], expected_rows, 'selection step identity and order')
     # V6 coinbases dispatch no PQ requests. Any diagnostic output is not silently discarded.
-    cases.require(not (out / 'stderr.log').read_bytes(), 'unexpected selection provider diagnostics')
+    cases.require((out / 'stderr.log').stat().st_size == 0, 'unexpected selection provider diagnostics')
     states = {name: observed.states[name] for name in (cases.A, cases.ALT)}
     if recipe['reverse']:
         states = {'first': states[cases.ALT], 'second': states[cases.A]}
@@ -188,10 +201,7 @@ def _stream(out, recipe, mode=None):
         reports = captured(rs)
         for i, label in enumerate(labels):
             q = b'' if i == 0 else qs.readline()
-            answer = next(reports, None)
-            cases.require(answer is not None and (i == 0 or q.endswith(b'\n')), label + ' missing frame')
-            observations.association(receipt['rows'][i], label, q, answer)
-            reply = answer.body
+            reply = bound_reply(reports, receipt['rows'][i], label, q)
             if i:
                 step = script.steps[i - 1]
                 request = load(q)

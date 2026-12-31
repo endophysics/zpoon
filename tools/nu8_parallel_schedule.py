@@ -1,10 +1,9 @@
 """Read exact-worker observations; clocks measure tasks, not simultaneous CPUs."""
-from collections import Counter
-from itertools import groupby
+from itertools import groupby, islice, zip_longest
 from typing import NamedTuple
 
-from nu8_acceptance_campaign import wire
 from nu8_acceptance_exact import exact
+from nu8_reports import array, iter_wire
 from review_transport import require
 
 FAMILIES = ('legacy', 'pq', 'old', 'shielded', 'recovery')
@@ -34,17 +33,21 @@ def _nat(n):
     return n
 
 
+def _width(value, *, lf=True):
+    return sum(map(len, iter_wire(value, lf=lf)))
+
+
 def _logical(family, record):
     if family in ('legacy', 'pq', 'old'):
         old = family == 'old'
         site = (record['transaction'], record['input']) if old else (record['occurrence'], record['index'])
-        width = len(wire(record['events'] if old else record)) - 1
+        width = _width(record['events'] if old else record, lf=False)
         return (*site, len(record['events']), 0, 0, width)
     q, r = record['request'], record['response']
-    b = len(wire(r))
+    b, a = _width(r), _width(q)
     if family == 'shielded':
-        return (int(q['scope']['ordinal']), 0, len(r.get('calls', [])), len(wire(q)), b, b)
-    return (0, 0, len(q['actions']), len(wire(q)), b, 0)
+        return (int(q['scope']['ordinal']), 0, len(r.get('calls', [])), a, b, b)
+    return (0, 0, len(q['actions']), a, b, 0)
 
 
 def check_schedule(attempt, workers, *, fault_shielded=None):
@@ -59,10 +62,9 @@ def check_schedule(attempt, workers, *, fault_shielded=None):
     p = attempt['parallel']
     require(type(p) is dict, 'schedule fields')
     exact(set(p), {'session', 'generation', 'workers', 'startedNs', 'finishedNs', 'tasks', 'stages'}, 'schedule fields')
-    require(type(p['stages']) is list and all(type(r) is list and len(r) == 2 for r in p['stages']),
-            'schedule stage rows')
-    require(type(p['tasks']) is list and all(type(r) is dict and set(r) == FIELDS for r in p['tasks']),
-            'task fields')
+    require(array(p['stages']) and all(array(r) and len(r) == 2 for r in p['stages']), 'schedule stage rows')
+    require(len(p['stages']) <= len(MARKS), 'phase order')
+    require(array(p['tasks']), 'task fields')
     exact([p['session'], p['generation'], p['workers']],
           [attempt['scope']['session'], attempt['generation'], workers], 'dispatch owner')
     exact(p['generation'], attempt['scope']['generation'], 'generation ownership')
@@ -81,24 +83,38 @@ def check_schedule(attempt, workers, *, fault_shielded=None):
         # fault checker derives these slots and counters from the original
         # inventory, the exchange result and any available partial transcript.
         records['shielded'] = fault_shielded
-    groups = [(family, list(rows)) for family, rows in groupby(p['tasks'], key=lambda x: x['family'])]
-    exact([f for f, _ in groups], [f for f in FAMILIES if records.get(f)], 'family omission/order')
-    last, physical, logical, marks = start, 0, 0, []
-    counts = Counter()
-    for family, group in groups:
+
+    def task_family(row):
+        require(type(row) is dict and set(row) == FIELDS, 'task fields')
+        return row['family']
+
+    groups = groupby(p['tasks'], key=task_family)
+    families = (f for f in FAMILIES if records.get(f))
+    last, physical, logical, high = start, 0, 0, 0
+    speculative_tasks = task_ns = request_bytes = response_bytes = retained_bytes = 0
+    counts = {}
+    for expected_family, entry in zip_longest(families, groups):
+        require(entry is not None and entry[0] == expected_family, 'family omission/order')
+        family, group = entry
         prefix = records[family]
+        length = len(prefix)
+        prefix_rows = iter(prefix)
+        maximum = ((length + workers - 1) // workers) * workers
         fault = family == 'shielded' and fault_shielded is not None
-        require(len(prefix) <= len(group) <= ((len(prefix) + workers - 1) // workers) * workers,
-                'unissued or abandoned task')
-        if family in ('shielded', 'recovery'):
-            exact(len(prefix), len(group), 'extra native task')
-        if family in ('legacy', 'pq') and len(group) != len(prefix):
-            require(prefix[-1]['outcome'] != 'ok', 'speculation without termination')
-        for i in range(0, len(group), workers):
-            wave = group[i:i+workers]
+        i = 0
+        while wave := list(islice(group, workers)):
+            require(i + len(wave) <= maximum, 'unissued or abandoned task')
+            marks = []
             sent = last
             for slot, r in enumerate(wave, i):
-                speculative = prefix[slot].speculative if fault else slot >= len(prefix)
+                if slot >= length:
+                    require(family not in ('shielded', 'recovery'), 'extra native task')
+                    if family in ('legacy', 'pq'):
+                        require(prefix[-1]['outcome'] != 'ok', 'speculation without termination')
+                    item = None
+                else:
+                    item = next(prefix_rows)
+                speculative = item.speculative if fault else slot >= length
                 exact([r['slot'], r['speculative']], [slot, speculative], 'misplaced/duplicate result')
                 dispatch, begin, finish, join = (_nat(r[k]) for k in ('dispatchNs', 'startNs', 'endNs', 'joinNs'))
                 if not (sent <= dispatch <= begin <= finish <= join <= end and join >= last):
@@ -115,7 +131,6 @@ def check_schedule(attempt, workers, *, fault_shielded=None):
                 costs = tuple(_nat(r[k]) for k in ('occurrence', 'input', 'operations', 'requestBytes',
                                                    'responseBytes', 'retainedBytes'))
                 if fault or not speculative:
-                    item = prefix[slot]
                     if costs != (item.costs if fault else _logical(family, item)):
                         raise EvidenceError('accounting', 'task site, charge or wire counter')
                     exact(r['extra'], item.extra if fault else None, 'task diagnostic')
@@ -133,21 +148,28 @@ def check_schedule(attempt, workers, *, fault_shielded=None):
                     extra = r['extra']
                     exact(list(costs[3:5]), [0, 0], 'speculative VM transport counters')
                     exact(costs[2], len(extra if family == 'old' else extra['events']), 'speculative calls')
-                    exact(costs[-1], len(wire(extra)) - 1, 'speculative bytes')
+                    exact(costs[-1], _width(extra, lf=False), 'speculative bytes')
                 else:
                     require(r['status'] in ('operational', 'provider', 'worker-error'), 'unattributed extra')
                 physical += costs[2]
-                counts[family] += 1
+                speculative_tasks += speculative
+                task_ns += finish - begin
+                request_bytes += costs[3]
+                response_bytes += costs[4]
+                retained_bytes += costs[5]
             require(sent <= wave[0]['joinNs'], 'wave submitted after reconstruction')
-    active = high = 0
-    for _, delta in sorted(marks):
-        active += delta
-        high = max(active, high)
-        require(0 <= active <= workers, 'concurrency limit')
-    require(active == 0, 'unretired workers')
-    return dict(maxLive=high, byFamily=dict(counts), spanNs=end-start, logicalEvents=logical,
+            # The next wave starts only after this wave's final join.
+            active = 0
+            for _, delta in sorted(marks):
+                active += delta
+                high = max(active, high)
+                require(0 <= active <= workers, 'concurrency limit')
+            require(active == 0, 'unretired workers')
+            i += len(wave)
+        require(length <= i, 'unissued or abandoned task')
+        counts[family] = i
+    return dict(maxLive=high, byFamily=counts, spanNs=end-start, logicalEvents=logical,
                 observedEvents=physical, speculativeEvents=physical-logical,
-                speculativeTasks=sum(r['speculative'] for r in p['tasks']),
-                taskNs=sum(r['endNs']-r['startNs'] for r in p['tasks']),
-                nativeFrameBytes={k: sum(r[k] for r in p['tasks']) for k in ('requestBytes', 'responseBytes')},
-                retainedBytes=sum(r['retainedBytes'] for r in p['tasks']))
+                speculativeTasks=speculative_tasks, taskNs=task_ns,
+                nativeFrameBytes={'requestBytes': request_bytes, 'responseBytes': response_bytes},
+                retainedBytes=retained_bytes)

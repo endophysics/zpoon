@@ -3,15 +3,15 @@
 import argparse
 from pathlib import Path
 import os
-import signal
 import subprocess as sp
 import sys
-import threading
 import time
 
-from nu8_local_recovery_cases import (OLD_SEALS, digest, emit, frame, identity, launch_options,
-                                     load, need, same, wire, decode)
+from bonsai_session import Session
+from nu8_local_recovery_cases import (OLD_SEALS, emit, frame, identity, launch_options,
+                                     load, need, same, wire)
 from nu8_local_recovery_run import LOCK, MAX_FRAME, WORKERS, binary, copy
+from nu8_reports import report_file
 from nu8_script_mixed import GOOD, BAD
 from nu8_script_vectors import FLAGS, vectors
 
@@ -58,12 +58,14 @@ def prepare(out, prior, mixed):
         path = overlay / source
         same(identity(path)['sha256'], OLD_SEALS['overlay/' + source], 'full retained state authority')
         wanted = {i: (name, pin) for name, (entry, i, pin) in REUSED_STATES.items() if entry == source}
-        with path.open('rb') as raw:
-            for i, line in enumerate(raw):
-                if i in wanted:
-                    name, pin = wanted[i]
-                    same(digest(line), pin, 'prior original record')
-                    (fs / 'reconsumed' / (name + '.json')).write_bytes(line)
+        # This source is a pinned legacy packet; report_file enforces its
+        # per-frame and total legacy bounds and preserves the exact bytes.
+        for i, report in enumerate(report_file(path)):
+            need(report.outcome is None, 'unexpected streamed retained authority')
+            if i in wanted:
+                name, pin = wanted[i]
+                with (fs / 'reconsumed' / (name + '.json')).open('xb') as retained_state:
+                    same(report.copy_logical(retained_state), pin, 'prior original record')
     for name, pin in MIXED_PINS.items():
         path = mixed / (name + '.raw')
         same(identity(path)['sha256'], pin, 'selected mined candidate')
@@ -212,6 +214,11 @@ def shielded_proxy(args):
     return result.returncode
 
 
+def history_anchor(row, selector, name):
+    same([row['height'], row['status']], [598, 'checked'] if selector else [599, 'initialized'],
+         name + ': replay anchor')
+
+
 def capture(root, name, actor, paths, flags, selector=False):
     d = root / 'lanes' / name
     d.mkdir(parents=True)
@@ -250,48 +257,43 @@ def capture(root, name, actor, paths, flags, selector=False):
     emit(d / 'command.json', {'actor': actor_id, 'providers': ids, 'argv': argv, 'roles': abstract, 'cwd': str(cwd),
          'environment': env, 'stdinRoles': {} if vector else {k: identity(v) for k,v in command_inputs.items()},
          'timeout': BOUND, 'python': binary(Path(sys.executable)), 'paths': {k: str(v) for k,v in labels.items()}})
-    with (d / 'requests.jsonl').open('xb') as sent, (d / 'stdout.jsonl').open('xb') as stdout, \
-         (d / 'stderr').open('xb') as stderr, (d / 'steps.jsonl').open('xb') as steps, \
-         sp.Popen(argv, cwd=cwd, env=env, stdin=sp.PIPE, stdout=sp.PIPE, stderr=stderr, start_new_session=True) as child:
-        def stop():
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        timeout = threading.Timer(BOUND, stop)
-        timeout.start()
-        def receive():
-            line = child.stdout.readline(MAX_FRAME + 1)
-            stdout.write(line)
-            stdout.flush()
-            need(line.endswith(b'\n') and len(line) <= MAX_FRAME, name + ': absent actor reply; see stderr')
-            return decode(line)
-        def send(label, request, status, blocks):
-            command = wire(request)
-            sent.write(command); sent.flush()
-            steps.write(wire(dict(label=label, status=status, sources=list(blocks)))); steps.flush()
-            child.stdin.write(command); child.stdin.flush()
-            reply = receive()
-            if status is not None:
-                print(name, label, reply['height'], reply['status'], reply.get('reason'), flush=True)
-                same(reply['status'], status, name + ': ' + label + ' status')
-            return reply
-        try:
+    reports = []
+    worker = Session(argv, cwd=cwd, env=env, timeout=BOUND, step_timeout=BOUND, streaming_start=not vector,
+                     stdout_path=d / 'stdout.jsonl', stderr_path=d / 'stderr')
+    try:
+        with (d / 'requests.jsonl').open('xb') as sent, (d / 'steps.jsonl').open('xb') as steps, worker:
+            def send(label, request, status, blocks):
+                steps.write(wire(dict(label=label, status=status, sources=list(blocks))))
+                steps.flush()
+                if vector:
+                    # The standalone vector probe has only bounded legacy replies.
+                    command = wire(request)
+                    sent.write(command)
+                    sent.flush()
+                    reply = worker.exchange(command)
+                    need(worker.last_report.outcome is None, name + ': unexpected streamed vector reply')
+                else:
+                    reply = worker.exchange_json(request, capture=sent)
+                    reports.append(worker.copy_logical())
+                    print(name, label, reply['height'], reply['status'], reply.get('reason'), flush=True)
+                    same(reply['status'], status, name + ': ' + label + ' status')
+                return reply
+
             if vector:
                 for label, _, request in dataset:
                     send(label, request, None, ())
             else:
-                init = receive()
-                same([init['height'], init['status']], [598, 'checked'] if selector else [599, 'initialized'], name + ': replay anchor')
+                init = worker.receive()
+                reports.append(worker.copy_logical())
+                history_anchor(init, selector, name)
                 schedule(selector, init, send, raw_inputs(root), load(fs / 'h599.json'))
-            child.stdin.close()
-            same(child.stdout.read(1), b'', name + ': surplus actor rows')
-            same(child.wait(), 0, name + ': worker exit')
-        finally:
-            timeout.cancel()
-            if child.poll() is None:
-                stop()
-            emit(d / 'exit.json', {'exit': child.wait()})
+            worker.finish()
+    finally:
+        if worker.proc is not None:
+            exit_row = {'exit': worker.proc.returncode}
+            if not vector:
+                exit_row['reports'] = reports
+            emit(d / 'exit.json', exit_row)
     same(binary(actor), actor_id, 'actor bytes unchanged')
     same({k: binary(paths[k]) for k in used}, ids, 'provider bytes unchanged')
 

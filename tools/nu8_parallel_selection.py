@@ -13,7 +13,7 @@ from nu8_reports import captured
 from nu8_acceptance_exact import exact
 from nu8_acceptance_identity import info
 import nu8_acceptance_trees as trees
-from nu8_generated_selection import ROLES
+from nu8_generated_selection import ROLES, bound_reply
 import nu8_selection_campaign as producer
 from nu8_selection_capsule import load
 import nu8_selection_observations as observations
@@ -197,14 +197,6 @@ def _owner(owner):
     return ['SESSION', *owner[1:]]
 
 
-def _line(qs, reports, receipt, i, label):
-    q, report = qs.readline() if i else b'', next(reports, None)
-    cases.require(not i or q.endswith(b'\n'), label + ' omitted command')
-    cases.require(report is not None, label + ' omitted reply')
-    observations.association(receipt['rows'][i], label, q, report)
-    return q, report.body
-
-
 def _check_stderr(path, identity, observed, ids, lock):
     exact(info(path), identity, 'selection diagnostics identity')
     diagnostics = []
@@ -240,13 +232,14 @@ def _check_mode(out, script, reference, records, manifest, mode):
     telemetry = []
     with (folder / 'requests.jsonl').open('rb') as qs, (folder / 'replies.jsonl').open('rb') as rs:
         reports = captured(rs)
-        _, first = _line(qs, reports, receipt, 0, 'genesis-replay')
+        first = bound_reply(reports, receipt['rows'][0], 'genesis-replay', b'')
         observed = observations.Observation(ROOT, out / 'originals', NAME, first, records,
                                             blocks=script.blocks, script=script)
         yield None, first, None
         for i, step in enumerate(script.steps, 1):
             label = step.label
-            q, reply = _line(qs, reports, receipt, i, label)
+            q = qs.readline()
+            reply = bound_reply(reports, receipt['rows'][i], label, q)
             expected = producer.request(step, observed.owner(), (observed.saved or {}).get('owner'), observed.tickets)
             exact(q, expected, label + ' command and owner')
             attempts = reply['attempts']

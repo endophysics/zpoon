@@ -4,10 +4,12 @@ The returned coverage is part of the result: reconstructed provenance and probes
 are not claims of complete enumeration of Zebra's private state.
 """
 from copy import deepcopy
+from itertools import islice, pairwise, zip_longest
 
 import historical_note_tree_reference as orchard_frontier
 import sapling_tree_reference as rpc_frontier
 from nu8_acceptance_exact import exact
+from nu8_acceptance_projection import _check_inventory, _check_map
 
 
 def _eq(label, actual, expected):
@@ -17,29 +19,10 @@ def _eq(label, actual, expected):
         raise ValueError(f'{label}: candidate {str(actual)[:140]} != reference {str(expected)[:140]}')
 
 
-def _table(entries):
-    result = {}
-    for entry in entries:
-        key = (entry['hash'], entry['index'])
-        if key in result:
-            raise ValueError(f'duplicate UTXO {key!r}')
-        result[key] = entry
-    return result
-
-
-def _set_map(rows, label):
-    result = {}
-    for key, value in rows:
-        if key in result:
-            raise ValueError(f'duplicate {label} key {key!r}')
-        result[key] = value
-    return result
-
-
 def _pages(snapshot, component):
     result = []
     ordinal = 0
-    for page in snapshot[1:-1]:
+    for page in islice(snapshot, 1, len(snapshot) - 1):
         if page['component'] == component:
             _eq(component + ' page ordinal', page['ordinal'], ordinal)
             result.extend(page['entries'])
@@ -94,7 +77,6 @@ def sprout_frontier(tree):
 def validate_installed(observed, reference):
     """Check returned values. The lane independently requires the original-input query plan."""
     fp = reference['footprint']
-    candidate = _table(observed['entries'])
     rows = {}
     for row in fp['utxos']:
         key = (row['hash'], row['index'])
@@ -115,24 +97,33 @@ def validate_installed(observed, reference):
         if any(type(row[field]) is not bool for field in ('spent', 'probeSpent', 'probeCreated')):
             raise ValueError('invalid footprint provenance')
         _eq('installed footprint UTXO', row['value'], row['expected'])
-        if row['exclusion'] is None:
-            _eq('footprint versus candidate UTXO', candidate.get(key), row['expected'])
-        elif key in candidate:
-            raise ValueError('excluded UTXO in candidate inventory')
         if row['exclusion'] == 'genesis' and row['value'] is not None:
             raise ValueError('genesis UTXO installed')
-    if not set(candidate) <= set(rows):
-        raise ValueError('survivor missing from footprint')
+    for coin in observed['entries']:
+        row = rows.pop((coin['hash'], coin['index']), None)
+        if row is None:
+            raise ValueError('survivor missing from footprint or repeated in candidate inventory')
+        if row['exclusion'] is not None:
+            raise ValueError('excluded UTXO in candidate inventory')
+        _eq('footprint versus candidate UTXO', coin, row['expected'])
+    for row in rows.values():
+        if row['exclusion'] is None:
+            _eq('footprint versus candidate UTXO', None, row['expected'])
     maps = observed['historical']['maps']
     for i, pool in enumerate(('sprout', 'sapling', 'orchard', 'ironwood')):
         for kind, field in (('nullifier', 'nullifiers'), ('anchor', 'anchors')):
             installed = fp[field][i]
-            expected = _set_map(maps[pool + kind.title() + 's'], pool + ' ' + kind)
-            if not set(expected) <= set(installed):
+            membership = 'incorrect installed ' + pool + ' ' + kind + ' membership'
+            if not all(type(value) is bool for value in installed.values()):
+                raise ValueError(membership)
+            live = maps[pool + kind.title() + 's']
+            if any(key not in installed for key, _ in live):
                 raise ValueError('missing installed ' + pool + ' ' + kind + ' probe')
-            for key, value in installed.items():
-                if type(value) is not bool or value != (key in expected):
-                    raise ValueError('incorrect installed ' + pool + ' ' + kind + ' membership')
+            try:
+                _check_map(membership, ((key, True) for key, _ in live),
+                           ((key, True) for key, value in installed.items() if value))
+            except ValueError:
+                raise ValueError(membership) from None
     installed = reference['installedWork']
     final = installed['finalizedHeight']
     first = installed['firstNonFinalized']
@@ -145,7 +136,7 @@ def validate_installed(observed, reference):
         _eq('non-finalized boundary', first, final + 1)
         if first > reference['height']:
             raise ValueError('non-finalized boundary beyond tip')
-        expected_work = sum(reference['headerWork'][first:])
+        expected_work = sum(islice(reference['headerWork'], first, None))
     _eq('installed partial work', installed['partial'], str(expected_work))
 
 
@@ -219,9 +210,14 @@ def compare(observed, reference):
         historical['modern']['pools']['ironwood']['active'],state['inactiveComponents']], [True,True,True,[]])
     _eq('height', state['height'], reference['height'])
     _eq('tip', state['tip'], reference['tip'])
-    _eq('typed UTXOs', _table(observed['entries']), _table(reference['entries']))
+    try:
+        _check_inventory('typed UTXOs', observed['entries'], reference['entries'])
+    except ValueError:
+        raise ValueError('typed UTXOs') from None
     validate_installed(observed, reference)
-    _eq('prefix', [value for _, value in historical['maps']['prefix']], reference['prefix'])
+    omitted = object()
+    for a, b in zip_longest((value for _, value in historical['maps']['prefix']), reference['prefix'], fillvalue=omitted):
+        exact(a, b, 'prefix')
     headers = _pages(historical['snapshot'], 'headers')
     _eq('retained header context', headers, reference['headers'][-len(headers):] if headers else [])
     work = historical['headerWork']
@@ -241,16 +237,14 @@ def compare(observed, reference):
             expected = orchard_frontier.decode_frontier(bytes.fromhex(state[pool + 'Frontier']))
             _eq(pool + ' frontier intervals', expected, _rpc_intervals(tree['rpcFrontier']))
     for i, pool in enumerate(('sprout', 'sapling', 'orchard', 'ironwood')):
-        mapping = _set_map(historical['maps'][pool + 'Nullifiers'], pool + ' nullifier')
-        _eq(pool + ' nullifier values', mapping, {k: k for k in mapping})
-        seen = reference['nullifiers'][i]
-        if len(set(seen)) != len(seen):
-            raise ValueError(pool + ' duplicate reference nullifier')
-        _eq(pool + ' nullifier keys', set(mapping), set(seen))
-        anchors = _set_map(historical['maps'][pool + 'Anchors'], pool + ' anchor')
-        _eq(pool + ' anchor keys', sorted(anchors), reference['anchors'][i])
-        for key, value in anchors.items():
-            _eq(pool + ' anchor association', key, value['root'] if pool == 'sprout' else value)
+        _check_map(pool + ' nullifiers', historical['maps'][pool + 'Nullifiers'],
+                   ((key, key) for key in reference['nullifiers'][i]))
+        anchors = reference['anchors'][i]
+        if any(a >= b for a, b in pairwise(anchors)):
+            raise ValueError(pool + ' anchor keys')
+        _check_map(pool + ' anchors',
+                   ((key, value['root'] if pool == 'sprout' else value) for key, value in historical['maps'][pool + 'Anchors']),
+                   ((key, key) for key in anchors))
     _eq('current anchors', reference['currentAnchorMembership'], [True] * 4)
     sprout = reference['sprout']
     _eq('Sprout root', state['sproutRoot'], sprout['root'])

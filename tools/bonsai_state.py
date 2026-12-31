@@ -25,7 +25,7 @@ def seconds(value):
 
 def compare(actual, expected, actual_nonce, expected_nonce, path=(), jobs=None, *, ignore_parallel=False):
     """Compare all fields, allowing only the protocol's session-specific receipt IDs."""
-    nonce = (path == ('session',) or path[-2:] == ('scope', 'session') or
+    nonce = (path == ('session',) or path[-2:] in (('scope', 'session'), ('owner', 'session')) or
              len(path) >= 2 and path[-2:] == ('owner', 0) or
              len(path) >= 2 and path[-2:] == ('ticket', 0) or
              len(path) >= 3 and path[-3] == 'issued' and path[-1] == 1)

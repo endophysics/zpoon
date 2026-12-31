@@ -13,10 +13,12 @@ from nu8_local_recovery_cases import (OLD_SEALS, OVERLAY, decode, digest, emit, 
                                      load, need, rows, same, source, tip, wire)
 from nu8_local_recovery_read import ACCEPT, LATE, local_row, outcome_state, sdk_positive
 from nu8_parallel_schedule import FAMILIES, FIELDS, MARKS
+from nu8_reports import canonical_sha, captured, iter_wire, logical_file
 from nu8_resource_counts import signing_sites
 from nu8_script_mixed import BAD, GOOD, HEIGHT, MINER_SOURCE, MODES, old_digest, templates, valid
 from nu8_script_run import (AUTHORITY, BOUND, HISTORY_LANES, LOCK, MIXED_PINS, ORIGINALS, PROXY, REFUSAL,
-                            REUSED_STATES, SHIELDED_PROXY, TRANSPORT, VECTOR_ACTOR, WORKERS, raw_inputs, schedule)
+                            REUSED_STATES, SHIELDED_PROXY, TRANSPORT, VECTOR_ACTOR, WORKERS, history_anchor,
+                            raw_inputs, schedule)
 import nu8_script_vectors as vectors
 import nu8_acceptance_projection as projection
 import v7_authorization_reference as authorization
@@ -181,22 +183,26 @@ def parallel_tasks(a, frames, shielded, recovery_actions, name):
         for slot, (r, (i, j)) in enumerate(zip(records, coordinates, strict=True)):
             expected.append(dict(family=kind, slot=slot, occurrence=i, input=j, operations=len(r['events']),
                                  status='ok' if old or r['outcome'] == 'ok' else 'rejected',
-                                 requestBytes=0, responseBytes=0, retainedBytes=len(wire(r['events'] if old else r)) - 1))
+                                 requestBytes=0, responseBytes=0,
+                                 retainedBytes=sum(map(len, iter_wire(r['events'] if old else r, lf=False)))))
     for slot, call in enumerate(shielded):
         q, r = call['request'], call['response']
-        n = len(wire(r))
+        n = sum(map(len, iter_wire(r)))
         expected.append(dict(family='shielded', slot=slot, occurrence=q['scope']['owner']['transaction'],
                              input=0, operations=len(r['calls']), status='received',
-                             requestBytes=len(wire(q)), responseBytes=n, retainedBytes=n))
+                             requestBytes=sum(map(len, iter_wire(q))), responseBytes=n, retainedBytes=n))
     if recovery_actions:
         local, = a['recovery']
         expected.append(dict(family='recovery', slot=0, occurrence=0, input=0, operations=recovery_actions,
                              status='received', requestBytes=0, responseBytes=0, retainedBytes=0,
-                             localDiagnosticBytes=len(wire(local))))
+                             localDiagnosticBytes=sum(map(len, iter_wire(local)))))
 
     coordinates = ('family', 'slot', 'occurrence', 'input')
-    same([[t[k] for k in coordinates] for t in p['tasks']], [[t[k] for k in coordinates] for t in expected],
-         'ordered parallel task identities: ' + name)
+    same(len(p['tasks']), len(expected), 'ordered parallel task identities: ' + name)
+    # Check the whole roster first so omitted, duplicated and substituted
+    # identities remain distinct from malformed telemetry on a valid task.
+    need(all(all(type(t[k]) is type(want[k]) and t[k] == want[k] for k in coordinates)
+             for t, want in zip(p['tasks'], expected, strict=True)), 'ordered parallel task identities: ' + name)
     wave_start = sent = joined = start
     for t, want in zip(p['tasks'], expected, strict=True):
         family = want['family']
@@ -319,18 +325,19 @@ def shielded_calls(folder, command, expected):
         same({x.name for x in p.iterdir()}, {'launch.json', 'stdin', 'stdout', 'stderr'}, 'actual native shielded pipe closure')
         same(load(p / 'launch.json'), {'argv': [command['paths']['@shielded']], 'exit': 0}, 'pinned native shielded invocation')
         same((p / 'stderr').read_bytes(), b'', 'no native shielded stream errors')
-        request, response = (p / 'stdin').read_bytes(), (p / 'stdout').read_bytes()
+        request = (p / 'stdin').read_bytes()
+        response = identity(p / 'stdout')
         owner = decode(request)['scope']['owner']
         key = (owner['generation'], owner['jobIndex'])
         need(key in expected, 'unexpected or duplicate native shielded exchange')
         call, task = expected.pop(key)
-        same([request, response], [wire(call['request']), wire(call['response'])],
+        same([digest(request), response['sha256']], [canonical_sha(call['request']), canonical_sha(call['response'])],
              'actual native shielded frames versus original task owner')
         stamp, pid = p.name.split('-')
         stamp = int(stamp)
         if task is not None:
             need(task['startNs'] <= stamp <= task['endNs'], 'native shielded launch outside its joined task')
-            same([task['requestBytes'], task['responseBytes']], [len(request), len(response)], 'native shielded traffic bytes')
+            same([task['requestBytes'], task['responseBytes']], [len(request), response['bytes']], 'native shielded traffic bytes')
         order.append((stamp, int(pid), key))
     need(not expected, 'missing native shielded exchange')
     if folder.name == 'retained-serial':
@@ -368,8 +375,12 @@ def command(root, lane, backend):
     same(cmd['environment']['LEAN_NUM_THREADS'], '2', 'bounded run environment')
     if not vector:
         same(cmd['environment']['NU8_SCRIPT_SHIELDED'], cmd['paths']['@shielded'], 'shielded transport pins native actor')
-    same(load(folder / 'exit.json'), {'exit': 0}, 'actual actor exit')
-    return cmd
+    termination = load(folder / 'exit.json')
+    same(termination.get('exit'), 0, 'actual actor exit')
+    same(set(termination) - ({'reports'} if not vector else set()), {'exit'}, 'actor exit fields')
+    if 'reports' in termination:
+        need(type(termination['reports']) is list, 'Script report digest roster')
+    return cmd, termination.get('reports')
 
 
 def check_vectors(root, backend):
@@ -378,11 +389,15 @@ def check_vectors(root, backend):
     report, actual = {}, {}
     for name, mode in MODES_BY_LANE.items():
         p = root / 'lanes' / name
-        cmd = command(root, name, backend)
+        cmd, _ = command(root, name, backend)
         same((p / 'requests.jsonl').read_bytes(), b''.join(wire(r) for _,_,r in q), 'exact original vector input')
         same(list(rows(p / 'steps.jsonl')), [dict(label=n, status=None, sources=[]) for n,_,_ in q], 'vector occurrence roster')
         same((p / 'stderr').read_bytes(), b'', 'no vector transport refusal')
-        got = list(rows(p / 'stdout.jsonl'))
+        with (p / 'stdout.jsonl').open('rb') as stream:
+            got = []
+            for report, _ in zip(captured(stream), q, strict=True):
+                need(report.outcome is None, name + ': unexpected streamed vector reply')
+                got.append(report.body)
         same([d.get('scriptMode') for d in got], [mode] * len(q), 'selected V7 probe Script profile')
         plain = [{k: v for k,v in d.items() if k != 'scriptMode'} for d in got]
         report[name] = vectors.compare(q, expected, plain) | native_calls(p, cmd, vectors.residual(q, expected, name))
@@ -391,14 +406,34 @@ def check_vectors(root, backend):
     return report
 
 
-def check_history(root, backend, name, references):
-    parallel, selected = HISTORY_LANES[name]
+def history_reports(stream, digests):
+    """Stream complete history reports; pre-report evidence has the legacy limits."""
+    reports = captured(stream)
+    if digests is None:
+        for report in reports:
+            need(report.outcome is None, 'missing streamed Script report receipts')
+            yield report.body
+    else:
+        need(type(digests) is list, 'Script report digest roster')
+        for report, pin in zip(reports, digests, strict=True):
+            same(report.copy_logical(), pin, 'Script logical report digest')
+            yield report.body
+
+
+def check_history(root, backend, name, references, *, control=None):
     p = root / 'lanes' / name
-    cmd = command(root, name, backend)
-    attempts = iter(rows(p / 'stdout.jsonl'))
+    cmd, digests = command(root, name, backend)
+    with (p / 'stdout.jsonl').open('rb') as stream:
+        return _check_history(root, p, name, cmd, history_reports(stream, digests), references, control)
+
+
+def _check_history(root, p, name, cmd, attempts, references, control):
+    parallel, selected = HISTORY_LANES[name]
     requests = iter(rows(p / 'requests.jsonl'))
     steps = iter(rows(p / 'steps.jsonl'))
-    init = last = next(attempts)
+    init = last = next(attempts, None)
+    need(init is not None, 'missing Script replay anchor')
+    history_anchor(init, selected, name)
     acct = 'h598' if selected else 'h599'
     same(state_of(init), state_of(references[acct]), 'actual replayed original prefix state')
     raw = raw_inputs(root)
@@ -415,16 +450,22 @@ def check_history(root, backend, name, references):
     exact_parents['recovery'] = sdk_positive(native['response'], request)
     gen = init['owner'][1] if selected else init['generation']
     session = init['owner'][0] if selected else init['session']
-    charts = {}
+    ranks = {}
+    mixed_report = None
+    count = 0
     installed_sources = []
     expected_shielded = {}
     finished = 0
 
     def compare_reply(label, q, status, blocks):
-        nonlocal last, gen, installed_sources, finished
+        nonlocal last, gen, installed_sources, finished, mixed_report, count
+        count += 1
         same(next(requests), q, 'exact command/source ticket: ' + label)
         same(next(steps), dict(label=label, status=status, sources=list(blocks)), 'required case inventory: ' + label)
-        row = next(attempts)
+        row = next(attempts, None)
+        need(row is not None, 'missing Script reply: ' + label)
+        if control is not None:
+            row = control(label, row)
         same(row['status'], status, 'public result: ' + label)
         child = None
         for a,b in zip(row['attempts'], blocks, strict=True):
@@ -456,15 +497,14 @@ def check_history(root, backend, name, references):
             b = blocks[-1]
             if selected:
                 cut = 0 if b == GOOD else 3
-                issued = {r['label'][8:]: r['reply']['rank'] for r in charts.values() if r['label'].startswith('receive-')}
-                installed_sources = installed_sources[:cut] + [[issued[n], session, att['generation'], att['receivedAt']]
+                installed_sources = installed_sources[:cut] + [[ranks[n], session, att['generation'], att['receivedAt']]
                                    for n,att in zip(blocks, row['attempts'], strict=True)]
             else:
                 installed_sources = [att['generation'] for att in reversed(row['attempts'])] + installed_sources[len(q['detach']):]
             same([row['issued'], row['progress']], [installed_sources, len(blocks)], 'exact installed occurrences and progress')
             s = state_of(row)
             outcome_state(s, raw[b], HEIGHT if b == GOOD else int(b[1:4]), OVERLAY)
-            same(projection._table(s['entries']), projection._table(child), 'independent installed typed inventory')
+            projection._check_inventory('independent installed typed inventory', s['entries'], child)
             if b in references:
                 same(s, state_of(references[b]), 'full unchanged original child state')
             else:
@@ -474,14 +514,16 @@ def check_history(root, backend, name, references):
                 same({k: actual[k] for k in fields}, {k: expected[k] for k in fields}, 'unchanged funded/transparent/tree accounting')
         else:
             same(installed(row), installed(last), 'full published state survives private/failed work: ' + label)
-        charts[label] = {'label': label, 'reply': row}
+        if selected and label.startswith('receive-'):
+            ranks[label[8:]] = row['rank']
+        if label == ('publish-' + GOOD if selected else 'mixed'):
+            mixed_report = row
         last = row
         return row
 
     schedule(selected, init, compare_reply, raw, history)
     need(next(attempts, None) is None and next(requests, None) is None and next(steps, None) is None, 'complete ordered capture')
-    record = (charts['publish-' + GOOD] if selected else charts['mixed'])['reply']
-    end = last
+    record, end = mixed_report, last
     mixed = record['attempts'][-1]
     continuation = end['attempts'][-1]
     same([len(mixed['recovery'][0]['response']['outputs']), len(mixed['redpallas'])], [2, 3], 'consequential mixed recovery and signatures')
@@ -495,7 +537,7 @@ def check_history(root, backend, name, references):
     stats = native_calls(p, cmd, [])
     same(stats['otherNativeProcesses'], 0, 'no additional native launches in the combined history')
     stats['nativeShieldedExchanges'] = shielded_calls(p, cmd, expected_shielded)
-    return record, end, {'cases': len(charts), 'installedHeight': end['height'], 'localIronwoodOutputs': 2,
+    return record, end, {'cases': count, 'installedHeight': end['height'], 'localIronwoodOutputs': 2,
                          'localSaplingSignatures': 2, **stats}
 
 
@@ -525,7 +567,7 @@ def inputs(root):
         same(identity(fs / 'reconsumed' / (name + '.json'))['sha256'], pin, 'immutable earlier state witness ' + name)
     for name, pin in REUSED_COMPONENTS.items():
         same(identity(fs / 'reused-components' / name)['sha256'], pin, 'reused primitive readback ' + name)
-    return retained, {n: load(fs / 'reconsumed' / (n + '.json')) for n in REUSED_STATES}
+    return retained, {n: logical_file(fs / 'reconsumed' / (n + '.json')) for n in REUSED_STATES}
 
 
 def mining(root):
@@ -666,40 +708,59 @@ def controls(root):
     reseal('stale-deployment-contract', 'inputs/profile.json',
            lambda old,new: new.write_bytes(old.read_bytes() + b' '), inputs, 'selected immutable profile contract')
 
-    def wrong_old_message(records):
-        a = records[3]['attempts'][0]
-        old5, old6 = (r['events'][1] for r in a['old'] if r['transaction'] in MODES)
-        need(old5['digest'] != old6['digest'] and old5['result'] == old6['result'] is False,
+    def challenge_history(label, lane, target, change, error):
+        # Apply the semantic counterfactual only after validating the real
+        # transport report and its receipt. Never flatten a history capture.
+        def control(case, row):
+            return change(row) if case == target else row
+
+        try:
+            check_history(root, backend, lane, refs, control=control)
+        except ValueError as exc:
+            same(str(exc), error, label + ' discriminator')
+        else:
+            raise ValueError('semantic control survived: ' + label)
+        passed.append(label)
+
+    def wrong_old_message(row):
+        a, = row['attempts']
+        old = list(a['old'])  # fixed mixed-input fixture
+        old5, old6 = (r for r in old if r['transaction'] in MODES)
+        event5, event6 = old5['events'][1], old6['events'][1]
+        need(event5['digest'] != event6['digest'] and event5['result'] == event6['result'] is False,
              'old source-blind countermodel still has same shape/result')
-        old6['digest'] = old5['digest']
+        old6['events'] = [dict(e, digest=event5['digest']) if i == 1 else e
+                          for i, e in enumerate(old6['events'])]
+        return dict(row, attempts=[dict(a, old=old)])
 
-    history = 'lanes/retained-serial/stdout.jsonl'
-    challenge = lambda r: check_history(r, backend, 'retained-serial', refs)
-    reseal('foreign-old-format-message-repaired-coordinate', history, jsonl(wrong_old_message), challenge,
-           'original V5/V6 trial order, site and dynamic signing demand')
+    challenge_history('foreign-old-format-message-repaired-coordinate', 'retained-serial', 'mixed', wrong_old_message,
+                      'original V5/V6 trial order, site and dynamic signing demand')
 
-    def bypass(records):
-        before, failed = records[3:5]
-        state = state_of(failed)
-        state['entries'][0]['payload']['value'] += 1
-        same(detail(state)['tip'], detail(state_of(before))['tip'], 'tip-only publication check admits countermodel')
-        same(failed['issued'], before['issued'], 'handle-only publication check admits countermodel')
+    def bypass(row):
+        state = projection._patch(state_of(row), ('entries', 0, 'payload', 'value'), lambda value: value + 1)
+        return dict(row, observed=state)
 
-    reseal('unpublished-state-bypass', history, jsonl(bypass), challenge,
-           'full published state survives private/failed work: late-refusal')
+    challenge_history('unpublished-state-bypass', 'retained-serial', 'late-refusal', bypass,
+                      'full published state survives private/failed work: late-refusal')
     lane = 'retained-parallel'
-    history = f'lanes/{lane}/stdout.jsonl'
     challenge = lambda r: check_history(r, backend, lane, refs)
     raw = raw_inputs(root)
 
     def task_control(label, name, change, error='ordered parallel task identities'):
         fingerprint = digest(raw[name])
+        target = {GOOD: 'mixed', BAD: 'late-refusal', 'h603-v7': 'healthy-replacement'}[name]
 
-        def mutate(records):
-            a, = [a for row in records for a in row['attempts'] if a['scope']['fingerprint'] == fingerprint]
-            change(a['parallel']['tasks'])
+        def mutate(row):
+            attempts = []
+            for a in row['attempts']:
+                if a['scope']['fingerprint'] == fingerprint:
+                    tasks = list(a['parallel']['tasks'])  # fixed Script fixture task roster
+                    change(tasks)
+                    a = dict(a, parallel=dict(a['parallel'], tasks=tasks))
+                attempts.append(a)
+            return dict(row, attempts=attempts)
 
-        reseal(label, history, jsonl(mutate), challenge, error + ': ' + name)
+        challenge_history(label, lane, target, mutate, error + ': ' + name)
 
     task_control('omit-mixed-success-tasks', GOOD, list.clear)
     task_control('omit-mixed-late-pq-task', BAD, lambda tasks: tasks.remove(next(t for t in tasks if t['family'] == 'pq')))
@@ -724,7 +785,7 @@ def controls(root):
     reseal('contradictory-native-shielded-frame', native.relative_to(root).as_posix(),
            lambda old, new: new.write_bytes(old.read_bytes().replace(b'"accepted":true', b'"accepted":false', 1)),
            challenge, 'actual native shielded frames versus original task owner')
-    return {'scope': 'resealed semantic contradictions and isolated weakened-check countermodels; not rebuilt mutants',
+    return {'scope': 'resealed evidence controls and Script counterfactuals after transport binding; not rebuilt mutants',
             'rejected': passed}
 
 

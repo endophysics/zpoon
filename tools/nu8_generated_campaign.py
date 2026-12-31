@@ -18,6 +18,7 @@ import nu8_generated_recipe as grammar
 import nu8_generated_reduction as reduction
 import nu8_generated_reference as reference
 import nu8_generated_selection as selection
+from nu8_reports import canonical_sha, logical_file
 from observations import canonical_hash
 from review_transport import digest, load, require
 
@@ -82,7 +83,7 @@ def distribution(plan, sessions):
 def events(out, lane, steps, *, source, contract, compiler):
     """Attribute each callback to its consuming attempt, never post-reply generation."""
     for i, (step, summary) in enumerate(zip(lane['steps'], steps, strict=True), 1):
-        reply = load(out / 'sessions' / lane['id'] / 'native' / f'{i}.json')
+        reply = logical_file(out / 'sessions' / lane['id'] / 'native' / f'{i}.json')
         common = dict(producer='nu8_acceptance', sourceSha256=source, contractDigest=contract,
                       compiler=compiler, backend='native', profile=lane['profile'], origin=lane['origin'],
                       case=step['case'], session=reply['session'], step=i,
@@ -201,10 +202,10 @@ class Campaign:
                 return {'interruption': load(folder / 'interruption.json')}
             if self.programs is None:
                 result[mode] = selection.check(self.inputs, recipe, self.ids, mode, path)
-            first = load(self.out / 'sessions/first' / mode / '3.json')['observed']
-            second = load(self.out / 'sessions/second' / mode / '1.json')['observed']
+            first = logical_file(self.out / 'sessions/first' / mode / '3.json')['observed']
+            second = logical_file(self.out / 'sessions/second' / mode / '1.json')['observed']
             result[mode]['acceptance'] = selection.crosscheck(path, recipe, first, second)
-            result[mode]['states'] = {k: canonical_hash(v) for k, v in result[mode]['states'].items()}
+            result[mode]['states'] = {k: canonical_sha(v, lf=False) for k, v in result[mode]['states'].items()}
             exact(result[mode].pop('plan'), spec['commands'], name + ' selection recipe')
         result['comparison'] = selection.compare(folder / 'native', folder / 'local', recipe)
         return result

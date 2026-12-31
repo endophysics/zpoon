@@ -14,6 +14,7 @@ import nu8_generated_reduction as reduction
 import nu8_generated_reference as reference
 import nu8_parallel_history as parallel
 import nu8_transition_queries as queries
+from nu8_reports import logical_file
 from observations import canonical_hash
 from review_transport import digest, load, require
 
@@ -189,7 +190,7 @@ def accepted(folder, lanes):
     for lane in lanes:
         for i, step in enumerate(lane['steps'], 1):
             if step['expect']['status'] == 'ok':
-                observed = load(folder / lane['id'] / 'native' / f'{i}.json')['observed']
+                observed = logical_file(folder / lane['id'] / 'native' / f'{i}.json')['observed']
                 exact(states.setdefault(step['case'], observed), observed, 'shared branch predecessor')
     return states
 

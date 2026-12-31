@@ -13,6 +13,7 @@ import nu8_transition_operations as operations
 import nu8_transition_queries as queries
 import nu8_transition_reader as reader
 import nu8_transition_state as state
+from nu8_reports import captured, logical_file
 from observations import canonical_hash
 from review_transport import load, require
 
@@ -60,26 +61,21 @@ def run(inputs, lane, programs, out, *, transcript=None):
     for i, request in enumerate(requests):
         if request is not None:
             (out/f'{i}.request.json').write_bytes(wire(request))
-    # Raw aggregate streams remain available even if framing, timeout, or exit
-    # fails. No process failure is classified as a consensus rejection.
-    with Session(command, cwd=t.ROOT, stdout_path=out/'stdout.jsonl', stderr_path=out/'stderr.log') as session:
-        for request in requests:
+    # The independent Zebra observer still uses bounded legacy frames. Keep
+    # physical stdout and only project reports already complete in the session.
+    records = []
+    with Session(command, cwd=t.ROOT, stdout_path=out/'stdout.jsonl', stderr_path=out/'stderr.log',
+                 streaming_start=False) as session:
+        for i, request in enumerate(requests):
             if request is not None:
                 session.exchange(wire(request))
+                require(session.last_report.outcome is None, 'unexpected streamed reference response '+str(i))
+            with (out/f'{i}.json').open('xb') as response:
+                pin = session.copy_logical(response)
+            records.append({'request':canonical_hash(request), 'response':pin})
         session.finish()
     from nu8_generated_evidence import unchanged
     unchanged(identity.info(command[0]), binary, 'reference binary changed during execution')
-    records = []
-    with (out/'stdout.jsonl').open('rb') as stream:
-        previous = None
-        for i, request in enumerate(requests):
-            if request is not None:
-                previous = stream.readline()
-                require(previous.endswith(b'\n'), 'missing raw reference response '+str(i))
-            require(previous is not None, 'missing reference boot')
-            (out/f'{i}.json').write_bytes(previous)
-            records.append({'request':canonical_hash(request), 'response':_hash(previous)})
-        require(not stream.read(1), 'surplus raw reference response')
     identity.dump(out/'run.json', {'records':records, 'exit':0, 'stderr':identity.info(out/'stderr.log'),
                                     'stdout':identity.info(out/'stdout.jsonl')})
 
@@ -121,25 +117,28 @@ def check(inputs, lane, ids, out, candidate_out, *, observe=None, adjudicate=Non
     previous_candidate = previous_reference = None
     command_index = 0
     with (out/'stdout.jsonl').open('rb') as stream:
+        reports = captured(stream)
         for i, request in enumerate(requests):
             if at_frame:
                 at_frame(i)
             if request is not None:
                 exact((out/f'{i}.request.json').read_bytes(), wire(request), 'reference original request '+str(i))
-                raw = stream.readline()
-                require(raw.endswith(b'\n'), 'missing reference stream frame '+str(i))
+                report = next(reports, None)
+                require(report is not None and report.outcome is None, 'missing legacy reference frame '+str(i))
+                raw_pin = report.copy_logical()
             else:
                 require(not (out/f'{i}.request.json').exists(), 'unexpected stale reference request')
-            exact((out/f'{i}.json').read_bytes(), raw, 'reference raw response '+str(i))
-            exact(run['records'][i], {'request':canonical_hash(request), 'response':_hash(raw)},
+            exact(identity.info(out/f'{i}.json')['sha256'], raw_pin, 'reference raw response '+str(i))
+            exact(run['records'][i], {'request':canonical_hash(request), 'response':raw_pin},
                   'reference request/response association '+str(i))
-        require(not stream.read(1), 'surplus reference stream')
+        require(next(reports, None) is None, 'surplus reference stream')
+        del report
         # Authenticate the whole stream before a semantic failure can stop
         # comparison partway through it (including the healthy continuation).
         for i, request in enumerate(requests):
             if at_frame:
                 at_frame(i)
-            candidate = load(candidate_out/f'{i}.json')
+            candidate = logical_file(candidate_out/f'{i}.json')
             reference = load(out/f'{i}.json')
             plan.check(reference['observed'])
             if adjudicate and i == adjudicate.good:

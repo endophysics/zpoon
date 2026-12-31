@@ -13,12 +13,12 @@ import nu8_acceptance_trees as runtime
 import nu8_generated_acceptance as acceptance
 import nu8_generated_execution as execution
 import nu8_generated_forks as forks
+from nu8_generated_selection import bound_reply
 import nu8_generated_intervention as control
 import nu8_generated_reduction as reduction
 import nu8_generated_state as state
-from observations import canonical_hash
+from nu8_reports import canonical_sha, captured, logical_file, report_file
 from review_transport import load, require
-from v7_digest_json import loads
 
 SITE = (1, 'orchard', 'binding', None)
 REFUSAL_PHASE = {'funding': 1, 'header context': 2, 'pqScript': 3, 'sigops': 3, forks.FAIL: 4}
@@ -90,7 +90,11 @@ def _refusal_site(attempt, clean, session, clean_session, generation, tree_job, 
            attempt['sapling'], attempt['action']], ['rejected', generation, tree_job, clock, [], []],
           'refusal attempt ownership and stage')
     fields = stages.BASE | {'reason'}
-    actual, site = attempt, None
+    site = None
+    jobs = (clean['generation'], generation, clean['treeJob'], tree_job)
+
+    def compare(a, b, path):
+        compare_nonce(a, b, session, clean_session, path, jobs)
     if phase < 3:
         fields.add('earlySource')
         exact(attempt['earlySource'], clean['scope']['fingerprint'], 'early refusal source')
@@ -99,24 +103,24 @@ def _refusal_site(attempt, clean, session, clean_session, generation, tree_job, 
     if phase == 4:
         fields.update(('shielded', 'recovery'))
         failures = []
-        shielded = []
-        for row in attempt['shielded']:
+        for i, (row, old) in enumerate(zip(attempt['shielded'], clean['shielded'], strict=True)):
             request, response = row['request'], row['response']
-            calls = []
-            for call in response['calls']:
+            origin = ('shielded', i)
+            compare({k: v for k, v in row.items() if k != 'response'},
+                    {k: v for k, v in old.items() if k != 'response'}, origin)
+            compare({k: v for k, v in response.items() if k != 'calls'},
+                    {k: v for k, v in old['response'].items() if k != 'calls'}, origin + ('response',))
+            for j, (call, previous) in enumerate(zip(response['calls'], old['response']['calls'], strict=True)):
                 require(type(call['accepted']) is bool, 'malformed shielded verdict')
                 if not call['accepted']:
                     failures.append((int(request['scope']['ordinal']), request['pool'], call['role'], call['index']))
                     call = dict(call, accepted=True)
-                calls.append(call)
-            shielded.append(dict(row, response=dict(response, calls=calls)))
+                compare(call, previous, origin + ('response', 'calls', j))
         site, = failures
-        actual = dict(attempt, shielded=shielded)
-    exact(set(actual), fields, 'refusal attempt fields')
-    checked = fields - {'status', 'reason', 'stages', 'action', 'sapling', 'earlySource', 'receivedAt'}
-    jobs = (clean['generation'], generation, clean['treeJob'], tree_job)
-    for k in checked:
-        compare_nonce(actual[k], clean[k], session, clean_session, (k,), jobs)
+    exact(set(attempt), fields, 'refusal attempt fields')
+    skipped = {'status', 'reason', 'stages', 'action', 'sapling', 'earlySource', 'receivedAt', 'shielded'}
+    for k in fields - skipped:
+        compare(attempt[k], clean[k], (k,))
     return site
 
 
@@ -140,11 +144,11 @@ def _loss(folder, side, label, job, expected, actual, site, attempt):
 def _advance_loss(run, folder, dest, variant, transcript, job):
     original = variant['steps'][-1]
     clean_dest = folder / variant['id'] / 'native'
-    clean = load(clean_dest / f'{len(variant["steps"])}.json')
-    before = load(dest / '3.json')
+    clean = logical_file(clean_dest / f'{len(variant["steps"])}.json')
+    before = logical_file(dest / '3.json')
     for index in (4, 5):
-        row = load(dest / f'{index}.json')
-        exact(set(row), acceptance.FIELDS, 'intervention response fields')
+        row = logical_file(dest / f'{index}.json')
+        exact(set(row) - {'diagnostics', 'monetary'}, acceptance.FIELDS, 'intervention response fields')
         exact((dest / f'{index}.request.json').read_bytes(), acceptance.wire(acceptance._request(original, before, None)),
               'intervention request ownership')
         status, reason = row['status'], row['reason']
@@ -200,8 +204,8 @@ def _advance(run, folder, lane, transcript, programs, ids, states):
                 except reduction.OBSERVATION_ERRORS:
                     pass  # The alternate path is not well bound.
             raise
-        failed = load(dest / '4.json')
-        healthy = load(dest / '5.json')
+        failed = logical_file(dest / '4.json')
+        healthy = logical_file(dest / '5.json')
         exact(failed['observed'], states['h602'], 'binding fault must not publish')
         exact(healthy['observed'], states[original['case']], 'clean continuation must install original')
         attempt, = failed['attempts']
@@ -210,16 +214,16 @@ def _advance(run, folder, lane, transcript, programs, ids, states):
         clean, = [row for row in retry['shielded'] if row['request']['pool'] == 'orchard']
         binding, = [c for c in clean['response']['calls'] if c['role'] == 'binding']
         exact([binding['args'], binding['accepted']], [args, True], 'same-message clean retry')
-    return checked, args, attempt['stages'], reduction.size(variant), canonical_hash(healthy['observed'])
+    return checked, args, attempt['stages'], reduction.size(variant), canonical_sha(healthy['observed'], lf=False)
 
 
 class _PublicationObservation(forks._ForkObservation):
     """Reuse the selector's ownership and publication checks at a changed refusal."""
 
-    changed = None
+    changed_generation = None
 
     def validate_attempt(self, trace, name, generation, height, status, reason):
-        if trace is not self.changed:
+        if generation != self.changed_generation:
             return super().validate_attempt(trace, name, generation, height, status, reason)
         exact([name, height, status, reason], [forks.NOTES, 603, 'rejected', trace['reason']],
               'changed private target ownership')
@@ -234,17 +238,16 @@ def _publication_loss(run, folder, dest, originals, extra, variant, ids, states,
         serial = dest/'serial'
         receipt, _ = forks._receipt(run.inputs, serial, script, ids, 'serial')
         with (serial/'requests.jsonl').open('rb') as qs, (serial/'replies.jsonl').open('rb') as rs:
-            first = rs.readline()
-            forks.observations.association(receipt['rows'][0], 'genesis-replay', b'', first)
-            observed = _PublicationObservation(run.inputs, script, loads(first),
-                                               runtime.transcript(run.inputs) + extra, states)
-            observed.clean = load(folder / lane['id'] / 'native' / f'{len(lane["steps"])}.json')
+            reports = captured(rs)
+            first = bound_reply(reports, receipt['rows'][0], 'genesis-replay', b'')
+            observed = _PublicationObservation(run.inputs, script, first, runtime.transcript(run.inputs) + extra, states)
+            observed.clean = logical_file(folder / lane['id'] / 'native' / f'{len(lane["steps"])}.json')
             loss = None
             for i, step in enumerate(script.steps, 1):
-                q, line = qs.readline(), rs.readline()
-                forks.observations.association(receipt['rows'][i], step.label, q, line)
-                reply = loads(line)
-                exact(set(reply), forks.observations.REPLY, step.label + ' reply shape')
+                q = qs.readline()
+                reply = bound_reply(reports, receipt['rows'][i], step.label, q)
+                exact(set(reply) - {'diagnostics', 'monetary', 'detailMonetary', 'operation'},
+                      forks.observations.REPLY, step.label + ' reply shape')
                 if loss is not None:
                     # Later ownership depends on the changed outcome. Keep its
                     # transport evidence, but do not assume the expected branch ran.
@@ -259,15 +262,16 @@ def _publication_loss(run, folder, dest, originals, extra, variant, ids, states,
                 before = observed.active
                 site = None
                 if status == 'rejected':
-                    _, observed.changed = reply['attempts']
-                    changed = replace(step, status=status, progress=1, reason=observed.changed['reason'])
+                    _, target = reply['attempts']
+                    observed.changed_generation = target['generation']
+                    changed = replace(step, status=status, progress=1, reason=target['reason'])
                     observed.step(changed, reply)
                     exact(observed.active, before, 'private refusal must not publish')
                     site = observed.site
                 else:
                     observed.step(replace(step, status=status, progress=2, reason=''), reply)
                 if step.label == forks.RETRY and status == 'published':
-                    return
+                    continue
                 attempt = reply['attempts'][-1]
                 try:
                     _loss(folder, 'selector', step.label, job, 'fault' if step.label == forks.FAULT else 'retry',
@@ -276,7 +280,7 @@ def _publication_loss(run, folder, dest, originals, extra, variant, ids, states,
                     loss = exc
                 else:
                     _receipt(folder, job, attempt)
-            require(not qs.read(1) and not rs.read(1), 'extra selector frames')
+            require(not qs.read(1) and next(reports, None) is None, 'extra selector frames')
             if loss is not None:
                 raise loss
 
@@ -312,8 +316,8 @@ def exercise(run, plan, originals, extra, transcript, label, lane):
                                 raise
                     raise
                 with _observation('selector', 'association'):
-                    with (dest/'serial/replies.jsonl').open('rb') as stream:
-                        attempt, = [a for line in stream for a in loads(line)['attempts'] if a['generation'] == job]
+                    attempt, = (a for report in report_file(dest/'serial/replies.jsonl')
+                                for a in report.body['attempts'] if a['generation'] == job)
                     args = _receipt(folder, job, attempt)
                 reached = attempt['stages']
                 size = [checked['commands'], *reduction.size(lane)[1:]]
@@ -322,7 +326,7 @@ def exercise(run, plan, originals, extra, transcript, label, lane):
                 checked, args, reached, size, continuation = _advance(run, folder, lane, transcript, programs, ids, states)
     except _Nonmatching as exc:
         return {'failure': None, 'comparisons': {'clean': clean}, 'nonmatching': exc.detail}
-    witness = {'prerequisite':{k: canonical_hash(states[k]) for k in ('h600', 'h601', 'h602')},
+    witness = {'prerequisite':{k: canonical_sha(states[k], lf=False) for k in ('h600', 'h601', 'h602')},
                'site':[603, *SITE, job], 'reached':reached, 'referenceStage':'committed',
                'size':size, 'negative':raw, 'continuation':continuation, 'parent':lane['steps'][-1]['parent'],
                'message':args['message'], 'signature':args['signature'], 'key':args['key'], 'published':False}

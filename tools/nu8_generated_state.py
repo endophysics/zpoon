@@ -16,7 +16,7 @@ import nu8_acceptance_stages as stages
 import nu8_acceptance_trees as runtime
 from nu8_funded_prefix_mine import compact, decode, retarget
 from nu8_header_provider import verify as equihash
-from observations import canonical_hash
+from nu8_reports import canonical_sha
 
 NOTES = {f'h603-{shape}{bad}' for shape in ('notes', 'small') for bad in ('', '-bad')}
 CHAIN = {'h603-chain', 'h603-chain-bad', 'h603-chain-limit', 'h603-chain-excess'}
@@ -400,6 +400,6 @@ def check_step(inputs, lane, step, previous, now, transcript, lineage):
             reached['installedDeltas']['fdldf'] = now['observed']['fdldf'] - parent['fdldf']
         return {'case': step['case'], 'status': attempt['status'], 'reason': attempt.get('reason', ''),
                 'height': step['height'], 'rawSha256': step['rawSha256'],
-                'stateSha256': canonical_hash(now['observed']), **reached}
+                'stateSha256': canonical_sha(now['observed'], lf=False), **reached}
     except (KeyError, TypeError, IndexError) as exc:
         raise ValueError(step['case'] + ' malformed acceptance observation') from exc

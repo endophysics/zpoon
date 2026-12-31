@@ -3,13 +3,15 @@ from hashlib import sha256
 from itertools import islice
 from pathlib import Path
 
+from bonsai_state import compare as compare_nonce
 from nu8_acceptance_exact import exact
 from nu8_acceptance_identity import info
 import nu8_acceptance_stages as stages
 import nu8_acceptance_trees as trees
-from nu8_generated_selection import ROOT, ROLES, _ids, capture_session
+from nu8_generated_selection import ROOT, ROLES, _ids, bound_reply, capture_session
 from nu8_parallel_schedule import check_schedule
-from nu8_parallel_selection import PROFILE as FUNDED_PROFILE, _normalize_reply, _normalize_request
+from nu8_parallel_selection import PROFILE as FUNDED_PROFILE
+from nu8_reports import captured, iter_wire
 import nu8_selection_campaign as producer
 from nu8_selection_capsule import load
 import nu8_selection_observations as observations
@@ -288,6 +290,10 @@ class _ForkObservation(observations.Observation):
         return step
 
     def validate_attempt(self, trace, name, generation, height, status, reason):
+        # Scheduling is checked separately. Do not mutate a decoded attempt:
+        # spooled occurrences are re-read when the observer traverses them.
+        if 'parallel' in trace:
+            trace = {k: v for k, v in trace.items() if k != 'parallel'}
         if name in (A, B, C):
             exact(set(trace), stages.BASE | stages.PLANNED | {'equihash', 'shielded', 'recovery', 'history', 'charges'},
                   name + ' retained replay attempt fields')
@@ -421,10 +427,16 @@ def _publication(variant, observed, event, originals):
 
 
 def _event(observed, reply):
+    issued = sha256(b'[')
+    for i, (rank, _, generation, clock) in enumerate(reply['issued']):
+        if i:
+            issued.update(b',')
+        for data in iter_wire([rank, generation, clock], lf=False):
+            issued.update(data)
+    issued.update(b']\n')
     return {'active': observed.active, 'height': reply['height'], 'tip': reply['tip'], 'work': reply['work'],
             'status': reply['status'], 'progress': reply['progress'], 'stateSha256': observations.digest(reply['state']),
-            'issuedSha256': observations.digest([[rank, generation, clock] for rank, _, generation, clock in reply['issued']]),
-            'attempts': [_attempt_view(a) for a in reply['attempts']]}
+            'issuedSha256': issued.hexdigest(), 'attempts': [_attempt_view(a) for a in reply['attempts']]}
 
 
 def _read_session(inputs, folder, script, ids, mode, records, accepted, originals, variant, *, paired=False,
@@ -435,22 +447,20 @@ def _read_session(inputs, folder, script, ids, mode, records, accepted, original
     packets, schedules, event = [], [], {}
     stderr = folder / 'stderr.log'
     with (folder / 'requests.jsonl').open('rb') as qs, (folder / 'replies.jsonl').open('rb') as rs:
-        first = rs.readline()
-        observations.association(receipt['rows'][0], 'genesis-replay', b'', first)
-        first = load(first)
+        reports = captured(rs)
+        first = bound_reply(reports, receipt['rows'][0], 'genesis-replay', b'')
         cases.require(type(first['owner'][0]) is int and 0 <= first['owner'][0] < 2**64, 'selector session nonce')
         observed = (_HistoricalObservation(inputs, script, first, records, accepted, sources) if mode == PRE else
                     _ForkObservation(inputs, script, first, records, accepted))
-        yield None, _normalize_reply(first) if paired else None, None
+        yield None, first if paired else None, None
         by_raw = {sha256(cases.raw(frame)).hexdigest(): frame for frame in script.blocks.values()}
         for i, step in enumerate(script.steps, 1):
             if at_command:
                 at_command(mode, step.label)
-            q, raw_reply = qs.readline(), rs.readline()
-            observations.association(receipt['rows'][i], step.label, q, raw_reply)
+            q = qs.readline()
+            reply = bound_reply(reports, receipt['rows'][i], step.label, q)
             exact(q, producer.request(step, observed.owner(), (observed.saved or {}).get('owner'), observed.tickets),
                   step.label + ' source and owner command')
-            reply = load(raw_reply)
             for j, trace in enumerate(reply['attempts']):
                 scoped = 'scope' in trace
                 parallel = mode == 'parallel' and scoped
@@ -458,7 +468,6 @@ def _read_session(inputs, folder, script, ids, mode, records, accepted, original
                 if parallel:
                     schedules.append({'step': step.label, 'ordinal': j, 'height': trace['height'],
                                       **check_schedule(trace, WORKERS)})
-                    del trace['parallel']
                 if scoped and trace.get('transparent', {}).get('pq'):
                     frame = by_raw[trace['scope']['fingerprint']]
                     packets.extend(pq_packets(trace, frame, ids))
@@ -474,10 +483,10 @@ def _read_session(inputs, folder, script, ids, mode, records, accepted, original
                 event[BAD] = _attempt_view(declined)
             if at_command and paired:
                 at_command('paired', step.label)
-            yield (_normalize_request(q), _normalize_reply(reply), None) if paired else (None, None, None)
+            yield (load(q), reply, None) if paired else (None, None, None)
         if at_command:
             at_command(mode, 'summary')
-        cases.require(not qs.read(1) and not rs.read(1), mode + ' extra selector frames')
+        cases.require(not qs.read(1) and next(reports, None) is None, mode + ' extra selector frames')
     # Across workers, dispatch order is physical telemetry, not ownership.
     if mode == 'parallel':
         actual = read_pq_frames(stderr) if stderr.stat().st_size else []
@@ -535,9 +544,14 @@ def _paired(script, streams):
     try:
         result = None
         for label, rows in zip(labels, zip(*streams, strict=True), strict=True):
-            for q, reply, _ in rows[1:]:
-                exact(q, rows[0][0], label + ' paired selector request')
-                exact(reply, rows[0][1], label + ' paired complete selector reply')
+            q, reply, _ = rows[0]
+            if label == 'genesis-replay':
+                sessions = [r[1]['owner'][0] for r in rows]
+            for (other_q, other_reply, _), other_session in zip(rows[1:], sessions[1:], strict=True):
+                if q is not None:
+                    compare_nonce(q, other_q, sessions[0], other_session)
+                if reply is not None:
+                    compare_nonce(reply, other_reply, sessions[0], other_session, ignore_parallel=True)
             result = [row[2] for row in rows]
         return result
     finally:

@@ -208,7 +208,9 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None, transc
             if workers is not None and 'scope' in attempt:
                 from nu8_parallel_schedule import check_schedule
                 check_schedule(attempt, workers)
-                del attempt['parallel']
+                attempt = {k: v for k, v in attempt.items() if k != 'parallel'}
+                attempts = [attempt]
+                now = dict(now, attempts=attempts)
             tree_job += 1
             exact([attempt['status'], attempt.get('reason', ''), attempt['treeJob']],
                   [expected_status, reason, tree_job], case + ' attempt result')
@@ -250,12 +252,11 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None, transc
         tip = now['observed']['historical']['snapshot'][0]['state']['tip']
         if tip in states:
             first = states[tip]
-            prior = load(out / (str(first) + '.json'))['observed']
+            prior = logical_file(out / (str(first) + '.json'))['observed']
             if adjudicate and first == adjudicate.good and mode in adjudicate.disputed:
                 # The reapplication was independently checked above. Compare
                 # against the projected outpoints, never the disputed publication.
-                exact(projection._table(now['observed']['entries']), projection._table(adjudicate.projected),
-                      case + ' projected inventory')
+                projection._check_inventory(case + ' projected inventory', now['observed']['entries'], adjudicate.projected)
                 exact({k: v for k, v in now['observed'].items() if k != 'entries'},
                       {k: v for k, v in prior.items() if k != 'entries'}, case + ' same tip')
             else:
@@ -320,7 +321,7 @@ def compare(native_out, local_out, lane, *, adjudicate=None):
     for i in range(1, len(lane['steps']) + 1):
         request = load(native_out / (str(i) + '.request.json'))
         frames = request.get('blocks', [])
-        for attempt, frame in zip(load(native_out / (str(i) + '.json'))['attempts'], frames, strict=True):
+        for attempt, frame in zip(logical_file(native_out / (str(i) + '.json'))['attempts'], frames, strict=True):
             expected.extend(reader.pq_packets(attempt, frame, native['programs']))
     path = native_out / 'stderr'
     exact(pq.read_frames(path) if path.stat().st_size else [], expected, 'native backend exchanges')

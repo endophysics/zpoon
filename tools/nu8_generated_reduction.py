@@ -12,6 +12,7 @@ import nu8_acceptance_projection as projection
 import nu8_generated_recipe as grammar
 import nu8_generated_matrix as matrix
 import nu8_transition_operations as operations
+from nu8_reports import array, canonical_sha, identical, logical_file
 from observations import canonical_hash
 from review_transport import archive_files, load, require
 
@@ -131,11 +132,11 @@ class Probe:
     def inventory(self, mode, index, entries, projected):
         """Only called on a typed mismatch after all other child checks passed."""
         exact(index, self.good, 'continuation occurrence')
-        require(type(entries) is list, 'malformed continuation inventory')
+        require(array(entries), 'malformed continuation inventory')
         if self.projected is None:
             self.projected = projected
         else:
-            exact(projection._table(projected), projection._table(self.projected), 'backend source projections')
+            projection._check_inventory('backend source projections', projected, self.projected)
         self.disputed[mode] = entries
 
     def backend_pair(self, native, local):
@@ -143,17 +144,16 @@ class Probe:
             if mode in self.disputed:
                 exact(entries, self.disputed[mode], mode + ' disputed inventory receipt')
             else:
-                exact(projection._table(entries), projection._table(self.projected), mode + ' projected inventory')
-        self.backend_difference = canonical_hash(native) != canonical_hash(local)
+                projection._check_inventory(mode + ' projected inventory', entries, self.projected)
+        self.backend_difference = not identical(native, local)
 
     def continuation(self, candidate, reference):
         """Give later checks the independently derived coins, never the disputed list."""
         expected = self.projected if self.disputed else candidate['observed']['entries']
         reported = reference['observed']['entries']
         require(type(reported) is list, 'malformed reference inventory')
-        actual, required = projection._table(reported), projection._table(expected)
         try:
-            exact(actual, required, 'typed UTXOs')
+            projection._check_inventory('typed UTXOs', reported, expected)
         except ValueError:
             if self.disputed:
                 raise JointInventory('unsupported joint candidate/reference inventory discrepancy') from None
@@ -192,7 +192,7 @@ class Probe:
         result = compare(observed)
         if family == self.challenge:
             if family == 'continuation':
-                pre = load(self.folder / 'native' / f'{self.bad-1}.json')['observed']
+                pre = logical_file(self.folder / 'native' / f'{self.bad-1}.json')['observed']
                 altered = dict(observed, entries=pre['entries'])
             else:
                 other = self.wrong['request']['message']
@@ -210,7 +210,8 @@ class Probe:
 
     def changed_stage(self):
         for side in ('native', 'local', 'zebra'):
-            failed, healthy = (load(self.folder / side / f'{i}.json') for i in (self.bad, self.bad + 1))
+            read = load if side == 'zebra' else logical_file
+            failed, healthy = (read(self.folder / side / f'{i}.json') for i in (self.bad, self.bad + 1))
             if failed['status'] != 'rejected' or healthy['status'] != 'ok':
                 return True
             if side == 'zebra':
@@ -229,7 +230,7 @@ class Probe:
         exact([(s['case'], s['product']) for s in steps[bad-1:good]],
               [(grammar.WRONG, product + '-wrong'), ('h602', product)], 'repair dependencies')
         native, zebra = self.folder / 'native', self.folder / 'zebra'
-        before, rejected, after = [load(native / f'{i}.json') for i in (bad-1, bad, good)]
+        before, rejected, after = (logical_file(native / f'{i}.json') for i in (bad-1, bad, good))
         failed, committed = [load(zebra / f'{i}.json') for i in (bad, good)]
         exact([(r['status'], r['height'], r['reason']) for r in (before, rejected, after)],
               [('ok', 601, ''), ('rejected', 601, 'pqScript'), ('ok', 602, '')], 'target path')
@@ -258,12 +259,14 @@ class Probe:
             required = committed['observed']['entries'] if artificial else self.projected
         else:
             actual, required = callback['message'], message
-        require(canonical_hash(actual) != canonical_hash(required), 'lost distinction')
+        got_digest, want_digest = (canonical_sha(v, lf=False) for v in (actual, required))
+        require(got_digest != want_digest, 'lost distinction')
         # Raw observations stay in their original streams. Stable comparison
         # identities exclude session randomness and scheduling of cancelled jobs.
-        evidence = {'expected': canonical_hash(required), 'observed': canonical_hash(actual),
-                    'candidate': canonical_hash(after['observed']), 'reference': canonical_hash(committed['observed']),
-                    'nativeSite': canonical_hash(site), 'positiveSite': canonical_hash(positive),
+        evidence = {'expected': want_digest, 'observed': got_digest,
+                    'candidate': canonical_sha(after['observed'], lf=False),
+                    'reference': canonical_hash(committed['observed']),
+                    'nativeSite': canonical_sha(site, lf=False), 'positiveSite': canonical_sha(positive, lf=False),
                     'rawCallback': next(e for e in failed['operations'] if e['event'] == 'bonsai'),
                     'referenceCheck': 'complete',
                     'injection': ('publication.entries' if family == 'continuation' else 'refusal.bonsai.message')
@@ -273,7 +276,7 @@ class Probe:
             evidence['adjudication'] = {
                 'affected': list(self.disputed) if self.disputed else ['zebra'],
                 'failed': 'observed.entries' if family == 'continuation' else 'refusal.bonsai.message',
-                'reported': {mode: canonical_hash(entries) for mode, entries in self.disputed.items()}
+                'reported': {mode: canonical_sha(entries, lf=False) for mode, entries in self.disputed.items()}
                             if self.disputed else {'zebra': evidence['observed']},
                 'backendInventoryAgreement': not self.backend_difference,
                 'passed': ['native and local source projections except the named relation',

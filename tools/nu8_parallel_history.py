@@ -1,5 +1,6 @@
 """Issue or reconsume real NU8 acceptance histories. Never accept a cached tip."""
 import argparse
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import nu8_generated_evidence as evidence
 import nu8_generated_recipe as grammar
 import nu8_parallel_model as model
 from nu8_parallel_schedule import check_schedule
+from nu8_reports import canonical_sha, logical_file
 import nu8_transition as t
 import v7_legacy_reference as legacy
 from observations import canonical_hash
@@ -102,16 +104,18 @@ def _dispatch(plan, attempt, schedule, width):
     by_family = {'legacy': 'legacyV7', 'pq': 'pqV7', 'old': 'oldScript',
                  'shielded': 'shielded', 'recovery': 'recovery'}
     records = {**attempt.get('transparent', {}), **{k: attempt.get(k, []) for k in ('old', 'shielded', 'recovery')}}
+    tasks = iter(schedule['tasks'])
+    task = next(tasks, None)
     for family, kind in by_family.items():
         members = jobs[kind]
         n = len(records.get(family, ()))
         count = min(len(members), ((n + width - 1) // width) * width)
-        tasks = [row for row in schedule['tasks'] if row['family'] == family]
-        exact(len(tasks), count, 'missing or extra wave member')
-        for task, source in zip(tasks, members):
-            exact([task['occurrence'], task['input']], [source['occurrence'], source.get('index', 0)],
+        for source in islice(members, count):
+            require(task is not None and task['family'] == family, 'missing or extra wave member')
+            current, task = task, next(tasks, None)
+            exact([current['occurrence'], current['input']], [source['occurrence'], source.get('index', 0)],
                   'scheduled foreign input')
-            if not task['speculative']:
+            if not current['speculative']:
                 continue
             # The retained failing H601 has a second legacy input after the
             # first logical negative. Its private receipt is not a consensus log.
@@ -119,27 +123,29 @@ def _dispatch(plan, attempt, schedule, width):
             env = dict(unlock=source['script'], lock=source['coin']['script'], inputIndex=source['index'],
                        **{k: source[k] for k in ('lockTime', 'sequence', 'outputCount', 'message')})
             answer = legacy.execute(env)
-            exact(task['extra'], dict(occurrence=source['occurrence'], index=source['index'],
+            exact(current['extra'], dict(occurrence=source['occurrence'], index=source['index'],
                   **{k: env[k] for k in ('unlock', 'lock', 'lockTime', 'sequence', 'message')},
                   events=answer['events'], outcome=answer['status']), 'speculative script or message')
-            exact(task['status'], 'ok' if answer['status'] == 'ok' else 'rejected', 'speculative result')
+            exact(current['status'], 'ok' if answer['status'] == 'ok' else 'rejected', 'speculative result')
+    require(task is None, 'missing or extra wave member')
 
 
 def _pair(lane, serial, folder, width):
-    a0, b0 = load(serial / '0.json'), load(folder / '0.json')
+    a0, b0 = logical_file(serial / '0.json'), logical_file(folder / '0.json')
     compare(a0, b0, a0['session'], b0['session'])
     rows = []
     for i, step in enumerate(lane['steps'], 1):
-        a, b = [load(path / f'{i}.json') for path in (serial, folder)]
+        a, b = (logical_file(path / f'{i}.json') for path in (serial, folder))
         qa, qb = [load(path / f'{i}.request.json') for path in (serial, folder)]
         compare(qa, qb, a0['session'], b0['session'])
         row = {'case': step['case'], 'status': a['status'], 'reason': a['reason'], 'generation': a['generation'],
-               'state': canonical_hash(a['observed']), 'attempts': []}
+               'state': canonical_sha(a['observed'], lf=False), 'attempts': []}
         for s, p, frame in zip(a['attempts'], b['attempts'], qa['blocks'], strict=True):
+            require('parallel' not in s, 'serial dispatched')
             record = {'generation': p['generation'], 'charges': p.get('charges'), 'stages': p['stages']}
             if 'scope' in p:
                 record['schedule'] = check_schedule(p, width)
-                schedule = p.pop('parallel')
+                schedule = p['parallel']
                 projection = model.project(frame, a0['observed'], s)
                 _dispatch(projection['plan'], p, schedule, width)
                 record.update(roles=projection['instances'], observed=projection['observed']['callsByPrimitive'],
@@ -147,7 +153,7 @@ def _pair(lane, serial, folder, width):
             else:
                 require('parallel' not in p, 'preflight dispatched')
             row['attempts'].append(record)
-        compare(a, b, a0['session'], b0['session'])
+        compare(a, b, a0['session'], b0['session'], ignore_parallel=True)
         rows.append(row)
         a0, b0 = a, b
     return rows

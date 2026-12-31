@@ -5,12 +5,14 @@ from collections import Counter
 from copy import deepcopy
 from functools import lru_cache
 from hashlib import blake2b, file_digest, sha256
+from itertools import chain
 import json
 from pathlib import Path
 import sys
 
 # Supports the isolated, bundle-local `python3 -I -S -B` command.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nu8_reports import LEGACY_FRAME_BYTES, canonical_sha, captured, identical
 import sapling_reference as sapling
 import typed_coin_reference as coins
 import v7_authorization_reference as v7
@@ -52,17 +54,7 @@ def require(h, message):
 
 
 def exact(a, b, message):
-    require(type(a) is type(b),message)
-    if isinstance(b,dict):
-        require(a.keys()==b.keys(),message)
-        for k in b:
-            exact(a[k],b[k],message)
-    elif isinstance(b,(list,tuple)):
-        require(len(a)==len(b),message)
-        for x,y in zip(a,b):
-            exact(x,y,message)
-    else:
-        require(a==b,message)
+    require(identical(a, b), message)
 
 
 def load(p):
@@ -71,6 +63,32 @@ def load(p):
 
 def lines(p):
     return [json.loads(row) for row in p.read_bytes().splitlines()]
+
+
+def selection_replies(folder):
+    with (folder/'replies.jsonl').open('rb') as received:
+        reports = captured(received)
+        first = next(reports, None)
+        require(first is not None, 'missing initial selection observation')
+        if first.outcome is None:
+            # Earlier pinned RedJubjub packets have bounded one-frame replies.
+            for report in chain((first,), reports):
+                yield report.body
+            return
+        rows = load(folder/'identity.json')['rows']
+        with (folder/'requests.jsonl').open('rb') as sent:
+            for i, (row, report) in enumerate(zip(rows, chain((first,), reports), strict=True)):
+                q = sent.readline(LEGACY_FRAME_BYTES + 1) if i else b''
+                require(not i or (len(q) <= LEGACY_FRAME_BYTES and q.endswith(b'\n')), 'missing selection command')
+                if i:
+                    require(row[0] != 'genesis-replay', 'selection invocation order')
+                else:
+                    exact(row[0], 'genesis-replay', 'initial selection receipt')
+                exact(row[1:], [sha256(q).hexdigest(), report.copy_logical()], 'selected request and report receipt')
+                if 'operation' in report.outcome:
+                    exact(report.outcome['operation'], json.loads(q)['op'] if q else None, 'selected reported operation')
+                yield report.body
+            require(not sent.read(1), 'extra selection commands')
 
 
 def info(p):
@@ -188,7 +206,7 @@ def native_records(folder, recovery=None):
 
 def verify_recovery_packets(attempts, actual):
     def packets(rows):
-        return Counter(json.dumps(p,sort_keys=True) for p in rows)
+        return Counter(canonical_sha(p) for p in rows)
     exact(packets(actual),packets(p for a in attempts for p in a.get('recovery',[])),
           'missing or unassociated native recovery packet')
 
@@ -356,8 +374,7 @@ def verify_run(root):
     selected_state(final,raws['h604-zero'],expected)
     selection = root/'selection'
     exact(load(selection/'identity.json')['sourceRevision'],PRODUCER,'selector source identity')
-    sel = lines(selection/'replies.jsonl')
-    one,two = [r for r in sel if r['status']=='published']
+    one,two = (r for r in selection_replies(selection) if r['status']=='published')
     exact((one['height'],one['progress'],two['height'],two['progress']),(603,4,604,2),'genuine non-tip selected replacement')
     exact((one['state'],two['state']),(outcomes['parallel'][4][0],final),'selection complete child differs from acceptance')
     n = native_records(selection)
@@ -587,10 +604,9 @@ def verify_selected_history(root, old, raws, parents, frozen):
     native = native_records(selected,recovery)
     old_native = native_records(original)
     seen = set()
-    replies = lines(selected/'replies.jsonl')
-    refs = lines(original/'replies.jsonl')
-    initial,*ref_tail = refs
-    first,*tail = replies
+    tail = selection_replies(selected)
+    ref_tail = selection_replies(original)
+    first, initial = next(tail), next(ref_tail)
     session = first['owner'][0]
     origin_session = initial['owner'][0]
 
@@ -618,6 +634,7 @@ def verify_selected_history(root, old, raws, parents, frozen):
     retained = first['state']
     prior = first
     published = []
+    reached_recovery = []
     for q,r,old_q,ref in zip(lines(selected/'requests.jsonl'),tail,
                              lines(original/'requests.jsonl'),ref_tail,strict=True):
         expect_q = {**old_q,'owner':owner(old_q['owner'])}
@@ -645,13 +662,14 @@ def verify_selected_history(root, old, raws, parents, frozen):
                 exact(q['block']['sourceHex'],raw.hex(),'retained attempt original command bytes')
             verify_selected_attempt(at,prev,raw,(session,generation),received,parents[raw[4:36][::-1].hex()],
                                     native,old_native,seen,count=count,frozen=frozen.get(block_name))
+            reached_recovery.append({'recovery': at.get('recovery', [])})
             generation += 1
         if r['status']=='published':
             verify_installed_accounting(r['state'],r['attempts'][-1])
         exact(r['owner'][1],generation,'selection did not carry forward the next generation')
         prior = r
     exact(set(native),seen,'unassociated selected history native jobs')
-    verify_recovery_packets((a for r in tail for a in r['attempts']),recovery)
+    verify_recovery_packets(reached_recovery,recovery)
     exact([(r['height'],r['progress'],r['state']) for r in published],
           [(height,progress,parents[tip(raws[name])]) for name,height,progress in SELECTED_PUBLICATIONS],
           'selected too few publications or wrong non-tip continuation')
