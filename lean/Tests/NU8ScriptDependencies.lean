@@ -2884,6 +2884,7 @@ import all Zcash.Primitives.Groth16.Keys
 import all Zcash.Primitives.Groth16.ParameterWire
 import all Zcash.Primitives.Groth16.ProofWire
 import all Zcash.Primitives.Groth16.SetupKeyChecks
+import all Zcash.Primitives.Groth16.Sprout
 import all Zcash.Primitives.Groth16.Types
 import all Zcash.Primitives.Groth16.Verifier
 import all Zcash.Primitives.Groth16.Verifier.Accumulator
@@ -2945,6 +2946,7 @@ import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.Ironwood
+import all Zcash.Runtime.Historical.JoinSplitProofs
 import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.NoteTree
@@ -3006,6 +3008,8 @@ import all Zcash.Runtime.NU8RedJubjubCollector
 import all Zcash.Runtime.NU8RedJubjubProofs
 import all Zcash.Runtime.NU8RedJubjubPublication
 import all Zcash.Runtime.NU8RedPallas
+import all Zcash.Runtime.NU8Report
+import all Zcash.Runtime.NU8ReportRefinementProducer
 import all Zcash.Runtime.NU8ScriptAcceptanceIO
 import all Zcash.Runtime.NU8ScriptBackend
 import all Zcash.Runtime.NU8ScriptBackendProofs
@@ -3106,8 +3110,14 @@ import all Zcash.Validation.Historical.Ironwood.Selected
 import all Zcash.Validation.Historical.IronwoodRecoveryOwnership
 import all Zcash.Validation.Historical.IronwoodRecoveryProofs
 import all Zcash.Validation.Historical.JoinSplitMeaning
+import all Zcash.Validation.Historical.JoinSplitPlan.BytesProofs
 import all Zcash.Validation.Historical.JoinSplitPlan.Ed25519
+import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Mode
+import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Schedule
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
+import all Zcash.Validation.Historical.JoinSplitPlan.LocalGroth16
+import all Zcash.Validation.Historical.JoinSplitPlan.PackingProofs
+import all Zcash.Validation.Historical.JoinSplitPlan.SourceProofs
 import all Zcash.Validation.Historical.LocalIronwoodRecovery
 import all Zcash.Validation.Historical.LocalJoinSplit
 import all Zcash.Validation.Historical.LocalSaplingRecovery
@@ -3177,6 +3187,7 @@ import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.SigopsProofs
 import all Zcash.Validation.Historical.SigopsWireProofs
 import all Zcash.Validation.Historical.SinsemillaExchange
+import all Zcash.Validation.Historical.SproutSourceProofs
 import all Zcash.Validation.Historical.TransparentValue
 import all Zcash.Validation.Historical.TreeRoundBounds
 import all Zcash.Validation.Historical.V5PreparedContextProofs

@@ -2512,8 +2512,12 @@ import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.Protocol
 import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.NU8Compact
 import all Zcash.Runtime.NU8EconomicsProbe
+import all Zcash.Runtime.NU8Framing
 import all Zcash.Runtime.NU8Recovery
+import all Zcash.Runtime.NU8Report
+import all Zcash.Runtime.NU8ReportRefinementProducer
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.WireV7.DigestObservation
 import all Zcash.Runtime.WireV7.Transport

@@ -180,9 +180,14 @@ import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Primitives.Blake2b256.Spec
 import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
+import all Zcash.Primitives.Sha256.Batch.Exec
+import all Zcash.Primitives.Sha256.Batch.Spec
 import all Zcash.Primitives.Sha256.Spec
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.Protocol
+import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.NU8Report
+import all Zcash.Runtime.NU8ReportRefinementProducer
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.TypedCoinReport
 import all Zcash.Runtime.WireV7.AuthorizationProbe

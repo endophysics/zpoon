@@ -2773,6 +2773,8 @@ import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.Protocol
 import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.NU8Report
+import all Zcash.Runtime.NU8ReportRefinementProducer
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.TypedCoinReport
 import all Zcash.Runtime.Wire.Observation
