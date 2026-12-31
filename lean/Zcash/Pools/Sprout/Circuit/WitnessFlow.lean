@@ -18,7 +18,8 @@ attribute [local irreducible] core program lower layout system
 theorem sound_fromSlots (oldStep : OldStageCorrect) (newStep : NewStageCorrect)
     {artifact : Artifact.Validated} {a : Assignment} {p : PublicInputs}
     (checked : check artifact = true) (sat : Satisfied artifact.system a)
-    (ports : a.publicInputs = primary p) : Holds p (project a) := by
+    (ports : a.publicInputs = primary p) :
+    projectInputs layout a.get = p ∧ Holds p (project a) := by
   let r := (program none).run Build.empty
   have exactLayout : layout = r.1 := congrArg Prod.fst selected_run
   have exactSystem : artifact.system = r.2.system :=
@@ -38,6 +39,7 @@ theorem sound_fromSlots (oldStep : OldStageCorrect) (newStep : NewStageCorrect)
   have bitsEq := (multipackRows_assignment_iff p a ports ((publicWires layout).map Bit.lc)
     (publicBits (projectInputs layout a.get)) (publicBits_length _) (sem.public_evaluations one)).mp packed
   have inputEq := publicBits_injective bitsEq
+  refine ⟨inputEq, ?_⟩
   unfold project
   have chosen : (JoinSplit.selected ()).1 = layout := by unfold layout; rfl
   rw [chosen]
