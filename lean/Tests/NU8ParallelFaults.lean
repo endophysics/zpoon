@@ -263,7 +263,41 @@ private def exercises (plan : Parallel.Plan) : IO Unit := do
   let [_,last,first,_] := limitedRows | throw (IO.userError "missing bounded wave")
   check (last.joinNs ≤ first.dispatchNs) "next wave was queued before the previous wave drained"
 
-private def exchange (session : Nat) (native pq shielded : String) (b : Backend IO) : Backend IO :=
+/-- Refusal at a singleton CHECKSIG must retire the worker, not produce a
+negative VM verdict. Reissue the exact job to a fresh native session; only
+its new event list may be replayed against the original signing message. -/
+private def singletonRetry (plan : Parallel.Plan) (native : String) : IO Unit := do
+  let p := plan.owner.candidate.prepared
+  let input :: _ := Legacy.jobs p.proposal | throw (IO.userError "missing H601 legacy job")
+  let site := fun (j : Legacy.Job) => (j.occurrence, j.context.inputIndex)
+  let run := fun (path : String) => do
+    let pool ← NU8ParallelPool.create plan
+    let id := s!"{plan.owner.session}:{plan.owner.candidate.original.input.job}"
+    let .ok replies ← NU8ParallelPool.run pool "legacy" [input] site
+        (fun j => NU8ParallelVM.legacyTask path id p.request.parameters.job j) V7LegacyProbe.maxBytes
+      | throw (IO.userError "singleton task failed to join")
+    let #[row] ← rows pool | throw (IO.userError "singleton issued other jobs")
+    check (!row.speculative && (row.occurrence, row.input) == site input) "singleton task owner"
+    return (NU8ParallelVM.legacyPrefix replies, row)
+  -- The executable is a file, so a child path deterministically refuses spawn.
+  let (.error (.operational detail), refused) ← run (native ++ "/unavailable")
+    | throw (IO.userError "unavailable singleton did not report a capability failure")
+  check (detail.startsWith "script capability: " && refused.status == "operational" && refused.retainedBytes == 0)
+    "missing executable was misclassified or retained a record"
+  let (.ok attempt, retry) ← run native | throw (IO.userError "healthy singleton provider failed")
+  check (refused.joinNs ≤ retry.dispatchNs && retry.operations > refused.operations)
+    "retry preceded task retirement or reused the interruption"
+  let [record] := attempt.records | throw (IO.userError "wrong singleton response cardinality")
+  check (record.events.any fun event => match event with | .verify .. => true | _ => false)
+    "singleton did not reach the native signature check"
+  match Legacy.scan [input] [record], attempt.reported with
+  | .ok (), none => check (retry.status == "ok") "healthy task was not admitted"
+  | .error (.script tx index cause), some report =>
+    check (retry.status == "rejected" && report == (tx, index, cause)) "changed negative site on retry"
+  | _, _ => throw (IO.userError "singleton replay association, message or verdict mismatch")
+
+private def exchange (session : Nat) (native pq shielded : String) (probe : Parallel.Plan → IO Unit)
+    (b : Backend IO) : Backend IO :=
   {b with collect := fun c p => do
     if c.original.before.height + 1 == 601 then
       let k := NU8MixedShieldedWire.productionLimits
@@ -273,7 +307,7 @@ private def exchange (session : Nat) (native pq shielded : String) (b : Backend 
         shielded := ⟨k.requestBytes,k.outputBytes,k.stderrBytes,k.deadlineMs,k.itemBound⟩ }
       let plan := Parallel.Plan.ofPrepared session
         ⟨native,pq,"crates/bonsai-native/Cargo.lock",b.build,.native,shielded,"native"⟩ limits c p
-      try exercises plan catch err =>
+      try probe plan catch err =>
         IO.eprintln s!"NU8ParallelFaults: {err}"
         throw err
       b.milestone "fault-pool:checked"
@@ -368,17 +402,18 @@ public def _root_.main (args : List String) : IO Unit := do
   IO.ofExcept model
   match args with
   | ["--model"] => IO.println "NU8ParallelFaults: all bounded reply schedules and admission controls passed"
-  | ["--live",profile,init,advance,sha,blake,native,pq,binSha,lockSha,shielded] =>
+  | [mode,profile,init,advance,sha,blake,native,pq,binSha,lockSha,shielded] =>
+    unless mode == "--live" || mode == "--singleton" do throw (IO.userError "unknown live pool control")
     -- This is a separate session for the test pools, not the retained controller's session.
     let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
     NU8Acceptance.runWith ["--legacy-h600",profile,init,advance,sha,blake,native,pq,binSha,lockSha,shielded]
-      (exchange session native pq shielded) .historical
+      (exchange session native pq shielded (if mode == "--singleton" then (singletonRetry · native) else exercises)) .historical
   | "--precedence-vm" :: vectors :: faultPath :: reportPath ::
       ["--parallel","2","--legacy-h600",profile,init,advance,sha,blake,native,pq,binSha,lockSha,shielded] =>
     -- The hook only adds a component test; the real block uses its original collector.
     let probe ← vmProbe profile native pq shielded vectors faultPath reportPath
     NU8Acceptance.runWith ["--parallel","2","--legacy-h600",profile,init,advance,sha,blake,native,pq,binSha,lockSha,shielded]
       probe .historical
-  | _ => throw (IO.userError "expected --model, --live, or --precedence-vm with original vectors and providers")
+  | _ => throw (IO.userError "expected --model, --live, --singleton, or --precedence-vm with original vectors and providers")
 
 end Tests.NU8ParallelFaults
