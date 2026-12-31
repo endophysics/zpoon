@@ -1,4 +1,5 @@
 import Zcash.Runtime.Historical.MonetaryPublication
+import Zcash.Runtime.Historical.StateRecoveryPublication
 
 namespace Downstream.MonetaryPublication
 
@@ -47,6 +48,42 @@ theorem full_local_selected
   exact ⟨selected, prior, fresh, live, source, work, agreement, retains.trans fixed,
     fun block mem => ⟨opens block mem, (opens block mem).authorizedAt⟩, verified, agree,
     by simpa only [source.history.loss_zero, Int.add_zero] using value⟩
+
+open Zcash.Validation.Historical (StateInvariant) in
+/-- Monetary publication and local state installation come from one return
+of the joint Pedersen worker, with the original secure-cut premises. -/
+theorem pedersen_joint_selected
+    {p providers extended profile localSprout limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory}
+    (joint : providers.state = ⟨true, true⟩)
+    (laws : LocalIOExchanges p providers (replayBackend providers
+      (withPedersenChecks none profile localSprout (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘
+        withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ extended)) .fullLocal)
+    (keysSelected : providers.localSapling = some keys)
+    (pedersen : p.pedersen = tree) (hash : p.blake = Blake2b256.hash)
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active oldEdges oldInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
+    (ran : Returned (publishRetained providers limit
+      (withPedersenChecks none profile localSprout (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘
+        withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ extended)
+      (localSprout || providers.state.trees) (standaloneAction .fullLocal) book key) result)
+    (success : result.status = .published)
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
+    (selection : ExtractionChoice p primitives (FullLocalReplay extract))
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e) :
+    Published key result incumbent ReplaySelected selection.Chosen ∧
+      ∃ tip common fresh, key = ticket book tip ∧
+        rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
+        Suffix common fresh result.book.current.active ∧
+        ∀ e ∈ fresh, LocalStateObserved p providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) e ∧
+          (StateInvariant e.before → Installation e) := by
+  have enabled : providers.state.enabled = true := by simp [joint, Zcash.Validation.Historical.LocalState.Mode.enabled]
+  exact publishFullLocalState_of_authorizer (fun _ => pedersenState_authorizer enabled) (fun trees => by simp [trees])
+    laws keysSelected pedersen hash cut incumbent old before contenders withinCut ran success extract selection security
 
 open Zcash.Validation.Historical in
 /-- A fresh row exposed above must be the certified provider's projection

@@ -251,11 +251,12 @@ theorem publishFullLocal {p providers realize sprout limit book key result keys 
 route. The published suffix uses the same original sources and selected
 openings as the ordinary proof-local route, while its tree/recovery calls are
 proved independently of the residual native provider. -/
-theorem publishFullLocalState {p providers realize sproutMode limit book key result keys base primitives notes witnesses subsequent priorEdges priorInventory}
-    (enabled : providers.state.enabled = true)
+theorem publishFullLocalState_of_authorizer
+    {p providers realize sproutMode limit book key result keys base primitives notes witnesses subsequent priorEdges priorInventory}
+    (ownsState : ∀ b, StateAuthorizer providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome)
+      (realize b))
     (sprout : providers.state.trees = true → sproutMode = true)
-    (laws : LocalIOExchanges p providers
-      (replayBackend providers (withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ realize)) .fullLocal)
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
     (selected : providers.localSapling = some keys)
     (pedersen : p.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
     (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
@@ -267,8 +268,7 @@ theorem publishFullLocalState {p providers realize sproutMode limit book key res
     (contenders : ∀ tip ∈ eligible book,
       RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
     (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
-    (ran : Returned (publishRetained providers limit
-      (withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ realize) sproutMode (standaloneAction .fullLocal) book key) result)
+    (ran : Returned (publishRetained providers limit realize sproutMode (standaloneAction .fullLocal) book key) result)
     (success : result.status = .published)
     (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
     (selection : ExtractionChoice p primitives (FullLocalReplay extract))
@@ -281,7 +281,7 @@ theorem publishFullLocalState {p providers realize sproutMode limit book key res
         ∀ e ∈ fresh, LocalStateObserved p providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) e ∧
           (StateInvariant e.before → Installation e) := by
   obtain ⟨_,tip,common,fresh,owned,best,agreement,rewound,suffix,sources,_,seen⟩ :=
-    publishRetained_state_local enabled sprout laws before contenders ran success
+    publishRetained_state_local_of_authorizer ownsState sprout laws before contenders ran success
   have authorized := suffix.fullActions (before.rewind rewound) (fun e mem => (seen e mem).1)
   refine ⟨?_, tip,common,fresh,owned,rewound,suffix,
     fun e mem => ⟨(seen e mem).2, (seen e mem).2.monetary⟩⟩
@@ -297,6 +297,42 @@ theorem publishFullLocalState {p providers realize sproutMode limit book key res
     obtain ⟨family⟩ := authorizedFamily_of_fullLocal (p := p) (e := e) (out := out)
       same done full parent hash era (extract e scope)
     exact ⟨⟨_, _, family⟩, scope, out, same, done, full, family, rfl⟩
+
+/-- Secure-cut specialization for the plain branch worker, without a post-state decorator. -/
+theorem publishFullLocalState
+    {p providers realize sproutMode limit book key result keys base primitives notes witnesses subsequent priorEdges priorInventory}
+    (enabled : providers.state.enabled = true)
+    (sprout : providers.state.trees = true → sproutMode = true)
+    (laws : LocalIOExchanges p providers
+      (replayBackend providers
+        (withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ realize)) .fullLocal)
+    (selected : providers.localSapling = some keys)
+    (pedersen : p.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
+    (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book,
+      RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
+    (ran : Returned (publishRetained providers limit
+      (withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ realize)
+      sproutMode (standaloneAction .fullLocal) book key) result)
+    (success : result.status = .published)
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
+    (selection : ExtractionChoice p primitives (FullLocalReplay extract))
+    (security : ∀ e, ReplayScope book key result e →
+      ReplayEdgeSecurity cut incumbent key result selection e) :
+    Published key result incumbent ReplaySelected selection.Chosen ∧
+      ∃ tip common fresh, key = ticket book tip ∧
+        rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
+        Suffix common fresh result.book.current.active ∧
+        ∀ e ∈ fresh, LocalStateObserved p providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) e ∧
+          (StateInvariant e.before → Installation e) :=
+  publishFullLocalState_of_authorizer (fun _ => withState_authorizer enabled) sprout laws selected pedersen hash
+    cut incumbent old before contenders withinCut ran success extract selection security
 
 /-- Candidate checking itself never replaces the incumbent. This applies to
 both a failed candidate and a successfully stored but not yet selected one. -/

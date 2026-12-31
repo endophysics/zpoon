@@ -279,15 +279,13 @@ open Zcash.Runtime.Historical.BranchProbe
 /-- The selected replay checks every replacement edge anew, from the exact
 retained common ancestor. The proof inventories and state operations belong
 to the same installed edges, not to an earlier stored contender. -/
-theorem publishRetained_state_local {p providers realize sproutMode mode limit book key result}
-    (enabled : providers.state.enabled = true)
+theorem publishRetained_state_local_of_authorizer {p providers realize sproutMode mode limit book key result}
+    (ownsState : ∀ b, StateAuthorizer providers.state (mode.receiptMode providers.localSapling.isSome) (realize b))
     (sprout : providers.state.trees = true → sproutMode = true)
-    (laws : LocalIOExchanges p providers
-      (replayBackend providers (withState providers.state (mode.receiptMode providers.localSapling.isSome) ∘ realize)) mode)
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) mode)
     (before : RetainedProofs p LocalDecision.check mode providers.localSapling book.current.active)
     (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check mode providers.localSapling tip.path)
-    (ran : Returned (publishRetained providers limit
-      (withState providers.state (mode.receiptMode providers.localSapling.isSome) ∘ realize) sproutMode (standaloneAction mode) book key) result)
+    (ran : Returned (publishRetained providers limit realize sproutMode (standaloneAction mode) book key) result)
     (success : result.status = .published) :
     RetainedProofs p LocalDecision.check mode providers.localSapling result.book.current.active ∧
       ∃ tip base fresh, key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
@@ -301,8 +299,7 @@ theorem publishRetained_state_local {p providers realize sproutMode mode limit b
     publishM_returned (observed := fun edge =>
       LocalProofObserved p LocalDecision.check mode providers.localSapling edge ∧
         LocalStateObserved p providers.state (mode.receiptMode providers.localSapling.isSome) edge) (fun _ _ _ done =>
-      attemptWith_state_local laws (fun b => replayBackend_state_authorizer
-        (withState_authorizer (base := realize b) enabled)) sprout done)
+      attemptWith_state_local laws (fun b => replayBackend_state_authorizer (ownsState b)) sprout done)
       (publishRetained_returned.mp ran) success
   have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
   obtain ⟨member,allowed⟩ := eligible_iff.mp best.1
@@ -315,9 +312,61 @@ theorem publishRetained_state_local {p providers realize sproutMode mode limit b
   exact ⟨suffix.localProofs (before.rewind cut) (fun edge mem => (seen edge mem).1),
     tip,base,fresh,owned,greatest,agrees,cut,suffix,sources,progress,seen⟩
 
+/-- Specialization to the plain branch worker, with no post-state decorator. -/
+theorem publishRetained_state_local {p providers realize sproutMode mode limit book key result}
+    (enabled : providers.state.enabled = true)
+    (sprout : providers.state.trees = true → sproutMode = true)
+    (laws : LocalIOExchanges p providers
+      (replayBackend providers (withState providers.state (mode.receiptMode providers.localSapling.isSome) ∘ realize)) mode)
+    (before : RetainedProofs p LocalDecision.check mode providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check mode providers.localSapling tip.path)
+    (ran : Returned (publishRetained providers limit
+      (withState providers.state (mode.receiptMode providers.localSapling.isSome) ∘ realize)
+      sproutMode (standaloneAction mode) book key) result)
+    (success : result.status = .published) :
+    RetainedProofs p LocalDecision.check mode providers.localSapling result.book.current.active ∧
+      ∃ tip base fresh, key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
+        Matches result.book.current.active tip.path ∧
+        rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
+        Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+        result.progress = (replacement book tip).length ∧
+        ∀ edge ∈ fresh, LocalProofObserved p LocalDecision.check mode providers.localSapling edge ∧
+          LocalStateObserved p providers.state (mode.receiptMode providers.localSapling.isSome) edge :=
+  publishRetained_state_local_of_authorizer (fun _ => withState_authorizer enabled)
+    sprout laws before contenders ran success
+
 /-- Independent state selection also applies to the native-authorization
 branch route. Rewind restores the certified parent and every replacement
 operation is derived against that parent's actual successor state. -/
+theorem publishRetained_state_native_of_authorizer {p providers realize sproutMode limit book key result}
+    (ownsState : ∀ b, StateAuthorizer providers.state .native (realize b))
+    (sprout : providers.state.trees = true → sproutMode = true)
+    (laws : NativeStateExchanges p providers (replayBackend providers realize))
+    (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
+    (ran : Returned (publishRetained providers limit realize sproutMode none book key) result)
+    (success : result.status = .published) :
+    ∃ tip base fresh, key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
+      Matches result.book.current.active tip.path ∧
+      rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
+      Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+      result.progress = (replacement book tip).length ∧
+      ∀ edge ∈ fresh, LocalStateObserved p providers.state .native edge := by
+  obtain ⟨tip, base, fresh, picked, owned, agrees, cut, suffix, sources, seen, progress⟩ :=
+    publishM_returned (observed := LocalStateObserved p providers.state .native)
+      (fun _ _ _ done => attemptWith_state_native laws
+        (fun b => replayBackend_state_authorizer (ownsState b)) sprout done)
+      (publishRetained_returned.mp ran) success
+  have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
+  obtain ⟨member, allowed⟩ := eligible_iff.mp best.1
+  have greatest : Greatest book.tips book.limits book.current.active tip := by
+    refine ⟨member, allowed, score tip, contenders tip best.1, ?_⟩
+    intro u known policy w total
+    have allowed := eligible_iff.mpr ⟨known, policy⟩
+    rw [total_unique total (contenders u allowed)]
+    exact best.2 u allowed
+  exact ⟨tip, base, fresh, owned, greatest, agrees, cut, suffix, sources, progress, seen⟩
+
+/-- Specialization to the plain native-authorization branch worker. -/
 theorem publishRetained_state_native {p providers realize sproutMode limit book key result}
     (enabled : providers.state.enabled = true)
     (sprout : providers.state.trees = true → sproutMode = true)
@@ -331,21 +380,9 @@ theorem publishRetained_state_native {p providers realize sproutMode limit book 
       rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
       Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
       result.progress = (replacement book tip).length ∧
-      ∀ edge ∈ fresh, LocalStateObserved p providers.state .native edge := by
-  obtain ⟨tip, base, fresh, picked, owned, agrees, cut, suffix, sources, seen, progress⟩ :=
-    publishM_returned (observed := LocalStateObserved p providers.state .native)
-      (fun _ _ _ done => attemptWith_state_native laws (fun b => replayBackend_state_authorizer
-        (withState_authorizer (base := realize b) enabled)) sprout done)
-      (publishRetained_returned.mp ran) success
-  have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
-  obtain ⟨member, allowed⟩ := eligible_iff.mp best.1
-  have greatest : Greatest book.tips book.limits book.current.active tip := by
-    refine ⟨member, allowed, score tip, contenders tip best.1, ?_⟩
-    intro u known policy w total
-    have allowed := eligible_iff.mpr ⟨known, policy⟩
-    rw [total_unique total (contenders u allowed)]
-    exact best.2 u allowed
-  exact ⟨tip, base, fresh, owned, greatest, agrees, cut, suffix, sources, progress, seen⟩
+      ∀ edge ∈ fresh, LocalStateObserved p providers.state .native edge :=
+  publishRetained_state_native_of_authorizer (fun _ => withState_authorizer enabled)
+    sprout laws contenders ran success
 
 /-- No partial computed tree or recovered recipient is installed on a
 refused replay. Later work sees the identical incumbent and contenders. -/

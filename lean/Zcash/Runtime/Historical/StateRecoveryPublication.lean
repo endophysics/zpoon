@@ -45,6 +45,31 @@ theorem withPedersenChecks_state_authorizer {state authorization base selected p
   obtain ⟨produced, packet, residual, made, woven, exactRows⟩ := inner scope rows calls issued
   exact ⟨produced, packet, residual, made, woven, unchanged.trans exactRows⟩
 
+/-- Without legacy recovery the decorator can still veto later inspection,
+and replaces the Sapling exchange, but it does not change authorized rows. -/
+theorem withPedersenChecks_none_returned {profile sprout authorization base scope rows exchanges}
+    (ran : Returns ((withPedersenChecks none profile sprout authorization base).authorize scope rows) exchanges) :
+    ∃ checked, Returns (base.authorize scope rows) checked ∧ exchanges.receipts = checked.receipts := by
+  unfold withPedersenChecks at ran
+  obtain ⟨checked, issued, ran⟩ := transport_bind ran
+  obtain ⟨_, _, ran⟩ := transport_bind ran
+  exact ⟨checked, issued, (congrArg (Exchanges.receipts (m := Transport)) (pure_returns ran)).symm⟩
+
+/-- State provenance survives the exact post-state decorator for either
+recovery selection. Exchange truthfulness still belongs to the final backend. -/
+theorem pedersenState_authorizer {state authorization base recovery profile sprout}
+    (enabled : state.enabled = true) :
+    StateAuthorizer state authorization
+      (withPedersenChecks recovery profile sprout authorization (withState state authorization base)) := by
+  cases recovery with
+  | none =>
+    intro scope rows exchanges ran
+    obtain ⟨checked, issued, unchanged⟩ := withPedersenChecks_none_returned ran
+    obtain ⟨produced, packet, residual, made, woven, exactRows⟩ :=
+      withState_authorizer enabled scope rows checked issued
+    exact ⟨produced, packet, residual, made, woven, unchanged.trans exactRows⟩
+  | some _ => exact withPedersenChecks_state_authorizer (withState_authorizer enabled)
+
 /-- Read the gate from the actual worker composition used for tree-local
 validation with either old recovery selection. In particular a successful
 legacy gate cannot be derived just by checking the shorter external vector. -/

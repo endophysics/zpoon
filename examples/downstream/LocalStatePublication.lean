@@ -74,6 +74,30 @@ theorem fresh_local_replay {p providers realize sproutMode limit book key result
   exact ⟨tip, common, fresh, best, cut, suffix, fun edge mem => (seen edge mem).2,
     fun _ prior => suffix.localStateHistory (fun e mem => (seen e mem).2) prior⟩
 
+/-- The selected Pedersen worker publishes one fresh suffix. The exchange
+laws and return both use Pedersen outside the state materializer. -/
+theorem pedersen_joint_installation {p providers extended profile localSprout limit book key result}
+    (joint : providers.state = ⟨true, true⟩)
+    (laws : LocalIOExchanges p providers (replayBackend providers
+      (withPedersenChecks none profile localSprout (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘
+        withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ extended)) .fullLocal)
+    (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (ran : Returned (publishRetained providers limit
+      (withPedersenChecks none profile localSprout (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘
+        withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ extended)
+      (localSprout || providers.state.trees) (standaloneAction .fullLocal) book key) result)
+    (success : result.status = .published) :
+    ∃ common fresh, Suffix common fresh result.book.current.active ∧
+      ∀ e ∈ fresh, LocalStateObserved p providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) e ∧
+        (StateInvariant e.before → Monetary.Installation e) := by
+  have enabled : providers.state.enabled = true := by simp [joint, Mode.enabled]
+  obtain ⟨_, _, common, fresh, _, _, _, _, suffix, _, _, seen⟩ :=
+    publishRetained_state_local_of_authorizer
+      (fun _ => pedersenState_authorizer enabled) (fun trees => by simp [trees])
+      laws before contenders ran success
+  exact ⟨common, fresh, suffix, fun e mem => ⟨(seen e mem).2, (seen e mem).2.monetary⟩⟩
+
 /-- Local computation may fail without any effect on the incumbent or the
 eligible contenders; no partially advanced frontier is published. -/
 theorem refused_local_replay {providers realize sproutMode limit book key result}
