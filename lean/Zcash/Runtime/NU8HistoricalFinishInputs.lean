@@ -4,8 +4,11 @@ import all Zcash.Validation.Historical.HistoryExec
 
 public import Zcash.Runtime.NU8HistoricalFinishModel
 public import Zcash.Runtime.NU8HistoricalFinishDigests
-public import Zcash.Runtime.NU8HistoricalFinishHistory
+public import Zcash.Runtime.NU8HistoricalFinishHistorySource
+public import Zcash.Runtime.NU8HistoricalFinishTreeSource
 public import Zcash.Runtime.NU8HistoricalFinishReceipts
+public import Zcash.Runtime.NU8HistoricalFinishReceiptSource
+public import Zcash.Runtime.NU8HistoricalFinishAuthorizationSource
 public import Zcash.Validation.Historical.MixedBlockValidationProofs
 public import Zcash.Validation.Historical.NoteTreeCompleteness
 public import Zcash.Validation.Historical.SaplingTreeCompleteness
@@ -19,19 +22,6 @@ open Zcash.Validation.Historical
 open Zcash.Validation.Historical.MixedBlockValidation
 open Zcash.Primitives.Historical (Receipt)
 open Zcash.Primitives
-open Zcash.Commitments.History (Plan)
-
-/-- The selected history windows and pure two-phase reconstruction of the
-same receipt-derived completion, with independent bounds for the exact call
-ranges and node widths in each phase. -/
-def HistoryInputs (scope : MixedBlockValidation.Prepared) (result : Accepted) : Prop :=
-  ∃ windows parent next,
-    CheckedHistory.selectWindows scope.prepared = .ok windows ∧
-    CheckedHistory.planCompleted scope.prepared windows result.completion result.checked.combined = .ok parent ∧
-    Plan.eval Blake2b256.Model.hash parent = .ok next ∧
-    Plan.eval Blake2b256.Model.hash next = .ok (.ok result.after) ∧
-    HistoryStaged.PlanGeometry Blake2b256.Model.hash .parent HistoryStaged.maxRounds parent ∧
-    HistoryStaged.PlanGeometry Blake2b256.Model.hash .next HistoryStaged.maxRounds next
 
 /-- Pure source/receipt facts plus the production preflights. The receipt
 fold is over exactly the selected mode and is not an authorization verdict.
@@ -44,26 +34,17 @@ structure Inputs (m : Meaning) (mode : ReceiptMode) (job noteJob : Nat)
   receipts_eq : result.receipts = receipts
   header : HeaderSource Blake2b256.Model.hash result.checked
   fold : SourceReceiptCompletion scope.prepared (mode.jobs scope) receipts 0 result.completion
-  sigops : Sigops.agrees scope.commitments.projection scope.prepared receipts = true
-  ironwoodRecovery : IronwoodRecovery.check scope.commitments.projection scope.prepared receipts
-    result.completion.ironwoodRecovered = .ok ()
-  saplingRecovery : SaplingRecovery.check scope.commitments.projection scope.prepared receipts
-    result.completion.recovered = .ok ()
-  orchard : ∃ inputs, NoteTreeValidation.prepare scope.prepared scope.commitments.projection = .ok inputs ∧
-    Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Orchard.NoteTree.combine m.sinsemilla)
-      (NoteTreeValidation.plan inputs result.completion) = .ok result.completion
-  sapling : ∃ input, SaplingTreeValidation.prepare scope.prepared scope.commitments.projection = .ok input ∧
-    Zcash.Pools.Orchard.NoteTree.Plan.eval (Zcash.Pools.Sapling.NoteTree.combine m.pedersen)
-      (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) = .ok result.completion.sapling
-  modern : checkModernFor mode Blake2b256.Model.hash scope receipts = .ok ()
+  sigops : SigopsSource scope receipts
+  ironwoodRecovery : Ironwood.Source m.recovery scope receipts result.completion.ironwoodRecovered
+  saplingRecovery : Sapling.Source scope receipts result.completion.recovered
+  orchard : NoteSource m scope.prepared scope.commitments.projection result.completion
+  sapling : SaplingSource m scope.prepared scope.commitments.projection result.completion
+  authorization : AuthorizationSource mode scope receipts
   nonlocalSaplingBudget : mode.localSapling = false →
     ∀ receipt ∈ receipts, SaplingAuthorization.Budget scope.commitments.projection receipt
-  v4 : checkV4For mode Blake2b256.Model.hash scope receipts = .ok ()
-  script : ScriptExecution.check Blake2b256.Model.hash scope.commitments.projection scope.prepared receipts = .ok ()
-  joinSplit : ∃ inventory, JoinSplitPlan.check Sha256.hash Blake2b256.Model.hash scope.prepared
-    scope.commitments.projection receipts = .ok inventory
+  joinSplit : JoinSplitSource m scope receipts
   joinSplitBudget : JoinSplitPlan.Budget Blake2b256.Model.hash scope.prepared scope.commitments.projection
-  history : HistoryInputs scope result
+  history : HistorySource scope result
   historyJob : job < HistoryStaged.jobBound
   treeJob : noteJob < 2 ^ 64
 
@@ -83,19 +64,21 @@ private theorem mapId (f : α → β) (value : Id α) : f <$> value = f value :=
 set_option maxHeartbeats 1500000 in
 /-- The selected guarded finish returns the original accepted occurrence
 when its independent source checks and bounded plans hold. -/
-theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result) :
+theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
+    (script : ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job scope.commitments.projection
+      scope.prepared receipts = .ok ()) :
     model m mode job noteJob scope receipts = .ok result := by
-  obtain ⟨windows, parent, next, windowsEq, historyPlan, parentEval, nextEval, parentFit, nextFit⟩ := h.history
-  obtain ⟨noteInputs, notePreflight, noteEval⟩ := h.orchard
-  obtain ⟨saplingInput, saplingPreflight, saplingEval⟩ := h.sapling
-  obtain ⟨inventory, joinSplit⟩ := h.joinSplit
+  obtain ⟨windows, parent, next, windowsEq, historyPlan, parentEval, nextEval, parentFit, nextFit⟩ := h.history.plans
+  obtain ⟨noteInputs, notePreflight, noteEval⟩ := h.orchard.complete
+  obtain ⟨saplingInput, saplingPreflight, saplingEval⟩ := h.sapling.complete
+  obtain ⟨inventory, joinSplit⟩ := h.joinSplit.checked
   have ⟨foldEq, notFailed⟩ := h.fold.finishFacts
   let notes : NoteFinalization := ⟨windows, noteInputs, result.completion⟩
   have notesEq : planNotesFor mode scope receipts = .ok notes := by
     cases last : receipts.getLast? <;>
       simp [planNotesFor, windowsEq, notePreflight, NoteTreeValidation.failedAppendFor, notFailed,
-        saplingRefusedFor, last, CheckedHistory.readCompletionFor, foldEq, h.sigops,
-        h.ironwoodRecovery, h.saplingRecovery, notes, bind, Except.bind, pure, Except.pure, Except.mapError]
+        saplingRefusedFor, last, CheckedHistory.readCompletionFor, foldEq, h.sigops.checked,
+        h.ironwoodRecovery.checked, h.saplingRecovery.checked, notes, bind, Except.bind, pure, Except.pure, Except.mapError]
   have header : checkHeaderM (m := Id) ConcreteBlake.exchange job scope = .ok result.checked := by
     rw [checkHeaderM_truthful Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth]
     exact h.scope_eq ▸ headerChecked h.header
@@ -107,20 +90,18 @@ theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result) :
   rw [noteEval] at noteRun
   have modern : checkModernForM (m := Id) mode ConcreteBlake.exchange job scope receipts = .ok () := by
     cases localMode : mode.localSapling with
-    | true => simpa [checkModernForM, checkModernFor, localMode, pure] using h.modern
+    | true => simpa [checkModernForM, checkModernFor, localMode, pure] using h.authorization.modern
     | false =>
       simpa [checkModernForM, localMode] using
         SaplingAuthorization.checkM_complete Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth
           job scope.commitments.projection receipts (h.nonlocalSaplingBudget localMode)
-          (by simpa [checkModernFor, localMode] using h.modern)
+          (by simpa [checkModernFor, localMode] using h.authorization.modern)
   have v4 : checkV4ForM (m := Id) mode ConcreteBlake.exchange job scope receipts = .ok () := by
     cases localMode : mode.localSapling with
-    | true => simpa [checkV4ForM, checkV4For, localMode, pure] using h.v4
+    | true => simpa [checkV4ForM, checkV4For, localMode, pure] using h.authorization.legacy
     | false =>
       simpa [checkV4ForM, checkV4For, localMode,
-        SaplingV4.checkM_refines Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth] using h.v4
-  have script := (ScriptExecution.checkM_eq_pure Blake2b256.Model.hash ConcreteBlake.exchange
-    ConcreteBlake.exchange_truth job scope.commitments.projection scope.prepared receipts).trans h.script
+        SaplingV4.checkM_refines Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth] using h.authorization.legacy
   have joined := (JoinSplitPlan.checkM_eq_pure Sha256.hash Blake2b256.Model.hash joinSplitSha ConcreteBlake.exchange
     (Sha256.Batch.ideal_truthful _) ConcreteBlake.exchange_truth job scope.prepared scope.commitments.projection
     receipts h.joinSplitBudget).trans joinSplit

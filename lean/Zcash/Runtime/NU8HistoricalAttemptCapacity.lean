@@ -15,6 +15,8 @@ public import Zcash.Runtime.NU8HistoricalAttemptFinish
 public import Zcash.Runtime.NU8HistoricalFinishInputs
 public import Zcash.Runtime.NU8HistoricalPrepare
 public import Zcash.Runtime.NU8HistoricalAttemptAuthorize
+public import Zcash.Runtime.NU8HistoricalLocalActionSource
+public import Zcash.Runtime.NU8HistoricalLocalSaplingSource
 public import Zcash.Chain.Historical.BranchProofs
 
 @[expose] public section
@@ -35,21 +37,54 @@ def historicalReceiptMode (p : BranchProbe.Providers) (action : Option BranchPro
   | some a => a.mode.receiptMode p.localSapling.isSome
   | none => if p.localSapling.isSome then .localOnly else .native
 
-/-- The selected preauthorization is a pure check on the original scope;
-full-local mode runs this before the authorizer releases its residual jobs. -/
+/-- Full-local mode has independent source evidence before the authorizer
+releases its residual jobs. Other modes defer their separate checks. -/
 def HistoricalPreauthorization (action : Option BranchProbe.ActionPolicy)
     (scope : MixedBlockValidation.Prepared) : Prop :=
-  ∀ a, action = some a → ∃ token, Ironwood.preauthorize a.check a.mode scope = .ok token
+  ∀ a, action = some a → a.mode = .fullLocal → Ironwood.LocalAuthorization.Source a.check true scope
+
+private theorem HistoricalPreauthorization.checked
+    (source : HistoricalPreauthorization action scope) (same : action = some a) :
+    ∃ token, Ironwood.preauthorize a.check a.mode scope = .ok token := by
+  cases mode : a.mode with
+  | native | localOnly | compare => exact ⟨_, rfl⟩
+  | fullLocal =>
+    obtain ⟨inventory, checked⟩ := (source a same mode).complete
+    unfold Ironwood.preauthorize
+    split
+    · rename_i e failed; rw [checked] at failed; cases failed
+    · exact ⟨_, rfl⟩
 
 /-- Pure selected Sapling and Action obligations; the compare route retains
 its independent local comparison after ordinary completion. -/
 @[no_expose] def HistoricalLocalAuthorization (p : BranchProbe.Providers)
     (action : Option BranchProbe.ActionPolicy) (scope : MixedBlockValidation.Prepared) : Prop :=
-  match action with
-  | none => ∀ keys, p.localSapling = some keys → ∃ i, SaplingGroth16.checkLocal keys scope = .ok i
-  | some a => (∃ i, Ironwood.checkSapling p.localSapling scope = .ok i) ∧
-      (∃ i, Ironwood.checkAction a.check a.mode scope = .ok i) ∧
-      (a.mode = .compare → ∃ i, Ironwood.LocalAuthorization.run a.check scope = .ok i)
+  (∀ keys, p.localSapling = some keys → SaplingGroth16.Source keys scope) ∧
+    ∀ a, action = some a → a.mode = .localOnly ∨ a.mode = .compare →
+      Ironwood.LocalAuthorization.Source a.check false scope
+
+private theorem localSaplingChecked
+    (source : ∀ keys, keyChoice = some keys → SaplingGroth16.Source keys scope) :
+    ∃ i, Ironwood.checkSapling keyChoice scope = .ok i := by
+  cases keyChoice with
+  | none => exact ⟨none, rfl⟩
+  | some keys =>
+    obtain ⟨inventory, checked⟩ := (source keys rfl).complete
+    exact ⟨some ⟨keys,inventory⟩, by simp [Ironwood.checkSapling, checked, Except.mapError, Except.map]⟩
+
+private theorem localActionChecked {a : BranchProbe.ActionPolicy} {scope : MixedBlockValidation.Prepared}
+    (prior : HistoricalPreauthorization (some a) scope)
+    (deferred : a.mode = .localOnly ∨ a.mode = .compare → Ironwood.LocalAuthorization.Source a.check false scope) :
+    ∃ i, Ironwood.checkAction a.check a.mode scope = .ok i := by
+  cases mode : a.mode with
+  | native | compare => exact ⟨none, rfl⟩
+  | localOnly =>
+    obtain ⟨inventory, checked⟩ := (deferred (.inl mode)).complete
+    exact ⟨some inventory, by simp [Ironwood.checkAction, ← Ironwood.LocalAuthorization.runFor_proofOnly,
+      checked, Except.mapError, Functor.map, Except.map]⟩
+  | fullLocal =>
+    obtain ⟨inventory, checked⟩ := (prior a rfl mode).complete
+    exact ⟨some inventory, by simp [Ironwood.checkAction, checked, Except.mapError, Functor.map, Except.map]⟩
 
 @[no_expose] def historicalReport := @BranchProbe.reportLocal
 
@@ -71,7 +106,6 @@ structure HistoricalFinishService (m : Meaning) (p : BranchProbe.Providers)
     (capture : ScriptTrace.Capture) (cells : HistoricalCaptureCells live)
     (scope : MixedBlockValidation.Prepared) (s : World)
     (result : MixedBlockValidation.Accepted) : Prop where
-  script : (action.isSome || p.localSapling.isSome || p.script.enabled) = true → p.script.check calls.receipts = true
   localChecks : HistoricalLocalAuthorization p action scope
   inputs : HistoricalFinish.Inputs m (historicalReceiptMode p action) b.job calls.noteJob scope calls.receipts result
   turns : HistoricalFinish.Turns cells capture p m calls (historicalReceiptMode p action) b.job scope s
@@ -172,35 +206,6 @@ private theorem saplingTruth (m : Meaning) : SaplingTreeStaged.Truthful m.peders
   cases mem
   rfl
 
-private theorem HistoricalFinishService.pureFinish {m p action c x live after b calls capture scope s result}
-    {cells : HistoricalCaptureCells live}
-    (service : HistoricalFinishService m p action c x live after b calls capture cells scope s result) :
-    MixedBlockValidation.finishFor (historicalReceiptMode p action) Blake2b256.Model.hash m.sinsemilla m.pedersen
-      scope calls.receipts none = .ok result :=
-  MixedBlockValidation.finishForM_success_truthful (historicalReceiptMode p action)
-    Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth
-    ConcreteBlake.historyExchange ConcreteBlake.history_truth _ (actionTruth m) _ (saplingTruth m)
-    b.job calls.noteJob scope calls.receipts result service.inputs.selected
-
-private theorem HistoricalFinishService.source {m p action c x live after b calls capture scope s result}
-    {cells : HistoricalCaptureCells live}
-    (service : HistoricalFinishService m p action c x live after b calls capture cells scope s result)
-    (prepared : MixedBlockValidation.prepare m.sha Blake2b256.Model.hash c.active.state
-      ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok scope) :
-    MixedBlockValidation.SourceWith (historicalReceiptMode p action) m.sha Blake2b256.Model.hash c.active.state
-      ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt result :=
-  MixedBlockValidation.finishFor_success_source (historicalReceiptMode p action) m.sha Blake2b256.Model.hash
-    c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope calls.receipts result
-    (MixedBlockValidation.prepare_success_source _ _ _ _ _ _ prepared) service.pureFinish
-
-private theorem HistoricalFinishService.computed {m p action c x live after b calls capture scope s result}
-    {cells : HistoricalCaptureCells live}
-    (service : HistoricalFinishService m p action c x live after b calls capture cells scope s result) :
-    HistoricalFinish.model m (historicalReceiptMode p action) b.job calls.noteJob result.checked.scope result.receipts =
-      .ok result := by
-  rw [service.inputs.scope_eq, service.inputs.receipts_eq]
-  exact service.inputs.selected
-
 /-- The selected authorizer fixes the replay job, the receipt vector and the
 non-Script fallback. Tree realization cannot change those coordinates. -/
 private def FinishReplay (cells : HistoricalCaptureCells live) (capture : ScriptTrace.Capture)
@@ -208,6 +213,43 @@ private def FinishReplay (cells : HistoricalCaptureCells live) (capture : Script
     (scope : MixedBlockValidation.Prepared) (s : World) : Prop :=
   cells.Indexed capture 0 s ∧ CapturedReplay cells capture b.job scope ∧ calls.receipts = capture.receipts ∧
     ∃ other, calls.blake = capture.exchange other
+
+private theorem FinishReplay.script {live} {cells : HistoricalCaptureCells live}
+    (replay : FinishReplay cells capture b calls scope s) :
+    ScriptExecution.checkM (m := Id) ConcreteBlake.exchange b.job scope.commitments.projection
+      scope.prepared calls.receipts = .ok () := replay.2.2.1.symm ▸ replay.2.1.1
+
+private theorem HistoricalFinishService.pureFinish {m p action c x live after b calls capture scope s result}
+    {cells : HistoricalCaptureCells live}
+    (service : HistoricalFinishService m p action c x live after b calls capture cells scope s result)
+    (replay : FinishReplay cells capture b calls scope s) :
+    MixedBlockValidation.finishFor (historicalReceiptMode p action) Blake2b256.Model.hash m.sinsemilla m.pedersen
+      scope calls.receipts none = .ok result :=
+  MixedBlockValidation.finishForM_success_truthful (historicalReceiptMode p action)
+    Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth
+    ConcreteBlake.historyExchange ConcreteBlake.history_truth _ (actionTruth m) _ (saplingTruth m)
+    b.job calls.noteJob scope calls.receipts result (service.inputs.selected replay.script)
+
+private theorem HistoricalFinishService.source {m p action c x live after b calls capture scope s result}
+    {cells : HistoricalCaptureCells live}
+    (service : HistoricalFinishService m p action c x live after b calls capture cells scope s result)
+    (replay : FinishReplay cells capture b calls scope s)
+    (prepared : MixedBlockValidation.prepare m.sha Blake2b256.Model.hash c.active.state
+      ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok scope) :
+    MixedBlockValidation.SourceWith (historicalReceiptMode p action) m.sha Blake2b256.Model.hash c.active.state
+      ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt result :=
+  MixedBlockValidation.finishFor_success_source (historicalReceiptMode p action) m.sha Blake2b256.Model.hash
+    c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope calls.receipts result
+    (MixedBlockValidation.prepare_success_source _ _ _ _ _ _ prepared) (service.pureFinish replay)
+
+private theorem HistoricalFinishService.computed {m p action c x live after b calls capture scope s result}
+    {cells : HistoricalCaptureCells live}
+    (service : HistoricalFinishService m p action c x live after b calls capture cells scope s result)
+    (replay : FinishReplay cells capture b calls scope s) :
+    HistoricalFinish.model m (historicalReceiptMode p action) b.job calls.noteJob result.checked.scope result.receipts =
+      .ok result := by
+  rw [service.inputs.scope_eq, service.inputs.receipts_eq]
+  exact service.inputs.selected replay.script
 
 private theorem HistoricalFinishService.bound {m p action c x live after b calls capture scope s result}
     {cells : HistoricalCaptureCells live}
@@ -217,10 +259,8 @@ private theorem HistoricalFinishService.bound {m p action c x live after b calls
       HistoricalAt (cells.Indexed capture capture.replies.size) s
         (MixedBlockValidation.finishBoundM (historicalReceiptMode p action)
           calls.blake calls.history calls.note calls.sapling b.job calls.noteJob scope calls.receipts none) (.ok bound) := by
+  have selected := service.inputs.selected replay.script
   obtain ⟨entry, replayed, rows, other, exchange⟩ := replay
-  have scriptOK := (ScriptExecution.checkM_eq_pure Blake2b256.Model.hash ConcreteBlake.exchange
-    ConcreteBlake.exchange_truth b.job scope.commitments.projection scope.prepared calls.receipts).trans service.inputs.script
-  have selected := service.inputs.selected
   unfold HistoricalFinish.model MixedBlockValidation.finishForM at selected
   change Except.map Subtype.val _ = .ok result at selected
   generalize eq : MixedBlockValidation.finishBoundM (m := Id) (historicalReceiptMode p action)
@@ -230,7 +270,7 @@ private theorem HistoricalFinishService.bound {m p action c x live after b calls
   | error => cases selected
   | ok bound =>
     exact ⟨bound, Except.ok.inj selected,
-      HistoricalFinish.finishBound service.turns entry replayed exchange rows scriptOK eq⟩
+      HistoricalFinish.finishBound service.turns entry replayed exchange rows eq⟩
 
 private theorem localSaplingTurn {m p c x live after b calls capture scope s result keys}
     {cells : HistoricalCaptureCells live}
@@ -241,9 +281,7 @@ private theorem localSaplingTurn {m p c x live after b calls capture scope s res
         (SaplingGroth16.finishLocalM keys calls.blake calls.history calls.note calls.sapling
           b.job calls.noteJob scope calls.receipts none) (.ok out) := by
   obtain ⟨bound,same,ran⟩ := service.bound replay
-  have h := service.localChecks
-  unfold HistoricalLocalAuthorization at h
-  obtain ⟨inventory,authorized⟩ := h keys hk
+  obtain ⟨inventory,authorized⟩ := (service.localChecks.1 keys hk).complete
   simp only [historicalReceiptMode,hk,Option.isSome_some,↓reduceIte] at ran
   refine ⟨⟨bound.val,bound.property.symm ▸ inventory⟩,same,?_⟩
   unfold SaplingGroth16.finishLocalM SaplingGroth16.sproutGuard
@@ -253,21 +291,23 @@ private theorem localSaplingTurn {m p c x live after b calls capture scope s res
 private theorem localActionTurn {m p a c x live after b calls capture scope s result}
     {cells : HistoricalCaptureCells live}
     (service : HistoricalFinishService m p (some a) c x live after b calls capture cells scope s result)
+    (preauth : HistoricalPreauthorization (some a) scope)
     (replay : FinishReplay cells capture b calls scope s) :
     ∃ out : Ironwood.Finished a.check, out.result = result ∧
       HistoricalAt (cells.Indexed capture capture.replies.size) s
         (Ironwood.finishLocalProofsM a.check a.mode p.localSapling calls.blake calls.history
           calls.note calls.sapling b.job calls.noteJob scope calls.receipts none) (.ok out) := by
   obtain ⟨bound,same,ran⟩ := service.bound replay
-  have h := service.localChecks
-  unfold HistoricalLocalAuthorization at h
-  obtain ⟨⟨sapling,hsapling⟩,⟨proof,hproof⟩,compare⟩ := h
+  obtain ⟨sapling,hsapling⟩ := localSaplingChecked service.localChecks.1
+  have deferred := service.localChecks.2 a rfl
+  obtain ⟨proof,hproof⟩ := localActionChecked preauth deferred
   have completed : ∃ out : Ironwood.Finished a.check,
       Ironwood.complete a.mode sapling proof (.ok bound) = .ok out ∧ out.result = result := by
     by_cases hc : a.mode = .compare
-    · obtain ⟨e,he⟩ := compare hc
+    · obtain ⟨e,he⟩ := (deferred (.inr hc)).complete
       exact ⟨⟨bound.val,bound.property.symm ▸ sapling,bound.property.symm ▸ some e⟩,
-        by simp [Ironwood.complete,hc,he,Except.bind,Except.mapError,bind,pure,Except.pure],same⟩
+        by simp [Ironwood.complete,hc,← Ironwood.LocalAuthorization.runFor_proofOnly,he,
+          Except.bind,Except.mapError,bind,pure,Except.pure],same⟩
     · exact ⟨⟨bound.val,bound.property.symm ▸ sapling,bound.property.symm ▸ proof⟩,
         by simp [Ironwood.complete,hc,Except.bind,Except.mapError,bind,pure,Except.pure],same⟩
   obtain ⟨out,hout,exactResult⟩ := completed
@@ -298,6 +338,7 @@ private theorem runSelected {m p action c x live after b w scope t u calls captu
     (preauth : HistoricalPreauthorization action scope)
     (authorize : (b.authorize scope x.receipts).run t = .ok (.ok calls) u)
     (finish : HistoricalFinishService m p action c x live after b calls capture cells scope u result)
+    (gate : p.script.check calls.receipts = true)
     (inspection : calls.inspect = historicalInspect p capture)
     (replay : FinishReplay cells capture b calls scope u) :
     ∃ (ok : Branch.Checked c x), ∃ v,
@@ -321,7 +362,6 @@ private theorem runSelected {m p action c x live after b w scope t u calls captu
       · simp only [↓reduceIte]
         unfold Branch.validateScriptsM
         refine transportRun prepare (transportRun authorize ?_)
-        have gate := finish.script (by simp [hk,enabled])
         simp only [gate,↓reduceIte]
         exact transportRun finished (transportRun inspected rfl)
     | some keys =>
@@ -332,20 +372,18 @@ private theorem runSelected {m p action c x live after b w scope t u calls captu
       apply transportRun prepare
       dsimp only
       apply transportRun authorize
-      have gate := finish.script (by simp [hk])
       simp only [gate,↓reduceIte]
       rw [← same] at inspected
       exact transportRun finished (transportRun inspected rfl)
   | some a =>
-    obtain ⟨token,authorized⟩ := preauth a rfl
-    obtain ⟨out,same,_,i,finished,rfl,hi⟩ := localActionTurn finish replay
+    obtain ⟨token,authorized⟩ := preauth.checked rfl
+    obtain ⟨out,same,_,i,finished,rfl,hi⟩ := localActionTurn finish preauth replay
     obtain ⟨_,v,inspected,rfl,hv⟩ := inspectActual (result := result) inspection hi
     refine ⟨Branch.Checked.ofLocalProofs out,v,?_,same,hv,i,inspected⟩
     unfold Branch.validateLocalProofsM
     apply transportRun prepare
     simp only [Bool.false_eq_true,↓reduceIte,authorized]
     apply transportRun authorize
-    have gate := finish.script (by simp)
     simp only [gate,↓reduceIte,Ironwood.finishPreauthorizedM_eq token]
     rw [← same] at inspected
     exact transportRun finished (transportRun inspected rfl)
@@ -372,6 +410,42 @@ private theorem attemptRun {p limit use action c x s w v f} {original : Branch.B
 
 /-- At the actual attempt world, execute the original historical checker
 and preserve its exact selected finish together with source provenance. -/
+theorem historical_attempt_prepared_complete {m p use action c x s live after limit}
+    (service : HistoricalAttemptService m p use action c x s live after)
+    (budget : c.generation < limit) (atStart : live s) :
+    At (BranchProbe.attemptWith p limit use false action c x) s (fun r t =>
+      live t ∧ ∃ ok, r = .ok ok ∧ after (Branch.install ok).active ∧
+        MixedBlockValidation.SourceWith (historicalReceiptMode p action) m.sha Blake2b256.Model.hash c.active.state
+          ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt ok.result ∧
+        MixedBlockValidation.prepare m.sha Blake2b256.Model.hash c.active.state
+          ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok ok.result.checked.scope ∧
+        ∃ job noteJob, HistoricalFinish.model m (historicalReceiptMode p action) job noteJob ok.result.checked.scope
+          ok.result.receipts = .ok ok.result) := by
+  obtain ⟨original,w,host,hw⟩ := (service.backend atStart).run (historicalProofMode action)
+  obtain ⟨scope,prepared,preauth⟩ := service.prepare original w host hw
+  obtain ⟨_,t,hprep,rfl,ht⟩ := prepared.run hw
+  obtain ⟨adapt,jobEq,realized,turns⟩ := service.authorize original w scope t host hprep ht preauth
+  obtain ⟨_,u,hauth,_,base,capture,rfl,inspection,exchange,rows,gate,_order,cells,entry,replay,result,finish,report⟩ :=
+    historical_backend_authorize host service.concrete service.ordinary turns
+  have reached : ((use original).authorize scope x.receipts).run t = .ok (.ok (adapt.apply base)) u := by
+    rw [realized]
+    exact bind_run hauth rfl
+  have replay : FinishReplay cells capture (use original) (adapt.apply base) scope u :=
+    ⟨entry, jobEq.symm ▸ replay, rows, original.blake, exchange⟩
+  obtain ⟨ok,v,checked,same,hv,inspected⟩ := runSelected hprep preauth reached finish gate inspection replay
+  obtain ⟨⟨⟩,f,reported,hf⟩ := report ok v same inspected hv
+  refine ⟨.ok ok,f,attemptRun budget host checked reported,hf,ok,rfl,?_,?_,?_,?_⟩
+  · change after ⟨ok.result.after,⟨c.generation+1,x.source,c.active.state,ok.result⟩ :: c.active.records⟩
+    rw [same]
+    exact finish.after
+  · rw [same]
+    exact finish.source replay prepared.source
+  · rw [same, finish.inputs.scope_eq]
+    exact prepared.source
+  · rw [same]
+    exact ⟨(use original).job,base.noteJob,finish.computed replay⟩
+
+/-- The selected worker returns the same occurrence as its concrete model. -/
 theorem historical_attempt_model_complete {m p use action c x s live after limit}
     (service : HistoricalAttemptService m p use action c x s live after)
     (budget : c.generation < limit) (atStart : live s) :
@@ -380,28 +454,9 @@ theorem historical_attempt_model_complete {m p use action c x s live after limit
         MixedBlockValidation.SourceWith (historicalReceiptMode p action) m.sha Blake2b256.Model.hash c.active.state
           ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt ok.result ∧
         ∃ job noteJob, HistoricalFinish.model m (historicalReceiptMode p action) job noteJob ok.result.checked.scope
-          ok.result.receipts = .ok ok.result) := by
-  obtain ⟨original,w,host,hw⟩ := (service.backend atStart).run (historicalProofMode action)
-  obtain ⟨scope,prepared,preauth⟩ := service.prepare original w host hw
-  obtain ⟨_,t,hprep,rfl,ht⟩ := prepared.run hw
-  obtain ⟨adapt,jobEq,realized,turns⟩ := service.authorize original w scope t host hprep ht preauth
-  obtain ⟨_,u,hauth,_,base,capture,rfl,inspection,exchange,rows,cells,entry,replay,result,finish,report⟩ :=
-    historical_backend_authorize host service.concrete service.ordinary turns
-  have reached : ((use original).authorize scope x.receipts).run t = .ok (.ok (adapt.apply base)) u := by
-    rw [realized]
-    exact bind_run hauth rfl
-  have replay : FinishReplay cells capture (use original) (adapt.apply base) scope u :=
-    ⟨entry, jobEq.symm ▸ replay, rows, original.blake, exchange⟩
-  obtain ⟨ok,v,checked,same,hv,inspected⟩ := runSelected hprep preauth reached finish inspection replay
-  obtain ⟨⟨⟩,f,reported,hf⟩ := report ok v same inspected hv
-  refine ⟨.ok ok,f,attemptRun budget host checked reported,hf,ok,rfl,?_,?_,?_⟩
-  · change after ⟨ok.result.after,⟨c.generation+1,x.source,c.active.state,ok.result⟩ :: c.active.records⟩
-    rw [same]
-    exact finish.after
-  · rw [same]
-    exact finish.source prepared.source
-  · rw [same]
-    exact ⟨(use original).job,base.noteJob,finish.computed⟩
+          ok.result.receipts = .ok ok.result) :=
+  (historical_attempt_prepared_complete service budget atStart).weaken
+    (fun _ _ ⟨ht, ok, eq, installed, source, _, model⟩ => ⟨ht, ok, eq, installed, source, model⟩)
 
 theorem historical_attempt_complete {m p use action c x s live after limit}
     (service : HistoricalAttemptService m p use action c x s live after)

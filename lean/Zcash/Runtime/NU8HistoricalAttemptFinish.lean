@@ -234,8 +234,6 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
     (entry : cells.Indexed capture 0 s) (replay : CapturedReplay cells capture job scope)
     {other : List Request → BranchProbe.Transport (List Reply)}
     (exchange : calls.blake = capture.exchange other) (rows : calls.receipts = capture.receipts)
-    (scriptOK : ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job scope.commitments.projection
-      scope.prepared calls.receipts = .ok ())
     {out : MixedBlockValidation.BoundAccepted scope}
     (success : MixedBlockValidation.finishBoundM (m := Id) mode ConcreteBlake.exchange ConcreteBlake.historyExchange
         (NoteTreeStaged.idealExchange m.sinsemilla) (SaplingTreeStaged.idealExchange m.pedersen)
@@ -269,7 +267,8 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
     cases token
     have entered := entered.2 u hu alive
     rw [ha] at entered
-    have scripted := replay other u (rows ▸ scriptOK) alive
+    have scriptOK := rows.symm ▸ replay.1
+    have scripted := replay.2 other u alive
     rw [← exchange, ← rows] at scripted
     rw [scriptOK] at passed
     apply mapStage _ scripted passed

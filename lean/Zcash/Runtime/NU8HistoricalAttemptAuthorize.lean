@@ -223,8 +223,8 @@ private theorem historical_backend_authorize_eval {p mode b start allocated scop
 delivery. It records exactly the representation used by the local replay. -/
 def CapturedReplay {live : World → Prop} (cells : HistoricalCaptureCells live) (script : ScriptTrace.Capture)
     (job : Nat) (scope : MixedBlockValidation.Prepared) : Prop :=
+  ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job scope.commitments.projection scope.prepared script.receipts = .ok () ∧
   ∀ (other : List Request → BranchProbe.Transport (List Reply)) s,
-    ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job scope.commitments.projection scope.prepared script.receipts = .ok () →
     cells.Indexed script 0 s → HistoricalAt (cells.Indexed script script.replies.size) s
       (ScriptExecution.checkM (script.exchange other) job scope.commitments.projection scope.prepared script.receipts) (.ok ())
 
@@ -241,6 +241,10 @@ def HistoricalCaptureTurns (m : Meaning) (p : BranchProbe.Providers) (job : Nat)
       (∀ backend, owns backend → ∀ w, live w →
         At backend.stop w (fun _ t => live t ∧ Preserves cells.Holds w t)) ∧
       ExactSuccessfulReceipts jobs original ∧ (∀ r ∈ original, r.scriptExecution = none) ∧
+      ScriptSites scope.commitments.projection original ∧
+      ProfileAgreement p.script m.transparent.script ∧
+      SuccessfulDrives (VMFact m.sha raw scope.commitments.projection scope.prepared m.transparent.script job p.script)
+        original ∧
       ReceiptInventory (VMFact m.sha raw scope.commitments.projection scope.prepared m.transparent.script job p.script)
         scope.commitments.projection scope.prepared false original receipts replies hash160 ∧
       (∀ backend, owns backend → HistoricalPrimitiveDelivery cells backend m.sha raw
@@ -253,14 +257,16 @@ theorem HistoricalCaptureTurns.run {m p job raw scope original jobs live s post}
     (turns : HistoricalCaptureTurns m p job raw scope original jobs live s post) :
     At (ScriptTrace.capture p.note.path job scope.commitments.projection scope.prepared original true false p.script jobs) s
       (fun script t => live t ∧ (p.script.enabled && !script.shaBound script.receipts) = false ∧
+        p.script.check script.receipts = true ∧ script.receipts.map Receipt.job = jobs ∧
         ∃ cells : HistoricalCaptureCells live, cells.Indexed script 0 t ∧
           CapturedReplay cells script job scope ∧ post script cells t) := by
-  obtain ⟨cells,owns,receipts,replies,hash160,start,retire,native,clean,inventory,delivery,tail⟩ := turns
+  obtain ⟨cells,owns,receipts,replies,hash160,start,retire,native,clean,sites,profile,legal,inventory,delivery,tail⟩ := turns
   let service := HistoricalCaptureService.ofVM (path := p.note.path) cells owns retire native inventory delivery
   refine (service.capture s start).weaken ?_
   intro script w ⟨hr,hb,concrete,sha,hh,hpos,hmismatch,hw⟩
-  exact ⟨hw, inventory.capture_shaBound clean script hr sha hh, cells, ⟨hpos, hmismatch, hw⟩,
-    fun other s success entry => inventory.replay clean cells script hr hb concrete other success entry,
+  exact ⟨hw, inventory.capture_shaBound clean script hr sha hh, hr ▸ inventory.profileChecked clean profile,
+    hr ▸ inventory.jobs.trans (ordered_successful native).2, cells, ⟨hpos, hmismatch, hw⟩,
+    inventory.replay clean sites legal cells script hr hb concrete,
     tail script w hr hb concrete sha hh ⟨hpos, hmismatch, hw⟩⟩
 
 /-- Availability at the source-normalized receipt plan, reached tree job
@@ -287,6 +293,7 @@ theorem historical_backend_authorize {m p mode b start allocated raw scope rows 
     At (b.authorize scope rows).run s (fun r t =>
       live t ∧ ∃ calls script, r = .ok calls ∧ calls.inspect = historicalInspect p script ∧
         calls.blake = script.exchange b.blake ∧ calls.receipts = script.receipts ∧
+        p.script.check calls.receipts = true ∧ calls.receipts.map Receipt.job = historicalJobs p mode scope ∧
         ∃ cells : HistoricalCaptureCells live, cells.Indexed script 0 t ∧
           CapturedReplay cells script b.job scope ∧ post calls script cells t) := by
   apply historical_backend_authorize_eval host
@@ -298,10 +305,10 @@ theorem historical_backend_authorize {m p mode b start allocated raw scope rows 
   refine ⟨saplingJob,hu,?_⟩
   rw [concrete]
   refine capture.run.weaken ?_
-  intro script v ⟨hv, associated, cells, ⟨pos, flag, _⟩, replay, rounds⟩
+  intro script v ⟨hv, associated, checked, order, cells, ⟨pos, flag, _⟩, replay, rounds⟩
   refine ⟨hv,?_⟩
   simp only [historicalChallenge,ordinary]
   exact At.pure ⟨hv, associated, rounds.weaken (fun _ _ ⟨hz, frame, next⟩ =>
-    ⟨hz, rfl, rfl, rfl, cells, ⟨frame _ _ _ pos, frame _ _ _ flag, hz⟩, replay, next⟩)⟩
+    ⟨hz, rfl, rfl, rfl, checked, order, cells, ⟨frame _ _ _ pos, frame _ _ _ flag, hz⟩, replay, next⟩)⟩
 
 end Zcash.Runtime.NU8Capacity

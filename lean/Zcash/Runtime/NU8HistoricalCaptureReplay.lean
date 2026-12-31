@@ -5,6 +5,8 @@ import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.Historical.ScriptBackend
 public import Zcash.Runtime.NU8HistoricalCaptureVM
 public import Zcash.Runtime.NU8HistoricalAttemptTrees
+public import Zcash.Runtime.NU8HistoricalFinishDigests
+public import Zcash.Validation.Historical.ScriptExecutionProofs
 
 @[expose] public section
 
@@ -155,57 +157,240 @@ private theorem eraseLaws : RecordLaws Erases where
     change (g (b initial).1 (b initial).2).1 = f a
     rw [next, same]
 
-private theorem recordStepBatches (job : Nat) (j : Job) (tx : ScriptDigest.TxView)
-    (input : Nat) (profile : ScriptLocal.Profile) (ordinal : Nat) (c : NU8HistoricalVMService.TraceCells)
-    (trial : VM.Trial) (digest : ByteArray) (accepted : Bool) :
-    (recordEvent job j tx input profile ordinal (.verify trial digest accepted) c).batches =
-      (ScriptDigest.messageM recordBlake job j.txIndex tx j.previousOutputs input ordinal trial c.batches).2 := by
-  simp only [recordEvent, NU8HistoricalVMService.verifyRecord]
-  split <;> rfl
+private theorem recordedMessage (job txIndex input ordinal : Nat) (tx : ScriptDigest.TxView)
+    (previous : List Output) (trial : VM.Trial) (prior : ReplyStream) :
+    (ScriptDigest.messageM recordBlake job txIndex tx previous input ordinal trial prior).1 =
+      ScriptDigest.message Model.hash tx previous input trial := by
+  refine (records_message eraseLaws (exchange := ConcreteBlake.exchange) (fun _ _ _ => rfl)
+    job txIndex tx previous input ordinal trial prior).trans ?_
+  cases chosen : ScriptDigest.plan tx previous input trial with
+  | error e => rw [ScriptDigest.messageM, ScriptDigest.message, chosen]; rfl
+  | ok plan =>
+    cases plan with
+    | sprout bytes => rw [ScriptDigest.messageM, ScriptDigest.message, chosen]; rfl
+    | zip view ctx =>
+      rw [ScriptDigest.messageM, chosen, ScriptDigest.message, chosen]
+      change (Zcash.Transaction.SignatureDigest.ScriptZip.digestM (m := Id) ConcreteBlake.exchange
+        job txIndex (ScriptDigest.signingRequest input ordinal) view ctx >>= _) = _
+      rw [Zcash.Transaction.SignatureDigest.ScriptZip.digestM_eq Model.hash ConcreteBlake.exchange
+        ConcreteBlake.exchange_truth]
+      simp only [bind, Except.bind]
+      cases Zcash.Transaction.SignatureDigest.ScriptZip.digest Model.hash view ctx <;> rfl
+    | modern node =>
+      rw [ScriptDigest.messageM_modern_complete Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth
+        job txIndex tx previous input ordinal trial chosen, ScriptDigest.message, chosen]
+      rfl
 
+/-- At every verification, the source message selects the same hash demand
+as the recorder. Its SHA row (if any) is consumed at this exact position. -/
 private theorem checkedEvents (job : Nat) (j : Job) (tx : ScriptDigest.TxView)
-    (input : Nat) (profile : ScriptLocal.Profile) (ordinal : Nat) (events signing : List VM.Event)
-    (c : NU8HistoricalVMService.TraceCells)
-    (success : (ScriptDigest.checkFromM recordBlake job j.txIndex tx j.previousOutputs input ordinal events signing c.batches).1 = .ok ()) :
-    (ScriptDigest.checkFromM recordBlake job j.txIndex tx j.previousOutputs input ordinal events signing c.batches).2 =
-      (record job j tx input profile ordinal events c).batches := by
-  induction events generalizing ordinal signing c with
-  | nil => cases signing <;> rfl
-  | cons e rest ih =>
-    rw [record]
-    cases e with
-    | attempt => exact ih _ _ _ success
+    (input : Nat) (profile : ScriptLocal.Profile) (ordinal : Nat) (events : List VM.Event)
+    (prior : ReplyStream) (p : VM.Primitives) (wire : tx.Wire)
+    (source : ∀ t d b, VM.Event.verify t d b ∈ events →
+      ScriptDigest.DigestSpec Model.hash p tx j.previousOutputs input t d) :
+    let finish := record job j tx input profile ordinal events ⟨prior, #[], #[]⟩
+    ScriptDigest.checkFromM recordBlake job j.txIndex tx j.previousOutputs input ordinal events
+      finish.signing.toList prior = (.ok (), finish.batches) := by
+  induction events generalizing ordinal prior with
+  | nil => rfl
+  | cons event rest ih =>
+    have later := fun t d b mem => source t d b (List.mem_cons_of_mem _ mem)
+    cases event with
+    | attempt =>
+      exact ih (ordinal + 1) prior later
     | hash site alg bytes output =>
-      have eq : (recordEvent job j tx input profile ordinal (.hash site alg bytes output) c).batches = c.batches := by
-        simp only [recordEvent, NU8HistoricalVMService.retainHash]
-        split <;> rfl
-      have tail := ih (ordinal+1) signing (recordEvent job j tx input profile ordinal (.hash site alg bytes output) c)
-        (by simpa only [eq, ScriptDigest.checkFromM] using success)
-      simpa only [eq, ScriptDigest.checkFromM] using tail
+      simp only [record, recordEvent, NU8HistoricalVMService.retainHash]
+      split
+      · have restOk := ih (ordinal + 1) prior later
+        rw [NU8HistoricalVMService.record_append job j tx input profile (ordinal + 1) rest prior #[] _]
+        rw [NU8HistoricalVMService.record_append job j tx input profile (ordinal + 1) rest prior #[] #[]] at restOk
+        exact restOk
+      · exact ih (ordinal + 1) prior later
     | verify trial digest accepted =>
-      let stage := ScriptDigest.messageM recordBlake job j.txIndex tx j.previousOutputs input ordinal trial c.batches
-      let tail (res : Except ScriptDigest.Error ScriptDigest.Demand) : StateM ReplyStream (Except ScriptDigest.Error Unit) :=
-        match res with
-        | .error e => pure (.error e)
-        | .ok demand => match ScriptDigest.consume trial digest signing demand with
-          | .error e => pure (.error e)
-          | .ok more => ScriptDigest.checkFromM recordBlake job j.txIndex tx j.previousOutputs input (ordinal+1) rest more
-      have unrolled :
-          ScriptDigest.checkFromM recordBlake job j.txIndex tx j.previousOutputs input ordinal
-              (.verify trial digest accepted :: rest) signing c.batches =
-            tail stage.1 stage.2 := by rw [ScriptDigest.checkFromM]; rfl
-      rw [unrolled] at success ⊢
-      cases res : stage.1 with
-      | error => simp only [tail, res] at success; cases success
-      | ok demand =>
-        cases consumed : ScriptDigest.consume trial digest signing demand with
-        | error => simp only [tail, res, consumed] at success; cases success
-        | ok more =>
-          simp only [tail, res, consumed] at success ⊢
-          have eq := recordStepBatches job j tx input profile ordinal c trial digest accepted
-          have done := ih (ordinal+1) more (recordEvent job j tx input profile ordinal (.verify trial digest accepted) c)
-            (by simpa only [eq] using success)
-          simpa only [eq] using done
+      obtain ⟨demand, made, value⟩ := (ScriptDigest.message_iff wire).mpr
+        (source trial digest accepted List.mem_cons_self)
+      let stage := ScriptDigest.messageM recordBlake job j.txIndex tx j.previousOutputs input ordinal trial prior
+      have head : stage.1 = .ok demand := (recordedMessage job j.txIndex input ordinal tx
+        j.previousOutputs trial prior).trans made
+      have restOk := ih (ordinal + 1) stage.2 later
+      let finish := record job j tx input profile (ordinal + 1) rest
+        (NU8HistoricalVMService.verifyRecord trial digest ⟨prior, #[], #[]⟩ stage)
+      simp only [ScriptDigest.checkFromM]
+      change (let (ans, state) := stage;
+        (match ans with
+        | .error e => (pure (Except.error e) : StateM ReplyStream (Except ScriptDigest.Error Unit))
+        | .ok computed =>
+          match ScriptDigest.consume trial digest finish.signing.toList computed with
+          | .error e => (pure (Except.error e) : StateM ReplyStream (Except ScriptDigest.Error Unit))
+          | .ok remaining => ScriptDigest.checkFromM recordBlake job j.txIndex tx j.previousOutputs input
+            (ordinal + 1) rest remaining) state) = (Except.ok (), finish.batches)
+      dsimp only [finish, NU8HistoricalVMService.verifyRecord]
+      generalize stage = answer at head restOk ⊢
+      obtain ⟨observed, batches⟩ := answer
+      change observed = .ok demand at head
+      subst observed
+      cases demand with
+      | ready d =>
+        have same : d.val = digest := value
+        simpa only [ScriptDigest.consume, same, ↓reduceIte] using restOk
+      | sha256d bytes =>
+        have width : digest.size = 32 := value ▸ (p.hash .hash256 bytes).property
+        rw [NU8HistoricalVMService.record_append job j tx input profile (ordinal + 1) rest batches
+          (#[].push (.hash trial.candidate.site .hash256 bytes digest)) #[]]
+        rw [NU8HistoricalVMService.record_append job j tx input profile (ordinal + 1) rest batches #[] #[]] at restOk
+        simpa only [Array.toList_append, Array.empty_append, Array.toList_push, Array.toList_empty,
+          List.nil_append, List.singleton_append, ScriptDigest.consume, width, and_self, ↓reduceIte] using restOk
+
+/-- The selected local owners agree with the same primitive interpretation as
+the VM. Unowned calls (including residual HASH160) remain independent. -/
+structure ProfileAgreement (profile : ScriptLocal.Profile) (p : VM.Primitives) : Prop where
+  hash : ∀ owned, profile.hash = some owned → ∀ algorithm input, (p.hash algorithm input).val = (owned algorithm input).val
+  sha256 : profile.enabled = true → profile.hash = none →
+    ∀ bytes, (p.hash .sha256 bytes).val = (Zcash.Primitives.Sha256.hash bytes).val
+  hash256 : profile.enabled = true → profile.hash = none →
+    ∀ bytes, (p.hash .hash256 bytes).val = (Zcash.Primitives.Sha256.double bytes).val
+  verify : ∀ owned, profile.verify = some owned → ∀ key der digest, p.verify key der digest = owned key der digest
+
+private def EventMeaning (p : VM.Primitives) (event : VM.Event) : Prop :=
+  VM.Meaning p event ∧ match event with
+  | .verify _ digest _ => digest.size = 32
+  | _ => True
+
+private theorem ProfileAgreement.event {profile p event} (source : ProfileAgreement profile p)
+    (enabled : profile.enabled = true) (exactEvent : EventMeaning p event) : profile.eventCheck event = true := by
+  obtain ⟨truth, width⟩ := exactEvent
+  cases event with
+  | attempt => rfl
+  | hash site algorithm input output =>
+    cases owned : profile.hash with
+    | none =>
+      cases algorithm <;> simp only [ScriptLocal.Profile.eventCheck, owned, ScriptSha.eventCheck]
+      case sha256 =>
+        change output = (p.hash .sha256 input).val at truth
+        simp [truth, source.sha256 enabled owned]
+      case hash256 =>
+        change output = (p.hash .hash256 input).val at truth
+        simp [truth, source.hash256 enabled owned]
+    | some hash =>
+      change output = (p.hash algorithm input).val at truth
+      simp [ScriptLocal.Profile.eventCheck, owned, truth, source.hash hash owned]
+  | verify trial digest result =>
+    cases owned : profile.verify with
+    | none => simp [ScriptLocal.Profile.eventCheck, owned]
+    | some verify =>
+      change digest.size = 32 at width
+      change result = p.verify trial.candidate.key trial.der digest at truth
+      simp [ScriptLocal.Profile.eventCheck, owned, width, truth, source.verify verify owned]
+
+private theorem record_signing {p : VM.Primitives} {tx : ScriptDigest.TxView} (wire : tx.Wire)
+    (job : Nat) (j : Job) (input : Nat) (profile : ScriptLocal.Profile) (ordinal : Nat)
+    (events : List VM.Event) (cells : NU8HistoricalVMService.TraceCells)
+    (truth : ∀ e ∈ cells.signing.toList, EventMeaning p e)
+    (source : ∀ t d b, VM.Event.verify t d b ∈ events →
+      ScriptDigest.DigestSpec Model.hash p tx j.previousOutputs input t d) :
+    ∀ e ∈ (record job j tx input profile ordinal events cells).signing.toList, EventMeaning p e := by
+  induction events generalizing ordinal cells with
+  | nil => exact truth
+  | cons event rest ih =>
+    rw [record]
+    apply ih
+    · cases event with
+      | attempt => exact truth
+      | hash site alg input output =>
+        simp only [recordEvent, NU8HistoricalVMService.retainHash]
+        split <;> exact truth
+      | verify t d b =>
+        obtain ⟨demand, made, value⟩ := (ScriptDigest.message_iff wire).mpr
+          (source t d b List.mem_cons_self)
+        simp only [recordEvent, NU8HistoricalVMService.verifyRecord,
+          (recordedMessage job j.txIndex input ordinal tx j.previousOutputs t cells.batches).trans made]
+        cases demand with
+        | ready => exact truth
+        | sha256d preimage =>
+          intro e mem
+          rw [Array.toList_push] at mem
+          rcases List.mem_append.mp mem with prior | first
+          · exact truth e prior
+          · simp only [List.mem_singleton] at first
+            subst e
+            exact ⟨value.symm, trivial⟩
+    · exact fun t d b mem => source t d b (List.mem_cons_of_mem _ mem)
+
+private theorem InputInventory.truthful
+    (inventory : InputInventory (VMFact sha raw projection prepared p job profile) j tx i wires coins rows
+      replies hashes failed) :
+    ∀ row ∈ rows, (∀ e ∈ row.events, EventMeaning p e) ∧ (∀ e ∈ row.signing, EventMeaning p e) := by
+  have one (i wire coin out) (fact : VMFact sha raw projection prepared p job profile j tx i wire coin out) :
+      (∀ e ∈ out.events, EventMeaning p e) ∧ (∀ e ∈ out.signing.toList, EventMeaning p e) := by
+    obtain ⟨events, verdict, source, rfl⟩ := fact
+    have wire := (ScriptSigningCapacity.selected_extent source.block source.shape source.selected).1
+    refine ⟨fun e mem => ⟨source.primitive e mem, ?_⟩,
+      record_signing wire job j i profile 0 events ⟨#[], #[], #[]⟩ (by simp) source.message⟩
+    cases e with
+    | attempt | hash => trivial
+    | verify trial digest result =>
+      obtain ⟨demand, _, same⟩ := (ScriptDigest.message_iff wire).mpr (source.message trial digest result mem)
+      change digest.size = 32
+      rw [← same]
+      cases demand with
+      | ready d => exact d.property
+      | sha256d b => exact (p.hash .hash256 b).property
+  induction inventory with
+  | nil => simp
+  | next fact _ _ ih =>
+    intro row mem
+    rcases List.mem_cons.mp mem with rfl | tail
+    · exact one _ _ _ _ fact
+    · exact ih row tail
+  | stop fact _ =>
+    intro row mem
+    have eq := List.mem_singleton.mp mem
+    subst row
+    exact one _ _ _ _ fact
+
+private theorem ReceiptInventory.truthful
+    (inventory : ReceiptInventory (VMFact sha raw projection prepared p job profile)
+      projection prepared failed original receipts replies hashes)
+    (clean : ∀ r ∈ original, r.scriptExecution = none) :
+    ∀ r ∈ receipts, ∀ transcript, r.scriptExecution = some transcript →
+      ∀ row ∈ transcript.inputs, (∀ e ∈ row.events, EventMeaning p e) ∧
+        (∀ e ∈ row.signing, EventMeaning p e) := by
+  induction inventory with
+  | nil => simp
+  | skipped _ ih | unselected _ _ ih =>
+    intro r mem t trace
+    rcases List.mem_cons.mp mem with rfl | later
+    · rw [clean _ (by simp)] at trace; cases trace
+    · exact ih (fun r mem => clean r (by simp [mem])) r later t trace
+  | selected _ _ inputs _ ih =>
+    intro r mem t trace
+    rcases List.mem_cons.mp mem with rfl | later
+    · cases Option.some.inj trace
+      exact inputs.truthful
+    · exact ih (fun r mem => clean r (by simp [mem])) r later t trace
+
+/-- The per-profile final gate is derived from source primitive meanings of
+all reached events, including the separately recorded Sprout signing rows. -/
+theorem ReceiptInventory.profileChecked
+    (inventory : ReceiptInventory (VMFact sha raw projection prepared p job profile)
+      projection prepared failed original receipts replies hashes)
+    (clean : ∀ r ∈ original, r.scriptExecution = none)
+    (source : ProfileAgreement profile p) : profile.check receipts = true := by
+  have traces := inventory.truthful clean
+  cases mode : profile.enabled with
+  | false => simp [ScriptLocal.Profile.check, mode]
+  | true =>
+    simp only [ScriptLocal.Profile.check, mode, Bool.not_true, Bool.false_or]
+    apply List.all_eq_true.mpr
+    intro r mem
+    cases transcript : r.scriptExecution with
+    | none => rfl
+    | some t =>
+      apply List.all_eq_true.mpr
+      intro row inRow
+      obtain ⟨events, signing⟩ := traces r mem t transcript row inRow
+      exact Bool.and_eq_true_iff.mpr ⟨List.all_eq_true.mpr (fun e hit => source.event mode (events e hit)),
+        List.all_eq_true.mpr (fun e hit => source.event mode (signing e hit))⟩
 
 private def receiptWork (projection : MixedBlockProjection.Projection) (prepared : Prepared) (r : Receipt) :
     List ScriptExecution.Work :=
@@ -213,160 +398,119 @@ private def receiptWork (projection : MixedBlockProjection.Projection) (prepared
   | some tx, some t => t.inputs.map (ScriptExecution.workFor tx r.job)
   | _, _ => []
 
-private theorem workOfCollect {projection prepared receipts work}
-    (passed : ScriptExecution.collect projection prepared receipts = .ok work) :
-    work = receipts.flatMap (receiptWork projection prepared) := by
-  induction receipts generalizing work with
-  | nil => cases passed; rfl
-  | cons r rs ih =>
-    cases one : ScriptExecution.inspect projection prepared r with
-    | error e => simp only [ScriptExecution.collect, one] at passed; split at passed <;> cases passed
-    | ok inputs =>
-      cases tail : ScriptExecution.collect projection prepared rs with
-      | error e => simp [ScriptExecution.collect, one, tail, bind, Except.bind] at passed
-      | ok rest =>
-        have merged : work = inputs ++ rest := by
-          simpa [ScriptExecution.collect, one, tail, bind, Except.bind, pure, Except.pure] using passed.symm
-        rw [merged, ih tail]
-        congr 1
-        unfold ScriptExecution.inspect at one
-        unfold receiptWork
-        split at one
-        · rename_i selected clean
-          simp only [selected, clean]
-          split at one <;> cases one <;> rfl
-        · rename_i tx t selected someTrace
-          simp only [selected, someTrace]
-          split at one
-          · cases one
-          · split at one
-            · split at one <;> cases one <;> rfl
-            · cases one
-        · cases one
+private theorem InputInventory.successful
+    (inventory : InputInventory fact j tx i wires coins rows replies hashes failed)
+    (legal : ∀ i wire coin out, fact j tx i wire coin out → out.verdict = .ok ()) :
+    failed = false := by
+  induction inventory with
+  | nil => rfl
+  | next _ _ _ ih => exact ih
+  | stop vm failed => cases failed.symm.trans (legal _ _ _ _ vm)
 
-/-- Isolate the head check's raw state and the recursive check's result. -/
-private theorem messagesStep (job : Nat) (w : ScriptExecution.Work) (rest : List ScriptExecution.Work)
-    (prior : ReplyStream) :
-    ScriptExecution.messagesM recordBlake job (w :: rest) prior =
-      let head := ScriptDigest.checkM recordBlake job w.job.txIndex w.tx w.job.previousOutputs w.input w.events w.signing prior
-      match head.1 with
-      | .error e => (.error (.signing e), head.2)
-      | .ok _ => ScriptExecution.messagesM recordBlake job rest head.2 := by
-  rw [ScriptExecution.messagesM]
-  change (let (result, state) :=
-    ScriptDigest.checkM recordBlake job w.job.txIndex w.tx w.job.previousOutputs w.input w.events w.signing prior;
-    (match result with
-    | .error e => (pure (.error (.signing e)) : StateM ReplyStream (Except ScriptExecution.Error Unit))
-    | .ok _ => ScriptExecution.messagesM recordBlake job rest) state) = _
-  generalize ScriptDigest.checkM recordBlake job w.job.txIndex w.tx w.job.previousOutputs w.input w.events w.signing prior = head
-  rcases head with ⟨error | value, state⟩ <;> rfl
-
-private theorem checkSplit (job : Nat) (first last : List ScriptExecution.Work) (prior : ReplyStream)
-    (passed : (ScriptExecution.messagesM recordBlake job (first ++ last) prior).1 = .ok ()) :
-    let mid := ScriptExecution.messagesM recordBlake job first prior
-    mid.1 = .ok () ∧ ScriptExecution.messagesM recordBlake job (first ++ last) prior =
-      ScriptExecution.messagesM recordBlake job last mid.2 := by
-  induction first generalizing prior with
-  | nil => exact ⟨rfl, rfl⟩
-  | cons w rest ih =>
-    simp only [List.cons_append, messagesStep] at passed ⊢
-    cases checked : (ScriptDigest.checkM recordBlake job w.job.txIndex w.tx w.job.previousOutputs
-        w.input w.events w.signing prior).1 with
-    | error => simp only [checked] at passed; cases passed
-    | ok token =>
-      simp only [checked] at passed ⊢
-      exact ih _ passed
-
-private theorem InputInventory.checkedStream
+private theorem InputInventory.checked {j tx i wires coins rows replies hashes failed}
     (inventory : InputInventory (VMFact sha raw projection prepared prim job profile)
-      j tx i wires coins rows replies hashes failed) (prior : ReplyStream)
-    (success : (ScriptExecution.messagesM recordBlake job (rows.map (ScriptExecution.workFor tx j)) prior).1 = .ok ()) :
-    (ScriptExecution.messagesM recordBlake job (rows.map (ScriptExecution.workFor tx j)) prior).2 = prior ++ replies := by
-  induction inventory generalizing prior with
-  | nil => simp only [Array.append_empty]; rfl
-  | @next i wire coin out wires coins rows replies hashes failed fact _ _ ih =>
-    obtain ⟨events, verdict, _, rfl⟩ := fact
-    simp only [List.map_cons, messagesStep, ScriptExecution.workFor, DriveOutput.ofEvents] at success ⊢
-    cases checked : (ScriptDigest.checkM recordBlake job j.txIndex tx j.previousOutputs i events
-        (record job j tx i profile 0 events ⟨#[], #[], #[]⟩).signing.toList prior).1 with
-    | error => simp only [checked] at success; cases success
-    | ok token =>
-      cases token
-      simp only [checked] at success ⊢
-      have row := (checkedEvents job j tx i profile 0 _ _ ⟨prior, #[], #[]⟩ checked).trans
-        (congrArg NU8HistoricalVMService.TraceCells.batches
-          (NU8HistoricalVMService.record_append job j tx i profile 0 events prior #[] #[]))
-      change (ScriptDigest.checkM recordBlake job j.txIndex tx j.previousOutputs i events _ prior).2 =
-        prior ++ (record job j tx i profile 0 events ⟨#[], #[], #[]⟩).batches at row
-      rw [row] at success ⊢
-      simpa only [Array.append_assoc] using ih _ success
-  | @stop i wire coin out cause wires coins fact _ =>
-    obtain ⟨events, verdict, _, rfl⟩ := fact
-    simp only [List.map_cons, messagesStep, ScriptExecution.workFor, DriveOutput.ofEvents] at success ⊢
-    cases checked : (ScriptDigest.checkM recordBlake job j.txIndex tx j.previousOutputs i events
-        (record job j tx i profile 0 events ⟨#[], #[], #[]⟩).signing.toList prior).1 with
-    | error => simp only [checked] at success; cases success
-    | ok token =>
-      cases token
-      exact (checkedEvents job j tx i profile 0 _ _ ⟨prior, #[], #[]⟩ checked).trans
-        (congrArg NU8HistoricalVMService.TraceCells.batches
-          (NU8HistoricalVMService.record_append job j tx i profile 0 events prior #[] #[]))
+      j tx i wires coins rows replies hashes failed) (success : failed = false) :
+    ScriptExecution.replayInputs tx j i wires coins rows = .ok () ∧
+    ∀ tail prior, ScriptExecution.messagesM recordBlake job
+      (rows.map (ScriptExecution.workFor tx j) ++ tail) prior =
+        ScriptExecution.messagesM recordBlake job tail (prior ++ replies) := by
+  induction inventory with
+  | nil => exact ⟨rfl, fun _ _ => by rw [Array.append_empty]; rfl⟩
+  | @next i wire coin out wires coins rows replies hashes failed fact succeeded _ ih =>
+    obtain ⟨events, verdict, source, rfl⟩ := fact
+    have same : verdict = .ok () := succeeded
+    subst verdict
+    have replay := (ScriptExecution.replay_exact tx i wire coin events (.ok ())).mpr source.evaluation
+    have txWire := (ScriptSigningCapacity.selected_extent source.block source.shape source.selected).1
+    have ih := ih success
+    refine ⟨by simp [ScriptExecution.replayInputs, DriveOutput.ofEvents, replay, ih.1], fun tail prior => ?_⟩
+    have checked := checkedEvents job j tx i profile 0 events prior prim txWire source.message
+    rw [NU8HistoricalVMService.record_append job j tx i profile 0 events prior #[] #[]] at checked
+    simp only [Array.empty_append] at checked
+    simp only [DriveOutput.ofEvents, List.map_cons, List.cons_append, ScriptExecution.messagesM,
+      ScriptExecution.workFor, ScriptDigest.checkM]
+    change (let (ans, state) := (ScriptDigest.checkFromM recordBlake job j.txIndex tx j.previousOutputs i 0 events
+        (record job j tx i profile 0 events ⟨#[], #[], #[]⟩).signing.toList prior);
+      (match ans with
+      | .error e => (pure (Except.error (ScriptExecution.Error.signing e)) :
+          StateM ReplyStream (Except ScriptExecution.Error Unit))
+      | .ok _ => ScriptExecution.messagesM recordBlake job (List.map (ScriptExecution.workFor tx j) rows ++ tail)) state) = _
+    rw [checked]
+    rw [← Array.append_assoc]
+    exact ih.2 tail _
+  | stop => contradiction
 
-private theorem ReceiptInventory.checkedStream
+/-- Every Script job must select an original wire occurrence. In successful
+inventories this is the only contextual requirement not carried by a row. -/
+def ScriptSites (projection : MixedBlockProjection.Projection)
+    (receipts : List Receipt) : Prop :=
+  ∀ r ∈ receipts, r.job.kind = .scripts → r.job.txIndex < projection.view.transactions.length
+
+/-- Each source drive reached in this accepted inventory has a positive
+relational VM verdict, independently of capture and receipt checking. -/
+def SuccessfulDrives (fact : DriveFact) (receipts : List Receipt) : Prop :=
+  ∀ r ∈ receipts, ∀ tx i wire coin out, fact r.job tx i wire coin out → out.verdict = .ok ()
+
+private theorem ReceiptInventory.checked {failed}
     (inventory : ReceiptInventory (VMFact sha raw projection prepared prim job profile)
       projection prepared failed original receipts replies hashes)
-    (clean : ∀ r ∈ original, r.scriptExecution = none) (prior : ReplyStream)
-    (success : (ScriptExecution.messagesM recordBlake job (receipts.flatMap (receiptWork projection prepared)) prior).1 = .ok ()) :
-    (ScriptExecution.messagesM recordBlake job (receipts.flatMap (receiptWork projection prepared)) prior).2 = prior ++ replies := by
-  induction inventory generalizing prior with
-  | nil => simp only [Array.append_empty]; rfl
-  | @skipped receipts enriched replies hashes r _ ih | @unselected receipts enriched replies hashes r _ _ ih =>
-    have empty : receiptWork projection prepared r = [] := by
-      simp [receiptWork, clean r (by simp)]
-    simp only [List.flatMap_cons, empty, List.nil_append] at success ⊢
-    exact ih (fun r mem => clean r (by simp [mem])) prior success
-  | selected chosen _ inputs _ ih =>
-    simp only [List.flatMap_cons, receiptWork, chosen] at success ⊢
-    obtain ⟨head, joined⟩ := checkSplit _ _ _ _ success
-    rw [joined] at success ⊢
-    rw [inputs.checkedStream prior head] at success ⊢
-    rw [← Array.append_assoc]
-    exact ih (fun r mem => clean r (by simp [mem])) _ success
+    (successful : failed = false)
+    (clean : ∀ r ∈ original, r.scriptExecution = none)
+    (sites : ScriptSites projection original)
+    (legal : SuccessfulDrives (VMFact sha raw projection prepared prim job profile) original) :
+    ScriptExecution.collect projection prepared receipts = .ok (receipts.flatMap (receiptWork projection prepared)) ∧
+    ∀ tail prior, ScriptExecution.messagesM recordBlake job
+      (receipts.flatMap (receiptWork projection prepared) ++ tail) prior =
+        ScriptExecution.messagesM recordBlake job tail (prior ++ replies) := by
+  induction inventory with
+  | nil => exact ⟨rfl, fun _ _ => by rw [Array.append_empty]; rfl⟩
+  | skipped => contradiction
+  | @unselected original enriched replies hashes r absent _ ih =>
+    obtain ⟨collected, recorded⟩ := ih successful (fun r mem => clean r (by simp [mem]))
+      (fun r mem => sites r (by simp [mem])) (fun r mem => legal r (by simp [mem]))
+    have notScript : r.job.kind ≠ .scripts := by
+      intro script
+      have index := sites r (by simp) script
+      simp [ScriptExecution.selected, script, List.getElem?_eq_getElem index] at absent
+    exact ⟨by simp [ScriptExecution.collect, ScriptExecution.inspect, receiptWork, absent, notScript,
+      clean r (by simp), collected, bind, Except.bind, pure, Except.pure],
+      by simpa [receiptWork, absent] using recorded⟩
+  | @selected tx rows rs hs failed original enriched replies hashes r chosen allowed inputs _ ih =>
+    have failure := inputs.successful (legal r (by simp) tx)
+    obtain ⟨replayed, first⟩ := inputs.checked failure
+    obtain ⟨collected, recorded⟩ := ih failure (fun r mem => clean r (by simp [mem]))
+      (fun r mem => sites r (by simp [mem])) (fun r mem => legal r (by simp [mem]))
+    refine ⟨?_, fun tail prior => ?_⟩
+    · simp [ScriptExecution.collect, ScriptExecution.inspect, receiptWork, chosen, allowed,
+        replayed, collected, bind, Except.bind, pure, Except.pure]
+    · simp only [List.flatMap_cons, receiptWork, chosen, List.append_assoc]
+      rw [first, recorded, Array.append_assoc]
 
-/-- A successful ideal Script check determines which branches reach the
-consumer. Its actual exchange reads precisely the ordered captured stream. -/
+/-- Independent successful VM paths derive both the concrete pure checker
+result and live replay on exactly the ordered captured stream. -/
 theorem ReceiptInventory.replay
     (inventory : ReceiptInventory (VMFact sha raw projection prepared prim job profile)
       projection prepared false original receipts replies hashes)
-    (clean : ∀ r ∈ original, r.scriptExecution = none) (cells : HistoricalCaptureCells live)
-    (capture : ScriptTrace.Capture) (rowEq : capture.receipts = receipts) (replyEq : capture.replies = replies)
-    (concrete : capture.concrete = true) (other : List Request → BranchProbe.Transport (List Reply))
-    (success : ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job projection prepared capture.receipts = .ok ())
-    (entry : cells.Indexed capture 0 s) :
-    HistoricalAt (cells.Indexed capture capture.replies.size) s
-      (ScriptExecution.checkM (capture.exchange other) job projection prepared capture.receipts) (.ok ()) := by
-  rw [rowEq] at success ⊢
-  unfold ScriptExecution.checkM at success ⊢
-  cases collected : ScriptExecution.collect projection prepared receipts with
-  | error e =>
-    rw [collected] at success
-    cases e <;> try cases success
-    case script tx i cause =>
-      change (match ScriptExecution.messagesM (m := Id) ConcreteBlake.exchange job
-        (ScriptExecution.failedPrefix projection prepared receipts) with
-        | .error e => Except.error e
-        | .ok _ => Except.error (.script tx i cause)) = .ok () at success
-      split at success <;> cases success
-  | ok work =>
-    simp only [collected] at success ⊢
-    have checked : (ScriptExecution.messagesM recordBlake job work #[]).1 = .ok () :=
-      (checkMessages eraseLaws (fun _ _ _ => rfl) job work #[]).trans success
-    have stream : (ScriptExecution.messagesM recordBlake job work #[]).2 = capture.replies := by
-      rw [workOfCollect collected] at checked ⊢
-      simpa only [Array.empty_append, replyEq] using inventory.checkedStream clean #[] checked
-    have covered : Prefix (ScriptExecution.messagesM recordBlake job work #[]).2 capture.replies :=
-      stream ▸ Prefix.refl capture.replies
-    have ran := (checkMessages (replayLaws cells capture) (replayBatch cells concrete other) job work #[]).2 s entry covered
-    simpa only [stream, checked] using ran
+    (clean : ∀ r ∈ original, r.scriptExecution = none)
+    (sites : ScriptSites projection original)
+    (legal : SuccessfulDrives (VMFact sha raw projection prepared prim job profile) original)
+    (cells : HistoricalCaptureCells live) (capture : ScriptTrace.Capture)
+    (rowEq : capture.receipts = receipts) (replyEq : capture.replies = replies)
+    (concrete : capture.concrete = true) :
+    ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job projection prepared capture.receipts = .ok () ∧
+    ∀ other s, cells.Indexed capture 0 s →
+      HistoricalAt (cells.Indexed capture capture.replies.size) s
+        (ScriptExecution.checkM (capture.exchange other) job projection prepared capture.receipts) (.ok ()) := by
+  obtain ⟨collected, recorded⟩ := inventory.checked rfl clean sites legal
+  have check := recorded [] #[]
+  simp only [List.append_nil, Array.empty_append, ScriptExecution.messagesM] at check
+  rw [rowEq]
+  simp only [ScriptExecution.checkM, collected]
+  refine ⟨(checkMessages eraseLaws (fun _ _ _ => rfl) job _ #[]).symm.trans (congrArg Prod.fst check), ?_⟩
+  intro other s entry
+  have turn := (checkMessages (replayLaws cells capture) (replayBatch cells concrete other) job
+    (receipts.flatMap (receiptWork projection prepared)) #[]).2
+  rw [check, ← replyEq] at turn
+  exact turn s entry (Prefix.refl _)
 
 end Zcash.Runtime.NU8HistoricalCapture
