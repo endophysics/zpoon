@@ -210,25 +210,25 @@ theorem row_exact : ReadSpec row RowSpec := by
 
 /-- Conversion at the header boundary checks both the exact marker bytes and
     the requested circuit kind. -/
-theorem header_exact (magic : String) (kind : SaplingCircuitKind) (s t : Cursor) :
-    header magic kind s = .ok ((), t) ↔
+theorem header_exact (magic : String) (expected : Nat) (s t : Cursor) :
+    header magic expected s = .ok ((), t) ↔
       ∃ mid, LESpec 8 s (magic.toUTF8.data.foldr (fun b acc => b.toNat + 256 * acc) 0) mid ∧
-        LESpec 1 mid (kindByte kind) t := by
+        LESpec 1 mid expected t := by
   let marker := magic.toUTF8.data.foldr (fun b acc => b.toNat + 256 * acc) 0
   have he (m : Cursor) :
-      (LESpec 8 s marker m ∧ LESpec 1 m (kindByte kind) t) ↔
-      (word 8 s = .ok (marker, m) ∧ word 1 m = .ok (kindByte kind, t)) :=
-    and_congr (ReadSpec.word_exact 8 s marker m).symm (ReadSpec.word_exact 1 m (kindByte kind) t).symm
-  change _ ↔ ∃ mid, LESpec 8 s marker mid ∧ LESpec 1 mid (kindByte kind) t
+      (LESpec 8 s marker m ∧ LESpec 1 m expected t) ↔
+      (word 8 s = .ok (marker, m) ∧ word 1 m = .ok (expected, t)) :=
+    and_congr (ReadSpec.word_exact 8 s marker m).symm (ReadSpec.word_exact 1 m expected t).symm
+  change _ ↔ ∃ mid, LESpec 8 s marker mid ∧ LESpec 1 mid expected t
   simp_rw [he]
   cases h : word 8 s with
   | error e => simp [header, h, Bind.bind, Except.bind]
   | ok pair =>
     rcases pair with ⟨value, mid⟩
-    have hh : header magic kind s =
+    have hh : header magic expected s =
         (if value != marker then Except.error Error.magic else do
           let (tag, next) ← word 1 mid
-          if tag = kindByte kind then pure ((), next) else throw (.kind tag)) := by
+          if tag = expected then pure ((), next) else throw (.kind tag)) := by
       unfold header
       rw [h]
       rfl
@@ -239,33 +239,33 @@ theorem header_exact (magic : String) (kind : SaplingCircuitKind) (s t : Cursor)
       | error e => simp [hk, Bind.bind, Except.bind]
       | ok pair =>
         obtain ⟨tag, next⟩ := pair
-        by_cases ht : tag = kindByte kind <;>
+        by_cases ht : tag = expected <;>
           simp [hk, ht, Bind.bind, Except.bind, Pure.pure, Except.pure, throwThe, throw]
     · simp [hm]
 
 /-- A bounded view of the entire system file in exact recorder order. In
     particular, all bytes following the row count belong to exactly the stated
     number of row triples, without trailing or skipped data. -/
-def SystemSpec (kind : SaplingCircuitKind) (bytes : ByteArray) (system : System) : Prop :=
+def SystemEncoding (expected : Nat) (bytes : ByteArray) (system : System) : Prop :=
   ∃ c₁ c₂ c₃ c₄ c₅ last,
     LESpec 8 ⟨bytes, 0, bytes.size⟩ 0x313053433152505a c₁ ∧
-    LESpec 1 c₁ (kindByte kind) c₂ ∧ LESpec 4 c₂ system.primaryCount c₃ ∧
+    LESpec 1 c₁ expected c₂ ∧ LESpec 4 c₂ system.primaryCount c₃ ∧
     LESpec 4 c₃ system.auxCount c₄ ∧ LESpec 4 c₄ system.rows.length c₅ ∧
     system.rows.length * 12 ≤ c₅.remaining ∧
     Entries RowSpec system.rows.length c₅ system.rows last ∧ last.position = bytes.size
 
-theorem decodeSystem_exact (kind : SaplingCircuitKind) (bytes : ByteArray) (system : System) :
-    decodeSystem kind bytes = .ok system ↔ SystemSpec kind bytes system := by
+theorem systemFor_exact (expected : Nat) (bytes : ByteArray) (system : System) :
+    systemFor expected bytes = .ok system ↔ SystemEncoding expected bytes system := by
   generalize hs : (⟨bytes, 0, bytes.size⟩ : Cursor) = start
   have hmagic (c₂ : Cursor) :
-      header "ZPR1CS01" kind start = .ok ((), c₂) ↔
-        ∃ mid, LESpec 8 start 0x313053433152505a mid ∧ LESpec 1 mid (kindByte kind) c₂ := by
+      header "ZPR1CS01" expected start = .ok ((), c₂) ↔
+        ∃ mid, LESpec 8 start 0x313053433152505a mid ∧ LESpec 1 mid expected c₂ := by
     exact header_exact _ _ _ _
   constructor
   · intro h
-    unfold decodeSystem at h
+    unfold systemFor at h
     rw [hs] at h
-    cases hh : header "ZPR1CS01" kind start with
+    cases hh : header "ZPR1CS01" expected start with
     | error e => simp [hh, Bind.bind, Except.bind] at h
     | ok pair =>
       obtain ⟨⟨⟩, c₂⟩ := pair
@@ -313,8 +313,15 @@ theorem decodeSystem_exact (kind : SaplingCircuitKind) (bytes : ByteArray) (syst
     have hh := (hmagic c₂).mpr ⟨c₁, hs ▸ hm, hk⟩
     have hl := (ReadSpec.manyList_exact row_exact system.rows.length c₅ [] system.rows last).mpr
       ⟨system.rows, he, by simp⟩
-    simp [decodeSystem, hs, hh, (ReadSpec.word_exact _ _ _ _).mpr hp,
+    simp [systemFor, hs, hh, (ReadSpec.word_exact _ _ _ _).mpr hp,
       (ReadSpec.word_exact _ _ _ _).mpr hn, (ReadSpec.word_exact _ _ _ _).mpr hr,
       Nat.not_lt_of_ge hsize, hl, hend, Bind.bind, Except.bind, Pure.pure, Except.pure]
+
+def SystemSpec (kind : SaplingCircuitKind) (bytes : ByteArray) (system : System) : Prop :=
+  SystemEncoding (kindByte kind) bytes system
+
+theorem decodeSystem_exact (kind : SaplingCircuitKind) (bytes : ByteArray) (system : System) :
+    decodeSystem kind bytes = .ok system ↔ SystemSpec kind bytes system :=
+  systemFor_exact (kindByte kind) bytes system
 
 end Zcash.Pools.Sapling.Circuit.Artifact.Wire
