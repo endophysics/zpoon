@@ -21,7 +21,7 @@ import nu8_acceptance_projection as projection
 import nu8_local_sapling_cases as sapling
 import nu8_local_sapling_fixtures as fixtures
 import nu8_local_sapling_supplement as crossing
-from nu8_local_sapling_provider import covered_historical, covered_shielded, original_action
+from nu8_local_sapling_provider import ACTION_SIGNATURE_KINDS, covered_historical, covered_shielded, original_action
 from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, Group, H601_ACTIONS, LOCK, Lane, Pipe, STATE_SEALS,
                                             batch_report, seal)
 import nu8_sapling_lifecycle_issue as lifecycle
@@ -507,6 +507,11 @@ def provider_checks(out, activation, covered):
     for row in fixtures.lines(out / 'providers.jsonl'):
         need(not row.get('blocked'), 'covered authorization reached guarded provider')
         if row['provider'] == 'historical':
+            # Earlier revisions retain combined jobs. Only proof-only mode
+            # can emit signature residuals, never this full-local route.
+            if row.get('command') == 'execute':
+                need(not any(k in ACTION_SIGNATURE_KINDS for k in row['kinds']),
+                     'native signature-only request in historical provider log')
             residual_calls.add(row.get('mode'))
         else:
             same(row['exit'], 0, 'unrelated shielded provider failed')

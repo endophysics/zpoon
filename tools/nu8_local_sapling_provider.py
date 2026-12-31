@@ -20,7 +20,8 @@ def append(path, row):
 
 
 ACTION_JOB_KINDS = (11, 15)  # Original Orchard and Ironwood verification.
-ACTION_AUTHORIZATION_KINDS = (*ACTION_JOB_KINDS, 18, 19)  # Also forbid signature-only residuals.
+ACTION_SIGNATURE_KINDS = (18, 19)
+ACTION_AUTHORIZATION_KINDS = ACTION_JOB_KINDS + ACTION_SIGNATURE_KINDS
 ACTION_POOLS = ('orchard', 'ironwood')
 
 

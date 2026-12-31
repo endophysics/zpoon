@@ -45,3 +45,11 @@ class HistoricalActionRoutes(unittest.TestCase):
                     trace.write_bytes(b''.join(map(routes.wire, changed)))
                     with self.assertRaisesRegex(ValueError, 'historical authorization reappeared'):
                         routes.provider_checks(out, 420, covered)
+
+            trace.write_bytes(b''.join(map(routes.wire, rows)))
+            for kind in (18, 19):
+                with self.subTest(unblocked=kind):
+                    forwarded = dict(provider='historical', command='execute', kinds=[12, kind], blocked=False)
+                    (out / 'providers.jsonl').write_bytes(b''.join(map(routes.wire, [*providers, forwarded])))
+                    with self.assertRaisesRegex(ValueError, 'native signature-only request'):
+                        routes.provider_checks(out, 420, covered)
