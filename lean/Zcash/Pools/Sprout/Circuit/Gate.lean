@@ -2,7 +2,6 @@ module
 
 public import Zcash.Pools.Sprout.Circuit.Wire
 import Mathlib.Tactic.LinearCombination
-import Std.Tactic.BVDecide
 
 @[expose] public section
 
@@ -271,6 +270,9 @@ theorem xor_shape (a b : Bit) : Program.ShapeEq (a.xor b) (a.xor b) := by
     | exact allocRow_shape _ _ _
     | exact invert_shape (allocRow_shape _ _ _)
 
+private theorem readBit_ite (x : Fr) : readBit x = if x = 1 then true else false := by
+  by_cases h : x = 1 <;> simp [readBit, h]
+
 theorem xor_verified (s : Build) (a b : Bit) (ha : a.InBounds s) (hb : b.InBounds s) :
     Program.Verified s (a.xor b) (fun get => a.Valid get ∧ b.Valid get)
       (fun z get => z.Valid get ∧ z.read get = (a.read get ^^ b.read get)) := by
@@ -285,22 +287,22 @@ theorem xor_verified (s : Build) (a b : Bit) (ha : a.InBounds s) (hb : b.InBound
       · intro _ _ hz
         refine ⟨hz.1, ?_⟩
         rw [hz.2]
-        simp only [read]
-        bv_decide
+        simp only [read, readBit_ite]
+        repeat' first | rfl | split
     | refine (invert_verified (xorGate_verified s _ _ ha hb)).mono ?_ ?_
       · exact fun _ hp => ⟨hp.1, not_valid.mp hp.2⟩
       · intro _ _ hz
         refine ⟨hz.1, ?_⟩
         rw [hz.2]
-        simp only [read]
-        bv_decide
+        simp only [read, readBit_ite]
+        repeat' first | rfl | split
     | refine (invert_verified (xorGate_verified s _ _ hb ha)).mono ?_ ?_
       · exact fun _ hp => ⟨hp.2, not_valid.mp hp.1⟩
       · intro _ _ hz
         refine ⟨hz.1, ?_⟩
         rw [hz.2]
-        simp only [read]
-        bv_decide
+        simp only [read, readBit_ite]
+        repeat' first | rfl | split
 
 theorem or_inBounds (s : Build) (a b : Bit) (ha : a.InBounds s) (hb : b.InBounds s) :
     ((a.or b).run s).1.InBounds ((a.or b).run s).2 :=
@@ -330,7 +332,7 @@ theorem or_verified (s : Build) (a b : Bit) (ha : a.InBounds s) (hb : b.InBounds
   · exact fun _ hp => ⟨not_valid.mpr hp.1, not_valid.mpr hp.2⟩
   · intro get
     rw [read_not, read_not]
-    bv_decide
+    cases a.read get <;> cases b.read get <;> rfl
 
 theorem ch_inBounds (s : Build) (a b c : Bit) (ha : a.InBounds s) (hb : b.InBounds s) (hc : c.InBounds s) :
     ((a.ch b c).run s).1.InBounds ((a.ch b c).run s).2 := by
@@ -366,8 +368,8 @@ theorem ch_verified (s : Build) (a b c : Bit)
         | exact hp.1 | exact hp.2.1 | exact hp.2.2
         | exact not_valid.mpr hp.1 | exact not_valid.mpr hp.2.1 | exact not_valid.mpr hp.2.2
     | intro get
-      simp only [read, choose]
-      bv_decide
+      simp only [not, read, choose, readBit_ite]
+      repeat' first | rfl | split
 
 private theorem majority_equation (a b c : Bool) (z : Fr) :
     (2 * bit (b && c) - bit b - bit c) * bit a = bit (b && c) - z ↔
@@ -481,8 +483,8 @@ theorem maj_verified (s : Build) (a b c : Bit)
         | exact hp.1 | exact hp.2.1 | exact hp.2.2
         | exact not_valid.mpr hp.1 | exact not_valid.mpr hp.2.1 | exact not_valid.mpr hp.2.2
     | intro get
-      simp only [read, majority]
-      bv_decide
+      simp only [not, read, majority, readBit_ite]
+      repeat' first | rfl | split
 
 inductive EqualityError where
   | inconsistentConstants
