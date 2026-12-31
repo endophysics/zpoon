@@ -1,6 +1,7 @@
 import Zcash.Primitives.Ironwood.Wire
 import Zcash.Primitives.Ironwood.Transport
-import Zcash.Primitives.Ironwood.PostNu63
+import Zcash.Primitives.Ironwood.Selected
 
-/-! Typed single-bundle checker, exact consumption and canonical row encodings.
-No accepted-chain, native verification or signature result is implied. -/
+/-! Typed single-bundle checker, revision-selected proof spans and canonical
+logical row encodings. No accepted-chain, native verification or signature
+result is implied. -/

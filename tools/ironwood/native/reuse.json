@@ -154,9 +154,20 @@
     "selectedKey": {
       "revision": "PostNu6_3",
       "k": 11,
+      "descriptionSha256": "834bf3d625bfafcf0490d53c3f4ee5cdde577b958ce548111e69181fae5d3c5a",
       "vkTranscript": "99b4fa5429bf1f72bbba9c1620e201206287d2cc6373012d5bb99fedb7f72205",
       "paramsBytes": 131140,
       "paramsBlake2b256": "773ee1d3dcc65a13e97e4d88119d1d20fb12a8db4443361f370c75bdc2c91382"
+    },
+    "historicalRevisions": {
+      "InsecurePreNu6_2": {
+        "descriptionSha256": "a0349c1e9277a5ec01f690f29b794e1d9a63c606ce5ae9f58caf063000f538ea",
+        "vkTranscript": "19086d70c11efacd99ccba8591d6cadf02da24f5e5a24d7d5b57d70202573015"
+      },
+      "FixedPostNu6_2": {
+        "descriptionSha256": "7ef7088012eb2af7364857550109b8c5560830025f0db9f06e714859b6541957",
+        "vkTranscript": "71522dd31238af3da22e6d9acbec2d03e0fedf2688553cf3be0bbe598fd4f70b"
+      }
     }
   },
   "registry": {

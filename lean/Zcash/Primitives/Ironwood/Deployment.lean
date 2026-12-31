@@ -31,6 +31,7 @@ theorem basis_eq (b : Input) : ursOfAugmentedBasis (shape b).k (basis b) = Fixtu
 
 def deployed (b : Input) : Parameters where
   circuit := actionCircuit.shape
+  numPointSets := (shape b).numPointSets
   urs := ursOfAugmentedBasis (shape b).k (basis b)
   domain := rfl
   vk := adaptiveActionStatementVk (params b) (basis b)
@@ -40,7 +41,7 @@ def deployed (b : Input) : Parameters where
 /-- Key identity is structural, not an inference from the key digest or
 from a single fixture accepting. The count is not part of the circuit key. -/
 theorem key (b : Input) : deployed b = { postNu63 with commit := (deployed b).commit } := by
-  refine Parameters.eq_of_fields actionCircuitShape_eq_fixtureCircuitShape (basis_eq b) ?_ rfl rfl
+  refine Parameters.eq_of_fields actionCircuitShape_eq_fixtureCircuitShape rfl (basis_eq b) ?_ rfl rfl
   change (actionCircuitShape_eq_fixtureCircuitShape ▸ actionCircuit.toVerifierKey
     (ursOfAugmentedBasis (shape b).k (basis b))) = Fixture.vk
   rw [basis_eq, vk_eq_toVerifierKey]
