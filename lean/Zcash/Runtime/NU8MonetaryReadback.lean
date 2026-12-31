@@ -52,7 +52,8 @@ def report (root past : Branch.Path) (phase : Acceptance.RetainedCore.Phase)
   let seed := storedNsmSeedCredit root.state.profile.consensus
   let installed := balances phase.view
   let predecessor := match phase with
-    | .historical _ => installed
+    | .historical s =>
+      if s.profile.consensus.activations.nu8 == some (s.height + 1) then installed else .null
     | .modern _ => balances (Acceptance.embed past.state)
   Json.mkObj [
     ("historicalRoot",.str root.state.tip.displayHex), ("historicalRootHeight",toJson root.state.height),

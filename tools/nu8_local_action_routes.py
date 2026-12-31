@@ -97,7 +97,8 @@ def assets(m):
 def monetary(state, report, predecessor, modern, historical=()):
     """Rebuild the *selected* typed table and settlement from original physical rows."""
     before, after = balances(predecessor), balances(state)
-    same((report['activationPredecessor'], report['selected']), (before, after), 'actual installed asset coordinates')
+    boundary = before if predecessor['nu8Activation'] == before['height'] + 1 else None
+    same((report['activationPredecessor'], report['selected']), (boundary, after), 'actual installed asset coordinates')
     same((report['historicalTip'], report['historicalHeight'], before['fdldf'], report['storedSeedCredit']),
          (before['tip'], before['height'], 0, 0), 'historical predecessor and no duplicate reserve seed')
     same(report['historicalSources'], [sha(r) for r in historical], 'selected historical source occurrences')
@@ -472,6 +473,16 @@ class Selector:
         observed = row['monetary']
         checked = next(t for t in row['checked'] if t['rank'] == path[-1])['monetary']
         same(checked['selected'], observed['selected'], 'checked tip and publication assets')
+        activation = row['state']['nu8Activation']
+        for tip in row['checked']:
+            report = tip['monetary']
+            if tip['height'] < activation:
+                expected = report['selected'] if tip['height'] + 1 == activation else None
+                same(report['activationPredecessor'], expected, 'historical candidate is not yet the activation boundary')
+            else:
+                before = report['activationPredecessor']
+                same((before['height'], before['tip']), (activation - 1, report['historicalTip']),
+                     'modern candidate must use its own activation predecessor')
         edges = observed['modernEdges']
         same([(e['generation'], e['receivedAt']) for e in edges],
              [(g, at) for _, _, g, at in row['issued'][-len(edges):]], 'fresh monetary replay owners')
@@ -512,8 +523,10 @@ def selection(root, exchange, invalid=None):
             raw = bytes.fromhex(candidate['request']['sourceHex'])
             path.append(selector.admit(raw, height, path[-1], residual(candidate)))
         same(height, 599, 'original historic fork interval')
-        predecessor = send('inspect', rank=path[-1])['detail']
+        at_boundary = send('inspect', rank=path[-1])
+        predecessor = at_boundary['detail']
         history = [selector.candidates[r][0] for r in path[1:]]
+        monetary(predecessor, at_boundary['detailMonetary'], predecessor, [], history)
         for height, raw in enumerate(modern, 600):
             if height == 602 and invalid is not None:
                 bad = frame(invalid)
@@ -538,7 +551,9 @@ def selection(root, exchange, invalid=None):
          settled['deferred'] != settled['fdldf'] > 0, 'undistinguished reserve or lockbox values')
     same(first['state'], base[first['tip']], 'original funded light branch state')
     heavy, heavy_sources = branch('heavy', [winner, block(root, crossing.NEXT)])
-    h600 = send('inspect', rank=heavy[-2])['detail']
+    activated = send('inspect', rank=heavy[-2])
+    h600 = activated['detail']
+    monetary(h600, activated['detailMonetary'], heavy_sources[0], [winner], heavy_sources[2])
     candidate = send('inspect', rank=heavy[-1])
     h601 = candidate['detail']
     monetary(h601, candidate['detailMonetary'], *heavy_sources)
