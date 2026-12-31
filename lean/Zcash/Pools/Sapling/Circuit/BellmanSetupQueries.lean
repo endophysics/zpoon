@@ -268,22 +268,21 @@ private theorem addRow_rep {xs : Dense P} {g : Law o H} {system : System}
 
 /-- Index the synthesized rows once. The proof uses the public `rowAt`, but
     execution must not index into the R1CS list once per row. -/
-private def indexedRow (system : System) : Nat → Constraint :=
-  let rows := system.rows.toArray
+private def indexedRow (rows : Array Constraint) (primaryCount : Nat) : Nat → Constraint :=
   fun i =>
     if hi : i < rows.size then rows[i]
-    else if i - rows.size < system.primaryCount then BellmanQAP.densityRow (i - rows.size)
+    else if i - rows.size < primaryCount then BellmanQAP.densityRow (i - rows.size)
     else ⟨[], [], []⟩
 
-private theorem indexedRow_eq (system : System) : indexedRow system = BellmanQAP.rowAt system := by
+private theorem indexedRow_eq (system : System) : indexedRow system.rows.toArray system.primaryCount = BellmanQAP.rowAt system := by
   funext i
   simp [indexedRow, BellmanQAP.rowAt]
 
 /-- Visit only synthesized and density rows: the remaining domain slots
     are zero on all three sides. Scatter each occurrence to its own wire. -/
-private def accumulate (o : Ops P) (system : System) (row : Nat → Constraint)
+private def accumulate (o : Ops P) (count : Nat) (row : Nat → Constraint)
     (side : Constraint → LC) (basis : Array P) (base : Dense P) : Dense P :=
-  Nat.fold (system.rows.length + system.primaryCount)
+  Nat.fold count
     (fun i _ acc => addRow o (basis[i]?.getD o.zero) (side (row i)) acc) base
 
 private theorem foldRows_rep {g : Law o H} {system : System} {basis : Array P} {base : Dense P}
@@ -305,9 +304,10 @@ private theorem accumulate_rep {g : Law o H} {system : System} {s : Scalars}
     (h : base.Rep g system f) (side : Constraint → LC) (hnil : side ⟨[], [], []⟩ = [])
     (hb : ∀ i < BellmanQAP.domainSize system, g.valid (basis[i]?.getD o.zero) ∧
       g.point (basis[i]?.getD o.zero) = g.commit (k * (BellmanQAP.lagrange system i).eval s.tau)) :
-    (accumulate o system (indexedRow system) side basis base).Rep g system
+    (accumulate o (system.rows.toArray.size + system.primaryCount)
+      (indexedRow system.rows.toArray system.primaryCount) side basis base).Rep g system
       (fun v => f v + k * (BellmanQAP.column system side v).eval s.tau) := by
-  rw [accumulate, indexedRow_eq]
+  rw [accumulate, indexedRow_eq, List.size_toArray]
   have he := foldRows_rep (b := fun i => k * (BellmanQAP.lagrange system i).eval s.tau) h side _
     (fun i hi => hb i (hi.trans_le (BellmanQAP.rowCount_le_domainSize system)))
   refine ⟨he.1, he.2.1, fun v hv => ⟨(he.2.2 v hv).1, ?_⟩⟩
@@ -332,13 +332,15 @@ private def Dense.sparse (o : Ops P) (xs : Dense P) : Array P :=
     Supply only the synthesized R1CS rows, without the input-density suffix.
     No scalar setup witnesses are needed for execution. -/
 public def compute (system : System) (l1 : Array G1) (l2 : Array G2) (alpha1 beta1 : Array G1) : Queries :=
-  let row := indexedRow system
-  let a := accumulate ops1 system row Constraint.a l1 (Dense.zero ops1 system)
-  let b1 := accumulate ops1 system row Constraint.b l1 (Dense.zero ops1 system)
-  let b2 := accumulate ops2 system row Constraint.b l2 (Dense.zero ops2 system)
-  let betaA := accumulate ops1 system row Constraint.a beta1 (Dense.zero ops1 system)
-  let betaAAlphaB := accumulate ops1 system row Constraint.b alpha1 betaA
-  let ext := accumulate ops1 system row Constraint.c l1 betaAAlphaB
+  let rows := system.rows.toArray
+  let count := rows.size + system.primaryCount
+  let row := indexedRow rows system.primaryCount
+  let a := accumulate ops1 count row Constraint.a l1 (Dense.zero ops1 system)
+  let b1 := accumulate ops1 count row Constraint.b l1 (Dense.zero ops1 system)
+  let b2 := accumulate ops2 count row Constraint.b l2 (Dense.zero ops2 system)
+  let betaA := accumulate ops1 count row Constraint.a beta1 (Dense.zero ops1 system)
+  let betaAAlphaB := accumulate ops1 count row Constraint.b alpha1 betaA
+  let ext := accumulate ops1 count row Constraint.c l1 betaAAlphaB
   ⟨ext.primary, ext.aux, a.sparse ops1, b1.sparse ops1, b2.sparse ops2⟩
 
 private theorem array_rep (g : Law o H) (xs : Array P) (n : Nat) (f : Nat → Fr)
