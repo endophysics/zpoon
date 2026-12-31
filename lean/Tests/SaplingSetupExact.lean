@@ -1,6 +1,7 @@
 module
 
-import Zcash.Pools.Sapling.Circuit.BellmanSetupCore
+import Zcash.Pools.Sapling.Circuit.BellmanSetupPhase2
+meta import Zcash.Pools.Sapling.Circuit.BellmanSetupPhase2
 
 open Zcash.Pools.Sapling Zcash.Pools.Sapling.Circuit Zcash.Primitives.Groth16
 open R1CS BellmanParameters
@@ -8,8 +9,8 @@ open EthLib.Cryptography.Bls (G1 G2)
 
 /-- One synthesis row, `z + 2u` × `3` = `u`, plus two public density
     rows. The fourth row is padding. Wire order is `1,z,u`. -/
-private def system : R1CS.System :=
-  ⟨2, 1, [⟨[⟨.primary 1, 1⟩, ⟨.aux 0, 2⟩], [⟨.primary 0, 3⟩], [⟨.aux 0, 1⟩]⟩]⟩
+private def system (auxCoeff : Fr := 2) : R1CS.System :=
+  ⟨2, 1, [⟨[⟨.primary 1, 1⟩, ⟨.aux 0, auxCoeff⟩], [⟨.primary 0, 3⟩], [⟨.aux 0, 1⟩]⟩]⟩
 
 private def lag (i : Nat) : Fr :=
   let w := BellmanQAP.node system i
@@ -40,16 +41,39 @@ private def counts : ParameterWire.Counts := ⟨3, 1, 3, 1, 1⟩
 private def queryBytes {P : Type} (xs : Array P) (encode : P → ByteArray) : ByteArray :=
   xs.foldl (fun out p => out ++ encode p) (KeyWire.countBytes xs.size)
 
-private def finalCheck (ic : List G1) (h l a b1 : Array G1) (b2 : Array G2) : Bool :=
-  let key : VerifyingKey := ⟨commitG1 5, commitG1 7, commitG2 7, G2.generator, commitG1 11, commitG2 11, ic⟩
-  let final : BellmanSetupCore.Final := ⟨key, BellmanSetupBasis.at1 h, BellmanSetupBasis.at1 l⟩
-  let raw := key.encode ++ queryBytes h KeyWire.encodeG1 ++ queryBytes l KeyWire.encodeG1 ++
+private def key (ic : List G1) : VerifyingKey :=
+  ⟨commitG1 5, commitG1 7, commitG2 7, G2.generator, commitG1 11, commitG2 11, ic⟩
+
+private def coreBytes (key : VerifyingKey) (h l a b1 : Array G1) (b2 : Array G2) : ByteArray :=
+  key.encode ++ queryBytes h KeyWire.encodeG1 ++ queryBytes l KeyWire.encodeG1 ++
     queryBytes a KeyWire.encodeG1 ++ queryBytes b1 KeyWire.encodeG1 ++ queryBytes b2 KeyWire.encodeG2
-  let computed := BellmanSetupQueries.compute system basis.l1 basis.l2 basis.alpha1 basis.beta1
-  BellmanSetupCore.check basis computed final raw counts
+
+private def queries (sys : R1CS.System) : BellmanSetupQueries.Queries :=
+  BellmanSetupQueries.compute sys basis.l1 basis.l2 basis.alpha1 basis.beta1
+
+private def finalCheck (ic : List G1) (h l a b1 : Array G1) (b2 : Array G2) : Bool :=
+  let vk := key ic
+  let final : BellmanSetupCore.Final := ⟨vk, BellmanSetupBasis.at1 h, BellmanSetupBasis.at1 l⟩
+  BellmanSetupCore.check basis (queries system) final (coreBytes vk h l a b1 b2) counts
 
 private def require (name : String) (actual expected : Bool) : IO Unit := do
   if actual != expected then throw (IO.userError s!"{name}: expected {expected}, got {actual}")
+
+/-- A valid complete wire parse does not pin the synthesis matrix: changing
+    just one coefficient leaves the dimensions and points intact but fails the
+    exact same ordered query check as the historical certificate. The suffix
+    here is only a parser fixture; no historical provenance is asserted. -/
+private def checkParsedMatrix : IO Unit := do
+  let raw := coreBytes (key ic) h l a b1 b2 ++ ⟨Array.replicate 64 0⟩ ++ KeyWire.countBytes 0
+  match SaplingCeremonyWire.readPhase2 2 counts raw with
+  | .error e => throw (IO.userError s!"fixture failed full wire admission: {reprStr e}")
+  | .ok phase =>
+    let f := BellmanSetupPhase2.finalPoints phase
+    require "parsed core and original matrix" (BellmanSetupCore.check basis (queries system) f raw counts) true
+    require "parsed core and changed auxiliary coefficient"
+      (BellmanSetupCore.check basis (queries (system 4)) f raw counts) false
+
+#eval checkParsedMatrix
 
 /-- All negative points are finite standard-generator multiples. No parser
     or selected historical digest can mask a failed algebraic check. -/
