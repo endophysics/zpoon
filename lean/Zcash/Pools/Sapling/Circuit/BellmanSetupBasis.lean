@@ -48,6 +48,7 @@ structure Consistent (p : Points) (sys : System) (tau alpha beta : Fr) : Prop wh
   alphaNZ : alpha ≠ 0
   betaNZ : beta ≠ 0
   zNZ : (BellmanQAP.vanishing sys).eval tau ≠ 0
+  tauRep : Rep2 p.tau tau
   alphaRep : Rep1 p.alpha alpha
   betaG1 : Rep1 p.betaG1 beta
   betaG2 : Rep2 p.betaG2 beta
@@ -62,6 +63,19 @@ structure Consistent (p : Points) (sys : System) (tau alpha beta : Fr) : Prop wh
   h : ∀ i < BellmanQAP.domainSize sys - 1,
     Rep1 (at1 p.h i) (tau ^ i * (BellmanQAP.vanishing sys).eval tau)
 
+/-- Pass the domain root by value: computing it from `sys` inside `all`
+    would traverse every R1CS row once per basis slot. -/
+@[noinline] def checkSlots (p : Points) (eval : Evaluator) (n : Nat)
+    (rootScaled : G1) (root : Fr) : Bool :=
+  (List.range n).all (fun i =>
+    let u := at1 p.l1 i
+    let v := at2 p.l2 i
+    let w := root ^ i
+    eval.run u p.tau ((u.add rootScaled).mulNat w.val) G2.generator &&
+    eval.run u G2.generator G1.generator v &&
+    eval.run (at1 p.alpha1 i) G2.generator p.alpha v &&
+    eval.run (at1 p.beta1 i) G2.generator p.betaG1 v)
+
 /-- The selected historical radices have nonempty H. The first H point is
     the commitment to Z(τ); the rest is checked by the consecutive recurrence. -/
 def check (p : Points) (sys : System) (eval : Evaluator := .lean) : Bool :=
@@ -73,14 +87,7 @@ def check (p : Points) (sys : System) (eval : Evaluator := .lean) : Bool :=
     !p.alpha.isInfinity && !p.betaG1.isInfinity && !p.tau.isInfinity && !h0.isInfinity &&
     eval.run p.betaG1 G2.generator G1.generator p.betaG2 &&
     (p.l1.foldl G1.add G1.zero).projectiveEq G1.generator &&
-    (List.range n).all (fun i =>
-      let u := at1 p.l1 i
-      let v := at2 p.l2 i
-      let w := BellmanQAP.node sys i
-      eval.run u p.tau ((u.add rootScaled).mulNat w.val) G2.generator &&
-      eval.run u G2.generator G1.generator v &&
-      eval.run (at1 p.alpha1 i) G2.generator p.alpha v &&
-      eval.run (at1 p.beta1 i) G2.generator p.betaG1 v) &&
+    checkSlots p eval n rootScaled (BellmanQAP.omega sys) &&
     (List.range (n - 2)).all (fun i =>
       eval.run (at1 p.h i) p.tau (at1 p.h (i + 1)) G2.generator)
 
@@ -196,7 +203,7 @@ private theorem h_progress (p : Points) {tau z : Fr} (ht : Rep2 p.tau tau)
 theorem check_sound {p : Points} {sys : System} {eval : Evaluator} (hs : BellmanQAP.Supported sys)
     (hp : Admitted p) (hc : check p sys eval = true) :
     ∃ tau alpha beta, Consistent p sys tau alpha beta := by
-  simp only [check, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true',
+  simp only [check, checkSlots, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true',
     List.all_eq_true, List.mem_range, eval.exactCompare] at hc
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hn, l1⟩, l2⟩, a1⟩, b1⟩, hh⟩, af⟩, bf⟩, tf⟩, zf⟩, bc⟩, norm⟩, slots⟩, powers⟩ := hc
   obtain ⟨tau, ht⟩ := rep2_exists hp.tau
@@ -229,7 +236,7 @@ theorem check_sound {p : Points} {sys : System} {eval : Evaluator} (hs : Bellman
     rw [mul_one, one_mul] at eq
     exact eq.symm ▸ hv
   refine ⟨tau, alpha, beta, ⟨⟨l1, l2, a1, b1, hh⟩, rep2_finite ht tf, rep1_finite ha af,
-    rep1_finite hb bf, hz' ▸ zNZ, ha, hb, hb', l1Rep, l2Rep, ?_, ?_, ?_⟩⟩
+    rep1_finite hb bf, hz' ▸ zNZ, ht, ha, hb, hb', l1Rep, l2Rep, ?_, ?_, ?_⟩⟩
   · intro i hi
     obtain ⟨v, hv⟩ := rep1_exists (hp.alpha1 i (a1 ▸ hi))
     have eq := (compare_iff hv gen2 ha (l2Rep i hi)).mp (slots i hi).1.2

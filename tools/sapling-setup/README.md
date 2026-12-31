@@ -77,6 +77,8 @@ python3 -B "$T/capture_sprout.py" prepare "$F"
 python3 -B "$T/capture_sprout.py" check "$P" > "$OUT/sprout-capture.json"
 ```
 
+The recorded archived capture used `rustc` and Cargo 1.100.1 on Darwin (`cargo +1.100.1` in the capture command), with the locked archive dependencies. The release setup verification used the project toolchain 1.91.0 on Linux.
+
 The example assignments and their all-row validation are circuit evidence, not inputs to setup verification. To compare a separately archived capture, use `"$BIN" matrix sprout "$P" "$H"` with the new `sprout.r1cs` in `H`; this mode requires literal equality and does not check the setup. The optional SDK comparison instead checks every ordered matrix occurrence against the unmodified Sprout circuit of the pinned SDK, with the historical density suffix. Set `SDK_ARCHIVE` to the [published `zcash_proofs-0.31.0.crate`](https://static.crates.io/crates/zcash_proofs/zcash_proofs-0.31.0.crate), and populate the locked SDK crate cache before going offline:
 
 ```sh
