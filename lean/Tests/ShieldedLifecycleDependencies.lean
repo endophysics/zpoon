@@ -2496,6 +2496,7 @@ import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.Historical.AuthorizationMode
 import all Zcash.Runtime.Historical.BranchDiagnostics
 import all Zcash.Runtime.Historical.BranchRuntime
+import all Zcash.Runtime.Historical.CompactJson
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.Ironwood
@@ -2503,6 +2504,7 @@ import all Zcash.Runtime.Historical.JoinSplitProofs
 import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.MixedBlockProbe
 import all Zcash.Runtime.Historical.NoteTree
+import all Zcash.Runtime.Historical.NoteTreeWire
 import all Zcash.Runtime.Historical.Pallas.Transport
 import all Zcash.Runtime.Historical.Pedersen
 import all Zcash.Runtime.Historical.Protocol
@@ -2513,6 +2515,7 @@ import all Zcash.Runtime.Historical.RedPallas.Session
 import all Zcash.Runtime.Historical.SaplingTree
 import all Zcash.Runtime.Historical.SaplingTreePureReplay
 import all Zcash.Runtime.Historical.ScriptBackend
+import all Zcash.Runtime.Historical.ScriptBackendSchema
 import all Zcash.Runtime.Historical.ScriptProbe
 import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.Historical.StateOperations
