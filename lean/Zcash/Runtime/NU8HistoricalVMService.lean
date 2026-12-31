@@ -177,16 +177,47 @@ private theorem Records.bind {live : Array (List Reply) → World → Prop} {act
   rcases h with ⟨rfl, ht⟩
   exact rest _ _ _ ht
 
-private structure RecordLaws {m : Type → Type} [Monad m]
+structure RecordLaws {m : Type → Type} [Monad m]
     (Rel : {α : Type} → m α → StateM (Array (List Reply)) α → Prop) : Prop where
   pure : ∀ {α : Type} (a : α), Rel (pure a) (pure a)
   bind : ∀ {α β : Type} {a : m α} {b : StateM (Array (List Reply)) α}
     {f : α → m β} {g : α → StateM (Array (List Reply)) β},
     Rel a b → (∀ v, Rel (f v) (g v)) → Rel (a >>= f) (b >>= g)
 
+/-- The runtime's replay discriminator, evaluated on the first echoed request. -/
+def Retained (requests : List Request) : Prop :=
+  4 ≤ (requests.head?.bind (·.signingRequest)).getD 0
+
+mutual
+private theorem layer_request {scope : Scope} {r : Request} {work : Work}
+    (mem : r ∈ (work.layer scope).requests) : r.signingRequest = scope.signingRequest := by
+  cases work with
+  | done => simp [Work.layer, Layer.pure] at mem
+  | hash stage person leading children suffix =>
+    rw [Work.layer] at mem
+    split at mem
+    · simp [Layer.map, Layer.ask] at mem
+      subst r
+      rfl
+    · exact layer_children_request mem
+termination_by structural work
+
+private theorem layer_children_request {scope : Scope} {r : Request} {works : List Work}
+    (mem : r ∈ (Work.layerChildren scope works).requests) :
+    r.signingRequest = scope.signingRequest := by
+  cases works with
+  | nil => simp [Work.layerChildren, Layer.pure] at mem
+  | cons work rest =>
+    simp only [Work.layerChildren, Layer.cons, List.mem_append] at mem
+    rcases mem with mem | mem
+    · exact layer_request mem
+    · exact layer_children_request mem
+termination_by structural works
+end
+
 private theorem records_work {m : Type → Type} [Monad m] {rel} (law : RecordLaws (m := m) rel)
-    {exchange} (turn : ∀ requests, rel (exchange requests) (recordBlake requests))
-    (scope : Scope) (limit fuel : Nat) (work : Work) :
+    {exchange} (turn : ∀ requests, Retained requests → rel (exchange requests) (recordBlake requests))
+    (scope : Scope) (tag : 4 ≤ scope.signingRequest.getD 0) (limit fuel : Nat) (work : Work) :
     rel (runWorkM exchange scope limit fuel work) (runWorkM recordBlake scope limit fuel work) := by
   induction fuel generalizing work with
   | zero => cases work <;> exact law.pure _
@@ -196,14 +227,25 @@ private theorem records_work {m : Type → Type} [Monad m] {rel} (law : RecordLa
     | hash stage person leading children suffix =>
       rw [runWorkM, runWorkM]
       dsimp only
-      generalize (Work.hash stage person leading children suffix).layer scope = layer
-      cases Batch.planWithin layer.requests limit with
+      generalize eq : (Work.hash stage person leading children suffix).layer scope = layer
+      cases planned : Batch.planWithin layer.requests limit with
       | error => exact law.pure _
       | ok requests =>
         cases requests with
         | nil => exact law.pure _
         | cons head tail =>
-          apply law.bind (turn (head :: tail))
+          have same : layer.requests = head :: tail := by
+            unfold Batch.planWithin at planned
+            split at planned
+            · exact Except.ok.inj planned
+            · cases planned
+          have hit : head ∈ (Work.layer scope (.hash stage person leading children suffix)).requests := by
+            rw [eq, same]
+            exact List.mem_cons_self
+          have retained : Retained (head :: tail) := by
+            change 4 ≤ head.signingRequest.getD 0
+            rwa [layer_request hit]
+          apply law.bind (turn (head :: tail) retained)
           intro replies
           cases Batch.check (head :: tail) replies with
           | error => exact law.pure _
@@ -218,8 +260,8 @@ private theorem records_work {m : Type → Type} [Monad m] {rel} (law : RecordLa
               | cons => exact law.pure _
 
 private theorem records_zip {m : Type → Type} [Monad m] {rel} (law : RecordLaws (m := m) rel)
-    {exchange} (turn : ∀ requests, rel (exchange requests) (recordBlake requests))
-    (job occurrence ordinal : Nat) (view : ScriptZip.View) (ctx : Context) :
+    {exchange} (turn : ∀ requests, Retained requests → rel (exchange requests) (recordBlake requests))
+    (job occurrence ordinal : Nat) (tag : 4 ≤ ordinal) (view : ScriptZip.View) (ctx : Context) :
     rel (ScriptZip.digestM exchange job occurrence ordinal view ctx)
       (ScriptZip.digestM recordBlake job occurrence ordinal view ctx) := by
   unfold ScriptZip.digestM
@@ -228,12 +270,17 @@ private theorem records_zip {m : Type → Type} [Monad m] {rel} (law : RecordLaw
   · rename_i plan planned
     unfold ScriptZip.runPlanM
     dsimp only
-    generalize ScriptZip.componentRequests job occurrence ordinal view ctx plan = rs
+    generalize eq : ScriptZip.componentRequests job occurrence ordinal view ctx plan = rs
     have components : rel (Staged.exchangeNonemptyM exchange rs)
         (Staged.exchangeNonemptyM recordBlake rs) := by
       cases rs with
       | nil => exact law.pure _
-      | cons head tail => exact turn _
+      | cons head tail =>
+        have hit : head ∈ ScriptZip.componentRequests job occurrence ordinal view ctx plan := by
+          rw [eq]
+          exact List.mem_cons_self
+        obtain ⟨r, _, rfl⟩ := List.mem_map.mp hit
+        exact turn _ tag
     apply law.bind components
     intro replies
     cases Batch.check rs replies with
@@ -243,7 +290,7 @@ private theorem records_zip {m : Type → Type} [Monad m] {rel} (law : RecordLaw
       cases plan.finalMessage digests with
       | none => exact law.pure _
       | some msg =>
-        apply law.bind (turn _)
+        apply law.bind (turn [ScriptZip.finalRequest job occurrence ordinal view ctx plan msg] tag)
         intro reply
         cases Batch.check [ScriptZip.finalRequest job occurrence ordinal view ctx plan msg] reply with
         | error => exact law.pure _
@@ -252,8 +299,8 @@ private theorem records_zip {m : Type → Type} [Monad m] {rel} (law : RecordLaw
           | nil => exact law.pure _
           | cons d more => cases more <;> exact law.pure _
 
-private theorem records_message {m : Type → Type} [Monad m] {rel} (law : RecordLaws (m := m) rel)
-    {exchange} (turn : ∀ requests, rel (exchange requests) (recordBlake requests))
+theorem records_message {m : Type → Type} [Monad m] {rel} (law : RecordLaws (m := m) rel)
+    {exchange} (turn : ∀ requests, Retained requests → rel (exchange requests) (recordBlake requests))
     (job occurrence : Nat) (tx : ScriptDigest.TxView) (previous : List Output)
     (input ordinal : Nat) (trial : VM.Trial) :
     rel (ScriptDigest.messageM exchange job occurrence tx previous input ordinal trial)
@@ -262,9 +309,12 @@ private theorem records_message {m : Type → Type} [Monad m] {rel} (law : Recor
   split
   · exact law.pure _
   · exact law.pure _
-  · exact law.bind (records_zip law turn job occurrence (ScriptDigest.signingRequest input ordinal) _ _)
-      (fun _ => law.pure _)
-  · exact law.bind (records_work law turn _ _ _ _) (fun _ => law.pure _)
+  · exact law.bind (records_zip law turn job occurrence (ScriptDigest.signingRequest input ordinal)
+      (by unfold ScriptDigest.signingRequest; omega) _ _) (fun _ => law.pure _)
+  · apply law.bind (records_work law turn _ ?_ _ _ _) (fun _ => law.pure _)
+    change 4 ≤ ScriptDigest.signingRequest input ordinal
+    unfold ScriptDigest.signingRequest
+    omega
 
 private def AppendRecord {α : Type} (first second : StateM (Array (List Reply)) α) : Prop :=
   ∀ prior b, first (prior ++ b) = ((second b).1, prior ++ (second b).2)
@@ -284,7 +334,7 @@ private theorem appendRecord_message (job occurrence input ordinal : Nat) (tx : 
     AppendRecord (ScriptDigest.messageM recordBlake job occurrence tx previous input ordinal trial)
       (ScriptDigest.messageM recordBlake job occurrence tx previous input ordinal trial) := by
   apply records_message appendRecord_laws
-  intro requests prior b
+  intro requests _ prior b
   simp only [recordBlake, Array.push_eq_append, Array.append_assoc]
 
 private theorem records_local {cells batches signing hash160} (writes : Writes cells batches signing hash160)
@@ -295,7 +345,7 @@ private theorem records_local {cells batches signing hash160} (writes : Writes c
       (ScriptDigest.messageM recordBlake job occurrence tx previous input ordinal trial) := by
   apply records_message (rel := Records (fun b => cells {c with batches := b}))
     ⟨Records.pure _, Records.bind⟩
-  intro requests b s hs
+  intro requests _ b s hs
   unfold captureLocal ScriptBackend.Backend.localBlake
   apply (writes.batch {c with batches := b} (ConcreteBlake.exchange requests) s hs).bind
   intro _ t ht

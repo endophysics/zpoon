@@ -5,7 +5,7 @@ import all Init.System.ST
 import all Zcash.Runtime.Historical.BranchRuntime
 public import Zcash.Runtime.NU8HistoricalAttemptTrees
 public import Zcash.Runtime.Historical.BranchIO
-public import Zcash.Runtime.NU8HistoricalCaptureVM
+public import Zcash.Runtime.NU8HistoricalCaptureReplay
 public import Zcash.Experimental.NU8.Acceptance.Source
 
 @[expose] public section
@@ -67,13 +67,10 @@ def historicalInspect (p : BranchProbe.Providers) (script : ScriptTrace.Capture)
   | .error (.historyTransport e) => liftM (p.history.retireRejectedStream e)
   | _ => pure ()
 
-def HistoricalInspectAt (live : World → Prop) (script : ScriptTrace.Capture) (s : World) : Prop :=
-  At script.replayMismatch s fun bad t => bad = false ∧ live t ∧
-    At script.exhausted t (fun exhausted u => exhausted = true ∧ live u)
-
-theorem HistoricalInspectAt.run {live p script s result} (reads : HistoricalInspectAt live script s) :
+theorem historicalInspect_run {live p script s result} (cells : HistoricalCaptureCells live)
+    (retained : cells.Indexed script script.replies.size s) :
     HistoricalAt live s (historicalInspect p script (.ok result)) () := by
-  obtain ⟨_,t,hbad,rfl,_,reads⟩ := reads
+  obtain ⟨_,t,hbad,rfl,_,reads⟩ := cells.inspect retained
   obtain ⟨_,u,hdone,rfl,hu⟩ := reads
   refine ⟨.ok (),u,?_,rfl,hu⟩
   unfold historicalInspect
@@ -222,17 +219,27 @@ private theorem historical_backend_authorize_eval {p mode b start allocated scop
       simp only [sha,Bool.false_eq_true,↓reduceIte]
       exact transportTurn (liftTurn allocatedRounds) rfl
 
+/-- This witness is obtained from the concrete producer, not from finalizer
+delivery. It records exactly the representation used by the local replay. -/
+def CapturedReplay {live : World → Prop} (cells : HistoricalCaptureCells live) (script : ScriptTrace.Capture)
+    (job : Nat) (scope : MixedBlockValidation.Prepared) : Prop :=
+  ∀ (other : List Request → BranchProbe.Transport (List Reply)) s,
+    ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job scope.commitments.projection scope.prepared script.receipts = .ok () →
+    cells.Indexed script 0 s → HistoricalAt (cells.Indexed script script.replies.size) s
+      (ScriptExecution.checkM (script.exchange other) job scope.commitments.projection scope.prepared script.receipts) (.ok ())
+
 /-- The selected Script producer is described by original-source events, its
 ordered receipt inventory, and delivery of the reached physical primitives.
 Neither the Script driver nor capture is supplied as a completed action. -/
 def HistoricalCaptureTurns (m : Meaning) (p : BranchProbe.Providers) (job : Nat) (raw : ByteArray)
     (scope : MixedBlockValidation.Prepared) (original : List Receipt) (jobs : List Job)
-    (live : World → Prop) (s : World) (post : ScriptTrace.Capture → World → Prop) : Prop :=
+    (live : World → Prop) (s : World)
+    (post : ScriptTrace.Capture → HistoricalCaptureCells live → World → Prop) : Prop :=
   ∃ (cells : HistoricalCaptureCells live) (owns : ScriptBackend.Backend → Prop),
     ∃ receipts replies hash160,
       At (ScriptBackend.Backend.create p.note.path) s (fun backend t => owns backend ∧ live t) ∧
-      (∀ backend, owns backend → ∀ w, live w → At backend.stop w (fun _ t => live t ∧
-        ∀ {α : Type} (r : IO.Ref α) x, cells.Holds r x w → cells.Holds r x t)) ∧
+      (∀ backend, owns backend → ∀ w, live w →
+        At backend.stop w (fun _ t => live t ∧ Preserves cells.Holds w t)) ∧
       ExactSuccessfulReceipts jobs original ∧ (∀ r ∈ original, r.scriptExecution = none) ∧
       ReceiptInventory (VMFact m.sha raw scope.commitments.projection scope.prepared m.transparent.script job p.script)
         scope.commitments.projection scope.prepared false original receipts replies hash160 ∧
@@ -240,30 +247,36 @@ def HistoricalCaptureTurns (m : Meaning) (p : BranchProbe.Providers) (job : Nat)
         scope.commitments.projection scope.prepared m.transparent.script job p.script) ∧
       (∀ script w, script.receipts = receipts → script.replies = replies → script.concrete = true →
         script.localSha = p.script.enabled → script.hash160 = hash160 →
-        cells.Holds script.position 0 w → cells.Holds script.mismatch false w → live w → post script w)
+        cells.Indexed script 0 w → post script cells w)
 
 theorem HistoricalCaptureTurns.run {m p job raw scope original jobs live s post}
     (turns : HistoricalCaptureTurns m p job raw scope original jobs live s post) :
     At (ScriptTrace.capture p.note.path job scope.commitments.projection scope.prepared original true false p.script jobs) s
-      (fun script t => live t ∧ (p.script.enabled && !script.shaBound script.receipts) = false ∧ post script t) := by
+      (fun script t => live t ∧ (p.script.enabled && !script.shaBound script.receipts) = false ∧
+        ∃ cells : HistoricalCaptureCells live, cells.Indexed script 0 t ∧
+          CapturedReplay cells script job scope ∧ post script cells t) := by
   obtain ⟨cells,owns,receipts,replies,hash160,start,retire,native,clean,inventory,delivery,tail⟩ := turns
   let service := HistoricalCaptureService.ofVM (path := p.note.path) cells owns retire native inventory delivery
   refine (service.capture s start).weaken ?_
   intro script w ⟨hr,hb,concrete,sha,hh,hpos,hmismatch,hw⟩
-  exact ⟨hw,inventory.capture_shaBound clean script hr sha hh,tail script w hr hb concrete sha hh hpos hmismatch hw⟩
+  exact ⟨hw, inventory.capture_shaBound clean script hr sha hh, cells, ⟨hpos, hmismatch, hw⟩,
+    fun other s success entry => inventory.replay clean cells script hr hb concrete other success entry,
+    tail script w hr hb concrete sha hh ⟨hpos, hmismatch, hw⟩⟩
 
 /-- Availability at the source-normalized receipt plan, reached tree job
 allocations, actual Script VM, and newly allocated history trace. -/
 @[no_expose] def HistoricalAuthorizeTurns (m : Meaning) (p : BranchProbe.Providers) (mode : Ironwood.ProofMode)
     (b : Branch.Backend BranchProbe.Transport) (raw : ByteArray) (scope : MixedBlockValidation.Prepared)
     (rows : List Receipt) (live : World → Prop) (s : World)
-    (post : Branch.Exchanges BranchProbe.Transport → ScriptTrace.Capture → World → Prop) : Prop :=
+    (post : Branch.Exchanges BranchProbe.Transport → ScriptTrace.Capture →
+      HistoricalCaptureCells live → World → Prop) : Prop :=
   ∃ normalized, historicalNormalized p mode scope rows = .ok normalized ∧
     At p.note.allocateJob s fun note t => live t ∧ ∃ job, note = .ok job ∧
       At p.sapling.allocateJob t fun sapling u => sapling = .ok job ∧ live u ∧
         HistoricalCaptureTurns m p b.job raw scope normalized (historicalJobs p mode scope) live u
-          (fun script v => At (IO.mkRef (#[] : Array Json) : IO (IO.Ref (Array Json))) v (fun rounds z =>
-            live z ∧ post (historicalExchanges p b.blake job script script.receipts rounds) script z))
+          (fun script cells v => At (IO.mkRef (#[] : Array Json) : IO (IO.Ref (Array Json))) v (fun rounds z =>
+            live z ∧ Preserves cells.Holds v z ∧
+              post (historicalExchanges p b.blake job script script.receipts rounds) script cells z))
 
 /-- The public NU8 routes select concrete historical digest capture and no
 diagnostic receipt mutation. Authorization consumes that exact capture. -/
@@ -272,7 +285,10 @@ theorem historical_backend_authorize {m p mode b start allocated raw scope rows 
     (concrete : p.localHash = true) (ordinary : p.scriptChallenge = none)
     (turns : HistoricalAuthorizeTurns m p mode b raw scope rows live s post) :
     At (b.authorize scope rows).run s (fun r t =>
-      live t ∧ ∃ calls script, r = .ok calls ∧ calls.inspect = historicalInspect p script ∧ post calls script t) := by
+      live t ∧ ∃ calls script, r = .ok calls ∧ calls.inspect = historicalInspect p script ∧
+        calls.blake = script.exchange b.blake ∧ calls.receipts = script.receipts ∧
+        ∃ cells : HistoricalCaptureCells live, cells.Indexed script 0 t ∧
+          CapturedReplay cells script b.job scope ∧ post calls script cells t) := by
   apply historical_backend_authorize_eval host
   obtain ⟨normalized,ready,note⟩ := turns
   refine ⟨normalized,ready,note.weaken ?_⟩
@@ -282,9 +298,10 @@ theorem historical_backend_authorize {m p mode b start allocated raw scope rows 
   refine ⟨saplingJob,hu,?_⟩
   rw [concrete]
   refine capture.run.weaken ?_
-  intro script v ⟨hv,associated,rounds⟩
+  intro script v ⟨hv, associated, cells, ⟨pos, flag, _⟩, replay, rounds⟩
   refine ⟨hv,?_⟩
   simp only [historicalChallenge,ordinary]
-  exact At.pure ⟨hv,associated,rounds.weaken (fun _ _ ⟨hz,next⟩ => ⟨hz,rfl,next⟩)⟩
+  exact At.pure ⟨hv, associated, rounds.weaken (fun _ _ ⟨hz, frame, next⟩ =>
+    ⟨hz, rfl, rfl, rfl, cells, ⟨frame _ _ _ pos, frame _ _ _ flag, hz⟩, replay, next⟩)⟩
 
 end Zcash.Runtime.NU8Capacity

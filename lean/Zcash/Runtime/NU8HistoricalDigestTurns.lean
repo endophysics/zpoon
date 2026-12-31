@@ -1,8 +1,10 @@
 module
 
 public import Zcash.Runtime.NU8HistoricalPrepare
+public import Zcash.Runtime.NU8HistoricalCaptureReplay
 public import Zcash.Validation.Historical.ConcreteBlakeProofs
 import all Zcash.Validation.Historical.MixedBlockValidationExec
+import all Zcash.Runtime.Historical.ScriptTrace
 
 @[expose] public section
 namespace Zcash.Runtime.NU8Capacity.HistoricalDigest
@@ -12,11 +14,23 @@ open Batch (Request Reply)
 
 variable (send : List Request → BranchProbe.Transport (List Reply))
 
-/-- The selected exchange may read an already retained Script batch. Its
-position, echo and reply must belong to this exact request frontier. -/
-def request (r : List Request) := turn (send r) (ConcreteBlake.exchange r)
+/-- Only external, non-Script exchanges have service obligations. The
+retained branch is discharged separately from the captured signing stream. -/
+def request (r : List Request) : Schedule (List Reply) :=
+  ⟨ConcreteBlake.exchange r, fun s post =>
+    ¬ NU8HistoricalVMService.Retained r ∧ HistoricalAt post s (send r) (ConcreteBlake.exchange r)⟩
 
-private theorem batch (r) : Tracks (send r) (request send r) (ConcreteBlake.exchange r) := Tracks.turn _ _
+theorem request_external (capture : ScriptTrace.Capture) (other : List Request → BranchProbe.Transport (List Reply))
+    (r : List Request) (unretained : ¬ NU8HistoricalVMService.Retained r) :
+    (request (capture.exchange other) r).needs s post ↔ HistoricalAt post s (other r) (ConcreteBlake.exchange r) := by
+  have bypass : (r.head?.bind (·.signingRequest)).getD 0 < 4 :=
+    Nat.lt_of_not_ge unretained
+  unfold request
+  rw [show capture.exchange other r = other r by simp only [ScriptTrace.Capture.exchange, bypass, ↓reduceIte]]
+  exact ⟨And.right, fun h => ⟨unretained, h⟩⟩
+
+private theorem batch (r) : Tracks (send r) (request send r) (ConcreteBlake.exchange r) :=
+  ⟨rfl, fun _ _ h => h.2⟩
 
 private theorem components (r) :
     Tracks (Staged.exchangeNonemptyM send r) (Staged.exchangeNonemptyM (request send) r)
@@ -32,64 +46,23 @@ private theorem zip (job tx index view ctx) :
   unfold ScriptZip.digestM ScriptZip.runPlanM
   repeat' first | exact Tracks.pure _ | exact components send _ | exact batch send _ | apply Tracks.bind | (intro x) | split | dsimp only
 
+open Zcash.Transaction.Digest.V5.Staged (runM runWorkM compile Work) in
 private theorem modern (scope node limit) :
-    Tracks (Zcash.Transaction.Digest.V5.Staged.runM send scope node limit)
-      (Zcash.Transaction.Digest.V5.Staged.runM (request send) scope node limit)
-      (Zcash.Transaction.Digest.V5.Staged.runM (m := Id) ConcreteBlake.exchange scope node limit) :=
-  frontier send ConcreteBlake.exchange _ _ _ _
-
-private theorem message (job i tx prev input index trial) :
-    Tracks (ScriptDigest.messageM send job i tx prev input index trial)
-      (ScriptDigest.messageM (request send) job i tx prev input index trial)
-      (ScriptDigest.messageM (m := Id) ConcreteBlake.exchange job i tx prev input index trial) := by
-  unfold ScriptDigest.messageM
-  split
-  · exact Tracks.pure _
-  · exact Tracks.pure _
-  · exact Tracks.bind (zip send _ _ _ _ _) (fun _ => Tracks.pure _)
-  · simp only [Zcash.Transaction.Digest.V5.Staged.runSelectedM_eq]
-    exact Tracks.bind (modern send _ _ _) (fun _ => Tracks.pure _)
-
-private theorem events (job i tx prev input index es signing) :
-    Tracks (ScriptDigest.checkFromM send job i tx prev input index es signing)
-      (ScriptDigest.checkFromM (request send) job i tx prev input index es signing)
-      (ScriptDigest.checkFromM (m := Id) ConcreteBlake.exchange job i tx prev input index es signing) := by
-  induction es generalizing index signing with
-  | nil => cases signing <;> exact Tracks.pure _
-  | cons e es ih =>
-    cases e with
-    | attempt | hash => exact ih _ _
-    | verify =>
-      simp only [ScriptDigest.checkFromM]
-      apply Tracks.bind (message send _ _ _ _ _ _ _)
-      rintro (_|_)
-      · exact Tracks.pure _
-      repeat' first | exact Tracks.pure _ | exact ih _ _ | split
-
-private theorem messages (job work) :
-    Tracks (ScriptExecution.messagesM send job work) (ScriptExecution.messagesM (request send) job work)
-      (ScriptExecution.messagesM (m := Id) ConcreteBlake.exchange job work) := by
-  induction work with
-  | nil => exact Tracks.pure _
-  | cons w ws ih =>
-    simp only [ScriptExecution.messagesM,ScriptDigest.checkM]
-    apply Tracks.bind (events send _ _ _ _ _ _ _ _)
-    rintro (_|_)
-    · exact Tracks.pure _
-    · exact ih
-
-/-- Covers the successful and interrupted transcript branches, including the
-reached prefix of a failing input; no successful Script reducer is a premise. -/
-theorem scripts (job proj prep rows) :
-    Tracks (ScriptExecution.checkM send job proj prep rows)
-      (ScriptExecution.checkM (request send) job proj prep rows)
-      (ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job proj prep rows) := by
-  unfold ScriptExecution.checkM
-  split
-  · apply Tracks.bind (messages send _ _)
-    rintro (_|⟨⟩) <;> exact Tracks.pure _
-  · exact Tracks.pure _
-  · exact messages send _ _
+    Tracks (runM send scope node limit) (runM (request send) scope node limit)
+      (runM (m := Id) ConcreteBlake.exchange scope node limit) := by
+  suffices liftWork : ∀ (fuel : Nat) (work : Work),
+      Tracks (runWorkM send scope limit fuel work) (runWorkM (request send) scope limit fuel work)
+        (runWorkM (m := Id) ConcreteBlake.exchange scope limit fuel work) from
+    liftWork (compile node).weight (compile node)
+  intro fuel work
+  induction fuel generalizing work with
+  | zero => cases work <;> exact Tracks.pure _
+  | succ fuel ih =>
+    cases work with
+    | done => exact Tracks.pure _
+    | hash =>
+      simp only [runWorkM]
+      repeat' first | exact Tracks.pure _ | exact batch send _ | exact ih _ | apply Tracks.bind | (intro x) | split
 
 theorem header (job scope) :
     Tracks (MixedBlockValidation.checkHeaderM send job scope)

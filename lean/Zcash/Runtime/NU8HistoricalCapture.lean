@@ -18,17 +18,61 @@ open Zcash.Transaction.Transparent.Wire (InputView)
 open ScriptExecution (admitted program selected spends version)
 open ScriptDigest (TxView)
 
-/-- The allocated capture cells are observed at their actual worlds. Allocation
-is fresh relative to the existing cells; allocation and reads preserve their contents. -/
-structure HistoricalCaptureCells (live : World → Prop) where
-  Holds : {α : Type} → IO.Ref α → α → World → Prop
-  alloc : ∀ {α : Type} (x : α) s, live s →
-    At (IO.mkRef x) s (fun r t => Holds r x t ∧ live t ∧
-      (∀ {β : Type} (q : IO.Ref β) y, Holds q y s → Holds q y t) ∧
-      ∀ (q : IO.Ref α) y, Holds q y s → r ≠ q)
-  read : ∀ {α : Type} (r : IO.Ref α) x s, Holds r x s → live s →
-    At r.get s (fun value t => value = x ∧ live t ∧
-      ∀ {β : Type} (q : IO.Ref β) y, Holds q y s → Holds q y t)
+/-- This store has only the payloads allocated by `ScriptTrace.capture`
+and its nested Script drives. No law quantifies over arbitrary Lean types. -/
+inductive CaptureSlot where
+  | replies | events | cursor | mismatch
+  deriving DecidableEq
+
+abbrev CaptureSlot.Payload : CaptureSlot → Type
+  | .replies => Array (List Batch.Reply)
+  | .events => Array VM.Event
+  | .cursor => Nat
+  | .mismatch => Bool
+
+abbrev CellContents (Ref : CaptureSlot → Type) (W : Type) :=
+  (k : CaptureSlot) → Ref k → k.Payload → W → Prop
+
+def Preserves {Ref : CaptureSlot → Type} {W : Type}
+    (holds : CellContents Ref W) (s t : W) : Prop :=
+  ∀ k r x, holds k r x s → holds k r x t
+
+structure CaptureOperations (Ref : CaptureSlot → Type) (m : Type → Type) where
+  alloc : ∀ k, k.Payload → m (Ref k)
+  read : ∀ k, Ref k → m k.Payload
+  write : ∀ k, Ref k → k.Payload → m Unit
+
+/-- Different slots are disjoint. The two event channels are separated by
+allocation in their common slot. These laws also have a typed heap model. -/
+structure CaptureCells {Ref : CaptureSlot → Type} {m : Type → Type} {W : Type}
+    (atWorld : {α : Type} → m α → W → (α → W → Prop) → Prop)
+    (ops : CaptureOperations Ref m) (live : W → Prop) where
+  Holds : CellContents Ref W
+  alloc : ∀ k (x : k.Payload) s, live s →
+    atWorld (ops.alloc k x) s (fun r t => Holds k r x t ∧ live t ∧ Preserves Holds s t ∧
+      ∀ q y, Holds k q y s → r ≠ q)
+  read : ∀ k (r : Ref k) x s, Holds k r x s → live s →
+    atWorld (ops.read k r) s (fun value t => value = x ∧ live t ∧ Preserves Holds s t)
+  write : ∀ k (r : Ref k) x y s, Holds k r x s → live s →
+    atWorld (ops.write k r y) s (fun _ t => Holds k r y t ∧ live t ∧
+      ∀ l q z, (l ≠ k ∨ ¬ HEq q r) → Holds l q z s → Holds l q z t)
+
+abbrev HistoricalCaptureCells (live : World → Prop) :=
+  CaptureCells (@At) (⟨fun _ x => IO.mkRef x, fun _ r => r.get, fun _ r x => r.set x⟩ :
+    CaptureOperations (fun k => IO.Ref k.Payload) IO) live
+
+theorem HistoricalCaptureCells.modify (cells : HistoricalCaptureCells live)
+    (k : CaptureSlot) (r : IO.Ref k.Payload) (x : k.Payload) (f : k.Payload → k.Payload)
+    (stored : cells.Holds k r x s) (ready : live s) :
+    At (r.modify f) s (fun _ t => cells.Holds k r (f x) t ∧ live t ∧
+      ∀ l q z, (l ≠ k ∨ ¬ HEq q r) → cells.Holds l q z s → cells.Holds l q z t) := by
+  change At ((r.get : IO k.Payload) >>= fun a => r.set (f a)) s _
+  apply (cells.read k r x s stored ready).bind
+  intro value u ⟨same, hu, frame⟩
+  subst value
+  exact (cells.write k r x (f x) u (frame _ _ _ stored) hu).weaken
+    (fun _ _ ⟨updated, alive, unchanged⟩ =>
+      ⟨updated, alive, fun l q z separate h => unchanged l q z separate (frame l q z h)⟩)
 
 /-- Each row accounts separately for the VM transcript and the three private
 recording channels. Only the successful real drive can thread its effects. -/
@@ -51,13 +95,13 @@ def DriveApplication (live : World → Prop) (cells : HistoricalCaptureCells liv
     ∀ i wire coin out, (spends tx j.txIndex)[i]? = some wire → j.previousOutputs[i]? = some coin →
     fact j tx i wire coin out →
     ∀ (batches : ScriptTrace.Batches) (signing hash160 : IO.Ref (Array VM.Event)) rs hs s,
-      signing ≠ hash160 → cells.Holds batches rs s → cells.Holds signing #[] s →
-      cells.Holds hash160 hs s → live s →
+      signing ≠ hash160 → cells.Holds .replies batches rs s → cells.Holds .events signing #[] s →
+      cells.Holds .events hash160 hs s → live s →
       At (ScriptTrace.drive (fun ordinal event => ScriptTrace.answer backend batches signing job
         j.txIndex tx j.previousOutputs i (NU8HistoricalScriptContexts.origin j) ordinal event
         concrete false (some hash160) profile) (program tx i wire coin)) s
-        (fun value t => value = (out.events, out.verdict) ∧ cells.Holds batches (rs ++ out.replies) t ∧
-          cells.Holds signing out.signing t ∧ cells.Holds hash160 (hs ++ out.hash160) t ∧ live t)
+        (fun value t => value = (out.events, out.verdict) ∧ cells.Holds .replies batches (rs ++ out.replies) t ∧
+          cells.Holds .events signing out.signing t ∧ cells.Holds .events hash160 (hs ++ out.hash160) t ∧ live t)
 
 /-- At success, every original spend and resolved coin is consumed once and
 in order. At failure, precisely the failing input is the last reached row. -/
@@ -144,8 +188,8 @@ structure HistoricalCaptureService (live : World → Prop) (path : String) (job 
     (profile : ScriptLocal.Profile) (jobs : List Job) (concrete : Bool := true) where
   cells : HistoricalCaptureCells live
   owns : ScriptBackend.Backend → Prop
-  retire : ∀ backend, owns backend → ∀ s, live s → At backend.stop s (fun _ t => live t ∧
-    ∀ {α : Type} (r : IO.Ref α) x, cells.Holds r x s → cells.Holds r x t)
+  retire : ∀ backend, owns backend → ∀ s, live s →
+    At backend.stop s (fun _ t => live t ∧ Preserves cells.Holds s t)
   fact : DriveFact
   receipts : List Receipt
   replies : Array (List Batch.Reply)
@@ -232,46 +276,47 @@ private theorem input_complete {live : World → Prop} {cells : HistoricalCaptur
     (wireOrder : (spends tx j.txIndex).drop i = wires) (coinOrder : j.previousOutputs.drop i = coins)
     (batches : ScriptTrace.Batches) (hash160 : IO.Ref (Array VM.Event))
     (acc : Array ScriptInput) (rs : Array (List Batch.Reply)) (hs : Array VM.Event) (s : World)
-    (batchAt : cells.Holds batches rs s) (hashAt : cells.Holds hash160 hs s) (ready : live s) :
+    (batchAt : cells.Holds .replies batches rs s) (hashAt : cells.Holds .events hash160 hs s) (ready : live s) :
     At (forIn wires (false, acc, i, coins) (inputTurn backend batches job j tx concrete hash160 profile)) s
       (fun result t => result.1 = failed ∧ result.2.1.toList = acc.toList ++ rows ∧
-        cells.Holds batches (rs ++ replies) t ∧ cells.Holds hash160 (hs ++ hashes) t ∧ live t) := by
+        cells.Holds .replies batches (rs ++ replies) t ∧ cells.Holds .events hash160 (hs ++ hashes) t ∧ live t) := by
   induction inventory generalizing acc rs hs s with
   | nil =>
     simp only [List.forIn_nil, List.append_nil, Array.append_empty]
     exact At.pure ⟨rfl, rfl, batchAt, hashAt, ready⟩
   | @next i wire coin out wires coins rows replies hashes failed source verdict rest ih =>
     simp only [List.forIn_cons, inputTurn, next_cons, Bool.false_eq_true, ↓reduceIte, io_bind_assoc]
-    apply (cells.alloc (#[] : Array VM.Event) s ready).bind
+    apply (cells.alloc .events #[] s ready).bind
     intro signing t ⟨signingAt, ht, frame, fresh⟩
     apply (drive j tx chosen admission i wire coin out (drop_head wireOrder) (drop_head coinOrder) source
-      batches signing hash160 rs hs t (fresh _ _ hashAt) (frame _ _ batchAt) signingAt (frame _ _ hashAt) ht).bind
+      batches signing hash160 rs hs t (fresh _ _ hashAt) (frame _ _ _ batchAt) signingAt (frame _ _ _ hashAt) ht).bind
     intro value u ⟨valueEq, batchAt, signingAt, hashAt, hu⟩
-    apply (cells.read signing out.signing u signingAt hu).bind
+    apply (cells.read .events signing out.signing u signingAt hu).bind
     intro stored v ⟨storedEq, hv, frame⟩
     subst value
     subst stored
     simp only [verdict, at_pure_eq]
     apply (ih (drop_tail wireOrder) (drop_tail coinOrder) _ _ _ v
-      (frame _ _ batchAt) (frame _ _ hashAt) hv).weaken
+      (frame _ _ _ batchAt) (frame _ _ _ hashAt) hv).weaken
     intro result t ⟨verdict, traces, batches, hashes, alive⟩
     simpa only [Array.toList_push, List.append_assoc, List.singleton_append, Array.append_assoc]
       using And.intro verdict (And.intro traces (And.intro batches (And.intro hashes alive)))
   | @stop i wire coin out cause wires coins source verdict =>
     simp only [List.forIn_cons, inputTurn, next_cons, Bool.false_eq_true, ↓reduceIte, io_bind_assoc]
-    apply (cells.alloc (#[] : Array VM.Event) s ready).bind
+    apply (cells.alloc .events #[] s ready).bind
     intro signing t ⟨signingAt, ht, frame, fresh⟩
     apply (drive j tx chosen admission i wire coin out (drop_head wireOrder) (drop_head coinOrder) source
-      batches signing hash160 rs hs t (fresh _ _ hashAt) (frame _ _ batchAt) signingAt (frame _ _ hashAt) ht).bind
+      batches signing hash160 rs hs t (fresh _ _ hashAt) (frame _ _ _ batchAt) signingAt (frame _ _ _ hashAt) ht).bind
     intro value u ⟨valueEq, batchAt, signingAt, hashAt, hu⟩
-    apply (cells.read signing out.signing u signingAt hu).bind
+    apply (cells.read .events signing out.signing u signingAt hu).bind
     intro stored v ⟨storedEq, hv, frame⟩
     subst value
     subst stored
     simp only [verdict, at_pure_eq]
     refine (input_stopped backend batches job j tx concrete hash160 profile wires coins _ _ v
-      (live := fun t => cells.Holds batches (rs ++ out.replies) t ∧
-        cells.Holds hash160 (hs ++ out.hash160) t ∧ live t) ⟨frame _ _ batchAt, frame _ _ hashAt, hv⟩).weaken ?_
+      (live := fun t => cells.Holds .replies batches (rs ++ out.replies) t ∧
+        cells.Holds .events hash160 (hs ++ out.hash160) t ∧ live t)
+      ⟨frame _ _ _ batchAt, frame _ _ _ hashAt, hv⟩).weaken ?_
     intro result t ⟨verdict, traces, effects⟩
     exact ⟨verdict, by rw [traces, Array.toList_push], effects⟩
 
@@ -299,11 +344,11 @@ private theorem receipts_complete {live : World → Prop} {cells : HistoricalCap
     (inventory : ReceiptInventory fact projection prepared failed receipts enriched replies hashes)
     (original : List Receipt) (batches : ScriptTrace.Batches) (hash160 : IO.Ref (Array VM.Event))
     (acc : Array Receipt) (rs : Array (List Batch.Reply)) (hs : Array VM.Event) (s : World)
-    (batchAt : cells.Holds batches rs s) (hashAt : cells.Holds hash160 hs s) (ready : live s) :
+    (batchAt : cells.Holds .replies batches rs s) (hashAt : cells.Holds .events hash160 hs s) (ready : live s) :
     At (forIn receipts (none, acc, failed)
       (receiptTurn backend batches job projection prepared original concrete hash160 profile)) s
       (fun result t => result.1 = none ∧ result.2.1.toList = acc.toList ++ enriched ∧
-        cells.Holds batches (rs ++ replies) t ∧ cells.Holds hash160 (hs ++ hashes) t ∧ live t) := by
+        cells.Holds .replies batches (rs ++ replies) t ∧ cells.Holds .events hash160 (hs ++ hashes) t ∧ live t) := by
   induction inventory generalizing acc rs hs s with
   | nil =>
     simp only [List.forIn_nil, List.append_nil, Array.append_empty]
@@ -367,18 +412,18 @@ theorem HistoricalCaptureService.attach
     (svc : HistoricalCaptureService live path job projection prepared original profile jobs concrete)
     (backend : ScriptBackend.Backend) (own : svc.owns backend)
     (batches : ScriptTrace.Batches) (hash160 : IO.Ref (Array VM.Event)) (s : World)
-    (batchAt : svc.cells.Holds batches #[] s) (hashAt : svc.cells.Holds hash160 #[] s) (ready : live s) :
+    (batchAt : svc.cells.Holds .replies batches #[] s) (hashAt : svc.cells.Holds .events hash160 #[] s) (ready : live s) :
     At (ScriptTrace.attach backend batches job projection prepared original concrete false (some hash160) profile jobs) s
-      (fun receipts t => receipts = svc.receipts ∧ svc.cells.Holds batches svc.replies t ∧
-        svc.cells.Holds hash160 svc.hash160 t ∧ live t) := by
+      (fun receipts t => receipts = svc.receipts ∧ svc.cells.Holds .replies batches svc.replies t ∧
+        svc.cells.Holds .events hash160 svc.hash160 t ∧ live t) := by
   unfold ScriptTrace.attach
   rw [svc.originalOK, svc.orderedJobs]
   simp only [BEq.rfl, Bool.true_and, ite_true]
   suffices run : At ((forIn original (none, #[], false)
     (receiptTurn backend batches job projection prepared original concrete hash160 profile)) >>= fun result =>
       match result.1 with | some rs => pure rs | none => pure result.2.1.toList) s
-      (fun receipts t => receipts = svc.receipts ∧ svc.cells.Holds batches svc.replies t ∧
-        svc.cells.Holds hash160 svc.hash160 t ∧ live t) by
+      (fun receipts t => receipts = svc.receipts ∧ svc.cells.Holds .replies batches svc.replies t ∧
+        svc.cells.Holds .events hash160 svc.hash160 t ∧ live t) by
     delta receiptTurn inputTurn NU8HistoricalScriptContexts.origin at run
     refine Eq.mp (congrArg (fun act => At act s _) ?_) run
     congr 1
@@ -399,14 +444,14 @@ theorem HistoricalCaptureService.capture
     At (ScriptTrace.capture path job projection prepared original concrete false profile jobs) s
       (fun run t => run.receipts = svc.receipts ∧ run.replies = svc.replies ∧
         run.concrete = concrete ∧ run.localSha = profile.enabled ∧ run.hash160 = svc.hash160 ∧
-        svc.cells.Holds run.position 0 t ∧ svc.cells.Holds run.mismatch false t ∧ live t) := by
+        svc.cells.Holds .cursor run.position 0 t ∧ svc.cells.Holds .mismatch run.mismatch false t ∧ live t) := by
   unfold ScriptTrace.capture
   apply start.bind
   intro backend u ⟨owned, ready⟩
   apply at_finally_return (p := fun (run : ScriptTrace.Capture) t =>
     run.receipts = svc.receipts ∧ run.replies = svc.replies ∧
     run.concrete = concrete ∧ run.localSha = profile.enabled ∧ run.hash160 = svc.hash160 ∧
-    svc.cells.Holds run.position 0 t ∧ svc.cells.Holds run.mismatch false t ∧ live t)
+    svc.cells.Holds .cursor run.position 0 t ∧ svc.cells.Holds .mismatch run.mismatch false t ∧ live t)
   · change At (do
       let batches ← IO.mkRef #[]
       let hash160 ← IO.mkRef #[]
@@ -418,26 +463,26 @@ theorem HistoricalCaptureService.capture
       let hashes ← hash160.get
       pure (Except.error (⟨receipts, replies, position, concrete, mismatch, profile.enabled, hashes⟩ :
         ScriptTrace.Capture)) : IO (Except ScriptTrace.Capture _)) u _
-    apply (svc.cells.alloc (#[] : Array (List Batch.Reply)) u ready).bind
+    apply (svc.cells.alloc .replies #[] u ready).bind
     intro batches v ⟨batchAt, ready, _⟩
-    apply (svc.cells.alloc (#[] : Array VM.Event) v ready).bind
+    apply (svc.cells.alloc .events #[] v ready).bind
     intro hash160 w ⟨hashAt, ready, frame, _⟩
-    apply (svc.attach backend owned batches hash160 w (frame _ _ batchAt) hashAt ready).bind
+    apply (svc.attach backend owned batches hash160 w (frame _ _ _ batchAt) hashAt ready).bind
     intro receipts x ⟨rfl, batchAt, hashAt, ready⟩
-    apply (svc.cells.read batches svc.replies x batchAt ready).bind
+    apply (svc.cells.read .replies batches svc.replies x batchAt ready).bind
     intro replies y ⟨rfl, ready, frame⟩
-    have hashAt := frame _ _ hashAt
-    apply (svc.cells.alloc (0 : Nat) y ready).bind
+    have hashAt := frame _ _ _ hashAt
+    apply (svc.cells.alloc .cursor 0 y ready).bind
     intro position z ⟨positionAt, ready, frame, _⟩
-    have hashAt := frame _ _ hashAt
-    apply (svc.cells.alloc false z ready).bind
+    have hashAt := frame _ _ _ hashAt
+    apply (svc.cells.alloc .mismatch false z ready).bind
     intro mismatch a ⟨mismatchAt, ready, frame, _⟩
-    apply (svc.cells.read hash160 svc.hash160 a (frame _ _ hashAt) ready).bind
-    have positionAt := frame _ _ positionAt
+    apply (svc.cells.read .events hash160 svc.hash160 a (frame _ _ _ hashAt) ready).bind
+    have positionAt := frame _ _ _ positionAt
     intro hashes b ⟨rfl, ready, frame⟩
-    exact At.pure ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, frame _ _ positionAt, frame _ _ mismatchAt, ready⟩
+    exact At.pure ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, frame _ _ _ positionAt, frame _ _ _ mismatchAt, ready⟩
   · intro run x ⟨rs, bs, mode, sha, hs, pos, mismatch, ready⟩
     exact (svc.retire backend owned x ready).weaken fun _ _ ⟨ready,frame⟩ =>
-      ⟨rs, bs, mode, sha, hs, frame _ _ pos, frame _ _ mismatch, ready⟩
+      ⟨rs, bs, mode, sha, hs, frame _ _ _ pos, frame _ _ _ mismatch, ready⟩
 
 end Zcash.Runtime.NU8HistoricalCapture

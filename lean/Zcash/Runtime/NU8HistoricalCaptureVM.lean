@@ -34,7 +34,25 @@ theorem VMFact.ofSource
 
 def TraceHolds (cells : HistoricalCaptureCells live) (batches : ScriptTrace.Batches)
     (signing hash160 : IO.Ref (Array VM.Event)) (c : TraceCells) (s : World) : Prop :=
-  cells.Holds batches c.batches s ∧ cells.Holds signing c.signing s ∧ cells.Holds hash160 c.hash160 s ∧ live s
+  cells.Holds .replies batches c.batches s ∧ cells.Holds .events signing c.signing s ∧
+    cells.Holds .events hash160 c.hash160 s ∧ live s
+
+theorem TraceHolds.writes (cells : HistoricalCaptureCells live) (batches : ScriptTrace.Batches)
+    (signing hash160 : IO.Ref (Array VM.Event)) (separate : signing ≠ hash160) :
+    Writes (TraceHolds cells batches signing hash160) batches signing hash160 := by
+  constructor
+  · intro c rs s ⟨batch, sign, hashed, ready⟩
+    exact (cells.modify .replies batches c.batches (·.push rs) batch ready).weaken
+      (fun _ _ ⟨h, ht, frame⟩ => ⟨h, frame .events _ _ (Or.inl (by decide)) sign,
+        frame .events _ _ (Or.inl (by decide)) hashed, ht⟩)
+  · intro c e s ⟨batch, sign, hashed, ready⟩
+    exact (cells.modify .events signing c.signing (·.push e) sign ready).weaken
+      (fun _ _ ⟨h, ht, frame⟩ => ⟨frame .replies _ _ (Or.inl (by decide)) batch, h,
+        frame .events _ _ (Or.inr (fun eq => separate (eq_of_heq eq).symm)) hashed, ht⟩)
+  · intro c e s ⟨batch, sign, hashed, ready⟩
+    exact (cells.modify .events hash160 c.hash160 (·.push e) hashed ready).weaken
+      (fun _ _ ⟨h, ht, frame⟩ => ⟨frame .replies _ _ (Or.inl (by decide)) batch,
+        frame .events _ _ (Or.inr (fun eq => separate (eq_of_heq eq))) sign, h, ht⟩)
 
 /-- Provider and cell delivery for the concrete prefix. Native turns remain
 conditional on their independently derived schema bounds in `Turns`. -/
@@ -46,8 +64,6 @@ structure HistoricalPrimitiveDelivery (cells : HistoricalCaptureCells live)
     Source sha raw projection prepared prim job j tx i wire coin events verdict →
     ∀ batches signing hash160, signing ≠ hash160 →
       Turns (TraceHolds cells batches signing hash160) backend job j tx i profile events
-  writes : ∀ batches signing hash160, signing ≠ hash160 →
-    Writes (TraceHolds cells batches signing hash160) batches signing hash160
 
 theorem DriveApplication.ofVM {live : World → Prop} {cells : HistoricalCaptureCells live}
     (delivery : HistoricalPrimitiveDelivery cells backend sha raw projection prepared prim job profile) :
@@ -59,7 +75,7 @@ theorem DriveApplication.ofVM {live : World → Prop} {cells : HistoricalCapture
   let run : HistoricalRunService (TraceHolds cells batches signing hash160) backend batches signing job j
       tx i wire coin hash160 profile events verdict :=
     ⟨⟨sha, raw, projection, prepared, prim, source⟩, delivery.turns source batches signing hash160 fresh,
-      delivery.writes batches signing hash160 fresh⟩
+      TraceHolds.writes cells batches signing hash160 fresh⟩
   refine (run.runAt ⟨rs, #[], hs⟩ ⟨batchAt, signingAt, hashAt, ready⟩).weaken ?_
   intro value t ⟨valueEq, state⟩
   rw [NU8HistoricalVMService.record_append] at state
@@ -70,8 +86,8 @@ the source inventory, and delivery of individual primitives and cells. -/
 def HistoricalCaptureService.ofVM {receipts : List Receipt} {replies : Array (List Batch.Reply)}
     {hash160 : Array VM.Event}
     (cells : HistoricalCaptureCells live) (owns : ScriptBackend.Backend → Prop)
-    (retire : ∀ backend, owns backend → ∀ s, live s → At backend.stop s (fun _ t => live t ∧
-      ∀ {α : Type} (r : IO.Ref α) x, cells.Holds r x s → cells.Holds r x t))
+    (retire : ∀ backend, owns backend → ∀ s, live s →
+      At backend.stop s (fun _ t => live t ∧ Preserves cells.Holds s t))
     (native : ExactSuccessfulReceipts jobs original)
     (inventory : ReceiptInventory (VMFact sha raw projection prepared prim job profile) projection prepared
       false original receipts replies hash160)
