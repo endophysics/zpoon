@@ -122,8 +122,8 @@ def prepare_full(run, originals, proof, controls, miner):
     for name, height, field in [('original-signature', 407, 'bindingSig'), ('fixed-proof', 415, 'proof')]:
         changed = mutation(originals, height, 1, 'orchard', field, name)
         negatives[name] = sibling(name, height, raw(changed))
-    # Only the outgoing authenticator is damaged. Require a local recovery
-    # refusal, not a later rejection at Action proof or header verification.
+    # The outgoing authenticator is signed. Joint authorization refuses at
+    # SpendAuth before recovery; proof-only authorization can reach recovery.
     data = bytearray(raw(originals['h420']))
     end = source(originals['h420'])[0, 'ironwood']['actions'][0]['outCiphertext']['location'][1]
     data[end - 1] ^= 1
@@ -188,9 +188,8 @@ def native_residual(channel, init, originals, negatives, incumbent, reference):
                      ('binding-auth', 420), ('foreign', 420), ('proof', 421), ('spend-auth', 424)]:
         original, candidate = originals[f'h{h}'], negatives[label]
         plans = bound_jobs(original, candidate)
-        # No residual RPC for an Action refusal. Only the outgoing-ciphertext
-        # case succeeds at Action authorization and reaches local state production.
-        checked = deliver(candidate, plans) if label == 'outgoing' else frame_with(candidate, [])
+        # Preflight rejects each of these before any residual RPC.
+        checked = frame_with(candidate, [])
         if label == 'original-signature':
             check_signature_source(original, checked, only(rows(original), 11)['job'] | {'kind': 18})
         if label in SIGNATURE_CONTROLS:
@@ -277,8 +276,8 @@ def historical(channel, init, originals, healthy, bad):
         407: [('original-signature', 'signature-invalid', SIGNATURE_INVALID,
                dict(txIndex=1, pool='orchard', role='binding', ordinal=None))],
         415: [('fixed-proof', 'proof-invalid', PROOF_INVALID, dict(txIndex=1, pool='orchard'))],
-        420: [('outgoing', 'complete', 'local-coinbase-recovery',
-               dict(pool='ironwood', index=0, operation='out', completedCalls=1)),
+        420: [('outgoing', 'signature-invalid', SIGNATURE_INVALID,
+               dict(txIndex=0, pool='ironwood', role='spend-auth', ordinal=0)),
               ('binding-auth', 'signature-invalid', SIGNATURE_INVALID,
                dict(txIndex=0, pool='ironwood', role='binding', ordinal=None)),
               ('foreign', 'signature-invalid', SIGNATURE_INVALID,
@@ -299,8 +298,7 @@ def historical(channel, init, originals, healthy, bad):
                 reply = submit(frame)
                 equal([reply['status'], reply['kind'], reply['code'], reply['detail'], reply['retained'], reply['localAction']],
                       ['refused', kind, code, detail, True, []], label + ': exact local refusal')
-                equal(reply['receiptJobs'], original_jobs(frame) if label == 'outgoing' else None,
-                      label + ': jobs released only after Action authorization')
+                equal(reply['receiptJobs'], None, label + ': no release before Action authorization')
                 equal(channel.ask(SNAPSHOT), before, label + ': complete installed state unchanged')
         frame = healthy[h] if h >= START else frame_with(original, [r for r in rows(original) if not removed(r['job'])])
         trace = h >= START or any(j['kind'] in (*FULL, 8, 10, 17) for j in original_jobs(original))
