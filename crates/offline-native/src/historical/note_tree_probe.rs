@@ -15,7 +15,7 @@
 
 use std::{
     ffi::OsString,
-    io::{self, BufRead, Read},
+    io::{self, BufRead, Read, Write},
 };
 
 use ff::PrimeField;
@@ -64,10 +64,41 @@ struct CompressionRequest {
     message: String,
 }
 
-#[derive(Serialize)]
 struct CompressionReply<'a> {
     request: &'a RawValue,
-    result: Option<String>,
+    result: Option<[u8; 32]>,
+}
+
+// The caller accounts for this exact compact envelope and for each borrowed
+// member separately, including commas and LF. RawValue has already passed
+// the request grammar; copying it keeps the original association fields.
+fn write_compression_reply(
+    output: &mut impl Write,
+    rows: &[CompressionReply<'_>],
+) -> io::Result<()> {
+    output.write_all(b"[")?;
+    for (index, row) in rows.iter().enumerate() {
+        if index != 0 {
+            output.write_all(b",")?;
+        }
+        output.write_all(b"{\"request\":")?;
+        output.write_all(row.request.get().as_bytes())?;
+        output.write_all(b",\"result\":")?;
+        if let Some(node) = row.result {
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            let mut quoted = [b'"'; 66];
+            for (byte, digits) in node.into_iter().zip(quoted[1..65].chunks_exact_mut(2)) {
+                digits[0] = HEX[usize::from(byte >> 4)];
+                digits[1] = HEX[usize::from(byte & 15)];
+            }
+            output.write_all(&quoted)?;
+        } else {
+            output.write_all(b"null")?;
+        }
+        output.write_all(b"}")?;
+    }
+    output.write_all(b"]\n")?;
+    output.flush()
 }
 
 pub(super) fn run_lines(arguments: &[OsString]) -> Result<(), String> {
@@ -102,7 +133,8 @@ fn serve_compression(
             return Err(format!("{label} framing refusal: oversized or unterminated line"));
         }
         let reply = compress(&line).map_err(|error| format!("{label} request refusal: {error}"))?;
-        write_frame(&mut output, reply)?;
+        write_compression_reply(&mut output, &reply)
+            .map_err(|error| format!("writing {label} reply frame: {error}"))?;
     }
 }
 
@@ -120,7 +152,7 @@ fn compress_sapling_batch(line: &[u8]) -> Result<Vec<CompressionReply<'_>>, Stri
         let (level, left, right) = checked_sapling_message(request)
             .map_err(|error| format!("request {index}: {error}"))?;
         let node = sapling_crypto::Node::combine(Level::from(level), &left, &right);
-        Ok(CompressionReply { request, result: Some(hex::encode(node.to_bytes())) })
+        Ok(CompressionReply { request, result: Some(node.to_bytes()) })
     }).collect()
 }
 
@@ -157,7 +189,7 @@ fn compress_batch<'a>(hash: &HashDomain, line: &'a [u8]) -> Result<Vec<Compressi
     requests(line)?.into_iter().enumerate().map(|(index, request)| {
         let message = checked_message(request)
             .map_err(|error| format!("request {index}: {error}"))?;
-        Ok(CompressionReply { request, result: compress(hash, &message).map(hex::encode) })
+        Ok(CompressionReply { request, result: compress(hash, &message) })
     }).collect()
 }
 
@@ -419,13 +451,46 @@ mod tests {
         assert_eq!(reply[0].request.get(), original);
         // Pinned Zebra orchard/tests/vectors/tree.rs EMPTY_ROOTS[1], raw LE.
         assert_eq!(
-            reply[0].result.as_deref(),
+            reply[0].result.map(hex::encode).as_deref(),
             Some("d1ab2507c809c2713c000f525e9fbdcb06c958384e51b9cc7f792dde6c97f411"),
         );
         request["level"] = json!(31);
         assert!(compress_batch(&hash, format!("[{request}]").as_bytes()).is_err());
         let duplicate = format!("[{{\"job\":1,{}", &original[1..]) + "]";
         assert!(compress_batch(&hash, duplicate.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn maximum_compression_batch_fits_both_frames_in_order() {
+        let leaf = format!("02{}", "00".repeat(31));
+        let mut message = [0; 65];
+        message[0] = 31;
+        message[1] = 8; // Left leaf bit 1 occupies message bit 11.
+        message[33] = 4; // Right leaf bit 1 occupies message bit 266.
+        let requests: Vec<_> = (0..MAX_BATCH).map(|i| json!({
+            "job": u64::MAX, "round": u32::MAX - i as u32, "candidate": "19".repeat(32),
+            "parent": "fa".repeat(32), "rawSha256": "54".repeat(32),
+            "pool": "ironwood", "phase": "parent", "position": u32::MAX, "level": 31,
+            "left": leaf, "right": leaf, "domain": DOMAIN, "message": hex::encode(message),
+        })).map(|request| request.to_string()).collect();
+        let line = format!("[{}]\n", requests.join(","));
+        assert_eq!(line.len(), 10_850);
+        assert!(line.len() <= MAX_LINE_BYTES);
+        let hash = HashDomain::new(DOMAIN);
+        let rows = compress_batch(&hash, line.as_bytes()).unwrap();
+        let mut reply = Vec::new();
+        write_compression_reply(&mut reply, &rows).unwrap();
+        assert_eq!(reply.len(), 12_258);
+        assert!(reply.len() <= MAX_LINE_BYTES);
+        assert_eq!(reply.last(), Some(&b'\n'));
+        let echoes: Vec<serde_json::Value> = serde_json::from_slice(&reply).unwrap();
+        assert_eq!(echoes.len(), requests.len());
+        for (echo, expected) in echoes.iter().zip(requests) {
+            assert_eq!(echo["request"].to_string(), expected);
+            assert_eq!(echo["result"].as_str().unwrap().len(), 64);
+        }
+        let oversized = format!("[{},{}]\n", line.trim_end().trim_matches(['[', ']']), rows[0].request.get());
+        assert!(compress_batch(&hash, oversized.as_bytes()).is_err());
     }
 
     #[test]
