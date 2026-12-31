@@ -59,12 +59,7 @@ theorem replayBackend_state_authorizer {providers realize b authorization}
     (proof : StateAuthorizer providers.state authorization (realize b)) :
     StateAuthorizer providers.state authorization (replayBackend providers realize b) := by
   intro scope rows calls ran
-  unfold replayBackend at ran
-  split at ran
-  next option =>
-    split at ran <;> exact proof _ _ _ ran
-  next option =>
-    split at ran <;> exact proof _ _ _ ran
+  exact proof scope (replayReceipts providers rows) calls ran
 
 /-- A returned worker block can retain both the ordinary authorization
 certificate and the state-operation certificate on the same installed edge. -/

@@ -3,12 +3,13 @@ module
 public import Zcash.Runtime.Historical.BranchReplay
 public import Zcash.Runtime.Historical.BranchSelectionIO
 import all Zcash.Runtime.Historical.JoinSplitSignatures
+import all Zcash.Runtime.Historical.BranchRuntime
 
 public section
 
 namespace Zcash.Runtime.Historical.BranchProbe
 
-open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
+open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection Zcash.Validation.Historical
 
 /-- The runtime publication callback is the very same effectful selector,
 run with the replay-only realization of the authorizer. -/
@@ -18,27 +19,47 @@ theorem publishRetained_returned {p limit realize localSprout actions book owner
   Iff.rfl
 
 theorem replayBackend_standalone {p realize backend deployment}
-    (native : p.state.enabled = false)
+    (native : p.state.enabled = false) (proofs : p.sproutGroth16.mode ≠ .standalone)
     (mode : p.joinSplitSignatures = some (.standalone deployment)) :
     (replayBackend p realize backend).authorize = fun scope receipts =>
       (realize backend).authorize scope (receipts.filter (fun r => r.job.kind != .joinSplitSignature)) := by
-  simp [replayBackend, native, mode, JoinSplitSignatures.replayReceipts]
+  simp [replayBackend, replayReceipts, native, mode, proofs, JoinSplitSignatures.replayReceipts]
 
 theorem replayBackend_native {p realize backend} (native : p.state.enabled = false)
-    (mode : p.joinSplitSignatures = none) :
+    (proofs : p.sproutGroth16.mode ≠ .standalone) (mode : p.joinSplitSignatures = none) :
     replayBackend p realize backend = realize backend := by
-  simp [replayBackend, native, mode]
+  cases h : realize backend
+  simp [replayBackend, replayReceipts, native, mode, proofs, JoinSplitSignatures.replayReceipts, h]
 
 theorem replayBackend_compare {p realize backend deployment}
-    (native : p.state.enabled = false) (mode : p.joinSplitSignatures = some (.compare deployment)) :
+    (native : p.state.enabled = false) (proofs : p.sproutGroth16.mode ≠ .standalone)
+    (mode : p.joinSplitSignatures = some (.compare deployment)) :
     replayBackend p realize backend = realize backend := by
-  simp [replayBackend, native, mode]
+  cases h : realize backend
+  simp [replayBackend, replayReceipts, native, mode, proofs, JoinSplitSignatures.replayReceipts, h]
 
 theorem replayBackend_localState {p realize backend} (active : p.state.enabled = true)
-    (mode : p.joinSplitSignatures = none) :
+    (proofs : p.sproutGroth16.mode ≠ .standalone) (mode : p.joinSplitSignatures = none) :
     (replayBackend p realize backend).authorize = fun scope receipts =>
       (realize backend).authorize scope (receipts.filter fun row => p.state.external row.job.kind) := by
-  simp [replayBackend, active, mode]
+  simp [replayBackend, replayReceipts, active, mode, proofs]
+
+/-- Replay requests exactly the same residual slots as pending/live
+completion, with original order and multiplicity. -/
+theorem replayReceipts_jobs (p : Providers) (rows : List Zcash.Primitives.Historical.Receipt) :
+    (replayReceipts p rows).map (·.job) = p.wireJobs (rows.map (·.job)) := by
+  have keep : (JoinSplitPlan.Groth16Mode.standalone != .standalone) = false := rfl
+  cases state : p.state.enabled <;> cases proofs : p.sproutGroth16.mode <;>
+    cases signatures : p.joinSplitSignatures with
+    | none =>
+      simp [replayReceipts, Providers.wireJobs, state, proofs, signatures, externalJobs,
+        JoinSplitSignatures.wireJobs, JoinSplitPlan.Groth16Mode.external,
+        List.filter_map, List.filter_filter, Function.comp_def, keep, Bool.and_comm]
+    | some mode =>
+      cases mode <;>
+        simp [replayReceipts, Providers.wireJobs, state, proofs, signatures, externalJobs,
+          JoinSplitSignatures.wireJobs, JoinSplitSignatures.replayReceipts, JoinSplitPlan.Groth16Mode.external,
+          List.filter_map, List.filter_filter, Function.comp_def, keep, Bool.and_assoc, Bool.and_comm, Bool.and_left_comm]
 
 /-- A stopped replay leaves both the incumbent and comparison set intact. -/
 theorem publishRetained_refused {p limit realize localSprout actions book owner result}

@@ -8,9 +8,10 @@ structure Reader where
   stream : IO.FS.Stream
   maxBytes : Nat
   discardOversize : IO.Ref Bool
+  lastFrameBytes : IO.Ref Nat
 
 def Reader.ofStream (stream : IO.FS.Stream) (maxBytes : Nat) : IO Reader := do
-  return ⟨stream, maxBytes, ← IO.mkRef false⟩
+  return ⟨stream, maxBytes, ← IO.mkRef false, ← IO.mkRef 0⟩
 
 private partial def discardOversizedFrame (reader : Reader) : IO Bool := do
   let bytes ← reader.stream.read 1
@@ -21,13 +22,16 @@ private partial def discardOversizedFrame (reader : Reader) : IO Bool := do
 private partial def readBody (reader : Reader) (body : ByteArray) : IO (Except String (Option String)) := do
   let bytes ← reader.stream.read 1
   if bytes.isEmpty then
+    reader.lastFrameBytes.set body.size
     return if body.isEmpty then .ok none else .error "truncated request frame"
   let byte := bytes.get! 0
   if byte = 10 then
+    reader.lastFrameBytes.set (body.size + 1)
     match String.fromUTF8? body with
     | none => return .error "request is not valid UTF-8"
     | some line => return .ok (some line)
   else if body.size = reader.maxBytes then
+    reader.lastFrameBytes.set (body.size + 1)
     reader.discardOversize.set true
     return .error "frame exceeds operational limit"
   else
@@ -39,6 +43,8 @@ Discard an oversized suffix before reading the next record. -/
 def Reader.readFrame (reader : Reader) : IO (Except String (Option String)) := do
   if ← reader.discardOversize.get then
     let terminated ← discardOversizedFrame reader
-    if !terminated then return .ok none
+    if !terminated then
+      reader.lastFrameBytes.set 0
+      return .ok none
     reader.discardOversize.set false
   readBody reader ByteArray.empty

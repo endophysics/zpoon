@@ -20,7 +20,8 @@ private def association : Refusal := plain ("association", "redpallas-report")
 
 -- The compact Receipt deliberately does not retain SDK inputs. Decode each
 -- attachment at the same physical position, never by job lookup or count.
-private def attachments (state : LocalState.Mode) (standalone : Bool) (finalize : Json)
+private def attachments (state : LocalState.Mode) (standalone : Bool) (proofs : JoinSplitPlan.Groth16Mode)
+    (finalize : Json)
     (receipts : List Receipt) : Except Refusal Attachments := do
   let frames ← (finalize.getObjVal? "receipts" >>= Json.getArr?).mapError fun _ => association
   -- Internal operations have no wire frame. Only an external slot may
@@ -28,7 +29,8 @@ private def attachments (state : LocalState.Mode) (standalone : Bool) (finalize 
   let rec go (i : Nat) : List Receipt → Except Refusal Attachments
     | [] => if i = frames.size then .ok [] else .error association
     | receipt :: rest => do
-      if !state.external receipt.job.kind || (standalone && receipt.job.kind == .joinSplitSignature) then
+      if !state.external receipt.job.kind || (standalone && receipt.job.kind == .joinSplitSignature) ||
+          !proofs.external receipt.job then
         return none :: (← go i rest)
       let some frame := frames[i]? | throw association
       let report ← match frame.getObjVal? "actionAuthorization" with
@@ -70,8 +72,9 @@ private def inspectReached (scope : MixedBlockValidation.Prepared) (mode : Mixed
   | .error e => ⟨[], .error e⟩
   | .ok items => ⟨items, checkItems items⟩
 
-private def authorize (state : LocalState.Mode) (standalone : Bool) : SignatureCheck := fun finalize scope mode jobs receipts =>
-  match attachments state standalone finalize receipts with
+private def authorize (state : LocalState.Mode) (standalone : Bool) (proofs : JoinSplitPlan.Groth16Mode) :
+    SignatureCheck := fun finalize scope mode jobs receipts =>
+  match attachments state standalone proofs finalize receipts with
   | .error error => (.arr #[], .error (none, error))
   | .ok reports =>
     let checked := inspectReached scope mode jobs receipts reports
@@ -169,17 +172,18 @@ private def run (sha blake : String) (plan : HistoryPlan)
     IO UInt32 := do
   let state := plan.authorization.state
   let standalone := match plan.joinSplitSignatures with | some (.standalone _) => true | _ => false
+  let sproutGroth16 ← JoinSplitProofs.initializeRoute plan.authorization.sproutGroth16
   let history ← History.Backend.create blake
   try
     let notes ← TreeBackends.create plan.native
     try
       serveCheckedHistory sha blake history notes plan.genesis plan.hashMode plan.audit plan.inventory
-        (if plan.comparePallas then some (authorize state standalone) else none)
+        (if plan.comparePallas then some (authorize state standalone sproutGroth16.mode) else none)
         (if plan.localNotes then some {sinsemilla with localHistory := state.trees} else none)
         redJubjub plan.equihash (if plan.localSaplingTree then some pedersen else none)
         (plan.recovery.map fun selected => (selected.name, fun scope rows receiptMode => selected.recover scope rows receiptMode))
         plan.profile plan.sprout plan.joinSplitSignatures
-        (plan.authorization.sapling == .compareProofs) localAuth state
+        (plan.authorization.sapling == .compareProofs) localAuth state sproutGroth16
       return 0
     finally
       notes.stop

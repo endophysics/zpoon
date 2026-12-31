@@ -4,6 +4,7 @@ public import Zcash.Chain.Historical.SproutExec
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.Historical.JoinSplitSignatures
+public import Zcash.Runtime.Historical.JoinSplitProofs
 public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
@@ -31,6 +32,7 @@ public structure Providers where
   state : LocalState.Mode := {}
   joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none
   localSapling : Option SaplingGroth16.Keys := none
+  sproutGroth16 : JoinSplitPlan.Groth16Route := .native
 
 /-- Both standalone and NU8 prefix/replacement workers select the historical
     Action checker before preparing the parent-specific receipt inventory. -/
@@ -74,6 +76,9 @@ public def backend (p : Providers)
     | .ok replies => return .ok replies
   let authorize : MixedBlockValidation.Prepared → List Receipt → Transport (Exchanges Transport) := fun scope receipts => do
     let jobs := externalJobs p.state (jobs p scope mode)
+    let receipts ← ExceptT.mk (pure ((p.sproutGroth16.normalize scope
+      (JoinSplitSignatures.wireJobs p.joinSplitSignatures jobs) receipts).mapError
+        (Failure.finish ∘ MixedBlockValidation.Error.joinSplitInputs)))
     let receipts ← match p.joinSplitSignatures with
       | none => pure receipts
       | some mode => ExceptT.mk (pure ((MixedBlockValidation.localSignatureReceipts mode scope receipts
@@ -112,8 +117,7 @@ public def backend (p : Providers)
       noteJob, checked, inspect⟩ : Exchanges Transport)
   return ⟨sha, blake, authorize, job⟩
 
-private def reportLocal {c x} (state : LocalState.Mode)
-    (signatures : Option JoinSplitPlan.LocalSignatureMode) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
+private def reportLocal {c x} (p : Providers) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
     (accepted : Checked c x) : IO Unit := do
   let saplingFields := match accepted.localAuthorization with
     | none => []
@@ -123,12 +127,16 @@ private def reportLocal {c x} (state : LocalState.Mode)
     | none => []
     | some ⟨_, inventory⟩ => [("ironwoodProofMode", toJson mode.name),
         ("localAction", Zcash.Runtime.Historical.Ironwood.observation mode inventory)]
-  unless saplingFields.isEmpty && actionFields.isEmpty && !state.enabled do
-    let row := Json.mkObj <| stateFields state ++ saplingFields ++ actionFields ++ [
+  let sprout := p.sproutGroth16.mode
+  let proofFields := if sprout == .native then [] else
+    JoinSplitProofs.fields sprout ++ [("sproutGroth16Proofs", JoinSplitProofs.observations accepted.result)]
+  unless saplingFields.isEmpty && actionFields.isEmpty && proofFields.isEmpty && !p.state.enabled do
+    let residual := JoinSplitSignatures.wireJobs p.joinSplitSignatures
+      (externalJobs p.state (accepted.result.receipts.map (·.job)))
+    let row := Json.mkObj <| stateFields p.state ++ saplingFields ++ actionFields ++ proofFields ++ [
       ("finished", toJson true), ("issued", toJson (c.generation + 1)),
       ("height", toJson accepted.result.after.height),
-      ("receiptJobs", Protocol.encodeJobs (JoinSplitSignatures.wireJobs signatures
-          (externalJobs state (accepted.result.receipts.map (·.job)))))]
+      ("receiptJobs", Protocol.encodeJobs (sprout.wireJobs residual))]
     IO.eprintln row.compress
 
 /-- Apply an opt-in checked exchange realization without replacing the live
@@ -150,7 +158,7 @@ public def attemptWith (p : Providers) (limit : Nat)
     | .error e => return .error e
     | .ok result =>
       if let .ok accepted := result then
-        reportLocal p.state p.joinSplitSignatures mode accepted
+        reportLocal p mode accepted
       return result
   catch _ =>
     p.history.stop
@@ -248,6 +256,8 @@ public def code : Failure → String
   | .finish (.joinSplitInputs (.localSignatureUnsupported _)) => "joinsplit-signature-unsupported"
   | .finish (.joinSplitInputs (.localSignatureDisagreement ..)) => "joinsplit-signature-disagreement"
   | .finish (.joinSplitInputs (.localSignatureInvalid ..)) => "joinsplit-signature"
+  | .finish (.joinSplitInputs (.localGroth16Invalid ..)) => "sprout-groth16"
+  | .finish (.joinSplitInputs (.localGroth16Disagreement ..)) => "sprout-groth16-disagreement"
   | .finish (.joinSplitInputs _) => "joinsplit-inputs"
   | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"

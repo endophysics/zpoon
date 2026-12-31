@@ -15,6 +15,7 @@ public def run (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthor
   let usage := do
     IO.eprintln "usage: redjubjub_history SHA_BATCH BLAKE_BATCH [--local-sapling|--local-redjubjub|--local-groth16] [--local-ironwood|--local-action-authorization|--compare-ironwood] [--local-state-trees] [--local-coinbase-recovery] [--local-pedersen] [--local-sprout] [--local-recovery-keys|--local-recovery] [--redpallas-history|--sinsemilla-history] [--concrete-sha-history|--concrete-blake-history] [--local-script-hashes|--local-ecdsa|--local-script] INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]"
     IO.eprintln "  --local-state-trees and --local-coinbase-recovery remove the selected native jobs; --local-recovery compares supplied replies"
+    IO.eprintln "  --local-sprout-groth16 removes native V4 Sprout proof jobs; --compare-sprout-groth16 requires both results"
     IO.eprintln "  --local-sapling: verify original V4/V5/V6 Sapling proofs and signatures locally; only residual native receipts are accepted"
     IO.eprintln "  --local-groth16: compare local V4/V5/V6 Sapling proof and signature verification with the required native combined batch receipt"
     IO.eprintln "  --local-ironwood: verify post-NU6.3 Orchard and Ironwood proofs locally; require native SpendAuth and Binding receipts"
@@ -24,7 +25,8 @@ public def run (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthor
   let sha :: blake :: rest := args | return ← usage
   let some plan := LocalSignatures.selectHistory rest | return ← usage
   let auth := plan.authorization
-  unless auth.action != .native || auth.sapling != .native || plan.localSaplingTree || plan.sprout ||
+  unless auth.action != .native || auth.sapling != .native || auth.sproutGroth16 != .native ||
+      plan.localSaplingTree || plan.sprout ||
       plan.recovery.isSome || plan.profile.enabled || auth.state.enabled do return ← usage
   let (keys, redJubjub) ← match auth.sapling with
     | .native => pure (none, none)

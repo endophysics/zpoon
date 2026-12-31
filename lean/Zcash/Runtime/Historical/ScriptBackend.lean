@@ -224,19 +224,10 @@ private def checkBlake (backend : Option Backend) (batch : List Batch.Request) :
   if batch.foldl (fun n r => n + r.input.size) 0 > (maxFrame - 512 * maxBatch) / 2 then
     failure backend .resource "BLAKE frame limit"
 
-/-- Local requests retain the same provider and wire resource limits. -/
-private def localBlakeWith (backend : Option Backend) (batch : List Batch.Request) : IO (List Batch.Reply) := do
-  checkBlake backend batch
-  unless batch.isEmpty do
-    let line := (Json.arr (batch.map blakeJson).toArray).compress ++ "\n"
-    if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure backend .resource "frame limit"
-  return Zcash.Validation.Historical.ConcreteBlake.exchange batch
-
+/-- Local BLAKE requests are never serialized or narrowed to native wire
+coordinates. The same typed requests are echoed to the checked scheduler. -/
 def Backend.localBlake (batch : List Batch.Request) : IO (List Batch.Reply) :=
-  localBlakeWith none batch
-
-def Backend.localBlakeFor (backend : Backend) (batch : List Batch.Request) : IO (List Batch.Reply) :=
-  localBlakeWith backend batch
+  pure (Zcash.Validation.Historical.ConcreteBlake.exchange batch)
 
 /-- Ordered typed BLAKE2b requests are sent in one worker frame. -/
 def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Batch.Reply) := do

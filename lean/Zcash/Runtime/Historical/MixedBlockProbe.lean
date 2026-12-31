@@ -8,6 +8,7 @@ public import Zcash.Runtime.Historical.SaplingTreePureReplay
 public import Zcash.Runtime.Historical.ScriptProbe
 public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.Historical.JoinSplitSignatures
+public import Zcash.Runtime.Historical.JoinSplitProofs
 import Zcash.Runtime.Historical.StateOperations
 public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.SignatureDigest.Blake2b
@@ -1426,6 +1427,7 @@ private structure HistoryWire where
   finalize : Json
   joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode
   localEquihash : Bool
+  sproutGroth16 : JoinSplitPlan.Groth16Route
 
 private def HistoryWire.decode (wire : HistoryWire) :=
   JoinSplitSignatures.decode wire.joinSplitSignatures wire.finalize.compress
@@ -1439,10 +1441,13 @@ private def HistoryWire.equihash (wire : HistoryWire) (scope : Except Refusal Mi
   else none
 
 private def HistoryWire.rows (wire : HistoryWire) (scope : MixedBlockValidation.Prepared)
-    (jobs : List Job) (original : List Receipt) : Except Refusal (List Receipt) :=
+    (jobs : List Job) (original : List Receipt) : Except Refusal (List Receipt) := do
+  let proofJobs := JoinSplitSignatures.wireJobs wire.joinSplitSignatures jobs
+  let rows ← (wire.sproutGroth16.normalize scope proofJobs original).mapError
+    (validationFailure ∘ MixedBlockValidation.Error.joinSplitInputs)
   match wire.joinSplitSignatures with
-  | none => .ok original
-  | some mode => (MixedBlockValidation.localSignatureReceipts mode scope original jobs).mapError validationFailure
+  | none => .ok rows
+  | some mode => (MixedBlockValidation.localSignatureReceipts mode scope rows jobs).mapError validationFailure
 
 private def historyReceiptMode (route : LocalRoute) : MixedBlockValidation.ReceiptMode :=
   (route.map (·.1.mode)).getD .native
@@ -1610,7 +1615,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false)
     (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none)
     (compareSaplingProofs : Bool := false) (localAuth : Option LocalAuthorization := none)
-    (stateMode : LocalState.Mode := {}) : IO Unit := do
+    (stateMode : LocalState.Mode := {}) (sproutGroth16 : JoinSplitPlan.Groth16Route := .native) : IO Unit := do
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
@@ -1630,6 +1635,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (if profile.enabled then [("scriptMode", toJson profile.name)] else []) ++
     (if localSprout then [("sproutMode", toJson "local")] else []) ++
     (joinSplitSignatures.toList.map (fun mode => ("joinSplitSignatureMode", toJson (JoinSplitSignatures.name mode)))) ++
+    JoinSplitProofs.fields sproutGroth16.mode ++
     (if redJubjub.isSome then [("saplingSignatureMode", toJson "local-redjubjub")] else []) ++
     (if receiptMode.localSapling then [("saplingProofMode", toJson "local-sapling")]
       else if compareSaplingProofs then [("saplingProofMode", toJson "local-groth16-with-native-combined-batch")] else []) ++
@@ -1674,7 +1680,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         source.cursor.position == 0 && source.cursor.limit == source.cursor.bytes.size do
       throw (IO.userError "raw history requires an exact original block and fresh sequential job")
     let finalize ← ioResult (frame.getObjVal? "finalize")
-    let wire : HistoryWire := ⟨finalize, joinSplitSignatures, localEquihash.isSome⟩
+    let wire : HistoryWire := ⟨finalize, joinSplitSignatures, localEquihash.isSome, sproutGroth16⟩
     let finalizeDecode := wire.decode
     if let .error (.malformed reason) := finalizeDecode then
       unless wire.localEquihash do throw (IO.userError reason)
@@ -1823,9 +1829,10 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       ("saplingTrace", toJson (← saplingTrace.get).reverse),
       ("noteTreeTrace", .arr (← noteRounds.get))] ++
       (admission.toOption.bind fun entry => entry.packet.map localStateFields).getD [] ++
-      (if localAuth.isSome || stateMode.enabled || joinSplitSignatures.isSome then
+      (if localAuth.isSome || stateMode.enabled || joinSplitSignatures.isSome || sproutGroth16.mode != .native then
         [("receiptJobs", scheduled.toOption.map (fun entry =>
-          Protocol.encodeJobs (JoinSplitSignatures.wireJobs joinSplitSignatures entry.2.2)) |>.getD .null)]
+          Protocol.encodeJobs (sproutGroth16.mode.wireJobs
+            (JoinSplitSignatures.wireJobs joinSplitSignatures entry.2.2))) |>.getD .null)]
        else []) ++ policyFields before
     let fields ← if tree then pure (("saplingTreeTrace", .arr (← notes.saplingTrace.get)) :: fields)
       else pure fields
@@ -1864,13 +1871,15 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
           (if localSprout then [("sproutCompletion", Protocol.sproutCompletionJson accepted.completion)] else []) ++
           (joinSplitSignatures.toList.map (fun mode =>
             ("joinSplitSignatures", JoinSplitSignatures.observations mode accepted))) ++
+          (if sproutGroth16.mode == .native then [] else
+            [("sproutGroth16Proofs", JoinSplitProofs.observations accepted)]) ++
           (if recovery then [("saplingRecovered", .arr (accepted.completion.recovered.toArray.map
             Protocol.recoveredJson))] else []) ++
           (if ironwood || localKeys.isSome || stateMode.recovery then [("ironwoodRecovered", .arr (accepted.completion.ironwoodRecovered.toArray.map
             Protocol.recoveredJson))] else []) ++ resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure <| [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))] ++
-          (if localSprout || joinSplitSignatures.isSome then
+          (if localSprout || joinSplitSignatures.isSome || sproutGroth16.mode != .native then
              [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
            else if ironwood || recovery || redPallas.isSome || redJubjub.isSome || localAuth.isSome then [("detail", refusal.detail.getD .null)]
            else if scriptReport.isSome then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
@@ -1880,7 +1889,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
 
 private def usage : IO UInt32 := do
   IO.eprintln "usage: mixed_block_commitments_probe SHA_BATCH BLAKE_BATCH [PARENT_PREFIX RECEIVED_AT [--without-history | FINALIZE_FRAME --note-tree NATIVE] | MODE PREFIX TIME POISON_FINALIZE FINALIZE NEXT_TIME NEXT_FINALIZE --note-tree NATIVE | (--checked-history|--sigops-history|--script-history|--sapling-history|--sapling-tree-history|--sapling-recovery-history|--ironwood-history|--concrete-blake-history|--concrete-sha-history) INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]]"
-  IO.eprintln "checked history options: [--local-joinsplit-signature legacy|modern | --compare-joinsplit-signature legacy|modern]"
+  IO.eprintln "checked history options: [--local-sprout-groth16 | --compare-sprout-groth16] [--local-joinsplit-signature legacy|modern | --compare-joinsplit-signature legacy|modern]"
   return 2
 
 private def checkedHistoryOptions (mode : String) (extra : List String) (localSapling : Bool := false) :
@@ -1908,12 +1917,15 @@ def run (args : List String) : IO UInt32 := do
               mode == "--ironwood-history" || mode == "--sapling-tree-history" || mode == "--script-history" ||
               mode == "--sapling-recovery-history" || mode == "--concrete-blake-history" ||
               mode == "--concrete-sha-history" do return ← usage
+          let (proofFlags, extra) := extra.partition JoinSplitPlan.Groth16Mode.isFlag
+          let some proofMode := JoinSplitPlan.Groth16Mode.select proofFlags | return ← usage
           let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return ← usage
           let some (localEquihash, audit, inventory) := checkedHistoryOptions mode extra | return ← usage
+          let sproutGroth16 ← JoinSplitProofs.initializeRoute proofMode
           let notes ← TreeBackends.create notePath
           try
             serveCheckedHistory sha blake history notes genesis mode audit inventory (localEquihash := localEquihash)
-              (joinSplitSignatures := joinSplitSignatures)
+              (joinSplitSignatures := joinSplitSignatures) (sproutGroth16 := sproutGroth16)
             return 0
           finally
             notes.stop
