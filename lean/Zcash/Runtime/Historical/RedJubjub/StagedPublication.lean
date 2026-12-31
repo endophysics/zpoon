@@ -92,12 +92,15 @@ private theorem returnedStep {x : IO α} {f : α → IO β} {b}
   exact ⟨a,⟨s,w,first⟩,⟨w,t,rest⟩⟩
 
 private theorem gate_returned {check mode keys send history notes sapling job noteJob scope receipts sprout}
+    {token : Ironwood.Preauthorized check mode scope}
     {out : Finished check}
-    (ran : Returns ((useLocal check mode keys).staged send history notes sapling job noteJob scope receipts sprout)
+    (ran : Returns ((useLocal check mode keys).staged send history notes sapling job noteJob scope token receipts sprout)
       (.ok out)) :
     Returns (Ironwood.finishLocalProofsM check mode keys send history notes sapling job noteJob scope receipts sprout)
       (.ok out) := by
   unfold useLocal at ran
+  dsimp only at ran
+  rw [Ironwood.finishPreauthorizedM_eq] at ran
   obtain ⟨value,run,done⟩ := transportBind ran
   cases value with
   | error e =>
@@ -117,16 +120,16 @@ private theorem stagedChecks {check mode keys send history notes sapling job not
       job noteJob scope receipts sprout) (.ok bound) ∧ bound.val = out.result ∧
       out.result.checked.scope = scope ∧ out.SaplingChecked keys ∧ out.ActionChecked mode := by
   cases s : Ironwood.checkSapling keys scope with
-  | error => simp only [Ironwood.finishLocalProofsM, s] at ran; cases transportPure ran
+  | error => simp only [Ironwood.finishLocalProofsM, Ironwood.finishWithActionM, s] at ran; cases transportPure ran
   | ok si =>
     cases a : Ironwood.checkAction check mode scope with
-    | error => simp only [Ironwood.finishLocalProofsM, s, a] at ran; cases transportPure ran
+    | error => simp only [Ironwood.finishLocalProofsM, Ironwood.finishWithActionM, s, a] at ran; cases transportPure ran
     | ok ai =>
       cases g : Ironwood.sproutGuard (mode.receiptMode keys.isSome) scope receipts sprout with
-      | error => simp only [Ironwood.finishLocalProofsM, s, a, g] at ran; cases transportPure ran
+      | error => simp only [Ironwood.finishLocalProofsM, Ironwood.finishWithActionM, s, a, g] at ran; cases transportPure ran
       | ok u =>
         cases u
-        simp only [Ironwood.finishLocalProofsM, s, a, g] at ran
+        simp only [Ironwood.finishLocalProofsM, Ironwood.finishWithActionM, s, a, g] at ran
         obtain ⟨result,issued,joined⟩ := stageMap ran
         cases result with
         | error e => simp [Ironwood.complete, Except.bind, Except.mapError, bind] at joined
@@ -264,10 +267,10 @@ private def finishSapling (trees : TreeBackends)
 
 set_option maxHeartbeats 1600000 in
 private theorem finish_returned {check mode keys backend trees rounds noteRounds send job scope jobs rows
-    challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback}
+    challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback token}
     {out : Finished check}
     (ran : Returns (finish backend trees rounds noteRounds send job scope jobs rows challenge report recorder
-      concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)))
+      concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)) token)
       out) :
     ∃ capture captured selected noteJob,
       Returns (captureNotes report recorder) capture ∧
@@ -355,10 +358,10 @@ private theorem finish_returned {check mode keys backend trees rounds noteRounds
     exact ⟨capture, captured, (run, checked), noteJob, captureRan, capturing, selecting, authorized, gate_returned execution⟩
 
 private theorem finish_checked {check mode keys backend trees rounds noteRounds send job scope jobs rows
-    challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback}
+    challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback token}
     {out : Finished check}
     (ran : Returns (finish backend trees rounds noteRounds send job scope jobs rows challenge report recorder
-      concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)))
+      concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)) token)
       out) :
     CheckedFinish mode keys scope out := by
   obtain ⟨_,_,_,_,_,_,_,_,done⟩ := finish_returned ran
@@ -448,11 +451,11 @@ private theorem replay_returned {check mode keys inputs before cursor received a
         exact suffix a.1 a.2.1 ran
     exact ⟨replayed.1, hash, sinsemilla, pedersen, replayed.2⟩
 
-private def StageReturned {route} (admitted : Except Refusal Admission) (finish : Admission → Transport (FinishedBy route))
+private def StageReturned {route} (admitted : Except Refusal Admission) (finish : Transport (FinishedBy route))
     (staged : Except Refusal (FinishedBy route)) : Prop :=
   match admitted with
   | .error e => staged = .error e
-  | .ok a => Returned (finish a).run staged
+  | .ok _ => Returned finish.run staged
 
 private theorem step_trace {route before cursor received started inputs admitted finish otherReplay step}
     (ran : Returned
@@ -468,7 +471,7 @@ private theorem step_trace {route before cursor received started inputs admitted
   obtain ⟨staged,issued,ran⟩ :
       ∃ staged, (match admitted with
         | .error e => staged = .error e
-        | .ok a => Returned (finish a).run staged) ∧ Returned (afterStage staged) step := by
+        | .ok _ => Returned finish.run staged) ∧ Returned (afterStage staged) step := by
     cases admitted <;> (obtain ⟨staged,issued,done⟩ := returnedStep ran)
     · obtain ⟨_,_,issued⟩ := issued
       exact ⟨staged,(returnedPure issued).symm,done⟩
@@ -580,10 +583,14 @@ noncomputable def historicalStep (check : Zcash.Primitives.Ironwood.Input → Ir
   let frame : LiveFrame := frame
   checkedHistoryStep (some (useLocal check mode keys)) before frame.cursor frame.receivedAt frame.started frame.inputs
     frame.admitted
-    (fun a => finish frame.backend frame.trees frame.rounds frame.noteRounds frame.exchange frame.job
-      a.1 a.2.2.1 a.2.2.2 frame.challenge frame.report frame.inputs.recorder frame.inputs.concrete
-      frame.inputs.localSha (frame.authorize a) frame.localNotes frame.localSapling frame.recoveryKeys frame.script
-      a.2.1 (some (useLocal check mode keys, frame.readback)))
+    (match frame.admitted with
+     | .error e => throw e
+     | .ok a => do
+       let token ← liftRefusal (preauthorize a.1 (some (useLocal check mode keys, frame.readback)))
+       finish frame.backend frame.trees frame.rounds frame.noteRounds frame.exchange frame.job
+         a.1 a.2.2.1 a.2.2.2 frame.challenge frame.report frame.inputs.recorder frame.inputs.concrete
+         frame.inputs.localSha (frame.authorize a) frame.localNotes frame.localSapling frame.recoveryKeys frame.script
+         a.2.1 (some (useLocal check mode keys, frame.readback)) token)
     frame.otherReplay
 
 def HistoricalFrame.admits (frame : HistoricalFrame) (scope : MixedBlockValidation.Prepared) : Prop :=
@@ -635,8 +642,9 @@ private theorem historicalStep_finish_returned {check mode keys before frame ste
     change Except.ok out = .error e at issued
     cases issued
   | ok a =>
+    obtain ⟨token,_,execution⟩ := transportBind (show Returns _ out from issued)
     obtain ⟨capture,captured,selected,noteJob,captureRan,capturing,selecting,authorized,actual⟩ :=
-      finish_returned (show Returns _ out from issued)
+      finish_returned execution
     obtain ⟨blake,history,trees⟩ := exchanges
     obtain ⟨note,tree⟩ := trees capture captureRan
     have staged := BranchStagedIO.finishLocalProofs
@@ -764,7 +772,8 @@ theorem historicalStep_completed {check mode keys before frame step out}
     rw [finished] at issued
     cases issued
   | ok a =>
-    have actual := finish_checked (show Returns _ out from finished ▸ issued)
+    obtain ⟨token,_,execution⟩ := transportBind (show Returns _ out from finished ▸ issued)
+    have actual := finish_checked execution
     obtain ⟨direct,obs,replayEq,replayRan⟩ := replayed (useLocal check mode keys) a out rfl rfl finished
     refine ⟨?_,
        ⟨a.1, ⟨a, admissionEq, rfl⟩, actual⟩,

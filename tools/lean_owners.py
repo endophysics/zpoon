@@ -48,7 +48,7 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Pools.Orchard.Statement.Ironwood.Poseidon', 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'Zcash.Runtime.Historical.RedJubjub.LocalPublication',
     'Zcash.Runtime.Historical.LocalPublication',
-    'Zcash.Runtime.Historical.StatePublication',
+    'Zcash.Runtime.Historical.StatePublication', 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'Zcash.Chain.Historical.Monetary.ActionLocal', 'Zcash.Runtime.Historical.MonetaryPublication',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
@@ -71,7 +71,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
     'Zcash.Experimental.NU8.Acceptance.Ironwood',
 })
 LEGACY_PROOF_CLIENTS = {
-    'LocalStatePublication': 'Zcash.Runtime.Historical.StatePublication',
+    'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'HistoricalPoseidon': 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
     'V7Lifecycle': 'Zcash.Runtime.NU8LocalActionLifecycle',

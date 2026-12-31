@@ -140,7 +140,7 @@ theorem attemptWithLocalAction_completed {p providers realize sprout mode check 
         LocalIOResidual primitives authenticate mode providers.localSapling (recorded ok) →
         LocalIONativeMeanings primitives mode providers.localSapling (recorded ok) := by
   obtain ⟨b,issued,checked⟩ := attemptWith_local_returned ran
-  obtain ⟨scope,e,sprout,out,ready,authorized,_,finished,_,same,sapling,action⟩ :=
+  obtain ⟨scope,e,sprout,_,out,ready,_,_,authorized,_,finished,_,same,sapling,action⟩ :=
     validateLocalProofsM_returned checked
   obtain ⟨sha,blake⟩ := laws.preparation b issued
   obtain ⟨hash,history,note,tree⟩ := laws.completion b issued scope x.receipts e authorized

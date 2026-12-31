@@ -8,6 +8,7 @@ public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
 public import Zcash.Runtime.Historical.Ironwood
+import Zcash.Runtime.Historical.BranchDiagnostics
 public import Zcash.Validation.Historical.LocalStateMode
 import all Zcash.Runtime.Historical.RedJubjub.Gate
 
@@ -41,8 +42,8 @@ private def jobs (p : Providers) (scope : MixedBlockValidation.Prepared)
     (mode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) : List Job :=
   (mode.receiptMode p.localSapling.isSome).jobs scope
 
-/-- Only the residual subsequence crosses the frame boundary. Keep the
-complete internal schedule for the generation and post-finish scope check. -/
+/-- Residual after state production, before projecting standalone signatures.
+The full internal schedule remains with the pending owner for the scope check. -/
 public def externalJobs (state : LocalState.Mode) (jobs : List Job) : List Job :=
   if state.enabled then jobs.filter (fun j => state.external j.kind) else jobs
 
@@ -111,7 +112,8 @@ public def backend (p : Providers)
       noteJob, checked, inspect⟩ : Exchanges Transport)
   return ⟨sha, blake, authorize, job⟩
 
-private def reportLocal {c x} (state : LocalState.Mode) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
+private def reportLocal {c x} (state : LocalState.Mode)
+    (signatures : Option JoinSplitPlan.LocalSignatureMode) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
     (accepted : Checked c x) : IO Unit := do
   let saplingFields := match accepted.localAuthorization with
     | none => []
@@ -125,7 +127,8 @@ private def reportLocal {c x} (state : LocalState.Mode) (mode : Zcash.Validation
     let row := Json.mkObj <| stateFields state ++ saplingFields ++ actionFields ++ [
       ("finished", toJson true), ("issued", toJson (c.generation + 1)),
       ("height", toJson accepted.result.after.height),
-      ("receiptJobs", Protocol.encodeJobs (externalJobs state (accepted.result.receipts.map (·.job))))]
+      ("receiptJobs", Protocol.encodeJobs (JoinSplitSignatures.wireJobs signatures
+          (externalJobs state (accepted.result.receipts.map (·.job)))))]
     IO.eprintln row.compress
 
 /-- Apply an opt-in checked exchange realization without replacing the live
@@ -147,7 +150,7 @@ public def attemptWith (p : Providers) (limit : Nat)
     | .error e => return .error e
     | .ok result =>
       if let .ok accepted := result then
-        reportLocal p.state mode accepted
+        reportLocal p.state p.joinSplitSignatures mode accepted
       return result
   catch _ =>
     p.history.stop
@@ -256,6 +259,8 @@ public def code : Failure → String
   | .localSapling _ (.inventory ..) => "local-sapling-inventory"
   | .localSapling _ (.proof ..) => "local-sapling-proof"
   | .localAction error => Zcash.Runtime.Historical.Ironwood.branchCode error
+  | .localRecovery _ => BranchDiagnostics.recoveryCode
+  | .nativeActionSignature _ => "finish"
 
 public def localSaplingDetail (job : Job) (error : SaplingFailure) : Json :=
   Json.mkObj <| ("txIndex", toJson job.txIndex) :: match error with
@@ -266,12 +271,16 @@ public def localSaplingDetail (job : Job) (error : SaplingFailure) : Json :=
     [("role", toJson (RedJubjub.role circuit)), ("ordinal", toJson ordinal), ("checkError", toJson error)]
 
 public def prepare (p : Providers) (c : Controller) (source : Input)
-    (mode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) : IO (Except Failure Pending) := do
+    (actions : Option ActionPolicy := none) : IO (Except Failure Pending) := do
   try
+    let mode := (actions.map ActionPolicy.mode).getD .native
     match ← (prepareM (← backend p mode) c source).run with
     | .error e => return .error e
     | .ok (.error e) => return .error (.prepare e)
-    | .ok (.ok scope) => return .ok (pending c source scope (mode.receiptMode p.localSapling.isSome))
+    | .ok (.ok scope) =>
+      match actions with
+      | some action => return pendingWithLocalActions action.check action.mode p.localSapling.isSome c source scope
+      | none => return .ok (pending c source scope (mode.receiptMode p.localSapling.isSome))
   catch _ => return .error .provider
 
 end Zcash.Runtime.Historical.BranchProbe

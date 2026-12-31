@@ -188,13 +188,13 @@ theorem finishLocalProofsM_success_truthful {check mode keys blake sinsemilla pe
     (done : finishLocalProofsM (m := Id) check mode keys exchange history notes sapling job noteJob scope receipts sprout = .ok out) :
     finishLocalProofs check mode keys blake sinsemilla pedersen scope receipts sprout = .ok out := by
   cases s : checkSapling keys scope with
-  | error error => simp [finishLocalProofsM, s, pure] at done
+  | error error => simp [finishLocalProofsM, finishWithActionM, s, pure] at done
   | ok localSapling =>
     cases a : checkAction check mode scope with
-    | error error => simp [finishLocalProofsM, s, a, pure] at done
+    | error error => simp [finishLocalProofsM, finishWithActionM, s, a, pure] at done
     | ok action =>
       cases guard : sproutGuard (mode.receiptMode keys.isSome) scope receipts sprout with
-      | error error => simp [finishLocalProofsM, s, a, guard, pure] at done
+      | error error => simp [finishLocalProofsM, finishWithActionM, s, a, guard, pure] at done
       | ok u =>
         cases u
         let mode' := mode.receiptMode keys.isSome
@@ -202,7 +202,7 @@ theorem finishLocalProofsM_success_truthful {check mode keys blake sinsemilla pe
           job noteJob scope receipts sprout
         have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
         have attach : complete mode localSapling action staged = .ok out := by
-          simpa only [finishLocalProofsM, s, a, guard, mapId] using done
+          simpa only [finishLocalProofsM, finishWithActionM, s, a, guard, mapId] using done
         cases ran : staged with
         | error error => simp [ran, complete, bind, Except.bind, Except.mapError] at attach
         | ok bound =>

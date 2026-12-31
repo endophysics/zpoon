@@ -66,42 +66,6 @@ theorem replayBackend_state_authorizer {providers realize b authorization}
   next option =>
     split at ran <;> exact proof _ _ _ ran
 
-private theorem validateLocalProofsM_state_steps {b check mode keys script localSprout c x}
-    {ok : Checked c x} (ran : Returns (validateLocalProofsM check mode keys b script localSprout c x) (.ok ok)) :
-    ∃ (scope : MixedBlockValidation.Prepared) (e : Exchanges Transport)
-      (sprout : Option (MixedBlockValidation.SproutReady scope)) (out : Ironwood.Finished check),
-      Returns (prepareM b c x.source) (.ok scope) ∧
-      (if localSprout then some <$> MixedBlockValidation.prepareSprout scope else .ok none) = .ok sprout ∧
-      Returns (b.authorize scope x.receipts) e ∧
-      Returns (Ironwood.finishLocalProofsM check mode keys e.blake e.history e.note e.sapling
-        b.job e.noteJob scope e.receipts sprout) (.ok out) ∧ out.result = ok.result := by
-  unfold validateLocalProofsM at ran
-  obtain ⟨prep,ready,ran⟩ := transport_bind ran
-  cases prep with
-  | error => cases pure_returns ran
-  | ok scope =>
-    dsimp only at ran
-    split at ran
-    · cases pure_returns ran
-    · rename_i sprout sproutResult
-      obtain ⟨e, auth, ran⟩ := transport_bind ran
-      by_cases gate : script.check e.receipts = true
-      · simp only [gate, ↓reduceIte] at ran
-        obtain ⟨result, finished, ran⟩ := transport_bind ran
-        cases result with
-        | error err =>
-          cases err with
-          | sapling | action => cases pure_returns ran
-          | validation =>
-            obtain ⟨⟨⟩,_,ran⟩ := transport_bind ran
-            cases pure_returns ran
-        | ok out =>
-          obtain ⟨⟨⟩,_,ran⟩ := transport_bind ran
-          cases Except.ok.inj (pure_returns ran)
-          exact ⟨scope,e,sprout,out,ready,sproutResult,auth,finished,rfl⟩
-      · simp only [gate] at ran
-        cases pure_returns ran
-
 /-- A returned worker block can retain both the ordinary authorization
 certificate and the state-operation certificate on the same installed edge. -/
 theorem attemptWith_state_local {p providers realize sproutMode mode limit c x} {ok : Checked c x}
@@ -112,8 +76,8 @@ theorem attemptWith_state_local {p providers realize sproutMode mode limit c x} 
     LocalProofObserved p LocalDecision.check mode providers.localSapling (recorded ok) ∧
       LocalStateObserved p providers.state (mode.receiptMode providers.localSapling.isSome) (recorded ok) := by
   obtain ⟨b,issued,checked⟩ := attemptWith_local_returned (mode := mode) (check := LocalDecision.check) ran
-  obtain ⟨scope, e, sprout, out, ready, sprouted, authorized, finished, same⟩ :=
-    validateLocalProofsM_state_steps checked
+  obtain ⟨scope, e, sprout, _, out, ready, sprouted, _, authorized, _, finished, _, same, _, _⟩ :=
+    validateLocalProofsM_returned checked
   obtain ⟨produced, packet, residual, producedOK, packetOK, compatibility⟩ :=
     ownsState b scope x.receipts e authorized
   obtain ⟨sha, blake⟩ := laws.preparation b issued

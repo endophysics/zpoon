@@ -612,6 +612,8 @@ private structure LocalAuthorization where
   mode : MixedBlockValidation.ReceiptMode
   actionMode : Option String := none
   Evidence : Type
+  Ready : MixedBlockValidation.Prepared → Type
+  prepare : (scope : MixedBlockValidation.Prepared) → Except Refusal (Ready scope)
   accepted : Evidence → MixedBlockValidation.Accepted
   observe : Evidence → AuthorizationReadback
   staged : (List Zcash.Primitives.Blake2b256.Batch.Request → Transport (List Zcash.Primitives.Blake2b256.Batch.Reply)) →
@@ -619,12 +621,24 @@ private structure LocalAuthorization where
       Transport (Except HistoryStaged.Error (List Zcash.Primitives.Blake2b256.Batch.Reply))) →
     (NoteTreeStaged.Request → Transport (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply))) →
     (SaplingTreeStaged.Request → Transport (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply))) →
-    Nat → Nat → (scope : MixedBlockValidation.Prepared) → List Receipt →
+    Nat → Nat → (scope : MixedBlockValidation.Prepared) → Ready scope → List Receipt →
     Option (MixedBlockValidation.SproutReady scope) →
     Transport (Except MixedBlockValidation.Error Evidence)
   replay : Interpretation → Sinsemilla → Zcash.Pools.Sapling.NoteTree.Pedersen →
     (scope : MixedBlockValidation.Prepared) → List Receipt → Option (MixedBlockValidation.SproutReady scope) →
     Except String Evidence
+
+private abbrev LocalRoute := Option (LocalAuthorization × IO.Ref AuthorizationReadback)
+
+private def ReadyFor (route : LocalRoute) (scope : MixedBlockValidation.Prepared) : Type :=
+  match route with
+  | some (auth, _) => auth.Ready scope
+  | none => Unit
+
+private def preauthorize (scope : MixedBlockValidation.Prepared) : (route : LocalRoute) →
+    Except Refusal (ReadyFor route scope)
+  | some (auth, _) => auth.prepare scope
+  | none => .ok ()
 
 private def FinishedBy : Option LocalAuthorization → Type
   | none => MixedBlockValidation.Accepted
@@ -647,7 +661,7 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     (localSapling : Option (LocalSapling × IO.Ref (Array Json)) := none)
     (localKeys : Option (LocalRecoveryKeys × IO.Ref (Array Json × Array Json)) := none)
     (profile : ScriptLocal.Profile := {}) (sprout : Option (MixedBlockValidation.SproutReady scope) := none)
-    (localAuth : Option (LocalAuthorization × IO.Ref AuthorizationReadback) := none) :
+    (localAuth : LocalRoute := none) (token : ReadyFor localAuth scope := by exact ()) :
     Transport (FinishedBy (localAuth.map Prod.fst)) := do
   let receiptMode := (localAuth.map (·.1.mode)).getD .native
   let selectedHistory := if concrete || localNotes.any (·.localHistory) then History.concreteExchange else backend.exchange
@@ -744,20 +758,20 @@ private def finish (backend : History.Backend) (noteBackend : TreeBackends)
     | .error e => pure (.error e)
     | .ok () => do
       if let some reason := later then throw reason
-      let run : (auth : Option (LocalAuthorization × IO.Ref AuthorizationReadback)) →
+      let run : (auth : LocalRoute) → ReadyFor auth scope →
           Transport (Except MixedBlockValidation.Error (FinishedBy (auth.map Prod.fst)))
-        | some (route, out) => do
-          match ← route.staged recordedBlake historyCall noteCall saplingCall job noteJob scope checked sprout with
+        | some (route, out), ready => do
+          match ← route.staged recordedBlake historyCall noteCall saplingCall job noteJob scope ready checked sprout with
           | .error e => pure (.error e)
           | .ok finished =>
             liftM (out.set (route.observe finished) : IO Unit)
             pure (.ok finished)
-        | none =>
+        | none, _ =>
           match sprout with
           | none => MixedBlockValidation.finishM recordedBlake historyCall noteCall saplingCall job noteJob scope checked
           | some ready =>
             MixedBlockValidation.finishSproutM recordedBlake historyCall noteCall saplingCall job noteJob scope ready checked
-      run localAuth
+      run localAuth token
   if let some (report, notes, recorder) := capture then
     let observed ← (notes.get : IO (List (NoteTreeStaged.Request × NoteTreeStaged.Reply)))
     let pedersen := match localSapling with
@@ -1464,12 +1478,12 @@ private structure HistoryStep (route : Option LocalAuthorization) where
 and the selected replay result until after the installed state is fixed. -/
 private def checkedHistoryStep (route : Option LocalAuthorization) (before : State)
     (cursor : Cursor) (received started : Nat) (inputs : ReplayInputs)
-    (admitted : Except Refusal Admission) (finish : Admission → Transport (FinishedBy route))
+    (admitted : Except Refusal Admission) (finish : Transport (FinishedBy route))
     (otherReplay : Except Refusal MixedBlockValidation.Accepted → IO (Option Json)) :
     IO (HistoryStep route) := do
   let staged ← match admitted with
     | .error e => pure (.error e)
-    | .ok a => (finish a).run
+    | .ok _ => finish.run
   let elapsed := (← IO.monoNanosNow) - started
   let result := staged.map FinishedBy.accepted
   let replay := do
@@ -1612,11 +1626,15 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       else none
     -- A signature refusal precedes the finisher. Only admitted rows may be
     -- replayed as a recovery failure; standalone inputs omit the signature rows.
-    let scheduled := preparation.map fun scope =>
+    let scheduled : Except Refusal ((scope : MixedBlockValidation.Prepared) ×
+        ReadyFor localReadback scope × List Job) := do
+      let scope ← preparation
+      let token ← preauthorize scope localReadback
       let plan : LocalState.Plan := ⟨stateMode, receiptMode, scope⟩
-      (scope, if stateMode.enabled then plan.residualJobs else plan.jobs)
-    let admission : Except Refusal (Admission × List (String × Json) × Option (List Receipt → Bool)) := do
-      let (scope, jobs) ← scheduled
+      return ⟨scope, token, if stateMode.enabled then plan.residualJobs else plan.jobs⟩
+    let admission : Except Refusal ((a : Admission) × ReadyFor localReadback a.1 ×
+        List (String × Json) × Option (List Receipt → Bool)) := do
+      let ⟨scope, token, jobs⟩ ← scheduled
       if let some e := preflightFailure then throw e
       let ready ← if localSprout && !stateMode.trees then
           some <$> (MixedBlockValidation.prepareSprout scope).mapError validationFailure
@@ -1624,21 +1642,21 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       let rows ← match joinSplitSignatures with
         | none => pure receipts
         | some mode => (MixedBlockValidation.localSignatureReceipts mode scope receipts jobs).mapError validationFailure
-      if !stateMode.enabled then return (⟨scope, ready, jobs, rows⟩, [], none)
+      if !stateMode.enabled then return ⟨⟨scope, ready, jobs, rows⟩, token, [], none⟩
       let plan : LocalState.Plan := ⟨stateMode, receiptMode, scope⟩
       let packet ← (StateOperations.collect plan rows).mapError stateFailure
       let sprout := if stateMode.trees then packet.produced.sprout else ready
-      return (⟨scope, sprout, plan.jobs, packet.receipts⟩, localStateFields packet, some packet.checkEnriched)
-    let admitted := admission.map Prod.fst
-    let stateGuard := admission.toOption.bind (·.2.2)
-    let stage : Admission → Transport (FinishedBy (localReadback.map Prod.fst)) :=
-      fun ⟨scope, sprout, jobs, rows⟩ =>
+      return ⟨⟨scope, sprout, plan.jobs, packet.receipts⟩, token, localStateFields packet, some packet.checkEnriched⟩
+    let admitted := admission.map Sigma.fst
+    let stage : Transport (FinishedBy (localReadback.map Prod.fst)) := match admission with
+      | .error e => throw e
+      | .ok ⟨⟨scope, sprout, jobs, rows⟩, token, _, stateGuard⟩ =>
         let signatures := if redPallas.isSome || redJubjub.isSome then
           some (checkSignatures finalize scope receiptMode jobs redPallas redJubjub readback jubjubReadback localKeys.isSome)
         else none
         let authorization := guardStateAuthorization stateGuard signatures
         finish history notes rounds noteRounds exchange source.job scope jobs rows challenge scriptReport replay
-          concrete localSha authorization localNotes localRecovery keyRecovery profile sprout localReadback
+          concrete localSha authorization localNotes localRecovery keyRecovery profile sprout localReadback token
     let replayAction (result : Except Refusal MixedBlockValidation.Accepted) : IO (Option Json) := do
       match replay, admitted, result with
       | some recorder, .ok ⟨scope, sprout, jobs, _⟩, .ok accepted =>
@@ -1735,9 +1753,10 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       ("trace", toJson (← trace.get).reverse), ("historyTrace", .arr (← rounds.get)),
       ("saplingTrace", toJson (← saplingTrace.get).reverse),
       ("noteTreeTrace", .arr (← noteRounds.get))] ++
-      (admission.toOption.map (·.2.1)).getD [] ++
-      (if localAuth.isSome || stateMode.enabled then
-        [("receiptJobs", scheduled.toOption.map (Protocol.encodeJobs ∘ Prod.snd) |>.getD .null)]
+      (admission.toOption.map (·.2.2.1)).getD [] ++
+      (if localAuth.isSome || stateMode.enabled || joinSplitSignatures.isSome then
+        [("receiptJobs", scheduled.toOption.map (fun entry =>
+          Protocol.encodeJobs (JoinSplitSignatures.wireJobs joinSplitSignatures entry.2.2)) |>.getD .null)]
        else []) ++ policyFields before
     let fields ← if tree then pure (("saplingTreeTrace", .arr (← notes.saplingTrace.get)) :: fields)
       else pure fields

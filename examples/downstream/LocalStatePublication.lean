@@ -1,4 +1,4 @@
-import Zcash.Runtime.Historical.StatePublication
+import Zcash.Runtime.Historical.StateRecoveryPublication
 
 namespace Downstream.LocalStatePublication
 
@@ -82,5 +82,32 @@ theorem refused_local_replay {providers realize sproutMode limit book key result
     (refused : result.status ≠ .published) :
     result.book.current.active = book.current.active ∧ result.book.tips = book.tips :=
   publishRetained_state_refused ran refused
+
+/-- Both legacy recovery selections run on the materialized vector, even
+when tree jobs never reached the wire provider. -/
+theorem legacy_recovery_on_local_trees {state authorization base selected profile sprout scope rows exchanges}
+    (trees : state.trees = true)
+    (ran : Returns ((withPedersenChecks (some selected) profile sprout authorization
+      (withState state authorization base)).authorize scope rows) exchanges)
+    (shaped : ExactNativeReceiptShapes scope.prepared (authorization.jobs scope) exchanges.receipts) :
+    RecoveryKeys.checkSaplingM RecoveryKeys.silent scope exchanges.receipts selected.profile authorization = .ok () ∧
+    RecoveryKeys.checkIronwoodM RecoveryKeys.silent scope exchanges.receipts selected.profile authorization = .ok () :=
+  withPedersenChecks_pools (by simp [Mode.enabled, trees]) ran shaped
+
+/-- Standalone signature normalization is proved from its execution. The
+provider premise only quantifies over original wire rows, before any Script
+enrichment and without any synthesized signature or local-state slot. -/
+theorem standalone_wire_only {p packet result deployment supplied normalized blake}
+    (installed : Installed p packet result)
+    (normalizedOK : MixedBlockValidation.localSignatureReceipts (.standalone deployment)
+      p.scope supplied p.residualJobs = .ok normalized)
+    (scriptOnly : ScriptEnrichment normalized packet.residual)
+    (primitives : HistoricalPrimitives) (raw : ByteArray)
+    (wire : ∀ job row, (job, row) ∈ (p.wireJobs (some (.standalone deployment))).zip supplied →
+      SourceNativeJob primitives
+        (nextNativeContext raw p.scope.prepared.before p.scope.prepared.block p.scope.prepared.era) job row) :
+    p.WireMeanings (some (.standalone deployment)) primitives raw supplied ∧
+      MixedBlockValidation.LocalJoinSplitAuthorization deployment blake result :=
+  installed.standaloneWire_enriched normalizedOK scriptOnly primitives raw wire
 
 end Downstream.LocalStatePublication

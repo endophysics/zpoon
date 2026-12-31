@@ -97,8 +97,11 @@ Both attached inventories are carried by the returned `Checked` value. -/
 theorem validateLocalProofsM_returned {b check mode keys script localSprout c x} {ok : Checked c x}
     (ran : Returns (validateLocalProofsM check mode keys b script localSprout c x) (.ok ok)) :
     ∃ (scope : MixedBlockValidation.Prepared) (e : Exchanges Transport)
-      (sprout : Option (MixedBlockValidation.SproutReady scope)) (out : Ironwood.Finished check),
+      (sprout : Option (MixedBlockValidation.SproutReady scope)) (token : Ironwood.Preauthorized check mode scope)
+      (out : Ironwood.Finished check),
       Returns (prepareM b c x.source) (.ok scope) ∧
+      (if localSprout then some <$> MixedBlockValidation.prepareSprout scope else .ok none) = .ok sprout ∧
+      Ironwood.preauthorize check mode scope = .ok token ∧
       Returns (b.authorize scope x.receipts) e ∧ script.check e.receipts = true ∧
       Returns (Ironwood.finishLocalProofsM check mode keys e.blake e.history e.note e.sapling
         b.job e.noteJob scope e.receipts sprout) (.ok out) ∧
@@ -114,23 +117,27 @@ theorem validateLocalProofsM_returned {b check mode keys script localSprout c x}
     dsimp only at ran
     split at ran
     · cases pure_returns ran
-    · rename_i sprout _
-      obtain ⟨e,auth,ran⟩ := transport_bind ran
-      by_cases gate : script.check e.receipts = true
-      · simp only [gate, ↓reduceIte] at ran
-        obtain ⟨result,finished,ran⟩ := transport_bind ran
-        cases result with
-        | error err =>
-          cases err with
-          | sapling | action => cases pure_returns ran
-          | validation =>
-            obtain ⟨⟨⟩,_,ran⟩ := transport_bind ran
-            cases pure_returns ran
-        | ok out =>
-          obtain ⟨⟨⟩,inspected,ran⟩ := transport_bind ran
-          cases Except.ok.inj (pure_returns ran)
-          exact ⟨scope,e,sprout,out,ready,auth,gate,finished,inspected,rfl,rfl,rfl⟩
-      · simp only [gate] at ran
-        cases pure_returns ran
+    · rename_i sprout sprouted
+      split at ran
+      · cases pure_returns ran
+      · rename_i token preauthorized
+        obtain ⟨e,auth,ran⟩ := transport_bind ran
+        by_cases gate : script.check e.receipts = true
+        · simp only [gate, ↓reduceIte] at ran
+          obtain ⟨result,finished,ran⟩ := transport_bind ran
+          cases result with
+          | error err =>
+            cases err with
+            | sapling | action => cases pure_returns ran
+            | validation =>
+              obtain ⟨⟨⟩,_,ran⟩ := transport_bind ran
+              cases pure_returns ran
+          | ok out =>
+            obtain ⟨⟨⟩,inspected,ran⟩ := transport_bind ran
+            cases Except.ok.inj (pure_returns ran)
+            rw [Ironwood.finishPreauthorizedM_eq token] at finished
+            exact ⟨scope,e,sprout,token,out,ready,sprouted,preauthorized,auth,gate,finished,inspected,rfl,rfl,rfl⟩
+        · simp only [gate] at ran
+          cases pure_returns ran
 
 end Zcash.Runtime.Historical.BranchProbe

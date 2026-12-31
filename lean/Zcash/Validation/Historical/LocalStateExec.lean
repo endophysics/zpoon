@@ -146,8 +146,9 @@ enrichment. This projection does not re-execute any local primitive. -/
     Option (List Receipt) :=
   readEnriched packet.produced.slots rows
 
-/-- Native semantic premises for the external subsequence only. Source
-meanings for local slots are obtained from the concrete producer laws. -/
+/-- Native semantics for the intermediate compatibility schedule after state
+production. Standalone JoinSplit rows still occupy these slots; external
+providers use the wire projection in `LocalStateWire` instead. -/
 def Plan.ResidualMeanings (p : Plan) (primitives : HistoricalPrimitives)
     (raw : ByteArray) (residual : List Receipt) : Prop :=
   ExactNativeMeanings primitives

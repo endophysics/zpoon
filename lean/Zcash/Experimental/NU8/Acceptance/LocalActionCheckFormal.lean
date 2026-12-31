@@ -10,7 +10,9 @@ open Zcash.Validation.Historical.Ironwood
     independently of where SpendAuth was decided. -/
 theorem Residual.formal (a : Residual) (checker : a.checker = LocalDecision.check) :
     Supported a.input ∧ a.input.Accepted postNu63 :=
-  LocalDecision.check_iff.mp (checker ▸ a.proof)
+  (LocalDecision.check_postNu63_iff (b := a.input) (by
+    change a.prepared.input.revision = _
+    rw [a.prepared.inputAt])).mp (checker ▸ a.proof)
 
 /-- Complete consumption and canonical serialization of the original V7 proof
     span, with no supplied bytes or substitute verifier. -/

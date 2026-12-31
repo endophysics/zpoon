@@ -124,7 +124,9 @@ theorem completeM_returned {check : Checker IO} {s rank x result}
     cases step with
     | error e =>
       cases done
-      have refused : classify e ≠ .checked := by unfold classify; split <;> decide
+      have refused : classify e ≠ .checked := by
+        unfold classify
+        split <;> first | decide | split <;> decide
       exact (refused status).elim
     | ok ok => cases done; exact ⟨parent,candidate,ok,rfl,observed,rfl⟩
 

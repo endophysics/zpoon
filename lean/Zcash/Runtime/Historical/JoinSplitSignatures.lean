@@ -9,7 +9,7 @@ namespace Zcash.Runtime.Historical.JoinSplitSignatures
 
 open Lean Zcash.Validation.Historical
 open JoinSplitPlan (LocalSignatureMode Ed25519Deployment SignatureInput SignatureRevision)
-open Zcash.Primitives.Historical (Receipt SproutSignatureCall)
+open Zcash.Primitives.Historical (Job Receipt SproutSignatureCall)
 
 def options (args : List String) : Option (List String × Option LocalSignatureMode) :=
   match args.reverse with
@@ -28,6 +28,13 @@ def decode (mode : Option LocalSignatureMode) (line : String) :=
   match mode with
   | some (.compare _) => Protocol.decodeSignatureComparisonFrame line
   | _ => Protocol.decodeFinalizeFrame line
+
+/-- The standalone checker consumes an internal signature slot but no
+wire row. Comparison deliberately retains the original native observation. -/
+def wireJobs (mode : Option LocalSignatureMode) (jobs : List Job) : List Job :=
+  match mode with
+  | some (.standalone _) => jobs.filter (fun (j : Job) => j.kind != .joinSplitSignature)
+  | _ => jobs
 
 def name : LocalSignatureMode → String
   | .standalone _ => "local"

@@ -242,7 +242,7 @@ theorem bound (live : plan s = .ok key) : ∃ t, nominate s = .ok t ∧ key = ti
 
 private theorem classify_ne (f : Failure) : classify f ≠ .published := by
   unfold classify
-  split <;> decide
+  split <;> first | decide | split <;> decide
 
 private theorem finish_success {o : Outcome} (h : (finish s t o).status = .published) :
     o.failure = none ∧ Matches o.published.active t.path ∧

@@ -3,6 +3,7 @@ module
 public import Zcash.Chain.Historical.SelectionExec
 public import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Runtime.Historical.Ironwood
+import Zcash.Runtime.Historical.BranchDiagnostics
 
 public section
 
@@ -42,6 +43,9 @@ private def failureDetail (e : Branch.Failure) : Json :=
     | .prepare _ => ("prepare", "validation")
     | .finish (.completion .receipt) => ("finish", "receipt")
     | .finish _ => ("finish", "validation")
+    | .nativeActionSignature _ => ("finish", "validation")
+    | .localRecovery stop =>
+      (if stop.contractFailure then "operational" else "finish", BranchDiagnostics.recoveryCode)
     | .localSapling .. => ("finish", "local-sapling")
     | .localAction error =>
       let stage := match error with
@@ -52,7 +56,12 @@ private def failureDetail (e : Branch.Failure) : Json :=
     | .provider => ("operational", "provider")
     | .resource => ("operational", "resource")
     | .stale | .record | .unavailable => ("operational", "context")
-  Json.mkObj [("stage", .str stage), ("reason", .str reason)]
+  let fields := match e with
+    | .localRecovery stop => ("ordinal", toJson (BranchDiagnostics.recoveryOrdinal stop)) ::
+        BranchDiagnostics.recoveryFields stop
+    | .nativeActionSignature job => [("detail", BranchDiagnostics.nativeActionSignature job)]
+    | _ => []
+  Json.mkObj (("stage", .str stage) :: ("reason", .str reason) :: fields)
 
 private def emit (snapshot : Zcash.Validation.Historical.State → IO Json)
     (s : Book) (status : Status) (rank : Option Nat) (progress : Nat) (full : Bool)

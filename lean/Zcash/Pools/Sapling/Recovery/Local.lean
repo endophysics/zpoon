@@ -15,18 +15,19 @@ def Version.tag : Version → Nat
   | .v1 => 1
   | .v2 => 2
 
-/-- Before ZIP 212 the plaintext carries the scalar `rcm` itself. The sender's
-`esk` comes solely from the outgoing plaintext. The original `epk` binds both
-cipher keys, but the pre-ZIP-212 recovery rule does not compare a derived `epk`.
-The output authorization checks remain separate. -/
+/-- Before ZIP 212 the plaintext carries the scalar `rcm` itself. Check the
+wire `epk` using the `esk` recovered from the outgoing plaintext, without
+deriving a secret key from a seed. Output authorization remains separate. -/
 def planV1 (input : Input) : Plan Note :=
-  Plan.withPlaintext input fun cmu _ pkd _ plaintext => do
+  Plan.withPlaintext input fun cmu epk pkd esk plaintext => do
     Plan.require (plaintext[0]! == 1) .plaintextVersion
     let rcm := part plaintext 20 32
     Plan.require (number rcm < scalarModulus) .plaintextScalar
     let gd ← Plan.ask (.Gd (part plaintext 1 11))
     let commitment ← Plan.ask (.Commit rcm gd pkd (part plaintext 12 8))
     Plan.require (commitment == cmu) .commitmentMismatch
+    let derivedEpk ← Plan.ask (.Epk esk gd)
+    Plan.require (derivedEpk == epk) .ephemeralKeyMismatch
     return ⟨plaintext, pkd⟩
 
 def program : Version → Input → Plan Note
@@ -47,7 +48,8 @@ def RandomnessV1 (p : Primitives) (n : Note) (w : Witness) : Prop :=
     p.diversify n.diversifier = some w.gd ∧ w.gd.size = 32
 
 def RelatedV1 (p : Primitives) (i : Input) (n : Note) : Prop :=
-  ∃ w, OutgoingClause p i n w ∧ PlaintextV1 p i n w ∧ RandomnessV1 p n w ∧ CommitmentClause p i n w
+  ∃ w, OutgoingClause p i n w ∧ PlaintextV1 p i n w ∧ RandomnessV1 p n w ∧
+    CommitmentClause p i n w ∧ EphemeralClause p i n w
 
 def Related (p : Primitives) : Version → Input → Note → Prop
   | .v1 => RelatedV1 p

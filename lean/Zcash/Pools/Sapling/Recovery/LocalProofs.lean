@@ -111,15 +111,16 @@ private theorem evalV1_sound {p : Primitives} {input : Input} {note : Note}
   rename_i widths ockSize xOut out hOut outSize scalar xCanonical canonical hCanonical canonicalSize canonicalEq
     xShared shared hShared sharedSize kdfSize xPlain plain hPlain plainSize version rcmBound
     xGd gd hGd gdSize xCommit commit hCommit commitSize commitEq
+    xEpk epk hEpk epkSize epkEq
   let ock := hash256 ockPersonal (zeros 32 ++ wire input.cv ++ wire input.cmu ++ wire input.ephemeralKey)
   let kdf := hash256 kdfPersonal (shared ++ wire input.ephemeralKey)
   refine ⟨⟨out, ock, part out 32 32, shared, kdf, gd, part plain 20 32⟩, ?_⟩
-  simp_all [OutgoingClause, PlaintextV1, RandomnessV1, CommitmentClause, Note.diversifier,
-    Note.valueBytes, Note.version, ock, kdf]
+  simp_all [OutgoingClause, PlaintextV1, RandomnessV1, CommitmentClause, EphemeralClause,
+    Note.diversifier, Note.valueBytes, Note.version, ock, kdf]
 
 private theorem evalV1_complete {p : Primitives} {input : Input} {note : Note}
     (h : RelatedV1 p input note) : (planV1 input).eval p = .ok note := by
-  obtain ⟨w, ho, hp, hs, hc⟩ := h
+  obtain ⟨w, ho, hp, hs, hc, he⟩ := h
   rcases ho with ⟨outWidth, ockEq, ockWidth, outgoingWidth, outgoingEq,
     pkdEq, eskEq, eskBound, pointEq⟩
   rcases hp with ⟨noteWidth, sharedEq, sharedWidth, kdfEq, kdfWidth,
@@ -130,6 +131,7 @@ private theorem evalV1_complete {p : Primitives} {input : Input} {note : Note}
     simp only [Note.diversifier, Note.version] at *
     have versionByte : plaintext[0]! = 1 := UInt8.toNat_inj.mp (by simpa using version)
     simp only [CommitmentClause, Note.valueBytes] at hc
+    simp only [EphemeralClause] at he
     have pkdWidth : pkd.size = 32 := by simp [pkdEq, part, outgoingWidth]
     have wireSize (x : Zcash.Types.Hash32) : (wire x).size = 32 := by
       simp [wire, le, Zcash.Encoding.Fields.appendLE_size]
@@ -138,7 +140,7 @@ private theorem evalV1_complete {p : Primitives} {input : Input} {note : Note}
       Plan.eval, Operation.actual_eq_eval, Operation.eval, Operation.width, outWidth, noteWidth,
       ← ockEq, ockWidth, outgoingEq, outgoingWidth, ← pkdEq, pkdWidth, ← eskEq, eskBound,
       pointEq, sharedEq, sharedWidth, ← kdfEq, kdfWidth, plainEq, plainWidth,
-      ← rcmEq, rcmBound, gdEq, gdWidth, hc, versionByte, wireSize]
+      ← rcmEq, rcmBound, gdEq, gdWidth, hc, he, versionByte, wireSize]
 
 theorem eval_iff_related (p : Primitives) (version : Version) (input : Input) (note : Note) :
     (program version input).eval p = .ok note ↔ Related p version input note :=
