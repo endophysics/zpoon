@@ -32,14 +32,40 @@ example (s : Acceptance.State) (origins : ShieldedPool → Hash32 → Option Occ
   decide
 
 -- Fix the selected extraction family through the actual rewind operation.
-example {p m past initial authority recent q after before build c w r a trees mmr}
+example {p m past initial authority historic recent q after before build c w r a trees mmr}
     {choice : OpeningChoices p}
-    (prior : InventoryHistory m past initial choice authority recent q.before before)
+    (prior : InventoryHistory m past initial choice authority (historic := historic) recent q.before before)
     (step : Acceptance.Transition m q after build c w r a trees mmr)
-    (links : Links m past recent choice authority (.ofTransition q c w r after) before) :
+    (links : Links m past recent choice authority (historic := historic) (.ofTransition q c w r after) before) :
     let restored := InventoryHistory.rewind (.next prior step links) 1
     restored.1 = q.before ∧ restored.2.1 = before := by
   simp [InventoryHistory.rewind]
   rw [InventoryHistory.rewind]
+
+-- Replay metadata is not an extraction key, even though the retained
+-- execution record changes.
+example {p} (choice : OpeningChoices p) (e : Acceptance.SaplingLifecycle.SuffixOccurrence) (generation : Nat) :
+    let replay := {e with toOccurrence := {e.toOccurrence with request :=
+      {e.request with input := {e.request.input with job := generation}}}}
+    choice.atOccurrence replay = choice.atOccurrence e ∧ choice.originAt replay = choice.originAt e :=
+  ⟨rfl, rfl⟩
+
+open Zcash.Transaction.V7.Shielded
+
+/-- The old event projection cannot see this flag change. The opening
+interface reads it from the real resolved component and distinguishes it. -/
+example (s : Owned Protocol.View) :
+    let disabled := {s with body := {s.body with effects := {s.body.effects with flags := some 2}}}
+    let enabled := {s with body := {s.body with effects := {s.body.effects with flags := some 3}}}
+    ShieldedState.modernAction (some disabled) = ShieldedState.modernAction (some enabled) ∧
+    (ActionWire.modern .orchard (some disabled)).map (·.spend) = some false ∧
+    (ActionWire.modern .orchard (some enabled)).map (·.spend) = some true :=
+  ⟨rfl, rfl, rfl⟩
+
+example {p b wire ws} (opened : ActionOpened p b wire ws)
+    {j : Nat} {field : ShieldedState.Field} (head : b.nullifiers[j]? = some field)
+    (disabled : wire.spend = false) : ∃ w, ws[j]? = some w ∧ w.oldValue = 0 := by
+  obtain ⟨w, selected, h, _⟩ := opened.disabled head
+  exact ⟨w, selected, h disabled⟩
 
 end Zcash.Experimental.NU8.Monetary.InventoryExamples

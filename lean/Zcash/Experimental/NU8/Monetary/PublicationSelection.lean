@@ -11,20 +11,45 @@ public import Zcash.Experimental.NU8.Selection.LiveBook
 namespace Zcash.Experimental.NU8.Monetary
 
 open Zcash.Chain Zcash.Chain.Historical
-open Zcash.Chain.Historical.Monetary (Inventory Occurrence InitialWitness)
-open Zcash.Pools.Orchard.Statement (Primitives)
+open Zcash.Chain.Historical.Monetary (Inventory Batch Occurrence InitialWitness OpenedBlock OpeningLookup)
+open Zcash.Pools.Orchard.Statement (Primitives AuxiliaryInputs)
+open Zcash.Types (Hash32)
+open Zcash.Validation.Historical.SaplingAuthorization (Witnesses)
 open Zcash.Primitives.Pedersen.Protocol (tree)
 open Acceptance.SaplingLifecycle (SuffixOccurrence)
 open Selection (Image Path Controller Request Validators ObservedEdge)
 open Parallel.SpendBatch (TranscriptBad OwnedEntry)
+
+/-- Byte identity and the consensus parent survive a new worker generation.
+Neither the check clock nor any original-site proof object is a choice key. -/
+structure HistoricalOriginal where
+  profile : Zcash.Network.Historical.Profile
+  parent : Hash32
+  parentHeight : Nat
+  bytes : ByteArray
+
+def historicalOriginal (edge : Branch.Edge) : HistoricalOriginal :=
+  ⟨edge.before.profile, edge.before.tip, edge.before.height, edge.source.raw⟩
+
+/-- Only the extracted witnesses are shared across replays. The authorization
+source and the circuit plan are certified separately at each actual return. -/
+structure HistoricalRowChoices where
+  sapling : Option Witnesses
+  orchard : Option (List AuxiliaryInputs)
+  ironwood : Option (List AuxiliaryInputs)
+
+def historicalRowChoices {p prim e} (family : Historical.Monetary.SelectedFamily p prim e)
+    (i : Nat) : HistoricalRowChoices :=
+  let opens := family.authorized.openings
+  ⟨opens.sapling.selected i, (opens.actions.selected .orchard i).map (·.2.2),
+    (opens.actions.selected .ironwood i).map (·.2.2)⟩
 
 /-- A single secure cut and fixed opening selection for an entire retained
 book. A sibling has its own creator lookup backed by its original prefix. -/
 structure Boundary (m : Acceptance.Meaning) (p : Primitives) where
   base : Branch.Path
   choice : OpeningChoices p
-  historicalChoice : (edge : Branch.Edge) →
-    Option (Historical.Monetary.SelectedFamily (Selection.primitives m) p edge)
+  historicalChoice : HistoricalOriginal → Nat → HistoricalRowChoices
   witnesses : Occurrence → InitialWitness
   subsequent : Occurrence → InitialWitness
   cut : Historical.Monetary.CertifiedCut (Selection.primitives m) p base choice.boundary witnesses
@@ -32,8 +57,57 @@ structure Boundary (m : Acceptance.Meaning) (p : Primitives) where
 def Boundary.authority {m p} (b : Boundary m p) :=
   Historical.Monetary.cutAuthority b.choice.boundary b.witnesses b.subsequent
 
-abbrev Boundary.Prefix {m p} (b : Boundary m p) (past : Branch.Path) (edges : List Branch.Edge) (live : Inventory) :=
-  Zcash.Experimental.NU8.Monetary.Prefix m p b.base b.choice.boundary b.witnesses b.subsequent past edges live
+/-- Only physical transactions in the original accepted edge constrain the
+choice. Filling an impossible ordinal can never constrain publication. -/
+def Boundary.Chosen {m p} (b : Boundary m p) {edge : Branch.Edge}
+    (family : Historical.Monetary.SelectedFamily (Selection.primitives m) p edge) : Prop :=
+  ∀ i tx, edge.result.commitments.projection.block.transactions[i]? = some tx →
+    historicalRowChoices family i = b.historicalChoice (historicalOriginal edge) i
+
+theorem Boundary.chosen_congr {m p} (b : Boundary m p) {edge : Branch.Edge}
+    {a c : Historical.Monetary.SelectedFamily (Selection.primitives m) p edge}
+    (sites : ∀ i tx, edge.result.commitments.projection.block.transactions[i]? = some tx →
+      historicalRowChoices a i = historicalRowChoices c i) :
+    b.Chosen a ↔ b.Chosen c :=
+  ⟨fun h i tx hit => (sites i tx hit).symm.trans (h i tx hit),
+    fun h i tx hit => (sites i tx hit).trans (h i tx hit)⟩
+
+theorem Boundary.Chosen.sameWitnesses {m p} {b : Boundary m p} {old fresh : Branch.Edge}
+    {a : Historical.Monetary.SelectedFamily (Selection.primitives m) p old}
+    {c : Historical.Monetary.SelectedFamily (Selection.primitives m) p fresh}
+    (prior : b.Chosen a) (replay : b.Chosen c)
+    (same : historicalOriginal old = historicalOriginal fresh) {i tx tx'}
+    (oldSite : old.result.commitments.projection.block.transactions[i]? = some tx)
+    (freshSite : fresh.result.commitments.projection.block.transactions[i]? = some tx') :
+    historicalRowChoices a i = historicalRowChoices c i := by
+  rw [prior i tx oldSite, replay i tx' freshSite, same]
+
+/-- The selected historical spine is backed by exactly the reached prefixes.
+Its creator lookup is derived from these families, not stipulated by a law
+about arbitrary certified prefixes ending at the same path. -/
+structure Boundary.Prefix {m p} (b : Boundary m p) (past : Branch.Path)
+    (edges : List Branch.Edge) (live : Inventory) where
+  extracted : Zcash.Experimental.NU8.Monetary.Prefix m p b.base b.choice.boundary b.witnesses b.subsequent past edges live
+  chosen : ∀ block ∈ extracted.trace, b.Chosen block.selected
+
+def Boundary.Prefix.here {m p} (b : Boundary m p) : b.Prefix b.base [] (Inventory.initial b.choice.boundary) :=
+  ⟨Historical.Monetary.ExtractedSuffix.here, by simp [Historical.Monetary.ExtractedSuffix.trace,
+    Historical.Monetary.ExtractedPrefix.trace, Historical.Monetary.ExtractedSuffix.here]⟩
+
+/-- An unrelated value at any physically absent ordinal does not affect a
+certificate, including in a nonempty selected historical prefix. -/
+def Boundary.Prefix.rechooseUnused {m p} {b : Boundary m p} {past edges live}
+    (h : b.Prefix past edges live) (choice : HistoricalOriginal → Nat → HistoricalRowChoices)
+    (atSite : ∀ edge ∈ edges, ∀ i tx, edge.result.commitments.projection.block.transactions[i]? = some tx →
+      choice (historicalOriginal edge) i = b.historicalChoice (historicalOriginal edge) i) :
+    ({b with historicalChoice := choice}).Prefix past edges live where
+  extracted := h.extracted
+  chosen := by
+    intro block member i tx hit
+    have inEdges : block.edge ∈ edges := by
+      rw [← h.extracted.trace_edges]
+      exact List.mem_map_of_mem member
+    exact (h.chosen block member i tx hit).trans (atSite block.edge inEdges i tx hit).symm
 
 /-- Historical retainers stay historical; a crossed branch has a single
 certified prefix and the exact installed modern `Ready` stack. -/
@@ -41,12 +115,56 @@ inductive ImageOpenings {m p} (b : Boundary m p) : Image → Inventory → Type 
   | historical {past edges live} (history : b.Prefix past edges live) : ImageOpenings b ⟨past,[]⟩ live
   | crossed {image edges historicalLive recent live} (historical : b.Prefix image.past edges historicalLive)
       (activation : AtActivation image.past) (nonempty : image.recent ≠ [])
-      (opened : RetainedOpenings m p image.past historicalLive b.choice b.authority image.suffix recent live) :
+      (opened : RetainedOpenings m p image.past historicalLive b.choice b.authority
+        image.suffix recent live (historic := historical.extracted.openingAt)) :
       ImageOpenings b image live
+
+/-- Exact source records retained by the opened branch. Historical and
+modern proofs stay distinct even though both contribute an inventory batch. -/
+inductive OpenedEdge (m : Acceptance.Meaning) (p : Primitives) where
+  | historical (block : OpenedBlock (Selection.primitives m) p)
+  | modern (occurrence : SuffixOccurrence)
+
+def OpenedEdge.raw {m p} : OpenedEdge m p → ByteArray
+  | .historical block => block.edge.source.raw
+  | .modern occurrence => occurrence.request.input.cursor.bytes
+
+def OpenedEdge.batch {m p} (choice : OpeningChoices p) : OpenedEdge m p → Batch
+  | .historical block => block.batch
+  | .modern occurrence => choice.batch occurrence
+
+def ImageOpenings.trace {m p b image live} (h : @ImageOpenings m p b image live) : List (OpenedEdge m p) :=
+  match h with
+  | .historical prefixData => prefixData.extracted.trace.map .historical
+  | .crossed (recent := recent) prefixData _ _ _ =>
+    prefixData.extracted.trace.map .historical ++ recent.reverse.map .modern
+
+private theorem InventoryHistory.trace_inventory {m p past initial choice authority recent s live}
+    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash}
+    (h : InventoryHistory (p := p) m past initial choice authority recent s live (historic := historic)) :
+    (recent.reverse.map choice.batch).foldl Inventory.advance initial = live := by
+  induction h with
+  | origin => rfl
+  | next _ _ _ ih => simp only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil,
+      List.foldl_append, List.foldl_cons, List.foldl_nil, ih]
+
+theorem ImageOpenings.trace_inventory {m p b image live} (h : @ImageOpenings m p b image live) :
+    (h.trace.map (OpenedEdge.batch b.choice)).foldl Inventory.advance (Inventory.initial b.choice.boundary) = live := by
+  cases h with
+  | historical historical =>
+    simpa only [trace,List.map_map,Function.comp_def,OpenedEdge.batch,List.foldl_map] using
+      historical.extracted.trace_inventory
+  | crossed historical _ _ opened =>
+    simp only [trace,List.map_append,List.map_map,Function.comp_def,OpenedEdge.batch,List.foldl_append]
+    have old := historical.extracted.trace_inventory
+    rw [← List.foldl_map] at old
+    rw [old]
+    exact opened.selected.trace_inventory
 
 /-- The arithmetic is indexed by the exact installed view and actual
 retained readback; skipped mass from siblings is not accumulated here. -/
 structure ImageAccounting {m p} (b : Boundary m p) (image : Image) (live : Inventory) : Prop where
+  openings : Nonempty (ImageOpenings b image live)
   totals : ∃ edges, Branch.Suffix b.base edges image.past ∧
     AccountingResult (Acceptance.embed b.base.state) (Inventory.initial b.choice.boundary) image.phase.view live
       (Historical.Monetary.skippedValue edges + retainedSkipped image.recent)
@@ -56,15 +174,16 @@ structure ImageAccounting {m p} (b : Boundary m p) (image : Image) (live : Inven
 
 theorem ImageOpenings.accounting {m p b image live} (h : @ImageOpenings m p b image live) :
     ImageAccounting b image live := by
+  refine ⟨⟨h⟩, ?_⟩
   cases h with
   | historical historical =>
-    refine ⟨⟨_,historical.history.suffix,?_⟩⟩
+    refine ⟨_,historical.extracted.history.suffix,?_⟩
     simpa only [Image.phase,Image.height,Acceptance.RetainedCore.Phase.view,retainedSkipped,
-      List.map_nil,List.sum_nil,Int.add_zero,Historical.Monetary.seedCredit] using historical.accounting b.cut
+      List.map_nil,List.sum_nil,Int.add_zero,Historical.Monetary.seedCredit] using historical.extracted.accounting b.cut
   | crossed historical activation _ opened =>
-    refine ⟨⟨_,historical.history.suffix,?_⟩⟩
+    refine ⟨_,historical.extracted.history.suffix,?_⟩
     rw [Selection.height_view]
-    exact opened.accounting b.cut historical activation
+    exact opened.accounting b.cut historical.extracted activation
 
 /-- Opening one reached historical edge uses its actual source interpretation,
 the secure era rule, and the per-site extraction/link law. The scheduled
@@ -74,30 +193,32 @@ structure HistoricalOpenRule {m p} (b : Boundary m p) {past edges live}
   observed : Historical.Monetary.CutObservation (Selection.primitives m) edge
   domain : Historical.Monetary.ReplayDomain edge
   chosen : ∃ family : Historical.Monetary.SelectedFamily (Selection.primitives m) p edge,
-    b.historicalChoice edge = some family ∧
+    b.Chosen family ∧
     Historical.Monetary.OpeningSecurity (Selection.primitives m) p b.base b.choice.boundary b.witnesses b.authority
-      past live (prior.creators b.cut) family.authorized.openings
+      past live (prior.extracted.creators b.cut) family.authorized.openings
 
 theorem Boundary.historicalNext {m p} (b : Boundary m p) {past edges live issued source result}
     (prior : b.Prefix past edges live) (pedersen : m.pedersen = tree)
     (rules : HistoricalOpenRule b prior ⟨issued,source,past.state,result⟩) :
     ∃ opened, ∃ next : b.Prefix ⟨result.after,⟨issued,source,past.state,result⟩ :: past.records⟩
       (edges ++ [⟨issued,source,past.state,result⟩]) opened,
-      next.trace.take edges.length = prior.trace := by
+      ∃ (block : Historical.Monetary.OpenedBlock (Selection.primitives m) p),
+        block.edge = ⟨issued,source,past.state,result⟩ ∧
+        next.extracted.trace = prior.extracted.trace ++ [block] := by
   let e : Branch.Edge := ⟨issued,source,past.state,result⟩
-  have ancestry := prior.ancestry b.cut.accepted
+  have ancestry := prior.extracted.ancestry b.cut.accepted
   have installed := rules.observed.installation ancestry.stateInvariant
-  have history := prior.history
+  have history := prior.extracted.history
   have initial := b.cut.openings
   have profile := history.profile
   have root := profile.symm ▸ b.cut.saplingRoot
   obtain ⟨trees,counts⟩ := ancestry.registeredTrees pedersen root b.cut.modernRoot
-  obtain ⟨selected,_,security⟩ := rules.chosen
+  obtain ⟨selected,fixed,security⟩ := rules.chosen
   let family := selected.authorized.openings
   obtain ⟨origins,opened⟩ := family.openedObligation (parent_eq := rfl)
-    (prior.creators b.cut) trees installed rules.domain.era rules.observed.projection security
-  rw [prior.creators_openingAt b.cut] at opened
-  have earlier := prior.openedSpends (by simp [Historical.Monetary.OpenedSpends,Inventory.initial])
+    (prior.extracted.creators b.cut) trees installed rules.domain.era rules.observed.projection security
+  rw [prior.extracted.creators_openingAt b.cut] at opened
+  have earlier := prior.extracted.openedSpends (by simp [Historical.Monetary.OpenedSpends,Inventory.initial])
   have interpreted : ∀ s ∈ live.spends ++ (Historical.Monetary.openedBatch e family.rows origins).spends,
       0 < s.value → ∃ n ∈ live.creations,
         Historical.Monetary.OpenedConsumption (fun id => (b.authority id).key p) s n := by
@@ -120,14 +241,17 @@ theorem Boundary.historicalNext {m p} (b : Boundary m p) {past edges live issued
     · exact Historical.Monetary.SproutFrozen.ofNu7 (era ▸ installed.admission)
   have step : Historical.Monetary.Step e live (Historical.Monetary.openedBatch e family.rows origins) :=
     ⟨installed,rules.domain.era,frozen,deltas.saplingDelta,deltas.orchardDelta,deltas.ironwoodDelta,checked,t,k⟩
-  let next := Historical.Monetary.ExtractedSuffix.next prior selected origins rules.observed.projection counts
+  let next := Historical.Monetary.ExtractedSuffix.next prior.extracted selected origins rules.observed.projection counts
     (.step ancestry rules.observed) step opened
-  have length := congrArg List.length prior.trace_edges
-  simp only [List.length_map] at length
-  refine ⟨_,next,?_⟩
-  let opened : Historical.Monetary.OpenedBlock (Selection.primitives m) p := ⟨e,selected,origins⟩
-  change (prior.trace ++ [opened]).take edges.length = prior.trace
-  simp [← length]
+  let block : Historical.Monetary.OpenedBlock (Selection.primitives m) p := ⟨e,selected,origins⟩
+  have chosen : ∀ item ∈ next.trace, b.Chosen item.selected := by
+    intro item member
+    change item ∈ prior.extracted.trace ++ [block] at member
+    rcases List.mem_append.mp member with earlier | fresh
+    · exact prior.chosen item earlier
+    · cases List.mem_singleton.mp fresh
+      exact fixed
+  exact ⟨_,⟨next,chosen⟩,block,rfl,rfl⟩
 
 /-- Each interpretive premise refers to an actual call of this validator.
 The selection replay itself determines which premises are used. -/
@@ -137,8 +261,6 @@ structure SelectionLaws {m p} (b : Boundary m p) (v : Validators IO) : Prop wher
       (ok : Branch.Checked (Selection.historicalParent c) x.block),
       Acceptance.Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok) →
       HistoricalOpenRule b prior (Branch.recorded ok)
-  fixed : ∀ {past edges live} (historical : b.Prefix past edges live), AtActivation past →
-      historical.openingAt = b.choice.historical past
   modern : ∀ {c : Controller} {x : Request} {edges initial} (_prior : b.Prefix c.active.image.past edges initial)
       (ok : Acceptance.Ready (Selection.modernScope c x)),
       Acceptance.Returned (v.modern c.session (Selection.modernScope c x)) (.ok ok) →
@@ -146,30 +268,51 @@ structure SelectionLaws {m p} (b : Boundary m p) (v : Validators IO) : Prop wher
       ModernOpenRule m p c.active.image.past initial b.choice b.authority ok
 
 private theorem ImageOpenings.onHistorical {m p b image live} (before : @ImageOpenings m p b image live)
-    (empty : image.recent = []) : ∃ edges, Nonempty (b.Prefix image.past edges live) := by
+    (empty : image.recent = []) : ∃ edges, ∃ h : b.Prefix image.past edges live,
+      before.trace = h.extracted.trace.map .historical := by
   cases before with
-  | historical historical => exact ⟨_,⟨historical⟩⟩
+  | historical historical => exact ⟨_,historical,rfl⟩
   | crossed _ _ nonempty _ => exact (nonempty empty).elim
 
 private theorem ImageOpenings.onModern {m p b image live} (before : @ImageOpenings m p b image live)
     (nonempty : image.recent ≠ []) : ∃ edges initial recent,
-    Nonempty (b.Prefix image.past edges initial) ∧ AtActivation image.past ∧
-    Nonempty (RetainedOpenings m p image.past initial b.choice b.authority image.suffix recent live) := by
+    ∃ h : b.Prefix image.past edges initial, AtActivation image.past ∧
+    Nonempty (RetainedOpenings m p image.past initial b.choice b.authority image.suffix recent live
+      (historic := h.extracted.openingAt)) ∧
+    before.trace = h.extracted.trace.map .historical ++ recent.reverse.map .modern := by
   cases before with
   | historical _ => exact (nonempty rfl).elim
-  | crossed historical activation _ opened => exact ⟨_,_,_,⟨historical⟩,activation,⟨opened⟩⟩
+  | crossed historical activation _ opened => exact ⟨_,_,_,historical,activation,⟨opened⟩,rfl⟩
+
+private theorem freshRaw {m p past initial choice authority issued source recent fresh live}
+    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash}
+    {prior : Acceptance.RetainedCore.Path}
+    {out : Acceptance.Ready (Acceptance.scope prior.state.view issued source)}
+    (opened : RetainedOpenings m p past initial choice authority
+      ⟨.modern out.after, ⟨issued,source,prior.state,out⟩ :: prior.records⟩ (fresh :: recent) live
+        (historic := historic)) :
+    fresh.request.input.cursor.bytes = source.raw := by
+  have head := (List.cons.inj opened.records).1
+  exact congrArg (fun row => row.1.input.cursor.bytes) head
 
 /-- Only the historical or modern validator selected for this original
 occurrence can extend its corresponding prefix. -/
 theorem ImageOpenings.advance {m p b v c x after live} (before : @ImageOpenings m p b c.active.image live)
     (edge : ObservedEdge v c x after) (rules : SelectionLaws b v)
     (safe : ¬ TranscriptBad after.batch) :
-    ∃ opened, Nonempty (ImageOpenings b after opened) := by
+    ∃ live', ∃ opened : ImageOpenings b after live',
+      ∃ edge : OpenedEdge m p, edge.raw = x.block.source.raw ∧ opened.trace = before.trace ++ [edge] := by
   cases edge with
   | historical out lane returned =>
-    obtain ⟨_,⟨prior⟩⟩ := before.onHistorical (Selection.route_old lane).1
-    obtain ⟨_,next,_⟩ := b.historicalNext prior rules.pedersen (rules.historical prior out returned)
-    exact ⟨_,⟨.historical next⟩⟩
+    obtain ⟨_,prior,trace⟩ := before.onHistorical (Selection.route_old lane).1
+    obtain ⟨_,next,block,atEdge,extended⟩ := b.historicalNext prior rules.pedersen (rules.historical prior out returned)
+    refine ⟨_,.historical next,.historical block, ?_, ?_⟩
+    · exact congrArg (·.source.raw) atEdge
+    · rw [trace]
+      change next.extracted.trace.map OpenedEdge.historical =
+        prior.extracted.trace.map OpenedEdge.historical ++ [OpenedEdge.historical block]
+      rw [extended,List.map_append]
+      rfl
   | modern out lane _ returned =>
     have outside : ¬ TranscriptBad out.batch := fun ⟨e,mem,bad⟩ => safe ⟨e,List.mem_append_left _ mem,bad⟩
     obtain ⟨a,domain,within,first | later⟩ := Selection.route_new lane
@@ -182,17 +325,30 @@ theorem ImageOpenings.advance {m p b v c x after live} (before : @ImageOpenings 
         apply (Acceptance.Deployment.select_iff ..).mpr
         exact ⟨by simpa only [profile,height] using domain,by simpa only [profile,Selection.Image.height,
           Selection.Image.phase,empty] using within,Nat.le_refl _⟩
-      obtain ⟨_,⟨prior⟩⟩ := before.onHistorical empty
-      have start : HistoricalOpenings m c.active.image.past live b.choice b.authority :=
-        HistoricalOpenings.ofExtractedSuffix b.choice b.cut prior (rules.fixed prior atActivation)
-      have initial : RetainedOpenings m p c.active.image.past live b.choice b.authority c.active.image.suffix [] live := by
-        simpa only [Selection.Image.suffix,Selection.Image.phase,empty] using
-          RetainedOpenings.origin start (prior.fidelity b.cut atActivation)
-      obtain ⟨_,_,⟨opened⟩⟩ := initial.openReadyOf out (rules.modern prior out returned outside)
-      exact ⟨_,⟨.crossed prior atActivation (by simp [Selection.extend]) opened⟩⟩
-    · obtain ⟨_,_,_,⟨prior⟩,activation,⟨current⟩⟩ := before.onModern later.1
-      obtain ⟨_,_,⟨opened⟩⟩ := current.openReadyOf out (rules.modern prior out returned outside)
-      exact ⟨_,⟨.crossed prior activation (by simp [Selection.extend]) opened⟩⟩
+      obtain ⟨_,prior,trace⟩ := before.onHistorical empty
+      let start := HistoricalOpenings.ofExtractedSuffix b.choice b.cut prior.extracted
+      have initial : RetainedOpenings m p c.active.image.past live b.choice b.authority c.active.image.suffix [] live
+          (historic := prior.extracted.openingAt) := by
+        have lookup : start.creators.openingAt = prior.extracted.openingAt :=
+          prior.extracted.creators_openingAt b.cut
+        rw [← lookup]
+        simpa only [Selection.Image.suffix,Selection.Image.phase,empty,Boundary.authority] using
+          RetainedOpenings.origin start (prior.extracted.fidelity b.cut atActivation)
+      obtain ⟨fresh,⟨opened⟩⟩ := initial.openReadyOf out (rules.modern prior out returned outside)
+      exact ⟨_,.crossed prior atActivation (by simp [Selection.extend]) opened,.modern fresh,
+        freshRaw (prior := c.active.image.suffix) (out := out) opened,
+        by
+          rw [trace]
+          simp only [ImageOpenings.trace,List.reverse_cons,List.reverse_nil,List.nil_append,
+            List.map_cons,List.map_nil] <;> rfl⟩
+    · obtain ⟨_,_,_,prior,activation,⟨current⟩,trace⟩ := before.onModern later.1
+      obtain ⟨fresh,⟨opened⟩⟩ := current.openReadyOf out (rules.modern prior out returned outside)
+      exact ⟨_,.crossed prior activation (by simp [Selection.extend]) opened,.modern fresh,
+        freshRaw (prior := c.active.image.suffix) (out := out) opened,
+        by
+          rw [trace]
+          simp only [ImageOpenings.trace,List.reverse_cons,List.map_append,List.map_cons,
+            List.map_nil,List.append_assoc] <;> rfl⟩
 
 /-- Archive of exact selected before-images. Popping an edge returns the
 stored monetary prefix, including its openings. No re-extraction is done. -/
@@ -208,23 +364,51 @@ def SelectedSpine.tip {m p b session path} (h : @SelectedSpine m p b session pat
   | .start initial => ⟨_,initial⟩
   | .next _ _ opened => ⟨_,opened⟩
 
-theorem SelectedSpine.rewind {m p b session path generation handles base}
+def SelectedSpine.trace {m p b session path} (h : @SelectedSpine m p b session path) :
+    List (OpenedEdge m p) := h.tip.2.trace
+
+/-- An ancestor is the actual stored witness, not merely a certificate of a
+state at the same height on a structurally equal path. -/
+inductive SelectedSpine.Ancestor {m p} {b : Boundary m p} {session path}
+    (h : SelectedSpine b session path) : {tip : Path} → SelectedSpine b session tip → Prop where
+  | here : Ancestor h h
+  | next {prior generation x live} {prev : SelectedSpine b session prior}
+      {ok : Selection.Checked ⟨prior,generation,session⟩ x} {opened : ImageOpenings b ok.image live} :
+      Ancestor h prev → Ancestor h (.next prev ok opened)
+
+theorem SelectedSpine.Ancestor.trans {m p} {b : Boundary m p} {session a c e}
+    {old : SelectedSpine b session a} {middle : SelectedSpine b session c} {last : SelectedSpine b session e}
+    (first : Ancestor old middle) (second : Ancestor middle last) : Ancestor old last := by
+  induction second with
+  | here => exact first
+  | next _ ih => exact .next ih
+
+theorem SelectedSpine.rewindTo {m p b session path generation handles base}
     (h : @SelectedSpine m p b session path)
     (cut : Selection.rewind session generation path handles = .ok base) :
-    Nonempty (SelectedSpine b session base) := by
+    ∃ restored : SelectedSpine b session base, restored.Ancestor h := by
   induction handles generalizing path with
   | nil =>
     simp only [Selection.rewind,Zcash.Chain.Retained.rewind,Except.ok.injEq] at cut
-    exact ⟨cut ▸ h⟩
+    subst base
+    exact ⟨h,.here⟩
   | cons key more ih =>
     cases h with
     | start => simp [Selection.rewind,Zcash.Chain.Retained.rewind,Selection.pop] at cut
     | @next path g x live prior ok opened =>
       by_cases good : g < generation ∧ x.rank = key
-      · exact ih prior (by simpa [Selection.rewind,Zcash.Chain.Retained.rewind,Selection.pop,
-          Selection.install,Selection.before,good] using cut)
+      · obtain ⟨restored,earlier⟩ := ih prior (by simpa [Selection.rewind,Zcash.Chain.Retained.rewind,
+          Selection.pop,Selection.install,Selection.before,good] using cut)
+        exact ⟨restored,.next earlier⟩
       · simp [Selection.rewind,Zcash.Chain.Retained.rewind,Selection.pop,
           Selection.install,Selection.before,good] at cut
+
+theorem SelectedSpine.rewind {m p b session path generation handles base}
+    (h : @SelectedSpine m p b session path)
+    (cut : Selection.rewind session generation path handles = .ok base) :
+    Nonempty (SelectedSpine b session base) :=
+  let ⟨restored,_⟩ := h.rewindTo cut
+  ⟨restored⟩
 
 private theorem batchesMonotone {v : Validators IO} {c xs final}
     (h : Selection.Replayed (@Selection.install) (fun c x out => ObservedEdge v c x out.image) c xs final) :
@@ -241,19 +425,36 @@ private theorem batchesMonotone {v : Validators IO} {c xs final}
       simp [Selection.Image.batch,(Selection.route_old lane).1] at mem
     | modern out lane empty returned => exact List.mem_append_right _ mem
 
+theorem SelectedSpine.replayedFrom {m p b v c xs next}
+    (rules : @SelectionLaws m p b v)
+    (replay : Selection.Replayed (@Selection.install) (fun c x out => ObservedEdge v c x out.image) c xs next)
+    (before : SelectedSpine b c.session c.active) (safe : ¬ TranscriptBad next.active.image.batch) :
+    ∃ final : SelectedSpine b c.session next.active, before.Ancestor final ∧
+      ∃ fresh : List (OpenedEdge m p), fresh.map OpenedEdge.raw = xs.map (·.block.source.raw) ∧
+        final.trace = before.trace ++ fresh := by
+  induction replay with
+  | nil => exact ⟨before,.here,[],rfl,by simp⟩
+  | cons ok edge rest ih =>
+    rcases tipRead : before.tip with ⟨live,opened⟩
+    have outside : ¬ TranscriptBad ok.image.batch := fun ⟨e,mem,bad⟩ =>
+      safe ⟨e,batchesMonotone rest mem,bad⟩
+    obtain ⟨_,current,added,raw,extension⟩ := opened.advance edge rules outside
+    obtain ⟨final,ancestor,fresh,originals,extended⟩ := ih (.next before ok current) safe
+    refine ⟨final,SelectedSpine.Ancestor.trans (.next .here) ancestor,added :: fresh, ?_, ?_⟩
+    · simp only [List.map_cons, raw, originals]
+    · change final.trace = before.trace ++ ([added] ++ fresh)
+      rw [← List.append_assoc,extended]
+      have priorTrace : before.trace = opened.trace := congrArg (fun h => h.2.trace) tipRead
+      rw [priorTrace]
+      exact congrArg (· ++ fresh) extension
+
 theorem SelectedSpine.replayed {m p b v c xs next}
     (rules : @SelectionLaws m p b v)
     (replay : Selection.Replayed (@Selection.install) (fun c x out => ObservedEdge v c x out.image) c xs next)
     (before : SelectedSpine b c.session c.active) (safe : ¬ TranscriptBad next.active.image.batch) :
-    Nonempty (SelectedSpine b c.session next.active) := by
-  induction replay with
-  | nil => exact ⟨before⟩
-  | cons ok edge rest ih =>
-    obtain ⟨live,opened⟩ := before.tip
-    have outside : ¬ TranscriptBad ok.image.batch := fun ⟨e,mem,bad⟩ =>
-      safe ⟨e,batchesMonotone rest mem,bad⟩
-    obtain ⟨_,⟨fresh⟩⟩ := opened.advance edge rules outside
-    exact ih (.next before ok fresh) safe
+    Nonempty (SelectedSpine b c.session next.active) :=
+  let ⟨final,_⟩ := replayedFrom rules replay before safe
+  ⟨final⟩
 
 /-- Advance the retained candidate roster using the actual `completeM`
 return. Invalid or operationally blocked candidates add neither an image
@@ -281,9 +482,85 @@ theorem checkedCandidate {m p b v book key request s t result}
       intro candidate mem
       rcases List.mem_cons.mp mem with rfl | earlier
       · have reached := Selection.observed_edge ⟨_,_,checked⟩
-        obtain ⟨_,⟨opened⟩⟩ := spine.tip.2.advance reached rules (safe _ List.mem_cons_self)
+        obtain ⟨_,opened,_⟩ := spine.tip.2.advance reached rules (safe _ List.mem_cons_self)
         exact ⟨.next spine ready opened⟩
       · exact prior candidate earlier
+
+/-- A published or checked readback retains the actual spine required by a
+later publication. Neither the live notes nor their history is re-selected
+when a consumer asks for its accounting consequence. -/
+structure SelectedReadback {m p} (b : Boundary m p) (session : Nat) (path : Path) where
+  spine : SelectedSpine b session path
+
+def SelectedReadback.live {m p b session path} (out : @SelectedReadback m p b session path) : Inventory :=
+  out.spine.tip.1
+
+theorem SelectedReadback.accounting {m p b session path} (out : @SelectedReadback m p b session path) :
+    ImageAccounting b path.image out.live := out.spine.tip.2.accounting
+
+theorem SelectedReadback.trace_inventory {m p b session path} (out : @SelectedReadback m p b session path) :
+    (out.spine.trace.map (OpenedEdge.batch b.choice)).foldl Inventory.advance
+      (Inventory.initial b.choice.boundary) = out.live := out.spine.tip.2.trace_inventory
+
+private theorem replaySession {v : Validators IO} {c xs final}
+    (h : Selection.Replayed (@Selection.install) (fun c x out => ObservedEdge v c x out.image) c xs final) :
+    final.session = c.session := by
+  induction h with
+  | nil => rfl
+  | cons _ _ _ ih => exact ih
+
+private theorem SelectedSpine.trace_transport {m p b session path other}
+    (same : path = other) (h : @SelectedSpine m p b session path) :
+    (same ▸ h : SelectedSpine b session other).trace = h.trace := by
+  cases same
+  rfl
+
+private theorem SelectedSpine.live_transport {m p b session path other}
+    (same : path = other) (h : @SelectedSpine m p b session path) :
+    (same ▸ h : SelectedSpine b session other).tip.1 = h.tip.1 := by
+  cases same
+  rfl
+
+private theorem SelectedSpine.trace_session {m p b start last path}
+    (same : start = last) (h : @SelectedSpine m p b start path) :
+    (same ▸ h : SelectedSpine b last path).trace = h.trace := by cases same; rfl
+
+private theorem SelectedSpine.live_session {m p b start last path}
+    (same : start = last) (h : @SelectedSpine m p b start path) :
+    (same ▸ h : SelectedSpine b last path).tip.1 = h.tip.1 := by cases same; rfl
+
+private theorem SelectedSpine.Ancestor.transportTip {m p}
+    {b : Boundary m p} {session base path other} {keep : SelectedSpine b session base}
+    (same : path = other) {h : SelectedSpine b session path} (earlier : keep.Ancestor h) :
+    keep.Ancestor (same ▸ h : SelectedSpine b session other) := by cases same; exact earlier
+
+private theorem SelectedSpine.session_roundTrip {m p b start last path}
+    (same : start = last) (h : @SelectedSpine m p b start path) :
+    (same.symm ▸ (same ▸ h : SelectedSpine b last path) : SelectedSpine b start path) = h := by
+  cases same
+  rfl
+
+/-- The selected publication remembers the exact rewound certificate and
+the chronological freshly checked occurrences. Its inventory folds only
+those new batches from the original ancestor, never from the discarded tip. -/
+structure PublicationReplay {m p} {b : Boundary m p} (v : Validators IO)
+    (book : Selection.Book) (key : Selection.Ticket) (result : Selection.Result)
+    (before : SelectedSpine b book.current.session book.current.active)
+    (out : SelectedReadback b result.book.current.session result.book.current.active) : Prop where
+  session : result.book.current.session = book.current.session
+  replay : ∃ tip base next, Selection.nominate book = .ok tip ∧ key = Selection.ticket book tip ∧
+    Selection.rewind book.current.session book.current.generation book.current.active
+      (Selection.handles book.current.active tip.path) = .ok base ∧
+    Selection.Replayed (@Selection.install) (fun c x ok => ObservedEdge v c x ok.image)
+      ⟨base,book.current.generation,book.current.session⟩ (Selection.replacement book.current.active tip.path) next ∧
+    result.book.current = (if (Selection.replacement book.current.active tip.path).isEmpty then
+      Selection.retire next else next) ∧
+    ∃ common : SelectedSpine b book.current.session base, common.Ancestor before ∧
+      common.Ancestor (session ▸ out.spine) ∧
+      ∃ fresh : List (OpenedEdge m p),
+        fresh.map OpenedEdge.raw = (Selection.replacement book.current.active tip.path).map (·.block.source.raw) ∧
+        out.spine.trace = common.trace ++ fresh ∧
+        (fresh.map (OpenedEdge.batch b.choice)).foldl Inventory.advance common.tip.1 = out.live
 
 /-- Certified state of the returned winner and of each contender, indexed
 by its own checked path. `Matches` compares the actual published replay to
@@ -297,10 +574,11 @@ theorem selectedPublication {m p b v book key result s t}
     (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
     (∃ tip, Selection.nominate book = .ok tip ∧ key = Selection.ticket book tip ∧
       Selection.Matches result.book.current.active tip.path) ∧
-    (∃ live, ImageAccounting b result.book.current.active.image live) ∧
-    ∀ tip ∈ Selection.eligible book, ∃ live, ImageAccounting b tip.path.image live := by
+    (∃ out : SelectedReadback b result.book.current.session result.book.current.active,
+      PublicationReplay v book key result current out) ∧
+    ∀ tip ∈ Selection.eligible book, Nonempty (SelectedReadback b book.current.session tip.path) := by
   obtain ⟨tip,base,next,selected,keyEq,cut,replayed,installed,agrees,_⟩ := Selection.publishIO run success
-  obtain ⟨common⟩ := current.rewind cut
+  obtain ⟨common,kept⟩ := current.rewindTo cut
   have finalSafe : ¬ TranscriptBad result.book.current.active.image.batch := by
     rw [← Selection.Image.batchEntries_exact]
     intro rejected
@@ -310,14 +588,38 @@ theorem selectedPublication {m p b v book key result s t}
   have replaySafe : ¬ TranscriptBad next.active.image.batch := by
     rw [installed] at finalSafe
     split at finalSafe <;> exact finalSafe
-  obtain ⟨fresh⟩ := SelectedSpine.replayed rules replayed common replaySafe
-  have final : SelectedSpine b book.current.session result.book.current.active := by
+  obtain ⟨final,ancestor,fresh,originals,extended⟩ := SelectedSpine.replayedFrom rules replayed common replaySafe
+  have active : next.active = result.book.current.active := by rw [installed]; split <;> rfl
+  have nextSession : next.session = book.current.session :=
+    replaySession (c := ⟨base,book.current.generation,book.current.session⟩) replayed
+  have session : result.book.current.session = book.current.session := by
     rw [installed]
-    split <;> exact fresh
-  refine ⟨⟨tip,selected,keyEq,agrees⟩,⟨_,final.tip.2.accounting⟩,?_⟩
-  intro candidate member
-  obtain ⟨spine⟩ := contenders candidate member
-  exact ⟨_,spine.tip.2.accounting⟩
+    split <;> exact nextSession
+  let transported : SelectedSpine b book.current.session result.book.current.active := active ▸ final
+  let out : SelectedReadback b result.book.current.session result.book.current.active := ⟨session.symm ▸ transported⟩
+  refine ⟨⟨tip,selected,keyEq,agrees⟩,⟨out,⟨session,tip,base,next,selected,keyEq,cut,replayed,installed,common,
+    kept,?_,fresh,originals,?_,?_⟩⟩, ?_⟩
+  · have eq : (session ▸ out.spine : SelectedSpine b book.current.session result.book.current.active) =
+        transported := SelectedSpine.session_roundTrip session.symm transported
+    rw [eq]
+    exact ancestor.transportTip active
+  · change (session.symm ▸ transported : SelectedSpine b result.book.current.session result.book.current.active).trace =
+      common.trace ++ fresh
+    rw [SelectedSpine.trace_session,SelectedSpine.trace_transport active,extended]
+  · have same : out.live = final.tip.1 := by
+      unfold SelectedReadback.live
+      change (session.symm ▸ transported : SelectedSpine b result.book.current.session result.book.current.active).tip.1 =
+        final.tip.1
+      rw [SelectedSpine.live_session,SelectedSpine.live_transport active]
+    rw [same]
+    have inventory := final.tip.2.trace_inventory
+    change (final.trace.map (OpenedEdge.batch b.choice)).foldl Inventory.advance
+      (Inventory.initial b.choice.boundary) = final.tip.1 at inventory
+    rw [extended,List.map_append,List.foldl_append] at inventory
+    exact common.tip.2.trace_inventory ▸ inventory
+  · intro candidate member
+    obtain ⟨spine⟩ := contenders candidate member
+    exact ⟨⟨spine⟩⟩
 
 /-- Rejected, blocked, stale and unsuccessful comparisons cannot install
 any alternative monetary state; the same spine is transported unchanged. -/

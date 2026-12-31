@@ -1,4 +1,4 @@
-import Zcash.Experimental.NU8.Monetary.Action
+import Zcash.Experimental.NU8.Monetary
 import Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge
 import Zcash.Validation.Historical.Ironwood.LocalDecision
 
@@ -23,12 +23,13 @@ theorem action_v7_local {m p plan es u primitives sem Transcript} {use : Accepte
         u.action.binding.message u.action.binding.signature)
     (conditions : ∀ ws, Extracted use.input family primitives ws → BindingConditions m.group primitives sem u.action
       (bindingKey m.group u.action use.input.actions) ws t) :
-    ∃ ws b, Extracted use.input family primitives ws ∧
+    ∃ ws b wire, Extracted use.input family primitives ws ∧
       (ShieldedState.events u.resolved).bundle (statePool (protocolPool u.action.pool)) = some b ∧
-      ActionOpened primitives b ws := by
-  obtain ⟨ws, extracted, net⟩ := formal.extraction linked agree events group
-  obtain ⟨b, found, opened⟩ := action_v7_opened use body extracted.ordered (net t binding (conditions ws extracted))
-  exact ⟨ws,b,extracted,found,opened⟩
+      actionWire u.resolved (u.action.pool == .ironwood) = some wire ∧ ActionOpened primitives b wire ws := by
+  obtain ⟨ws, extracted, _⟩ := formal.extraction linked agree events group
+  obtain ⟨b, wire, found, paired, opened⟩ :=
+    action_v7_ordered use body group t extracted.ordered binding (conditions ws extracted)
+  exact ⟨ws,b,wire,extracted,found,paired,opened⟩
 
 open Zcash.Types Zcash.Experimental.NU8.Authorization.Shielded
 open Acceptance.MixedShielded (Evidence ActionEvidence)

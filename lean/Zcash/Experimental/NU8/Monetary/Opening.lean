@@ -35,18 +35,63 @@ structure SaplingOpened (b : Bundle) (ws : Witnesses) : Prop where
       Zcash.Pools.Sapling.Statement.decodeBase f.value = some input.cmu
   net : b.balance = ws.net
 
-/-- One revision-selected auxiliary witness per Action. Unlike a filtered
-view this retains both the nullifier and the commitment of every dummy. -/
-structure ActionOpened (p : Primitives) (b : Bundle) (ws : List AuxiliaryInputs) : Prop where
+/-- Full physical Action effects and the three effective control bits of
+their accepted public-input rows. Disabled effects still occupy a slot. -/
+structure ActionWire where
+  actions : List Zcash.Pools.Orchard.WireV5.Action.View
+  spend : Bool
+  output : Bool
+  restricted : Bool
+
+def ActionWire.old (ironwood : Bool) (v : Zcash.Pools.Orchard.WireV5.View) : Option ActionWire :=
+  v.tail.map fun t =>
+    ⟨v.actions, Zcash.Validation.Historical.V6Projection.Body.enableSpends t.flags,
+      Zcash.Validation.Historical.V6Projection.Body.enableOutputs t.flags,
+      if ironwood then !Zcash.Validation.Historical.V6Projection.Body.enableCrossAddress t.flags else true⟩
+
+def ActionWire.modern (pool : Zcash.Transaction.V7.Shielded.Pool)
+    (v : Option (Zcash.Transaction.V7.Shielded.Owned Zcash.Transaction.V7.Shielded.Protocol.View)) : Option ActionWire :=
+  v.bind fun s => s.body.effects.flags.map fun flags =>
+    ⟨s.body.effects.actions, Zcash.Transaction.V7.Shielded.Protocol.enableSpends flags,
+      Zcash.Transaction.V7.Shielded.Protocol.enableOutputs flags,
+      Authorization.Shielded.Ironwood.restriction pool flags⟩
+
+def actionWire (r : Coins.Resolved) (ironwood : Bool) : Option ActionWire :=
+  match r.frame.body with
+  | .old (.v5 b) => if ironwood then none else ActionWire.old false b.orchard
+  | .old (.v6 b) => if ironwood then ActionWire.old true b.ironwood else ActionWire.old false b.orchard
+  | .modern v _ => if ironwood then ActionWire.modern .ironwood v.shielded.ironwood
+    else ActionWire.modern .orchard v.shielded.orchard
+
+/-- One revision-selected auxiliary witness per Action. The full logical
+public row (including cv, rk and all control flags) is the very row of the
+accepted aggregate, not a row reconstructed from nullifier/cmx alone. -/
+structure ActionOpened (p : Primitives) (b : Bundle) (wire : ActionWire) (ws : List AuxiliaryInputs) : Prop where
   spendCount : b.nullifiers.length = ws.length
   outputCount : b.commitments.length = ws.length
-  selected : ∀ {i : Nat} {f : Field}, b.nullifiers[i]? = some f →
-    ∃ (output : Field) (input : PublicInputs) (w : AuxiliaryInputs),
-      b.commitments[i]? = some output ∧ ws[i]? = some w ∧ ActionRelation Zcash.Primitives.Pallas.group p .postNu63 input w ∧
-      (b.anchor.bind (Zcash.Pools.Orchard.Statement.decodeBase ∘ Prod.fst)) = some input.anchor ∧
-      Zcash.Pools.Orchard.Statement.decodeBase f.value = some input.nullifier ∧
-      Zcash.Pools.Orchard.Statement.decodeBase output.value = some input.cmx
+  selected : ∃ inputs, Zcash.Pools.Orchard.Statement.OrderedActions
+      (ActionRelation Zcash.Primitives.Pallas.group p .postNu63) inputs ws ∧
+    ∀ {i : Nat} {f : Field}, b.nullifiers[i]? = some f →
+      ∃ (output : Field) (effect : Zcash.Pools.Orchard.WireV5.Action.View) (input : PublicInputs) (w : AuxiliaryInputs),
+        b.commitments[i]? = some output ∧ wire.actions[i]? = some effect ∧ inputs[i]? = some input ∧ ws[i]? = some w ∧
+        ActionRelation Zcash.Primitives.Pallas.group p .postNu63 input w ∧
+        (b.anchor.bind (Zcash.Pools.Orchard.Statement.decodeBase ∘ Prod.fst)) = some input.anchor ∧
+        Zcash.Pools.Orchard.Statement.decodeBase f.value = some input.nullifier ∧
+        Zcash.Pools.Orchard.Statement.decodeBase output.value = some input.cmx ∧
+        Zcash.Pools.Orchard.Statement.Point.Decodes effect.cv input.cv ∧
+        Zcash.Pools.Orchard.Statement.Point.Decodes effect.rk input.rk ∧
+        input.enableSpends = wire.spend ∧ input.enableOutputs = wire.output ∧
+        input.disableCrossAddress = some wire.restricted
   net : b.balance = Zcash.Pools.Orchard.Statement.totalNet ws
+
+theorem ActionOpened.disabled {p b wire ws} (opened : ActionOpened p b wire ws)
+    {i : Nat} {f : Field} (hit : b.nullifiers[i]? = some f) :
+    ∃ aux, ws[i]? = some aux ∧
+      (wire.spend = false → aux.oldValue = 0) ∧ (wire.output = false → aux.newValue = 0) := by
+  obtain ⟨_, _, atRow⟩ := opened.selected
+  obtain ⟨_, _, _, aux, _, _, _, atWitness, relation, _, _, _, _, _, spend, output, _⟩ := atRow hit
+  exact ⟨aux, atWitness, fun disabled => relation.oldValue_of_disabled (spend.trans disabled),
+    fun disabled => relation.newValue_of_disabled (output.trans disabled)⟩
 
 /-- Raw choices can be fixed on all original keys, including absent proof
 jobs. Certification is required only when that original edge is accepted. -/
@@ -56,22 +101,22 @@ structure ChosenOpenings where
   ironwood : Option (List AuxiliaryInputs)
 
 /-- A certified selection for one original resolved transaction. -/
-structure TxOpening (e : Events) (p : Primitives) extends ChosenOpenings where
-  saplingValid : match e.sapling, sapling with
+structure TxOpening (r : Coins.Resolved) (p : Primitives) extends ChosenOpenings where
+  saplingValid : match (ShieldedState.events r).sapling, sapling with
     | none, none => True
     | some b, some ws => SaplingOpened b ws
     | _, _ => False
-  orchardValid : match e.orchard, orchard with
+  orchardValid : match (ShieldedState.events r).orchard, orchard with
     | none, none => True
-    | some b, some ws => ActionOpened p b ws
+    | some b, some ws => ∃ wire, actionWire r false = some wire ∧ ActionOpened p b wire ws
     | _, _ => False
-  ironwoodValid : match e.ironwood, ironwood with
+  ironwoodValid : match (ShieldedState.events r).ironwood, ironwood with
     | none, none => True
-    | some b, some ws => ActionOpened p b ws
+    | some b, some ws => ∃ wire, actionWire r true = some wire ∧ ActionOpened p b wire ws
     | _, _ => False
 
 structure OpeningFamily (p : Primitives) (rows : List Coins.Resolved) where
-  selected : ∀ (i : Nat), (r : Coins.Resolved) → rows[i]? = some r → TxOpening (ShieldedState.events r) p
+  selected : ∀ (i : Nat), (r : Coins.Resolved) → rows[i]? = some r → TxOpening r p
 
 private theorem action_net (ws : List AuxiliaryInputs) : Zcash.Pools.Orchard.Statement.totalNet ws =
     (ws.map fun x => (x.oldValue.toNat : Int)).sum - (ws.map fun x => (x.newValue.toNat : Int)).sum := by
@@ -90,15 +135,16 @@ def ChosenOpenings.values (opening : ChosenOpenings) (e : Events) : ShieldedPool
   | .ironwood => opening.ironwood.elim PoolValues.empty fun ws => eventValues .ironwood e
       (ws.map (·.oldValue.toNat)) (ws.map (·.newValue.toNat))
 
-def TxOpening.values {e p} (opening : TxOpening e p) (pool : ShieldedPool) : PoolValues :=
-  opening.toChosenOpenings.values e pool
+def TxOpening.values {r p} (opening : TxOpening r p) (pool : ShieldedPool) : PoolValues :=
+  opening.toChosenOpenings.values (ShieldedState.events r) pool
 
-theorem TxOpening.readback {e p} (opening : TxOpening e p) (pool : ShieldedPool) :
-    (opening.values pool).Readback (inputWords pool e) (outputWords pool e) (e.balance (statePool pool)) := by
+theorem TxOpening.readback {r p} (opening : TxOpening r p) (pool : ShieldedPool) :
+    (opening.values pool).Readback (inputWords pool (ShieldedState.events r))
+      (outputWords pool (ShieldedState.events r)) ((ShieldedState.events r).balance (statePool pool)) := by
   cases pool with
   | sapling =>
     have checked := opening.saplingValid
-    cases a : e.sapling <;> cases b : opening.sapling <;> simp only [a,b] at checked
+    cases a : (ShieldedState.events r).sapling <;> cases b : opening.sapling <;> simp only [a,b] at checked
     · simpa only [values,ChosenOpenings.values,b,Option.elim_none] using absent_readback (p := .sapling) a
     · simp only [values,ChosenOpenings.values,b,Option.elim_some]
       apply eventValues_readback
@@ -109,18 +155,20 @@ theorem TxOpening.readback {e p} (opening : TxOpening e p) (pool : ShieldedPool)
           Zcash.Pools.Sapling.Statement.outputValues, List.map_map, Function.comp_def] using checked.net
   | orchard =>
     have checked := opening.orchardValid
-    cases a : e.orchard <;> cases b : opening.orchard <;> simp only [a,b] at checked
+    cases a : (ShieldedState.events r).orchard <;> cases b : opening.orchard <;> simp only [a,b] at checked
     · simpa only [values,ChosenOpenings.values,b,Option.elim_none] using absent_readback (p := .orchard) a
-    · simp only [values,ChosenOpenings.values,b,Option.elim_some]
+    · obtain ⟨_, _, checked⟩ := checked
+      simp only [values,ChosenOpenings.values,b,Option.elim_some]
       apply eventValues_readback
       · simpa [inputWords,statePool,Events.bundle,a] using checked.spendCount
       · simpa [outputWords,statePool,Events.bundle,a] using checked.outputCount
       · simpa [Events.balance,statePool,Events.bundle,a,action_net,List.map_map,Function.comp_def] using checked.net
   | ironwood =>
     have checked := opening.ironwoodValid
-    cases a : e.ironwood <;> cases b : opening.ironwood <;> simp only [a,b] at checked
+    cases a : (ShieldedState.events r).ironwood <;> cases b : opening.ironwood <;> simp only [a,b] at checked
     · simpa only [values,ChosenOpenings.values,b,Option.elim_none] using absent_readback (p := .ironwood) a
-    · simp only [values,ChosenOpenings.values,b,Option.elim_some]
+    · obtain ⟨_, _, checked⟩ := checked
+      simp only [values,ChosenOpenings.values,b,Option.elim_some]
       apply eventValues_readback
       · simpa [inputWords,statePool,Events.bundle,a] using checked.spendCount
       · simpa [outputWords,statePool,Events.bundle,a] using checked.outputCount

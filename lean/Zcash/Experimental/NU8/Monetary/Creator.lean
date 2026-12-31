@@ -16,29 +16,47 @@ open Acceptance (Meaning)
 open Acceptance.SaplingLifecycle (SuffixOccurrence)
 open ShieldedState (Bundle Field Events)
 
-/-- The selected openings and origins are functions of the original accepted
-occurrence, not of its height or of whichever branch currently wins. -/
+/-- Original source window on its owning branch and deployment. The issued
+ticket, receipt list, wall-clock observation and replay generation are not
+part of this identity. In particular a fresh validation of the same block
+does not get a fresh ghost opening. -/
+structure OriginalIdentity where
+  profile : Zcash.Network.Historical.Profile
+  parent : Hash32
+  parentHeight : Nat
+  source : Zcash.Encoding.Fields.Cursor
+
+def originalIdentity (e : SuffixOccurrence) : OriginalIdentity :=
+  ⟨e.request.before.profile, e.request.before.tip, e.request.before.height, e.request.input.cursor⟩
+
+/-- Raw choices belong to original occurrences. Historical openings are
+carried by the particular certified ancestry, not by this global family. -/
 structure OpeningChoices (p : Primitives) where
   boundary : List Note
-  historical : Branch.Path → OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash
-  openings : SuffixOccurrence → Nat → ChosenOpenings
-  origins : SuffixOccurrence → ShieldedPool → Hash32 → Option Occurrence
+  openings : OriginalIdentity → Nat → ChosenOpenings
+  origins : OriginalIdentity → ShieldedPool → Hash32 → Option Occurrence
+
+def OpeningChoices.atOccurrence {p} (choice : OpeningChoices p) (e : SuffixOccurrence) :=
+  choice.openings (originalIdentity e)
+
+def OpeningChoices.originAt {p} (choice : OpeningChoices p) (e : SuffixOccurrence) :=
+  choice.origins (originalIdentity e)
 
 def OpeningChoices.values {p} (choice : OpeningChoices p) (e : SuffixOccurrence)
     (pool : ShieldedPool) (i : Nat) : PoolValues :=
-  (e.rows[i]?).elim PoolValues.empty (fun r => (choice.openings e i).values (ShieldedState.events r) pool)
+  (e.rows[i]?).elim PoolValues.empty (fun r => (choice.atOccurrence e i).values (ShieldedState.events r) pool)
 
 def OpeningChoices.rows {p} (choice : OpeningChoices p) (e : SuffixOccurrence) (pool : ShieldedPool) : PoolValues :=
   PoolValues.concat (valuesFrom (choice.values e pool) 0 (e.rows.map ShieldedState.events))
 
 def OpeningChoices.batch {p} (choice : OpeningChoices p) (e : SuffixOccurrence) : Batch :=
-  Monetary.batch e.request.before e.block.headerId (choice.rows e) (choice.origins e)
+  Monetary.batch e.request.before e.block.headerId (choice.rows e) (choice.originAt e)
 
 /-- Exactly the already fixed choices were justified on this accepted edge.
 A family is not required on malformed or rejected rows. -/
 def OpeningChoices.Realized {p} (choice : OpeningChoices p) (e : SuffixOccurrence)
     (family : OpeningFamily p e.rows) : Prop :=
-  ∀ i r hit, (family.selected i r hit).toChosenOpenings = choice.openings e i
+  ∀ i r hit, (family.selected i r hit).toChosenOpenings = choice.atOccurrence e i
 
 theorem OpeningChoices.realized_rows {p} {choice : OpeningChoices p} {e family}
     (fixed : choice.Realized e family) : family.rows = choice.rows e := by
@@ -63,7 +81,7 @@ theorem OpeningChoices.realized_rows {p} {choice : OpeningChoices p} {e family}
 ordinal is already fixed; this selects only a proof of its readback. -/
 theorem OpeningChoices.certify {p} {choice : OpeningChoices p} {e : SuffixOccurrence}
     (read : ∀ i r, e.rows[i]? = some r →
-      ∃ opening : TxOpening (ShieldedState.events r) p, opening.toChosenOpenings = choice.openings e i) :
+      ∃ opening : TxOpening r p, opening.toChosenOpenings = choice.atOccurrence e i) :
     ∃ family, choice.Realized e family := by
   classical
   exact ⟨⟨fun i r hit => (read i r hit).choose⟩, fun i r hit => (read i r hit).choose_spec⟩
@@ -106,7 +124,7 @@ inductive ModernOpening {p : Primitives} (choice : OpeningChoices p) (e : Suffix
       (atRow : e.rows[i]? = some r)
       (atBundle : (ShieldedState.events r).sapling = some b)
       (atField : b.commitments[j]? = some f)
-      (atOpening : (choice.openings e i).sapling = some ws)
+      (atOpening : (choice.atOccurrence e i).sapling = some ws)
       (atOutput : ws.outputs[j]? = some output)
       (site : ModernSite note e localIndex)
       (offset : localIndex = (ShieldedState.commitments .sapling (e.events.take i)).length + j)
@@ -118,8 +136,8 @@ inductive ModernOpening {p : Primitives} (choice : OpeningChoices p) (e : Suffix
       (atRow : e.rows[i]? = some r)
       (atBundle : (ShieldedState.events r).bundle (statePool (actionPool pool)) = some b)
       (chosen : match pool with
-        | .orchard => (choice.openings e i).orchard = some ws
-        | .ironwood => (choice.openings e i).ironwood = some ws)
+        | .orchard => (choice.atOccurrence e i).orchard = some ws
+        | .ironwood => (choice.atOccurrence e i).ironwood = some ws)
       (atSpend : b.nullifiers[j]? = some f) (atField : b.commitments[j]? = some out)
       (atWitness : ws[j]? = some aux)
       (relation : ActionRelation Zcash.Primitives.Pallas.group p .postNu63 input aux)
@@ -146,7 +164,7 @@ private theorem declared_creation {p : Primitives} {choice : OpeningChoices p} {
     (label : note.occurrence = ⟨pool, e.block.headerId, leafCount pool e.request.before + i⟩)
     (wire : note.commitment = item.1) (value : note.value = item.2) : note ∈ (choice.batch e).creations := by
   have one : note ∈ ((choice.rows e pool).batch pool e.block.headerId
-      (leafCount pool e.request.before) (choice.origins e pool)).creations := by
+      (leafCount pool e.request.before) (choice.originAt e pool)).creations := by
     apply List.mem_of_getElem? (i := i)
     simp only [PoolValues.batch, List.getElem?_mapIdx, hit, Option.map_some]
     cases note
@@ -216,7 +234,7 @@ inductive SpendLink {p : Primitives} (m : Meaning) (past : Branch.Path) (recent 
       (atRow : e.rows[i]? = some r)
       (bundle : (ShieldedState.events r).sapling = some b)
       (atField : b.nullifiers[j]? = some f)
-      (selected : (choice.openings e i).sapling = some ws)
+      (selected : (choice.atOccurrence e i).sapling = some ws)
       (atWitness : ws.spends[j]? = some w)
       (meaning : Zcash.Pools.Sapling.Statement.SpendMeaning Zcash.Pools.Sapling.Statement.Coordinates.group
         Zcash.Pools.Sapling.Statement.Concrete.primitives input w)
@@ -237,8 +255,8 @@ inductive SpendLink {p : Primitives} (m : Meaning) (past : Branch.Path) (recent 
       (bundle : (ShieldedState.events r).bundle (statePool (actionPool pool)) = some b)
       (atField : b.nullifiers[j]? = some f)
       (selected : match pool with
-        | .orchard => (choice.openings e i).orchard = some ws
-        | .ironwood => (choice.openings e i).ironwood = some ws)
+        | .orchard => (choice.atOccurrence e i).orchard = some ws
+        | .ironwood => (choice.atOccurrence e i).ironwood = some ws)
       (atWitness : ws[j]? = some w)
       (meaning : ActionRelation Zcash.Primitives.Pallas.group p .postNu63 input w)
       (anchorWord : b.anchor.map Prod.fst = some anchor)

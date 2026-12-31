@@ -9,7 +9,7 @@ namespace Zcash.Experimental.NU8.Monetary
 
 open Zcash.Chain Zcash.Chain.Historical
 open Zcash.Validation.Historical (sourceBlockSubsidy)
-open Zcash.Chain.Historical.Monetary (Inventory)
+open Zcash.Chain.Historical.Monetary (Inventory OpeningLookup)
 
 /-- Relative noninflation permits any certified signed cut discrepancy. -/
 theorem AccountingResult.relativeBound {cut initial tip live skipped loss seed bound}
@@ -34,7 +34,8 @@ theorem absoluteBound {m p base notes witnesses subsequent past edges atActivati
     (historical : Prefix m p base notes witnesses subsequent past edges atActivation)
     (activation : AtActivation past)
     (modern : InventoryHistory (p := p) m past atActivation choice
-      (Historical.Monetary.cutAuthority notes witnesses subsequent) recent tip live)
+      (Historical.Monetary.cutAuthority notes witnesses subsequent)
+      (historic := historical.openingAt) recent tip live)
     (seed : Seed.Certificate g (Seed.entries past) past.state k)
     (noExcess : 0 ≤ Historical.Monetary.ledgerDeficit base.state (Inventory.initial notes)) :
     assetValue tip live ≤ scheduledTotal (sourceBlockSubsidy tip.profile.consensus) tip.height := by
@@ -60,7 +61,8 @@ theorem absoluteBound {m p base notes witnesses subsequent past edges atActivati
 The admissible signed ranges are retained for each installed public pool,
 both lockboxes, the public issued amount and the stored reserve. -/
 theorem InventoryHistory.ranges {m p past initial choice authority first rest tip live}
-    (h : InventoryHistory (p := p) m past initial choice authority (first :: rest) tip live) :
+    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash}
+    (h : InventoryHistory (p := p) m past initial choice authority (historic := historic) (first :: rest) tip live) :
     Fees.IssuedRange tip.profile.consensus tip.balances ∧
       Zcash.Accounting.Historical.NsmMoneyRange tip.profile.consensus.subsidy.maxMoney tip.nsmValueBalance ∧
       0 ≤ assetValue tip live := by

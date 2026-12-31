@@ -151,13 +151,24 @@ also needs seed backing and a nonnegative initial deficit. No statement
 infers those conditions, private witnesses or a secure original Orchard
 circuit from successful validation.
 
-`switched`, `resumed`, `checkedCandidate` and `selectedPublication` retain
-the accepted edges, fixed opening choices, branch-local creators and fresh
-replay owners. Native and joint local authorization keep their own residual
-laws. `chargedSelection` and `chargedRefusal` use the closed owner's actual
-attempts, including unsuccessful work. A branch switch does not reset the
-budget. A conditional positive still needs the transcript bad-event
-exclusion and the owner, entropy and transport hypotheses.
+`defaultAcceptance` and `actionAcceptance` read the returned worker
+transition. They require the selected exchange meanings, extraction and
+binding openings for the actual offers, and agreement with the creators
+of positive spends. The concrete local Action bridge is the opt-in
+`Zcash.Experimental.NU8.Monetary.ActionLocal` import.
+
+`selectedPublication` returns the winning inventory and its replay from
+the common ancestor. Use the returned `SelectedReadback.spine` for the
+next replacement. Rechecking an original occurrence gets a fresh owner,
+not fresh opening choices. No opening agreement is required at nonexistent
+transaction indices.
+
+`chargedSelection` and `chargedRefusal` cover the ordinary worker.
+`chargedActionSelection` and `chargedActionRetry` use the joint-local
+worker's actual visits, including unsuccessful work. A branch switch
+does not reset the budget. A conditional positive still needs the
+transcript bad-event exclusion and the owner, entropy and transport
+hypotheses.
 
 `monetary` reports the active tip and activation predecessor, typed coin
 sum, **public** pool ledgers, both lockboxes, reserve, source skips and

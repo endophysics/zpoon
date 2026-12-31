@@ -73,26 +73,58 @@ private theorem bundle_readback {m p plan es u}
 
 /-- The selected original aggregate's ordered return is normalized without
 changing the physical flags, commitment order or nullifier order. -/
-theorem action_v7_opened {m p plan es u primitives ws}
+private theorem action_v7_opened {m p plan es u primitives ws}
     (use : AcceptedUse m p plan es u) (body : u.resolved.frame.body = .modern u.view u.roots)
     (ordered : OrderedActions (ActionRelation Zcash.Primitives.Pallas.group primitives .postNu63) use.input.actions ws)
     (net : Fees.delta u.view.envelope u.action.pool.typeId = totalNet ws) :
-    ∃ b, (ShieldedState.events u.resolved).bundle (statePool (protocolPool u.action.pool)) = some b ∧
-      ActionOpened primitives b ws := by
+    ∃ b wire, (ShieldedState.events u.resolved).bundle (statePool (protocolPool u.action.pool)) = some b ∧
+      actionWire u.resolved (u.action.pool == .ironwood) = some wire ∧ ActionOpened primitives b wire ws := by
   obtain ⟨b, bAt, value, anchor, spend, output⟩ := bundle_readback use body
   have count := congrArg List.length use.source.layout.1
   simp only [List.length_map] at count
   have matrix : u.action.actions.length = use.input.actions.length := use.rows.matrix.source.length_eq
   have size := count.symm.trans (matrix.trans ordered.length_eq)
-  refine ⟨b, bAt, spend.1.trans size, output.1.trans size, ?_, value.trans (use.source.balance.trans net)⟩
+  let wire : ActionWire := ⟨u.action.source.body.effects.actions,
+    Zcash.Transaction.V7.Shielded.Protocol.enableSpends use.rows.flags,
+    Zcash.Transaction.V7.Shielded.Protocol.enableOutputs use.rows.flags, restriction u.action.pool use.rows.flags⟩
+  have physical : actionWire u.resolved (u.action.pool == .ironwood) = some wire := by
+    have region := use.source.region
+    cases pool : u.action.pool
+    · rw [pool] at region
+      change u.view.shielded.orchard = some u.action.source at region
+      simp [actionWire, body, pool, ActionWire.modern, region, use.rows.flagsAt, wire]
+    · rw [pool] at region
+      change u.view.shielded.ironwood = some u.action.source at region
+      simp [actionWire, body, pool, ActionWire.modern, region, use.rows.flagsAt, wire]
+  refine ⟨b, wire, bAt, physical, spend.1.trans size, output.1.trans size, ⟨_, ordered, ?_⟩,
+    value.trans (use.source.balance.trans net)⟩
   intro j f selected
   obtain ⟨effect, atEffect, rfl⟩ := fieldStream_at spend selected
   obtain ⟨action, input, _, _, effectEq, _, _, atInput, fields, _, _⟩ := use.actionAt atEffect
   obtain ⟨w, atW, rel⟩ := ordered_at ordered atInput
-  refine ⟨_, input, w, output.2 j effect atEffect, atW, rel, ?_, ?_, ?_⟩
+  refine ⟨_, effect, input, w, output.2 j effect atEffect, atEffect, atInput, atW, rel, ?_, ?_, ?_, ?_, ?_,
+    fields.spend, fields.output, fields.cross⟩
   · simp [anchor, anchor_word use.source fields, decodeBase_encodeBase]
   · exact effectEq ▸ fields.nullifier
   · exact effectEq ▸ fields.cmx
+  · exact effectEq ▸ fields.cv
+  · exact effectEq ▸ fields.rk
+
+/-- Exact reached aggregate input and paired binding opening, independent
+of native vs locally checked extraction. -/
+theorem action_v7_ordered {m p plan es u primitives ws sem Transcript}
+    (use : AcceptedUse m p plan es u) (body : u.resolved.frame.body = .modern u.view u.roots)
+    (group : m.group = Zcash.Primitives.Pallas.group) (t : Transcript)
+    (ordered : OrderedActions (ActionRelation Zcash.Primitives.Pallas.group primitives .postNu63) use.input.actions ws)
+    (binding : m.shielded.meaning (u.job p) ⟨.binding,
+      .signature u.evidence.derived u.action.binding.message u.action.binding.signature⟩ →
+      sem.bindingSignature u.action.pool (bindingKey m.group u.action use.input.actions)
+        u.action.binding.message u.action.binding.signature)
+    (conditions : BindingConditions m.group primitives sem u.action (bindingKey m.group u.action use.input.actions) ws t) :
+    ∃ b wire, (ShieldedState.events u.resolved).bundle (statePool (protocolPool u.action.pool)) = some b ∧
+      actionWire u.resolved (u.action.pool == .ironwood) = some wire ∧ ActionOpened primitives b wire ws := by
+  exact action_v7_opened use body ordered
+    (use.hiddenBalance (group.symm ▸ ordered) (group.symm ▸ Zcash.Primitives.Pallas.laws) binding conditions)
 
 /-- Native proof extraction is conditional on the actual aggregate judgment,
 not on a second supplied matrix or an independently accepted transcript. -/
@@ -109,14 +141,14 @@ theorem action_v7_native {m p plan es u primitives Transcript sem}
         u.action.binding.message u.action.binding.signature)
     (conditions : ∀ ws, returns t = some ws → BindingConditions m.group primitives sem u.action
       (bindingKey m.group u.action use.input.actions) ws t) :
-    ∃ ws b, returns t = some ws ∧
+    ∃ ws b wire, returns t = some ws ∧
       (ShieldedState.events u.resolved).bundle (statePool (protocolPool u.action.pool)) = some b ∧
-      ActionOpened primitives b ws := by
+      actionWire u.resolved (u.action.pool == .ironwood) = some wire ∧ ActionOpened primitives b wire ws := by
   obtain ⟨ws, returned, ordered⟩ := extract use.nativeAggregate
   have net := use.hiddenBalance (group.symm ▸ ordered) (group.symm ▸ Zcash.Primitives.Pallas.laws)
     binding (conditions ws returned)
-  obtain ⟨b, found, opened⟩ := action_v7_opened use body ordered net
-  exact ⟨ws,b,returned,found,opened⟩
+  obtain ⟨b, wire, found, physical, opened⟩ := action_v7_opened use body ordered net
+  exact ⟨ws,b,wire,returned,found,physical,opened⟩
 
 open Zcash.Validation.Historical
 open Acceptance.MixedShielded (OldPool OldRow)
@@ -127,18 +159,50 @@ def legacyPool (ironwood : Bool) : ShieldedPool :=
 def legacyJobPool (ironwood : Bool) : OldPool :=
   if ironwood then .ironwood else .orchard
 
+private theorem checked_coordinates {raw : Hash32} {point : Point}
+    (checked : Authorization.Shielded.actionPointCoordinates raw
+      (encodeBase point.coordinates.1) (encodeBase point.coordinates.2) = true) : Point.Decodes raw point := by
+  let result := checkedPoint _ _ _ checked
+  have x := congrArg decodeBase result.property.2.1
+  have y := congrArg decodeBase result.property.2.2
+  simp only [decodeBase_encodeBase, Option.some.injEq] at x y
+  have equal : result.val = point := by
+    generalize result.val = other at x y ⊢
+    cases other with
+    | identity =>
+      exact ((Point.extract_eq_zero_iff point).mp x.symm).symm
+    | affine xa ya ac ax ay =>
+      cases point with
+      | identity => exact ((Point.extract_eq_zero_iff _).mp x)
+      | affine xb yb bc bx by' =>
+        cases x; cases y; rfl
+  exact equal ▸ result.property.1
+
+private theorem flags_equal {a b : Bool}
+    (same : encodeBase (flagField a) = BitVec.ofNat 256 (if b then 1 else 0)) : a = b := by
+  cases a <;> cases b <;> simp_all [encode_flag]
+
 private theorem legacy_fields {ironwood tail effect input}
     (checked : Acceptance.MixedShielded.oldActionRow ironwood tail effect
       (PublicInputs.instanceValues input |>.map encodeBase) = true) :
     decodeBase tail.anchor = some input.anchor ∧ decodeBase effect.nullifier = some input.nullifier ∧
-      decodeBase effect.cmx = some input.cmx := by
+      decodeBase effect.cmx = some input.cmx ∧ Point.Decodes effect.cv input.cv ∧ Point.Decodes effect.rk input.rk ∧
+      input.enableSpends = V6Projection.Body.enableSpends tail.flags ∧
+      input.enableOutputs = V6Projection.Body.enableOutputs tail.flags ∧
+      input.disableCrossAddress = some (if ironwood then !V6Projection.Body.enableCrossAddress tail.flags else true) := by
   cases cross : input.disableCrossAddress with
   | none => simp [PublicInputs.instanceValues, cross, Acceptance.MixedShielded.oldActionRow] at checked
   | some flag =>
     simp [PublicInputs.instanceValues, cross, Acceptance.MixedShielded.oldActionRow] at checked
-    have facts := checked.1.1.1
-    rw [← facts.1, ← facts.2.1, ← facts.2.2.1]
-    simp only [decodeBase_encodeBase, and_self]
+    obtain ⟨anchor,nf,cm,spend,output,restricted⟩ := checked.1.1.1
+    refine ⟨?_, ?_, ?_, checked_coordinates checked.1.1.2, checked_coordinates checked.2,
+      flags_equal spend, flags_equal output, ?_⟩
+    · rw [← anchor, decodeBase_encodeBase]
+    · rw [← nf, decodeBase_encodeBase]
+    · rw [← cm, decodeBase_encodeBase]
+    · apply congrArg some
+      apply flags_equal
+      cases ironwood <;> simpa using restricted
 
 private theorem legacy_event {r : Coins.Resolved} {v : ActionAuthorization.TxView}
     {ironwood : Bool} {component : Zcash.Pools.Orchard.WireV5.View} {tail : Zcash.Pools.Orchard.WireV5.Tail.View}
@@ -162,6 +226,31 @@ private theorem legacy_event {r : Coins.Resolved} {v : ActionAuthorization.TxVie
   | none => simp [ShieldedState.OldActionReadback, tailAt, found] at old
   | some b => exact ⟨b, rfl, by simpa [ShieldedState.OldActionReadback, tailAt, found] using old⟩
 
+def ActionLegacyOpens (m : Acceptance.Meaning) (work : Acceptance.Work) (answers : Acceptance.Answers)
+    (i : Nat) (v : ActionAuthorization.TxView) (ironwood : Bool) (component : Zcash.Pools.Orchard.WireV5.View)
+    (primitives : Primitives) (ws : List AuxiliaryInputs) : Prop :=
+  ∀ (row : OldRow) (k : Nat) e tail matrix,
+    (Acceptance.MixedShielded.jobs work.plan)[Acceptance.RedPallas.jobIndex work.plan i k]? =
+      some (.old row (legacyJobPool ironwood)) →
+    answers.shielded[Acceptance.RedPallas.jobIndex work.plan i k]? = some e →
+    component.tail = some tail →
+    Acceptance.MixedShielded.oldActionRows ironwood tail component.actions matrix = true →
+    (.old row (legacyJobPool ironwood) : Acceptance.MixedShielded.Job).BindingFold m.group e →
+    (e.receipts.map Authorization.Shielded.Receipt.call)[0]? =
+      some ⟨.aggregateProof, .proof matrix (tail.proof.extract v.bytes)⟩ →
+    m.shielded.meaning (.old row (legacyJobPool ironwood)) ⟨.aggregateProof, .proof matrix (tail.proof.extract v.bytes)⟩ →
+    m.shielded.meaning (.old row (legacyJobPool ironwood)) ⟨.binding, .signature e.derived row.message
+      (tail.bindingSig.extract v.bytes)⟩ →
+    ∃ (inputs : List PublicInputs),
+      encodedRows inputs = matrix ∧
+      OrderedActions (ActionRelation Zcash.Primitives.Pallas.group primitives .postNu63) inputs ws ∧
+      inputs.length < 2 ^ 16 ∧ SignedBalance tail.balance ∧
+      ∃ (zero : ZeroOpening Zcash.Primitives.Pallas.group
+        (Zcash.Primitives.Pallas.group.bindingKey (inputs.map PublicInputs.cv) tail.balance)),
+        ¬ DistinctValueOpenings Zcash.Primitives.Pallas.group
+          (Zcash.Primitives.Pallas.group.bindingKey (inputs.map PublicInputs.cv) tail.balance)
+          (residualOpening ws tail.balance) zero.opening
+
 /-- At the V5/V6 source job, catch the exact checked matrix and its two
 authenticated compact resources (aggregate assignment and binding opening).
 The two legacy pools are distinguished even when their checked rows agree. -/
@@ -172,29 +261,10 @@ theorem action_old_opened {m q after build c work answers auth trees mmr primiti
     (atRow : c.prepared.proposal.rows[i]? = some resolved) (old : resolved.frame.body = .old body)
     (ironwood : Bool) {component : Zcash.Pools.Orchard.WireV5.View}
     (region : v.region (if ironwood then .ironwood else .orchard) = some component)
-    (present : component.tail.isSome = true)
-    (opens : ∀ (row : OldRow) (k : Nat) e tail matrix,
-      (Acceptance.MixedShielded.jobs work.plan)[Acceptance.RedPallas.jobIndex work.plan i k]? =
-        some (.old row (legacyJobPool ironwood)) →
-      answers.shielded[Acceptance.RedPallas.jobIndex work.plan i k]? = some e →
-      component.tail = some tail →
-      Acceptance.MixedShielded.oldActionRows ironwood tail component.actions matrix = true →
-      (.old row (legacyJobPool ironwood) : Acceptance.MixedShielded.Job).BindingFold m.group e →
-      (e.receipts.map Authorization.Shielded.Receipt.call)[0]? =
-        some ⟨.aggregateProof, .proof matrix (tail.proof.extract v.bytes)⟩ →
-      m.shielded.meaning (.old row (legacyJobPool ironwood)) ⟨.aggregateProof, .proof matrix (tail.proof.extract v.bytes)⟩ →
-      m.shielded.meaning (.old row (legacyJobPool ironwood)) ⟨.binding, .signature e.derived row.message
-        (tail.bindingSig.extract v.bytes)⟩ →
-      ∃ (inputs : List PublicInputs) (ws : List AuxiliaryInputs),
-        encodedRows inputs = matrix ∧
-        OrderedActions (ActionRelation Zcash.Primitives.Pallas.group primitives .postNu63) inputs ws ∧
-        inputs.length < 2 ^ 16 ∧ SignedBalance tail.balance ∧
-        ∃ (zero : ZeroOpening Zcash.Primitives.Pallas.group
-          (Zcash.Primitives.Pallas.group.bindingKey (inputs.map PublicInputs.cv) tail.balance)),
-          ¬ DistinctValueOpenings Zcash.Primitives.Pallas.group
-            (Zcash.Primitives.Pallas.group.bindingKey (inputs.map PublicInputs.cv) tail.balance)
-            (residualOpening ws tail.balance) zero.opening) :
-    ∃ b ws, (ShieldedState.events resolved).bundle (statePool (legacyPool ironwood)) = some b ∧ ActionOpened primitives b ws := by
+    (present : component.tail.isSome = true) {ws : List AuxiliaryInputs}
+    (opens : ActionLegacyOpens m work answers i v ironwood component primitives ws) :
+    ∃ b wire, (ShieldedState.events resolved).bundle (statePool (legacyPool ironwood)) = some b ∧
+      actionWire resolved ironwood = some wire ∧ ActionOpened primitives b wire ws := by
   obtain ⟨previous,message,_,_,scheduled⟩ := step.shielded.old i v resolved body wire atRow old
   have member : legacyJobPool ironwood ∈ Acceptance.MixedShielded.pools v := by
     cases ironwood
@@ -226,7 +296,7 @@ theorem action_old_opened {m q after build c work answers auth trees mmr primiti
     exact .inr (.inr List.mem_cons_self))
   have aggregateAt : (e.receipts.map Authorization.Shielded.Receipt.call)[0]? =
       some ⟨.aggregateProof, .proof matrix (tail.proof.extract v.bytes)⟩ := by rw [calls]; rfl
-  obtain ⟨inputs, ws, encoded, ordered, bounded, signed, zero, secure⟩ := opens row k e tail matrix jobAt evidenceAt
+  obtain ⟨inputs, encoded, ordered, bounded, signed, zero, secure⟩ := opens row k e tail matrix jobAt evidenceAt
     tailAt read (step.shielded.folds _ _ _ jobAt evidenceAt) aggregateAt aggregate binding
   have algebra := BundleOpenings.of_actionRelations ordered
   have within : (inputs.map PublicInputs.cv).length < 2 ^ 16 := by simpa using bounded
@@ -235,10 +305,27 @@ theorem action_old_opened {m q after build c work answers auth trees mmr primiti
     (transcript := ()) (message := Coins.digestPoint row.message) Zcash.Primitives.Pallas.laws algebra
     tail.balance within signed zero ⟨rfl,rfl⟩ (by rintro _ _ ⟨rfl,rfl⟩; exact secure)
   have same := legacy_frame_of_transition step wire atRow old
-  obtain ⟨b, found, value, anchor, spend, output⟩ := legacy_event (old.trans (congrArg Coins.Body.old same)) region tailAt
+  have resolvedBody := old.trans (congrArg Coins.Body.old same)
+  obtain ⟨b, found, value, anchor, spend, output⟩ := legacy_event resolvedBody region tailAt
+  let shape : ActionWire := ⟨component.actions, V6Projection.Body.enableSpends tail.flags,
+    V6Projection.Body.enableOutputs tail.flags,
+    if ironwood then !V6Projection.Body.enableCrossAddress tail.flags else true⟩
+  have shapeAt : actionWire resolved ironwood = some shape := by
+    cases v <;> cases ironwood <;>
+      simp only [ActionAuthorization.TxView.region, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at region
+    · subst component; simp [actionWire, resolvedBody, legacyBody, V5Projection.fields, ActionWire.old, tailAt, shape]
+    · contradiction
+    · subst component
+      simp only [Zcash.Transaction.V6.View.orchard] at tailAt
+      simp [actionWire, resolvedBody, legacyBody, V6Projection.fields, V6Projection.Body.orchard,
+        Zcash.Transaction.V6.View.orchard, Zcash.Transaction.V6.View.replaceSource,
+        Zcash.Transaction.V5.View.replaceSource, ActionWire.old, tailAt, shape]
+    · subst component
+      simp [actionWire, resolvedBody, legacyBody, V6Projection.fields, V6Projection.Body.ironwood,
+        Zcash.Transaction.V6.View.replaceSource, ActionWire.old, tailAt, shape]
   rw [← encoded, encodedRows, List.length_map] at count
   have len := count.trans ordered.length_eq
-  refine ⟨b, ws, found, spend.1.trans len, output.1.trans len, ?_, value.trans net⟩
+  refine ⟨b, shape, found, shapeAt, spend.1.trans len, output.1.trans len, ⟨inputs, ordered, ?_⟩, value.trans net⟩
   intro j f selected
   obtain ⟨effect, atEffect, rfl⟩ := fieldStream_at spend selected
   have inside := (List.getElem?_eq_some_iff.mp atEffect).1
@@ -248,8 +335,9 @@ theorem action_old_opened {m q after build c work answers auth trees mmr primiti
   obtain ⟨w, atW, rel⟩ := ordered_at ordered atInput
   have atMatrix : matrix[j]? = some (input.instanceValues.map encodeBase) := by
     simp [← encoded, encodedRows, List.getElem?_map, atInput]
-  obtain ⟨a,nf,cm⟩ := legacy_fields (Acceptance.MixedShielded.oldActionRows_at read atEffect atMatrix)
-  exact ⟨_,input,w,output.2 j effect atEffect,atW,rel,by simpa [anchor, Function.comp_def] using a,nf,cm⟩
+  obtain ⟨a,nf,cm,cv,rk,sp,op,cross⟩ := legacy_fields (Acceptance.MixedShielded.oldActionRows_at read atEffect atMatrix)
+  exact ⟨_,effect,input,w,output.2 j effect atEffect,atEffect,atInput,atW,rel,
+    by simpa [anchor, Function.comp_def] using a,nf,cm,cv,rk,sp,op,cross⟩
 
 /-- Disabled flags constrain the old and new amounts of the very witness
 selected at this original Action, not whether a structural row is present. -/

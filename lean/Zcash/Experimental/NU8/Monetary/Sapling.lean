@@ -14,7 +14,7 @@ open ShieldedState (Bundle)
 
 /-- Read the installed event from the exact selected Sapling job. Its
 witness order is the order of the original proof and effect spans. -/
-theorem sapling_v7_opened {p plan es i tx r v s bs k b rep e prim roots ws}
+private theorem sapling_v7_opened {p plan es i tx r v s bs k b rep e prim roots ws}
     (use : V7BundleAt p plan es i tx r v s bs k b rep e prim)
     (body : r.frame.body = .modern v roots)
     (ordered : Ordered group Concrete.primitives (v7CircuitPlan b rep) ws)
@@ -124,6 +124,59 @@ theorem sapling_v7_native {p plan es i tx r v s bs k b rep e prim roots red}
     ⟨represented_rows sw, represented_rows ow⟩ (value.symm.trans hidden)
   exact ⟨ws,event,returned,found,opened⟩
 
+/-- Two openings of the exact selected binding fold. The cryptographic
+condition excludes equivocation on this pair, not every abstract opening
+or any proposed value equation. -/
+def SaplingBindingPair (key : Point) (balance : Int) (ws : Witnesses) : Prop :=
+  ∃ k : Fin jubjubR,
+    group.scale 8 key = group.scale 8 (group.scale (Int.ofNat k.val) group.randomnessBase) ∧
+    ¬ DistinctValueOpenings group key (residual ws.spends ws.outputs balance)
+      (totalRandomness ws.spends ws.outputs) k
+
+/-- Exact-input V7 extraction after either native proof interpretation or
+receipt-free Groth16 checking. The balance is derived from the same
+represented rows and the paired binding return. -/
+theorem sapling_v7_ordered {p plan es i tx r v s bs k b rep e prim roots ws}
+    (use : V7BundleAt p plan es i tx r v s bs k b rep e prim)
+    (body : r.frame.body = .modern v roots)
+    (ordered : Ordered group Concrete.primitives (v7CircuitPlan b rep) ws)
+    (binding : SaplingBindingPair (saplingBindingKey group b rep) b.source.owner.balance ws) :
+    ∃ event, (ShieldedState.events r).sapling = some event ∧ SaplingOpened event ws := by
+  obtain ⟨secret, cleared, secure⟩ := binding
+  have residualKey : saplingBindingKey group b rep =
+      group.commitInt (residual ws.spends ws.outputs b.source.owner.balance)
+        (totalRandomness ws.spends ws.outputs) := by
+    have sc := ordered.openings.1
+    have oc := ordered.openings.2
+    simp only [v7CircuitPlan, List.map_map, Function.comp_def] at sc oc
+    rw [saplingBindingKey, sc, oc, bindingKey_residual Jubjub.laws]
+  have modular : residual ws.spends ws.outputs b.source.owner.balance % (jubjubR : Int) = 0 := by
+    by_contra nonzero
+    exact secure (distinctOpenings_of_nonzero Jubjub.laws _ _ _ _ residualKey secret cleared nonzero)
+  obtain ⟨value, signed⟩ := Acceptance.RedJubjub.modern_balance use.source use.owner
+  have ns : ws.spends.length < 2 ^ 64 := by
+    rw [← ordered.spends.lengths]
+    exact Nat.lt_trans (by simpa [v7CircuitPlan] using use.bounds.1 : _ < 65536) (by decide)
+  have no : ws.outputs.length < 2 ^ 64 := by
+    rw [← ordered.outputs.lengths]
+    exact Nat.lt_trans (by simpa [v7CircuitPlan] using use.bounds.2 : _ < 65536) (by decide)
+  have net := (Int.sub_eq_zero.mp (residual_eq_zero_of_mod _ _ _ ns no signed modular)).symm
+  exact sapling_v7_opened use body ordered (value.symm.trans net)
+
+def SaplingLegacyOpens (m : Acceptance.Meaning) (work : Acceptance.Work) (answers : Acceptance.Answers)
+    (i : Nat) (v : Zcash.Validation.Historical.ActionAuthorization.TxView) (ws : Witnesses) : Prop :=
+  ∀ (row : Acceptance.MixedShielded.OldRow) (k : Nat) e balance span binding spends outputs,
+    (Acceptance.MixedShielded.jobs work.plan)[Acceptance.RedPallas.jobIndex work.plan i k]? = some (.old row .sapling) →
+    answers.shielded[Acceptance.RedPallas.jobIndex work.plan i k]? = some e →
+    (∀ receipt ∈ e.receipts, m.shielded.meaning (.old row .sapling) receipt.call) →
+    (componentOf v).balance = some (balance,span) → (componentOf v).bindingSig = some binding →
+    Rows (SpendSource group ((componentOf v).anchor.map Prod.fst)) (componentOf v).spends spends →
+    Rows (OutputSource group) (componentOf v).outputs outputs →
+    let key := group.bindingKey (spends.map (·.cv)) (outputs.map (·.cv)) balance
+    key.representation = e.derived →
+    Ordered group Concrete.primitives ⟨⟨spends,outputs,key⟩,row.message⟩ ws ∧ SaplingBindingPair key balance ws ∧
+      ws.spends.length < 2 ^ 64 ∧ ws.outputs.length < 2 ^ 64 ∧ SignedBalance balance
+
 /-- The selected old mixed job can be native or the local Sapling checker.
 This is the original V5/V6 grammar and common message, not a V7 projection.
 The extractor's two returns provide the cofactor-cleared binding condition
@@ -134,22 +187,8 @@ theorem sapling_old_opened {m q after build c work answers auth trees mmr} {i : 
     (wire : c.prepared.block.view.transactions[i]? = some (.old v.supported))
     (atRow : c.prepared.proposal.rows[i]? = some resolved) (old : resolved.frame.body = .old body)
     (present : (componentOf v).bindingSig.isSome = true)
-    (opens : ∀ (row : Acceptance.MixedShielded.OldRow) (k : Nat) e balance span binding spends outputs,
-      (Acceptance.MixedShielded.jobs work.plan)[Acceptance.RedPallas.jobIndex work.plan i k]? = some (.old row .sapling) →
-      answers.shielded[Acceptance.RedPallas.jobIndex work.plan i k]? = some e →
-      (∀ receipt ∈ e.receipts, m.shielded.meaning (.old row .sapling) receipt.call) →
-      (componentOf v).balance = some (balance,span) → (componentOf v).bindingSig = some binding →
-      Rows (SpendSource group ((componentOf v).anchor.map Prod.fst)) (componentOf v).spends spends →
-      Rows (OutputSource group) (componentOf v).outputs outputs →
-      let key := group.bindingKey (spends.map (·.cv)) (outputs.map (·.cv)) balance
-      key.representation = e.derived →
-      ∃ (ws : Witnesses) (k : Fin jubjubR),
-        Ordered group Concrete.primitives ⟨⟨spends,outputs,key⟩,row.message⟩ ws ∧
-        group.scale 8 key = group.scale 8 (group.scale (Int.ofNat k.val) group.randomnessBase) ∧
-        ¬ DistinctValueOpenings group key (residual ws.spends ws.outputs balance)
-          (totalRandomness ws.spends ws.outputs) k ∧
-        ws.spends.length < 2 ^ 64 ∧ ws.outputs.length < 2 ^ 64 ∧ SignedBalance balance) :
-    ∃ event ws, (ShieldedState.events resolved).sapling = some event ∧ SaplingOpened event ws := by
+    {ws : Witnesses} (opens : SaplingLegacyOpens m work answers i v ws) :
+    ∃ event, (ShieldedState.events resolved).sapling = some event ∧ SaplingOpened event ws := by
   obtain ⟨previous,message,_,_,scheduled⟩ := step.shielded.old i v resolved body wire atRow old
   obtain ⟨k, slot⟩ := List.mem_iff_getElem?.mp (Acceptance.MixedShielded.sapling_pool_present v present)
   let row : Acceptance.MixedShielded.OldRow := ⟨i,resolved,v,previous,message,Acceptance.MixedShielded.pools v⟩
@@ -162,7 +201,7 @@ theorem sapling_old_opened {m q after build c work answers auth trees mmr} {i : 
   obtain ⟨balance, span, sign, spends, outputs, value, binding, spendSource, outputSource, fold⟩ :=
     Acceptance.MixedShielded.checkOldSapling_source check
   change (componentOf v).balance = some (balance,span) at value
-  obtain ⟨ws, k', ordered, cleared, secure, ns, no, signed⟩ :=
+  obtain ⟨ordered, ⟨k', cleared, secure⟩, ns, no, signed⟩ :=
     opens row k e balance span sign spends outputs jobAt evidenceAt meaning value binding spendSource outputSource fold
   have residualKey : group.bindingKey (spends.map (·.cv)) (outputs.map (·.cv)) balance =
       group.commitInt (residual ws.spends ws.outputs balance) (totalRandomness ws.spends ws.outputs) := by
@@ -188,7 +227,7 @@ theorem sapling_old_opened {m q after build c work answers auth trees mmr} {i : 
         ShieldedState.SaplingReadback (componentOf v).spends (componentOf v).outputs event := by
       simpa only [ShieldedState.OldSaplingReadback, value, hit] using read
     obtain ⟨eqValue, anchor, spend, output⟩ := fields
-    refine ⟨event, ws, rfl, spend.1.trans (spendSource.lengths.trans ordered.spends.lengths),
+    refine ⟨event, rfl, spend.1.trans (spendSource.lengths.trans ordered.spends.lengths),
       output.1.trans (outputSource.lengths.trans ordered.outputs.lengths), ?_, ?_, eqValue.trans hidden⟩
     · intro j f selected
       obtain ⟨effect, atEffect, rfl⟩ := fieldStream_at spend selected

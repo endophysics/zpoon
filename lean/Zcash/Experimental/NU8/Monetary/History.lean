@@ -9,7 +9,7 @@ public import Zcash.Experimental.NU8.Selection.Work
 namespace Zcash.Experimental.NU8.Monetary
 
 open Zcash.Chain Zcash.Chain.Historical
-open Zcash.Chain.Historical.Monetary (Inventory)
+open Zcash.Chain.Historical.Monetary (Inventory OpeningLookup)
 open Zcash.Validation.Historical (sourceBlockSubsidy)
 open Acceptance.SaplingLifecycle (SuffixOccurrence)
 
@@ -38,7 +38,8 @@ structure ModernAccounting (start : Acceptance.State) (initial : Inventory)
   lockbox : start.fdldf ≤ tip.fdldf
 
 theorem InventoryHistory.accounting {m past initial p choice authority recent tip live}
-    (h : InventoryHistory (p := p) m past initial choice authority recent tip live) :
+    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash}
+    (h : InventoryHistory (p := p) m past initial choice authority (historic := historic) recent tip live) :
     ModernAccounting (Acceptance.embed past.state) initial recent tip live := by
   induction h with
   | origin start _ =>
@@ -67,9 +68,12 @@ theorem InventoryHistory.accounting {m past initial p choice authority recent ti
 /-- The first checked modern occurrence selects the schedule on the actual
 historical predecessor. A later plan is not substituted at activation. -/
 theorem InventoryHistory.activationSchedule {m p past initial choice authority first rest tip live}
-    (h : InventoryHistory (p := p) m past initial choice authority (first :: rest) tip live) :
+    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash}
+    (h : InventoryHistory (p := p) m past initial choice authority (historic := historic) (first :: rest) tip live) :
     ∃ plan, Economics.Schedule (Acceptance.embed past.state) plan := by
-  have reached {recent state current} (history : InventoryHistory (p := p) m past initial choice authority
+  have reached {lookup : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash} {recent state current}
+      (history : InventoryHistory (p := p) m past initial choice authority
+      (historic := lookup)
       recent state current) :
       (recent = [] ∧ state = Acceptance.embed past.state) ∨
         ∃ plan, Economics.Schedule (Acceptance.embed past.state) plan := by
@@ -135,7 +139,8 @@ theorem crossActivation {m p base notes witnesses subsequent past edges atActiva
     (historical : Prefix m p base notes witnesses subsequent past edges atActivation)
     (activation : AtActivation past)
     (modern : InventoryHistory (p := p) m past atActivation choice
-      (Historical.Monetary.cutAuthority notes witnesses subsequent) recent tip live) :
+      (Historical.Monetary.cutAuthority notes witnesses subsequent)
+      (historic := historical.openingAt) recent tip live) :
     AccountingResult (Acceptance.embed base.state) (Inventory.initial notes) tip live
       (Historical.Monetary.skippedValue edges + modernSkipped recent) (Historical.Monetary.permittedLoss edges)
       (storedNsmSeedCredit base.state.profile.consensus tip.height -
