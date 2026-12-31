@@ -191,6 +191,72 @@ theorem modern_step {v : Validators IO} {c x s} {p : State → World → Prop}
     obtain ⟨ok,rfl,paid⟩ := h
     exact At.pure ⟨_,rfl,paid⟩
 
+/-- A replacement starting at or after the last historical predecessor. The
+lane check includes the activation edge. The next provider/world obligation
+is created only for an actually issued child, never by starting a second
+allocation at the same provider round. -/
+inductive Itinerary (v : Validators IO)
+    (supply : Controller → Request → World → Vector → (State → Prop) → Prop) (winner : Path) :
+    Controller → List Request → World → Vector → Prop where
+  | done {c s} : Matches c.active winner → Itinerary v supply winner c [] s zero
+  | step {c x xs s price envelope after}
+      (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
+      (empty : x.block.receipts.isEmpty = true)
+      (source : supply c x s price after)
+      (cost : Checked c x → World → Vector)
+      (bound : ∀ ok t, Covers envelope (cost ok t))
+      (tail : ∀ (ok : Checked c x) t, checkM v c x s = .ok (.ok ok) t → after ok.image.phase.view →
+        Itinerary v supply winner (install ok) xs t (cost ok t)) :
+      Itinerary v supply winner c (x :: xs) s (serial price envelope)
+
+theorem Itinerary.rebuild {v supply winner c xs s demand} {host : Vector} {live : World → Prop}
+    {n budget : Nat} (path : Itinerary v supply winner c xs s demand)
+    (cover : Covers host demand) (room : c.generation + xs.length ≤ budget)
+    (applySource : ∀ c x t price after, supply c x t price after → live t → c.generation < budget →
+      Covers host price → At (v.modern c.session (modernScope c x)) t
+        (fun r u => live u ∧ ∃ ok, r = .ok ok ∧ after ok.after))
+    (initial : live s) :
+    At (rebuildM v c n xs) s (fun r t => live t ∧ ∃ out, r = .ok out ∧ Matches out.active winner) := by
+  induction path generalizing n with
+  | done finish => exact At.pure ⟨initial,_,rfl,finish⟩
+  | @step c x xs s price envelope after lane empty source cost bound tail ih =>
+    simp only [List.length_cons] at room
+    have modern := applySource c x s price after source initial (by omega) (cover.trans (left _ _))
+    have checked := modern_step (v := v) (p := fun child u => live u ∧ after child) lane empty
+      (modern.weaken fun _ _ ⟨hl,ok,eq,valid⟩ => ⟨ok,eq,hl,valid⟩)
+    obtain ⟨_,u,ran,ok,rfl,next,valid⟩ := checked
+    have enough : (install ok).generation + xs.length ≤ budget := by simp only [install]; omega
+    obtain ⟨result,z,ranTail,final⟩ := ih ok u ran valid (n := n+1)
+      (cover.trans ((right _ _).trans (bound ok u))) enough next
+    refine ⟨result,z,?_,final⟩
+    simp only [rebuildM, Zcash.Chain.Retained.rebuildM]
+    apply bind_run ran
+    exact ranTail
+
+/-- The selected publication boundary shared by preplanned contracts and
+world-indexed service delivery. No new call is made during settlement. -/
+theorem settle_complete {v : Validators IO} {book tip key base s} {live : World → Prop}
+    (nomination : nominate book = .ok tip) (ownerEq : key = ticket book tip)
+    (cut : rewind book.current.session book.current.generation book.current.active
+      (handles book.current.active tip.path) = .ok base)
+    (run : At (rebuildM v ⟨base,book.current.generation,book.current.session⟩ 0
+      (replacement book.current.active tip.path)) s
+      (fun r t => live t ∧ ∃ out, r = .ok out ∧ Matches out.active tip.path)) :
+    At (publishM v book key) s (fun r t => live t ∧ r.status = .published ∧ Matches r.book.current.active tip.path ∧
+      r.progress = (replacement book.current.active tip.path).length ∧
+      r.book.tips = book.tips ∧ r.book.journal = book.journal) := by
+  simp only [publishM,nomination,ownerEq,↓reduceIte,switchM,Zcash.Chain.Retained.switchM,cut]
+  apply At.bind (p := fun out t => live t ∧ out.failure = none ∧ Matches out.published.active tip.path ∧
+    out.progress = (replacement book.current.active tip.path).length)
+  · apply run.bind
+    intro result t h
+    obtain ⟨nextLive,next,rfl,matched⟩ := h
+    apply At.pure
+    simp only [settle,Zcash.Chain.Retained.settle]
+    split <;> exact ⟨nextLive,trivial,matched,trivial⟩
+  · intro out t ⟨nextLive,success,matched,progress⟩
+    exact At.pure (by simp [finish,success,matched,progress,nextLive])
+
 /-- The selected winner's consensus image and original requests are the
 source endpoint, not an equality supplied for the returned publication.
 The theorem derives a real `publishM` return from the same checker and
@@ -211,17 +277,7 @@ theorem publish_complete {v : Validators IO} {book tip key base} {D : Type}
       r.progress = (replacement book.current.active tip.path).length ∧
       r.book.tips = book.tips ∧ r.book.journal = book.journal) := by
   have run := originals.complete (generation := Controller.generation) (n := 0) cover deliver liveAt
-  simp only [publishM,nomination,ownerEq,↓reduceIte,switchM,Zcash.Chain.Retained.switchM,cut]
-  apply At.bind (p := fun out t => live t ∧ out.failure = none ∧ Matches out.published.active tip.path ∧
-    out.progress = (replacement book.current.active tip.path).length)
-  · apply run.bind
-    intro result t h
-    obtain ⟨nextLive,next,rfl,matched⟩ := h
-    apply At.pure
-    simp only [settle,Zcash.Chain.Retained.settle]
-    split <;> exact ⟨nextLive,trivial,matched,trivial⟩
-  · intro out t ⟨nextLive,success,matched,progress⟩
-    exact At.pure (by simp [finish,success,matched,progress,nextLive])
+  exact settle_complete nomination ownerEq cut run
 
 /-- A capacity or provider interruption remains a blocked selection and does
 not masquerade as an invalid block. No partial replacement is published,

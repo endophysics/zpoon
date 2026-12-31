@@ -505,8 +505,11 @@ private def ownerControls (p : Parallel.Plan) : IO Unit := do
     | throw (IO.userError "original H601 publication claim did not finish")
   let sameParent ← NU8BatchOwner.begin claimant p
   require (!(← NU8BatchOwner.claim claimant openToken) && (← NU8BatchOwner.claim claimant sameParent) &&
-    !(← NU8BatchOwner.claim claimant sameParent) && (← NU8BatchOwner.sessionRows claimant).length == 1)
+    !(← NU8BatchOwner.claim claimant sameParent))
     "superseded or already claimed batch generation authorized publication"
+  NU8BatchOwner.retire claimant sameParent
+  require (!(← NU8BatchOwner.claim claimant sameParent) && (← NU8BatchOwner.sessionRows claimant).length == 1)
+    "retiring a consumed claim re-enabled it or rewound its charged journal"
 
   let single : Width := ⟨1, by decide, by decide⟩
   let audit ← NU8BatchOwner.createForTest session ⟨2, single, ⟨1, by decide⟩, .strict⟩

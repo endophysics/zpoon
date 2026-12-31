@@ -71,12 +71,13 @@ only the reached sink callback on a full payload. It does not assume the
 fragment completes, a terminal receipt, or any worker return. The predicate
 can keep the start-of-report owner and snapshot fixed and record only the
 fully accepted bytes; a failed write must not add a *logical* frame. -/
-theorem writeFragment_success {ε σ : Type} {limit : Nat} (positive : 0 < limit)
+theorem writeFragment_success_bounded {ε σ : Type} {limit ceiling : Nat} (positive : 0 < limit)
     (send : ByteArray → EST ε σ Unit) (accepted : ST.Internal.Void σ → ByteArray → Prop)
     (available : ∀ s prior payload, accepted s prior → payload.size = limit →
-      ∃ t, send payload s = .ok () t ∧ accepted t (prior ++ payload))
+      (prior ++ payload).size ≤ ceiling → ∃ t, send payload s = .ok () t ∧ accepted t (prior ++ payload))
     (fragment : ByteArray) (offset : Nat) (pending : {p : ByteArray // p.size < limit})
-    (s : ST.Internal.Void σ) (prior : ByteArray) (initial : accepted s prior) :
+    (s : ST.Internal.Void σ) (prior : ByteArray) (initial : accepted s prior)
+    (extent : prior.size + (pending.val ++ fragment.extract offset fragment.size).size ≤ ceiling) :
     ∃ tail t flushed,
       writeFragment limit positive send fragment offset pending s = .ok tail t ∧
       accepted t (prior ++ flushed) ∧
@@ -95,10 +96,17 @@ theorem writeFragment_success {ε σ : Type} {limit : Nat} (positive : 0 < limit
       simpa [atEnd] using exactBytes.symm
     next full =>
       have size : next.2.size = limit := Nat.le_antisymm bounded (Nat.le_of_not_gt full)
-      obtain ⟨t, sent, advanced⟩ := available s prior next.2 initial size
+      have total := congrArg ByteArray.size exactBytes
+      simp only [ByteArray.size_append] at total extent
+      have covered : (prior ++ next.2).size ≤ ceiling := by
+        simp only [ByteArray.size_append]
+        omega
+      obtain ⟨t, sent, advanced⟩ := available s prior next.2 initial size covered
       obtain ⟨tail, u, flushed, ran, acceptedBytes, suffix⟩ :=
-        writeFragment_success positive send accepted available fragment next.1
-          ⟨ByteArray.empty, by simpa⟩ t (prior ++ next.2) advanced
+        writeFragment_success_bounded positive send accepted available fragment next.1
+          ⟨ByteArray.empty, by simpa⟩ t (prior ++ next.2) advanced (by
+            simp only [ByteArray.empty_append, ByteArray.size_append]
+            omega)
       refine ⟨tail, u, next.2 ++ flushed, ?_, ?_, ?_⟩
       · simp only [Bind.bind, EST.bind]
         dsimp only [next] at sent ran
@@ -111,6 +119,20 @@ theorem writeFragment_success {ε σ : Type} {limit : Nat} (positive : 0 < limit
       by simp [extract_end (Nat.le_of_not_gt outOfBounds)]⟩
 termination_by fragment.size - offset
 decreasing_by omega
+
+theorem writeFragment_success {ε σ : Type} {limit : Nat} (positive : 0 < limit)
+    (send : ByteArray → EST ε σ Unit) (accepted : ST.Internal.Void σ → ByteArray → Prop)
+    (available : ∀ s prior payload, accepted s prior → payload.size = limit →
+      ∃ t, send payload s = .ok () t ∧ accepted t (prior ++ payload))
+    (fragment : ByteArray) (offset : Nat) (pending : {p : ByteArray // p.size < limit})
+    (s : ST.Internal.Void σ) (prior : ByteArray) (initial : accepted s prior) :
+    ∃ tail t flushed,
+      writeFragment limit positive send fragment offset pending s = .ok tail t ∧
+      accepted t (prior ++ flushed) ∧
+      flushed ++ tail.val = pending.val ++ fragment.extract offset fragment.size :=
+  writeFragment_success_bounded positive send accepted
+    (fun s prior payload havePrefix full _ => available s prior payload havePrefix full)
+    fragment offset pending s prior initial (Nat.le_refl _)
 
 /-- Even when the sink refuses a frame there are no later callbacks. Its
 accepted bytes are an ordered prefix of this same fragment, with any earlier

@@ -18,11 +18,14 @@ open Lean Zcash.Network.Historical Zcash.Pools.Transparent.Script
 open Zcash.Experimental.NU8 Zcash.Experimental.NU8.Authorization.Legacy
 open Zcash.Runtime.Historical Zcash.Runtime.WireV7.Transport
 
-def answer (backend : ScriptBackend.Backend) (id : String) (job : Nat)
-    (input : Job) (ordinal : Nat) (pending : VM.Event) : IO VM.Event := do
-  let context := Json.mkObj [("id", toJson id), ("job", dec job),
+def eventContext (id : String) (job : Nat) (input : Job) (ordinal : Nat) : Json :=
+  Json.mkObj [("id", toJson id), ("job", dec job),
     ("occurrence", toJson input.occurrence), ("index", toJson input.context.inputIndex),
     ("event", toJson ordinal), ("message", .str (encodeHex input.message.val))]
+
+def answer (backend : ScriptBackend.Backend) (id : String) (job : Nat)
+    (input : Job) (ordinal : Nat) (pending : VM.Event) : IO VM.Event := do
+  let context := eventContext id job input ordinal
   match pending with
   | .attempt _ => throw (IO.userError "local candidate is not a primitive request")
   | .hash .. => NU8ScriptBackend.call backend context pending

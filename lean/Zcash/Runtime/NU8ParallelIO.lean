@@ -508,8 +508,9 @@ theorem scheduled_local_issuance {v session width log c p keys observe localTrac
   exact ⟨pool,sessionEq,owner,plan,impl,workers,pos,bounded,k,rows,
     NU8ParallelWireIO.local_scheduled handles (workers.symm ▸ pos) actual⟩
 
-/-- Per-input VM behavior and raw process observations. No receipt list,
-result store, logical cut, family equality, or physical debit is supplied. -/
+/-- Per-input VM behavior, wire observations and availability of the owned
+parallel spool. No receipt list, result store, logical cut, family equality,
+or physical debit is supplied. -/
 structure Environment (c : Economics.Candidate) (p : MixedShielded.Plan) where
   pool : Pool
   providers : NU8Acceptance.Providers
@@ -526,6 +527,7 @@ structure Environment (c : Economics.Candidate) (p : MixedShielded.Plan) where
   tasks : ∀ log, NU8ParallelScriptIO.Native providers.scripts (identity pool c)
     (original (ctx pool providers true log) c) c.prepared inputs
   transport : NU8ParallelWireIO.Transport (limits pool) providers.shielded packet
+  spoolAvailable : ∀ trace, NU8ParallelWireIO.SpoolAvailable pool (limits pool) providers.shielded p trace
   oneShot : NU8ParallelRecoveryIO.Native providers.shielded c.job raw
   nativeRecovery : providers.recoveryMode = ⟨.native, none⟩
 
@@ -551,7 +553,7 @@ structure Execution (b : Backend Id) (other : Collect) (c : Economics.Candidate)
 
 structure Rows where
   scripts : NU8ParallelScriptIO.Physical
-  bundles : List (Entry NU8MixedShieldedWire.Packet)
+  bundles : List (Entry NU8ParallelWire.DiskPacket)
   recovery : List NU8ParallelRecoveryIO.Row
 
 abbrev VMRows (e : Environment c p) (log : NU8DriverWork.Log) (x : NU8ParallelScriptIO.Physical) :=
@@ -605,7 +607,8 @@ private theorem bundle {e : Environment c p} {mode log trace a}
       (NU8ParallelWireIO.reference e.transport call)),Bool.noConfusion⟩
   | true =>
     obtain ⟨_,_,call,eq⟩ := native_bundle_return ran
-    obtain ⟨interpreted,rows⟩ := NU8ParallelWireIO.scheduled e.handles e.workers.1 e.transport call
+    obtain ⟨interpreted,rows⟩ :=
+      NU8ParallelWireIO.scheduled_available e.handles e.workers.1 e.transport (e.spoolAvailable trace) call
     exact ⟨eq.trans (congrArg (·.mapError NU8LocalSapling.wireFailure) interpreted),fun _ => rows⟩
 
 private theorem default_recovery (exe : String) :

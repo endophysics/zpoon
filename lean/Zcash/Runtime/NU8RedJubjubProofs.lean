@@ -178,8 +178,9 @@ private theorem join_success {limits native observe trace i used rows parallel j
       exact ⟨[],.nil⟩
     · cases ok
   | cons job jobs ih =>
-    obtain ⟨j,q⟩ := job
+    obtain ⟨j,emit⟩ := job
     rw [join] at ok
+    dsimp only at ok
     obtain ⟨packet,u,_,next⟩ := entered ok
     rcases packet with _ | ⟨r,rest⟩
     · cases next
@@ -188,7 +189,7 @@ private theorem join_success {limits native observe trace i used rows parallel j
     | none => simp only [spent] at next; cases next
     | some bytes =>
       simp only [spent] at next
-      generalize frame q r rows = result at next
+      generalize frame (emit ()) r rows = result at next
       obtain ⟨cells,decoded⟩ := result
       cases decoded with
       | error f =>
@@ -212,7 +213,7 @@ private theorem join_success {limits native observe trace i used rows parallel j
             exact ⟨_,.cons (turn called) trace⟩
 
 private theorem send_jobs {session p limits}
-    {zs : List (MixedShielded.Job × Nat)} {sent : List NU8ParallelWire.Send}
+    {zs : List (MixedShielded.Job × Nat)} {sent : List NU8ParallelWire.LazySend}
     (h : zs.mapM (sendJob session p limits) = .ok sent) :
     sent.map Prod.fst = zs.map Prod.fst := by
   induction zs generalizing sent with
@@ -224,7 +225,7 @@ private theorem send_jobs {session p limits}
     | ok q =>
       have owner : q.1 = j := by
         unfold sendJob at req
-        cases hv : request session p limits i j with
+        cases hv : prepareRequest session p limits i j with
         | error f => simp [hv,Except.map] at req
         | ok val => simp [hv,Except.map] at req; cases req; rfl
       simp only [List.mapM_cons,req,bind,Except.bind] at h
@@ -245,12 +246,15 @@ theorem collected {session pool observe limits native p trace s es rows t}
   | error f => simp only [run,encoded] at ok; cases ok
   | ok sent =>
     have haveJobs : sent.map Prod.fst = MixedShielded.jobs p := by simpa using send_jobs encoded
-    by_cases cap : NU8ParallelWire.admit limits.requestBytes 0 (sent.map Prod.snd) = true
+    by_cases cap : NU8ParallelWire.admitFrom limits.requestBytes
+        (some ∘ NU8ParallelWire.LazySend.packet) sent = true
     · simp only [run,encoded,cap,Bool.not_true,Bool.false_eq_true,ite_false] at ok
       have collected : ∃ log, Writes observe 0 (sent.map Prod.fst) es log := by
         cases pool with
         | none => exact join_success ok
         | some pool =>
+          rcases NU8ParallelWire.withSpool_returned ok with denied | ⟨_,_,_,_,ok⟩
+          · cases denied
           obtain ⟨⟨⟩,_,_,ok⟩ := entered ok
           obtain ⟨⟨⟩,_,_,ok⟩ := entered ok
           obtain ⟨out,_,_,ok⟩ := entered ok

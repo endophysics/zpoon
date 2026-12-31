@@ -180,27 +180,31 @@ def AttemptRecord.document (r : AttemptRecord) : Document :=
     object ((fields.toList.map fun (name,val) => (name,json val)) ++ r.extra)
   | other => json other
 
+private def attemptWidth (remaining : Nat) (row : AttemptRecord) : IO (Option Nat) :=
+  if remaining == 0 then pure none else byteSizeWithin remaining row.document
+
+private def attemptWrite (file : IO.FS.Handle) (size : IO.Ref Nat) (fragment : ByteArray) : IO Unit := do
+  file.write fragment
+  size.modify (· + fragment.size)
+
 /-- Returns false on spool failure, before the checker has returned its
 certificate to the installer. Batch issuance remains in its independent owner. -/
 def Attempts.record (a : Attempts) (row : AttemptRecord) : IO Bool := do
   let before ← a.stats.get
   let remaining := a.optionalBytes - before.retainedBytes
-  let body := row.document
-  let width ← if remaining == 0 then pure none else byteSizeWithin remaining body
+  let width ← attemptWidth remaining row
   try
     let .ok (file,_) ← a.openFile | throw (IO.userError "open attempt spool")
     let size ← IO.mkRef 0
-    let write := fun fragment => do
-      file.write fragment
-      size.modify (· + fragment.size)
-    unless before.bytes == 0 do text "," write
-    selectedAttempt row.fields body width write
+    let write := attemptWrite file size
+    (if before.bytes == 0 then pure () else text "," write)
+    selectedAttempt row.fields row.document width write
     file.flush
     a.stats.set (recorded before width (← size.get))
-    return true
+    pure true
   catch _ =>
     a.stats.set (recordFailed before row.fields)
-    return false
+    pure false
 
 def emptyAttempts : Document := text "[]"
 
@@ -233,6 +237,9 @@ structure Outcome where
   /-- The requested active-chain publication occurred; not merely that the
   returned controller (e.g. charged generations on failure) was retained. -/
   committed : Bool
+  /-- Present for the selector's active-chain publication operations. Older
+  captures and unrelated commands have no operation discriminator. -/
+  operation : Option String := none
 
 structure HighWater where
   outputPayloadBytes : Nat := 0
@@ -256,8 +263,9 @@ private def frame (o : Outcome) (event : String) (fields : List (String × Json)
     ("invocation",toJson o.invocation)] ++ fields)).compress ++ "\n"
 
 def outcomeFrame (o : Outcome) : String :=
-  frame o "outcome" [("owner",toJson o.owner),("status",toJson o.status),
-    ("progress",toJson o.progress),("committed",toJson o.committed)]
+  frame o "outcome" ([("owner",toJson o.owner),("status",toJson o.status),
+    ("progress",toJson o.progress),("committed",toJson o.committed)] ++
+    o.operation.toList.map fun name => ("operation",toJson name))
 
 def chunkFrame (o : Outcome) (offset : Nat) (payload : ByteArray) : String :=
   frame o "chunk" [("offset",toJson offset),("hex",toJson (encodeHex payload))]

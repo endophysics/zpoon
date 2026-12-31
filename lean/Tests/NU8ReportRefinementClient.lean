@@ -1,6 +1,7 @@
 module
 
 import Zcash.Runtime.NU8ReportRefinementTrace
+import Zcash.Runtime.NU8ReportRefinementDemand
 import all Init.System.IO
 import all Init.System.ST
 
@@ -30,5 +31,15 @@ example {a b : Nat} (apos : 0 < a) (bpos : 0 < b)
   obtain ⟨aTail, u, arun, aview⟩ := forwardFragments_complete apos ah ashort fragments astart
   obtain ⟨bTail, v, brun, bview⟩ := forwardFragments_complete bpos bh bshort fragments bstart
   exact ⟨aTail,bTail,u,v,_,arun,brun,aview,bview⟩
+
+/-- The spool can consume the whole optional budget on its first row and
+still reserve the mandatory summary and comma for the next torn append. -/
+example {first next : Zcash.Runtime.NU8Report.AttemptRecord} {budget firstSummary nextSummary : Nat}
+    (firstBody : MeasuredDocumentBytes first.document budget)
+    (mandatory : MeasuredMandatoryRows [first,next] [firstSummary,nextSummary]) :
+    requiredAttemptSpoolBytes [budget] + (nextSummary + 1) ≤
+      attemptSpoolReserve budget [firstSummary,nextSummary] := by
+  exact attemptSpoolReserve_torn (previous := [budget]) (next := nextSummary) mandatory
+    (.verbose (Nat.le_refl _) firstBody (.mandatory .nil)) (Nat.le_refl _)
 
 end Tests.NU8ReportRefinementClient

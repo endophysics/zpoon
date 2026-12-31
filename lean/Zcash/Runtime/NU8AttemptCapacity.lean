@@ -59,6 +59,11 @@ macro "io_ref" refs:term " at " state:term " using " hs:term : tactic =>
     | apply (($refs).write _ _ $state $hs).bind
     | apply (($refs).modify _ _ $state $hs).bind)
 
+private theorem At.capture {act : IO α} {s : World} {P : α → World → Prop}
+    (run : At act s P) : At act s (fun a t => act s = .ok a t ∧ P a t) := by
+  obtain ⟨a,t,ran,post⟩ := run
+  exact ⟨a,t,ran,ran,post⟩
+
 private theorem io_pure_bind (a : α) (next : α → IO β) :
     (pure a >>= next : IO β) = next a := rfl
 
@@ -285,50 +290,126 @@ def Setup.preGate (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
   | none => (NU8Acceptance.shieldedCheck p plan rows).result
   | some _ => ActionLocalSelection.check session plan rows
 
+def collectorId (session : Nat) (c : Economics.Candidate) : String :=
+  s!"{session}:{c.original.input.job}"
+
+def collectorOrigin (session : Nat) (c : Economics.Candidate) : Json :=
+  Json.mkObj [("session",toJson session),("generation",toJson c.original.input.job),
+    ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
+
+def readLimits (p : NU8Acceptance.Providers) (workers : Nat) : IO Parallel.Limits :=
+  NU8Acceptance.planLimits p workers
+
+/-- Serial collection stays at its entry world. Parallel collection uses
+the actual limits read and the actual pool just created from this plan. -/
+inductive PoolAt (p : NU8Acceptance.Providers) (session : Nat) (c : Economics.Candidate)
+    (plan : MixedShielded.Plan) (entry : World) : Option NU8ParallelPool.Pool → World → Prop where
+  | serial (selected : p.workers = none) : PoolAt p session c plan entry none entry
+  | parallel (selected : p.workers = some workers)
+      (limits : readLimits p workers entry = .ok cap u)
+      (opened : NU8ParallelPool.create (Parallel.Plan.ofPrepared session (Setup.realization p) cap c plan) u =
+        .ok pool t) : PoolAt p session c plan entry (some pool) t
+
+def Setup.ScopeLogged (a : Setup) (session : Nat) (c : Economics.Candidate)
+    (coins : NU8Report.Document) (u v : World) : Prop :=
+  NU8Acceptance.logScope a.log (collectorOrigin session c) c coins u = .ok () v
+
+def Setup.ScriptsLogged (a : Setup) (scripts : NU8Transparent.Collected) (u v : World) : Prop :=
+  NU8Acceptance.logTransparent a.log scripts u = .ok () v
+
+def Setup.GatePassed (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
+    (plan : MixedShielded.Plan) (rows : List MixedShielded.Evidence) (u v : World) : Prop :=
+  a.gate p check session plan rows u = .ok (.ok ()) v
+
+/-- Script receives the cap read *after* scope logging in the same collector.
+The read and its predecessor are not repeatable services. -/
+structure ScriptsAt (a : Setup) (p : NU8Acceptance.Providers) (session : Nat)
+    (c : Economics.Candidate) (plan : MixedShielded.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
+    (coins : NU8Report.Document) (cap : Nat) (s : World) : Prop where
+  reached : ∃ body u, PoolAt p session c plan entry pool body ∧
+    a.ScopeLogged session c coins body u ∧
+    (p.oldTranscriptLimit.get : IO Nat) u = .ok cap s
+
+def resetOld (p : NU8Acceptance.Providers) (old : OldScript.Transcript) : IO Unit :=
+  unless old.records.isEmpty do p.oldTranscriptLimit.set NU8OldScript.maxTranscriptBytes
+
+def resetMixed (p : NU8Acceptance.Providers) (plan : MixedShielded.Plan) : IO Unit :=
+  unless (MixedShielded.jobs plan).isEmpty do p.shieldedLimits.set NU8MixedShieldedWire.productionLimits
+
+/-- Early delivery records are tied to the exact original world, pool and
+source. The live predicate does not imply the old and new cap refs agree. -/
+structure BundleAt (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
+    (c : Economics.Candidate) (plan : MixedShielded.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
+    (coins : NU8Report.Document) (scripts : NU8Transparent.Collected) (limits : NU8MixedShieldedWire.Limits)
+    (trace : IO.Ref (List Json)) (s : World) : Prop where
+  reached : ∃ cap u v reset logged allocated read,
+    ScriptsAt a p session c plan entry pool coins cap u ∧
+    a.scripts p check session pool (collectorId session c) (collectorOrigin session c) c cap u = .ok (.ok scripts) v ∧
+    resetOld p scripts.old v = .ok () reset ∧
+    a.ScriptsLogged scripts reset logged ∧
+    (IO.mkRef ([] : List Json) : IO (IO.Ref (List Json))) logged = .ok trace allocated ∧
+    (p.shieldedLimits.get : IO NU8MixedShieldedWire.Limits) allocated = .ok limits read ∧
+    resetMixed p plan read = .ok () s
+
+def noteBuffered (log : NU8Acceptance.Log) (rows : List Json) : IO Unit :=
+  unless rows.isEmpty do log.modify (("shielded",toJson rows) :: ·)
+
+def noteEmpty (log : NU8Acceptance.Log) (rows : List Json) : IO Unit :=
+  if rows.isEmpty then log.modify (("shielded",toJson rows) :: ·) else pure ()
+
+/-- Recovery is enabled after the real bundle delivery and the selected
+authorization gate, not by an arbitrary successful collector result. -/
+structure RecoveryAt (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
+    (c : Economics.Candidate) (plan : MixedShielded.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
+    (coins : NU8Report.Document) (scripts : NU8Transparent.Collected)
+    (rows : List MixedShielded.Evidence × List Json) (trace : IO.Ref (List Json)) (s : World) : Prop where
+  reached : ∃ limits bundleTrace u v buffered read logged gateAt allocAt,
+    BundleAt a p check session c plan entry pool coins scripts limits bundleTrace u ∧
+    a.bundles p check session pool limits plan bundleTrace u = .ok (.ok rows) v ∧
+    (bundleTrace.get : IO (List Json)) v = .ok buffered read ∧
+    noteBuffered a.log buffered read = .ok () logged ∧
+    noteEmpty a.log rows.2 logged = .ok () gateAt ∧
+    a.GatePassed p check session plan rows.1 gateAt allocAt ∧
+    (IO.mkRef ([] : List Json) : IO (IO.Ref (List Json))) allocAt = .ok trace s
+
 /-- Proper effects and exact input coordinates of an ordinary collector.
 The primitive family responses stay on the original prepared input. The
 transparent readback guard and local shielded gates are stated separately
 as computations on those same rows, before any `Answers` are assembled. -/
 structure Delivery (live : World → Prop) (a : Setup) (p : NU8Acceptance.Providers)
-    (check : Action) (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan) (r : Answers) where
-  oldLimit : Nat
-  limits : NU8MixedShieldedWire.Limits
-  oldRead : Service live (p.oldTranscriptLimit.get : IO Nat) oldLimit
-  limitsRead : Service live (p.shieldedLimits.get : IO NU8MixedShieldedWire.Limits) limits
-  poolOK : Option NU8ParallelPool.Pool → Prop
-  serial : p.workers = none → poolOK none
-  pool : ∀ workers, p.workers = some workers → ∀ s, live s →
-    At (NU8ParallelPool.create (Parallel.Plan.ofPrepared session (Setup.realization p)
-      { workers, oldTranscriptBytes := oldLimit,
-        shielded := ⟨limits.requestBytes,limits.outputBytes,limits.stderrBytes,limits.deadlineMs,limits.itemBound⟩ }
-      c plan)) s (fun pool t => live t ∧ poolOK (some pool))
-  report : ∀ pool, poolOK (some pool) → Live live pool.report
+    (check : Action) (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan) (r : Answers)
+    (entry : World) where
+  pool : ∀ workers, p.workers = some workers →
+    ∀ cap u, readLimits p workers entry = .ok cap u → live u →
+      At (NU8ParallelPool.create (Parallel.Plan.ofPrepared session (Setup.realization p) cap c plan))
+        u (fun _ t => live t)
+  report : ∀ pool u, PoolAt p session c plan entry (some pool) u → Live live pool.report
   coins : NU8Report.Document
   coinReport : TypedCoinReport.reportDocument s!"{session}:{c.original.input.job}" c.prepared.request.parent
     c.prepared.proposal = .ok coins
   scripts : NU8Transparent.Collected
   scriptRows : scripts.answers = r.scripts ∧ scripts.old = r.old
-  scriptDelivery : ∀ pool, poolOK pool →
-    Service live (a.scripts p check session pool s!"{session}:{c.original.input.job}"
-      (Json.mkObj [("session",toJson session),("generation",toJson c.original.input.job),
-        ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)])
-      c oldLimit) (.ok scripts)
+  scriptDelivery : ∀ pool cap s, ScriptsAt a p session c plan entry pool coins cap s → live s →
+    At (a.scripts p check session pool (collectorId session c) (collectorOrigin session c) c cap)
+      s (fun out t => out = .ok scripts ∧ live t)
   scriptReadback : Transparent.scriptCheck p.scripts.legacy.script r.scripts r.old = true
   rows : List Json
-  bundleDelivery : ∀ pool, poolOK pool → ∀ trace,
-    Service live (a.bundles p check session pool limits plan trace) (.ok (r.shielded,rows))
+  bundleDelivery : ∀ pool limits trace s, BundleAt a p check session c plan entry pool coins scripts limits trace s →
+    live s → At (a.bundles p check session pool limits plan trace) s
+      (fun out t => out = .ok (r.shielded,rows) ∧ live t)
   preGate : Setup.preGate p check session plan r.shielded = .ok ()
-  recoveryDelivery : ∀ pool, poolOK pool → ∀ trace,
-    Service live (a.recovery p check session pool c trace) (.ok r.recovery)
+  recoveryDelivery : ∀ pool trace s, RecoveryAt a p check session c plan entry pool coins scripts (r.shielded,rows) trace s →
+    live s → At (a.recovery p check session pool c trace) s (fun out t => out = .ok r.recovery ∧ live t)
   postGate : Setup.earlyGate p check = false → p.localSinsemilla = true →
     (RedPallas.inspect plan r.shielded).result = .ok ()
 
-private theorem collector_body {live a p check session c plan r} (refs : References live)
-    (d : Delivery live a p check session c plan r)
+private theorem collector_body {live a p check session c plan r entry} (refs : References live)
+    (d : Delivery live a p check session c plan r entry)
     (checked : ∃ ledger, Transparent.check c.prepared p.scripts.pq.identity r.scripts r.old = .ok ledger)
-    (pool : Option NU8ParallelPool.Pool) (owned : d.poolOK pool) :
-    Service live (NU8Acceptance.collectWithGate (a.engines p check session pool) p session a.log
-      (a.gate p check session) c plan) (.ok r) := by
+    (pool : Option NU8ParallelPool.Pool) {s : World} (owned : PoolAt p session c plan entry pool s)
+    (hs : live s) :
+    At (NU8Acceptance.collectWithGate (a.engines p check session pool) p session a.log
+      (a.gate p check session) c plan) s (fun value t => value = .ok r ∧ live t) := by
   obtain ⟨ledger,done⟩ := checked
   have scriptsOk : (Transparent.checkLocal p.scripts.legacy.script c.prepared p.scripts.pq.identity
       d.scripts.answers d.scripts.old).mapError transparentError = .ok ledger := by
@@ -353,116 +434,133 @@ private theorem collector_body {live a p check session c plan r} (refs : Referen
       simp only [Setup.preGate,hc] at gateResult
       simp only [Setup.gate,hc,gateResult]
       exact Service.pure live (.ok () : Except Failure Unit)
-  intro s hs
-  unfold NU8Acceptance.collectWithGate NU8Acceptance.withTransparent NU8Acceptance.logScope
+  unfold NU8Acceptance.collectWithGate NU8Acceptance.withTransparent
   simp only [d.coinReport]
-  apply At.bind (p := fun _ t => live t)
-  · unfold NU8Acceptance.Log.document
+  have scopeLog : At (NU8Acceptance.logScope a.log (collectorOrigin session c) c d.coins) s
+      (fun _ t => live t) := by
+    unfold NU8Acceptance.logScope NU8Acceptance.Log.document
     io_ref refs at s using hs; intro _ t ht
     exact refs.modify _ _ t ht
-  intro _ t ht
-  apply (d.oldRead t ht).bind
-  intro cap u ⟨hcap,hu⟩
-  subst cap
-  apply (d.scriptDelivery pool owned u hu).bind
-  intro rows v ⟨hrows,hv⟩
+  apply (At.capture scopeLog).bind
+  intro ⟨⟩ t ⟨logged,ht⟩
+  apply (At.capture (refs.read p.oldTranscriptLimit t ht)).bind
+  intro cap u ⟨read,hu⟩
+  have scriptsAt : ScriptsAt a p session c plan entry pool d.coins cap u :=
+    ⟨s,t,owned,logged,read⟩
+  apply (At.capture (d.scriptDelivery pool cap u scriptsAt hu)).bind
+  intro rows v ⟨ranScripts,hrows,hv⟩
   subst rows
   simp only [pure_bind,join_when,join_unless]
-  apply At.bind (p := fun _ t => live t)
-  · split <;> first | exact refs.write _ _ v hv | exact At.pure hv
-  intro _ w hw
-  refine At.bind (act := pure d.scripts) (p := fun t u => t = d.scripts ∧ live u)
-    (At.pure ⟨rfl,hw⟩) ?_
-  intro transcript u ⟨exactRows,hu⟩
-  subst transcript
-  apply At.bind (p := fun _ t => live t)
-  · unfold NU8Acceptance.logTransparent NU8Acceptance.Log.document
-    io_ref refs at u using hu; intro _ t ht
+  have oldReset : At (resetOld p d.scripts.old) v (fun _ t => live t) := by
+    unfold resetOld
+    split <;> first | exact refs.write _ _ v hv | exact At.pure hv
+  apply (At.capture oldReset).bind
+  intro ⟨⟩ w ⟨resetDone,hw⟩
+  rw [io_pure_bind]
+  have recordScripts : At (NU8Acceptance.logTransparent a.log d.scripts) w (fun _ t => live t) := by
+    unfold NU8Acceptance.logTransparent NU8Acceptance.Log.document
+    io_ref refs at w using hw; intro _ t ht
     exact refs.modify _ _ t ht
-  intro _ z hz
+  apply (At.capture recordScripts).bind
+  intro ⟨⟩ z ⟨scriptLogged,hz⟩
   try simp only [scriptsOk]
-  io_ref refs at z using hz; intro trace a₁ h₁
-  apply (d.limitsRead a₁ h₁).bind
-  intro limits a₂ ⟨hlimits,h₂⟩
-  subst limits
+  apply (At.capture (refs.alloc ([] : List Json) z hz)).bind
+  intro trace a₁ ⟨allocated,h₁⟩
+  apply (At.capture (refs.read p.shieldedLimits a₁ h₁)).bind
+  intro limits a₂ ⟨limitsRead,h₂⟩
   try simp only [join_unless]
-  apply At.bind (p := fun _ t => live t)
-  · split <;> first | exact refs.write _ _ a₂ h₂ | exact At.pure h₂
-  intro _ a₃ h₃
-  apply (d.bundleDelivery pool owned trace a₃ h₃).bind
-  intro reply a₄ ⟨hreply,h₄⟩
+  have reset : At (resetMixed p plan) a₂ (fun _ t => live t) := by
+    unfold resetMixed
+    split <;> first | exact refs.write _ _ a₂ h₂ | exact At.pure h₂
+  apply (At.capture reset).bind
+  intro ⟨⟩ a₃ ⟨limitsReset,h₃⟩
+  have bundleAt : BundleAt a p check session c plan entry pool d.coins d.scripts limits trace a₃ :=
+    ⟨cap,_,v,w,z,a₁,a₂,scriptsAt,ranScripts,resetDone,scriptLogged,allocated,limitsRead,limitsReset⟩
+  apply (At.capture (d.bundleDelivery pool limits trace a₃ bundleAt h₃)).bind
+  intro reply a₄ ⟨ranBundle,hreply,h₄⟩
   subst reply
-  io_ref refs at a₄ using h₄; intro rows a₅ h₅
+  apply (At.capture (refs.read trace a₄ h₄)).bind
+  intro rows a₅ ⟨buffered,h₅⟩
   simp only [pure_bind,join_when,join_unless]
-  apply At.bind (p := fun _ t => live t)
-  · split <;> first | exact refs.modify _ _ a₅ h₅ | exact At.pure h₅
-  intro _ a₆ h₆
+  have bufferedLog : At (noteBuffered a.log rows) a₅ (fun _ t => live t) := by
+    unfold noteBuffered
+    split <;> first | exact refs.modify _ _ a₅ h₅ | exact At.pure h₅
+  apply (At.capture bufferedLog).bind
+  intro ⟨⟩ a₆ ⟨bufferLogged,h₆⟩
   try simp only [io_pure_bind,join_when,join_unless]
-  apply At.bind (p := fun _ t => live t)
-  · split <;> first | exact refs.modify _ _ a₆ h₆ | exact At.pure h₆
-  intro _ a₇ h₇
-  apply (gate a₇ h₇).bind
-  intro verdict a₈ ⟨hverdict,h₈⟩
+  have emptyLog : At (noteEmpty a.log d.rows) a₆ (fun _ t => live t) := by
+    unfold noteEmpty
+    split <;> first | exact refs.modify _ _ a₆ h₆ | exact At.pure h₆
+  apply (At.capture emptyLog).bind
+  intro ⟨⟩ a₇ ⟨emptyLogged,h₇⟩
+  apply (At.capture (gate a₇ h₇)).bind
+  intro verdict a₈ ⟨ranGate,hverdict,h₈⟩
   subst verdict
-  io_ref refs at a₈ using h₈; intro trace a₉ h₉
-  apply (d.recoveryDelivery pool owned trace a₉ h₉).bind
+  apply (At.capture (refs.alloc ([] : List Json) a₈ h₈)).bind
+  intro recoveryTrace a₉ ⟨opened,h₉⟩
+  have recoveryAt : RecoveryAt a p check session c plan entry pool d.coins d.scripts
+      (r.shielded,d.rows) recoveryTrace a₉ :=
+    ⟨limits,trace,a₃,a₄,rows,a₅,a₆,a₇,a₈,bundleAt,ranBundle,buffered,bufferLogged,emptyLogged,ranGate,opened⟩
+  apply (d.recoveryDelivery pool recoveryTrace a₉ recoveryAt h₉).bind
   intro recovered a₁₀ ⟨hrecovered,h₁₀⟩
   subst recovered
   io_ref refs at a₁₀ using h₁₀; intro _ a₁₁ h₁₁
   io_ref refs at a₁₁ using h₁₁; intro _ a₁₂ h₁₂
   exact At.pure ⟨by cases r; simp [Except.map,d.scriptRows.1,d.scriptRows.2],h₁₂⟩
 
-private theorem collector_service {live a p check session c plan r} (refs : References live)
-    (d : Delivery live a p check session c plan r)
-    (checked : ∃ ledger, Transparent.check c.prepared p.scripts.pq.identity r.scripts r.old = .ok ledger) :
-    Service live (a.workerCollector p check session c plan) (.ok r) := by
+private theorem collector_service {live a p check session c plan r s} (refs : References live)
+    (d : Delivery live a p check session c plan r s)
+    (checked : ∃ ledger, Transparent.check c.prepared p.scripts.pq.identity r.scripts r.old = .ok ledger)
+    (hs : live s) :
+    At (a.workerCollector p check session c plan) s (fun value t => value = .ok r ∧ live t) := by
   rw [a.workerCollector_eq]
   unfold Setup.collector
   cases h : p.workers with
-  | none => exact collector_body refs d checked none (d.serial h)
+  | none => exact collector_body refs d checked none (.serial h) hs
   | some workers =>
-    intro s hs
-    have limits : Service live (NU8Acceptance.planLimits p workers)
-        { workers, oldTranscriptBytes := d.oldLimit, shielded := ⟨d.limits.requestBytes,d.limits.outputBytes,
-          d.limits.stderrBytes,d.limits.deadlineMs,d.limits.itemBound⟩ } := by
-      unfold NU8Acceptance.planLimits
-      apply Service.bind d.limitsRead
-      exact Service.bind d.oldRead (Service.pure live _)
-    apply (limits s hs).bind
-    intro limits u ⟨hlimits,hu⟩
-    subst limits
-    apply (d.pool workers h u hu).bind
-    intro pool v ⟨hv,owned⟩
-    apply at_finally (collector_body refs d checked (some pool) owned v hv)
+    have limits : At (readLimits p workers) s (fun _ t => live t) := by
+      unfold readLimits NU8Acceptance.planLimits
+      io_ref refs at s using hs; intro _ u hu
+      io_ref refs at u using hu; intro _ v hv
+      exact At.pure hv
+    apply (At.capture limits).bind
+    intro limits u ⟨read,hu⟩
+    apply (At.capture (d.pool workers h limits u read hu)).bind
+    intro pool v ⟨opened,hv⟩
+    have owned : PoolAt p session c plan s (some pool) v := .parallel h read opened
+    apply at_finally (collector_body refs d checked (some pool) owned hv)
     intro result w ⟨same,hw⟩
-    apply (d.report pool owned w hw).bind
+    apply (d.report pool v owned w hw).bind
     intro _ z hz
     exact (refs.modify _ _ z hz).weaken fun _ _ ht => ⟨same,ht⟩
 
-theorem Delivery.realize {live a p check session c plan r rows} (refs : References live)
-    (d : Delivery live a p check session c plan r)
-    (checked : ∃ ledger, Transparent.check c.prepared p.scripts.pq.identity r.scripts r.old = .ok ledger) :
-    Service live ((a.backend p check session rows).collect c plan) (.ok r) := by
-  have raw := collector_service refs d checked
+theorem Delivery.realize {live a p check session c plan r rows s} (refs : References live)
+    (d : Delivery live a p check session c plan r s)
+    (checked : ∃ ledger, Transparent.check c.prepared p.scripts.pq.identity r.scripts r.old = .ok ledger)
+    (hs : live s) :
+    At ((a.backend p check session rows).collect c plan) s (fun value t => value = .ok r ∧ live t) := by
+  have raw := collector_service refs d checked hs
   unfold Setup.backend
   cases gate : Setup.earlyGate p check with
   | true =>
     simpa only [gate,↓reduceIte,Setup.actionTree] using (show
-        Service live ((a.actionTree p (a.base p check session)).collect c plan) (.ok r) from
+        At ((a.actionTree p (a.base p check session)).collect c plan) s (fun value t => value = .ok r ∧ live t) from
       by unfold Setup.actionTree Setup.base; split <;> split <;> exact raw)
   | false =>
     cases sinsemilla : p.localSinsemilla with
     | false =>
       simpa only [gate,sinsemilla,Bool.false_eq_true,↓reduceIte] using (show
-        Service live ((a.base p check session).collect c plan) (.ok r) from
+        At ((a.base p check session).collect c plan) s (fun value t => value = .ok r ∧ live t) from
           by unfold Setup.base; split <;> exact raw)
     | true =>
       simp only [gate,sinsemilla,Bool.false_eq_true,↓reduceIte,ProtocolSinsemilla.backend,
         ProtocolSinsemilla.withLocalTree,RedPallas.withObserver,RedPallas.collect]
-      have base : Service live ((a.base p check session).collect c plan) (.ok r) := by
+      have base : At ((a.base p check session).collect c plan) s (fun value t => value = .ok r ∧ live t) := by
         unfold Setup.base
         split <;> exact raw
-      apply Service.bind base
+      apply base.bind
+      intro value u ⟨got,hu⟩
+      subst value
       have observe : Service live
           (rows.elim (fun _ => pure ()) NU8RedPallas.observe (RedPallas.inspect plan r.shielded).observations) () := by
         cases rows with
@@ -471,7 +569,10 @@ theorem Delivery.realize {live a p check session c plan r rows} (refs : Referenc
           simp only [Option.elim,NU8RedPallas.observe]
           intro s hs
           exact (refs.write _ _ s hs).weaken (fun _ _ h => ⟨rfl,h⟩)
-      exact Service.bind observe (by rw [d.postGate gate sinsemilla]; exact Service.pure live (.ok r : Except Failure Answers))
+      apply (observe u hu).bind
+      intro _ v ⟨_,hv⟩
+      rw [d.postGate gate sinsemilla]
+      exact At.pure ⟨rfl,hv⟩
 
 /-- Pure condition of the actual local profile wrapper. It is not a
 successful-tree or validator premise. -/
@@ -488,21 +589,63 @@ private theorem checked_run {p : NU8Acceptance.Providers} {q : Scope} {validate 
   | false => simpa only [h,Bool.false_eq_true,↓reduceIte] using ok
   | true => simpa only [h,↓reduceIte,ProtocolPedersen.withProfile,profile h] using ok
 
-/-- These facts concern allocation, not header authorization. The tree
-round must be paired and its concrete coordinate representable. `close` is
-proved below from the three actual provider shutdown subeffects. -/
+/-- Passive setup and cleanup effects. Allocating a tree round is a
+state transition and deliberately not a member of this invariant. -/
 structure Effects (p : NU8Acceptance.Providers) (live : World → Prop) where
   refs : References live
-  round : Nat
-  roundWidth : round < 2 ^ 64
-  saplingRound : Service live p.sapling.allocateJob (.ok round)
-  actionRound : Service live p.action.allocateJob (.ok round)
   stopScripts : Live live (NU8PolicyProviders.stop p.scripts)
   stopSapling : Live live p.sapling.stop
   stopAction : Live live p.action.stop
 
 private theorem Effects.close (effects : Effects p live) : Live live (NU8Acceptance.close p) :=
   live_close effects.stopScripts effects.stopSapling effects.stopAction
+
+/-- The actual serial allocations for a single attempt. The result is not
+available again from the post-world; a retry must supply its own transition. -/
+structure RoundSetup (p : NU8Acceptance.Providers) (live : World → Prop) (s : World) (job : Nat) where
+  width : job < 2 ^ 64
+  middle : World
+  finish : World
+  sapling : p.sapling.allocateJob s = .ok (.ok job) middle
+  action : p.action.allocateJob middle = .ok (.ok job) finish
+  ready : live finish
+
+/-- The pure initialization data is part of the attempt, not a second choice
+of original owner, source or context. -/
+private def initialLog (q : Scope) (job : Nat) : NU8Acceptance.Fields :=
+  [("generation",toJson q.input.job),("treeJob",toJson job),
+    ("profile",.str q.before.profile.profileSha256),("receivedAt",toJson q.receivedAt),
+    ("height",toJson (q.before.height + 1)),("parent",.str q.before.tip.displayHex)]
+
+/-- Exact initializations of the cells used by the worker's backend. -/
+def Setup.allocate (q : Scope) (job : Nat) : IO Setup := do
+  let s ← IO.mkRef #[]
+  let a ← IO.mkRef #[]
+  let stages ← IO.mkRef (#[] : Array String)
+  let log ← NU8Acceptance.Log.create (initialLog q job)
+  let jubjub ← IO.mkRef #[]
+  let localSapling ← IO.mkRef #[]
+  let pallas ← IO.mkRef #[]
+  pure ⟨job,s,a,stages,log,jubjub,localSapling,pallas⟩
+
+/-- Bind a proof context to the actual paired round and the actual per-attempt
+cells. The optional RedPallas observations are allocated only on their route. -/
+structure SetupReach (p : NU8Acceptance.Providers) (live : World → Prop) (q : Scope)
+    (entry : World) (job : Nat) (a : Setup) (s : World) : Prop where
+  allocated : ∃ rounds : RoundSetup p live entry job, Setup.allocate q job rounds.finish = .ok a s
+  job_eq : a.job = job
+
+inductive ObservationAt (p : NU8Acceptance.Providers) (check : Action) :
+    World → Option (IO.Ref Json) → World → Prop where
+  | plain (skip : Setup.earlyGate p check = true ∨ p.localSinsemilla = false) : ObservationAt p check s none s
+  | post (chosen : Setup.earlyGate p check = false ∧ p.localSinsemilla = true)
+      (allocated : (IO.mkRef (Json.arr #[]) : IO (IO.Ref Json)) s = .ok rows t) :
+      ObservationAt p check s (some rows) t
+
+private theorem bind_at_ok {x : IO α} {next : α → IO β} {s : World} {a : α} {t : World}
+    (ran : x s = .ok a t) : (x >>= next) s = next a t := by
+  change EST.bind x next s = _
+  simp only [EST.bind,ran]
 
 syntax "attempt_tail " term " recording " term " into " term " at " term " with " term " and " term : tactic
 
@@ -538,9 +681,10 @@ local macro "attempt_diag " result:ident " at " state:ident " using " hl:ident "
 /-- The primitive output of the selected core, abstracted only within the
 adapter proof. Public entrypoints discharge it with the core's theorems. -/
 private def Core (live : World → Prop) (p : NU8Acceptance.Providers) (action : Action) (session : Nat)
-    (q : Scope) (job : Nat) (P : Except Failure (Ready q) → Prop) : Prop :=
-  ∀ (a : Setup) (observations : Option (IO.Ref Json)), a.job = job → ∀ s, live s →
-    At (validateM (a.backend p action session observations) q) s (fun r t => live t ∧ P r)
+    (q : Scope) (entry : World) (job : Nat) (P : Except Failure (Ready q) → Prop) : Prop :=
+  ∀ (a : Setup) u, SetupReach p live q entry job a u →
+    ∀ observations s, ObservationAt p action u observations s → live s →
+      At (validateM (a.backend p action session observations) q) s (fun r t => live t ∧ P r)
 
 set_option maxHeartbeats 1500000 in
 /-- Ordinary selection does not enter the batch collector. The native or
@@ -549,34 +693,50 @@ all observations stay at the exact worlds where they were produced. -/
 private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {session traces record q s live P}
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false)
     (noCompare : p.redpallas = none)
-    (profile : Profile p q) (e : Effects p live) (core : Core live p check session q e.round P)
-    (output : RecordOutput live record)
-    (initial : live s) : At (NU8Acceptance.attemptWithAction p session traces id none
+    (profile : Profile p q) (e : Effects p live) {job : Nat} (rounds : RoundSetup p live s job)
+    (core : Core live p check session q s job P) (output : RecordOutput live record) :
+    At (NU8Acceptance.attemptWithAction p session traces id none
       (check.map fun c => (c,none)) q record) s (fun r t => live t ∧ P r) := by
   unfold NU8Acceptance.attemptWithAction
   dsimp only
   simp only [noConflict,Bool.false_eq_true,↓reduceIte]
-  apply (e.saplingRound s initial).bind
-  intro saplingJob s₁ ⟨hsapling,l₁⟩
-  subst saplingJob
-  apply (e.actionRound s₁ l₁).bind
-  intro actionJob s₂ ⟨haction,l₂⟩
-  subst actionJob
+  refine At.bind (p := fun j u => j = .ok job ∧ u = rounds.middle)
+    ⟨_,_,rounds.sapling,rfl,rfl⟩ ?_
+  rintro _ _ ⟨rfl,rfl⟩
+  refine At.bind (p := fun j u => j = .ok job ∧ u = rounds.finish)
+    ⟨_,_,rounds.action,rfl,rfl⟩ ?_
+  rintro _ _ ⟨rfl,rfl⟩
+  let s₂ := rounds.finish
+  have l₂ := rounds.ready
   simp only [BEq.rfl,↓reduceIte]
-  io_ref e.refs at s₂ using l₂; intro sapling s₃ l₃
-  io_ref e.refs at s₃ using l₃; intro action s₄ l₄
-  io_ref e.refs at s₄ using l₄; intro stages s₅ l₅
-  apply (log_alloc e.refs _ s₅ l₅).bind; intro log s₆ l₆
-  io_ref e.refs at s₆ using l₆; intro jubjub s₇ l₇
-  io_ref e.refs at s₇ using l₇; intro localSapling s₈ l₈
-  io_ref e.refs at s₈ using l₈; intro pallas s₉ l₉
-  let a : Setup := ⟨e.round,sapling,action,stages,log,jubjub,localSapling,pallas⟩
-  have use (rows : Option (IO.Ref Json)) (t : World) (available : live t) :=
-    checked_run profile (core a rows rfl t available)
+  apply (At.capture (e.refs.alloc (#[] : Array Json) s₂ l₂)).bind
+  intro sapling s₃ ⟨rS,l₃⟩
+  apply (At.capture (e.refs.alloc (#[] : Array Json) s₃ l₃)).bind
+  intro action s₄ ⟨rA,l₄⟩
+  apply (At.capture (e.refs.alloc (#[] : Array String) s₄ l₄)).bind
+  intro stages s₅ ⟨rStages,l₅⟩
+  apply (At.capture (log_alloc e.refs _ s₅ l₅)).bind
+  intro log s₆ ⟨rLog,l₆⟩
+  apply (At.capture (e.refs.alloc (#[] : Array Json) s₆ l₆)).bind
+  intro jubjub s₇ ⟨rJ,l₇⟩
+  apply (At.capture (e.refs.alloc (#[] : Array Json) s₇ l₇)).bind
+  intro localSapling s₈ ⟨rLS,l₈⟩
+  apply (At.capture (e.refs.alloc (#[] : Array Json) s₈ l₈)).bind
+  intro pallas s₉ ⟨rP,l₉⟩
+  let a : Setup := ⟨job,sapling,action,stages,log,jubjub,localSapling,pallas⟩
+  have allocated : Setup.allocate q job s₂ = .ok a s₉ := by
+    unfold Setup.allocate initialLog
+    rw [bind_at_ok rS,bind_at_ok rA,bind_at_ok rStages,bind_at_ok rLog,
+      bind_at_ok rJ,bind_at_ok rLS,bind_at_ok rP]
+    rfl
+  have reached : SetupReach p live q s job a s₉ := ⟨⟨rounds,allocated⟩,rfl⟩
+  have use (rows : Option (IO.Ref Json)) (t : World) (started : ObservationAt p check s₉ rows t)
+      (available : live t) := checked_run profile (core a s₉ reached rows t started available)
   cases hc : check with
   | some ck =>
     simp only [hc,Option.map_some,Option.isSome_some,Option.isNone_some,Bool.false_and,Bool.true_or,↓reduceIte,id_eq]
-    have entered := use none s₉ l₉
+    have gateAt : Setup.earlyGate p check = true := by simp [Setup.earlyGate,hc]
+    have entered := use none s₉ (.plain (.inl gateAt)) l₉
     simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_some,Bool.true_or,↓reduceIte] at entered
     apply entered.bind
     intro result w ⟨hw,hr⟩
@@ -586,7 +746,8 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
       Bool.or_false]
     by_cases localAuth : (p.localRedJubjub || p.localSapling.isSome) = true
     · simp only [localAuth,↓reduceIte,EarlyReturn.runK]
-      have entered := use none s₉ l₉
+      have gateAt : Setup.earlyGate p check = true := by simp [Setup.earlyGate,hc,localAuth]
+      have entered := use none s₉ (.plain (.inl gateAt)) l₉
       simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,localAuth,Bool.true_or,↓reduceIte,
         a,Setup.actionTree,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,noCompare,
         Option.isNone_none,Bool.true_and,Bool.or_false] at entered
@@ -597,7 +758,8 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
       simp only [notLocal,Bool.false_eq_true,↓reduceIte]
       by_cases gate : NU8Acceptance.gateBeforeRecovery p = true
       · simp only [gate,↓reduceIte,EarlyReturn.runK]
-        have entered := use none s₉ l₉
+        have gateAt : Setup.earlyGate p check = true := by simp [Setup.earlyGate,hc,gate]
+        have entered := use none s₉ (.plain (.inl gateAt)) l₉
         simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,notLocal,gate,↓reduceIte,
           a,Setup.actionTree,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,noCompare,
           Option.isNone_none,Bool.true_and,Bool.or_false] at entered
@@ -609,7 +771,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
         cases h : p.localSinsemilla with
         | false =>
           simp only [h,↓reduceIte,Bool.false_eq_true,EarlyReturn.runK]
-          have entered := use none s₉ l₉
+          have entered := use none s₉ (.plain (.inr h)) l₉
           simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,notLocal,notGate,
             Bool.false_eq_true,h,↓reduceIte,a,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,
             noCompare,Option.isNone_none,Bool.true_and,Bool.or_false] at entered
@@ -618,8 +780,10 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
           attempt_diag result at w using hw, hr providers p, e recording record, output, traces
         | true =>
           simp only [h,↓reduceIte,EarlyReturn.runK,io_bind_assoc,ProtocolSinsemilla.validateM]
-          io_ref e.refs at s₉ using l₉; intro rows u hu
-          have entered := use (some rows) u hu
+          apply (At.capture (e.refs.alloc (Json.arr #[]) s₉ l₉)).bind
+          intro rows u ⟨made,hu⟩
+          have gateAt : Setup.earlyGate p check = false := by simp [Setup.earlyGate,hc,notLocal,notGate]
+          have entered := use (some rows) u (.post ⟨gateAt,h⟩ made) hu
           simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,notLocal,notGate,
             Bool.false_eq_true,h,↓reduceIte,a,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,
             noCompare,Option.isNone_none,Bool.true_and,Bool.or_false] at entered
@@ -630,14 +794,19 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
 /-- Snapshot the actual handle once. An installed but disabled owner does
 not reserve any batch tickets; no owner is manufactured for the default
 case. -/
-def Individual (p : NU8Acceptance.Providers) (live : World → Prop) : Prop :=
-  ∀ h, p.batch = some h → Service live (NU8BatchOwner.mode h) none
+def Individual (p : NU8Acceptance.Providers) (live : World → Prop) (s : World) : Prop :=
+  ∀ h, p.batch = some h →
+    At (NU8BatchOwner.mode h) s (fun mode t => mode = none ∧ live t)
+
+inductive Individual.Entered (p : NU8Acceptance.Providers) (s : World) : World → Prop where
+  | absent (selected : p.batch = none) : Entered p s s
+  | disabled (selected : p.batch = some h) (read : NU8BatchOwner.mode h s = .ok none t) : Entered p s t
 
 set_option maxHeartbeats 1500000 in
 private theorem selected_ordinary {p : NU8Acceptance.Providers} {check : Action}
     {session traces record q s live} {P : Except Failure (Ready q) → Prop} (noCompare : p.redpallas = none)
-    (individual : Individual p live) (initial : live s)
-    (body : ∀ t, live t → At (NU8Acceptance.attemptWithAction p session traces id none
+    (individual : Individual p live s) (initial : live s)
+    (body : ∀ t, Individual.Entered p s t → live t → At (NU8Acceptance.attemptWithAction p session traces id none
       (check.map fun c => (c,none)) q record) t (fun r u => live u ∧ P r)) :
     At (selectedWorker p check session traces record q) s (fun r t => live t ∧ P r) := by
   cases record with
@@ -646,58 +815,63 @@ private theorem selected_ordinary {p : NU8Acceptance.Providers} {check : Action}
     | none =>
       simp only [selectedWorker,NU8Acceptance.attemptAuthorized,NU8Acceptance.attemptSelected]
       cases h : p.batch with
-      | none => exact body s initial
+      | none => exact body s (.absent h) initial
       | some handle =>
         simp only [h]
-        apply (individual handle h s initial).bind
-        intro mode t ⟨disabled,ht⟩
+        apply (At.capture (individual handle h)).bind
+        intro mode t ⟨read,disabled,ht⟩
         subst mode
-        exact body t ht
+        exact body t (.disabled h read) ht
     | some check =>
       simp only [selectedWorker,NU8Acceptance.attemptAuthorized,noCompare,Option.isSome,Bool.false_eq_true,↓reduceIte]
       cases h : p.batch with
-      | none => exact body s initial
+      | none => exact body s (.absent h) initial
       | some handle =>
         simp only [h]
-        apply (individual handle h s initial).bind
-        intro mode t ⟨disabled,ht⟩
+        apply (At.capture (individual handle h)).bind
+        intro mode t ⟨read,disabled,ht⟩
         subst mode
-        exact body t ht
+        exact body t (.disabled h read) ht
   | some emit =>
     simp only [selectedWorker,NU8Acceptance.attemptRecordAuthorized,noCompare,Option.isSome,Bool.and_false,
       Bool.false_eq_true,↓reduceIte]
     cases h : p.batch with
-    | none => exact body s initial
+    | none => exact body s (.absent h) initial
     | some handle =>
       simp only [h]
-      apply (individual handle h s initial).bind
-      intro mode t ⟨disabled,ht⟩
+      apply (At.capture (individual handle h)).bind
+      intro mode t ⟨read,disabled,ht⟩
       subst mode
-      exact body t ht
+      exact body t (.disabled h read) ht
 
 /-- Production invocation with no opt-in quota use. The provider premises
 are on the exact selected header/tree primitives and ordered collectors,
 never on a returned `Ready` ticket. -/
-theorem individual_complete {p : NU8Acceptance.Providers} {check : Action} {m q x plan r session traces record s live}
+theorem individual_complete {p : NU8Acceptance.Providers} {check : Action} {m q x plan r session traces record s live job}
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
-    (profile : Profile p q) (e : Effects p live) (individual : Individual p live)
+    (profile : Profile p q) (e : Effects p live) (individual : Individual p live s)
+    (rounds : ∀ t, Individual.Entered p s t → RoundSetup p live t job)
     (source : Acceptance.Admitted m q x plan p.scripts.pq.identity r) (prior : Fidelity m q.before)
     (initialS : Zcash.Validation.Historical.SaplingTreeValidation.InitialRootAgreement m.pedersen q.before.profile)
     (initialM : Zcash.Validation.Historical.NoteTreeValidation.InitialRootAgreement m.sinsemilla)
     (time : Header.Eligible q x.block)
-    (primitives : ∀ (a : Setup) rows, a.job = e.round → Services live m (a.backend p check session rows) q x)
-    (collect : ∀ a c, Demanded q x c → Delivery live a p check session c plan r)
+    (primitives : ∀ entry, Individual.Entered p s entry → ∀ (a : Setup) u, SetupReach p live q entry job a u →
+      ∀ rows t, ObservationAt p check u rows t → Services live m (a.backend p check session rows) q x)
+    (collect : ∀ entry, Individual.Entered p s entry → ∀ (a : Setup) u, SetupReach p live q entry job a u →
+      ∀ rows t, ObservationAt p check u rows t → ∀ c, Demanded q x c →
+      ∀ v, CollectReached (a.backend p check session rows) q t c x.header v →
+      Delivery live a p check session c plan r v)
     (output : RecordOutput live record) (initial : live s) :
     At (selectedWorker p check session traces record q) s (fun result t =>
       live t ∧ ∃ out, result = .ok out ∧ out.after = x.after q.before) := by
   apply selected_ordinary noCompare individual initial
-  intro t ht
-  apply ordinary_run noConflict noCompare profile e _ output ht
-  intro a rows job u hu
-  refine ordinary_complete (primitives a rows job)
-    ((a.build_eq p check session rows).symm ▸ source) prior initialS initialM time ?_ hu
-  intro c demand
-  apply (collect a c demand).realize e.refs
+  intro entry entered _
+  apply ordinary_run noConflict noCompare profile e (rounds entry entered) _ output
+  intro a u reached rows t observed ht
+  refine ordinary_complete (primitives entry entered a u reached rows t observed)
+    ((a.build_eq p check session rows).symm ▸ source) prior initialS initialM time ?_ ht
+  intro c demand v hv opened
+  apply (collect entry entered a u reached rows t observed c demand v opened).realize e.refs _ hv
   rw [demand.prepared]
   exact ⟨_,AuthorizationProgress.transparent_complete source.obligations.modern source.obligations.resources
     source.obligations.historical⟩
@@ -705,9 +879,10 @@ theorem individual_complete {p : NU8Acceptance.Providers} {check : Action} {m q 
 /-- A reached header refusal keeps the original categorization even when
 the attempt runs local authorization. No collector or tree availability is
 needed for this prefix. -/
-theorem individual_header_refuses {p : NU8Acceptance.Providers} {check : Action} {q session traces record s live c f}
+theorem individual_header_refuses {p : NU8Acceptance.Providers} {check : Action} {q session traces record s live c f job}
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
-    (profile : Profile p q) (e : Effects p live) (individual : Individual p live)
+    (profile : Profile p q) (e : Effects p live) (individual : Individual p live s)
+    (rounds : ∀ t, Individual.Entered p s t → RoundSetup p live t job)
     (supported : Supported q) (staged : Economics.staged (Digest.send Digest.sha) q = .ok c)
     (observes : ∀ (a : Setup) rows stage, Service live ((a.backend p check session rows).milestone stage) ())
     (prepared : Header.prepare q c.prepared.block = .ok header)
@@ -718,9 +893,9 @@ theorem individual_header_refuses {p : NU8Acceptance.Providers} {check : Action}
     At (selectedWorker p check session traces record q) s (fun result t =>
       live t ∧ result = .error f) := by
   apply selected_ordinary noCompare individual initial
-  intro t ht
-  apply ordinary_run noConflict noCompare profile e _ output ht
-  intro a rows _ u hu
+  intro entry entered _
+  apply ordinary_run noConflict noCompare profile e (rounds entry entered) _ output
+  intro a _ _ rows u _ hu
   have refused : Service live (Header.checkM (a.backend p check session rows).header q c.prepared.block) (.error f) := by
     simp only [Header.checkM,prepared]
     exact Service.bind (received a rows) (by rw [classified]; exact Service.pure live (.error f : Except Failure HeaderRecord))
@@ -731,9 +906,10 @@ theorem individual_header_refuses {p : NU8Acceptance.Providers} {check : Action}
 The exact failure reaches the worker caller; no availability of trees,
 history, or publication is required. -/
 theorem individual_collect_refuses {p : NU8Acceptance.Providers} {check : Action}
-    {q session traces record s live c f w header reply}
+    {q session traces record s live c f w header reply job}
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
-    (profile : Profile p q) (e : Effects p live) (individual : Individual p live)
+    (profile : Profile p q) (e : Effects p live) (individual : Individual p live s)
+    (rounds : ∀ t, Individual.Entered p s t → RoundSetup p live t job)
     (supported : Supported q) (staged : Economics.staged (Digest.send Digest.sha) q = .ok c)
     (observes : ∀ (a : Setup) rows stage, Service live ((a.backend p check session rows).milestone stage) ())
     (prepared : Header.prepare q c.prepared.block = .ok header)
@@ -746,9 +922,9 @@ theorem individual_collect_refuses {p : NU8Acceptance.Providers} {check : Action
     At (selectedWorker p check session traces record q) s (fun result t =>
       live t ∧ result = .error f) := by
   apply selected_ordinary noCompare individual initial
-  intro t ht
-  apply ordinary_run noConflict noCompare profile e _ output ht
-  intro a rows _ u hu
+  intro entry entered _
+  apply ordinary_run noConflict noCompare profile e (rounds entry entered) _ output
+  intro a _ _ rows u _ hu
   have completed : Service live (Header.checkM (a.backend p check session rows).header q c.prepared.block) (.ok header) := by
     simp only [Header.checkM,prepared]
     exact Service.bind (received a rows) (by rw [checked]; exact Service.pure live (.ok header : Except Failure HeaderRecord))
@@ -760,9 +936,9 @@ refusal, before any check, owner begin, or recording callback. -/
 theorem individual_round_mismatch {p : NU8Acceptance.Providers} {check : Action}
     {session traces record s live q job paired}
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
-    (individual : Individual p live)
-    (sapling : Service live p.sapling.allocateJob (.ok job))
-    (action : Service live p.action.allocateJob (.ok paired))
+    (individual : Individual p live s)
+    (sapling : ∀ t, Individual.Entered p s t → At p.sapling.allocateJob t (fun j u => j = .ok job ∧
+      At p.action.allocateJob u (fun pairedJob v => pairedJob = .ok paired ∧ live v)))
     (different : (job == paired) = false)
     (stopScripts : Live live (NU8PolicyProviders.stop p.scripts))
     (stopSapling : Live live p.sapling.stop) (stopAction : Live live p.action.stop)
@@ -770,13 +946,13 @@ theorem individual_round_mismatch {p : NU8Acceptance.Providers} {check : Action}
     At (selectedWorker p check session traces record q) s
       (fun r t => live t ∧ r = .error (.provider "tree sessions")) := by
   apply selected_ordinary noCompare individual initial
-  intro t ht
+  intro t entered _
   unfold NU8Acceptance.attemptWithAction
   simp only [noConflict,Bool.false_eq_true,↓reduceIte]
-  apply (sapling t ht).bind
-  intro first u ⟨hfirst,hu⟩
+  apply (sapling t entered).bind
+  intro first u ⟨hfirst,action⟩
   subst first
-  apply (action u hu).bind
+  apply action.bind
   intro second v ⟨hsecond,hv⟩
   subst second
   simp only [different,Bool.false_eq_true,↓reduceIte]
@@ -787,28 +963,64 @@ def observedWorker (p : NU8Acceptance.Providers) (check : Action) (session : Nat
     (attempts : NU8Report.Attempts) : Retained.Checker IO :=
   NU8Acceptance.observedCheck p check session id attempts
 
+private def attemptedRow (session : Nat) (q : Scope) (checked : Except Failure (Ready q))
+    (record : Option NU8Report.AttemptRecord) : NU8Report.AttemptRecord :=
+  match record with
+  | some row => row
+  | none => ⟨Json.mkObj [
+    ("session",toJson session),("generation",toJson q.input.job),("height",toJson (q.before.height + 1)),
+    ("parent",toJson q.before.tip.displayHex),("receivedAt",toJson q.receivedAt),
+    ("profile",toJson q.before.profile.profileSha256),
+    ("earlySource",toJson (WireV7.Transport.encodeHex (Digest.sha q.input.cursor.bytes).val)),
+    ("status",toJson (match checked with | .error e => (NU8Acceptance.failure e).1 | .ok _ => "ok"))],[]⟩
+
+/-- Allocations made by the live acceptance wrapper before it enters the
+selected checker. -/
+def ObservedCells (s : World) (cell : IO.Ref (Option NU8Report.AttemptRecord))
+    (trace : IO.Ref (Array Json)) (entered : World) : Prop :=
+  ∃ middle, (IO.mkRef none : IO _) s = .ok cell middle ∧
+    (IO.mkRef #[] : IO _) middle = .ok trace entered
+
+/-- Diagnostic capacity is needed for exactly the selected attempt's row,
+after its real callback and record read. A refused attempt without a
+callback has the worker's own fallback row, not a proof-chosen diagnostic. -/
+def ObservedAt (p : NU8Acceptance.Providers) (check : Action) (session : Nat) (q : Scope)
+    (s : World) (row : NU8Report.AttemptRecord) (t : World) : Prop :=
+  ∃ (cell : IO.Ref (Option NU8Report.AttemptRecord)) (trace : IO.Ref (Array Json)) (v w : World)
+      (checked : Except Failure (Ready q)) (seen : Option NU8Report.AttemptRecord),
+    ObservedCells s cell trace v ∧
+    selectedWorker p check session trace (some (cell.set ∘ some)) q v = .ok checked w ∧
+    (cell.get : IO _) w = .ok seen t ∧ row = attemptedRow session q checked seen
+
 /-- The live acceptance adapter preserves the prescribed worker result
 when the actual attempt spool has capacity. Its callback writes only the
 allocated record; a record is not a second invocation. -/
 theorem observedCheck_records {live : World → Prop} {p : NU8Acceptance.Providers} {check : Action}
     {session attempts q s} {P : Except Failure (Ready q) → Prop}
     (refs : References live)
-    (attempt : ∀ (record : IO.Ref (Option NU8Report.AttemptRecord)) trace u, live u →
+    (attempt : ∀ (record : IO.Ref (Option NU8Report.AttemptRecord)) trace u, ObservedCells s record trace u → live u →
       RecordOutput live (some (record.set ∘ some)) →
       At (selectedWorker p check session trace (some (record.set ∘ some)) q) u
         (fun result t => live t ∧ P result))
-    (spool : ∀ row, Service live (attempts.record row) true)
+    (spool : ∀ row t, ObservedAt p check session q s row t → live t →
+      At (attempts.record row) t (fun accepted u => accepted = true ∧ live u))
     (initial : live s) :
     At (observedWorker p check session attempts q) s (fun r t => live t ∧ P r) := by
   unfold observedWorker NU8Acceptance.observedCheck
-  io_ref refs at s using initial; intro record u hu
-  io_ref refs at u using hu; intro trace v hv
+  apply (At.capture (refs.alloc (none : Option NU8Report.AttemptRecord) s initial)).bind
+  intro record u ⟨created,hu⟩
+  apply (At.capture (refs.alloc (#[] : Array Json) u hu)).bind
+  intro trace v ⟨traceCreated,hv⟩
   have write : RecordOutput live (some (record.set ∘ some)) :=
     fun row => refs.write record (some row)
-  apply (attempt record trace v hv write).bind
-  intro result w ⟨hl,hr⟩
-  io_ref refs at w using hl; intro _ t ht
-  apply (spool _ t ht).bind
+  have allocated : ObservedCells s record trace v := ⟨u,created,traceCreated⟩
+  apply (At.capture (attempt record trace v allocated hv write)).bind
+  intro result w ⟨ran,hl,hr⟩
+  apply (At.capture (refs.read record w hl)).bind
+  intro seen t ⟨read,ht⟩
+  have reached : ObservedAt p check session q s (attemptedRow session q result seen) t :=
+    ⟨record,trace,v,w,result,seen,allocated,ran,read,rfl⟩
+  apply (spool _ t reached ht).bind
   intro written _ ⟨done,available⟩
   subst written
   exact At.pure ⟨available,hr⟩

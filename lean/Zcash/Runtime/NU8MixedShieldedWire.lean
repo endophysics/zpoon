@@ -106,8 +106,14 @@ def schema (p : Zcash.Experimental.NU8.Policy.Prepared) : Job → Except String 
       | .protocol a => a.actions.length
     .ok ⟨count, Zcash.Runtime.WireV7.AuthorizationWire.requestOwned j⟩
 
+def prepareJob (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) (j : Job) :
+    Except String (Unit → Json) := do
+  let s ← schema p j
+  if s.items ≥ limits.itemBound then throw "unsupported"
+  return fun _ => s.payload none
+
 def requestJob (limits : Limits) (p : Zcash.Experimental.NU8.Policy.Prepared) (j : Job) : Except String Json :=
-  (schema p j).bind (Schema.request limits.itemBound)
+  (prepareJob limits p j).map (· ())
 
 def requests (p : Zcash.Experimental.NU8.Policy.Prepared) (r : OldRow) : Except String (List Json) :=
   r.pools.mapM fun pool => requestJob productionLimits p (.old r pool)
@@ -214,6 +220,13 @@ def Diagnostics.push (keep : Diagnostics) (request reply : Json) (bytes : Nat) :
     {keep with omitted := keep.omitted + 1}
   else
     ⟨Json.mkObj [("request",request),("response",reply)] :: keep.rows,n,0⟩
+
+def Diagnostics.append (keep : Diagnostics) (j : Json) : Diagnostics :=
+  if keep.omitted != 0 then {keep with omitted := keep.omitted + 1}
+  else
+    let n := keep.retained + extent j
+    if n > 8 * 1024 * 1024 then {keep with omitted := 1}
+    else ⟨j :: keep.rows,n,0⟩
 
 def Diagnostics.result (keep : Diagnostics) : List Json :=
   let tail := if keep.omitted == 0 then [] else [Json.mkObj [("omitted",toJson keep.omitted)]]
@@ -392,6 +405,17 @@ def collectChecked (limits : Limits) (native : String) (sources : List α)
 def mapDecoded (decode : Json → Except String β) :=
   fun (r : Except Refusal (Except String (List Json))) => r.map (·.bind (List.mapM decode))
 
+def readFileWith (fill : IO.FS.Handle → IO (Except Refusal Unit))
+    (limits : Limits) (sources : List α) (project : α → Except String Json)
+    (decode : Json → Except String β) (trace : IO.Ref (List Json)) :
+    IO (Except Refusal (Except String (List β))) :=
+  IO.FS.withTempFile fun file path => do
+    match ← fill file with
+    | .error e => return .error e
+    | .ok () =>
+      let cursor ← Cursor.openFile path
+      readBack limits sources project decode trace (fun _ => pure ()) cursor {}
+
 private def decodedRev (decode : Json → Except String β) (acc : List Json) :
     Except String (List β) := (acc.reverse.mapM decode).map List.reverse
 
@@ -465,6 +489,27 @@ private theorem temp_map (f : α → β) (action : IO.FS.Handle → System.FileP
   funext pair
   obtain ⟨h,p⟩ := pair
   exact final_map f (action h p) (IO.FS.removeFile p)
+
+theorem readFileWith_map (fill : IO.FS.Handle → IO (Except Refusal Unit))
+    (limits : Limits) (sources : List α) (project : α → Except String Json)
+    (decode : Json → Except String β) (trace : IO.Ref (List Json)) :
+    readFileWith fill limits sources project decode trace =
+      (do return mapDecoded decode (← readFileWith fill limits sources project Except.ok trace)) := by
+  unfold readFileWith
+  rw [← temp_map]
+  congr 1
+  funext file path
+  simp only [io_assoc]
+  apply congrArg (fun f => fill file >>= f)
+  funext opened
+  cases opened with
+  | error => rfl
+  | ok u =>
+    cases u
+    simp only [io_assoc]
+    apply congrArg (fun f => Cursor.openFile path >>= f)
+    funext cursor
+    exact readBack_map limits sources project decode trace _ cursor {}
 
 private theorem catch_map (f : α → β) (action : IO α) (handler : IO.Error → IO α) :
     tryCatch (do return f (← action)) (fun e => do return f (← handler e)) =
@@ -699,6 +744,41 @@ private theorem readLoop_complete
               cases tag
               simp only [CoveredExtent,retainedNeed,retainedExtent,List.map_cons,List.sum_cons] at fit ⊢
               omega
+
+theorem readBack_complete (limits : Limits) (sources : List α) (project : α → Except String Json)
+    (trace : IO.Ref (List Json)) (watch : Water → IO Unit) (cursor : Cursor) (water : Water)
+    {s r t} (returned : readBack limits sources project Except.ok trace watch cursor water s = .ok r t) :
+    CompleteRows sources.length r ∧ CoveredExtent (retainedNeed project sources) r := by
+  obtain ⟨count,fit,_⟩ := readLoop_complete project _ _ (readOne_present limits project trace watch)
+    (finish_good trace) sources {cursor,water} [] s r t returned
+  exact ⟨count,fit⟩
+
+theorem readFileWith_identity (fill : IO.FS.Handle → IO (Except Refusal Unit))
+    (limits : Limits) (sources : List α) (project : α → Except String Json)
+    (trace : IO.Ref (List Json)) {s r t}
+    (returned : readFileWith fill limits sources project Except.ok trace s = .ok r t) :
+    (∃ e, r = .error e) ∨ ∃ packets, r = .ok (.ok packets) ∧ packets.length = sources.length ∧
+      retainedExtent packets ≤ retainedNeed project sources := by
+  suffices safe : Returns (readFileWith fill limits sources project Except.ok trace)
+      (fun r => CompleteRows sources.length r ∧ CoveredExtent (retainedNeed project sources) r) by
+    obtain ⟨count,fit⟩ := safe s r t returned
+    cases r with
+    | error e => exact .inl ⟨e,rfl⟩
+    | ok inner => cases inner with
+      | error => exact count.elim
+      | ok packets => exact .inr ⟨packets,rfl,count,fit⟩
+  unfold readFileWith
+  apply io_temp
+  intro file path
+  apply io_then
+  intro opened
+  cases opened with
+  | error => exact io_return ⟨trivial,trivial⟩
+  | ok u =>
+    cases u
+    apply io_then
+    intro cursor s r t returned
+    exact readBack_complete limits sources project trace _ cursor {} returned
 
 theorem collectChecked_complete (limits : Limits) (native : String) (sources : List α)
     (project : α → Except String Json) (trace : IO.Ref (List Json)) (watch : Water → IO Unit)

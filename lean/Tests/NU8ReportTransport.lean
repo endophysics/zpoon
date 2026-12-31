@@ -17,7 +17,7 @@ private def require (condition : Bool) (reason : String) : IO Unit :=
 private def readField [FromJson α] (j : Json) (name : String) : IO α :=
   IO.ofExcept (j.getObjValAs? α name)
 
-private def outcome : Outcome := ⟨7,[48,12,91],"published",3,true⟩
+private def outcome : Outcome := ⟨7,[48,12,91],"published",3,true,some "publish"⟩
 
 private def reconstruct (width : {n : Nat // 0 < n ∧ n ≤ payloadBytes}) (body : Document) : IO (Json × Extent) := do
   let raw ← IO.mkRef ByteArray.empty
@@ -31,7 +31,8 @@ private def reconstruct (width : {n : Nat // 0 < n ∧ n ≤ payloadBytes}) (bod
     match event with
     | "outcome" =>
       require (n == 0 && (← readField j "owner") == outcome.owner &&
-        (← readField j "committed") && (← readField j "status") == outcome.status) "lost publication owner"
+        (← readField j "committed") && (← readField j "status") == outcome.status &&
+        (← readField j "operation") == outcome.operation) "lost publication owner or operation"
     | "chunk" =>
       let b ← IO.ofExcept (j.getObjVal? "hex" >>= decodeHex)
       require (n != 0 && (← readField (α := Nat) j "offset") == (← raw.get).size &&

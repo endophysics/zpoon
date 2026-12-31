@@ -116,11 +116,15 @@ theorem recorded_modern_readback {old p check memo attempts limit session q out}
     simp only [cap,↓reduceIte] at ran
     cases ran
   simp only [withinBudget,↓reduceIte] at ran
-  obtain ⟨traces,_,_,ran⟩ := returned_bind ran
-  obtain ⟨extra,_,_,ran⟩ := returned_bind ran
-  obtain ⟨result,done,entered,ran⟩ := returned_bind ran
-  obtain ⟨_,_,_,ran⟩ := returned_bind ran
-  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨pair,_,prepared,ran⟩ := returned_bind ran
+  unfold NU8Selection.observedModernPrepare at prepared
+  obtain ⟨traces,_,_,prepared⟩ := returned_bind prepared
+  obtain ⟨extra,_,_,prepared⟩ := returned_bind prepared
+  obtain ⟨result,done,entered,prepared⟩ := returned_bind prepared
+  obtain ⟨_,_,_,prepared⟩ := returned_bind prepared
+  obtain ⟨_,_,_,prepared⟩ := returned_bind prepared
+  have paired := (EST.Out.ok.inj prepared).1
+  subst pair
   obtain ⟨saved,_,_,ran⟩ := returned_bind ran
   cases saved
   · obtain ⟨_,_,_,ran⟩ := returned_bind ran

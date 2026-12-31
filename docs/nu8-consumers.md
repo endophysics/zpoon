@@ -55,6 +55,9 @@ to the entire invocation. `complete` is required even if a partial body parses.
 Standalone `--deployment` remains a one-response query.
 
 A checked candidate or progress on a private rebuild is not publication.
+Selection reports name `operation` on `publish` and `detach`. A successful
+detach retains the legacy status `checked` but **commits** the selected
+ancestor; a refused detach does not. Use `committed`, not `status` alone.
 A lost stream **after** a committed outcome means publication with incomplete
 observation, not a rejected block. Before an outcome, publication is unknown.
 Do not resubmit blindly. In a live acceptance session `observe` reads the
@@ -67,8 +70,11 @@ For an acceptance replacement send `switchBegin`, then ordered
 `switchDetach` handles and `switchBlock` inputs, ending with `switchEnd`
 or `switchCancel`. Use the same session and generation throughout the
 command. No staged input installs a private prefix. `--frame-bytes N`
-selects an input **record** limit; use a larger limit if necessary. Selection
-plans default to the exact number of replacement edges. An explicit
+selects an input **record** limit; use a larger limit if necessary. If a
+wrapper hides this option, pass `input_frame_bytes=N` to `Session`. Only
+a valid switch whose staging envelope fits is split. Other requests stay
+one command, so one refusal cannot leave a stray reply for `observe`.
+Selection plans default to the exact number of replacement edges. An explicit
 `capacity` remains an operational ceiling, separate from the attempt budget.
 
 For historical startup and retained V4 replay only, see

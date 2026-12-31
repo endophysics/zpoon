@@ -7,11 +7,13 @@ import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8ReportRefinement
 import Zcash.Runtime.NU8MonetaryReadback
+import Zcash.Experimental.NU8.Selection.Atomic
 import all Init.System.IO
 import all Init.System.ST
 
 namespace Zcash.Runtime.NU8ReportRefinement
-open NU8Report Zcash.Experimental.NU8.Acceptance
+open Lean NU8Report Zcash.Experimental.NU8.Acceptance
+open Zcash.Experimental.NU8.Selection (owner detach)
 
 private theorem acceptance_reply (basis : String) (r : NU8Prefix.Replay)
     (past : Zcash.Chain.Historical.Branch.Path) (result : NU8Acceptance.Result)
@@ -50,9 +52,8 @@ private theorem selection_report (r : NU8Prefix.Replay) (s : NU8Selection.Sessio
       deliver (NU8Selection.outcomeFrameData invocation s response) frameBytes
         (NU8Selection.reportDocument r s response attempts) := rfl
 
-/-- A full observation uses the selected book's exact typed state, recent
-monetary image, and owner (including its revision). Its commit bit denotes
-publication, not observation, checking or a mere change of controller data. -/
+/-- The selected book supplies the exact state and revision. The frame
+and logical report carry the same publication operation, when present. -/
 private theorem selection_snapshot (r : NU8Prefix.Replay) (s : NU8Selection.Session)
     (response : NU8Selection.Response) (rows diagnostics : Document) (invocation : Nat)
     (full : response.full = true) :
@@ -60,16 +61,81 @@ private theorem selection_snapshot (r : NU8Prefix.Replay) (s : NU8Selection.Sess
     let o := NU8Selection.outcomeFrameData invocation s response
     let fields := NU8Selection.reportFields r s response rows diagnostics
     o.invocation = invocation ∧ o.progress = response.progress ∧
-      (o.committed = true ↔ response.status = .published) ∧
+      o.committed = response.publication.committed ∧
+      fields.lookup "operation" = o.operation.map value ∧
       fields.lookup "owner" = some (value o.owner) ∧
       fields.lookup "progress" = some (value o.progress) ∧
       fields.lookup "status" = some (value o.status) ∧
       fields.lookup "state" = some (NU8Prefix.observe r active.image.phase) ∧
       fields.lookup "monetary" = some (NU8MonetaryReadback.image r.controller.active active.image) ∧
       fields.lookup "attempts" = some rows ∧ fields.lookup "diagnostics" = some diagnostics := by
-  simp only [NU8Selection.outcomeFrameData, NU8Selection.reportFields, full, ite_true,
-    decide_eq_true_eq]
-  exact ⟨True.intro,True.intro,True.intro,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+  simp only [NU8Selection.outcomeFrameData, NU8Selection.reportFields, full, ite_true]
+  refine ⟨True.intro,True.intro,True.intro,?_,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+  cases response.publication <;> rfl
+
+/-- The worker's exact, owner-checked detach command takes the same
+`detachResponse` branch as the publication-boundary proof below. -/
+private theorem selection_detach_command
+    {r : NU8Prefix.Replay} {s : NU8Selection.Session} {line : String}
+    {old providers attempts exchange tree memo action} {j : Json} {obj} {rank : Nat} {full : Bool}
+    (parsed : Json.parse line = .ok j) (canonical : j.compress = line)
+    (objectRead : j.getObj? = .ok obj) (size : obj.size = 4)
+    (current : (j.getObjVal? "owner" >>= NU8Selection.readOwner) = .ok (owner s.book))
+    (name : j.getObjValAs? String "op" = .ok "detach") (observed : j.getObjValAs? Bool "observe" = .ok full)
+    (target : j.getObjValAs? Nat "rank" = .ok rank) :
+    NU8Selection.operate r s line old providers attempts exchange tree memo action =
+      pure (NU8Selection.detachResponse s rank full) := by
+  simp [NU8Selection.operate, parsed, canonical, objectRead, size, current, name, observed, target]
+
+/-- A successful explicit undo publishes the returned ancestor book even
+though the legacy status is `checked`. A refusal retains the former book
+and its owner without claiming any commit. -/
+private theorem selection_detach_snapshot (before : NU8Selection.Session)
+    (rank invocation : Nat) (full : Bool) :
+    let selected := NU8Selection.detachResponse before rank full
+    let o := NU8Selection.outcomeFrameData invocation selected.1 selected.2
+    o.operation = some "detach" ∧ o.progress = 0 ∧
+    match detach before.book rank with
+    | .ok next =>
+      let key := owner next
+      selected.1.book = next ∧ selected.2.status = .checked ∧
+      o.owner = [key.session,key.generation,key.revision] ∧ o.committed = true
+    | .error status =>
+      let key := owner before.book
+      selected.1 = before ∧ selected.2.status = status ∧
+      o.owner = [key.session,key.generation,key.revision] ∧ o.committed = false := by
+  cases h : detach before.book rank <;>
+    simp [NU8Selection.detachResponse, h, NU8Selection.outcomeFrameData,
+      NU8Selection.PublicationEffect.operation, NU8Selection.PublicationEffect.committed]
+
+/-- The retained ancestor theorem determines the acknowledgement's exact
+session, fresh undo generation, and unchanged journal revision. -/
+private theorem selection_detach_ancestor_owner {v root next} (before : NU8Selection.Session)
+    (rank invocation : Nat) (full : Bool)
+    (history : Zcash.Experimental.NU8.Selection.Valid v root
+      before.book.current.session before.book.current.active)
+    (succeeded : detach before.book rank = .ok next) :
+    let selected := NU8Selection.detachResponse before rank full
+    let o := NU8Selection.outcomeFrameData invocation selected.1 selected.2
+    o.owner = [before.book.current.session,before.book.current.generation + 1,before.book.journal.revision] ∧
+      o.operation = some "detach" ∧ o.committed = true := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,session,generation,journal,_⟩ :=
+    Zcash.Experimental.NU8.Selection.Atomic.detach_success history succeeded
+  simp [NU8Selection.detachResponse, succeeded, NU8Selection.outcomeFrameData,
+    NU8Selection.PublicationEffect.operation, NU8Selection.PublicationEffect.committed,
+    owner, session, generation, journal]
+
+/-- The publish command's result uses the book returned by its rechecked
+replacement, not merely the requested ticket or the incumbent owner. -/
+private theorem selection_publish_snapshot (before : NU8Selection.Session)
+    (rank invocation : Nat) (full : Bool) (result : Zcash.Experimental.NU8.Selection.Result) :
+    let selected := NU8Selection.publishResponse before rank full result
+    let o := NU8Selection.outcomeFrameData invocation selected.1 selected.2
+    let key := owner result.book
+    selected.1.book = result.book ∧ o.owner = [key.session,key.generation,key.revision] ∧
+      o.operation = some "publish" ∧ (o.committed = true ↔ result.status = .published) := by
+  simp [NU8Selection.publishResponse, NU8Selection.outcomeFrameData,
+    NU8Selection.PublicationEffect.operation, NU8Selection.PublicationEffect.committed]
 
 private theorem selection_issued (r : NU8Prefix.Replay) (s : NU8Selection.Session)
     (response : NU8Selection.Response) (rows diagnostics : Document) (full : response.full = true) :

@@ -16,7 +16,7 @@ inductive Axis where
   | scratchBytes | retainedPlanBytes | requestBytes | peakRequestBytes | replyBytes | peakReplyBytes
   | recordBytes | recordEntries | attemptSpoolBytes | attemptSpoolEntries
   | batchTickets | batchGroupMembers
-  | observationBytes | observationFrameBytes | observationFrames
+  | observationBytes | observationPayloadBytes | observationFrameBytes | observationFrames
   | cancelEntries | replayEdges | work (axis : Attempt.UnitOfWork)
 
 def Vector := Axis → Nat
@@ -106,11 +106,68 @@ theorem Extent.member_peak {sizes : List Nat} {n : Nat} (occurrence : n ∈ size
     · exact Nat.le_max_left ..
     · exact (ih tail).trans (Nat.le_max_right ..)
 
+theorem Extent.peak_le_total (sizes : List Nat) : (ofSizes sizes).peakBytes ≤ (ofSizes sizes).bytes := by
+  induction sizes with
+  | nil => exact Nat.le_refl _
+  | cons n rest ih =>
+    change max n (ofSizes rest).peakBytes ≤ n + (ofSizes rest).bytes
+    exact max_le (Nat.le_add_right ..) (ih.trans (Nat.le_add_left ..))
+
 theorem Extent.rejected_prefix (pre : List Nat) (refused : Nat) (rest : List Nat) :
     (ofSizes (pre ++ [refused])).bytes ≤ (ofSizes (pre ++ refused :: rest)).bytes ∧
     (ofSizes (pre ++ [refused])).peakBytes ≤ (ofSizes (pre ++ refused :: rest)).peakBytes ∧
     (ofSizes (pre ++ [refused])).entries ≤ (ofSizes (pre ++ refused :: rest)).entries := by
   simpa only [List.append_assoc,List.singleton_append] using append_prefix (pre ++ [refused]) rest
+
+/-- Serial independent records: physical bytes and entries accumulate, but
+only one frame need occupy the producer's transient wire buffer. -/
+def Extent.serial (x y : Extent) : Extent :=
+  ⟨x.bytes + y.bytes, max x.peakBytes y.peakBytes, x.entries + y.entries⟩
+
+/-- Provider-specific costs, excluding command and public-report framing. -/
+structure ProviderExtent where
+  requests : Extent
+  replies : Extent
+  records : Extent
+
+def ProviderExtent.zero : ProviderExtent := ⟨⟨0,0,0⟩,⟨0,0,0⟩,⟨0,0,0⟩⟩
+
+def ProviderExtent.serial (x y : ProviderExtent) : ProviderExtent :=
+  ⟨x.requests.serial y.requests, x.replies.serial y.replies, x.records.serial y.records⟩
+
+def ProviderExtent.record (request reply retained : Nat) : ProviderExtent :=
+  ⟨⟨request,request,1⟩,⟨reply,reply,1⟩,⟨retained,retained,1⟩⟩
+
+def ProviderExtent.vector (p : ProviderExtent) : Vector
+  | .requestBytes => p.requests.bytes
+  | .peakRequestBytes => p.requests.peakBytes
+  | .replyBytes => p.replies.bytes
+  | .peakReplyBytes => p.replies.peakBytes
+  | .recordBytes => p.records.bytes
+  | .recordEntries => p.records.entries
+  | _ => 0
+
+theorem ProviderExtent.left (x y : ProviderExtent) : Covers (x.serial y).vector x.vector := by
+  intro axis
+  cases axis <;> simp [vector,serial,Extent.serial]
+
+theorem ProviderExtent.right (x y : ProviderExtent) : Covers (x.serial y).vector y.vector := by
+  intro axis
+  cases axis <;> simp [vector,serial,Extent.serial]
+
+/-- Every independently read command frame includes its LF. If a reader
+rejects its first oversized body, that body still contributes demand. -/
+def commandExtent (frames : List String) : Extent :=
+  Extent.ofSizes (frames.map fun line => line.utf8ByteSize + 1)
+
+theorem command_frame {frames : List String} {line : String} (reached : line ∈ frames) :
+    line.utf8ByteSize + 1 ≤ (commandExtent frames).peakBytes :=
+  Extent.member_peak (List.mem_map_of_mem reached)
+
+def commandNeed (frames : List String) : Vector
+  | .inputWireBytes => (commandExtent frames).bytes
+  | .inputFrameBytes => (commandExtent frames).peakBytes
+  | _ => 0
 
 /-- Extent contracts come from the individual producers. Shape and association
 come from their source relations, which are kept independently of sizes. -/
@@ -190,7 +247,7 @@ theorem replacement_work {m} {v : Replacement.Host m} {book key parents host}
 /-- The selected suffix is in chronological order and contains one fresh
 validation per original edge. No unobserved fork is part of this demand. -/
 def selectionReplay (s : Selection.Book) (tip : Selection.Tip) : Vector
-  | .replayEdges => (Selection.replacement s.current.active tip.path).length
+  | .replayEdges | .attemptSpoolEntries => (Selection.replacement s.current.active tip.path).length
   | .inputBytes => ((Selection.replacement s.current.active tip.path).map (·.block.source.raw.size)).sum
   | .cancelEntries => (Selection.handles s.current.active tip.path).length +
       (Selection.replacement s.current.active tip.path).length + 1

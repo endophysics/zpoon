@@ -174,25 +174,6 @@ private theorem join {P} (slots : List Slot)
           by simpa only [pushed,Array.toList_push,List.append_assoc,List.singleton_append] using kept,
           .cons selected rest⟩
 
-private theorem ordinary_schedule {session p limits localMode slots}
-    (built : schedule session p limits localMode LocalActionCheck.covers = .ok slots) :
-    slots.map (fun x => (x.job,x.position)) = (MixedShielded.jobs p).zipIdx ∧
-      ∀ slot ∈ slots, localMode = true → slot.job.pool = .sapling → slot.packet = none := by
-  unfold schedule at built
-  refine schedule_map (read := fun x => (x.job,x.position)) ?_ built
-  rintro ⟨j,i⟩ slot made
-  dsimp only at made
-  split at made
-  · cases made
-    exact ⟨rfl,fun _ _ => rfl⟩
-  · rename_i native
-    cases req : (NU8RedJubjub.request session p limits i j).mapError wireFailure with
-    | error => simp [req,bind,Except.bind] at made
-    | ok q =>
-      simp only [req,bind,Except.bind,pure,Except.pure,Except.ok.injEq] at made
-      subst slot
-      exact ⟨rfl,fun has pool => (native (by simp [has,pool])).elim⟩
-
 set_option maxHeartbeats 1000000 in
 /-- Read the actual slot loop, including the pooled branch and any selected
 Sapling checker. This is provenance, independent of the signature meaning. -/
@@ -201,104 +182,87 @@ theorem collected_joint {session pool observe keys localTrace verify reporter co
       (some (LocalActionCheck.covers,check verify session p reporter)) compare limits native p trace s =
         .ok (.ok (es,rows)) t) :
     CheckedBy verify es ∧ SaplingRows keys session p MixedShielded.Evidence.local? es := by
-  unfold runSelected at ran
-  simp only [Option.map_some,Option.getD_some,Option.isSome_map] at ran
-  cases made : schedule session p limits keys.isSome LocalActionCheck.covers with
-  | error err => simp only [made] at ran; cases ran
-  | ok slots =>
-    obtain ⟨order,noPacket⟩ := ordinary_schedule made
-    let P (slot : Slot) (e : MixedShielded.Evidence) :=
-      (∀ a, e.action? = some a → a.residual.checker = verify) ∧
-        SaplingResult keys session p slot.position slot.job e.local?
-    suffices aligned : Aligned P slots es by
-      refine ⟨aligned.all (fun _ _ h => h.1),?_⟩
-      intro i j e atJob atRow
-      have atZip : (MixedShielded.jobs p).zipIdx[i]? = some (j,i) := by
-        simp [List.getElem?_zipIdx,atJob]
-      obtain ⟨slot,same,seen⟩ := aligned.scheduleAt order atZip atRow
-      have eq := Prod.mk.inj same
-      simpa only [← eq.1,← eq.2] using seen.2
-    simp only [made] at ran
-    obtain ⟨encoded,u,ret,ran⟩ := returned_bind ran
-    change EST.Out.ok slots s = .ok encoded u at ret
-    cases ret
-    by_cases cap : NU8ParallelWire.admit limits.requestBytes 0
-        ((slots.filterMap fun x => x.packet.map fun q => (x.job,q)).map Prod.snd) = true <;>
-      simp only [cap,↓reduceIte] at ran
-    case' neg => cases ran
-    cases pool
-    case' some pool =>
-      iterate 2 obtain ⟨_,_,_,ran⟩ := returned_bind ran
-      obtain ⟨replies,_,_,ran⟩ := returned_bind ran
-      obtain ⟨_,_,_,ran⟩ := returned_bind ran
-      cases replies
-      case' error => cases ran
+  obtain ⟨slots,_,_,_,made,joined⟩ := NU8LocalSapling.runSelected_joined ran
+  simp only [Option.map_some,Option.getD_some,Option.isSome_map] at made
+  obtain ⟨order,noPacket⟩ := NU8LocalSapling.scheduled (show
+    schedule session p limits keys.isSome LocalActionCheck.covers = .ok slots from made)
+  let P (slot : Slot) (e : MixedShielded.Evidence) :=
+    (∀ a, e.action? = some a → a.residual.checker = verify) ∧
+      SaplingResult keys session p slot.position slot.job e.local?
+  suffices aligned : Aligned P slots es by
+    refine ⟨aligned.all (fun _ _ h => h.1),?_⟩
+    intro i j e atJob atRow
+    have atZip : (MixedShielded.jobs p).zipIdx[i]? = some (j,i) := by
+      simp [List.getElem?_zipIdx,atJob]
+    obtain ⟨slot,same,seen⟩ := aligned.scheduleAt order atZip atRow
+    have eq := Prod.mk.inj same
+    simpa only [← eq.1,← eq.2] using seen.2
+  unfold joinSelected at joined
+  simp only [Option.map_some] at joined
+  obtain ⟨ended,_,iterated,rest⟩ := returned_bind joined
+  suffices reached : (∃ err, ended.1 = some (.error err)) ∨
+      ended.1 = none ∧ ∃ answers, ended.2.2.2.1.toList = (#[] : Array MixedShielded.Evidence).toList ++ answers ∧
+        Aligned P slots answers by
+    rcases reached with ⟨err,closed⟩ | ⟨clear,answers,kept,source⟩
+    · simp only [closed] at rest; cases rest
+    · simp only [clear] at rest
+      split at rest <;> cases rest
+      simpa only [kept,Array.toList_empty,List.nil_append] using source
+  refine join slots _ ?_ rfl iterated
+  intro slot mem old w step z got
+  revert step z
+  change Returns _ w (Advance P slot old)
+  cases packetAt : slot.packet with
+  | none =>
+    by_cases sapling : (slot.job.pool == .sapling) = true
+    · simp only [sapling,↓reduceIte]
+      cases keys with
+      | none => exact pureReturn ⟨_,rfl⟩
+      | some k =>
+        simp only [Option.map_some]
+        refine through ?_
+        intro answer u received
+        cases answer with
+        | error e => exact pureReturn ⟨e,rfl⟩
+        | ok e =>
+          obtain ⟨a,rfl,checked⟩ := NU8LocalSapling.checked received (by simpa using sapling)
+          exact pureReturn ⟨_,rfl,rfl,⟨(by intro a hit; cases hit),fun _ => ⟨a,rfl,checked⟩⟩⟩
+    · simp only [sapling]
+      refine through ?_
+      intro answer u received
+      cases answer with
+      | error e => exact pureReturn ⟨e,rfl⟩
+      | ok e =>
+        exact pureReturn ⟨e,rfl,rfl,⟨fun _ => NU8BatchWire.actionChecker received,
+          fun pool => (sapling (by simp [pool])).elim⟩⟩
+  | some q =>
+    cases present : old.2.1
+    case' none => refine through ?_; intro packet _ _
+    case' some pending =>
+      cases pending
+      case' nil => exact pureReturn ⟨_,rfl⟩
+      case' cons disk pending => refine through ?_; intro packet _ _
     all_goals
-      obtain ⟨parallel,_,_,ran⟩ := returned_bind ran
-      obtain ⟨ended,_,iterated,rest⟩ := returned_bind ran
-      suffices reached : (∃ err, ended.1 = some (.error err)) ∨
-          ended.1 = none ∧ ∃ answers, ended.2.2.2.1.toList = (#[] : Array MixedShielded.Evidence).toList ++ answers ∧
-            Aligned P slots answers by
-        rcases reached with ⟨err,closed⟩ | ⟨clear,answers,kept,source⟩
-        · simp only [closed] at rest; cases rest
-        · simp only [clear] at rest
-          split at rest <;> cases rest
-          simpa only [kept,Array.toList_empty,List.nil_append] using source
-      refine join slots _ ?_ rfl iterated
-      intro slot mem old w step z got
-      revert step z
-      change Returns _ w (Advance P slot old)
-      cases packetAt : slot.packet with
-      | none =>
-        by_cases sapling : (slot.job.pool == .sapling) = true
-        · simp only [sapling,↓reduceIte]
-          cases keys with
-          | none => exact pureReturn ⟨_,rfl⟩
-          | some k =>
-            simp only [Option.map_some]
-            refine through ?_
-            intro answer u received
-            cases answer with
-            | error e => exact pureReturn ⟨e,rfl⟩
-            | ok e =>
-              obtain ⟨a,rfl,checked⟩ := NU8LocalSapling.checked received (by simpa using sapling)
-              exact pureReturn ⟨_,rfl,rfl,⟨(by intro a hit; cases hit),fun _ => ⟨a,rfl,checked⟩⟩⟩
-        · simp only [sapling]
-          refine through ?_
-          intro answer u received
-          cases answer with
-          | error e => exact pureReturn ⟨e,rfl⟩
-          | ok e =>
-            exact pureReturn ⟨e,rfl,rfl,⟨fun _ => NU8BatchWire.actionChecker received,
-              fun pool => (sapling (by simp [pool])).elim⟩⟩
-      | some q =>
-        cases present : old.2.1
-        case' none => refine through ?_; intro packet _ _
-        case' some pending =>
-          cases pending
-          case' nil => exact pureReturn ⟨_,rfl⟩
-          case' cons packet pending => refine pass ?_
-        all_goals
-          split
-          · refine through ?_; intro _ _ _
-            split
-            · rename_i e decoded
-              refine pass ?_
-              refine through ?_; intro decision _ _
-              cases decision with
-              | error f => exact pureReturn ⟨f,rfl⟩
-              | ok value =>
-                obtain ⟨notAction,notLocal⟩ := packet_origin decoded
-                refine pureReturn ⟨e,rfl,rfl,⟨by simp [notAction],?_⟩⟩
-                intro sapling
-                cases keys with
-                | none => exact notLocal
-                | some k =>
-                  have impossible := packetAt.symm.trans (noPacket slot mem rfl sapling)
-                  cases impossible
-            · exact pureReturn ⟨_,rfl⟩
-            · exact pureReturn ⟨_,rfl⟩
-          · exact pureReturn ⟨_,rfl⟩
+      split
+      · refine through ?_; intro _ _ _
+        split
+        · rename_i e decoded
+          refine pass ?_
+          refine through ?_; intro decision _ _
+          cases decision with
+          | error f => exact pureReturn ⟨f,rfl⟩
+          | ok value =>
+            obtain ⟨notAction,notLocal⟩ := packet_origin decoded
+            refine pureReturn ⟨e,rfl,rfl,⟨by simp [notAction],?_⟩⟩
+            intro sapling
+            cases keys with
+            | none => exact notLocal
+            | some k =>
+              have impossible := packetAt.symm.trans (noPacket slot mem rfl sapling)
+              cases impossible
+        · exact pureReturn ⟨_,rfl⟩
+        · exact pureReturn ⟨_,rfl⟩
+      · exact pureReturn ⟨_,rfl⟩
 
 theorem collected {session pool observe keys localTrace verify reporter compare limits native p trace s es rows t}
     (ran : runSelected session pool observe (Option.map (fun k => NU8LocalSapling.check k session p localTrace) keys)

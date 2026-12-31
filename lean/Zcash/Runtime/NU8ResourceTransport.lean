@@ -27,7 +27,7 @@ theorem request_of_project {p j k item} (l : Limits) (h : project p j = .ok (k,i
   | ok s =>
     simp [project,hs,bind,Except.bind,pure,Except.pure] at h
     obtain ⟨rfl,rfl⟩ := h
-    simp [requestJob,hs,Except.bind,Schema.request,Nat.not_le_of_lt small]
+    simp [requestJob,prepareJob,hs,bind,Except.bind,Nat.not_le_of_lt small,pure,Except.pure,Except.map]
 
 theorem requests_of_project {p} {jobs : List MixedShielded.Job} {rows : List (Nat × Lean.Json)} (l : Limits)
     (h : jobs.mapM (project p) = Except.ok rows)

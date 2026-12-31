@@ -883,7 +883,7 @@ private def outcomeFrameData (invocation : Nat) (result : Result) : NU8Report.Ou
   let outcome := result.outcome
   let c := outcome.published
   let status := outcome.failure.elim result.status ((·.1) ∘ failure)
-  ⟨invocation,[c.session,c.generation],status,outcome.progress,result.committed⟩
+  ⟨invocation,[c.session,c.generation],status,outcome.progress,result.committed,none⟩
 
 private def replyFields (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
     (result : Result) (rows diagnostics : Document) : List (String × Document) :=

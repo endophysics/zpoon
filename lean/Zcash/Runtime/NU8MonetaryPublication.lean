@@ -152,9 +152,15 @@ theorem recordedSelectorVisit {old providers action attempts memo budget session
   unfold recordedSelectionChecks NU8Selection.observedValidators at ran
   dsimp only at ran
   simp only [Nat.not_le.mpr entered,↓reduceIte] at ran
-  obtain ⟨traces,u,traceAllocated,ran⟩ := returned_bind ran
-  obtain ⟨extra,v,documentsAllocated,ran⟩ := returned_bind ran
-  obtain ⟨checked,_,called,ran⟩ := returned_bind ran
+  obtain ⟨pair,_,prepared,ran⟩ := returned_bind ran
+  unfold NU8Selection.observedModernPrepare at prepared
+  obtain ⟨traces,u,traceAllocated,prepared⟩ := returned_bind prepared
+  obtain ⟨extra,v,documentsAllocated,prepared⟩ := returned_bind prepared
+  obtain ⟨checked,_,called,prepared⟩ := returned_bind prepared
+  obtain ⟨_,_,_,prepared⟩ := returned_bind prepared -- attempt fields
+  obtain ⟨_,_,_,prepared⟩ := returned_bind prepared -- document fields
+  have paired := (EST.Out.ok.inj prepared).1
+  subst pair
   unfold NU8Selection.validators at called
   dsimp only at called
   simp only [Nat.not_le.mpr entered,↓reduceIte] at called
@@ -167,8 +173,6 @@ theorem recordedSelectorVisit {old providers action attempts memo budget session
     obtain ⟨_,_,_,ret⟩ := returned_bind after
     have same := (EST.Out.ok.inj ret).1
     refine ⟨⟨traces,extra,checked,u,v,z,traceAllocated,documentsAllocated,same ▸ run⟩,?_⟩
-    obtain ⟨_,_,_,ran⟩ := returned_bind ran -- attempt fields
-    obtain ⟨_,_,_,ran⟩ := returned_bind ran -- document fields
     obtain ⟨spooled,_,_,ran⟩ := returned_bind ran
     cases spooled
     · obtain ⟨_,_,_,done⟩ := returned_bind ran

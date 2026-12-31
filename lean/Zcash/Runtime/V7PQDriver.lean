@@ -80,6 +80,16 @@ def binding (id : String) (h : Header) (site : VM.Site) : Except String Json := 
     ("parameterHash", .str h.parameters), ("binarySha256", .str h.session.build.binarySha256),
     ("lockSha256", .str h.session.build.lockSha256)])
 
+def hashRequest (bound : Json) (double : Bool) (input : ByteArray) : Json :=
+  Json.mkObj [("binding", bound), ("operation", .str (if double then "hash256" else "sha256")),
+    ("input", hex input)]
+
+def verifyRequest (bound : Json) (h : Header) (key signature : ByteArray) : Json :=
+  Json.mkObj [("binding", bound), ("operation", .str "verify"), ("key", hex key),
+    ("signature", hex signature), ("message", hex h.input.message.val), ("context", hex h.ctx)]
+
+def replyCapacity (request : Json) : Nat := NU8Framing.extent request + 128
+
 /-- A fresh bounded child per reached operation. No successful partial frame,
 extra result, duplicate field, contradictory status, timeout or failing exit
 can select a VM continuation. A missing provider is distinct from rejection.
@@ -92,7 +102,7 @@ private def exchange (backend : Backend) (request : Json) (field : String) : Dri
       file.putStr (NU8Framing.line request)
       file.flush
       -- Exact full-request echo, one boolean or one 32-byte result, and LF.
-      let bound := NU8Framing.extent request + 128
+      let bound := replyCapacity request
       match ← NU8Framing.supervise #["-I","-S","-c",supervisor,
           "--pq-spool",toString bound,input.toString,output.toString,
           backend.native,backend.build.binarySha256,backend.build.lockSha256,backend.lockFile] with
@@ -117,8 +127,7 @@ def drive (backend : Backend) (id : String) (h : Header) (plan : VM.Plan)
   | .done result => return (calls.toList, result)
   | .hash site double input resume =>
     let .ok bound := binding id h site | throw "association"
-    let request := Json.mkObj [("binding", bound), ("operation", .str (if double then "hash256" else "sha256")),
-      ("input", hex input)]
+    let request := hashRequest bound double input
     let .ok output := decodeHex (← exchange backend request "output") | throw "malformed"
     unless output.size == 32 do throw "malformed"
     drive backend id h (resume output) (calls.push (receipt h (.hash site double input output)))
@@ -126,8 +135,7 @@ def drive (backend : Backend) (id : String) (h : Header) (plan : VM.Plan)
     let .ok bound := binding id h site | throw "association"
     let accepted ← match backend.mode with
       | .native => do
-        let request := Json.mkObj [("binding", bound), ("operation", .str "verify"), ("key", hex key),
-          ("signature", hex signature), ("message", hex h.input.message.val), ("context", hex h.ctx)]
+        let request := verifyRequest bound h key signature
         let .ok accepted := (← exchange backend request "accepted").getBool? | throw "malformed"
         pure accepted
       | .localBonsai _ =>

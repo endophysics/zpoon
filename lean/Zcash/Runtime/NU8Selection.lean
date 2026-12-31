@@ -116,6 +116,23 @@ private def describeTicket (t : Ticket) : Json := .mkObj [
   ("owner",writeOwner t.owner),("rank",toJson t.rank),("cut",toJson t.height),
   ("length",toJson t.common),("modern",toJson (!t.phases.2))]
 
+private inductive PublicationEffect where
+  | none
+  | publish (accepted : Bool)
+  | detach (accepted : Bool)
+
+private def PublicationEffect.operation : PublicationEffect → Option String
+  | .none => Option.none
+  | .publish _ => some "publish"
+  | .detach _ => some "detach"
+
+private def PublicationEffect.committed : PublicationEffect → Bool
+  | .none => false
+  | .publish accepted | .detach accepted => accepted
+
+private def refusedPublication (op : String) : PublicationEffect :=
+  if op == "publish" then .publish false else if op == "detach" then .detach false else .none
+
 private structure Response where
   status : Status
   rank : Option Nat := none
@@ -123,11 +140,24 @@ private structure Response where
   full : Bool := false
   detail : Document := json .null
   detailMonetary : Option Document := none
+  publication : PublicationEffect := .none
+
+private def detachResponse (s : Session) (rank : Nat) (full : Bool) : Session × Response :=
+  match detach s.book rank with
+  | .error status => (s, {status, full, publication := .detach false})
+  | .ok next =>
+    ({s with book := next}, {status := .checked, rank := some rank, full, publication := .detach true})
+
+private def publishResponse (s : Session) (rank : Nat) (full : Bool)
+    (result : Zcash.Experimental.NU8.Selection.Result) : Session × Response :=
+  ({s with book := result.book, saved := none}, {
+    status := result.status, rank := some rank, progress := result.progress, full,
+    publication := .publish (decide (result.status = .published)) })
 
 private def outcomeFrameData (invocation : Nat) (s : Session) (response : Response) : NU8Report.Outcome :=
   let key := owner s.book
-  ⟨invocation,[key.session,key.generation,key.revision],label response.status,
-    response.progress,decide (response.status = .published)⟩
+  ⟨invocation,[key.session,key.generation,key.revision],label response.status, response.progress,
+    response.publication.committed,response.publication.operation⟩
 
 private def reportFields (r : NU8Prefix.Replay) (s : Session) (response : Response)
     (rows diagnostics : Document) : List (String × Document) :=
@@ -147,7 +177,8 @@ private def reportFields (r : NU8Prefix.Replay) (s : Session) (response : Respon
     ("state",visible (NU8Prefix.observe r active.image.phase)),
     ("monetary",visible (NU8MonetaryReadback.image root active.image)),
     ("ticket",value (s.saved.map describeTicket)),("attempts",rows),("diagnostics",diagnostics),
-    ("detail",response.detail)]
+    ("detail",response.detail)] ++
+    response.publication.operation.toList.map fun name => ("operation",value name)
 
 private def reportDocument (r : NU8Prefix.Replay) (s : Session) (response : Response)
     (attempts : Option NU8Report.Attempts) : Document := fun write => do
@@ -215,6 +246,34 @@ def authorizedValidators (old : BranchProbe.Providers) (modern : NU8Acceptance.P
     (fun p session traces exchange => NU8Acceptance.attemptAuthorized p action session traces exchange)
     (action.map NU8Acceptance.historicalAction)
 
+/-- The selected recorded attempt up to (but not including) the mandatory
+append. Its result and diagnostic row always belong to the same attempt. -/
+def observedModernPrepare (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
+    (action : Option NU8Acceptance.ActionCheck) (exchange : NU8Acceptance.ExchangeMap)
+    (tree : TreeControl) (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
+    (budget session : Nat) (q : Zcash.Experimental.NU8.Acceptance.Scope) :
+    IO (Except Zcash.Experimental.NU8.Acceptance.Failure (Zcash.Experimental.NU8.Acceptance.Ready q) ×
+      NU8Report.AttemptRecord) := do
+  let traces ← IO.mkRef #[]
+  let extra ← IO.mkRef []
+  let check := fun p session log exchange =>
+    NU8Acceptance.attemptRecordAuthorized p action session log (fun record => do
+      extra.set record.extra
+      log.modify (·.push record.fields)) exchange
+  let result ← (validators old modern traces exchange tree memo budget check
+    (action.map NU8Acceptance.historicalAction)).modern session q
+  let rows ← traces.get
+  let row := match rows.back? with
+    | some row => row
+    | none =>
+      let raw := LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha q.input.cursor.bytes).val
+      .mkObj [("session",toJson session),("generation",toJson q.input.job),
+        ("height",toJson (q.before.height + 1)),("parent",toJson q.before.tip.displayHex),
+        ("receivedAt",toJson q.receivedAt),("profile",toJson q.before.profile.profileSha256),
+        ("earlySource",toJson raw),
+        ("status",toJson (match result with | .ok _ => "ok" | .error e => (NU8Acceptance.failure e).1))]
+  return (result,⟨row,← extra.get⟩)
+
 private def observedValidators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts)
     (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
@@ -238,25 +297,8 @@ private def observedValidators (old : BranchProbe.Providers) (modern : NU8Accept
       -- A budget refusal retires the owner, but reaches no validator.
       -- Do not turn that preflight into a synthetic provider attempt.
       if q.input.job ≥ budget then return .error (.operational "attempt budget")
-      let traces ← IO.mkRef #[]
-      let extra ← IO.mkRef []
-      let check := fun p session log exchange =>
-        NU8Acceptance.attemptRecordAuthorized p action session log (fun record => do
-          extra.set record.extra
-          log.modify (·.push record.fields)) exchange
-      let result ← (validators old modern traces exchange tree memo budget check
-        (action.map NU8Acceptance.historicalAction)).modern session q
-      let rows ← traces.get
-      let row := match rows.back? with
-        | some row => row
-        | none =>
-          let raw := LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha q.input.cursor.bytes).val
-          .mkObj [("session",toJson session),("generation",toJson q.input.job),
-            ("height",toJson (q.before.height + 1)),("parent",toJson q.before.tip.displayHex),
-            ("receivedAt",toJson q.receivedAt),("profile",toJson q.before.profile.profileSha256),
-            ("earlySource",toJson raw),
-            ("status",toJson (match result with | .ok _ => "ok" | .error e => (NU8Acceptance.failure e).1))]
-      if ← attempts.record ⟨row,← extra.get⟩ then return result
+      let (result,row) ← observedModernPrepare old modern action exchange tree memo budget session q
+      if ← attempts.record row then return result
       NU8Acceptance.close modern
       return .error (.operational "attempt spool") }
 
@@ -275,10 +317,13 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
   let .ok full := j.getObjValAs? Bool "observe" | return immediate .blocked
   let replyWith := fun (next : Session) (status : Status) (rank : Option Nat) (progress : Nat)
       (detail : Document) (detailMonetary : Option Document) =>
-    (next, {status, rank, progress, full, detail, detailMonetary})
+    (next, {status, rank, progress, full, detail, detailMonetary, publication := refusedPublication op})
   let reply := fun next status rank progress extra => replyWith next status rank progress (json extra) none
   let refuse := fun st => reply session st none 0 .null
   unless key = owner s do return refuse .stale
+  if op == "detach" && obj.size == 4 then
+    let .ok rank := j.getObjValAs? Nat "rank" | return refuse .blocked
+    return detachResponse session rank full
   if op == "observe" && obj.size == 3 then return reply session .checked none 0 .null
   if op == "cancel" && obj.size == 3 then
     let some saved := session.saved | return refuse .stale
@@ -322,11 +367,6 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     let observed := NU8Prefix.observe r t.path.image.phase
     return replyWith session .checked (some rank) 0 observed
       (some (NU8MonetaryReadback.image r.controller.active t.path.image))
-  if op == "detach" && obj.size == 4 then
-    let .ok rank := j.getObjValAs? Nat "rank" | return refuse .blocked
-    match detach s rank with
-    | .error e => return refuse e
-    | .ok next => return reply {session with book := next} .checked (some rank) 0 .null
   let .ok budget := j.getObjValAs? Nat "budget" | return refuse .blocked
   let v := observedValidators old modern action attempts exchange tree memo (s.current.generation + budget)
   if op == "check" && obj.size == 6 then
@@ -343,8 +383,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     if saved.owner = owner s ∧ saved.withinCapacity (session.capacityFor saved) = false then
       return reply session .blocked (some saved.rank) 0 (cost saved (session.capacityFor saved))
     let result ← publishM v s saved
-    return reply {session with book := result.book, saved := none}
-      result.status (some saved.rank) result.progress .null
+    return publishResponse session saved.rank full result
   return refuse .blocked
 
 /-- Both production and the separate damaged-exchange control start with

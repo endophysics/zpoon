@@ -96,17 +96,19 @@ for every logical byte before the separate terminal frame. -/
 private theorem flushTail_ok {limit : Nat}
     {pending : IO.Ref (PendingPayload limit)} {send : ByteArray → IO Unit}
     {observe : World → PendingPayload limit → ByteArray → Prop}
-    (service : FragmentService pending send observe)
-    (short : ∀ s tail prior, observe s tail prior → 0 < tail.val.size →
-      ∃ t, send tail.val s = .ok () t ∧ observe t tail (prior ++ tail.val))
-    {s : World} {tail : PendingPayload limit} {prior : ByteArray} (start : observe s tail prior) :
+    (get : ∀ s before sent, observe s before sent →
+      ∃ t, (pending.get : IO (PendingPayload limit)) s = .ok before t ∧ observe t before sent)
+    {s : World} {tail : PendingPayload limit} {prior : ByteArray}
+    (short : ∀ w, observe w tail prior → 0 < tail.val.size →
+      ∃ t, send tail.val w = .ok () t ∧ observe t tail (prior ++ tail.val))
+    (start : observe s tail prior) :
     ∃ t, flushTail pending send s = .ok () t ∧ observe t tail (prior ++ tail.val) := by
-  obtain ⟨afterRead, read, view⟩ := service.get s tail prior start
+  obtain ⟨afterRead, read, view⟩ := get s tail prior start
   by_cases empty : tail.val.size = 0
   · have noBytes := ByteArray.size_eq_zero_iff.mp empty
     refine ⟨afterRead, ?_, by simpa [noBytes] using view⟩
     simp [flushTail, bindIO_apply, read, ByteArray.isEmpty, noBytes, pureIO_apply]
-  · obtain ⟨t, sent, done⟩ := short afterRead tail prior view (Nat.pos_of_ne_zero empty)
+  · obtain ⟨t, sent, done⟩ := short afterRead view (Nat.pos_of_ne_zero empty)
     have noBytes : tail.val ≠ ByteArray.empty := mt ByteArray.size_eq_zero_iff.mpr empty
     refine ⟨t, ?_, done⟩
     simp [flushTail, bindIO_apply, read, ByteArray.isEmpty, noBytes, sent]
@@ -128,7 +130,8 @@ theorem forwardFragments_complete {limit : Nat} (positive : 0 < limit)
       observe t tail (prior ++ fragments.foldr (· ++ ·) ByteArray.empty) := by
   obtain ⟨tail, middle, flushed, wrote, seen, exactBytes⟩ :=
     forwardFragments_ok positive service fragments start
-  obtain ⟨t, drained, observed⟩ := flushTail_ok service short seen
+  obtain ⟨t, drained, observed⟩ := flushTail_ok service.get
+    (fun w => short w tail (prior ++ flushed)) seen
   refine ⟨tail,t,?_,?_⟩
   · simp only [bindIO_apply, wrote, drained]
   · simpa only [ByteArray.append_assoc, exactBytes, ByteArray.empty_append] using observed

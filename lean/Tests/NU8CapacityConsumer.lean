@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Runtime.NU8CapacityTransport
+public import Zcash.Runtime.NU8WorkerCapacity
 import all Init.System.IO
 import all Init.System.ST
 
@@ -23,11 +23,31 @@ theorem exact_transport {plan rows r input report}
 /-- Distinguish the ordered evidence path from the additional speculative
 packets: both retention extents can be covered in one actual host budget. -/
 theorem parallel_retention {pool limits exe plan packet rows host ordinary}
-    (law : Zcash.Runtime.NU8ParallelWireIO.Transport limits exe packet) (s : World)
     (reached : Zcash.Runtime.NU8ParallelWireIO.Entered pool limits exe plan packet rows)
     (cover : Covers host (serial ordinary (Transport.parallelRetention limits plan))) :
     (Zcash.Runtime.NU8ParallelResults.measure rows).output ≤ host .recordBytes :=
-  Transport.parallel_retained_bound law s reached (cover.trans (right ordinary _))
+  Transport.parallel_retained_bound reached (cover.trans (right ordinary _))
+
+/-- No out-of-range owner can reach the native Action exchange through the
+tree planner's request guard, even when compression input geometry is valid. -/
+theorem oversized_action_job (ctx : Zcash.Validation.Historical.NoteTreeStaged.Context)
+    (round : Nat) (call : Zcash.Validation.Historical.NoteTreeStaged.CompressionCall) :
+    Zcash.Validation.Historical.NoteTreeStaged.checkRequest {ctx with job := 2 ^ 64} round call =
+      .error .requestLimit := by
+  simp [Zcash.Validation.Historical.NoteTreeStaged.checkRequest]
+
+/-- In particular, a quiet block with no mixed proof rows still requests
+native Equihash. Its actual worker budget cannot be the zero vector. -/
+theorem empty_mixed_native_header {m s g raw i session job plan r} {p : Zcash.Runtime.NU8Acceptance.Providers}
+    (native : p.headerMode ≠ .lean) :
+    ¬ Covers zero (workerNeed m s g raw i p session job plan r []) := by
+  intro host
+  have reached := native_worker_positive (m := m) (s := s) (g := g) (raw := raw) (i := i)
+    (session := session) (job := job) (plan := plan) (r := r) (rows := []) native
+  exact Nat.not_lt_of_ge (host .requestBytes) reached
+
+/-- Count UTF-8 bytes together with the LF, rather than String.length. -/
+example : (commandNeed ["π","é文"] .inputWireBytes, commandNeed ["π","é文"] .inputFrameBytes) = (9,6) := rfl
 
 /-- The modeled retained kernel stops at the interrupted block; the next
 candidate cannot become active and the failed generation cannot be reused.

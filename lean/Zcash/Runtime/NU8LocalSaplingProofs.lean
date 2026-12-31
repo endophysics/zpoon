@@ -39,35 +39,28 @@ theorem checked {keys session p trace i j s r t}
       cases done
       exact ⟨a,rfl,rfl⟩
 
-private def mkSlot (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
-    (x : MixedShielded.Job × Nat) : Except Failure Slot := do
-  let (j,i) := x
-  if j.pool == .sapling then return ⟨j,i,none⟩
-  let q ← (NU8RedJubjub.request session p limits i j).mapError wireFailure
-  return ⟨j,i,some q⟩
-
-private theorem slot_shape {session p limits j i slot}
-    (ok : mkSlot session p limits (j,i) = .ok slot) :
-    (slot.job,slot.position) = (j,i) ∧ (slot.job.pool = .sapling → slot.packet = none) := by
-  by_cases pool : j.pool = .sapling
-  · simp [mkSlot,pool,pure,Except.pure] at ok
-    subst slot
-    exact ⟨rfl,fun _ => rfl⟩
-  · unfold mkSlot at ok
-    dsimp only at ok
-    have no : (j.pool == .sapling) = false := by simpa using pool
-    simp only [no,Bool.false_eq_true,↓reduceIte] at ok
-    cases packet : (NU8RedJubjub.request session p limits i j).mapError wireFailure with
-    | error e => simp [packet,bind,Except.bind] at ok
-    | ok q =>
-      simp only [packet,bind,Except.bind,pure,Except.pure,Except.ok.injEq] at ok
+private theorem slot_shape {session p limits localMode covers j i slot}
+    (ok : makeSlot session p limits localMode covers (j,i) = .ok slot) :
+    (slot.job,slot.position) = (j,i) ∧
+      (localMode = true → slot.job.pool = .sapling → slot.packet = none) := by
+  unfold makeSlot at ok
+  dsimp only at ok
+  split at ok
+  · cases ok
+    exact ⟨rfl,fun _ _ => rfl⟩
+  · rename_i native
+    cases made : (NU8RedJubjub.prepareRequest session p limits i j).mapError wireFailure with
+    | error => simp [made,bind,Except.bind] at ok
+    | ok emit =>
+      simp only [made,bind,Except.bind,pure,Except.pure,Except.ok.injEq] at ok
       subst slot
-      exact ⟨rfl,fun eq => False.elim (pool eq)⟩
+      exact ⟨rfl,fun enabled sapling => (native (by simp [enabled,sapling])).elim⟩
 
-private theorem scheduled {session p limits} {xs : List (MixedShielded.Job × Nat)} {slots : List Slot}
-    (ran : xs.mapM (mkSlot session p limits) = .ok slots) :
+private theorem scheduled {session p limits localMode covers}
+    {xs : List (MixedShielded.Job × Nat)} {slots : List Slot}
+    (ran : xs.mapM (makeSlot session p limits localMode covers) = .ok slots) :
     slots.map (fun x => (x.job,x.position)) = xs ∧
-      ∀ slot ∈ slots, slot.job.pool = .sapling → slot.packet = none := by
+      ∀ slot ∈ slots, localMode = true → slot.job.pool = .sapling → slot.packet = none := by
   induction xs generalizing slots with
   | nil => cases ran; exact ⟨rfl,by simp⟩
   | cons hd tl ih =>
@@ -83,10 +76,10 @@ private theorem scheduled {session p limits} {xs : List (MixedShielded.Job × Na
         obtain ⟨head,only⟩ := slot_shape first
         obtain ⟨tail,all⟩ := ih rest
         refine ⟨by simp only [List.map_cons,head,tail],?_⟩
-        intro q mem pool
+        intro q mem enabled pool
         rcases List.mem_cons.mp mem with rfl | mem
-        · exact only pool
-        · exact all q mem pool
+        · exact only enabled pool
+        · exact all q mem enabled pool
 
 /-- Every slot returned by the real serial or pooled join is in source order.
     Sapling slots are witnessed by the actual local gate, not a row decoder. -/
@@ -97,7 +90,8 @@ inductive Collected (keys : SaplingGroth16.Keys) (session : Nat) (p : MixedShiel
       Collected keys session p ((j,i) :: js) (e :: es)
 
 private abbrev Result := Except Failure (List MixedShielded.Evidence × List Json)
-private abbrev State := Option Result × Option (List Packet) × Nat × Array MixedShielded.Evidence × Array Json
+private abbrev State := Option Result × Option (List NU8ParallelWire.DiskPacket) × Nat ×
+  Array MixedShielded.Evidence × Diagnostics
 private abbrev World := ST.Internal.Void IO.RealWorld
 
 private def Turn (keys : SaplingGroth16.Keys) (session : Nat) (p : MixedShielded.Plan)
@@ -151,90 +145,90 @@ private theorem through {x : IO α} {f : α → IO β} {s : World} {P : β → P
   obtain ⟨a,u,entered,next⟩ := returned_bind ran
   exact h a u entered r t next
 
+/-- Invert the live dispatcher through its temporary directory, retaining the
+actual ordered consumer of the selected spool rather than a second fetch. -/
+private theorem runSelected_joined {session pool observe localSapling localAction compare limits native p trace s es rows t}
+    (ran : runSelected session pool observe localSapling localAction compare limits native p trace s =
+      .ok (.ok (es,rows)) t) :
+    ∃ slots packets u v,
+      schedule session p limits localSapling.isSome ((localAction.map Prod.fst).getD (fun _ => false)) = .ok slots ∧
+      joinSelected observe localSapling localAction compare limits native trace slots packets u = .ok (.ok (es,rows)) v := by
+  let covers := (localAction.map Prod.fst).getD (fun _ => false)
+  unfold runSelected at ran
+  cases made : schedule session p limits localSapling.isSome covers with
+  | error err => simp only [covers] at made; simp only [made] at ran; cases ran
+  | ok slots =>
+    simp only [covers] at made
+    simp only [made] at ran
+    by_cases cap : NU8ParallelWire.admitFrom limits.requestBytes Slot.packet slots = true <;>
+      simp only [cap,↓reduceIte] at ran
+    case' neg => cases ran
+    cases pool with
+    | none => exact ⟨slots,none,s,t,rfl,ran⟩
+    | some pool =>
+      rcases NU8ParallelWire.withSpool_returned ran with bad | ⟨_,_,_,_,entered⟩
+      · cases bad
+      · iterate 2 obtain ⟨_,_,_,entered⟩ := returned_bind entered
+        obtain ⟨out,_,_,entered⟩ := returned_bind entered
+        obtain ⟨_,u,_,entered⟩ := returned_bind entered
+        cases out with
+        | error f => cases entered
+        | ok packets => exact ⟨slots,some packets,u,_,rfl,entered⟩
+
 theorem collected {session pool observe keys localTrace limits native p trace s es rows t}
     (ran : run session pool observe keys localTrace limits native p trace s = .ok (.ok (es,rows)) t) :
     Collected keys session p (MixedShielded.jobs p).zipIdx es := by
-  unfold run runSelected at ran
-  simp only [Option.isSome_some, Option.map_none, Option.getD_none] at ran
-  cases made : schedule session p limits with
-  | error err => simp only [made] at ran; cases ran
-  | ok slots =>
-    have shaped := scheduled (show (MixedShielded.jobs p).zipIdx.mapM
-      (mkSlot session p limits) = .ok slots from made)
-    rw [← shaped.1]
-    simp only [made] at ran
-    obtain ⟨encoded,u,ret,ran⟩ := returned_bind ran
-    change EST.Out.ok slots s = .ok encoded u at ret
-    cases ret
-    by_cases cap : NU8ParallelWire.admit limits.requestBytes 0
-        ((slots.filterMap fun x => x.packet.map fun q => (x.job,q)).map Prod.snd) = true <;>
-      simp only [cap,↓reduceIte] at ran
-    · cases pool
-      case' some pool =>
-        obtain ⟨_,_,_,ran⟩ := returned_bind ran
-        obtain ⟨_,_,_,ran⟩ := returned_bind ran
-        obtain ⟨replies,_,_,ran⟩ := returned_bind ran
-        obtain ⟨_,_,_,ran⟩ := returned_bind ran
-        cases replies
-        case' error => cases ran
-      all_goals
-        obtain ⟨parallel,_,_,ran⟩ := returned_bind ran
-        obtain ⟨ended,_,iterated,rest⟩ := returned_bind ran
-        suffices reached : (∃ err, ended.1 = some (.error err)) ∨
-            ended.1 = none ∧ Collected keys session p (slots.map fun x => (x.job,x.position))
-              ended.2.2.2.1.toList by
-          rcases reached with ⟨err,closed⟩ | ⟨clear,source⟩
-          · simp only [closed] at rest
-            cases rest
-          · simp only [clear] at rest
-            split at rest
-            · cases rest
-              exact source
-            · cases rest
-        suffices spine : Resume keys session p slots (none,parallel,0,#[],#[]) ended by
-          rcases spine with refused | ⟨clear,answers,arr,reached⟩
-          · exact .inl refused
-          · exact .inr ⟨clear,by simpa only [arr,Array.toList_empty,List.nil_append] using reached⟩
-        refine loop slots _ ?_ rfl iterated
-        intro slot mem old w step z got
-        revert step z
-        change Returns _ w (Turn keys session p slot old)
-        cases packet : slot.packet with
-        | none =>
-          by_cases sapling : (slot.job.pool == .sapling) = true
-          · simp only [sapling,↓reduceIte]
-            refine through ?_
-            intro answer u received
-            cases answer with
-            | error e => exact pureReturn ⟨e,rfl⟩
-            | ok e => exact pureReturn ⟨e,rfl,rfl,checked received⟩
-          · simp only [sapling]
-            exact pureReturn ⟨_,rfl⟩
-        | some q =>
-          have notSapling : slot.job.pool ≠ .sapling := by
-            intro eq
-            rw [shaped.2 slot mem eq] at packet
-            contradiction
-          cases present : old.2.1
-          case' none => refine through ?_; intro packet _ _
-          case' some pending =>
-            cases pending
-            case' nil => exact pureReturn ⟨_,rfl⟩
-            case' cons packet pending => refine pass ?_
-          all_goals
-            split
-            · refine through ?_; intro _ _ _
-              split
-              · refine pass ?_
-                refine through ?_; intro decision _ _
-                cases decision with
-                | error f => exact pureReturn ⟨f,rfl⟩
-                | ok value =>
-                  exact pureReturn ⟨_,rfl,rfl,fun pool => False.elim (notSapling pool)⟩
-              · exact pureReturn ⟨_,rfl⟩
-              · exact pureReturn ⟨_,rfl⟩
-            · exact pureReturn ⟨_,rfl⟩
-    · cases ran
+  unfold run at ran
+  obtain ⟨slots,parallel,_,_,made,joined⟩ := runSelected_joined ran
+  have shaped := scheduled (show schedule session p limits = .ok slots from made)
+  rw [← shaped.1]
+  unfold joinSelected at joined
+  simp only [Option.map_none] at joined
+  obtain ⟨ended,_,iterated,rest⟩ := returned_bind joined
+  suffices spine : Resume keys session p slots (none,parallel,0,#[],{}) ended by
+    rcases spine with ⟨err,closed⟩ | ⟨clear,answers,kept,source⟩
+    · simp only [closed] at rest; cases rest
+    · simp only [clear] at rest
+      split at rest <;> cases rest
+      simpa only [kept,Array.toList_empty,List.nil_append] using source
+  refine loop slots _ ?_ rfl iterated
+  intro slot mem old w step z got
+  revert step z
+  change Returns _ w (Turn keys session p slot old)
+  cases packet : slot.packet with
+  | none =>
+    by_cases sapling : (slot.job.pool == .sapling) = true
+    · simp only [sapling,↓reduceIte]
+      refine through ?_
+      intro answer u received
+      cases answer with
+      | error e => exact pureReturn ⟨e,rfl⟩
+      | ok e => exact pureReturn ⟨e,rfl,rfl,checked received⟩
+    · simp only [sapling]
+      exact pureReturn ⟨_,rfl⟩
+  | some q =>
+    have notSapling : slot.job.pool ≠ .sapling := by
+      intro eq
+      rw [shaped.2 slot mem rfl eq] at packet
+      contradiction
+    cases present : old.2.1
+    case' none => refine through ?_; intro packet _ _
+    case' some pending =>
+      cases pending
+      case' nil => exact pureReturn ⟨_,rfl⟩
+      case' cons disk pending => refine through ?_; intro packet _ _
+    all_goals
+      split
+      · refine through ?_; intro _ _ _
+        split
+        · refine pass ?_
+          refine through ?_; intro decision _ _
+          cases decision with
+          | error f => exact pureReturn ⟨f,rfl⟩
+          | ok value => exact pureReturn ⟨_,rfl,rfl,fun pool => (notSapling pool).elim⟩
+        · exact pureReturn ⟨_,rfl⟩
+        · exact pureReturn ⟨_,rfl⟩
+      · exact pureReturn ⟨_,rfl⟩
 
 /-- This lookup cannot resolve to a native receipt at a Sapling position,
     even for duplicate transactions or an output-only bundle. -/

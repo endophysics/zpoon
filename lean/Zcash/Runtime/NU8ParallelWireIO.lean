@@ -17,10 +17,13 @@ open NU8ParallelWire NU8MixedShieldedWire
 open NU8DriverReplies (Returns ret bindIO)
 
 def framed (k : Limits) (p : MixedShielded.Plan) (packet : Json → Packet) :
-    Except String (List Json) := do
-  let requests ← encode k p
-  if !admit k.requestBytes 0 requests then throw "limit"
-  (framesParts requests (stream k.outputBytes 0 [] (requests.map packet))).result
+    Except String (List Json) :=
+  match encode k p with
+  | .error e => .error e
+  | .ok requests =>
+    if admit k.requestBytes 0 requests then
+      (framesParts requests (stream k.outputBytes 0 [] (requests.map packet))).result
+    else .error "limit"
 
 def interpret (k : Limits) (p : MixedShielded.Plan) (packet : Json → Packet) :
     Except String (List MixedShielded.Evidence) :=
@@ -35,6 +38,11 @@ structure Transport (k : Limits) (exe : String) (packet : Json → Packet) : Pro
   combined : ∀ p trace s r t,
     collectChecked k exe (MixedShielded.jobs p) (requestFor k p) Except.ok trace
       (fun _ => pure ()) s = .ok r t →
+    (r.mapError (frameStatus ∘ Refusal.detail)).bind id = (framed k p packet).mapError frameStatus
+  replay : ∀ pool dir p sends launch replies after trace readAt r done,
+    shieldedSends k p = .ok sends →
+    dispatch dir pool k exe sends launch = .ok (.ok replies) after →
+    readSpool k sends replies trace Except.ok readAt = .ok r done →
     (r.mapError (frameStatus ∘ Refusal.detail)).bind id = (framed k p packet).mapError frameStatus
 
 /-- The spool collector runs the inline decoder, while the equivalence
@@ -126,52 +134,69 @@ private theorem same_length {k p qs} (h : encode k p = .ok qs) : (MixedShielded.
         subst qs
         exact congrArg Nat.succ (ih (by simp [m,Except.mapError]))
 
-/-- Raw slots and logical output are produced together. A failed preflight
-executes no shielded task; a failed packet still belongs to the store. -/
+def SpoolRefusal (pool : Pool) (k : Limits) (exe : String) (p : MixedShielded.Plan)
+    (trace : IO.Ref (List Json)) (out : Except String (List MixedShielded.Evidence × List Json)) : Prop :=
+  (∃ sends s e t, shieldedSends k p = .ok sends ∧
+    IO.FS.withTempDir (m := IO) (shieldedIn pool k exe sends trace) s = .error e t ∧ out = .error "limit") ∨
+  (∃ sends dir s e t, shieldedSends k p = .ok sends ∧
+    dispatch dir pool k exe sends s = .ok (.error e) t ∧ out = .error "operational")
+
+/-- Availability at the owned spool boundaries. The native process still
+returns any success, timeout, malformed-frame or primitive-refusal packet;
+only failures of allocation, file operations or task machinery are
+excluded by this operational contract. -/
+structure SpoolAvailable (pool : Pool) (k : Limits) (exe : String) (p : MixedShielded.Plan)
+    (trace : IO.Ref (List Json)) : Prop where
+  scope : ∀ sends s e t, shieldedSends k p = .ok sends →
+    IO.FS.withTempDir (m := IO) (shieldedIn pool k exe sends trace) s ≠ .error e t
+  tasks : ∀ sends dir s e t, shieldedSends k p = .ok sends →
+    dispatch dir pool k exe sends s ≠ .ok (.error e) t
+
+/-- The selected source, actual launched tasks and all sealed spills share
+one ordered ledger. The empty branch is the observation of a refusal before
+a joined ledger is available. -/
 def Entered (pool : Pool) (k : Limits) (exe : String) (p : MixedShielded.Plan)
-    (packet : Json → Packet) (rows : List (Entry Packet)) : Prop :=
-  match encode k p with
-  | .error _ => rows = []
-  | .ok qs => if admit k.requestBytes 0 qs then
-      ∃ out, Completed pool "shielded" ((MixedShielded.jobs p).zip qs) (fetch k exe) k.outputBytes
-        (fun j => entry j.2 (packet j.2)) out rows
-    else rows = []
+    (_packet : Json → Packet) (rows : List (Entry DiskPacket)) : Prop :=
+  (rows = [] ∧ ((∃ e, shieldedSends k p = .error e) ∨
+    (∃ sends, shieldedSends k p = .ok sends ∧ admitFrom k.requestBytes (some ∘ LazySend.packet) sends = false) ∨
+    ∃ trace out, SpoolRefusal pool k exe p trace out)) ∨
+  ∃ dir sends out raw, shieldedSends k p = .ok sends ∧
+    Produced pool "shielded" sends.zipIdx (store dir k exe) k.outputBytes out raw ∧
+    rows = raw.filterMap Except.toOption
 
-/-- Every independently owned process can retain at most its source-sized
-reply record. Include the drained speculative rows in the observed sum. -/
 def planReplyBound (k : Limits) (p : MixedShielded.Plan) : Nat :=
-  match encode k p with
+  match shieldedSends k p with
   | .error _ => 0
-  | .ok qs => (qs.map fun q => processCapacity k (NU8Framing.line q)).sum
+  | .ok sends => spoolNeed k sends
 
-theorem response_bound {pool k exe p packet rows} (law : Transport k exe packet)
-    (s : NU8CostIO.World) (dispatched : Entered pool k exe p packet rows) :
+theorem response_bound {pool k exe p packet rows}
+    (dispatched : Entered pool k exe p packet rows) :
     (measure rows).output ≤ planReplyBound k p := by
-  cases encoded : encode k p <;> simp only [Entered,planReplyBound,encoded] at dispatched ⊢
-  · subst rows; exact Nat.zero_le _
-  rename_i qs
-  split at dispatched
-  case isFalse => subst rows; exact Nat.zero_le _
-  obtain ⟨out,h⟩ := dispatched
-  let sends := (MixedShielded.jobs p).zip qs
-  obtain ⟨tail,parts⟩ := h.prefixOf
-  have within : (measure rows).output ≤ (sends.map fun j => (entry j.2 (packet j.2)).responseBytes).sum := by
-    have parts' : rows ++ tail = sends.map fun j => entry j.2 (packet j.2) := parts
-    have eq := congrArg (fun es : List (Entry Packet) => (es.map (·.responseBytes)).sum) parts'
-    simp only [List.map_append,List.sum_append,List.map_map,Function.comp_def] at eq
-    rw [← eq]
-    exact Nat.le_add_right _ _
-  have each : ∀ xs : List Send, (xs.map fun j => (entry j.2 (packet j.2)).responseBytes).sum ≤
-      (xs.map fun j => processCapacity k (NU8Framing.line j.2)).sum := by
-    intro xs
-    induction xs with
-    | nil => simp
-    | cons j xs ih => simpa only [List.map_cons,List.sum_cons] using Nat.add_le_add (bound law j.2 s) ih
-  have ordered : sends.map Prod.snd = qs := by simp [sends,List.map_snd_zip,same_length encoded]
-  have sum := congrArg (fun qs : List Json => (qs.map fun q => processCapacity k (NU8Framing.line q)).sum) ordered
-  have le := within.trans (each sends)
-  simp only [List.map_map,Function.comp_def] at sum
-  exact sum ▸ le
+  rcases dispatched with ⟨rfl,_⟩ | ⟨dir,sends,out,raw,preflight,actual,rfl⟩
+  · exact Nat.zero_le _
+  rw [planReplyBound,preflight]
+  refine Nat.le_trans ?_ (dispatch_extent actual)
+  have same : ∀ (i : Nat) (row : Except IO.Error (Entry DiskPacket)), raw[i]? = some row →
+      row.toOption.elim 0 (·.responseBytes) = row.toOption.elim 0 (·.retainedBytes) := by
+    intro i r h
+    cases r with
+    | error => rfl
+    | ok row =>
+      obtain ⟨_,_,executed⟩ := actual.slot i _ h
+      obtain ⟨_,_,ran⟩ := emitted_world executed
+      exact (stored_extent ran).2.1.symm
+  clear actual
+  induction raw with
+  | nil => exact Nat.zero_le _
+  | cons r rs ih =>
+    have tail := ih (fun i r atSlot => same (i+1) r atSlot)
+    cases r with
+    | error => simpa only [NU8ParallelResults.measure,List.filterMap_cons,Except.toOption,Option.elim,
+        List.map_cons,List.sum_cons,Nat.zero_add] using tail
+    | ok row =>
+      have width : row.responseBytes = row.retainedBytes := same 0 (.ok row) rfl
+      simpa only [NU8ParallelResults.measure,List.filterMap_cons,Except.toOption,Option.elim,List.map_cons,List.sum_cons,width]
+        using Nat.add_le_add_left tail row.retainedBytes
 
 theorem thenIO {x : IO α} {next : α → IO β} {s out t}
     (ran : (x >>= next) s = .ok out t) : ∃ v w, x s = .ok v w ∧ next v w = .ok out t := by
@@ -180,55 +205,138 @@ theorem thenIO {x : IO α} {next : α → IO β} {s out t}
   | error => simp [EST.bind,h] at ran
   | ok v w => exact ⟨v,w,rfl,by simpa only [EST.bind,h] using ran⟩
 
-set_option maxHeartbeats 800000 in
+private theorem sends_encode (k : Limits) (p : MixedShielded.Plan) :
+    (shieldedSends k p).map (List.map LazySend.packet) = encode k p := by
+  unfold shieldedSends encode
+  generalize MixedShielded.jobs p = js
+  induction js with
+  | nil => rfl
+  | cons j js ih =>
+    cases staged : prepareJob k p.prepared j with
+    | error e =>
+      by_cases supported : e = "unsupported" <;>
+        simp [List.mapM_cons,requestJob,staged,bind,Except.bind,Except.mapError,Except.map,supported]
+    | ok f =>
+      cases r : js.mapM (fun j =>
+        ((prepareJob k p.prepared j).map (j,·)).mapError (fun e => if e == "unsupported" then e else "provider")) <;>
+        cases req : js.mapM (requestJob k p.prepared) <;>
+        simp_all [List.mapM_cons,requestJob,Except.mapError,bind,Except.bind,Except.map,pure,Except.pure,
+          LazySend.packet]
+
+private theorem admit_sends (cap : Nat) (jobs : List LazySend) :
+    admitFrom cap (some ∘ LazySend.packet) jobs = admit cap 0 (jobs.map LazySend.packet) := by
+  rw [admitFrom_eq]
+  congr 1
+  induction jobs <;> simp_all
+
+private theorem decode_result {k exe packet p sends replies dir pool launch after trace w t r}
+    (law : Transport k exe packet) (built : shieldedSends k p = .ok sends)
+    (issued : dispatch dir pool k exe sends launch = .ok (.ok replies) after)
+    (ran : (do
+      match ← readSpool k sends replies trace decodeEvidence with
+      | .error reason => return .error (frameStatus reason.detail)
+      | .ok (.error e) => return .error (decodeStatus e)
+      | .ok (.ok rows) => return .ok (rows,← trace.get) :
+      IO (Except String (List MixedShielded.Evidence × List Json))) w = .ok r t) :
+    r.map Prod.fst = interpret k p packet := by
+  rw [readSpool_map] at ran
+  change EST.bind (EST.bind (readSpool k sends replies trace Except.ok) _) _ w = _ at ran
+  cases read : readSpool k sends replies trace Except.ok w with
+  | error => simp [EST.bind,read] at ran
+  | ok raw u =>
+    obtain ⟨reason,rfl⟩ | ⟨packets,rfl,_,_⟩ := readSpool_identity read
+    · have eq := law.replay pool dir p sends launch replies after trace w _ u built issued read
+      change Except.error (frameStatus reason.detail) = _ at eq
+      simp only [EST.bind,EST.pure,read,mapDecoded,Except.map] at ran
+      cases ran
+      simp only [interpret,evidence,bind,Except.bind,← eq,Except.map]
+    · have eq := law.replay pool dir p sends launch replies after trace w _ u built issued read
+      change Except.ok packets = _ at eq
+      have received : framed k p packet = .ok packets := by
+        cases h : framed k p packet <;> simp_all [Except.mapError]
+      simp only [EST.bind,EST.pure,read,mapDecoded,Except.map,Except.bind] at ran
+      cases decoded : packets.mapM decodeEvidence with
+      | error e =>
+        simp only [decoded] at ran
+        cases ran
+        simp [interpret,evidence,received,decoded,Except.mapError,Except.map,bind,Except.bind]
+      | ok es =>
+        simp only [decoded] at ran
+        have out : r.map Prod.fst = .ok es := by
+          exact (show Returns (do return .ok (es,← trace.get) : IO (Except String _)) u
+            (fun v => v.map Prod.fst = .ok es) from bindIO (fun _ _ => ret rfl)) r t ran
+        rw [out]
+        simp [interpret,evidence,received,decoded,Except.mapError,Except.map,bind,Except.bind]
+
+/-- Comparison is conditional on successful spool availability. An owned
+spool or task failure is reported separately, not silently equated with a
+provider verdict, and successful waves retain their actual physical ledger. -/
 theorem scheduled {pool : Pool} {k exe packet s p r t log} (handles : Handles)
     (positive : 0 < pool.plan.owner.limits.workers) (law : Transport k exe packet)
     (ran : shielded pool k exe p log s = .ok r t) :
-    r.map Prod.fst = interpret k p packet ∧ ∃ rows, Entered pool k exe p packet rows := by
+    (r.map Prod.fst = interpret k p packet ∨ SpoolRefusal pool k exe p log r) ∧
+      ∃ rows, Entered pool k exe p packet rows := by
   unfold shielded at ran
-  change EST.bind (pool.mark _) _ s = _ at ran
-  cases start : pool.mark "transparent-checked" s with
-  | error => simp [EST.bind,start] at ran
-  | ok _ w =>
-    simp only [EST.bind,start] at ran
-    unfold interpret framed Entered
-    cases h : encode k p with
-    | error e =>
-      rw [h] at ran
+  obtain ⟨_,_,_,ran⟩ := thenIO ran
+  cases built : shieldedSends k p with
+  | error e =>
+    simp only [built] at ran
+    cases ran
+    have native := sends_encode k p
+    rw [built] at native
+    have malformed : e = "provider" ∨ e = "unsupported" := by
+      have enc : encode k p = .error e := native.symm
+      unfold encode at enc
+      cases src : (MixedShielded.jobs p).mapM (requestJob k p.prepared) with
+      | error f =>
+        by_cases kind : f == "unsupported"
+        · simp [src,Except.mapError,kind] at enc
+          exact .inr enc.symm
+        · simp [src,Except.mapError,kind] at enc
+          exact .inl enc.symm
+      | ok => simp [src,Except.mapError] at enc
+    refine ⟨.inl ?_,[],.inl ⟨rfl,.inl ⟨e,built⟩⟩⟩
+    rcases malformed with rfl | rfl <;>
+      simp [interpret,framed,evidence,← native,Except.mapError,Except.map,bind,Except.bind,frameStatus]
+  | ok sends =>
+    simp only [built] at ran
+    cases admitted : admitFrom k.requestBytes (some ∘ LazySend.packet) sends with
+    | false =>
+      simp only [admitted,Bool.false_eq_true,↓reduceIte] at ran
       cases ran
-      have mode : e = "provider" ∨ e = "unsupported" := by
-        unfold encode at h
-        cases src : (MixedShielded.jobs p).mapM (requestJob k p.prepared) with
-        | error f =>
-          by_cases kind : f == "unsupported"
-          · simp [src,Except.mapError,kind] at h
-            exact .inr h.symm
-          · simp [src,Except.mapError,kind] at h
-            exact .inl h.symm
-        | ok => simp [src,Except.mapError] at h
-      rcases mode with rfl | rfl <;> exact ⟨rfl,[],rfl⟩
-    | ok qs =>
-      simp only [h,bind,Except.bind] at ran ⊢
-      cases fits : admit k.requestBytes 0 qs with
-      | false => simp only [fits] at ran; cases ran; exact ⟨rfl,[],rfl⟩
-      | true =>
-        simp only [fits,Bool.not_true,Bool.false_eq_true,↓reduceIte] at ran ⊢
-        obtain ⟨_,u,_,ran⟩ := thenIO ran
-        obtain ⟨out,v,loop,ran⟩ := thenIO ran
-        obtain ⟨rows,done⟩ := from_dispatch handles positive loop (leaf law)
-        refine ⟨?_,rows,out,done⟩
-        obtain ⟨_,w,_,ran⟩ := thenIO ran
-        rw [done.serial_prefix] at ran
-        have bytes := joined_bytes k packet ((MixedShielded.jobs p).zip qs) 0 []
-        have snd : ((MixedShielded.jobs p).zip qs).map Prod.snd = qs := by
-          simp [List.map_snd_zip,same_length h]
-        have all := congrArg (List.map packet) snd
-        simp only [List.map_map,Function.comp_def] at all
-        rw [all] at bytes
-        simp only [bytes] at ran
-        obtain ⟨_,_,_,ran⟩ := thenIO ran
-        cases ran
-        cases evidence (framesParts qs (stream k.outputBytes 0 [] (qs.map packet))).result <;> rfl
+      have enc := sends_encode k p
+      rw [built] at enc
+      have fit : admit k.requestBytes 0 (sends.map LazySend.packet) = false :=
+        (admit_sends k.requestBytes sends).symm.trans admitted
+      refine ⟨.inl ?_,[],.inl ⟨rfl,.inr (.inl ⟨sends,built,admitted⟩)⟩⟩
+      simp [interpret,framed,evidence,← enc,Except.map,Except.mapError,bind,Except.bind,fit,frameStatus]
+    | true =>
+      simp only [admitted,↓reduceIte] at ran
+      obtain ⟨_,_,_,ran⟩ := thenIO ran
+      rcases withSpool_reached ran with ⟨e,before,failed,out⟩ | ⟨dir,start,_,_,ran⟩
+      · have refusal : SpoolRefusal pool k exe p log r := .inl ⟨sends,_,e,before,built,failed,out⟩
+        exact ⟨.inr refusal,[],.inl ⟨rfl,.inr (.inr ⟨log,r,refusal⟩)⟩⟩
+      unfold shieldedIn at ran
+      obtain ⟨output,after,issued,ran⟩ := thenIO ran
+      obtain ⟨_,_,_,ran⟩ := thenIO ran
+      obtain ⟨waves,_,_,_,got⟩ := run_with_ledger handles positive issued
+      refine ⟨?_,_,.inr ⟨dir,sends,output,_,built,got,rfl⟩⟩
+      cases output with
+      | error e => cases ran; exact .inr (.inr ⟨sends,dir,start,e,after,built,issued,rfl⟩)
+      | ok replies => exact .inl (decode_result law built issued ran)
+
+theorem scheduled_available {pool : Pool} {k exe packet s p r t log} (handles : Handles)
+    (positive : 0 < pool.plan.owner.limits.workers) (law : Transport k exe packet)
+    (available : SpoolAvailable pool k exe p log)
+    (ran : shielded pool k exe p log s = .ok r t) :
+    r.map Prod.fst = interpret k p packet ∧ ∃ rows, Entered pool k exe p packet rows := by
+  obtain ⟨h,rows⟩ := scheduled handles positive law ran
+  refine ⟨?_,rows⟩
+  rcases h with eq | refusal
+  · exact eq
+  · rcases refusal with ⟨sends,s,e,t,built,no,_⟩ | ⟨sends,dir,s,e,t,built,no,_⟩
+    · exact (available.scope sends s e t built no).elim
+    · exact (available.tasks sends dir s e t built no).elim
 
 def responseBytes (r : Except IO.Error (Entry Packet)) :=
   r.toOption.elim 0 (·.responseBytes)
@@ -269,30 +377,22 @@ theorem issued_response_bound {pool family jobs k exe out rows}
       cases done
       exact process_bound packet
 
-private def sends (slots : List NU8LocalSapling.Slot) : List Send :=
-  slots.filterMap fun s => s.packet.map fun q => (s.job,q)
+private def sends (slots : List NU8LocalSapling.Slot) : List LazySend :=
+  slots.filterMap fun s => s.emit.map fun emit => (s.job,emit)
 
 /-- The native dispatch in the selected local collector is built from its
 own preflight, not the ordinary all-pool wire encoding. -/
-@[no_expose] def localRequests (session : Nat) (p : MixedShielded.Plan) (k : Limits) : Except Failure (List Send) :=
+@[no_expose] def localRequests (session : Nat) (p : MixedShielded.Plan) (k : Limits) : Except Failure (List LazySend) :=
   (NU8LocalSapling.schedule session p k).map sends
-
-private def slotOf (session : Nat) (p : MixedShielded.Plan) (k : Limits)
-    (source : MixedShielded.Job × Nat) : Except Failure NU8LocalSapling.Slot := do
-  let (job,i) := source
-  if job.pool == .sapling then return ⟨job,i,none⟩
-  let q ← (NU8RedJubjub.request session p k i job).mapError NU8LocalSapling.wireFailure
-  return ⟨job,i,some q⟩
 
 /-- Only non-Sapling occurrences are sent to the native authorization
 provider, in source order and with their *unfiltered* job indexes. -/
 theorem localRequests_exact (session : Nat) (p : MixedShielded.Plan) (k : Limits) :
     localRequests session p k =
       ((MixedShielded.jobs p).zipIdx.filter fun source => !(source.1.pool == .sapling)).mapM
-        (fun source => ((NU8RedJubjub.request session p k source.2 source.1).mapError
+        (fun source => ((NU8RedJubjub.prepareRequest session p k source.2 source.1).mapError
           NU8LocalSapling.wireFailure).map (source.1, ·)) := by
   unfold localRequests NU8LocalSapling.schedule
-  change ((MixedShielded.jobs p).zipIdx.mapM (slotOf session p k)).map sends = _
   generalize (MixedShielded.jobs p).zipIdx = source
   induction source with
   | nil => rfl
@@ -300,71 +400,60 @@ theorem localRequests_exact (session : Nat) (p : MixedShielded.Plan) (k : Limits
     obtain ⟨job,i⟩ := ji
     cases sapling : (job.pool == .sapling) with
     | true =>
-      simp only [List.mapM_cons,List.filter_cons,slotOf,sapling,Bool.not_true,
-        Bool.false_eq_true,↓reduceIte,pure,Except.pure,bind,Except.bind]
+      simp only [List.mapM_cons,List.filter_cons,NU8LocalSapling.makeSlot,sapling,Bool.not_true,
+        Bool.false_eq_true,Bool.and_self,↓reduceIte,pure,Except.pure,bind,Except.bind]
       rw [← ih]
-      cases tail.mapM (slotOf session p k) <;> rfl
+      cases tail.mapM (NU8LocalSapling.makeSlot session p k true (fun _ => false)) <;> rfl
     | false =>
-      simp only [List.mapM_cons,List.filter_cons,slotOf,sapling,Bool.not_false,
-        Bool.false_eq_true,↓reduceIte]
+      simp only [List.mapM_cons,List.filter_cons,NU8LocalSapling.makeSlot,sapling,Bool.not_false,
+        Bool.false_eq_true,Bool.and_false,Bool.or_self,↓reduceIte]
       rw [← ih]
-      cases NU8RedJubjub.request session p k i job with
+      cases NU8RedJubjub.prepareRequest session p k i job with
       | error e => simp only [Except.mapError,bind,Except.bind,Except.map]
       | ok q =>
         simp only [Except.mapError,pure,Except.pure,bind,Except.bind,Except.map]
-        cases tail.mapM (slotOf session p k) <;> rfl
+        cases tail.mapM (NU8LocalSapling.makeSlot session p k true (fun _ => false)) <;> rfl
 
 /-- Preflight refuses without issuing, or the actual pool wave joins before
-any source-ordered local authorization can be consumed. The raw store
-includes speculative replies, even if a later local check refuses. -/
+a source-ordered local authorization can be consumed. Storage refusal stays
+operational and cannot make a partial response authorize. -/
 def LocalIssued (pool : Pool) (session : Nat) (k : Limits) (native : String)
     (p : MixedShielded.Plan) (out : Except Failure (List MixedShielded.Evidence × List Json)) : Prop :=
-  match localRequests session p k with
-  | .error e => out = .error e
-  | .ok jobs =>
-    if admit k.requestBytes 0 (jobs.map Prod.snd) then
-      ∃ s t packets waves final,
-        NU8ParallelDispatch.Executed (driver pool "shielded" site (fetch k native) k.outputBytes)
-          (pool.plan.owner.limits.workers - 1) 0 jobs {} s waves final t ∧
-        NU8ParallelDispatch.Summary (driver pool "shielded" site (fetch k native) k.outputBytes)
-          pool.plan.owner.limits.workers 0 jobs {} waves final
-          (fun job r => Emitted (fetch k native) job r.reply) ∧
-        Produced pool "shielded" jobs (fetch k native) k.outputBytes packets
-          (waves.flatten.map fun e => e.reply.reply) ∧
+  out = .error (NU8LocalSapling.wireFailure "limit") ∨
+    match localRequests session p k with
+    | .error e => out = .error e
+    | .ok jobs =>
+      ∃ dir packets raw,
+        Produced pool "shielded" jobs.zipIdx (store dir k native) k.outputBytes packets raw ∧
         (∀ e, packets = .error e → out = .error (.operational "parallel shielded"))
-    else out = .error (NU8LocalSapling.wireFailure "limit")
 
 theorem local_scheduled {pool session observe keys localTrace k native p log s out t}
     (handles : Handles) (positive : 0 < pool.plan.owner.limits.workers)
     (ran : NU8LocalSapling.run session (some pool) observe keys localTrace k native p log s = .ok out t) :
     LocalIssued pool session k native p out := by
   unfold NU8LocalSapling.run NU8LocalSapling.runSelected at ran
-  simp only [Option.isSome_some, Option.map_none, Option.getD_none] at ran
+  simp only [Option.isSome_some,Option.map_none,Option.getD_none] at ran
   unfold LocalIssued localRequests
   cases built : NU8LocalSapling.schedule session p k with
-  | error e => rw [built] at ran; cases ran; rfl
+  | error e => rw [built] at ran; cases ran; exact .inr rfl
   | ok slots =>
     rw [built] at ran
-    obtain ⟨_,_,accepted,ran⟩ := thenIO ran
-    cases accepted
-    simp only [Except.map]
-    cases fits : admit k.requestBytes 0 ((sends slots).map Prod.snd) with
+    cases fit : admitFrom k.requestBytes NU8LocalSapling.Slot.packet slots with
     | false =>
-      simp only [Bool.false_eq_true,↓reduceIte]
-      simp only [sends] at fits
-      simp only [fits,Bool.false_eq_true,↓reduceIte] at ran
-      exact (EST.Out.ok.inj ran).1.symm
+      simp only [fit,Bool.false_eq_true,↓reduceIte] at ran
+      cases ran
+      exact .inl rfl
     | true =>
-      simp only [↓reduceIte]
-      simp only [sends] at fits
-      simp only [fits,↓reduceIte] at ran
+      simp only [fit,↓reduceIte] at ran
+      rcases withSpool_returned ran with stopped | ⟨dir,start,_,_,ran⟩
+      · exact .inl stopped
       obtain ⟨_,_,_,ran⟩ := thenIO ran
-      obtain ⟨_,start,_,ran⟩ := thenIO ran
-      obtain ⟨packets,handoff,issued,ran⟩ := thenIO ran
-      obtain ⟨waves,final,execution,summary,produced⟩ := run_with_ledger handles positive issued
-      refine ⟨start,handoff,packets,waves,final,execution,summary,produced,?_⟩
-      intro e failed
-      subst packets
+      obtain ⟨_,_,_,ran⟩ := thenIO ran
+      obtain ⟨output,_,issued,ran⟩ := thenIO ran
+      obtain ⟨waves,_,_,_,produced⟩ := run_with_ledger handles positive issued
+      refine .inr ⟨dir,output,_,produced,?_⟩
+      intro e same
+      subst output
       obtain ⟨_,_,_,ran⟩ := thenIO ran
       exact (EST.Out.ok.inj ran).1.symm
 

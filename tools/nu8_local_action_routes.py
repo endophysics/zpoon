@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bonsai_session import Session
+from nu8_reports import IncompleteReport, LEGACY_TOTAL_BYTES, ReportReader
 import nu8_acceptance_projection as projection
 import nu8_local_sapling_cases as sapling
 import nu8_local_recovery_cases as recovery
@@ -445,10 +446,11 @@ class Selector:
         row = self.exchange(dict(op=op, owner=before['owner'], observe=observe, **fields))
         same((row['status'], row['owner'][0]), (status, self.session),
              (op, fields.get('rank'), [a.get('reason') for a in row['attempts'][-1:]]))
-        if status != 'published':
+        committed = status == 'published' or (op == 'detach' and status == 'checked')
+        if not committed:
             same([row[k] for k in ('tip', 'height', 'work', 'phase')],
                  [before[k] for k in ('tip', 'height', 'work', 'phase')], 'private selector changed installed cut')
-        if status == 'published':
+        if committed:
             self.monetary = row['monetary']
         elif observe:
             same(row['monetary'], self.monetary, 'unpublished attempt changed monetary installation')
@@ -627,7 +629,15 @@ def selection_sprout(original, exchange):
     attempt, = result['attempts']
     selector.check(attempt, raw, 4, original['receivedAt'], blocked['owner'][1])
     same(result['monetary']['historicalSources'], [sha(raw)], 'original historical source on selected spine')
-    return dict(height=4, tip=result['tip'], rank=rank, issued=result['issued'])
+    refused = selector.send('detach', 'unknownParent', rank=rank + 1, observe=True)
+    same(refused['state'], expected, 'refused detach changed the installed child')
+    detached = selector.send('detach', rank=0, observe=True)
+    same((detached['height'], detached['state'], detached['issued']),
+         (3, before, []), 'checked detach installs the retained ancestor')
+    observed = selector.send('observe', observe=True)
+    same((observed['owner'], observed['state']), (detached['owner'], before),
+         'same published ancestor on re-observation')
+    return dict(height=4, tip=result['tip'], rank=rank, issued=result['issued'], detachedHeight=observed['height'])
 
 
 def selection_action(legacy, exchange):
@@ -649,7 +659,7 @@ def selection_action(legacy, exchange):
     selector = Selector(exchange, 599, check_attempt)
     start = selector.current
     same(sapling.state_pin(start['state']), STATE_SEALS[('legacy', 'root')], 'original whole prefix state')
-    lane = Lane('selection', 'legacy', 'conditional', 4)
+    lane = Lane('selection', 'legacy', 'conditional', 6)
     batch_report(start['batch'], lane, selector.session, lane.mode, [], [], 'initial owner')
     selector.send('policy', limits=dict(anchor='research', retainedFrom=599, maxUndo=None))
     path = [0]
@@ -667,7 +677,17 @@ def selection_action(legacy, exchange):
     same(sapling.state_pin(parent), STATE_SEALS[('legacy', 'h602')], 'original H602 parent of selected spend')
     anchor = activation_spend(parent, raw)
     contender = selector.send('inspect', rank=path[-1])['detail']
-    before = selector.current
+    admitted = selector.current['batch']['rows']
+    stopped, stale = selector.publish(path, interrupt=True)
+    charged = [(tr['generation'], (Group(),)) for tr in stopped['attempts'] if spend(tr['height']) == lane.mode]
+    paid = batch_report(stopped['batch'], lane, selector.session, lane.mode, admitted, charged, 'private suffix')
+    same((stopped['height'], stopped['state'], stopped['issued'], stopped['monetary']),
+         (599, start['state'], [], start['monetary']), 'charged private prefix cannot install')
+    failed_tickets = [r['sequence'] for r in paid[len(admitted):]]
+    same(failed_tickets, [2, 3], 'both failed-replay batches remain charged')
+    before = selector.send('publish', 'stale', observe=True, ticket=stale['owner'], budget=len(path))
+    same((before['attempts'], before['progress'], before['state'], before['batch']['rows']),
+         ([], 0, start['state'], paid), 'stale ticket cannot refund or repeat the failed replay')
     installed = selector.publish(path)
     charged = [(tr['generation'], (Group(),)) for tr in installed['attempts'] if spend(tr['height']) == lane.mode]
     previous = before['batch']['rows']
@@ -696,7 +716,8 @@ def selection_action(legacy, exchange):
          (expected['sapling'], expected['saplingBalance'], expected['reserve']), 'original H603 Sapling tree and balances')
     same(after['history'], {k: expected['mmr'][k] for k in after['history']}, 'original H603 history commitment')
     return {'tip': installed['tip'], 'orchardAnchor': anchor, 'historicalCreator': CREATOR, 'nullifier': SPENDER_NF,
-            'issued': issued, 'conditionalTickets': [r['sequence'] for r in rows[len(previous):]]}
+            'issued': issued, 'failedTickets': failed_tickets,
+            'conditionalTickets': [r['sequence'] for r in rows[len(previous):]]}
 
 
 def guarded_launch(out, role, paths):
@@ -817,8 +838,49 @@ def parallel_recovery(root, invalid, exchange):
     return {'tip': sapling.meta(row['observed'])['tip']}
 
 
+def interrupted_detach(outcome, detached):
+    """Stop at a real outcome frame, before its first snapshot fragment."""
+    same((outcome['operation'], outcome['committed']), ('detach', detached), 'actual detach disposition')
+    reader = ReportReader()
+    reader.invocation = outcome['invocation']
+
+    def stop():
+        raise BrokenPipeError('observer stopped after the outcome')
+
+    try:
+        reader.take((outcome, len(wire(outcome))), stop)
+    except IncompleteReport as incomplete:
+        same((incomplete.owner, incomplete.committed), (tuple(outcome['owner']), detached),
+             'incomplete observation preserves the actual detach boundary')
+    else:
+        raise ValueError('outcome without snapshot completion was accepted')
+
+
+def session_growth(worker, exchange, installed):
+    """Cross the old cumulative *logical* stdout cap on one accepted state, not by padding a frame."""
+    owner = installed['owner']
+    expected = None
+    size = observations = peak = 0
+    while size <= LEGACY_TOTAL_BYTES:
+        observed = exchange(dict(op='observe', owner=owner, observe=True))
+        report = worker.last_report
+        same((observed['owner'], observed['status'], observed['tip'], report.outcome['committed']),
+             (owner, 'checked', installed['tip'], False), 'read-only selected snapshot')
+        digest = report.copy_logical()
+        if expected is None:
+            same((observed['state'], observed['monetary'], observed['batch']),
+                 (installed['state'], installed['monetary'], installed['batch']), 'complete selected snapshot')
+            expected = digest
+        else:
+            same(digest, expected, 'all state coordinates and charges remain observable')
+        size += report.logical_bytes + 1
+        observations += 1
+        peak = max(peak, report.high_water['outputFrameBytes'])
+    return dict(logicalBytes=size, observations=observations, frameBytes=peak, snapshotSha256=expected)
+
+
 def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h600=False, height=505,
-               conditional=False, local_recovery=False, native_auth=False, retained_proofs=()):
+               conditional=False, local_recovery=False, native_auth=False, retained_proofs=(), growth=False):
     out.mkdir()
     accept = role == 'acceptance'
     if native_auth:
@@ -831,7 +893,7 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
         native = guarded_launch(out, 'historical', paths)
         shielded = guarded_launch(out, 'shielded', paths)
     options = (['--parallel', '2', '--spend-batch', 'audit', '4', '2', '2'] if accept else
-               ['--spend-batch', 'conditional', '4', '2', '2'] if conditional else [])
+               ['--spend-batch', 'conditional', '6', '2', '2'] if conditional else [])
     if native_auth:
         options = ['--parallel', '2']
     argv = [str(paths[role]), *options, *(() if native_auth else MODES), *(['--local-recovery'] if local_recovery else []),
@@ -844,9 +906,17 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
             argv, cwd=ROOT, env=dict(os.environ, LEAN_NUM_THREADS='2'), timeout=None, step_timeout=timeout,
             stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log') as worker:
         def exchange(request=None):
-            return worker.receive() if request is None else worker.exchange_json(request, capture=sent)
+            row = worker.receive() if request is None else worker.exchange_json(request, capture=sent)
+            if request and request['op'] == 'detach':
+                interrupted_detach(worker.outcome, row['status'] == 'checked')
+            elif request and request['op'] == 'publish':
+                same((worker.outcome['operation'], worker.outcome['committed']),
+                     ('publish', row['status'] == 'published'), 'actual publication disposition')
+            return row
 
         result = schedule(exchange)
+        if growth:
+            result['sessionGrowth'] = session_growth(worker, exchange, worker.last_report.body)
         worker.finish()
     # Funded fork receipts are replacement input, not its startup prefix.
     if not accept and not legacy_h600:
@@ -868,11 +938,15 @@ def main():
     source.add_argument('--miner', type=lambda s: Path(s).resolve(), help='existing nu8-suffix-miner executable')
     schedules = ('acceptance', 'selection', 'selection-action', 'selection-sprout')
     parser.add_argument('--role', choices=schedules, help='run only the selected schedule')
+    parser.add_argument('--session-growth', action='store_true',
+                        help='observe the installed selection-action state beyond the legacy session limit')
     parser.add_argument('--recovery-negative', type=Path, help='funded live-h602-invalid-note.raw for both schedules')
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--timeout', type=float, default=1200)
     args = parser.parse_args()
     legacy = args.inputs / 'legacy'
+    if args.session_growth and (args.role != 'selection-action' or args.prepare_only):
+        parser.error('--session-growth requires --role selection-action')
     if args.prepare_only:
         if args.miner is None:
             parser.error('--prepare-only needs --miner')
@@ -923,7 +997,7 @@ def main():
             result['selection-action'] = run_worker(
                 args.output / 'selection-action', 'selection', paths, legacy, 'advance.jsonl',
                 args.timeout, lambda exchange: selection_action(legacy, exchange),
-                legacy_h600=True, height=599, conditional=True)
+                legacy_h600=True, height=599, conditional=True, growth=args.session_growth)
         if 'selection-sprout' in schedules:
             early = args.output / 'early.jsonl'
             original = iter(fixtures.lines(legacy / 'advance.jsonl'))

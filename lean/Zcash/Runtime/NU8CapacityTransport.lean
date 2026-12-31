@@ -5,6 +5,9 @@ public import Zcash.Runtime.NU8ResourceTransport
 public import Zcash.Runtime.NU8ParallelWireIO
 import all Zcash.Runtime.NU8MixedShieldedWire
 import all Zcash.Runtime.NU8ResourceTransport
+import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.Historical.NoteTree
+import all Zcash.Runtime.Historical.SaplingTree
 import all Zcash.Experimental.NU8.Acceptance.AuthorizationProgress
 import all Zcash.Experimental.NU8.Authorization.Shielded.Exec
 public import Zcash.Pools.Sapling.WireV5.Proofs
@@ -18,6 +21,165 @@ open Zcash.Chain.Historical
 
 namespace Transport
 open NU8ResourceTransport
+open Zcash.Validation.Historical hiding State
+open Zcash.Pools.Orchard.NoteTree (Plan Call)
+
+@[no_expose] def headerRequestBytes (request : Header.Request) : Nat :=
+  NU8Framing.extent (NU8Acceptance.headerWire request)
+
+/-- Reserve the line used by the actual header producer and the exact
+child spool ceiling it installs. Local-only Equihash opens no child. -/
+@[no_expose] def headerExtent (mode : NU8Acceptance.HeaderMode) (request : Header.Request) : ProviderExtent :=
+  if mode = .lean then .zero else
+    let bytes := headerRequestBytes request
+    ProviderExtent.record bytes (bytes + 32) (bytes + 32)
+
+theorem header_wire_covered {mode request host} (native : mode ≠ .lean)
+    (room : Covers host (headerExtent mode request).vector) :
+    headerRequestBytes request ≤ host .peakRequestBytes ∧
+      headerRequestBytes request + 32 ≤ host .peakReplyBytes := by
+  have req := room .peakRequestBytes
+  have rep := room .peakReplyBytes
+  simp [headerExtent, native, ProviderExtent.vector, ProviderExtent.record] at req rep
+  exact ⟨req,rep⟩
+
+theorem header_wire_positive {mode request} (native : mode ≠ .lean) :
+    0 < (headerExtent mode request).vector .requestBytes := by
+  simp only [headerExtent, native, ↓reduceIte, ProviderExtent.record, ProviderExtent.vector, headerRequestBytes,
+    NU8Framing.extent]
+  split <;> omega
+
+/-- One sent tree request uses the actual single-element array envelope.
+The receive side reserves the physical bounded reader including its LF;
+a short, unsolicited or malformed answer is not a new successful round. -/
+@[no_expose] def treeRecord (query : Lean.Json) : ProviderExtent :=
+  let sent := ((Lean.Json.arr #[query]).compress ++ "\n").utf8ByteSize
+  let receive := Historical.NoteTree.maxFrameBytes
+  ProviderExtent.record sent receive (sent + receive)
+
+def treeExtent {α ρ ε β R : Type} {d : Nat}
+    (check : Nat → Call α ρ d → Except ε R) (finish : R → Except ε α)
+    (charge : R → ProviderExtent) : Nat → Nat → Plan α ρ d β → ProviderExtent
+  | 0, _, _ => .zero
+  | _+1, _, .done _ => .zero
+  | fuel+1, round, .call call resume =>
+    match check round call with
+    | .error _ => .zero
+    | .ok request =>
+      (charge request).serial (match finish request with
+        | .error _ => .zero
+        | .ok node => treeExtent check finish charge fuel (round+1) (resume node))
+
+/-- If the actual pure schedule reaches a compression row and its request
+guard succeeds, the row is charged before the reply or any later round. -/
+theorem tree_row_covered {α ρ ε β R : Type} {d : Nat}
+    {check : Nat → Call α ρ d → Except ε R} {finish : R → Except ε α} {charge : R → ProviderExtent}
+    {fuel round : Nat} {program : Plan α ρ d β} {i call request}
+    (reached : TreeCall (fun n c => (check n c).bind finish) fuel round program i call)
+    (selected : check i call = .ok request) :
+    Covers (treeExtent check finish charge fuel round program).vector (charge request).vector := by
+  induction reached with
+  | first =>
+    simp only [treeExtent,selected]
+    exact ProviderExtent.left _ _
+  | @next round call node fuel resume i called step _ ih =>
+    cases prior : check round call with
+    | error e => simp [prior,Except.bind] at step
+    | ok first =>
+      have done : finish first = .ok node := by simpa [prior,Except.bind] using step
+      simpa only [treeExtent,prior,done] using
+        (ProviderExtent.right (charge first) (treeExtent check finish charge fuel (round+1) (resume node))).trans
+          (ih selected)
+
+@[no_expose] def saplingEncoded (request : SaplingTreeStaged.Request) :=
+  Historical.SaplingTree.requestJson request
+
+@[no_expose] def saplingRecord (request : SaplingTreeStaged.Request) : ProviderExtent :=
+  match saplingEncoded request with
+  | .error _ => .zero
+  | .ok query => treeRecord query
+
+@[no_expose] def actionRecord (request : NoteTreeStaged.Request) : ProviderExtent :=
+  match Historical.NoteTree.requestJson request with
+  | .error _ => .zero
+  | .ok query => treeRecord query
+
+theorem sapling_encoding_available {context i call request}
+    (checked : SaplingTreeStaged.checkRequest context i call = .ok request) :
+    (saplingEncoded request).isOk = true := by
+  unfold SaplingTreeStaged.checkRequest at checked
+  split at checked
+  · rename_i fits
+    cases checked
+    obtain ⟨job,round,position⟩ := fits
+    change call.role.position < 2 ^ 32 at position
+    cases role : call.role <;>
+      simp only [role,SaplingTreeStaged.Site.position] at position <;>
+      simp [saplingEncoded,Historical.SaplingTree.requestJson,role,Nat.not_le_of_lt job,Nat.not_le_of_lt round,
+        Nat.not_le_of_lt position,pure,Except.pure,Except.isOk] <;> rfl
+  · cases checked
+
+theorem action_encoding_available {context i call request}
+    (checked : NoteTreeStaged.checkRequest context i call = .ok request) :
+    (Historical.NoteTree.requestJson request).isOk = true := by
+  unfold NoteTreeStaged.checkRequest at checked
+  split at checked
+  · rename_i fits
+    cases checked
+    obtain ⟨job,round,position⟩ := fits
+    change call.role.position < 2 ^ 32 at position
+    cases role : call.role <;>
+      simp only [role,NoteTreeStaged.Site.position] at position <;>
+      simp [Historical.NoteTree.requestJson,Historical.NoteTree.jobBound,Historical.NoteTree.wordBound,role,
+        Nat.not_le_of_lt job,Nat.not_le_of_lt round,Nat.not_le_of_lt position,pure,Except.pure,Except.isOk] <;> rfl
+  · cases checked
+
+/-- Tree demand follows the source inputs, selected tree algorithm and the
+actual allocated round owner. No measured number of calls is supplied. -/
+@[no_expose] def treeWire (localSapling localAction : Bool) (m : Meaning)
+    (sc : SaplingTreeStaged.Context) (mc : NoteTreeStaged.Context) (inputs : ShieldedState.Trees.Inputs) :
+    ProviderExtent :=
+  let s := if localSapling then .zero else treeExtent (SaplingTreeStaged.checkRequest sc)
+    (fun r => (SaplingTreeStaged.idealExchange m.pedersen r).bind (SaplingTreeStaged.checkReply r))
+    saplingRecord SaplingTreeStaged.maxRounds 0 (ShieldedState.Trees.saplingPlan inputs)
+  let a := if localAction then .zero else treeExtent (NoteTreeStaged.checkRequest mc)
+    (fun r => (NoteTreeStaged.idealExchange m.sinsemilla r).bind (NoteTreeStaged.checkReply r))
+    actionRecord NoteTreeStaged.maxRounds 0 (ShieldedState.Trees.modernPlan inputs)
+  s.serial a
+
+theorem sapling_row_covered {localAction m sc mc inputs i call request host}
+    (reached : TreeCall (saplingAnswer m sc) SaplingTreeStaged.maxRounds 0
+      (ShieldedState.Trees.saplingPlan inputs) i call)
+    (selected : SaplingTreeStaged.checkRequest sc i call = .ok request)
+    (room : Covers host (treeWire false localAction m sc mc inputs).vector) :
+    Covers host (saplingRecord request).vector := by
+  let finish := fun r => (SaplingTreeStaged.idealExchange m.pedersen r).bind (SaplingTreeStaged.checkReply r)
+  have same : saplingAnswer m sc = fun n c => (SaplingTreeStaged.checkRequest sc n c).bind finish := by
+    funext round operation
+    cases eq : SaplingTreeStaged.checkRequest sc round operation <;>
+      simp only [saplingAnswer,eq,Except.bind,finish]
+  rw [same] at reached
+  have subtree := tree_row_covered (check := SaplingTreeStaged.checkRequest sc) (finish := finish)
+    (charge := saplingRecord) reached selected
+  simp only [treeWire,Bool.false_eq_true,↓reduceIte] at room
+  exact room.trans ((ProviderExtent.left _ _).trans subtree)
+
+theorem action_row_covered {localSapling m sc mc inputs i call request host}
+    (reached : TreeCall (actionAnswer m mc) NoteTreeStaged.maxRounds 0
+      (ShieldedState.Trees.modernPlan inputs) i call)
+    (selected : NoteTreeStaged.checkRequest mc i call = .ok request)
+    (room : Covers host (treeWire localSapling false m sc mc inputs).vector) :
+    Covers host (actionRecord request).vector := by
+  let finish := fun r => (NoteTreeStaged.idealExchange m.sinsemilla r).bind (NoteTreeStaged.checkReply r)
+  have same : actionAnswer m mc = fun n c => (NoteTreeStaged.checkRequest mc n c).bind finish := by
+    funext round operation
+    cases eq : NoteTreeStaged.checkRequest mc round operation <;>
+      simp only [actionAnswer,eq,Except.bind,finish]
+  rw [same] at reached
+  have subtree := tree_row_covered (check := NoteTreeStaged.checkRequest mc) (finish := finish)
+    (charge := actionRecord) reached selected
+  simp only [treeWire,Bool.false_eq_true,↓reduceIte] at room
+  exact room.trans ((ProviderExtent.right _ _).trans subtree)
 
 /-- The selected mixed demand is a sequence of typed source jobs, not
 whatever number of bytes the child wrote. Transparent retention uses the
@@ -60,16 +222,18 @@ theorem delivery_mono {rows plan r input report host larger}
 cumulative reserve includes replies joined speculatively during retirement,
 even if the ordered decoder never enters their authorization slots. -/
 def parallelRetention (limits : NU8MixedShieldedWire.Limits) (plan : MixedShielded.Plan) : Vector
-  | .recordBytes => NU8ParallelWireIO.planReplyBound limits plan
-  | .recordEntries => (MixedShielded.jobs plan).length
+  | .recordBytes => 2 * NU8ParallelWireIO.planReplyBound limits plan
+  | .recordEntries => 2 * (MixedShielded.jobs plan).length
   | _ => 0
 
 theorem parallel_retained_bound {pool limits exe plan packet rows host}
-    (law : NU8ParallelWireIO.Transport limits exe packet) (s : World)
     (reached : NU8ParallelWireIO.Entered pool limits exe plan packet rows)
     (cover : Covers host (parallelRetention limits plan)) :
-    (NU8ParallelResults.measure rows).output ≤ host .recordBytes :=
-  (NU8ParallelWireIO.response_bound law s reached).trans (cover .recordBytes)
+    (NU8ParallelResults.measure rows).output ≤ host .recordBytes := by
+  have observed := NU8ParallelWireIO.response_bound reached
+  have reserved := cover .recordBytes
+  change 2 * NU8ParallelWireIO.planReplyBound limits plan ≤ host .recordBytes at reserved
+  omega
 
 /-- A 32-byte physical minimum per counted item inside the original
 two-megabyte block is already stronger than the native adapter's ABI limit.
@@ -304,14 +468,21 @@ theorem SupportedSource.native_of_coordinates {m s g raw i view plan rows}
   change raw.raw.size - 0 ≤ 2000000 at bytes
   simpa only [Nat.sub_zero] using bytes
 
-/-- All capacities of one worker invocation. Parallel speculative reply
-slots and mandatory attempt rows overlap with verification records and
-must not be identified with the report delivered after publication. -/
-def workerNeed (m : Meaning) (s : State) (g : Nat) (raw : Branch.Input) (i : SourceHistory.Input)
-    (wire : Wire) (plan : MixedShielded.Plan) (parallel : Option NU8MixedShieldedWire.Limits)
-    (selectedRows : List Nat) : Vector :=
-  schedule [need m s g raw i wire, attemptSpool selectedRows, parallel.elim zero (fun limits =>
-    Transport.parallelRetention limits plan)]
+/-- Interior validation has no command decoder or public report stage. The
+endpoint charges those two schedules separately, against its real input
+and immutable selected output. -/
+def Transport.edgeWire (rows : List (Nat × Lean.Json)) (r : Answers) : Wire :=
+  Transport.wire ⟨0,0,0⟩ ⟨0,0,0⟩ rows r
+
+@[no_expose] def Transport.sourceTreeExtent (p : NU8Acceptance.Providers) (m : Meaning)
+    (q : Scope) (plan : MixedShielded.Plan) (job : Nat) : ProviderExtent :=
+  match effects q.before plan.prepared with
+  | .error _ => .zero
+  | .ok e =>
+    let block := plan.prepared.block
+    treeWire p.localPedersen p.localSinsemilla m
+      ⟨job,block.headerId,q.before.tip,block.fingerprint⟩
+      ⟨job,block.headerId,q.before.tip,block.fingerprint⟩ e.inputs
 
 /-- Source-complete IO validator with independently derived mixed transport
 and mandatory record capacities. Provider availability is demand-local and
@@ -323,9 +494,9 @@ theorem streamed_complete {m s g raw i b live atWorld}
     ∃ trees mmr plan r rows, SourceHistory.Canonical m s g raw i trees mmr ∧
       Obligations m (scope s g raw) (i.fill trees mmr) plan b.build r ∧
       (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
-      ∀ input report host,
+      ∀ host,
       Transport.OldCoordinates plan raw.raw.size →
-      Covers host (need m s g raw i (Transport.wire input report rows r)) →
+      Covers host (need m s g raw i (Transport.edgeWire rows r)) →
       Services live m b (scope s g raw) (i.fill trees mmr) →
       (∀ c, Demanded (scope s g raw) (i.fill trees mmr) c →
         NU8ResourceTransport.Delivered (Transport.capacity host) plan r →
@@ -335,11 +506,11 @@ theorem streamed_complete {m s g raw i b live atWorld}
   obtain ⟨trees,mmr,plan,r,canonical,source⟩ := domain.admitted valid
   obtain ⟨rows,shape⟩ := NU8ResourceTransport.projected plan.prepared source.obligations.shielded
   refine ⟨trees,mmr,plan,r,rows,canonical,source.obligations,shape,?_⟩
-  intro input report host coordinates cover services available
+  intro host coordinates cover services available
   have native := domain.native_of_coordinates source.obligations.schedule coordinates shape
-  have delivered := Transport.delivery (input := input) (report := report) shape native (wire_covered cover)
+  have delivered := Transport.delivery (input := ⟨0,0,0⟩) (report := ⟨0,0,0⟩) shape native (wire_covered cover)
   have success := ordinary_complete services source domain.faithful domain.initialS domain.initialM
-    valid.time (fun c demand => available c demand delivered) liveAt
+    valid.time (fun c demand u hu _ => available c demand delivered u hu) liveAt
   have validSource := (source.successor domain.faithful domain.initialS domain.initialM valid.time).2
   exact success.weaken fun _ _ ⟨live,out,seen,post⟩ => ⟨live,out,seen,post,post.symm ▸ validSource⟩
 

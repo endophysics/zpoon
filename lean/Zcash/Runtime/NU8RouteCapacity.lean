@@ -214,13 +214,12 @@ private theorem operate_publish {r ss line key budget full old p attempts memo a
     NU8Selection.operate r ss line old p attempts id (fun _ => none) memo action =
       if key.owner = owner ss.book ∧ key.withinCapacity (ss.capacityFor key) = false then
         pure (ss, ⟨.blocked, some key.rank, 0, full,
-          NU8Report.json (NU8Selection.cost key (ss.capacityFor key)), none⟩)
+          NU8Report.json (NU8Selection.cost key (ss.capacityFor key)), none, .publish false⟩)
       else do
         let result ← publishM
           (recordedValidators old p action attempts id (fun _ => none) memo (ss.book.current.generation + budget))
           ss.book key
-        return ({ss with book := result.book, saved := none},
-          ⟨result.status, some key.rank, result.progress, full, NU8Report.json .null, none⟩) := by
+        return NU8Selection.publishResponse ss key.rank full result := by
   cases h : command.value.getObj? with
   | error reason =>
     have shape := command.shape
@@ -231,7 +230,7 @@ private theorem operate_publish {r ss line key budget full old p attempts memo a
     have saved := command.ticket
     unfold decodeOwner at owns saved
     simp [NU8Selection.operate,command.parsed,command.canonical,h,count,owns,command.op,
-      command.observe,command.budgetField,command.saved,saved,recordedValidators]
+      command.observe,command.budgetField,command.saved,saved,recordedValidators,NU8Selection.refusedPublication]
 
 /-- Public observation of the exact result the CLI hands to its reporter,
 without exposing the private response record that owns its document. -/
@@ -240,7 +239,7 @@ without exposing the private response record that owns its document. -/
     (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (action : Option NU8Acceptance.ActionCheck) :
     IO (NU8Selection.Session × Bool) := do
   let (next,response) ← NU8Selection.operate r ss line old p attempts id (fun _ => none) memo action
-  return (next,decide (response.status = .published))
+  return (next,response.publication.committed)
 
 theorem operate_publish_covered {r ss line key budget full old p attempts memo action s} {live : World → Prop}
     (command : PublishCommand ss line key budget full)
@@ -251,15 +250,15 @@ theorem operate_publish_covered {r ss line key budget full old p attempts memo a
     At (operated r ss line old p attempts memo action) s
       (fun result t => live t ∧ result.2 = true ∧ result.1.saved = none) := by
   have reached : At (NU8Selection.operate r ss line old p attempts id (fun _ => none) memo action) s
-      (fun result t => live t ∧ result.2.status = .published ∧ result.1.saved = none) := by
+      (fun result t => live t ∧ result.2.publication.committed = true ∧ result.1.saved = none) := by
     simp only [operate_publish command,room,Bool.true_eq_false,and_false,↓reduceIte]
     apply publish.bind
     intro result t h
-    exact At.pure ⟨h.1,h.2,rfl⟩
+    exact At.pure ⟨h.1,by simp [NU8Selection.publishResponse,NU8Selection.PublicationEffect.committed,h.2],rfl⟩
   unfold operated
   apply reached.bind
-  intro result t ⟨hl,published,retired⟩
-  exact At.pure ⟨hl,by simp [published],retired⟩
+  intro result t ⟨hl,committed,retired⟩
+  exact At.pure ⟨hl,committed,retired⟩
 
 /-- All eligibility and ancestry restrictions still come from the retained
 book. These ceilings cover the selection's *actual* published suffix. -/

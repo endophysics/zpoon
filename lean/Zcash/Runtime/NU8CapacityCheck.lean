@@ -13,10 +13,21 @@ namespace Zcash.Runtime.NU8Capacity
 open Zcash.Experimental.NU8 Acceptance Zcash.Validation.Historical ShieldedState
 open Zcash.Pools.Orchard.NoteTree (Plan Call)
 
+/-- Calls on the unique ideal interpreter path. Advancing to another round
+requires success of the preceding checked reply, not arbitrary membership
+among all well-typed compression calls. -/
+inductive TreeCall {α ρ ε β : Type} {d : Nat} (answer : Nat → Call α ρ d → Except ε α) :
+    Nat → Nat → Plan α ρ d β → Nat → Call α ρ d → Prop where
+  | first : TreeCall answer (fuel+1) round (.call call resume) round call
+  | next : answer round call = .ok node →
+      TreeCall answer fuel (round+1) (resume node) i next →
+      TreeCall answer (fuel+1) round (.call call resume) i next
+
 private theorem rounds_io {live : World → Prop} {α ρ ε β : Type} {d : Nat} {limit : ε}
     {io : Nat → Call α ρ d → IO (Except ε α)} {pureResolve : Nat → Call α ρ d → Except ε α}
-    (available : ∀ i c, Service live (io i c) (pureResolve i c))
-    (fuel round : Nat) (program : Plan α ρ d β) :
+    (fuel round : Nat) (program : Plan α ρ d β)
+    (available : ∀ i c, TreeCall pureResolve fuel round program i c →
+      Service live (io i c) (pureResolve i c)) :
     Service live (TreeRounds.run limit io fuel round program)
       (TreeRounds.run (m := Id) limit pureResolve fuel round program) := by
   induction fuel generalizing round program with
@@ -26,58 +37,108 @@ private theorem rounds_io {live : World → Prop} {α ρ ε β : Type} {d : Nat}
     | done => exact Service.pure _ _
     | call call resume =>
       simp only [TreeRounds.run, bind]
-      apply Service.bind (available round call)
-      cases pureResolve round call with
+      apply Service.bind (available round call .first)
+      cases resolved : pureResolve round call with
       | error => exact Service.pure _ _
-      | ok node => exact ih (round + 1) (resume node)
+      | ok node => exact ih (round + 1) (resume node) (fun i c hit => available i c (.next resolved hit))
+
+def saplingAnswer (m : Meaning) (context : SaplingTreeStaged.Context)
+    (i : Nat) (call : SaplingTreeStaged.CompressionCall) :=
+  match SaplingTreeStaged.checkRequest context i call with
+  | .error e => Except.error e
+  | .ok request => (SaplingTreeStaged.idealExchange m.pedersen request).bind (SaplingTreeStaged.checkReply request)
+
+def actionAnswer (m : Meaning) (context : NoteTreeStaged.Context)
+    (i : Nat) (call : NoteTreeStaged.CompressionCall) :=
+  match NoteTreeStaged.checkRequest context i call with
+  | .error e => Except.error e
+  | .ok request => (NoteTreeStaged.idealExchange m.sinsemilla request).bind (NoteTreeStaged.checkReply request)
+
+def SaplingPrimitives (live : World → Prop) (m : Meaning) (b : Backend IO)
+    (context : SaplingTreeStaged.Context) (program : SaplingTreeStaged.Program α) : Prop :=
+  ∀ i call, TreeCall (saplingAnswer m context) SaplingTreeStaged.maxRounds 0 program i call →
+    ∀ request, SaplingTreeStaged.checkRequest context i call = .ok request →
+      Service live (b.sapling request) (SaplingTreeStaged.idealExchange m.pedersen request)
+
+def ActionPrimitives (live : World → Prop) (m : Meaning) (b : Backend IO)
+    (context : NoteTreeStaged.Context) (program : NoteTreeStaged.Program α) : Prop :=
+  ∀ i call, TreeCall (actionAnswer m context) NoteTreeStaged.maxRounds 0 program i call →
+    ∀ request, NoteTreeStaged.checkRequest context i call = .ok request →
+      Service live (b.action request) (NoteTreeStaged.idealExchange m.sinsemilla request)
+
+/-- The selected request inherits numerically representable scope and round
+coordinates from the actual guard, before the native adapter is entered. -/
+theorem sapling_request_coordinates {context i call request}
+    (selected : SaplingTreeStaged.checkRequest context i call = .ok request) :
+    request.context = context ∧ request.round = i ∧ request.context.job < 2 ^ 64 ∧ request.round < 2 ^ 32 := by
+  unfold SaplingTreeStaged.checkRequest at selected
+  split at selected
+  · rename_i check
+    cases selected
+    exact ⟨rfl,rfl,check.1,check.2.1⟩
+  · cases selected
+
+theorem action_request_coordinates {context i call request}
+    (selected : NoteTreeStaged.checkRequest context i call = .ok request) :
+    request.context = context ∧ request.round = i ∧ request.context.job < 2 ^ 64 ∧ request.round < 2 ^ 32 := by
+  unfold NoteTreeStaged.checkRequest at selected
+  split at selected
+  · rename_i check
+    cases selected
+    exact ⟨rfl,rfl,check.1,check.2.1⟩
+  · cases selected
 
 private theorem sapling_io {live : World → Prop} {m : Meaning} {b : Backend IO}
-    (available : ∀ request, Service live (b.sapling request) (SaplingTreeStaged.idealExchange m.pedersen request))
-    (context : SaplingTreeStaged.Context) (program : SaplingTreeStaged.Program α) :
+    (context : SaplingTreeStaged.Context) (program : SaplingTreeStaged.Program α)
+    (available : SaplingPrimitives live m b context program) :
     Service live (SaplingTreeStaged.run b.sapling context program)
       (SaplingTreeStaged.run (m := Id) (SaplingTreeStaged.idealExchange m.pedersen) context program) := by
   unfold SaplingTreeStaged.run
   apply rounds_io
-  intro i call
+  intro i call hit
+  have reached : TreeCall (saplingAnswer m context) SaplingTreeStaged.maxRounds 0 program i call := by
+    exact hit
   cases h : SaplingTreeStaged.checkRequest context i call with
   | error => simp only [SaplingTreeStaged.resolve,h]; exact Service.pure _ _
   | ok r =>
     simp only [SaplingTreeStaged.resolve,h,bind,pure]
-    exact Service.bind (available r) (Service.pure _ _)
+    exact Service.bind (available i call reached r h) (Service.pure _ _)
 
 private theorem action_io {live : World → Prop} {m : Meaning} {b : Backend IO}
-    (available : ∀ request, Service live (b.action request) (NoteTreeStaged.idealExchange m.sinsemilla request))
-    (context : NoteTreeStaged.Context) (program : NoteTreeStaged.Program α) :
+    (context : NoteTreeStaged.Context) (program : NoteTreeStaged.Program α)
+    (available : ActionPrimitives live m b context program) :
     Service live (NoteTreeStaged.run b.action context program)
       (NoteTreeStaged.run (m := Id) (NoteTreeStaged.idealExchange m.sinsemilla) context program) := by
   unfold NoteTreeStaged.run
   apply rounds_io
-  intro i call
+  intro i call hit
+  have reached : TreeCall (actionAnswer m context) NoteTreeStaged.maxRounds 0 program i call := by
+    exact hit
   cases h : NoteTreeStaged.checkRequest context i call with
   | error => simp only [NoteTreeStaged.resolve,h]; exact Service.pure _ _
   | ok r =>
     simp only [NoteTreeStaged.resolve,h,bind,pure]
-    exact Service.bind (available r) (Service.pure _ _)
+    exact Service.bind (available i call reached r h) (Service.pure _ _)
 
 /-- The actual compressed requests, reply association and branch order of
 both tree providers. The conclusion mentions the maintained IO function. -/
 theorem trees_io {live : World → Prop} {m : Meaning} {b : Backend IO}
-    (sapling : ∀ request, Service live (b.sapling request) (SaplingTreeStaged.idealExchange m.pedersen request))
-    (action : ∀ request, Service live (b.action request) (NoteTreeStaged.idealExchange m.sinsemilla request))
-    (sc : SaplingTreeStaged.Context) (mc : NoteTreeStaged.Context) (inputs : Trees.Inputs) :
+    (sc : SaplingTreeStaged.Context) (mc : NoteTreeStaged.Context) (inputs : Trees.Inputs)
+    (sapling : SaplingPrimitives live m b sc (Trees.saplingPlan inputs))
+    (action : ActionPrimitives live m b mc (Trees.modernPlan inputs)) :
     Service live (Trees.run b.sapling b.action sc mc inputs)
       (Trees.run (m := Id) (SaplingTreeStaged.idealExchange m.pedersen)
         (NoteTreeStaged.idealExchange m.sinsemilla) sc mc inputs) := by
   unfold Trees.run
   simp only [bind]
-  apply Service.bind (sapling_io sapling sc _)
+  apply Service.bind (sapling_io sc _ sapling)
   cases SaplingTreeStaged.run (m := Id) (SaplingTreeStaged.idealExchange m.pedersen) sc (Trees.saplingPlan inputs) with
   | error => exact Service.pure _ _
   | ok a =>
     cases a with
     | error => exact Service.pure _ _
     | ok node =>
-      apply Service.bind (action_io action mc _)
+      apply Service.bind (action_io mc _ action)
       cases NoteTreeStaged.run (m := Id) (NoteTreeStaged.idealExchange m.sinsemilla) mc (Trees.modernPlan inputs) with
       | error => exact Service.pure _ _
       | ok a => cases a with
@@ -109,8 +170,10 @@ structure Services (live : World → Prop) (m : Meaning) (b : Backend IO) (q : S
   job : b.treeJob < 2 ^ 64
   header : Service live (b.header (Header.request q x.block)) (.result (Header.request q x.block) true)
   milestone : ∀ stage, Service live (b.milestone stage) ()
-  sapling : ∀ request, Service live (b.sapling request) (SaplingTreeStaged.idealExchange m.pedersen request)
-  action : ∀ request, Service live (b.action request) (NoteTreeStaged.idealExchange m.sinsemilla request)
+  sapling : ∀ c e, Demanded q x c → effects q.before c.prepared = .ok e →
+    SaplingPrimitives live m b (saplingContext q b.treeJob c) (Trees.saplingPlan e.inputs)
+  action : ∀ c e, Demanded q x c → effects q.before c.prepared = .ok e →
+    ActionPrimitives live m b (actionContext q b.treeJob c) (Trees.modernPlan e.inputs)
   compare : Service live (b.compare x.mmr) (.ok none)
 
 def Services.ideal {live m b q x} (_ : Services live m b q x) (_plan : MixedShielded.Plan)
@@ -121,6 +184,17 @@ def Services.ideal {live m b q x} (_ : Services live m b q x) (_plan : MixedShie
 
 private theorem Services.ideal_realizes {live m b q x} (env : Services live m b q x) (plan r) :
     Realizes m q x plan r (env.ideal plan r) := ⟨rfl,rfl,fun _ _ => rfl,rfl,rfl,env.job,rfl⟩
+
+/-- The actual world at the collector entrance, before any provider bundle
+or batch claim is called. No future world with a replaced batch handle or
+already retired round is required to realize that collection. -/
+structure CollectReached (b : Backend IO) (_q : Scope) (initial : World)
+    (c : Economics.Candidate) (record : HeaderRecord) (reached : World) : Prop where
+  worlds : ∃ admitted prepared checked,
+    b.milestone "admitted" initial = .ok () admitted ∧
+    b.milestone "prepared" admitted = .ok () prepared ∧
+    Header.checkM b.header _q c.prepared.block prepared = .ok (.ok record) checked ∧
+    b.milestone "planned" checked = .ok () reached
 
 /-- Compose source preparation and construction with actual primitive
 rounds. The authorization subprogram is the ordinary reader or the batch
@@ -133,12 +207,12 @@ private theorem validate_complete {live m b q x plan r} (env : Services live m b
     (initialM : NoteTreeValidation.InitialRootAgreement m.sinsemilla)
     (time : Header.Eligible q x.block)
     {authorizeIO : Economics.Candidate → Work → IO (Except Failure (Authorized × Assurance))}
-    {evidence : Economics.Candidate → Assurance → Prop}
+    {evidence : Economics.Candidate → Assurance → Prop} {s : World}
     (checked : ∀ c e, Demanded q x c → effects q.before c.prepared = .ok e →
-      ∀ s, live s → At (authorizeIO c ⟨x.header,e,plan⟩) s (fun result t =>
+      ∀ u, live u → CollectReached b q s c x.header u → At (authorizeIO c ⟨x.header,e,plan⟩) u (fun result t =>
         live t ∧ ∃ a assurance, result = .ok (a,assurance) ∧
           a.ledger.candidate = c ∧ evidence c assurance))
-    {s : World} (liveAt : live s) :
+    (liveAt : live s) :
     At (validateWithM b q authorizeIO) s (fun result t =>
       live t ∧ ∃ out, result = .ok out ∧ out.after = x.after q.before ∧
         ∃ c, Demanded q x c ∧ evidence c out.assurance) := by
@@ -153,25 +227,33 @@ private theorem validate_complete {live m b q x plan r} (env : Services live m b
     simp [beginWithHeader,effect,planned,e,w,bind,Except.bind,pure,Except.pure,Except.mapError]
   have h := header_io source.header time env.header
   rw [← block] at h
-  have built := trees_io env.sapling env.action (saplingContext q b.treeJob c) (actionContext q b.treeJob c) inputs
+  have built := trees_io (saplingContext q b.treeJob c) (actionContext q b.treeJob c) inputs
+    (env.sapling c e demand effect) (env.action c e demand effect)
   have builtEq : Trees.run (m := Id) (SaplingTreeStaged.idealExchange m.pedersen)
       (NoteTreeStaged.idealExchange m.sinsemilla) (saplingContext q b.treeJob c) (actionContext q b.treeJob c) inputs =
       .ok x.trees := ran
   rw [builtEq] at built
   have constructed : historyFor q c w x.trees = .ok x.mmr := history
   simp only [validateWithM,admit,source.domain,↓reduceIte,env.send,staged]
-  apply (env.milestone "admitted" s liveAt).bind
-  intro _ s₁ ⟨_,live₁⟩
-  apply (env.milestone "prepared" s₁ live₁).bind
-  intro _ s₂ ⟨_,live₂⟩
-  apply (h s₂ live₂).bind
-  intro observedHeader s₃ h₃
-  obtain ⟨returnedHeader,live₃⟩ := h₃
-  subst observedHeader
+  obtain ⟨⟨⟩,s₁,admitted,_,live₁⟩ := env.milestone "admitted" s liveAt
+  refine At.bind (p := fun _ u => u = s₁) ⟨(),s₁,admitted,rfl⟩ ?_
+  intro _ afterAdmission ha
+  subst afterAdmission
+  obtain ⟨⟨⟩,s₂,prepared,_,live₂⟩ := env.milestone "prepared" s₁ live₁
+  refine At.bind (p := fun _ u => u = s₂) ⟨(),s₂,prepared,rfl⟩ ?_
+  intro _ afterPreparation hp
+  subst afterPreparation
+  obtain ⟨result,s₃,observed,returned,live₃⟩ := h s₂ live₂
+  subst result
+  refine At.bind (p := fun out u => out = .ok x.header ∧ u = s₃) ⟨_,s₃,observed,rfl,rfl⟩ ?_
+  intro actual afterHeader ⟨rh,sh⟩
+  subst actual afterHeader
   rw [opened]
-  apply (env.milestone "planned" s₃ live₃).bind
-  intro _ s₄ ⟨_,live₄⟩
-  apply (checked c e demand effect s₄ live₄).bind
+  obtain ⟨⟨⟩,s₄,plannedAt,_,live₄⟩ := env.milestone "planned" s₃ live₃
+  refine At.bind (p := fun _ u => u = s₄) ⟨(),s₄,plannedAt,rfl⟩ ?_
+  intro _ afterPlanning lp
+  subst afterPlanning
+  apply (checked c e demand effect s₄ live₄ ⟨s₁,s₂,s₃,admitted,prepared,observed,plannedAt⟩).bind
   intro authorization s₅ h₅
   obtain ⟨live₅,a,assurance,checkedAt,money,reached⟩ := h₅
   subst authorization
@@ -206,14 +288,16 @@ theorem ordinary_complete {live m b q x plan r} (env : Services live m b q x)
     (initialS : SaplingTreeValidation.InitialRootAgreement m.pedersen q.before.profile)
     (initialM : NoteTreeValidation.InitialRootAgreement m.sinsemilla)
     (time : Header.Eligible q x.block)
-    (collect : ∀ c, Demanded q x c → Service live (b.collect c plan) (.ok r))
-    {s : World} (liveAt : live s) :
+    {s : World}
+    (collect : ∀ c, Demanded q x c → ∀ u, live u → CollectReached b q s c x.header u →
+      At (b.collect c plan) u (fun out t => out = .ok r ∧ live t))
+    (liveAt : live s) :
     At (validateM b q) s (fun result t => live t ∧ ∃ out, result = .ok out ∧ out.after = x.after q.before) := by
   refine (validate_complete (evidence := fun _ _ => True) env source prior initialS initialM time ?_ liveAt).weaken ?_
-  · intro c e demand _ s hs
+  · intro c e demand _ u hu reached
     obtain ⟨_,a,authorized,same⟩ := source.authorized demand e
     unfold readOrdinary
-    apply (collect c demand s hs).bind
+    apply (collect c demand u hu reached).bind
     intro collected s₁ h₁
     obtain ⟨collectionAt,hs₁⟩ := h₁
     subst collected
@@ -278,25 +362,28 @@ theorem batch_complete_owned {live m backend q x plan r} (env : Services live m 
     (source : Admitted m q x plan backend.ordinary.build r) (prior : Fidelity m q.before)
     (initialS : SaplingTreeValidation.InitialRootAgreement m.pedersen q.before.profile)
     (initialM : NoteTreeValidation.InitialRootAgreement m.sinsemilla)
-    (time : Header.Eligible q x.block)
+    (time : Header.Eligible q x.block) {s : World}
     (collect : ∀ c, Demanded q x c →
       let p := Parallel.Plan.ofPrepared backend.session backend.realization backend.limits c plan
-      ∀ s, live s → At (backend.collect p) s (fun result t =>
+      ∀ u, live u → CollectReached backend.ordinary q s c x.header u →
+      At (backend.collect p) u (fun result t =>
         live t ∧ ∃ observed, result = .ok observed ∧ BatchSource p r observed))
-    {s : World} (liveAt : live s) :
+    (liveAt : live s) :
     At (validateBatchM backend q) s (fun result t => live t ∧
       ∃ out, result = .ok out ∧ out.after = x.after q.before ∧
         ∃ c, Demanded q x c ∧
           let p := Parallel.Plan.ofPrepared backend.session backend.realization backend.limits c plan
-          ∃ observed : Batch.Answers p, Returned (backend.collect p) (.ok observed) ∧
+          ∃ observed : Batch.Answers p, (∃ start finish, CollectReached backend.ordinary q s c x.header start ∧
+              backend.collect p start = .ok (.ok observed) finish) ∧
             BatchSource p r observed ∧ out.assurance.entries = observed.entries ∧
             out.assurance.audited = observed.audited) := by
   apply validate_complete (evidence := fun c assurance =>
     let p := Parallel.Plan.ofPrepared backend.session backend.realization backend.limits c plan
-    ∃ observed : Batch.Answers p, Returned (backend.collect p) (.ok observed) ∧ BatchSource p r observed ∧
+    ∃ observed : Batch.Answers p, (∃ start finish, CollectReached backend.ordinary q s c x.header start ∧
+        backend.collect p start = .ok (.ok observed) finish) ∧ BatchSource p r observed ∧
       assurance.entries = observed.entries ∧ assurance.audited = observed.audited)
       env source prior initialS initialM time _ liveAt
-  intro c e demand _ s hs
+  intro c e demand _ u hu entered
   have recovery := source.obligations
   have same : r.recovery.job = c.job := recovery.recoveryOwner.trans demand.job.symm
   have job : c.job = Economics.recoveryJob c.prepared := by rw [demand.job,demand.prepared]
@@ -306,10 +393,11 @@ theorem batch_complete_owned {live m backend q x plan r} (env : Services live m 
   obtain ⟨ledger,econ,ledgerOwner,_⟩ := finish_resolution same job coinbase
     (by rw [demand.job]; exact recovery.recovery) payouts
   unfold readBatch
-  obtain ⟨_,s₁,observedAt,hs₁,observed,rfl,rows⟩ := collect c demand s hs
-  have reached : Returned (backend.collect
-      (Parallel.Plan.ofPrepared backend.session backend.realization backend.limits c plan)) (.ok observed) :=
-    ⟨s,s₁,observedAt⟩
+  obtain ⟨_,s₁,observedAt,hs₁,observed,rfl,rows⟩ := collect c demand u hu entered
+  have reached : ∃ start finish, CollectReached backend.ordinary q s c x.header start ∧
+      backend.collect (Parallel.Plan.ofPrepared backend.session backend.realization backend.limits c plan)
+        start = .ok (.ok observed) finish :=
+    ⟨u,s₁,entered,observedAt⟩
   refine At.bind (p := fun result t => result = .ok observed ∧ t = s₁)
     ⟨_,s₁,observedAt,rfl,rfl⟩ ?_
   intro collected t h
@@ -348,7 +436,8 @@ theorem batch_complete {live m backend q x plan r} (env : Services live m backen
     {s : World} (liveAt : live s) :
     At (validateBatchM backend q) s (fun result t => live t ∧
       ∃ out, result = .ok out ∧ out.after = x.after q.before) :=
-  (batch_complete_owned env source prior initialS initialM time collect liveAt).weaken
+  (batch_complete_owned env source prior initialS initialM time
+    (fun c demand u hu _ => collect c demand u hu) liveAt).weaken
     (fun _ _ ⟨live,out,returned,post,_⟩ => ⟨live,out,returned,post⟩)
 
 /-- A refused header does not enter the collector, either during standard

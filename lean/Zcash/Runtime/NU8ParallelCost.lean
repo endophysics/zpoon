@@ -68,7 +68,7 @@ theorem physical (prim : VM.Primitives) (digest : Digest) (r : Execution b other
     Collector.plus lb.2 (Collector.plus pb.2 ob.2),?_,?_,r.workers⟩
   · have seen := entered.wire
     split at seen
-    · exact NU8ParallelWireIO.response_bound r.transport r.scheduled.before seen
+    · exact NU8ParallelWireIO.response_bound seen
     · rw [seen]; exact Nat.zero_le _
   · have seen := entered.recovery
     split at seen
