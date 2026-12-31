@@ -1,7 +1,8 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.LocalActionCheckSource
-public import Zcash.Experimental.NU8.Acceptance.MixedShieldedFinish
+-- Reuse the Job.KeyFold and Job.EphemeralMeaning equations shared with the workers.
+public import Zcash.Experimental.NU8.Authorization.Shielded.Pallas.Plan
 
 @[expose] public section
 
