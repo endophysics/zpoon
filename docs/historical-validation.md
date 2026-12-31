@@ -494,6 +494,12 @@ or after the tree mode on `pedersen_branch`. The original `finalize`
 reply supplies only the indicated `receiptJobs`; `sproutGroth16Proofs`
 records the proof and inputs by transaction and JoinSplit index. In the
 retained worker a stale or refused pending reply cannot install a branch.
+On `workCheck`, a definite local codec or equation failure is `rejected`;
+provider disagreement is `blocked`. The failure detail identifies the
+transaction and JoinSplit. In comparison mode an earlier terminal refusal
+stops the schedule; a later proof does not replace that refusal.
+`--redpallas-history` reads Action attachments at external positions only:
+the local proof has no external row, while its comparison still does.
 
 ### Local Sprout construction
 

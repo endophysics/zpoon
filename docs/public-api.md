@@ -854,6 +854,11 @@ are processed before the outputs. Zero-value waivers do not waive nullifier
 insertion. An interstitial spend must use the earlier visible origin in the
 same transaction or its valid parent lineage. Rewind restricts the incumbent
 family; the replacement cannot reopen a retained creation differently.
+The cut opening family is fixed for the history. Coverage at that boundary
+does not assert that a later creation is still unspent. For a reached
+positive slot the history tracks whether that occurrence remains live or
+has a prior spend. Binding and authority comparisons concern the reached
+openings of that creator, not uniqueness of every possible note.
 
 `publishNativeOpened` and `publishFullLocalGroth16Opened` specialize the
 returned publication to an active NU6.3 suffix and the NU7 freeze. The
@@ -869,6 +874,10 @@ The opened measure **replaces** the public Sprout coordinate. Write
 plus `d` equal reported assets; opened deficit equals reported deficit plus
 `d`. The sign is unrestricted. A freeze preserves the actual inventory,
 not just its value. No worker report discloses the private notes.
+`OpenedHistory.selectedAbsoluteBound` only bounds the selected holdings.
+`OpenedHistory.absoluteBound` additionally requires coverage for the same
+cut families and nonnegative backing. Neither is needed for the signed
+relative identity.
 
 ## Retained Orchard and Ironwood witnesses
 

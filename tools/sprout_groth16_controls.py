@@ -46,7 +46,14 @@ def completed(row, original, *, compare=False):
         require(len({p['proof'] for p in expected}) == len(expected), 'non-distinguishing proof fixture')
 
 
-def installed(channel, originals, *, compare):
+def foreign_proof(originals):
+    # The correct job with the proof observation from a different genuine occurrence.
+    foreign, = (r['sproutProof'] for r in rows(originals['h101']) if r['job']['kind'] == 5)
+    frame = residual(originals['h4'], compare=True)
+    return frame_with(frame, [r | {'sproutProof': foreign} if r['job']['kind'] == 5 else r for r in rows(frame)])
+
+
+def installed(channel, originals, *, compare, last):
     first = channel.ask()
     equal(first['initialization']['outcome'], 'initialized', 'historical genesis')
     previous, issued = first['installed'], 0
@@ -59,16 +66,11 @@ def installed(channel, originals, *, compare):
         equal((reply['before'], reply['request']), (previous, request), 'original and parent binding')
         return reply
 
-    for h in range(1, 5 if compare else 107):
+    for h in range(1, last + 1):
         original = originals[f'h{h}']
         selected = residual(original, compare=compare)
         if h == 4:
-            supplied = residual(original, compare=True)
-            if compare:
-                # Keep the correct job but substitute a genuine different proof observation.
-                foreign = next(r['sproutProof'] for r in rows(originals['h101']) if r['job']['kind'] == 5)
-                supplied = frame_with(original, [r | {'sproutProof': foreign} if r['job']['kind'] == 5 else r
-                                                 for r in rows(supplied)])
+            supplied = foreign_proof(originals) if compare else residual(original, compare=True)
             bad = send(supplied, True)
             equal((bad['status'], bad['retained'], bad['installed']), ('refused', True, previous),
                   'foreign comparison / unsolicited standalone proof cannot install')
@@ -83,10 +85,11 @@ def installed(channel, originals, *, compare):
     return dict(height=h, tip=previous['tip'], mode='compare' if compare else 'local', issued=issued)
 
 
-def publication(channel, init, originals):
+def publication(channel, init, originals, *, compare):
     """Check H4 and H5 privately, then interrupt the selected replay after H4."""
     state = channel.ask()
-    equal((state['sproutGroth16Mode'], state['joinSplitSignatureMode']), ('local', 'local'), 'selected owners')
+    equal((state['sproutGroth16Mode'], state['joinSplitSignatureMode']),
+          ('compare' if compare else 'local', 'local'), 'selected owners')
     prefix = [originals[f'h{h}'] for h in range(1, 4)]
     for frame in prefix:
         state = channel.ask(dict(op='advance', blocks=[residual(frame)], generation=state['generation'], observe=False))
@@ -109,7 +112,24 @@ def publication(channel, init, originals):
     for frame in path:
         rank = issue('workReceive', 'pending', parent=rank, sourceHex=frame['request']['sourceHex'],
                      receivedAt=frame['receivedAt'])['rank']
-        checked = issue('workCheck', 'checked', rank=rank, block=residual(frame), budget=1)
+        if compare and frame is path[0]:
+            # A foreign observation is malformed evidence, not a negative
+            # verdict. Keep the actual job and use the native terminal shape.
+            reached = []
+            for row in rows(residual(frame, compare=True)):
+                if row['job']['kind'] == 5:
+                    refusal = row | dict(ok=False, code='sprout_groth16')
+                    del refusal['sproutProof']
+                    reached.append(refusal)
+                    break
+                reached.append(row)
+            blocked = issue('workCheck', 'blocked', rank=rank, block=frame_with(frame, reached), budget=1)
+            site, = inventory(frame)
+            detail = {k: site[k] for k in ('txIndex', 'joinSplitIndex')}
+            equal(blocked['failure'], dict(stage='provider', reason='sprout-groth16-disagreement', detail=detail),
+                  'indexed workCheck provider failure')
+            equal(blocked['state'], incumbent['state'], 'comparison disagreement cannot install')
+        checked = issue('workCheck', 'checked', rank=rank, block=residual(frame, compare=compare), budget=1)
         equal(checked['state'], incumbent['state'], 'checking cannot publish')
         if inventory(frame):
             expected.append((checked['generation'], frame))
@@ -228,7 +248,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('inputs', 'bins', 'actors', 'output', 'advance'):
         p.add_argument('--' + name, type=lambda s: Path(s).resolve(), required=name != 'advance')
-    p.add_argument('--lane', choices=('installed', 'compare', 'retained', 'publication'), required=True)
+    p.add_argument('--lane', choices=('installed', 'redpallas', 'redpallas-compare', 'compare',
+                                      'retained', 'publication', 'publication-compare'), required=True)
     p.add_argument('--timeout', type=int, default=900)
     a = p.parse_args()
     if a.lane == 'retained' and a.advance is None:
@@ -243,12 +264,15 @@ def main():
                ZPOON_ACTION_GATE_LOG=str(a.output / 'native-operations.txt'), LEAN_NUM_THREADS='2')
     args = [a.bins / 'sha256-batch', a.bins / 'blake2b256-batch']
     initial = a.inputs / gate.FIXTURES / 'initialize.jsonl'
-    branch = a.lane in ('retained', 'publication')
+    branch = a.lane == 'retained' or a.lane.startswith('publication')
+    compare = a.lane.endswith('compare')
+    mode = COMPARE if compare else LOCAL
     if branch:
-        cmd = [a.actors / 'pedersen_branch', *args, relay, initial, 'local', *gate.LOCAL_FLAGS, LOCAL, *SIGNATURE]
+        cmd = [a.actors / 'pedersen_branch', *args, relay, initial, 'local', *gate.LOCAL_FLAGS, mode, *SIGNATURE]
     else:
-        cmd = [a.actors / 'redjubjub_history', *args, *gate.LOCAL_FLAGS, COMPARE if a.lane == 'compare' else LOCAL,
-               *gate.FLAGS, initial, '--note-tree', relay, *SIGNATURE]
+        flags = ['--redpallas-history' if a.lane.startswith('redpallas') and flag == gate.FULL_FLAG else flag
+                 for flag in gate.LOCAL_FLAGS]
+        cmd = [a.actors / 'redjubjub_history', *args, *flags, mode, *gate.FLAGS, initial, '--note-tree', relay, *SIGNATURE]
     path = a.output / 'worker'
     if a.lane == 'compare':
         invalid = [str(x) for x in cmd]
@@ -256,17 +280,17 @@ def main():
         r = subprocess.run(invalid, input=b'', capture_output=True, timeout=10, env=env)
         equal((r.returncode, len(r.stdout)), (2, 0), 'conflicting proof owner')
     with gate.Wire(path, list(map(str, cmd)), env=env, timeout=a.timeout).open() as channel:
-        if a.lane == 'publication':
-            expected, summary = publication(channel, init, original)
+        if a.lane.startswith('publication'):
+            expected, summary = publication(channel, init, original, compare=compare)
         elif a.lane == 'retained':
             expected, summary = retained(channel, original, a.inputs / ATTEMPTS, a.advance)
         else:
-            summary = installed(channel, original, compare=a.lane == 'compare')
+            summary = installed(channel, original, compare=compare, last=106 if a.lane == 'installed' else 4)
     if branch:
         trace = [r for r in records(path / 'stderr') if r.get('sproutGroth16Proofs')]
         equal([r['issued'] for r in trace], [g for g, _ in expected], 'issued and finished proof sites')
         for r, (_, frame) in zip(trace, expected, strict=True):
-            completed(r, frame)
+            completed(r, frame, compare=compare)
         summary['proofs'] = sum(len(r['sproutGroth16Proofs']) for r in trace)
     print(json.dumps(summary, sort_keys=True))
 
