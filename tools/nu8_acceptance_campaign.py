@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import platform
 from bonsai_session import Session
-from nu8_reports import logical_file
+from nu8_reports import identical, iter_wire, logical_file
 
 import nu8_acceptance_identity as qualification
 import nu8_acceptance_projection as projection
@@ -369,12 +369,13 @@ def verify_sessions(root, blocks, workers, read, transcript):
         origin = {'supplied-funded': 'funded-h599', 'funded-history': 'live-h599', 'historical': 'h599'}[basis]
         projection.check_initial(root, prev['observed'], origin)
         profile = prev['observed']['historical']['profile']['profileSha256']
-        require(prev['observed'] == known.setdefault(origin, prev['observed']), key + ' cold predecessor')
+        require(identical(prev['observed'], known.setdefault(origin, prev['observed'])), key + ' cold predecessor')
         chain, handles, tree_job = [origin], [], 0
         for step in steps:
             name = step.name
-            require((folder / (name + '.request.json')).read_bytes() == wire(step.request(blocks, prev)),
-                    name + ' exact command')
+            with (folder / (name + '.request.json')).open('rb') as sent:
+                require(all(sent.read(len(piece)) == piece for piece in iter_wire(step.request(blocks, prev)))
+                        and not sent.read(1), name + ' exact command')
             now = read(name)
             require((now['status'], now['reason'], now['session'], now['basis']) ==
                     (step.status, step.reason, session, basis), name + ' outcome')
@@ -386,8 +387,7 @@ def verify_sessions(root, blocks, workers, read, transcript):
             require(len(now['attempts']) == len(attempted), name + ' attempts')
             progress = len(attempted) if step.status == 'ok' else max(0, len(attempted) - 1)
             require(now['progress'] == progress, name + ' progress')
-            for i, block in enumerate(attempted):
-                a = now['attempts'][i]
+            for i, (block, a) in enumerate(zip(attempted, now['attempts'], strict=True)):
                 # Both tree providers allocate once per attempted block, even on early rejection.
                 # Generation also advances on detach; it is not the tree job number.
                 tree_job += 1
@@ -411,7 +411,7 @@ def verify_sessions(root, blocks, workers, read, transcript):
                 chain = chain[:len(chain) - step.detach] + list(step.blocks)
                 handles = list(reversed(range(g, g + progress))) + handles[step.detach:]
             else:
-                require(now['observed'] == prev['observed'], name + ' partial publication')
+                require(identical(now['observed'], prev['observed']), name + ' partial publication')
             require(now['issued'] == handles and now['height'] == 598 + len(chain) and
                     now['phase'] == ('historical' if len(chain) == 1 else 'modern'), name + ' retained path')
             target = chain[-1]
@@ -419,7 +419,7 @@ def verify_sessions(root, blocks, workers, read, transcript):
                 require(step.blocks == (target,), name + ' missing single-step reference')
                 projection.controls(root, known[chain[-2]], now['observed'], target)
                 known[target] = now['observed']
-            require(now['observed'] == known[target], name + ' replay state')
+            require(identical(now['observed'], known[target]), name + ' replay state')
             prev = now
     return known, jobs, rounds
 
@@ -429,7 +429,7 @@ def verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, id
         return [r['txid'] for r in read(name)['attempts'][0]['resolution']['rows']]
     require(txids(B) == txids('h601-bad-legacy-auth') and blocks[B] != blocks['h601-bad-legacy-auth'],
             'same TxID original-data change')
-    require(known[ALT] != known[A] and known[FUNDED]['fdldf'] == 8333334, 'competing and funded branches')
+    require(not identical(known[ALT], known[A]) and known[FUNDED]['fdldf'] == 8333334, 'competing and funded branches')
     require(set(known) == set(VERSIONS) | {'h599', 'live-h599', 'funded-h599'}, 'required positive omissions')
     require([known[k]['historical']['nsmRaw'] for k in ('live-h599', L0, L1, L2, L3, X, Y)] ==
             [23670, 23651, 23636, 23626, 23607, 23655, 23636], 'funded reserve recurrence')
@@ -447,17 +447,14 @@ def verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, id
     for omission in ('pq-charge', 'recovery-row', 'shielded-signature', 'old-site', 'tree-job'):
         case = B if omission == 'old-site' else C
         altered = read(case)
-        a = altered['attempts'][0]
-        if omission == 'pq-charge':
-            a['charges'].update(pq=0, dynamic=0, total=0)
-        elif omission == 'recovery-row':
-            a['recovery'][0]['response']['recoveredOutputs'].pop()
-        elif omission == 'shielded-signature':
-            a['shielded'][0]['response']['calls'].pop()
-        elif omission == 'old-site':
-            a['old'].clear()
-        else:
-            a['action'][0]['request']['job'] += 1
+        path, change = {
+            'pq-charge': (('charges',), lambda charges: dict(charges, pq=0, dynamic=0, total=0)),
+            'recovery-row': (('recovery', 0, 'response', 'recoveredOutputs', -1), projection.MISSING),
+            'shielded-signature': (('shielded', 0, 'response', 'calls', -1), projection.MISSING),
+            'old-site': (('old',), []),
+            'tree-job': (('action', 0, 'request', 'job'), lambda job: job + 1),
+        }[omission]
+        a = projection._patch(altered['attempts'][0], path, change)
         try:
             operation_check(case, a, blocks[case], altered['session'], a['generation'], True,
                             root=root, profile=known[case]['historical']['profile']['profileSha256'])
@@ -477,27 +474,25 @@ def negative_controls(root, blocks, read):
     # Reconsume the same outcome/reason with a selectively damaged trace. The
     # file hash was already checked; these must fail at the semantic join.
     old = 'h601-bad-legacy-auth'
-    for label, record, name, fault, mutate in (
-            ('missing prerequisite', old, old, '', lambda a: a.pop('equihash')),
-            ('earlier failure', old, old, '', lambda a: a['stages'].pop()),
-            ('foreign source', 'h602-reused-input', 'h602-reused-input', '',
-             lambda a: a.update(earlySource='00' * 32)),
+    drop = projection.MISSING
+    for label, record, name, fault, path, change in (
+            ('missing prerequisite', old, old, '', ('equihash',), drop),
+            ('earlier failure', old, old, '', ('stages', -1), drop),
+            ('foreign source', 'h602-reused-input', 'h602-reused-input', '', ('earlySource',), '00' * 32),
             ('missing native verdict', 'h603-bad-orchard', 'h603-bad-orchard', '',
-             lambda a: a['shielded'][1]['response']['calls'].pop(1)),
+             ('shielded', 1, 'response', 'calls', 1), drop),
             ('substituted operation', 'h603-bad-sapling', 'h603-bad-sapling', '',
-             lambda a: a['shielded'][0]['response']['calls'][1].update(index=1)),
-            ('wrong control', 'damage-messages', C, 'messages', lambda a: a['stages'].__setitem__(3, 'injected:old')),
-            ('early provider', 'damage-reset', C, 'reset', lambda a: a.update(action=[])),
+             ('shielded', 0, 'response', 'calls', 1, 'index'), 1),
+            ('wrong control', 'damage-messages', C, 'messages', ('stages', 3), 'injected:old'),
+            ('early provider', 'damage-reset', C, 'reset', ('action',), []),
             ('short recovery', 'damage-summary', C, 'summary',
-             lambda a: a['recovery'][0]['response']['ironwoodRecovery'][0]['calls'].pop()),
-            ('foreign generation', 'retired', C, 'retired', lambda a: a['stages'].__setitem__(3, 'retired:0')),
-            ('truncated installation', 'damage-root', C, 'root', lambda a: a['sapling'].pop()),
-            ('wrong native false', RECOVERY, RECOVERY, '',
-             lambda a: a['recovery'][0]['response'].update(actionIndex=1)),
-            ('unreached Equihash', 'h600-invalid-equihash', 'h600-invalid-equihash', '', lambda a: a.pop('equihash'))):
+             ('recovery', 0, 'response', 'ironwoodRecovery', 0, 'calls', -1), drop),
+            ('foreign generation', 'retired', C, 'retired', ('stages', 3), 'retired:0'),
+            ('truncated installation', 'damage-root', C, 'root', ('sapling', -1), drop),
+            ('wrong native false', RECOVERY, RECOVERY, '', ('recovery', 0, 'response', 'actionIndex'), 1),
+            ('unreached Equihash', 'h600-invalid-equihash', 'h600-invalid-equihash', '', ('equihash',), drop)):
         data = read(record)
-        a = data['attempts'][0]
-        mutate(a)
+        a = projection._patch(data['attempts'][0], path, change)
         try:
             operation_check(name, a, blocks[name], data['session'], a['generation'], False, root=root,
                             profile=data['observed']['historical']['profile']['profileSha256'], fault=fault)

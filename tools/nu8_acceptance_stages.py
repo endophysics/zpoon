@@ -12,6 +12,7 @@ from nu8_acceptance_bundles import legacy_plan
 from nu8_acceptance_exact import exact
 from nu8_acceptance_scripts import check_scripts
 import nu8_acceptance_trees as runtime
+from nu8_reports import array
 
 import nu8_acceptance_projection as projection
 from nu8_recoverable import recovery_request
@@ -122,7 +123,7 @@ def check_jobs(name, case, a, raw, occurrences, q, rows, cut, *, jobs=None, fals
             tag, role, index = FALSE[name]
             false_site = next((i, tag, role, index) for i, pool, roles in jobs
                               if pool == tag and (role, index) in roles)
-    need(type(a['shielded']) is list and len(a['shielded']) == len(jobs), name + ' shielded job count')
+    need(array(a['shielded']) and len(a['shielded']) == len(jobs), name + ' shielded job count')
     plans = {}
     bad = []
     for observation, (i, pool, roles) in zip(a['shielded'], jobs, strict=True):
@@ -160,7 +161,7 @@ def check_jobs(name, case, a, raw, occurrences, q, rows, cut, *, jobs=None, fals
 
 def check_recovery(name, case, a, raw, occurrences):
     jobs = a['recovery']
-    need(type(jobs) is list and len(jobs) == int(case in (C, L2)), name + ' recovery cardinality')
+    need(array(jobs) and len(jobs) == int(case in (C, L2)), name + ' recovery cardinality')
     if not jobs:
         return
     cb = bytes.fromhex(occurrences[0]['rawHex'])
@@ -182,7 +183,7 @@ def check_recovery(name, case, a, raw, occurrences):
     need(type(reply) is dict and set(reply) == {'ok', 'recoveredOutputs', 'ironwoodRecovery'}
          and reply['ok'] is True, name + ' recovery response')
     traces, outputs = reply['ironwoodRecovery'], reply['recoveredOutputs']
-    need(type(traces) is list and type(outputs) is list and
+    need(array(traces) and array(outputs) and
          len(traces) == len(req['actions']) == len(outputs) == 2, name + ' recovery inventory')
     values = []
     for i, (action, trace, output) in enumerate(zip(req['actions'], traces, outputs, strict=True)):
@@ -207,18 +208,29 @@ def isolated_parent(root, case):
 
 def check_resolution(name, resolution, parent, context, occurrences, frames, raw, q, locks):
     """Bind the complete consumed input and arithmetic trace to checked sources."""
+    with projection._coin_index() as current:
+        return _check_resolution(name, resolution, parent, context, occurrences, frames, raw, q, locks, current)
+
+
+def _check_resolution(name, resolution, parent, context, occurrences, frames, raw, q, locks, current):
     state = parent['historical']['snapshot'][0]['state']
     exact([state['tip'], state['height']], [raw[4:36][::-1].hex(), int(context['height']) - 1],
           name + ' resolution checked predecessor')
     initial = [state[k + 'ValueBalance'] for k in ('transparent', 'sprout', 'sapling', 'orchard', 'ironwood', 'deferred')]
     initial.append(parent['fdldf'])
-    parent_coins = [projection._coin(c) for c in parent['entries']]
-    entries = [{'key': {'hash': c['hash'], 'index': c['index']}, 'coin': c} for c in parent_coins]
-    exact(resolution['parent'], {'context': context, 'balances': list(map(str, initial)),
-                                 'reserve': str(state['nsmValueBalance']), 'entries': entries},
+
+    def entries():
+        for typed in parent['entries']:
+            c = projection._coin(typed)
+            current.add(c, 'duplicate resolution parent coin')
+            yield {'key': {'hash': c['hash'], 'index': c['index']}, 'coin': c}
+
+    reported_parent = resolution['parent']
+    exact({k: v for k, v in reported_parent.items() if k != 'entries'},
+          {'context': context, 'balances': list(map(str, initial)), 'reserve': str(state['nsmValueBalance'])},
           name + ' resolution parent')
+    projection._rows_eq(name + ' resolution parent', reported_parent['entries'], entries())
     exact(len(resolution['rows']), len(occurrences), name + ' resolution rows')
-    current = {(c['hash'], int(c['index'])): c for c in parent_coins}
     physical = initial[:5]
     checked = []
     for ordinal, (occ, resolved, row) in enumerate(zip(occurrences, frames, resolution['rows'], strict=True)):
@@ -226,13 +238,13 @@ def check_resolution(name, resolution, parent, context, occurrences, frames, raw
         body = original_tx(occ, ordinal)
         version, txid, _, _, _, _ = coins._frame(q, body)
         for coin in spent:
-            exact(current.pop((coin['hash'], int(coin['index'])), None), coin, name + ' resolution spend')
+            exact(current.spend(coin['hash'], coin['index']), coin, name + ' resolution spend')
         created = []
         for index, output in enumerate(outputs):
             coin = {'hash': txid, 'index': str(index), **output, 'created': context['height'],
                     'coinbase': cb, 'version': str(version), 'creator': str(ordinal)}
             if coins._eligible(coin):
-                current[(txid, index)] = coin
+                current.add(coin)
                 created.append(coin)
         signing_result = deltas = economics = None
         if version == 7:
@@ -259,8 +271,7 @@ def check_resolution(name, resolution, parent, context, occurrences, frames, raw
                         'after': list(map(str, physical))}
         exact(row, expected_row, name + ' resolution row ' + str(ordinal))
         checked.append(expected_row)
-    inventory = sorted(current.values(), key=lambda c: (int.from_bytes(bytes.fromhex(c['hash']), 'little'), int(c['index'])))
-    exact(resolution['inventory'], inventory, name + ' resolution inventory')
+    projection._rows_eq(name + ' resolution inventory', resolution['inventory'], current.values(sorted_keys=True))
     gross = sum(f[4] for f in frames)
     voluntary = sum(f[5] for f in frames)
     reserve = state['nsmValueBalance']
@@ -324,7 +335,8 @@ def operation_check(name, a, original, session, generation, success, *, root, pr
     exact([r['version'] for r in rows], list(map(str, versions)), name + ' complete formats')
     parsed = projection._parsed(raw)
     occurrences = parsed['occurrences']
-    _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height)
+    _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height,
+                                                                include_inventory=False)
     q = {'id': resolution['id'], 'epoch': str(projection.BRANCH), 'job': str(generation), 'budget': '2000000'}
     locks = (12500002, 8333334) if name.startswith('live-') or case == FUNDED else (0, 0)
     need((a['deferred'], a['fdldf']) == locks, name + ' lockboxes')

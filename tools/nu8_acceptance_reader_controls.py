@@ -1,5 +1,8 @@
 """Post-integrity counterfactuals for the reader, never production failures."""
-from copy import deepcopy
+from functools import reduce
+from operator import getitem
+
+from nu8_acceptance_projection import MISSING, _patch
 
 from nu8_acceptance_stages import B, C, D, L2, SPENDS, TRANSPARENT, operation_check
 
@@ -20,7 +23,7 @@ def controls(root, blocks, read, known, transcript):
                             parent=parent, transcript=selected)
         consume(transcript)
         if change is not None:
-            change(a)
+            a = change(a)
         try:
             consume(records)
         except ValueError as exc:
@@ -30,36 +33,44 @@ def controls(root, blocks, read, known, transcript):
             return
         raise AssertionError('surviving operation change: ' + label)
 
-    def response(a, pool=0):
-        return a['shielded'][pool]['response']
+    def at(a, path):
+        return reduce(getitem, path, a)
 
-    def args(a, index, pool=0):
-        return response(a, pool)['calls'][index]['args']
+    def replace(path, value):
+        return lambda a: _patch(a, path, value)
 
-    def reecho(a, change):
-        job = a['shielded'][0]
-        change(job['request'])
-        job['response']['request'] = deepcopy(job['request'])
+    def copy_field(path, source):
+        return lambda a: _patch(a, path, at(a, source))
 
-    def pq(a):
-        return a['transparent']['pq'][0]
+    def response(pool=0):
+        return ('shielded', pool, 'response')
 
-    def ecdsa(a):
-        return a['transparent']['legacy'][0]['events'][-1]
+    def args(index, pool=0):
+        return (*response(pool), 'calls', index, 'args')
 
-    def recovery(a):
-        return a['recovery'][0]['response']
+    def reecho(path, change):
+        target = ('shielded', 0, 'request')
+        def change_request(a):
+            request = _patch(at(a, target), path, change)
+            a = _patch(a, target, request)
+            return _patch(a, (*response(), 'request'), request)
+        return change_request
 
-    def action(a, i=0):
-        return recovery(a)['ironwoodRecovery'][i]
+    pq = ('transparent', 'pq', 0)
+    ecdsa = ('transparent', 'legacy', 0, 'events', -1)
+    recovery = ('recovery', 0, 'response')
 
-    def output(a):
-        return recovery(a)['recoveredOutputs'][0]
+    def action(i=0):
+        return (*recovery, 'ironwoodRecovery', i)
 
-    def round_change(a, **fields):
-        row = a['action'][0]
-        row['request'].update(fields)
-        row['replies'][0]['request'].update(fields)
+    output = (*recovery, 'recoveredOutputs', 0)
+
+    def round_change(field, value):
+        def change_round(a):
+            row = ('action', 0)
+            a = _patch(a, (*row, 'request', field), value)
+            return _patch(a, (*row, 'replies', 0, 'request', field), value)
+        return change_round
 
     def flip(text):
         return f'{int(text[:2], 16) ^ 1:02x}' + text[2:]
@@ -67,57 +78,49 @@ def controls(root, blocks, read, known, transcript):
     # The 16 review survivors. Retain the successful or failing block's original
     # status, source, prerequisites and verdicts, including its genuine false site.
     for name in (D, old):
-        probe('R01 Sapling key ' + name, name, name + ' sapling response',
-              lambda a: args(a, 1).update(key='00' * 32))
-    probe('R01 balance and echo', old, old + ' sapling request',
-          lambda a: reecho(a, lambda r: r['bundle'].update(balance=r['bundle']['balance'] + 1)))
-    probe('R01 Ironwood instance', L2, L2 + ' ironwood response',
-          lambda a: args(a, 0).update(instances=[['00' * 32]]))
+        probe('R01 Sapling key ' + name, name, name + ' sapling response', replace((*args(1), 'key'), '00' * 32))
+    probe('R01 balance and echo', old, old + ' sapling request', reecho(('bundle', 'balance'), lambda n: n + 1))
+    probe('R01 Ironwood instance', L2, L2 + ' ironwood response', replace((*args(0), 'instances'), [['00' * 32]]))
     for field in ('signature', 'key'):
-        probe('R01 PQ ' + field, L2, L2 + ' PQ trace', lambda a: pq(a)['events'][0].update({field: '00'}))
-    probe('R01 PQ body', L2, L2 + ' PQ trace', lambda a: pq(a).update(body='00'))
+        probe('R01 PQ ' + field, L2, L2 + ' PQ trace', replace((*pq, 'events', 0, field), '00'))
+    probe('R01 PQ body', L2, L2 + ' PQ trace', replace((*pq, 'body'), '00'))
     for name in (B, TRANSPARENT):
-        probe('R01 ECDSA key ' + name, name, name + ' legacy trace', lambda a: ecdsa(a).update(key='00'))
-    probe('R02 ock input', L2, 'ock input', lambda a: action(a)['calls'][0].update(input='00'))
-    probe('R02 ock output', C, 'ock result', lambda a: action(a)['calls'][0].update(output='00' * 32))
-    probe('R02 recipient', C, 'recovered output mismatch', lambda a: output(a).update(recipient='00' * 43))
-    probe('R02 version', L2, 'recovered output mismatch', lambda a: output(a).update(plaintextVersion=0))
+        probe('R01 ECDSA key ' + name, name, name + ' legacy trace', replace((*ecdsa, 'key'), '00'))
+    probe('R02 ock input', L2, 'ock input', replace((*action(), 'calls', 0, 'input'), '00'))
+    probe('R02 ock output', C, 'ock result', replace((*action(), 'calls', 0, 'output'), '00' * 32))
+    probe('R02 recipient', C, 'recovered output mismatch', replace((*output, 'recipient'), '00' * 43))
+    probe('R02 version', L2, 'recovered output mismatch', replace((*output, 'plaintextVersion'), 0))
     for family in ('action', 'sapling'):
         probe('R03 ' + family + ' result', C, 'trace primitive',
-              lambda a: a[family][0]['replies'][0].update(result='00' * 32))
-    probe('R03 message and echo', C, 'trace request', lambda a: round_change(a, message='00'))
+              replace((family, 0, 'replies', 0, 'result'), '00' * 32))
+    probe('R03 message and echo', C, 'trace request', round_change('message', '00'))
 
     probe('foreign Sapling key before false binding', old, old + ' sapling response',
-          lambda a: args(a, 1).update(key=args(a, -1)['key']))
+          copy_field((*args(1), 'key'), (*args(-1), 'key')))
     probe('foreign Orchard signature', D, D + ' orchard response',
-          lambda a: args(a, 1, 1).update(signature=args(a, 2, 1)['signature']))
+          copy_field((*args(1, 1), 'signature'), (*args(2, 1), 'signature')))
     probe('other output proof at same site', D, D + ' sapling response',
-          lambda a: args(a, 2).update(proof=args(a, 3)['proof']))
-    probe('foreign derived key', L2, L2 + ' ironwood response',
-          lambda a: response(a).update(derived=args(a, 1)['key']))
-    probe('Boolean in integer index', D, D + ' sapling response',
-          lambda a: response(a)['calls'][1].update(index=False))
+          copy_field((*args(2), 'proof'), (*args(3), 'proof')))
+    probe('foreign derived key', L2, L2 + ' ironwood response', copy_field((*response(), 'derived'), (*args(1), 'key')))
+    probe('Boolean in integer index', D, D + ' sapling response', replace((*response(), 'calls', 1, 'index'), False))
     probe('V7 foreign scope and echo', SPENDS, SPENDS + ' sapling request',
-          lambda a: reecho(a, lambda r: r['scope']['proofs'].reverse()))
+          reecho(('scope', 'proofs'), lambda proofs: proofs[::-1]))
     negative = 'h603-bad-orchard'
     probe('V7 valid prerequisite before false site', negative, negative + ' sapling response',
-          lambda a: args(a, 1).update(signature=args(a, -1)['signature']))
+          copy_field((*args(1), 'signature'), (*args(-1), 'signature')))
     for field in ('signature', 'key'):
-        probe('same-width PQ ' + field, L2, L2 + ' PQ trace',
-              lambda a: pq(a)['events'][0].update({field: flip(pq(a)['events'][0][field])}))
-    probe('PQ site', L2, L2 + ' PQ trace', lambda a: pq(a)['events'][0].update(pc=40))
-    probe('PQ spent coin', L2, L2 + ' resolution row 1',
-          lambda a: a['resolution']['rows'][1]['spent'][0].update(commitment=flip(pq(a)['commitment'])))
-    probe('ECDSA site', B, B + ' legacy trace', lambda a: ecdsa(a).update(pc=ecdsa(a)['pc'] + 1))
-    probe('same-width ECDSA key', TRANSPARENT, TRANSPARENT + ' legacy trace',
-          lambda a: ecdsa(a).update(key=flip(ecdsa(a)['key'])))
-    probe('changed SDK plaintext', C, 'note plaintext', lambda a: action(a).update(sdkPlaintext=flip(action(a)['sdkPlaintext'])))
-    probe('foreign recovery action', L2, 'trace source binding', lambda a: action(a).update(action(a, 1)))
-    probe('missing zero output', L2, L2 + ' recovery inventory', lambda a: recovery(a)['recoveredOutputs'].pop(0))
-    probe('wrong level', C, 'trace request', lambda a: round_change(a, level=1))
-    probe('wrong phase', L2, 'trace request', lambda a: round_change(a, phase='parent'))
-    probe('same-count duplicate', C, 'trace request', lambda a: a['action'].__setitem__(1, a['action'][0]))
-    probe('foreign echo', C, 'trace echo', lambda a: a['action'][0]['replies'][0]['request'].update(round=1))
+        probe('same-width PQ ' + field, L2, L2 + ' PQ trace', replace((*pq, 'events', 0, field), flip))
+    probe('PQ site', L2, L2 + ' PQ trace', replace((*pq, 'events', 0, 'pc'), 40))
+    probe('PQ spent coin', L2, L2 + ' resolution row 1', replace(('resolution', 'rows', 1, 'spent', 0, 'commitment'), flip))
+    probe('ECDSA site', B, B + ' legacy trace', replace((*ecdsa, 'pc'), lambda n: n + 1))
+    probe('same-width ECDSA key', TRANSPARENT, TRANSPARENT + ' legacy trace', replace((*ecdsa, 'key'), flip))
+    probe('changed SDK plaintext', C, 'note plaintext', replace((*action(), 'sdkPlaintext'), flip))
+    probe('foreign recovery action', L2, 'trace source binding', copy_field(action(), action(1)))
+    probe('missing zero output', L2, L2 + ' recovery inventory', replace((*recovery, 'recoveredOutputs', 0), MISSING))
+    probe('wrong level', C, 'trace request', round_change('level', 1))
+    probe('wrong phase', L2, 'trace request', round_change('phase', 'parent'))
+    probe('same-count duplicate', C, 'trace request', copy_field(('action', 1), ('action', 0)))
+    probe('foreign echo', C, 'trace echo', replace(('action', 0, 'replies', 0, 'request', 'round'), 1))
     # The eager shared empty root is not needed by the changed-tree projection.
     # Its missing answer must nevertheless stop runtime replay, not use a reply.
     request = read(C)['attempts'][0]['action'][31]['request']

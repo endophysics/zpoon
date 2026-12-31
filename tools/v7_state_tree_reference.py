@@ -8,6 +8,7 @@ All public nodes and roots are wire-order hexadecimal.
 from contextlib import ExitStack
 
 import historical_note_tree_reference as modern
+from nu8_reports import array
 import sapling_tree_reference as sapling
 from sapling_tree_component import Provider
 
@@ -211,7 +212,7 @@ def verify_runtime_trace(trace, operations, *, job, candidate, parent, raw_sha25
     must be present, with no later rounds. Provider faults require a separate
     transport-fault check, not a purported successful primitive reply.
     """
-    if type(trace) is not list or type(operations) is not list or not operations:
+    if not array(trace) or type(operations) is not list or not operations:
         raise ValueError("trace or operations")
     if type(job) is not int or not 0 < job < 1 << 64:
         raise ValueError("job")
@@ -226,13 +227,14 @@ def verify_runtime_trace(trace, operations, *, job, candidate, parent, raw_sha25
     mod = _module(pools[0])
     kind = "sapling" if pools[0] == "sapling" else "sinsemilla"
     primitives = _records(transcript)
+    rounds = iter(trace)
     cursor = 0
 
     def call(pool, phase, position, level, left, right):
         nonlocal cursor
-        if cursor >= len(trace):
+        row = next(rounds, None)
+        if row is None:
             raise ValueError("missing trace round")
-        row = trace[cursor]
         req = {"job": job, "round": cursor, "candidate": candidate, "parent": parent,
                "rawSha256": raw_sha256, "pool": pool, "phase": phase, "position": position,
                "level": level, "left": mod.raw_node(left).hex(), "right": mod.raw_node(right).hex(),
@@ -244,7 +246,7 @@ def verify_runtime_trace(trace, operations, *, job, candidate, parent, raw_sha25
         if type(actual) is not dict or set(actual) != set(req) or any(type(actual[k]) is not type(v) or actual[k] != v for k, v in req.items()):
             raise ValueError("trace request")
         replies = row["replies"]
-        if type(replies) is not list or len(replies) != 1 or type(replies[0]) is not dict or set(replies[0]) != {"request", "result"}:
+        if not array(replies) or len(replies) != 1 or type(replies[0]) is not dict or set(replies[0]) != {"request", "result"}:
             raise ValueError("trace replies")
         echo = replies[0]["request"]
         if type(echo) is not dict or set(echo) != set(req) or any(type(echo[k]) is not type(v) or echo[k] != v for k, v in req.items()):

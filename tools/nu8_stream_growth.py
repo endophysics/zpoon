@@ -106,16 +106,18 @@ def growth(args):
     skipped = sum(int(o['value']) for row in transactions for o in row[2] if not projection.coins._eligible(o))
     require(skipped >= int(large['value']) > 0, 'large output contributes to original skipped value')
 
-    expected = projection._table(installed)
-    for coin in state['entries']:
-        require(coin['payload'].get('scriptPubKey') != script, 'large output became a typed UTXO')
-        exact(coin, expected.pop((coin['hash'], coin['index']), None), 'independently projected typed UTXO')
-    exact(expected, {}, 'omitted typed UTXOs')
-    expected = {tuple(key): value for key, value in projection._legacy_map(installed)}
-    for key, coin in historical['maps']['utxos']:
-        require(coin['scriptPubKey'] != script, 'large output became a historical UTXO')
-        exact(coin, expected.pop(tuple(key), None), 'independently projected historical UTXO')
-    exact(expected, {}, 'omitted historical UTXOs')
+    def typed_coins():
+        for coin in state['entries']:
+            require(coin['payload'].get('scriptPubKey') != script, 'large output became a typed UTXO')
+            yield coin
+
+    def legacy_coins():
+        for key, coin in historical['maps']['utxos']:
+            require(coin['scriptPubKey'] != script, 'large output became a historical UTXO')
+            yield key, coin
+
+    projection._check_inventory('independently projected typed UTXOs', typed_coins(), installed)
+    projection._check_map('independently projected historical UTXOs', legacy_coins(), projection._legacy_map(installed))
 
     money = next_row['monetary']
     edge = money['modernEdges'][-1]

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import nu8_acceptance_identity as identity
 from nu8_acceptance_exact import exact
+from nu8_reports import logical_file
 import nu8_acceptance_projection as projection
 import v7_state_tree_reference as trees
 
@@ -53,7 +54,7 @@ def collect(root, executable, *, additional=()):
     paths = [root / 'Campaign' / name for name in sorted(identity.load(root / 'Campaign/files.json'))
              if name.endswith('.json') and not name.endswith('.request.json') and name != 'identity.json']
     for path in [*paths, *additional]:
-        for attempt in identity.load(path)['attempts']:
+        for attempt in logical_file(path)['attempts']:
             for family, kind in (('sapling', 'sapling'), ('action', 'sinsemilla')):
                 for row in attempt[family]:
                     req = row['request']

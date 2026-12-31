@@ -6,11 +6,13 @@ and published state are not taken from the selector's reported winner.
 from __future__ import annotations
 
 from hashlib import sha256
+from itertools import chain
+import json
 from pathlib import Path
 from statistics import median
 
 from nu8_acceptance_exact import exact
-from nu8_reports import Report, captured, canonical_sha
+from nu8_reports import Report, captured, canonical_sha, logical_file
 import nu8_acceptance_projection as projection
 import nu8_acceptance_stages as stages
 import nu8_acceptance_trees as runtime_trees
@@ -19,7 +21,7 @@ import nu8_selection_campaign as producer
 from nu8_selection_capsule import load
 from nu8_selection_reference import compact_work, compare_ranking
 import nu8_selection_scenarios as cases
-from nu8_selection_scenarios import data, genesis, header_hash, historical, originals, raw, require, scenario, wire, word
+from nu8_selection_scenarios import data, genesis, header_hash, originals, raw, require, scenario, wire, word
 
 
 REPLY = {'status', 'rank', 'owner', 'notices', 'height', 'phase', 'tip', 'work', 'progress', 'checked',
@@ -53,28 +55,42 @@ def prefix(root, name, *, profile=None, advance=None):
     first = entry(original, 0)
     require((g['hash'], g['rawSha256'], g['nBits']) == (first[1]['blockHash'], first[1]['rawSha256'], word(original, 104)),
             name + ' genesis header')
-    blocks = [first]
     total = compact_work(g['nBits'])
     height = cases.ROOTS[name]
-    for h, frame in historical(advances, 1, height).items():
-        block = raw(frame)
-        require(block[4:36][::-1].hex() == blocks[-1][1]['blockHash'], 'broken prefix H' + str(h))
-        blocks.append(entry(block, h))
-        total += compact_work(word(block, 104))
-    recorded = data(default_advance.parent / f'h{height}.json')['state']
+
+    def original_prefix():
+        nonlocal total
+        previous = first[1]['blockHash']
+        yield first
+        h = 0
+        with advances.open('rb') as stream:
+            for h, line in enumerate(stream, 1):
+                command = json.loads(line)
+                require(command['generation'] == h-1 and command['op'] == 'advance',
+                        f'{advances.name}: original order at {h}')
+                [frame] = command['blocks']
+                block = raw(frame)
+                require(block[4:36][::-1].hex() == previous, 'broken prefix H' + str(h))
+                row = entry(block, h)
+                previous = row[1]['blockHash']
+                total += compact_work(word(block, 104))
+                yield row
+        require(h == height, 'historical source extent')
+    recorded = logical_file(default_advance.parent / f'h{height}.json')['state']
     if name in cases.LEGACY_SESSIONS:
         profile['consensus']['activations']['nu8'] = 600
         recorded['profile']['consensus'] = profile['consensus']
-        for item in (recorded['profile'], recorded['snapshot'][0]['state'], recorded['modern']):
+        for item in (recorded['profile'], recorded['modern']):
             item['profileSha256'] = init['profileSha256']
-    require(recorded['maps']['prefix'] == blocks, 'certified original prefix')
+        recorded = projection._patch(recorded, ('snapshot', 0, 'state', 'profileSha256'), init['profileSha256'])
+    projection._rows_eq('certified original prefix', recorded['maps']['prefix'], original_prefix())
     return recorded, total
 
 
 def historical_match(observed, expected, label):
-    exact(observed['historical'], expected, label + ' historical state')
-    exact(projection._table(observed['entries']),
-          projection._table([projection._typed_legacy(u) for _, u in expected['maps']['utxos']]), label + ' embedding')
+    projection._check_historical(label + ' historical state', observed['historical'], expected)
+    projection._check_inventory(label + ' embedding', observed['entries'],
+                                (projection._typed_legacy(u) for _, u in expected['maps']['utxos']))
     exact(observed['fdldf'], 0, label + ' no historical second lockbox')
 
 
@@ -85,15 +101,15 @@ def state_shape(state, path, blocks, base, total, label):
     exact([state['decision'], state['nu8Activation'], state['stop'], old['profile']],
           [projection.DECISION, 600, base['profile']['consensus'].get('nu8Stop'), base['profile']], label + ' deployment')
     height = base['snapshot'][0]['state']['height']
-    prefix_rows = base['maps']['prefix'] + [entry(raw(blocks[n]), height+i) for i, n in enumerate(path, 1)]
-    exact(old['maps']['prefix'], prefix_rows, label + ' complete original prefix')
+    prefix_rows = chain(base['maps']['prefix'], (entry(raw(blocks[n]), height+i) for i, n in enumerate(path, 1)))
+    projection._rows_eq(label + ' complete original prefix', old['maps']['prefix'], prefix_rows)
+    tip = header_hash(raw(blocks[path[-1]])) if path else base['snapshot'][0]['state']['tip']
     exact([summary['height'], summary['tip'], summary['chainWork'], summary['nsmValueBalance']],
-          [height + len(path), prefix_rows[-1][1]['blockHash'], str(total), old['nsmRaw']], label + ' ledger identity')
+          [height + len(path), tip, str(total), old['nsmRaw']], label + ' ledger identity')
     require(set(old['maps']) == set(base['maps']) and set(old) == set(base), label + ' map coverage')
-    exact(projection._mapping(old['maps']['utxos']), projection._mapping(projection._legacy_map(state['entries'])),
-          label + ' derived legacy projection')
-    peaks = projection._page_contents(old['snapshot']).get('historyPeaks', [])
-    window = projection._snapshot_consistency(old, {'peaks': peaks})
+    projection._check_map(label + ' derived legacy projection', old['maps']['utxos'],
+                          projection._legacy_map(state['entries']))
+    window = projection._snapshot_consistency(old)
     exact(old['headerWork'], [compact_work(r['nBits']) for r in window], label + ' header window')
 
 
@@ -107,19 +123,12 @@ def modern(root, case, block, parent, observed, frontier, records, *, curated=Tr
     height = prior['height'] + 1
     old, new = parent['historical'], observed['historical']
     parsed = projection._parsed(block)
-    anchors = {p: {k for k, _ in old['maps'][p+'Anchors']} for p in POOLS}
-    entries, rows, effects, counts = projection._project_transactions(parent['entries'], parsed, height, anchors)
-    exact(projection._table(observed['entries']), projection._table(entries), case + ' original typed creators')
+    projected = projection._project_transactions(parent['entries'], parsed, height, projection._anchor_sets(old))
+    entries, rows, effects, counts = projected
+    projection._check_inventory(case + ' original typed creators', observed['entries'], entries)
     for p in POOLS:
-        nulls = dict(old['maps'][p+'Nullifiers'])
-        for item in effects[p]['nullifiers']:
-            key = projection._display(item)
-            require(key not in nulls, case + ' duplicate nullifier')
-            nulls[key] = key
-        added = end[p+'Root']
-        for field, mapping in [('Anchors', {**dict(old['maps'][p+'Anchors']), added: added}), ('Nullifiers', nulls)]:
-            values = new['maps'][p+field]
-            require(len(values) == len(mapping) and dict(values) == mapping, case + ' ' + p + field)
+        projection._check_pool_maps(p, old['maps'], new['maps'], end[p+'Root'], effects[p]['nullifiers'],
+                                    label=case + ' ')
         tree = {'count': prior[p+'LeafCount'], 'root': projection._display(prior[p+'Root']),
                 'frontier': prior[p+'Frontier']}
         with runtime_trees.trees.Trees(transcript=records) as oracle:
@@ -161,7 +170,8 @@ def modern(root, case, block, parent, observed, frontier, records, *, curated=Tr
     exact(end['history'], {k: v for k, v in calculated.items() if k != 'peaks'}, case + ' epoch history')
     exact(projection._page_contents(new['snapshot'])['historyPeaks'], calculated['peaks'], case + ' peaks')
     if curated and (case in cases.LIVE_RAW or (case in (cases.A, cases.ALT) and observed['stop'] is None)):
-        projection.check(root, parent, observed, case)
+        projection.check_child(root, parent, observed, case, block, height, calculated, parsed=parsed,
+                               projected=projected)
     return frontier
 
 
@@ -209,7 +219,8 @@ def attempt(trace, block, at, session, generation, height, deployment, status, r
     exact(resolution['id'], f'{session}:{generation}', case + ' fresh transaction scope')
     rows = resolution['rows']
     parsed = projection._parsed(block)
-    _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height)
+    _, resolved, effects, _ = projection._project_transactions(parent['entries'], parsed, height,
+                                                                include_inventory=False)
     parsed = parsed['occurrences']
     q = {'id': resolution['id'], 'epoch': str(projection.BRANCH), 'job': str(generation), 'budget': '2000000'}
     locks = [12500002, 8333334] if case in cases.LIVE_RAW or case == 'heavy600' else [0, 0]
@@ -277,6 +288,7 @@ class Observation:
         self.limit = int(self.base['profile']['consensus']['pow']['powLimit'], 16)
         self.capture('root', first['state'])
         self.envelope(first, 'genesis-replay', True, 'checked', 0, 0)
+        require('operation' not in first, 'unexpected startup report operation')
         exact([first['attempts'], first['detail']], [[], None], 'no forged initial attempts')
 
     def owner(self):
@@ -347,7 +359,8 @@ class Observation:
         if n == 'root':
             historical_match(state, self.base, n)
         elif n in ('heavy599', 'light599'):
-            prior = data(self.root / (cases.FORK if n == 'heavy599' else cases.FUNDED) / 'h599.json')['state']
+            prior = logical_file(self.root / (cases.FORK if n == 'heavy599' else cases.FUNDED) /
+                                 'h599.json')['state']
             historical_match(state, prior, n)
         else:
             previous = self.script.parents[n]
@@ -357,7 +370,7 @@ class Observation:
         self.states[n] = state
 
     def envelope(self, reply, label, full, status, rank, progress):
-        report_fields = {'monetary', 'detailMonetary', 'diagnostics'}
+        report_fields = {'monetary', 'detailMonetary', 'diagnostics', 'operation'}
         require(set(reply) - report_fields == REPLY, label + ' reply shape')
         if 'monetary' in reply:
             require((reply['monetary'] is not None) == full, label + ' monetary observation scope')
@@ -388,6 +401,8 @@ class Observation:
     def step(self, step, result):
         n, req, status, label = step.name, step.request, step.status, step.label
         op = req['op']
+        if 'operation' in result:
+            require(op in ('detach', 'publish') and result['operation'] == op, label + ' report operation')
         rank, attempts, detail = None, [], None
         if op == 'receive' and n:
             rank = self.script.ranks[n]

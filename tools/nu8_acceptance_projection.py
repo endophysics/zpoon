@@ -5,10 +5,14 @@ The historical baseline is the checked H599 replay.  Source readers and the
 shielded primitive transcript are reference implementations, not acceptance
 certificates or a comparison with a modern production node.
 """
+from contextlib import closing, contextmanager
 from copy import deepcopy
 from hashlib import sha256
+from itertools import chain, islice, zip_longest
 import json
 from pathlib import Path
+import sqlite3
+from tempfile import TemporaryFile
 
 import fees_reference as fees
 import nu8_deployment_reference as economics
@@ -19,13 +23,16 @@ import v7_state_tree_reference as trees
 import v5_cases
 import v6_reference
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySource
-from nu8_reports import identical
+from nu8_reports import ReportFile, SpoolArray, array, identical, iter_wire, logical_file
 
 DECISION = 'decision:nu8-conformance-2026-12-21'
 BRANCH = 0x42e13092
 FUNDED_PROFILE = Path(__file__).resolve().parents[1] / 'fixtures/nu8-economics/configured-regtest-nu8-funded.json'
 LIVE_PROFILE = FUNDED_PROFILE.parents[1] / 'nu8-acceptance/configured-regtest-nu8-history.json'
 POOLS = ('sapling', 'orchard', 'ironwood')
+MODERN_MAPS = tuple(p + suffix for p in ('orchard', 'ironwood') for suffix in ('Anchors', 'Nullifiers'))
+HEADER_WINDOW = 113
+MISSING = object()
 PRIMARY = ('h600', 'h601', 'h602', 'h603')
 LIVE = tuple('live-' + n for n in PRIMARY)
 BRANCHES = (PRIMARY + ('h604-continuation',), PRIMARY[:3] + ('h603-v7',), ('h600-competing',), ('funded-h600',),
@@ -49,6 +56,96 @@ def _eq(label, actual, expected):
         raise ValueError(f'{label}: observed value differs from independent projection')
 
 
+def _rows_eq(label, actual, expected):
+    for a, b in zip_longest(actual, expected, fillvalue=MISSING):
+        _eq(label, a, b)
+
+
+def _encoded(row):
+    return b''.join(iter_wire(row, lf=False))
+
+
+@contextmanager
+def _database():
+    # SQLite's unnamed temporary database is discarded on close. Disk space
+    # must cover the active inventory/index, not just the input report spool.
+    with closing(sqlite3.connect('')) as db:
+        db.execute('PRAGMA temp_store = FILE')
+        db.execute('PRAGMA cache_size = -2048')
+        db.execute('PRAGMA journal_mode = OFF')
+        yield db
+
+
+def _check_map(label, actual, expected, *, updates=(), fresh=False):
+    """Compare unordered maps with exact keys and values, including multiplicity."""
+    with _database() as db:
+        db.execute('CREATE TABLE expected (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID')
+        insert = 'INSERT OR IGNORE INTO expected VALUES (?, ?)'
+        for key, value in expected:
+            if not db.execute(insert, (_encoded(key), _encoded(value))).rowcount:
+                raise ValueError(f'{label}: duplicate expected map key')
+        put = insert if fresh else 'INSERT OR REPLACE INTO expected VALUES (?, ?)'
+        for key, value in updates:
+            if not db.execute(put, (_encoded(key), _encoded(value))).rowcount:
+                raise ValueError(f'{label}: duplicate added map key')
+        for key, value in actual:
+            if not db.execute('DELETE FROM expected WHERE key = ? AND value = ?',
+                              (_encoded(key), _encoded(value))).rowcount:
+                raise ValueError(f'{label}: unexpected, changed or repeated map entry')
+        if db.execute('SELECT 1 FROM expected LIMIT 1').fetchone():
+            raise ValueError(f'{label}: omitted map entry')
+
+
+def _typed_rows(entries):
+    return (([c['hash'], c['index']], c) for c in entries)
+
+
+def _check_inventory(label, actual, expected):
+    _check_map(label, _typed_rows(actual), _typed_rows(expected))
+
+
+class _ArrayEdit(SpoolArray):
+    """One replacement or omission layered over an immutable observation window."""
+    def __init__(self, rows, index, value):
+        self.rows, self.index, self.value = rows, index, value
+
+    def __len__(self):
+        return len(self.rows) - (self.value is MISSING)
+
+    def __iter__(self):
+        for index, row in enumerate(self.rows):
+            if index != self.index:
+                yield row
+            elif self.value is not MISSING:
+                yield self.value
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            start, stop, step = index.indices(len(self))
+            return list(islice(self, start, stop, step)) if step > 0 else [self[i] for i in range(start, stop, step)]
+        index = index + len(self) if index < 0 else index
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        if self.value is MISSING:
+            return self.rows[index + (index >= self.index)]
+        return self.value if index == self.index else self.rows[index]
+
+
+def _patch(value, path, replacement):
+    if not path:
+        return replacement(value) if callable(replacement) else replacement
+    key, *rest = path
+    if isinstance(value, dict):
+        if not rest and replacement is MISSING:
+            return {k: v for k, v in value.items() if k != key}
+        return dict(value, **{key: _patch(value[key], rest, replacement) if rest or callable(replacement)
+                              else replacement})
+    if key < 0:
+        key += len(value)
+    changed = _patch(value[key], rest, replacement) if rest or callable(replacement) else replacement
+    return _ArrayEdit(value, key, changed)
+
+
 def _display(raw):
     return bytes.fromhex(raw)[::-1].hex()
 
@@ -61,6 +158,7 @@ def _typed_legacy(c):
 
 
 def _table(entries):
+    """Materialized comparison for legacy fixtures; reports use _check_inventory."""
     table = {}
     for c in entries:
         k = (c['hash'], c['index'])
@@ -73,7 +171,7 @@ def _table(entries):
 def check_initial(root: Path, observed: dict, origin='h599'):
     """Check every H599 coordinate against the genuine historical observation."""
     root = Path(root)
-    expected = json.loads((root / prefix(origin) / 'h599.json').read_text())['state']
+    expected = logical_file(root / prefix(origin) / 'h599.json')['state']
     if origin == 'live-h599':
         raw = LIVE_PROFILE.read_bytes()
         profile = json.loads(raw)
@@ -88,16 +186,24 @@ def check_initial(root: Path, observed: dict, origin='h599'):
         digest = sha256(raw).hexdigest()
         expected['profile'].update(profileId=profile['profileId'], profileSha256=digest,
                                    zebraCompatible=profile['network']['zebraCompatible'], consensus=profile['consensus'])
-        expected['snapshot'][0]['state'].update(profileId=profile['profileId'], profileSha256=digest)
+        begin = expected['snapshot'][0]
+        begin['state'] = dict(begin['state'], profileId=profile['profileId'], profileSha256=digest)
+        expected['snapshot'] = _ArrayEdit(expected['snapshot'], 0, begin)
         expected['modern']['profileSha256'] = digest
     _eq('initial fields', set(observed), {'historical', 'entries', 'fdldf', 'decision', 'nu8Activation', 'stop'})
-    _eq('historical H599 with activation overlay', observed['historical'], expected)
-    _eq('initial typed inventory', _table(observed['entries']),
-        _table([_typed_legacy(c) for _, c in expected['maps']['utxos']]))
+    _check_historical('historical H599 with activation overlay', observed['historical'], expected)
+    _check_inventory('initial typed inventory', observed['entries'],
+                     (_typed_legacy(c) for _, c in expected['maps']['utxos']))
     _eq('initial FDLDF', observed['fdldf'], 0)
     _eq('decision', observed['decision'], DECISION)
     _eq('activation', observed['nu8Activation'], 600)
     _eq('stop', observed['stop'], expected['profile']['consensus'].get('nu8Stop'))
+
+
+def _check_historical(label, observed, expected):
+    _eq(label, {k: v for k, v in observed.items() if k != 'snapshot'},
+         {k: v for k, v in expected.items() if k != 'snapshot'})
+    _rows_eq(label + ' snapshot', observed['snapshot'], expected['snapshot'])
 
 
 def _source(raw):
@@ -201,29 +307,80 @@ def _pool_trees(state):
                 'count': state[p + 'LeafCount']} for p in POOLS}
 
 
+def _anchor_keys(rows):
+    return (k for k, _ in rows)
+
+
 def _anchor_sets(historical):
-    return {p: {k for k, _ in historical['maps'][p + 'Anchors']} for p in POOLS}
+    return {p: _anchor_keys(historical['maps'][p + 'Anchors']) for p in POOLS}
 
 
-def _next_nullifiers(rows, wires, pool):
-    seen = _mapping(rows)
-    for wire in wires:
-        key = _display(wire)
-        encoded = json.dumps(key)
-        if encoded in seen:
-            raise ValueError('duplicate ' + pool + ' nullifier')
-        seen[encoded] = key
-    return seen
+class _CoinIndex:
+    def __init__(self, db):
+        self.db = db
+        db.execute('CREATE TABLE coins (key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)')
+
+    @staticmethod
+    def _key(digest, index):
+        return bytes.fromhex(digest)[::-1] + int(index).to_bytes(4, 'big')
+
+    def add(self, coin, reason='overwritten outpoint'):
+        key = self._key(coin['hash'], coin['index'])
+        if not self.db.execute('INSERT OR IGNORE INTO coins (key, value) VALUES (?, ?)',
+                               (key, _encoded(coin))).rowcount:
+            raise ValueError(reason)
+
+    def spend(self, digest, index):
+        key = self._key(digest, index)
+        found = self.db.execute('SELECT value FROM coins WHERE key = ?', (key,)).fetchone()
+        if found is None:
+            return None
+        self.db.execute('DELETE FROM coins WHERE key = ?', (key,))
+        return json.loads(found[0])
+
+    def values(self, *, sorted_keys=False):
+        order = 'key' if sorted_keys else 'rowid'
+        return (json.loads(row[0]) for row in self.db.execute(f'SELECT value FROM coins ORDER BY {order}'))
 
 
-def _project_transactions(parent, parsed, height, anchor_sets=None):
-    converted = [_coin(c) for c in parent]
-    inventory = {(c['hash'], int(c['index'])): c for c in converted}
-    if len(inventory) != len(parent):
-        raise ValueError('duplicate parent coin')
+@contextmanager
+def _coin_index():
+    with _database() as db:
+        yield _CoinIndex(db)
+
+
+def _spool_entries(coins):
+    # Write directly in insertion order, without a second parse to find array
+    # offsets. ReportFile owns this exact extent for retained callers.
+    tmp = TemporaryFile()
+    try:
+        last = count = 0
+        for coin in coins:
+            if count:
+                tmp.write(b',')
+            last = tmp.tell()
+            for piece in iter_wire(_entry(coin), lf=False):
+                tmp.write(piece)
+            count += 1
+        tmp.flush()
+        return SpoolArray(ReportFile(tmp), 0, last, count)
+    except BaseException:
+        tmp.close()
+        raise
+
+
+def _project_transactions(parent, parsed, height, anchor_sets=None, *, include_inventory=True):
+    with _coin_index() as inventory:
+        for coin in parent:
+            inventory.add(_coin(coin), 'duplicate parent coin')
+        return _resolve_transactions(inventory, parsed, height, anchor_sets, include_inventory)
+
+
+def _resolve_transactions(inventory, parsed, height, anchor_sets, include_inventory):
     frames = []
     effects = {pool: {'nullifiers': [], 'leaves': []} for pool in ('sapling', 'orchard', 'ironwood')}
     counts = [0, 0, 0]
+    needed_anchors = {pool: set() for pool in POOLS}
     q = {'id': 'projection', 'epoch': str(BRANCH), 'job': '1', 'budget': '2000000'}
     for ordinal, occ in enumerate(parsed['occurrences']):
         raw = bytes.fromhex(occ['rawHex'])
@@ -233,7 +390,7 @@ def _project_transactions(parent, parsed, height, anchor_sets=None):
             raise ValueError('coinbase occurrence')
         spent = []
         for digest, index, kind in inputs:
-            c = inventory.pop((digest, index), None)
+            c = inventory.spend(digest, index)
             if c is None or c['kind'] != kind:
                 raise ValueError('missing or wrong-kind spent coin')
             if c['coinbase'] and int(c['created']) + 100 > height:
@@ -243,10 +400,7 @@ def _project_transactions(parent, parsed, height, anchor_sets=None):
             c = {'hash': txid, 'index': str(index), **out, 'created': str(height),
                  'coinbase': cb, 'version': str(version), 'creator': str(ordinal)}
             if coins._eligible(c):
-                key = (txid, index)
-                if key in inventory:
-                    raise ValueError('overwritten outpoint')
-                inventory[key] = c
+                inventory.add(c)
         if version == 7:
             declared = fees.declared(tx['source'])
             pools = _modern_pools(tx['source'])
@@ -271,14 +425,24 @@ def _project_transactions(parent, parsed, height, anchor_sets=None):
             removal = 0
         for i, pool in enumerate(POOLS):
             event = extracted[pool]
-            if event['anchor'] is not None and anchor_sets is not None and _display(event['anchor']) not in anchor_sets[pool]:
-                raise ValueError('unknown ' + pool + ' parent anchor')
+            if event['anchor'] is not None and anchor_sets is not None:
+                needed_anchors[pool].add(_display(event['anchor']))
             if event['leaves'] or event['nullifiers']:
                 counts[i] += 1
             effects[pool]['leaves'].extend(event['leaves'])
             effects[pool]['nullifiers'].extend(event['nullifiers'])
         frames.append((cb, spent, outputs, balances, fee, removal))
-    return [_entry(c) for c in inventory.values()], frames, effects, counts
+    if anchor_sets is not None:
+        for pool, needed in needed_anchors.items():
+            if needed:
+                for key in anchor_sets[pool]:
+                    needed.discard(key)
+                    if not needed:
+                        break
+                if needed:
+                    raise ValueError('unknown ' + pool + ' parent anchor')
+    entries = _spool_entries(inventory.values()) if include_inventory else None
+    return entries, frames, effects, counts
 
 
 def _tree(root, name, raw, before, leaves, nullifiers=None, pool='ironwood', *, generated=False):
@@ -316,7 +480,7 @@ def _tree(root, name, raw, before, leaves, nullifiers=None, pool='ironwood', *, 
 def _history(root, name, *, challenge=None, lineage_frames=None):
     """Rebuild the NU8 epoch MMR from original blocks, never a candidate MMR."""
     names = lineage(name) if lineage_frames is None else [item['case'] for item in lineage_frames]
-    initial = json.loads((root / prefix(name) / 'h599.json').read_text())['state']['snapshot'][0]['state']
+    initial = logical_file(root / prefix(name) / 'h599.json')['state']['snapshot'][0]['state']
     pools = _pool_trees(initial)
     epoch = HistoryEpoch(3, BRANCH)
     frontier = HistoryFrontier(epoch)
@@ -349,6 +513,7 @@ def _history(root, name, *, challenge=None, lineage_frames=None):
 
 
 def _mapping(rows):
+    """Materialized comparison for legacy fixtures; reports use _check_map."""
     result = {}
     for key, value in rows:
         key = json.dumps(key, sort_keys=True, separators=(',', ':'))
@@ -359,74 +524,124 @@ def _mapping(rows):
 
 
 def _legacy_map(entries):
-    rows = []
     for c in entries:
         p = c['payload']
         if p['kind'] == 'legacy':
             u = {'hash': c['hash'], 'index': c['index'], 'value': p['value'],
                  'scriptPubKey': p['scriptPubKey'], 'originHeight': c['created'],
                  'coinbase': c['coinbase'], 'originVersion': c['version']}
-            rows.append(([c['hash'], c['index']], u))
-    return rows
+            yield [c['hash'], c['index']], u
 
 
-def _page_contents(snapshot):
-    components = {}
-    for row in snapshot[1:-1]:
+def _pages(rows, allowed):
+    sizes = {}
+    for row in rows:
         if set(row) != {'schemaVersion', 'outcome', 'component', 'ordinal', 'entries'}:
             raise ValueError('snapshot page fields')
         _eq('snapshot page envelope', (row['schemaVersion'], row['outcome']), (2, 'snapshot_page'))
-        pages = components.setdefault(row['component'], [])
-        _eq('snapshot page ordinal', row['ordinal'], len(pages))
-        if not 0 < len(row['entries']) <= 256 or pages and len(pages[-1]) != 256:
+        component, entries = row['component'], row['entries']
+        if not isinstance(component, str) or component not in allowed:
+            raise ValueError('unexpected snapshot component')
+        previous = sizes.get(component, 0)
+        _eq('snapshot page ordinal', row['ordinal'], previous // 256)
+        if not array(entries) or not 0 < len(entries) <= 256 or previous % 256:
             raise ValueError('invalid snapshot page size')
-        pages.append(row['entries'])
-    return {k: [x for page in pages for x in page] for k, pages in components.items()}
+        sizes[component] = previous + len(entries)
+        yield component, entries
 
 
-def _bag(rows):
-    return sorted(json.dumps(x, sort_keys=True, separators=(',', ':')) for x in rows)
+def _snapshot_pages(snapshot):
+    components = set(MODERN_MAPS) | {'headers', 'historyPeaks', 'utxos', 'prefix',
+                                   'sproutAnchors', 'sproutNullifiers', 'saplingAnchors', 'saplingNullifiers'}
+    return _pages(islice(snapshot, 1, len(snapshot) - 1), components)
 
 
-def _snapshot_consistency(historical, history):
+def _extend_window(windows, component, entries, limit):
+    rows = windows.setdefault(component, [])
+    if len(rows) + len(entries) > limit:
+        raise ValueError('snapshot ' + component + ': invalid window size')
+    rows.extend(entries)
+
+
+def _page_contents(snapshot):
+    """Read only the bounded ordered coordinates used by historical callers."""
+    windows = {}
+    peak_limit = (snapshot[0]['state']['height'] + 1).bit_length()
+    for component, entries in _snapshot_pages(snapshot):
+        if component == 'headers':
+            _extend_window(windows, component, entries, HEADER_WINDOW)
+        elif component == 'historyPeaks':
+            _extend_window(windows, component, entries, peak_limit)
+    return windows
+
+
+def _snapshot_entries(component, rows):
+    if component in ('utxos', 'prefix', 'sproutAnchors'):
+        return (v for _, v in rows)
+    if component in MODERN_MAPS:
+        return ({'key': k, 'value': v} for k, v in rows)
+    return (k for k, _ in rows)
+
+
+def _match_page(label, actual, expected):
+    for row in actual:
+        _eq(label, row, next(expected, MISSING))
+
+
+def _match_end(label, components):
+    for name, rows in components.items():
+        if next(rows, MISSING) is not MISSING:
+            raise ValueError(f'{label} {name}: omitted entry')
+
+
+def _snapshot_consistency(historical, history=None):
     snapshot = historical['snapshot']
-    pages = _page_contents(snapshot)
+    state = snapshot[0]['state']
     maps = historical['maps']
-    for component, rows in maps.items():
-        if component == 'utxos':
-            expected = [v for _, v in rows]
-        elif component == 'prefix':
-            expected = [v for _, v in rows]
-        elif component == 'sproutAnchors':
-            expected = [v for _, v in rows]
-        elif component.startswith(('orchard', 'ironwood')):
-            expected = [{'key': k, 'value': v} for k, v in rows]
+    inactive = state['inactiveComponents']
+    if inactive not in ([], ['ironwood'], ['orchard', 'ironwood']):
+        raise ValueError('invalid inactive snapshot components')
+    dormant_maps = {pool + suffix for pool in inactive for suffix in ('Anchors', 'Nullifiers')}
+    # The historical snapshot omits dormant pools, while its dedicated modern
+    # probe includes them and their initial anchors.
+    snapshot_maps = set(maps) - dormant_maps
+    # A cursor per component checks the paged and unpaged wire order.
+    expected = {k: _snapshot_entries(k, maps[k]) for k in snapshot_maps}
+    windows = {}
+    for component, entries in _snapshot_pages(snapshot):
+        if component == 'headers':
+            _extend_window(windows, component, entries, HEADER_WINDOW)
+        elif component == 'historyPeaks':
+            _extend_window(windows, component, entries, (state['height'] + 1).bit_length())
+        elif component in expected:
+            _match_page('snapshot ' + component, entries, expected[component])
         else:
-            expected = [k for k, _ in rows]
-        _eq('snapshot ' + component, _bag(pages.pop(component, [])), _bag(expected))
-    _eq('snapshot history peaks', pages.pop('historyPeaks', []), history['peaks'])
-    headers = pages.pop('headers', [])
-    if pages:
-        raise ValueError('unexpected snapshot component')
-    counts = {k: len(v) for k, v in maps.items()}
-    counts.update(headers=len(headers), historyPeaks=len(history['peaks']))
+            raise ValueError('unexpected snapshot component')
+    _match_end('snapshot', expected)
+    peaks = windows.get('historyPeaks', [])
+    if history is not None:
+        _eq('snapshot history peaks', peaks, history['peaks'])
+    headers = windows.get('headers', [])
+    counts = {k: len(maps[k]) for k in snapshot_maps}
+    counts.update(headers=len(headers), historyPeaks=len(peaks))
     _eq('snapshot end', snapshot[-1], {'schemaVersion': 2, 'outcome': 'snapshot_end', 'counts': counts})
     modern = historical['modern']
     _eq('modern keys', set(modern), {'schemaVersion', 'height', 'tip', 'profileSha256', 'pools', 'counts', 'pages'})
     _eq('modern envelope', (modern['schemaVersion'], modern['height'], modern['tip'], modern['profileSha256']),
-        (2, snapshot[0]['state']['height'], snapshot[0]['state']['tip'], snapshot[0]['state']['profileSha256']))
-    _eq('modern counts', modern['counts'], {k: len(maps[k]) for k in
-        ('orchardAnchors', 'orchardNullifiers', 'ironwoodAnchors', 'ironwoodNullifiers')})
-    modern_pages = _page_contents([None, *modern['pages'], None])
-    for component in modern['counts']:
-        _eq('modern ' + component, _bag(modern_pages.pop(component, [])),
-            _bag([{'key': k, 'value': v} for k, v in maps[component]]))
-    _eq('modern extra pages', modern_pages, {})
+        (2, state['height'], state['tip'], state['profileSha256']))
+    _eq('modern counts', modern['counts'], {k: len(maps[k]) for k in MODERN_MAPS})
+    expected = {k: _snapshot_entries(k, maps[k]) for k in MODERN_MAPS}
+    for component, entries in _pages(modern['pages'], expected):
+        _match_page('modern ' + component, entries, expected[component])
+    _match_end('modern', expected)
     for pool in ('orchard', 'ironwood'):
-        s = snapshot[0]['state']
-        _eq('modern ' + pool, modern['pools'][pool],
-            {'active': True, 'root': s[pool + 'Root'], 'frontier': s[pool + 'Frontier'],
-             'leafCount': s[pool + 'LeafCount'], 'valueBalance': s[pool + 'ValueBalance']})
+        published = modern['pools'][pool]
+        _eq('modern ' + pool + ' fields', set(published), {'active', 'root', 'frontier', 'leafCount', 'valueBalance'})
+        _eq('modern ' + pool + ' activation', published['active'], pool not in inactive)
+        if pool not in inactive:
+            _eq('modern ' + pool,
+                (published['root'], published['frontier'], published['leafCount'], published['valueBalance']),
+                (state[pool + 'Root'], state[pool + 'Frontier'], state[pool + 'LeafCount'], state[pool + 'ValueBalance']))
     _eq('modern pool names', set(modern['pools']), {'orchard', 'ironwood'})
     return headers
 
@@ -555,112 +770,83 @@ def check_child(root, previous, after, name, raw, height, history, *, generated=
     _eq('raw reserve', new['nsmRaw'], next_reserve)
     _eq('sapling activation', new['saplingActive'], old['saplingActive'])
     _eq('profile', new['profile'], old['profile'])
-    _eq('header work', new['headerWork'], (old['headerWork'] + [work])[-len(old['headerWork']):])
+    parent_work = old['headerWork']
+    if not 0 < len(parent_work) <= HEADER_WINDOW:
+        raise ValueError('invalid parent header work window')
+    _rows_eq('header work', new['headerWork'], chain(islice(parent_work, len(parent_work) == HEADER_WINDOW, None),
+                                                  (work,)))
     old_headers = _page_contents(old['snapshot']).get('headers', [])
     new_headers = _snapshot_consistency(new, history)
     _eq('chronological headers', new_headers, (old_headers + [{
-        'hash': digest, 'time': int.from_bytes(header[100:104], 'little'), 'nBits': bits}])[-len(old_headers):])
-    expected_maps = deepcopy(old['maps'])
-    expected_maps['utxos'] = _legacy_map(entries)
-    expected_maps['prefix'].append([height, {'height': height, 'blockHash': digest, 'rawSha256': sha256(raw).hexdigest()}])
-    for pool in ('sapling', 'orchard', 'ironwood'):
-        key = pool + 'Anchors'
-        anchors = _mapping(expected_maps[key])
-        root_hash = meta[pool + 'Root']
-        anchors[json.dumps(root_hash)] = root_hash
-        expected_maps[key] = [[json.loads(k), v] for k, v in anchors.items()]
-    sn = expected_maps['sproutAnchors']
+        'hash': digest, 'time': int.from_bytes(header[100:104], 'little'), 'nBits': bits}])[-HEADER_WINDOW:])
+    old_maps, new_maps = old['maps'], new['maps']
+    _eq('map names', set(new_maps), set(old_maps))
+    _check_map('map utxos', new_maps['utxos'], _legacy_map(entries))
+    tail = [height, {'height': height, 'blockHash': digest, 'rawSha256': sha256(raw).hexdigest()}]
+    _rows_eq('map prefix', new_maps['prefix'], chain(old_maps['prefix'], (tail,)))
     sprout = {'root': meta['sproutRoot'], 'frontier': meta['sproutFrontier'], 'leafCount': meta['sproutLeafCount']}
-    anchors = _mapping(sn)
-    anchors[json.dumps(meta['sproutRoot'])] = sprout
-    expected_maps['sproutAnchors'] = [[json.loads(k), v] for k, v in anchors.items()]
+    _check_map('map sproutAnchors', new_maps['sproutAnchors'], old_maps['sproutAnchors'],
+               updates=((sprout['root'], sprout),))
+    _eq('map sproutNullifiers', new_maps['sproutNullifiers'], old_maps['sproutNullifiers'])
     for pool, event in effects.items():
-        component = pool + 'Nullifiers'
-        seen = _next_nullifiers(expected_maps[component], event['nullifiers'], pool)
-        expected_maps[component] = [[json.loads(k), v] for k, v in seen.items()]
-    _eq('map names', set(new['maps']), set(expected_maps))
-    for component in expected_maps:
-        _eq('map ' + component, _mapping(new['maps'][component]), _mapping(expected_maps[component]))
+        _check_pool_maps(pool, old_maps, new_maps, meta[pool + 'Root'], event['nullifiers'])
     # Keep this relation last. Even an incorrect publication must justify
     # every other coordinate, including the independent legacy UTXO map.
-    actual, expected = _table(after['entries']), _table(entries)
     try:
-        _eq('typed inventory', actual, expected)
+        _check_inventory('typed inventory', after['entries'], entries)
     except ValueError as exc:
         raise InventoryMismatch(str(exc), entries) from exc
 
 
-def controls(root: Path, previous: dict, after: dict, name: str):
-    """Run focused observation omissions/mutations after a real positive check.
+def _check_pool_maps(pool, old, new, root, nullifiers, *, label='map '):
+    anchors, nulls = pool + 'Anchors', pool + 'Nullifiers'
+    _check_map(label + anchors, new[anchors], old[anchors], updates=((root, root),))
+    keys = map(_display, nullifiers)
+    _check_map(label + nulls, new[nulls], old[nulls], updates=((k, k) for k in keys), fresh=True)
 
-    These test the comparison boundary, not the validator's rejection stages.
-    """
-    check(root, previous, after, name)
-    def omit_coin(x):
-        x['entries'].pop()
-    def change_work(x):
-        x['historical']['headerWork'][-1] += 1
-    def change_balance(x):
-        x['historical']['snapshot'][0]['state']['transparentValueBalance'] += 1
-    def change_reserve(x):
-        x['historical']['nsmRaw'] += 1
-    def change_lockbox(x):
-        x['fdldf'] += 1
-    def change_deferred(x):
-        x['historical']['snapshot'][0]['state']['deferredValueBalance'] += 1
-    def omit_map_entry(x, component):
-        original = _mapping(previous['historical']['maps'][component])
-        entries = x['historical']['maps'][component]
-        for index, (key, _) in enumerate(entries):
-            if json.dumps(key, sort_keys=True, separators=(',', ':')) not in original:
-                entries.pop(index)
-                return
-        entries.pop()
-    def omit_nullifier(x):
-        omit_map_entry(x, 'ironwoodNullifiers')
-    def omit_anchor(x):
-        omit_map_entry(x, 'ironwoodAnchors')
-    def omit_sapling_nullifier(x):
-        omit_map_entry(x, 'saplingNullifiers')
-    def omit_orchard_nullifier(x):
-        omit_map_entry(x, 'orchardNullifiers')
-    def omit_sapling_anchor(x):
-        omit_map_entry(x, 'saplingAnchors')
-    def omit_orchard_anchor(x):
-        omit_map_entry(x, 'orchardAnchors')
-    def change_sapling_root(x):
-        x['historical']['snapshot'][0]['state']['saplingRoot'] = '00' * 32
-    def change_orchard_root(x):
-        x['historical']['snapshot'][0]['state']['orchardRoot'] = '00' * 32
-    def change_sapling_balance(x):
-        x['historical']['snapshot'][0]['state']['saplingValueBalance'] += 1
-    def change_orchard_balance(x):
-        x['historical']['snapshot'][0]['state']['orchardValueBalance'] += 1
-    def omit_prefix(x):
-        x['historical']['maps']['prefix'].pop()
-    def change_frontier(x):
-        x['historical']['snapshot'][0]['state']['ironwoodFrontier'] = ''
-    def change_history(x):
-        x['historical']['snapshot'][0]['state']['history']['root'] = '00' * 32
-    def omit_modern_page(x):
-        x['historical']['modern']['pages'].pop()
-    changes = {'coin-omission': omit_coin, 'header-work': change_work,
-               'transparent-balance': change_balance, 'reserve': change_reserve,
-               'fdldf': change_lockbox, 'deferred': change_deferred, 'nullifier-omission': omit_nullifier,
-               'anchor-omission': omit_anchor, 'prefix-omission': omit_prefix,
-               'sapling-nullifier-omission': omit_sapling_nullifier,
-               'orchard-nullifier-omission': omit_orchard_nullifier,
-               'sapling-anchor-omission': omit_sapling_anchor,
-               'orchard-anchor-omission': omit_orchard_anchor,
-               'sapling-root': change_sapling_root, 'orchard-root': change_orchard_root,
-               'sapling-balance': change_sapling_balance, 'orchard-balance': change_orchard_balance,
-               'frontier': change_frontier, 'mmr-root': change_history,
-               'modern-page-omission': omit_modern_page}
-    for label, mutate in changes.items():
-        altered = deepcopy(after)
-        mutate(altered)
+
+def controls(root: Path, previous: dict, after: dict, name: str):
+    """Run observation controls over the same original-derived child projection."""
+    root = Path(root)
+    height = 599 + len(lineage(name))
+    raw = (root / 'MixedFixtures' / (name + '.raw')).read_bytes()
+    parsed = _parsed(raw)
+    history = _history(root, name)
+    projected = _project_transactions(previous['entries'], parsed, height, _anchor_sets(previous['historical']))
+
+    def compare(observed):
+        check_child(root, previous, observed, name, raw, height, history, parsed=parsed, projected=projected)
+
+    compare(after)
+    old = after['historical']
+    meta = old['snapshot'][0]['state']
+    historical = ('historical',)
+    snapshot = (*historical, 'snapshot', 0, 'state')
+    changes = {
+        'header-work': ((*historical, 'headerWork', -1), old['headerWork'][-1] + 1),
+        'reserve': ((*historical, 'nsmRaw'), old['nsmRaw'] + 1),
+        'fdldf': (('fdldf',), after['fdldf'] + 1),
+        'mmr-root': ((*snapshot, 'history', 'root'), '00' * 32),
+    }
+    if after['entries']:
+        changes['coin-omission'] = (('entries', -1), MISSING)
+    for label, key in [('transparent-balance', 'transparentValueBalance'), ('deferred', 'deferredValueBalance'),
+                       ('sapling-balance', 'saplingValueBalance'), ('orchard-balance', 'orchardValueBalance')]:
+        changes[label] = ((*snapshot, key), meta[key] + 1)
+    for label, key in [('sapling-root', 'saplingRoot'), ('orchard-root', 'orchardRoot'),
+                       ('frontier', 'ironwoodFrontier')]:
+        value = meta[key]
+        changes[label] = ((*snapshot, key), ('01' if value.startswith('00') else '00') + value[2:])
+    for label, component in [('nullifier', 'ironwoodNullifiers'), ('anchor', 'ironwoodAnchors'), ('prefix', 'prefix'),
+                             ('sapling-nullifier', 'saplingNullifiers'), ('orchard-nullifier', 'orchardNullifiers'),
+                             ('sapling-anchor', 'saplingAnchors'), ('orchard-anchor', 'orchardAnchors')]:
+        if old['maps'][component]:
+            changes[label + '-omission'] = ((*historical, 'maps', component, -1), MISSING)
+    if old['modern']['pages']:
+        changes['modern-page-omission'] = ((*historical, 'modern', 'pages', -1), MISSING)
+    for label, (path, replacement) in changes.items():
         try:
-            check(root, previous, altered, name)
+            compare(_patch(after, path, replacement))
         except ValueError:
             continue
         raise AssertionError('projection mutation survived: ' + label)
