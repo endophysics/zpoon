@@ -2497,6 +2497,7 @@ import all Zcash.Pools.Orchard.NoteTree.Witness.Spec
 import all Zcash.Pools.Orchard.Recovery.Concrete
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
+import all Zcash.Pools.Orchard.Recovery.Stop
 import all Zcash.Pools.Sapling.Circuit.Artifact
 import all Zcash.Pools.Sapling.Circuit.BellmanParameters
 import all Zcash.Pools.Sapling.Circuit.BellmanQAP
@@ -2557,6 +2558,7 @@ import all Zcash.Pools.Sapling.Recovery.Pedersen
 import all Zcash.Pools.Sapling.Recovery.PedersenProofs
 import all Zcash.Pools.Sapling.Recovery.Proofs
 import all Zcash.Pools.Sapling.Recovery.ReplayProofs
+import all Zcash.Pools.Sapling.Recovery.Stop
 import all Zcash.Pools.Sapling.Statement.Concrete
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sapling.Statement.JubjubCertificate

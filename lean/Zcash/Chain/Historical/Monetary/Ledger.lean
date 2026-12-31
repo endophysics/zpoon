@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.LedgerProofs
-public import Zcash.Chain.Historical.BranchSpec
+public import Zcash.Chain.Historical.Monetary.Losses
 
 @[expose] public section
 
@@ -43,23 +43,6 @@ theorem Installation.ofCompletion {sha hash e}
   exact ⟨source.binding, source.admission,
     fun tx mem => transactions tx (source.binding.2.1.symm ▸ mem), folded, fresh, completed,
     acceptPrepared_preserves_stateInvariant _ _ _ _ _ _ before prepared installed⟩
-
-/-- Read the original coinbase claim from its signed public fields. The first
-transaction is the coinbase in every admitted block. -/
-def claimedValue (block : Block) : Int :=
-  match block.transactions with
-  | [] => 0
-  | coinbase :: _ => (coinbase.outputs.map Output.value).sum - coinbase.saplingBalance -
-      balance coinbase.orchard - balance coinbase.ironwood
-
-/-- Permitted underclaim in the original block. Syntactically excluded
-transparent outputs are *claimed* and do not enter this amount as a loss. -/
-def claimLoss (e : Edge) : Int :=
-  let consensus := e.before.profile.consensus
-  let height := e.before.height + 1
-  let subsidy := sourceTotalBlockSubsidy consensus height e.before.nsmValueBalance
-  subsidy + sourceMinerFees consensus height e.result.prepared.feeTotal -
-    claimedValue e.result.commitments.projection.block - sourceDeferredNetChange consensus height subsidy
 
 /-- Difference of scheduled prefix totals at two accepted heights, on one
 fixed deployment. In particular this counts no transaction fees. -/

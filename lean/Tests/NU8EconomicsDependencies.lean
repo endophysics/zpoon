@@ -2378,6 +2378,7 @@ import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.Replay
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
 import all Zcash.Pools.Orchard.Recovery.Spec
+import all Zcash.Pools.Orchard.Recovery.Stop
 import all Zcash.Pools.Orchard.Recovery.Types
 import all Zcash.Pools.Orchard.Statement.Balance
 import all Zcash.Pools.Orchard.Statement.Spec

@@ -2189,10 +2189,12 @@ import all Zcash.Header.Equihash
 import all Zcash.Pools.Orchard.NoteTree.Witness.Exec
 import all Zcash.Pools.Orchard.NoteTree.Witness.Proofs
 import all Zcash.Pools.Orchard.NoteTree.Witness.Spec
+import all Zcash.Pools.Orchard.Recovery.Stop
 import all Zcash.Pools.Sapling.CircuitInputs
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
+import all Zcash.Pools.Sapling.Recovery.Stop
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sapling.Statement.JubjubCodec
 import all Zcash.Pools.Sapling.Statement.JubjubField

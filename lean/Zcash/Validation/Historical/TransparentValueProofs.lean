@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Validation.Historical.PoolEffectsProofs
+public import Zcash.Validation.Historical.TransparentValue
 public import Zcash.Validation.Historical.UtxoOperationsProofs
 
 @[expose] public section
@@ -104,18 +105,6 @@ theorem utxoTableValue_erase {table : UtxoTable} {key : OutPoint} {coin : Utxo}
     · rw [lookup_insert_other _ _ same, lookup_erase_other _ same]
   rw [utxoTableValue_insert (Std.TreeMap.getElem?_erase_self (t := table) (k := key))] at restore
   omega
-
-/-- A skipped output is determined solely by the source's syntactic exclusion
-rule. Neither a lost key nor an unfulfilled script condition is counted here. -/
-def skippedOutputContribution (output : Output) : Int :=
-  letI : Decidable (SourceSpendable output) := by unfold SourceSpendable; infer_instance
-  if SourceSpendable output then 0 else output.value
-
-/-- Multiplicity is preserved: distinct original output occurrences with the
-same amount or script contribute separately if excluded. -/
-def skippedOutputsValue : List Output → Int
-  | [] => 0
-  | output :: outputs => skippedOutputContribution output + skippedOutputsValue outputs
 
 theorem skippedOutputsValue_nonneg {consensus : Consensus} {outputs : List Output}
     (admitted : ∀ output ∈ outputs, SourceMoney consensus output.value) : 0 ≤ skippedOutputsValue outputs := by

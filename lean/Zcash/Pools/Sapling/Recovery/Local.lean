@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Pools.Sapling.Recovery.Aead
+public import Zcash.Pools.Sapling.Recovery.Stop
 
 @[expose] public section
 
@@ -62,15 +63,6 @@ def answer (op : Operation) : Option ByteArray :=
   match op with
   | .Esk _ | .Rcm _ => concreteAnswer op
   | _ => op.actual localPrimitives
-
-structure Stop where
-  stage : Error
-  operation : Option String
-  calls : List Call
-  deriving DecidableEq
-
-def Stop.contractFailure (s : Stop) : Bool :=
-  s.stage == .transcript || s.stage == .outputWidth
 
 /-- The interpreter retains exactly the completed prefix, even when the next
 operation returns an owned failure. `rev` is only an internal accumulator. -/

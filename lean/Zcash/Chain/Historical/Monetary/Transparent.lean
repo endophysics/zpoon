@@ -2,6 +2,7 @@ module
 
 public import Zcash.Chain.Historical.Spec
 public import Zcash.Chain.Historical.BranchJournal
+public import Zcash.Chain.Historical.Monetary.Losses
 public import Zcash.Validation.Historical.AdmissionProofs
 public import Zcash.Validation.Historical.TransparentValueProofs
 
@@ -20,14 +21,6 @@ theorem utxoValue_nonneg {state : State} (valid : StateInvariant state) : 0 ≤ 
 
 theorem utxoValue_congr {a b : State} (same : Branch.ConsensusEq a b) : utxoValue a = utxoValue b :=
   utxoTableValue_equiv (Std.TreeMap.equiv_iff_toList_eq.mpr same.2.2.2.2.2.1)
-
-/-- Skip totals follow serialized transaction/coinbase occurrences; the
-current contents of the UTXO table play no role in this computation. -/
-def skippedTransactionsValue : List Transaction → Int
-  | [] => 0
-  | tx :: txs => skippedOutputsValue tx.outputs + skippedTransactionsValue txs
-
-def skippedOutputValue (block : Block) : Int := skippedTransactionsValue block.transactions
 
 /-- The excluded output value accumulated along a chosen suffix, starting
 at zero at its cut. It is not retained when a different suffix is chosen. -/

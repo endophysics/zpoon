@@ -1,11 +1,9 @@
 module
 
 public import Zcash.Experimental.NU8.Selection.Path
-import Zcash.Chain.Historical.Monetary.Ledger
-import Zcash.Chain.Historical.Monetary.Transparent
+import Zcash.Chain.Historical.Monetary.Losses
 
 public section
-
 namespace Zcash.Runtime.NU8MonetaryReadback
 
 open Lean Zcash.Experimental.NU8 Zcash.Chain Zcash.Chain.Historical

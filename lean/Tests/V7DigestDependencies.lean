@@ -2289,6 +2289,7 @@ import all Zcash.Pools.Orchard.Recovery.Concrete
 import all Zcash.Pools.Orchard.Recovery.ConcreteProofs
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
+import all Zcash.Pools.Orchard.Recovery.Stop
 import all Zcash.Pools.Orchard.Spec
 import all Zcash.Pools.Sapling.Circuit.BellmanQAP
 import all Zcash.Pools.Sapling.Circuit.R1CS
@@ -2301,6 +2302,7 @@ import all Zcash.Pools.Sapling.Recovery.Concrete
 import all Zcash.Pools.Sapling.Recovery.ConcreteProofs
 import all Zcash.Pools.Sapling.Recovery.Proofs
 import all Zcash.Pools.Sapling.Recovery.ReplayProofs
+import all Zcash.Pools.Sapling.Recovery.Stop
 import all Zcash.Pools.Sapling.Statement.Concrete
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sapling.Statement.JubjubCertificate

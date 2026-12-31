@@ -2148,6 +2148,7 @@ import all Zcash.Pools.Orchard.Recovery.KeyAgreement
 import all Zcash.Pools.Orchard.Recovery.Keys
 import all Zcash.Pools.Orchard.Recovery.Local
 import all Zcash.Pools.Orchard.Recovery.LocalExec
+import all Zcash.Pools.Orchard.Recovery.Stop
 import all Zcash.Pools.Sapling.NoteTree.Compression
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
 import all Zcash.Pools.Sapling.Recovery.Aead
@@ -2156,6 +2157,7 @@ import all Zcash.Pools.Sapling.Recovery.KeyAgreement
 import all Zcash.Pools.Sapling.Recovery.Keys
 import all Zcash.Pools.Sapling.Recovery.Local
 import all Zcash.Pools.Sapling.Recovery.Pedersen
+import all Zcash.Pools.Sapling.Recovery.Stop
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sapling.Statement.JubjubCertificate
 import all Zcash.Pools.Sapling.Statement.JubjubCodec

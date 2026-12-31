@@ -2155,8 +2155,7 @@ import all Zcash.Chain.Historical.BranchSpec
 import all Zcash.Chain.Historical.CutProofs
 import all Zcash.Chain.Historical.Domain
 import all Zcash.Chain.Historical.LedgerProofs
-import all Zcash.Chain.Historical.Monetary.Ledger
-import all Zcash.Chain.Historical.Monetary.Transparent
+import all Zcash.Chain.Historical.Monetary.Losses
 import all Zcash.Chain.Historical.NoteTreeActionProofs
 import all Zcash.Chain.Historical.NoteTreeProofs
 import all Zcash.Chain.Historical.NoteTreeSpec
@@ -2520,6 +2519,7 @@ import all Zcash.Pools.Orchard.Recovery.LocalExecProofs
 import all Zcash.Pools.Orchard.Recovery.LocalProofs
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
+import all Zcash.Pools.Orchard.Recovery.Stop
 import all Zcash.Pools.Sapling.CircuitInputs
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
@@ -2534,6 +2534,7 @@ import all Zcash.Pools.Sapling.Recovery.Pedersen
 import all Zcash.Pools.Sapling.Recovery.PedersenProofs
 import all Zcash.Pools.Sapling.Recovery.Proofs
 import all Zcash.Pools.Sapling.Recovery.ReplayProofs
+import all Zcash.Pools.Sapling.Recovery.Stop
 import all Zcash.Pools.Sapling.Statement.Edwards
 import all Zcash.Pools.Sapling.Statement.JubjubCertificate
 import all Zcash.Pools.Sapling.Statement.JubjubCodec
@@ -2685,6 +2686,7 @@ import all Zcash.Primitives.Sinsemilla.EmptyRootCheck
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.AuthorizationMode
+import all Zcash.Runtime.Historical.BranchDiagnostics
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
@@ -2893,7 +2895,7 @@ import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.ShieldedEvents
 import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.SinsemillaExchange
-import all Zcash.Validation.Historical.TransparentValueProofs
+import all Zcash.Validation.Historical.TransparentValue
 import all Zcash.Validation.Historical.TreeRoundBounds
 import all Zcash.Validation.Historical.V5PreparedContextProofs
 -- END generated private audit imports

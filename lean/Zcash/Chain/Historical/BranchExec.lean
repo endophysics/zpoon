@@ -7,8 +7,8 @@ public import Zcash.Validation.Historical.ConcreteEquihash
 public import Zcash.Validation.Historical.SaplingGroth16.LocalFinish
 public import Zcash.Validation.Historical.ScriptLocal
 public import Zcash.Validation.Historical.Ironwood.LocalFinish
-public import Zcash.Pools.Sapling.Recovery.Local
-public import Zcash.Pools.Orchard.Recovery.LocalExec
+public import Zcash.Pools.Sapling.Recovery.Stop
+public import Zcash.Pools.Orchard.Recovery.Stop
 
 @[expose] public section
 
