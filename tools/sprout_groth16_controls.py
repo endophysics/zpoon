@@ -83,6 +83,71 @@ def installed(channel, originals, *, compare):
     return dict(height=h, tip=previous['tip'], mode='compare' if compare else 'local', issued=issued)
 
 
+def publication(channel, init, originals):
+    """Check H4 and H5 privately, then interrupt the selected replay after H4."""
+    state = channel.ask()
+    equal((state['sproutGroth16Mode'], state['joinSplitSignatureMode']), ('local', 'local'), 'selected owners')
+    prefix = [originals[f'h{h}'] for h in range(1, 4)]
+    for frame in prefix:
+        state = channel.ask(dict(op='advance', blocks=[residual(frame)], generation=state['generation'], observe=False))
+        equal((state['status'], state['tip']), ('ok', tip(frame)), 'original predecessor')
+    state = state | {'revision': 0}
+
+    def issue(op, status, **fields):
+        nonlocal state
+        state = channel.ask(dict(op=op, generation=state['generation'], revision=state['revision'],
+                                 observe=True, **fields))
+        equal(state['status'], status, op + ' disposition')
+        return state
+
+    incumbent = issue('workOpen', 'checked', profile=init['profileId'], digest=init['profileSha256'],
+                      genesis=init['block']['hash'], policy=dict(anchor='research', retainedFrom=3, maxUndo=None))
+    path = [originals['h4'], originals['h5']]
+    require(inventory(path[0]) and not inventory(path[1]), 'distinguishing original Sprout edge')
+    rank = 0
+    expected = []
+    for frame in path:
+        rank = issue('workReceive', 'pending', parent=rank, sourceHex=frame['request']['sourceHex'],
+                     receivedAt=frame['receivedAt'])['rank']
+        checked = issue('workCheck', 'checked', rank=rank, block=residual(frame), budget=1)
+        equal(checked['state'], incumbent['state'], 'checking cannot publish')
+        if inventory(frame):
+            expected.append((checked['generation'], frame))
+
+    def publish(budget, status):
+        selected = issue('workPlan', 'checked')
+        best = next(t for t in selected['checked'] if t['rank'] == selected['rank'])
+        equal((best['rank'], best['cut'], best['tip']), (rank, 3, tip(path[-1])), 'selected original suffix')
+        key = [selected['generation'], selected['revision']]
+        result = issue('workPublish', status, owner=key, budget=budget)
+        expected.append((selected['generation'] + 1, path[0]))
+        equal((result['progress'], result['rank']), (budget, rank), 'fresh replay reached the requested edge')
+        return key, result, best
+
+    old, stopped, _ = publish(1, 'blocked')
+    equal(stopped['state'], incumbent['state'], 'private H4 discarded after late refusal')
+    stale = issue('workPublish', 'stale', owner=old, budget=2)
+    equal((stale['progress'], stale['state']), (0, incumbent['state']), 'retired ticket cannot install')
+    fresh, installed, winner = publish(2, 'published')
+    require(fresh != old, 'same replay owner reused')
+    equal((installed['height'], installed['work'], installed['tip']),
+          (5, winner['work'], winner['tip']), 'worker publication returned the checked winner')
+    meta = installed['state']['snapshot'][0]['state']
+    maps = installed['state']['maps']
+    append, = (r for r in rows(path[-1]) if r['job']['kind'] == 4)
+    equal((meta['sproutRoot'], meta['sproutFrontier']), (append['sproutRoot'], append['sproutFrontier']),
+          'selected local tree equals the original tip projection')
+    # hSig message = randomSeed || nf0 || nf1 || joinSplitPubKey, all in wire order.
+    proof, = inventory(path[0])
+    message = bytes.fromhex(proof['hSigMessage'])
+    nullifiers = [message[i:i + 32][::-1].hex() for i in (32, 64)]
+    equal(sorted(maps['sproutNullifiers']), sorted([n, n] for n in nullifiers), 'both original old slots')
+    require(meta['sproutRoot'] in {key for key, _ in maps['sproutAnchors']}, 'selected anchor installed')
+    equal([entry['blockHash'] for _, entry in maps['prefix'][1:]], [tip(f) for f in prefix + path],
+          'original ordered published path')
+    return expected, dict(height=5, tip=installed['tip'], rank=rank, refusedProgress=stopped['progress'])
+
+
 def retained(channel, originals, attempts, advance):
     current = channel.ask()
     equal((current['status'], current['sproutGroth16Mode'], current['joinSplitSignatureMode']),
@@ -163,12 +228,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('inputs', 'bins', 'actors', 'output', 'advance'):
         p.add_argument('--' + name, type=lambda s: Path(s).resolve(), required=name != 'advance')
-    p.add_argument('--lane', choices=('installed', 'compare', 'retained'), required=True)
+    p.add_argument('--lane', choices=('installed', 'compare', 'retained', 'publication'), required=True)
     p.add_argument('--timeout', type=int, default=900)
     a = p.parse_args()
     if a.lane == 'retained' and a.advance is None:
         p.error('retained requires --advance')
-    init, original = load_prefix(a.inputs, 430 if a.lane == 'retained' else 106)
+    init, original = load_prefix(a.inputs, {'retained': 430, 'publication': 5}.get(a.lane, 106))
     equal(init['consensus']['activations']['nu7'], 480, 'original freeze deployment')
     a.output.mkdir()
     relay = a.output / 'residual-native'
@@ -178,7 +243,8 @@ def main():
                ZPOON_ACTION_GATE_LOG=str(a.output / 'native-operations.txt'), LEAN_NUM_THREADS='2')
     args = [a.bins / 'sha256-batch', a.bins / 'blake2b256-batch']
     initial = a.inputs / gate.FIXTURES / 'initialize.jsonl'
-    if a.lane == 'retained':
+    branch = a.lane in ('retained', 'publication')
+    if branch:
         cmd = [a.actors / 'pedersen_branch', *args, relay, initial, 'local', *gate.LOCAL_FLAGS, LOCAL, *SIGNATURE]
     else:
         cmd = [a.actors / 'redjubjub_history', *args, *gate.LOCAL_FLAGS, COMPARE if a.lane == 'compare' else LOCAL,
@@ -190,11 +256,13 @@ def main():
         r = subprocess.run(invalid, input=b'', capture_output=True, timeout=10, env=env)
         equal((r.returncode, len(r.stdout)), (2, 0), 'conflicting proof owner')
     with gate.Wire(path, list(map(str, cmd)), env=env, timeout=a.timeout).open() as channel:
-        if a.lane == 'retained':
+        if a.lane == 'publication':
+            expected, summary = publication(channel, init, original)
+        elif a.lane == 'retained':
             expected, summary = retained(channel, original, a.inputs / ATTEMPTS, a.advance)
         else:
             summary = installed(channel, original, compare=a.lane == 'compare')
-    if a.lane == 'retained':
+    if branch:
         trace = [r for r in records(path / 'stderr') if r.get('sproutGroth16Proofs')]
         equal([r['issued'] for r in trace], [g for g, _ in expected], 'issued and finished proof sites')
         for r, (_, frame) in zip(trace, expected, strict=True):

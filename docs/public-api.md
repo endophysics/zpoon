@@ -828,7 +828,7 @@ authorities compare the normalized note opening, position and key, not
 unrelated raw witness fields.
 Extraction, Binding, path and key consistency, actual provider meanings
 and the selected Sapling setup remain premises. `Published` exposes the
-fresh sites, per-pool `CutAgreement` and conservation at the returned tip.
+fresh sites, per-pool `PoolAgreement` and conservation at the returned tip.
 Both routes retain the old authorization of the common prefix. Even the
 native replay theorem mentions local proofs there and depends on the
 existing Pallas and Vesta group-order certificates. Full-local replay also
