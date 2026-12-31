@@ -48,24 +48,123 @@ structure HistoricalPrefix (m : Acceptance.Meaning) (mode : MixedBlockValidation
   source : ∀ edge ∈ c.active.records, HistoricalPrefixEdge m mode edge ∧
     ∃ x, decodeAdvance edge.issued (edge.issued - 1) (lines edge.issued) = .ok x ∧ edge.source = x.source
 
-/-- File availability neither grants a candidate nor supplies a checker result.
-In particular, EOF is an availability assumption on the same handle at the
-world produced by the last edge (or at the initial world for an empty cut). -/
-structure HistoricalPrefixFile (m : Acceptance.Meaning) (mode : HistoricalReceiptSchedule)
-    (setup : ReplaySetup) (file : IO.FS.Handle) (use : HistoricalUse)
+def historicalPrefixInitial (setup : ReplaySetup) : Branch.Controller := ⟨⟨setup.initial, []⟩, 0⟩
+
+/-- A parent and its file world reached from the opened session. A successor
+is the exact installation returned by the prior attempt, not a source-valid
+substitute for its after-image. The step uses only the preceding read and
+attempt; neither the requested cut nor EOF needs to succeed to reach it. -/
+inductive HistoricalPrefixReached (setup : ReplaySetup) (file : IO.FS.Handle) (use : HistoricalUse)
+    (actions : Option BranchProbe.ActionPolicy) (lines : Nat → String) (start : World) :
+    Branch.Controller → World → Prop where
+  | initial : HistoricalPrefixReached setup file use actions lines start (historicalPrefixInitial setup) start
+  | next {c s t u x} {ok : Branch.Checked c x} :
+      HistoricalPrefixReached setup file use actions lines start c s →
+      c.generation < setup.last →
+      file.getLine s = .ok (lines (c.generation + 1)) t →
+      decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x →
+      BranchProbe.attemptWith setup.providers (c.generation + 1) use false actions c x t = .ok (.ok ok) u →
+      HistoricalPrefixReached setup file use actions lines start (Branch.install ok) u
+
+/-- Fixing the generation fixes both the full parent and its world in this
+session. The worlds of the intermediate read and attempt agree separately. -/
+theorem HistoricalPrefixReached.determined {setup file use actions lines start c s d v}
+    (first : HistoricalPrefixReached setup file use actions lines start c s)
+    (second : HistoricalPrefixReached setup file use actions lines start d v)
+    (generation : c.generation = d.generation) : c = d ∧ s = v := by
+  induction first generalizing d v with
+  | initial =>
+    cases second with
+    | initial => exact ⟨rfl, rfl⟩
+    | next => simp [historicalPrefixInitial, Branch.install] at generation
+  | @next c s t u x ok prior room read decoded ran ih =>
+    cases second with
+    | initial => simp [historicalPrefixInitial, Branch.install] at generation
+    | @next d v w z y other earlier _ sameRead sameDecode sameRun =>
+      obtain ⟨rfl, rfl⟩ := ih earlier (Nat.add_right_cancel generation)
+      have world := (EST.Out.ok.inj (read.symm.trans sameRead)).2
+      subst w
+      have candidate := Except.ok.inj (decoded.symm.trans sameDecode)
+      subst y
+      obtain ⟨checked, rfl⟩ := EST.Out.ok.inj (ran.symm.trans sameRun)
+      cases Except.ok.inj checked
+      exact ⟨rfl, rfl⟩
+
+/-- In particular, adding a coin at a vacant key cannot produce an alternate
+reached parent at the same line, even with its generation and world intact. -/
+theorem HistoricalPrefixReached.excludes_coin {setup file use actions lines start c s d v}
+    {point : Zcash.Types.OutPoint} {coin : Utxo}
+    (reached : HistoricalPrefixReached setup file use actions lines start c s)
+    (generation : c.generation = d.generation) (vacant : c.active.state.utxos[point]? = none)
+    (inserted : d.active.state.utxos[point]? = some coin) :
+    ¬ HistoricalPrefixReached setup file use actions lines start d v := by
+  intro alternative
+  obtain ⟨rfl, _⟩ := reached.determined alternative generation
+  rw [vacant] at inserted
+  contradiction
+
+/-- Read, admission and EOF are required only on this session's actually
+reached prefix. Admission uses the post-world of that very read. -/
+structure HistoricalPrefixFile (setup : ReplaySetup) (file : IO.FS.Handle) (use : HistoricalUse)
     (actions : Option BranchProbe.ActionPolicy) (lines : Nat → String)
-    (live : Nat → World → Prop) (supply : HistoricalPrefixSupply) : Prop where
-  read : ∀ c s, HistoricalPrefix m (mode setup.providers actions) setup lines c →
+    (live : Nat → World → Prop) (supply : HistoricalPrefixSupply) (start : World) : Prop where
+  read : ∀ c s, HistoricalPrefixReached setup file use actions lines start c s →
     c.generation < setup.last → live c.generation s →
     At file.getLine s (fun row t => row = lines (c.generation + 1) ∧ live (c.generation + 1) t)
-  admit : ∀ c s t, HistoricalPrefix m (mode setup.providers actions) setup lines c →
+  admit : ∀ c s t, HistoricalPrefixReached setup file use actions lines start c s →
     c.generation < setup.last → live c.generation s → live (c.generation + 1) t →
     file.getLine s = .ok (lines (c.generation + 1)) t →
     ∃ x, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x ∧
       supply setup.providers use actions c x t
-  eof : ∀ c s, HistoricalPrefix m (mode setup.providers actions) setup lines c →
+  eof : ∀ c s, HistoricalPrefixReached setup file use actions lines start c s →
     c.generation = setup.last → live setup.last s →
     At file.getLine s (fun row t => row.isEmpty = true ∧ live setup.last t)
+
+/-- Construct a two-line file contract from the positioned reads and each
+line's service at its actual post-read world. The second service is required
+only after the first attempt actually returns its checked edge. -/
+theorem HistoricalPrefixFile.ofTwoLines {m mode setup file use actions lines live supply start x₁ x₂}
+    (cut : setup.last = 2)
+    (decode₁ : decodeAdvance 1 0 (lines 1) = .ok x₁)
+    (decode₂ : decodeAdvance 2 1 (lines 2) = .ok x₂)
+    (first : At file.getLine start (fun row t =>
+      row = lines 1 ∧ live 1 t ∧ supply setup.providers use actions (historicalPrefixInitial setup) x₁ t))
+    (second : ∀ (ok : Branch.Checked (historicalPrefixInitial setup) x₁) t u,
+      file.getLine start = .ok (lines 1) t →
+      BranchProbe.attemptWith setup.providers 1 use false actions (historicalPrefixInitial setup) x₁ t =
+        .ok (.ok ok) u →
+      live 1 u → At file.getLine u (fun row v =>
+        row = lines 2 ∧ live 2 v ∧ supply setup.providers use actions (Branch.install ok) x₂ v))
+    (eof : ∀ s, live 2 s → At file.getLine s (fun row t => row.isEmpty = true ∧ live 2 t))
+    (deliver : HistoricalPrefixDelivery m mode live supply) :
+    HistoricalPrefixFile setup file use actions lines live supply start := by
+  obtain ⟨row₁,t₁,read₁,rfl,live₁,service₁⟩ := first
+  obtain ⟨_,u,attempt₁,liveOut,ok,rfl,_⟩ := deliver setup.providers 1 use actions
+    (historicalPrefixInitial setup) x₁ t₁ service₁ (by change 0 < 1; decide) live₁
+  obtain ⟨row₂,t₂,read₂,rfl,live₂,service₂⟩ := second ok t₁ u read₁ attempt₁ liveOut
+  have genesis : HistoricalPrefixReached setup file use actions lines start (historicalPrefixInitial setup) start :=
+    .initial
+  have reached : HistoricalPrefixReached setup file use actions lines start (Branch.install ok) u :=
+    .next genesis (by simp [historicalPrefixInitial, cut]) read₁ decode₁ attempt₁
+  have earlier : ∀ {c s}, HistoricalPrefixReached setup file use actions lines start c s →
+      c.generation < setup.last →
+      (c = historicalPrefixInitial setup ∧ s = start) ∨ (c = Branch.install ok ∧ s = u) := by
+    intro c s path room
+    have choices : c.generation = 0 ∨ c.generation = 1 := by omega
+    exact choices.elim (fun h => .inl (path.determined genesis h)) (fun h => .inr (path.determined reached h))
+  refine ⟨?_, ?_, ?_⟩
+  · intro c s path room _
+    rcases earlier path room with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+    · exact ⟨_,t₁,read₁,rfl,live₁⟩
+    · exact ⟨_,t₂,read₂,rfl,live₂⟩
+  · intro c s t path room _ _ ran
+    rcases earlier path room with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+    · cases (EST.Out.ok.inj (ran.symm.trans read₁)).2
+      exact ⟨x₁,decode₁,service₁⟩
+    · cases (EST.Out.ok.inj (ran.symm.trans read₂)).2
+      exact ⟨x₂,decode₂,service₂⟩
+  · intro _ s _ _ hs
+    simpa only [cut] using (eof s (cut ▸ hs))
 
 /-- The actual returned startup value and the cut opened by the original
 startup code; no substitute image or provider is picked at EOF. -/
@@ -118,83 +217,91 @@ theorem historical_switch_one {check : Branch.Checker IO} {c x s}
     obtain ⟨ok, rfl, paid⟩ := h
     exact At.pure ⟨ok, rfl, paid⟩
 
-private theorem replay_step_complete {m mode setup file use actions lines live supply c s}
-    (files : HistoricalPrefixFile m mode setup file use actions lines live supply)
+private theorem replay_step_complete {m mode setup file use actions lines live supply start c s}
+    (files : HistoricalPrefixFile setup file use actions lines live supply start)
     (deliver : HistoricalPrefixDelivery m mode live supply)
     (prior : HistoricalPrefix m (mode setup.providers actions) setup lines c)
+    (reached : HistoricalPrefixReached setup file use actions lines start c s)
     (room : c.generation < setup.last) (hl : live c.generation s) :
     At (replayStep file setup.providers use actions (c.generation + 1) c) s (fun next t =>
       live next.generation t ∧ next.generation = c.generation + 1 ∧
-        HistoricalPrefix m (mode setup.providers actions) setup lines next) := by
-  obtain ⟨row, t, ran, rfl, ht⟩ := files.read c s prior room hl
-  obtain ⟨x, decoded, service⟩ := files.admit c s t prior room hl ht ran
+        HistoricalPrefix m (mode setup.providers actions) setup lines next ∧
+        HistoricalPrefixReached setup file use actions lines start next t) := by
+  obtain ⟨row, t, ran, rfl, ht⟩ := files.read c s reached room hl
+  obtain ⟨x, decoded, service⟩ := files.admit c s t reached room hl ht ran
   unfold replayStep
   refine At.bind (p := fun row u => row = lines (c.generation + 1) ∧ u = t)
     ⟨_, t, ran, rfl, rfl⟩ ?_
   intro row u got
   rw [got.1, got.2, decoded]
-  have checked := deliver setup.providers (c.generation + 1) use actions c x t service
-    (Nat.lt_succ_self _) ht
+  obtain ⟨_,v,attempted,liveOut,ok,rfl,source⟩ := deliver setup.providers (c.generation + 1) use actions c x t
+    service (Nat.lt_succ_self _) ht
   have switched := historical_switch_one (post := fun ok u =>
-    live (c.generation + 1) u ∧ HistoricalPrefixEdge m (mode setup.providers actions) (Branch.recorded ok))
-    (checked.weaken fun _ _ ⟨l,ok,eq,src⟩ => ⟨ok,eq,l,src⟩)
+    BranchProbe.attemptWith setup.providers (c.generation + 1) use false actions c x t = .ok (.ok ok) u ∧
+      live (c.generation + 1) u ∧ HistoricalPrefixEdge m (mode setup.providers actions) (Branch.recorded ok))
+    ⟨.ok ok,v,attempted,ok,rfl,attempted,liveOut,source⟩
   change At (Branch.switchM (BranchProbe.attemptWith setup.providers (c.generation + 1) use false actions) c [] [x] >>= _) t _
   apply switched.bind
   intro result u h
-  obtain ⟨ok, rfl, liveOut, source⟩ := h
-  have next := install_source prior decoded source
+  obtain ⟨ok, rfl, attemptRun, out, checkedSource⟩ := h
+  have next := install_source prior decoded checkedSource
   have height : (Branch.install ok).active.state.height = c.generation + 1 := next.height
+  have child := reached.next room ran decoded attemptRun
   simpa only [height, beq_self_eq_true, Bool.not_true, ↓reduceIte] using
-    (At.pure (s := u) (a := Branch.install ok) ⟨liveOut, rfl, next⟩)
+    (At.pure (s := u) (a := Branch.install ok) ⟨out, rfl, next, child⟩)
 
-private theorem replay_range_complete {m mode setup file use actions lines live supply}
-    (files : HistoricalPrefixFile m mode setup file use actions lines live supply)
+private theorem replay_range_complete {m mode setup file use actions lines live supply start}
+    (files : HistoricalPrefixFile setup file use actions lines live supply start)
     (deliver : HistoricalPrefixDelivery m mode live supply) (n : Nat) {h c s}
-    (start : h = c.generation + 1) (prior : HistoricalPrefix m (mode setup.providers actions) setup lines c)
+    (index : h = c.generation + 1) (prior : HistoricalPrefix m (mode setup.providers actions) setup lines c)
+    (reached : HistoricalPrefixReached setup file use actions lines start c s)
     (room : c.generation + n ≤ setup.last) (hl : live c.generation s) :
     At (forIn (List.range' h n) c (fun h c => do
       let next ← replayStep file setup.providers use actions h c
       pure (.yield next))) s (fun next t => live next.generation t ∧ next.generation = c.generation + n ∧
-        HistoricalPrefix m (mode setup.providers actions) setup lines next) := by
+        HistoricalPrefix m (mode setup.providers actions) setup lines next ∧
+        HistoricalPrefixReached setup file use actions lines start next t) := by
   induction n generalizing h c s with
-  | zero => exact At.pure ⟨hl, by simp, prior⟩
+  | zero => exact At.pure ⟨hl, by simp, prior, reached⟩
   | succ n ih =>
     subst h
     rw [List.range'_succ, List.forIn_cons]
-    have step := replay_step_complete files deliver prior (by omega) hl
+    have step := replay_step_complete files deliver prior reached (by omega) hl
     apply ((step.bind (fun next t done => At.pure (a := ForInStep.yield next) done) :
       At _ s (fun r t => match r with
         | .yield next => live next.generation t ∧ next.generation = c.generation + 1 ∧
-            HistoricalPrefix m (mode setup.providers actions) setup lines next
+            HistoricalPrefix m (mode setup.providers actions) setup lines next ∧
+            HistoricalPrefixReached setup file use actions lines start next t
         | .done _ => False))).bind
     intro result t hr
     cases result with
     | done => exact False.elim hr
     | yield next =>
-      obtain ⟨ht, gen, nextHistory⟩ := hr
+      obtain ⟨ht, gen, nextHistory, child⟩ := hr
       have tail := ih (h := c.generation + 1 + 1) (c := next) (s := t)
-        (by rw [gen]) nextHistory (by omega) ht
-      exact tail.weaken (fun _ _ ⟨l, g, p⟩ => ⟨l, by omega, p⟩)
+        (by rw [gen]) nextHistory child (by omega) ht
+      exact tail.weaken (fun _ _ ⟨l, g, p, a⟩ => ⟨l, by omega, p, a⟩)
 
 /-- Complete the same range loop, using the exact post-world of each file
 read and singleton install. The real EOF, final height and deployment
 checks are still executed. -/
 theorem replayFile_complete {m mode setup file use actions lines live supply s}
     (height : setup.initial.height = 0) (profile : setup.initial.profile = setup.deployment)
-    (files : HistoricalPrefixFile m mode setup file use actions lines live supply)
+    (files : HistoricalPrefixFile setup file use actions lines live supply s)
     (deliver : HistoricalPrefixDelivery m mode live supply) (hs : live 0 s) :
     At (replayFile setup file use actions) s (fun r t => live setup.last t ∧
       HistoricalReplay m (mode setup.providers actions) setup lines r) := by
-  let init : Branch.Controller := ⟨⟨setup.initial, []⟩, 0⟩
+  let init := historicalPrefixInitial setup
   have start : HistoricalPrefix m (mode setup.providers actions) setup lines init :=
-    ⟨height, profile, .here, by simp [init]⟩
+    ⟨height, profile, .here, by simp [init, historicalPrefixInitial]⟩
   unfold replayFile
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
     Nat.add_sub_cancel, Nat.div_one]
-  apply (replay_range_complete files deliver setup.last (c := init) (h := 1) rfl start (by simp [init]) hs).bind
-  intro c t ⟨ht, cut, prior⟩
-  have atCut : c.generation = setup.last := by simpa [init] using cut
-  apply (files.eof c t prior atCut (atCut ▸ ht)).bind
+  apply (replay_range_complete files deliver setup.last (c := init) (h := 1) rfl start .initial
+    (by simp [init, historicalPrefixInitial]) hs).bind
+  intro c t ⟨ht, cut, prior, reached⟩
+  have atCut : c.generation = setup.last := by simpa [init, historicalPrefixInitial] using cut
+  apply (files.eof c t reached atCut (atCut ▸ ht)).bind
   intro row u ⟨empty, hu⟩
   have right : c.active.state.height = setup.last := prior.height.trans atCut
   simp only [empty, ↓reduceIte, right, prior.profile, beq_self_eq_true,
@@ -211,9 +318,9 @@ private theorem at_finally {α β : Type} {act : IO α} {clean : IO β} {s : Wor
   change EST.bind (instMonadFinallyEIO._aux_1 act (fun _ => clean)) (fun pair => EST.pure pair.1) s = _
   simp only [EST.bind,instMonadFinallyEIO._aux_1,ran,done,EST.pure]
 
-/-- Startup initialization, file availability, selected mode setup and normal
-cleanup are separate operational obligations. The only per-edge check premise
-is a source delivery law, not that any prefix or validation already succeeded. -/
+/-- Initialization, file availability, selected mode setup and cleanup are
+separate obligations. Admission at each step uses only the actual prior
+prefix; delivery, not admission, establishes the current attempt's result. -/
 theorem replayTo_complete {m mode input legacyH600 cut supervision localSinsemilla localPedersen
     script localSapling actions sprout lines s} {live : World → Prop}
     {positioned : IO.FS.Handle → Nat → World → Prop} {supply : IO.FS.Handle → HistoricalPrefixSupply}
@@ -228,7 +335,7 @@ theorem replayTo_complete {m mode input legacyH600 cut supervision localSinsemil
     (files : ∀ setup file use t u v, initialized setup →
       IO.FS.Handle.mk input.advance .read t = .ok file u →
       historicalUse localSinsemilla localPedersen u = .ok use v → positioned file 0 v →
-      HistoricalPrefixFile m mode setup file use actions lines (positioned file) (supply file))
+      HistoricalPrefixFile setup file use actions lines (positioned file) (supply file) v)
     (deliver : ∀ file, HistoricalPrefixDelivery m mode (positioned file) (supply file))
     (cleanup : ∀ setup file t, initialized setup → positioned file setup.last t →
       At (stopReplay setup.providers supervision) t (fun _ u => finished u)) :

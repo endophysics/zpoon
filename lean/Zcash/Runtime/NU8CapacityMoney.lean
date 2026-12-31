@@ -2,7 +2,7 @@ import Zcash.Runtime.NU8HistoricalDelivery
 import Zcash.Runtime.NU8CapacityCharged
 import Zcash.Runtime.NU8HistoricalCaptureModel
 import Zcash.Runtime.NU8MonetaryCharges
-import Zcash.Runtime.NU8HistoricalPrefixAttemptCapacity
+import Zcash.Runtime.NU8HistoricalSelectedProvenance
 import Zcash.Runtime.NU8HistoricalScriptCapacity
 import Zcash.Experimental.NU8.Monetary.PublicationSelection
 

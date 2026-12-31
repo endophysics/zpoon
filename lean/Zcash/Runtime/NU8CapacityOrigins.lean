@@ -54,7 +54,7 @@ inductive SourceStep (m : Meaning) : Recipe → RetainedCore.Phase → Nat → B
       SourceStep m (.modern (coordinates i)) parent g x (.modern ((i.fill trees mmr).after parent.view))
 
 open Zcash.Validation.Historical Zcash.Primitives in
-private theorem HistoricalSource.finish {mode m edge} (source : HistoricalSource mode m edge) :
+theorem HistoricalSource.finish {mode m edge} (source : HistoricalSource mode m edge) :
     MixedBlockValidation.finishFor mode Blake2b256.Model.hash m.sinsemilla m.pedersen
       edge.result.checked.scope edge.result.receipts none = .ok edge.result := by
   cases source with
