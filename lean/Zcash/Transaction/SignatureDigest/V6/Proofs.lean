@@ -259,11 +259,13 @@ private theorem selected_iff (view : Zcash.Transaction.V6.View) (context : Conte
           (selectedInputMessage_iff inputAt outputAt valid.1 valid.2 other).mp described
         subst other
         simp [selectedInputNode, selectedInputMessage,
-          Zcash.Transaction.SignatureDigest.V5.selectedInputMessage, inputAt, outputAt, nodeEq, message]
+          Zcash.Transaction.SignatureDigest.V5.selectedInputMessage, inputAt, outputAt, nodeEq, message,
+          show ∀ n, ByteArray.emptyWithCapacity n = ByteArray.empty from fun _ => rfl]
       · intro computed
         have nodeEq : Node.leaf .v5SelectedInput (domain "Zcash___TxInHash") message = node := by
           simpa [selectedInputNode, selectedInputMessage,
-            Zcash.Transaction.SignatureDigest.V5.selectedInputMessage, inputAt, outputAt, message] using computed
+            Zcash.Transaction.SignatureDigest.V5.selectedInputMessage, inputAt, outputAt, message,
+            show ∀ n, ByteArray.emptyWithCapacity n = ByteArray.empty from fun _ => rfl] using computed
         exact ⟨message, source, nodeEq.symm⟩
 
 /-- Checked transparent selection refines the independent six-child relation,
@@ -397,7 +399,8 @@ theorem tree_complete {view : Zcash.Transaction.V6.View} {context : Context}
             simp [tree, checked, transparentSignatureNode, special,
               ordinaryTransparentSignatureNode, selectedInputNode, selectedInputMessage,
               Zcash.Transaction.SignatureDigest.V5.selectedInputMessage,
-              target, inputFound, outputFound, selected, transparent, signatureRoot]
+              target, inputFound, outputFound, selected, transparent, signatureRoot,
+              show ∀ n, ByteArray.emptyWithCapacity n = ByteArray.empty from fun _ => rfl]
 
 /-- Every valid source/context pair yields a pure V6 digest under any supplied
 BLAKE2b interpretation. -/

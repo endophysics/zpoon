@@ -140,10 +140,8 @@ def handles (a b : Path) := (a.frames.take (a.frames.length - cut a b)).map (·.
 
 def replacement (a b : Path) := (b.frames.reverse.drop (cut a b)).map Frame.request
 
-/-- Operator capacity is outside eligibility and ticket ownership. Even a
-zero-cost plan still has to pass publishM's freshness and image checks. -/
-def defaultCapacity : Nat := 1024
-
+/-- Only the replacement suffix needs replay slots. Undo and the shared
+prefix are not attempts. A zero-cost plan still undergoes the owner check. -/
 def Ticket.required (t : Ticket) : Nat := t.selected.length - t.common
 
 def Ticket.withinCapacity (t : Ticket) (limit : Nat) : Bool := decide (t.required ≤ limit)

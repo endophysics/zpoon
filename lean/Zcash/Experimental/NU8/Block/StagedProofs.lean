@@ -22,9 +22,9 @@ private theorem delivered {h send} (truth : Batch.BlakeSuccess h send) :
     subst replies
     exact (Blake2b256.Batch.check_iff ..).mp (checked.trans (congrArg Except.ok (truth _ _ checked)))
 
-private theorem row_success {sha h send exchange job budget pair row}
+private theorem row_success {sha h send exchange job pair row}
     (s : Batch.ShaSuccess sha send) (b : Batch.BlakeSuccess h exchange)
-    (ok : projectRow send exchange job budget pair = .ok row) :
+    (ok : projectRow send exchange job pair = .ok row) :
     row = project sha h job pair := by
   obtain ⟨item,i⟩ := pair
   cases item with
@@ -53,9 +53,9 @@ private theorem row_success {sha h send exchange job budget pair row}
     rw [(Digest.V7.runPlan_success_sound _ _ (delivered b) _ _ _ _ done).2]
     rfl
 
-private theorem rows_success {sha h send exchange job budget pairs rows}
+private theorem rows_success {sha h send exchange job pairs rows}
     (s : Batch.ShaSuccess sha send) (b : Batch.BlakeSuccess h exchange)
-    (ok : List.mapM (projectRow send exchange job budget) pairs = .ok rows) :
+    (ok : List.mapM (projectRow send exchange job) pairs = .ok rows) :
     rows = pairs.map (project sha h job) := by
   obtain ⟨len, every⟩ := traversal ok
   apply List.ext_getElem (by simp [len])
@@ -65,9 +65,9 @@ private theorem rows_success {sha h send exchange job budget pairs rows}
   rw [List.getElem_map, ← row_success s b done]
   exact (List.getElem?_eq_some_iff.mp hit).choose_spec
 
-private theorem build_success {sha h send exchange job budget p r}
+private theorem build_success {sha h send exchange job p r}
     (s : Batch.ShaSuccess sha send) (b : Batch.BlakeSuccess h exchange)
-    (ok : build send exchange job budget p = .ok r) : construct sha h job p = .ok r := by
+    (ok : build send exchange job p = .ok r) : construct sha h job p = .ok r := by
   simp only [build, bind_ok, map_ok, pure_ok] at ok
   obtain ⟨fp, fingerprint, id, header, rows, done, tree, reduced, auth, last, rfl⟩ := ok
   have exactTree := Batch.transaction_success _ _ s _ _ _ _ _ _ reduced

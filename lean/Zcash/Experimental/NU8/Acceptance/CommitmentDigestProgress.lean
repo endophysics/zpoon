@@ -76,7 +76,6 @@ theorem runWork_channel (scope : Scope) (limit fuel : Nat) (work : Work) :
       · rename_i head tail planned
         have req : (work.layer scope).requests = head :: tail := by
           unfold Blake2b256.Batch.planWithin at planned
-          dsimp only at planned
           split at planned <;> simp_all [work]
         have allowed : (head :: tail).all (fun r => r.job == scope.job) = true := by
           simpa [req] using jobs
@@ -90,12 +89,11 @@ theorem runWork_channel (scope : Scope) (limit fuel : Nat) (work : Work) :
         split <;> try rfl
         exact ih _
 
-theorem v5_channel (scope : Scope) (node : Zcash.Transaction.Digest.V5.Node)
-    (fits : WithinLimit node) :
-    runM (m := Id) (Block.Staged.blakeChannel scope.job Block.Staged.localBlake) scope node =
+theorem v5_channel (scope : Scope) (node : Zcash.Transaction.Digest.V5.Node) :
+    runSelectedM (m := Id) (Block.Staged.blakeChannel scope.job Block.Staged.localBlake) scope node =
       .ok (node.eval Blake2b256.Model.hash) := by
-  rw [runM, runWork_channel]
-  exact run_truthful Blake2b256.Model.hash _ (Blake2b256.Batch.ideal_truthful _) scope node fits
+  rw [runSelectedM, runWork_channel]
+  exact run_truthful Blake2b256.Model.hash _ (Blake2b256.Batch.ideal_truthful _) scope node (within_required node)
 
 namespace V7
 open Zcash.Transaction.Digest.V7

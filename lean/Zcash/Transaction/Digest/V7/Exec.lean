@@ -22,6 +22,12 @@ structure Query where
   budget : Nat
   branch : Option Nat
   operation : Operation
+  /-- Select message storage by the local plan, not by the enclosing raw wire
+  extent. The wire decoding budget is still honored in either mode. -/
+  derivedWorkspace : Bool := false
+
+def Query.messageBudget (q : Query) (plan : Plan) : Nat :=
+  if q.derivedWorkspace then plan.required else q.budget
 
 abbrev Work := Option (Coins × List Signing)
 
@@ -59,9 +65,10 @@ inductive Route where
 
 def evaluate (route : Route) (q : Query) (plan : Plan) : Except Staged.Error Result :=
   match route with
-  | .direct interpret => if Fits plan q.budget then .ok (purePlan interpret q.scope plan) else .error .budget
-  | .checked exchange => runPlan exchange q.scope plan q.budget
-  | .localHash => concretePlan q.scope plan q.budget
+  | .direct interpret =>
+    if Fits plan (q.messageBudget plan) then .ok (purePlan interpret q.scope plan) else .error .budget
+  | .checked exchange => runPlan exchange q.scope plan (q.messageBudget plan)
+  | .localHash => concretePlan q.scope plan (q.messageBudget plan)
 
 /-- The only public byte route. All source and context checks precede any
 hashing. Failed batch checks never yield a partial computed transaction. -/

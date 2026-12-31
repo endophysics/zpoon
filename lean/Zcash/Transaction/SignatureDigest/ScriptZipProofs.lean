@@ -83,7 +83,6 @@ private theorem runPlanM_sound (hash : Interpretation)
   | ok requests =>
     have req : requests = componentRequests job txIndex signingRequest view ctx planned := by
       unfold Batch.planWithin at h
-      dsimp only at h
       split at h <;> simp_all
     subst requests
     rw [h] at ok
@@ -115,7 +114,6 @@ private theorem runPlanM_sound (hash : Interpretation)
       | ok requests =>
         have req : requests = [finalRequest job txIndex signingRequest view ctx planned message] := by
           unfold Batch.planWithin at hf
-          dsimp only at hf
           split at hf <;> simp_all
         subst requests
         rw [hf] at ok
@@ -217,7 +215,7 @@ theorem runPlanM_truthful (hash : Interpretation)
     simpa [component_inputs] using within.1
   have cp := Batch.planWithin_ok _ withinComponents
   have checked := component_checked hash exchange truth job txIndex signingRequest view ctx planned
-  have finalBound : message.size ≤ min Batch.maxInputBytes Batch.maxInputBytes := by
+  have finalBound : message.size ≤ Batch.maxInputBytes := by
     simpa [assembled] using within.2
   have finalWithin : Batch.WithinLimit
       ([finalRequest job txIndex signingRequest view ctx planned message].map Batch.Request.input) := by

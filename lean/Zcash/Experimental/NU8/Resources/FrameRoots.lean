@@ -66,7 +66,7 @@ theorem read_modern (p : Coins.Parameters) (x : Coins.Occurrence)
       | .ok view =>
         if Agrees (some p.epoch) view.envelope.header.branch then
           (Hash.Attempts.run concreteExchange (Coins.rootsQuery p x).scope
-            (Build.plan (fields view) none) p.budget).lengths
+            (Build.plan (fields view) none) (Build.plan (fields view) none).required).lengths
         else [] := by
   cases dec : Zcash.Transaction.Digest.V7.decode p.budget x.source with
   | error e =>
@@ -74,16 +74,13 @@ theorem read_modern (p : Coins.Parameters) (x : Coins.Occurrence)
       Except.mapError, bind, Except.bind]
   | ok view =>
     by_cases agree : Agrees (some p.epoch) view.envelope.header.branch
-    · by_cases fit : Fits (Build.plan (fields view) none) p.budget
-      · obtain ⟨result, success, _⟩ :=
-          Hash.concretePlan_lengths (Coins.rootsQuery p x).scope (Build.plan (fields view) none) p.budget fit
-        simp only [Coins.rootsQuery] at success
-        simp [read, Coins.readFrame, modern, concrete, construct, Coins.rootsQuery,
-          dec, agree, resolve, evaluate, success, lengths, concrete_attempts, fit,
-          Except.mapError, bind, Except.bind, pure, Except.pure]
-      · simp [read, Coins.readFrame, modern, concrete, construct, Coins.rootsQuery,
-          dec, agree, resolve, evaluate, concretePlan, runPlan, fit, concrete_attempts,
-          Except.mapError, bind, Except.bind]
+    · have fit := (Build.plan (fields view) none).fits_of_required _ (Nat.le_refl _)
+      obtain ⟨result, success, _⟩ :=
+        Hash.concretePlan_lengths (Coins.rootsQuery p x).scope _ _ fit
+      simp only [Coins.rootsQuery] at success
+      simp [read, Coins.readFrame, modern, concrete, construct, Coins.rootsQuery, Query.messageBudget,
+        dec, agree, resolve, evaluate, success, lengths, concrete_attempts, fit,
+        Except.mapError, bind, Except.bind, pure, Except.pure]
     · simp [read, Coins.readFrame, modern, concrete, construct, Coins.rootsQuery,
         dec, agree, Except.mapError, bind, Except.bind]
 

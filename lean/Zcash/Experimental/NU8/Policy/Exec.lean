@@ -49,7 +49,7 @@ def pureBuilder (sha : Sha256.Interpretation) (q : Block.Input) : Builder :=
 
 def stagedBuilder (send : Block.Staged.ShaExchange) (q : Block.Input) : Builder :=
   Block.Staged.build (Block.Staged.shaChannel q.job send)
-    (Block.Staged.blakeChannel q.job Block.Staged.localBlake) q.job q.budget
+    (Block.Staged.blakeChannel q.job Block.Staged.localBlake) q.job
 
 /-- Shared post-preflight consumer. The parameters of `Resolver.request`,
 including the selection of every signing site, do not come from a caller. -/

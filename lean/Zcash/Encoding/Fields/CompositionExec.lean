@@ -38,6 +38,17 @@ def appendElements {α : Type} (appendElement : ByteArray → α → ByteArray)
 def appendVarBytes (out bytes : ByteArray) : ByteArray :=
   (appendCompactSize64 out bytes.size).fastAppend bytes
 
+/-- Canonical framed width from source metadata, before copying any payload. -/
+def varBytesWidth (n : Nat) : Nat := compactSizeWidth n + n
+
+def varBytesVectorWidth (xs : List α) (getBytes : α → ByteArray) : Nat :=
+  xs.foldl (fun n x => n + varBytesWidth (getBytes x).size) 0
+
+/-- Write one concatenation of framed fields, reserving precisely its extent. -/
+def varBytesVector (xs : List α) (getBytes : α → ByteArray) : ByteArray :=
+  xs.foldl (fun out x => appendVarBytes out (getBytes x))
+    (ByteArray.emptyWithCapacity (varBytesVectorWidth xs getBytes))
+
 /-- Checked canonical encoder for a CompactSize-prefixed opaque byte string. -/
 def encodeVarBytes (out bytes : ByteArray) : Except DecodeError ByteArray :=
   if bytes.size ≤ maxCompactSize64 then .ok (appendVarBytes out bytes) else .error .outOfRange

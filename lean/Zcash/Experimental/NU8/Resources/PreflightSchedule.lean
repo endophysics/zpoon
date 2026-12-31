@@ -33,8 +33,7 @@ def entered (d : Policy.Deployment) (q : Block.Input) : Bool :=
       | .ok _ => true
 
 /-- Source-selected *complete schedule* for the plans built by preparation.
-    Old admission failure and V7 decode failure build no digest plan. This
-    selection does not consult the subsequent oldFits or V7.Fits guards.
+    Old admission failure and V7 decode failure build no digest plan.
     Lengths are prospective hash-input sizes, not executed primitive calls. -/
 def lengths (budget : Nat) (p : Block.Wire.Tx × Nat) : List Nat :=
   match p with
@@ -49,22 +48,6 @@ def lengths (budget : Nat) (p : Block.Wire.Tx × Nat) : List Nat :=
     | .error _ => []
     | .ok joined => Hash.planLengths (Digest.V7.Build.plan (Digest.V7.fields joined) none)
 
-/- Logical literal fragments in the constructed V5/V6 plan, not allocator
-   copies or intermediate serialization buffers. -/
-mutual
-  def oldFragments (weight : ByteArray → Nat) :
-      Digest.V5.Node → Nat
-    | .hash _ _ leading children suffix =>
-      weight leading + oldChildrenFragments weight children + weight suffix
-  termination_by structural node => node
-
-  def oldChildrenFragments (weight : ByteArray → Nat) :
-      List Digest.V5.Node → Nat
-    | [] => 0
-    | x :: xs => oldFragments weight x + oldChildrenFragments weight xs
-  termination_by structural nodes => nodes
-end
-
 /-- Literal leaves in a V7 plan; hash nodes are only schedule constructors,
     not invocations of a cryptographic primitive. -/
 def messageFragments (weight : ByteArray → Nat) : Digest.V7.Message → Nat
@@ -72,58 +55,25 @@ def messageFragments (weight : ByteArray → Nat) : Digest.V7.Message → Nat
   | .cat a b => messageFragments weight a + messageFragments weight b
   | .hash _ _ body => messageFragments weight body
 
+def signingFragments (weight : ByteArray → Nat) (s : Digest.V7.SignPlan) : Nat :=
+  messageFragments weight s.amounts.body + messageFragments weight s.scripts.body +
+  messageFragments weight s.pqSpent.body + (s.suffixes.map fun x => weight x.bytes).sum
+
 def planFragments (weight : ByteArray → Nat) (plan : Digest.V7.Plan) : Nat :=
   messageFragments weight plan.txid.body + messageFragments weight plan.auth.body +
-    match plan.signing with
-    | none => 0
-    | some s =>
-      messageFragments weight s.amounts.body + messageFragments weight s.scripts.body +
-      messageFragments weight s.pqSpent.body + (s.suffixes.map fun x => weight x.bytes).sum
+    plan.signing.elim 0 (signingFragments weight)
 
-/-- The two prices agree except when the identity Fits check rejects an old
-    plan: then the actual path never constructs the authorization tree.
-    The full price is selected without consulting either Fits result. -/
-def fragments (full : Bool) (weight : ByteArray → Nat) (budget : Nat)
+/-- V5/V6 digest trees are formed at projection, not during admission. This
+counts the V7 preparation literals, before the first failed prepare call. -/
+def fragments (weight : ByteArray → Nat) (budget : Nat)
     (p : Block.Wire.Tx × Nat) : Nat :=
   match p with
-  | (.old v, i) =>
-    match MixedBlockProjection.planTransaction i v with
-    | .error _ => 0
-    | .ok (.preV5 ..) => 0
-    | .ok (.v5 x _) =>
-      let id := Identity.V5.tree x
-      oldFragments weight id +
-        if full || MixedBlockCommitments.Staged.v5Fits id then
-          oldFragments weight (AuthorizationCommitment.V5.tree x) else 0
-    | .ok (.v6 x _) =>
-      let id := Identity.V6.tree x
-      oldFragments weight id +
-        if full || MixedBlockCommitments.Staged.v5Fits id then
-          oldFragments weight (AuthorizationCommitment.V6.tree x) else 0
+  | (.old _, _) => 0
   | (.v7 v, _) =>
     match Digest.V7.decode budget (Block.Wire.Tx.v7 v).source with
     | .error _ => 0
     | .ok joined =>
       planFragments weight (Digest.V7.Build.plan (Digest.V7.fields joined) none)
-
-theorem fragments_bound (weight : ByteArray → Nat) (budget : Nat)
-    (p : Block.Wire.Tx × Nat) :
-    fragments false weight budget p ≤ fragments true weight budget p := by
-  rcases p with ⟨tx, i⟩
-  cases tx with
-  | v7 v => simp [fragments]
-  | old v =>
-    cases h : MixedBlockProjection.planTransaction i v with
-    | error e => simp [fragments, h]
-    | ok plan =>
-      cases plan with
-      | preV5 => simp [fragments, h]
-      | v5 x admission =>
-        simp only [fragments, h, Bool.true_or, ↓reduceIte, Bool.false_or]
-        split <;> omega
-      | v6 x admission =>
-        simp only [fragments, h, Bool.true_or, ↓reduceIte, Bool.false_or]
-        split <;> omega
 
 def decodeEntry : Block.Wire.Tx × Nat → Nat
   | (.v7 _, _) => 1
@@ -207,11 +157,7 @@ theorem spent_bound (d : Policy.Deployment) (q : Block.Input)
 
 theorem fragment_spent_bound (d : Policy.Deployment) (q : Block.Input)
     (weight : ByteArray → Nat) :
-    spent d q (fragments false weight q.budget) ≤
-      envelope q (fragments true weight q.budget) := by
-  unfold spent envelope
-  split
-  · exact prefix_weight_bound _ _ _ (fragments_bound weight q.budget) _
-  · exact Nat.zero_le _
+    spent d q (fragments weight q.budget) ≤ envelope q (fragments weight q.budget) :=
+  spent_bound _ _ _
 
 end Zcash.Experimental.NU8.Resources.PreflightSchedule

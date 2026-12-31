@@ -163,7 +163,7 @@ private def observe (j : Json) : Except String Json := do
       | "demand" => pure (Selection.demand (← siteId (← j.getObjVal? "site")) (← bytes j "signature"))
       | _ => throw "unknown operation"
     operation := .sign supplied selection
-  let q : Query := ⟨c, scope, ← number j "budget", ← j.getObjValAs? (Option Nat) "branch", operation⟩
+  let q : Query := ⟨c, scope, ← number j "budget", ← j.getObjValAs? (Option Nat) "branch", operation, false⟩
   let result ← match name with
     | "pure" => pure (construct (.direct Zcash.Primitives.Blake2b256.hash) q)
     | "staged" => pure (construct (.checked (exchange fault)) q)

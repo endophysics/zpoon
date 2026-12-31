@@ -64,7 +64,7 @@ theorem runPlanM_truthful {contextError : Type} (hash : Interpretation)
       simpa [requests, exchangeNonemptyM] using
         Batch.check_truthful
           (truth (componentRequests job occurrence context plan))
-  have finalWithin : final.size ≤ min limit Batch.maxInputBytes := by
+  have finalWithin : final.size ≤ limit := by
     simpa [assembled] using within.2
   have finalRequestWithin : Batch.WithinLimit
       ([finalRequest job occurrence context plan final].map Batch.Request.input) limit := by

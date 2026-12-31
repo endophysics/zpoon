@@ -1,6 +1,9 @@
 module
 
 public import Zcash.Experimental.NU8.Resources.Capacity
+import Zcash.Experimental.NU8.Resources.Hash
+import Zcash.Encoding.Fields.CompositionProofs
+import Zcash.Encoding.Words.Proofs
 
 @[expose] public section
 
@@ -8,83 +11,99 @@ namespace Zcash.Experimental.NU8.Resources.ResolutionCost
 open Acceptance Zcash.Primitives.Blake2b256 Zcash.Transaction.Digest.V7
 open Zcash.Network.Historical Zcash.Accounting.PoolEffects
 
-/-- The conservative workspace for a read is determined before hashing.
-For old source the only frame guard is the size of the original occurrence.
-For modern source the workspace also covers all root literals and edges. -/
-def scratch (x : Coins.Occurrence) (f : Coins.Frame) : Nat :=
-  max x.source.remaining (match f.body with
-    | .old _ => 0
-    | .modern v _ => Capacity.planSpace (Build.plan (fields v) none))
+open Zcash.Encoding.Fields
+
+/-- Extent of the ordered, CompactSize-framed legacy spent-script root, before
+the writer copies any payload. Both ZIP 244 and V7 use these frames. -/
+def spentScriptBytes (r : Coins.Resolved) : Nat :=
+  r.spent.foldl (fun n coin => match coin.payload with
+    | .legacy o => n + varBytesWidth o.scriptPubKey.size
+    | .pq _ => n) 0
+
+/-- Retained *new* V7 preimage bytes, including every selected occurrence and
+repeated site payload. The identity/authorization trace is owned by framing. -/
+def signingBytes (x : Option Computed) : Nat :=
+  x.elim 0 (fun s => s.work.elim 0 fun (coins, rows) =>
+    8 * coins.legacy.length + varBytesVectorWidth coins.legacy (·.output.scriptPubKey) +
+      42 * coins.pq.length + rows.foldl (fun n row => n + (129 + Build.suffixSize row)) 0)
+
+private theorem foldl_sum_sizes (xs : List α) (width : α → Nat) (n : Nat) :
+    xs.foldl (fun sz x => sz + width x) n = n + (xs.map width).sum := by
+  induction xs generalizing n with
+  | nil => simp
+  | cons x xs ih => simp [List.foldl_cons, ih, Nat.add_assoc]
+
+private theorem collect_fixed_size (xs : List α) (f : α → ByteArray) (k : Nat)
+    (fixed : ∀ x, (f x).size = k) : (Build.collect xs f).size = k * xs.length := by
+  have step (ys : List α) (out : ByteArray) :
+      (ys.foldl (fun b x => b.fastAppend (f x)) out).size = out.size + k * ys.length := by
+    induction ys generalizing out with
+    | nil => simp
+    | cons x ys ih =>
+      rw [List.foldl_cons, ih, ByteArray.fastAppend_eq, ByteArray.size_append,
+        fixed, List.length_cons, Nat.mul_succ]
+      omega
+  simpa [Build.collect] using step xs ByteArray.empty
+
+private theorem suffix_size (s : Signing) : (Build.suffix s).bytes.size = Build.suffixSize s := by
+  simp [Build.suffix, Build.suffixSize, ByteArray.fastAppend_eq, appendCompactSize64_size,
+    show ∀ n, (ByteArray.emptyWithCapacity n).size = 0 from fun _ => rfl]
+
+/-- Every new preimage retained by the local signing owner, not a budget
+obtained by measuring an allocated preimage or by trusting a trace. -/
+theorem signingBytes_exact (s : Computed) (coins : Zcash.Transaction.Digest.V7.Coins)
+    (sites : List Signing) (selected : s.work = some (coins, sites)) (cached : Result)
+    (observed : s.result = Coins.signCached s.query.scope cached (Build.sign coins sites)) :
+    ((s.result.trace.drop cached.trace.length).map (·.request.input.size)).sum = signingBytes (some s) := by
+  have dropped := List.drop_left (l₁ := cached.trace.map (·.request.input.size))
+    (l₂ := Hash.signingLengths (Build.sign coins sites))
+  rw [List.map_drop, observed, Hash.signCached_lengths]
+  simp only [List.length_map] at dropped
+  rw [dropped]
+  have amounts := collect_fixed_size coins.legacy (fun x => Build.amount x.output.value) 8 (by
+    intro x; simp [Build.amount, appendI64_size])
+  have pq := collect_fixed_size coins.pq (fun x => Build.pqOutput x.output) 42 (by
+    intro x; simp [Build.pqOutput, Build.amount, appendLE_size, appendI64_size])
+  simp only [Hash.signingLengths, Build.sign, Hash.rootLengths, Hash.messageLengths, Message.size,
+    List.nil_append, List.map_map, List.sum_append,
+    List.sum_cons, List.sum_nil, Nat.add_zero, amounts, pq, varBytesVector_size,
+    signingBytes, Option.elim, selected, foldl_sum_sizes, Nat.zero_add]
+  rw [show ((fun (s : Suffix) => 129 + s.bytes.size) ∘ Build.suffix) =
+      fun s => 129 + Build.suffixSize s from funext (fun s => congrArg (129 + ·) (suffix_size s))]
 
 /-- The old source relation's extent guard is instantiated reflexively here,
 not with the capacity we set out to justify. No Ready/Allowed/Fits or valid
 response premise is required for the V7 branch. -/
 def Read (p : Coins.Parameters) (x : Coins.Occurrence) (f : Coins.Frame) : Prop :=
-  scratch x f ≤ 2000000 ∧
-  (Coins.OriginalOld {p with budget := x.source.remaining} x f ∨
+  Coins.OriginalOld {p with budget := x.source.remaining} x f ∨
     ∃ view result, Coins.modernFrameAt x.source = true ∧ Source x.source view ∧
       Agrees (some p.epoch) view.envelope.header.branch ∧
       Digests Model.hash (fields view) none result ∧
       result = purePlan Model.hash (Coins.rootsQuery p x).scope (Meaning.plan (fields view) none) ∧
-      f = ⟨x,Coins.digestPoint result.txid,.modern view result⟩)
+      f = ⟨x,Coins.digestPoint result.txid,.modern view result⟩
 
-theorem original {p x f} (h : Read p x f) (room : 2000000 ≤ p.budget) : Coins.Original p x f := by
-  obtain ⟨space,old | modern⟩ := h
-  · have size := Nat.le_trans (Nat.max_le.mp space).1 room
-    left
+theorem original {p x f} (h : Read p x f) (room : x.source.remaining ≤ p.budget) : Coins.Original p x f := by
+  rcases h with old | modern
+  · left
     cases old with
-    | v5 v id marker _ selection epoch branch source => exact .v5 v id marker size selection epoch branch source
+    | v5 v id marker _ selection epoch branch source => exact .v5 v id marker room selection epoch branch source
     | v6 v id marker _ selection epoch branch earlier source =>
-      exact .v6 v id marker size selection epoch branch earlier source
+      exact .v6 v id marker room selection epoch branch earlier source
   · obtain ⟨v,result,marker,source,branch,msg,meaning,rfl⟩ := modern
-    change max x.source.remaining (Capacity.planSpace (Build.plan (fields v) none)) ≤ 2000000 at space
-    obtain ⟨size,arena⟩ := Nat.max_le.mp space
-    have bound := Capacity.plan_enough (Build.plan (fields v) none) p.budget
-      (Nat.le_min.mpr ⟨Nat.le_trans arena room,Nat.le_trans arena (by decide)⟩)
-    rw [Build.to_source] at bound
     right
     exact ⟨⟨Coins.rootsQuery p x,v,none,result⟩,marker,
-      ⟨rfl,⟨source,Wire.V7.allowed source (Nat.le_trans size room),branch,rfl,bound⟩,msg,meaning⟩,rfl⟩
-
-/-- The contexts are indexed by actual sites, selection, occurrence, and
-both resolved coin vectors. A matching TxID is not a cache key. -/
-def Signing (p : Coins.Parameters) (r : Coins.Resolved) (s : Option Computed) : Prop :=
-  match r.frame.body with
-  | .old _ => s = none
-  | .modern v roots =>
-    Agrees (some p.epoch) v.envelope.header.branch ∧
-    ∃ rows, Eligible v r.frame.request.ordinal (Coins.signingCoins r) r.frame.request.selection rows ∧
-      Capacity.planSpace (Build.plan (fields v) (some (Coins.signingCoins r, rows))) ≤ 2000000 ∧
-      s = some ⟨Coins.signingQuery p r, v, some (Coins.signingCoins r, rows),
-        Coins.cachedMeaning (Coins.signingQuery p r).scope roots (Build.sign (Coins.signingCoins r) rows)⟩
-
-theorem signed {p r s} (h : Signing p r s) (room : 2000000 ≤ p.budget) : Coins.Signed p r s := by
-  unfold Signing at h
-  unfold Coins.Signed
-  cases e : r.frame.body with
-  | old => rw [e] at h; exact h
-  | modern v roots =>
-    rw [e] at h
-    obtain ⟨branch,rows,sites,space,result⟩ := h
-    exact ⟨branch,rows,sites,Capacity.plan_enough _ _
-      (Nat.le_min.mpr ⟨Nat.le_trans space room,Nat.le_trans space (by decide)⟩),result⟩
+      ⟨rfl,⟨source,Wire.V7.allowed source room,branch,rfl,
+        Plan.fits_of_required _ _ (Nat.le_refl _)⟩,msg,meaning⟩,rfl⟩
 
 private theorem walk {co h p parent i seen t xs rows u}
-    (w : Coins.Walk co h (Read p) parent i seen t xs rows u) (room : 2000000 ≤ p.budget) :
+    (w : Coins.Walk co h (Read p) parent i seen t xs rows u)
+    (room : ∀ x ∈ xs, x.source.remaining ≤ p.budget) :
     Coins.Walk co h (Coins.Original p) parent i seen t xs rows u := by
   induction w with
   | nil => exact .nil
-  | cons a b c d e f g h j k _ ih => exact .cons a (original b room) c d e f g h j k ih
-
-inductive Sites (p : Coins.Parameters) : List Coins.Resolved → List (Option Computed) → Prop where
-  | nil : Sites p [] []
-  | cons : Signing p r s → Sites p rs ss → Sites p (r :: rs) (s :: ss)
-
-private theorem signedRows {p rs ss} (h : Sites p rs ss) (room : 2000000 ≤ p.budget) :
-    Coins.SignedRows p rs ss := by
-  induction h with
-  | nil => exact .nil
-  | cons a _ ih => exact .cons (signed a room) ih
+  | cons a b c d e f g h j k _ ih =>
+    exact .cons a (original b (room _ (by simp))) c d e f g h j k
+      (ih fun _ mem => room _ (List.mem_cons_of_mem _ mem))
 
 def Component (p : Profile) (q : Coins.Request) (out : Coins.Proposal) : Prop :=
   let base := q.parent.economics
@@ -94,13 +113,14 @@ def Component (p : Profile) (q : Coins.Request) (out : Coins.Proposal) : Prop :=
   ∃ t, Coins.Imported p.consensus base.cut q.parent.entries t ∧
     Coins.Walk p.consensus base.cut.height (Read q.parameters) (Coins.retainedIds q.parent)
       0 ∅ t q.transactions out.rows out.inventory ∧
-    Sites q.parameters out.rows out.signatures ∧
+    Coins.SignedRows q.parameters out.rows out.signatures ∧
     Coins.Assessed p base out.economics.funding out.rows out.economics
 
-private theorem component {p q out} (h : Component p q out) (room : 2000000 ≤ q.parameters.budget) :
+private theorem component {p q out} (h : Component p q out)
+    (room : ∀ x ∈ q.transactions, x.source.remaining ≤ q.parameters.budget) :
     Coins.Component p q out := by
   obtain ⟨ctx,sel,funding,cut,range,t,loaded,w,sigs,assessed⟩ := h
-  exact ⟨ctx,sel,funding,cut,range,t,loaded,walk w room,signedRows sigs room,assessed⟩
+  exact ⟨ctx,sel,funding,cut,range,t,loaded,walk w room,sigs,assessed⟩
 
 inductive Rows (p : Coins.Parameters) : Nat → List Block.Row → Prop where
   | nil (i) : Rows p i []
@@ -109,10 +129,13 @@ inductive Rows (p : Coins.Parameters) : Nat → List Block.Row → Prop where
       (identity : f.txid = r.txid) (roots : Block.Resolver.sameRoots r f = true)
       (tail : Rows p (i + 1) rs) : Rows p i (r :: rs)
 
-private theorem rows {p i rs} (h : Rows p i rs) (room : 2000000 ≤ p.budget) : ResolutionRows p i rs := by
+private theorem rows {p i rs} (h : Rows p i rs)
+    (room : ∀ r ∈ rs, r.source.remaining ≤ p.budget) : ResolutionRows p i rs := by
   induction h with
   | nil => exact .nil _
-  | cons i r rs f a b src c d _ ih => exact .cons i r rs f a b (original src room) c d ih
+  | cons i r rs f a b src c d _ ih =>
+    exact .cons i r rs f a b (original src (room r (by simp))) c d
+      (ih fun _ mem => room _ (List.mem_cons_of_mem _ mem))
 
 structure SourceResolution (q : Acceptance.Scope) (flight : Policy.Flight) (b : Block.Result)
     (proposal : Coins.Proposal) : Prop where
@@ -128,8 +151,14 @@ structure SourceResolution (q : Acceptance.Scope) (flight : Policy.Flight) (b : 
   coins : Component flight.context.profile (Authorization.normalize (resolutionRequest q flight b)) proposal
 
 theorem SourceResolution.complete {q f b p} (h : SourceResolution q f b p)
-    (room : 2000000 ≤ q.input.budget) (checked : Block.Checked) : Resolution q f b checked p :=
-  ⟨h.schedule,h.profile,h.mode,h.parent,h.headerParent,h.distinct,rows h.inventory room,h.epoch,
-    h.registered,component h.coins room⟩
+    (room : ∀ r ∈ b.rows, r.source.remaining ≤ q.input.budget)
+    (checked : Block.Checked) : Resolution q f b checked p := by
+  refine ⟨h.schedule,h.profile,h.mode,h.parent,h.headerParent,h.distinct,rows h.inventory room,h.epoch,
+    h.registered,component h.coins ?_⟩
+  intro x mem
+  simp only [Authorization.normalize, resolutionRequest, Block.Resolver.manifest, List.map_map,
+    List.mem_map, Function.comp_apply] at mem
+  obtain ⟨r, mem, rfl⟩ := mem
+  exact room r mem
 
 end Zcash.Experimental.NU8.Resources.ResolutionCost

@@ -56,11 +56,12 @@ structure Reply where
   digest : ByteArray
   deriving DecidableEq
 
-/-- Operational provider limit, not a wire or consensus limit. -/
+/-- Default for callers of the bounded provider API, not an intrinsic hash
+limit. Callers with a different provider or local storage select explicitly. -/
 def maxInputBytes : Nat := 16 * 1024 * 1024
 
 def WithinLimit (inputs : List ByteArray) (limit : Nat := maxInputBytes) : Prop :=
-  ∀ input ∈ inputs, input.size ≤ min limit maxInputBytes
+  ∀ input ∈ inputs, input.size ≤ limit
 
 inductive Error where
   | inputLimit

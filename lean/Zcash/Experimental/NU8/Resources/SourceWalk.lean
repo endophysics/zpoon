@@ -305,9 +305,9 @@ theorem sigopsStage_bound (xs : List Policy.Tx) :
   simp [sigopsStage, Work.Below]
 
 /-- Hash boundary: `Block.prepare` calls `MixedBlockProjection.planTransaction`
-(which constructs an identity-free plan) and `oldFits` checks staged tree
-sizes; V7 constructs `Build.plan` and checks `Fits`. These are plan/size
-operations, not the digest evaluations in `Block.project` and
+(which constructs an identity-free plan) for older formats, and constructs
+a roots-only `Build.plan` for V7. These are preparation operations, not the
+digest evaluations in `Block.project` and
 `Block.construct`, which take hash interpretations. The sigop owner scans
 script instructions via `Script.count`; it is not a hash evaluator.
 This is an owner-level boundary description, not a proof that every other

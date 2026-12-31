@@ -25,8 +25,7 @@ def planPrimitive (job occurrence : Nat)
 
 def planWithin (requests : List Request) (limit : Nat := maxInputBytes) :
     Except Error (List Request) :=
-  let bound := min limit maxInputBytes
-  if requests.all (fun request => decide (request.input.size ≤ bound)) then
+  if requests.all (fun request => decide (request.input.size ≤ limit)) then
     .ok requests
   else .error .inputLimit
 

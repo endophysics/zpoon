@@ -90,17 +90,30 @@ private theorem origin {tx i budget item t}
     Origin tx t := by
   cases tx with
   | old v =>
-    simp only [Block.prepare, bind_ok, map_ok, guard_ok, pure_ok] at prepared
-    obtain ⟨p, done, _, rfl⟩ := prepared
+    simp only [Block.prepare, bind_ok, map_ok] at prepared
+    obtain ⟨p, done, result⟩ := prepared
     have eq := MixedBlockProjection.planTransaction_view done
     subst v
     cases p with
-    | preV5 => contradiction
-    | v5 x _ => cases projected; exact Origin.v5 x
-    | v6 x _ => cases projected; exact Origin.v6 x
+    | preV5 view _ _ =>
+      by_cases fit : view.span.length ≤ Zcash.Primitives.Sha256.Batch.maxInputBytes
+      · simp only [fit, ↓reduceIte, pure_ok] at result
+        subst item
+        contradiction
+      · simp [fit, throw, throwThe, MonadExceptOf.throw] at result
+    | v5 x _ =>
+      simp only [pure_ok] at result
+      subst item
+      cases projected
+      exact Origin.v5 x
+    | v6 x _ =>
+      simp only [pure_ok] at result
+      subst item
+      cases projected
+      exact Origin.v6 x
   | v7 v =>
-    simp only [Block.prepare, bind_ok, map_ok, Digest.V7.decode_iff, guard_ok, pure_ok] at prepared
-    obtain ⟨w, ⟨source, _⟩, _, rfl⟩ := prepared
+    simp only [Block.prepare, bind_ok, map_ok, Digest.V7.decode_iff, pure_ok] at prepared
+    obtain ⟨w, ⟨source, _⟩, rfl⟩ := prepared
     cases projected
     obtain ⟨_, spec, _⟩ := source.envelope
     have a := (V7.Envelope.decodePrefix_iff ..).mpr spec

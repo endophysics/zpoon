@@ -41,7 +41,7 @@ structure Ready (q : Query) (v : Joined) (work : Work) : Prop where
   capacity : Allowed q.budget v
   branch : Agrees q.branch v.envelope.header.branch
   requested : Requested v q.scope.occurrence q.operation work
-  messages : Fits (Meaning.plan (fields v) work) q.budget
+  messages : Fits (Meaning.plan (fields v) work) (q.messageBudget (Meaning.plan (fields v) work))
 
 structure Computation (hash : Interpretation) (q : Query) (out : Computed) : Prop where
   query : out.query = q
@@ -57,8 +57,9 @@ inductive Provider : Route → Interpretation → Prop
   | localHash : Provider .localHash Model.hash
 
 private theorem evaluate_iff {route hash} (provider : Provider route hash) (q plan result) :
-    evaluate route q plan = .ok result ↔ Fits plan q.budget ∧ purePlan hash q.scope plan = result := by
-  by_cases within : Fits plan q.budget
+    evaluate route q plan = .ok result ↔
+      Fits plan (q.messageBudget plan) ∧ purePlan hash q.scope plan = result := by
+  by_cases within : Fits plan (q.messageBudget plan)
   · cases provider with
     | direct => simp [evaluate, within]
     | checked _ exchange truth => simp [evaluate, runPlan_truthful hash exchange truth _ _ _ within, within]
@@ -105,7 +106,7 @@ theorem construct_checked_sound (hash : Interpretation) (exchange : Staged.Excha
     Build.to_source, evaluate] at success
   obtain ⟨v, ⟨source, allowed⟩, agrees, work, requested, result, execution, same⟩ := success
   obtain ⟨fitsPlan, resultEq⟩ := runPlan_success_sound hash exchange truth q.scope
-    (Meaning.plan (fields v) work) q.budget result execution
+    (Meaning.plan (fields v) work) (q.messageBudget (Meaning.plan (fields v) work)) result execution
   subst out
   have ready : Ready q v work := ⟨source, allowed, agrees, requested, fitsPlan⟩
   have trees : Meaning.Trees (fields v) work (Meaning.plan (fields v) work) := ⟨rfl, rfl, rfl⟩

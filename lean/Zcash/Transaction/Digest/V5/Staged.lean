@@ -106,4 +106,15 @@ def runM [Monad m] (exchange : List Request → m (List Reply)) (scope : Scope)
   let work := compile node
   runWorkM exchange scope limit work.weight work
 
+/-- Derive the message limit from the selected tree before constructing any
+frontier preimage. Use only a provider with adequate extent for that tree. -/
+def runSelectedM [Monad m] (exchange : List Request → m (List Reply))
+    (scope : Scope) (node : Node) : m (Except Error RawDigest) :=
+  let work := compile node
+  runWorkM exchange scope work.required work.weight work
+
+theorem runSelectedM_eq [Monad m] (exchange : List Request → m (List Reply))
+    (scope : Scope) (node : Node) :
+    runSelectedM exchange scope node = runM exchange scope node (required node) := rfl
+
 end Zcash.Transaction.Digest.V5.Staged

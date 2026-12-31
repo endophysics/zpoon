@@ -73,7 +73,7 @@ theorem chain_bound (x : Run ε α) (next : α → Run ε β)
 
 def old (blake : Block.Staged.BlakeExchange) (scope : Digest.V5.Staged.Scope)
     (node : Digest.V5.Node) (index : Nat) : Run Block.Error Blake2b256.Digest :=
-  ⟨(Digest.V5.Staged.runM (m := Id) blake scope node).mapError (.oldProvider index),
+  ⟨(Digest.V5.Staged.runSelectedM (m := Id) blake scope node).mapError (.oldProvider index),
     OldDigest.lengths node, OldDigest.lengths node⟩
 
 def modern (blake : Block.Staged.BlakeExchange) (job budget index : Nat)
@@ -104,9 +104,9 @@ theorem modern_valid (blake job budget index roots) :
     · simp [modern, Hash.Attempts.run, h, Except.mapError] at hv
 
 def row (sha : Block.Staged.ShaExchange) (blake : Block.Staged.BlakeExchange)
-    (job budget : Nat) : Block.Item × Nat → Run Block.Error Block.Row
+    (job : Nat) : Block.Item × Nat → Run Block.Error Block.Row
   | (.old (.preV5 v domain bounded), i) =>
-    lift (Block.Staged.projectRow sha blake job budget (.old (.preV5 v domain bounded), i))
+    lift (Block.Staged.projectRow sha blake job (.old (.preV5 v domain bounded), i))
   | (.old (.v5 v admission), i) =>
     let scope : Digest.V5.Staged.Scope :=
       { job, occurrence := i, index := 0, signingRequest := none, version := some 5 }
@@ -119,11 +119,11 @@ def row (sha : Block.Staged.ShaExchange) (blake : Block.Staged.BlakeExchange)
     chain (old blake scope (AuthorizationCommitment.V6.tree v) i) fun auth =>
       lift (.ok (Block.row6 i v admission id auth))
   | (.v7 original v roots, i) =>
-    chain (modern blake job budget i roots) fun out =>
+    chain (modern blake job roots.required i roots) fun out =>
       lift (.ok ⟨i, (Block.Wire.Tx.v7 original).source, .v7 v out,
         V6ComputedProjection.hash32 out.auth⟩)
 
-theorem row_bound (sha blake job budget item) : Bounded (row sha blake job budget item) := by
+theorem row_bound (sha blake job item) : Bounded (row sha blake job item) := by
   rcases item with ⟨item, i⟩
   cases item with
   | old p =>
@@ -156,8 +156,8 @@ theorem old_valid (blake scope node index) :
   · intro value h
     rfl
 
-theorem row_valid (sha blake job budget item) :
-    Valid (rowSchedule item.1) (row sha blake job budget item) := by
+theorem row_valid (sha blake job item) :
+    Valid (rowSchedule item.1) (row sha blake job item) := by
   rcases item with ⟨item, i⟩
   cases item with
   | old p =>
@@ -177,8 +177,8 @@ theorem row_valid (sha blake job budget item) :
     simp only [row, rowSchedule]
     simpa using chain_valid _ [] _ _ (modern_valid ..) (fun _ => lift_valid _)
 
-theorem row_result (sha blake job budget item) :
-    (row sha blake job budget item).result = Block.Staged.projectRow sha blake job budget item := by
+theorem row_result (sha blake job item) :
+    (row sha blake job item).result = Block.Staged.projectRow sha blake job item := by
   rcases item with ⟨item, i⟩
   cases item with
   | old p =>
@@ -190,13 +190,13 @@ theorem row_result (sha blake job budget item) :
     repeat' first | rfl | split
 
 def rows (sha : Block.Staged.ShaExchange) (blake : Block.Staged.BlakeExchange)
-    (job budget : Nat) : List (Block.Item × Nat) → Run Block.Error (List Block.Row)
+    (job : Nat) : List (Block.Item × Nat) → Run Block.Error (List Block.Row)
   | [] => lift (.ok [])
   | item :: rest =>
-    chain (row sha blake job budget item) fun r =>
-    chain (rows sha blake job budget rest) fun rs => lift (.ok (r :: rs))
+    chain (row sha blake job item) fun r =>
+    chain (rows sha blake job rest) fun rs => lift (.ok (r :: rs))
 
-theorem rows_bound (sha blake job budget items) : Bounded (rows sha blake job budget items) := by
+theorem rows_bound (sha blake job items) : Bounded (rows sha blake job items) := by
   induction items with
   | nil => exact lift_bound _
   | cons item rest ih =>
@@ -210,8 +210,8 @@ def itemSchedules (items : List (Block.Item × Nat)) : List Nat :=
 def schedule (plan : Block.Plan) : List Nat :=
   plan.items.flatMap rowSchedule
 
-theorem rows_valid (sha blake job budget items) :
-    Valid (itemSchedules items) (rows sha blake job budget items) := by
+theorem rows_valid (sha blake job items) :
+    Valid (itemSchedules items) (rows sha blake job items) := by
   induction items with
   | nil => exact lift_valid _
   | cons item rest ih =>
@@ -220,8 +220,8 @@ theorem rows_valid (sha blake job budget items) :
     intro r
     simpa [itemSchedules] using chain_valid _ [] _ _ ih (fun _ => lift_valid _)
 
-theorem rows_result (sha blake job budget items) :
-    (rows sha blake job budget items).result = items.mapM (Block.Staged.projectRow sha blake job budget) := by
+theorem rows_result (sha blake job items) :
+    (rows sha blake job items).result = items.mapM (Block.Staged.projectRow sha blake job) := by
   induction items with
   | nil => rfl
   | cons item rest ih =>
@@ -236,7 +236,7 @@ def build (send : Block.Staged.ShaExchange) (q : Block.Input) (plan : Block.Plan
     (BlockProjection.originalBlockBytes plan.view)).mapError Block.Error.sha)) fun fingerprint =>
   chain (lift ((Sha256.Batch.runDoubleAtM (m := Id) sha q.job .blockHeader 0
     (BlockProjection.originalHeaderBytes plan.view.header)).mapError Block.Error.sha)) fun header =>
-  chain (rows sha blake q.job q.budget plan.items.zipIdx) fun rs =>
+  chain (rows sha blake q.job plan.items.zipIdx) fun rs =>
   let ids := rs.map Block.Row.txid
   chain (lift ((TransactionMerkle.reduceBatchesM (m := Id) sha q.job ids.length 0 false ids).mapError Block.Error.tree)) fun tree =>
   chain (lift ((AuthorizationMerkle.reduceM (m := Id) blake q.job (rs.map Block.Row.authorization)

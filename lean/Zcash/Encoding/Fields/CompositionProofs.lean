@@ -351,6 +351,34 @@ theorem appendVarBytes_size (out bytes : ByteArray) :
     out.size + compactSizeWidth bytes.size + bytes.size
   rw [ByteArray.fastAppend_eq, ByteArray.size_append, appendCompactSize64_size]
 
+theorem varBytesVector_size (xs : List α) (getBytes : α → ByteArray) :
+    (varBytesVector xs getBytes).size = varBytesVectorWidth xs getBytes := by
+  have step (out : ByteArray) (ys : List α) :
+      (ys.foldl (fun b x => appendVarBytes b (getBytes x)) out).size =
+        ys.foldl (fun n x => n + varBytesWidth (getBytes x).size) out.size := by
+    induction ys generalizing out with
+    | nil => rfl
+    | cons x ys ih =>
+      rw [List.foldl_cons, List.foldl_cons, ih, appendVarBytes_size, varBytesWidth, Nat.add_assoc]
+  exact step _ xs
+
+theorem varBytesVector_bytes (xs : List α) (getBytes : α → ByteArray) :
+    varBytesVector xs getBytes =
+      xs.foldr (fun x tail => appendVarBytes .empty (getBytes x) ++ tail) .empty := by
+  have step (ys : List α) (out : ByteArray) :
+      ys.foldl (fun b x => appendVarBytes b (getBytes x)) out =
+        out ++ ys.foldr (fun x tail => appendVarBytes .empty (getBytes x) ++ tail) .empty := by
+    induction ys generalizing out with
+    | nil => simp
+    | cons x ys ih =>
+      rw [List.foldl_cons, List.foldr_cons, ih]
+      rw [show appendVarBytes out (getBytes x) = out ++ appendVarBytes .empty (getBytes x) by
+        simp [appendVarBytes, ByteArray.fastAppend_eq, appendCompactSize64_prefix out,
+          ByteArray.append_assoc]]
+      rw [ByteArray.append_assoc]
+  simpa only [varBytesVector, show ByteArray.emptyWithCapacity (varBytesVectorWidth xs getBytes) =
+    ByteArray.empty from rfl, ByteArray.empty_append] using step xs ByteArray.empty
+
 /-- Re-encoding a specified canonical varbytes field reproduces its exact source extent. -/
 theorem appendVarBytes_extract_of_spec (out : ByteArray) {cursor next : Cursor} {span : Span}
     (specified : VarBytesSpec cursor span next) :

@@ -19,18 +19,10 @@ open Zcash.Chain.Historical Zcash.Network.Historical
 set_option maxRecDepth 100000
 set_option maxHeartbeats 0
 
-private theorem v5fit (v : V5.View) (a : V5Projection.DTOAdmission (V5Projection.fields v))
-    (h : Block.oldFits (.v5 v a) = true) : ItemFits 2000000 (.old (.v5 v a)) := by
-  change _ ∧ _
-  simp only [Block.oldFits, Bool.and_eq_true] at h
-  exact ⟨(MixedBlockCommitments.Staged.v5Fits_iff _).1 h.1,
-    (MixedBlockCommitments.Staged.v5Fits_iff _).1 h.2⟩
-
-theorem fits (b : Bool) : ∀ item ∈ (flight b).plan.items, ItemFits 2000000 item := by
+theorem fits (b : Bool) : ∀ item ∈ (flight b).plan.items, ItemFits item := by
   cases b <;> simp only [flight, Bool.false_eq_true, ↓reduceIte, List.mem_cons,
     List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-  all_goals first | apply v5fit | (constructor <;> apply v5fit)
-  all_goals decide +kernel
+  all_goals repeat' constructor
 
 private theorem wire (b : Bool) :
     Block.Wire.ViewWireSpec (cursor b) (view b)
@@ -43,9 +35,7 @@ theorem framingOriginal (b : Bool) (valid : Zip219.Deployment profile) :
   cases b <;> constructor
   all_goals try (decide +kernel)
   all_goals try (constructor <;> try (decide +kernel))
-  all_goals try (apply FramedItem.v5 <;> decide +kernel)
-  all_goals try (apply FramedItems.nil)
-  all_goals try (apply FramedItems.cons <;> first | apply FramedItems.nil | (apply FramedItem.v5; decide +kernel))
+  all_goals try (repeat' first | apply FramedItems.nil | apply FramedItems.cons | apply FramedItem.v5)
   all_goals try (apply wire)
   all_goals try (apply (Policy.select_iff _ _ _ _).1; apply Policy.select_interval (start := 499) (root := _) <;> try exact valid <;> decide +kernel)
   all_goals try rfl

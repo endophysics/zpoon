@@ -53,7 +53,7 @@ mutual
     match work with
     | .done .. => True
     | .hash _ _ leading children suffix =>
-      leading.size + 32 * children.length + suffix.size ≤ min limit Batch.maxInputBytes ∧
+      leading.size + 32 * children.length + suffix.size ≤ limit ∧
         Work.FitsChildren limit children
   termination_by structural work
 
@@ -66,5 +66,20 @@ end
 
 def WithinLimit (node : Node) (limit : Nat := Batch.maxInputBytes) : Prop :=
   (compile node).Fits limit
+
+mutual
+  /-- Select the largest logical input from the unevaluated tree. -/
+  def Work.required : Work → Nat
+    | .done .. => 0
+    | .hash _ _ a cs b => max (a.size + 32 * cs.length + b.size) (Work.childrenRequired cs)
+  termination_by structural w => w
+
+  def Work.childrenRequired : List Work → Nat
+    | [] => 0
+    | x :: xs => max x.required (Work.childrenRequired xs)
+  termination_by structural ws => ws
+end
+
+def required (node : Node) : Nat := (compile node).required
 
 end Zcash.Transaction.Digest.V5.Staged

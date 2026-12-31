@@ -11,7 +11,7 @@ open Zcash.Transaction.Digest.V7 Zcash.Primitives.Blake2b256
 
 @[inline] def signingQuery (p : Parameters) (r : Resolved) : Query :=
   ⟨r.frame.request.source, ⟨p.job, r.frame.request.ordinal⟩, p.budget,
-    some p.epoch, .sign (signingCoins r) r.frame.request.selection⟩
+    some p.epoch, .sign (signingCoins r) r.frame.request.selection, true⟩
 
 def signingError : SignError → String
   | .coins => "coins" | .site => "site" | .metadata => "metadata"
@@ -39,16 +39,11 @@ def sign (p : Parameters) (r : Resolved) : Except String (Option Computed) := do
   | .modern view roots =>
     let q := signingQuery p r
     if Agrees q.branch view.envelope.header.branch then
-      let rows ← (select view q.scope.occurrence (signingCoins r) r.frame.request.selection).mapError signingError
-      let work : Work := some (signingCoins r, rows)
-      -- Share this occurrence's exact selected preimages between the guard and
-      -- the hash calls. No reuse across resolutions or signature sites.
-      let signing := Build.sign (signingCoins r) rows
-      let f := fields view
-      let plan : Plan := ⟨Build.identity f.effects, Build.auth f.effects.header.branch f.auths, some signing⟩
-      if Fits plan q.budget then
-        return some ⟨q, view, work, signCached q.scope roots signing⟩
-      else throw "budget"
+      let coins := signingCoins r
+      let rows ← (select view q.scope.occurrence coins r.frame.request.selection).mapError signingError
+      -- The roots have already been checked on this exact occurrence. Do not
+      -- rebuild their literals merely to gate the new spent-vector hashing.
+      return some ⟨q, view, some (coins, rows), signCached q.scope roots (Build.sign coins rows)⟩
     else throw "branch"
 
 end Zcash.Experimental.NU8.Coins

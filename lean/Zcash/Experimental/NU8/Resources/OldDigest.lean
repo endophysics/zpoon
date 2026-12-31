@@ -197,13 +197,25 @@ theorem messageM_tree [Monad m]
     (j : Zcash.Experimental.NU8.Acceptance.OldScript.Job)
     (trial : Zcash.Pools.Transparent.Script.VM.Trial) {node}
     (plan : trialPlan j trial = .ok (.modern node)) :
-    ScriptDigest.messageM exchange job j.occurrence j.signing j.previous j.input ordinal trial =
+    ScriptDigest.messageM exchange job j.occurrence j.signing j.previous j.input ordinal trial true =
       (do
-        let answer ← Staged.runM exchange
+        let answer ← Staged.runSelectedM exchange
           (ScriptDigest.signingScope job j.occurrence j.input ordinal j.signing) node
         pure ((answer.map ScriptDigest.Demand.ready).mapError ScriptDigest.Error.schedule)) := by
   change ScriptDigest.plan j.signing j.previous j.input trial = _ at plan
-  simp [ScriptDigest.messageM, plan]
+  simp [ScriptDigest.messageM, Staged.runSelectedM, plan]
+
+theorem messageM_tree_complete (hash : Interpretation) (exchange : List Batch.Request → List Batch.Reply)
+    (truth : ∀ reqs, Batch.Truthful hash reqs (exchange reqs)) (job ordinal : Nat)
+    (j : Zcash.Experimental.NU8.Acceptance.OldScript.Job)
+    (trial : Zcash.Pools.Transparent.Script.VM.Trial) {node}
+    (plan : trialPlan j trial = .ok (.modern node)) :
+    ScriptDigest.messageM (m := Id) exchange job j.occurrence j.signing j.previous j.input ordinal trial true =
+      .ok (.ready (node.eval hash)) := by
+  have ran := Staged.run_truthful hash exchange truth
+    (ScriptDigest.signingScope job j.occurrence j.input ordinal j.signing) node (Staged.within_required node)
+  simp [messageM_tree (m := Id) exchange job ordinal j trial plan, Staged.runSelectedM_eq,
+    ran, bind, Except.map, Except.mapError, pure]
 
 /-- A source-only enumeration of all byte tags. The signing context depends
 on the reached trial only through its tag; it does not depend on the DER,

@@ -152,8 +152,7 @@ def Supported (q : Scope) : Prop :=
   Deployment.Within q.before.profile (q.before.height + 1) ∧
   q.before.headers.size = Deployment.required q.before.profile.consensus (q.before.height + 1) ∧
   q.before.history.isSome = true ∧ q.input.cursor.position = 0 ∧
-  q.input.cursor.limit = q.input.cursor.bytes.size ∧ q.input.job < 2^64 ∧ q.receivedAt < 2^64 ∧
-  q.input.countBudget ≤ 2000000 ∧ q.input.budget ≤ 2000000
+  q.input.cursor.limit = q.input.cursor.bytes.size ∧ q.input.job < 2^64 ∧ q.receivedAt < 2^64
 
 instance (s : State) : Decidable (Configured s) := by unfold Configured; infer_instance
 instance (q : Scope) : Decidable (Supported q) := by unfold Supported; infer_instance
@@ -166,6 +165,6 @@ def domainFailure (q : Scope) : Failure :=
     if q.stop ≠ q.before.profile.consensus.nu8Stop then .stale "deployment boundary"
     else if q.before.history.isNone || q.before.headers.size != Deployment.required q.before.profile.consensus (q.before.height + 1)
       then .unsupported "retained context"
-    else .operational "input extent or resource bounds"
+    else .operational "input extent or owner coordinates"
 
 end Zcash.Experimental.NU8.Acceptance

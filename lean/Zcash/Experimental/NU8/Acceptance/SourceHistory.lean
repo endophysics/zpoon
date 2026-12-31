@@ -59,7 +59,7 @@ theorem Facts.prepared {m s g raw i} (h : Facts m s g raw i)
     PreparedSource m (scope s g raw) (i.fill trees mmr) := by
   have domain : Supported (scope s g raw) :=
     ⟨config,rfl,active,h.within,h.window,by change s.history.isSome = true; rw [h.history]; rfl,
-      rfl,rfl,generation,h.time,Nat.le_refl _,Nat.le_refl _⟩
+      rfl,rfl,generation,h.time⟩
   exact ⟨⟨domain,h.framing,h.commitment,h.header,h.unchanged⟩,h.digests,h.resolution,h.coinbase,h.paid⟩
 
 def Canonical (m : Meaning) (s : State) (g : Nat) (raw : Branch.Input) (i : Input)

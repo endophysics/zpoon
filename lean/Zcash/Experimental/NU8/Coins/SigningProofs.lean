@@ -41,41 +41,23 @@ def Signed (p : Parameters) (r : Resolved) (s : Option Computed) : Prop :=
   | .modern view roots =>
     Agrees (signingQuery p r).branch view.envelope.header.branch ∧
     ∃ rows, Zcash.Transaction.Digest.V7.Eligible view r.frame.request.ordinal (signingCoins r) r.frame.request.selection rows ∧
-      Fits (Build.plan (fields view) (some (signingCoins r, rows))) p.budget ∧
       s = some ⟨signingQuery p r, view, some (signingCoins r, rows),
         cachedMeaning (signingQuery p r).scope roots (Build.sign (signingCoins r) rows)⟩
 
-/-- Sharing the preimages preserves the full result, including errors and traces,
-for arbitrary input, not only for a valid or well-associated frame. -/
-theorem sign_unshared (p : Parameters) (r : Resolved) :
-    sign p r = (do
-      match r.frame.body with
-      | .old _ => return none
-      | .modern view roots =>
-        let q := signingQuery p r
-        if Agrees q.branch view.envelope.header.branch then
-          let rows ← (select view q.scope.occurrence (signingCoins r) r.frame.request.selection).mapError signingError
-          let work : Work := some (signingCoins r, rows)
-          if Fits (Build.plan (fields view) work) q.budget then
-            return some ⟨q, view, work, signCached q.scope roots (Build.sign (signingCoins r) rows)⟩
-          else throw "budget"
-        else throw "branch") := rfl
 
 theorem sign_iff (p : Parameters) (r : Resolved) (s : Option Computed) :
     sign p r = .ok s ↔ Signed p r s := by
   cases h : r.frame.body with
-  | old b => simp [sign_unshared, Signed, h, pure, Except.pure, eq_comm]
+  | old b => simp [sign, Signed, h, pure, Except.pure, eq_comm]
   | modern v roots =>
     by_cases hb : Agrees (some p.epoch) v.envelope.header.branch
     · cases hs : select v r.frame.request.ordinal (signingCoins r) r.frame.request.selection with
       | error e =>
-        simp [sign_unshared, Signed, h, signingQuery, hb, hs, ← select_iff, bind, Except.bind, Except.mapError]
+        simp [sign, Signed, h, signingQuery, hb, hs, ← select_iff, bind, Except.bind, Except.mapError]
       | ok rows =>
-        by_cases hf : Fits (Build.plan (fields v) (some (signingCoins r, rows))) p.budget
-        · simp [sign_unshared, Signed, h, signingQuery, hb, hs, hf, ← select_iff,
-            bind, Except.bind, pure, Except.pure, Except.mapError, signCached_model, eq_comm]
-        · simp [sign_unshared, Signed, h, signingQuery, hb, hs, hf, ← select_iff, bind, Except.bind, Except.mapError]
-    · simp [sign_unshared, Signed, h, signingQuery, hb]
+        simp [sign, Signed, h, signingQuery, hb, hs, ← select_iff,
+          bind, Except.bind, pure, Except.pure, Except.mapError, signCached_model, eq_comm]
+    · simp [sign, Signed, h, signingQuery, hb]
 
 theorem signing_fidelity (r : Resolved) :
     Fidelity (signingCoins r) (legacySpent r.spent) (pqSpent r.spent) := ⟨rfl, rfl⟩
@@ -172,7 +154,7 @@ theorem signed_original {p x r out v roots}
   obtain ⟨originalOut, originalCalc, originalView, originalResult, identity⟩ := original.modern body
   have hs := (sign_iff p r (some out)).1 success
   simp only [Signed, body] at hs
-  obtain ⟨branch, rows, eligible, fits, outEq⟩ := hs
+  obtain ⟨branch, rows, eligible, outEq⟩ := hs
   have rootWork : originalOut.work = none := by
     simpa [rootsQuery, Requested] using originalCalc.ready.requested
   have originalPlan : roots = purePlan Model.hash (signingQuery p r).scope
@@ -190,7 +172,8 @@ theorem signed_original {p x r out v roots}
   have ready : Ready (signingQuery p r) v (some (signingCoins r, rows)) := by
     refine ⟨source, capacity, branch, ?_, ?_⟩
     · exact ⟨rows, eligible, rfl⟩
-    · simpa [Build.to_source, signingQuery] using fits
+    · simp only [signingQuery, Query.messageBudget, ↓reduceIte]
+      exact Plan.fits_of_required _ _ (Nat.le_refl _)
   have computed := ready.constructs (Provider.localHash)
   rw [← resultEq, ← Option.some.inj outEq] at computed
   have computation : Computation Model.hash (signingQuery p r) out :=

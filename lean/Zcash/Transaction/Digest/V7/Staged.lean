@@ -33,7 +33,7 @@ def Root.fits (bound : Nat) (root : Root) : Bool :=
   root.body.fits bound && decide (root.body.size ≤ bound)
 
 def fits (plan : Plan) (limit : Nat) : Bool :=
-  let bound := min limit Batch.maxInputBytes
+  let bound := limit
   plan.txid.fits bound && plan.auth.fits bound &&
     match plan.signing with
     | none => true
@@ -41,6 +41,26 @@ def fits (plan : Plan) (limit : Nat) : Bool :=
       signing.amounts.fits bound && signing.scripts.fits bound &&
         signing.pqSpent.fits bound &&
         signing.suffixes.all (fun suffix => decide (129 + suffix.bytes.size ≤ bound))
+
+/-- Largest preimage in the tree. The 32-byte child result is counted
+by `size`; no hash input or result is constructed during selection. -/
+def Message.required : Message → Nat
+  | .bytes _ => 0
+  | .cat a b => max a.required b.required
+  | .hash _ _ b => max b.size b.required
+
+def Root.required (r : Root) : Nat := max r.body.size r.body.required
+
+def suffixRequired : List Suffix → Nat
+  | [] => 0
+  | x :: xs => max (129 + x.bytes.size) (suffixRequired xs)
+
+def SignPlan.required (s : SignPlan) : Nat :=
+  max (max s.amounts.required s.scripts.required)
+    (max s.pqSpent.required (suffixRequired s.suffixes))
+
+def Plan.required (p : Plan) : Nat :=
+  max (max p.txid.required p.auth.required) (p.signing.elim 0 SignPlan.required)
 
 def Fits (plan : Plan) (limit : Nat) : Prop := fits plan limit = true
 instance (plan : Plan) (limit : Nat) : Decidable (Fits plan limit) := inferInstanceAs (Decidable (_ = _))
@@ -108,7 +128,9 @@ def executeRoot (handle : Handler) (scope : Scope) (root : Root) : Except Error 
   | _ => throw (.batch .wrongCardinality)
 
 def signatureInput (txid amounts scripts pqSpent : Digest) (suffix : Suffix) : ByteArray :=
-  ByteArray.mk #[0] ++ txid.val ++ amounts.val ++ scripts.val ++ pqSpent.val ++ suffix.bytes
+  let out := (ByteArray.emptyWithCapacity (129 + suffix.bytes.size)).push 0
+  (((out.fastAppend txid.val).fastAppend amounts.val).fastAppend scripts.val
+    |>.fastAppend pqSpent.val).fastAppend suffix.bytes
 
 def execute (handle : Handler) (scope : Scope) (plan : Plan) : Except Error Result := do
   let (txid, txTrace) ← executeRoot handle scope plan.txid

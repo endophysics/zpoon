@@ -147,7 +147,7 @@ mutual
         · intro fit
           have size : input.size = leading.size + 32 * children.length + suffix.size := by
             rw [message_size leading values suffix, arity]
-          have bound : input.size ≤ min limit Batch.maxInputBytes := by
+          have bound : input.size ≤ limit := by
             rw [size]
             exact fit.1
           simp [Work.layer, found, Layer.map, Layer.ask, remaining, Work.Fits, Batch.WithinLimit,
@@ -259,6 +259,29 @@ private theorem runWork_truthful (interpret : Interpretation) (exchange : List R
         change runWorkM (m := Id) exchange scope limit fuel remaining = .ok (work.eval interpret)
         rw [step, value]
 
+mutual
+  theorem Work.fits_of_required (w : Work) (limit : Nat) (room : w.required ≤ limit) :
+      w.Fits limit := by
+    match w with
+    | .done .. => trivial
+    | .hash _ _ a cs b =>
+      have bounds := Nat.max_le.mp room
+      exact ⟨bounds.1, children_fit_of_required cs limit bounds.2⟩
+  termination_by structural w
+
+  theorem children_fit_of_required (ws : List Work) (limit : Nat)
+      (room : Work.childrenRequired ws ≤ limit) : Work.FitsChildren limit ws := by
+    match ws with
+    | [] => trivial
+    | x :: xs =>
+      have bounds := Nat.max_le.mp room
+      exact ⟨x.fits_of_required limit bounds.1, children_fit_of_required xs limit bounds.2⟩
+  termination_by structural ws
+end
+
+theorem within_required (n : Node) : WithinLimit n (required n) :=
+  (compile n).fits_of_required _ (Nat.le_refl _)
+
 /-- Every checked dependency layer is interpreted by the same truthful
 primitive. Bounds depend only on preimage sizes; digest values are not trusted
 merely because a reply echoes the correct association. -/
@@ -296,7 +319,7 @@ theorem run_success (interpret : Interpretation) (exchange : List Request → Li
         unfold runWorkM at success
         dsimp only at success
         by_cases fits : (w.layer scope).requests.all
-            (fun request => decide (request.input.size ≤ min limit Batch.maxInputBytes)) = true
+            (fun request => decide (request.input.size ≤ limit)) = true
         · simp only [Batch.planWithin, fits, ite_true] at success
           cases req : (w.layer scope).requests with
           | nil => simp [req] at success

@@ -37,7 +37,7 @@ def WithinLimit (hash : Interpretation) (plan : Plan) (limit : Nat := Batch.maxI
   Batch.WithinLimit (plan.componentMessages.map fun message => message.2.2) limit ∧
   match plan.finalMessage (plan.componentMessages.map fun message => hash message.2.1 message.2.2) with
   | none => True
-  | some message => message.size ≤ min limit Batch.maxInputBytes
+  | some message => message.size ≤ limit
 
 /-- Empty component batches make no provider call or trace frame. -/
 def exchangeNonemptyM [Monad m] (exchange : List Batch.Request → m (List Batch.Reply))

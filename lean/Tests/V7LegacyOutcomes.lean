@@ -55,7 +55,7 @@ public def main (args : List String) : IO Unit := do
   let .ok base := Json.parse raw >>= (·.getObjVal? "consensus") >>= Protocol.decodeConsensus
     | throw (IO.userError "invalid profile")
   let backend ← ScriptBackend.Backend.create native
-  let reader ← Frames.Reader.ofStream (← IO.getStdin) V7LegacyProbe.maxBytes
+  let reader ← Frames.Reader.ofStream (← IO.getStdin) (16 * 1024 * 1024)
   try
     repeat
       match ← reader.readFrame with

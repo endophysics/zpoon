@@ -51,7 +51,9 @@ def outpoint (p : OutPoint) : ByteArray :=
   appendUInt32 p.hash.toWireBytes p.index
 
 def legacyContext (input : Transparent.Input) (coin : LegacySpentCoin) (idx : ByteArray) : ByteArray :=
-  let b := appendI64 (outpoint input.previousOutput) coin.output.value
+  let extent := 48 + varBytesWidth coin.output.scriptPubKey.size + idx.size
+  let b := (ByteArray.emptyWithCapacity extent).fastAppend (outpoint input.previousOutput)
+  let b := appendI64 b coin.output.value
   let b := appendVarBytes b coin.output.scriptPubKey
   (appendUInt32 b input.sequence).fastAppend idx
 

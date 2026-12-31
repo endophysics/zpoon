@@ -31,10 +31,9 @@ private theorem whole_bytes {raw : ByteArray} {v : Block.Wire.View}
   · simp only [BlockProjection.originalHeaderBytes,header.cursor_eq,Span.extract,ByteArray.size_extract]
     omega
 
-/-- The state and provider-side obligations remain explicit. `scratch` is the
-independently computed simultaneous literal/edge arena, not the largest
-actual query or the length of a trace. The scope is an operational subset;
-no consensus rule limits the sum of all intermediate buffers to this size. -/
+/-- Independently prescribed original-wire, state and policy relations.
+Message storage is derived separately; no fixed arena, measured trace or
+successful execution is a premise. -/
 structure Domain (m : Meaning) (s : Acceptance.State) (g : Nat) (raw : Branch.Input)
     (i : SourceHistory.Input) : Prop where
   within : Deployment.Within s.profile (s.height + 1)
@@ -42,7 +41,6 @@ structure Domain (m : Meaning) (s : Acceptance.State) (g : Nat) (raw : Branch.In
   history : s.history = some i.parent
   time : raw.receivedAt < 2 ^ 64
   frame : Capacity.Frame (s.deployment s.profile.consensus.nu8Stop) ⟨raw.raw,0,raw.raw.size⟩ i.flight
-  scratch : Capacity.arena i.flight.plan.items ≤ 2000000
   commitment : Block.HeaderMatch Blake2b256.Model.hash i.flight.context.block i.block i.checked
   header : Header.Admissible m.equihash (scope s g raw) i.block i.header
   unchanged : s.sprout.valueBalance = i.proposal.economics.after.physical.sprout
@@ -57,18 +55,30 @@ structure Domain (m : Meaning) (s : Acceptance.State) (g : Nat) (raw : Branch.In
 
 theorem Domain.selected {m s g raw i} (d : Domain m s g raw i) :
     let q := (scope s g raw).input
-    Capacity.Budget.Extends ⟨q.countBudget,q.budget⟩ (Capacity.select q.cursor i.flight.plan.items) := by
+    Capacity.Budget.Extends ⟨q.countBudget,q.budget⟩ (Capacity.select q.cursor) := by
   have bytes := d.frame.policy.bytes
-  have space := d.scratch
   change raw.raw.size - 0 ≤ 2000000 at bytes
-  change (raw.raw.size - 0) / 10 ≤ 2000000 ∧
-    max (raw.raw.size - 0) (Capacity.arena i.flight.plan.items) ≤ 2000000
+  change (raw.raw.size - 0) / 10 ≤ 2000000 ∧ raw.raw.size - 0 ≤ 2000000
   omega
 
+private theorem project_source (sha : Sha256.Interpretation) (job : Nat) (item : Block.Item) (n : Nat) :
+    (Block.project sha Blake2b256.Model.hash job (item,n)).source = (itemTransaction item).source := by
+  cases item with
+  | old p => cases p <;> rfl
+  | v7 => rfl
+
 theorem Domain.facts {m s g raw i} (d : Domain m s g raw i) : SourceHistory.Facts m s g raw i := by
-  have transport := Nat.le_trans d.scratch (by decide : 2000000 ≤ Blake2b256.Batch.maxInputBytes)
   obtain ⟨frame,inventory,each⟩ := Capacity.Frame.prepare (q := (scope s g raw).input) d.frame
-    d.selected transport
+    d.selected
+  have extent : ∀ r ∈ i.block.rows, r.source.remaining ≤ (scope s g raw).input.budget := by
+    intro r mem
+    rw [d.projections.rows] at mem
+    obtain ⟨⟨item,n⟩, atIdx, rfl⟩ := List.mem_map.mp mem
+    have atItem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp atIdx)
+    have atTx : itemTransaction item ∈ i.flight.plan.view.transactions :=
+      inventory ▸ List.mem_map.mpr ⟨item, atItem, rfl⟩
+    rw [project_source]
+    exact Nat.le_trans (d.frame.source_extent atTx) d.selected.2
   have count : i.flight.plan.items.length = i.flight.plan.view.transactions.length := by
     rw [←inventory,List.length_map]
   have rows : i.block.rows.length = i.flight.plan.view.transactions.length := by
@@ -80,7 +90,7 @@ theorem Domain.facts {m s g raw i} (d : Domain m s g raw i) : SourceHistory.Fact
   have small : raw.raw.size ≤ Sha256.Batch.maxInputBytes := by unfold Sha256.Batch.maxInputBytes; omega
   obtain ⟨full,header⟩ := whole_bytes d.frame.policy.wire
   refine ⟨d.within,d.window,d.history,d.time,frame,d.commitment,d.header,d.unchanged,?_,
-    d.resolution.complete (Nat.le_refl _) _,d.coinbase,d.paid,d.effects,d.cache⟩
+    d.resolution.complete extent _,d.coinbase,d.paid,d.effects,d.cache⟩
   exact ⟨d.projections.view,inventory,count ▸ frame.count,d.projections.rows,
     d.projections.fingerprint,d.projections.header,Nat.le_trans (Nat.le_of_eq full) small,
     Nat.le_trans header small,fun item mem => (each item mem).1,fun item mem => (each item mem).2,

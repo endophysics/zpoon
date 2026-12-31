@@ -12,7 +12,7 @@ open Zcash.Types Zcash.Encoding.Fields
 open Zcash.Primitives.Blake2b256
 
 def rootsQuery (p : Parameters) (x : Occurrence) : Zcash.Transaction.Digest.V7.Query :=
-  ⟨x.source, ⟨p.job, x.ordinal⟩, p.budget, some p.epoch, .roots⟩
+  ⟨x.source, ⟨p.job, x.ordinal⟩, p.budget, some p.epoch, .roots, true⟩
 
 def frameFailure : Zcash.Transaction.Digest.V7.Error → String
   | .source .envelope => "framing"

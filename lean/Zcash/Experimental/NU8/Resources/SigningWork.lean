@@ -39,32 +39,26 @@ def measure (fragments append : Nat) (lengths : List Nat) : Cost
 
 def roots (s : SignPlan) (f : Message → Nat) := f s.amounts.body + f s.scripts.body + f s.pqSpent.body
 
-def cap (s : SignPlan) (plan : Plan) :=
-  measure (PreflightSchedule.planFragments ByteArray.size plan)
+def cap (s : SignPlan) :=
+  measure (PreflightSchedule.signingFragments ByteArray.size s)
     (roots s (fun m => cats m * Capacity.space m)) (Hash.signingLengths s)
 
-/-- Root observations cached in the frame are NOT visits by the signing
-owner. A failing fit guard still materializes its selected plan literals. -/
-def entered (scope : Scope) (cached : Result) (s : SignPlan) (plan : Plan) (ok : Bool) : Cost :=
-  let bytes := PreflightSchedule.planFragments ByteArray.size plan
-  if ok then
-    let log := (Coins.signCached scope cached s).trace.map (·.request.input.size)
-    measure bytes (roots s (copies hash scope)) (log.drop cached.trace.length)
-  else measure bytes 0 []
+/-- Cached root observations are not visits by the signing owner. -/
+def entered (scope : Scope) (cached : Result) (s : SignPlan) : Cost :=
+  let log := (Coins.signCached scope cached s).trace.map (·.request.input.size)
+  measure (PreflightSchedule.signingFragments ByteArray.size s)
+    (roots s (copies hash scope)) (log.drop cached.trace.length)
 
-theorem entered_bound (scope cached s plan ok) : Below (entered scope cached s plan ok) (cap s plan) := by
+theorem entered_bound (scope cached s) : Below (entered scope cached s) (cap s) := by
   intro i
-  cases ok with
-  | false => cases i <;> first | exact Nat.le_refl _ | exact Nat.zero_le _
-  | true =>
-    have tail : (((Coins.signCached scope cached s).trace.map (·.request.input.size)).drop cached.trace.length) =
-        Hash.signingLengths s := by
-      rw [Hash.signCached_lengths]
-      simpa only [List.length_map] using List.drop_left (l₁ := cached.trace.map (·.request.input.size))
-        (l₂ := Hash.signingLengths s)
-    simp only [entered,↓reduceIte,tail,cap,roots,copies_eq]
-    cases i <;> try exact Nat.le_refl _
-    exact Nat.add_le_add (Nat.add_le_add (append_bound _) (append_bound _)) (append_bound _)
+  have tail : (((Coins.signCached scope cached s).trace.map (·.request.input.size)).drop cached.trace.length) =
+      Hash.signingLengths s := by
+    rw [Hash.signCached_lengths]
+    simpa only [List.length_map] using List.drop_left (l₁ := cached.trace.map (·.request.input.size))
+      (l₂ := Hash.signingLengths s)
+  simp only [entered,tail,cap,roots,copies_eq]
+  cases i <;> try exact Nat.le_refl _
+  exact Nat.add_le_add (Nat.add_le_add (append_bound _) (append_bound _)) (append_bound _)
 
 structure Run (α : Type) where
   result : Except String α
@@ -85,11 +79,8 @@ def sign (p : Coins.Parameters) (r : Coins.Resolved) : Run (Option Computed) :=
       | .error e => stop (.error (Coins.signingError e))
       | .ok rows =>
         let s := Build.sign (Coins.signingCoins r) rows
-        let plan := Build.plan (fields view) (some (Coins.signingCoins r,rows))
-        ⟨if Fits plan q.budget then
-            .ok (some ⟨q,view,some (Coins.signingCoins r,rows),Coins.signCached q.scope cached s⟩)
-          else .error "budget",
-          entered q.scope cached s plan (decide (Fits plan q.budget)),cap s plan⟩
+        ⟨.ok (some ⟨q,view,some (Coins.signingCoins r,rows),Coins.signCached q.scope cached s⟩),
+          entered q.scope cached s,cap s⟩
     else stop (.error "branch")
 
 theorem sign_result (p r) : (sign p r).result = Coins.sign p r := by
@@ -112,7 +103,7 @@ theorem sign_bound (p r) : Below (sign p r).spent (sign p r).limit := by
     split
     · split
       · exact fun _ => Nat.le_refl _
-      · exact entered_bound _ _ _ _ _
+      · exact entered_bound _ _ _
     · exact fun _ => Nat.le_refl _
 
 def scan (p : Coins.Parameters) : List Coins.Resolved → Run (List (Option Computed))

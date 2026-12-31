@@ -15,7 +15,7 @@ namespace Zcash.Experimental.NU8.Resources.PreflightWork
     corresponding preparation-owner entries, including a failed one; they
     do not price their internals. `planFragments` and `planFragmentBytes`
     count logical literal occurrences and their sizes in constructed digest
-    plans, not physical allocation, intermediate buffers, or Fits traversal.
+    plans, not physical allocation or intermediate buffers.
     `admissionBytes` and `unlockingBytes` count SourceWalk's specified
     projection payloads; `sigopEntries` counts instruction-decoder entries. -/
 inductive Unit where
@@ -43,15 +43,15 @@ def run (d : Policy.Deployment) (q : Block.Input) : Run :=
     | .oldAdmission => PreflightSchedule.spent d q PreflightSchedule.oldAdmissionEntry
     | .v7Decode => PreflightSchedule.spent d q PreflightSchedule.decodeEntry
     | .planFragments => PreflightSchedule.spent d q
-        (PreflightSchedule.fragments false (fun _ => 1) q.budget)
+        (PreflightSchedule.fragments (fun _ => 1) q.budget)
     | .planFragmentBytes => PreflightSchedule.spent d q
-        (PreflightSchedule.fragments false ByteArray.size q.budget)
+        (PreflightSchedule.fragments ByteArray.size q.budget)
     | .admissionBytes => PreflightProjection.admissionSpent d q
     | .unlockingBytes => PreflightProjection.unlockingSpent d q
     | .sigopEntries => PreflightProjection.sigopEntries d q⟩
 
 /-- The count budget bounds each of the four policy-owned list passes.
-    Fragment envelopes use the decoded inputs before Fits; projection and
+    Fragment envelopes use the original decoded inputs; projection and
     sigop envelopes use all projected transactions before admission and
     limits inspection, without requiring final preflight success. -/
 def budget (d : Policy.Deployment) (q : Block.Input) : Cost
@@ -61,9 +61,9 @@ def budget (d : Policy.Deployment) (q : Block.Input) : Cost
   | .oldAdmission => PreflightSchedule.envelope q PreflightSchedule.oldAdmissionEntry
   | .v7Decode => PreflightSchedule.envelope q PreflightSchedule.decodeEntry
   | .planFragments => PreflightSchedule.envelope q
-      (PreflightSchedule.fragments true (fun _ => 1) q.budget)
+      (PreflightSchedule.fragments (fun _ => 1) q.budget)
   | .planFragmentBytes => PreflightSchedule.envelope q
-      (PreflightSchedule.fragments true ByteArray.size q.budget)
+      (PreflightSchedule.fragments ByteArray.size q.budget)
   | .admissionBytes => PreflightProjection.admissionBudget d q
   | .unlockingBytes => PreflightProjection.unlockingBudget d q
   | .sigopEntries => PreflightProjection.sigopBudget d q
@@ -88,9 +88,8 @@ theorem bound (d : Policy.Deployment) (q : Block.Input) :
 
 /-- Conservative complete schedules for every plan built by an entered
     preparation call. Their lengths represent prospective digest inputs, not
-    primitive calls, byte copies, or exact Fits node visits. On an old
-    transaction the authorization tree may not be entered if the identity
-    check fails; the complete schedule remains a reservation. These are
+    primitive calls or byte copies. The old-format projection builds its
+    identity and authorization trees only after preparation; these are
     distinct from the fragment occurrences in `run.spent`. -/
 def scheduleNodesReserved (d : Policy.Deployment) (q : Block.Input) : Nat :=
   PreflightSchedule.spent d q (fun x => (PreflightSchedule.lengths q.budget x).length)

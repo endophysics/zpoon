@@ -120,8 +120,7 @@ the owner's direct interpreter, in execution order. -/
 
 @[simp] theorem signatureInput_size (txid amounts scripts pq : Digest) (suffix : Suffix) :
     (Staged.signatureInput txid amounts scripts pq suffix).size = 129 + suffix.bytes.size := by
-  have one : (ByteArray.mk #[0]).size = 1 := by decide
-  simp [Staged.signatureInput, txid.property, amounts.property, scripts.property, pq.property, one]
+  exact Zcash.Transaction.Digest.V7.signatureInput_size txid amounts scripts pq suffix
 
 theorem purePlan_lengths (hash : Interpretation) (scope : Scope) (plan : Plan) :
     (purePlan hash scope plan).trace.map (fun o => o.request.input.size) = planLengths plan := by

@@ -43,7 +43,7 @@ def amountsMessage (outputs : List SpentOutput) : ByteArray :=
 /-- Concatenate each supplied outer `scriptPubKey` with canonical CompactSize
 framing. -/
 def scriptPubKeysMessage (outputs : List SpentOutput) : ByteArray :=
-  outputs.foldl (fun out output => appendVarBytes out output.scriptPubKey) ByteArray.empty
+  varBytesVector outputs (·.scriptPubKey)
 
 /-- Build the selected input message from one original input and exactly the
 same ordinal of the declared resolved-output vector. -/
@@ -51,7 +51,8 @@ def selectedInputMessage (view : Zcash.Transaction.V5.View) (context : Context)
     (index : Nat) : Option ByteArray :=
   match view.inputs[index]?, context.previousOutputs[index]? with
   | some input, some output =>
-      let out := appendOutPoint ByteArray.empty input.previousOutput
+      let out := appendOutPoint
+        (ByteArray.emptyWithCapacity (48 + varBytesWidth output.scriptPubKey.size)) input.previousOutput
       let out := appendI64 out output.value
       let out := appendVarBytes out output.scriptPubKey
       some (appendUInt32 out input.sequence)

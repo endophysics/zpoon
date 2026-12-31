@@ -87,8 +87,8 @@ def Leaf (sha : Sha256.Interpretation) (h : Blake2b256.Interpretation)
   | .old v => OldLeaf sha h i v r
   | .v7 v => ∃ joined roots, r.body = .v7 joined roots ∧ r.authorization = hash32 roots.auth ∧
       joined.envelope = { v with cursor := tx.source } ∧
-      Digest.V7.Computation h ⟨tx.source, ⟨q.job,i⟩, q.budget, none, .roots⟩
-        ⟨⟨tx.source, ⟨q.job,i⟩, q.budget, none, .roots⟩, joined, none, roots⟩
+      Digest.V7.Computation h ⟨tx.source, ⟨q.job,i⟩, q.budget, none, .roots, true⟩
+        ⟨⟨tx.source, ⟨q.job,i⟩, q.budget, none, .roots, true⟩, joined, none, roots⟩
 
 structure Source (sha : Sha256.Interpretation) (h : Blake2b256.Interpretation)
     (q : Input) (r : Result) : Prop extends Commitments sha h q.cursor r where
@@ -134,22 +134,31 @@ private theorem project_source (sha : Sha256.Interpretation) (h : Blake2b256.Int
     r.ordinal = i ∧ r.source = tx.source ∧ Leaf sha h q i tx r := by
   cases tx with
   | old v =>
-    simp only [prepare, bind_ok, map_ok, guard_ok, pure_ok] at ok
-    obtain ⟨p, done, _, rfl⟩ := ok
+    simp only [prepare, bind_ok, map_ok] at ok
+    obtain ⟨p, done, result⟩ := ok
     have eq := MixedBlockProjection.planTransaction_view done
     subst v
+    have same : item = .old p := by
+      cases p with
+      | preV5 view _ _ =>
+        by_cases fit : view.span.length ≤ Sha256.Batch.maxInputBytes
+        · simpa [fit, pure, Except.pure, eq_comm] using result
+        · simp [fit, throw, throwThe, MonadExceptOf.throw] at result
+      | v5 | v6 => simpa [pure, Except.pure, eq_comm] using result
+    subst item
     refine ⟨?_, ?_, old_project sha h q.job i p wire⟩ <;> cases p <;> rfl
   | v7 v =>
-    simp only [prepare, bind_ok, map_ok, Digest.V7.decode_iff, guard_ok, pure_ok,
+    simp only [prepare, bind_ok, map_ok, Digest.V7.decode_iff, pure_ok,
       Digest.V7.Build.to_source] at ok
-    obtain ⟨joined, ⟨source, allowed⟩, fits, rfl⟩ := ok
+    obtain ⟨joined, ⟨source, allowed⟩, rfl⟩ := ok
     obtain ⟨n, spec, _⟩ := source.envelope
     have one := (V7.Envelope.decodePrefix_iff ..).mpr spec
     have two := (V7.Envelope.decodePrefix_iff ..).mpr (Wire.TxSpec.v7_restrict_exact wire)
     have eq := (Prod.mk.inj (Except.ok.inj (one.symm.trans two))).1
     have trees : Digest.V7.Meaning.Trees (Digest.V7.fields joined) none
         (Digest.V7.Meaning.plan (Digest.V7.fields joined) none) := ⟨rfl,rfl,rfl⟩
-    exact ⟨rfl, rfl, joined, _, rfl, rfl, eq, rfl, ⟨source, allowed, by simp [Digest.V7.Agrees], rfl, fits⟩,
+    exact ⟨rfl, rfl, joined, _, rfl, rfl, eq, rfl, ⟨source, allowed, by simp [Digest.V7.Agrees], rfl,
+      Digest.V7.Plan.fits_of_required _ _ (Nat.le_refl _)⟩,
       trees.realize h ⟨q.job,i⟩, rfl⟩
 
 theorem decode_source {sha h q r} (ok : decodeExact sha h q = .ok r) : Source sha h q r := by

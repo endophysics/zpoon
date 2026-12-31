@@ -52,7 +52,8 @@ theorem signingRequest_injective {input event input' event' : Nat}
 theorem messageM_sound (hash : Interpretation) (exchange : List Request → List Reply)
     (truth : ∀ req, Truthful hash req (exchange req)) (job txIndex : Nat)
     (tx : TxView) (previous : List Output) (input ordinal : Nat) (trial : VM.Trial) (d : Demand)
-    (ok : messageM (m := Id) exchange job txIndex tx previous input ordinal trial = .ok d) :
+    {derivedWorkspace : Bool}
+    (ok : messageM (m := Id) exchange job txIndex tx previous input ordinal trial derivedWorkspace = .ok d) :
     message hash tx previous input trial = .ok d := by
   cases built : plan tx previous input trial with
   | error e => simp [messageM, built] at ok
@@ -62,11 +63,20 @@ theorem messageM_sound (hash : Interpretation) (exchange : List Request → List
       simp [messageM, built] at ok
       simpa [message, built] using (Except.ok.inj ok)
     | modern node =>
-      cases staged : runM (m := Id) exchange (signingScope job txIndex input ordinal tx) node with
-      | error e => simp [messageM, built, staged] at ok
+      let limit := if derivedWorkspace then
+        Zcash.Transaction.Digest.V5.Staged.required node else Batch.maxInputBytes
+      have choose : messageM (m := Id) exchange job txIndex tx previous input ordinal trial derivedWorkspace =
+          ((runM (m := Id) exchange (signingScope job txIndex input ordinal tx) node limit).map
+            Demand.ready).mapError Error.schedule := by
+        unfold messageM
+        rw [built]
+        rfl
+      rw [choose] at ok
+      cases staged : runM (m := Id) exchange (signingScope job txIndex input ordinal tx) node limit with
+      | error e => simp [staged] at ok
       | ok digest =>
         have same := run_success hash exchange truth (signingScope job txIndex input ordinal tx) node staged
-        simp [messageM, built, staged, same] at ok
+        simp [staged, same] at ok
         simpa [message, built, same] using (Except.ok.inj ok)
     | zip v ctx =>
       cases staged : ScriptZip.digestM (m := Id) exchange job txIndex (signingRequest input ordinal) v ctx with

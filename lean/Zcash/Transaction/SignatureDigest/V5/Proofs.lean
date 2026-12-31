@@ -307,7 +307,8 @@ theorem tree_complete {view : Zcash.Transaction.V5.View} {context : Context}
                   refine ⟨signatureRoot view transparent, ?_⟩
                   simp [tree, checked, transparentSignatureNode, special,
                     ordinaryTransparentSignatureNode, selectedInputNode, selectedInputMessage,
-                    target, inputFound, outputFound, selected, transparent, signatureRoot]
+                    target, inputFound, outputFound, selected, transparent, signatureRoot,
+                    show ∀ n, ByteArray.emptyWithCapacity n = ByteArray.empty from fun _ => rfl]
 
 /-- A valid source/context pair yields a digest under every ideal BLAKE2b
 interpretation; no primitive reply or decoder success is assumed. -/

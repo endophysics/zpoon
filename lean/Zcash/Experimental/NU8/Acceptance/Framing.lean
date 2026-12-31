@@ -13,16 +13,13 @@ open Zcash.Transaction Zcash.Validation.Historical Zcash.Transaction.V7.Shielded
 admission and resource bounds.  The V7 source binds all normalized payloads
 to the restricted original occurrence. -/
 inductive FramedItem (budget : Nat) : Block.Wire.Tx → Block.Item → Policy.Tx → Prop where
-  | v5 (v : V5.View) (a : V5Projection.DTOAdmission (V5Projection.fields v))
-      (fits : Block.oldFits (.v5 v a) = true) :
+  | v5 (v : V5.View) (a : V5Projection.DTOAdmission (V5Projection.fields v)) :
       FramedItem budget (.old (.v5 v)) (.old (.v5 v a)) (.old (.v5 (V5Projection.fields v)))
-  | v6 (v : V6.View) (a : V6Projection.DTOAdmission (V6Projection.fields v))
-      (fits : Block.oldFits (.v6 v a) = true) :
+  | v6 (v : V6.View) (a : V6Projection.DTOAdmission (V6Projection.fields v)) :
       FramedItem budget (.old (.v6 v)) (.old (.v6 v a)) (.old (.v6 (V6Projection.fields v)))
   | v7 (v : V7.Envelope.View) (joined : Digest.V7.Joined)
       (source : Digest.V7.Source (Block.Wire.Tx.v7 v).source joined)
-      (allowed : Digest.V7.Allowed budget joined)
-      (fits : Digest.V7.Fits (Digest.V7.Build.plan (Digest.V7.fields joined) none) budget) :
+      (allowed : Digest.V7.Allowed budget joined) :
       FramedItem budget (.v7 v)
         (.v7 v joined (Digest.V7.Build.plan (Digest.V7.fields joined) none)) (.v7 joined)
 
@@ -37,15 +34,15 @@ inductive FramedItems (budget : Nat) : List Block.Wire.Tx → List Block.Item �
 theorem FramedItem.prepare {budget raw item tx} (h : FramedItem budget raw item tx) (i : Nat) :
     Block.prepare budget (raw, i) = .ok item ∧ Policy.project item = .ok tx := by
   cases h with
-  | v5 v a fits =>
+  | v5 v a =>
     have plan := MixedBlockProjection.planTransaction_complete i (.v5 v) (.v5 v a) rfl
-    simp [Block.prepare, plan, fits, Policy.project, Except.mapError, bind, Except.bind, pure, Except.pure]
-  | v6 v a fits =>
+    simp [Block.prepare, plan, Policy.project, Except.mapError, bind, Except.bind, pure, Except.pure]
+  | v6 v a =>
     have plan := MixedBlockProjection.planTransaction_complete i (.v6 v) (.v6 v a) rfl
-    simp [Block.prepare, plan, fits, Policy.project, Except.mapError, bind, Except.bind, pure, Except.pure]
-  | v7 v joined source allowed fits =>
+    simp [Block.prepare, plan, Policy.project, Except.mapError, bind, Except.bind, pure, Except.pure]
+  | v7 v joined source allowed =>
     have decoded := (Digest.V7.decode_iff budget (Block.Wire.Tx.v7 v).source joined).2 ⟨source, allowed⟩
-    simp [Block.prepare, decoded, fits, Policy.project, Except.mapError, bind, Except.bind, pure, Except.pure]
+    simp [Block.prepare, decoded, Policy.project, Except.mapError, bind, Except.bind, pure, Except.pure]
 
 theorem FramedItems.prepare {budget raws items txs} (h : FramedItems budget raws items txs)
     (start : Nat) :

@@ -4,11 +4,12 @@ import all Init.Data.String.Defs
 public import Zcash.Transaction.Digest.V7.Spec
 public import Zcash.Transaction.Digest.V7.Build
 public import Zcash.Transaction.Digest.V7.StagedProofs
+import Zcash.Encoding.Fields.CompositionProofs
 
 @[expose] public section
 
 namespace Zcash.Transaction.Digest.V7
-open Zcash.Transaction.V7 Zcash.Primitives.Blake2b256
+open Zcash.Transaction.V7 Zcash.Primitives.Blake2b256 Zcash.Encoding.Fields
 open Zcash.Transaction.Digest.V5 (domain)
 
 namespace Build
@@ -20,7 +21,7 @@ private theorem fold (f : α → ByteArray) (xs : List α) (out : ByteArray) :
   | cons x xs ih => rw [List.foldl_cons, ih, Meaning.each, ByteArray.append_assoc]
 
 theorem collect_fields (xs : List α) (f : α → ByteArray) : collect xs f = Meaning.each f xs := by
-  rw [collect, fold, ByteArray.empty_append]
+  simp only [collect, ByteArray.fastAppend_eq, fold, ByteArray.empty_append]
 
 private theorem transparent_fields (t : TransparentFields) : transparent t = Meaning.transparent t := by
   cases h : t.lockTime <;>
@@ -64,10 +65,21 @@ theorem auth_fields (branch as) : auth branch as = Meaning.authTree branch as :=
 private theorem suffix_fields (s : Signing) : suffix s =
     ⟨Meaning.request s.site.id, Meaning.tag s.site.id.key ++ s.context⟩ := by
   have h : kindCode s.site.id.kind = Meaning.ordinal s.site.id.kind := by cases s.site.id.kind <;> rfl
-  simp only [suffix, h]; rfl
+  simp only [suffix, h, ByteArray.fastAppend_eq, Meaning.tag, Meaning.cs]
+  rw [appendCompactSize64_prefix _ s.site.id.key.variant]
+  rfl
 
 theorem sign_fields (c sites) : sign c sites = Meaning.signing c sites := by
-  simp only [sign, collect_fields, funext suffix_fields]; rfl
+  have scripts : varBytesVector c.legacy (·.output.scriptPubKey) = Meaning.scripts c := by
+    rw [varBytesVector_bytes]
+    unfold Meaning.scripts
+    induction c.legacy with
+    | nil => rfl
+    | cons x xs ih =>
+      rw [List.foldr_cons, Meaning.each, ih]
+      simp only [appendVarBytes, ByteArray.fastAppend_eq]
+      rfl
+  simp only [sign, collect_fields, scripts, funext suffix_fields]; rfl
 
 theorem plan_fields (f work) : Meaning.Trees f work (plan f work) := by
   refine ⟨identity_fields _, auth_fields _ _, ?_⟩
@@ -98,7 +110,7 @@ theorem Meaning.Trees.realize {f work plan} (tree : Meaning.Trees f work plan)
     | none => rfl
     | some w =>
       simp only [Option.map, Meaning.signing, List.map_map, Function.comp_def,
-        Staged.signatureInput, Meaning.preimage, ByteArray.append_assoc]
+        Staged.signatureInput_eq, Meaning.preimage, ByteArray.append_assoc]
       rfl
 
 /-- Equality of effect fields suffices even with unrelated authorization,

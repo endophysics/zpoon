@@ -4,7 +4,7 @@ import all Init.Data.String.Defs
 public import Zcash.Transaction.Digest.V7.Types
 public import Zcash.Transaction.Digest.V7.Plan
 public import Zcash.Transaction.Digest.V5.Tree
-public import Zcash.Encoding.Fields.Exec
+public import Zcash.Encoding.Fields.CompositionExec
 
 @[expose] public section
 
@@ -14,7 +14,7 @@ open Zcash.Transaction.Digest.V5 (domain branchDomain)
 
 /-- Accumulate contributions directly in source order. -/
 def collect (xs : List α) (put : α → ByteArray) : ByteArray :=
-  xs.foldl (fun out x => out ++ put x) .empty
+  xs.foldl (fun out x => out.fastAppend (put x)) .empty
 
 def count (n : Nat) := appendCompactSize64 .empty n
 def word (x : Nat) := appendLE .empty 4 x
@@ -118,14 +118,18 @@ def auth (branch : Nat) (xs : List (Envelope.Entry Authorization)) : Root :=
 def kindCode : Kind → Nat
   | .legacy => 0 | .pq => 1 | .spend => 2 | .action => 3 | .binding => 4
 
+def suffixSize (s : Signing) : Nat :=
+  compactSizeWidth s.site.id.key.typeId + compactSizeWidth s.site.id.key.variant + s.context.size
+
 def suffix (s : Signing) : Suffix :=
   let site := s.site.id
   let request := (site.key.typeId * 5 + kindCode site.kind) * 65537 + site.index.elim 0 Nat.succ
-  ⟨request, key site.key ++ s.context⟩
+  let taggedType := appendCompactSize64 (ByteArray.emptyWithCapacity (suffixSize s)) site.key.typeId
+  ⟨request, (appendCompactSize64 taggedType site.key.variant).fastAppend s.context⟩
 
 def sign (c : Coins) (sites : List Signing) : SignPlan :=
   let amounts := collect c.legacy fun x => amount x.output.value
-  let scripts := collect c.legacy fun x => frame x.output.scriptPubKey
+  let scripts := varBytesVector c.legacy (·.output.scriptPubKey)
   let pq := collect c.pq fun x => pqOutput x.output
   ⟨⟨.amounts, domain "ZTxTrAmountsHash", .bytes amounts⟩,
    ⟨.scripts, domain "ZTxTrScriptsHash", .bytes scripts⟩,

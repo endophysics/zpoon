@@ -50,20 +50,14 @@ def ItemSource : Block.Item → Prop
       roots = Zcash.Transaction.Digest.V7.Build.plan
         (Zcash.Transaction.Digest.V7.fields joined) none
 
-/-- Per-occurrence message limits, independent of primitive replies. -/
-def ItemFits (budget : Nat) : Block.Item → Prop
+/-- The legacy SHA provider extent and roots-only V7 scope. V5/V6 and V7
+BLAKE capacities are derived from their plans instead of assumed here. -/
+def ItemFits : Block.Item → Prop
   | .old (.preV5 v _ _) =>
       (Zcash.Transaction.Identity.PreV5.originalBytes
         (SupportedBlockProjection.restrictedCursor v)).size ≤ Sha256.Batch.maxInputBytes
-  | .old (.v5 v _) =>
-      Zcash.Transaction.Digest.V5.Staged.WithinLimit (Zcash.Transaction.Identity.V5.tree v) ∧
-      Zcash.Transaction.Digest.V5.Staged.WithinLimit
-        (Zcash.Transaction.AuthorizationCommitment.V5.tree v)
-  | .old (.v6 v _) =>
-      Zcash.Transaction.Digest.V5.Staged.WithinLimit (Zcash.Transaction.Identity.V6.tree v) ∧
-      Zcash.Transaction.Digest.V5.Staged.WithinLimit
-        (Zcash.Transaction.AuthorizationCommitment.V6.tree v)
-  | .v7 _ _ roots => Zcash.Transaction.Digest.V7.Fits roots budget ∧ roots.signing = none
+  | .old (.v5 ..) | .old (.v6 ..) => True
+  | .v7 _ _ roots => roots.signing = none
 
 /-- Independent block output projection and resource requirements. The rows
 are the pure occurrence-indexed digest projections; the two tree requirements
@@ -81,7 +75,7 @@ structure Constructible (sha : Sha256.Interpretation) (q : Block.Input)
   blockBytes : (BlockProjection.originalBlockBytes p.view).size ≤ Sha256.Batch.maxInputBytes
   headerBytes : (BlockProjection.originalHeaderBytes p.view.header).size ≤ Sha256.Batch.maxInputBytes
   itemsSource : ∀ item ∈ p.items, ItemSource item
-  itemsFit : ∀ item ∈ p.items, ItemFits q.budget item
+  itemsFit : ∀ item ∈ p.items, ItemFits item
   transactionTree : TransactionMerkle.TreeSpec sha (b.rows.map Block.Row.txid) b.transactionTree
   authorizationTree : AuthorizationMerkle.TreeSpec Blake2b256.Model.hash
     (b.rows.map Block.Row.authorization) b.authorizationRoot
@@ -104,10 +98,10 @@ theorem pureBuilder_complete {sha q p b} (h : Constructible sha q p b) :
   simp_all
   exact ⟨h.view.symm, h.fingerprint.symm, h.header.symm⟩
 
-private theorem row_complete (sha : Sha256.Interpretation) (job budget : Nat)
-    (item : Block.Item) (i : Nat) (fits : ItemFits budget item) :
+private theorem row_complete (sha : Sha256.Interpretation) (job : Nat)
+    (item : Block.Item) (i : Nat) (fits : ItemFits item) :
     Block.Staged.projectRow (Block.Staged.shaChannel job (Sha256.Batch.ideal sha))
-      (Block.Staged.blakeChannel job Block.Staged.localBlake) job budget (item, i) =
+      (Block.Staged.blakeChannel job Block.Staged.localBlake) job (item, i) =
       .ok (Block.project sha Blake2b256.Model.hash job (item, i)) := by
   open Zcash.Transaction in
   cases item with
@@ -123,38 +117,36 @@ private theorem row_complete (sha : Sha256.Interpretation) (job budget : Nat)
         (⟨i, (Block.Wire.Tx.old v).source, .old t, AuthorizationMerkle.preV5Leaf⟩ : Block.Row))
         (MixedBlockCommitments.Staged.preV5_fields_staged sha v domain bounded))
     | v5 v admission =>
-      obtain ⟨idFit, authFit⟩ := fits
       have id := CommitmentDigestProgress.v5_channel
-        ⟨job,i,0,none,some 5⟩ (Identity.V5.tree v) idFit
+        ⟨job,i,0,none,some 5⟩ (Identity.V5.tree v)
       have auth := CommitmentDigestProgress.v5_channel
-        ⟨job,i,0,none,some 5⟩ (AuthorizationCommitment.V5.tree v) authFit
+        ⟨job,i,0,none,some 5⟩ (AuthorizationCommitment.V5.tree v)
       simp [Block.Staged.projectRow, Block.project, id, auth, Identity.V5.digest,
         AuthorizationCommitment.V5.digest, Except.mapError, bind, Except.bind, pure, Except.pure]
     | v6 v admission =>
-      obtain ⟨idFit, authFit⟩ := fits
       have id := CommitmentDigestProgress.v5_channel
-        (Digest.V6.Staged.scope job i 0 none) (Identity.V6.tree v) idFit
+        (Digest.V6.Staged.scope job i 0 none) (Identity.V6.tree v)
       have auth := CommitmentDigestProgress.v5_channel
-        (Digest.V6.Staged.scope job i 0 none) (AuthorizationCommitment.V6.tree v) authFit
+        (Digest.V6.Staged.scope job i 0 none) (AuthorizationCommitment.V6.tree v)
       simp only [Digest.V6.Staged.scope] at id auth
       simp [Block.Staged.projectRow, Block.project, Digest.V6.Staged.scope, id, auth, Identity.V6.digest,
         AuthorizationCommitment.V6.digest, Except.mapError, bind, Except.bind, pure, Except.pure]
   | v7 original joined roots =>
-    obtain ⟨bound, onlyRoots⟩ := fits
-    have progress := CommitmentDigestProgress.V7.channel ⟨job,i⟩ roots budget bound onlyRoots
+    have progress := CommitmentDigestProgress.V7.channel ⟨job,i⟩ roots roots.required
+      (roots.fits_of_required _ (Nat.le_refl _)) fits
     simp [Block.Staged.projectRow, Block.project, progress, Except.mapError,
       bind, Except.bind, pure, Except.pure]
 
-private theorem rows_complete (sha : Sha256.Interpretation) (job budget : Nat)
-    (items : List Block.Item) (fits : ∀ item ∈ items, ItemFits budget item) (offset : Nat) :
+private theorem rows_complete (sha : Sha256.Interpretation) (job : Nat)
+    (items : List Block.Item) (fits : ∀ item ∈ items, ItemFits item) (offset : Nat) :
     (items.zipIdx offset).mapM
       (Block.Staged.projectRow (Block.Staged.shaChannel job (Sha256.Batch.ideal sha))
-        (Block.Staged.blakeChannel job Block.Staged.localBlake) job budget) =
+        (Block.Staged.blakeChannel job Block.Staged.localBlake) job) =
       .ok ((items.zipIdx offset).map (Block.project sha Blake2b256.Model.hash job)) := by
   induction items generalizing offset with
   | nil => rfl
   | cons item rest ih =>
-    have first := row_complete sha job budget item offset (fits item (by simp))
+    have first := row_complete sha job item offset (fits item (by simp))
     have following := ih (fun x mem => fits x (by simp [mem])) (offset + 1)
     simp [List.zipIdx, first, following, bind, Except.bind, pure, Except.pure]
 
@@ -164,7 +156,7 @@ theorem stagedBuilder_complete {sha q p b} (h : Constructible sha q p b) :
     (BlockProjection.originalBlockBytes p.view) h.blockBytes
   have header := CommitmentDigestProgress.sha_double sha q.job .blockHeader 0
     (BlockProjection.originalHeaderBytes p.view.header) h.headerBytes
-  have rows := rows_complete sha q.job q.budget p.items h.itemsFit 0
+  have rows := rows_complete sha q.job p.items h.itemsFit 0
   have tree := Block.IdealTrees.transaction sha q.job (b.rows.map Block.Row.txid)
   have authTree := Block.IdealTrees.authorization q.job (b.rows.map Block.Row.authorization)
     MixedBlockCommitments.maxPaddedLeaves

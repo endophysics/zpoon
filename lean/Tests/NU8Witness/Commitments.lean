@@ -68,7 +68,7 @@ private theorem projectedRows (sha : Sha256.Interpretation) (b : Bool) :
     Block.project,cbId_eq,cbAuth_eq,spendId_eq,spendAuth_eq,coinRow,spendRow]
 
 theorem constructible (b : Bool) {m : Meaning} (calls : Calls m)
-    (resources : ∀ item ∈ (flight b).plan.items, ItemFits 2000000 item) :
+    (resources : ∀ item ∈ (flight b).plan.items, ItemFits item) :
     Constructible m.sha ⟨⟨(raw b).raw,0,(raw b).raw.size⟩,gen b,2000000,2000000⟩
       (flight b).plan (block b) := by
   refine ⟨rfl,?_,?_,projectedRows m.sha b,?_,?_,?_,?_,?_,resources,transactions calls b,

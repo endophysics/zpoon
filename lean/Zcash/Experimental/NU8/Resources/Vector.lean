@@ -97,7 +97,7 @@ def select (s : Acceptance.State) (plan : MixedShielded.Plan) : Work :=
   let pq := PQ.sourceWork source.remaining (Authorization.PQ.jobs p.proposal).length
   let roots := p.flight.plan.items.filterMap fun i => match i with
     | .old _ => none | .v7 _ _ plan => some plan
-  ⟨source.remaining,Capacity.select source p.flight.plan.items,rows.map shape,state,deploymentSize s,
+  ⟨source.remaining,Capacity.select source,rows.map shape,state,deploymentSize s,
     State.coinMapOperations s.entries.length frames,State.inventoryOperations state,
     Legacy.jobsEventBudget (Authorization.Legacy.jobs p.proposal),
     OldScript.sourceBudget p.request.parameters.epoch rows,pq.1,pq.2,

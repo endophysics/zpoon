@@ -108,7 +108,8 @@ private theorem selected_iff (view : Zcash.Transaction.V5.View) (context : Conte
     | some output =>
       have valid := bounds output (List.mem_of_getElem? outputAt)
       simp [SelectedInputSignatureNodeSpec, selectedInputNode, selectedInputMessage, inputAt, outputAt,
-        selectedInputMessage_iff inputAt outputAt valid.1 valid.2, eq_comm]
+        selectedInputMessage_iff inputAt outputAt valid.1 valid.2, eq_comm,
+        show ∀ n, ByteArray.emptyWithCapacity n = ByteArray.empty from fun _ => rfl]
 
 /-- The checked selection and the independent source relation coincide for
 all six children, including the personalized-empty and coinbase branches. -/

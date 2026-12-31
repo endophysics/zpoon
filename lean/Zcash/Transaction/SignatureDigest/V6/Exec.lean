@@ -39,7 +39,7 @@ def amountsMessage (outputs : List SpentOutput) : ByteArray :=
 /-- Concatenate each checked outer `scriptPubKey` with its own canonical
 CompactSize framing. -/
 def scriptPubKeysMessage (outputs : List SpentOutput) : ByteArray :=
-  outputs.foldl (fun out output => appendVarBytes out output.scriptPubKey) ByteArray.empty
+  varBytesVector outputs (·.scriptPubKey)
 
 /-- Build the selected-input preimage from the original V6 transparent input
 and exactly the same ordinal of the complete resolved-output vector. -/

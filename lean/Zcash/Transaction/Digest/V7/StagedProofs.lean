@@ -321,7 +321,7 @@ theorem Root.fits_iff (bound : Nat) (root : Root) :
 
 theorem fits_iff (plan : Plan) (limit : Nat) :
     Fits plan limit ↔
-      let bound := min limit Batch.maxInputBytes
+      let bound := limit
       (plan.txid.body.Bounded bound ∧ plan.txid.body.size ≤ bound) ∧
       (plan.auth.body.Bounded bound ∧ plan.auth.body.size ≤ bound) ∧
       match plan.signing with
@@ -334,9 +334,54 @@ theorem fits_iff (plan : Plan) (limit : Nat) :
   cases hs : plan.signing <;>
     simp [Fits, fits, hs, Root.fits_iff, List.all_eq_true, and_assoc]
 
+theorem Message.bounded_of_required (m : Message) (limit : Nat) (room : m.required ≤ limit) :
+    m.Bounded limit := by
+  induction m with
+  | bytes => trivial
+  | cat a b ha hb =>
+    obtain ⟨l,r⟩ := Nat.max_le.mp room
+    exact ⟨ha l,hb r⟩
+  | hash _ _ b ih =>
+    obtain ⟨l,r⟩ := Nat.max_le.mp room
+    exact ⟨ih r,l⟩
+
+private theorem root_of_required (r : Root) (limit : Nat) (room : r.required ≤ limit) :
+    r.body.Bounded limit ∧ r.body.size ≤ limit :=
+  ⟨r.body.bounded_of_required _ (Nat.max_le.mp room).2, (Nat.max_le.mp room).1⟩
+
+private theorem suffix_le_required {xs : List Suffix} {x : Suffix} (mem : x ∈ xs) :
+    129 + x.bytes.size ≤ suffixRequired xs := by
+  induction xs with
+  | nil => simp at mem
+  | cons y ys ih =>
+    rw [suffixRequired]
+    rcases List.mem_cons.mp mem with rfl | rest
+    · exact Nat.le_max_left .. 
+    · exact Nat.le_trans (ih rest) (Nat.le_max_right ..)
+
+theorem Plan.fits_of_required (p : Plan) (limit : Nat) (room : p.required ≤ limit) :
+    Fits p limit := by
+  rw [fits_iff]
+  simp only [Plan.required, Nat.max_le] at room
+  refine ⟨root_of_required _ _ room.1.1, root_of_required _ _ room.1.2, ?_⟩
+  have cap := room.2
+  cases hs : p.signing with
+  | none => trivial
+  | some s =>
+    simp only [hs, Option.elim, SignPlan.required, Nat.max_le] at cap
+    exact ⟨root_of_required _ _ cap.1.1, root_of_required _ _ cap.1.2,
+      root_of_required _ _ cap.2.1, fun _ mem => Nat.le_trans (suffix_le_required mem) cap.2.2⟩
+
+theorem Staged.signatureInput_eq (txid amounts scripts pqSpent : Digest) (suffix : Suffix) :
+    Staged.signatureInput txid amounts scripts pqSpent suffix =
+      ByteArray.mk #[0] ++ txid.val ++ amounts.val ++ scripts.val ++ pqSpent.val ++ suffix.bytes := by
+  simp only [signatureInput, ByteArray.fastAppend_eq]
+  rfl
+
 @[simp] theorem signatureInput_size (txid amounts scripts pqSpent : Digest) (suffix : Suffix) :
     (Staged.signatureInput txid amounts scripts pqSpent suffix).size = 129 + suffix.bytes.size := by
-  simp [Staged.signatureInput, txid.property, amounts.property, scripts.property, pqSpent.property]
+  rw [Staged.signatureInput_eq]
+  simp [txid.property, amounts.property, scripts.property, pqSpent.property]
   rfl
 
 /-- Each primitive request emitted by a bounded message uses an input within
@@ -394,7 +439,7 @@ theorem Staged.pureRoot_trace_within (hash : Interpretation) (scope : Scope)
 theorem purePlan_trace_within (hash : Interpretation) (scope : Scope) (plan : Plan)
     (limit : Nat) (within : Fits plan limit) :
     ∀ row ∈ (purePlan hash scope plan).trace,
-      row.request.input.size ≤ min limit Batch.maxInputBytes := by
+      row.request.input.size ≤ limit := by
   have bounds := (fits_iff plan limit).mp within
   have tx := Staged.pureRoot_trace_within hash scope plan.txid _ bounds.1
   have auth := Staged.pureRoot_trace_within hash scope plan.auth _ bounds.2.1
@@ -439,7 +484,7 @@ theorem runPlan_truthful_trace_within (hash : Interpretation) (exchange : Staged
     (truth : ∀ requests, ∃ replies, exchange requests = .ok replies ∧ Batch.Truthful hash requests replies)
     (scope : Scope) (plan : Plan) (limit : Nat) (within : Fits plan limit) :
     ∃ result, runPlan exchange scope plan limit = .ok result ∧
-      ∀ row ∈ result.trace, row.request.input.size ≤ min limit Batch.maxInputBytes :=
+      ∀ row ∈ result.trace, row.request.input.size ≤ limit :=
   ⟨purePlan hash scope plan, runPlan_truthful hash exchange truth scope plan limit within,
     purePlan_trace_within hash scope plan limit within⟩
 

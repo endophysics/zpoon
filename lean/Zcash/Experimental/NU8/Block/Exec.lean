@@ -45,23 +45,19 @@ structure Plan where
   view : Wire.View
   items : List Item
 
-open Zcash.Transaction in
-def oldFits : PlannedTransaction → Bool
-  | .preV5 v _ _ => decide (v.span.length ≤ Sha256.Batch.maxInputBytes)
-  | .v5 v _ => MixedBlockCommitments.Staged.v5Fits (Identity.V5.tree v) &&
-      MixedBlockCommitments.Staged.v5Fits (AuthorizationCommitment.V5.tree v)
-  | .v6 v _ => MixedBlockCommitments.Staged.v5Fits (Identity.V6.tree v) &&
-      MixedBlockCommitments.Staged.v5Fits (AuthorizationCommitment.V6.tree v)
 
 open Zcash.Transaction.Digest in
 def prepare (budget : Nat) : Wire.Tx × Nat → Except Error Item
   | (.old v, i) => do
     let plan ← (MixedBlockProjection.planTransaction i v).mapError (.oldAdmission i)
-    if oldFits plan then return .old plan else .error (.messageLimit i)
+    match plan with
+    | .preV5 view _ _ =>
+      if view.span.length ≤ Sha256.Batch.maxInputBytes then return .old plan
+      else throw (.messageLimit i)
+    | .v5 .. | .v6 .. => return .old plan
   | (.v7 v, i) => do
     let joined ← (V7.decode budget (Wire.Tx.v7 v).source).mapError (.v7 i)
-    let roots := V7.Build.plan (V7.fields joined) none
-    if V7.Fits roots budget then return .v7 v joined roots else .error (.v7 i .budget)
+    return .v7 v joined (V7.Build.plan (V7.fields joined) none)
 
 /-- No provider is in scope until every original occurrence, including the
 last, has passed the same admission and message guards as the pure route. -/

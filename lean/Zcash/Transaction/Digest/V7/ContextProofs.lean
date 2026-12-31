@@ -41,7 +41,9 @@ theorem legacyContext_bytes (input : Transparent.Input) (coin : LegacySpentCoin)
     legacyContext input coin idx = Meaning.point input ++ Meaning.signed coin.output.value ++
       Meaning.sized coin.output.scriptPubKey ++ Meaning.le 4 input.sequence.toNat ++ idx := by
   simp only [legacyContext, outpoint, Meaning.point, Meaning.signed, Meaning.le, Meaning.sized,
-    Meaning.cs, appendUInt32, appendI64, i64Bits, appendVarBytes, ByteArray.fastAppend_eq]
+    Meaning.cs, appendUInt32, appendI64, i64Bits, appendVarBytes, ByteArray.fastAppend_eq,
+    show ∀ n, ByteArray.emptyWithCapacity n = ByteArray.empty from fun _ => rfl,
+    ByteArray.empty_append]
   rw [appendLE_prefix _ 4, appendLE_prefix _ 8, appendCompactSize64_prefix, appendLE_prefix _ 4]
   simp only [ByteArray.append_assoc, Int.reducePow]
 

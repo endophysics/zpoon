@@ -38,7 +38,7 @@ private def actions (p : ActionPlan) : Json :=
 
 /-- The selected job is not inferred from equal points, equal messages or an
 untrusted request identifier. Include the map ordinals and physical intervals. -/
-def request (j : Job) : Json :=
+def requestOwned (j : Job) (binding : Option Json) : Json :=
   let o := j.bundle.owner
   let (pool,revision,body,proofs) : String × String × Json × List Span := match j.bundle with
     | .sapling p => ("sapling","Sapling",sapling p,
@@ -57,7 +57,10 @@ def request (j : Job) : Json :=
     ("proofs",toJson (proofs.map span)),
     ("records",toJson (j.bundle.signed.map fun (s : SignedSite) =>
       [span s.site.record.info,span s.site.record.signature]))]
+  let scope := binding.elim scope (scope.setObjVal! "owner")
   Json.mkObj [("scope",scope),("pool",.str pool),("revision",.str revision),("bundle",body)]
+
+def request (j : Job) : Json := requestOwned j none
 
 private def readWord (j : Json) : Except String Hash32 := do
   let some w := Hash32.ofWireBytes (← decodeHex j) | throw "word"
