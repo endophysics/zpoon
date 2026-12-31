@@ -66,11 +66,23 @@ body and exposes large arrays by file-backed views. Preserve the spool
 while using those views. Optional attempt diagnostics can be abbreviated;
 inspect their retention counts separately from the authorization ledger.
 
+Acceptance campaigns retain each session's physical `.replies.jsonl` beside
+the logical reports. Verification pairs each outcome with its command and
+checks the logical content against the completed frames. Older logical-only
+campaigns require `--legacy-reports` when verifying; this does not authenticate
+a missing commitment record. An inconsistent commitment is a protocol error,
+not a reason to retry a switch.
+
+A rechecked winner has the same source and monetary coordinates as the
+checked contender but can have different generations and SpendAuth tickets.
+Verify the contender against admission and the installed path against its
+fresh replay and the charged journal, including failed attempts.
+
 For an acceptance replacement send `switchBegin`, then ordered
 `switchDetach` handles and `switchBlock` inputs, ending with `switchEnd`
 or `switchCancel`. Use the same session and generation throughout the
 command. No staged input installs a private prefix. `--frame-bytes N`
-selects an input **record** limit; use a larger limit if necessary. If a
+selects an input **record** limit including LF; use a larger limit if necessary. If a
 wrapper hides this option, pass `input_frame_bytes=N` to `Session`. Only
 a valid switch whose staging envelope fits is split. Other requests stay
 one command, so one refusal cannot leave a stray reply for `observe`.

@@ -133,7 +133,7 @@ class ReportConsumers(unittest.TestCase):
 
         def report():
             physical, complete, _ = frames(0, dict(session=7, generation=1, status='ok', progress=1,
-                                                    attempts=[attempt]))
+                                                    attempts=[attempt]), committed=True)
             return next(captured(BytesIO(physical + complete))).body['attempts'][0]
 
         spooled = report()
