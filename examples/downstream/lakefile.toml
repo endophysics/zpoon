@@ -183,6 +183,10 @@ name = "MonetaryPublication"
 allowNonModules = true
 
 [[lean_lib]]
+name = "NativeScriptCapacity"
+allowNonModules = true
+
+[[lean_lib]]
 name = "NU8MonetaryPublication"
 allowNonModules = true
 
