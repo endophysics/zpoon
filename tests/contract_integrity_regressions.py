@@ -173,6 +173,20 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
                 integrity.merge_selected_environment(library, [("Zcash.Worker", other)])
 
+    def test_load_order_does_not_accept_unrelated_private_theorems(self):
+        def loaded(owner):
+            data = export()
+            data["axiom_modules"] = {}
+            name = f"_private.{owner}.0.f.unrelated"
+            data["declarations"][1].update(proof_dependencies=[name], proof_term_hash=owner)
+            helper = declaration(name, "thm", constant("True"))
+            helper.update(home_module=owner, visibility="private", proof_dependencies=["True.intro"], proof_term_hash="123")
+            data["declarations"].append(helper)
+            return data
+
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(loaded("Zcash.One"), [("Zcash.Worker", loaded("Zcash.Two"))])
+
     def test_generated_legacy_equation_does_not_replace_split_interface(self):
         library, worker = export(), export()
         for data in (library, worker):

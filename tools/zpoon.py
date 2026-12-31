@@ -115,6 +115,12 @@ def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
         "claim:action-local:historical-full-io": "Zcash.Runtime.Historical.RedJubjub.historicalLocalAuthorization_installed",
         "claim:action-local:retained-full-io": "Zcash.Chain.Historical.Selection.publishLocalAuthorizationM",
         "claim:action-local:full-authorization": "Zcash.Chain.Historical.Branch.validateWithLocalAuthorizationM_completed",
+        "claim:orchard:selected-check": "Zcash.Primitives.Ironwood.Selected.check_iff",
+        "claim:orchard:selected-proof-span": "Zcash.Primitives.Ironwood.Selected.Accepted.originalSpan",
+        "claim:orchard:selected-sdk-padding": "Zcash.Primitives.Ironwood.Selected.check_sdk_iff",
+        "claim:historical-inventory:publication": "Zcash.Chain.Historical.Monetary.publishFullLocalState_of_authorizer",
+        "claim:nu8-inventory:joint-charged-selection": "Zcash.Runtime.NU8MonetaryPublication.chargedActionSelection",
+        "claim:nu8-inventory:joint-selection": "Zcash.Runtime.NU8MonetaryPublication.jointSelection",
         "claim:action-local:actor-installed": "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_published",
         "claim:action-local:actor-retry": "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_retry",
     }

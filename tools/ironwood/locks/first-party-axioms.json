@@ -65,6 +65,10 @@
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
+  "Zcash.Chain.Historical.Ironwood.LocalOpened.modern": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Chain.Historical.Ironwood.LocalOpened.net": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
@@ -127,6 +131,9 @@
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
+  "Zcash.Chain.Historical.Ironwood.localCreatorAuthorization": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Chain.Historical.Ironwood.localCreatorProof": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
@@ -145,10 +152,245 @@
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
+  "Zcash.Chain.Historical.Ironwood.retainedAuthorizedCreatorOpening": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Chain.Historical.Lifecycle.composePoseidon": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalObserved": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalObserved.installation": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity._sizeOf_1": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity._sizeOf_inst": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.action": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.casesOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.compatible": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.ctorIdx": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.mk": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.mk._flat_ctor": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.mk.inj": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.mk.injEq": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.mk.noConfusion": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.mk.sizeOf_spec": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.noConfusion": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.noConfusionType": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.rec": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.recOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalOpeningSecurity.sapling": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalReplay": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.FullLocalSelected": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.JointActionSite": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.JointActionSite.casesOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.JointActionSite.certified": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.JointActionSite.rec": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.JointActionSite.recOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.JointActionSite.recorded": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity._sizeOf_1": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity._sizeOf_inst": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.casesOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.ctorIdx": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.exclusions": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.family": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.linked": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.mk": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.mk._flat_ctor": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.mk.inj": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.mk.injEq": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.mk.noConfusion": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.mk.sizeOf_spec": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.noConfusion": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.noConfusionType": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.rec": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.recOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.LocalActionOpeningSecurity.residual": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.ReplaySelected": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.actionOpened_of_fullLocal": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.actionOpened_of_local": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.authorizedFamily_of_fullLocal": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.blockOpenings_of_fullLocal": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.publishFullLocal": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.publishFullLocalState": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.publishFullLocalState_of_authorizer": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.publishNative": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.publishSelectedRefused": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Chain.Historical.Selection.publishLocalAuthorizationM": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
@@ -221,6 +463,14 @@
   ],
   "Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.FormalUse.recOn": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Experimental.NU8.Monetary.action_local_aggregate_at": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Experimental.NU8.Monetary.action_v7_local": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
   "Zcash.Pools.Orchard.Statement.Ironwood.Agreement": [
     "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
@@ -566,7 +816,55 @@
   "Zcash.Primitives.Ironwood.Parameters.Accepts": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
+  "Zcash.Primitives.Ironwood.Parameters.Accepts.eq_1": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Parameters.AcceptsWith": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Parameters.AcceptsWith.eq_1": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Parameters.AcceptsWith.span": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Parameters.acceptsWith_exact": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Parameters.checkWith_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Parameters.checkWith_iff._simp_1_4": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Primitives.Ironwood.Parameters.check_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Selected.Accepted": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Selected.Accepted.eq_1": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Selected.Accepted.originalSpan": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Selected.check_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Selected.check_iff._simp_1_3": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Selected.check_sdk_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Selected.postNu63_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Primitives.Ironwood.Selected.sdk_accepts_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.Historical.BranchProbe.attemptWithLocalAuthorization_installed": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Runtime.Historical.RedJubjub.historicalLocalAuthorization_installed": [
@@ -584,16 +882,235 @@
   "Zcash.Runtime.NU8LocalAction.localInput": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
-  "Zcash.Snark.DeployedAcceptsBytes.congr_simp": [
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalExtraction": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws._sizeOf_1": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws._sizeOf_inst": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.casesOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.checker": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.configured": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.ctorIdx": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.domain": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.extract": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.keys": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.mk": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.mk._flat_ctor": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.mk.inj": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.mk.injEq": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.mk.noConfusion": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.mk.sizeOf_spec": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.noConfusion": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.noConfusionType": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.openings": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.pedersen": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.rec": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalLaws.recOn": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn._sizeOf_1": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn._sizeOf_inst": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.action": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.casesOn": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.completed": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.ctorIdx": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.full": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.mk": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.mk._flat_ctor": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.mk.inj": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.mk.injEq": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.mk.noConfusion": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.mk.sizeOf_spec": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.noConfusion": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.noConfusionType": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.out": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.rec": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.recOn": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.same": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.JointHistoricalReturn.sapling": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.actionSelectionLaws": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.chargedActionSelection": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.jointHistoricalObserved": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.jointHistoricalReader": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.jointHistoricalReader._proof_1": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.jointHistoricalReader._proof_2": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.jointHistoricalReader._proof_3": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.jointHistoricalReader_selected": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Runtime.NU8MonetaryPublication.jointSelection": [
+    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
   "Zcash.Snark.DeployedAcceptsBytes.eq_1": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Snark.DeployedAcceptsRawBytes.eq_1": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.Finished.FullActions": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.Finished.Source.authorizedActions": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.Finished.Source.selectedAuthorizationAt": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.FormalUse": [
@@ -644,10 +1161,16 @@
   "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.formal": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
+  "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.formalPostNu63": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
   "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.localSignatures": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.localVerification": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.logicalArity": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.supported": [
@@ -657,6 +1180,15 @@
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.LocalDecision.check_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalDecision.check_invalid_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalDecision.check_postNu63_iff": [
+    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalDecision.check_unsupported_iff": [
     "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.Replay.runInput_iff": [

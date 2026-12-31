@@ -496,7 +496,8 @@ _NU8_RECOVERY_OPERATIONS = frozenset({"Zcash.Experimental.NU8.Economics.LocalRec
 _NU8_HEADER_OPERATIONS = _NU8_LOCAL_OPERATIONS | _NU8_RECOVERY_OPERATIONS | {
     "Zcash.Experimental.NU8.Acceptance.ProtocolEquihash",
 }
-_HISTORY_RECOVERY_APIS = {
+_HISTORY_LOCAL_STATE = frozenset({"Zcash.Validation.Historical.LocalStateExec"})
+_HISTORY_RECOVERY_APIS = _HISTORY_LOCAL_STATE | {
     "Zcash.Validation.Historical.ConcretePedersen",
     "Zcash.Validation.Historical.RecoveryKeys",
     "Zcash.Validation.Historical.RecoveryLocal",
@@ -514,7 +515,7 @@ _SAPLING_SIGNATURE = frozenset({"Zcash.Primitives.RedJubjub"})
 # neither SDK readback nor historical correspondence proofs are admitted.
 _ACTION_CODEC = frozenset({"Zcash.Validation.Historical.Pallas.Realization", "Zcash.Primitives.RedPallas.Exec"})
 _SAPLING_SIGNATURE_USERS = {
-    "Zcash.Exec", "Zcash.Runtime.Historical.BranchMain",
+    "Zcash.Exec",
     "Zcash.Chain.Historical.BranchExec", "Zcash.Chain.Historical.SelectionExec",
     "Zcash.Chain.Historical.SproutExec", "Zcash.Chain.Historical.ScriptLocalExec",
     "Zcash.Chain.Historical.Witness.ObserverExec",
@@ -534,7 +535,22 @@ _NU8_BATCH_APIS = _SAPLING_SIGNATURE | {
 }
 _PALLAS_PROOF_CONSUMERS = {
     **dict.fromkeys(_SAPLING_SIGNATURE_USERS, _SAPLING_SIGNATURE | _ACTION_CODEC),
-    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC,
+    # The receipt-free dispatcher may cross into a concrete producer, but
+    # neither workers nor the dispatcher may otherwise import its proofs.
+    "Zcash.Validation.Historical.LocalStateExec": {
+        "Zcash.Validation.Historical.LocalTrees",
+        "Zcash.Validation.Historical.LocalSaplingRecovery",
+        "Zcash.Validation.Historical.LocalIronwoodRecovery",
+    },
+    "Zcash.Pools.Orchard.Recovery.LocalExec": {"Zcash.Pools.Orchard.Recovery.Local"},
+    "Zcash.Runtime.Historical.MixedBlockMain": _HISTORY_LOCAL_STATE,
+    "Zcash.Runtime.Historical.BranchMain": _HISTORY_LOCAL_STATE | _SAPLING_SIGNATURE | _ACTION_CODEC | {
+        "Zcash.Validation.Historical.ConcretePedersen",
+        "Zcash.Validation.Historical.SinsemillaExchange",
+    },
+    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC | {
+        "Zcash.Validation.Historical.SinsemillaExchange",
+    },
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
     "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC | {
@@ -549,10 +565,12 @@ _PALLAS_PROOF_CONSUMERS = {
     },
     "Zcash.Runtime.NU8EconomicsProbe": _NU8_RECOVERY_OPERATIONS,
     "Zcash.Experimental.NU8.Selection.Exec": _NU8_BATCH_APIS | _ACTION_CODEC,
-    "Zcash.Runtime.NU8AcceptanceProbe": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC,
-    "Zcash.Runtime.NU8SelectionMain": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC,
-    "Zcash.Runtime.NU8Pallas.Transition": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC | {"Zcash.Experimental.NU8.Acceptance.Pallas"},
-    "Zcash.Runtime.NU8Pallas.Qualify": _NU8_LOCAL_OPERATIONS | _SAPLING_SIGNATURE | _ACTION_CODEC | {
+    "Zcash.Runtime.NU8AcceptanceProbe": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC | _HISTORY_LOCAL_STATE,
+    "Zcash.Runtime.NU8SelectionMain": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC | _HISTORY_LOCAL_STATE,
+    "Zcash.Runtime.NU8Pallas.Transition": _NU8_HEADER_OPERATIONS | _NU8_BATCH_APIS | _ACTION_CODEC | _HISTORY_LOCAL_STATE | {
+        "Zcash.Experimental.NU8.Acceptance.Pallas",
+    },
+    "Zcash.Runtime.NU8Pallas.Qualify": _NU8_LOCAL_OPERATIONS | _SAPLING_SIGNATURE | _ACTION_CODEC | _HISTORY_LOCAL_STATE | {
         "Zcash.Experimental.NU8.Acceptance.Pallas",
     },
 }
