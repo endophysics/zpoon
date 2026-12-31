@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Check historical authorization routes on the captured H420–426 suffix.
+"""Check authorization and local state on the configured historical prefix.
 
-The workers accept only checked genesis, so replay the captured H1–419 bootstrap
-once per worker session. Reuse both mined signature controls, the mined H421
-proof control and the retained sibling; do not mine or build anything here.
+The retained contender starts at H407 and crosses both circuit revisions.
+Use captured source bytes, plus four same-parent headers from --retarget-block.
 """
 
 import argparse
+from hashlib import sha256
 from os import environ
 from pathlib import Path
 import subprocess
@@ -33,6 +33,12 @@ PROOF_INVALID = 'local-ironwood-invalid'
 LAST = 426
 HEIGHTS = range(BOUNDARY, LAST + 1)
 SAPLING = 6
+START = 407
+STATE_JOBS = {4, 7, 8, 9, 10, 12, 16, 17}
+LOCAL_FLAGS = ('--local-sapling', FULL_FLAG, '--local-state-trees', '--local-coinbase-recovery')
+# Full 564-byte independent decryptions of V4 outputs (native returns only summaries).
+V4_PLAINTEXT = {105: '100f6152594473b2fb1c3311a2605a18a0e177047914a1331a6749ade104c72b',
+                106: '3f7241d01bc55b52c72b7481272a3f753dc7a843f65b48d2cedccead543dd2b2'}
 PROOF_NEGATIVE_SHA = 'a728562d3b51165345ab573bda1541831a83c6f01d1b9f11518910b5943a47ec'
 
 
@@ -70,7 +76,7 @@ def prepare(run, proof_negative, profile, last):
     return init, originals, proof_negative.read_bytes()
 
 
-def prepare_full(run, originals, proof):
+def prepare_full(run, originals, proof, controls, miner):
     good = originals['h421']
     proof, _, _ = bind_mutation(good, negative_template(good), proof)
     signed = mined_signature_controls(originals, run / 'signature-controls')
@@ -91,18 +97,36 @@ def prepare_full(run, originals, proof):
               wanted, f'H{height} original wire version, pool, and ordered row coverage')
     require(any(j['kind'] == SAPLING for j in original_jobs(originals['h426'])), 'joint H426 Sapling scope')
 
-    parents = tip(originals['h419'])
-    fork = {}
-    for h in HEIGHTS:
-        f = originals[f'h{h}']
-        data = (run / 'fork' / f'fast{h}.raw').read_bytes()
-        block = read_original(data)
-        equal(block.parent_hash, parents, f'fast{h} original fork ancestry')
-        require(body(data) == body(raw(f)), f'fast{h} genuine signed transaction bodies')
-        require(block.block_hash != tip(f), f'fast{h} must be a distinct occurrence')
-        fork[h] = replace_source(f | {'request': f['request'] | {'id': f'fast{h}'}}, data)
-        parents = block.block_hash
-    return negatives, fork
+    def sibling(label, height, data, delay=0):
+        original = originals[f'h{height}']
+        path = controls / f'{label}.raw'
+        parent = only(rows(original), 13)['job']
+        expected = header(raw(original))
+        if miner is not None:
+            controls.mkdir(exist_ok=True, parents=True)
+            unmined = controls / f'{label}.input'
+            unmined.write_bytes(data)
+            subprocess.run([miner, '--retarget-block', unmined, parent['parentHash'], parent['history']['root'],
+                            str(expected.time + delay), f'{expected.bits:08x}', path], timeout=600, check=True)
+        mined = path.read_bytes()
+        block = read_original(mined)
+        equal((block.parent_hash, header(mined).time, header(mined).bits),
+              (parent['parentHash'], expected.time + delay, expected.bits), label + ': parent and target')
+        require(body(mined) == body(data), label + ': original transaction extent')
+        require(block.block_hash != tip(original), label + ': distinct sibling')
+        return replace_source(original | {'request': original['request'] | {'id': label}}, mined)
+
+    incumbent = sibling('incumbent407', START, raw(originals['h407']), 1)
+    for name, height, field in [('original-signature', 407, 'bindingSig'), ('fixed-proof', 415, 'proof')]:
+        changed = mutation(originals, height, 1, 'orchard', field, name)
+        negatives[name] = sibling(name, height, raw(changed))
+    # Only the outgoing authenticator is damaged. Require a local recovery
+    # refusal, not a later rejection at Action proof or header verification.
+    data = bytearray(raw(originals['h420']))
+    end = source(originals['h420'])[0, 'ironwood']['actions'][0]['outCiphertext']['location'][1]
+    data[end - 1] ^= 1
+    negatives['outgoing'] = sibling('outgoing', 420, bytes(data))
+    return negatives, incumbent
 
 
 def bound_jobs(original, frame, history=None):
@@ -117,15 +141,15 @@ def bound_jobs(original, frame, history=None):
 
 
 def removed(job):
-    return job['kind'] == SAPLING or (job['height'] >= BOUNDARY and job['kind'] in FULL)
+    return job['kind'] == SAPLING or job['kind'] in FULL or job['kind'] in STATE_JOBS
 
 
 def forbid_authorization(jobs):
     require(not any(removed(j) or j['kind'] in NEW for j in jobs),
-            'disabled native Action proof/signature or Sapling batch job requested in full-local session')
+            'covered authorization, tree or recovery job requested in full-local session')
 
 
-def native_residual(channel, init, originals, negatives, fork, reference):
+def native_residual(channel, init, originals, negatives, incumbent, reference):
     def ask(command, **fields):
         if command == 'execute':
             forbid_authorization(fields['jobs'])
@@ -150,25 +174,21 @@ def native_residual(channel, init, originals, negatives, fork, reference):
     hello = ask('hello')
     equal([hello['outcome'], hello['profileId'], hello['profileSha256']],
           ['ok', init['profileId'], init['profileSha256']], 'guarded native provider profile')
-    healthy, alternative, bad = {}, {}, {}
-    older = originals['h415']
-    old = only(rows(deliver(older, original_jobs(older))), 11)
-    equal([old['proofs'], old['actionAuthorization']['revision']], [1, 'fixedPostNu62'],
-          'older original Orchard remains natively verified')
-    history = None
-    for h in HEIGHTS:
+    healthy, bad = {}, {}
+    alternative = deliver(incumbent, bound_jobs(originals['h407'], incumbent))
+    for h in range(START, LAST + 1):
         original = originals[f'h{h}']
         healthy[h] = deliver(original, original_jobs(original))
         if h in (420, 421):
             equal(rows(healthy[h]), [r for r in rows(reference[h - BOUNDARY]) if not removed(r['job'])],
                   f'H{h} independent provider agrees on every remaining verdict')
-        f = fork[h]
-        alternative[h] = deliver(f, bound_jobs(original, f, history))
-        history = only(rows(alternative[h]), 9)['history']
-    for label, h in [('binding-auth', 420), ('foreign', 420), ('proof', 421), ('spend-auth', 424)]:
+    for label, h in [('original-signature', 407), ('fixed-proof', 415), ('outgoing', 420),
+                     ('binding-auth', 420), ('foreign', 420), ('proof', 421), ('spend-auth', 424)]:
         original, candidate = originals[f'h{h}'], negatives[label]
         plans = bound_jobs(original, candidate)
         checked = deliver(candidate, plans)
+        if label == 'original-signature':
+            check_mined_signature(original, checked, only(rows(original), 11)['job'] | {'kind': 18})
         if label in SIGNATURE_CONTROLS:
             _, tx, kind, _ = SIGNATURE_CONTROLS[label]
             combined = next(j for j in plans if j['txIndex'] == tx and FULL.get(j['kind'], (None, None))[1] == kind)
@@ -184,9 +204,53 @@ def exact_full_sites(original, frame, jobs, reply):
     residual = [j for j in jobs if not removed(j)]
     forbid_authorization(reply['receiptJobs'])
     equal(reply['receiptJobs'], residual, 'worker requested every remaining job in original order')
-    action = [j for j in jobs if j['height'] >= BOUNDARY and j['kind'] in FULL]
+    equal([reply['treeOperations'], reply['coinbaseRecovery']], ['local', 'local'], 'both state operations selected')
+    action = [j for j in jobs if j['kind'] in FULL]
     check_action_sites(frame, reply['localAction'], original, action, signaturePolicy='local-redpallas')
     sapling_sites(frame, original, reply['localSapling'])
+
+
+def state_outputs(original, reply):
+    receipts = rows(original)
+    height = receipts[0]['job']['height']
+    equal(reply['localStateJobs'], [r['job'] for r in receipts if r['job']['kind'] in STATE_JOBS],
+          'ordered locally produced state operations')
+    pools = {7: 'sapling', 12: 'orchard', 16: 'ironwood'}
+    paid = {'sapling': [], 'ironwood': []}
+    expected = []
+    for r in receipts:
+        k = r['job']['kind']
+        if k in pools:
+            pool = pools[k]
+            tree = reply['installed']['saplingTree'] if k == 7 else reply['modern']['pools'][pool]
+            equal([tree['root'], tree['frontier']], [r[pool + 'Root'], r[pool + 'Frontier']],
+                  f'H{height} exact {pool} append')
+        elif k == 4:
+            equal([reply['sproutCompletion'][f] for f in ('root', 'frontier')],
+                  [r['sproutRoot'], r['sproutFrontier']], 'global Sprout append')
+        elif k == 8:
+            equal(reply['sproutCompletion']['trace'], r['anchorTrace'], 'original Sprout interstitial order')
+        elif k == 9:
+            equal([reply['installed']['historyRoot'], reply['installed']['historyLeaves']],
+                  [r['history']['root'], r['history']['leafCount']], 'installed history root and count')
+        elif k in (10, 17):
+            pool = 'sapling' if k == 10 else 'ironwood'
+            paid[pool].extend(r['recoveredOutputs'])
+            for i, out in enumerate(r['recoveredOutputs']):
+                sdk = None if height < 108 else r[pool + 'Recovery'][i]['sdkPlaintext']
+                expected.append((pool, out, sdk))
+    for pool, outputs in paid.items():
+        equal(reply[pool + 'Recovered'], outputs, f'H{height} {pool} coinbase payouts')
+    for note, (pool, out, sdk) in zip(reply['localCoinbaseNotes'], expected, strict=True):
+        plain = bytes.fromhex(note['plaintext'])
+        equal((note['pool'], note['index'], note['version'], len(plain)),
+              (pool, out['outputIndex'], out['plaintextVersion'], 564), 'full ordered coinbase plaintext')
+        equal((plain[0], plain[1:12].hex(), int.from_bytes(plain[12:20], 'little')),
+              (out['plaintextVersion'], out['recipient'][:22], out['value']), 'coinbase release from authenticated bytes')
+        if height in V4_PLAINTEXT:
+            equal(sha256(plain).hexdigest(), V4_PLAINTEXT[height], 'V4 original plaintext including memo')
+        if sdk is not None:
+            equal(plain.hex(), sdk, 'independent SDK full plaintext')
 
 
 def historical(channel, init, originals, healthy, bad):
@@ -205,18 +269,13 @@ def historical(channel, init, originals, healthy, bad):
               [request, frame['receivedAt'], previous['installed']], 'historical original and parent ownership')
         return reply
 
-    for h in range(1, BOUNDARY):
-        original = originals[f'h{h}']
-        frame = frame_with(original, [r for r in rows(original) if not removed(r['job'])])
-        reply = submit(frame, trace=h == 415)
-        equal(reply['status'], 'ok', f'captured historical bootstrap H{h}')
-        installed(reply, frame)
-        if h == 415:
-            exact_full_sites(original, frame, original_jobs(original), reply)
-        previous = reply
-
     controls = {
-        420: [('binding-auth', 'signature-invalid', SIGNATURE_INVALID,
+        407: [('original-signature', 'signature-invalid', SIGNATURE_INVALID,
+               dict(txIndex=1, pool='orchard', role='binding', ordinal=None))],
+        415: [('fixed-proof', 'proof-invalid', PROOF_INVALID, dict(txIndex=1, pool='orchard'))],
+        420: [('outgoing', 'complete', 'local-coinbase-recovery',
+               dict(pool='ironwood', index=0, operation='out', completedCalls=1)),
+              ('binding-auth', 'signature-invalid', SIGNATURE_INVALID,
                dict(txIndex=0, pool='ironwood', role='binding', ordinal=None)),
               ('foreign', 'signature-invalid', SIGNATURE_INVALID,
                dict(txIndex=0, pool='ironwood', role='spend-auth', ordinal=0))],
@@ -224,7 +283,7 @@ def historical(channel, init, originals, healthy, bad):
         424: [('spend-auth', 'signature-invalid', SIGNATURE_INVALID,
                dict(txIndex=1, pool='orchard', role='spend-auth', ordinal=1))],
     }
-    for h in HEIGHTS:
+    for h in range(1, LAST + 1):
         original = originals[f'h{h}']
         if h in controls:
             before = channel.ask(SNAPSHOT)
@@ -238,13 +297,16 @@ def historical(channel, init, originals, healthy, bad):
                       ['refused', kind, code, detail, True, []], label + ': exact local refusal')
                 equal(reply['receiptJobs'], original_jobs(frame), label + ': refusal on the residual schedule')
                 equal(channel.ask(SNAPSHOT), before, label + ': complete installed state unchanged')
-        frame = healthy[h]
-        reply = submit(frame)
+        frame = healthy[h] if h >= START else frame_with(original, [r for r in rows(original) if not removed(r['job'])])
+        trace = h >= START or any(j['kind'] in (*FULL, 8, 10, 17) for j in original_jobs(original))
+        reply = submit(frame, trace)
         equal([reply['status'], reply['preparedJobs'], reply['pureFinish']],
               ['ok', original_jobs(original), PURE_OK], f'H{h} staged/pure healthy continuation')
         installed(reply, original)
         exact_full_sites(original, frame, original_jobs(original), reply)
-        seen[h] = {k: reply[k] for k in ('installed', 'modern')}
+        state_outputs(original, reply)
+        if h >= BOUNDARY:
+            seen[h] = {k: reply[k] for k in ('installed', 'modern')}
         previous = reply
     return seen
 
@@ -376,13 +438,12 @@ def retained(channel, init, originals, healthy, alternative, bad):
     state = channel.ask()
     equal([state['status'], state['height'], state['tip']], ['initialized', 0, init['block']['hash']], 'branch genesis')
     trace = {}
-    for h in range(1, BOUNDARY):
+    for h in range(1, START):
         f = originals[f'h{h}']
         frame = frame_with(f, [r for r in rows(f) if not removed(r['job'])])
-        state = channel.ask(dict(op='advance', generation=state['generation'], observe=False, blocks=[frame]), retain=h == 415)
+        state = channel.ask(dict(op='advance', generation=state['generation'], observe=False, blocks=[frame]), retain=False)
         equal([state['status'], state['height'], state['tip']], ['ok', h, tip(f)], f'retained original bootstrap H{h}')
-        if h == 415:
-            trace[state['generation']] = f, frame, original_jobs(f)
+        trace[state['generation']] = f, frame, original_jobs(f)
 
     state = state | {'revision': 0}
 
@@ -407,7 +468,7 @@ def retained(channel, init, originals, healthy, alternative, bad):
         equal(picked['rank'], rank, 'greatest work selected the competing original occurrence')
         equal(picked['progress'], 0, 'planning did not publish')
         best = next(t for t in picked['checked'] if t['rank'] == rank)
-        equal(best['cut'], BOUNDARY - 1, 'common native prefix kept rather than relabelled')
+        equal(best['cut'], START - 1, 'common checked prefix before both revision boundaries')
         expected = max(int(t['work']) for t in picked['checked'] if t['status'] == 'checked')
         equal(int(best['work']), expected, 'greatest eligible retained work')
         return picked, best
@@ -422,27 +483,25 @@ def retained(channel, init, originals, healthy, alternative, bad):
             trace[ordinal] = item
         return out
 
-    good = healthy[420]
-    old = originals['h420']
+    good = alternative
+    old = originals[f'h{START}']
     rank, checked = receive(good, 0)
-    ref = old, good, original_jobs(old)
+    ref = old, good, bound_jobs(old, good)
     trace[checked['generation']] = ref
     active = publish(rank, [ref])
-    for name, parent, reason in [('proof', rank, PROOF_INVALID), ('binding-auth', 0, SIGNATURE_INVALID)]:
-        _, refusal = receive(bad[name], parent, status='rejected')
-        equal([refusal['failure'], refusal['tip'], refusal['state']],
-              [dict(stage='finish', reason=reason), active['tip'], active['state']],
-              f'{name} refusal retains the installed branch and its complete state')
-
-    path, parent, history = [], 0, None
-    for h in HEIGHTS:
-        old, nxt = originals[f'h{h}'], alternative[h]
-        jobs = bound_jobs(old, nxt, history)
+    path, parent = [], 0
+    for h in range(START, LAST + 1):
+        if h in (407, 415):
+            name, reason = ('original-signature', SIGNATURE_INVALID) if h == 407 else ('fixed-proof', PROOF_INVALID)
+            _, refusal = receive(bad[name], parent, status='rejected')
+            equal([refusal['failure'], refusal['tip'], refusal['state']],
+                  [dict(stage='finish', reason=reason), active['tip'], active['state']],
+                  f'{name} refusal retains the installed branch and its complete state')
+        old, nxt = originals[f'h{h}'], healthy[h]
         parent, checked = receive(nxt, parent)
-        item = old, nxt, jobs
+        item = old, nxt, original_jobs(old)
         path.append(item)
         trace[checked['generation']] = item
-        history = only(rows(nxt), 9)['history']
     picked, _ = select(parent)
     stopped = issue('workPublish', 'blocked', owner=[picked['generation'], picked['revision']],
                     budget=1, observe=True)
@@ -453,8 +512,7 @@ def retained(channel, init, originals, healthy, alternative, bad):
     expected = total_work([header(raw(f)).bits for _, f, _ in path]) - total_work([header(raw(good)).bits])
     equal(int(replaced['work']) - int(active['work']), expected, 'independent source header work delta')
     equal(replaced['height'], LAST, 'selected joint-local tip height')
-    observe_original_state(replaced['state'], init,
-                           [*(originals[f'h{h}'] for h in range(1, BOUNDARY)), *(f for _, f, _ in path)])
+    observe_original_state(replaced['state'], init, [originals[f'h{h}'] for h in range(1, LAST + 1)])
     for pool in ('sapling', 'orchard', 'ironwood'):
         require(replaced['state']['maps'][pool + 'Nullifiers'], f'nonempty installed {pool} state')
     return trace, replaced['tip']
@@ -465,7 +523,7 @@ def check_trace(path, expected):
     for row in records(path):
         issuance = row.get('issued')
         if issuance not in expected:
-            require(issuance is None or row['height'] < BOUNDARY, 'unexpected successful retained authorization')
+            require(issuance is None, 'unexpected successful retained authorization')
             continue
         require(issuance not in seen, 'duplicate retained authorization occurrence')
         seen.add(issuance)
@@ -490,8 +548,11 @@ def exercise(args, init, originals, proof, full_fixtures):
     history = [str(x) for x in (args.history, args.sha, args.blake)]
     tail = [*FLAGS, str(initialization), '--note-tree', str(gate)]
 
+    local_ops = out / 'local-operations.txt'
+
     def wire_session(label, command):
-        return Wire(out / label, command, env=env, timeout=args.timeout).open()
+        worker = env | {'ZPOON_ACTION_GATE_LOG': str(local_ops)} if label.endswith('-full') else env
+        return Wire(out / label, command, env=worker, timeout=args.timeout).open()
 
     if full_fixtures is not None:
         branch = [str(x) for x in (args.branch, args.sha, args.blake, gate, initialization, 'local')]
@@ -516,17 +577,19 @@ def exercise(args, init, originals, proof, full_fixtures):
     result = dict(status='ok', defaultTip=default_tip, proofOnlyTip=proof_only_tip)
 
     if full_fixtures is not None:
-        negatives, fork = full_fixtures
+        negatives, incumbent = full_fixtures
         with wire_session('native-residual', [*native, '--without-sapling-batch', GUARD]) as channel:
-            healthy, alternative, bad = native_residual(channel, init, originals, negatives, fork, reference)
-        with wire_session('historical-full', [*history, '--local-sapling', FULL_FLAG, *tail]) as channel:
+            healthy, alternative, bad = native_residual(channel, init, originals, negatives, incumbent, reference)
+        with wire_session('historical-full', [*history, *LOCAL_FLAGS, *tail]) as channel:
             full = historical(channel, init, originals, healthy, bad)
         with wire_session('historical-compare', [*history, '--compare-ironwood', *tail]) as channel:
             comparison(channel, init, originals, reference, full)
-        with wire_session('retained-full', [*branch, '--local-sapling', FULL_FLAG]) as channel:
+        with wire_session('retained-full', [*branch, *LOCAL_FLAGS]) as channel:
             trace, retained_tip = retained(channel, init, originals, healthy, alternative, bad)
         check_trace(out / 'retained-full' / 'stderr', trace)
-        result.update(historicalTip=full[LAST]['modern']['tip'], retainedTip=retained_tip)
+        require(not local_ops.exists() or set(local_ops.read_text().splitlines()) <= {'--script-primitive-lines'},
+                'local state route called a native tree provider')
+        result.update(historicalTip=full[LAST]['modern']['tip'], retainedTip=retained_tip, retainedCut=START - 1)
     ops = set(operations.read_text().splitlines())
     require(ops and ops <= {'--script-primitive-lines', '--note-tree-lines', '--sapling-tree-lines'},
             'worker child provider made an out-of-scope request')
@@ -539,6 +602,8 @@ def main():
         parser.add_argument('--' + name, type=lambda s: Path(s).resolve())
     for name in ('local-action-run', 'proof-negative'):
         parser.add_argument('--' + name, required=True, type=lambda s: Path(s).resolve())
+    parser.add_argument('--historical-controls', type=Path, help='captured H407/H415/H420 --retarget-block siblings')
+    parser.add_argument('--mine', type=Path, help='generate fresh siblings using historical-nu5-fixture')
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument('--prepare-only', action='store_true', help='check the captured original-byte inputs without launching any actors')
     scope.add_argument('--default-and-proof-only', action='store_true',
@@ -553,7 +618,9 @@ def main():
             parser.error('full execution also needs --branch')
     last = BOUNDARY + 1 if args.default_and_proof_only else LAST
     init, originals, proof = prepare(args.local_action_run, args.proof_negative, args.profile, last)
-    full_fixtures = None if args.default_and_proof_only else prepare_full(args.local_action_run, originals, proof)
+    controls = args.historical_controls or args.local_action_run / 'historical-controls'
+    full_fixtures = None if args.default_and_proof_only else prepare_full(args.local_action_run, originals, proof,
+                                                                        controls, args.mine)
     if args.prepare_only:
         negatives, _ = full_fixtures
         print(wire(dict(status='prepared', prefix=BOUNDARY - 1, last=LAST, negatives=sorted(negatives))), end='')

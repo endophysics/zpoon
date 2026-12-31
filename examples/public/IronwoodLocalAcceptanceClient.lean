@@ -17,9 +17,11 @@ example {p backend keys script localSprout c x} {ok : Checked c x}
       ∀ {site}, site ∈ inventory.val →
         (input site.source site.plan).Accepted postNu63 := by
   obtain ⟨out, same, attached, source⟩ := validateWithLocalIronwoodM_source exchanges done
-  obtain ⟨inventory, localProofs, _⟩ := source.actionPresent (by decide)
+  obtain ⟨inventory, localProofs, checked⟩ := source.actionPresent (by decide)
+  have proofOnly := (LocalAuthorization.runFor_policy (full := false) checked).1
   exact ⟨out, same, inventory, localProofs, by simpa [localProofs] using attached,
-    congrArg MixedBlockValidation.Accepted.after same.symm, fun {site} _ => site.formal⟩
+    congrArg MixedBlockValidation.Accepted.after same.symm,
+    fun {site} member => site.formalPostNu63 (inventory.modern proofOnly member)⟩
 
 /-- The selected winner's fresh suffix is from the retained parent. Its
 formal local-use relation uses the same installed result as the worker. -/

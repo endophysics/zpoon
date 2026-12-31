@@ -846,6 +846,19 @@ private theorem finishBound {send history note sapling hash sinsemilla tree}
   intro after
   exact liftedDone _
 
+/-- Staged completion for an explicit receipt schedule and checked Sprout
+selection, without changing which upstream roles authorized that schedule. -/
+theorem finishFor {send history note sapling hash sinsemilla tree}
+    (blake : BlakeReplies (failure := failure) hash send) (historyLaw : HistoryReplies hash history)
+    (action : NoteReplies sinsemilla note) (pedersen : SaplingReplies tree sapling) (mode j n scope rows)
+    (sprout : Option (MixedBlockValidation.SproutReady scope)) :
+    Success (MixedBlockValidation.finishForM mode send history note sapling j n scope rows sprout)
+      (MixedBlockValidation.finishForM mode (m := Id) (Blake2b256.Batch.ideal hash) (historyExchange hash)
+        (NoteTreeStaged.idealExchange sinsemilla) (SaplingTreeStaged.idealExchange tree) j n scope rows sprout) := by
+  unfold MixedBlockValidation.finishForM
+  exact mapStage (f := (·.map Subtype.val)) (by intro _ _ eq; cases eq)
+    (finishBound blake historyLaw action pedersen mode j n scope rows sprout)
+
 /-- The ordinary native staged finisher uses the same canonical primitive
 interpretations as the selected local modes. -/
 theorem finishNative {send history note sapling hash sinsemilla tree}

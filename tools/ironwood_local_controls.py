@@ -406,8 +406,9 @@ def check_mined_signature(original, poisoned, failure):
     full, = (r for r in rows(original) if r['job']['txIndex'] == tx_index and FULL.get(r['job']['kind']) == (pool, kind))
     view = source(poisoned)[tx_index, pool]
     proof = full['actionAuthorization']
+    revision = 'insecurePreNu62' if failure['height'] < 412 else 'fixedPostNu62' if failure['height'] < BOUNDARY else 'postNu63'
     equal([full['ok'], full['proofs'], proof['pool'], proof['revision'], proof['proof']],
-          [True, 1, pool, 'postNu63', view['proof']['wireHex']], label + ': native acceptance of the same original proof')
+          [True, 1, pool, revision, view['proof']['wireHex']], label + ': native acceptance of the same original proof')
     equal(failure['previousOutputs'], full['job']['previousOutputs'], label + ': original signature-digest UTXO context')
 
 
@@ -522,22 +523,30 @@ def local_sites(frame, observed, originals):
 
 def check_action_sites(frame, observed, originals, original_jobs, **fields):
     """Check the ordered statements against original bytes and native readback."""
+    if not original_jobs:
+        equal(observed, [], 'no spurious local Action site')
+        return observed
     parsed = source(frame)
     full = {(r['job']['txIndex'], FULL[r['job']['kind']][0]): r['actionAuthorization']
             for r in rows(originals) if r['job']['kind'] in FULL}
     for j, site in zip(original_jobs, observed, strict=True):
         tx, pool = j['txIndex'], FULL[j['kind']][0]
         bundle = parsed[tx, pool]
+        original = full[tx, pool]
+        revision, arity, policy = {
+            'insecurePreNu62': ('InsecurePreNu6_2', 9, 'excluded'),
+            'fixedPostNu62': ('FixedPostNu6_2', 9, 'requires-separate-premises'),
+            'postNu63': ('PostNu6_3', 10, 'requires-separate-premises'),
+        }[original['revision']]
         flags = bundle['flags']['value']
         keys = ('cv', 'nullifier', 'rk', 'cmx')
         expected_rows = [
             {**{k: row[k]['wireHex'] for k in keys}, 'ordinal': i,
              'enableSpends': bool(flags & 1), 'enableOutputs': bool(flags & 2),
-             'disableCrossAddress': pool == 'orchard' or not bool(flags & 4)}
+             'disableCrossAddress': (pool == 'orchard' or not bool(flags & 4)) if arity == 10 else None}
             for i, row in enumerate(bundle['actions'])]
         proof = bundle['proof']
-        original = full[tx, pool]
-        expected = dict(job=j, txIndex=tx, pool=pool, revision='PostNu6_3',
+        expected = dict(job=j, txIndex=tx, pool=pool, revision=revision, instanceArity=arity, extractionPolicy=policy,
                         proofSpan=proof['location'], actionCount=len(expected_rows),
                         proofSha256=sha256(bytes.fromhex(proof['wireHex'])).hexdigest(),
                         anchor=bundle['anchor']['wireHex'], rows=expected_rows,

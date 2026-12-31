@@ -2,6 +2,7 @@
 import Zcash.Chain.Historical.Monetary
 import Zcash.Chain.Historical.Monetary.ActionLocal
 import Zcash.Runtime.Historical.LocalPublication
+import Zcash.Runtime.Historical.StatePublication
 
 namespace Zcash.Runtime.Historical.BranchProbe
 
@@ -245,6 +246,57 @@ theorem publishFullLocal {p providers realize limit book key result keys base pr
     exact .localProofs ⟨out, same, done⟩
   · intro e mem parent era
     obtain ⟨out, same, done, full⟩ := seen e mem
+    rw [selected] at done full
+    have scope : ReplayScope book key result e := ⟨tip, common, fresh, owned, rewound, suffix, mem⟩
+    obtain ⟨family⟩ := authorizedFamily_of_fullLocal (p := p) (e := e) (out := out)
+      same done full parent hash era (extract e scope)
+    exact ⟨⟨_, _, family⟩, scope, out, same, done, full, family, rfl⟩
+
+/-- Secure-cut monetary publication on the actual joint state/authorization
+route. The published suffix uses the same original sources and selected
+openings as the ordinary proof-local route, while its tree/recovery calls are
+proved independently of the residual native provider. -/
+theorem publishFullLocalState {p providers realize limit book key result keys base primitives notes witnesses subsequent priorEdges priorInventory}
+    (enabled : providers.state.enabled = true)
+    (sprout : providers.state.trees = true → providers.localSprout = true)
+    (laws : LocalIOExchanges p providers
+      (replayBackend providers (withState providers.state providers.receiptMode ∘ realize)) .fullLocal)
+    (selected : providers.localSapling = some keys)
+    (pedersen : p.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
+    (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book,
+      RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
+    (ran : Returned (publishRetained providers limit
+      (withState providers.state providers.receiptMode ∘ realize) book key) result)
+    (success : result.status = .published)
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
+    (selection : ExtractionChoice p primitives (FullLocalReplay extract))
+    (security : ∀ e, ReplayScope book key result e →
+      ReplayEdgeSecurity cut incumbent key result selection e) :
+    Published key result incumbent ReplaySelected selection.Chosen ∧
+      ∃ tip common fresh, key = ticket book tip ∧
+        rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
+        Suffix common fresh result.book.current.active ∧
+        ∀ e ∈ fresh, LocalStateObserved p providers.state providers.receiptMode e ∧
+          (StateInvariant e.before → Installation e) := by
+  obtain ⟨_,tip,common,fresh,owned,best,agreement,rewound,suffix,sources,_,seen⟩ :=
+    publishRetained_state_local enabled sprout laws before contenders ran success
+  have authorized := suffix.fullActions (before.rewind rewound) (fun e mem => (seen e mem).1)
+  refine ⟨?_, tip,common,fresh,owned,rewound,suffix,
+    fun e mem => ⟨(seen e mem).2, (seen e mem).2.monetary⟩⟩
+  refine publication_of_suffix cut incumbent old ?_ pedersen withinCut
+    owned best agreement rewound suffix sources (fun e mem => .localProofs (seen e mem).1) selection security ?_
+  · intro e _ issued
+    obtain ⟨member, evidence⟩ := issued
+    exact .inr ⟨keys, extract e member, evidence⟩
+  · intro e mem parent era
+    obtain ⟨out, same, done, full⟩ := authorized e mem
     rw [selected] at done full
     have scope : ReplayScope book key result e := ⟨tip, common, fresh, owned, rewound, suffix, mem⟩
     obtain ⟨family⟩ := authorizedFamily_of_fullLocal (p := p) (e := e) (out := out)

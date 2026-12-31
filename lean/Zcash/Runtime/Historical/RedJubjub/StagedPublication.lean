@@ -10,6 +10,7 @@ import all Zcash.Validation.Historical.ActionAuthorizationOwnership
 import Zcash.Runtime.Historical.BranchStagedIO
 public import Zcash.Runtime.Historical.BranchIO
 public import Zcash.Validation.Historical.Ironwood.LocalFinishProofs
+public import Zcash.Validation.Historical.LocalStateCompletion
 
 public section
 
@@ -211,10 +212,11 @@ private def finishBlake (concrete : Bool) (replay : Option SaplingTreePureReplay
   pure replies
 
 private def finishHistory (backend : History.Backend) (rounds : IO.Ref (Array Lean.Json))
+    (localNotes : Option LocalNotes)
     (concrete : Bool) (replay : Option SaplingTreePureReplay.Recorder)
     (call : HashCall) (request : Blake2b256.Batch.Request) :
     Transport (Except HistoryStaged.Error (List Blake2b256.Batch.Reply)) := ExceptT.mk do
-  let selected := if concrete then History.concreteExchange else backend.exchange
+  let selected := if concrete || localNotes.any (·.localHistory) then History.concreteExchange else backend.exchange
   let response ← selected rounds call request
   if !concrete then
     if let .ok replies := response then
@@ -244,6 +246,7 @@ private def finishSapling (trees : TreeBackends)
       if let some recorder := replay then SaplingTreePureReplay.recordSapling recorder request replies
     return .ok response
 
+set_option maxHeartbeats 600000 in
 private theorem finish_returned {check mode keys backend trees rounds noteRounds send job scope jobs rows
     challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback}
     {out : Finished check}
@@ -253,8 +256,9 @@ private theorem finish_returned {check mode keys backend trees rounds noteRounds
     ∃ captured selected noteJob,
       Returns (captureScript trees job scope jobs rows concrete localSha profile) captured ∧
       Returns (selectScript trees job challenge concrete localSha profile captured) selected ∧
+      Returns (match auth with | some verify => verify selected.2 | none => pure none) none ∧
       Returns (Ironwood.finishLocalProofsM check mode keys (finishBlake concrete recorder selected.1 send)
-        (finishHistory backend rounds concrete recorder) (finishNotes trees noteRounds localNotes recorder)
+        (finishHistory backend rounds localNotes concrete recorder) (finishNotes trees noteRounds localNotes recorder)
         (finishSapling trees localSapling recorder) job noteJob scope selected.2 sprout) (.ok out) := by
   unfold finish at ran
   obtain ⟨_,_,ran⟩ := transportBind ran -- reset the readback
@@ -290,11 +294,12 @@ private theorem finish_returned {check mode keys backend trees rounds noteRounds
   clear synced
   dsimp (config := { zeta := false }) only [afterScript] at ran
   extract_lets recorded postflight selected finishBody detail afterAuth at ran
-  have authorized : ∃ later, Returns (afterAuth later) out := by
+  have authorized : ∃ later, Returns (match auth with | some verify => verify checked | none => pure none) later ∧
+      Returns (afterAuth later) out := by
     cases auth
     all_goals
-      obtain ⟨_,_,ran⟩ := transportBind ran
-      exact ⟨_,ran⟩
+      obtain ⟨_,entered,ran⟩ := transportBind ran
+      exact ⟨_,entered,ran⟩
   have postflight_ok (result) (ran : Returns (postflight result) out) : result = .ok out := by
     cases result <;> dsimp only [postflight] at ran
     all_goals
@@ -304,17 +309,19 @@ private theorem finish_returned {check mode keys backend trees rounds noteRounds
           | exact (transportThrow ran).elim
         | split at ran
         | obtain ⟨_,_,ran⟩ := transportBind ran
-  obtain ⟨later,ran⟩ := authorized
+  obtain ⟨later,authorized,ran⟩ := authorized
   dsimp (config := { zeta := false }) only [afterAuth] at ran
-  have reached : Returns (finishBody ()) out := by
-    repeat' first
-      | solve
-        | exact ran
-        | cases postflight_ok (.error _) ran
-        | obtain ⟨_,bad,_⟩ := transportBind ran; exact (transportThrow bad).elim
-      | split at ran
-      | obtain ⟨_,_,ran⟩ := transportBind ran
-      | dsimp only at ran
+  have reached : later = none ∧ Returns (finishBody ()) out := by
+    cases later <;>
+      repeat' first
+        | solve
+          | exact ⟨rfl, ran⟩
+          | cases postflight_ok (.error _) ran
+          | obtain ⟨_,bad,_⟩ := transportBind ran; exact (transportThrow bad).elim
+        | split at ran
+        | obtain ⟨_,_,ran⟩ := transportBind ran
+        | dsimp only at ran
+  obtain ⟨rfl,reached⟩ := reached
   dsimp (config := { zeta := false }) only [finishBody] at reached
   obtain ⟨result,finished,ran⟩ := transportBind reached
   cases postflight_ok result ran
@@ -325,7 +332,7 @@ private theorem finish_returned {check mode keys backend trees rounds noteRounds
   | ok staged =>
     obtain ⟨_,_,done⟩ := transportBind done
     cases Except.ok.inj (transportPure done)
-    exact ⟨captured, (run, checked), noteJob, capturing, selecting, gate_returned execution⟩
+    exact ⟨captured, (run, checked), noteJob, capturing, selecting, authorized, gate_returned execution⟩
 
 private theorem finish_checked {check mode keys backend trees rounds noteRounds send job scope jobs rows
     challenge report recorder concrete localSha auth localNotes localSapling recovery profile sprout readback}
@@ -334,7 +341,7 @@ private theorem finish_checked {check mode keys backend trees rounds noteRounds 
       concrete localSha auth localNotes localSapling recovery profile sprout (some (useLocal check mode keys, readback)))
       out) :
     CheckedFinish mode keys scope out := by
-  obtain ⟨_,_,_,_,_,done⟩ := finish_returned ran
+  obtain ⟨_,_,_,_,_,_,done⟩ := finish_returned ran
   obtain ⟨bound,accepted,same,scopeEq,ss,aa⟩ := stagedChecks done
   obtain ⟨returned,shapes⟩ := boundReceipts accepted
   refine ⟨scopeEq,ss,aa,?_⟩
@@ -575,7 +582,7 @@ def HistoricalFrame.exchanges (frame : HistoricalFrame) (hash : Blake2b256.Inter
     ∀ selected, Returns (selectScript f.trees f.job f.challenge f.inputs.concrete
         f.inputs.localSha f.script captured) selected →
     BranchStagedIO.BlakeReplies hash (finishBlake f.inputs.concrete f.inputs.recorder selected.1 f.exchange)) ∧
-  BranchStagedIO.HistoryReplies hash (finishHistory f.backend f.rounds f.inputs.concrete f.inputs.recorder) ∧
+  BranchStagedIO.HistoryReplies hash (finishHistory f.backend f.rounds f.localNotes f.inputs.concrete f.inputs.recorder) ∧
   BranchStagedIO.NoteReplies sinsemilla (finishNotes f.trees f.noteRounds f.localNotes f.inputs.recorder) ∧
   BranchStagedIO.SaplingReplies pedersen (finishSapling f.trees f.localSapling f.inputs.recorder)
 
@@ -589,17 +596,13 @@ private theorem staged_ok {check mode keys step out}
     rw [staged] at success
     exact congrArg Except.ok (Option.some.inj success)
 
-/-- The actual installed state comes from the same staged finisher and
-admitted scope as `out`. The interpreted completion concerns that value,
-not the separately checked replay result. -/
-theorem historicalStep_installed {check mode keys before frame step out sha hash sinsemilla pedersen raw}
-    (ran : Returned (historicalStep check mode keys before frame) step)
-    (success : step.finished = some out)
-    (original : frame.original raw)
-    (prepare : ∀ scope, frame.admits scope → frame.prepared sha hash before scope)
+private theorem historicalStep_finish_returned {check mode keys before frame step out hash sinsemilla pedersen}
+    (ran : Returned (historicalStep check mode keys before frame) step) (success : step.finished = some out)
     (exchanges : frame.exchanges hash sinsemilla pedersen) :
-    step.installed = out.result.after ∧
-      out.Completed mode keys sha hash sinsemilla pedersen before ⟨raw, 0, raw.size⟩ frame.time := by
+    step.installed = out.result.after ∧ ∃ (a : Admission) (rows : List Receipt),
+      (show LiveFrame from frame).admitted = .ok a ∧
+      Returns (match (show LiveFrame from frame).authorize a with | some verify => verify rows | none => pure none) none ∧
+      Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen a.1 rows a.2.1 = .ok out := by
   obtain ⟨published,issued,_⟩ := step_trace ran
   have finished := staged_ok success
   rw [finished] at published issued
@@ -610,7 +613,7 @@ theorem historicalStep_installed {check mode keys before frame step out sha hash
     change Except.ok out = .error e at issued
     cases issued
   | ok a =>
-    obtain ⟨captured,selected,noteJob,capturing,selecting,actual⟩ :=
+    obtain ⟨captured,selected,noteJob,capturing,selecting,authorized,actual⟩ :=
       finish_returned (show Returns _ out from issued)
     obtain ⟨blake,history,note,tree⟩ := exchanges
     have staged := BranchStagedIO.finishLocalProofs
@@ -634,10 +637,82 @@ theorem historicalStep_installed {check mode keys before frame step out sha hash
     have pureDone := Ironwood.finishLocalProofsM_success_truthful (Blake2b256.Batch.ideal hash)
       (Blake2b256.Batch.ideal_truthful _) (BranchStagedIO.historyExchange hash) historyTruth
       _ noteTruth _ treeTruth staged
-    obtain ⟨source,prepared⟩ := prepare a.1 ⟨a, admissionEq, rfl⟩
-    change (show LiveFrame from frame).cursor = ⟨raw, 0, raw.size⟩ at original
-    rw [original] at source
-    exact Ironwood.finishLocalProofs_completed source prepared pureDone
+    exact ⟨a, selected.2, rfl, authorized, pureDone⟩
+
+/-- The actual installed state comes from the same staged finisher and
+admitted scope as `out`. The interpreted completion concerns that value,
+not the separately checked replay result. -/
+theorem historicalStep_installed {check mode keys before frame step out sha hash sinsemilla pedersen raw}
+    (ran : Returned (historicalStep check mode keys before frame) step)
+    (success : step.finished = some out)
+    (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared sha hash before scope)
+    (exchanges : frame.exchanges hash sinsemilla pedersen) :
+    step.installed = out.result.after ∧
+      out.Completed mode keys sha hash sinsemilla pedersen before ⟨raw, 0, raw.size⟩ frame.time := by
+  obtain ⟨installed, a, rows, admitted, _, done⟩ := historicalStep_finish_returned ran success exchanges
+  obtain ⟨source, prepared⟩ := prepare a.1 ⟨a, admitted, rfl⟩
+  change (show LiveFrame from frame).cursor = ⟨raw, 0, raw.size⟩ at original
+  rw [original] at source
+  exact ⟨installed, Ironwood.finishLocalProofs_completed source prepared done⟩
+
+/-- This frame was admitted by the actual local-state collector and carries
+its enrichment guard. The premises mention the invocation and its inputs,
+not acceptance, cryptographic success of other roles, or installed state. -/
+def HistoricalFrame.localState (frame : HistoricalFrame) (state : LocalState.Mode)
+    (authorization : MixedBlockValidation.ReceiptMode) : Prop :=
+  ∀ a : Admission, (show LiveFrame from frame).admitted = .ok a →
+    ∃ (residual : List Receipt) (packet : LocalState.Materialized ⟨state, authorization, a.1⟩),
+      StateOperations.collect ⟨state, authorization, a.1⟩ residual = .ok packet ∧
+      a.2.2.2 = packet.receipts ∧
+      (state.trees = true → a.2.1 = packet.produced.sprout) ∧
+      ∃ signatures, (show LiveFrame from frame).authorize a =
+        guardStateAuthorization (some packet.checkEnriched) signatures
+
+/-- Actual historical acceptance retains the typed local state producers
+under the original authorization schedule. A post-capture Script or signature
+comparison cannot overwrite the owned tree/recovery rows. -/
+theorem historicalState_installed {check mode keys before frame step out sha hash sinsemilla pedersen raw state}
+    (ran : Returned (historicalStep check mode keys before frame) step) (success : step.finished = some out)
+    (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared sha hash before scope)
+    (exchanges : frame.exchanges hash sinsemilla pedersen)
+    (stateFrame : frame.localState state (mode.receiptMode keys.isSome)) :
+    step.installed = out.result.after ∧
+      out.Completed mode keys sha hash sinsemilla pedersen before ⟨raw, 0, raw.size⟩ frame.time ∧
+      ∃ (scope : MixedBlockValidation.Prepared)
+        (packet : LocalState.Materialized ⟨state, mode.receiptMode keys.isSome, scope⟩),
+        LocalState.Installed ⟨state, mode.receiptMode keys.isSome, scope⟩ packet out.result := by
+  obtain ⟨installed, a, rows, admitted, authorized, done⟩ := historicalStep_finish_returned ran success exchanges
+  obtain ⟨source, prepared⟩ := prepare a.1 ⟨a, admitted, rfl⟩
+  change (show LiveFrame from frame).cursor = ⟨raw, 0, raw.size⟩ at original
+  rw [original] at source
+  refine ⟨installed, Ironwood.finishLocalProofs_completed source prepared done, ?_⟩
+  obtain ⟨residual, packet, collected, _, selected, signatures, guard⟩ := stateFrame a admitted
+  have passed : packet.checkEnriched rows = true := by
+    rw [guard] at authorized
+    cases h : packet.checkEnriched rows with
+    | true => rfl
+    | false =>
+      simp only [guardStateAuthorization, h, Bool.false_eq_true, ↓reduceIte] at authorized
+      cases transportPure authorized
+  obtain ⟨revisedResidual, revised, woven, revisedRows⟩ := packet.rebind passed
+  have made : (LocalState.Plan.produce ⟨state, mode.receiptMode keys.isSome, a.1⟩) = .ok packet.produced := by
+    unfold StateOperations.collect at collected
+    cases producedOK : (LocalState.Plan.produce ⟨state, mode.receiptMode keys.isSome, a.1⟩) with
+    | error err => simp [producedOK, bind, Except.bind] at collected
+    | ok produced =>
+      simp only [producedOK, bind, Except.bind] at collected
+      exact congrArg Except.ok (LocalState.Plan.materialize_source collected).1.symm
+  refine ⟨a.1, revised, LocalState.install_of_finish (blake := hash) (sinsemilla := sinsemilla)
+    (pedersen := pedersen) (sprout := a.2.1) made woven ?_ ?_⟩
+  · intro tree found
+    have trees := (LocalState.Plan.produce_source made).trees
+    cases enabled : state.trees with
+    | false => simp [enabled, found] at trees
+    | true => rw [selected enabled]; simp [LocalState.Produced.sprout, found]
+  · rw [revisedRows]
+    exact (Ironwood.finishLocalProofs_success done).1
 
 /-- The staged/pure comparisons performed before publication, not
 mathematical equality of the internal representations of the two states. -/

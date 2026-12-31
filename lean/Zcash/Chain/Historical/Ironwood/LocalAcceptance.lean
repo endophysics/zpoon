@@ -36,7 +36,7 @@ proof occurrence. The residual receipt cannot authorize another transaction
 or substitute a proof. Provider truth is not inferred from attachment. -/
 theorem Finished.Source.actionSignatures {check keys sha hash before raw receivedAt}
     {out : Finished check} (source : out.Source .localOnly keys sha hash before ⟨raw, 0, raw.size⟩ receivedAt)
-    (site : LocalAuthorization.Site check out.result.checked.scope)
+    (site : LocalAuthorization.Site check out.result.checked.scope) (modern : site.source.revision = .postNu63)
     (primitives : HistoricalPrimitives) (algorithms : ActionAuthorization.Algorithms)
     (meaning : ExactNativeMeanings primitives
       (nextNativeContext raw before out.result.commitments.projection.block out.result.prepared.era)
@@ -45,7 +45,7 @@ theorem Finished.Source.actionSignatures {check keys sha hash before raw receive
     (adapter : site.SignedByResidual primitives
       (nextNativeContext raw before out.result.commitments.projection.block out.result.prepared.era) algorithms) :
     site.Signatures algorithms := by
-  obtain ⟨receipt, owning, _⟩ := site.residualReceipt keys.isSome source.residual
+  obtain ⟨receipt, owning, _⟩ := site.residualReceipt keys.isSome modern source.residual
   exact adapter receipt (ActionAuthorization.exact_native_meaning_at meaning owning)
 
 /-- Full checked authorization of every covered site in this exact
@@ -54,23 +54,45 @@ def Finished.FullActions (out : Finished LocalDecision.check) (raw : ByteArray)
     (keys : Option SaplingGroth16.Keys) : Prop :=
   let scope := out.result.checked.scope
   let jobs := (MixedBlockValidation.ReceiptMode.actionFull keys.isSome).jobs scope
-  ∃ inventory, out.action = some inventory ∧ ∀ site ∈ inventory.val,
+  ∃ inventory, out.action = some inventory ∧ inventory.fullCoverage = true ∧ ∀ site ∈ inventory.val,
     site.source.Original out.result.prepared out.result.commitments.projection raw ∧
     ActionAuthorization.SourcePlan Zcash.Primitives.Pallas.group Blake2b256.hash site.source site.plan ∧
-    (input site.source site.plan).Accepted Zcash.Primitives.Ironwood.postNu63 ∧
+    Zcash.Primitives.Ironwood.Selected.Accepted (input site.source site.plan) ∧
     ActionAuthorization.Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan ∧
-    site.source.job ∉ jobs ∧ MixedBlockValidation.residualActionJob scope.prepared.era site.source.job ∉ jobs
+    site.source.job ∉ jobs ∧ MixedBlockValidation.actionSignatureJob site.source.job ∉ jobs
 
 theorem Finished.Source.authorizedActions {keys sha hash before raw receivedAt}
     {out : Finished LocalDecision.check}
     (source : out.Source .fullLocal keys sha hash before ⟨raw, 0, raw.size⟩ receivedAt)
     (parent : StateInvariant before) : out.FullActions raw keys := by
-  obtain ⟨inventory, found, full⟩ := source.fullAction
+  obtain ⟨inventory, found, ran⟩ := source.action
+  obtain ⟨coverage, full⟩ := LocalAuthorization.runFor_policy (full := true) ran
   have fold := source.fold parent
-  exact ⟨inventory, found, fun site member =>
+  exact ⟨inventory, found, coverage, fun site member =>
     ⟨site.original source.preparation source.prepareBlock fold, site.inputs source.preparation, site.formal,
-      site.localVerification (full site member),
+      site.localVerification (full rfl site member),
       site.noNativeAuthorization keys.isSome source.preparation.binding.2.2.2⟩⟩
+
+/-- At the original covered-job ordinal in the installed result, the proof
+reader accepts the original span at its selected revision and the same plan
+passes all physical SpendAuth checks and Binding. No extraction is asserted. -/
+theorem Finished.Source.selectedAuthorizationAt {keys sha hash before raw receivedAt}
+    {out : Finished LocalDecision.check}
+    (source : out.Source .fullLocal keys sha hash before ⟨raw, 0, raw.size⟩ receivedAt)
+    (parent : StateInvariant before) {i : Nat} {job : Job}
+    (atJob : (LocalAuthorization.jobs out.result.checked.scope)[i]? = some job) :
+    let dispatched := (MixedBlockValidation.ReceiptMode.actionFull keys.isSome).jobs out.result.checked.scope
+    ∃ inventory site, out.action = some inventory ∧ inventory.val[i]? = some site ∧ site.source.job = job ∧
+      site.source.Original out.result.prepared out.result.commitments.projection raw ∧
+      ActionAuthorization.SourcePlan Zcash.Primitives.Pallas.group Blake2b256.hash site.source site.plan ∧
+      Zcash.Primitives.Ironwood.Selected.Supported (input site.source site.plan) ∧
+      Zcash.Primitives.Ironwood.Selected.Accepted (input site.source site.plan) ∧
+      ActionAuthorization.Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan ∧
+      job ∉ dispatched ∧ MixedBlockValidation.actionSignatureJob job ∉ dispatched := by
+  obtain ⟨inventory, site, returned, indexed, owner, full, original, plan, noProof, noSignatures⟩ :=
+    source.fullActionAt parent atJob
+  exact ⟨inventory, site, returned, indexed, owner, original, plan, site.supported, site.formal,
+    site.localVerification full, noProof, noSignatures⟩
 
 /-- The selected staged historical finisher retains its complete result,
 including residual checks and the fixed tree interpretations. -/
@@ -107,8 +129,9 @@ theorem historicalLocalIronwood_source {keys sha hash sinsemilla pedersen before
       ∃ inventory, out.action = some inventory ∧
         ∀ site ∈ inventory.val, (input site.source site.plan).Accepted Zcash.Primitives.Ironwood.postNu63 := by
   have source := (historicalLocalIronwood_completed original prepared bt ht nt st done).source
-  obtain ⟨inventory, found, _⟩ := source.actionPresent (by decide)
-  exact ⟨source, inventory, found, fun site _ => site.formal⟩
+  obtain ⟨inventory, found, ran⟩ := source.actionPresent (by decide)
+  have proofOnly := (LocalAuthorization.runFor_policy (full := false) ran).1
+  exact ⟨source, inventory, found, fun site member => site.formalPostNu63 (inventory.modern proofOnly member)⟩
 
 end Zcash.Validation.Historical.Ironwood
 

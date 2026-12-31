@@ -52,12 +52,12 @@ import Zcash.Chain.Historical.Ironwood
   theorem or security bound.
 - `Zcash.Chain.Historical.Ironwood.LocalAcceptance` is the opt-in installed
   path, separate from the single-bundle comparison. The historical and
-  retained workers support two local post-NU6.3 Orchard and Ironwood routes.
-  `--local-ironwood` checks the proof with the concrete verifier and requires
+  retained workers distinguish proof-only and full-local routes.
+  `--local-ironwood` checks post-NU6.3 proofs locally and requires
   a signature-only native receipt. `--local-action-authorization` also runs
   the concrete RedPallas checks on the returned occurrence and requires no
   proof or signature authorization receipt for it.
-  See [worker choices and commands](historical-validation.md#local-post-nu63-action-proofs-on-historical-and-retained-paths).
+  See [worker choices and commands](historical-validation.md#local-action-authorization-on-historical-and-retained-paths).
   `validateWithLocalIronwoodM_source` identifies the result and local proof
   inventory **returned by** the pure (`Id`) staged branch checker. `Site.original` and
   `Site.formal` bind its original bytes and rows to the pinned verifier's
@@ -78,10 +78,10 @@ import Zcash.Chain.Historical.Ironwood
   and opening laws explicit; nothing at runtime recovers private data or
   proves those laws.
 
-The two compile-only consumers distinguish pure checking from worker IO:
+The compile-only consumers distinguish pure checking from worker IO:
 
 ```sh
-python3 -B tools/public_consumer.py --target IronwoodLocalAcceptanceClient --target IronwoodLocalPublication
+python3 -B tools/public_consumer.py --target IronwoodLocalAcceptanceClient --target IronwoodLocalPublication --target OrchardHistoricalAuthorization
 ```
 
 The second client uses the legacy import `Zcash.Runtime.Historical.LocalPublication`.
@@ -104,8 +104,26 @@ IO sequence, not a fresh start or a promise that a retry must succeed.
 
 ## Pinned deployment material
 
-The local checker selects the fixed `postNu63` key, not a key read from a
-transaction or a native reply. The historical adapter selects the revision
+The full-local historical gate uses `Zcash.Primitives.Ironwood.Selected`.
+The revision is selected again for each original occurrence on replay:
+
+| Validated deployment | Logical instance | Proof span | Opening argument |
+|---|---|---|---|
+| Orchard NU5 through NU6.1 | 9 cells | Read the verifier prefix inside the declared proof bytes; do not require exhaustion | No extraction from this circuit. Require a separate creator relation or a certified cut. |
+| Orchard NU6.2 | 9 cells | Exact | Requires the fixed revision's own extraction and binding premises. |
+| Orchard NU6.3 onward and deployed Ironwood | 10 cells | Exact | Requires the matching post-NU6.3 premises. |
+
+Each reader consumes `2720 + 2272 * actionCount` bytes. A truncated prefix
+is invalid. The original reader's treatment of a suffix does not shorten
+the original wire span, alter the signing message, or relax transaction
+framing. A zero padding cell is not a tenth logical input to an older
+statement. `--local-ironwood`, `--compare-ironwood`, and the standalone
+post-NU6.3 comparison keep their original, narrower domain. The full-local
+gate does not fall back to those routes.
+
+`tools/ironwood/native/deployment.py` compares the pinned descriptions,
+parameters, commitments and absorbed scalars for all three revisions with
+Lean. The historical adapter selects the revision
 from the validated era and pool: Orchard uses its original key before NU6.2,
 the fixed key at NU6.2, and the post-NU6.3 key at NU6.3 and supported NU7;
 Ironwood is present only in V6 at those latter eras. Orchard V5 and V6
@@ -151,7 +169,7 @@ are not a universal refinement of Rust/Halo2 or authentication of an
 arbitrary production binary. Applying the identification elsewhere requires
 the same material and source selection.
 
-The verifier uses the original ordered one-column statement per Action:
+The post-NU6.3 verifier uses the original ordered column per Action:
 anchor, `cv.x`, `cv.y`, `nf`, `rk.x`, `rk.y`, `cmx`, spend-enabled,
 output-enabled, cross-address-disabled. Source decoders enforce canonical
 point and field encodings and nonidentity `rk` and ephemeral key; the

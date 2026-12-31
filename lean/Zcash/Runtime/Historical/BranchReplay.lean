@@ -9,12 +9,16 @@ namespace Zcash.Runtime.Historical.BranchProbe
 
 open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection Zcash.Validation.Historical
 
-/-- Retained receipts include locally generated JoinSplit signature rows. Only
-standalone replay must drop those rows before the fresh authorizer recomputes
-them. Work checks still pass external receipts through unmodified. -/
+/-- Replaying an installed edge drops the internally produced state rows and
+standalone JoinSplit signatures before the fresh authorizer recomputes them.
+Work checks still pass external receipts through unmodified. -/
 def replayBackend (p : Providers) (realize : Backend Transport → Backend Transport)
     (backend : Backend Transport) : Backend Transport :=
-  let original := realize backend
+  let base := realize backend
+  let original := if p.state.enabled then
+      { base with authorize := fun scope receipts =>
+          base.authorize scope (receipts.filter fun row => p.state.external row.job.kind) }
+    else base
   match p.joinSplitSignatures with
   | some (.standalone deployment) =>
     { original with authorize := fun scope receipts =>

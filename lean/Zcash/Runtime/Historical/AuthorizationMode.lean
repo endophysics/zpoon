@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Validation.Historical.ActionMode
+public import Zcash.Validation.Historical.LocalStateMode
 
 @[expose] public section
 
@@ -18,17 +19,25 @@ inductive SaplingMode where
 structure AuthorizationMode where
   action : Ironwood.ProofMode
   sapling : SaplingMode
+  state : LocalState.Mode := {}
   deriving DecidableEq, BEq
 
 namespace AuthorizationMode
 
+def stateFlag (flag : String) : Bool :=
+  flag == "--local-state-trees" || flag == "--local-coinbase-recovery"
+
 def isFlag (flag : String) : Bool :=
-  Ironwood.ProofMode.isFlag flag ||
+  stateFlag flag || Ironwood.ProofMode.isFlag flag ||
     ["--local-sapling", "--local-groth16", "--local-redjubjub"].contains flag
 
 /-- Select before acquiring keys or opening providers. Unknown, repeated or
     competing selectors do not designate a fallback mode. -/
 def select (flags : List String) : Option AuthorizationMode := do
+  let (operations, flags) := flags.partition stateFlag
+  guard (operations.eraseDups.length == operations.length)
+  let state : LocalState.Mode := ⟨operations.contains "--local-state-trees",
+    operations.contains "--local-coinbase-recovery"⟩
   let (actions, sapling) := flags.partition Ironwood.ProofMode.isFlag
   let action ← Ironwood.ProofMode.select actions
   let strategy ← match sapling with
@@ -37,7 +46,7 @@ def select (flags : List String) : Option AuthorizationMode := do
     | ["--local-groth16"] => some .compareProofs
     | ["--local-redjubjub"] => some .compareSignatures
     | _ => none
-  return ⟨action, strategy⟩
+  return ⟨action, strategy, state⟩
 
 /-- Retained replay does not collect the Sapling comparison transcript. -/
 def retained (flags : List String) : Option AuthorizationMode := do

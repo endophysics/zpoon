@@ -29,12 +29,14 @@ example {p providers realize limit c x} {ok : Checked c x}
             (nextNativeContext x.source.raw c.active.state out.result.commitments.projection.block out.result.prepared.era)
             algorithms → site.Signatures algorithms := by
   obtain ⟨out,same,sapling,action,completed,residual⟩ := attemptWithLocalIronwood_completed exchanges done
-  obtain ⟨inventory,selected,_⟩ := completed.source.actionPresent (by decide)
+  obtain ⟨inventory,selected,checked⟩ := completed.source.actionPresent (by decide)
+  have coverage := (LocalAuthorization.runFor_policy (full := false) checked).1
   refine ⟨out,same,inventory,by simpa [selected] using action,sapling,
     congrArg MixedBlockValidation.Accepted.after same.symm,completed,?_⟩
-  intro site _
-  refine ⟨site.formal,fun primitives algorithms authenticate issued law adapter => ?_⟩
-  apply completed.source.actionSignatures site primitives algorithms _ adapter
+  intro site member
+  have modern := inventory.modern coverage member
+  refine ⟨site.formalPostNu63 modern,fun primitives algorithms authenticate issued law adapter => ?_⟩
+  apply completed.source.actionSignatures site modern primitives algorithms _ adapter
   simpa only [LocalIONativeMeanings, recorded, ProofMode.receiptMode, ← same] using
     residual primitives authenticate issued law
 
@@ -79,8 +81,10 @@ example {p providers realize limit book owner result}
   obtain ⟨out,same,observed⟩ := replayed edge member
   rw [← same]
   obtain ⟨inventory,_,selected⟩ := observed.source.actionPresent (by decide)
+  have coverage := (LocalAuthorization.runFor_policy (full := false) selected).1
   exact ⟨observed.source.residual,inventory,
-    (LocalAuthorization.runFor_proofOnly _ _).symm.trans selected,fun site _ => site.formal⟩
+    (LocalAuthorization.runFor_proofOnly _ _).symm.trans selected,
+    fun site member => site.formalPostNu63 (inventory.modern coverage member)⟩
 
 /-- A label-matching kind-19 reply with nonzero sigops is not a successful
 shape. Its earlier refusal does not require authenticating it or supplying a
@@ -416,7 +420,7 @@ example {keys before frame step out raw sinsemilla pedersen earlier} {slot : Nat
     (prepare : ∀ scope, frame.admits scope → frame.prepared Sha256.hash Blake2b256.hash before scope)
     (exchanges : frame.exchanges Blake2b256.hash sinsemilla pedersen)
     (parent : StateInvariant before) (history : CheckedHistory.HistoryOf Blake2b256.hash earlier before)
-    (atJob : (LocalAuthorization.jobs out.result.checked.scope)[slot]? = some job) :
+    (atJob : (LocalAuthorization.jobs out.result.checked.scope false)[slot]? = some job) :
     CheckedHistory.HistoryOf Blake2b256.hash
       (earlier ++ [⟨raw, out.result.commitments.projection.block, before.height + 1,
         CheckedHistory.PoolRoots.ofState step.installed⟩]) step.installed ∧
@@ -425,8 +429,8 @@ example {keys before frame step out raw sinsemilla pedersen earlier} {slot : Nat
         site.source.job = job ∧
         site.source.Original out.result.prepared out.result.commitments.projection raw ∧
         (input site.source site.plan).Accepted postNu63 ∧
-        ∀ {f : Family (input site.source site.plan)}, site.Signatures algorithms →
-          Matches site.supported f → Compatible p → Exclusions f → FixedBaseAgreement p →
+        ∀ {support : Supported (input site.source site.plan)} {f : Family (input site.source site.plan)},
+          site.Signatures algorithms → Matches support f → Compatible p → Exclusions f → FixedBaseAgreement p →
           ∃ ws, Extracted (input site.source site.plan) f p ws ∧
             ∀ {T : Type} (transcript : T), ResidualConditions group algorithms site.source site.plan transcript ws →
               ∃ tx bundle, LocalOpened before raw frame.time site algorithms f p ws tx bundle := by
@@ -451,8 +455,8 @@ example {keys before frame step out raw sinsemilla pedersen} {slot issued : Nat}
     step.installed = out.result.after ∧ out.SaplingChecked (some keys) ∧ out.FullActions raw (some keys) ∧
     ∃ site : LocalSite out.result, (out.action.bind fun sites => sites.val[slot]?) = some site ∧
       site.source.job = job ∧
-      ∀ {f : Family (input site.source site.plan)},
-        Matches site.supported f → Compatible p → Exclusions f → FixedBaseAgreement p →
+      ∀ {support : Supported (input site.source site.plan)} {f : Family (input site.source site.plan)},
+        Matches support f → Compatible p → Exclusions f → FixedBaseAgreement p →
         ∃ ws, Extracted (input site.source site.plan) f p ws ∧
           ∀ {T : Type} (transcript : T), ResidualConditions group algorithms site.source site.plan transcript ws →
             ∃ tx bundle, LocalOpened before raw frame.time site algorithms f p ws tx bundle ∧
@@ -470,7 +474,7 @@ example {keys before frame step out raw sinsemilla pedersen} {slot issued : Nat}
   obtain ⟨site, selected, owner, _, _, _, opening⟩ :=
     openFinishedAuthorizedBundle (p := p) done.source parent atJob
   refine ⟨installed, done.source.sapling, authorized, site, selected, owner, ?_⟩
-  intro f linked compatible exclusions bases
+  intro support f linked compatible exclusions bases
   obtain ⟨ws, extracted, openBundle⟩ := opening linked compatible exclusions bases
   refine ⟨ws, extracted, ?_⟩
   intro T transcript conditions

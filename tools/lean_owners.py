@@ -32,6 +32,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Primitives.Ironwood.Invocation', 'Zcash.Primitives.Ironwood.Wire',
     'Zcash.Primitives.Ironwood.Transport', 'Zcash.Primitives.Ironwood.PostNu63',
     'Zcash.Primitives.Ironwood.Deployment', 'Zcash.Primitives.Ironwood.Deployment.Knowledge',
+    'Zcash.Primitives.Ironwood.Deployment.Earlier', 'Zcash.Primitives.Ironwood.Deployment.EarlierCapture',
+    'Zcash.Primitives.Ironwood.Selected',
     'Zcash.Validation.Historical.Ironwood', 'Zcash.Validation.Historical.Ironwood.Formal',
     'Zcash.Validation.Historical.Ironwood.Acceptance', 'Zcash.Validation.Historical.Ironwood.Observed',
     'Zcash.Validation.Historical.Ironwood.Replay',
@@ -46,6 +48,7 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Pools.Orchard.Statement.Ironwood.Poseidon', 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'Zcash.Runtime.Historical.RedJubjub.LocalPublication',
     'Zcash.Runtime.Historical.LocalPublication',
+    'Zcash.Runtime.Historical.StatePublication',
     'Zcash.Chain.Historical.Monetary.ActionLocal', 'Zcash.Runtime.Historical.MonetaryPublication',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
@@ -65,6 +68,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
 
 
 LEGACY_PROOF_CLIENTS = {
+    'LocalStatePublication': 'Zcash.Runtime.Historical.StatePublication',
     'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
 }
 
@@ -86,6 +90,7 @@ LEGACY_PUBLIC_CLIENTS = {
     ),
     'IronwoodLocalAcceptanceClient': ('Zcash.Chain.Historical.Ironwood.LocalAcceptance',),
     'IronwoodLocalPublication': ('Zcash.Runtime.Historical.LocalPublication',),
+    'OrchardHistoricalAuthorization': ('Zcash.Runtime.Historical.LocalPublication',),
 }
 
 
@@ -157,7 +162,7 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
         legacy.add(IRONWOOD_META)
         # The standalone probe imports the pre-module Orchard arithmetic.
         # It is not a library owner eligible for native certificate allowances.
-        legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained'})
+        legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained', 'Tests.OrchardHistoricalAuthorization'})
         if (package / 'Zcash/Experimental/NU8.lean').is_file():
             legacy.update(NU8_IRONWOOD_LEGACY)
     return legacy

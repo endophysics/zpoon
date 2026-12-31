@@ -1,0 +1,86 @@
+import Zcash.Runtime.Historical.StatePublication
+
+namespace Downstream.LocalStatePublication
+
+open Zcash.Chain.Historical Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
+open Zcash.Runtime.Historical.BranchProbe Zcash.Primitives.Historical
+open Zcash.Validation.Historical Zcash.Validation.Historical.LocalState
+open Zcash.Validation.Historical.Ironwood
+
+/-- Read the installed caches (including frontier bytes and counts), the
+original tree leaves, and the ledger rule from the actual checked edge. -/
+theorem installed_caches {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge)
+    (selected : state.trees = true)
+    (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
+    (sinsemilla : p.sinsemilla = LocalTrees.sinsemilla)
+    (pedersen : p.pedersen = LocalTrees.pedersen)
+    (parent : StateInvariant edge.before) :
+    ∃ (tree : LocalTrees.Result edge.result.checked.scope),
+      LocalTrees.Source edge.result.checked.scope tree ∧ TreeInstallation tree edge.result ∧
+      Monetary.Installation edge := by
+  obtain ⟨scope, tree, rfl, source, caches⟩ := observed.trees selected hash sinsemilla pedersen
+  exact ⟨tree, source, caches, observed.monetary parent⟩
+
+/-- Recovery stays indexed by the position in the original authorization
+schedule, not the position in the shorter list returned by the provider. -/
+theorem sapling_plaintext {p state authorization edge} {index : Nat} {job : Job}
+    (observed : LocalStateObserved p state authorization edge)
+    (scheduled : (authorization.jobs edge.result.checked.scope)[index]? = some job)
+    (selected : state.owner job.kind = .saplingRecovery) :
+    ∃ witness, LocalSaplingRecovery.SourceProduced edge.result.commitments.projection edge.result.prepared job witness ∧
+      edge.result.receipts[index]? = some witness.receipt ∧ edge.result.completion.recovered = witness.outputs := by
+  obtain ⟨scope, packet, _, _, done, _⟩ := observed
+  rw [done.scope_eq] at scheduled
+  obtain ⟨witness, source, atRow, paid⟩ := done.saplingAt scheduled selected
+  exact ⟨witness, by simpa only [MixedBlockValidation.Accepted.commitments, MixedBlockValidation.Accepted.prepared,
+    done.scope_eq] using source, atRow, paid⟩
+
+/-- The exact V6 Ironwood Action inventory provides full authenticated notes
+and the projected outputs consumed by the installed completion. -/
+theorem ironwood_plaintext {p state authorization edge} {index : Nat} {job : Job}
+    (observed : LocalStateObserved p state authorization edge)
+    (scheduled : (authorization.jobs edge.result.checked.scope)[index]? = some job)
+    (selected : state.owner job.kind = .ironwoodRecovery) :
+    ∃ witness, LocalIronwoodRecovery.Source edge.result.checked.scope job witness ∧
+      edge.result.receipts[index]? = some witness.receipt ∧
+      edge.result.completion.ironwoodRecovered = witness.recoveredOutputs := by
+  obtain ⟨scope, packet, _, _, done, _⟩ := observed
+  rw [done.scope_eq] at scheduled
+  obtain ⟨witness, source, atRow, paid⟩ := done.ironwoodAt scheduled selected
+  exact ⟨witness, done.scope_eq.symm ▸ source, atRow, paid⟩
+
+/-- The state used in selection is the replayed state. An ancestry proof of
+the common cut extends over exactly the fresh original occurrences. -/
+theorem fresh_local_replay {p providers realize limit book key result}
+    (enabled : providers.state.enabled = true)
+    (sprout : providers.state.trees = true → providers.localSprout = true)
+    (laws : LocalIOExchanges p providers
+      (replayBackend providers (withState providers.state providers.receiptMode ∘ realize)) .fullLocal)
+    (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book,
+      RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (ran : Returned (publishRetained providers limit
+      (withState providers.state providers.receiptMode ∘ realize) book key) result)
+    (success : result.status = .published) :
+    ∃ tip common fresh, Greatest book.tips book.limits book.current.active tip ∧
+      rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
+      Suffix common fresh result.book.current.active ∧
+      (∀ edge ∈ fresh, LocalStateObserved p providers.state providers.receiptMode edge) ∧
+      ∀ earlier, CheckedHistory.HistoryOf p.blake earlier common.state →
+        CheckedHistory.HistoryOf p.blake (earlier ++ fresh.map occurrence) result.book.current.active.state := by
+  obtain ⟨_, tip, common, fresh, _, best, _, cut, suffix, _, _, seen⟩ :=
+    publishRetained_state_local enabled sprout laws before contenders ran success
+  exact ⟨tip, common, fresh, best, cut, suffix, fun edge mem => (seen edge mem).2,
+    fun _ prior => suffix.localStateHistory (fun e mem => (seen e mem).2) prior⟩
+
+/-- Local computation may fail without any effect on the incumbent or the
+eligible contenders; no partially advanced frontier is published. -/
+theorem refused_local_replay {providers realize limit book key result}
+    (ran : Returned (publishRetained providers limit
+      (withState providers.state providers.receiptMode ∘ realize) book key) result)
+    (refused : result.status ≠ .published) :
+    result.book.current.active = book.current.active ∧ result.book.tips = book.tips :=
+  publishRetained_state_refused ran refused
+
+end Downstream.LocalStatePublication

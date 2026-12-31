@@ -34,6 +34,23 @@ theorem attemptWithLocalIronwood_joint {p providers realize mode limit c x keys}
   obtain ⟨inventory, rfl⟩ := present
   exact ⟨inventory, proof, completed⟩
 
+/-- The state installed from the actual full-local worker return carries the
+same proof and signature inventory, indexed by each occurrence's own era. -/
+theorem attemptWithLocalAuthorization_installed {p providers realize limit c x} {ok : Checked c x}
+    (laws : LocalIOExchanges p providers realize .fullLocal)
+    (ran : Returned (attemptWith providers limit realize c x) (.ok ok))
+    (parent : Zcash.Validation.Historical.StateInvariant c.active.state) :
+    ∃ (out : Finished LocalDecision.check) (same : out.result = ok.result),
+      (install ok).active.state = out.result.after ∧
+      ok.localAuthorization = same ▸ out.sapling ∧
+      ok.localAction = same ▸ out.action.map (⟨LocalDecision.check, ·⟩) ∧
+      out.Completed .fullLocal providers.localSapling p.sha p.blake p.sinsemilla p.pedersen
+        c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt ∧
+      out.FullActions x.source.raw providers.localSapling := by
+  obtain ⟨out, same, sapling, action, completed, _⟩ := attemptWithLocalIronwood_completed laws ran
+  exact ⟨out, same, congrArg Zcash.Validation.Historical.MixedBlockValidation.Accepted.after same.symm,
+    sapling, action, completed, completed.source.authorizedActions parent⟩
+
 end Zcash.Runtime.Historical.BranchProbe
 
 namespace Zcash.Chain.Historical.Selection

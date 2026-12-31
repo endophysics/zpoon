@@ -2207,6 +2207,8 @@ import all Zcash.Pools.Orchard.Recovery.ConcreteProofs
 import all Zcash.Pools.Orchard.Recovery.KeyAgreement
 import all Zcash.Pools.Orchard.Recovery.Keys
 import all Zcash.Pools.Orchard.Recovery.KeysProofs
+import all Zcash.Pools.Orchard.Recovery.Local
+import all Zcash.Pools.Orchard.Recovery.LocalExec
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
 import all Zcash.Pools.Sapling.CircuitInputs
@@ -2219,6 +2221,7 @@ import all Zcash.Pools.Sapling.Recovery.ConcreteProofs
 import all Zcash.Pools.Sapling.Recovery.KeyAgreement
 import all Zcash.Pools.Sapling.Recovery.Keys
 import all Zcash.Pools.Sapling.Recovery.KeysProofs
+import all Zcash.Pools.Sapling.Recovery.Local
 import all Zcash.Pools.Sapling.Recovery.Pedersen
 import all Zcash.Pools.Sapling.Recovery.PedersenProofs
 import all Zcash.Pools.Sapling.Recovery.Proofs
@@ -2426,6 +2429,7 @@ import all Zcash.Runtime.Historical.ScriptBackend
 import all Zcash.Runtime.Historical.ScriptLocalProofs
 import all Zcash.Runtime.Historical.ScriptProbe
 import all Zcash.Runtime.Historical.ScriptTrace
+import all Zcash.Runtime.Historical.StateOperations
 import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Transaction.EffectiveV2.LayoutProofs
@@ -2450,7 +2454,12 @@ import all Zcash.Validation.Historical.IronwoodRecoveryProofs
 import all Zcash.Validation.Historical.JoinSplitMeaning
 import all Zcash.Validation.Historical.JoinSplitPlan.Ed25519
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
+import all Zcash.Validation.Historical.LocalIronwoodRecovery
 import all Zcash.Validation.Historical.LocalJoinSplit
+import all Zcash.Validation.Historical.LocalSaplingRecovery
+import all Zcash.Validation.Historical.LocalStateExec
+import all Zcash.Validation.Historical.LocalStateMode
+import all Zcash.Validation.Historical.LocalTrees
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
 import all Zcash.Validation.Historical.Pallas

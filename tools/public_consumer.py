@@ -455,6 +455,7 @@ _NU8_LOCAL_SAPLING_IMPORTS = (
 _PUBLIC_LEGACY_PROOFS = {
     "IronwoodLocalAcceptanceClient": "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
     "IronwoodLocalPublication": "Zcash.Runtime.Historical.LocalPublication",
+    "OrchardHistoricalAuthorization": "Zcash.Runtime.Historical.LocalPublication",
 }
 _DOWNSTREAM_IMPORTS = {
     "Sha512": (
@@ -547,8 +548,9 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    bridge = (_PUBLIC_LEGACY_PROOFS[target] if target == "IronwoodLocalPublication"
-              else LEGACY_PROOF_CLIENTS.get(target))
+    bridge = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
+    if bridge and not bridge.startswith("Zcash.Runtime."):
+        bridge = None
     nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)
