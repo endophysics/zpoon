@@ -73,7 +73,7 @@ def EdgeSupply (recipes : SourcePlan) (e : Endpoint) (limit : Nat) (m : Meaning)
   let raw := x.block.source
   let q := modernScope c x
   ∃ i : SourceHistory.Input, ∃ trees mmr plan r rows job cut width extra,
-    recipes x.rank = .modern i ∧ SupportedSource m parent c.generation raw i ∧ SourceAllowed m parent c.generation raw i p.scripts.pq.identity ∧
+    recipes x.rank = .modern (coordinates i) ∧ SupportedSource m parent c.generation raw i ∧ SourceAllowed m parent c.generation raw i p.scripts.pq.identity ∧
     SourceHistory.Canonical m parent c.generation raw i trees mmr ∧
     Admitted m q (i.fill trees mmr) plan p.scripts.pq.identity r ∧
     (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧

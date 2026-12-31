@@ -1,6 +1,7 @@
 module
 
-public import Zcash.Experimental.NU8.Acceptance.SourceHistory
+public import Zcash.Runtime.NU8Reissue
+public import Zcash.Runtime.NU8HistoricalPrefixCapacity
 public import Zcash.Experimental.NU8.Selection.LiveBook
 public import Zcash.Runtime.NU8HistoricalFinishModel
 public import Zcash.Validation.Historical.MixedBlockValidationProofs
@@ -36,7 +37,7 @@ child or the response to a validator. In particular historical append
 receipts are not determined by the block's bytes or timestamp. -/
 inductive Recipe where
   | historical (mode : ReceiptMode) (scope : Prepared) (rows : List Receipt)
-  | modern (input : SourceHistory.Input)
+  | modern (input : ModernSource)
 
 abbrev SourcePlan := Nat → Recipe
 
@@ -50,7 +51,7 @@ inductive SourceStep (m : Meaning) : Recipe → RetainedCore.Phase → Nat → B
       (source : SourceHistory.Facts m parent.view g x i)
       (canonical : SourceHistory.Canonical m parent.view g x i trees mmr)
       (construction : ConstructibleState m (scope parent.view g x) (i.fill trees mmr)) :
-      SourceStep m (.modern i) parent g x (.modern ((i.fill trees mmr).after parent.view))
+      SourceStep m (.modern (coordinates i)) parent g x (.modern ((i.fill trees mmr).after parent.view))
 
 open Zcash.Validation.Historical Zcash.Primitives in
 private theorem HistoricalSource.finish {mode m edge} (source : HistoricalSource mode m edge) :
@@ -95,15 +96,8 @@ theorem SourceStep.determined {m parent g h x a b left right}
     cases second with
     | historical => cases same
     | @modern _ _ _ j otherTrees otherMmr source' canonical' constructed' =>
-      cases Recipe.modern.inj same
-      obtain ⟨leaves,inputs,represented,bound,post⟩ := canonical.1
-      have treesEq : trees = otherTrees := constructed'.trees leaves inputs trees represented bound post
-      subst otherTrees
-      obtain ⟨_,_,cache,_⟩ := constructed.history.complete_source represented.mmr
-      obtain ⟨_,_,otherCache,_⟩ := constructed'.history.complete_source represented.mmr
-      have mmrEq : mmr = otherMmr := Except.ok.inj (cache.symm.trans otherCache)
-      subst otherMmr
-      rfl
+      exact congrArg RetainedCore.Phase.modern
+        (after_reissue (Recipe.modern.inj same) canonical constructed constructed')
 
 /-- Changing only a frontier changes the ranked source even when the
 original raw block and both receipt job lists are identical. -/
@@ -224,11 +218,20 @@ theorem RetainedPath.paid {m recipes root paid session p} (h : RetainedPath m re
     intro entry mem
     exact (List.mem_append.mp mem).elim (charge entry) (ih entry)
 
-/-- Eligibility retains the rank/notice registry but checks receipt provenance
-at the actual issued mode, including omitted local-only jobs. -/
+/-- The append-only reception journal supplies keys, not a second proof
+of the immutable prefix using a different authorization schedule. -/
+structure JournalKeys (s : Zcash.Chain.Historical.Selection.Book) : Prop where
+  rankUnique : ∀ r a b, (r,a) ∈ s.notices → (r,b) ∈ s.notices → a = b
+  keyUnique : ∀ r a q b, (r,a) ∈ s.notices → (q,b) ∈ s.notices → a.key = b.key → r = q
+  ranksNodup : (s.notices.map Prod.fst).Nodup
+  keysNodup : (s.notices.map (fun entry => entry.2.key)).Nodup
+
+/-- The immutable prefix is the one returned by selected startup. This
+also admits a prefix containing locally checked, omitted receipt slots. -/
 structure RetainedBook (m : Meaning) (recipes : SourcePlan) (root : Branch.Path) (paid : OwnedEntry → Prop)
     (book : Book) : Prop where
-  journal : Zcash.Chain.Historical.Selection.Registry (primitives m) root book.journal
+  rootHistory : ∃ mode setup lines replay, HistoricalReplay m mode setup lines replay ∧ replay.controller.active = root
+  journal : JournalKeys book.journal
   current : RetainedPath m recipes root paid book.current.session book.current.active
   rootMember : (⟨0,⟨⟨root,[]⟩,[]⟩⟩ : Tip) ∈ book.tips
   valid : ∀ tip ∈ book.tips, RetainedPath m recipes root paid book.current.session tip.path
@@ -237,6 +240,25 @@ structure RetainedBook (m : Meaning) (recipes : SourcePlan) (root : Branch.Path)
     (tip.rank,n) ∈ book.journal.notices ∧ parent ∈ book.tips ∧ parent.rank = n.parent ∧
     ∃ (g : Nat) (x : Request) (ok : Checked ⟨parent.path,g,book.current.session⟩ x),
       x.rank = tip.rank ∧ Zcash.Chain.Historical.Selection.AttemptFor n x.block.source ∧ tip.path = (install ok).active
+
+/-- Initialization uses the selected replay itself. It does not reinterpret
+its receipt vectors as native or request any new authorization. -/
+theorem RetainedBook.started {m mode setup lines replay} (recipes : SourcePlan) (paid : OwnedEntry → Prop)
+    (session : Nat) (limits : Zcash.Chain.Historical.Selection.Limits)
+    (checked : HistoricalReplay m mode setup lines replay) :
+    RetainedBook m recipes replay.controller.active paid (start replay.controller session limits) := by
+  refine ⟨⟨mode,setup,lines,replay,checked,rfl⟩,⟨?_,?_,?_,?_⟩,.start,?_,?_,?_,?_⟩
+  · simp [start,Zcash.Chain.Historical.Selection.start]
+  · simp [start,Zcash.Chain.Historical.Selection.start]
+  · simp [start,Zcash.Chain.Historical.Selection.start]
+  · simp [start,Zcash.Chain.Historical.Selection.start]
+  · exact .head _
+  · intro tip member
+    simp only [start,List.mem_singleton] at member
+    subst tip
+    exact .start
+  · simp [start]
+  · simp [start]
 
 /-- A position names the immutable notice and the original check of the
 retained ordinal. Its replay may have a different generation, never a
