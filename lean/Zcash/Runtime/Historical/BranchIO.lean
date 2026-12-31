@@ -52,21 +52,24 @@ theorem pure_returns {failure : Type} {a b : α} : Returns (failure := failure) 
 authorizer with supplied positive proof receipts. -/
 def JoinSplitProofAuthorizer (p : Providers) (backend : Backend Transport) : Prop :=
   ∀ scope receipts e, Returns (backend.authorize scope receipts) e →
-    p.sproutGroth16.mode ≠ .native ∧ JoinSplitPlan.Groth16Verified scope
+    ∀ result, Returns (e.inspect (.ok result)) () →
+      p.sproutGroth16.mode ≠ .native ∧ JoinSplitPlan.Groth16Verified scope
 
 theorem withSproutGroth16_returned {p base scope supplied calls}
     (selected : p.sproutGroth16.mode ≠ .native)
     (ran : Returns ((withSproutGroth16 p base).authorize scope supplied) calls) :
-    ∃ rows,
+    ∃ rows original,
       p.sproutGroth16.normalize scope
         (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope)))
-        supplied = .ok rows ∧ Returns (base.authorize scope rows) calls := by
+        supplied = .ok rows ∧ Returns (base.authorize scope rows) original ∧
+      calls = sealSproutProofSchedule rows original := by
   simp only [withSproutGroth16, selected, ↓reduceIte] at ran
   obtain ⟨rows, made, issued⟩ := transport_bind ran
+  obtain ⟨original, authorized, sealed⟩ := transport_bind issued
   obtain ⟨s,t,made⟩ := made
   have mapped := (EST.Out.ok.inj made).1
   change (p.sproutGroth16.normalize scope _ supplied).mapError _ = .ok rows at mapped
-  refine ⟨rows, ?_, issued⟩
+  refine ⟨rows, original, ?_, authorized, (pure_returns sealed).symm⟩
   cases normalized : p.sproutGroth16.normalize scope
       (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) supplied with
   | error err => simp [normalized, Except.mapError] at mapped
@@ -74,9 +77,15 @@ theorem withSproutGroth16_returned {p base scope supplied calls}
 
 theorem withSproutGroth16_authorizer {p base} (selected : p.sproutGroth16.mode ≠ .native) :
     JoinSplitProofAuthorizer p (withSproutGroth16 p base) := by
-  intro scope receipts e ran
-  obtain ⟨rows, checked, _⟩ := withSproutGroth16_returned selected ran
-  exact ⟨selected, JoinSplitPlan.Groth16Route.normalize_verified selected checked⟩
+  intro scope receipts e ran result inspected
+  obtain ⟨rows, original, checked, _, same⟩ := withSproutGroth16_returned selected ran
+  have positive : rows.all (·.ok) = true := by
+    by_cases valid : rows.all (·.ok) = true
+    · exact valid
+    · simp only [same, sealSproutProofSchedule, valid, ↓reduceIte] at inspected
+      obtain ⟨_, _, impossible⟩ := inspected
+      cases impossible
+  exact ⟨selected, JoinSplitPlan.Groth16Route.normalize_verified selected checked positive⟩
 
 theorem backend_sproutAuthorizer {p base} (selected : p.sproutGroth16.mode ≠ .native)
     (ran : Returned (backend p) base) : JoinSplitProofAuthorizer p base := by
@@ -86,9 +95,9 @@ theorem backend_sproutAuthorizer {p base} (selected : p.sproutGroth16.mode ≠ .
   have same : withSproutGroth16 p core = base := (EST.Out.ok.inj ran).1
   exact same ▸ withSproutGroth16_authorizer selected
 
-theorem withEquihash_sproutAuthorizer {p base} (owned : JoinSplitProofAuthorizer p base) :
-    JoinSplitProofAuthorizer p (withEquihash base) := by
-  intro scope rows calls ran
+theorem withEquihash_authorize_returned {base scope rows calls}
+    (ran : Returns ((withEquihash base).authorize scope rows) calls) :
+    Returns (base.authorize scope rows) calls := by
   cases gate : ConcreteEquihash.checkCandidate scope rows with
   | error e =>
     simp only [withEquihash, gate] at ran
@@ -96,7 +105,73 @@ theorem withEquihash_sproutAuthorizer {p base} (owned : JoinSplitProofAuthorizer
     cases bad
   | ok unit =>
     cases unit
-    exact owned scope rows calls (by simpa only [withEquihash, gate] using ran)
+    simpa only [withEquihash, gate] using ran
+
+theorem withEquihash_sproutAuthorizer {p base} (owned : JoinSplitProofAuthorizer p base) :
+    JoinSplitProofAuthorizer p (withEquihash base) :=
+  fun scope rows calls ran => owned scope rows calls (withEquihash_authorize_returned ran)
+
+open JoinSplitPlan (Ed25519Deployment Ed25519Adapter signatureRevision)
+
+/-- Only independently checked signature rows are asserted here. No
+successful receipt of another job, including a Sprout proof, has to be
+interpreted by a signature authority. -/
+def JoinSplitSignatureAuthorizer (deployment : Ed25519Deployment) (backend : Backend Transport) : Prop :=
+  ∀ scope receipts e, Returns (backend.authorize scope receipts) e →
+    ∀ row ∈ e.receipts, ∀ observation, row.sproutSignature = some observation →
+      deployment.supports scope.prepared.era = true ∧
+        (deployment.adapter scope.prepared.era).Valid Zcash.Pools.Sprout.Statement.Ed25519.concreteSha512
+          ⟨signatureRevision scope.prepared.era, observation.publicKey, observation.signature, observation.sighash⟩
+
+private theorem backendCore_signatureAuthorizer {p base mode}
+    (selected : p.joinSplitSignatures = some mode) (issued : Returned (backendCore p) base) :
+    JoinSplitSignatureAuthorizer mode.deployment base := by
+  obtain ⟨_, _, issued⟩ := issued
+  unfold backendCore at issued
+  obtain ⟨_, _, _, continuation⟩ := returned_bind issued
+  obtain ⟨_, _, _, returned⟩ := returned_bind continuation
+  cases (EST.Out.ok.inj returned).1
+  intro scope supplied calls returned row member observation seen
+  obtain ⟨result, _, returned⟩ := transport_bind returned
+  cases pure_returns returned
+  obtain ⟨rows, made, enriched⟩ := result.property mode selected
+  obtain ⟨original, listed, observed⟩ := enriched.signature member seen
+  let jobs := externalJobs p.state (p.receiptMode.jobs scope)
+  have normalized : JoinSplitPlan.normalizeSignatures Ed25519Adapter.verify mode scope.prepared
+      scope.commitments.projection supplied jobs = .ok rows := by
+    change (JoinSplitPlan.normalizeSignatures Ed25519Adapter.verify mode scope.prepared
+      scope.commitments.projection supplied jobs).mapError _ = .ok rows at made
+    cases checked : JoinSplitPlan.normalizeSignatures Ed25519Adapter.verify mode scope.prepared
+        scope.commitments.projection supplied jobs with
+    | error err => simp [checked, Except.mapError] at made
+    | ok output => simpa [checked, Except.mapError] using made
+  have verified := JoinSplitPlan.normalizeSignatures_verified normalized listed observed
+  exact ⟨verified.1, (Ed25519Adapter.verify_eq_true_iff _ _).mp verified.2⟩
+
+/-- The actual issued backend runs the configured Ed25519 gate, and Script
+may only attach its own transcript to those already checked receipts. -/
+theorem backend_signatureAuthorizer {p base mode}
+    (selected : p.joinSplitSignatures = some mode)
+    (issued : Returned (backend p) base) :
+    JoinSplitSignatureAuthorizer mode.deployment base := by
+  obtain ⟨s,t,issued⟩ := issued
+  unfold backend at issued
+  obtain ⟨core,u,concrete,returned⟩ := returned_bind (x := backendCore p) issued
+  cases (EST.Out.ok.inj returned).1
+  have owned := backendCore_signatureAuthorizer selected ⟨s,u,concrete⟩
+  by_cases proof : p.sproutGroth16.mode = .native
+  · simpa only [withSproutGroth16, proof, ↓reduceIte] using owned
+  · intro scope supplied calls returned row member observation seen
+    obtain ⟨rows, original, _, authorized, same⟩ := withSproutGroth16_returned proof returned
+    have receipts : calls.receipts = original.receipts := by
+      rw [same]
+      unfold sealSproutProofSchedule
+      split <;> rfl
+    exact owned scope rows original authorized row (receipts ▸ member) observation seen
+
+theorem withEquihash_signatureAuthorizer {deployment base} (owned : JoinSplitSignatureAuthorizer deployment base) :
+    JoinSplitSignatureAuthorizer deployment (withEquihash base) :=
+  fun scope rows calls ran => owned scope rows calls (withEquihash_authorize_returned ran)
 
 /-- The live attempt obtained its backend from the configured provider and
 ran the selected validator with the realized backend. In particular neither

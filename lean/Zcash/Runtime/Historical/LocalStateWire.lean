@@ -5,6 +5,7 @@ public import Zcash.Chain.Historical.SproutLocalJoinSplit
 public import Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Validation.Historical.LocalTrees
+import all Zcash.Validation.Historical.LocalStateExec
 
 @[expose] public section
 
@@ -185,6 +186,64 @@ private theorem signature_residual {p trees jobs slots rows residual}
       rcases List.mem_cons.mp member with rfl | later
       · exact List.mem_cons_self ..
       · exact List.mem_cons_of_mem _ (ih tail later)
+
+private theorem weave_signature {p trees jobs slots rows residual}
+    (source : Slots p trees jobs slots) (woven : weave slots residual = .ok rows)
+    {row sid} (member : row ∈ rows) (signed : row.sproutSignature = some sid) : row ∈ residual := by
+  induction source generalizing residual rows with
+  | nil =>
+    cases residual with
+    | nil =>
+      cases Except.ok.inj woven
+      cases member
+    | cons => cases woven
+  | @cons job slot jobs slots head _ ih =>
+    cases selected : slot.localResult with
+    | some owned =>
+      cases tail : weave slots residual with
+      | error err => simp [weave, selected, tail] at woven
+      | ok rest =>
+        have same : owned.receipt :: rest = rows := by simpa [weave, selected, tail] using woven
+        rcases List.mem_cons.mp (same ▸ member) with here | later
+        · rw [here, unsigned_slot head selected] at signed
+          cases signed
+        · exact ih tail later
+    | none =>
+      cases residual with
+      | nil => simp [weave, selected] at woven
+      | cons first tail =>
+        by_cases same : first.job = slot.job
+        · cases accepted : first.ok with
+          | false =>
+            cases tail with
+            | nil =>
+              have sameRows : [first] = rows := by simpa [weave, selected, same, accepted] using woven
+              exact sameRows ▸ member
+            | cons => simp [weave, selected, same, accepted] at woven
+          | true =>
+            cases next : weave slots tail with
+            | error err => simp [weave, selected, same, accepted, next] at woven
+            | ok rest =>
+              have sameRows : first :: rest = rows := by simpa [weave, selected, same, accepted, next] using woven
+              rcases List.mem_cons.mp (sameRows ▸ member) with eq | later
+              · exact List.mem_cons.mpr (.inl eq)
+              · exact List.mem_cons_of_mem _ (ih next later)
+        · simp [weave, selected, same] at woven
+
+/-- State operations never create a signature-bearing receipt, even when
+materialization preserves an exact terminal refusal for the finisher. -/
+theorem Plan.materialize_signature_origin {p : Plan} {out residual packet}
+    (produced : p.produce = .ok out) (woven : p.materialize out residual = .ok packet)
+    {row : Receipt} {sid} (member : row ∈ packet.receipts)
+    (signed : row.sproutSignature = some sid) : row ∈ residual := by
+  have sources := (Plan.produce_source produced).slots
+  unfold Plan.materialize at woven
+  cases run : weave out.slots residual with
+  | error err => simp [run] at woven
+  | ok rows =>
+    have same : rows = packet.receipts := by
+      simpa [run] using congrArg (Except.map Materialized.receipts) woven
+    exact weave_signature sources run (same ▸ member) signed
 
 private theorem wire_meanings {prepared context jobs normalized}
     (primitives : HistoricalPrimitives) (shapes : ExactNativeReceiptShapes prepared jobs normalized)

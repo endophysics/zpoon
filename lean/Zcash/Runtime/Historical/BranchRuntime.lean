@@ -56,6 +56,71 @@ public def stateFields (state : LocalState.Mode) : List (String × Json) :=
 
 public abbrev Transport := ExceptT Failure IO
 
+private def SignatureRows (p : Providers) (scope : MixedBlockValidation.Prepared)
+    (supplied : List Receipt) (jobs : List Job) (rows : List Receipt) : Prop :=
+  ∀ mode, p.joinSplitSignatures = some mode →
+    MixedBlockValidation.localSignatureReceipts mode scope supplied jobs = .ok rows
+
+private def signatureRows (p : Providers) (scope : MixedBlockValidation.Prepared) (supplied : List Receipt)
+    (jobs : List Job) : Except Failure { rows : List Receipt // SignatureRows p scope supplied jobs rows } :=
+  match selected : p.joinSplitSignatures with
+  | none => .ok ⟨supplied, by intro mode impossible; rw [selected] at impossible; cases impossible⟩
+  | some mode =>
+    match checked : MixedBlockValidation.localSignatureReceipts mode scope supplied jobs with
+    | .error e => .error (.finish e)
+    | .ok rows => .ok ⟨rows, fun chosen eq => (Option.some.inj (selected.symm.trans eq)) ▸ checked⟩
+
+private def ExchangesSignatureOrigin (p : Providers) (scope : MixedBlockValidation.Prepared)
+    (supplied : List Receipt) (calls : Exchanges Transport) : Prop :=
+  ∀ mode, p.joinSplitSignatures = some mode →
+    ∃ rows, MixedBlockValidation.localSignatureReceipts mode scope supplied
+        (externalJobs p.state (p.receiptMode.jobs scope)) = .ok rows ∧
+      ScriptTrace.ReceiptOrigins rows calls.receipts
+
+/-- The selected signatures are verified before Script dispatch. Erased
+evidence ties the final exchanges to those exact signature-bearing rows. -/
+private def authorizeCore (p : Providers) (job : Nat)
+    (blake : List Blake2b256.Batch.Request → Transport (List Blake2b256.Batch.Reply))
+    (scope : MixedBlockValidation.Prepared) (supplied : List Receipt) :
+    Transport { calls : Exchanges Transport // ExchangesSignatureOrigin p scope supplied calls } := do
+  let jobs := externalJobs p.state (p.receiptMode.jobs scope)
+  let bound ← ExceptT.mk (pure (signatureRows p scope supplied jobs))
+  let .ok noteJob ← liftM p.note.allocateJob | throw Failure.resource
+  let .ok saplingJob ← liftM p.sapling.allocateJob | throw Failure.resource
+  unless noteJob == saplingJob do throw Failure.provider
+  let captured ← ExceptT.mk do
+    try
+      return .ok (← ScriptTrace.captureWithOrigins p.note.path job scope.commitments.projection scope.prepared
+        bound.val p.localHash false p.script jobs)
+    catch e =>
+      if e.toString.contains "script-backend resource:" then return .error Failure.resource
+      throw e
+  let script := captured.val
+  let checked : { rows : List Receipt // ScriptTrace.ReceiptOrigins script.receipts rows } ←
+    match p.scriptChallenge with
+    | none => pure ⟨script.receipts, ScriptTrace.ReceiptOrigins.refl _⟩
+    | some challenge => do
+      let changed ← liftM (ScriptTrace.challengeWithOrigins challenge script.receipts)
+      let detail := Json.mkObj [("job", toJson noteJob), ("scriptMode", toJson p.script.name),
+        ("scriptChallenge", toJson challenge), ("scriptCaptured", ScriptTrace.traceJson script.receipts),
+        ("scriptTrace", ScriptTrace.traceJson changed.val), ("finished", toJson false)]
+      liftM (IO.eprintln detail.compress)
+      pure changed
+  if p.script.enabled && !script.shaBound checked.val then throw scriptAssociation
+  let rounds ← liftM (IO.mkRef (#[] : Array Json))
+  let history := if p.localHash then History.concreteExchange else p.history.exchange
+  let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
+    if ← liftM script.replayMismatch then throw Failure.provider
+    match result with
+    | .ok _ | .error (.scriptExecution (.script ..)) =>
+      unless ← liftM script.exhausted do throw Failure.provider
+    | .error (.historyTransport e) => liftM (p.history.retireRejectedStream e)
+    | _ => pure ()
+  return ⟨⟨script.exchange blake, fun call req => liftM (history rounds call req),
+    fun req => liftM (p.note.exchange none req), fun req => liftM (SaplingTree.exchange p.sapling none req),
+    noteJob, checked.val, inspect⟩, fun mode selected =>
+      ⟨bound.val, bound.property mode selected, captured.property.trans checked.property⟩⟩
+
 private def backendCore (p : Providers) : IO (Backend Transport) := do
   let job ← p.sequence.modifyGet fun n => (n + 1, n + 1)
   let trace ← IO.mkRef []
@@ -74,45 +139,19 @@ private def backendCore (p : Providers) : IO (Backend Transport) := do
     | .error .transportLimit | .error .requestLimit => return .error .resource
     | .error _ => return .error .provider
     | .ok replies => return .ok replies
-  let authorize : MixedBlockValidation.Prepared → List Receipt → Transport (Exchanges Transport) := fun scope receipts => do
-    let jobs := externalJobs p.state (p.receiptMode.jobs scope)
-    let receipts ← match p.joinSplitSignatures with
-      | none => pure receipts
-      | some mode => ExceptT.mk (pure ((MixedBlockValidation.localSignatureReceipts mode scope receipts
-          jobs).mapError .finish))
-    let .ok noteJob ← liftM p.note.allocateJob | throw Failure.resource
-    let .ok saplingJob ← liftM p.sapling.allocateJob | throw Failure.resource
-    unless noteJob == saplingJob do throw Failure.provider
-    let script ← ExceptT.mk do
-      try
-        return .ok (← ScriptTrace.capture p.note.path job scope.commitments.projection scope.prepared
-          receipts p.localHash false p.script jobs)
-      catch e =>
-        if e.toString.contains "script-backend resource:" then return .error Failure.resource
-        throw e
-    let checked ← match p.scriptChallenge with
-      | none => pure script.receipts
-      | some challenge => do
-        let changed ← liftM (ScriptTrace.challenge challenge script.receipts)
-        let detail := Json.mkObj [("job", toJson noteJob), ("scriptMode", toJson p.script.name),
-          ("scriptChallenge", toJson challenge), ("scriptCaptured", ScriptTrace.traceJson script.receipts),
-          ("scriptTrace", ScriptTrace.traceJson changed), ("finished", toJson false)]
-        liftM (IO.eprintln detail.compress)
-        pure changed
-    if p.script.enabled && !script.shaBound checked then throw scriptAssociation
-    let rounds ← liftM (IO.mkRef (#[] : Array Json))
-    let history := if p.localHash then History.concreteExchange else p.history.exchange
-    let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
-      if ← liftM script.replayMismatch then throw Failure.provider
-      match result with
-      | .ok _ | .error (.scriptExecution (.script ..)) =>
-        unless ← liftM script.exhausted do throw Failure.provider
-      | .error (.historyTransport e) => liftM (p.history.retireRejectedStream e)
-      | _ => pure ()
-    return (⟨script.exchange blake, fun call req => liftM (history rounds call req),
-      fun req => liftM (p.note.exchange none req), fun req => liftM (SaplingTree.exchange p.sapling none req),
-      noteJob, checked, inspect⟩ : Exchanges Transport)
+  let authorize := fun scope receipts => do
+    let issued ← authorizeCore p job blake scope receipts
+    pure issued.val
   return ⟨sha, blake, authorize, job⟩
+
+/-- Leave an exact terminal prefix available to the ordinary finisher and
+its failure diagnostics. No downstream authorizer or observer may turn
+that terminal proof-schedule result into a successful publication. -/
+public def sealSproutProofSchedule (rows : List Receipt) (calls : Exchanges Transport) : Exchanges Transport :=
+  if rows.all (·.ok) then calls else
+    { calls with inspect := fun
+      | .error e => calls.inspect (.error e)
+      | .ok _ => throw Failure.provider }
 
 /-- Normalize the proof slots before signatures and Script enrichment. No
 Groth16 source is reconstructed by those downstream owners. -/
@@ -122,7 +161,8 @@ public def withSproutGroth16 (p : Providers) (base : Backend Transport) : Backen
       let jobs := JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))
       let rows ← ExceptT.mk (pure ((p.sproutGroth16.normalize scope jobs supplied).mapError
         (Failure.finish ∘ MixedBlockValidation.Error.joinSplitInputs)))
-      base.authorize scope rows }
+      let calls ← base.authorize scope rows
+      pure (sealSproutProofSchedule rows calls) }
 
 public def backend (p : Providers) : IO (Backend Transport) := do
   let core ← backendCore p

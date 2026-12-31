@@ -37,6 +37,18 @@ example {p providers limit c x tx row} {ok : Checked c x}
   have installed := attemptWith_groth16_installed laws (fun _ issued => worker_sproutAuthorizer selected issued false) ran
   exact installed.checked checked covered
 
+-- Signature ownership follows from the actual backend, not a caller proof
+-- that the signature fields survived Script or state authorizers.
+example {p providers limit c x tx row mode} {ok : Checked c x}
+    (selected : providers.joinSplitSignatures = some mode)
+    (laws : StateIOExchanges p providers (withState providers.state providers.receiptMode))
+    (ran : Returned (attemptWith providers limit (withState providers.state providers.receiptMode) c x) (.ok ok))
+    (checked : MixedBlockValidation.CheckedJoinSplit p.blake ok.result tx row) :
+    (mode.deployment.adapter ok.result.prepared.era).Valid Zcash.Pools.Sprout.Statement.Ed25519.concreteSha512
+      tx.authorization.input := by
+  exact checked.localAuthorization (attemptWith_joinsplitAuthorization laws
+    (fun _ issued => worker_signatureAuthorizer selected issued false) ran)
+
 -- Consume the actual returned replay and then the original statement at a
 -- selected occurrence, with no native proof interpretation or extractor.
 example {p providers limit book key result} (equihash : Bool)

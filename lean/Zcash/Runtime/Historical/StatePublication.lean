@@ -25,7 +25,7 @@ def StateAuthorizer (state : LocalState.Mode) (authorization : MixedBlockValidat
 theorem withState_authorizer {state authorization base} (enabled : state.enabled = true) :
     StateAuthorizer state authorization (withState state authorization base) := by
   intro scope rows calls ran
-  obtain ⟨replied, produced, packet, made, _, woven, receipts⟩ := withState_authorize_returned enabled ran
+  obtain ⟨replied, produced, packet, made, _, woven, receipts, _⟩ := withState_authorize_returned enabled ran
   exact ⟨produced, packet, replied.receipts, made, woven, receipts⟩
 
 theorem replayBackend_state_authorizer {providers realize b}
@@ -143,7 +143,7 @@ theorem attemptWith_state_native {p providers realize limit c x} {ok : Checked c
     (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
     LocalStateObserved p providers.state providers.receiptMode (recorded ok) := by
   obtain ⟨b, issued, checked⟩ := attemptWith_nativeState_returned laws.proofMode laws.saplingMode ran
-  obtain ⟨scope, e, sprout, ready, sprouted, authorized, _, finished⟩ := nativeStateChecker_steps checked
+  obtain ⟨scope, e, sprout, ready, sprouted, authorized, _, finished, _⟩ := nativeStateChecker_steps checked
   obtain ⟨produced, packet, residual, producedOK, packetOK, compatibility⟩ :=
     ownsState b scope x.receipts e authorized
   obtain ⟨sha, blake⟩ := laws.preparation b issued

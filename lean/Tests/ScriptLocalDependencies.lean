@@ -2649,7 +2649,7 @@ run_cmd do
       (``ScriptLocal.combined, [``ScriptHashes.hash, ``ScriptEcdsa.verify, ``ScriptHashes.sha1,
         ``ScriptHashes.ripemd160, ``Zcash.Primitives.Sha256.double]),
       (``ScriptTrace.answer, [``ScriptBackend.owned, ``ScriptLocal.Profile.answer, ``ScriptDigest.messageM]),
-      (``BranchProbe.attemptWith, [``validateScriptsM, ``ScriptLocal.Profile.check, ``ScriptTrace.capture,
+      (``BranchProbe.attemptWith, [``validateScriptsM, ``ScriptLocal.Profile.check, ``ScriptTrace.captureWithOrigins,
         ``ScriptTrace.drive, ``MixedBlockValidation.finishM]),
       (``LocalSignatures.selectHistory, [``ScriptLocal.select, ``ScriptLocal.combined,
         ``Zcash.Runtime.Historical.AuthorizationMode.select]),

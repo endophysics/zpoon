@@ -82,7 +82,7 @@ theorem withPedersenChecks_materialized {state authorization base selected profi
       exchanges.receipts = packet.receipts ∧
       Zcash.Validation.Historical.RecoveryKeys.check scope packet.receipts selected.profile authorization = .ok () := by
   obtain ⟨checked, issued, unchanged, gate⟩ := withPedersenChecks_returned ran
-  obtain ⟨calls, produce, packet, made, _, woven, exactRows⟩ := withState_authorize_returned enabled issued
+  obtain ⟨calls, produce, packet, made, _, woven, exactRows, _⟩ := withState_authorize_returned enabled issued
   have residual := (LocalState.Plan.materialize_source woven).2.1
   refine ⟨packet, ?_, unchanged.trans exactRows, exactRows ▸ gate⟩
   simpa only [StateOperations.collect, made, bind, Except.bind, residual] using woven

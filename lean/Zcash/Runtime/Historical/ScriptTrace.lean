@@ -72,24 +72,62 @@ def answer (backend : ScriptBackend.Backend) (batches : Batches)
       if profile.verify.isSome then ScriptBackend.owned profile context (.verify trial digest false)
       else backend.call context (.verify trial digest false)
 
-def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
+/-- Script enrichment can change only the Script transcript, not the owning
+job or any independently checked result attached to the receipt. -/
+def ReceiptOrigins (original enriched : List Receipt) : Prop :=
+  ∀ row ∈ enriched, ∃ source ∈ original,
+    { row with scriptExecution := none } = { source with scriptExecution := none }
+
+theorem ReceiptOrigins.refl (rows : List Receipt) : ReceiptOrigins rows rows :=
+  fun row mem => ⟨row, mem, rfl⟩
+
+theorem ReceiptOrigins.trans {original middle enriched : List Receipt}
+    (first : ReceiptOrigins original middle) (last : ReceiptOrigins middle enriched) :
+    ReceiptOrigins original enriched := by
+  intro row mem
+  obtain ⟨prior, present, same⟩ := last row mem
+  obtain ⟨source, sourceMem, bound⟩ := first prior present
+  exact ⟨source, sourceMem, same.trans bound⟩
+
+theorem ReceiptOrigins.signature {original enriched : List Receipt} (origins : ReceiptOrigins original enriched)
+    {row : Receipt} (member : row ∈ enriched) {observation} (seen : row.sproutSignature = some observation) :
+    ∃ source ∈ original, source.sproutSignature = some observation := by
+  obtain ⟨source, sourceMem, same⟩ := origins row member
+  exact ⟨source, sourceMem, (congrArg Receipt.sproutSignature same).symm.trans seen⟩
+
+private abbrev ScriptRows (original : List Receipt) :=
+  { rows : Array Receipt // ReceiptOrigins original rows.toList }
+
+private def ScriptRows.push {original : List Receipt} (rows : ScriptRows original)
+    (source : Receipt) (mem : source ∈ original) (row : Receipt)
+    (same : { row with scriptExecution := none } = { source with scriptExecution := none }) : ScriptRows original :=
+  ⟨rows.val.push row, by
+    intro row listed
+    simp only [Array.toList_push, List.mem_append, List.mem_singleton] at listed
+    rcases listed with old | rfl
+    · exact rows.property row old
+    · exact ⟨source, mem, same⟩⟩
+
+private def attachWithOrigins (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
     (projection : MixedBlockProjection.Projection) (prepared : Prepared) (receipts : List Receipt)
     (concrete : Bool := false) (localSha : Bool := false)
     (hash160 : Option (IO.Ref (Array VM.Event)) := none) (profile : ScriptLocal.Profile := {})
-    (jobs : List Job := prepared.jobs) : IO (List Receipt) := do
+    (jobs : List Job) : IO { rows : List Receipt // ReceiptOrigins receipts rows } := do
   -- A malformed or refused native frame must reach the usual completion
   -- guard unchanged. Never request work on a foreign previous-output vector.
-  unless receipts.all (·.ok) && receipts.map (·.job) == jobs do return receipts
-  let mut result := #[]
+  unless receipts.all (·.ok) && receipts.map (·.job) == jobs do
+    return ⟨receipts, ReceiptOrigins.refl receipts⟩
+  let mut result : ScriptRows receipts := ⟨#[], by intro _ mem; cases mem⟩
   let mut failed := false
-  for r in receipts do
+  for mem : r in receipts do
     if failed then
-      result := result.push r
+      result := result.push r mem r rfl
       continue
     match selected projection prepared r.job with
-    | none => result := result.push r
+    | none => result := result.push r mem r rfl
     | some tx =>
-      unless ScriptExecution.admitted prepared tx do return receipts
+      unless ScriptExecution.admitted prepared tx do
+        return ⟨receipts, ReceiptOrigins.refl receipts⟩
       let mut inputs : Array ScriptInput := #[]
       let mut i := 0
       let origin := Json.mkObj [("rawSha256", .str r.job.rawSha256.displayHex),
@@ -104,8 +142,15 @@ def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
         inputs := inputs.push ⟨i, events, (← signing.get).toList⟩
         i := i+1
         if let .error _ := verdict then failed := true
-      result := result.push { r with scriptExecution := some ⟨r.job, version tx, tx.branch, inputs.toList⟩ }
-  return result.toList
+      result := result.push r mem { r with scriptExecution := some ⟨r.job, version tx, tx.branch, inputs.toList⟩ } rfl
+  return ⟨result.val.toList, result.property⟩
+
+def attach (backend : ScriptBackend.Backend) (batches : Batches) (job : Nat)
+    (projection : MixedBlockProjection.Projection) (prepared : Prepared) (receipts : List Receipt)
+    (concrete : Bool := false) (localSha : Bool := false)
+    (hash160 : Option (IO.Ref (Array VM.Event)) := none) (profile : ScriptLocal.Profile := {})
+    (jobs : List Job := prepared.jobs) : IO (List Receipt) :=
+  (·.val) <$> attachWithOrigins backend batches job projection prepared receipts concrete localSha hash160 profile jobs
 
 structure Capture where
   receipts : List Receipt
@@ -116,17 +161,24 @@ structure Capture where
   localSha : Bool
   hash160 : Array VM.Event
 
-def capture (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
+def captureWithOrigins (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
     (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false)
-    (localSha : Bool := false) (profile : ScriptLocal.Profile := {}) (jobs : List Job := prepared.jobs) : IO Capture := do
+    (localSha : Bool := false) (profile : ScriptLocal.Profile := {}) (jobs : List Job := prepared.jobs) :
+    IO { run : Capture // ReceiptOrigins receipts run.receipts } := do
   let provider ← ScriptBackend.Backend.create path
   try
     let batches ← IO.mkRef #[]
     let hash160 ← IO.mkRef #[]
-    let enriched ← attach provider batches job projection prepared receipts concrete localSha (some hash160) profile jobs
-    return ⟨enriched, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false, localSha || profile.enabled, ← hash160.get⟩
+    let enriched ← attachWithOrigins provider batches job projection prepared receipts concrete localSha (some hash160) profile jobs
+    return ⟨⟨enriched.val, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false,
+      localSha || profile.enabled, ← hash160.get⟩, enriched.property⟩
   finally
     provider.stop
+
+def capture (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
+    (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false)
+    (localSha : Bool := false) (profile : ScriptLocal.Profile := {}) (jobs : List Job := prepared.jobs) : IO Capture :=
+  (·.val) <$> captureWithOrigins path job projection prepared receipts concrete localSha profile jobs
 
 /-- Only Script signing coordinates use retained replies. Other domains
 keep their existing exchange, including the independent Sapling calls. -/
@@ -202,17 +254,18 @@ def Capture.challengeReplay (run : Capture) (name : String) : IO Capture := do
 
 /-- Fault injection is selected only by the checked-history probe. Mutate the
 actual completed input, not a reconstruction that never reaches finishM. -/
-def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) := do
-  let mut result := #[]
+def challengeWithOrigins (name : String) (receipts : List Receipt) :
+    IO { rows : List Receipt // ReceiptOrigins receipts rows } := do
+  let mut result : ScriptRows receipts := ⟨#[], by intro _ mem; cases mem⟩
   let mut changed := false
-  for r in receipts do
-    let some t := r.scriptExecution | result := result.push r; continue
-    let ⟨i, events, signing⟩ :: tail := t.inputs | result := result.push r; continue
+  for mem : r in receipts do
+    let some t := r.scriptExecution | result := result.push r mem r rfl; continue
+    let ⟨i, events, signing⟩ :: tail := t.inputs | result := result.push r mem r rfl; continue
     let isCheck := fun (e : VM.Event) => match e with
       | .verify .. => name != "wrong-hash"
       | .hash .. => name == "wrong-hash"
       | _ => false
-    if changed || !events.any isCheck then result := result.push r; continue
+    if changed || !events.any isCheck then result := result.push r mem r rfl; continue
     let mutated := events.map fun event =>
       match event with
       | .verify trial digest valid =>
@@ -234,10 +287,13 @@ def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) := d
       | "foreign-key" | "wrong-digest" | "wrong-digest-false" | "wrong-result" | "wrong-hash" =>
         pure { t with inputs := ⟨i, mutated, signing⟩ :: tail }
       | _ => throw (IO.userError "unknown execution challenge")
-    result := result.push {r with scriptExecution := some altered}
+    result := result.push r mem { r with scriptExecution := some altered } rfl
     changed := true
   unless changed do throw (IO.userError "challenge did not reach the requested primitive")
-  return result.toList
+  return ⟨result.val.toList, result.property⟩
+
+def challenge (name : String) (receipts : List Receipt) : IO (List Receipt) :=
+  (·.val) <$> challengeWithOrigins name receipts
 
 /-- Corrupt one actual retained local SHA event or signing digest. -/
 def challengeSha (name : String) (receipts : List Receipt) : IO (List Receipt) := do

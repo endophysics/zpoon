@@ -2694,7 +2694,7 @@ run_cmd do
       ``completeM, ``checkedAt, ``plan, ``nominate, ``winner, ``eligible, ``score, ``choose,
       ``publishM, ``ticket, ``handles, ``replacement, ``Edge.result, ``MixedBlockValidation.Accepted.receipts,
       ``switchM, ``rewindKnown, ``validateM, ``classify, ``AttemptFor, ``headerChecks,
-      ``Zcash.Runtime.Historical.ScriptTrace.capture, ``MixedBlockValidation.finishM] do
+      ``Zcash.Runtime.Historical.ScriptTrace.captureWithOrigins, ``MixedBlockValidation.finishM] do
     unless calls.contains required do throwError "disconnected runtime actor: {required}"
   IO.println "SELECTION_GUARDS checked"
 

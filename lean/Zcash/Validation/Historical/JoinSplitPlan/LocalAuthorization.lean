@@ -119,8 +119,8 @@ def normalizeSignatures (verify : Ed25519Adapter → SignatureInput → Bool)
 
 /-- Each observed output authorization is computed by the selected verifier,
 independently of the supplied verdict (if comparison was requested). -/
-theorem normalizeSignatures_verified {verify mode prepared projection supplied receipts}
-    (ok : normalizeSignatures verify mode prepared projection supplied = .ok receipts)
+theorem normalizeSignatures_verified {verify mode prepared projection supplied jobs receipts}
+    (ok : normalizeSignatures verify mode prepared projection supplied jobs = .ok receipts)
     {r : Receipt} (member : r ∈ receipts) {observation}
     (observed : r.sproutSignature = some observation) :
     mode.deployment.supports prepared.era = true ∧
@@ -129,7 +129,7 @@ theorem normalizeSignatures_verified {verify mode prepared projection supplied r
   cases a : authorizations prepared projection with
   | error e => simp [normalizeSignatures, a, bind, Except.bind] at ok
   | ok calls =>
-    cases b : bindReceipts prepared mode prepared.jobs calls supplied with
+    cases b : bindReceipts prepared mode jobs calls supplied with
     | error e => simp [normalizeSignatures, a, b, bind, Except.bind] at ok
     | ok rows =>
       cases f : rows.findSome? (BoundReceipt.signatureError verify mode.deployment prepared.era) with

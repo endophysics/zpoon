@@ -28,7 +28,7 @@ theorem withState_authorize_returned {state authorization base scope rows exchan
       (LocalState.Plan.produce ⟨state, authorization, scope⟩) = .ok produced ∧
       Returns (base.authorize scope rows) calls ∧
       (LocalState.Plan.materialize ⟨state, authorization, scope⟩ produced calls.receipts) = .ok packet ∧
-      exchanges.receipts = packet.receipts := by
+      exchanges.receipts = packet.receipts ∧ exchanges.inspect = calls.inspect := by
   simp only [withState, enabled, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at ran
   obtain ⟨produced, production, rerun⟩ := transport_bind ran
   obtain ⟨calls, replied, rerun⟩ := transport_bind rerun
@@ -42,7 +42,7 @@ theorem withState_authorize_returned {state authorization base scope rows exchan
     | ok x => exact congrArg Except.ok (Except.ok.inj ok)
   refine ⟨calls, produced, packet, checked production, replied, checked woven, ?_⟩
   cases selected : state.trees <;> simp only [selected, ↓reduceIte] at rerun <;>
-    exact (congrArg (Exchanges.receipts (m := Transport)) (pure_returns rerun)).symm
+    cases (pure_returns rerun) <;> exact ⟨rfl, rfl⟩
 
 /-- Primitive reply laws of a selected local-state run, independent of which
 authorization roles the worker performs locally. -/
@@ -164,7 +164,8 @@ theorem nativeStateChecker_steps {providers b c x} {ok : Checked c x}
       Returns (b.authorize scope x.receipts) e ∧
       (providers.localSprout = true → providers.script.check e.receipts = true) ∧
       Returns (MixedBlockValidation.finishForM .native e.blake e.history e.note e.sapling
-        b.job e.noteJob scope e.receipts sprout) (.ok ok.result) := by
+        b.job e.noteJob scope e.receipts sprout) (.ok ok.result) ∧
+      Returns (e.inspect (.ok ok.result)) () := by
   unfold nativeStateChecker at checked
   cases configured : providers.localSprout with
   | true =>
@@ -183,7 +184,7 @@ theorem nativeStateChecker_steps {providers b c x} {ok : Checked c x}
         by_cases allowed : providers.script.check e.receipts = true
         · simp only [allowed, ↓reduceIte] at checked
           obtain ⟨result, finished, checked⟩ := transport_bind checked
-          obtain ⟨⟨⟩, _, checked⟩ := transport_bind checked
+          obtain ⟨⟨⟩, inspected, checked⟩ := transport_bind checked
           cases result with
           | error err => cases pure_returns checked
           | ok accepted =>
@@ -192,7 +193,8 @@ theorem nativeStateChecker_steps {providers b c x} {ok : Checked c x}
             unfold MixedBlockValidation.finishSproutM at finished
             split at finished
             · cases pure_returns finished
-            · exact ⟨scope, e, some sprout, staged, by simp [ready], auth, fun _ => allowed, finished⟩
+            · exact ⟨scope, e, some sprout, staged, by simp [ready], auth, fun _ => allowed,
+                finished, exactResult ▸ inspected⟩
         · simp only [allowed] at checked
           cases pure_returns checked
   | false =>
@@ -201,7 +203,8 @@ theorem nativeStateChecker_steps {providers b c x} {ok : Checked c x}
         ∃ scope e, Returns (prepareM b c x.source) (.ok scope) ∧
           Returns (b.authorize scope x.receipts) e ∧
           Returns (MixedBlockValidation.finishM e.blake e.history e.note e.sapling
-            b.job e.noteJob scope e.receipts) (.ok ok.result) := by
+            b.job e.noteJob scope e.receipts) (.ok ok.result) ∧
+          Returns (e.inspect (.ok ok.result)) () := by
       cases script : providers.script.enabled <;>
         simp only [script, Bool.false_eq_true, ↓reduceIte, validateScriptsM, validateM] at checked <;>
         obtain ⟨prep, staged, checked⟩ := transport_bind checked <;>
@@ -216,13 +219,13 @@ theorem nativeStateChecker_steps {providers b c x} {ok : Checked c x}
               simp only [allowed, ↓reduceIte] at checked
             case neg => cases pure_returns checked
           obtain ⟨result, finished, checked⟩ := transport_bind checked
-          obtain ⟨⟨⟩, _, checked⟩ := transport_bind checked
+          obtain ⟨⟨⟩, inspected, checked⟩ := transport_bind checked
           cases result with
           | error err => cases pure_returns checked
           | ok accepted =>
             have exactResult : accepted = ok.result := congrArg Checked.result (Except.ok.inj (pure_returns checked))
-            exact ⟨scope, e, staged, auth, exactResult ▸ finished⟩
-    obtain ⟨scope, e, staged, auth, finished⟩ := invoke
-    exact ⟨scope, e, none, staged, rfl, auth, by simp, finished⟩
+            exact ⟨scope, e, staged, auth, exactResult ▸ finished, exactResult ▸ inspected⟩
+    obtain ⟨scope, e, staged, auth, finished, inspected⟩ := invoke
+    exact ⟨scope, e, none, staged, rfl, auth, by simp, finished, inspected⟩
 
 end Zcash.Runtime.Historical.BranchProbe

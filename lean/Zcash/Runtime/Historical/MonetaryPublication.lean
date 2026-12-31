@@ -451,7 +451,7 @@ theorem nativeSproutReplayRoute {p providers realize limit book key result nativ
 its already fixed Sprout family are restored before fresh extraction. -/
 theorem publishNativeOpened
     {p providers realize limit book key result base primitives notes witnesses subsequent priorEdges priorInventory
-      native circuit sha512 initialSprout incumbentSprout}
+      native circuit sha512 initialSprout cutOpenings incumbentSprout}
     (laws : NativeIOExchanges p providers (replayBackend providers realize))
     (_nativeProofs : providers.sproutGroth16.mode = .native)
     (_nativeSignatures : providers.joinSplitSignatures = none)
@@ -467,11 +467,11 @@ theorem publishNativeOpened
     (selection : ExtractionChoice p primitives (NativeReplay extract))
     (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
     {ctx : SproutInventoryContext p providers.script native circuit sha512 book.current.active}
-    (sprout : SproutInventory.History ctx base initialSprout book.current.active incumbentSprout)
+    (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
     (trees : ∀ e, ReplayScope book key result e → NativeSproutTrees e)
     (meaning : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
       ReplayScope book key result call.edge → NativeSproutOpening (p := p) native circuit sha512 call)
-    (sproutSecurity : ReplaySproutSecurity ctx (nativeSproutReplayRoute laws ran success trees meaning) base initialSprout) :
+    (sproutSecurity : ReplaySproutSecurity ctx (nativeSproutReplayRoute laws ran success trees meaning) base initialSprout cutOpenings) :
     PublishedOpened key result incumbent sprout (nativeSproutReplayRoute laws ran success trees meaning)
       ReplaySelected selection.Chosen := by
   have published := publishNative laws pedersen cut incumbent old contenders withinCut ran success extract selection security
@@ -598,7 +598,7 @@ worker path. The signature readback is independent; in local mode it is
 provided by `localReplaySproutSignature`, not by a native receipt premise. -/
 theorem publishFullLocalGroth16Opened
     {p providers realize limit book key result keys base primitives notes witnesses subsequent priorEdges priorInventory
-      native circuit sha512 initialSprout incumbentSprout}
+      native circuit sha512 initialSprout cutOpenings incumbentSprout}
     (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
     (trees : providers.localSprout = true)
     (_proofs : providers.sproutGroth16.mode ≠ .native)
@@ -618,13 +618,13 @@ theorem publishFullLocalGroth16Opened
     (selection : ExtractionChoice p primitives (FullLocalReplay extract))
     (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
     {ctx : SproutInventoryContext p providers.script native circuit sha512 book.current.active}
-    (sprout : SproutInventory.History ctx base initialSprout book.current.active incumbentSprout)
+    (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
     (signature : ReplaySproutSignature p sha512 book key result)
     (sproutExtract : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
       ReplayScope book key result call.edge → LocalSproutExtraction (p := p) circuit call)
     (sproutSecurity : ReplaySproutSecurity ctx
       (localGroth16SproutReplayRoute ⟨laws.resources, laws.preparation, laws.completion⟩ trees ownsProof
-        hash ran success (fun e mem => (security e mem).era) signature sproutExtract) base initialSprout) :
+        hash ran success (fun e mem => (security e mem).era) signature sproutExtract) base initialSprout cutOpenings) :
     PublishedOpened key result incumbent sprout
       (localGroth16SproutReplayRoute ⟨laws.resources, laws.preparation, laws.completion⟩ trees ownsProof
         hash ran success (fun e mem => (security e mem).era) signature sproutExtract)
@@ -637,17 +637,17 @@ theorem publishFullLocalGroth16Opened
 inventories and the assignment family. A healthy retry can apply the same
 publication theorem using these transported incumbent objects. -/
 theorem publishOpenedRefused {p primitives authority script native circuit sha512 providers realize limit book key result
-    base initial initialSprout edges live liveSprout}
+    base initial initialSprout cutOpenings edges live liveSprout}
     (incumbent : ExtractedSuffix p primitives authority base initial book.current.active edges live)
     (ctx : SproutInventoryContext p script native circuit sha512 book.current.active)
-    (sprout : SproutInventory.History ctx base initialSprout book.current.active liveSprout)
+    (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active liveSprout)
     (ran : Returned (publishRetained providers limit realize book key) result) (failed : result.status ≠ .published) :
     ∃ same : result.book.current.active = book.current.active,
       let kept : ExtractedSuffix p primitives authority base initial result.book.current.active edges live :=
         same.symm ▸ incumbent
       let keptCtx : SproutInventoryContext p script native circuit sha512 result.book.current.active := same.symm ▸ ctx
       kept.trace = incumbent.trace ∧
-        OpenedHistory keptCtx base initial initialSprout edges live liveSprout ∧
+        OpenedHistory keptCtx base initial initialSprout cutOpenings edges live liveSprout ∧
         result.book.tips = book.tips := by
   obtain ⟨same, tips⟩ := publishRetained_refused ran failed
   refine ⟨same, ?_⟩
