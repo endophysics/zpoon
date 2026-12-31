@@ -1,8 +1,8 @@
-# Offline verification of the historical Sapling setup
+# Offline verification of the historical Groth16 setup
 
-This tool checks the original Sapling Spend and Output setup files against their selected keys and circuit matrices. It is an offline verification tool, not a transaction validator or an MPC participant. It never uses ceremony secrets or generates replacement parameters.
+This tool checks the original Sapling Spend, Sapling Output and Sprout JoinSplit Groth16 setup files against their selected keys and circuit matrices. It is an offline verification tool, not a transaction validator or an MPC participant. It never uses ceremony secrets or generates replacement parameters.
 
-## Public inputs and provenance
+## Sapling public inputs and provenance
 
 Use the selected `output.r1cs`, `spend.r1cs`, `output.vk`, `spend.vk`, `sapling-output.params`, and `sapling-spend.params` from the existing setup packet. The verifier pins each original length and SHA-256, binds the key prefix by literal equality, and checks through the end of the original ceremony suffix. Do not concatenate, reserialize, truncate, or regenerate these files.
 
@@ -18,7 +18,7 @@ These match the [2019 transcript replay's published SHA-256 values](https://gist
 
 The historical matrix recorder instantiates the public `Spend` and `Output` calls from [the exact archived Sapling verifier](https://github.com/zcash/sapling-mpc/blob/7934d34502745f3a8c03a7f98355a990d42930b7/src/bin/verify.rs). The synthesis code is pinned at [`eb409fa3cf8df215ae8d35f5e385751a0c5ffb85`](https://github.com/zcash-hackworks/sapling-crypto/tree/eb409fa3cf8df215ae8d35f5e385751a0c5ffb85), with the original lock, Bellman `0.1.0`, pairing `0.14.2`, and phase2 `0.2.2`. The recorder allocates constant one before synthesis and appends the original density rows; the compiler's ordinary zero padding comes only at evaluation. The selected SDK matrices and original-synthesis captures are **byte-identical for both roles**. The comparison tool can also distinguish equivalent encodings (only term order/duplicate terms at the same row, matrix slot and wire) from changed row/wire semantics. The delivery lane requires literal equality for these two observed captures.
 
-## Offline runs
+## Sapling offline runs
 
 Set `P` to the immutable setup packet, `B` to the three pinned bases, and `OUT` to a new result directory. Use pinned Rust `1.91.0` plus a C compiler and a populated Cargo cache (or run `cargo +1.91.0 fetch --locked` before going offline). For the selected independent verifier, use `tools/sapling-setup` from main commit `c0239539fb260f5deee5d147ad318612da8930d9` or NU8 commit `9ff85820947b91aa224f756ac768c79a5f8c78e8` in a separate build tree. Both contain the exact `producer/tools/sapling-setup` sources retained in the ceremony packet. The integrated revision also includes an optional static library; it is not needed to run the independent verifier.
 
@@ -48,12 +48,59 @@ done
 
 Keep the original materials, captured matrices, retained native executable, source and binary identities, commands, Rust version, outcome, wall time and peak resident memory together. The role-04 reader (`tools/delivery_sapling_ceremony.py`) reads the retained native observations and executable dependencies without executing either actor. It binds the per-host results, compares their deterministic outputs, and directly compares the archived and selected matrix bytes. See its `check(root, packet, source)` interface for the bundle-relative paths.
 
+## Sprout JoinSplit
+
+These are the Groth16 parameters introduced for Sprout JoinSplit at Sapling activation, **not** the original PHGR Sprout ceremony files. Use the complete official [`sprout-groth16.params`](https://download.z.cash/downloads/sprout-groth16.params), the literal `sprout-groth16.vk` bundled by [pinned Zebra](https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-consensus/src/primitives/groth16/sprout-groth16.vk), the archived circuit matrix, and the original [`phase1radix2m1`](https://download.z.cash/downloads/powersoftau/phase1radix2m1) and [`phase1radix2m21`](https://download.z.cash/downloads/powersoftau/phase1radix2m21) files. The parameter SHA-256 also appears in the repository's [historical profile](../../profiles/configured-regtest-nu5-sprout.json); the [pinned protocol § Groth16 zk-SNARK Parameters](../../atlas/source/zcash-zips-source/protocol/protocol.tex#L13585-L13603) publishes a distinct BLAKE2b-512 digest of the complete file. The basis SHA-256 values are from the same public Powers of Tau replay listed above.
+
+| Filename used by the checker | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `sprout-groth16.params` | 725,523,612 | `b685d700c60328498fbde589c8c7c484c722b788b265b72af448a5bf0ee55b50` |
+| `sprout.vk` | 1,828 | `4f8894d5456596e912d8a55c138c155f338131ea4ec747847b5dd6dba5efabdc` |
+| `sprout.r1cs` | 491,661,641 | `0471baa2cd78a4fbc7c8b135f779e1b2e310b9a12d168ad693b38552b3154bd1` |
+| `phase1radix2m1` | 1,440 | `0cd121e4f5656b3ba00a1f6d997a4f8b0ebb4876d5671c4db77d37cba7afb2e0` |
+| `phase1radix2m21` | 1,207,959,840 | `90bf83253252120d8162c3c68687ef4c7da94127e2d67683c94a61ac4b471182` |
+
+The literal key is the first 1,828 parameter bytes. The core ends at byte offset 725,470,776 (exclusive); the original suffix is a 64-byte initial-core hash, a big-endian `u32` count, and 97 ordered 544-byte contribution records through EOF. The initial-core hash is `239ca50e59d973a997d6350cb0199803a845fd12587aaeb4cf29249f9d3bcbdd220f90b66a700e277cc752e689b24742dd64dbb8756345ead4cd373c68d10543`. The 97 records reuse the same phase2 `0.2.2` challenge and update format as Sapling; these are not the separate pre-phase-2 Powers of Tau contributor records.
+
+The [archived verifier](https://github.com/zcash/sapling-mpc/blob/7934d34502745f3a8c03a7f98355a990d42930b7/src/bin/verify.rs) instantiates the 29-level, two-input/two-output JoinSplit from the same pinned `sapling-crypto` source. The selected `ZPR1CS01` tag-2 capture preserves ordered rows and wire namespaces. Its ten primary wires are constant one followed by the nine explicit scalars in verifier order. Its 1,989,085 synthesis rows are followed by ten `Input(i) * 0 = 0` density rows, in primary order. The coefficient evaluation domain is `2^21`, with 108,057 trailing zero rows which are **not** serialized. There are 1,956,940 auxiliary wires. The selected population is six fixed key fields, ten IC, 2,097,151 H, 1,956,940 L, 1,956,950 A, and 515,309 in each B group. The compiler omits identity A and B evaluations only; H, L and IC are dense. The original constructor fixes gamma to the G2 generator and initializes both deltas to their generators. The offline checker admits only canonical finite subgroup points in this selected setup; this is not a change to the deployed verifier's key codec.
+
+Set `P`, `F` and `OUT` to absolute paths for the packet, witness fixture staging, and a fresh result directory. `B` is the basis directory (it may be `P`) and `A` holds the pinned source archives described above. Copy the pinned key to `P/sprout.vk`, and place the downloaded or retained original files under their listed basenames. To reproduce the pinned matrix when not retained, use Python 3.12+, [`capture_sprout.py`](capture_sprout.py), and the `--sprout` entry point of the staged [`historical_capture.rs`](historical_capture.rs):
+
+```sh
+T=tools/sapling-setup
+mkdir -p "$P" "$OUT"
+cp vendor/zebra/zebra-consensus/src/primitives/groth16/sprout-groth16.vk "$P/sprout.vk"
+WORKSPACE=$(python3 -B "$T/prepare_historical_capture.py" "$A" "$OUT/archived-capture-build")
+python3 -B "$T/capture_sprout.py" prepare "$F"
+(cd "$WORKSPACE" && cargo +1.91.0 run --offline --locked --release --jobs 2 \
+  --features verification --bin historical_capture -- --sprout "$P" "$F")
+python3 -B "$T/capture_sprout.py" check "$P" > "$OUT/sprout-capture.json"
+```
+
+The example assignments and their all-row validation are circuit evidence, not inputs to setup verification. To compare a separately archived capture, use `"$BIN" matrix sprout "$P" "$H"` with the new `sprout.r1cs` in `H`; this mode requires literal equality and does not check the setup. The optional SDK comparison instead checks every ordered matrix occurrence against the unmodified Sprout circuit of the pinned SDK, with the historical density suffix. Set `SDK_ARCHIVE` to the [published `zcash_proofs-0.31.0.crate`](https://static.crates.io/crates/zcash_proofs/zcash_proofs-0.31.0.crate), and populate the locked SDK crate cache before going offline:
+
+```sh
+python3 -B "$T/capture_sprout.py" compare-sdk "$P" \
+  --sdk-archive "$SDK_ARCHIVE" --sdk-build "$OUT/sdk-sprout-compare" --sdk-rust 1.100.1
+```
+
+Build on a 64-bit host with pinned Rust `1.91.0`, a C toolchain and the locked crate cache populated (use `cargo +1.91.0 fetch --manifest-path "$T/Cargo.toml" --locked` before going offline if necessary). No Lean evaluator or optional C shim is needed. The standalone verifier needs several GiB of RAM in addition to the approximately 2.43 GB of retained inputs; use a host with at least 8 GiB available to the process and keep the output directory outside the packet. Choose a Rayon thread count appropriate to the host. The full check performs over 14 million individual pairing equalities; do not put it on a transaction or consensus path.
+
+```sh
+T=tools/sapling-setup
+cargo +1.91.0 build --manifest-path "$T/Cargo.toml" --offline --locked --release --jobs 2 --bin sapling-setup
+BIN="$T/target/release/sapling-setup"
+RAYON_NUM_THREADS=16 "$BIN" verify sprout "$P" "$B" > "$OUT/sprout-native.json"
+```
+
+The successful observation has `format: zpoon-sprout-setup-origin-v1` and `check: full-native-association`. Keep it with the original inputs, source and binary identities, toolchain, command, status and measured resource usage. `"$BIN" transcript sprout "$P"` yields `phase2-transcript-only`: it checks the exact suffix, every response and cumulative delta transition and the cross-group final delta, but neither proves the initial hash matches the matrix/basis nor checks the skipped queries. It is not a partial run of the full certificate.
+
 ## Checked meaning and boundary
 
 * On selected original input, both cryptographic-group encodings are canonical, finite and checked for subgroup membership at every required point. Sparse A/B omission is applied only after evaluating each original wire; IC including constant wire zero and H/L are dense. A and each B group are compared in order, and all six fixed key fields are bound.
 * The checker uses each original phase-1 basis coordinate. If `U_i=[L_i(τ)]G1`, `ω_i` is an ordered domain root and `H₀=[τⁿ−1]G1`, the per-index equation is `e(U_i,[τ]G2) = e([ω_i](U_i+H₀/n),G2)`. Summing the `U_i` to the generator fixes the normalization; nonzero `H₀` rules out domain roots. Independent equations check the other group, the two phase-one scalar shifts and each H power step. No scalar is recovered.
 * The reconstructed initial Bellman serialization is hashed and checked against the exact original transcript root. Each contribution uses the archived BLAKE2b-512 prefix and pairing `0.14.2`/rand `0.4.2` challenge map. Both its response ratio and its cumulative delta transition are checked. Intermediate proving keys are not in the original suffix; final H/L are checked independently at **every** slot against the initial one and final delta, not the upstream random linear combination.
-* Native execution relies on the selected compiler, SDK BLS12-381 implementation and portable `blst` pairing equality; old circuit capture relies on the archived compiler interface and recorder. The observations do not constitute a kernel-checked ground historical theorem, prove general recorder/compiler correctness, prove ceremony honesty/erasure, or discharge knowledge extraction.
+* Standalone Rust execution relies on the selected compiler, SDK BLS12-381 implementation and portable `blst` pairing equality; historical circuit capture relies on the archived compiler interface and recorder. The native JSON is an observation about the chosen bytes, not a Lean proof term, not execution of the logical Lean checker, and not a kernel-checked ground historical certificate. Neither execution establishes general recorder/compiler correctness, ceremony honesty/erasure, or knowledge extraction.
 
 ### Optional compiled Lean pairing comparison
 

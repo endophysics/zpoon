@@ -37,11 +37,12 @@ fn basis() -> Vec<u8> {
     out
 }
 
-fn matrix() -> Vec<u8> {
-    let mut out = b"ZPR1CS01\x01".to_vec();
+fn matrix(tag: u8, constant_coeff: u64) -> Vec<u8> {
+    let mut out = b"ZPR1CS01".to_vec();
+    out.push(tag);
     for x in [2u32, 2, 4] { out.extend(x.to_le_bytes()); }
     let cells: [&[(u8, u32, u64)]; 12] = [
-        &[(0, 0, 1), (1, 1, 2)], &[(1, 0, 1)], &[(1, 1, 1)],
+        &[(0, 0, constant_coeff), (1, 1, 2)], &[(1, 0, 1)], &[(1, 1, 1)],
         &[(1, 0, 1)], &[(0, 1, 1), (1, 1, 3)], &[(1, 0, 2)],
         &[(0, 0, 1)], &[], &[],
         &[(0, 1, 1)], &[], &[],
@@ -119,7 +120,7 @@ fn bad<T>(result: anyhow::Result<T>, stage: &str) {
 fn known_scalar_full_association_and_ordered_query_negatives() {
     let b = wire::basis(&basis(), 4).unwrap();
     check::check_basis(&b, 4, q(scalar(TAU))).unwrap();
-    let terms = wire::matrix(&matrix(), S).unwrap();
+    let terms = wire::matrix(&matrix(S.tag, 1), S).unwrap();
     let columns = check::columns(&terms, &b, S.primary + S.aux);
     let (raw, vk) = parameters();
     let mut parsed = wire::parameters(&raw, &raw[..vk], S).unwrap();
@@ -142,6 +143,20 @@ fn known_scalar_full_association_and_ordered_query_negatives() {
     parsed.h[0] = h0;
     parsed.l[1] = p(scalar(42));
     bad(check::check_queries(&b, &parsed, &columns, S), "L[1] inverse delta scaling");
+}
+
+#[test]
+fn sprout_matrix_wrong_coordinate_reaches_ordered_ic() {
+    let s = Shape { tag: 2, ..S };
+    let b = wire::basis(&basis(), s.domain()).unwrap();
+    let (raw, vk) = parameters();
+    let p = wire::parameters(&raw, &raw[..vk], s).unwrap();
+    let columns = |coefficient| {
+        let terms = wire::matrix(&matrix(s.tag, coefficient), s).unwrap();
+        check::columns(&terms, &b, s.primary + s.aux)
+    };
+    check::check_queries(&b, &p, &columns(1), s).unwrap();
+    bad(check::check_queries(&b, &p, &columns(2), s), "IC[0]");
 }
 
 #[test]
