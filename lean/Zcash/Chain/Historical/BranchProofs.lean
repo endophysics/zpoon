@@ -323,10 +323,20 @@ theorem stale_resume {check : Checker Id} {c : Controller} {plan : Pending} {liv
 open Zcash.Primitives.Historical (Job) in
 theorem retry_only {c : Controller} {plan : Pending} {live : LiveCompletion} {mode} {wire : List Job → List Job}
     (check : Checker Id) (fresh : current c plan live.owner live.response.source = true)
-    (gap : (live.response.receipts.map (·.job) == wire plan.jobs) = false) :
+    (gap : live.response.receipts.length < (wire plan.jobs).length)
+    (positive : live.response.receipts.all (·.ok) = true) :
     (resumeM check c plan live mode wire).published =
       if covered (live.response.receipts.map (·.job)) (wire plan.jobs) then c else retire c := by
-  simp only [resumeM, fresh, gap, Bool.false_eq_true, if_false, if_true, pure]
+  cases h : covered (live.response.receipts.map (·.job)) (wire plan.jobs) <;>
+    simp [resumeM, fresh, h, gap, positive, pure]
+
+open Zcash.Primitives.Historical (Job) in
+theorem terminal_checked {c : Controller} {plan : Pending} {live : LiveCompletion} {mode} {wire : List Job → List Job}
+    (check : Checker Id) (fresh : current c plan live.owner live.response.source = true)
+    (associated : covered (live.response.receipts.map (·.job)) (wire plan.jobs) = true)
+    (negative : live.response.receipts.all (·.ok) = false) :
+    resumeM check c plan live mode wire = releaseLive c plan (switchM check c [] [live.response]) mode := by
+  simp [resumeM, fresh, associated, negative, pure, bind]
 
 theorem healthy_after_failure {check : Checker Id} {c keys blocks x}
     (failed : (switchM check c keys blocks).failure ≠ none)
@@ -410,8 +420,8 @@ theorem resume_monotone (check : Checker Id) (c : Controller) (plan : Pending) (
   have newer := Nat.le_of_lt (switch_fresh check c [] [live.response])
   simp only [resumeM, pure, bind]
   split <;> try exact Nat.le_succ _
-  split
-  case isFalse => split <;> first | exact Nat.le_succ _ | exact Nat.le_refl _
+  split <;> try exact Nat.le_succ _
+  split <;> try exact Nat.le_refl _
   generalize switchM check c [] [live.response] = answer at *
   simp only [releaseLive]
   split
