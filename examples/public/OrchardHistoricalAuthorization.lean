@@ -13,20 +13,39 @@ example {keys before frame step out raw sinsemilla pedersen} {slot : Nat} {job :
     (success : step.finished = some out) (original : frame.original raw)
     (prepare : ∀ scope, frame.admits scope → frame.prepared Sha256.hash Blake2b256.hash before scope)
     (exchanges : frame.exchanges Blake2b256.hash sinsemilla pedersen) (parent : StateInvariant before)
+    (state : frame.stateMode.enabled = true)
     (covered : (LocalAuthorization.jobs out.result.checked.scope)[slot]? = some job) :
     step.installed = out.result.after ∧
+      HistoricalStatePlacement frame (ProofMode.fullLocal.receiptMode keys.isSome) out.result ∧
       ∃ inventory site, out.action = some inventory ∧ inventory.val[slot]? = some site ∧ site.source.job = job ∧
         site.source.pool.revision out.result.prepared.era = some site.source.revision ∧
         Selected.Accepted (input site.source site.plan) ∧
         (input site.source site.plan).proof = site.source.tail.proof.extract raw ∧
         (∀ use ∈ site.plan.actions, use.inputs.instanceValues.length = instanceArity site.source.revision) ∧
         ActionAuthorization.Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan := by
-  obtain ⟨installed, done, _, _, _, _⟩ :=
-    historicalLocalAuthorization_installed ran success original prepare exchanges parent
+  obtain ⟨installed, done, placed⟩ :=
+    historicalState_installed ran success original prepare exchanges state
   obtain ⟨inventory, site, found, indexed, owner, source, _, _, accepted, signed, _, _⟩ :=
     done.source.selectedAuthorizationAt parent covered
-  exact ⟨installed, inventory, site, found, indexed, owner, source.selected.revision, accepted,
+  exact ⟨installed, placed, inventory, site, found, indexed, owner, source.selected.revision, accepted,
     congrArg site.source.tail.proof.extract source.bytes, fun _ => site.logicalArity, signed⟩
+
+/-- With native authorization retained, the state-only actor reads the same
+original wire rows. The caller does not provide a successful collection or
+placement, including when RedPallas attachment comparison is enabled. -/
+example {before frame step out raw sinsemilla pedersen}
+    (ran : Returned (historicalStateOnlyStep before frame) step)
+    (success : step.finished = some out) (original : frame.original raw)
+    (prepare : ∀ scope, frame.admits scope → frame.prepared Sha256.hash Blake2b256.hash before scope)
+    (exchanges : frame.exchanges Blake2b256.hash sinsemilla pedersen) (state : frame.stateMode.enabled = true) :
+    step.installed = out.after ∧
+      ∃ (scope : MixedBlockValidation.Prepared),
+        let plan : LocalState.Plan := ⟨frame.stateMode, .native, scope⟩
+        ∃ (wire residual : List Receipt) (packet : LocalState.Materialized plan),
+          frame.wireRows wire ∧ frame.normalizedRows plan wire residual ∧ LocalState.Installed plan packet out := by
+  obtain ⟨installed, _, placed⟩ := historicalStateOnly_installed ran success original prepare exchanges state
+  obtain ⟨scope, wire, residual, _, packet, decoded, normalized, _, _, placement⟩ := placed
+  exact ⟨installed, scope, wire, residual, packet, decoded, normalized, placement⟩
 
 /-- The branch worker returns both inventories with the installed child; a
 caller does not need to re-run authorization after choosing to install it. -/
