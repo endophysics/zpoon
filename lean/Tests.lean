@@ -56,6 +56,11 @@ import Tests.UpgradeSelection
 import Tests.HistoricalPolicy
 import Tests.HistoricalSourceDomain
 import Tests.NU8Source
+import Tests.NU8CapacityConsumer
+import Tests.NU8AttemptCapacityTransitions
+import Tests.NU8ScriptSupply
+import Tests.NU8ReportRefinementClient
+import Tests.NU8ReportTransport
 import Tests.HistoricalLegacyVersion
 import Tests.HistoricalGenesisMutationControls
 import Tests.HistoricalNu7Difficulty
@@ -90,6 +95,10 @@ import Tests.SproutPathChecks
 import Tests.SproutFreshControls
 import Tests.SproutInterstitialCases
 import Tests.SproutLifecycleComposition
+import Tests.ActiveSproutMonetary
+import Tests.SproutInventoryCases
+import Tests.Groth16SproutClient
+import Tests.SproutRedPallasRouting
 import Tests.SaplingBalancePremises
 import Tests.BellmanQAP
 import Tests.SaplingSetupAlgebra

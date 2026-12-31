@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.NU8CapacityTransport
+public import Zcash.Runtime.NU8PublicationWork
 public import Zcash.Runtime.NU8AttemptCapacityBatch
 public import Zcash.Runtime.NU8BatchWireTrace
 public import Zcash.Runtime.NU8SourceExchangeExtent
@@ -14,6 +15,7 @@ import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8Report
+import all Zcash.Runtime.Historical.NoteTree
 
 @[expose] public section
 
@@ -21,22 +23,48 @@ namespace Zcash.Runtime.NU8Capacity
 open Zcash.Experimental.NU8 Acceptance Resources.RouteCapacity
 open Lean Zcash.Runtime.Historical
 
+/-- The selected native rows include the original owner payload where the
+mode sends it. Local-only slots still consume typed record storage. -/
+def selectedRows (p : NU8Acceptance.Providers) (check : NU8AttemptCapacity.Action)
+    (session : Nat) (plan : MixedShielded.Plan) (r : Answers) :=
+  Transport.selectedMixedExtent (Transport.mixedMode p check.isSome) session plan r.shielded
+
+/-- The canonical projection and actual selected producer are alternative
+wire encodings, not two dispatches. Their records, however, coexist: the
+Script/PQ transcripts and each selected typed shielded answer are retained. -/
+def producerNeed (base selected : Vector) : Vector := fun axis =>
+  match axis with
+  | .recordBytes | .recordEntries => base axis + selected axis
+  | _ => max (base axis) (selected axis)
+
+theorem producer_reserve (base selected : Vector) : Covers (producerNeed base selected) base ∧
+    Covers (producerNeed base selected) selected := by
+  constructor <;> intro axis <;> cases axis <;> simp [producerNeed]
+
+/-- The joined wave spool is shared between native and local modes. -/
+def waveNeed (p : NU8Acceptance.Providers) (check : NU8AttemptCapacity.Action) (session : Nat)
+    (plan : MixedShielded.Plan) (r : Answers) : Vector := fun axis =>
+  max (Transport.parallelRetention NU8MixedShieldedWire.productionLimits plan axis)
+      (Transport.selectedParallelRetention (selectedRows p check session plan r) axis)
+
 /-- Capacity of the actual selected validation body. It contains the native
 header and tree routes, typed verification records, Script/PQ/recovery
 traffic and the parallel packet reserve if selected by this worker. Input,
 attempt spool and report are independently charged at their endpoint. -/
 @[no_expose] def workerNeed (m : Meaning) (s : State) (g : Nat) (raw : Zcash.Chain.Historical.Branch.Input)
-    (i : SourceHistory.Input) (p : NU8Acceptance.Providers) (session job : Nat)
+    (i : SourceHistory.Input) (p : NU8Acceptance.Providers) (check : NU8AttemptCapacity.Action) (session job : Nat)
     (plan : MixedShielded.Plan) (r : Answers) (rows : List (Nat × Json)) : Vector :=
   let q := scope s g raw
-  schedule [need m s g raw i (Transport.edgeWire rows r),
+  schedule [producerNeed (need m s g raw i (Transport.edgeWire rows r)) (selectedRows p check session plan r).vector,
     (Transport.headerExtent p.headerMode (Header.request q i.block)).vector,
     (sourceExchangeExtent session plan.prepared r (Economics.recoveryJob plan.prepared)).vector,
     (Transport.sourceTreeExtent p m q plan job).vector,
-    p.workers.elim zero (fun _ => Transport.parallelRetention NU8MixedShieldedWire.productionLimits plan)]
+    p.workers.elim zero (fun _ => waveNeed p check session plan r)]
 
-structure CoveredWorker (host : Vector) (p : NU8Acceptance.Providers) (m : Meaning)
+structure CoveredWorker (host : Vector) (p : NU8Acceptance.Providers) (check : NU8AttemptCapacity.Action) (m : Meaning)
     (q : Scope) (block : Block.Result) (session job : Nat) (plan : MixedShielded.Plan) (r : Answers) : Prop where
+  workspace : Workspace.Room host plan.prepared
+  selected : Covers host (selectedRows p check session plan r).vector
   mixed : NU8ResourceTransport.Delivered (Transport.capacity host) plan r
   header : Covers host (Transport.headerExtent p.headerMode (Header.request q block)).vector
   trees : Covers host (Transport.sourceTreeExtent p m q plan job).vector
@@ -44,18 +72,22 @@ structure CoveredWorker (host : Vector) (p : NU8Acceptance.Providers) (m : Meani
     x.line.utf8ByteSize ≤ host .peakRequestBytes ∧ x.replyBytes ≤ host .peakReplyBytes ∧
       x.line.utf8ByteSize + x.replyBytes ≤ host .recordBytes
   parallel : ∀ workers, p.workers = some workers →
-    Covers host (Transport.parallelRetention NU8MixedShieldedWire.productionLimits plan)
+    Covers host (Transport.parallelRetention NU8MixedShieldedWire.productionLimits plan) ∧
+      Covers host (Transport.selectedParallelRetention (selectedRows p check session plan r))
 
-theorem worker_covered {m s g raw i p session job plan r rows host}
+theorem worker_covered {m s g raw i p check session job plan r rows host}
+    (domain : SupportedSource m s g raw i) (prepared : plan.prepared = (i.retained s).view (scope s g raw))
     (shape : (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
     (native : NU8ResourceTransport.NativeDomain rows)
-    (cover : Covers host (workerNeed m s g raw i p session job plan r rows)) :
-    CoveredWorker host p m (scope s g raw) i.block session job plan r := by
-  have base : Covers host (need m s g raw i (Transport.edgeWire rows r)) :=
-    cover.trans (schedule_member (by simp))
+    (cover : Covers host (workerNeed m s g raw i p check session job plan r rows)) :
+    CoveredWorker host p check m (scope s g raw) i.block session job plan r := by
+  have producer : Covers host (producerNeed (need m s g raw i (Transport.edgeWire rows r))
+      (selectedRows p check session plan r).vector) := cover.trans (schedule_member (by simp))
+  have base := producer.trans (producer_reserve _ _).1
   have traffic : Covers host (sourceExchangeExtent session plan.prepared r
       (Economics.recoveryJob plan.prepared)).vector := cover.trans (schedule_member (by simp))
-  refine ⟨Transport.delivery (input := ⟨0,0,0⟩) (report := ⟨0,0,0⟩) shape native (wire_covered base),
+  refine ⟨workspace_covered domain base prepared,producer.trans (producer_reserve _ _).2,
+    Transport.delivery (input := ⟨0,0,0⟩) (report := ⟨0,0,0⟩) shape native (wire_covered base),
     cover.trans (schedule_member (by simp)),cover.trans (schedule_member (by simp)),?_,?_⟩
   · intro x member
     have reached := sourceExchange_covered member
@@ -63,15 +95,18 @@ theorem worker_covered {m s g raw i p session job plan r rows host}
       reached.2.2.trans ((Extent.peak_le_total _).trans (traffic .recordBytes))⟩
   · intro workers selected
     have reserve : Covers host (p.workers.elim zero
-        (fun _ => Transport.parallelRetention NU8MixedShieldedWire.productionLimits plan)) :=
+        (fun _ => waveNeed p check session plan r)) :=
       cover.trans (schedule_member (by simp))
-    simpa [selected] using reserve
+    rw [selected] at reserve
+    change Covers host (waveNeed p check session plan r) at reserve
+    exact ⟨fun axis => (Nat.le_max_left ..).trans (reserve axis),
+      fun axis => (Nat.le_max_right ..).trans (reserve axis)⟩
 
 /-- Empty shielded inventories do not erase a reached native Equihash
 request from the modeled wire demand. -/
-theorem native_worker_positive {m s g raw i session job plan r rows} {p : NU8Acceptance.Providers}
+theorem native_worker_positive {m s g raw i check session job plan r rows} {p : NU8Acceptance.Providers}
     (mode : p.headerMode ≠ .lean) :
-    0 < workerNeed m s g raw i p session job plan r rows .requestBytes := by
+    0 < workerNeed m s g raw i p check session job plan r rows .requestBytes := by
   apply Nat.lt_of_lt_of_le (Transport.header_wire_positive (request := Header.request (scope s g raw) i.block) mode)
   exact schedule_member (by simp) .requestBytes
 
@@ -81,7 +116,8 @@ abbrev WorkerPrimitives (live : World → Prop) (p : NU8Acceptance.Providers)
   ∀ entry, NU8AttemptCapacity.Individual.Entered p start entry →
     ∀ (a : NU8AttemptCapacity.Setup) u, NU8AttemptCapacity.SetupReach p live q entry job a u →
     ∀ observations t, NU8AttemptCapacity.ObservationAt p check u observations t →
-    Services live m (a.backend p check session observations) q x
+    Services live m (a.backend p check session observations) q x ∧
+      OrdinaryTrees live m (a.backend p check session observations) q x t
 
 abbrev WorkerCollectors (live : World → Prop) (p : NU8Acceptance.Providers)
     (check : NU8AttemptCapacity.Action) (q : Scope) (x : Prescription)
@@ -94,43 +130,6 @@ abbrev WorkerCollectors (live : World → Prop) (p : NU8Acceptance.Providers)
 
 abbrev WorkerRounds (p : NU8Acceptance.Providers) (live : World → Prop) (s : World) (job : Nat) :=
   ∀ t, NU8AttemptCapacity.Individual.Entered p s t → NU8AttemptCapacity.RoundSetup p live t job
-
-/-- The selected individual worker (including the local Sapling/Action arms)
-allocates its real provider rounds and mandatory observation sink. The
-subeffect contract is demand-local and receives the derived transport proof;
-no successful worker return is a premise. -/
-theorem individual_worker_complete {m s g raw i live p check session}
-    (domain : SupportedSource m s g raw i)
-    (valid : SourceAllowed m s g raw i p.scripts.pq.identity)
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
-    (profile : NU8AttemptCapacity.Profile p (scope s g raw)) (effects : NU8AttemptCapacity.Effects p live) :
-    ∃ trees mmr plan r rows, SourceHistory.Canonical m s g raw i trees mmr ∧
-      Obligations m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r ∧
-      (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
-      ∀ job host traces record atWorld, live atWorld →
-      NU8AttemptCapacity.Individual p live atWorld → WorkerRounds p live atWorld job →
-      Transport.OldCoordinates plan raw.raw.size →
-      Covers host (workerNeed m s g raw i p session job plan r rows) →
-      NU8AttemptCapacity.RecordOutput live record →
-      (CoveredWorker host p m (scope s g raw) i.block session job plan r →
-        WorkerPrimitives live p check m (scope s g raw) (i.fill trees mmr) session job atWorld) →
-      (CoveredWorker host p m (scope s g raw) i.block session job plan r →
-        WorkerCollectors live p check (scope s g raw) (i.fill trees mmr) session job plan r atWorld) →
-      At (NU8AttemptCapacity.selectedWorker p check session traces record (scope s g raw)) atWorld
-        (fun result next => live next ∧
-          ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after) := by
-  obtain ⟨trees,mmr,plan,r,canonical,source⟩ := domain.admitted valid
-  obtain ⟨rows,shape⟩ := NU8ResourceTransport.projected plan.prepared source.obligations.shielded
-  refine ⟨trees,mmr,plan,r,rows,canonical,source.obligations,shape,?_⟩
-  intro job host traces record atWorld liveAt individual rounds coordinates cover output primitives available
-  have native := domain.native_of_coordinates source.obligations.schedule coordinates shape
-  have funded := worker_covered shape native cover
-  have run := NU8AttemptCapacity.individual_complete (traces := traces) noConflict noCompare profile effects individual rounds
-    source domain.faithful domain.initialS domain.initialM valid.time (primitives funded)
-    (fun entry allowed a u reached obs t observed c hit v opened =>
-      Classical.choice (available funded entry allowed a u reached obs t observed c hit v opened)) output liveAt
-  have validSource := (source.successor domain.faithful domain.initialS domain.initialM valid.time).2
-  exact run.weaken fun _ _ ⟨live,out,seen,post⟩ => ⟨live,out,seen,post,post.symm ▸ validSource⟩
 
 namespace BatchSchedule
 
@@ -220,11 +219,41 @@ open NU8ReportRefinement
 /-- The real selector starts the checker only at the return of its two
 privately allocated recording cells. The caller cannot choose a future
 world in which the current attempt's ownership has already changed. -/
-structure ModernStart (initial reached : World) : Prop where
-  allocated : ∃ (rows : IO.Ref (Array Json)) (extra : IO.Ref (List (String × NU8Report.Document))) (u : World),
+structure ModernCells (initial : World) (rows : IO.Ref (Array Json))
+    (extra : IO.Ref (List (String × NU8Report.Document))) (reached : World) : Prop where
+  allocated : ∃ u : World,
     (IO.mkRef (#[] : Array Json) : IO (IO.Ref (Array Json))) initial = .ok rows u ∧
     (IO.mkRef ([] : List (String × NU8Report.Document)) : IO (IO.Ref (List (String × NU8Report.Document))))
       u = .ok extra reached
+
+structure ModernStart (initial reached : World) : Prop where
+  allocated : ∃ rows extra, ModernCells initial rows extra reached
+
+def modernRecorder (rows : IO.Ref (Array Json)) (extra : IO.Ref (List (String × NU8Report.Document))) :
+    NU8AttemptCapacity.Recorder := fun row => do
+  extra.set row.extra
+  rows.modify (·.push row.fields)
+
+/-- Read the actual supervision state once after this successful recorded
+edge. A later broken flag or an earlier, unentered world is not covered. -/
+def ModernConfirmation (live : World → Prop) (p : NU8Acceptance.Providers) (action : NU8AttemptCapacity.Action)
+    (session : Nat) (q : Scope) (initial : World) (supervisor : NoteTree.Supervision) : Prop :=
+  ∀ rows extra entered, ModernCells initial rows extra entered →
+    ∀ result after, NU8AttemptCapacity.selectedWorker p action session rows (some (modernRecorder rows extra))
+      q entered = .ok (.ok result) after → live after →
+    ∃ readAt, (supervisor.broken.get : IO Bool) after = .ok false readAt ∧ live readAt
+
+theorem confirm_healthy {supervisor : NoteTree.Supervision} {s t : World}
+    (read : (supervisor.broken.get : IO Bool) s = .ok false t) :
+    supervisor.confirm s = .ok () t := by
+  unfold NoteTree.Supervision.confirm
+  exact bind_run read (by rfl)
+
+theorem confirm_broken {supervisor : NoteTree.Supervision} {s t : World}
+    (read : (supervisor.broken.get : IO Bool) s = .ok true t) :
+    supervisor.confirm s = .error (IO.userError "unconfirmed tree provider retirement") t := by
+  unfold NoteTree.Supervision.confirm
+  exact bind_run read (by rfl)
 
 abbrev ModernRun (p : NU8Acceptance.Providers) (live : World → Prop) (s : World) (job : Nat) :=
   ∀ t, ModernStart s t → live t →
@@ -269,31 +298,34 @@ theorem prepared_modern {old p action memo budget session q s supervisor live}
     {post : Except Failure (Ready q) → Prop}
     (room : q.input.job < budget) (ready : p.sapling.supervision = some supervisor)
     (refs : NU8AttemptCapacity.References live)
-    (confirm : NU8AttemptCapacity.Live live supervisor.confirm)
+    (confirm : ModernConfirmation live p action session q s supervisor)
+    (accepted : ∀ result, post result → result.isOk = true)
     (run : ∀ (rows : IO.Ref (Array Json)) (extra : IO.Ref (List (String × NU8Report.Document))) t,
       ModernStart s t → live t →
-      NU8AttemptCapacity.RecordOutput live (some (fun row => do
-        extra.set row.extra
-        rows.modify (·.push row.fields))) →
-      At (NU8AttemptCapacity.selectedWorker p action session rows (some (fun row => do
-        extra.set row.extra
-        rows.modify (·.push row.fields))) q) t (fun out u => live u ∧ post out))
+      NU8AttemptCapacity.RecordOutput live rows (some (modernRecorder rows extra)) →
+      At (NU8AttemptCapacity.selectedWorker p action session rows (some (modernRecorder rows extra)) q)
+        t (fun out u => live u ∧ post out))
     (initial : live s) :
     At (modernPreparation old p action memo budget session q) s (fun paired t => live t ∧ post paired.1) := by
   unfold modernPreparation NU8Selection.observedModernPrepare
-  apply (captured (refs.alloc (#[] : Array Json) s initial)).bind
-  intro rows s₁ ⟨first,live₁⟩
-  apply (captured (refs.alloc ([] : List (String × NU8Report.Document)) s₁ live₁)).bind
-  intro extra s₂ ⟨second,live₂⟩
-  have emit : NU8AttemptCapacity.RecordOutput live (some (fun row => do
-      extra.set row.extra
-      rows.modify (·.push row.fields))) := by
+  apply (captured (refs.allocOwned (#[] : Array Json) s initial)).bind
+  intro rows s₁ ⟨first,ownsRows,live₁⟩
+  apply (captured (refs.allocOwned ([] : List (String × NU8Report.Document)) s₁ live₁)).bind
+  intro extra s₂ ⟨second,ownsExtra,live₂⟩
+  have cells : ModernCells s rows extra s₂ := ⟨s₁,first,second⟩
+  have emit : NU8AttemptCapacity.RecordOutput live rows (some (modernRecorder rows extra)) := by
     intro row t ht
-    exact (refs.write extra row.extra t ht).bind fun _ u hu => refs.modify rows (·.push row.fields) u hu
+    exact (refs.write extra row.extra ownsExtra t ht).bind fun _ u hu =>
+      refs.modify rows (·.push row.fields) ownsRows u hu
   apply At.bind (p := fun out t => live t ∧ post out)
   · simp only [NU8Selection.validators,Nat.not_le_of_lt room,↓reduceIte,NU8Selection.withTree,ready]
-    exact (run rows extra s₂ ⟨rows,extra,s₁,first,second⟩ live₂ emit).bind fun _ t ⟨hl,hr⟩ =>
-      (confirm t hl).bind fun _ _ ht => At.pure ⟨ht,hr⟩
+    apply (captured (run rows extra s₂ ⟨rows,extra,cells⟩ live₂ emit)).bind
+    intro result t ⟨returned,hl,hr⟩
+    cases result with
+    | error err => have impossible := accepted (.error err) hr; cases impossible
+    | ok value =>
+      obtain ⟨u,read,hu⟩ := confirm rows extra s₂ cells value t returned hl
+      exact At.bind (p := fun _ v => v = u) ⟨(),u,confirm_healthy read,rfl⟩ (fun _ _ h => At.pure ⟨h.symm ▸ hu,hr⟩)
   · intro result s₃ ⟨live₃,selected⟩
     apply (refs.read rows s₃ live₃).bind
     intro seen s₄ live₄
@@ -331,12 +363,14 @@ structure ModernEdge (live : World → Prop) (atWorld : World) (m : Meaning) (s 
     (plan : MixedShielded.Plan) (r : Answers) (rows : List (Nat × Json)) : Prop where
   run : ModernRun p live atWorld job
   coordinates : Transport.OldCoordinates plan raw.raw.size
-  cover : Covers host (workerNeed m s g raw i p session job plan r rows)
+  cover : Covers host (workerNeed m s g raw i p action session job plan r rows)
   spool : ModernSpool live attempts (modernPreparation old p action memo budget session (scope s g raw)) atWorld host
-  primitives : CoveredWorker host p m (scope s g raw) i.block session job plan r →
+  primitives : CoveredWorker host p action m (scope s g raw) i.block session job plan r →
     ∀ u, ModernStart atWorld u → WorkerPrimitives live p action m (scope s g raw) x session job u
-  collectors : CoveredWorker host p m (scope s g raw) i.block session job plan r →
+  collectors : CoveredWorker host p action m (scope s g raw) i.block session job plan r →
     ∀ u, ModernStart atWorld u → WorkerCollectors live p action (scope s g raw) x session job plan r u
+  confirm : ∀ supervisor, p.sapling.supervision = some supervisor →
+    ModernConfirmation live p action session (scope s g raw) atWorld supervisor
 
 /-- Compose the actual selector checker with an already derived source
 prescription. Replay supplies the aligned coordinates at its newly reached
@@ -350,7 +384,6 @@ theorem reached_source_at {m s g raw i trees mmr plan r rows live p action sessi
     (room : g < budget) (ready : p.sapling.supervision = some supervisor)
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
     (profile : NU8AttemptCapacity.Profile p (scope s g raw)) (effects : NU8AttemptCapacity.Effects p live)
-    (confirm : NU8AttemptCapacity.Live live supervisor.confirm)
     (edge : ModernEdge live atWorld m s g raw i (i.fill trees mmr) p old action attempts memo budget session job
       host plan r rows)
     (initial : live atWorld) :
@@ -358,58 +391,25 @@ theorem reached_source_at {m s g raw i trees mmr plan r rows live p action sessi
       atWorld (fun result next => live next ∧
         ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after) := by
   have native := domain.native_of_coordinates source.obligations.schedule edge.coordinates projected
-  have funded := worker_covered projected native edge.cover
+  have funded := worker_covered domain source.obligations.schedule.prepared projected native edge.cover
   have validSource := (source.successor domain.faithful domain.initialS domain.initialM valid.time).2
   apply reached_modern room _ edge.spool
   refine prepared_modern (old := old) (action := action) (memo := memo) (session := session)
     (q := scope s g raw) (post := fun result =>
       ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after)
-    room ready effects.refs confirm ?_ initial
-  intro traces extra u entered hu emit
-  obtain ⟨individual,⟨rounds⟩⟩ := edge.run u entered hu
-  have ran := NU8AttemptCapacity.individual_complete (traces := traces) noConflict noCompare profile effects
-    individual rounds source domain.faithful domain.initialS domain.initialM valid.time
-    (edge.primitives funded u entered)
-    (fun entry mode a w reached obs t observed c hit v opened =>
-      Classical.choice (edge.collectors funded u entered entry mode a w reached obs t observed c hit v opened)) emit hu
-  exact ran.weaken fun _ _ ⟨alive,out,result,after⟩ => ⟨alive,out,result,after,after.symm ▸ validSource⟩
-
-/-- Derive the exact source plan and wire projection independently of the
-worker before asking for the finite reached edge's provider contracts. -/
-theorem reached_source {m s g raw i live p action session old attempts memo budget supervisor atWorld}
-    (domain : SupportedSource m s g raw i)
-    (valid : SourceAllowed m s g raw i p.scripts.pq.identity)
-    (room : g < budget) (ready : p.sapling.supervision = some supervisor)
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
-    (profile : NU8AttemptCapacity.Profile p (scope s g raw)) (effects : NU8AttemptCapacity.Effects p live)
-    (confirm : NU8AttemptCapacity.Live live supervisor.confirm)
-    (initial : live atWorld) :
-    ∃ trees mmr plan r rows, SourceHistory.Canonical m s g raw i trees mmr ∧
-      Obligations m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r ∧
-      (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
-      ∀ job host, ModernEdge live atWorld m s g raw i (i.fill trees mmr) p old action attempts memo budget session job
-        host plan r rows →
-      At ((recordedValidators old p action attempts id (fun _ => none) memo budget).modern session (scope s g raw))
-        atWorld (fun result next => live next ∧
-          ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after) := by
-  obtain ⟨trees,mmr,plan,r,canonical,source⟩ := domain.admitted valid
-  obtain ⟨rows,shape⟩ := NU8ResourceTransport.projected plan.prepared source.obligations.shielded
-  exact ⟨trees,mmr,plan,r,rows,canonical,source.obligations,shape,fun _ _ edge =>
-    reached_source_at domain valid source shape room ready noConflict noCompare profile effects confirm edge initial⟩
-
-open Zcash.Experimental.NU8.Selection in
-/-- Exact retained publication geometry and its real command frame. The
-chronological modern and historical itinerary supplies `edgeDemand`; the
-actual output extent is added only at the selected immutable snapshot. -/
-def publicationNeed (line : String) (book : Book) (tip : Tip) (edgeDemand : Vector) : Vector :=
-  schedule [schedule [selectionStorage book,selectionReplay book tip,edgeDemand],commandNeed [line]]
-
-open Zcash.Experimental.NU8.Selection in
-theorem publication_command_covered {line book tip edgeDemand host}
-    (cover : Covers host (publicationNeed line book tip edgeDemand)) :
-    line.utf8ByteSize + 1 ≤ host .inputFrameBytes := by
-  have room : Covers host (commandNeed [line]) := cover.trans (schedule_member (by simp))
-  exact (command_frame (frames := [line]) (by simp)).trans (room .inputFrameBytes)
+    room ready effects.refs (edge.confirm supervisor ready) ?_ ?_ initial
+  · intro result h
+    obtain ⟨out,returned,_,_⟩ := h
+    subst result
+    rfl
+  · intro traces extra u entered hu emit
+    obtain ⟨individual,⟨rounds⟩⟩ := edge.run u entered hu
+    have ran := NU8AttemptCapacity.individual_complete (traces := traces) noConflict noCompare profile effects
+      individual rounds source domain.faithful domain.initialS domain.initialM valid.time
+      (edge.primitives funded u entered)
+      (fun entry mode a w reached obs t observed c hit v opened =>
+        Classical.choice (edge.collectors funded u entered entry mode a w reached obs t observed c hit v opened)) emit hu
+    exact ran.weaken fun _ _ ⟨alive,out,result,after⟩ => ⟨alive,out,result,after,after.symm ▸ validSource⟩
 
 def reportNeed (plan : SelectedReport) (extent : NU8Report.Extent) : Vector
   | .observationBytes => extent.wireBytes

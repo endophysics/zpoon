@@ -3,6 +3,8 @@ module
 public import Zcash.Runtime.NU8CapacityCheck
 public import Zcash.Runtime.NU8CapacityReplay
 public import Zcash.Experimental.NU8.Resources.Sufficiency
+public import Zcash.Experimental.NU8.Resources.Hash
+public import Zcash.Experimental.NU8.Resources.OldDigest
 public import Zcash.Runtime.NU8BatchWire
 import all Zcash.Runtime.NU8BatchWire
 public import Zcash.Runtime.NU8Selection
@@ -38,15 +40,415 @@ structure SourceAllowed (m : Meaning) (s : State) (generation : Nat) (raw : Bran
   replies : SourceReplies.Source m (scope s generation raw) (i.retained s) build
   time : Header.Eligible (scope s generation raw) i.block
 
-/-- Structural demand of the plan-building work. This sums materialized
-source script extents, reserves all preflight plans, and separately selects
-space for the signing roots. It does not price Lean's allocator or GC. -/
+namespace Workspace
+open Zcash.Transaction.Digest.V7
+
+/-- Count a preimage, its personalization and the checked 32-byte reply.
+Sharing is not needed for this estimate: separately retained projections of
+one object can each be charged its full byte payload. -/
+def traceBytes (xs : List Observation) : Nat :=
+  (xs.map (·.request.input.size)).sum + 48 * xs.length
+
+private def scheduleBytes (widths : List Nat) : Nat :=
+  widths.sum + 48 * widths.length
+
+private theorem scheduleBytes_append (a b : List Nat) :
+    scheduleBytes (a ++ b) = scheduleBytes a + scheduleBytes b := by
+  simp [scheduleBytes, List.sum_append, Nat.mul_add]
+  omega
+
+private theorem traceBytes_eq (xs : List Observation) :
+    traceBytes xs = scheduleBytes (xs.map (·.request.input.size)) := by
+  simp [traceBytes, scheduleBytes]
+
+private def rootsReserved (p : Plan) : Nat :=
+  scheduleBytes (Resources.Hash.planLengths p)
+
+private theorem purePlan_bytes (hash : Zcash.Primitives.Blake2b256.Interpretation)
+    (scope : Zcash.Transaction.Digest.V7.Scope) (plan : Plan) :
+    traceBytes (purePlan hash scope plan).trace = rootsReserved plan := by
+  rw [traceBytes_eq, Resources.Hash.purePlan_lengths]
+  rfl
+
+private def itemRetained : Block.Item → Nat
+  | .old _ => 0
+  | .v7 _ _ plan => Resources.Capacity.space plan.txid.body + Resources.Capacity.space plan.auth.body + rootsReserved plan
+
+private def projectedTrace (r : Block.Row) : Nat :=
+  match r.body with | .old _ => 0 | .v7 _ roots => traceBytes roots.trace
+
+private def itemPayload : Block.Item → Nat
+  | .old _ => 0
+  | .v7 _ _ plan => Resources.Capacity.space plan.txid.body + Resources.Capacity.space plan.auth.body
+
+private theorem project_bytes (sha hash job offset) (items : List Block.Item) :
+    (items.map itemPayload).sum +
+      ((items.zipIdx offset).map (fun item => projectedTrace (Block.project sha hash job item))).sum =
+      (items.map itemRetained).sum := by
+  induction items generalizing offset with
+  | nil => rfl
+  | cons item rest ih =>
+    have tail := ih (offset + 1)
+    cases item with
+    | old plan =>
+      cases plan <;>
+        simpa [List.zipIdx, itemPayload, itemRetained, projectedTrace, Block.project, Block.row5, Block.row6] using tail
+    | v7 original joined plan =>
+      have head : projectedTrace (Block.project sha hash job (.v7 original joined plan, offset)) =
+          rootsReserved plan := purePlan_bytes hash ⟨job,offset⟩ plan
+      simp only [List.zipIdx, List.map_cons, List.sum_cons, itemPayload, itemRetained, head]
+      omega
+
+private def cachedTrace (r : Coins.Resolved) : Nat :=
+  match r.frame.body with | .old _ => 0 | .modern _ roots => traceBytes roots.trace
+
+private def cacheReserved (r : Coins.Resolved) : Nat :=
+  match r.frame.body with
+  | .old _ => 0
+  | .modern view _ => rootsReserved (Build.plan (fields view) none)
+
+private theorem read_bytes {p x f} (original : Resources.ResolutionCost.Read p x f) :
+    ∀ r : Coins.Resolved, r.frame = f → cachedTrace r = cacheReserved r := by
+  intro r same
+  rcases original with old | ⟨view, result, _, _, _, _, computed, eq⟩
+  · cases old <;> simp [cachedTrace, cacheReserved, same]
+  · simp [cachedTrace, cacheReserved, same, eq, computed, purePlan_bytes, Build.to_source]
+
+private theorem cache_bytes {co h p parent n seen table xs rows after}
+    (walk : Coins.Walk co h (Resources.ResolutionCost.Read p) parent n seen table xs rows after) :
+    (rows.map cachedTrace).sum = (rows.map cacheReserved).sum := by
+  induction walk with
+  | nil => rfl
+  | cons _ source _ _ _ _ _ _ _ _ _ ih =>
+    simp [read_bytes source _ rfl, ih]
+
+private def signingExtra (s : Option Computed) : Nat :=
+  Resources.ResolutionCost.signingBytes s + (s.bind (·.work)).elim 0 (fun (_, sites) =>
+    48 * (3 + sites.length))
+
+private def computedTrace (s : Option Computed) : Nat :=
+  s.elim 0 (fun x => traceBytes x.result.trace)
+
+private def signingScratch (s : Option Computed) : Nat :=
+  (s.bind (·.work)).elim 0 (fun (coins, sites) =>
+    let widths := Resources.Hash.signingLengths (Build.sign coins sites)
+    widths.sum + scheduleBytes widths)
+
+private theorem signed_bytes {p r s} (source : Coins.Signed p r s) :
+    computedTrace s = cachedTrace r + signingExtra s ∧ signingScratch s ≤ 2 * signingExtra s := by
+  cases h : r.frame.body with
+  | old old =>
+    have none : s = none := by simpa [Coins.Signed, h] using source
+    subst s
+    simp [computedTrace, cachedTrace, h, signingExtra, signingScratch, Resources.ResolutionCost.signingBytes]
+  | modern view roots =>
+    simp only [Coins.Signed, h] at source
+    obtain ⟨_,sites,_,rfl⟩ := source
+    let x : Computed := ⟨Coins.signingQuery p r, view, some (Coins.signingCoins r, sites),
+      Coins.cachedMeaning (Coins.signingQuery p r).scope roots (Build.sign (Coins.signingCoins r) sites)⟩
+    have ran : x.result =
+        Coins.signCached x.query.scope roots (Build.sign (Coins.signingCoins r) sites) :=
+      (Coins.signCached_model ..).symm
+    have newer := Resources.ResolutionCost.signingBytes_exact x _ sites rfl roots ran
+    have lengths : x.result.trace.map (·.request.input.size) =
+        roots.trace.map (·.request.input.size) ++ Resources.Hash.signingLengths
+          (Build.sign (Coins.signingCoins r) sites) :=
+      congrArg (fun (res : Result) => res.trace.map (·.request.input.size)) ran |>.trans
+        (Resources.Hash.signCached_lengths ..)
+    let widths := Resources.Hash.signingLengths (Build.sign (Coins.signingCoins r) sites)
+    have trimmed : ((roots.trace.map (·.request.input.size)) ++ widths).drop roots.trace.length = widths := by
+      simpa only [List.length_map] using
+        (List.drop_left (l₁ := roots.trace.map (·.request.input.size)) (l₂ := widths))
+    rw [List.map_drop, lengths, trimmed] at newer
+    have count : widths.length = 3 + sites.length := by
+      simp [widths, Resources.Hash.signingLengths, Build.sign, Resources.Hash.rootEdges,
+        Resources.Hash.messageEdges]
+      omega
+    have extra : signingExtra (some x) = scheduleBytes widths := by
+      change Resources.ResolutionCost.signingBytes (some x) + 48 * (3 + sites.length) = _
+      simp only [scheduleBytes, count, newer]
+    constructor
+    · change computedTrace (some x) = _
+      rw [show computedTrace (some x) = traceBytes x.result.trace from rfl, traceBytes_eq,
+        lengths, scheduleBytes_append, extra, cachedTrace, h]
+      change _ = traceBytes roots.trace + scheduleBytes widths
+      rw [traceBytes_eq]
+    · change widths.sum + scheduleBytes widths ≤ 2 * signingExtra (some x)
+      rw [extra]
+      simp only [scheduleBytes]
+      omega
+
+private theorem signed_rows_bytes {p rs ss} (source : Coins.SignedRows p rs ss) :
+    (ss.map computedTrace).sum = (rs.map cachedTrace).sum + (ss.map signingExtra).sum ∧
+    (ss.map signingScratch).sum ≤ 2 * (ss.map signingExtra).sum := by
+  induction source with
+  | nil => exact ⟨rfl, Nat.le_refl _⟩
+  | cons hd _ ih =>
+    have head := signed_bytes hd
+    simp only [List.map_cons, List.sum_cons]
+    omega
+
+/-- Simultaneous input/output payloads at the V7 expression evaluator's
+actual left-to-right cuts. Byte sizes come from the operands and result of
+the maintained evaluator, not from a resource counter. Checked observations
+are accounted for separately by `traceBytes`, including completed siblings. -/
+inductive MessageWindow (hash : Zcash.Primitives.Blake2b256.Interpretation)
+    (scope : Zcash.Transaction.Digest.V7.Scope) : Message → Nat → Prop where
+  | literal (b : ByteArray) : MessageWindow hash scope (.bytes b) b.size
+  | left : MessageWindow hash scope a n → MessageWindow hash scope (.cat a b) n
+  | right : MessageWindow hash scope b n →
+      MessageWindow hash scope (.cat a b) ((Staged.pureMessage hash scope a).1.size + n)
+  | append : MessageWindow hash scope (.cat a b)
+      ((Staged.pureMessage hash scope a).1.size + (Staged.pureMessage hash scope b).1.size +
+        (Staged.pureMessage hash scope (.cat a b)).1.size)
+  | beforeHash : MessageWindow hash scope a n → MessageWindow hash scope (.hash role person a) n
+  | hashReply : MessageWindow hash scope (.hash role person a)
+      ((Staged.pureMessage hash scope a).1.size +
+        (Staged.pureMessage hash scope (.hash role person a)).1.size)
+
+private theorem messageWindow_le {hash scope msg n} (cut : MessageWindow hash scope msg n) :
+    n ≤ Resources.Capacity.evalPeak msg := by
+  induction cut with
+  | literal => exact Nat.le_refl _
+  | left _ ih => exact ih.trans (Nat.le_max_left ..)
+  | right _ ih =>
+    simp only [Resources.Capacity.evalPeak, Staged.pureMessage_value, Message.eval_size]
+    exact (Nat.add_le_add_left ih _).trans ((Nat.le_max_left ..).trans (Nat.le_max_right ..))
+  | @append a b =>
+    simp only [Resources.Capacity.evalPeak, Staged.pureMessage_value, Message.eval_size, Message.size]
+    have same : a.size + b.size + (a.size + b.size) = 2 * (a.size + b.size) := by omega
+    rw [same]
+    exact (Nat.le_max_right ..).trans (Nat.le_max_right ..)
+  | beforeHash _ ih => exact ih.trans (Nat.le_max_left ..)
+  | hashReply =>
+    simp only [Resources.Capacity.evalPeak, Staged.pureMessage_value, Message.eval_size, Message.size]
+    exact Nat.le_max_right ..
+
+/-- A hash root owns the final checked reply as well as the bytes retained
+across the call. -/
+inductive RootWindow (hash : Zcash.Primitives.Blake2b256.Interpretation)
+    (scope : Zcash.Transaction.Digest.V7.Scope) (root : Root) : Nat → Prop where
+  | body : MessageWindow hash scope root.body n → RootWindow hash scope root n
+  | reply : RootWindow hash scope root ((Staged.pureMessage hash scope root.body).1.size +
+      (Staged.pureRoot hash scope root).1.val.size)
+
+private theorem rootWindow_le {hash scope root n} (cut : RootWindow hash scope root n) :
+    n ≤ max (Resources.Capacity.evalPeak root.body) (root.body.size + 32) := by
+  cases cut with
+  | body reached => exact (messageWindow_le reached).trans (Nat.le_max_left ..)
+  | reply =>
+    rw [Staged.pureMessage_value, Message.eval_size, (Staged.pureRoot hash scope root).1.property]
+    exact Nat.le_max_right ..
+
+private def rootScratch (plan : Plan) : Nat :=
+  max (max (Resources.Capacity.evalPeak plan.txid.body) (plan.txid.body.size + 32))
+      (max (Resources.Capacity.evalPeak plan.auth.body) (plan.auth.body.size + 32))
+
+private def rootRoom (plan : Plan) : Nat :=
+  2 * (Resources.Capacity.space plan.txid.body + Resources.Capacity.space plan.auth.body) + 32
+
+private theorem rootScratch_le (plan : Plan) : rootScratch plan ≤ rootRoom plan := by
+  have tx := Resources.Capacity.evalPeak_le plan.txid.body
+  have auth := Resources.Capacity.evalPeak_le plan.auth.body
+  have txSize := (Resources.Capacity.space_enough plan.txid.body _ (Nat.le_refl _)).2
+  have authSize := (Resources.Capacity.space_enough plan.auth.body _ (Nat.le_refl _)).2
+  simp only [rootScratch, rootRoom, Nat.max_le]
+  omega
+
+private def zipBytes (node : Zcash.Transaction.Digest.V5.Node) : Nat :=
+  2 * (Resources.OldDigest.actualLengths Zcash.Primitives.Blake2b256.Model.hash node).sum +
+    48 * Resources.OldDigest.calls node
+
+private def zipReserve (node : Zcash.Transaction.Digest.V5.Node) : Nat :=
+  2 * Resources.OldDigest.bytes node + 48 * Resources.OldDigest.calls node
+
+private theorem zipBytes_eq (node : Zcash.Transaction.Digest.V5.Node) :
+    zipBytes node = zipReserve node := by
+  simp [zipBytes, zipReserve, Resources.OldDigest.actualLengths_eq, Resources.OldDigest.bytes]
+
+private def oldProjection (measure : Zcash.Transaction.Digest.V5.Node → Nat)
+    (plan : MixedBlockProjection.PlannedTransaction) : Nat :=
+  match plan with
+  | .preV5 v _ _ =>
+    2 * (Zcash.Transaction.Identity.PreV5.originalBytes
+      (SupportedBlockProjection.restrictedCursor v)).size + 64
+  | .v5 v _ => measure (Resources.OldDigest.identityTree (.v5 v)) +
+      measure (Resources.OldDigest.authorizationTree (.v5 v))
+  | .v6 v _ => measure (Resources.OldDigest.identityTree (.v6 v)) +
+      measure (Resources.OldDigest.authorizationTree (.v6 v))
+
+private def itemScratch : Block.Item → Nat
+  | .old item => oldProjection zipBytes item
+  | .v7 _ _ plan => rootScratch plan
+
+private def itemRoom : Block.Item → Nat
+  | .old item => oldProjection zipReserve item
+  | .v7 _ _ plan => rootRoom plan
+
+private theorem itemScratch_le (item : Block.Item) : itemScratch item ≤ itemRoom item := by
+  cases item with
+  | old p => cases p <;> simp [itemScratch, itemRoom, oldProjection, zipBytes_eq]
+  | v7 _ _ plan => exact rootScratch_le plan
+
+private def cachedScratch (r : Coins.Resolved) : Nat :=
+  match r.frame.body with
+  | .old _ => 0
+  | .modern view _ =>
+    let plan := Build.plan (fields view) none
+    Resources.Capacity.space plan.txid.body + Resources.Capacity.space plan.auth.body + rootScratch plan
+
+private def cachedRoom (r : Coins.Resolved) : Nat :=
+  match r.frame.body with
+  | .old _ => 0
+  | .modern view _ =>
+    let plan := Build.plan (fields view) none
+    Resources.Capacity.space plan.txid.body + Resources.Capacity.space plan.auth.body + rootRoom plan
+
+private theorem sum_bound {α : Type} (xs : List α) (observed reserved : α → Nat)
+    (fits : ∀ x, observed x ≤ reserved x) :
+    (xs.map observed).sum ≤ (xs.map reserved).sum := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => exact Nat.add_le_add (fits x) ih
+
+@[no_expose] def planBytes (p : Policy.Prepared) : Nat :=
+  (p.flight.plan.items.map itemPayload).sum + (p.block.rows.map projectedTrace).sum +
+  (p.proposal.rows.map cachedTrace).sum + (p.proposal.signatures.map computedTrace).sum
+
+private def planRoom (f : Policy.Flight) (p : Coins.Proposal) : Nat :=
+  (f.plan.items.map itemRetained).sum + 2 * (p.rows.map cacheReserved).sum +
+  (p.signatures.map signingExtra).sum
+
+private def oldJobsRoom (jobs : List OldScript.Job) : Nat :=
+  (jobs.map (Resources.OldDigest.tagBudget zipReserve)).sum
+
+private def oldSigningRoom (epoch : Nat) (rows : List Coins.Resolved) : Nat :=
+  (rows.map fun row => (OldScript.jobsFor epoch row).toOption.elim 0 oldJobsRoom).sum
+
+private theorem old_jobs_room {epoch rows jobs}
+    (planned : OldScript.planRows epoch rows = .ok jobs) :
+    oldJobsRoom jobs = oldSigningRoom epoch rows := by
+  induction rows generalizing jobs with
+  | nil => cases planned; rfl
+  | cons row rows ih =>
+    cases head : OldScript.jobsFor epoch row with
+    | error err => simp [OldScript.planRows, head, bind, Except.bind] at planned
+    | ok front =>
+      cases tail : OldScript.planRows epoch rows with
+      | error err => simp [OldScript.planRows, head, tail, bind, Except.bind] at planned
+      | ok back =>
+        simp [OldScript.planRows, head, tail, bind, Except.bind, pure, Except.pure] at planned
+        subst jobs
+        have rest := ih tail
+        simp only [oldSigningRoom, List.map_cons, List.sum_cons, head, Except.toOption, Option.elim_some]
+        change oldJobsRoom (front ++ back) = oldJobsRoom front + oldSigningRoom epoch rows
+        rw [← rest]
+        simp [oldJobsRoom]
+
+private theorem member_sum {α : Type} (f : α → Nat) {xs : List α} {x : α} (member : x ∈ xs) :
+    f x ≤ (xs.map f).sum := by
+  induction xs with
+  | nil => simp at member
+  | cons a xs ih =>
+    rcases List.mem_cons.mp member with rfl | m
+    · exact Nat.le_add_right ..
+    · exact (ih m).trans (Nat.le_add_left ..)
+
+private def oldBindingTree (source : Block.Wire.Tx × Coins.Resolved) :
+    Option Zcash.Transaction.Digest.V5.Node := do
+  let outputs ← (MixedShielded.previous source.2).toOption
+  match source.1 with
+  | .old (.v5 v) => (Zcash.Transaction.SignatureDigest.V5.tree v
+      (V5SignatureDigest.shieldedContext outputs)).toOption
+  | .old (.v6 v) => (Zcash.Transaction.SignatureDigest.V6.tree v
+      (V6SignatureDigest.shieldedContext outputs)).toOption
+  | _ => none
+
+private def bindingBuffers (measure : Zcash.Transaction.Digest.V5.Node → Nat)
+    (txs : List Block.Wire.Tx) (rows : List Coins.Resolved) : Nat :=
+  ((txs.zip rows).map fun row => (oldBindingTree row).elim 0 measure).sum
+
+private theorem bindingBuffers_eq (txs : List Block.Wire.Tx) (rows : List Coins.Resolved) :
+    bindingBuffers zipBytes txs rows = bindingBuffers zipReserve txs rows := by
+  simp only [bindingBuffers]
+  congr 1
+  apply List.map_congr_left
+  intro source _
+  cases oldBindingTree source <;> simp [zipBytes_eq]
+
+private def signingBuffers (p : Coins.Proposal) : Nat :=
+  (p.signatures.map signingScratch).sum + (p.rows.map Resources.ResolutionCost.spentScriptBytes).sum
+
+private def signingRoom (p : Coins.Proposal) : Nat :=
+  2 * (p.signatures.map signingExtra).sum + (p.rows.map Resources.ResolutionCost.spentScriptBytes).sum
+
+@[no_expose] def live (p : Policy.Prepared) : Nat :=
+  planBytes p + (p.flight.plan.items.map itemScratch).sum +
+    (p.proposal.rows.map cachedScratch).sum + signingBuffers p.proposal +
+    bindingBuffers zipBytes p.block.view.transactions p.proposal.rows
+
+@[no_expose] def reserve (f : Policy.Flight) (p : Coins.Proposal) : Vector :=
+  let kept := planRoom f p
+  workspace (kept + (f.plan.items.map itemRoom).sum +
+    (p.rows.map cachedRoom).sum + signingRoom p +
+    bindingBuffers zipReserve f.plan.view.transactions p.rows +
+    oldSigningRoom f.context.block.epoch p.rows) kept
+
+/-- Digest expression operands and output, plus all simultaneously retained
+plan payloads and checked traces. The sums intentionally overestimate
+overlap across occurrences and count aliases independently. This is a
+byte-payload model, not Lean's allocator, primitive state or object headers.
+Source backing arrays, Script verification records, provider frames, state
+objects and observations have separate owners and capacity coordinates. -/
+structure Room (host : Vector) (p : Policy.Prepared) : Prop where
+  retained : planBytes p ≤ host .retainedPlanBytes
+  liveBytes : live p ≤ host .scratchBytes
+  oldTrial : ∀ jobs, OldScript.plan p = .ok jobs → ∀ j ∈ jobs, ∀ trial node,
+    Resources.OldDigest.trialPlan j trial = .ok (.modern node) →
+    live p + (2 * (Resources.OldDigest.actualLengths Zcash.Primitives.Blake2b256.Model.hash node).sum +
+      48 * Resources.OldDigest.calls node) ≤ host .scratchBytes
+
+/-- When projection reaches one root of an original V7 item, the already
+retained plan/trace payloads and that evaluator's simultaneous operands fit
+together, rather than obtaining two unrelated upper bounds. -/
+theorem Room.project_v7 {host p} (room : Room host p) {original joined plan}
+    (member : Block.Item.v7 original joined plan ∈ p.flight.plan.items)
+    {hash : Zcash.Primitives.Blake2b256.Interpretation} {scope : Zcash.Transaction.Digest.V7.Scope}
+    {root : Root} (role : root = plan.txid ∨ root = plan.auth)
+    {n : Nat} (window : RootWindow hash scope root n) :
+    planBytes p + n ≤ host .scratchBytes := by
+  have within := rootWindow_le window
+  have here : n ≤ itemScratch (.v7 original joined plan) := by
+    rcases role with rfl | rfl
+    · exact within.trans (Nat.le_max_left ..)
+    · exact within.trans (Nat.le_max_right ..)
+  have capacity := room.liveBytes
+  unfold live at capacity
+  have item := here.trans (member_sum itemScratch member)
+  omega
+
+/-- In cached signing the same already resolved occurrence selects the
+three spent-vector roots and every suffix. Their existing trace is covered
+by `planBytes`; charge a second copy of the scheduled inputs for concurrent
+construction, together with the checked outputs. -/
+theorem Room.signing_v7 {host p} (room : Room host p) {signed : Computed}
+    (member : some signed ∈ p.proposal.signatures) {coins sites}
+    (selected : signed.work = some (coins, sites)) :
+    let widths := Resources.Hash.signingLengths (Build.sign coins sites)
+    planBytes p + widths.sum + (widths.sum + 48 * widths.length) ≤ host .scratchBytes := by
+  have reached := member_sum signingScratch member
+  simp only [signingScratch, Option.bind_some, selected, Option.elim_some, scheduleBytes] at reached
+  have capacity := room.liveBytes
+  unfold live signingBuffers at capacity
+  dsimp only
+  omega
+
+end Workspace
+
+/-- Conservative sum of owned byte payloads, including both live V7 roots,
+resolver caches, and the complete selected signing extension. -/
 def sourceWorkspace (i : SourceHistory.Input) : Vector :=
-  let spent := (i.proposal.rows.map Resources.ResolutionCost.spentScriptBytes).sum
-  let signed := (i.proposal.signatures.map Resources.ResolutionCost.signingBytes).sum
-  let prepared := (i.flight.plan.items.map Resources.Capacity.reserve).sum
-  workspace (2 * Resources.Capacity.arena i.flight.plan.items + spent + 3 * signed)
-    (2 * prepared + spent + 3 * signed)
+  Workspace.reserve i.flight i.proposal
 
 /-- Exact source coordinates are used for work and state. Individual wire
 producers choose their own envelopes, including association echoes and
@@ -59,8 +461,63 @@ def need (m : Meaning) (s : State) (g : Nat) (raw : Branch.Input) (i : SourceHis
 theorem wire_covered {m s g raw i w h} (cover : Covers h (need m s g raw i w)) : Covers h w.vector :=
   cover.trans (schedule_member (by simp))
 
-theorem workspace_covered {m s g raw i w h} (cover : Covers h (need m s g raw i w)) :
-    Covers h (sourceWorkspace i) := cover.trans (schedule_member (by simp))
+/-- Instantiate the aggregate payload bound at the prepared view used by the
+actual source job. The view equality is obtained from staged preparation or
+the source-indexed shielded plan; no observed size or success is a premise. -/
+theorem workspace_covered {m s g raw i w h p}
+    (source : SupportedSource m s g raw i) (cover : Covers h (need m s g raw i w))
+    (prepared : p = (i.retained s).view (scope s g raw)) : Workspace.Room h p := by
+  subst p
+  have room : Covers h (sourceWorkspace i) := cover.trans (schedule_member (by simp))
+  obtain ⟨_,_,_,_,_,table,imported,walk,signed,_⟩ := source.original.resolution.coins
+  have cached := Workspace.cache_bytes walk
+  obtain ⟨extension,signing⟩ := Workspace.signed_rows_bytes signed
+  have kept : Workspace.planBytes ((i.retained s).view (scope s g raw)) =
+      Workspace.planRoom i.flight i.proposal := by
+    change (i.flight.plan.items.map Workspace.itemPayload).sum + (i.block.rows.map Workspace.projectedTrace).sum +
+      (i.proposal.rows.map Workspace.cachedTrace).sum + (i.proposal.signatures.map Workspace.computedTrace).sum = _
+    rw [source.original.projections.rows, List.map_map]
+    have projected := Workspace.project_bytes m.sha Zcash.Primitives.Blake2b256.Model.hash g 0 i.flight.plan.items
+    simp only [Function.comp_def, Workspace.planRoom] at *
+    omega
+  have peak :
+      Workspace.live ((i.retained s).view (scope s g raw)) ≤
+        Workspace.planRoom i.flight i.proposal + (i.flight.plan.items.map Workspace.itemRoom).sum +
+        (i.proposal.rows.map Workspace.cachedRoom).sum + Workspace.signingRoom i.proposal +
+        Workspace.bindingBuffers Workspace.zipReserve i.flight.plan.view.transactions i.proposal.rows := by
+    change Workspace.planBytes ((i.retained s).view (scope s g raw)) +
+      (i.flight.plan.items.map Workspace.itemScratch).sum + (i.proposal.rows.map Workspace.cachedScratch).sum +
+      Workspace.signingBuffers i.proposal +
+      Workspace.bindingBuffers Workspace.zipBytes i.block.view.transactions i.proposal.rows ≤ _
+    rw [kept, source.original.projections.view, Workspace.bindingBuffers_eq]
+    apply Nat.add_le_add_right
+    apply Nat.add_le_add _ (Nat.add_le_add_right signing _)
+    apply Nat.add_le_add
+    · exact Nat.add_le_add_left (Workspace.sum_bound _ _ _ Workspace.itemScratch_le) _
+    · exact Workspace.sum_bound _ _ _ (fun row => by
+        unfold Workspace.cachedScratch Workspace.cachedRoom
+        split
+        · rfl
+        · exact Nat.add_le_add_left (Workspace.rootScratch_le _) _)
+  have full := room .scratchBytes
+  refine ⟨kept.le.trans (room .retainedPlanBytes), peak.trans (Nat.le_trans (Nat.le_add_right ..) full), ?_⟩
+  intro jobs planned j member trial node demanded
+  have cost := Resources.OldDigest.trial_tree_bound Workspace.zipReserve j trial demanded
+  have due := Workspace.member_sum (Resources.OldDigest.tagBudget Workspace.zipReserve) member
+  have allocation := Workspace.old_jobs_room planned
+  have reserved : Workspace.zipBytes node ≤ Workspace.oldSigningRoom i.flight.context.block.epoch i.proposal.rows :=
+    (Workspace.zipBytes_eq node).le.trans (cost.trans (due.trans allocation.le))
+  exact (Nat.add_le_add peak reserved).trans full
+
+/-- In the same source scope and original generation, this is the actual
+staged preparer's candidate, not an independently proposed worker image. -/
+theorem staged_workspace {m s g raw i w h trees mmr}
+    (source : SupportedSource m s g raw i) (cover : Covers h (need m s g raw i w)) :
+    ∃ c, Economics.staged (Digest.send m.sha) (scope s g raw) = .ok c ∧
+      Demanded (scope s g raw) (i.fill trees mmr) c ∧ Workspace.Room h c.prepared := by
+  have facts := source.original.facts.prepared source.configured source.active source.generationABI trees mmr
+  obtain ⟨c,_,staged,demand⟩ := facts.complete
+  exact ⟨c,staged,demand,workspace_covered source cover demand.prepared⟩
 
 /-- The supported source determines the canonical cache extensions and
 original proof demand without any executable success premise. -/

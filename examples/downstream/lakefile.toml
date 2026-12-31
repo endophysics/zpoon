@@ -136,6 +136,13 @@ name = "NU8PedersenRuntime"
 name = "NU8EquihashRuntime"
 
 [[lean_lib]]
+name = "NU8Capacity"
+allowNonModules = true
+
+[[lean_lib]]
+name = "NU8FrozenSprout"
+
+[[lean_lib]]
 name = "NU8WorkerPublication"
 
 [[lean_lib]]

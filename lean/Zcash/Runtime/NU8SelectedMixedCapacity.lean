@@ -62,11 +62,25 @@ def replyBound (q : Lean.Json) : Nat :=
   max (NU8MixedShieldedWire.replyCapacity q)
     (NU8MixedShieldedWire.processCapacity NU8MixedShieldedWire.productionLimits (NU8Framing.line q))
 
-def requestSizes (slots : List MixedSlot) : List Nat :=
-  (slots.filterMap packet).map fun q => (NU8Framing.line q).utf8ByteSize
+/-- Encode, size, and drop each record in turn. Only numeric widths cross
+the capacity selector's iteration boundary, never the serialized payload. -/
+def slotSizes (slots : List MixedSlot) : List (Nat × Nat) :=
+  slots.filterMap fun slot => slot.packet.map fun q =>
+    let line := NU8Framing.line q
+    (line.utf8ByteSize, max (NU8MixedShieldedWire.replyCapacity q)
+      (NU8MixedShieldedWire.processCapacity NU8MixedShieldedWire.productionLimits line))
 
-def replySizes (slots : List MixedSlot) : List Nat :=
-  (slots.filterMap packet).map replyBound
+def requestSizes (slots : List MixedSlot) : List Nat := (slotSizes slots).map Prod.fst
+
+def replySizes (slots : List MixedSlot) : List Nat := (slotSizes slots).map Prod.snd
+
+theorem requestSizes_spec (slots : List MixedSlot) :
+    requestSizes slots = (slots.filterMap packet).map (fun q => (NU8Framing.line q).utf8ByteSize) := by
+  simp [requestSizes,slotSizes,List.map_filterMap,Function.comp_def,Option.map_map]
+
+theorem replySizes_spec (slots : List MixedSlot) :
+    replySizes slots = (slots.filterMap packet).map replyBound := by
+  simp [replySizes,slotSizes,List.map_filterMap,Function.comp_def,Option.map_map] <;> rfl
 
 /-- This is the logical retained verification record, independently of
 the optional observation JSON. Widths include the position/tag and every
@@ -103,7 +117,8 @@ packets are reserved separately by their actual owning schedule. -/
 def selectedMixedExtent (mode : SelectedMixed) (session : Nat) (plan : MixedShielded.Plan)
     (rows : List MixedShielded.Evidence) : ProviderExtent :=
   let slots := (selectedSlots mode session plan NU8MixedShieldedWire.productionLimits).toOption.getD []
-  ⟨Extent.ofSizes (requestSizes slots), Extent.ofSizes (replySizes slots),
+  let bounds := slotSizes slots
+  ⟨Extent.ofSizes (bounds.map Prod.fst), Extent.ofSizes (bounds.map Prod.snd),
     Extent.ofSizes (rows.map evidenceRecordBytes)⟩
 
 /-- Local modes read native frames incrementally. The native-only batch
@@ -112,9 +127,11 @@ raw native inventory at that boundary, in addition to typed evidence. -/
 def batchMixedExtent (plan : Parallel.Plan) (localSapling localAction : Bool)
     (rows : List (Batch.Reply plan)) : ProviderExtent :=
   let slots := (batchSlots plan localSapling localAction NU8MixedShieldedWire.productionLimits).toOption.getD []
+  let bounds := slotSizes slots
+  let replies := Extent.ofSizes (bounds.map Prod.snd)
   let records := Extent.ofSizes (rows.map batchRecordBytes)
-  let packets := if localSapling || localAction then Extent.ofSizes [] else Extent.ofSizes (replySizes slots)
-  ⟨Extent.ofSizes (requestSizes slots), Extent.ofSizes (replySizes slots), records.serial packets⟩
+  let packets := if localSapling || localAction then Extent.ofSizes [] else replies
+  ⟨Extent.ofSizes (bounds.map Prod.fst), replies, records.serial packets⟩
 
 /-- The joined wave files can coexist with the sequential readback spool;
 neither reserve depends on how far ordered authorization eventually gets. -/
@@ -196,8 +213,9 @@ theorem MixedQuotas.of_host {limits e host} (covers : Covers host e.vector)
 
 private theorem reply_le_total {slots : List MixedSlot} {q : Lean.Json}
     (member : q ∈ slots.filterMap packet) :
-    replyBound q ≤ (Extent.ofSizes (replySizes slots)).bytes :=
-  (Extent.member_peak (List.mem_map_of_mem member)).trans (Extent.peak_le_total (replySizes slots))
+    replyBound q ≤ (Extent.ofSizes (replySizes slots)).bytes := by
+  rw [replySizes_spec]
+  exact (Extent.member_peak (List.mem_map_of_mem member)).trans (Extent.peak_le_total _)
 
 private theorem permits_of_or {cap n : Nat} (h : cap = 0 ∨ n ≤ cap) :
     NU8Framing.permits cap n = true := by
@@ -224,6 +242,7 @@ theorem mixed_slot_guards {limits e slots}
     (requests : e.requests = Extent.ofSizes (requestSizes slots))
     (replies : e.replies = Extent.ofSizes (replySizes slots))
     (funded : MixedQuotas limits e) : MixedGuards limits e slots := by
+  rw [requestSizes_spec] at requests
   refine ⟨(admits_iff ..).2 (requests ▸ funded.requests),
     NU8Framing.bounded_of_covers (permits_of_or funded.replies),?_⟩
   intro q member
@@ -500,14 +519,14 @@ theorem MixedAdmission.cuts {limits e slots} (admission : MixedAdmission limits 
     refine admission.funded.requests.imp id fun room => ?_
     have fit := (Extent.append_prefix ((pre ++ [q]).map fun j => (NU8Framing.line j).utf8ByteSize)
       (tail.map fun j => (NU8Framing.line j).utf8ByteSize)).1
-    rw [admission.requests,requestSizes,atSlot] at room
+    rw [admission.requests,requestSizes_spec,atSlot] at room
     exact (by simpa only [← List.map_append,List.append_assoc,List.singleton_append] using fit :
       _ ≤ _).trans room
   · intro consumed width
     apply permits_of_or
     refine admission.funded.replies.imp id fun room => ?_
     have fit := (Extent.append_prefix ((pre ++ [q]).map replyBound) (tail.map replyBound)).1
-    rw [admission.replies,replySizes,atSlot] at room
+    rw [admission.replies,replySizes_spec,atSlot] at room
     exact width.trans ((by simpa only [← List.map_append,List.append_assoc,List.singleton_append] using fit :
       _ ≤ _).trans room)
 
@@ -524,23 +543,23 @@ theorem canonicalReply_need {α : Type} (slots : List α) (emit : α → MixedSl
     {e : ProviderExtent} (selected : e.replies = Extent.ofSizes (replySizes (slots.map emit))) :
     NU8MixedShieldedWire.retainedNeed
       (fun slot => ((emit slot).packet).elim (.error "provider") .ok) slots ≤ e.replies.bytes := by
-  rw [selected,sizes_total]
+  rw [selected,sizes_total,replySizes_spec]
   clear selected
   unfold NU8MixedShieldedWire.retainedNeed
   induction slots with
   | nil => exact Nat.le_refl _
   | cons slot slots ih =>
     cases h : (emit slot).packet with
-    | none => simpa [replySizes,h,NU8MixedShieldedWire.replyNeedOf,Except.toOption] using ih
+    | none => simpa [h,NU8MixedShieldedWire.replyNeedOf,Except.toOption] using ih
     | some q =>
-      simp only [replySizes,List.map_cons,List.filterMap_cons,h,List.sum_cons,
+      simp only [List.map_cons,List.filterMap_cons,h,List.sum_cons,
         Option.elim_some,NU8MixedShieldedWire.replyNeedOf,Except.toOption]
       exact Nat.add_le_add (Nat.le_max_left ..) ih
 
 theorem batch_bulk_reserved (plan : Parallel.Plan) (rows : List (Batch.Reply plan)) :
-    (batchMixedExtent plan false false rows).replies.bytes ≤
-      (batchMixedExtent plan false false rows).records.bytes := by
-  simp [batchMixedExtent,Extent.serial]
+    (batchMixedExtent plan false false rows).records.bytes =
+      (rows.map batchRecordBytes).sum + (batchMixedExtent plan false false rows).replies.bytes := by
+  simp [batchMixedExtent,Extent.serial,sizes_total]
 
 /-- The selected parallel reserve applies to the actual emitted packets
 and also to joined speculative packets after an earlier refusal. -/
@@ -555,7 +574,7 @@ theorem selectedParallel_spill {dir pool native} {sends : List NU8ParallelWire.L
   have fits := NU8ParallelWire.dispatch_extent issued
   have need : NU8ParallelWire.spoolNeed limits sends ≤ e.replies.bytes := by
     unfold NU8ParallelWire.spoolNeed
-    rw [admission.replies,sizes_total,replySizes,← wire,List.map_map]
+    rw [admission.replies,sizes_total,replySizes_spec,← wire,List.map_map]
     apply sum_below
     intro send mem
     have q := (admission.guards.2.2 _ (wire ▸ List.mem_map_of_mem mem)).2.2.2
@@ -591,7 +610,8 @@ theorem selectedAdequate {mode session plan rows limits}
   obtain ⟨slots,a,b⟩ := stable
   have eq : (selectedSlots mode session plan NU8MixedShieldedWire.productionLimits).toOption.getD [] = slots := by
     simp [a,Except.toOption]
-  exact ⟨slots,b,⟨by simp [selectedMixedExtent,eq],by simp [selectedMixedExtent,eq],funded⟩⟩
+  exact ⟨slots,b,⟨by simp [selectedMixedExtent,eq,requestSizes],
+    by simp [selectedMixedExtent,eq,replySizes],funded⟩⟩
 
 theorem batchAdequate {plan localSapling localAction rows limits}
     (items : MixedItems plan.mixed plan.shielded
@@ -604,6 +624,6 @@ theorem batchAdequate {plan localSapling localAction rows limits}
   refine ⟨slots.map (·.emit),by simp [batchSlots,b,Except.map],?_⟩
   have eq : (batchSlots plan localSapling localAction NU8MixedShieldedWire.productionLimits).toOption.getD [] =
       slots.map (·.emit) := by simp [batchSlots,a,Except.map,Except.toOption]
-  exact ⟨by simp [batchMixedExtent,eq],by simp [batchMixedExtent,eq],funded⟩
+  exact ⟨by simp [batchMixedExtent,eq,requestSizes],by simp [batchMixedExtent,eq,replySizes],funded⟩
 
 end Zcash.Runtime.NU8Capacity.Transport

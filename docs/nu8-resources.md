@@ -17,9 +17,10 @@ Use `Zcash.Runtime.NU8CapacityTransport` for source and provider delivery,
 `Zcash.Runtime.NU8RouteCapacity` for replay and selected publication, and
 `Zcash.Runtime.NU8CapacityMoney` for conditional monetary readback. The
 [NU8Capacity client](../examples/downstream/NU8Capacity.lean) applies
-`Selection.reached_source` to the recorded modern validator, not a supplied
-successful run. `NU8AttemptCapacityBatch.batch_authorized_complete` keeps the
-funded SpendAuth policy and concrete coefficient-owner obligations. A valid
+`Selection.reached_source_at` to the recorded modern validator. A selected
+Sapling or Action checker consumes the corresponding local occurrence
+evidence. The enabled route uses `Selection.reached_batch_source_at` with
+the remaining SpendAuth quota and the concrete coefficient owner. A valid
 source, the matching deployment, representable original positions, available
 providers implementing the indicated requests, affordable storage and the
 required owner budget are distinct hypotheses. Selection is among eligible
@@ -29,14 +30,28 @@ consensus predicates. A logical bound is not an allocator or latency guarantee.
 
 `Selection.publish_recorded_source` applies the actual saved-command
 and budget checks to an itinerary beginning at the checked predecessor.
-It prices the retained book, the canonical request, each reached modern
-worker, and each attempt spool at its own cut. `covered_publication_money`
-combines this result with the selected opening and charged-history laws.
-A historical-only edge still uses the separate historical checker. This is
-not a theorem that every host or provider can service every legal block.
-`WorkerCollectors` requires the reached Script, shielded and recovery
-services; `ModernRun` requires available, fresh tree rounds. The conditional
-batch and individual validator proofs are separate.
+It charges nomination, ticket reads, rewind and settlement even with no
+new block. Each reached modern worker is priced at its own parent. Budget
+the selected native payloads (including owner information), retained typed
+evidence, any parallel packet files, and each mandatory spool append.
+`covered_publication_money` joins publication with the selected opening
+and charged-history laws, then checks report delivery on that same result.
+Measurement and delivery require a stable snapshot and the same ordered
+document fragments. The measured extent pays for the actual frame sizes.
+
+The contract starts at a checked historical predecessor. It requires fresh
+rounds, reference ownership, available provider calls, sufficient configured
+quotas, and a working spool and sink. Deadline confirmation concerns only
+the returned worker call. Conditional claims use the reached validation exit
+and journal, not an earlier empty lifetime.
+
+For individual validation, `WorkerInputs.delivered` constructs the Script,
+mixed and recovery collector results from the reached producer services,
+including the selected serial or pooled path. For enabled batching,
+`BatchDelivery` still requires reached Script and recovery service contracts
+and a correctly functioning funded wire: the proof supplies wire admission,
+not the native service itself. A historical-only edge still uses the separate
+historical checker.
 
 | Control | Effect on the live route |
 |---|---|

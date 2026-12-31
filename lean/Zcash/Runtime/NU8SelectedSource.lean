@@ -1,7 +1,9 @@
 module
 
-public import Zcash.Runtime.NU8WorkerCapacity
-public import Zcash.Runtime.NU8ReportRefinementDelivery
+public import Zcash.Runtime.NU8WorkerSupply
+public import Zcash.Runtime.NU8BatchSelectedSource
+public import Zcash.Runtime.NU8MeasuredSpool
+public import Zcash.Runtime.NU8ReportRefinementMeasured
 import all Zcash.Runtime.NU8RouteCapacity
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8Report
@@ -25,31 +27,56 @@ structure Endpoint where
 def Endpoint.validators (e : Endpoint) (limit : Nat) : Validators IO :=
   recordedValidators e.historical e.providers e.action e.attempts id (fun _ => none) e.memo limit
 
+/-- Enabled and individual checks have different coefficient and wire
+schedules. Both are indexed by the same source, actual parent, entry
+world and selected invocation. A conditional reserve is per edge, not a
+fresh security quota: the owner state is read at the reached wire call. -/
+inductive SelectedServices {live : World → Prop} (refs : NU8AttemptCapacity.References live)
+    (p : NU8Acceptance.Providers) (action : NU8AttemptCapacity.Action) (m : Meaning) (q : Scope)
+    (block : Block.Result) (x : Prescription) (s : World) (session job : Nat) (plan : MixedShielded.Plan)
+    (r : Answers) : Vector → Prop where
+  | individual {original}
+      (selected : NU8SelectedEvidence.Selected m p.localSapling action session q x plan p.scripts.pq.identity original r)
+      (run : ModernRun p live s job)
+      (inputs : ∀ host, CoveredWorker host p action m q block session job plan r →
+        ∀ u, ModernStart s u → WorkerPrimitives live p action m q x session job u ∧
+          WorkerInputs m refs p action q x session job plan r u) :
+      SelectedServices refs p action m q block x s session job plan r zero
+  | batch {h mode extra} (lock : NU8BatchOwner.LockModel h)
+      (run : ∀ u, ModernStart s u → live u → NU8AttemptCapacity.BatchSelection p h mode live u ∧
+        (∀ entry, NU8BatchOwner.mode h u = .ok (some mode) entry →
+          Nonempty (NU8AttemptCapacity.RoundSetup p live entry job)))
+      (inputs : ∀ host, CoveredWorker host p action m q block session job plan r →
+        ∀ u, ModernStart s u → NU8AttemptCapacity.BatchPrimitives live p h mode action session m q x u job ∧
+          NU8AttemptCapacity.BatchCollectors live p h mode lock action session q x plan r u job)
+      (capacity : ∀ u, ModernStart s u → ReachedBatchCapacity live p h mode lock action session q x plan r u job extra)
+      (lifetime : ∀ u, ModernStart s u → NU8AttemptCapacity.BatchLifecycle live p h mode lock action session q x plan u job) :
+      SelectedServices refs p action m q block x s session job plan r extra
+
 /-- A source transition at this exact prefix, with transport and operating
 conditions for *its* jobs. No premise about a successful validation, a
 successful replay, or a retained child's equality with the expected tip. -/
-def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) (live : World → Prop)
+def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) {live : World → Prop}
+    (refs : NU8AttemptCapacity.References live) (diskBytes : Nat)
     (c : Controller) (x : Request) (s : World) (price : Vector) (after : State → Prop) : Prop :=
   let p := e.providers
   let parent := c.active.image.phase.view
   let raw := x.block.source
   let q := modernScope c x
-  ∃ i : SourceHistory.Input, ∃ trees mmr plan r rows job cut width,
+  ∃ i : SourceHistory.Input, ∃ trees mmr plan r rows job cut width extra,
     SupportedSource m parent c.generation raw i ∧ SourceAllowed m parent c.generation raw i p.scripts.pq.identity ∧
     SourceHistory.Canonical m parent c.generation raw i trees mmr ∧
     Admitted m q (i.fill trees mmr) plan p.scripts.pq.identity r ∧
     (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
     Transport.OldCoordinates plan raw.raw.size ∧ NU8AttemptCapacity.Profile p q ∧
-    ModernRun p live s job ∧
-    price = serial (workerNeed m parent c.generation raw i p c.session job plan r rows)
-      (spoolRowNeed cut width) ∧
+    price = serial (workerNeed m parent c.generation raw i p e.action c.session job plan r rows)
+      (serial (spoolRowNeed cut width) extra) ∧
     after = (fun child => child = (i.fill trees mmr).after parent ∧ Source m q child) ∧
-    (∀ host, Covers host (spoolRowNeed cut width) → ModernSpool live e.attempts
-      (modernPreparation e.historical p e.action e.memo limit c.session q) s host) ∧
-    (∀ host, CoveredWorker host p m q i.block c.session job plan r →
-      ∀ u, ModernStart s u →
-        WorkerPrimitives live p e.action m q (i.fill trees mmr) c.session job u ∧
-        WorkerCollectors live p e.action q (i.fill trees mmr) c.session job plan r u)
+    SpoolSupply live e.attempts
+      (modernPreparation e.historical p e.action e.memo limit c.session q) s cut width diskBytes ∧
+    (∀ supervisor, p.sapling.supervision = some supervisor →
+      ModernConfirmation live p e.action c.session q s supervisor) ∧
+    SelectedServices refs p e.action m q i.block (i.fill trees mmr) s c.session job plan r extra
 
 /-- A checked historical predecessor is supplied by the retained book. From
 that cut the original occurrences, actual issued worlds and budget determine
@@ -66,11 +93,10 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
     (noConflict : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
     (noCompare : e.providers.redpallas = none)
     (effects : NU8AttemptCapacity.Effects e.providers live)
-    (confirm : NU8AttemptCapacity.Live live supervisor.confirm)
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
       Itinerary (e.validators (ss.book.current.generation + budget))
-        (EdgeSupply e (ss.book.current.generation + budget) m live) tip.path
+        (EdgeSupply e (ss.book.current.generation + budget) m effects.refs (host .attemptSpoolBytes)) tip.path
         ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)
     (laws : let v := e.validators (ss.book.current.generation + budget)
@@ -84,6 +110,7 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
     At (publishM v ss.book (ticket ss.book tip)) s (fun result t => live t ∧ result.status = .published ∧
       Matches result.book.current.active tip.path ∧
       result.progress = (replacement ss.book.current.active tip.path).length ∧
+      (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ host (.work axis)) ∧
       LiveBook.Sound m root paid result.book ∧
       (∀ a ∈ LiveBook.entries ss.book result, paid a) ∧
       (¬ Parallel.SpendBatch.TranscriptBad ((LiveBook.entries ss.book result).map Parallel.SpendBatch.OwnedEntry.observation) →
@@ -99,13 +126,26 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
     (live := live) (host := host) (routeRoom.trans (schedule_member (by simp)))
     (Nat.add_le_add_left budgetRoom _) (by
       intro c x t price after edge active enough funded
-      obtain ⟨i,trees,mmr,plan,r,rows,job,_,width,d,valid,_canon,admitted,shape,coordinates,profile,
-        rounds,rfl,rfl,spool,services⟩ := edge
-      exact reached_source_at (old := e.historical) (action := e.action) (session := c.session)
-        (attempts := e.attempts) (memo := e.memo) (job := job) (host := host)
-        d valid admitted shape enough ready noConflict noCompare profile effects confirm
-        ⟨rounds,coordinates,funded.trans (left _ _),spool host (funded.trans (right _ _)),
-          fun h u start => (services host h u start).1,fun h u start => (services host h u start).2⟩ active
+      obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,d,valid,_canon,admitted,shape,coordinates,profile,
+        rfl,rfl,spool,confirm,services⟩ := edge
+      have paidRow := spool.modern
+        (host := host) (funded.trans ((right _ _).trans (left _ _)))
+      cases services with
+      | individual selected rounds inputs =>
+        exact reached_source_at (old := e.historical) (action := e.action) (session := c.session)
+          (attempts := e.attempts) (memo := e.memo) (job := job) (host := host)
+          d valid admitted shape enough ready noConflict noCompare profile effects
+          ⟨rounds,coordinates,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
+            fun h u start => WorkerInputs.delivered selected (inputs host h u start).2,confirm⟩ active
+      | @batch h mode extra lock rounds inputs capacity lifetime =>
+        have checked := reached_batch_source_at (m := m) (old := e.historical) (action := e.action) (session := c.session)
+          (attempts := e.attempts) (memo := e.memo) (job := job) (host := host) (lock := lock) (mode := mode)
+          d valid admitted shape enough ready noConflict noCompare profile effects
+          ⟨rounds,coordinates,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
+            fun h u start => (inputs host h u start).2,
+            fun u start => (capacity u start).weaken (funded.trans ((right _ _).trans (right _ _))),
+            lifetime,confirm⟩ active
+        exact checked.weaken fun _ _ ⟨alive,out,result,after,source,_⟩ => ⟨alive,out,result,after,source⟩
     ) initial
   have published := settle_complete domain.nominated rfl cut rebuild
   have ok := published.weaken fun _ _ h => And.intro h.1 h.2.1
@@ -115,7 +155,7 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
   refine ⟨?_,observed,?_⟩
   · exact publication_command_covered cover
   · exact (At.unique published certified).weaken (fun _ _ ⟨h,readback⟩ =>
-      ⟨h.1,h.2.1,h.2.2.1,h.2.2.2.1,readback⟩)
+      ⟨h.1,h.2.1,h.2.2.1,h.2.2.2.1,publication_admin_covered cover h.2.2.2.1.le,readback⟩)
 
 /-- The CLI operation, install and report sequence, with its private response
 projected away only after the terminal frame. The standard owner-bound
@@ -132,6 +172,23 @@ publisher remains the only source of the result. -/
   return result.1
 
 open NU8ReportRefinement in
+/-- The selected post-install snapshot has a stable replay source, usable
+file handles and a writable sink. Frame sizes follow from the common
+fragment schedule rather than separate per-frame assumptions. -/
+def ReportSupply (e : Endpoint) (ss : NU8Selection.Session) (line : String) (key : Ticket)
+    (budget : Nat) (full : Bool) (s : World) (installed : IO.Ref NU8Selection.Session)
+    (replay : NU8Prefix.Replay) (invocation : Nat) (host : Vector) : Prop :=
+  ∀ result t, publishM (e.validators (ss.book.current.generation + budget)) ss.book key s =
+        .ok result t → result.status = .published →
+      ∃ u, (installed.set {ss with book := result.book, saved := none} : IO Unit) t = .ok () u ∧
+        let plan := selectPublicationReport replay ss key.rank full result invocation (line.utf8ByteSize + 1)
+          (some e.attempts)
+        ∃ fragments, ReportCountAvailable plan u fragments ∧
+          Covers host (reportNeed plan (traceExtent plan fragments)) ∧
+          ReportReplayDeliveryAvailable plan u fragments
+            ⟨host .observationFrameBytes,host .observationBytes,host .observationPayloadBytes⟩
+
+open NU8ReportRefinement in
 /-- Apply the selected-source result at the actual CLI installation point.
 The report capacity is negotiated on this immutable post-install snapshot;
 no pre-publication report is assumed to have its size or its owner. -/
@@ -141,14 +198,7 @@ theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Res
     (room : key.withinCapacity (ss.capacityFor key) = true)
     (selected : At (publishM (e.validators (ss.book.current.generation + budget)) ss.book key) s
       (fun r _ => r.status = .published ∧ post r))
-    (storage : ∀ result t, publishM (e.validators (ss.book.current.generation + budget)) ss.book key s =
-        .ok result t → result.status = .published →
-      ∃ u, (installed.set {ss with book := result.book, saved := none} : IO Unit) t = .ok () u ∧
-        let plan := selectPublicationReport replay ss key.rank full result invocation (line.utf8ByteSize + 1)
-          (some e.attempts)
-        ∃ extent, plan.DemandAt u extent ∧ Covers host (reportNeed plan extent) ∧
-          ReportDeliveryAvailable plan u
-            ⟨host .observationFrameBytes,host .observationBytes,host .observationPayloadBytes⟩) :
+    (storage : ReportSupply e ss line key budget full s installed replay invocation host) :
     At (servedPublication e replay installed ss line invocation) s (fun next _ =>
       ∃ result, post result ∧ next = {ss with book := result.book, saved := none} ∧
         result.status = .published ∧
@@ -159,14 +209,16 @@ theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Res
           (NU8Report.completeFrame plan.outcome extent.bytes extent.highWater).utf8ByteSize ≤
             host .observationFrameBytes) := by
   obtain ⟨result,t,ran,published,fact⟩ := selected
-  obtain ⟨u,written,extent,measured,covered,sink⟩ := storage result t ran published
-  obtain ⟨z,delivered⟩ := selectedReport_deliver_available sink
+  obtain ⟨u,written,fragments,counted,covered,sink⟩ := storage result t ran published
+  have measured := selectedReport_measure_traced counted
+  obtain ⟨z,delivered⟩ := selectedReport_deliver_measured counted sink measured
+    ⟨covered .observationFrameBytes,covered .observationBytes,covered .observationPayloadBytes⟩
   have run : NU8Selection.operate replay ss line e.historical e.providers e.attempts id
       (fun _ => none) e.memo e.action s = .ok (NU8Selection.publishResponse ss key.rank full result) t := by
     simp only [operate_publish command,room,Bool.true_eq_false,and_false,↓reduceIte]
     apply bind_run ran
     rfl
-  refine ⟨_,z,?_,result,fact,rfl,published,u,extent,measured,covered .observationBytes,
+  refine ⟨_,z,?_,result,fact,rfl,published,u,_,measured,covered .observationBytes,
     covered .observationPayloadBytes,covered .observationFrames,
     (measuredReport_last_frame (SelectedReport.demand_is_measured measured)).trans
       (covered .observationFrameBytes)⟩

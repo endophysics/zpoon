@@ -1,0 +1,102 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
+public import Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
+public import Zcash.Runtime.NU8CapacityCheck
+public import Zcash.Runtime.NU8BatchOwnerProofs
+public import Zcash.Runtime.NU8BatchWireTrace
+public import Zcash.Runtime.NU8Acceptance
+
+public section
+namespace Zcash.Runtime.NU8AttemptCapacity
+
+open Lean Zcash.Experimental.NU8 Acceptance NU8Capacity Parallel.SpendBatch
+
+/-- The selected local mode permits conditional Action evidence only in the
+conditional route, and does not permit a native aggregate. -/
+def batchRowAllowed (mode : Mode) (row : Batch.Reply bp) : Bool :=
+  ActionLocalSelection.batchPermitted mode row
+
+structure BatchShieldedSource (check : Option NU8Acceptance.ActionCheck) (mode : Mode) (bp : Parallel.Plan)
+    (rows : List (Batch.Reply bp)) : Prop where
+  checks : BatchRows bp 0 bp.shielded rows
+  sapling : MixedShielded.owners bp.mixed.prepared Batch.Reply.local? 0 bp.shielded rows = true
+  action : MixedShielded.actionOwners bp.mixed.prepared (some bp.owner.session)
+    Batch.Reply.action? 0 bp.shielded rows = true
+  localRows : check.isSome = true → ∀ i job row, bp.shielded[i]? = some job → rows[i]? = some row →
+    batchRowAllowed mode row = true ∧
+      ActionLocalSelection.selected bp.mixed.prepared bp.owner.session i job row.action? = true
+
+private theorem local_schedule_complete {p session read permitted n js} {rows : List α}
+    (length : js.length = rows.length)
+    (each : ∀ i job row, js[i]? = some job → rows[i]? = some row →
+      permitted row = true ∧ ActionLocalSelection.selected p session (n+i) job (read row) = true) :
+    ActionLocalSelection.checkSchedule p session read permitted n js rows = true := by
+  induction js generalizing n rows with
+  | nil => cases rows <;> simp_all [ActionLocalSelection.checkSchedule]
+  | cons job js ih =>
+    cases rows with
+    | nil => simp at length
+    | cons row rows =>
+      have here : permitted row = true ∧ ActionLocalSelection.selected p session n job (read row) = true :=
+        each 0 job row rfl rfl
+      have tail := ih (n := n+1) (rows := rows) (Nat.succ.inj length) (fun i job row a b => by
+        simpa only [Nat.add_assoc,Nat.add_comm 1 i] using each (i+1) job row a b)
+      simp only [ActionLocalSelection.checkSchedule, here.1, here.2, tail, Bool.and_true]
+
+private theorem batchRows_length {bp i jobs rows} (checked : BatchRows bp i jobs rows) :
+    jobs.length = rows.length := by
+  induction checked <;> simp_all
+
+theorem BatchShieldedSource.gate {check mode bp rows}
+    (source : BatchShieldedSource check mode bp rows) (selected : check.isSome = true) :
+    ActionLocalSelection.checkBatch mode bp rows = .ok () := by
+  have complete := local_schedule_complete (n := 0) (read := Batch.Reply.action?)
+    (permitted := ActionLocalSelection.batchPermitted mode) (batchRows_length source.checks)
+    (by simpa only [Nat.zero_add,batchRowAllowed] using source.localRows selected)
+  simp only [ActionLocalSelection.checkBatch,complete,↓reduceIte]
+
+/-- The positive owner calls can be placed on the same ledger as the
+selected wire. No paid rows at validation or retirement are assumed. -/
+def BatchWireUse {h : NU8BatchOwner.Handle} (lock : NU8BatchOwner.LockModel h)
+    (check : Option NU8Acceptance.ActionCheck) (token : NU8BatchOwner.Token bp) (rows : List (Batch.Reply bp))
+    (wireDone : World) : Prop :=
+  match check with
+  | none => ∀ g residual cert, .aggregate g residual cert ∈ rows →
+      ∃ u v, NU8BatchOwner.run h token g u = .ok (.ok (.inr cert)) v ∧
+        (lock.state v).Continues (lock.state wireDone)
+  | some _ => ∀ g residual cert, .localAggregate g residual cert ∈ rows →
+      ∃ u v, NU8BatchOwner.runChecked h token g u = .ok (.ok (.inr cert)) v ∧
+        (lock.state v).Continues (lock.state wireDone)
+
+theorem BatchWireUse.native_entries {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
+    {bp token limits native trace full residual sapling rows u v}
+    (answered : NU8BatchWire.run h (p := bp) token limits native trace full residual sapling u = .ok (.ok rows) v)
+    (timed : BatchWireUse lock none token rows v) :
+    ∀ entry ∈ rows.flatMap Batch.Reply.entries, (lock.state v).HasEntry entry := by
+  obtain ⟨_,execution⟩ := NU8BatchWire.wire_returned answered
+  intro entry member
+  obtain ⟨row,seen,inside⟩ := List.mem_flatMap.mp member
+  cases row with
+  | individual => simp [Batch.Reply.entries] at inside
+  | aggregate g residual cert =>
+    obtain ⟨_,_,call,continued⟩ := timed g residual cert seen
+    exact continued.hasEntry ((lock.run_entries call).2 entry inside)
+  | localAggregate => exact (execution.no_localAggregate seen).elim
+
+theorem BatchWireUse.local_entries {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
+    {bp check mode token rows v}
+    (selected : BatchShieldedSource (some check) mode bp rows)
+    (timed : BatchWireUse lock (some check) token rows v) :
+    ∀ entry ∈ rows.flatMap Batch.Reply.entries, (lock.state v).HasEntry entry := by
+  intro entry member
+  obtain ⟨row,seen,inside⟩ := List.mem_flatMap.mp member
+  rcases ActionLocalSelection.checkBatch_reply (selected.gate rfl) seen with
+    ⟨_,_,rfl,_⟩ | ⟨g,residual,cert,_,rfl⟩
+  · simp [Batch.Reply.entries] at inside
+  · obtain ⟨_,_,call,continued⟩ := timed g residual cert seen
+    exact continued.hasEntry ((lock.runChecked_entries call).2 entry inside)
+
+end Zcash.Runtime.NU8AttemptCapacity

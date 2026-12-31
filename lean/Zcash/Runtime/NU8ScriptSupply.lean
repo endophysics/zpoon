@@ -1,0 +1,792 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+import all Zcash.Runtime.NU8AttemptCapacity
+import all Zcash.Runtime.NU8LegacyWork
+import all Zcash.Runtime.NU8PQWork
+import all Zcash.Runtime.V7PQDriver
+import all Zcash.Runtime.NU8ParallelSerial
+import all Zcash.Runtime.NU8ParallelScriptIO
+import all Zcash.Runtime.NU8ParallelVM
+import all Zcash.Runtime.NU8ParallelPool
+import all Zcash.Runtime.Historical.ScriptTrace
+import all Zcash.Runtime.NU8Acceptance
+public import Zcash.Runtime.NU8AttemptCapacity
+public import Zcash.Runtime.NU8LegacyWork
+public import Zcash.Runtime.NU8PolicyProviders
+public import Zcash.Runtime.NU8ParallelScriptIO
+public import Zcash.Runtime.NU8OldScript
+public import Zcash.Runtime.V7PQDriver
+public import Zcash.Experimental.NU8.Acceptance.AuthorizationProgress
+public import Zcash.Experimental.NU8.Acceptance.Ready
+
+public section
+namespace Zcash.Runtime.NU8ScriptSupply
+
+open Lean Zcash.Experimental.NU8 Acceptance Authorization AuthorizationProgress
+open Zcash.Pools.Transparent.Script Zcash.Runtime.Historical
+open NU8Capacity
+open NU8AttemptCapacity (Action Setup ScriptsAt collectorId collectorOrigin)
+
+private def bytes (j : Json) := (NU8Compact.render j).utf8ByteSize
+
+def oldNeed (old : OldScript.Transcript) : Nat :=
+  (old.records.map fun r => bytes (NU8OldScript.observation r.events)).sum
+
+/-- The extra caller quota is checked at the actual read, after the scope
+write. Zero selects the source-derived size. -/
+def Quota (a : Setup) (p : NU8Acceptance.Providers) (session : Nat)
+    (c : Economics.Candidate) (plan : MixedShielded.Plan) (r : Answers)
+    (entry : World) (coins : NU8Report.Document) : Prop :=
+  ∀ pool cap s, ScriptsAt a p session c plan entry pool coins cap s → cap = 0 ∨ oldNeed r.old ≤ cap
+
+structure Supplied (live : World → Prop) (a : Setup) (p : NU8Acceptance.Providers)
+    (check : Action) (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan)
+    (r : Answers) (entry : World) (coins : NU8Report.Document) where
+  scripts : NU8Transparent.Collected
+  scriptRows : scripts.answers = r.scripts ∧ scripts.old = r.old
+  scriptDelivery : ∀ pool cap s, ScriptsAt a p session c plan entry pool coins cap s → live s →
+    At (a.scripts p check session pool (collectorId session c) (collectorOrigin session c) c cap)
+      s (fun out t => out = .ok scripts ∧ live t)
+  scriptReadback : Transparent.scriptCheck p.scripts.legacy.script r.scripts r.old = true
+
+/-- Supply only the actual primitive suspensions of the original job, in
+event order. A local `attempt` does not demand any provider availability. -/
+def ScriptReplies (live : World → Prop) (call : Nat → VM.Event → IO VM.Event) :
+    Nat → List VM.Event → Prop
+  | _, [] => True
+  | i, .attempt _ :: tail => ScriptReplies live call (i+1) tail
+  | i, (.hash site alg input output) :: tail =>
+    Service live (call i (.hash site alg input .empty)) (.hash site alg input output) ∧
+      ScriptReplies live call (i+1) tail
+  | i, (.verify trial digest valid) :: tail =>
+    Service live (call i (.verify trial .empty false)) (.verify trial digest valid) ∧
+      ScriptReplies live call (i+1) tail
+
+/-- An operation supplies one associated provider payload, not a result of
+the PQ driver. In local Bonsai mode the verification result is pure. -/
+def PQReply (live : World → Prop) (backend : V7PQ.Backend) (id : String)
+    (header : PQ.Header) : PQ.VM.Event → Prop
+  | .hash site double input output =>
+    ∃ bound value, V7PQ.binding id header site = .ok bound ∧
+      Zcash.Runtime.WireV7.Transport.decodeHex value = .ok output ∧
+      Service live (V7PQ.exchange backend (V7PQ.hashRequest bound double input) "output").run (.ok value)
+  | .verify site key signature accepted =>
+    ∃ bound, V7PQ.binding id header site = .ok bound ∧
+      match backend.mode with
+      | .native =>
+        Service live (V7PQ.exchange backend (V7PQ.verifyRequest bound header key signature) "accepted").run
+          (.ok (.bool accepted))
+      | .localBonsai _ =>
+        PQ.Bonsai.verify PQ.Bonsai.concrete key header.input.message.val
+          header.ctx signature = accepted
+
+/-- Supply actual reached primitive replies on the source traces, before
+the selected local drivers, retention, readback and guard. -/
+structure Turns (live : World → Prop) (b : NU8PolicyProviders.Backends) (id : String) (origin : Json)
+    (prepared : Policy.Prepared) (r : Answers) where
+  modern : ModernInputs prepared b.pq.identity r.scripts
+  primitives : VM.Primitives
+  historical : OldSource Zcash.Primitives.Blake2b256.Model.hash primitives prepared r.old
+  association : NU8LegacyWork.Associated b.legacy
+  clearFailure : ∀ s, live s → At b.legacy.takeFailure s (fun _ t => live t)
+  legacyTurn : ∀ row ∈ r.scripts.legacy.records,
+    ScriptReplies live (NU8LegacyWork.legacyCall b.legacy id prepared.request.parameters.job row.input) 0 row.events
+  pqTurn : ∀ row ∈ r.scripts.pq.records, ∀ opened count,
+    PQ.VM.parse row.input.script row.input.commitment = .ok opened →
+    PQ.VM.Runs (PQ.program row.input opened) row.events (.ok count) →
+    ∀ event ∈ row.events,
+      PQReply live b.pq id (PQ.header r.scripts.pq.session row.input opened.body.data) event
+  oldTurn : ∀ jobs, OldScript.plan prepared = .ok jobs → ∀ j ∈ jobs, ∀ row ∈ r.old.records,
+    OldScript.InputSource Zcash.Primitives.Blake2b256.Model.hash primitives j row →
+    ScriptReplies live (NU8LegacyWork.oldCall b.legacy origin prepared.request.parameters.job j) 0 row.events
+
+private theorem script_drive {live call plan events result} (path : VM.Runs plan events result)
+    (prior : Array VM.Event) (service : ScriptReplies live call prior.size events) :
+    Service live (ScriptTrace.drive call plan prior) (prior.toList ++ events,result) := by
+  induction path generalizing prior with
+  | done =>
+    intro s hs
+    exact At.pure ⟨by simp,hs⟩
+  | attempt _ ih =>
+    intro s hs
+    rw [ScriptTrace.drive]
+    simpa only [Array.toList_push,List.append_assoc,List.singleton_append] using
+      ih (prior.push _) (by simpa only [Array.size_push,ScriptReplies] using service) s hs
+  | hash _ _ ih =>
+    intro s hs
+    rw [ScriptTrace.drive]
+    apply (service.1 s hs).bind
+    rintro _ u ⟨rfl,hu⟩
+    simpa only [Array.toList_push,List.append_assoc,List.singleton_append] using
+      ih (prior.push _) (by simpa only [Array.size_push] using service.2) u hu
+  | verify _ _ ih =>
+    intro s hs
+    rw [ScriptTrace.drive]
+    apply (service.1 s hs).bind
+    rintro _ u ⟨rfl,hu⟩
+    simpa only [Array.toList_push,List.append_assoc,List.singleton_append] using
+      ih (prior.push _) (by simpa only [Array.size_push] using service.2) u hu
+
+private def pushObservation (state : Array Json × Nat) (j : Json) : Array Json × Nat :=
+  let next := state.2 + bytes j
+  (NU8Framing.observe state.2 next state.1 j,next)
+
+private theorem fits_retain {cap used j} (fits : cap = 0 ∨ used + bytes j ≤ cap) :
+    NU8Framing.retain cap used j = some (used + bytes j) := by
+  rcases fits with rfl | fits
+  · simp [NU8Framing.retain,NU8Framing.debit,bytes]
+  · unfold NU8Framing.retain NU8Framing.debit
+    exact ite_eq_right (fun h => (Nat.not_lt_of_ge fits) h.2)
+
+def legacyObservation (r : Legacy.Record) := V7LegacyProbe.render r (.ok ())
+def pqObservation (r : PQ.Record) := V7PQ.render r none
+private def oldBytes (r : OldScript.Record) := bytes (NU8OldScript.observation r.events)
+
+private theorem quota_exact {cap used : Nat} {rows : List Json} (initial : cap = 0 ∨ used ≤ cap) :
+    NU8Framing.retained cap used rows =
+      if cap = 0 ∨ used + NU8Framing.bytes 0 rows ≤ cap then
+        some (used + NU8Framing.bytes 0 rows) else none := by
+  induction rows generalizing used with
+  | nil => simp [NU8Framing.retained,NU8Framing.bytes,initial]
+  | cons row rest ih =>
+    have size : NU8Framing.bytes 0 (row :: rest) = bytes row + NU8Framing.bytes 0 rest := by
+      simp [bytes,NU8Framing.bytes]
+    by_cases next : cap = 0 ∨ used + bytes row ≤ cap
+    · simp only [NU8Framing.retained,fits_retain next,Option.bind_some,ih next,size,Nat.add_assoc]
+    · have nonzero : cap ≠ 0 := fun h => next (.inl h)
+      have over : cap < used + bytes row := Nat.lt_of_not_ge (fun h => next (.inr h))
+      have allOver : ¬used + (bytes row + NU8Framing.bytes 0 rest) ≤ cap := by omega
+      have debit : NU8Framing.retain cap used row = none := by
+        unfold NU8Framing.retain NU8Framing.debit
+        exact ite_eq_left ⟨nonzero,over⟩
+      simp [NU8Framing.retained,debit,size,nonzero,allOver]
+
+/-- At a positive caller quota the old transcript fits exactly when all
+reached records fit; zero preserves the automatically sized route. -/
+theorem oldQuota_exact (cap : Nat) (old : OldScript.Transcript) :
+    NU8Framing.retained cap 0 (old.records.map fun r => NU8OldScript.observation r.events) =
+      if cap = 0 ∨ oldNeed old ≤ cap then some (oldNeed old) else none := by
+  have full : NU8Framing.bytes 0 (old.records.map fun r => NU8OldScript.observation r.events) =
+      oldNeed old := by simp [NU8Framing.bytes,oldNeed,bytes,List.map_map,Function.comp_def]
+  rw [quota_exact (.inr (Nat.zero_le _)),full,Nat.zero_add]
+
+private theorem legacy_loop {live backend id job} (rows : List Legacy.Record)
+    (turn : ∀ row ∈ rows, Service live (ScriptTrace.drive (NU8LegacyWork.legacyCall backend id job row.input)
+      (Legacy.program row.input)) (row.events,.ok ())) (records : Array Legacy.Record)
+    (diag : Array Json × Nat) (s : World) (hs : live s) :
+    ∃ t, NU8LegacyWork.legacyExec backend id job (rows.map Legacy.Record.input) records diag.1 diag.2 none s =
+      .ok (some ⟨records.toList ++ rows,(rows.foldl (fun st r => pushObservation st (legacyObservation r)) diag).1,none⟩) t ∧ live t := by
+  induction rows generalizing records diag s with
+  | nil => exact ⟨s,by simp [NU8LegacyWork.legacyExec],hs⟩
+  | cons row rest ih =>
+    obtain ⟨input,events⟩ := row
+    obtain ⟨_,u,returned,rfl,hu⟩ := turn ⟨input,events⟩ (by simp) s hs
+    obtain ⟨t,reached,ht⟩ := ih (fun row mem => turn row (List.mem_cons_of_mem _ mem))
+      (records.push ⟨input,events⟩) (pushObservation diag (legacyObservation ⟨input,events⟩)) u hu
+    refine ⟨t,?_,ht⟩
+    simp only [List.map_cons,NU8LegacyWork.legacyExec,returned]
+    rw [fits_retain (Or.inl (rfl : V7LegacyProbe.maxBytes = 0))]
+    simpa only [pushObservation,legacyObservation,Array.toList_push,List.append_assoc,List.singleton_append,
+      List.foldl_cons] using reached
+
+private theorem driver_bind {x : ExceptT ε IO α} {f : α → ExceptT ε IO β} {s t : World} {value : α}
+    (ran : x.run s = .ok (.ok value) t) : (x >>= f).run s = (f value).run t := by
+  change EST.bind x.run (ExceptT.bindCont f) s = _
+  simp only [EST.bind,ran]
+  rfl
+
+private theorem pq_drive {live backend id header plan events result} (path : PQ.VM.Runs plan events result)
+    (build : header.session.build = backend.identity)
+    (replies : ∀ event ∈ events, PQReply live backend id header event) (prior : Array PQ.Receipt) :
+    Service live (V7PQ.drive backend id header plan prior).run
+      (.ok (prior.toList ++ events.map (V7PQ.receipt header),result)) := by
+  induction path generalizing prior with
+  | done =>
+    intro s hs
+    rw [V7PQ.drive]
+    simp only [build,beq_self_eq_true,↓reduceIte,List.map_nil,List.append_nil]
+    exact ⟨_,s,rfl,rfl,hs⟩
+  | @hash next tail result site double input output width _ ih =>
+    intro s hs
+    obtain ⟨bound,value,boundAt,valueAt,available⟩ := replies _ List.mem_cons_self
+    obtain ⟨_,u,read,rfl,hu⟩ := available s hs
+    obtain ⟨a,t,done,eq,ht⟩ := ih (fun event mem => replies event (List.mem_cons_of_mem _ mem))
+      (prior.push (V7PQ.receipt header (.hash site double input output))) u hu
+    refine ⟨a,t,?_,by simpa only [Array.toList_push,List.map_cons,List.append_assoc,List.singleton_append] using eq,ht⟩
+    rw [V7PQ.drive]
+    simp only [build,boundAt,driver_bind read,valueAt,width,beq_self_eq_true,↓reduceIte]
+    exact done
+  | @verify next tail result site key signature accepted _ ih =>
+    intro s hs
+    obtain ⟨bound,boundAt,available⟩ := replies _ List.mem_cons_self
+    rw [V7PQ.drive]
+    simp only [build,beq_self_eq_true,↓reduceIte,boundAt]
+    cases mode : backend.mode with
+    | native =>
+      have provided := available
+      simp only [mode] at provided ⊢
+      obtain ⟨_,u,read,rfl,hu⟩ := provided s hs
+      obtain ⟨a,t,done,eq,ht⟩ := ih (fun event mem => replies event (List.mem_cons_of_mem _ mem))
+        (prior.push (V7PQ.receipt header (.verify site key signature accepted))) u hu
+      refine ⟨a,t,?_,by simpa only [Array.toList_push,List.map_cons,List.append_assoc,List.singleton_append] using eq,ht⟩
+      rw [driver_bind read]
+      exact done
+    | localBonsai identity =>
+      simp only [mode] at available ⊢
+      rw [available]
+      obtain ⟨a,t,done,eq,ht⟩ := ih (fun event mem => replies event (List.mem_cons_of_mem _ mem))
+        (prior.push (V7PQ.receipt header (.verify site key signature accepted))) s hs
+      exact ⟨a,t,done,by simpa only [Array.toList_push,List.map_cons,List.append_assoc,List.singleton_append] using eq,ht⟩
+
+private theorem pq_emit (row : PQ.Record) (count : Nat) (records : Array PQ.Record)
+    (diag : Array Json × Nat) (s : World) :
+    let next := pushObservation diag (pqObservation row)
+    (NU8ParallelSerial.emit row.input (records,diag.1,diag.2,none) (row.body,row.calls,.ok count,none)).run s =
+      .ok (.ok (.yield (records.push row,next.1,next.2,none))) s := by
+  have keep : NU8Framing.retain V7PQ.maxBytes diag.2 (pqObservation row) =
+      some (pushObservation diag (pqObservation row)).2 :=
+    fits_retain (Or.inl (rfl : V7PQ.maxBytes = 0))
+  rcases row with ⟨input,body,calls⟩
+  unfold NU8ParallelSerial.emit
+  change (match NU8Framing.retain V7PQ.maxBytes diag.2 (pqObservation ⟨input,body,calls⟩) with
+    | some next => pure (.yield (records.push ⟨input,body,calls⟩,
+        NU8Framing.observe diag.2 next diag.1 (pqObservation ⟨input,body,calls⟩),next,none))
+    | none => throw "limit" >>= fun _ : Unit => pure (.yield (records,diag.1,diag.2,none)) :
+    V7PQ.Driver (ForInStep NU8PQWork.State)).run s = _
+  simp only [pushObservation] at keep ⊢
+  rw [keep]
+  rfl
+
+private theorem pq_step {live backend id session} {row : PQ.Record}
+    (source : PQRecordSource session row)
+    (turn : ∀ opened count, PQ.VM.parse row.input.script row.input.commitment = .ok opened →
+      PQ.VM.Runs (PQ.program row.input opened) row.events (.ok count) →
+      Service live (NU8ParallelVM.drivePQ backend id session row.input opened) (.ok (row.calls,.ok count)))
+    (records : Array PQ.Record) (diag : Array Json × Nat) (s : World) (hs : live s) :
+    let next := pushObservation diag (pqObservation row)
+    ∃ t, (NU8PQWork.step backend id session row.input (records,diag.1,diag.2,none)).run s =
+      .ok (.ok (.yield (records.push row,next.1,next.2,none))) t ∧ live t := by
+  obtain ⟨opened,count,parsed,body,_,run⟩ := source.execution_complete
+  obtain ⟨_,t,reached,rfl,ht⟩ := turn opened count parsed run s hs
+  refine ⟨t,?_,ht⟩
+  have payload : (NU8ParallelSerial.payload backend id session row.input).run s =
+      .ok (.ok (some opened.body.data,row.calls,.ok count,none)) t := by
+    unfold NU8ParallelSerial.payload
+    rw [parsed]
+    change (V7PQ.drive backend id (PQ.header session row.input opened.body.data) (PQ.program row.input opened)
+      >>= _).run s = _
+    rw [driver_bind reached]
+    rfl
+  rw [NU8ParallelSerial.step_factor,NU8ParallelSerial.run_bind,payload]
+  rw [← body]
+  exact pq_emit row count records diag t
+
+private theorem pq_loop {live backend id session} (rows : List PQ.Record)
+    (source : ∀ row ∈ rows, PQRecordSource session row)
+    (turn : ∀ row ∈ rows, ∀ opened count, PQ.VM.parse row.input.script row.input.commitment = .ok opened →
+      PQ.VM.Runs (PQ.program row.input opened) row.events (.ok count) →
+      Service live (NU8ParallelVM.drivePQ backend id session row.input opened) (.ok (row.calls,.ok count)))
+    (records : Array PQ.Record) (diag : Array Json × Nat) (s : World) (hs : live s) :
+    let final := rows.foldl (fun st r => pushObservation st (pqObservation r)) diag
+    ∃ t, (NU8PQWork.iterate backend id session (rows.map PQ.Record.input) (records,diag.1,diag.2,none)).run s =
+      .ok (.ok (records ++ rows.toArray,final.1,final.2,none)) t ∧ live t := by
+  induction rows generalizing records diag s with
+  | nil => exact ⟨s,by rfl,hs⟩
+  | cons row rest ih =>
+    obtain ⟨u,reached,hu⟩ := pq_step (source row (by simp)) (turn row (by simp)) records diag s hs
+    obtain ⟨t,done,ht⟩ := ih (fun row mem => source row (List.mem_cons_of_mem _ mem))
+      (fun row mem => turn row (List.mem_cons_of_mem _ mem)) (records.push row)
+      (pushObservation diag (pqObservation row)) u hu
+    refine ⟨t,?_,ht⟩
+    have same : records.push row ++ rest.toArray = records ++ (row :: rest).toArray := by
+      apply Array.toList_inj.mp
+      simp
+    simp only [List.map_cons,NU8PQWork.iterate,List.forIn_cons,driver_bind reached,← same,List.foldl_cons]
+    exact done
+
+private theorem old_loop {live backend identity p cap hash prim jobs rows}
+    (covered : OldScript.Covered hash prim jobs rows)
+    (turn : ∀ j ∈ jobs, ∀ row ∈ rows, OldScript.InputSource hash prim j row →
+      Service live (ScriptTrace.drive (NU8LegacyWork.oldCall backend identity p.request.parameters.job j)
+        (OldScript.program j)) (row.events,.ok ()))
+    (records : List OldScript.Record) (used : Nat)
+    (quota : cap = 0 ∨ used + (rows.map oldBytes).sum ≤ cap) (s : World) (hs : live s) :
+    ∃ t, NU8LegacyWork.oldExec backend identity p cap jobs records used s =
+      .ok (.ok ⟨Legacy.binding p.flight.context.profile p.request,records.reverse ++ rows⟩) t ∧ live t := by
+  induction covered generalizing records used s with
+  | nil => exact ⟨s,by simp [NU8LegacyWork.oldExec],hs⟩
+  | @cons j row jobs rows source _ ih =>
+    obtain ⟨_,u,reached,rfl,hu⟩ := turn j (by simp) row (by simp) source s hs
+    have room : cap = 0 ∨ used + oldBytes row ≤ cap := quota.imp_right (by simp only [List.map_cons,List.sum_cons]; omega)
+    have rest : cap = 0 ∨ (used + oldBytes row) + (rows.map oldBytes).sum ≤ cap :=
+      quota.imp_right (by simp only [List.map_cons,List.sum_cons,Nat.add_assoc]; exact id)
+    obtain ⟨t,done,ht⟩ := ih (fun j jmem row rmem =>
+      turn j (List.mem_cons_of_mem _ jmem) row (List.mem_cons_of_mem _ rmem)) (row :: records)
+      (used + oldBytes row) rest u hu
+    obtain ⟨owner,input,_,_,_⟩ := source
+    refine ⟨t,?_,ht⟩
+    simp only [NU8LegacyWork.oldExec,reached]
+    rw [fits_retain room]
+    have same : (⟨j.occurrence,j.input,row.events⟩ : OldScript.Record) = row := by cases row; simp_all
+    simpa only [same,oldBytes,List.reverse_cons,List.append_assoc,List.singleton_append] using done
+
+private theorem entered {x : IO α} {f : α → IO β} {s out t}
+    (ran : (x >>= f) s = .ok out t) : ∃ a w, x s = .ok a w ∧ f a w = .ok out t := by
+  change EST.bind x f s = _ at ran
+  cases h : x s with
+  | error => simp [EST.bind,h] at ran
+  | ok a w => exact ⟨a,w,rfl,by simpa only [EST.bind,h] using ran⟩
+
+private theorem drive_guard {profile : Zcash.Validation.Historical.ScriptLocal.Profile}
+    {call : Nat → VM.Event → IO VM.Event}
+    (hash : ∀ n site alg input s reply t, call n (.hash site alg input .empty) s = .ok reply t →
+      Legacy.scriptEventCheck profile reply = true)
+    (verify : ∀ n trial s reply t, call n (.verify trial .empty false) s = .ok reply t →
+      Legacy.scriptEventCheck profile reply = true)
+    (plan : VM.Plan Unit) (prior : Array VM.Event) (good : prior.toList.all (Legacy.scriptEventCheck profile) = true)
+    {s t events result} (ran : ScriptTrace.drive call plan prior s = .ok (events,result) t) :
+    events.all (Legacy.scriptEventCheck profile) = true := by
+  induction plan generalizing prior s with
+  | done r =>
+    rw [ScriptTrace.drive] at ran
+    cases ran
+    exact good
+  | attempt candidate next ih =>
+    rw [ScriptTrace.drive] at ran
+    exact ih _ (by simp [good,Legacy.scriptEventCheck]) ran
+  | hash site alg input next ih =>
+    rw [ScriptTrace.drive] at ran
+    obtain ⟨reply,u,issued,ran⟩ := entered ran
+    have guard := hash _ _ _ _ _ _ _ issued
+    cases reply with
+    | hash _ _ _ output => exact ih output _ (by simp [good,guard]) ran
+    | attempt | verify => cases ran
+  | verify trial next ih =>
+    rw [ScriptTrace.drive] at ran
+    obtain ⟨reply,u,issued,ran⟩ := entered ran
+    have guard := verify _ _ _ _ _ issued
+    cases reply with
+    | verify _ _ result => exact ih result _ (by simp [good,guard]) ran
+    | attempt | hash => cases ran
+
+private theorem covered_row {hash prim jobs rows} (covered : OldScript.Covered hash prim jobs rows)
+    {r : OldScript.Record} (mem : r ∈ rows) : ∃ j ∈ jobs, OldScript.InputSource hash prim j r := by
+  induction covered with
+  | nil => simp at mem
+  | @cons j row jobs rows source _ ih =>
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact ⟨j,List.mem_cons_self,source⟩
+    · obtain ⟨j',job,input⟩ := ih later
+      exact ⟨j',List.mem_cons_of_mem _ job,input⟩
+
+variable {live : World → Prop} {b : NU8PolicyProviders.Backends} {id : String}
+  {origin : Json} {prepared : Policy.Prepared} {r : Answers}
+
+private theorem Turns.legacyService (h : Turns live b id origin prepared r)
+    (row : Legacy.Record) (mem : row ∈ r.scripts.legacy.records) :
+    Service live (ScriptTrace.drive (NU8LegacyWork.legacyCall b.legacy id prepared.request.parameters.job row.input)
+      (Legacy.program row.input)) (row.events,.ok ()) := by
+  have source := h.modern.legacyRun row mem
+  have path : VM.Runs (Legacy.program row.input) row.events (.ok ()) := (VM.execute_iff ..).mpr source.1
+  simpa only [Array.toList_empty,List.nil_append] using script_drive path #[] (h.legacyTurn row mem)
+
+private theorem Turns.oldService (h : Turns live b id origin prepared r)
+    (jobs : List OldScript.Job) (planned : OldScript.plan prepared = .ok jobs)
+    (j : OldScript.Job) (job : j ∈ jobs) (row : OldScript.Record) (mem : row ∈ r.old.records)
+    (source : OldScript.InputSource Zcash.Primitives.Blake2b256.Model.hash h.primitives j row) :
+    Service live (ScriptTrace.drive (NU8LegacyWork.oldCall b.legacy origin prepared.request.parameters.job j)
+      (OldScript.program j)) (row.events,.ok ()) := by
+  have path : VM.Runs (OldScript.program j) row.events (.ok ()) :=
+    (VM.execute_iff ..).mpr (by simpa only [OldScript.Job.signing_bytes] using source.2.2.1)
+  simpa only [Array.toList_empty,List.nil_append] using script_drive path #[] (h.oldTurn jobs planned j job row mem source)
+
+private theorem calls_header {header : PQ.Header} {calls : List PQ.Receipt}
+    (h : ∀ c ∈ calls, c.header = header) :
+    (calls.map PQ.Receipt.event).map (V7PQ.receipt header) = calls := by
+  induction calls with
+  | nil => rfl
+  | cons c tail ih =>
+    obtain ⟨header',event⟩ := c
+    have same : header' = header := h _ List.mem_cons_self
+    subst header'
+    simp only [List.map_cons,V7PQ.receipt,List.cons.injEq,true_and]
+    exact ih fun c mem => h c (List.mem_cons_of_mem _ mem)
+
+private theorem Turns.pqService (h : Turns live b id origin prepared r)
+    (row : PQ.Record) (mem : row ∈ r.scripts.pq.records) (opened : PQ.VM.Input) (count : Nat)
+    (parsed : PQ.VM.parse row.input.script row.input.commitment = .ok opened)
+    (run : PQ.VM.Runs (PQ.program row.input opened) row.events (.ok count)) :
+    Service live (NU8ParallelVM.drivePQ b.pq id r.scripts.pq.session row.input opened)
+      (.ok (row.calls,.ok count)) := by
+  obtain ⟨source,_,openedAt,_,header,_⟩ := (h.modern.pqRun row mem).execution_complete
+  have same := Except.ok.inj (openedAt.symm.trans parsed)
+  subst source
+  have build := congrArg PQ.Session.build h.modern.pqScope
+  have calls : row.events.map (V7PQ.receipt (PQ.header r.scripts.pq.session row.input opened.body.data)) =
+      row.calls := calls_header header
+  simpa only [NU8ParallelVM.drivePQ,Array.toList_empty,List.nil_append,calls] using
+    pq_drive run build (h.pqTurn row mem opened count parsed run) #[]
+
+private theorem Turns.guard (h : Turns live b id origin prepared r) {entry} (hs : live entry) :
+    Transparent.scriptCheck b.legacy.script r.scripts r.old = true := by
+  unfold Transparent.scriptCheck Legacy.scriptCheck
+  have legacy : r.scripts.legacy.records.all (fun r => r.events.all (Legacy.scriptEventCheck b.legacy.script)) = true := by
+    apply List.all_eq_true.mpr
+    intro row member
+    obtain ⟨_,_,ran,rfl,_⟩ := h.legacyService row member entry hs
+    refine drive_guard ?_ ?_ _ #[] rfl ran
+    · intro _ _ _ _ _ _ _ issued
+      exact (NU8LegacyWork.legacy_hash h.association issued).choose_spec.2.2
+    · intro _ _ _ _ _ issued
+      exact (NU8LegacyWork.legacy_verify h.association issued).choose_spec.2
+  obtain ⟨_,jobs,rows,covered⟩ := h.historical.coverage
+  have planned : OldScript.plan prepared = .ok jobs := rows_complete rows
+  have old : r.old.records.all (fun r => r.events.all (Legacy.scriptEventCheck b.legacy.script)) = true := by
+    apply List.all_eq_true.mpr
+    intro row member
+    obtain ⟨j,job,source⟩ := covered_row covered member
+    obtain ⟨_,_,ran,rfl,_⟩ := h.oldService jobs planned j job row member source entry hs
+    refine drive_guard ?_ ?_ _ #[] rfl ran
+    · intro _ _ _ _ _ _ _ issued
+      exact (NU8LegacyWork.old_hash h.association issued).choose_spec.2.2
+    · intro _ _ _ _ _ issued
+      obtain ⟨_,_,_,_,_,passed⟩ := NU8LegacyWork.old_verify h.association issued
+      exact passed
+  simp [legacy,old]
+
+private def legacyAttempt (rows : List Legacy.Record) : V7LegacyProbe.Attempt :=
+  ⟨rows,(rows.foldl (fun st r => pushObservation st (legacyObservation r)) (#[],0)).1,none⟩
+
+private def pqAttempt (rows : List PQ.Record) : V7PQ.Attempt :=
+  ⟨rows,(rows.foldl (fun st r => pushObservation st (pqObservation r)) (#[],0)).1,none⟩
+
+private def collected (b : NU8PolicyProviders.Backends) (id : String) (origin : Json)
+    (prepared : Policy.Prepared) (r : Answers) : NU8Transparent.Collected :=
+  NU8ParallelSerial.oldFinish b id origin
+    (NU8ParallelSerial.modernFinish b prepared
+      (legacyAttempt r.scripts.legacy.records) (pqAttempt r.scripts.pq.records)) r.old
+
+private theorem Turns.serial_call (h : Turns live b id origin prepared r) {cap s}
+    (adequate : cap = 0 ∨ oldNeed r.old ≤ cap) (hs : live s) :
+    At (NU8Transparent.collect b id origin prepared cap) s
+      (fun out t => out = .ok (collected b id origin prepared r) ∧ live t) := by
+  obtain ⟨_,u,reset,hu⟩ := h.clearFailure s hs
+  obtain ⟨v,legacy,hv⟩ := legacy_loop r.scripts.legacy.records h.legacyService #[] (#[],0) u hu
+  have legacyCollect : V7LegacyProbe.collect b.legacy id prepared.request.parameters.job prepared.proposal u =
+      .ok (some (legacyAttempt r.scripts.legacy.records)) v := by
+    rw [← NU8LegacyWork.legacyFor_collect,NU8LegacyWork.legacyFor_eq_exec,← h.modern.legacyOrder]
+    simpa [legacyAttempt] using legacy
+  obtain ⟨w,pq,hw⟩ := pq_loop r.scripts.pq.records h.modern.pqRun h.pqService #[] (#[],0) v hv
+  have pqCollect : (V7PQ.collect b.pq id (NU8ParallelSerial.session b prepared) prepared.proposal).run v =
+      .ok (.ok (pqAttempt r.scripts.pq.records)) w := by
+    rw [NU8PQWork.collect_factor,← h.modern.pqOrder]
+    have sessionEq : NU8ParallelSerial.session b prepared = r.scripts.pq.session := h.modern.pqScope.symm
+    rw [sessionEq,pq]
+    simp [NU8PQWork.finish,pqAttempt]
+  obtain ⟨_,x,resetOld,hx⟩ := h.clearFailure w hw
+  obtain ⟨scope,jobs,rows,covered⟩ := h.historical.coverage
+  have plan : OldScript.plan prepared = .ok jobs := rows_complete rows
+  have room : cap = 0 ∨ (r.old.records.map oldBytes).sum ≤ cap := adequate
+  obtain ⟨t,old,ht⟩ := old_loop covered (h.oldService jobs plan) [] 0
+    (by simpa only [Nat.zero_add] using room) x hx
+  have oldCollect : NU8OldScript.collect b.legacy origin prepared cap x = .ok (.ok r.old) t := by
+    rw [← NU8LegacyWork.oldFor_collect _ _ _ _ _ plan,NU8LegacyWork.oldFor_eq_exec]
+    rw [old,← scope]
+    rfl
+  refine ⟨_,t,?_,rfl,ht⟩
+  rw [NU8ParallelSerial.transparent_factor,NU8ParallelSerial.modern_factor]
+  dsimp only [NU8ParallelSerial.afterReset]
+  change b.legacy.takeFailure s = _ at reset
+  change b.legacy.takeFailure w = _ at resetOld
+  rw [reset]
+  simp only [NU8ParallelSerial.observedLegacy,legacyCollect,NU8ParallelSerial.normalize,
+    NU8ParallelSerial.legacyResult,NU8ParallelSerial.forward,NU8ParallelSerial.observedPQ,pqCollect,
+    NU8ParallelSerial.pqResult,Except.mapError,resetOld,NU8ParallelSerial.observedOld,oldCollect,
+    NU8ParallelSerial.oldResult]
+  rfl
+
+open NU8ParallelVM (Outcome Sample Prefix retainedPrefix retain_serial_bytes)
+open NU8ParallelResults (vm_prefix entry_marked entry_value)
+
+/-- The successful leaf's retained row and measured bytes. The scheduling
+relation consumes these as task entries, not pre-assembled family output. -/
+def positive (observe : α → Json) (row : α) : Outcome α ε :=
+  .ok ⟨row,observe row,bytes (observe row),rfl,none⟩
+
+/-- Availability at one wave boundary does not assert an inner `.ok`.
+The actual task handles and per-job results determine whether and how the
+schedule returns; the byte limit and family fold remain in the worker. -/
+structure Tasks (live : World → Prop) (pool : NU8ParallelPool.Pool) (family : String)
+    (jobs : List J) (site : J → Nat × Nat) (task : J → IO (Sample α ε)) (cap : Nat)
+    (rows : List α) (observation : α → Json) where
+  leaves : J → Sample α ε
+  primitive : NU8ParallelScriptIO.Individual task leaves
+  source : (jobs.map fun j => (leaves j).1) = rows.map (positive observation)
+  liveRun : ∀ s, live s →
+    At (NU8ParallelPool.run pool family jobs site (fun j => NU8ParallelVM.invoke (task j)) cap)
+      s (fun _ t => live t)
+
+abbrev legacyPosition (j : Legacy.Job) : Nat × Nat := (j.occurrence,j.context.inputIndex)
+abbrev pqPosition (j : PQ.Job) : Nat × Nat := (j.occurrence,j.index)
+abbrev oldPosition (j : OldScript.Job) : Nat × Nat := (j.occurrence,j.input)
+
+/-- These contracts refer to the isolated tasks of the actual selected
+pool. They do not state a completed script engine result. -/
+structure Waves (live : World → Prop) (pool : NU8ParallelPool.Pool) (b : NU8PolicyProviders.Backends)
+    (id : String) (origin : Json) (prepared : Policy.Prepared) (r : Answers) (cap : Nat) where
+  handles : NU8ParallelPool.Handles
+  legacy : Tasks live pool "legacy" (Legacy.jobs prepared.proposal) legacyPosition
+    (fun j => NU8ParallelVM.legacySample b.legacy.path id prepared.request.parameters.job j b.legacy.script)
+    V7LegacyProbe.maxBytes r.scripts.legacy.records legacyObservation
+  pq : Tasks live pool "pq" (PQ.jobs prepared.proposal) pqPosition
+    (NU8ParallelVM.pqSample b.pq id (NU8ParallelScriptIO.session b prepared))
+    V7PQ.maxBytes r.scripts.pq.records pqObservation
+  old : ∀ jobs, OldScript.plan prepared = .ok jobs → Tasks live pool "old" jobs oldPosition
+    (fun j => NU8ParallelVM.oldSample b.legacy.path origin prepared.request.parameters.job j b.legacy.script)
+    cap r.old.records (fun r => NU8OldScript.observation r.events)
+
+private theorem all_retained {cap : Nat} {quota : NU8Transparent.CollectFailure}
+    {observe : α → Json} (rows : List α) (kept : Prefix α ε)
+    (clear : kept.failure = none)
+    (fits : cap = 0 ∨ kept.used + (rows.map (bytes ∘ observe)).sum ≤ cap) :
+    let final := rows.foldl (fun st r => pushObservation st (observe r)) (kept.observations,kept.used)
+    retainedPrefix cap quota kept (rows.map (positive observe)) =
+      .ok ⟨kept.records ++ rows.toArray,final.1,final.2,none⟩ := by
+  induction rows generalizing kept with
+  | nil =>
+    cases kept
+    simp_all [retainedPrefix]
+  | cons row rest ih =>
+    have step : cap = 0 ∨ kept.used + bytes (observe row) ≤ cap :=
+      fits.imp_right (by simp only [List.map_cons,List.sum_cons,Function.comp_apply]; omega)
+    have tail : cap = 0 ∨ kept.used + bytes (observe row) + (rest.map (bytes ∘ observe)).sum ≤ cap :=
+      fits.imp_right (by simp only [List.map_cons,List.sum_cons,Function.comp_apply,Nat.add_assoc]; exact id)
+    have same : kept.records.push row ++ rest.toArray = kept.records ++ (row :: rest).toArray := by
+      apply Array.toList_inj.mp
+      simp
+    simp only [positive,List.map_cons,retainedPrefix,retain_serial_bytes,fits_retain step,
+      Option.isSome_none,Bool.false_eq_true,↓reduceIte,List.foldl_cons,pushObservation]
+    rw [← same]
+    exact ih _ rfl tail
+
+private theorem Tasks.family_ready {pool family jobs site task cap rows observe live}
+    (h : Tasks (J := J) (α := α) (ε := ε) live pool family jobs site task cap rows observe)
+    (handles : NU8ParallelPool.Handles) (width : 0 < pool.plan.owner.limits.workers)
+    (quota : NU8Transparent.CollectFailure) (fold : Prefix α ε → β)
+    (fits : cap = 0 ∨ (rows.map (bytes ∘ observe)).sum ≤ cap)
+    (s : World) (hs : live s) :
+    let diag := rows.foldl (fun st r => pushObservation st (observe r)) (#[],0)
+    At (NU8ParallelVM.family pool family cap jobs site (fun j => NU8ParallelVM.invoke (task j))
+      (fun xs => (retainedPrefix cap quota {} xs).map fold)).run s
+      (fun a t => a = .ok (fold ⟨rows.toArray,diag.1,diag.2,none⟩) ∧ live t) := by
+  obtain ⟨out,t,run,ht⟩ := h.liveRun s hs
+  obtain ⟨_,issued⟩ := NU8ParallelResults.from_dispatch handles width run (NU8ParallelScriptIO.task_auth h.primitive)
+  have joined := issued.serial_prefix
+  have marks : ∀ e ∈ jobs.map (fun j => NU8ParallelVM.entry (h.leaves j)), NU8ParallelResults.Marked e := by
+    intro e mem
+    obtain ⟨_,_,rfl⟩ := List.mem_map.mp mem
+    exact entry_marked _
+  let diag := rows.foldl (fun st r => pushObservation st (observe r)) (#[],0)
+  have reduced : (retainedPrefix cap quota {}
+      (NU8ParallelResults.serial cap 0 (jobs.map (fun j => NU8ParallelVM.entry (h.leaves j))))).map fold =
+      .ok (fold ⟨rows.toArray,diag.1,diag.2,none⟩) := by
+    rw [vm_prefix _ _ _ _ marks]
+    simp only [List.map_map,Function.comp_def,entry_value]
+    rw [h.source,all_retained (kept := {}) rows rfl (by simpa only [Nat.zero_add] using fits)]
+    change Except.ok (fold ⟨#[] ++ rows.toArray,diag.1,diag.2,none⟩) = _
+    rw [Array.empty_append]
+  refine ⟨_,t,?_,rfl,ht⟩
+  change EST.bind (NU8ParallelPool.run pool family jobs site (fun j => NU8ParallelVM.invoke (task j)) cap) _ s = _
+  simp only [EST.bind,run,joined]
+  exact congrArg (fun a => EST.Out.ok a t) reduced
+
+/-- Only the locally owned primitive meanings are compared during readback.
+No requirement is imposed on the implementation of a residual operation. -/
+structure ProfileMatches (prim : VM.Primitives) (profile : Zcash.Validation.Historical.ScriptLocal.Profile) : Prop where
+  hash : ∀ f, profile.hash = some f → prim.hash = f
+  verify : ∀ f, profile.verify = some f → prim.verify = f
+
+private theorem ProfileMatches.trace {prim profile} {plan : VM.Plan Unit} {events result}
+    (profileLaw : ProfileMatches prim profile)
+    (executed : VM.Runs plan events result) (truth : ∀ e ∈ events, VM.Meaning prim e) :
+    events.all (Legacy.scriptEventCheck profile) = true := by
+  induction executed with
+  | done => rfl
+  | attempt _ ih =>
+    simp [Legacy.scriptEventCheck,ih (fun e mem => truth e (List.mem_cons_of_mem _ mem))]
+  | hash _ _ ih =>
+    have tail := ih (fun e mem => truth e (List.mem_cons_of_mem _ mem))
+    have head := truth _ List.mem_cons_self
+    cases owned : profile.hash with
+    | none => simp [Legacy.scriptEventCheck,owned,tail]
+    | some f =>
+      have same := profileLaw.hash f owned
+      simp [Legacy.scriptEventCheck,VM.Meaning,owned,tail,same] at head ⊢
+      exact head
+  | verify width _ ih =>
+    have tail := ih (fun e mem => truth e (List.mem_cons_of_mem _ mem))
+    have head := truth _ List.mem_cons_self
+    cases owned : profile.verify with
+    | none => simp [Legacy.scriptEventCheck,owned,tail]
+    | some f =>
+      have same := profileLaw.verify f owned
+      simp [Legacy.scriptEventCheck,VM.Meaning,owned,width,tail,same] at head ⊢
+      exact head
+
+/-- Parallel readback uses the same source executions and the selected
+primitive meanings, without postulating a successful readback guard. -/
+structure WaveSource (b : NU8PolicyProviders.Backends) (prepared : Policy.Prepared) (r : Answers) where
+  modern : ModernInputs prepared b.pq.identity r.scripts
+  primitives : VM.Primitives
+  legacyTruth : Legacy.Truthful primitives r.scripts.legacy.records
+  historical : OldSource Zcash.Primitives.Blake2b256.Model.hash primitives prepared r.old
+  profile : ProfileMatches primitives b.legacy.script
+
+private theorem WaveSource.guard (h : WaveSource b prepared r) :
+    Transparent.scriptCheck b.legacy.script r.scripts r.old = true := by
+  have legacy : r.scripts.legacy.records.all (fun r => r.events.all (Legacy.scriptEventCheck b.legacy.script)) = true := by
+    apply List.all_eq_true.mpr
+    intro row mem
+    have path : VM.Runs (Legacy.program row.input) row.events (.ok ()) :=
+      (VM.execute_iff ..).mpr (h.modern.legacyRun row mem).1
+    exact h.profile.trace path (h.legacyTruth row mem)
+  obtain ⟨_,jobs,_,covered⟩ := h.historical.coverage
+  have old : r.old.records.all (fun r => r.events.all (Legacy.scriptEventCheck b.legacy.script)) = true := by
+    apply List.all_eq_true.mpr
+    intro row mem
+    obtain ⟨j,_,source⟩ := covered_row covered mem
+    have path : VM.Runs (OldScript.program j) row.events (.ok ()) :=
+      (VM.execute_iff ..).mpr (by simpa only [OldScript.Job.signing_bytes] using source.2.2.1)
+    exact h.profile.trace path source.2.2.2.1
+  simp [Transparent.scriptCheck,Legacy.scriptCheck,legacy,old]
+
+private theorem Waves.call {pool cap} (h : Waves live pool b id origin prepared r cap)
+    (source : WaveSource b prepared r) (width : 0 < pool.plan.owner.limits.workers)
+    (capFit : cap = 0 ∨ oldNeed r.old ≤ cap) {s} (hs : live s) :
+    At (NU8ParallelVM.collect pool b id origin prepared cap) s
+      (fun out t => out = .ok (collected b id origin prepared r) ∧ live t) := by
+  obtain ⟨_,u,legacy,legacyEq,hu⟩ := h.legacy.family_ready h.handles width
+    (.operational "script resource: legacy transcript limit")
+    (fun p => (⟨p.records.toList,p.observations,p.failure⟩ : V7LegacyProbe.Attempt))
+    (.inl rfl) s hs
+  obtain ⟨_,v,pq,pqEq,hv⟩ := h.pq.family_ready h.handles width (NU8ParallelVM.pqError "limit")
+    (fun p => (⟨p.records.toList,p.observations,p.failure⟩ : V7PQ.Attempt)) (.inl rfl) u hu
+  obtain ⟨scope,jobs,rows,_⟩ := source.historical.coverage
+  have planned : OldScript.plan prepared = .ok jobs := rows_complete rows
+  obtain ⟨_,t,old,oldEq,ht⟩ := (h.old jobs planned).family_ready h.handles width
+    (.oldResource "script resource: old-script transcript limit")
+    (fun p => (⟨Legacy.binding prepared.flight.context.profile prepared.request,p.records.toList⟩ : OldScript.Transcript))
+    capFit v hv
+  rw [legacyEq] at legacy
+  rw [pqEq] at pq
+  rw [oldEq] at old
+  have l : (NU8ParallelVM.family pool "legacy" V7LegacyProbe.maxBytes (Legacy.jobs prepared.proposal)
+      NU8ParallelVM.legacySite (fun j => NU8ParallelVM.legacyTask b.legacy.path id prepared.request.parameters.job j b.legacy.script)
+      NU8ParallelVM.legacyPrefix).run s =
+      .ok (.ok (legacyAttempt r.scripts.legacy.records)) u := by
+    have output : (⟨r.scripts.legacy.records.toArray.toList,
+        (r.scripts.legacy.records.foldl (fun st r => pushObservation st (legacyObservation r)) (#[],0)).1,
+        none⟩ : V7LegacyProbe.Attempt) = legacyAttempt r.scripts.legacy.records := by simp [legacyAttempt]
+    rw [output] at legacy
+    unfold NU8ParallelVM.legacySite NU8ParallelVM.legacyTask NU8ParallelVM.legacyPrefix
+    exact legacy
+  have q : (NU8ParallelVM.family pool "pq" V7PQ.maxBytes (PQ.jobs prepared.proposal) NU8ParallelVM.pqSite
+      (NU8ParallelVM.pqTask b.pq id (NU8ParallelScriptIO.session b prepared)) NU8ParallelVM.pqPrefix).run u =
+      .ok (.ok (pqAttempt r.scripts.pq.records)) v := by
+    have output : (⟨r.scripts.pq.records.toArray.toList,
+        (r.scripts.pq.records.foldl (fun st r => pushObservation st (pqObservation r)) (#[],0)).1,
+        none⟩ : V7PQ.Attempt) = pqAttempt r.scripts.pq.records := by simp [pqAttempt]
+    rw [output] at pq
+    unfold NU8ParallelVM.pqSite NU8ParallelVM.pqTask NU8ParallelVM.pqPrefix
+    exact pq
+  have o : (NU8ParallelVM.family pool "old" cap jobs NU8ParallelVM.oldSite
+      (fun j => NU8ParallelVM.oldTask b.legacy.path origin prepared.request.parameters.job j b.legacy.script)
+      (NU8ParallelVM.oldPrefix (Legacy.binding prepared.flight.context.profile prepared.request) cap)).run v =
+      .ok (.ok r.old) t := by
+    have output : (⟨Legacy.binding prepared.flight.context.profile prepared.request,
+        r.old.records.toArray.toList⟩ : OldScript.Transcript) = r.old := by simp [← scope]
+    rw [output] at old
+    unfold NU8ParallelVM.oldSite NU8ParallelVM.oldTask NU8ParallelVM.oldPrefix
+    exact old
+  refine ⟨_,t,?_,rfl,ht⟩
+  unfold NU8ParallelVM.collect
+  dsimp only
+  rw [driver_bind l,driver_bind q,planned]
+  change ((pure jobs : ExceptT NU8Transparent.CollectFailure IO (List OldScript.Job)) >>= _).run v = _
+  rw [driver_bind (rfl : (pure jobs : ExceptT NU8Transparent.CollectFailure IO (List OldScript.Job)).run v =
+    .ok (.ok jobs) v),driver_bind o]
+  rfl
+
+/-- Dispatch follows the selected mode. Parallel availability is only
+required for the pool and quota actually reached by this invocation. -/
+inductive Selected (live : World → Prop) (a : Setup) (p : NU8Acceptance.Providers)
+    (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan)
+    (r : Answers) (entry : World) (coins : NU8Report.Document) where
+  | serial (mode : p.workers = none)
+      (turns : Turns live p.scripts (collectorId session c) (collectorOrigin session c) c.prepared r)
+  | parallel (mode : p.workers.isSome = true) (source : WaveSource p.scripts c.prepared r)
+      (waves : ∀ pool cap s, ScriptsAt a p session c plan entry (some pool) coins cap s →
+        Waves live pool p.scripts (collectorId session c) (collectorOrigin session c) c.prepared r cap)
+
+structure Inputs (live : World → Prop) (a : Setup) (p : NU8Acceptance.Providers)
+    (_check : Action) (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan)
+    (r : Answers) (entry : World) (coins : NU8Report.Document) where
+  selected : Selected live a p session c plan r entry coins
+  quota : Quota a p session c plan r entry coins
+
+private theorem pool_positive {plan pool s t}
+    (made : NU8ParallelPool.create plan s = .ok pool t) : 0 < pool.plan.owner.limits.workers := by
+  unfold NU8ParallelPool.create at made
+  split at made
+  · rename_i allowed
+    obtain ⟨_,_,_,made⟩ := entered made
+    obtain ⟨_,_,_,made⟩ := entered made
+    obtain ⟨_,_,_,made⟩ := entered made
+    cases made
+    simp at allowed
+    exact allowed.1
+  · cases made
+
+private theorem collected_rows (h : ModernInputs prepared b.pq.identity r.scripts) :
+    (collected b id origin prepared r).answers = r.scripts := by
+  change (⟨⟨Legacy.binding prepared.flight.context.profile prepared.request,r.scripts.legacy.records⟩,
+    ⟨NU8ParallelScriptIO.session b prepared,r.scripts.pq.records⟩⟩ : Policy.Answers) = r.scripts
+  have sessionEq : r.scripts.pq.session = NU8ParallelScriptIO.session b prepared := h.pqScope
+  rw [← sessionEq,← h.legacyScope]
+
+variable {a p check session c plan entry coins}
+
+/-- Assemble the exact observations from the serial turns or the reached
+parallel waves. The typed output is fixed even across different worlds. -/
+def Inputs.supplied (h : Inputs live a p check session c plan r entry coins) (hs : live entry) :
+    Supplied live a p check session c plan r entry coins := by
+  let scripts := collected p.scripts (collectorId session c) (collectorOrigin session c) c.prepared r
+  cases h.selected with
+  | serial mode turns =>
+    refine ⟨scripts,⟨collected_rows turns.modern,rfl⟩,?_,turns.guard hs⟩
+    intro pool cap s reached hLive
+    have picked : pool = none := by
+      obtain ⟨_,_,opened,_,_⟩ := reached.reached
+      cases opened with
+      | serial _ => rfl
+      | parallel yes _ _ => rw [mode] at yes; cases yes
+    subst pool
+    exact turns.serial_call (h.quota none cap s reached) hLive
+  | parallel mode source waves =>
+    refine ⟨scripts,⟨collected_rows source.modern,rfl⟩,?_,source.guard⟩
+    intro pool cap s reached hLive
+    cases pool with
+    | none =>
+      obtain ⟨_,_,opened,_,_⟩ := reached.reached
+      cases opened with
+      | serial no => simp [no] at mode
+    | some pool =>
+      have width : 0 < pool.plan.owner.limits.workers := by
+        obtain ⟨_,_,opened,_,_⟩ := reached.reached
+        cases opened with
+        | parallel _ _ made => exact pool_positive made
+      exact (waves pool cap s reached).call source width (h.quota (some pool) cap s reached) hLive
+
+end Zcash.Runtime.NU8ScriptSupply

@@ -3,9 +3,15 @@ module
 public import Zcash.Runtime.NU8RouteCapacity
 public import Zcash.Runtime.NU8ResourceTransport
 public import Zcash.Runtime.NU8ParallelWireIO
+public import Zcash.Runtime.NU8SelectedMixedCapacity
+import Zcash.Runtime.NU8BatchWireTrace
+public import Zcash.Experimental.NU8.Parallel.PlanProofs
 import all Zcash.Runtime.NU8MixedShieldedWire
 import all Zcash.Runtime.NU8ResourceTransport
 import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8RedJubjub
+import all Zcash.Runtime.NU8BatchWire
+import all Zcash.Experimental.NU8.Parallel.Plan
 import all Zcash.Runtime.Historical.NoteTree
 import all Zcash.Runtime.Historical.SaplingTree
 import all Zcash.Experimental.NU8.Acceptance.AuthorizationProgress
@@ -455,6 +461,91 @@ theorem native_of_coordinates {view plan rows original}
       change schema.items = row.1 at items
       omega
 
+theorem mixedItems_of_projection {plan : MixedShielded.Plan} {rows : List (Nat × Lean.Json)}
+    {limits : NU8MixedShieldedWire.Limits}
+    (shape : (MixedShielded.jobs plan).mapM (project plan.prepared) = .ok rows)
+    (native : NativeDomain rows)
+    (configured : ∀ row ∈ rows, row.1 < limits.itemBound) :
+    MixedItems plan (MixedShielded.jobs plan)
+      (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound) := by
+  suffices all : ∀ (jobs : List MixedShielded.Job) rendered,
+      jobs.mapM (project plan.prepared) = .ok rendered →
+      NativeDomain rendered → (∀ row ∈ rendered, row.1 < limits.itemBound) →
+      MixedItems plan jobs (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound) from
+    all _ _ shape native configured
+  intro jobs
+  induction jobs with
+  | nil => simp [MixedItems]
+  | cons j js ih =>
+    intro rows mapped abi quota job member
+    cases checked : NU8MixedShieldedWire.schema plan.prepared j with
+    | error e => simp [List.mapM_cons,project,checked,bind,Except.bind] at mapped
+    | ok row =>
+      cases rest : js.mapM (project plan.prepared) with
+      | error e => simp [List.mapM_cons,project,checked,rest,bind,Except.bind,pure,Except.pure] at mapped
+      | ok tail =>
+        simp [List.mapM_cons,project,checked,rest,bind,Except.bind,pure,Except.pure] at mapped
+        subst rows
+        rcases List.mem_cons.mp member with rfl | later
+        · exact ⟨row,checked,lt_min (abi _ List.mem_cons_self) (quota _ List.mem_cons_self)⟩
+        · exact ih _ rest (fun p hit => abi p (List.mem_cons_of_mem _ hit))
+            (fun p hit => quota p (List.mem_cons_of_mem _ hit)) job later
+
+theorem mixedItems_of_abi {plan : MixedShielded.Plan} {rows : List (Nat × Lean.Json)}
+    {limits : NU8MixedShieldedWire.Limits}
+    (shape : (MixedShielded.jobs plan).mapM (project plan.prepared) = .ok rows)
+    (native : NativeDomain rows)
+    (configured : NU8MixedShieldedWire.productionLimits.itemBound ≤ limits.itemBound) :
+    MixedItems plan (MixedShielded.jobs plan)
+      (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound) :=
+  mixedItems_of_projection shape native (fun r member => (native r member).trans_le configured)
+
+/-- Recover original positions and spent vectors from the exact selected
+parallel plan, without asking any native provider to parse an owner. -/
+theorem mixedOwners_of_coverage {sha q} {p : Parallel.Plan} (coverage : p.Coverage sha q) :
+    MixedOwners p.mixed := by
+  intro job seen
+  obtain ⟨pos,lt,atPos⟩ := List.mem_iff_getElem.mp (show job ∈ p.shielded from seen)
+  have hit : p.shielded[pos]? = some job := List.getElem?_eq_some_iff.mpr ⟨lt,atPos⟩
+  let task : Parallel.Task .shielded := ⟨p.owner,pos,job⟩
+  obtain ⟨tx,original,_⟩ := coverage.shielded_source (Parallel.Plan.slot_lookup rfl hit)
+  obtain ⟨_,resolved,_,_,_,spent,_,_,_,_,_,_,_,_⟩ := coverage.original_at original
+  have ordinal : task.occurrence = (NU8RedJubjub.transaction job).1 := by
+    cases job <;> simp [task,Parallel.Task.occurrence,NU8RedJubjub.transaction]
+  exact ⟨tx,resolved,by simpa only [coverage.mixedPrepared,← ordinal] using original,
+    by simpa only [coverage.mixedPrepared,← ordinal] using spent⟩
+
+/-- On the all-native batch route the checked packet list is live before
+the first owner issuance. Price its actual compact representation in
+addition to the source-associated typed results. -/
+theorem nativeBatch_retention {p : Parallel.Plan} {reqs : List (NU8BatchWire.Request p)}
+    {limits native trace initial final packets rows host}
+    (admission : MixedAdmission limits (batchMixedExtent p false false rows) (reqs.map (·.emit)))
+    (opened : NU8BatchWire.collectNative limits native reqs trace initial = .ok (.ok packets) final)
+    (room : Covers host (batchMixedExtent p false false rows).vector) :
+    packets.length = reqs.length ∧ (rows.map batchRecordBytes).sum +
+      (packets.map fun q => q.compress.utf8ByteSize + 1).sum ≤ host .recordBytes := by
+  obtain ⟨count,actual⟩ := NU8BatchWire.packets_inventory opened
+  have required := canonicalReply_need reqs NU8BatchWire.Request.emit admission.replies
+  have same : (fun r : NU8BatchWire.Request p =>
+      (MixedSlot.packet r.emit).elim (Except.error "provider") Except.ok) = NU8BatchWire.Request.native := by
+    funext r
+    change r.packet.elim (Except.error "provider") Except.ok = _
+    cases h : r.packet <;> simp [NU8BatchWire.Request.native,h]
+  rw [same,← NU8BatchWire.nativeReplyCapacity] at required
+  have sum := Nat.add_le_add_left (actual.trans required) (rows.map batchRecordBytes).sum
+  rw [← batch_bulk_reserved] at sum
+  exact ⟨count,sum.trans (room .recordBytes)⟩
+
+theorem mixedOwners_of_source {m q x plan build r} (source : Admitted m q x plan build r)
+    (session : Nat) (realization : Parallel.Realization) (limits : Parallel.Limits) :
+    MixedOwners plan := by
+  obtain ⟨candidate,prepared,_,demand⟩ := source.toPreparedSource.complete
+  have scheduled := planned_complete source.obligations.schedule
+  rw [← demand.prepared] at scheduled
+  exact mixedOwners_of_coverage
+    (Parallel.Plan.coverage_of_prepared (Economics.prepare_sound prepared) scheduled session realization limits)
+
 end Transport
 
 theorem SupportedSource.native_of_coordinates {m s g raw i view plan rows}
@@ -498,6 +589,7 @@ theorem streamed_complete {m s g raw i b live atWorld}
       Transport.OldCoordinates plan raw.raw.size →
       Covers host (need m s g raw i (Transport.edgeWire rows r)) →
       Services live m b (scope s g raw) (i.fill trees mmr) →
+      OrdinaryTrees live m b (scope s g raw) (i.fill trees mmr) atWorld →
       (∀ c, Demanded (scope s g raw) (i.fill trees mmr) c →
         NU8ResourceTransport.Delivered (Transport.capacity host) plan r →
         Service live (b.collect c plan) (.ok r)) →
@@ -506,11 +598,11 @@ theorem streamed_complete {m s g raw i b live atWorld}
   obtain ⟨trees,mmr,plan,r,canonical,source⟩ := domain.admitted valid
   obtain ⟨rows,shape⟩ := NU8ResourceTransport.projected plan.prepared source.obligations.shielded
   refine ⟨trees,mmr,plan,r,rows,canonical,source.obligations,shape,?_⟩
-  intro host coordinates cover services available
+  intro host coordinates cover services treeCalls available
   have native := domain.native_of_coordinates source.obligations.schedule coordinates shape
   have delivered := Transport.delivery (input := ⟨0,0,0⟩) (report := ⟨0,0,0⟩) shape native (wire_covered cover)
   have success := ordinary_complete services source domain.faithful domain.initialS domain.initialM
-    valid.time (fun c demand u hu _ => available c demand delivered u hu) liveAt
+    valid.time treeCalls (fun c demand u hu _ => available c demand delivered u hu) liveAt
   have validSource := (source.successor domain.faithful domain.initialS domain.initialM valid.time).2
   exact success.weaken fun _ _ ⟨live,out,seen,post⟩ => ⟨live,out,seen,post,post.symm ▸ validSource⟩
 
