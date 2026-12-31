@@ -487,6 +487,28 @@ the local tape. Signature, append and trace replies on these two workers
 remain external. Diagnostic occurrences belong to the issued historical
 attempt; they are not a second commitment or a V7 proof path.
 
+### Offline Sprout assurance
+
+The [archived synthesis and parameter recipe](../tools/sapling-setup/README.md#sprout-joinsplit)
+uses the Sprout **Groth16** circuit, not the PHGR ceremony or a Sapling
+Spend/Output circuit. From `lean/`, run
+`lake exe sprout_circuit_artifact "$H" "$F"` with the absolute recorder
+and witness-input directories from that recipe. It compares all 1,989,095
+ordered rows (including ten density rows) with the generated system,
+constructs both example assignments from independent inputs and checks
+all constraints and the recovered witnesses. The two examples are public
+test inputs, not private openings inferred from historical transactions.
+
+The [pure circuit API](public-api.md#selected-joinsplit-circuit-and-setup)
+uses a single leading one and nine scalars from the original 272 bytes.
+Its common sum must be below 2^64. A zero-valued input may waive membership,
+not its nullifier, authorization or MAC. These conditions do not replace
+contextual money checks. Reusing an offline certificate requires the same
+key, artifact, parameters and public bases. Historical capture fidelity,
+compiled arithmetic, ceremony honesty and erasure, knowledge extraction,
+collision resistance, cut coverage and initial backing remain distinct
+from algebraic association. No new worker flag is needed.
+
 ### Local Sprout construction
 
 On `redjubjub_history` or `redpallas_history`, add `--local-sprout` with

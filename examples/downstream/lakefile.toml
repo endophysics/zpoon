@@ -250,6 +250,15 @@ name = "SaplingConstruction"
 [[lean_lib]]
 name = "SproutJoinSplit"
 
+[[lean_lib]]
+name = "SproutCircuit"
+
+[[lean_lib]]
+name = "SproutSetup"
+
+[[lean_lib]]
+name = "SproutAssurance"
+
 [[lean_exe]]
 name = "Sha512"
 root = "Sha512"
