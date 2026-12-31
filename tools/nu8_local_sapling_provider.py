@@ -19,14 +19,19 @@ def append(path, row):
         os.close(fd)
 
 
-ACTION_JOB_KINDS = (11, 15)  # Orchard and Ironwood verification.
+ACTION_JOB_KINDS = (11, 15)  # Original Orchard and Ironwood verification.
+ACTION_AUTHORIZATION_KINDS = (*ACTION_JOB_KINDS, 18, 19)  # Also forbid signature-only residuals.
 ACTION_POOLS = ('orchard', 'ironwood')
+
+
+def original_action(job, activation):
+    return job['kind'] in ACTION_JOB_KINDS and job['height'] >= activation
 
 
 def covered_historical(job, refuse_sapling, action_activation):
     kind = job['kind']
     return (refuse_sapling and kind == 6 or
-            action_activation is not None and kind in ACTION_JOB_KINDS and job['height'] >= action_activation)
+            action_activation is not None and kind in ACTION_AUTHORIZATION_KINDS and job['height'] >= action_activation)
 
 
 def covered_shielded(request, refuse_sapling, refuse_action):

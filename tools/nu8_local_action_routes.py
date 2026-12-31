@@ -21,7 +21,7 @@ import nu8_acceptance_projection as projection
 import nu8_local_sapling_cases as sapling
 import nu8_local_sapling_fixtures as fixtures
 import nu8_local_sapling_supplement as crossing
-from nu8_local_sapling_provider import covered_historical, covered_shielded
+from nu8_local_sapling_provider import covered_historical, covered_shielded, original_action
 from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, Group, H601_ACTIONS, LOCK, Lane, Pipe, STATE_SEALS,
                                             batch_report, seal)
 import nu8_sapling_lifecycle_issue as lifecycle
@@ -156,7 +156,7 @@ def prefix(root, tape, out, height):
                              (CREATOR_SHA, 6, CREATOR[3], CREATOR_COMMITMENT), 'original indexed Orchard creator')
                         creator_found = True
                     position += count
-            covered.extend(job for job in original_jobs if covered_historical(job, False, activation))
+            covered.extend(job for job in original_jobs if original_action(job, activation))
             stream.write(wire(row | {'blocks': [residual(candidate, activation)]}))
     same(i, height, 'prefix height')
     need(covered, 'prefix has no original covered authorization jobs')
@@ -611,7 +611,7 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
     if not accept and not legacy_h600:
         covered.extend(entry['job'] for family in ('light', 'heavy')
                        for row in fixtures.lines(fixture / f'{family}.jsonl') for b in row['blocks']
-                       for entry in b['finalize']['receipts'] if covered_historical(entry['job'], False, activation))
+                       for entry in b['finalize']['receipts'] if original_action(entry['job'], activation))
     provider_checks(out, activation, covered)
     return result
 
