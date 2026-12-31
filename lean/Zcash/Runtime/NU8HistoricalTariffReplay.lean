@@ -22,16 +22,16 @@ private theorem replay_tariff_cons {m} {v : Validators IO} {c x xs n s price env
         ReplayTariff m v (install ok) xs (n + 1) t r u (nextNeed ok t) parents cost)) :
     At (rebuildM v c n (x :: xs)) s (fun r t => live t ∧ ∃ parents cost,
       ReplayTariff m v c (x :: xs) n s r t (serial price envelope) parents cost) := by
-  obtain ⟨src, head⟩ := allowed
+  obtain ⟨src,projection,head⟩ := allowed
   obtain ⟨r,t,ran,active,post⟩ := returned
   cases r with
   | error e =>
-    have priced := ReplayTariff.failure (m := m) (xs := xs) (n := n) ran
+    have priced := ReplayTariff.failure (m := m) (xs := xs) (n := n) ran projection
       (fun axis => (head axis).trans (left price envelope (.work axis)))
     exact ⟨_,t,priced.rebuild,active,_,_,priced⟩
   | ok ok =>
     obtain ⟨out,u,_,liveOut,parents,cost,reached⟩ := tail ok t ran post active
-    have priced := ReplayTariff.next ok ran head (bound ok t) reached
+    have priced := ReplayTariff.next ok ran projection head (bound ok t) reached
     exact ⟨out,u,priced.rebuild,liveOut,_,_,priced⟩
 
 /-- Read the dispatch budget of a real itinerary. The return laws may
@@ -75,8 +75,8 @@ theorem ReplayTariff.stopped {m v c xs n s t stop demand parents cost}
   generalize eq : Except.error stop = result at priced
   induction priced with
   | done => cases eq
-  | failure ran _ => cases eq; exact .here ran
-  | next ok ran _ _ _ ih => exact .next ok ran (ih eq)
+  | failure ran _ _ => cases eq; exact .here ran
+  | next ok ran _ _ _ _ ih => exact .next ok ran (ih eq)
 
 /-- Read back the tariff from the exact published result. This runs neither
 replay nor settlement again; the final world is the replay's return world. -/

@@ -280,7 +280,7 @@ theorem Itinerary.rebuild {m recipes mode root v past supply c xs s demand} {hos
   | done => exact At.pure ⟨initial,_,rfl,history,by simp,retained,[],_,.done⟩
   | @historical c x xs s price envelope after lane source cost bound tail ih =>
     simp only [List.length_cons] at room
-    obtain ⟨src,priced⟩ := pastPrice c x s price _ lane source
+    obtain ⟨src,projection,priced⟩ := pastPrice c x s price _ lane source
     have old := applyPast c x s price _ source initial (by omega) (cover.trans (left _ _))
     have checked := historical_step (v := v) (p := fun ready u => live u ∧
         after (Zcash.Chain.Historical.Branch.install ready).active ∧
@@ -301,13 +301,13 @@ theorem Itinerary.rebuild {m recipes mode root v past supply c xs s demand} {hos
     obtain ⟨result,z,ranTail,liveOut,out,rfl,certified,originals,cleanOut,parents,charge,tariff⟩ := ih ok u ran validImage (n := n+1)
       (cover.trans ((right _ _).trans (bound ok u))) enough next reached clean
     refine ⟨.ok out,z,?_,liveOut,out,rfl,certified,?_,cleanOut,(c,src)::parents,_,
-      .next ok ran priced (bound ok u) tariff⟩
+      .next ok ran projection priced (bound ok u) tariff⟩
     · simp only [rebuildM, Zcash.Chain.Retained.rebuildM]
       exact bind_run ran ranTail
     · simpa only [sequence_install,List.map_cons,List.append_assoc,List.singleton_append] using originals
   | @step c x xs s price envelope after lane empty source cost bound tail ih =>
     simp only [List.length_cons] at room
-    obtain ⟨src,priced⟩ := modernPrice c x s price after lane empty source
+    obtain ⟨src,projection,priced⟩ := modernPrice c x s price after lane empty source
     have modern := applySource c x s price after source initial (by omega) (cover.trans (left _ _))
     have checked := modern_step (v := v)
       (p := fun ready u => live u ∧ after ready.after ∧
@@ -328,11 +328,10 @@ theorem Itinerary.rebuild {m recipes mode root v past supply c xs s demand} {hos
     obtain ⟨result,z,ranTail,liveOut,out,rfl,certified,originals,cleanOut,parents,charge,tariff⟩ := ih ok u ran validImage (n := n+1)
       (cover.trans ((right _ _).trans (bound ok u))) enough next reached clean
     refine ⟨.ok out,z,?_,liveOut,out,rfl,certified,?_,cleanOut,(c,src)::parents,_,
-      .next ok ran priced (bound ok u) tariff⟩
+      .next ok ran projection priced (bound ok u) tariff⟩
     · simp only [rebuildM, Zcash.Chain.Retained.rebuildM]
       exact bind_run ran ranTail
     · simpa only [sequence_install,List.map_cons,List.append_assoc,List.singleton_append] using originals
-
 /-- The selected publication boundary shared by preplanned contracts and
 world-indexed service delivery. No new call is made during settlement. -/
 theorem settle_complete {v : Validators IO} {book tip key base s} {live : World → Prop} {post : Path → Prop}

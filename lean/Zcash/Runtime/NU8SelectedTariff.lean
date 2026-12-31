@@ -15,7 +15,7 @@ theorem edge_supply_allowance {recipes e budget m deterministic live refs disk c
     (empty : x.block.receipts.isEmpty = true)
     (edge : EdgeSupply recipes e budget m deterministic (live := live) refs disk c x s price after) :
     EdgeAllowance m c x price := by
-  obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,_,_,_,_,_,_,_,_,_,rfl,_⟩ := edge
+  obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,_,_,_,_,admitted,_,_,_,_,rfl,_⟩ := edge
   let parent := c.active.image.phase.view
   let raw := x.block.source
   have producer : Covers (workerNeed m parent c.generation raw i e.providers e.action c.session job plan r rows)
@@ -27,6 +27,8 @@ theorem edge_supply_allowance {recipes e budget m deterministic live refs disk c
       (attempt m (modernScope c x) (some ((i.retained parent).view (modernScope c x)))) := by
     unfold need
     exact schedule_member (by simp [modernScope,parent,raw])
-  exact .modern lane empty ((left _ _).trans (producer.trans ((producer_reserve _ _).1.trans source)))
+  have projected : Projection m c x (some ((i.retained parent).view (modernScope c x))) :=
+    Projection.modern (i := i.fill trees mmr) admitted.toPreparedSource
+  exact .modern lane empty projected ((left _ _).trans (producer.trans ((producer_reserve _ _).1.trans source)))
 
 end Zcash.Runtime.NU8Capacity.Selection
