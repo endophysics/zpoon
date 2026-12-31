@@ -168,7 +168,69 @@ def publication(channel, init, originals, *, compare):
     return expected, dict(height=5, tip=installed['tip'], rank=rank, refusedProgress=stopped['progress'])
 
 
-def retained(channel, originals, attempts, advance):
+def selected_suffix(channel, init, current, expected, incumbent, alternative, continuation):
+    """Use the retained selector for the actual NU6.3 V4 fork, without supplying any path or score."""
+    equal(init['consensus']['activations']['nu6_3'], 420, 'original NU6.3 deployment')
+    current = current | {'revision': 0}
+
+    def issue(op, status, *, observe=False, **fields):
+        nonlocal current
+        current = channel.ask(dict(op=op, revision=current['revision'], generation=current['generation'],
+                                   observe=observe, **fields))
+        equal(current['status'], status, op + ' result')
+        return current
+
+    issue('workOpen', 'checked', profile=init['profileId'], digest=init['profileSha256'],
+          genesis=init['block']['hash'], policy=dict(anchor='research', retainedFrom=428, maxUndo=None))
+
+    def check(parent, frame):
+        rank = issue('workReceive', 'pending', parent=parent, receivedAt=frame['receivedAt'],
+                     sourceHex=frame['request']['sourceHex'])['rank']
+        out = issue('workCheck', 'checked', rank=rank, block=residual(frame), budget=1)
+        if inventory(frame):
+            expected.append((out['generation'], frame))
+        return rank
+
+    def publish(rank, path, budget, common):
+        picked = issue('workPlan', 'checked', observe=True)
+        contender, = (t for t in picked['checked'] if t['rank'] == rank)
+        equal((picked['rank'], contender['cut'], contender['tip']), (rank, common, tip(path[-1])),
+              'eligible suffix selected from the checked book')
+        equal(int(contender['work']), max(int(t['work']) for t in picked['checked'] if t['status'] == 'checked'),
+              'greatest retained work')
+        owner = [picked['generation'], picked['revision']]
+        success = budget == len(path)
+        out = issue('workPublish', 'published' if success else 'blocked', owner=owner, budget=budget, observe=True)
+        equal((out['rank'], out['progress']), (rank, budget), 'actual fresh recheck length')
+        for gen, frame in enumerate(path[:budget], picked['generation'] + 1):
+            if inventory(frame):
+                expected.append((gen, frame))
+        if success:
+            equal((out['tip'], out['work']), (tip(path[-1]), contender['work']), 'winner installed')
+        else:
+            equal(out['state'], picked['state'], 'entire incumbent preserved after late refusal')
+            stale = issue('workPublish', 'stale', owner=owner, budget=len(path), observe=True)
+            equal((stale['progress'], stale['state']), (0, picked['state']), 'no stale ticket reuse')
+        return out
+
+    old = publish(check(0, incumbent), [incumbent], 1, 428)
+    parent = 0
+    for frame in alternative:
+        parent = check(parent, frame)
+    stopped = publish(parent, alternative, 2, 428)
+    equal(stopped['state'], old['state'], 'competing H429 stayed selected')
+    installed = publish(parent, alternative, 3, 428)
+    child = publish(check(parent, continuation), [continuation], 1, 431)
+    for field in ('sproutNullifiers', 'sproutAnchors'):
+        require(installed['state']['maps'][field] != old['state']['maps'][field], 'replacement ' + field)
+        equal(child['state']['maps'][field], installed['state']['maps'][field], 'continued ' + field)
+    equal(len(installed['state']['maps']['sproutNullifiers']) - len(old['state']['maps']['sproutNullifiers']),
+          6, 'all old slots, including zero-value waivers, inserted their nullifiers')
+    return expected, dict(active=installed['tip'], tip=child['tip'], height=child['height'],
+                          refusedProgress=stopped['progress'], interstitialAnchors=3)
+
+
+def retained(channel, originals, attempts, advance, selected_init=None):
     current = channel.ask()
     equal((current['status'], current['sproutGroth16Mode'], current['joinSplitSignatureMode']),
           ('initialized', 'local', 'local'), 'selected retained session')
@@ -186,7 +248,7 @@ def retained(channel, originals, attempts, advance):
     for h in range(1, 429):
         original = originals[f'h{h}']
         frame = residual(original)
-        if h == 106:
+        if h == 106 and selected_init is None:
             def prepare():
                 plan = step('prepare', [frame_with(original, [])])
                 equal((plan['status'], plan['pending'], plan['jobs']),
@@ -211,12 +273,14 @@ def retained(channel, originals, attempts, advance):
     anchor = next(r['anchorTrace'] for r in rows(triple) if r['job']['kind'] == 8)
     equal([x['joinSplitIndex'] for x in anchor], [0, 1, 2], 'three original JoinSplits')
     equal((anchor[2]['inputRoot'], anchor[2]['inputFrontier']),
-          (anchor[0]['outputRoot'], anchor[0]['outputFrontier']), 'same-transaction interstitial consumption')
+          (anchor[0]['outputRoot'], anchor[0]['outputFrontier']), 'same-transaction interstitial anchor selection')
     require(anchor[1]['outputRoot'] != anchor[2]['inputRoot'], 'interstitial fixture must distinguish origins')
     canonical = [frame['blocks'][0] for frame in records(advance)
                  if 428 <= frame['generation'] <= 480]
     equal(len(canonical), 53, 'original NU7 crossing suffix')
     require(tip(canonical[0]) != tip(alternative[0]), 'missing competing sibling')
+    if selected_init is not None:
+        return selected_suffix(channel, selected_init, current, expected, canonical[0], alternative, continuation)
     old = step('advance', [residual(canonical[0])], observe=True)
     equal((old['status'], old['tip']), ('ok', tip(canonical[0])), 'incumbent')
     undo = [old['head']]
@@ -249,12 +313,13 @@ def main():
     for name in ('inputs', 'bins', 'actors', 'output', 'advance'):
         p.add_argument('--' + name, type=lambda s: Path(s).resolve(), required=name != 'advance')
     p.add_argument('--lane', choices=('installed', 'redpallas', 'redpallas-compare', 'compare',
-                                      'retained', 'publication', 'publication-compare'), required=True)
+                                      'retained', 'selected-retained', 'publication', 'publication-compare'), required=True)
     p.add_argument('--timeout', type=int, default=900)
     a = p.parse_args()
-    if a.lane == 'retained' and a.advance is None:
-        p.error('retained requires --advance')
-    init, original = load_prefix(a.inputs, {'retained': 430, 'publication': 5}.get(a.lane, 106))
+    fork = a.lane in ('retained', 'selected-retained')
+    if fork and a.advance is None:
+        p.error('retained controls require --advance')
+    init, original = load_prefix(a.inputs, 430 if fork else 5 if a.lane == 'publication' else 106)
     equal(init['consensus']['activations']['nu7'], 480, 'original freeze deployment')
     a.output.mkdir()
     relay = a.output / 'residual-native'
@@ -264,7 +329,7 @@ def main():
                ZPOON_ACTION_GATE_LOG=str(a.output / 'native-operations.txt'), LEAN_NUM_THREADS='2')
     args = [a.bins / 'sha256-batch', a.bins / 'blake2b256-batch']
     initial = a.inputs / gate.FIXTURES / 'initialize.jsonl'
-    branch = a.lane == 'retained' or a.lane.startswith('publication')
+    branch = fork or a.lane.startswith('publication')
     compare = a.lane.endswith('compare')
     mode = COMPARE if compare else LOCAL
     if branch:
@@ -282,8 +347,9 @@ def main():
     with gate.Wire(path, list(map(str, cmd)), env=env, timeout=a.timeout).open() as channel:
         if a.lane.startswith('publication'):
             expected, summary = publication(channel, init, original, compare=compare)
-        elif a.lane == 'retained':
-            expected, summary = retained(channel, original, a.inputs / ATTEMPTS, a.advance)
+        elif fork:
+            expected, summary = retained(channel, original, a.inputs / ATTEMPTS, a.advance,
+                                         init if a.lane == 'selected-retained' else None)
         else:
             summary = installed(channel, original, compare=compare, last=106 if a.lane == 'installed' else 4)
     if branch:
