@@ -78,16 +78,16 @@ private theorem exported_interpretation {hash : Interpretation} {selected : Wind
   have exportOk := exportHistory_sound_at exported first ⟨active, count⟩
   exact ⟨frontier, source, exportOk.1 ▸ rooted, exportOk.2⟩
 
-private theorem candidateLeaf_active {prepared : Prepared} {completed : Completion} {selected : Window}
+theorem candidateLeafForRoots_active {prepared : Prepared} {roots : PoolRoots} {selected : Window}
     {candidate : Option (Window × Node)}
-    (result : candidateLeaf prepared completed (some selected) = .ok candidate) :
+    (result : candidateLeafForRoots prepared roots (some selected) = .ok candidate) :
     ∃ leaf, candidate = some (selected, leaf) := by
-  unfold candidateLeaf at result
+  unfold candidateLeafForRoots at result
   simp only [bind_ok, mapError_ok, pure, Except.pure, Except.ok.injEq] at result
   obtain ⟨_, _, leaf, _, rfl⟩ := result
   exact ⟨leaf, rfl⟩
 
-private theorem nextPlan_active {hash : Interpretation} {height : Nat} {retained : Frontier}
+theorem nextPlan_active {hash : Interpretation} {height : Nat} {retained : Frontier}
     {selected : Window} {leaf : Node} {built : Option Zcash.Commitments.Historical.History}
     (result : Plan.eval hash (nextPlan height retained (some (selected, leaf))) = .ok built) :
     ∃ advanced root history,
@@ -130,7 +130,7 @@ private theorem formatUsesIronwood {era : Era}
 The header is checked against that retained state. The leaf uses the pool
 results of this completion, which are exactly the roots installed for every
 represented pool. The only history hash meaning is `hash`. -/
-private theorem completed_epoch_step {hash : Interpretation} {prepared : Prepared} {completed : Completion}
+theorem completed_epoch_step {hash : Interpretation} {prepared : Prepared} {completed : Completion}
     {after : State} {blocks : List AcceptedOccurrence} {selected : Selection}
     {old : Plan Frontier} {candidate : Option (Window × Node)} {retained : Frontier}
     {built : Option Zcash.Commitments.Historical.History} (raw : ByteArray)
@@ -140,9 +140,9 @@ private theorem completed_epoch_step {hash : Interpretation} {prepared : Prepare
     (made : candidateLeaf prepared completed selected.next = .ok candidate)
     (reconstructed : Plan.eval hash old = .ok retained)
     (newRun : Plan.eval hash (nextPlan (prepared.before.height + 1) retained candidate) = .ok built)
-    (installOk : install prepared completed built = .ok after) :
+    (stored : after.history = built)
+    (installed : acceptPrepared prepared completed = .ok after) :
     HistoryOf hash (blocks ++ [⟨raw, prepared.block, prepared.before.height + 1, PoolRoots.ofState after⟩]) after := by
-  obtain ⟨stored, installed⟩ := install_sound installOk
   have effects := acceptPrepared_success_completion_effects _ _ _ installed
   have policy := selectWindows_sound choice
   obtain ⟨length, ordered, prior⟩ := prior
@@ -153,13 +153,14 @@ private theorem completed_epoch_step {hash : Interpretation} {prepared : Prepare
   rw [effects.1, effects.2.1, ← policy.2.2.1]
   cases active : selected.next with
   | none =>
-    have absent : candidate = none := by simpa [candidateLeaf, active, pure, Except.pure] using made.symm
+    have absent : candidate = none := by
+      simpa [candidateLeaf, candidateLeafForRoots, active, pure, Except.pure] using made.symm
     subst candidate
     have noHistory : built = none := by simpa [nextPlan] using newRun.symm
     exact stored.trans noHistory
   | some window =>
     rw [active] at made
-    obtain ⟨leaf, rfl⟩ := candidateLeaf_active made
+    obtain ⟨leaf, rfl⟩ := candidateLeafForRoots_active made
     obtain ⟨advanced, root, history, appended, rooted, exported, rfl⟩ := nextPlan_active newRun
     have format := candidateWindow_format choice active
     have binding := candidateLeaf_sound made
@@ -212,7 +213,8 @@ theorem planCompleted_epoch_step {hash : Interpretation} {prepared : Prepared} {
     HistoryOf hash (blocks ++ [⟨raw, prepared.block, prepared.before.height + 1, PoolRoots.ofState after⟩]) after := by
   obtain ⟨_, _, _, _, _, _, oldPlan, made, reconstructed, newRun, installOk⟩ :=
     planCompleted_success_stages planned first last
-  exact completed_epoch_step raw prior choice oldPlan made reconstructed newRun installOk
+  obtain ⟨stored, installed⟩ := install_sound installOk
+  exact completed_epoch_step raw prior choice oldPlan made reconstructed newRun stored installed
 
 theorem finalize_epoch_step {hash : Interpretation} {prepared : Prepared} {receipts : List Receipt}
     {after : State} {blocks : List AcceptedOccurrence} (raw : ByteArray)
@@ -221,7 +223,8 @@ theorem finalize_epoch_step {hash : Interpretation} {prepared : Prepared} {recei
     HistoryOf hash (blocks ++ [⟨raw, prepared.block, prepared.before.height + 1, PoolRoots.ofState after⟩]) after := by
   obtain ⟨_, _, _, _, _, _, choice, _, _, oldPlan, made, reconstructed, newRun, installOk⟩ :=
     finalize_success_stages accepted
-  exact completed_epoch_step raw prior choice oldPlan made reconstructed newRun installOk
+  obtain ⟨stored, installed⟩ := install_sound installOk
+  exact completed_epoch_step raw prior choice oldPlan made reconstructed newRun stored installed
 
 /-- Ordered observation of the actual checked route. This is not a second
 chain transition rule: it records successful initialization, the existing

@@ -25,7 +25,7 @@ private instance : LawfulBEq ByteArray where
 
 theorem run_sound {p : Primitives} {input : Input} {note : Note}
     (h : run p input = .ok note) : Related p input note := by
-  simp only [run, plan, Plan.require, Plan.ask, Bind.bind, Pure.pure, Plan.bind] at h
+  simp only [run, plan, Plan.withPlaintext, Plan.require, Plan.ask, Bind.bind, Pure.pure, Plan.bind] at h
   repeat' (split at h <;> try simp_all [Plan.bind, Plan.eval, Operation.actual_eq_eval, Operation.eval, Operation.width])
   subst note
   rename_i widths ockSize xOut out hOut outSize scalar xCanonical canonical hCanonical canonicalSize canonicalEq
@@ -61,7 +61,7 @@ theorem related_complete {p : Primitives} {input : Input} {note : Note}
       simp [wire, le, Zcash.Encoding.Fields.appendLE_size]
     simp only [String.toUTF8] at *
     simp [plainWidth] at versionByte
-    simp [run, plan, Plan.require, Plan.ask, Bind.bind, Pure.pure, Plan.bind,
+    simp [run, plan, Plan.withPlaintext, Plan.require, Plan.ask, Bind.bind, Pure.pure, Plan.bind,
       Plan.eval, Operation.actual_eq_eval, Operation.eval, Operation.width, outWidth, noteWidth, ← ockEq,
       ockWidth, outgoingEq, outgoingWidth, ← pkdEq, pkdWidth, ← eskEq, eskBound,
       pointEq, sharedEq, sharedWidth, ← kdfEq, kdfWidth, plainEq, plainWidth,

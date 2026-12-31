@@ -318,7 +318,7 @@ private theorem completedHistory_exact {prepared : Prepared} {completed : Comple
     simp_all [require, bind, Except.bind, pure, Except.pure]
   split at accepted <;> simp_all
 
-private theorem acceptance_installs_history {prepared : Prepared} {completed : Completion} {after : State}
+theorem acceptance_installs_history {prepared : Prepared} {completed : Completion} {after : State}
     (accepted : acceptPrepared prepared completed = .ok after) : after.history = completed.history := by
   simp only [acceptPrepared, bind_ok, require_ok, pure, Except.pure, exists_unit, Except.ok.injEq] at accepted
   rcases accepted with ⟨_, _, _, _, _, _, _, _, history, h, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
@@ -347,15 +347,21 @@ theorem finalize_success_installation {hash : Zcash.Primitives.Blake2b256.Interp
     acceptPrepared_success_completion_effects _ _ _ effects,
     (acceptPrepared_success_orchard _ _ _ effects).1, (acceptPrepared_success_ironwood _ _ _ effects).1⟩
 
+theorem candidateLeafForRoots_sound {prepared : Prepared} {roots : PoolRoots} {next : Window} {leaf : Node}
+    (formed : candidateLeafForRoots prepared roots (some next) = .ok (some (next, leaf))) :
+    SourceLeaf next.epoch.format
+      (sourceLeafFields next.epoch.format (prepared.before.height + 1) prepared.block roots) leaf := by
+  simp only [candidateLeafForRoots, bind_ok, exists_unit, require_ok, mapError_ok,
+    pure, Except.pure, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq, true_and] at formed
+  obtain ⟨_, _, encoded, rfl⟩ := formed
+  exact makeLeaf_eq_ok_iff.mp (by simpa [sourceLeafFields, countActivities_eq_sourceCounts] using encoded)
+
 theorem candidateLeaf_sound {prepared : Prepared} {completed : Completion} {next : Window} {leaf : Node}
     (formed : candidateLeaf prepared completed (some next) = .ok (some (next, leaf))) :
     SourceLeaf next.epoch.format
       (sourceLeafFields next.epoch.format (prepared.before.height + 1) prepared.block (PoolRoots.ofCompletion completed))
-      leaf := by
-  simp only [candidateLeaf, bind_ok, exists_unit, require_ok, mapError_ok,
-    pure, Except.pure, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq, true_and] at formed
-  obtain ⟨_, _, encoded, rfl⟩ := formed
-  exact makeLeaf_eq_ok_iff.mp (by simpa [sourceLeafFields, countActivities_eq_sourceCounts] using encoded)
+      leaf :=
+  candidateLeafForRoots_sound formed
 
 theorem candidateLeaf_work {prepared : Prepared} {completed : Completion} {next : Window} {leaf : Node}
     (formed : candidateLeaf prepared completed (some next) = .ok (some (next, leaf))) :

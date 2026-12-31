@@ -28,15 +28,19 @@ prepared scope itself retains the original, unfiltered job list. -/
 def residualJobs (scope : Prepared) : List Job :=
   scope.prepared.residualSaplingJobs
 
-/-- The revision domain of the local Action verifier, independent of wire version. -/
+/-- Full-local authorization covers Orchard in every admitted Orchard era;
+Ironwood is covered only after its activation. -/
 def coveredActionJob (era : Era) (job : Job) : Bool :=
   match job.kind with
-  | .orchardVerify | .ironwoodVerify => era.hasIronwood
+  | .orchardVerify => era.hasOrchard
+  | .ironwoodVerify => era.hasIronwood
   | _ => false
 
-/-- Only supported post-NU6.3 aggregate proof jobs become signature requests.
-The original occurrence, digest, parent context and previous outputs are
-identical; only the dispatched operation changes. -/
+/-- Proof-only and comparison retain their post-NU6.3 coverage. -/
+def coveredActionProof (era : Era) (job : Job) : Bool :=
+  era.hasIronwood && coveredActionJob era job
+
+/-- The modern proof-only schedule changes only the authorization role. -/
 def residualActionJob (era : Era) (job : Job) : Job :=
   if era.hasIronwood then
     match job.kind with
@@ -44,6 +48,11 @@ def residualActionJob (era : Era) (job : Job) : Job :=
     | .ironwoodVerify => { job with kind := .ironwoodSignatures }
     | _ => job
   else job
+
+/-- The signature-only counterpart, whether or not a proof-only schedule
+is supported in the occurrence's era. Full-local dispatch omits it. -/
+abbrev actionSignatureJob (job : Job) : Job :=
+  residualActionJob .nu6_3 job
 
 inductive ReceiptMode where
   | native
