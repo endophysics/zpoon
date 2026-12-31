@@ -218,6 +218,10 @@ name = "sapling_setup_admission"
 root = "Tests.SaplingSetupCertificate"
 
 [[lean_exe]]
+name = "sprout_circuit_artifact"
+root = "Tests.SproutCircuitArtifact"
+
+[[lean_exe]]
 name = "concrete_recovery"
 root = "Tests.ConcreteRecovery"
 
