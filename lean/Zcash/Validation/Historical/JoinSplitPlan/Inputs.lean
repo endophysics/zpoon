@@ -98,12 +98,11 @@ def packingBit (bytes : ByteArray) (index : Nat) : Bool :=
 /-- Each chunk's first bit has coefficient 2⁰; the last chunk has no additional
 source bits. The produced integers are unreduced and serialize as 32-byte LE
 canonical field elements. -/
-def packChunk (bytes : ByteArray) (start width : Nat) : Nat := Id.run do
-  let mut word := 0
-  for i in [:width] do
-    if packingBit bytes (start + i) then
-      word := word ||| (1 <<< i)
-  return word
+def packChunk (bytes : ByteArray) (start : Nat) : Nat → Nat
+  | 0 => 0
+  | width + 1 =>
+    let word := packChunk bytes start width
+    if packingBit bytes (start + width) then word ||| (1 <<< width) else word
 
 def pack (revision : ProofRevision) (bytes : ByteArray) : List Nat :=
   let capacity := capacity revision

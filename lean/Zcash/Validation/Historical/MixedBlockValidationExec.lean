@@ -250,12 +250,12 @@ private def checkNoAttachment (attachment : Receipt → Option α) (receipts : L
   if receipts.all (fun receipt => (attachment receipt).isNone) then .ok ()
   else .error .association
 
-private def checkModernFor (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
+@[no_expose] def checkModernFor (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (scope : Prepared) (receipts : List Receipt) : Except SaplingAuthorization.Error Unit :=
   if mode.localSapling then checkNoAttachment Receipt.saplingAuthorization receipts
   else SaplingAuthorization.check blake scope.commitments.projection receipts
 
-private def checkV4For (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
+@[no_expose] def checkV4For (mode : ReceiptMode) (blake : Zcash.Primitives.Blake2b256.Interpretation)
     (scope : Prepared) (receipts : List Receipt) : Except SaplingAuthorization.Error Unit :=
   if mode.localSapling then checkNoAttachment Receipt.saplingV4Authorization receipts
   else SaplingV4.check blake scope.prepared scope.commitments.projection receipts

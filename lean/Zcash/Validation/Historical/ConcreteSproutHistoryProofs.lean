@@ -4,6 +4,7 @@ public import Zcash.Validation.Historical.ConcreteSproutCompletionProofs
 public import Zcash.Validation.Historical.SproutConstructionProofs
 import Zcash.Validation.Historical.PoolStateEffectsProofs
 import all Zcash.Validation.Historical.ConcreteSproutCompletionProofs
+import all Zcash.Validation.Historical.MixedBlockValidationExec
 
 @[expose] public section
 
@@ -22,7 +23,7 @@ structure SproutAcceptedSource (sha : Sha256.Interpretation) (blake : Blake2b256
   prepared : PreparedSource sha blake before cursor time accepted.checked.scope
   preparation : prepareBlock before accepted.commitments.projection.block time = .ok accepted.prepared
   construction : ∃ computed, PlanSource accepted.checked.scope computed ∧
-    SproutInstalled blake accepted.checked.scope accepted.receipts computed accepted
+    ∃ mode, SproutInstalled blake accepted.checked.scope accepted.receipts computed accepted mode
 
 theorem finishSprout_source {sha blake sinsemilla pedersen before cursor time scope ready receipts accepted}
     (source : PreparedSource sha blake before cursor time scope)
@@ -36,20 +37,36 @@ theorem finishSprout_source {sha blake sinsemilla pedersen before cursor time sc
   · simpa only [Accepted.commitments, Accepted.prepared, installed.scopeEq] using preparation
   · rwa [installed.scopeEq]
   · rw [installed.scopeEq, installed.receiptsEq]
+    exact ⟨.native, installed⟩
+
+/-- State and local JoinSplit proofs compose with the selected Sapling and
+Action receipt schedule, without restoring their deliberately omitted jobs. -/
+theorem finishFor_sprout_source {mode sha blake sinsemilla pedersen before cursor time scope ready receipts accepted}
+    (source : PreparedSource sha blake before cursor time scope)
+    (preparation : prepareBlock before scope.commitments.projection.block time = .ok scope.prepared)
+    (done : finishFor mode blake sinsemilla pedersen scope receipts (some ready) = .ok accepted) :
+    SproutAcceptedSource sha blake before cursor time accepted := by
+  have installed := finishFor_sprout_installed done
+  have plan := SproutConstruction.plan_sound source ready.construction
+  refine ⟨?_, ?_, ready.result, ?_, mode, ?_⟩
+  · rwa [installed.scopeEq]
+  · simpa only [Accepted.commitments, Accepted.prepared, installed.scopeEq] using preparation
+  · rwa [installed.scopeEq]
+  · rw [installed.scopeEq, installed.receiptsEq]
     exact installed
 
 theorem SproutAcceptedSource.joinSplitInputs {sha blake before cursor time accepted}
     (source : SproutAcceptedSource sha blake before cursor time accepted) :
     ∃ inventory, JoinSplitPlan.check Sha256.hash blake accepted.prepared
       accepted.commitments.projection accepted.receipts = .ok inventory := by
-  obtain ⟨_, _, installed⟩ := source.construction
+  obtain ⟨_, _, _, installed⟩ := source.construction
   exact installed.joinSplitInputs
 
 theorem SproutAcceptedSource.saplingV4Inputs {sha blake before cursor time accepted}
     (source : SproutAcceptedSource sha blake before cursor time accepted) :
-    SaplingV4.check blake accepted.prepared accepted.commitments.projection accepted.receipts = .ok () := by
-  obtain ⟨_, _, installed⟩ := source.construction
-  exact installed.saplingV4Inputs
+    ∃ mode, checkV4For mode blake accepted.checked.scope accepted.receipts = .ok () := by
+  obtain ⟨_, _, mode, installed⟩ := source.construction
+  exact ⟨mode, installed.saplingV4Inputs⟩
 
 theorem validateExactSprout_source {sha blake sinsemilla pedersen before cursor time receipts accepted}
     (done : validateExactSprout sha blake sinsemilla pedersen before cursor time receipts = .ok accepted) :
@@ -76,7 +93,7 @@ theorem SproutAcceptedSource.effects {sha blake before cursor time accepted}
       accepted.completion.sprout.root accepted.completion.sprout ∧
     accepted.after.sprout.nullifiers = accepted.prepared.candidateSproutNullifiers ∧
     accepted.after.sprout.valueBalance = before.sprout.valueBalance + accepted.prepared.sproutDelta := by
-  obtain ⟨_, _, installed⟩ := source.construction
+  obtain ⟨_, _, _, installed⟩ := source.construction
   obtain ⟨_, _, _, _, _, _, _, _, _, effects, _⟩ := installed.rules
   obtain ⟨_, _, _, _, _, _, current, anchors, nullifiers, balance, _⟩ := effects
   exact ⟨current, source.prepared.binding.1 ▸ anchors, nullifiers, source.prepared.binding.1 ▸ balance⟩
@@ -94,7 +111,7 @@ installation, without assuming that it is the unchanged native completion. -/
 theorem SproutAcceptedSource.stateInvariant {sha blake before cursor time accepted}
     (source : SproutAcceptedSource sha blake before cursor time accepted)
     (invariant : StateInvariant before) : StateInvariant accepted.after := by
-  obtain ⟨_, _, installed⟩ := source.construction
+  obtain ⟨_, _, _, installed⟩ := source.construction
   obtain ⟨_, _, _, _, planned, first, last⟩ := installed.history
   obtain ⟨_, _, _, done⟩ := selectedHistory_install planned first last
   exact acceptPrepared_preserves_stateInvariant _ _ _ _ _ _ invariant source.preparation
@@ -154,7 +171,7 @@ theorem SproutAcceptedSource.current_extension {sha blake before cursor time acc
     (source : SproutAcceptedSource sha blake before cursor time accepted)
     (parent : TreeInterprets before.sprout.current earlier) :
     TreeInterprets accepted.after.sprout.current (earlier ++ accepted.sproutLeaves) := by
-  obtain ⟨_, model, installed⟩ := source.construction
+  obtain ⟨_, model, _, installed⟩ := source.construction
   obtain ⟨_, _, _, _, completion⟩ := installed.compared
   have prior := source.prepared.binding.1.symm ▸ parent
   rw [source.effects.1, completion]
@@ -165,7 +182,7 @@ theorem SproutAcceptedSource.trace {sha blake before cursor time accepted}
     ∃ (computed : SproutConstruction.Result), PlanSource accepted.checked.scope computed ∧
       accepted.after.sprout.current = computed.current ∧ accepted.completion.trace = computed.trace ∧
         SourceSproutTrace before (semanticAllJoinSplits accepted.prepared.block.transactions) computed.trace := by
-  obtain ⟨computed, model, installed⟩ := source.construction
+  obtain ⟨computed, model, _, installed⟩ := source.construction
   obtain ⟨_, _, _, _, fixed⟩ := installed.compared
   refine ⟨computed, model, source.effects.1.trans (congrArg Completion.sprout fixed),
     congrArg Completion.trace fixed, ?_⟩
@@ -267,22 +284,43 @@ theorem SproutAcceptedSource.installed_leaf_bytes {sha blake before cursor time 
   · rw [count, List.getElem?_append_right (Nat.le_add_right _ _)]
     simpa [Accepted.sproutLeaves, Accepted.commitments] using at₁
 
+private theorem completion_alignment {prepared : Zcash.Validation.Historical.Prepared} {jobs rows sigops result}
+    (fold : SourceReceiptCompletion prepared jobs rows sigops result)
+    {job receipt} (atSlot : (job, receipt) ∈ jobs.zip rows) :
+    receipt.job = job ∧ receipt ∈ rows := by
+  induction jobs generalizing rows sigops result with
+  | nil => simp at atSlot
+  | cons j jobs ih =>
+    cases rows with
+    | nil => simp at atSlot
+    | cons r rows =>
+      rcases List.mem_cons.mp atSlot with same | tail
+      · cases same
+        exact ⟨fold.1.1.1, List.mem_cons_self⟩
+      · obtain ⟨same, member⟩ := ih fold.2.choose_spec.1 tail
+        exact ⟨same, List.mem_cons_of_mem _ member⟩
+
 /-- Residual meanings for the precise original-byte interval and owning
 parent. In particular no interpretation of the two compared Sprout jobs
 need be supplied at any accepted step. -/
 theorem SproutAcceptedSource.residual {sha blake before cursor time accepted}
     (source : SproutAcceptedSource sha blake before cursor time accepted)
     (primitives : HistoricalPrimitives)
-    (native : ∀ job receipt, (job, receipt) ∈ accepted.prepared.jobs.zip accepted.receipts →
-      ¬ LocallyComparedTreeJob job.kind → SourceNativeJob primitives
+    (native : ∀ receipt ∈ accepted.receipts,
+      ¬ LocallyComparedTreeJob receipt.job.kind → SourceNativeJob primitives
         (nextNativeContext (cursor.bytes.extract cursor.position cursor.limit) before
-          accepted.prepared.block accepted.prepared.era) job receipt) :
-    ResidualSproutNativeMeanings primitives
+          accepted.prepared.block accepted.prepared.era) receipt.job receipt) :
+    ∃ mode, ResidualSproutNativeMeanings primitives
       (nextNativeContext (cursor.bytes.extract cursor.position cursor.limit) before
-        accepted.prepared.block accepted.prepared.era) accepted.checked.scope accepted.receipts := by
-  obtain ⟨_, _, installed⟩ := source.construction
+        accepted.prepared.block accepted.prepared.era) accepted.checked.scope accepted.receipts mode := by
+  obtain ⟨_, _, mode, installed⟩ := source.construction
+  refine ⟨mode, ?_⟩
   have bound := source.prepared.binding.1
   rw [← bound] at native ⊢
-  exact installed.residual primitives _ native
+  apply installed.residual
+  intro job receipt aligned other
+  obtain ⟨same, member⟩ := completion_alignment installed.compared.choose_spec.1 aligned
+  subst job
+  exact native receipt member other
 
 end Zcash.Validation.Historical.MixedBlockValidation

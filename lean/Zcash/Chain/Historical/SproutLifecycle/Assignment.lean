@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Chain.Historical.SproutJoinSplit
+public import Zcash.Chain.Historical.SproutJoinSplitGroth16
 
 @[expose] public section
 
@@ -71,6 +71,14 @@ theorem SproutProofAt.proofBytes (call : SproutProofAt p.blake path blockIndex r
   exact JoinSplitPlan.proof_bytes_source (call.source history).prepared.commitments.projection
     (JoinSplitPlan.check_success ok).1 txMem call.checked.row
 
+/-- The selected retained edge transports the original interval and concrete
+equation, using that edge's own `SproutHistory` source, not a detached copy
+of a proof payload. -/
+theorem SproutProofAt.originalGroth16 (call : SproutProofAt p.blake path blockIndex rowIndex)
+    (history : SproutHistory p script path) (verified : call.row.LocalGroth16) :
+    call.row.OriginalGroth16 call.tx.authorization call.edge.source.raw :=
+  call.checked.originalGroth16 (call.source history) verified
+
 /-- Exact source authorization for the entire transaction's ordered inventory.
 The era and signing message come from the selected occurrence's own parent. -/
 theorem SproutProofAt.authorizationSource (call : SproutProofAt p.blake path blockIndex rowIndex)
@@ -96,7 +104,7 @@ structure SproutAssignment (native : HistoricalPrimitives) (circuit : CircuitMod
     (sha512 : Ed25519.Sha512) (blake : Blake2b256.Interpretation) (path : Path)
     (blockIndex rowIndex : Nat) where
   call : SproutProofAt blake path blockIndex rowIndex
-  proofAccepted : call.row.Accepted native
+  proofAccepted : call.row.AcceptedOrLocal native
   assignment : circuit.Assignment
   satisfies : circuit.Satisfies call.row.input assignment
   witness : Witness
@@ -117,7 +125,23 @@ theorem SproutProofAt.assign {blake native circuit sha512} {adapter : Ed25519Ada
       selected.call = call := by
   obtain ⟨assignment, witness, satisfies, projects, holds, _⟩ :=
     call.row.statement accepted extraction correspondence
-  exact ⟨⟨call, accepted, assignment, satisfies, witness, projects, holds, adapter, signature⟩, rfl⟩
+  exact ⟨⟨call, .inl accepted, assignment, satisfies, witness, projects, holds, adapter, signature⟩, rfl⟩
+
+/-- Use the exact locally verified call without a native proof verdict. The
+circuit correspondence remains a separate premise at this revision, key
+and packed statement. The resulting assignment is shared by all downstream
+value, commitment, authority and consumption consequences. -/
+theorem SproutProofAt.assignFromGroth16 {blake native circuit sha512} {adapter : Ed25519Adapter}
+    (call : SproutProofAt blake path blockIndex rowIndex)
+    (accepted : call.row.LocalGroth16)
+    (extraction : call.row.LocalExtracts circuit)
+    (correspondence : call.row.CircuitCorrespondence circuit)
+    (signature : adapter.Valid sha512 call.tx.authorization.input) :
+    ∃ selected : SproutAssignment native circuit sha512 blake path blockIndex rowIndex,
+      selected.call = call ∧ selected.adapter = adapter := by
+  obtain ⟨assignment, witness, satisfies, projects, holds, _⟩ :=
+    call.row.localStatement accepted extraction correspondence
+  exact ⟨⟨call, .inr accepted, assignment, satisfies, witness, projects, holds, adapter, signature⟩, rfl, rfl⟩
 
 /-- Start with the existing meaning of the reached transaction-signature
 adapter. The adapter may differ between creator and spender. -/

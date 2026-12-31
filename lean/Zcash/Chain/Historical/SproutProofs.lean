@@ -160,18 +160,16 @@ bind the remaining native premises. Neither opaque Sprout operation is among
 them, including on the newly published alternative suffix. -/
 theorem SproutHistory.residual {p script path} (prior : SproutHistory p script path)
     (primitives : HistoricalPrimitives)
-    (native : ∀ edge ∈ path.records, ∀ job receipt,
-      (job, receipt) ∈ edge.result.prepared.jobs.zip edge.result.receipts →
-      ¬ MixedBlockValidation.LocallyComparedTreeJob job.kind → SourceNativeJob primitives
+    (native : ∀ edge ∈ path.records, ∀ receipt ∈ edge.result.receipts,
+      ¬ MixedBlockValidation.LocallyComparedTreeJob receipt.job.kind → SourceNativeJob primitives
         (nextNativeContext edge.source.raw edge.before edge.result.prepared.block edge.result.prepared.era)
-        job receipt) :
-    ∀ edge ∈ path.records, MixedBlockValidation.ResidualSproutNativeMeanings primitives
+        receipt.job receipt) :
+    ∀ edge ∈ path.records, ∃ mode, MixedBlockValidation.ResidualSproutNativeMeanings primitives
       (nextNativeContext edge.source.raw edge.before edge.result.prepared.block edge.result.prepared.era)
-      edge.result.checked.scope edge.result.receipts := by
+      edge.result.checked.scope edge.result.receipts mode := by
   intro edge retained
   have source := (prior.edgeSource retained).1
   simpa using source.residual primitives (by simpa using native edge retained)
-
 /-- Successful rewind takes a cut of this exact path; it never obtains a tree
 or anchor image from the caller's handles. -/
 theorem SproutHistory.rewind {p script tip generation keys base} (prior : SproutHistory p script tip)

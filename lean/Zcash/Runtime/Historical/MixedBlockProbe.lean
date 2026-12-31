@@ -393,6 +393,12 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .joinSplitInputs (.localSignatureInvalid tx adapter input) =>
       { attributed tx ("complete", "joinsplit-signature") with
         detail := some (JoinSplitSignatures.signatureDetail tx adapter input) }
+  | .joinSplitInputs (.localGroth16Invalid tx index reason) =>
+      { attributed tx ("complete", "sprout-groth16") with detail := some (Json.mkObj
+          [("txIndex", toJson tx), ("joinSplitIndex", toJson index), ("checkError", toJson reason)]) }
+  | .joinSplitInputs (.localGroth16Disagreement tx index) =>
+      { attributed tx ("provider", "sprout-groth16-disagreement") with detail := some (Json.mkObj
+          [("txIndex", toJson tx), ("joinSplitIndex", toJson index)]) }
   | .joinSplitInputs (.proof tx index) =>
       { attributed tx ("provider", "joinsplit-inputs") with detail := some (toJson index) }
   | .joinSplitInputs .receipt => plain ("provider", "joinsplit-inputs")
