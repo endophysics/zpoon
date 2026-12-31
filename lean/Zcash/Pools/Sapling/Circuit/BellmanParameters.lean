@@ -148,6 +148,16 @@ private theorem zip_map_right (f : α → γ → δ) (g : β → γ) (xs : List 
     List.zipWith f xs (ys.map g) = List.zipWith (fun x y => f x (g y)) xs ys := by
   induction xs generalizing ys <;> cases ys <;> simp [*]
 
+/-- The generic ordered Groth16 accumulator uses the R1CS scalar field
+    and prepends the constant wire once. Arity is separate, as in
+    `Groth16Equation`. -/
+theorem icCombination_inputs_commitment (h : KeyMatches system s key) (inputs : List Fr) :
+    icCombination key.ic inputs =
+      G1.toPoint (commitG1 ((List.zipWith (· * ·) (1 :: inputs) (icScalars system s)).sum)) := by
+  unfold icCombination
+  rw [← zip_map_right _ G1.toPoint, h.ic, zip_map_right]
+  exact sum_commitments _ _
+
 /-- The selected verifier's conventional `icCombination` adds exactly one
     leading one, then pairs each explicit input with the corresponding
     QAP commitment. -/
