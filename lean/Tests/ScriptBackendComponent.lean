@@ -72,11 +72,21 @@ private def digestBoundary (backend : Backend) : IO Unit := do
   let [.attempt _, .verify trial observed _] := events
     | throw (IO.userError "ZIP 244 input did not reach ECDSA")
   let recorded ← batches.get
-  let some large := recorded.toList.flatten.find? (fun row => row.request.stage == .v5ScriptPubKeys)
-    | throw (IO.userError "missing selected previous-scripts digest")
-  require (large.request.input.size > Batch.maxInputBytes) "ZIP 244 aggregate did not cross the old input cap"
-  let .ok (.ready expected) ← ScriptDigest.messageM Backend.localBlake 9 2 tx previous 0 1 trial
+  require (recorded.any fun rows =>
+    match rows.dropWhile (fun row => row.request.stage != .v5Amounts) with
+    | amounts :: scripts :: sequences :: _ =>
+      amounts.request.input.size ≤ Batch.maxInputBytes &&
+      scripts.request.stage == .v5ScriptPubKeys && scripts.request.input.size > Batch.maxInputBytes &&
+      sequences.request.stage == .v5Sequence && sequences.request.input.size ≤ Batch.maxInputBytes
+    | _ => false) "expected a regular / streamed / regular ZIP 244 frontier"
+  let reference ← IO.mkRef #[]
+  let localExchange := fun requests => do
+    let replies ← Backend.localBlake requests
+    reference.modify (·.push replies)
+    return replies
+  let .ok (.ready expected) ← ScriptDigest.messageM localExchange 9 2 tx previous 0 1 trial
     | throw (IO.userError "local ZIP 244 reference failed")
+  require (recorded == (← reference.get)) "mixed physical batches changed reply order, identity or digest"
   require (observed == expected.val) "streamed ZIP 244 digest differs from the original schedule"
 
 public def main (args : List String) : IO UInt32 := do

@@ -166,29 +166,17 @@ theorem checkM_sound (hash : Interpretation) (exchange : List Batch.Request → 
       simp [checkM, one] at ok
       simp [check, first, ih ok]
 
-/-- Staged availability bounds actual primitive preimages, not native proof
-validity. The local pure checker has no provider input limit. -/
-def Budget (hash : Interpretation) (prepared : Prepared) (projection : MixedBlockProjection.Projection)
-    (r : Receipt) : Prop :=
-  ∀ source, select prepared projection r.job = some source →
-    ScriptZip.Ready hash (.v4 source.transaction) source.context
-
 private theorem messageM_complete (hash : Interpretation) (exchange : List Batch.Request → List Batch.Reply)
-    (truth : ∀ req, Batch.Truthful hash req (exchange req)) (job : Nat) (source : Occurrence)
-    (budget : ScriptZip.Ready hash (.v4 source.transaction) source.context) :
+    (truth : ∀ req, Batch.Truthful hash req (exchange req)) (job : Nat) (source : Occurrence) :
     messageM (m := Id) exchange job source = message hash source := by
-  obtain ⟨digest, staged, exactDigest⟩ := ScriptZip.digestM_progress hash exchange truth job source.job.txIndex
-    signingRequest (.v4 source.transaction) source.context budget
-  have pureDigest : message hash source = .ok digest := by
-    cases h : V4.digest hash source.transaction source.context <;>
-      simp [ScriptZip.digest, message, h] at exactDigest ⊢
-    exact exactDigest
-  simp [messageM, staged, pureDigest]
+  have exactDigest := ScriptZip.digestM_eq hash exchange truth job source.job.txIndex
+    signingRequest (.v4 source.transaction) source.context
+  cases h : V4.digest hash source.transaction source.context <;>
+    simp [messageM, exactDigest, ScriptZip.digest, message, h, stageError]
 
 theorem checkOneM_refines (hash : Interpretation) (exchange : List Batch.Request → List Batch.Reply)
     (truth : ∀ req, Batch.Truthful hash req (exchange req)) (job : Nat)
-    (prepared : Prepared) (projection : MixedBlockProjection.Projection) (r : Receipt)
-    (budget : Budget hash prepared projection r) :
+    (prepared : Prepared) (projection : MixedBlockProjection.Projection) (r : Receipt) :
     checkOneM (m := Id) exchange job prepared projection r = checkOne hash prepared projection r := by
   cases site : selectObservation prepared projection r with
   | error e => simp [checkOneM, checkOne, site]
@@ -197,23 +185,20 @@ theorem checkOneM_refines (hash : Interpretation) (exchange : List Batch.Request
     | none => simp [checkOneM, checkOne, site]
     | some obs =>
       obtain ⟨source, observed⟩ := obs
-      have ready := budget source (observation_selected site).1
       cases built : buildFields Coordinates.group source (observed.spends.map (·.inputs))
           (observed.outputs.map (·.inputs)) with
       | error e => simp [checkOneM, checkOne, site, buildPlanM, buildPlan, built]
       | ok f =>
-        have same := messageM_complete hash exchange truth job source ready
+        have same := messageM_complete hash exchange truth job source
         cases msg : message hash source <;> simp [checkOneM, checkOne, site, buildPlanM, buildPlan, built, same, msg]
 
-/-- Constructive success of both builders on represented rows and adequate
-hash budgets. No provider batch observation or proof verdict is needed. -/
+/-- Constructive success of both builders on represented rows with truthful
+typed hash replies. No proof verdict is needed. -/
 theorem buildPlanM_constructible (g : GroupOps) (hash : Interpretation)
     (exchange : List Batch.Request → List Batch.Reply)
     (truth : ∀ req, Batch.Truthful hash req (exchange req)) (job : Nat)
     {prepared projection raw} {source : Occurrence} (site : source.Original prepared projection raw)
-    (domain : Domain g source)
-    (budget : ∀ plan, ScriptZip.plan (.v4 source.transaction) source.context = .ok plan →
-      Staged.WithinLimit hash plan) :
+    (domain : Domain g source) :
     ∃ plan : Plan, SourcePlan g hash source plan ∧
       buildPlan g hash source (plan.spends.map fun i => i.instanceValues.map Fin.val)
         (plan.outputs.map fun i => i.instanceValues.map Fin.val) = .ok plan ∧
@@ -221,7 +206,7 @@ theorem buildPlanM_constructible (g : GroupOps) (hash : Interpretation)
         (plan.outputs.map fun i => i.instanceValues.map Fin.val) = .ok plan := by
   obtain ⟨plan, derived, purePlan⟩ := buildPlan_complete g hash site domain
   have message := (message_iff site.wire).mpr derived.message
-  have staged := (messageM_complete hash exchange truth job source ⟨site.contextValid, budget⟩).trans message
+  have staged := (messageM_complete hash exchange truth job source).trans message
   exact ⟨plan, derived, purePlan, by
     have fields := buildFields_exact derived.toSourceFields
     have fieldsExact : buildFields g source (plan.spends.map fun i => i.instanceValues.map Fin.val)
@@ -230,19 +215,17 @@ theorem buildPlanM_constructible (g : GroupOps) (hash : Interpretation)
 
 theorem checkM_refines (hash : Interpretation) (exchange : List Batch.Request → List Batch.Reply)
     (truth : ∀ req, Batch.Truthful hash req (exchange req)) (job : Nat)
-    (prepared : Prepared) (projection : MixedBlockProjection.Projection) (rs : List Receipt)
-    (budgets : ∀ r ∈ rs, Budget hash prepared projection r) :
+    (prepared : Prepared) (projection : MixedBlockProjection.Projection) (rs : List Receipt) :
     checkM (m := Id) exchange job prepared projection rs = check hash prepared projection rs := by
   induction rs with
   | nil => rfl
   | cons r rs ih =>
-    have first := checkOneM_refines hash exchange truth job prepared projection r (budgets r (by simp))
-    have rest := ih (fun r mem => budgets r (by simp [mem]))
-    cases h : checkOne hash prepared projection r <;> simp [checkM, check, first, h, rest]
+    have first := checkOneM_refines hash exchange truth job prepared projection r
+    cases h : checkOne hash prepared projection r <;> simp [checkM, check, first, h, ih]
 
 theorem checkLocal_refines (job : Nat) (prepared : Prepared) (projection : MixedBlockProjection.Projection)
-    (rs : List Receipt) (budgets : ∀ r ∈ rs, Budget hash prepared projection r) :
+    (rs : List Receipt) :
     checkM (m := Id) (Batch.ideal hash) job prepared projection rs = checkLocal prepared projection rs :=
-  checkM_refines hash (Batch.ideal hash) (Batch.ideal_truthful hash) job prepared projection rs budgets
+  checkM_refines hash (Batch.ideal hash) (Batch.ideal_truthful hash) job prepared projection rs
 
 end Zcash.Validation.Historical.SaplingV4

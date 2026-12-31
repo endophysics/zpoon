@@ -175,7 +175,7 @@ private def streamBlake (backend : Backend) (r : Batch.Request) (offset : Nat) :
     IO Batch.Reply := do
   let rows ← exchange backend [streamWire r offset]
   if _h : streamEnd r offset < r.input.size then
-    unless rows[0]! == .null do failure .protocol "unexpected incremental BLAKE result"
+    unless (match rows[0]! with | .null => true | _ => false) do failure .protocol "unexpected incremental BLAKE result"
     streamBlake backend r (streamEnd r offset)
   else
     return ⟨r, ← resultBytes rows[0]! 32⟩
