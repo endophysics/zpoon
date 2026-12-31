@@ -6,6 +6,34 @@ open Zcash.Runtime.NU8Capacity Zcash.Runtime.NU8ResourceTransport
 
 open Zcash.Runtime.NU8Capacity.Selection
 
+open Zcash.Validation.Historical Zcash.Runtime.Historical Zcash.Pools.Transparent.Script in
+open Zcash.Runtime.NU8HistoricalScriptContexts in
+/-- On the historical prefix, a native response resumes the reached hash
+at its exact original site. Neither frame fit nor a successful `Backend.call`
+is a premise. The selected primitive service still owns delivery and bytes. -/
+theorem prefix_hash_turn {sha raw projection prepared j tx input wire events verdict} {coin : Output}
+    (source : MixedBlockProjection.Source sha Zcash.Primitives.Blake2b256.Model.hash
+      ⟨raw, 0, raw.size⟩ projection)
+    (selected : ScriptExecution.selected projection prepared j = some tx)
+    (selectedInput : tx.supported.inputs[input]? = some wire)
+    (run : VM.Evaluation (ScriptExecution.context tx input wire) (wire.scriptSig.extract tx.bytes)
+      coin.scriptPubKey events verdict) {ordinal site algorithm bytes output}
+    (reached : events[ordinal]? = some (.hash site algorithm bytes output))
+    (job : Nat) (bounded : job < 2 ^ 64) (height : j.height < 2 ^ 64)
+    (profile : Zcash.Primitives.Sha256.Digest)
+    (owner : j.profileSha256 = Protocol.hexOfBytes profile.val)
+    (backend : ScriptBackend.Backend) :
+    let ctx := eventContext (origin j) job j.txIndex (ScriptExecution.version tx) tx.branch input ordinal
+    let pending := VM.Event.hash site algorithm bytes .empty
+    ScriptBackend.FrameFits [ScriptBackend.eventWire ctx pending] ∧
+      ∀ result w t, ScriptBackend.nativeEventExchange backend ctx pending w = .ok #[result] t →
+        ScriptBackend.decodeResult algorithm.width result = .ok output →
+        backend.call ctx pending w = .ok (.hash site algorithm bytes output) t := by
+  have fit := Zcash.Runtime.NU8HistoricalScriptCapacity.prefix_ordinary_site source selected
+    selectedInput run reached job bounded height profile owner
+  exact ⟨ScriptBackend.event_fits_frames fit.1,
+    fun _ _ _ delivered decoded => ScriptBackend.call_hash_complete fit.1 delivered decoded⟩
+
 /-- The selected individual constructors cover the source inventory at
 these exact occurrences. Even a locally checked job needs no assumed
 successful collector or result from a previously issued attempt. -/

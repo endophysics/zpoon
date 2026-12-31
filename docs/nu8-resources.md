@@ -56,7 +56,12 @@ and journal, not an earlier empty lifetime.
 
 The replacement contract starts at or after the last checked historical
 predecessor and uses both the fresh activation and modern edges. A
-historical-only edge uses the separate historical checker. Configured
+historical-only edge uses the separate historical checker. Its reached
+`ScriptTrace.answer` sites have their own bounds in
+`NU8HistoricalScriptCapacity`: ordinary hashes, the residual HASH160 step,
+the extra pre-Overwinter signing preimage and the final verify. The
+`NU8Capacity` client resumes the native hash from its associated reply.
+These are per-site results, not a second whole-history theorem. Configured
 quotas, finite owner coordinates, provider termination, kernel/host
 behavior, spool availability and the output sink remain independent
 operating conditions. A valid transition is not evidence that any of
