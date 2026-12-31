@@ -31,16 +31,24 @@ consensus predicates. A logical bound is not an allocator or latency guarantee.
 `Selection.publish_recorded_source` applies the actual saved-command
 and budget checks to an itinerary beginning at the checked predecessor.
 It charges nomination, ticket reads, rewind and settlement even with no
-new block. Each reached modern worker is priced at its own parent. Budget
+new block. A historical dispatch costs one historical check and the original
+source bytes, in addition to its spool row. A failed dispatch is included,
+not its unvisited suffix. `PublicationDispatch.budget` gives the existing
+replacement budget on the reached parents, not a second invocation.
+Each reached modern worker is priced at its own parent. Budget
 the selected native payloads (including owner information), retained typed
 evidence, any parallel packet files, and each mandatory spool append.
 `Selection.publish_recorded_money` joins publication with the selected
-opening and charged-history laws, then delivers the full report on that
-same installed result. Measurement and delivery require a stable snapshot
+opening laws, then delivers the full report on that same installed result.
+`conditional_publication_money` and `audit_publication_money` use the actual
+recorded validator return (including its end world), the session's batch
+owner and the replay root. Given the owner timeline, reached retirement
+frames and primitive laws, they retain paid entries and cumulative debits.
+`conditional_retry` includes the stopped attempt and stale command on that
+owner; stale submission visits no worker. Measurement and delivery require a stable snapshot
 and the same ordered document fragments. The CLI reports public monetary
 coordinates, not opened witnesses. The measured extent pays for the
 actual frame sizes.
-
 Startup uses the configured genesis and file owner. Publication starts at
 the retained common ancestor, including a cut before activation. Both require fresh
 rounds, reference ownership, available provider calls, sufficient configured
@@ -63,14 +71,21 @@ The [NU8Capacity client](../examples/downstream/NU8Capacity.lean) composes a
 historical edge directly with activation and uses mixed itineraries for
 installed monetary publication. Empty tails need no settlement premise:
 `RetainedSettlement.matches` derives original-sequence and consensus-image
-agreement from registration, the actual rewind, canonical source steps on
-both paths and the one-step uniqueness law. These are assumptions about
-prior history and primitive meanings, not a second successful replay.
+agreement from registration, the actual rewind and the same source inputs
+at each rank. In the historical phase these include the selected receipt
+mode, prepared scope and ordered residual receipts. A changed Sprout
+frontier is a different source, even at the same bytes and time. A local
+Sapling or Action tip need not have native receipts for omitted jobs.
+Modern ranks fix the original prescription inputs, not child trees or cache;
+these follow from the common parent and canonical construction. A replay
+may have fresh job and generation numbers.
 
 The historical path uses the original commitment preflight and selected
-receipt policy. It requires valid source receipts, local authorization
-evidence where configured, primitive delivery at the reached frontiers,
-trace ownership and exact replay of retained replies. The separate
+receipt policy. The selected fold, pure component checks, tree and history
+preflights and independent digest limits establish the guarded reference
+finish. Local authorization evidence where configured, primitive delivery
+at the reached frontiers and exclusive ownership of the capture cells are
+separate requirements. The separate
 [NativeScriptCapacity client](../examples/downstream/NativeScriptCapacity.lean)
 uses the checked parent UTXO history and actual VM event to bound both the
 signing coordinate and the complete ordered input, including prior scripts.
