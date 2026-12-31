@@ -1,5 +1,4 @@
 import Zcash.Runtime.Historical.MonetaryPublication
-import Zcash.Runtime.Historical.StateRecoveryPublication
 
 namespace Downstream.MonetaryPublication
 

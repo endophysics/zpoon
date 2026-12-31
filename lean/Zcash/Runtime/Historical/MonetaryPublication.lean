@@ -2,7 +2,7 @@
 import Zcash.Chain.Historical.Monetary
 import Zcash.Chain.Historical.Monetary.ActionLocal
 import Zcash.Runtime.Historical.LocalPublication
-import Zcash.Runtime.Historical.StatePublication
+import Zcash.Runtime.Historical.StateRecoveryPublication
 
 namespace Zcash.Runtime.Historical.BranchProbe
 
