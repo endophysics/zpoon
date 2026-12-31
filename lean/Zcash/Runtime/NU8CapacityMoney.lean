@@ -1,4 +1,5 @@
-import Zcash.Runtime.NU8SelectedSource
+import Zcash.Runtime.NU8HistoricalDelivery
+import Zcash.Runtime.NU8HistoricalPrefixAttemptCapacity
 import Zcash.Runtime.NU8HistoricalScriptCapacity
 import Zcash.Experimental.NU8.Monetary.PublicationSelection
 
@@ -10,19 +11,21 @@ open Zcash.Experimental.NU8.Parallel.SpendBatch (TranscriptBad OwnedEntry)
 worker when that is the validator. Opening laws are for the reached
 original offers, not a second validation or differently selected witness. -/
 theorem selected_monetary {m p book key s} {v : Selection.Validators IO} {boundary : Boundary m p}
-    (selected : At (Selection.publishM v book key) s (fun result _ => result.status = .published))
+    {keep : Selection.Result → World → Prop}
+    (selected : At (Selection.publishM v book key) s
+      (fun result t => result.status = .published ∧ keep result t))
     (rules : SelectionLaws boundary v (publicationInputs book))
     (current : SelectedSpine boundary book.current.session book.current.active)
     (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
     (safe : ∀ result t, Selection.publishM v book key s = .ok result t →
       ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
-    At (Selection.publishM v book key) s (fun result _ =>
+    At (Selection.publishM v book key) s (fun result t => result.status = .published ∧ keep result t ∧
       (∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
         PublicationReplay v book key result current out) ∧
       ∀ tip ∈ Selection.eligible book, Nonempty (SelectedReadback boundary book.current.session tip.path)) := by
-  obtain ⟨result,t,ran,success⟩ := selected
+  obtain ⟨result,t,ran,success,kept⟩ := selected
   obtain ⟨_,replay,eligible⟩ := selectedPublication rules current contenders ran success (safe result t ran)
-  exact ⟨result,t,ran,replay,eligible⟩
+  exact ⟨result,t,ran,success,kept,replay,eligible⟩
 
 /-- An operational refusal before publication has the same selected monetary
 path, even though its validation prefix and the external batch owner can
@@ -63,17 +66,18 @@ theorem publish_recorded_money {m params root paid tip ss line budget s live sup
     (noConflict : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
     (actionMode : NU8AttemptCapacity.ActionMode e.providers e.action)
     (effects : NU8AttemptCapacity.Effects e.providers live)
+    (historical : HistoricalEdgeSupply)
+    (historicalDelivery : HistoricalDelivery m (e.validators (ss.book.current.generation + budget))
+      (ss.book.current.generation + budget) historical live host)
+    (settlement : RetainedSettlement m root ss.book tip)
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
-      Itinerary (e.validators (ss.book.current.generation + budget))
+      Itinerary (e.validators (ss.book.current.generation + budget)) historical
         (EdgeSupply e (ss.book.current.generation + budget) m deterministic effects.refs (host .attemptSpoolBytes))
-        tip.path ⟨base,ss.book.current.generation,ss.book.current.session⟩
+        ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)
     (retained : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base → deterministic → base.image.batchEntries = [])
-    (facts : let v := e.validators (ss.book.current.generation + budget)
-             ∀ result t, publishM v ss.book (ticket ss.book tip) s = .ok result t →
-               ∀ call a w, LiveBook.PublishCall v ss.book (ticket ss.book tip) s t call a w → call.Facts m paid)
     (initial : live s) {installed invocation}
     (output : ReportSupply e ss line (ticket ss.book tip) budget true s installed replay invocation host)
     (laws : SelectionLaws boundary (e.validators (ss.book.current.generation + budget)) (publicationInputs ss.book))
@@ -91,7 +95,7 @@ theorem publish_recorded_money {m params root paid tip ss line budget s live sup
         ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
           PublicationReplay v ss.book (ticket ss.book tip) result current out) := by
   obtain ⟨_,committed,selected⟩ := publish_recorded_source e replay command domain operatorRoom budgetRoom
-    cover ready noConflict actionMode effects sources retained facts initial
+    cover ready noConflict actionMode effects historical historicalDelivery settlement sources retained initial
   have safe : ∀ result t, publishM (e.validators (ss.book.current.generation + budget))
       ss.book (ticket ss.book tip) s = .ok result t →
         ¬ TranscriptBad ((LiveBook.entries ss.book result).map OwnedEntry.observation) := by
@@ -104,7 +108,12 @@ theorem publish_recorded_money {m params root paid tip ss line budget s live sup
       rw [LiveBook.entries,clean chosen,List.nil_append,List.flatMap_eq_nil_iff.mpr eligibleClean,List.map_nil]
       rintro ⟨_,member,_⟩
       exact List.not_mem_nil member
-  have money := selected_monetary (selected.weaken fun _ _ h => h.2.1) laws current eligibleSpines safe
+  have money := selected_monetary
+    (keep := fun result _ =>
+      (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ host (.work axis)) ∧
+      (deterministic → result.book.current.active.image.batchEntries = []))
+    (selected.weaken fun _ _ ⟨_,ok,_,_,admin,clean,_⟩ => ⟨ok,admin,clean⟩)
+    laws current eligibleSpines safe
   have room : (ticket ss.book tip).withinCapacity (ss.capacityFor (ticket ss.book tip)) = true := by
     rcases operatorRoom with auto | ⟨n,selected,enough⟩
     · exact capacity_default ss tip auto
@@ -118,8 +127,7 @@ theorem publish_recorded_money {m params root paid tip ss line budget s live sup
       PublicationReplay (e.validators (ss.book.current.generation + budget)) ss.book
         (ticket ss.book tip) result current out
   have served := serve_publication (post := post) command room
-    ((At.unique selected money).weaken (fun _ _ h =>
-      ⟨h.1.2.1,h.1.2.2.2.2.1,h.1.2.2.2.2.2.1,h.2.1⟩)) output
+    (money.weaken fun _ _ ⟨ok,⟨admin,clean⟩,replayed,_⟩ => ⟨ok,admin,clean,replayed⟩) output
   exact ⟨committed,served.weaken fun _ _ ⟨r,⟨admin,clean,money⟩,next,_⟩ =>
     ⟨r,next,admin,clean,money⟩⟩
 

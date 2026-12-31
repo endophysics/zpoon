@@ -41,7 +41,8 @@ and the same ordered document fragments. The CLI reports public monetary
 coordinates, not opened witnesses. The measured extent pays for the
 actual frame sizes.
 
-The contract starts at a checked historical predecessor. It requires fresh
+Startup uses the configured genesis and file owner. Publication starts at
+the retained common ancestor, including a cut before activation. Both require fresh
 rounds, reference ownership, available provider calls, sufficient configured
 quotas, and a working spool and sink. Deadline confirmation concerns only
 the returned worker call. Conditional claims use the reached validation exit
@@ -49,23 +50,35 @@ and journal, not an earlier empty lifetime.
 
 | Selected validation mode | Reached producers | Capacity and monetary boundary |
 |---|---|---|
-| Individual, serial (default) or `--parallel` | `WorkerInputs.delivered` follows the selected Script/PQ, mixed-authorization and recovery producers. Spent scripts come from the resolved parent, not the current block's byte count. | Source VM events and coordinates bound the Script primitive frames. The native tree channels use the checked compression request and its canonical echoed reply. Parallel execution additionally needs the pool and its speculative retained results. Individual edges contribute no conditional entries. |
+| Individual, serial (default) or `--parallel` | `WorkerInputs.delivered` follows the selected Script/PQ, mixed-authorization and recovery producers. Spent scripts come from the resolved parent, not the current block's byte count. | Source VM events and coordinates bound the Script primitive frames. The native tree channels use the checked compression request and its canonical echoed reply. Parallel execution needs isolated backend ownership, dispatch, joins and cleanup for issued tasks. Source VM runs and reached primitive replies determine the samples; quota accounting includes speculative rows. Individual edges contribute no conditional entries. |
 | `--spend-batch audit` | `BatchWorkerInputs.delivered` uses the reached serial or pooled Script/recovery producers and the funded wire. Native authorization retains proof and Binding for eligible groups; local Action authorization uses its local proof/Binding and the selected ordered SpendAuth audit. | Uses the same tree and Script guards as individual validation. The owner needs remaining tickets and individual quota; the audit mode at reached native group starts must agree with the selection. Strict edges contribute no conditional entries. Monetary publication needs no bad-event exclusion when its retained cut and eligible contenders are also free of conditional entries. |
 | `--spend-batch conditional` | Same reached batch producers and owner, with conditional positives or funded ordered fallback. | Wire admission and remaining owner credit are established before use; spent credits are not restored on failure or rewind. Monetary publication retains the bad-event qualification over the installed and eligible paths. |
 | Local/native/comparison choices | Header and recovery follow their selected Lean, native or comparison arms; local Pedersen or Sinsemilla replaces its own tree exchange. Local Sapling uses its original proof rows; RedJubjub compares signatures with native evidence. The CLI RedPallas observer checks the reached comparison gate; an eligible native batch compares Binding only. Complete local Action authorization is an alternative to RedPallas comparison, not a way to skip that comparison. | Local Script ownership needs the same checked event shape but no child for the owned operation; native or comparison arms still require their reached services and agreeing primitive meanings. Unsupported selector combinations are not claimed. |
 
-The replacement contract starts at or after the last checked historical
-predecessor and uses both the fresh activation and modern edges. A
-historical-only edge uses the separate historical checker. Its reached
-`ScriptTrace.answer` sites have their own bounds in
-`NU8HistoricalScriptCapacity`: ordinary hashes, the residual HASH160 step,
-the extra pre-Overwinter signing preimage and the final verify. The
-`NU8Capacity` client resumes the native hash from its associated reply.
-These are per-site results, not a second whole-history theorem. Configured
-quotas, finite owner coordinates, provider termination, kernel/host
-behavior, spool availability and the output sink remain independent
-operating conditions. A valid transition is not evidence that any of
-those services is available.
+`replayTo_historical_complete` follows the startup file loop, including
+parsed advances, generation checks, singleton switches, end-of-file and
+cleanup. `historical_delivery` uses the recorded historical checker before
+activation, including its selected local trees, deadline and priced spool.
+The [NU8Capacity client](../examples/downstream/NU8Capacity.lean) composes a
+historical edge directly with activation and uses mixed itineraries for
+installed monetary publication. Empty tails need no settlement premise:
+`RetainedSettlement.matches` derives original-sequence and consensus-image
+agreement from registration, the actual rewind, canonical source steps on
+both paths and the one-step uniqueness law. These are assumptions about
+prior history and primitive meanings, not a second successful replay.
+
+The historical path uses the original commitment preflight and selected
+receipt policy. It requires valid source receipts, local authorization
+evidence where configured, primitive delivery at the reached frontiers,
+trace ownership and exact replay of retained replies. The separate
+[NativeScriptCapacity client](../examples/downstream/NativeScriptCapacity.lean)
+uses the checked parent UTXO history and actual VM event to bound both the
+signing coordinate and the complete ordered input, including prior scripts.
+This covers Script signing, **not** an increased cap on an unrelated
+nonlocal Sapling authorization digest. That route still requires its own
+16 MiB per-message bound. The historical prefix is conditional on those
+independent gates; heap, finite identifiers, provider termination, spool
+space and output availability remain operational assumptions.
 
 | Control | Effect on the live route |
 |---|---|

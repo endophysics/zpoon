@@ -136,6 +136,31 @@ theorem interrupted_output {publish : IO α} {report : α → IO Unit} {world : 
       Zcash.Runtime.NU8Report.publishThenReport publish report world = .error e u :=
   report_stopped ran closed
 
+open Zcash.Runtime Zcash.Runtime.NU8AttemptCapacity Zcash.Runtime.NU8ScriptSupply in
+open Zcash.Runtime.NU8ParallelScriptOwnership (LocalTask) in
+open Authorization in
+/-- The issued nonempty pool reaches its sample from a VM run, local task
+ownership and reached primitive responses, not from a predicted task result. -/
+theorem pooled_old_input {live id origin prepared r path profile pool j row prim s cap}
+    (ctx : Contexts id origin prepared r) (planned : OldScript.plan prepared = .ok [j])
+    (source : OldScript.InputSource Zcash.Primitives.Blake2b256.Model.hash prim j row)
+    (wave : Wave live pool "old" [j] oldPosition
+      (fun j => NU8ParallelVM.oldSample path origin prepared.request.parameters.job j profile) cap)
+    (owner : LocalTask path profile (wave.ready j))
+    (turn : ∀ backend observed, owner.Opened backend observed → ∀ i e, row.events[i]? = some e →
+      FramedPrimitive (owner.owned backend observed) backend
+        (NU8OldScript.eventContext origin prepared.request.parameters.job j i) e)
+    (width : 0 < pool.plan.owner.limits.workers) (hs : live s)
+    (enough : cap = 0 ∨ oldNeed ⟨Legacy.binding prepared.flight.context.profile prepared.request,[row]⟩ ≤ cap) :
+    At (NU8ParallelPool.run pool "old" [j] oldPosition
+      (fun j => NU8ParallelVM.oldTask path origin prepared.request.parameters.job j profile) cap) s
+      (fun out t => live t ∧ ∃ rows, out = .ok rows ∧
+        let b := Legacy.binding prepared.flight.context.profile prepared.request
+        NU8ParallelVM.oldPrefix b cap rows = .ok ⟨b,[row]⟩) := by
+  refine (old_singleton ctx planned source wave owner turn width hs).weaken ?_
+  rintro _ _ ⟨rfl,done⟩
+  exact ⟨done,_,rfl,(old_singleton_prefix _ _ _).trans (if_pos enough)⟩
+
 open Zcash.Experimental.NU8.Selection Monetary
 
 /-- A failed speculative suffix can have reached several private installs.
@@ -160,6 +185,23 @@ theorem failed_replacement_keeps_money {m p book key tip base s t stop} {v : Val
 
 open Parallel.SpendBatch
 
+/-- A historical occurrence followed immediately by activation. The second
+source and its price are attached to the first actual installed child. -/
+theorem historical_then_activation {m e limit live c x y s price next after}
+    (refs : Zcash.Runtime.NU8AttemptCapacity.References live) (disk : Nat)
+    (lane : route c.active.image = .ok .historical)
+    (first : HistoricalEdges e limit m live disk c x s price after)
+    (empty : y.block.receipts.isEmpty = true)
+    (second : ∀ (ok : Checked c x) t, checkM (e.validators limit) c x s = .ok (.ok ok) t →
+      after ok.image.past → route (install ok).active.image = .ok .activation ∧
+        ∃ post, EdgeSupply e limit m True refs disk (install ok) y t next post) :
+    Itinerary (e.validators limit) (HistoricalEdges e limit m live disk)
+      (EdgeSupply e limit m True refs disk) c [x,y] s (serial price next) := by
+  refine .historical lane first (fun _ _ => next) (fun _ _ => Covers.refl _) ?_
+  intro ok t reached past
+  obtain ⟨activation,post,services⟩ := second ok t reached past
+  exact .single (.inl activation) empty services
+
 /-- At the automatic replay limit, individual and strict-audit edges can
 publish the exact monetary snapshot without a probabilistic exclusion.
 The retained cut and eligible contenders cannot contain conditional rows. -/
@@ -172,18 +214,17 @@ theorem covered_publication_money {m params root paid tip ss line budget s live 
     (compatible : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
     (mode : Zcash.Runtime.NU8AttemptCapacity.ActionMode e.providers e.action)
     (effects : Zcash.Runtime.NU8AttemptCapacity.Effects e.providers live)
+    (settlement : RetainedSettlement m root ss.book tip)
     (inputs : Resources.RouteCapacity.Vector) (funded : Covers inputs (publicationNeed line ss.book tip demand))
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
       Itinerary (e.validators (ss.book.current.generation + budget))
-        (EdgeSupply e (ss.book.current.generation + budget) m True effects.refs (inputs .attemptSpoolBytes)) tip.path
+        (HistoricalEdges e (ss.book.current.generation + budget) m live (inputs .attemptSpoolBytes))
+        (EdgeSupply e (ss.book.current.generation + budget) m True effects.refs (inputs .attemptSpoolBytes))
         ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)
     (historicalCut : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base → base.image.recent = [])
-    (facts : let v := e.validators (ss.book.current.generation + budget)
-             ∀ result t, publishM v ss.book (ticket ss.book tip) s = .ok result t →
-               ∀ call a w, LiveBook.PublishCall v ss.book (ticket ss.book tip) s t call a w → call.Facts m paid)
     (initial : live s) {installed invocation}
     (output : ReportSupply e ss line (ticket ss.book tip) budget true s installed replay invocation inputs)
     (laws : SelectionLaws boundary (e.validators (ss.book.current.generation + budget)) (publicationInputs ss.book))
@@ -200,10 +241,18 @@ theorem covered_publication_money {m params root paid tip ss line budget s live 
         ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
           PublicationReplay v ss.book (ticket ss.book tip) result current out) := by
   obtain ⟨committed,served⟩ := publish_recorded_money e replay command domain (.inl auto) budgetRoom
-    funded ready compatible mode effects sources
-    (fun base cut _ => by simp [Image.batchEntries,historicalCut base cut]) facts initial
+    funded ready compatible mode effects _ (historical_delivery m e _ effects.refs) settlement sources
+    (fun base cut _ => by simp [Image.batchEntries,historicalCut base cut]) initial
     output laws current eligibleSpines (.deterministic trivial eligibleClean)
   exact ⟨committed,served.weaken fun _ _ ⟨r,next,admin,clean,money⟩ =>
     ⟨r,next,admin,clean trivial,money⟩⟩
+
+#print axioms pooled_old_input
+#print axioms historical_then_activation
+#print axioms historical_delivery
+#print axioms replayTo_historical_complete
+#print axioms publish_empty_replacement
+#print axioms publish_activation_replacement
+#print axioms covered_publication_money
 
 end NU8CapacityConsumer
