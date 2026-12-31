@@ -97,6 +97,34 @@ theorem pedersen_joint_installation {p providers extended profile localSprout li
       (fun _ => pedersenState_authorizer enabled) (fun _ => sprout) laws before contenders ran success
   exact ⟨common, fresh, suffix, fun e mem => ⟨(seen e mem).2, (seen e mem).2.monetary⟩⟩
 
+/-- Local Sapling does not select local Action. The returned Pedersen worker
+publishes the canonical trees and an installed-scope Sapling inventory from
+one replay, without a local Action verifier law. -/
+theorem pedersen_sapling_installation {p providers extended profile localSprout keys limit book key result}
+    (mode : providers.actionMode = .native) (selected : providers.localSapling = some keys)
+    (trees : providers.state.trees = true) (sprout : providers.localSprout = true)
+    (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
+    (sinsemilla : p.sinsemilla = LocalTrees.sinsemilla) (pedersen : p.pedersen = LocalTrees.pedersen)
+    (laws : StateIOExchanges p providers (replayBackend providers
+      (withPedersenChecks none profile localSprout providers.receiptMode ∘
+        withState providers.state providers.receiptMode ∘ extended)))
+    (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
+    (ran : Returned (publishRetained providers limit
+      (withPedersenChecks none profile localSprout providers.receiptMode ∘
+        withState providers.state providers.receiptMode ∘ extended) book key) result)
+    (success : result.status = .published) :
+    ∃ common fresh, Suffix common fresh result.book.current.active ∧
+      ∀ e ∈ fresh, ∃ tree : LocalTrees.Result e.result.checked.scope,
+        LocalTrees.Source e.result.checked.scope tree ∧ TreeInstallation tree e.result ∧
+          ∃ inventory, SaplingGroth16.checkLocal keys e.result.checked.scope = .ok inventory := by
+  have enabled : providers.state.enabled = true := by simp [Mode.enabled, trees]
+  obtain ⟨_, common, fresh, _, _, _, _, suffix, _, _, seen⟩ :=
+    publishRetained_state_sapling_of_authorizer mode selected
+      (fun _ => pedersenState_authorizer enabled) (fun _ => sprout) laws contenders ran success
+  refine ⟨common, fresh, suffix, fun e mem => ?_⟩
+  obtain ⟨scope, tree, rfl, source, caches⟩ := (seen e mem).1.trees trees hash sinsemilla pedersen
+  exact ⟨tree, source, caches, (seen e mem).2⟩
+
 /-- Local computation may fail without any effect on the incumbent or the
 eligible contenders; no partially advanced frontier is published. -/
 theorem refused_local_replay {providers realize limit book key result}

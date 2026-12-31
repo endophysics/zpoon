@@ -51,7 +51,8 @@ theorem pure_returns {failure : Type} {a b : α} : Returns (failure := failure) 
 /-- The live attempt obtained its backend from the configured provider and
 ran the selected validator with the realized backend. In particular neither
 a caught IO exception nor an exhausted budget can produce a checked child. -/
-theorem attemptWith_local_returned {p limit realize c x ok} (localMode : p.actionMode ≠ .native)
+theorem attemptWith_selectedLocal_returned {p limit realize c x ok}
+    (selected : (p.actionMode != .native || p.localSapling.isSome) = true)
     (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
     ∃ original, Returned (backend p) original ∧
       Returns (validateLocalProofsM p.checkAction p.actionMode p.localSapling
@@ -71,10 +72,6 @@ theorem attemptWith_local_returned {p limit realize c x ok} (localMode : p.actio
     · rename_i result w entered
       cases ran
       obtain ⟨b,u,host,after⟩ := returned_bind entered
-      have selected : (p.actionMode != .native || p.localSapling.isSome) = true := by
-        cases mode : p.actionMode with
-        | native => exact False.elim (localMode mode)
-        | localOnly | fullLocal | compare => rfl
       simp only [selected, ↓reduceIte] at after
       obtain ⟨out,v,validate,done⟩ := returned_bind after
       cases out with
@@ -99,6 +96,16 @@ theorem attemptWith_local_returned {p limit realize c x ok} (localMode : p.actio
       obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
       cases (EST.Out.ok.inj ran).1
       simp at eq
+
+theorem attemptWith_local_returned {p limit realize c x ok} (localMode : p.actionMode ≠ .native)
+    (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
+    ∃ original, Returned (backend p) original ∧
+      Returns (validateLocalProofsM p.checkAction p.actionMode p.localSapling
+        (realize original) p.script p.localSprout c x) (.ok ok) :=
+  attemptWith_selectedLocal_returned (by
+    cases mode : p.actionMode with
+    | native => exact False.elim (localMode mode)
+    | localOnly | fullLocal | compare => rfl) ran
 
 /-- Read the original preparation, the authorizer's actual exchange bundle,
 the selected finisher and its successful postflight from the same return.

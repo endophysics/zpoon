@@ -66,28 +66,40 @@ theorem replayBackend_state_authorizer {providers realize b}
   next option =>
     split at ran <;> exact proof _ _ _ ran
 
-/-- A returned worker block can retain both the ordinary authorization
-certificate and the state-operation certificate on the same installed edge. -/
-theorem attemptWith_state_local {p providers realize mode limit c x} {ok : Checked c x}
-    (laws : LocalIOExchanges p providers realize mode)
-    (ownsState : ∀ b, StateAuthorizer providers.state providers.receiptMode (realize b))
+/-- Primitive reply laws of a selected local-state run, independent of which
+authorization roles the worker performs locally. -/
+structure StateIOExchanges (p : Interpreters) (providers : Providers)
+    (realize : Backend Transport → Backend Transport) : Prop where
+  resources : ∀ (input : Input) plan,
+    MixedBlockCommitments.Staged.preflight ⟨input.raw, 0, input.raw.size⟩ = .ok plan →
+      MixedBlockCommitments.Staged.ResourceBound plan
+  preparation : ∀ b, Returned (backend providers) b →
+    ShaReplies p.sha (realize b).sha ∧ BlakeReplies p.blake (realize b).blake
+  completion : ∀ b, Returned (backend providers) b → ∀ scope receipts e,
+    Returns ((realize b).authorize scope receipts) e →
+      BlakeReplies p.blake e.blake ∧ HistoryReplies p.blake e.history ∧
+      NoteReplies p.sinsemilla e.note ∧ SaplingReplies p.pedersen e.sapling
+
+private theorem selectedLocalState {p providers realize b c x} {ok : Checked c x}
+    (laws : StateIOExchanges p providers realize)
+    (ownsState : StateAuthorizer providers.state providers.receiptMode (realize b))
     (selectSprout : providers.state.trees = true → providers.localSprout = true)
-    (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
-    LocalProofObserved p LocalDecision.check mode providers.localSapling (recorded ok) ∧
+    (issued : Returned (backend providers) b)
+    (checked : Returns (validateLocalProofsM providers.checkAction providers.actionMode providers.localSapling
+      (realize b) providers.script providers.localSprout c x) (.ok ok)) :
+    LocalProofObserved p providers.checkAction providers.actionMode providers.localSapling (recorded ok) ∧
       LocalStateObserved p providers.state providers.receiptMode (recorded ok) := by
-  obtain ⟨b,issued,checked⟩ := attemptWith_local_returned (laws.localMode.symm ▸ laws.checksAction) ran
-  rw [laws.verifier, laws.localMode] at checked
   obtain ⟨scope, e, sprout, _, out, ready, sprouted, _, authorized, _, finished, _, same, _, _⟩ :=
     validateLocalProofsM_returned checked
   obtain ⟨produced, packet, residual, producedOK, packetOK, compatibility⟩ :=
-    ownsState b scope x.receipts e authorized
+    ownsState scope x.receipts e authorized
   obtain ⟨sha, blake⟩ := laws.preparation b issued
   obtain ⟨hash, history, note, sapling⟩ := laws.completion b issued scope x.receipts e authorized
   have prep := BranchStagedIO.prepare blake sha (realize b).job c.active.state
     ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope ready
   obtain ⟨_,planned,count,bound⟩ := preparation_resources (laws.resources x.source) prep
-  have staged := BranchStagedIO.finishLocalProofs hash history note sapling LocalDecision.check mode providers.localSapling
-    (realize b).job e.noteJob scope e.receipts sprout out finished
+  have staged := BranchStagedIO.finishLocalProofs hash history note sapling providers.checkAction
+    providers.actionMode providers.localSapling (realize b).job e.noteJob scope e.receipts sprout out finished
   have historyTruth : ∀ call q r, historyExchange p.blake call q = .ok r → Blake2b256.Batch.Truthful p.blake [q] r := by
     intro call q r eq
     cases Except.ok.inj eq
@@ -101,10 +113,55 @@ theorem attemptWith_state_local {p providers realize mode limit c x} {ok : Check
   have binding := MixedBlockValidation.prepareExactM_success_preparation prep
   have completed := finishLocalProofs_completed source binding pureDone
   have usingRows := (finishLocalProofs_success pureDone).1
-  rw [compatibility, same, ← laws.localMode] at usingRows
-  refine ⟨⟨out,same,completed⟩, scope, packet, source, binding, ?_, sprout, usingRows⟩
+  rw [compatibility, same] at usingRows
+  refine ⟨⟨out, same, completed⟩, scope, packet, source, binding, ?_, sprout, usingRows⟩
   exact LocalState.install_of_finish producedOK packetOK (fun _ found =>
     LocalState.Plan.sproutBinding producedOK selectSprout sprouted found) usingRows
+
+/-- A returned worker block can retain both the ordinary authorization
+certificate and the state-operation certificate on the same installed edge. -/
+theorem attemptWith_state_local {p providers realize mode limit c x} {ok : Checked c x}
+    (laws : LocalIOExchanges p providers realize mode)
+    (ownsState : ∀ b, StateAuthorizer providers.state providers.receiptMode (realize b))
+    (selectSprout : providers.state.trees = true → providers.localSprout = true)
+    (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
+    LocalProofObserved p LocalDecision.check mode providers.localSapling (recorded ok) ∧
+      LocalStateObserved p providers.state providers.receiptMode (recorded ok) := by
+  obtain ⟨b, issued, checked⟩ := attemptWith_local_returned (laws.localMode.symm ▸ laws.checksAction) ran
+  obtain ⟨localProofs, observed⟩ :=
+    selectedLocalState ⟨laws.resources, laws.preparation, laws.completion⟩ (ownsState b) selectSprout issued checked
+  exact ⟨by simpa only [laws.verifier, laws.localMode] using localProofs, observed⟩
+
+/-- State installation with locally checked Sapling and the unchanged native
+Action receipt schedule. The checked inventory is indexed by the installed
+preparation, not the contender's earlier observation. -/
+def SaplingStateObserved (p : Interpreters) (state : LocalState.Mode)
+    (keys : SaplingGroth16.Keys) (edge : Edge) : Prop :=
+  LocalStateObserved p state .localOnly edge ∧
+    ∃ inventory, SaplingGroth16.checkLocal keys edge.result.checked.scope = .ok inventory
+
+theorem attemptWith_state_sapling {p providers realize keys limit c x} {ok : Checked c x}
+    (mode : providers.actionMode = .native) (selected : providers.localSapling = some keys)
+    (laws : StateIOExchanges p providers realize)
+    (ownsState : ∀ b, StateAuthorizer providers.state providers.receiptMode (realize b))
+    (selectSprout : providers.state.trees = true → providers.localSprout = true)
+    (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
+    SaplingStateObserved p providers.state keys (recorded ok) := by
+  have schedule : providers.receiptMode = .localOnly := by
+    rw [Providers.receiptMode, mode, selected]
+    rfl
+  obtain ⟨b, issued, checked⟩ := attemptWith_selectedLocal_returned
+    (by simp [selected]) ran
+  obtain ⟨⟨out, same, completed⟩, observed⟩ :=
+    selectedLocalState laws (ownsState b) selectSprout issued checked
+  have sapling := completed.source.sapling
+  rw [selected] at sapling
+  obtain ⟨inventory, _, valid⟩ := sapling
+  refine ⟨schedule ▸ observed, ?_⟩
+  change out.result = ok.result at same
+  change ∃ inventory, SaplingGroth16.checkLocal keys ok.result.checked.scope = .ok inventory
+  rw [← same]
+  exact ⟨inventory, valid⟩
 
 /-- State operations can be local even when all proof and signature roles
 use the native authorization schedule. The remaining transport laws speak
@@ -287,6 +344,30 @@ namespace Zcash.Chain.Historical.Selection
 open Branch Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Runtime.Historical.BranchProbe
 
+private theorem publishStateReplay {providers realize limit book key result} {observed : Edge → Prop}
+    (checked : ∀ c x (ok : Checked c x),
+      Returned (attemptWith providers limit (replayBackend providers realize) c x) (.ok ok) →
+        observed (recorded ok))
+    (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
+    (ran : Returned (publishRetained providers limit realize book key) result)
+    (success : result.status = .published) :
+    ∃ tip base fresh, key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
+      Matches result.book.current.active tip.path ∧
+      rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
+      Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+      result.progress = (replacement book tip).length ∧ ∀ edge ∈ fresh, observed edge := by
+  obtain ⟨tip, base, fresh, picked, owned, agrees, cut, suffix, sources, seen, progress⟩ :=
+    publishM_returned (observed := observed) checked (publishRetained_returned.mp ran) success
+  have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
+  obtain ⟨member, allowed⟩ := eligible_iff.mp best.1
+  have greatest : Greatest book.tips book.limits book.current.active tip := by
+    refine ⟨member, allowed, score tip, contenders tip best.1, ?_⟩
+    intro u known policy w total
+    have allowed := eligible_iff.mpr ⟨known, policy⟩
+    rw [total_unique total (contenders u allowed)]
+    exact best.2 u allowed
+  exact ⟨tip, base, fresh, owned, greatest, agrees, cut, suffix, sources, progress, seen⟩
+
 /-- The selected replay checks every replacement edge anew, from the exact
 retained common ancestor. The proof inventories and state operations belong
 to the same installed edges, not to an earlier stored contender. -/
@@ -306,20 +387,13 @@ theorem publishRetained_state_local_of_authorizer {p providers realize mode limi
         result.progress = (replacement book tip).length ∧
         ∀ edge ∈ fresh, LocalProofObserved p LocalDecision.check mode providers.localSapling edge ∧
           LocalStateObserved p providers.state providers.receiptMode edge := by
-  obtain ⟨tip,base,fresh,picked,owned,agrees,cut,suffix,sources,seen,progress⟩ :=
-    publishM_returned (observed := fun edge =>
+  obtain ⟨tip,base,fresh,owned,greatest,agrees,cut,suffix,sources,progress,seen⟩ :=
+    publishStateReplay (observed := fun edge =>
       LocalProofObserved p LocalDecision.check mode providers.localSapling edge ∧
-        LocalStateObserved p providers.state providers.receiptMode edge) (fun _ _ _ done =>
-      attemptWith_state_local laws (fun b => replayBackend_state_authorizer (ownsState b)) sprout done)
-      (publishRetained_returned.mp ran) success
-  have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
-  obtain ⟨member,allowed⟩ := eligible_iff.mp best.1
-  have greatest : Greatest book.tips book.limits book.current.active tip := by
-    refine ⟨member,allowed,score tip,(contenders tip best.1).work,?_⟩
-    intro u known policy w total
-    have allowed := eligible_iff.mpr ⟨known,policy⟩
-    rw [total_unique total (contenders u allowed).work]
-    exact best.2 u allowed
+        LocalStateObserved p providers.state providers.receiptMode edge)
+      (fun _ _ _ done => attemptWith_state_local laws
+        (fun b => replayBackend_state_authorizer (ownsState b)) sprout done)
+      (fun tip member => (contenders tip member).work) ran success
   exact ⟨suffix.localProofs (before.rewind cut) (fun edge mem => (seen edge mem).1),
     tip,base,fresh,owned,greatest,agrees,cut,suffix,sources,progress,seen⟩
 
@@ -360,21 +434,9 @@ theorem publishRetained_state_native_of_authorizer {p providers realize limit bo
       rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
       Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
       result.progress = (replacement book tip).length ∧
-      ∀ edge ∈ fresh, LocalStateObserved p providers.state providers.receiptMode edge := by
-  obtain ⟨tip, base, fresh, picked, owned, agrees, cut, suffix, sources, seen, progress⟩ :=
-    publishM_returned (observed := LocalStateObserved p providers.state providers.receiptMode)
-      (fun _ _ _ done => attemptWith_state_native laws
-        (fun b => replayBackend_state_authorizer (ownsState b)) sprout done)
-      (publishRetained_returned.mp ran) success
-  have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
-  obtain ⟨member, allowed⟩ := eligible_iff.mp best.1
-  have greatest : Greatest book.tips book.limits book.current.active tip := by
-    refine ⟨member, allowed, score tip, contenders tip best.1, ?_⟩
-    intro u known policy w total
-    have allowed := eligible_iff.mpr ⟨known, policy⟩
-    rw [total_unique total (contenders u allowed)]
-    exact best.2 u allowed
-  exact ⟨tip, base, fresh, owned, greatest, agrees, cut, suffix, sources, progress, seen⟩
+      ∀ edge ∈ fresh, LocalStateObserved p providers.state providers.receiptMode edge :=
+  publishStateReplay (fun _ _ _ done => attemptWith_state_native laws
+    (fun b => replayBackend_state_authorizer (ownsState b)) sprout done) contenders ran success
 
 /-- Specialization to the plain native-authorization branch worker. -/
 theorem publishRetained_state_native {p providers realize limit book key result}
@@ -394,6 +456,25 @@ theorem publishRetained_state_native {p providers realize limit book key result}
       ∀ edge ∈ fresh, LocalStateObserved p providers.state providers.receiptMode edge :=
   publishRetained_state_native_of_authorizer (fun _ => withState_authorizer enabled)
     sprout laws contenders ran success
+
+/-- Retained replay with local Sapling and native Action obtains the Sapling
+inventory and local state evidence for each fresh edge of the same publication. -/
+theorem publishRetained_state_sapling_of_authorizer {p providers realize keys limit book key result}
+    (mode : providers.actionMode = .native) (selected : providers.localSapling = some keys)
+    (ownsState : ∀ b, StateAuthorizer providers.state providers.receiptMode (realize b))
+    (sprout : providers.state.trees = true → providers.localSprout = true)
+    (laws : StateIOExchanges p providers (replayBackend providers realize))
+    (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
+    (ran : Returned (publishRetained providers limit realize book key) result)
+    (success : result.status = .published) :
+    ∃ tip base fresh, key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
+      Matches result.book.current.active tip.path ∧
+      rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
+      Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+      result.progress = (replacement book tip).length ∧
+      ∀ edge ∈ fresh, SaplingStateObserved p providers.state keys edge :=
+  publishStateReplay (fun _ _ _ done => attemptWith_state_sapling mode selected laws
+    (fun b => replayBackend_state_authorizer (ownsState b)) sprout done) contenders ran success
 
 /-- No partial computed tree or recovered recipient is installed on a
 refused replay. Later work sees the identical incumbent and contenders. -/
