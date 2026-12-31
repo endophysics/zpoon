@@ -27,32 +27,52 @@ theorem actionOpened_of_local {edge : Branch.Edge} {site : LocalSite edge.result
   exact ⟨opened.atTx, opened.present, rfl, rfl, opened.original, opened.inputs,
     site.postNu63.symm ▸ opened.extracted.ordered, balance⟩
 
-/-- Each selected original Action site must have a matching producer and
-a binding extraction/exclusion for exactly that producer's returned list.
-The public verification verdicts are read from `FullActions`, not assumed. -/
-structure FullLocalOpeningSecurity (keys : SaplingGroth16.Keys) (p : Primitives) (edge : Branch.Edge) : Prop where
+/-- The designated producer and Binding conditions for the same ordered
+return from this Action verification site. -/
+structure LocalActionOpeningSecurity {result} (site : LocalSite result) (p : Primitives) where
+  family : Family (input site.source site.plan)
+  linked : Matches site.supported family
+  exclusions : Exclusions family
+  residual : ∀ ws, Extracted (input site.source site.plan) family p ws →
+    ResidualConditions Zcash.Primitives.Pallas.group
+      (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan site ws
+
+/-- Select one extraction context for each original site. The checked
+aggregate and signature verdicts come from `FullActions`, not this context. -/
+structure FullLocalOpeningSecurity (keys : SaplingGroth16.Keys) (p : Primitives) (edge : Branch.Edge) where
   compatible : Compatible p
   action : ∀ {result}, result = edge.result → ∀ site : LocalSite result,
     site.source.Original edge.result.prepared edge.result.commitments.projection edge.source.raw →
-    ∃ f : Family (input site.source site.plan), Matches site.supported f ∧ Exclusions f ∧
-      ∀ ws, Extracted (input site.source site.plan) f p ws →
-        Nonempty (ResidualConditions Zcash.Primitives.Pallas.group
-          (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan site ws)
+    LocalActionOpeningSecurity site p
   sapling : JointSaplingSecurity keys edge
 
-/-- The selected returned Action site supplies the exact aggregate, instance
-and signature roles, and the same producer return used in accounting. -/
+/-- The returned Action site supplies the actual verification evidence.
+Only the ordered return from the designated producer can enter accounting. -/
 inductive JointActionSite (out : Finished LocalDecision.check) (e : Branch.Edge)
-    (p : Primitives) (pool : Pool) (i : Nat) :
-    ActionAuthorization.Occurrence → Plan → List AuxiliaryInputs → Prop
-  | recorded {inventory} {slot : Nat} {site : LocalSite out.result} {ws} {f : Family (input site.source site.plan)} :
-    out.result = e.result → out.action = some inventory → inventory.val[slot]? = some site →
+    (p : Primitives) {keys : SaplingGroth16.Keys} (security : FullLocalOpeningSecurity keys p e)
+    (pool : Pool) (i : Nat) : ActionAuthorization.Occurrence → Plan → List AuxiliaryInputs → Prop
+  | recorded {inventory} {slot : Nat} {site : LocalSite out.result} {ws}
+    (same : out.result = e.result) :
+    out.action = some inventory → inventory.val[slot]? = some site →
     site.source.pool = pool → site.source.job.txIndex = i →
+    (original : site.source.Original e.result.prepared e.result.commitments.projection e.source.raw) →
     Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan →
-    Matches site.supported f → Extracted (input site.source site.plan) f p ws →
-    ResidualConditions Zcash.Primitives.Pallas.group (RedPallas.algorithms LocalDecision.aggregate)
-      site.source site.plan site ws →
-    JointActionSite out e p pool i site.source site.plan ws
+    Extracted (input site.source site.plan) (security.action same site original).family p ws →
+    JointActionSite out e p security pool i site.source site.plan ws
+
+/-- Read back the designated producer's return and its Binding opening on
+the same Original site and witness list. -/
+theorem JointActionSite.certified {keys e p pool i source plan ws} {out : Finished LocalDecision.check}
+    {security : FullLocalOpeningSecurity keys p e} (used : JointActionSite out e p security pool i source plan ws) :
+    ∃ (same : out.result = e.result) (site : LocalSite out.result)
+        (original : site.source.Original e.result.prepared e.result.commitments.projection e.source.raw)
+        (extracted : Extracted (input site.source site.plan) (security.action same site original).family p ws),
+      site.source = source ∧ site.plan = plan ∧
+      ∃ zero, ((security.action same site original).residual ws extracted).bindingReturned zero := by
+  cases used with
+  | @recorded inventory slot site ws same returned atSite samePool sameOrdinal original verified extracted =>
+    obtain ⟨zero, atZero⟩ := ((security.action same site original).residual ws extracted).binding verified.binding
+    exact ⟨same, site, original, extracted, rfl, rfl, zero, atZero⟩
 
 /-- Select the original scheduled Action aggregate from the worker's actual
 returned inventory, including both signature roles. This uses the same
@@ -70,7 +90,7 @@ theorem actionOpened_of_fullLocal {sha hash sinsemilla pedersen e keys p} {out :
     (present : pool.projected tx = some bundle) :
     ∃ source plan ws,
       ActionOpened Zcash.Primitives.Pallas.group p Blake2b256.hash e pool ordinal tx bundle source plan ws ∧
-      JointActionSite out e p pool ordinal source plan ws := by
+      JointActionSite out e p security pool ordinal source plan ws := by
   obtain ⟨inventory, returned, checked⟩ := full
   have atOut : out.result.commitments.projection.block.transactions[ordinal]? = some tx := same.symm ▸ atTx
   obtain ⟨previous, context⟩ := SaplingAuthorization.contextAt (done.source.fold parent) atOut
@@ -81,11 +101,10 @@ theorem actionOpened_of_fullLocal {sha hash sinsemilla pedersen e keys p} {out :
   obtain ⟨originalOut, inputs, formal, verified, _, _⟩ := checked site member
   have original : site.source.Original e.result.prepared e.result.commitments.projection e.source.raw :=
     same ▸ originalOut
-  obtain ⟨f, linked, exclusions, conditions⟩ := security.action same site original
-  obtain ⟨ws, extracted⟩ := linked.extract formal security.compatible exclusions
-  obtain ⟨residual⟩ := conditions ws extracted
+  let selected := security.action same site original
+  obtain ⟨ws, extracted⟩ := selected.linked.extract formal security.compatible selected.exclusions
   have net := inventoryBalance original inputs.toSourcePlanFields verified.binding
-    Zcash.Primitives.Pallas.laws extracted.ordered residual
+    Zcash.Primitives.Pallas.laws extracted.ordered (selected.residual ws extracted)
   obtain ⟨actualTx, actualBundle, hit, bundled, balance, _, _⟩ := original.projected
   rw [← original.block, sameOrdinal, atTx] at hit
   cases Option.some.inj hit
@@ -93,7 +112,7 @@ theorem actionOpened_of_fullLocal {sha hash sinsemilla pedersen e keys p} {out :
   cases Option.some.inj bundled
   exact ⟨site.source, site.plan, ws,
     ⟨atTx, present, samePool, sameOrdinal, original, inputs, site.postNu63.symm ▸ extracted.ordered, balance.trans net⟩,
-    .recorded (slot := slot) same returned atSite samePool sameOrdinal verified linked extracted residual⟩
+    .recorded (slot := slot) same returned atSite samePool sameOrdinal original verified extracted⟩
 
 /-- Local Action and local Sapling openings of the one returned result. The
 concrete Action selector computes its original signing digests with BLAKE2b. -/
@@ -105,7 +124,7 @@ theorem authorizedFamily_of_fullLocal {p : Branch.Interpreters} {e : Branch.Edge
     (hash : p.blake = Blake2b256.hash) (era : ActionEra e.result.prepared)
     (security : FullLocalOpeningSecurity keys primitives e) :
     Nonempty (AuthorizedFamily e Zcash.Primitives.Pallas.group primitives p.blake
-      (JointSaplingSite out keys e) (JointActionSite out e primitives)) := by
+      (JointSaplingSite out keys e security.sapling) (JointActionSite out e primitives security)) := by
   have projection := done.source.preparation.commitments.projection
   have source : MixedBlockProjection.Source p.sha p.blake ⟨e.source.raw, 0, e.source.raw.size⟩
       e.result.commitments.projection := same ▸ projection

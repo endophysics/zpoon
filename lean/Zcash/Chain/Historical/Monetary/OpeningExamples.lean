@@ -28,8 +28,8 @@ private theorem representative_match (o : OutputWitness) :
     SaplingOpening.commitment_of_randomness_eq _ randomness⟩
 
 private abbrev NativeFamily (h : Branch.Interpreters) (p : Zcash.Pools.Orchard.Statement.Primitives)
-    (e : Branch.Edge) :=
-  AuthorizedFamily e Pallas.group p h.blake (NativeSaplingSite h e) (NativeActionSite h e p)
+    (e : Branch.Edge) (security : NativeOpeningSecurity h p e) :=
+  AuthorizedFamily e Pallas.group p h.blake (NativeSaplingSite h e security) (NativeActionSite h e p security)
 
 private abbrev afterCreator (prior : Branch.Path) (creator : Branch.Edge) : Branch.Path :=
   ⟨creator.after, creator :: prior.records⟩
@@ -41,7 +41,8 @@ private abbrev createdNote (site : SaplingOutputCoordinate) (w : SpendWitness) (
 -- The creator uses jubjubR, while the registered Output and actual Spend use 0. Both
 -- representatives are in range and name the same positive note at its original position.
 example {h p} {creator spender : Branch.Edge} {prior : Branch.Path}
-    (create : NativeFamily h p creator) (spend : NativeFamily h p spender)
+    {createSecurity : NativeOpeningSecurity h p creator} {spendSecurity : NativeOpeningSecurity h p spender}
+    (create : NativeFamily h p creator createSecurity) (spend : NativeFamily h p spender spendSecurity)
     {k : Nat} {anchor : Hash32} {site : SaplingOutputCoordinate}
     {i : SpendInputs} {w : SpendWitness} {o : OutputWitness} {ws : SaplingAuthorization.Witnesses}
     {row : Spend} {authority : Occurrence → InitialWitness}
