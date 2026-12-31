@@ -11,12 +11,14 @@ use super::write_frame;
 
 const MAX_FRAME: usize = 40 * 1024 * 1024;
 const MAX_INPUT: usize = 16 * 1024 * 1024;
+const MAX_STREAM_CHUNK: usize = 1024 * 1024;
 const MAX_BATCH: usize = 1024;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
-    Blake { identity: Value, personalization: String, input: String },
+    Blake { identity: Value, personalization: String, input: String,
+        offset: Option<u64>, last: Option<bool> },
     Event { #[serde(rename = "context")] _context: Value, event: Event },
 }
 
@@ -47,18 +49,49 @@ fn site(phase: &str, program: &str, pc: u64, opcode: u64, ordinal: u64) -> Resul
     bytes(program, 10_000)?;
     Ok(())
 }
-fn compute(raw: &RawValue) -> Result<Value, String> {
+struct BlakeStream {
+    identity: Value,
+    personalization: [u8; 16],
+    next: u64,
+    hash: blake2b_simd::State,
+}
+
+fn compute(raw: &RawValue, stream: &mut Option<BlakeStream>, singleton: bool) -> Result<Value, String> {
     let request: Request = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
     match request {
-        Request::Blake { identity, personalization, input } => {
+        Request::Blake { identity, personalization, input, offset, last } => {
             if !identity.is_object() { return Err("invalid identity".into()); }
-            let person = bytes(&personalization, 16)?;
-            if person.len() != 16 { return Err("invalid personalization width".into()); }
-            let input = bytes(&input, MAX_INPUT)?;
-            let digest = blake2b_simd::Params::new().hash_length(32).personal(&person).hash(&input);
+            let person: [u8; 16] = bytes(&personalization, 16)?.try_into()
+                .map_err(|_| "invalid personalization width")?;
+            let digest = match (offset, last) {
+                (None, None) if stream.is_none() => {
+                    let input = bytes(&input, MAX_INPUT)?;
+                    blake2b_simd::Params::new().hash_length(32).personal(&person).hash(&input)
+                }
+                (Some(offset), Some(last)) if singleton => {
+                    let input = bytes(&input, MAX_STREAM_CHUNK)?;
+                    if input.is_empty() { return Err("empty BLAKE stream piece".into()); }
+                    let mut state = match stream.take() {
+                        None if offset == 0 => BlakeStream { identity, personalization: person, next: 0,
+                            hash: blake2b_simd::Params::new().hash_length(32).personal(&person).to_state() },
+                        Some(state) if offset != 0 && state.next == offset && state.identity == identity
+                            && state.personalization == person => state,
+                        _ => return Err("BLAKE stream association".into()),
+                    };
+                    state.next = offset.checked_add(input.len() as u64).ok_or("BLAKE stream extent")?;
+                    state.hash.update(&input);
+                    if !last {
+                        *stream = Some(state);
+                        return Ok(Value::Null);
+                    }
+                    state.hash.finalize()
+                }
+                _ => return Err("BLAKE stream frame".into()),
+            };
             Ok(Value::String(hex::encode(digest.as_bytes())))
         }
         Request::Event { _context: _, event } => {
+            if stream.is_some() { return Err("interrupted BLAKE stream".into()); }
             match event {
                 Event::Hash { phase, program, pc, opcode, ordinal, algorithm, input, output } => {
                     site(&phase, &program, pc, opcode, ordinal)?;
@@ -114,7 +147,7 @@ mod tests {
 
     fn evaluate(value: Value) -> Result<Value, String> {
         let raw = serde_json::value::to_raw_value(&value).unwrap();
-        compute(&raw)
+        compute(&raw, &mut None, true)
     }
 
     fn hash_request(algorithm: &str) -> Value {
@@ -140,6 +173,35 @@ mod tests {
         let mut bad = hash_request("sha256");
         bad["event"]["output"] = json!("00");
         assert!(evaluate(bad).is_err());
+    }
+
+    #[test]
+    fn incremental_blake_checks_identity_and_order() {
+        let personalization = *b"ZTxTrScriptsHash";
+        let piece = |job, offset, input, last, personalization: [u8; 16]| {
+            serde_json::value::to_raw_value(&json!({
+                "kind": "blake", "identity": {"job": job, "stage": "v5ScriptPubKeys"},
+                "personalization": hex::encode(personalization), "input": input,
+                "offset": offset, "last": last,
+            })).unwrap()
+        };
+        let first = piece(42, 0, "6162", false, personalization);
+        let last = piece(42, 2, "63", true, personalization);
+        let digest = blake2b_simd::Params::new().hash_length(32).personal(&personalization).hash(b"abc");
+        let mut state = None;
+        assert!(compute(&first, &mut state, false).is_err());
+        assert!(compute(&last, &mut state, true).is_err());
+        for wrong in [
+            piece(43, 2, "63", true, personalization),
+            piece(42, 1, "63", true, personalization),
+            piece(42, 2, "63", true, [0; 16]),
+        ] {
+            assert!(compute(&first, &mut state, true).unwrap().is_null());
+            assert!(compute(&wrong, &mut state, true).is_err());
+        }
+        assert!(compute(&first, &mut state, true).unwrap().is_null());
+        assert_eq!(compute(&last, &mut state, true).unwrap(), hex::encode(digest.as_bytes()));
+        assert!(compute(&last, &mut state, true).is_err());
     }
 
     #[test]
@@ -179,14 +241,20 @@ pub(super) fn run_lines(arguments: &[OsString]) -> Result<(), String> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut line = Vec::new();
+    let mut stream = None;
     loop {
         line.clear();
         let n = (&mut input).take((MAX_FRAME + 1) as u64).read_until(b'\n', &mut line).map_err(|e| e.to_string())?;
-        if n == 0 { return Ok(()); }
+        if n == 0 {
+            return if stream.is_none() { Ok(()) } else { Err("truncated BLAKE stream".into()) };
+        }
         if n > MAX_FRAME || line.last() != Some(&b'\n') { return Err("script primitive frame limit or truncation".into()); }
         let requests: Vec<&RawValue> = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
         if requests.is_empty() || requests.len() > MAX_BATCH { return Err("script primitive batch limit".into()); }
-        let replies: Vec<_> = requests.into_iter().map(|request| Ok(Reply { request, result: compute(request)? })).collect::<Result<_, String>>()?;
+        let singleton = requests.len() == 1;
+        let replies: Vec<_> = requests.into_iter().map(|request| {
+            Ok(Reply { request, result: compute(request, &mut stream, singleton)? })
+        }).collect::<Result<_, String>>()?;
         write_frame(&mut output, replies)?;
     }
 }

@@ -1,0 +1,164 @@
+module
+
+public import Lean.Data.Json
+
+@[expose] public section
+
+namespace Zcash.Runtime.Historical.CompactJson
+open Lean
+
+private theorem literal_sizes :
+    ",".utf8ByteSize = 1 ∧ "\"".utf8ByteSize = 1 ∧
+    "[".utf8ByteSize = 1 ∧ "]".utf8ByteSize = 1 ∧
+    "{".utf8ByteSize = 1 ∧ "}".utf8ByteSize = 1 ∧
+    ":".utf8ByteSize = 1 ∧ "null".utf8ByteSize = 4 ∧
+    (toString false).utf8ByteSize = 5 ∧ (toString true).utf8ByteSize = 4 := by decide
+
+/-- Fast path for the hexadecimal fields and schema labels. -/
+def plain (s : String) : Bool :=
+  s.all fun c => 32 ≤ c.toNat && c.toNat ≤ 126 && c != '"' && c != '\\'
+
+def quote (s : String) : String :=
+  if plain s then "\"" ++ s ++ "\"" else Json.renderString s
+
+def stringWidth (s : String) : Nat :=
+  if plain s then s.utf8ByteSize + 2 else (Json.renderString s).utf8ByteSize
+
+theorem quote_width (s : String) : (quote s).utf8ByteSize = stringWidth s := by
+  unfold quote stringWidth
+  split <;> simp [String.utf8ByteSize_append, literal_sizes] <;> omega
+
+def joinAcc {α : Type} (f : α → String) (acc : String) : List α → String
+  | [] => acc
+  | x :: xs => joinAcc f (acc ++ "," ++ f x) xs
+
+def join {α : Type} (f : α → String) : List α → String
+  | [] => ""
+  | x :: xs => joinAcc f (f x) xs
+
+def sumWidths {α : Type} (f : α → Option Nat) : List α → Option Nat
+  | [] => some 0
+  | x :: xs => do
+    let n ← f x
+    let m ← sumWidths f xs
+    some (n + 1 + m)
+
+theorem joinAcc_le {α : Type} (f : α → String) (w : α → Option Nat)
+    (h : ∀ x n, w x = some n → (f x).utf8ByteSize ≤ n) :
+    ∀ xs n acc, sumWidths w xs = some n →
+      (joinAcc f acc xs).utf8ByteSize ≤ acc.utf8ByteSize + n := by
+  intro xs
+  induction xs with
+  | nil => intro n acc hn; simp [sumWidths] at hn; subst n; simp [joinAcc]
+  | cons x xs ih =>
+    intro n acc hn
+    cases hx : w x with
+    | none => simp [sumWidths, hx] at hn
+    | some a =>
+      cases hs : sumWidths w xs with
+      | none => simp [sumWidths, hx, hs] at hn
+      | some b =>
+        simp [sumWidths, hx, hs] at hn
+        subst n
+        have ha := h x a hx
+        have hb := ih b (acc ++ "," ++ f x) hs
+        simp only [joinAcc, String.utf8ByteSize_append, literal_sizes.1] at *
+        omega
+
+theorem join_le {α : Type} (f : α → String) (w : α → Option Nat)
+    (h : ∀ x n, w x = some n → (f x).utf8ByteSize ≤ n) :
+    ∀ xs n, sumWidths w xs = some n → (join f xs).utf8ByteSize ≤ n := by
+  intro xs n hn
+  cases xs with
+  | nil => simp [sumWidths] at hn; subst n; simp [join]
+  | cons x xs =>
+    cases hx : w x with
+    | none => simp [sumWidths, hx] at hn
+    | some a =>
+      cases hs : sumWidths w xs with
+      | none => simp [sumWidths, hx, hs] at hn
+      | some b =>
+        simp [sumWidths, hx, hs] at hn
+        subst n
+        have ha := h x a hx
+        have hb := joinAcc_le f w h xs b (f x) hs
+        simp only [join]
+        omega
+
+def core : Nat → Json → String
+  | 0, _ => ""
+  | _+1, .null => "null"
+  | _+1, .bool b => toString b
+  | _+1, .num n => toString n
+  | _+1, .str s => quote s
+  | d+1, .arr a => "[" ++ join (core d) a.toList ++ "]"
+  | d+1, .obj o => "{" ++ join (fun kv => quote kv.1 ++ ":" ++ core d kv.2) o.toList ++ "}"
+
+def measure : Nat → Json → Option Nat
+  | 0, _ => none
+  | _+1, .null => some 4
+  | _+1, .bool b => some (if b then 4 else 5)
+  | _+1, .num n => some (toString n).utf8ByteSize
+  | _+1, .str s => some (stringWidth s)
+  | d+1, .arr a => do
+    let n ← sumWidths (measure d) a.toList
+    some (n + 2)
+  | d+1, .obj o => do
+    let n ← sumWidths (fun kv => do
+      let n ← measure d kv.2
+      some (stringWidth kv.1 + 1 + n)) o.toList
+    some (n + 2)
+
+theorem core_le : ∀ d j n, measure d j = some n → (core d j).utf8ByteSize ≤ n := by
+  intro d
+  induction d with
+  | zero => intro j n h; simp [measure] at h
+  | succ d ih =>
+    intro j n h
+    cases j with
+    | null => simp [measure] at h; subst n; simp [core, literal_sizes]
+    | bool b => cases b <;> simp [measure, core, literal_sizes] at * <;> omega
+    | num x => simp [measure] at h; subst n; exact Nat.le_refl _
+    | str s =>
+      simp only [measure, Option.some.injEq] at h
+      subst n
+      simp [core, quote_width]
+    | arr a =>
+      cases hm : sumWidths (measure d) a.toList with
+      | none => simp [measure, hm] at h
+      | some m =>
+        simp [measure, hm] at h
+        subst n
+        have hb := join_le (core d) (measure d) (ih) a.toList m hm
+        simp [core, String.utf8ByteSize_append, literal_sizes]
+        omega
+    | obj o =>
+      let w := fun kv : String × Json => do
+        let n ← measure d kv.2
+        some (stringWidth kv.1 + 1 + n)
+      cases hm : sumWidths w o.toList with
+      | none =>
+        simp only [measure] at h
+        change (do let n ← sumWidths w o.toList; some (n + 2)) = some n at h
+        simp [hm] at h
+      | some m =>
+        have hw : ∀ kv n, w kv = some n → (quote kv.1 ++ ":" ++ core d kv.2).utf8ByteSize ≤ n := by
+          intro kv n hk
+          simp only [w] at hk
+          cases hv : measure d kv.2 with
+          | none => simp [hv] at hk
+          | some v =>
+            simp [hv] at hk
+            subst n
+            have hchild := ih kv.2 v hv
+            simp [quote_width, String.utf8ByteSize_append, literal_sizes]
+            omega
+        have hb := join_le _ w hw o.toList m hm
+        simp only [measure] at h
+        change (do let n ← sumWidths w o.toList; some (n + 2)) = some n at h
+        simp [hm] at h
+        subst n
+        simp [core, String.utf8ByteSize_append, literal_sizes]
+        omega
+
+end Zcash.Runtime.Historical.CompactJson

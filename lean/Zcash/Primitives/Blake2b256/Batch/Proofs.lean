@@ -92,7 +92,7 @@ theorem planWithin_ok (requests : List Request) {limit : Nat}
     (within : WithinLimit (requests.map Request.input) limit) :
     planWithin requests limit = .ok requests := by
   have allowed : (requests.all (fun request => decide
-      (request.input.size ≤ min limit maxInputBytes))) = true := by
+      (request.input.size ≤ limit))) = true := by
     simpa [WithinLimit, List.all_eq_true] using within
   simp [planWithin, allowed]
 

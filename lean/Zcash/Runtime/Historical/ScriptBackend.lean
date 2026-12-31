@@ -2,8 +2,7 @@ module
 
 public import Zcash.Runtime.Historical.Frames
 public import Zcash.Runtime.LegacyIdentity.Sha256
-public import Zcash.Runtime.SignatureDigest.Blake2b
-public import Zcash.Pools.Transparent.Script.VM.Types
+public import Zcash.Runtime.Historical.ScriptBackendSchema
 public import Zcash.Validation.Historical.ConcreteBlakeExec
 public import Zcash.Validation.Historical.ScriptLocalExec
 
@@ -12,16 +11,23 @@ public section
 namespace Zcash.Runtime.Historical.ScriptBackend
 
 open Lean
-open Zcash.Runtime.LegacyIdentity (encodeHex decodeHex)
+open Zcash.Runtime.LegacyIdentity (decodeHex)
 open Zcash.Pools.Transparent.Script
 open Zcash.Primitives.Blake2b256
 
 def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
-private def maxFrame : Nat := 40 * 1024 * 1024
-private def maxBatch : Nat := 1024
 structure Session where private mk ::
   child : IO.Process.Child childConfig
   replies : Frames.Reader
+
+inductive FailureKind where
+  | resource | protocol | provider | transport
+  deriving Repr, BEq
+
+structure Failure where
+  kind : FailureKind
+  detail : String
+  deriving Repr
 
 structure Backend where private mk ::
   path : String
@@ -45,35 +51,7 @@ private def openSession (backend : Backend) : IO Session := do
   backend.session.set (some session)
   return session
 
-private def phaseName : VM.Phase → String
-  | .unlock => "unlock" | .lock => "lock" | .redeem => "redeem"
-private def algorithmName : VM.Algorithm → String
-  | .ripemd160 => "ripemd160" | .sha1 => "sha1" | .sha256 => "sha256"
-  | .hash160 => "hash160" | .hash256 => "hash256"
-private def siteFields (s : VM.Site) : List (String × Json) :=
-  [("phase", .str (phaseName s.phase)), ("program", .str (encodeHex s.program)),
-   ("pc", toJson s.pc), ("opcode", toJson s.opcode), ("ordinal", toJson s.ordinal)]
-private def candidateFields (c : VM.Candidate) : List (String × Json) :=
-  siteFields c.site ++ [("signatureIndex", toJson c.signatureIndex),
-    ("keyIndex", toJson c.keyIndex), ("operand", .str (encodeHex c.operand)),
-    ("key", .str (encodeHex c.key))]
-
-/-- The complete, occurrence-local event, including the pending result. -/
-def eventJson : VM.Event → Json
-  | .attempt c => Json.mkObj (("kind", .str "attempt") :: candidateFields c)
-  | .hash s a input output => Json.mkObj (("kind", .str "hash") :: siteFields s ++
-      [("algorithm", .str (algorithmName a)), ("input", .str (encodeHex input)),
-       ("output", .str (encodeHex output))])
-  | .verify t digest result => Json.mkObj (("kind", .str "verify") :: candidateFields t.candidate ++
-      [("der", .str (encodeHex t.der)), ("tag", toJson t.tag.toNat),
-       ("digest", .str (encodeHex digest)), ("result", toJson result)])
-
-private def blakeJson (r : Batch.Request) : Json := Json.mkObj [
-  ("kind", .str "blake"),
-  ("identity", Json.mkObj [("job", toJson r.job), ("occurrence", toJson r.occurrence),
-    ("stage", .str (Zcash.Runtime.SignatureDigest.stageName r.stage)), ("index", toJson r.index),
-    ("signingRequest", toJson r.signingRequest), ("version", toJson r.version)]),
-  ("personalization", .str (encodeHex r.personalization.val)), ("input", .str (encodeHex r.input))]
+def eventJson (event : VM.Event) : Json := (Wire.object (eventFields event)).json
 
 -- Preserve duplicate-key detection, including escaped duplicate names, before
 -- JSON objects become maps. Context is arbitrary JSON, bounded in depth.
@@ -124,47 +102,50 @@ open Std.Internal.Parsec Std.Internal.Parsec.String in
 private def parseRows (line : String) : Except String (Array Json) :=
   Parser.run (ws *> wireJson 32 <* eof) line >>= Json.getArr?
 
-private def failure (kind detail : String) : IO α :=
-  throw (IO.userError s!"script-backend {kind}: {detail}")
+private def failure (kind : FailureKind) (detail : String) : IO α :=
+  let label := match kind with
+    | .resource => "resource"
+    | .protocol => "protocol"
+    | .provider => "provider"
+    | .transport => "transport"
+  throw (IO.userError s!"script-backend {label}: {detail}")
 
-private def exchange (backend : Backend) (requests : Array Json) : IO (Array Json) := do
-  if requests.isEmpty then return #[]
-  if requests.size > maxBatch then failure "resource" "batch limit"
-  let line := (Json.arr requests).compress ++ "\n"
-  -- Leave space for the echoed requests and all result envelopes.
-  if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+private def exchange (backend : Backend) (batch : List Wire) : IO (Array Json) := do
+  let requests := batch.toArray
+  let line := Wire.line batch
   try
-    let session ← try openSession backend catch e => failure "transport" s!"{e}"
+    let session ← try openSession backend catch e => failure .transport s!"{e}"
     let frame ← try
       session.child.stdin.putStr line
       session.child.stdin.flush
       session.replies.readFrame
-    catch e => failure "transport" s!"{e}"
+    catch e => failure .transport s!"{e}"
     let body ← match frame with
-      | .error e => failure "protocol" e
+      | .error e => failure .protocol e
       | .ok none =>
         if (← session.child.tryWait) == some 2 then
-          failure "provider" "worker refused request"
+          failure .provider "worker refused request"
         else
-          failure "transport" "worker closed stdout"
+          failure .transport "worker closed stdout"
       | .ok (some body) => pure body
     let rows ← match parseRows body with
-      | .error e => failure "protocol" e
+      | .error e => failure .protocol e
       | .ok rows => pure rows
-    if rows.size != requests.size then failure "protocol" "cardinality"
+    if rows.size != requests.size then failure .protocol "cardinality"
     let mut results := #[]
     for i in [:requests.size] do
       let row := rows[i]!
       let object ← match row.getObj? with
-        | .error _ => failure "protocol" "reply object"
+        | .error _ => failure .protocol "reply object"
         | .ok o => pure o
-      if object.size != 2 then failure "protocol" "reply fields"
+      if object.size != 2 then failure .protocol "reply fields"
       let echo ← match row.getObjVal? "request" with
-        | .error _ => failure "protocol" "missing echo"
+        | .error _ => failure .protocol "missing echo"
         | .ok v => pure v
-      if echo != requests[i]! then failure "protocol" "request association"
+      if requests[i]?.all (fun req => echo != req.json) then
+        failure .protocol "request association"
       let result ← match row.getObjVal? "result" with
-        | .error _ => failure "protocol" "missing result"
+        | .error _ => failure .protocol "missing result"
         | .ok v => pure v
       results := results.push result
     return results
@@ -172,77 +153,107 @@ private def exchange (backend : Backend) (requests : Array Json) : IO (Array Jso
     try backend.stop catch _ => pure ()
     throw e
 
-private def resultBytes (value : Json) (width : Nat) : IO ByteArray := do
-  let text ← match value.getStr? with
-    | .error _ => failure "protocol" "digest type"
-    | .ok s => pure s
+/-- Check the RPC digest's fixed width and canonical lowercase encoding. -/
+def decodeResult (width : Nat) (value : Json) : Except String ByteArray := do
+  let text ← value.getStr?.mapError (fun _ => "digest type")
   if text.utf8ByteSize != 2 * width || !text.toList.all (fun c =>
       ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')) then
-    failure "protocol" "digest encoding"
-  match decodeHex value with
-  | .ok bytes => return bytes
-  | .error _ => failure "protocol" "digest encoding"
+    throw "digest encoding"
+  (decodeHex value).mapError (fun _ => "digest encoding")
 
-private def checkBlake (batch : List Batch.Request) : IO Unit := do
-  if batch.length > maxBatch then failure "resource" "batch limit"
-  if batch.any (fun r => r.input.size > Batch.maxInputBytes) then failure "resource" "BLAKE input limit"
-  if batch.any (fun r => r.job ≥ 2 ^ 64 || r.occurrence ≥ 2 ^ 64 || r.index ≥ 2 ^ 64 ||
-      r.signingRequest.any (· ≥ 2 ^ 64) || r.version.any (fun v => v != 3 && v != 4 && v != 6)) then
-    failure "resource" "BLAKE coordinate limit"
-  if batch.foldl (fun n r => n + r.input.size) 0 > (maxFrame - 512 * maxBatch) / 2 then
-    failure "resource" "BLAKE frame limit"
+private def resultBytes (value : Json) (width : Nat) : IO ByteArray :=
+  match decodeResult width value with
+  | .ok bytes => pure bytes
+  | .error detail => failure .protocol detail
 
-/-- Local requests retain the same provider and wire resource limits. -/
-def Backend.localBlake (batch : List Batch.Request) : IO (List Batch.Reply) := do
-  checkBlake batch
-  unless batch.isEmpty do
-    let line := (Json.arr (batch.map blakeJson).toArray).compress ++ "\n"
-    if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
-  return Zcash.Validation.Historical.ConcreteBlake.exchange batch
+/-- Local BLAKE requests are never serialized or narrowed to native wire
+coordinates. The same typed requests are echoed to the checked scheduler. -/
+def Backend.localBlake (batch : List Batch.Request) : IO (List Batch.Reply) :=
+  pure (Zcash.Validation.Historical.ConcreteBlake.exchange batch)
 
-/-- Ordered typed BLAKE2b requests are sent in one worker frame. -/
+private def streamBlake (backend : Backend) (r : Batch.Request) (offset : Nat) :
+    IO Batch.Reply := do
+  let rows ← exchange backend [streamWire r offset]
+  if _h : streamEnd r offset < r.input.size then
+    unless rows[0]! == .null do failure .protocol "unexpected incremental BLAKE result"
+    streamBlake backend r (streamEnd r offset)
+  else
+    return ⟨r, ← resultBytes rows[0]! 32⟩
+termination_by r.input.size - offset
+decreasing_by unfold streamEnd streamChunkBytes at _h ⊢; omega
+
+private def blakeBatches (backend : Backend) (acc : List Batch.Reply) :
+    (batch : List Batch.Request) → IO (List Batch.Reply)
+  | [] => pure acc.reverse
+  | r :: rs => do
+    if r.input.size > Batch.maxInputBytes then
+      let reply ← streamBlake backend r 0
+      blakeBatches backend (reply :: acc) rs
+    else
+      -- The first item fits alone. Leave one array position and the
+      -- already-charged space for it when taking the remaining prefix.
+      let cut := takeBatch blakeCost (maxFrame - 3 - blakeCost r) (maxBatch - 1) rs
+      let batch := r :: cut.1
+      let rows ← exchange backend (batch.map fun q => blakeWire q q.input)
+      let mut next := acc
+      for (request, result) in batch.zip rows.toList do
+        let digest ← resultBytes result 32
+        next := ⟨request, digest⟩ :: next
+      blakeBatches backend next cut.2
+termination_by batch => batch.length
+decreasing_by
+  · simp
+  · change (takeBatch blakeCost (maxFrame - 3 - blakeCost r) (maxBatch - 1) rs).2.length < rs.length + 1
+    exact Nat.lt_succ_of_le (takeBatch_remaining ..)
+
+/-- Stable bounded frames. Oversized preimages get one personalized BLAKE
+state over consecutive, associated pieces and exactly one typed reply. -/
 def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Batch.Reply) := do
   try
-    checkBlake batch
-    let rows ← exchange backend (batch.map blakeJson).toArray
-    let mut replies := []
-    for (request, result) in batch.zip rows.toList do
-      let digest ← resultBytes result 32
-      replies := ⟨request, digest⟩ :: replies
-    return replies.reverse
+    if batch.any (fun r => !decide (BlakeFits r)) then
+      failure .resource "BLAKE coordinate limit"
+    blakeBatches backend [] batch
   catch e =>
     try backend.stop catch _ => pure ()
     throw e
 
-private def pending (event : VM.Event) : IO Unit := do
+def checkEvent (context : Json) (event : VM.Event) : Except Failure Unit := do
   match event with
-  | .attempt _ => failure "protocol" "attempt is not a primitive request"
-  | .hash _ _ input output =>
-    if !output.isEmpty then failure "protocol" "hash output must be empty"
-    if input.size > Batch.maxInputBytes then failure "resource" "hash input limit"
-  | .verify _ digest result =>
-    if digest.size != 32 || result then failure "protocol" "invalid verify request"
+  | .attempt _ => throw ⟨.protocol, "attempt is not a primitive request"⟩
+  | .hash _ _ _ output =>
+    unless output.size == 0 do throw ⟨.protocol, "hash output must be empty"⟩
+  | .verify trial digest result =>
+    if digest.size != 32 || result || trial.candidate.operand != trial.der.push trial.tag then
+      throw ⟨.protocol, "invalid verify request"⟩
+  unless decide (EventFieldsFit event) do throw ⟨.resource, "Script primitive field limit"⟩
+  match contextWidth context with
+  | none => throw ⟨.protocol, "Script context nesting limit"⟩
+  | some width =>
+    if width > maxContextBytes then throw ⟨.resource, "Script context limit"⟩
 
-private def checkLocalFrame (context : Json) (event : VM.Event) : IO Unit := do
-  pending event
-  let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
-  let line := (Json.arr #[request]).compress ++ "\n"
-  if line.utf8ByteSize > maxFrame - 256 * maxBatch then failure "resource" "frame limit"
+private def checkLocalFrame (context : Json) (event : VM.Event) : IO Unit :=
+  match checkEvent context event with
+  | .ok () => pure ()
+  | .error e => failure e.kind e.detail
+
+/-- Exchange one pending native event, retaining exact echo association and
+retirement on failure. `Backend.call` checks the schema before invoking it. -/
+def nativeEventExchange (backend : Backend) (context : Json) (event : VM.Event) : IO (Array Json) :=
+  exchange backend [eventWire context event]
 
 /-- A single pending hash or signature check; transport errors never become false. -/
 def Backend.call (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
   try
-    pending event
-    let request := Json.mkObj [("kind", .str "event"), ("context", context), ("event", eventJson event)]
-    let rows ← exchange backend #[request]
+    checkLocalFrame context event
+    let rows ← nativeEventExchange backend context event
     let result := rows[0]!
     match event with
-    | .attempt _ => failure "protocol" "attempt"
-    | .hash s a input _ => return .hash s a input (← resultBytes result a.width)
+    | .attempt _ => failure .protocol "attempt"
+    | .hash s a input _ => pure (.hash s a input (← resultBytes result a.width))
     | .verify trial digest _ =>
       match result with
-      | .bool b => return .verify trial digest b
-      | _ => failure "protocol" "verify result type"
+      | .bool b => pure (.verify trial digest b)
+      | _ => failure .protocol "verify result type"
   catch e =>
     try backend.stop catch _ => pure ()
     throw e
@@ -251,14 +262,12 @@ def Backend.call (backend : Backend) (context : Json) (event : VM.Event) : IO VM
 request limits even for operations that no longer cross the wire. -/
 def Backend.callSha (backend : Backend) (context : Json) (event : VM.Event) : IO VM.Event := do
   try
-    match event with
-    | .hash .. => checkLocalFrame context event
-    | _ => pure ()
+    if let .hash .. := event then checkLocalFrame context event
     match Zcash.Validation.Historical.ScriptSha.localAnswer event with
     | some reply => return reply
     | none =>
       match Zcash.Validation.Historical.ScriptSha.providerRequest event with
-      | none => failure "protocol" "missing local hash"
+      | none => failure .protocol "missing local hash"
       | some request =>
         let reply ← backend.call context request
         return Zcash.Validation.Historical.ScriptSha.associate event reply
@@ -266,13 +275,13 @@ def Backend.callSha (backend : Backend) (context : Json) (event : VM.Event) : IO
     try backend.stop catch _ => pure ()
     throw e
 
-/-- Called only for an owned request. Validate the entire pending frame
-before evaluating it; neither a bad frame nor a negative result can fall
-through to the native session. -/
+/-- Check the pending frame and answer an owned request without opening
+a worker. Neither a malformed request nor
+a negative verification result licenses a native fallback. -/
 def owned (profile : Zcash.Validation.Historical.ScriptLocal.Profile)
     (context : Json) (event : VM.Event) : IO VM.Event := do
   checkLocalFrame context event
-  let some reply := profile.answer event | failure "protocol" "unowned Script request"
+  let some reply := profile.answer event | failure .protocol "unowned Script request"
   return reply
 
 end Zcash.Runtime.Historical.ScriptBackend

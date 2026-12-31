@@ -71,8 +71,9 @@ def message (hash : Interpretation) (tx : TxView) (previous : List Output)
   | .zip v ctx => return .ready (← (ScriptZip.digest hash v ctx).mapError .zip)
   | .modern node => return .ready (node.eval hash)
 
-/-- The collector uses this at suspension, before ECDSA. The transcript
-checker independently regenerates the same request at the same ordinal. -/
+/-- The collector and transcript checker regenerate the same request at the
+same ordinal. ZIP 244 workspace includes the resolved parent scripts, not
+just the original transaction bytes. -/
 def messageM [Monad m] (exchange : List Request → m (List Reply)) (job txIndex : Nat)
     (tx : TxView) (previous : List Output) (input eventIndex : Nat)
     (trial : VM.Trial) : m (Except Error Demand) := do
@@ -83,7 +84,8 @@ def messageM [Monad m] (exchange : List Request → m (List Reply)) (job txIndex
     let answer ← ScriptZip.digestM exchange job txIndex (signingRequest input eventIndex) v ctx
     return (answer.map Demand.ready).mapError .zip
   | .ok (.modern node) =>
-    let answer ← runM exchange (signingScope job txIndex input eventIndex tx) node
+    let scope := signingScope job txIndex input eventIndex tx
+    let answer ← Zcash.Transaction.Digest.V5.Staged.runSelectedM exchange scope node
     return (answer.map Demand.ready).mapError .schedule
 
 /-- A SHA reply must be a hash of this exact preimage at this site, and

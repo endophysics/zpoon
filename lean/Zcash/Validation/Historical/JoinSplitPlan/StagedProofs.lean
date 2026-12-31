@@ -38,11 +38,9 @@ open Zcash.Primitives.Blake2b256.Batch in
 private theorem planWithin_self {requests result : List Request} {limit : Nat}
     (ok : planWithin requests limit = .ok result) : requests = result := by
   unfold planWithin at ok
-  dsimp only at ok
   split at ok
   · exact Except.ok.inj ok
   · cases ok
-
 open Zcash.Primitives.Blake2b256.Batch in
 private theorem hSigM_sound (blake : Blake) (exchange : BlakeExchange Id)
     (truth : ∀ reqs, Truthful blake reqs (exchange reqs)) (job txIndex jsIndex : Nat)

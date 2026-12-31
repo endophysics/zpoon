@@ -83,7 +83,6 @@ private theorem runPlanM_sound (hash : Interpretation)
   | ok requests =>
     have req : requests = componentRequests job txIndex signingRequest view ctx planned := by
       unfold Batch.planWithin at h
-      dsimp only at h
       split at h <;> simp_all
     subst requests
     rw [h] at ok
@@ -115,7 +114,6 @@ private theorem runPlanM_sound (hash : Interpretation)
       | ok requests =>
         have req : requests = [finalRequest job txIndex signingRequest view ctx planned message] := by
           unfold Batch.planWithin at hf
-          dsimp only at hf
           split at hf <;> simp_all
         subst requests
         rw [hf] at ok

@@ -36,8 +36,7 @@ def workFits (limit : Nat) (work : Zcash.Transaction.Digest.V5.Staged.Work) : Bo
   match work with
   | .done .. => true
   | .hash _ _ leading children suffix =>
-      decide (leading.size + 32 * children.length + suffix.size ≤
-        min limit Zcash.Primitives.Blake2b256.Batch.maxInputBytes) &&
+      decide (leading.size + 32 * children.length + suffix.size ≤ limit) &&
         worksFit limit children
 termination_by structural work
 
